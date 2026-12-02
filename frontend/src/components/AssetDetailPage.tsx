@@ -245,7 +245,7 @@ export function AssetDetailPage({ nodeId, onClose, onNewPrimitiveForAsset, onNav
 
 // ---------- Checks tab ----------
 
-function ChecksTab({ node, projectId, onOpenRun }: { node: GraphNode; projectId: string; onOpenRun?: (runId: string) => void }) {
+export function ChecksTab({ node, projectId, onOpenRun }: { node: GraphNode; projectId: string; onOpenRun?: (runId: string) => void }) {
   const data = node.data as any;
   const checks: any[] = Array.isArray(data.checks) ? data.checks : [];
   const [expandedKey, setExpandedKey] = useState<string | null>(null);

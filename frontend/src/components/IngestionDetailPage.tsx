@@ -1,9 +1,11 @@
 import { useMemo } from 'react';
+import { useQuery } from '@tanstack/react-query';
 import { ArrowLeft, ChevronRight, Play, Layers, Settings, CheckCircle2, XCircle, Loader2 } from 'lucide-react';
-import type { IngestionEvent } from '@/services/api';
+import { runsApi, type IngestionEvent } from '@/services/api';
+import { columnChanges, failureReason, runDetails } from '@/lib/ingestionRunDetails';
 import { KIND_META, Fact, formatRelative, type SourceKind } from './ingestionShared';
 import { BigTimeSeriesChart, BigPassFailStrip, type NumericPoint } from './MonitorDetailPage';
-import { PartitionsTab, AutomationSection } from './AssetDetailPage';
+import { PartitionsTab, AutomationSection, ChecksTab } from './AssetDetailPage';
 
 /** Full-page ingestion detail view -- replaces the old slide-in
  *  RowDetailDrawer. Matches MonitorDetailPage's layout (breadcrumb ribbon,
@@ -63,6 +65,12 @@ export function IngestionDetailPage({
       .filter((e) => e.rows != null)
       .map((e) => ({ ts: e.ts, value: e.rows as number })),
     [target.history]
+  );
+  const changes = useMemo(() => columnChanges(target.history as IngestionEvent[]), [target.history]);
+  // The real graph node for this asset carries its checks; the synthetic one below doesn't.
+  const assetNode = useMemo(
+    () => currentProject?.graph?.nodes?.find((n: any) => n.data?.asset_key === target.assetKey || n.id === target.assetKey),
+    [currentProject, target.assetKey],
   );
   const statusPoints = useMemo(() => events.map((e) => ({ status: e.status, ts: e.ts })), [events]);
 
@@ -233,6 +241,16 @@ export function IngestionDetailPage({
           </div>
         </div>
 
+        {/* Checks on this ingestion's asset */}
+        {assetNode && Array.isArray((assetNode.data as any)?.checks) && (assetNode.data as any).checks.length > 0 && (
+          <div className="bg-white border border-gray-200 rounded-lg">
+            <div className="px-4 py-3 border-b border-gray-100">
+              <h3 className="text-sm font-semibold text-gray-900">Checks</h3>
+            </div>
+            <ChecksTab node={assetNode as any} projectId={projectId} onOpenRun={onOpenRun} />
+          </div>
+        )}
+
         {/* Recent runs */}
         <div className="bg-white border border-gray-200 rounded-lg">
           <div className="px-4 py-3 border-b border-gray-100">
@@ -246,6 +264,8 @@ export function IngestionDetailPage({
             <ul className="divide-y divide-gray-100">
               {runs.map((e, i) => {
                 const openable = !!(e.run_id && onOpenRun);
+                const details = runDetails(e);
+                const change = changes.get(e.ts);
                 return (
                   <li
                     key={i}
@@ -262,7 +282,14 @@ export function IngestionDetailPage({
                         {new Date(e.ts).toLocaleString()}
                         {e.duration_ms != null && ` · ${(e.duration_ms / 1000).toFixed(1)}s`}
                         {e.rows != null && ` · ${e.rows.toLocaleString()} rows`}
+                        {details.columns != null && ` · ${details.columns} columns`}
+                        {details.filesLoaded && ` · ${details.filesLoaded.length} file${details.filesLoaded.length === 1 ? '' : 's'} loaded`}
+                        {details.filesSkipped && details.filesSkipped.length > 0 && ` · ${details.filesSkipped.length} skipped (already loaded)`}
                       </div>
+                      {change && (
+                        <div className="mt-0.5 text-[10px] text-amber-700">Schema changed: {change.from} → {change.to} columns</div>
+                      )}
+                      {e.status === 'failure' && e.run_id && <FailureReason projectId={projectId} runId={e.run_id} />}
                     </div>
                     {openable && <ChevronRight className="w-3.5 h-3.5 text-gray-300 flex-shrink-0" />}
                   </li>
@@ -274,4 +301,18 @@ export function IngestionDetailPage({
       </div>
     </div>
   );
+}
+
+/** Why a failed run failed, read from its logs the first time it's shown. */
+function FailureReason({ projectId, runId }: { projectId: string; runId: string }) {
+  const { data, isLoading } = useQuery({
+    queryKey: ['ingestion-run-failure', projectId, runId],
+    queryFn: () => runsApi.logs(projectId, runId, { limit: 200 }),
+    staleTime: 5 * 60_000,
+    retry: false,
+  });
+  const reason = failureReason(data?.events);
+  if (isLoading) return <div className="mt-0.5 text-[10px] text-gray-400">Looking up why it failed…</div>;
+  if (!reason) return null;
+  return <div className="mt-0.5 text-[11px] text-rose-700 break-words" title={reason}>{reason.length > 200 ? `${reason.slice(0, 200)}…` : reason}</div>;
 }
