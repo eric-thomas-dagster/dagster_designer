@@ -955,6 +955,42 @@ function App() {
     // defs.yaml (ruamel.yaml round-trip -- preserves comments/formatting on
     // everything it doesn't touch) instead of silently no-op'ing.
     if (currentProject.is_imported) {
+      const isNewInstance =
+        !currentProject.components.some((c) => c.id === component.id) &&
+        !currentProject.graph.nodes.some((n) => n.data?.component_id === component.id);
+      if (isNewInstance) {
+        // A NEW instance has no defs.yaml to patch, and PUT /projects writes nothing for an imported project (yet
+        // still reports success), so create the file through the installer, which writes defs/<name>/defs.yaml.
+        const { installViaCli } = await import('@/lib/installViaCli');
+        const { componentIdFromType } = await import('@/lib/ingestionSources');
+        const attrs = (component.attributes ?? {}) as Record<string, unknown>;
+        const instanceName = String(attrs.asset_name || component.label || component.id).replace(/[^A-Za-z0-9_]/g, '_');
+        try {
+          const res = await installViaCli(componentIdFromType(component.component_type), {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ project_id: currentProject.id, attributes: attrs, instance_name: instanceName }),
+          });
+          const body = await res.json().catch(() => ({} as any));
+          if (!res.ok) throw new Error(typeof body.detail === 'string' ? body.detail : 'Install failed');
+          const { validateProjectOrRollback } = await import('@/lib/validateProjectOrRollback');
+          const result = await validateProjectOrRollback(currentProject.id, async () => {
+            await fetch(`${API_BASE}/projects/${currentProject.id}/component-instances/${instanceName}`, { method: 'DELETE' });
+          });
+          await projectsApi.regenerateAssets(currentProject.id, false);
+          await useProjectStore.getState().loadProject(currentProject.id);
+          if (!result.ok) {
+            notify.error(`This change would have broken the project, so it was undone:\n${result.error}`);
+          } else {
+            notify.success(`Added ${instanceName}`);
+          }
+        } catch (error) {
+          notify.error(`Failed to add: ${error instanceof Error ? error.message : 'Unknown error'}`);
+        }
+        setEditingComponent(null);
+        setAddingComponentType(null);
+        return;
+      }
       const sourceNode = currentProject.graph.nodes.find((n) => n.data?.component_id === component.id);
       const primitiveSource = primitiveSourceRef.current.get(component.id);
       const sourcePath = sourceNode?.data?.source ?? primitiveSource?.sourceFile;
