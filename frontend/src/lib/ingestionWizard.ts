@@ -4,7 +4,7 @@
  * finally writes. No React here so it can be tested directly.
  */
 
-import { DEFAULT_DESTINATION_RULE } from './ingestionDestinations';
+import { DEFAULT_DESTINATION_RULE, DESTINATION_ENUM } from './ingestionDestinations';
 
 export type FieldSchema = {
   type?: string;
@@ -376,4 +376,47 @@ export const isResourceField = (name: string, field?: FieldSchema) =>
 /** Connection fields a chosen saved connection replaces (the ones that are required only when none is chosen). */
 export function fieldsReplacedBy(props: Record<string, FieldSchema>, resourceField: string): string[] {
   return Object.keys(props).filter((n) => (rulesOf(props[n])['x-dagster-required-unless'] ?? []).includes(resourceField));
+}
+
+// ── Describe-to-fill: turn an assistant answer into starting wizard state ───────────────────────────────────
+export type IngestionPrefill = {
+  assetName?: string;
+  attributes: Record<string, unknown>;
+  /** One line shown at the top of the wizard: what was picked and why. */
+  summary?: string;
+  assumptions?: string[];
+  needsFromUser?: string[];
+};
+
+const DESTINATION_KEYS = new Set([
+  'destination', 'destination_credentials_url', 'destination_credentials_env_var', 'dataset_name', 'bucket_url',
+  'athena_query_result_bucket', 'persist_only',
+]);
+
+/** Apply a prefill on top of the wizard's blank state. Only fields the schema has are used; credentials are never filled. */
+export function applyPrefill(schema: ComponentSchemaShape, base: WizardState, prefill?: IngestionPrefill | null): WizardState {
+  if (!prefill) return base;
+  const props = schema.properties ?? {};
+  const a = prefill.attributes ?? {};
+  const values: Record<string, unknown> = { ...base.values };
+  for (const [name, value] of Object.entries(a)) {
+    if (!props[name] || DESTINATION_KEYS.has(name) || isBlank(value)) continue;
+    if (isSecretValueField(name, props[name])) {
+      // The form shows the *_env_var field instead when there is one; otherwise only an env template is kept.
+      const envName = typeof value === 'string' && !envVarCounterpart(name, props) ? envTemplateName(value) : null;
+      if (envName) values[name] = { __secret: true, mode: 'env', envName, value: '' } satisfies SecretValue;
+      continue;
+    }
+    values[name] = value;
+  }
+  const kind = typeof a.destination === 'string' && DESTINATION_ENUM.includes(a.destination) && props.destination ? a.destination : '';
+  const str = (k: string) => (typeof a[k] === 'string' ? (a[k] as string) : '');
+  return {
+    ...base,
+    assetName: prefill.assetName ? sanitizeAssetName(prefill.assetName) || base.assetName : base.assetName,
+    values,
+    destination: kind
+      ? { ...base.destination, kind, datasetName: str('dataset_name'), bucketUrl: str('bucket_url'), athenaQueryResultBucket: str('athena_query_result_bucket') }
+      : base.destination,
+  };
 }

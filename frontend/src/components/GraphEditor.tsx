@@ -36,6 +36,7 @@ import { DataPreviewModal } from './DataPreviewModal';
 import { AssetIOPanel } from './AssetIOPanel';
 import { DagsterAIBar } from './DagsterAIBar';
 import { AddDataDialog } from './AddDataDialog';
+import type { IngestionPrefill } from '../lib/ingestionWizard';
 import { notify, confirmDialog } from './Notifications';
 import { LazyCatalog } from './LazyCatalog';
 import { AutoCoverageModal } from './AssetDetailPage';
@@ -473,7 +474,7 @@ interface GraphEditorProps {
   /** Callback fired when the user picks a data source from the "+ Add data"
    *  dialog after the CLI install completes. Wire the same way ComponentPalette
    *  passes the component_type up so App can open the config modal. */
-  onAddDataSource?: (componentType: string) => void;
+  onAddDataSource?: (componentType: string, prefill?: IngestionPrefill) => void;
   /** Notifies parent when the user toggles between graph / catalog view.
    *  App uses this to hide the Project Components sidebar when the
    *  catalog is showing (no per-asset editing surface for a table). */
@@ -3826,8 +3827,8 @@ function GraphEditorInner({ onNodeSelect, onPrimitiveClick, onAddDataSource, onV
       <AddDataDialog
         open={addDataOpen}
         onOpenChange={setAddDataOpen}
-        onSourcePicked={(componentType) => {
-          onAddDataSource?.(componentType);
+        onSourcePicked={(componentType, prefill) => {
+          onAddDataSource?.(componentType, prefill);
         }}
       />
 

@@ -17,7 +17,7 @@ from ..services.genie_service import (
     GenieError,
     plan,
 )
-from ..services import dagster_ai_service
+from ..services import dagster_ai_service, ingestion_assistant
 from .assets import get_known_schemas
 
 router = APIRouter(prefix="/ai", tags=["ai"])
@@ -283,3 +283,30 @@ async def dagster_expert_chat_fallback(req: DagsterExpertChatRequest) -> Dagster
     except RuntimeError as e:
         raise HTTPException(status_code=400, detail=str(e))
     return DagsterExpertFallbackResponse(answer=answer)
+
+
+# --- Describe-to-fill for the ingestion wizard ---------------------------
+
+class IngestionFillRequest(BaseModel):
+    description: str
+    model: str | None = None
+
+
+class IngestionFillResponse(BaseModel):
+    component_id: str
+    asset_name: str
+    attributes: dict[str, Any]
+    summary: str
+    assumptions: list[str]
+    needs_from_user: list[str]
+    dropped: list[str]
+
+
+@router.post("/ingestion-fill", response_model=IngestionFillResponse)
+async def ingestion_fill(req: IngestionFillRequest) -> IngestionFillResponse:
+    """Pick an ingestion component from a sentence and pre-fill its non-secret fields (credentials are never filled)."""
+    try:
+        result = await ingestion_assistant.fill(req.description, model=req.model)
+    except GenieError as e:
+        raise HTTPException(status_code=400, detail=str(e))
+    return IngestionFillResponse(**result)

@@ -3872,3 +3872,21 @@ export const aiFixApi = {
 };
 
 export default api;
+
+export type IngestionFillResult = {
+  component_id: string;
+  asset_name: string;
+  attributes: Record<string, unknown>;
+  summary: string;
+  assumptions: string[];
+  needs_from_user: string[];
+  dropped: string[];
+};
+
+export const ingestionAssistantApi = {
+  /** Describe an ingestion in a sentence; get back the component to use and its non-secret fields pre-filled. */
+  fill: async (description: string): Promise<IngestionFillResult> => {
+    const response = await api.post<IngestionFillResult>('/ai/ingestion-fill', { description }, { timeout: 120_000 });
+    return response.data;
+  },
+};

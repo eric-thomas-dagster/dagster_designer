@@ -9,6 +9,7 @@ import { ComponentPalette } from './components/ComponentPalette';
 import { ProjectComponentsList } from './components/ProjectComponentsList';
 import { ComponentConfigModal } from './components/ComponentConfigModal';
 import { IngestionWizard } from './components/IngestionWizard';
+import type { IngestionPrefill } from './lib/ingestionWizard';
 import { ReplicationWizard } from './components/ReplicationWizard';
 import { isReplicationType } from './lib/replicationWizard';
 import { AgentPipelineBuilder } from './components/AgentPipelineBuilder';
@@ -345,7 +346,13 @@ function App() {
   const [reviewKnowledgeBaseTarget, setReviewKnowledgeBaseTarget] = useState<ComponentInstance | null>(null);
   const [addingComponentType, setAddingComponentType] = useState<string | null>(null);
   // A source just picked in "Add data": opens the guided ingestion wizard (which can hand off to the full form).
-  const [ingestionWizardType, setIngestionWizardType] = useState<string | null>(null);
+  const [ingestionWizardType, setIngestionWizardTypeRaw] = useState<string | null>(null);
+  // Starting values from describe-to-fill, carried to the wizard that opens next.
+  const [ingestionPrefill, setIngestionPrefill] = useState<IngestionPrefill | null>(null);
+  const setIngestionWizardType = (type: string | null, prefill?: IngestionPrefill) => {
+    setIngestionPrefill(type ? prefill ?? null : null);
+    setIngestionWizardTypeRaw(type);
+  };
   const [componentsPanelHeight, setComponentsPanelHeight] = useState(60); // Percentage
   // GraphEditor's graph/catalog toggle is lifted here so App can hide
   // the Project Components sidebar in catalog mode (it only applies to
@@ -2359,6 +2366,7 @@ function App() {
         return (
           <Wizard
             componentType={ingestionWizardType}
+            prefill={ingestionPrefill}
             onClose={() => setIngestionWizardType(null)}
             onSave={async (component) => {
               await handleSaveComponent(component);

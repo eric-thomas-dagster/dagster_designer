@@ -1,6 +1,6 @@
 import { useMemo, useState } from 'react';
 import yaml from 'js-yaml';
-import { AlertTriangle, Check } from 'lucide-react';
+import { AlertTriangle, Check, Sparkles } from 'lucide-react';
 import { useComponent } from '@/hooks/useComponentRegistry';
 import { useProjectStore } from '@/hooks/useProject';
 import type { ComponentInstance } from '@/types';
@@ -10,7 +10,7 @@ import { Collapsible, Row, WizardShell } from './ingestion-wizard/WizardShell';
 import { ATHENA_DESTINATIONS, BUCKET_DESTINATIONS, DEFAULT_DESTINATION_RULE, DESTINATION_ENUM, DESTINATION_LABELS } from '@/lib/ingestionDestinations';
 import { FILE_SOURCES, componentIdFromType } from '@/lib/ingestionSources';
 import {
-  PARTITION_KINDS, NO_PARTITIONS, assembleDestinationUrl, buildAttributes, defaultAssetName, envVarCounterpart,
+  PARTITION_KINDS, NO_PARTITIONS, applyPrefill, type IngestionPrefill, assembleDestinationUrl, buildAttributes, defaultAssetName, envVarCounterpart,
   fieldsReplacedBy, groupFields, isRequired, isResourceField, projectResources, isSecretValueField, isTimePartition, isVisible, labelFor, missingDestinationFields, missingRequiredNames, partitionProblem, splitConnectFields,
   newSecret, referencedEnvVars, sanitizeAssetName, suggestEnvName, type ComponentSchemaShape, type DestinationOption,
   type FieldSchema, type WizardState,
@@ -23,13 +23,15 @@ type Props = {
   onSave: (component: ComponentInstance) => void | Promise<void>;
   /** Escape hatch to the full schema-driven form. */
   onUseFullForm: (componentType: string) => void;
+  /** Starting values from describe-to-fill. Credentials are never part of it. */
+  prefill?: IngestionPrefill | null;
 };
 
 type StepId = 'connect' | 'destination' | 'partitions' | 'review';
 const STEP_LABEL: Record<StepId, string> = { connect: 'Connect', destination: 'Destination', partitions: 'Partitions', review: 'Review' };
 const inputClass = 'w-full rounded-md border border-gray-300 px-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-blue-500';
 
-export function IngestionWizard({ componentType, onClose, onSave, onUseFullForm }: Props) {
+export function IngestionWizard({ componentType, onClose, onSave, onUseFullForm, prefill }: Props) {
   const { currentProject } = useProjectStore();
   const projectId = currentProject?.id ?? '';
   const isCloud = !!(currentProject as any)?.is_dagster_plus;
@@ -68,7 +70,10 @@ export function IngestionWizard({ componentType, onClose, onSave, onUseFullForm 
       if (isSecretValueField(n, props[n]) && !envVarCounterpart(n, props) && isRequired(schema, {}, n)) seed[n] = newSecret(n, sourceName);
     }
     setSeeded(true);
-    if (Object.keys(seed).length) setState((s) => ({ ...s, values: { ...seed, ...s.values } }));
+    setState((s) => {
+      const filled = applyPrefill(schema, s, prefill);
+      return { ...filled, values: { ...seed, ...filled.values } };
+    });
   }
   const attributes = useMemo(() => buildAttributes(schema, state), [schema, state]);
   const envNames = useMemo(() => referencedEnvVars(schema, attributes), [schema, attributes]);
@@ -161,6 +166,15 @@ export function IngestionWizard({ componentType, onClose, onSave, onUseFullForm 
 
   const connectStep = (
     <div className="space-y-5">
+      {prefill?.summary && (
+        <div className="rounded-md border border-blue-200 bg-blue-50 p-3 text-sm text-blue-900">
+          <p className="flex items-start gap-2"><Sparkles className="mt-0.5 h-4 w-4 shrink-0" /> <span><span className="font-medium">Filled in from your description:</span> {prefill.summary}</span></p>
+          {(prefill.assumptions?.length ?? 0) > 0 && (
+            <ul className="mt-1.5 list-disc pl-10 text-xs text-blue-800">{prefill.assumptions!.map((a) => <li key={a}>{a}</li>)}</ul>
+          )}
+          <p className="mt-1.5 pl-6 text-xs text-blue-800">Check each value below. Credentials are never filled in; you'll choose a variable for them.</p>
+        </div>
+      )}
       <FieldShell label="Asset name" required description="What this data is called in the catalog and in downstream code. Lowercase letters, digits and underscores.">
         <input
           className={inputClass}

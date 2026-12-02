@@ -252,3 +252,49 @@ describe('secret fields: variable or value', () => {
     expect(missingRequiredNames(sf, a)).toEqual([]);
   });
 });
+
+import { applyPrefill } from './ingestionWizard';
+
+describe('applyPrefill', () => {
+  const schema = {
+    properties: {
+      destination: { type: 'string', enum: ['snowflake', 'duckdb'] },
+      dataset_name: { type: 'string' },
+      resources: { type: 'string' },
+      api_key: { type: 'string' },
+      api_key_env_var: { type: 'string' },
+    },
+  } as any;
+  const base: WizardState = {
+    assetName: 'stripe',
+    values: {},
+    destination: { kind: '', credentialMode: 'env', envName: '', fieldValues: {}, datasetName: '', bucketUrl: '', athenaQueryResultBucket: '', persistOnly: false },
+    partitions: NO_PARTITIONS,
+  };
+
+  it('returns the base when there is no prefill', () => {
+    expect(applyPrefill(schema, base, null)).toBe(base);
+  });
+
+  it('fills name, destination, dataset and plain fields; ignores unknown fields', () => {
+    const out = applyPrefill(schema, base, {
+      assetName: 'Stripe Invoices',
+      attributes: { destination: 'snowflake', dataset_name: 'billing', resources: 'invoices', nope: 1 },
+    });
+    expect(out.assetName).toBe('stripe_invoices');
+    expect(out.destination.kind).toBe('snowflake');
+    expect(out.destination.datasetName).toBe('billing');
+    expect(out.values).toEqual({ resources: 'invoices' });
+  });
+
+  it('never fills a raw credential, but keeps an env template as an env-var choice', () => {
+    const raw = applyPrefill(schema, base, { attributes: { api_key: 'sk_live_1' } });
+    expect(raw.values.api_key).toBeUndefined();
+    const tpl = applyPrefill({ properties: { api_key: { type: 'string' } } } as any, base, { attributes: { api_key: '{{ env.STRIPE_KEY }}' } });
+    expect(tpl.values.api_key).toMatchObject({ mode: 'env', envName: 'STRIPE_KEY' });
+  });
+
+  it('ignores a destination the wizard does not know', () => {
+    expect(applyPrefill(schema, base, { attributes: { destination: 'oracle' } }).destination.kind).toBe('');
+  });
+});

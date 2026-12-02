@@ -1,4 +1,4 @@
-import { useMemo, useState } from 'react';
+import { useMemo, useRef, useState } from 'react';
 import * as Dialog from '@radix-ui/react-dialog';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import {
@@ -7,7 +7,8 @@ import {
 } from 'lucide-react';
 import { useProjectStore } from '@/hooks/useProject';
 import { notify } from './Notifications';
-import { API_BASE, designerLocApi, authoredApi, projectsApi, SANDBOX_LOCATION_NAME } from '@/services/api';
+import { API_BASE, designerLocApi, authoredApi, projectsApi, ingestionAssistantApi, SANDBOX_LOCATION_NAME } from '@/services/api';
+import type { IngestionPrefill } from '../lib/ingestionWizard';
 import type { ConfigureAuthoringPayload } from './AddComponentModal';
 import { installViaCli } from '../lib/installViaCli';
 import { dropSuperseded } from '../lib/ingestionCatalog';
@@ -33,7 +34,7 @@ interface AddDataDialogProps {
    *  installed. Wired to the same setAddingComponentType path the
    *  palette uses so the config modal opens immediately. Only used for
    *  plain local projects -- see onCloudSourcePicked for Dagster+. */
-  onSourcePicked: (componentType: string) => void;
+  onSourcePicked: (componentType: string, prefill?: IngestionPrefill) => void;
   /** Dagster+ projects have no local defs.py to install into (see
    *  IngestionsPanel's isCloud handling) -- a plain `onSourcePicked`
    *  install silently went nowhere, since nothing ever carries a
@@ -133,6 +134,9 @@ function classify(comp: ManifestComponent): Group {
 export function AddDataDialog({ open, onOpenChange, onSourcePicked, onCloudSourcePicked }: AddDataDialogProps) {
   const [query, setQuery] = useState('');
   const [installingId, setInstallingId] = useState<string | null>(null);
+  const [describing, setDescribing] = useState(false);
+  const [describeError, setDescribeError] = useState<string | null>(null);
+  const prefillRef = useRef<IngestionPrefill | null>(null);
   const { currentProject, loadProject } = useProjectStore();
   const queryClient = useQueryClient();
   const isCloud = !!(currentProject as any)?.is_dagster_plus;
@@ -236,12 +240,39 @@ export function AddDataDialog({ open, onOpenChange, onSourcePicked, onCloudSourc
       if (currentProject) {
         await queryClient.invalidateQueries({ queryKey: ['installed-components', currentProject.id] });
       }
-      onSourcePicked(data.component_type);
+      const prefill = prefillRef.current;
+      prefillRef.current = null;
+      onSourcePicked(data.component_type, prefill ?? undefined);
       onOpenChange(false);
     },
     onError: (e: Error) => notify.error(`Install failed: ${e.message}`),
     onSettled: () => setInstallingId(null),
   });
+
+  /** Describe it in a sentence: the assistant picks the component and pre-fills what it can, then the wizard opens. */
+  const describe = async () => {
+    setDescribing(true);
+    setDescribeError(null);
+    try {
+      const r = await ingestionAssistantApi.fill(query);
+      if (!r.component_id) {
+        setDescribeError(r.summary || 'Nothing in the catalog matches that. Try the search below.');
+        return;
+      }
+      prefillRef.current = {
+        assetName: r.asset_name || undefined,
+        attributes: r.attributes,
+        summary: r.summary,
+        assumptions: r.assumptions,
+        needsFromUser: r.needs_from_user,
+      };
+      install.mutate(r.component_id);
+    } catch (e: any) {
+      setDescribeError(e?.response?.data?.detail || e?.message || 'Could not reach the assistant.');
+    } finally {
+      setDescribing(false);
+    }
+  };
 
   const dataComponents = useMemo(() => {
     const all = manifest?.components ?? [];
@@ -319,6 +350,21 @@ export function AddDataDialog({ open, onOpenChange, onSourcePicked, onCloudSourc
                 className="w-full pl-9 pr-3 py-2 text-sm border border-gray-300 rounded-md focus:outline-none focus:ring-2 focus:ring-blue-500"
               />
             </div>
+            {query.trim().split(/\s+/).length >= 3 && (
+              <div className="mt-2 flex items-center gap-3 text-xs">
+                <button
+                  type="button"
+                  onClick={describe}
+                  disabled={describing || install.isPending}
+                  className="inline-flex items-center gap-1.5 rounded-md bg-blue-600 px-3 py-1.5 font-medium text-white hover:bg-blue-700 disabled:opacity-60"
+                >
+                  {describing || install.isPending ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <Sparkles className="h-3.5 w-3.5" />}
+                  Fill it in for me
+                </button>
+                <span className="text-gray-500">Picks the source and pre-fills what you described. You review everything before it's saved.</span>
+              </div>
+            )}
+            {describeError && <p className="mt-2 text-xs text-amber-700">{describeError}</p>}
           </div>
 
           {/* Body */}

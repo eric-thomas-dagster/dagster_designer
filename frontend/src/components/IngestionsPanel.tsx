@@ -7,6 +7,7 @@ import { assetsApi, projectsApi, partitionsApi, type IngestionEvent, type Backfi
 import { AiAssistantPanel } from './AiAssistantPanel';
 import { notify } from './Notifications';
 import { AddDataDialog } from './AddDataDialog';
+import type { IngestionPrefill } from '../lib/ingestionWizard';
 import { IngestionDetailPage } from './IngestionDetailPage';
 import { KIND_META, formatRelative, type SourceKind } from './ingestionShared';
 import type { ConfigureAuthoringPayload } from './AddComponentModal';
@@ -16,7 +17,7 @@ import { useGroupByCodeLocation } from '@/hooks/useGroupByCodeLocation';
 import { GroupByLocationToggle } from './GroupByLocationToggle';
 
 interface IngestionsPanelProps {
-  onAddDataSource: (componentType: string) => void;
+  onAddDataSource: (componentType: string, prefill?: IngestionPrefill) => void;
   /** Dagster+ projects route "Add data" through the sandbox instead --
    *  see AddDataDialog's onCloudSourcePicked. Forwarded straight to
    *  App.tsx's setDraftAuthoring so it reuses the same
