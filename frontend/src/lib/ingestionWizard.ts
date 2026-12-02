@@ -203,6 +203,10 @@ export function buildAttributes(schema: ComponentSchemaShape, state: WizardState
     if (value === props[name].default) continue;
     attrs[name] = value;
   }
+  // A conditional field that isn't showing (an archive folder when nothing is archived) is not written.
+  for (const name of Object.keys(attrs)) {
+    if (name !== 'asset_name' && !isVisible(props, attrs, name)) delete attrs[name];
+  }
 
   const d = state.destination;
   if (d.kind && props.destination) {
@@ -243,10 +247,65 @@ export function referencedEnvVars(schema: ComponentSchemaShape, attrs: Record<st
   return [...names];
 }
 
+// ── Rules: visibility, required-unless, and what counts as "up front" ───────────────────────────────────────
+type Rules = {
+  required?: boolean;
+  'x-dagster-required-unless'?: string[];
+  'x-dagster-visible-when'?: { field: string; values: string[] };
+};
+const rulesOf = (f?: FieldSchema) => (f ?? {}) as Rules;
+
+const hasValue = (v: unknown) =>
+  !(v === undefined || v === null || v === '' || (Array.isArray(v) && v.length === 0) ||
+    (typeof v === 'object' && !Array.isArray(v) && Object.keys(v as object).length === 0));
+
+/** A field's value as it will be saved: what was set, else the schema default. */
+const effective = (props: Record<string, FieldSchema>, attrs: Record<string, unknown>, key: string) =>
+  attrs[key] !== undefined ? attrs[key] : props[key]?.default;
+
+/** False when the field declares `x-dagster-visible-when` and its trigger field has another value. */
+export function isVisible(props: Record<string, FieldSchema>, attrs: Record<string, unknown>, name: string): boolean {
+  const rule = rulesOf(props[name])['x-dagster-visible-when'];
+  if (!rule) return true;
+  return rule.values.includes(String(effective(props, attrs, rule.field) ?? ''));
+}
+
+/** Required outright (schema `required` list or the field's own flag), or required unless an alternative is set. */
+export function isRequired(schema: ComponentSchemaShape, attrs: Record<string, unknown>, name: string): boolean {
+  const props = schema.properties ?? {};
+  if ((schema.required ?? []).includes(name) || rulesOf(props[name]).required === true) return true;
+  const unless = rulesOf(props[name])['x-dagster-required-unless'];
+  return !!unless && !unless.some((k) => hasValue(attrs[k]));
+}
+
+/** Names of visible, required fields that are still empty, in schema order. */
+export function missingRequiredNames(schema: ComponentSchemaShape, attrs: Record<string, unknown>): string[] {
+  const props = schema.properties ?? {};
+  return Object.keys(props).filter(
+    (n) => isVisible(props, attrs, n) && isRequired(schema, attrs, n) && !hasValue(effective(props, attrs, n)) && n !== 'persist_only',
+  );
+}
+
 /** Required fields (by the schema) that the attributes still lack, as labels. */
 export function missingRequired(schema: ComponentSchemaShape, attrs: Record<string, unknown>): string[] {
   const props = schema.properties ?? {};
-  return (schema.required ?? [])
-    .filter((name) => isBlank(attrs[name]))
-    .map((name) => labelFor(name, props[name]));
+  return missingRequiredNames(schema, attrs).map((n) => labelFor(n, props[n]));
+}
+
+const CONNECTION_NAME = /^(host|hostname|url|base_url|endpoint|account|account_id|domain|subdomain|workspace|instance|project|project_id|database|bucket_name|region_name|username|user)$/;
+
+/**
+ * Splits the Connect step's fields into those shown up front and those under "More options". Up front: anything
+ * required (now or unless something else is set), every credential, and the usual connection settings -- otherwise a
+ * source whose schema marks nothing required would open with an empty form.
+ */
+export function splitConnectFields(
+  schema: ComponentSchemaShape, attrs: Record<string, unknown>, names: string[],
+): { primary: string[]; optional: string[] } {
+  const props = schema.properties ?? {};
+  const visible = names.filter((n) => isVisible(props, attrs, n));
+  const isPrimary = (n: string) =>
+    isRequired(schema, attrs, n) || isEnvVarNameField(n, props[n]) || CONNECTION_NAME.test(n) ||
+    !!rulesOf(props[n])['x-dagster-required-unless'];
+  return { primary: visible.filter(isPrimary), optional: visible.filter((n) => !isPrimary(n)) };
 }

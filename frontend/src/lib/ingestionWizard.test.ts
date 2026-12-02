@@ -118,3 +118,66 @@ describe('validation helpers', () => {
     expect(partitionProblem({ ...NO_PARTITIONS, type: 'static' })).toMatch(/at least one/);
   });
 });
+
+import { applyOverrides, componentIdFromType } from './ingestionOverrides';
+import { isVisible, isRequired, missingRequiredNames, splitConnectFields } from './ingestionWizard';
+
+const sftpRaw: ComponentSchemaShape = {
+  required: ['asset_name', 'remote_path', 'table_name'],
+  properties: {
+    asset_name: { type: 'string' }, host: { type: 'string' }, port: { type: 'integer' },
+    username_env_var: { type: 'string' }, password_env_var: { type: 'string' }, private_key_env_var: { type: 'string' },
+    resource_key: { type: 'string' }, known_hosts_path: { type: 'string' }, remote_path: { type: 'string' },
+    file_pattern: { type: 'string' }, table_name: { type: 'string' },
+    dedup_mode: { type: 'string', enum: ['skip_if_loaded', 'replace_file', 'none'] },
+    on_success: { type: 'string', enum: ['leave', 'archive', 'delete'] }, archive_path: { type: 'string' },
+    on_failure: { type: 'string', enum: ['leave', 'quarantine'] }, quarantine_path: { type: 'string' },
+    minimum_interval_seconds: { type: 'integer' },
+  },
+};
+const sftp: ComponentSchemaShape = { ...sftpRaw, properties: applyOverrides('sftp_ingestion', sftpRaw.properties!) };
+
+describe('overrides', () => {
+  it('maps a component type to its id and relabels fields', () => {
+    expect(componentIdFromType('dagster_community_components.SftpIngestionComponent')).toBe('sftp_ingestion');
+    expect(componentIdFromType('dagster_community_components.S3IngestionComponent')).toBe('s3_ingestion');
+    expect(sftp.properties!.remote_path.label).toBe('Folder');
+    expect(sftp.properties!.username_env_var.label).toBe('Username variable');
+    expect(applyOverrides('unknown_ingestion', sftpRaw.properties!)).toBe(sftpRaw.properties);
+  });
+});
+
+describe('SFTP rules', () => {
+  const none = {};
+  it('puts connection and credential fields up front and the rest under more options', () => {
+    const names = Object.keys(sftp.properties!).filter((n) => n !== 'asset_name');
+    const { primary, optional } = splitConnectFields(sftp, none, names);
+    expect(primary).toEqual(expect.arrayContaining(['host', 'username_env_var', 'password_env_var', 'private_key_env_var', 'remote_path', 'table_name', 'dedup_mode']));
+    expect(optional).toEqual(expect.arrayContaining(['port', 'file_pattern', 'known_hosts_path', 'minimum_interval_seconds']));
+    expect(primary).not.toContain('archive_path'); // hidden until "archive" is chosen
+  });
+  it('requires host and credentials unless a saved connection is chosen', () => {
+    expect(isRequired(sftp, none, 'host')).toBe(true);
+    expect(isRequired(sftp, { resource_key: 'my_sftp' }, 'host')).toBe(false);
+    expect(isRequired(sftp, { private_key_env_var: 'KEY' }, 'password_env_var')).toBe(false);
+    expect(isRequired(sftp, none, 'password_env_var')).toBe(true);
+  });
+  it('shows the archive folder only when archiving', () => {
+    expect(isVisible(sftp.properties!, none, 'archive_path')).toBe(false);
+    expect(isVisible(sftp.properties!, { on_success: 'archive' }, 'archive_path')).toBe(true);
+    expect(missingRequiredNames(sftp, { asset_name: 'x', on_success: 'archive' })).toContain('archive_path');
+    expect(missingRequiredNames(sftp, { asset_name: 'x' })).not.toContain('archive_path');
+  });
+  it('lists exactly what is missing for a bare SFTP setup, and nothing once it is filled in', () => {
+    expect(missingRequiredNames(sftp, { asset_name: 'x' })).toEqual(
+      ['host', 'username_env_var', 'password_env_var', 'private_key_env_var', 'remote_path', 'table_name', 'dedup_mode'],
+    );
+    const filled = { asset_name: 'x', host: 'h', username_env_var: 'U', password_env_var: 'P', remote_path: '/in', table_name: 't', dedup_mode: 'none' };
+    expect(missingRequiredNames(sftp, filled)).toEqual([]);
+  });
+  it('drops values of conditional fields that are not showing', () => {
+    const a = buildAttributes(sftp, { ...base(), values: { host: 'h', archive_path: '/old', on_success: 'leave' } });
+    expect(a.archive_path).toBeUndefined();
+    expect(a.host).toBe('h');
+  });
+});

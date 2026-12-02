@@ -54,10 +54,12 @@ export function SchemaField({
   }
 
   if (field.enum?.length) {
+    const shown = value ?? field.default ?? '';
     return (
       <FieldShell label={label} required={required} description={description}>
-        <select className={inputClass} value={String(value ?? '')} onChange={(e) => onChange(e.target.value || undefined)}>
-          {!required && <option value="">—</option>}
+        <select className={inputClass} value={String(shown)} onChange={(e) => onChange(e.target.value || undefined)}>
+          {/* A required choice with no default starts unset, so picking it is a real decision. */}
+          {(!required || shown === '') && <option value="">{required ? 'Choose…' : '—'}</option>}
           {field.enum.map((o) => <option key={o} value={o}>{o}</option>)}
         </select>
       </FieldShell>
@@ -67,7 +69,7 @@ export function SchemaField({
   if (field.type === 'boolean') {
     return (
       <label className="flex items-start gap-2 text-sm text-gray-800">
-        <input type="checkbox" className="mt-0.5 h-4 w-4" checked={!!value} onChange={(e) => onChange(e.target.checked)} />
+        <input type="checkbox" className="mt-0.5 h-4 w-4" checked={value === undefined ? field.default === true : !!value} onChange={(e) => onChange(e.target.checked)} />
         <span>
           <span className="font-medium">{label}</span>
           {description && <span className="mt-0.5 block text-xs text-gray-500">{description}</span>}

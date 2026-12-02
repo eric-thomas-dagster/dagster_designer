@@ -7,9 +7,10 @@ import { useProjectStore } from '@/hooks/useProject';
 import type { ComponentInstance } from '@/types';
 import { CreateEnvVarForm, EnvVarPicker, useProjectEnvVars } from './ingestion-wizard/EnvVarPicker';
 import { FieldShell, SchemaField } from './ingestion-wizard/SchemaField';
+import { FILE_SOURCES, applyOverrides, componentIdFromType } from '@/lib/ingestionOverrides';
 import {
   PARTITION_KINDS, NO_PARTITIONS, assembleDestinationUrl, buildAttributes, defaultAssetName, envVarCounterpart,
-  groupFields, isSecretValueField, isTimePartition, labelFor, missingDestinationFields, missingRequired, partitionProblem,
+  groupFields, isRequired, isSecretValueField, isTimePartition, isVisible, labelFor, missingDestinationFields, missingRequiredNames, partitionProblem, splitConnectFields,
   referencedEnvVars, sanitizeAssetName, suggestEnvName, type ComponentSchemaShape, type DestinationOption,
   type FieldSchema, type WizardState,
 } from '@/lib/ingestionWizard';
@@ -32,7 +33,12 @@ export function IngestionWizard({ componentType, onClose, onSave, onUseFullForm 
   const projectId = currentProject?.id ?? '';
   const isCloud = !!(currentProject as any)?.is_dagster_plus;
   const { data: loaded, isLoading, isError } = useComponent(componentType, projectId);
-  const schema = (loaded?.schema ?? {}) as ComponentSchemaShape;
+  const componentId = componentIdFromType(componentType);
+  // The served schema with this source's corrections (labels, required-unless, conditional fields, defaults) applied.
+  const schema = useMemo<ComponentSchemaShape>(() => {
+    const raw = (loaded?.schema ?? {}) as ComponentSchemaShape;
+    return { ...raw, properties: applyOverrides(componentId, (raw.properties ?? {}) as Record<string, FieldSchema>) };
+  }, [loaded, componentId]);
   const props = (schema.properties ?? {}) as Record<string, FieldSchema>;
   const groups = useMemo(() => groupFields(schema), [schema]);
   const sourceName = componentType.slice(componentType.lastIndexOf('.') + 1).replace(/Component$/, '').replace(/([a-z0-9])([A-Z])/g, '$1_$2').toLowerCase();
@@ -60,10 +66,12 @@ export function IngestionWizard({ componentType, onClose, onSave, onUseFullForm 
   const envNames = useMemo(() => referencedEnvVars(schema, attributes), [schema, attributes]);
   const { data: envVars } = useProjectEnvVars(projectId);
 
-  // Required fields, minus a secret value field whose env-var counterpart is shown (and checked) instead.
-  const required = new Set((schema.required ?? []).filter((n) => !envVarCounterpart(n, props)));
-  const missingOnConnect = groups.connect.filter((n) => required.has(n) && !attributes[n]).map((n) => labelFor(n, props[n]));
+  // What's still missing, by rule (required, required-unless, visible-when). A raw secret whose env-var counterpart is
+  // shown instead is never asked for directly.
+  const missingNames = missingRequiredNames(schema, attributes).filter((n) => !(isSecretValueField(n, props[n]) && envVarCounterpart(n, props)));
+  const missingOnConnect = groups.connect.filter((n) => missingNames.includes(n)).map((n) => labelFor(n, props[n]));
   const assetNameOk = /^[a-z_][a-z0-9_]*$/.test(state.assetName);
+  const fileSource = FILE_SOURCES.has(componentId);
 
   const current = steps[stepIndex];
   const destRule = props.destination_credentials_url?.['x-dagster-destination-fields'];
@@ -86,7 +94,7 @@ export function IngestionWizard({ componentType, onClose, onSave, onUseFullForm 
     }
     if (id === 'partitions') return partitionProblem(state.partitions);
     if (id === 'review') {
-      const missing = missingRequired(schema, attributes).filter((l) => !missingOnConnect.includes(l));
+      const missing = missingNames.filter((n) => !groups.connect.includes(n)).map((n) => labelFor(n, props[n]));
       if (missing.length) return `Still needed: ${missing.join(', ')}`;
     }
     return null;
@@ -113,7 +121,7 @@ export function IngestionWizard({ componentType, onClose, onSave, onUseFullForm 
   };
 
   const renderFields = (names: string[]) =>
-    names.map((name) => {
+    names.filter((n) => isVisible(props, attributes, n)).map((name) => {
       const f = props[name];
       return (
         <SchemaField
@@ -122,7 +130,7 @@ export function IngestionWizard({ componentType, onClose, onSave, onUseFullForm 
           field={f}
           value={state.values[name]}
           onChange={(v) => setValue(name, v)}
-          required={required.has(name)}
+          required={isRequired(schema, attributes, name)}
           projectId={projectId}
           sourceName={sourceName}
           canCreateEnv={!isCloud}
@@ -134,8 +142,7 @@ export function IngestionWizard({ componentType, onClose, onSave, onUseFullForm 
   // ── Steps ──────────────────────────────────────────────────────────────────────────────────────────────────
   // A raw secret field whose env-var counterpart exists is replaced by that counterpart, so it isn't listed at all.
   const shown = groups.connect.filter((n) => !(isSecretValueField(n, props[n]) && envVarCounterpart(n, props)));
-  const connectRequired = shown.filter((n) => required.has(n));
-  const connectOptional = shown.filter((n) => !required.has(n));
+  const { primary: connectRequired, optional: connectOptional } = splitConnectFields(schema, attributes, shown);
 
   const connectStep = (
     <div className="space-y-5">
@@ -224,7 +231,7 @@ export function IngestionWizard({ componentType, onClose, onSave, onUseFullForm 
               </FieldShell>
             )}
           </div>
-          {props.persist_only && (
+          {props.persist_only && !fileSource && (
             <label className="flex items-start gap-2 text-sm">
               <input type="checkbox" className="mt-0.5 h-4 w-4" checked={state.destination.persistOnly} onChange={(e) => setDest({ persistOnly: e.target.checked })} />
               <span>
