@@ -8,6 +8,7 @@ import { Library } from './components/Library';
 import { ComponentPalette } from './components/ComponentPalette';
 import { ProjectComponentsList } from './components/ProjectComponentsList';
 import { ComponentConfigModal } from './components/ComponentConfigModal';
+import { IngestionWizard } from './components/IngestionWizard';
 import { AgentPipelineBuilder } from './components/AgentPipelineBuilder';
 import { DocumentExtractionReview } from './components/DocumentExtractionReview';
 import { DocumentExtractorConfigStep } from './components/DocumentExtractorConfigStep';
@@ -341,6 +342,8 @@ function App() {
   const [reviewJudgmentsTarget, setReviewJudgmentsTarget] = useState<ComponentInstance | null>(null);
   const [reviewKnowledgeBaseTarget, setReviewKnowledgeBaseTarget] = useState<ComponentInstance | null>(null);
   const [addingComponentType, setAddingComponentType] = useState<string | null>(null);
+  // A source just picked in "Add data": opens the guided ingestion wizard (which can hand off to the full form).
+  const [ingestionWizardType, setIngestionWizardType] = useState<string | null>(null);
   const [componentsPanelHeight, setComponentsPanelHeight] = useState(60); // Percentage
   // GraphEditor's graph/catalog toggle is lifted here so App can hide
   // the Project Components sidebar in catalog mode (it only applies to
@@ -1865,7 +1868,7 @@ function App() {
             <main className="flex-1 min-w-0 relative">
               <GraphEditor
                 onNodeSelect={setSelectedNodeId}
-                onAddDataSource={setAddingComponentType}
+                onAddDataSource={setIngestionWizardType}
                 onViewModeChange={setAssetsViewMode}
                 onOpenAssetDetail={setDetailNodeId}
                 ribbonHost={assetsRibbonHost}
@@ -1921,7 +1924,7 @@ function App() {
               project. Reuses AddDataDialog for the "add" flow. */}
           <Tabs.Content value="ingestions" className="flex-1 overflow-hidden">
             <IngestionsPanel
-              onAddDataSource={setAddingComponentType}
+              onAddDataSource={setIngestionWizardType}
               onAddCloudDataSource={setDraftAuthoring}
               onEditComponent={setEditingComponent}
               onOpenAsset={(assetKey) => { setActiveMainTab('assets'); setDetailNodeId(assetKey); }}
@@ -2309,6 +2312,21 @@ function App() {
             setEditingComponent(null);
             setAddingComponentType(null);
             setReviewExtractionsTarget(c);
+          }}
+        />
+      )}
+
+      {ingestionWizardType && currentProject && (
+        <IngestionWizard
+          componentType={ingestionWizardType}
+          onClose={() => setIngestionWizardType(null)}
+          onSave={async (component) => {
+            await handleSaveComponent(component);
+            setIngestionWizardType(null);
+          }}
+          onUseFullForm={(type) => {
+            setIngestionWizardType(null);
+            setAddingComponentType(type);
           }}
         />
       )}

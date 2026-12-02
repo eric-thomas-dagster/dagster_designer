@@ -261,6 +261,12 @@ async def _get_component_schema_via_dg(project, component_type: str) -> "Compone
                         field_schema["enum"] = json_field["enum"]
                     if not field_schema.get("ui:widget") and json_field.get("ui:widget"):
                         field_schema["ui:widget"] = json_field["ui:widget"]
+                    # Display label and step grouping (e.g. "destination") -- also schema.json-only. The ingestion
+                    # wizard uses them to title fields and decide which step a field belongs on.
+                    if not field_schema.get("label") and json_field.get("label"):
+                        field_schema["label"] = json_field["label"]
+                    if not field_schema.get("x-dagster-group") and json_field.get("x-dagster-group"):
+                        field_schema["x-dagster-group"] = json_field["x-dagster-group"]
                     # Same reasoning, for the structured per-destination
                     # credential-field UI (trigger_field/options/template) --
                     # also schema.json-only, never derivable from a plain

@@ -1,0 +1,178 @@
+import { useState } from 'react';
+import { EnvVarPicker } from './EnvVarPicker';
+import {
+  envVarCounterpart, isEnvVarNameField, isSecretValueField, labelFor, suggestEnvName, type FieldSchema,
+} from '@/lib/ingestionWizard';
+
+const inputClass =
+  'w-full rounded-md border border-gray-300 px-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-blue-500';
+
+export function FieldShell({
+  label, required, description, children,
+}: { label: string; required?: boolean; description?: string; children: React.ReactNode }) {
+  return (
+    <div>
+      <label className="mb-1 block text-sm font-medium text-gray-800">
+        {label}
+        {required && <span className="ml-0.5 text-red-500">*</span>}
+      </label>
+      {children}
+      {description && <p className="mt-1 text-xs leading-snug text-gray-500">{description}</p>}
+    </div>
+  );
+}
+
+/** One schema field as the right kind of input. Credentials become an env var picker. */
+export function SchemaField({
+  name, field, value, onChange, required, projectId, sourceName, canCreateEnv, allProps,
+}: {
+  name: string;
+  field: FieldSchema;
+  value: unknown;
+  onChange: (value: unknown) => void;
+  required?: boolean;
+  projectId: string;
+  sourceName: string;
+  canCreateEnv: boolean;
+  allProps: Record<string, FieldSchema>;
+}) {
+  const label = labelFor(name, field);
+  const description = typeof field.description === 'string' ? field.description : undefined;
+
+  if (isEnvVarNameField(name, field)) {
+    return (
+      <FieldShell label={label} required={required} description={description}>
+        <EnvVarPicker
+          projectId={projectId}
+          value={typeof value === 'string' ? value : ''}
+          onChange={onChange}
+          suggestion={suggestEnvName(name, sourceName)}
+          canCreate={canCreateEnv}
+        />
+      </FieldShell>
+    );
+  }
+
+  if (field.enum?.length) {
+    return (
+      <FieldShell label={label} required={required} description={description}>
+        <select className={inputClass} value={String(value ?? '')} onChange={(e) => onChange(e.target.value || undefined)}>
+          {!required && <option value="">—</option>}
+          {field.enum.map((o) => <option key={o} value={o}>{o}</option>)}
+        </select>
+      </FieldShell>
+    );
+  }
+
+  if (field.type === 'boolean') {
+    return (
+      <label className="flex items-start gap-2 text-sm text-gray-800">
+        <input type="checkbox" className="mt-0.5 h-4 w-4" checked={!!value} onChange={(e) => onChange(e.target.checked)} />
+        <span>
+          <span className="font-medium">{label}</span>
+          {description && <span className="mt-0.5 block text-xs text-gray-500">{description}</span>}
+        </span>
+      </label>
+    );
+  }
+
+  if (field.type === 'integer' || field.type === 'number') {
+    return (
+      <FieldShell label={label} required={required} description={description}>
+        <input
+          type="number"
+          className={inputClass}
+          value={value === undefined || value === null ? '' : String(value)}
+          placeholder={field.default != null ? String(field.default) : undefined}
+          onChange={(e) => onChange(e.target.value === '' ? undefined : Number(e.target.value))}
+        />
+      </FieldShell>
+    );
+  }
+
+  if (field.type === 'array') {
+    return <ListField label={label} required={required} description={description} value={value} onChange={onChange} />;
+  }
+
+  if (field.type === 'object') {
+    return <JsonField label={label} required={required} description={description} value={value} onChange={onChange} />;
+  }
+
+  if (isSecretValueField(name, field)) {
+    const counterpart = envVarCounterpart(name, allProps);
+    if (counterpart) return null; // the *_env_var field is shown instead
+    return (
+      <FieldShell label={label} required={required} description={description}>
+        <input
+          type="password"
+          autoComplete="off"
+          className={inputClass}
+          value={typeof value === 'string' ? value : ''}
+          onChange={(e) => onChange(e.target.value)}
+        />
+        <p className="mt-1 text-xs text-amber-700">This value is written into the component's YAML. Prefer a resource or an env-var field if the component offers one.</p>
+      </FieldShell>
+    );
+  }
+
+  const multiline = field['ui:widget'] === 'code' || field['ui:widget'] === 'textarea';
+  return (
+    <FieldShell label={label} required={required} description={description}>
+      {multiline ? (
+        <textarea className={`${inputClass} font-mono`} rows={3} value={String(value ?? '')} onChange={(e) => onChange(e.target.value)} />
+      ) : (
+        <input
+          className={inputClass}
+          value={String(value ?? '')}
+          placeholder={field.default != null ? String(field.default) : undefined}
+          onChange={(e) => onChange(e.target.value)}
+        />
+      )}
+    </FieldShell>
+  );
+}
+
+/** Comma-separated entry for a list of strings; shows what was typed until the field loses focus. */
+function ListField({
+  label, required, description, value, onChange,
+}: { label: string; required?: boolean; description?: string; value: unknown; onChange: (v: unknown) => void }) {
+  const items = Array.isArray(value) ? (value as unknown[]).map(String) : [];
+  const [text, setText] = useState(items.join(', '));
+  return (
+    <FieldShell label={label} required={required} description={description ?? 'Separate entries with commas.'}>
+      <input
+        className={inputClass}
+        value={text}
+        onChange={(e) => {
+          setText(e.target.value);
+          const next = e.target.value.split(',').map((s) => s.trim()).filter(Boolean);
+          onChange(next.length ? next : undefined);
+        }}
+      />
+    </FieldShell>
+  );
+}
+
+/** JSON entry for a free-form object; only a value that parses is kept. */
+function JsonField({
+  label, required, description, value, onChange,
+}: { label: string; required?: boolean; description?: string; value: unknown; onChange: (v: unknown) => void }) {
+  const [text, setText] = useState(value && typeof value === 'object' ? JSON.stringify(value, null, 2) : '');
+  const [error, setError] = useState<string | null>(null);
+  return (
+    <FieldShell label={label} required={required} description={description}>
+      <textarea
+        className={`${inputClass} font-mono`}
+        rows={3}
+        value={text}
+        placeholder='{"key": "value"}'
+        onChange={(e) => {
+          setText(e.target.value);
+          if (!e.target.value.trim()) { setError(null); onChange(undefined); return; }
+          try { onChange(JSON.parse(e.target.value)); setError(null); } catch { setError('Not valid JSON yet'); }
+        }}
+      />
+      {error && <p className="mt-1 text-xs text-amber-700">{error}</p>}
+    </FieldShell>
+  );
+}
