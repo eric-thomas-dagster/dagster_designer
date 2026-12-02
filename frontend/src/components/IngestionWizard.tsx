@@ -385,7 +385,7 @@ function EnvStatus({ name, defined, projectId, canCreate }: { name: string; defi
         ) : canCreate && !creating ? (
           <button type="button" className="text-xs font-medium text-blue-600 hover:underline" onClick={() => setCreating(true)}>Not defined — create it</button>
         ) : !defined ? (
-          <span className="inline-flex items-center gap-1 text-xs text-amber-700"><AlertTriangle className="h-3.5 w-3.5" /> Not defined</span>
+          <span className="inline-flex items-center gap-1 text-xs text-amber-700"><AlertTriangle className="h-3.5 w-3.5" /> Not defined — runs fail until it is set</span>
         ) : null}
       </div>
       {creating && !defined && <CreateEnvVarForm projectId={projectId} initialName={name} onCreated={() => setCreating(false)} onCancel={() => setCreating(false)} />}

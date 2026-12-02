@@ -152,7 +152,7 @@ export function EnvVarPicker({
         ) : defined ? (
           <span className="inline-flex items-center gap-1 text-emerald-700"><CheckCircle2 className="h-3.5 w-3.5" /> Defined in this project</span>
         ) : value ? (
-          <span className="inline-flex items-center gap-1 text-amber-700"><AlertTriangle className="h-3.5 w-3.5" /> Not defined yet — the run will fail until it is</span>
+          <span className="inline-flex items-center gap-1 text-amber-700"><AlertTriangle className="h-3.5 w-3.5" /> Not defined yet — the project still loads, but runs fail until it is set</span>
         ) : (
           <span className="text-gray-500">{(vars ?? []).length} variable{(vars ?? []).length === 1 ? '' : 's'} available</span>
         )}
