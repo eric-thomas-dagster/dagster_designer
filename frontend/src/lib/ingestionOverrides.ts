@@ -26,7 +26,7 @@ const SCHEDULE: Record<string, Patch> = {
     description: 'Cron expression, e.g. 0 6 * * *. Runs on this schedule instead of watching for new files.',
   },
   schedule_timezone: { label: 'Schedule time zone', default: 'UTC' },
-  on_missing_file: { default: 'fail', description: 'For scheduled runs: "fail" or "skip" when no new file has arrived.' },
+  on_missing_file: { label: 'If no new file has arrived', default: 'fail', description: 'For scheduled runs: "fail" the run, or "skip" it quietly, when there is nothing new to load.' },
 };
 
 const AFTER_LOADING = (pathField: string): Record<string, Patch> => ({

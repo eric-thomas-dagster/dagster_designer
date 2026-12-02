@@ -7,6 +7,7 @@ import { useProjectStore } from '@/hooks/useProject';
 import type { ComponentInstance } from '@/types';
 import { CreateEnvVarForm, EnvVarPicker, useProjectEnvVars } from './ingestion-wizard/EnvVarPicker';
 import { FieldShell, SchemaField } from './ingestion-wizard/SchemaField';
+import { ATHENA_DESTINATIONS, BUCKET_DESTINATIONS, DEFAULT_DESTINATION_RULE, DESTINATION_ENUM, DESTINATION_LABELS } from '@/lib/ingestionDestinations';
 import { FILE_SOURCES, applyOverrides, componentIdFromType } from '@/lib/ingestionOverrides';
 import {
   PARTITION_KINDS, NO_PARTITIONS, assembleDestinationUrl, buildAttributes, defaultAssetName, envVarCounterpart,
@@ -74,8 +75,9 @@ export function IngestionWizard({ componentType, onClose, onSave, onUseFullForm 
   const fileSource = FILE_SOURCES.has(componentId);
 
   const current = steps[stepIndex];
-  const destRule = props.destination_credentials_url?.['x-dagster-destination-fields'];
-  const destOption: DestinationOption | undefined = state.destination.kind ? destRule?.options?.[state.destination.kind] : undefined;
+  const destRule = props.destination_credentials_url?.['x-dagster-destination-fields'] ?? DEFAULT_DESTINATION_RULE;
+  const destinations = props.destination?.enum?.length ? props.destination.enum : DESTINATION_ENUM;
+  const destOption: DestinationOption | undefined = state.destination.kind ? destRule.options?.[state.destination.kind] : undefined;
 
   const stepProblem = (id: StepId): string | null => {
     if (id === 'connect') {
@@ -84,13 +86,13 @@ export function IngestionWizard({ componentType, onClose, onSave, onUseFullForm 
     }
     if (id === 'destination' && state.destination.kind) {
       const d = state.destination;
-      if (d.credentialMode === 'env' && !d.envName) return 'Choose the environment variable that holds the connection string.';
-      if (d.credentialMode === 'fields' && destOption) {
+      if (destOption && d.credentialMode === 'env' && !d.envName) return 'Choose the environment variable that holds the connection string.';
+      if (destOption && d.credentialMode === 'fields') {
         const missing = missingDestinationFields(destOption, d.fieldValues[d.kind] ?? {});
         if (destOption.credential_format === 'json_blob' && !d.fieldValues[d.kind]?.__json) return 'Paste the credentials.';
         if (missing.length && destOption.credential_format !== 'json_blob') return `Still needed: ${missing.join(', ')}`;
       }
-      if (d.kind === 'filesystem' && !d.bucketUrl) return 'A bucket or path URL is needed for filesystem storage.';
+      if (BUCKET_DESTINATIONS.has(d.kind) && !d.bucketUrl.trim()) return 'Enter the storage location.';
     }
     if (id === 'partitions') return partitionProblem(state.partitions);
     if (id === 'review') {
@@ -162,84 +164,104 @@ export function IngestionWizard({ componentType, onClose, onSave, onUseFullForm 
     </div>
   );
 
+  const pickDestination = (kind: string) =>
+    setDest({ kind, envName: state.destination.envName || (kind ? suggestEnvName(`${kind}_destination_url`, '') : '') });
+  const destLabel = (d: string) => DESTINATION_LABELS[d] ?? d;
+  const dk = state.destination.kind;
+
   const destinationStep = (
-    <div className="space-y-5">
-      <FieldShell label="Where should the data go?" description="Pick a warehouse, database or storage to load into. Leave it on “Keep in memory” to hand the data to the next asset as a DataFrame.">
-        <select
-          className={inputClass}
-          value={state.destination.kind}
-          onChange={(e) => setDest({ kind: e.target.value })}
-        >
-          <option value="">Keep in memory (DataFrame for the next asset)</option>
-          {(props.destination?.enum ?? Object.keys(destRule?.options ?? {})).map((d) => <option key={d} value={d}>{d}</option>)}
-        </select>
-      </FieldShell>
+    <div className="space-y-6">
+      <div>
+        <h4 className="text-sm font-semibold text-gray-900">Where should the data go?</h4>
+        <p className="mb-3 text-xs text-gray-500">Data is loaded with dlt, which supports all of these.</p>
+        <div className="flex flex-wrap gap-2">
+          {[{ value: '', label: 'Keep in memory' }, ...destinations.map((d) => ({ value: d, label: destLabel(d) }))].map((o) => (
+            <button
+              key={o.value}
+              type="button"
+              onClick={() => pickDestination(o.value)}
+              className={`rounded-full border px-3.5 py-1.5 text-sm ${dk === o.value ? 'border-blue-500 bg-blue-50 font-medium text-blue-700' : 'border-gray-300 text-gray-700 hover:border-gray-400'}`}
+            >
+              {o.label}
+            </button>
+          ))}
+        </div>
+        {!dk && (
+          <p className="mt-3 rounded-md bg-gray-50 p-3 text-xs text-gray-600">
+            Without a destination the data stays in an in-memory DuckDB and is handed to downstream assets as a DataFrame. Pick a destination to load it into a warehouse or storage.
+          </p>
+        )}
+      </div>
 
-      {state.destination.kind && (
+      {dk && (
         <>
-          <div className="rounded-md border border-gray-200 p-4">
-            <div className="mb-3 flex gap-1 rounded-md bg-gray-100 p-1 text-sm">
-              {(['env', 'fields'] as const).map((mode) => (
-                <button
-                  key={mode}
-                  type="button"
-                  onClick={() => setDest({ credentialMode: mode })}
-                  className={`flex-1 rounded px-3 py-1.5 ${state.destination.credentialMode === mode ? 'bg-white font-medium shadow-sm' : 'text-gray-600'}`}
-                >
-                  {mode === 'env' ? 'Use an environment variable' : 'Enter credentials'}
-                </button>
-              ))}
-            </div>
-
-            {state.destination.credentialMode === 'env' ? (
-              <FieldShell label="Connection string variable" required description={`An environment variable holding the ${state.destination.kind} connection string.`}>
-                <EnvVarPicker
-                  projectId={projectId}
-                  value={state.destination.envName}
-                  onChange={(name) => setDest({ envName: name })}
-                  suggestion={suggestEnvName(`${state.destination.kind}_destination_url`, '')}
-                  canCreate={!isCloud}
-                />
+          <div className="space-y-4">
+            <h4 className="text-sm font-semibold text-gray-900">Where in {destLabel(dk)}</h4>
+            <FieldShell label="Dataset or schema name" description={`Defaults to the asset name${state.assetName ? ` (${state.assetName})` : ''}.`}>
+              <input className={inputClass} value={state.destination.datasetName} placeholder={state.assetName} onChange={(e) => setDest({ datasetName: e.target.value })} />
+            </FieldShell>
+            {BUCKET_DESTINATIONS.has(dk) && (
+              <FieldShell label="Storage location" required description="s3://…, gs://…, az://… or a local path.">
+                <input className={inputClass} value={state.destination.bucketUrl} placeholder="s3://my-bucket/path" onChange={(e) => setDest({ bucketUrl: e.target.value })} />
               </FieldShell>
-            ) : destOption ? (
-              <DestinationFields option={destOption} values={state.destination.fieldValues[state.destination.kind] ?? {}} onChange={(v) => setDest({ fieldValues: { ...state.destination.fieldValues, [state.destination.kind]: v } })} />
-            ) : (
-              <p className="text-sm text-gray-500">No guided fields for this destination. Use an environment variable instead.</p>
             )}
-            {state.destination.credentialMode === 'fields' && (
-              <p className="mt-3 flex items-start gap-1.5 text-xs text-amber-700">
-                <AlertTriangle className="mt-0.5 h-3.5 w-3.5 shrink-0" />
-                Credentials entered here are written into the component's YAML as a connection string. An environment variable keeps the secret out of the file.
+            {ATHENA_DESTINATIONS.has(dk) && (
+              <FieldShell label="Athena query results location" description="Optional. Athena manages it if left empty.">
+                <input className={inputClass} value={state.destination.athenaQueryResultBucket} placeholder="s3://my-query-results/" onChange={(e) => setDest({ athenaQueryResultBucket: e.target.value })} />
+              </FieldShell>
+            )}
+            {props.persist_only && !fileSource && (
+              <label className="flex items-start gap-2 text-sm">
+                <input type="checkbox" className="mt-0.5 h-4 w-4" checked={state.destination.persistOnly} onChange={(e) => setDest({ persistOnly: e.target.checked })} />
+                <span>
+                  <span className="font-medium text-gray-800">Load straight into the destination (recommended)</span>
+                  <span className="block text-xs text-gray-500">Skip reading the data back as a DataFrame afterwards. Faster; downstream assets then read from the destination.</span>
+                </span>
+              </label>
+            )}
+          </div>
+
+          <div className="space-y-3">
+            <h4 className="text-sm font-semibold text-gray-900">Credentials</h4>
+            {destOption ? (
+              <>
+                <div className="space-y-2">
+                  {([
+                    ['env', 'Environment variable holding the connection string', 'recommended'],
+                    ['fields', 'Enter the connection details', 'written into the configuration'],
+                  ] as const).map(([mode, label, hint]) => (
+                    <label key={mode} className="flex cursor-pointer items-start gap-2 text-sm">
+                      <input type="radio" className="mt-1" checked={state.destination.credentialMode === mode} onChange={() => setDest({ credentialMode: mode })} />
+                      <span>{label} <span className="text-xs text-gray-500">({hint})</span></span>
+                    </label>
+                  ))}
+                </div>
+                {state.destination.credentialMode === 'env' ? (
+                  <FieldShell label="Environment variable" required>
+                    <EnvVarPicker
+                      projectId={projectId}
+                      value={state.destination.envName}
+                      onChange={(name) => setDest({ envName: name })}
+                      suggestion={suggestEnvName(`${dk}_destination_url`, '')}
+                      canCreate={!isCloud}
+                    />
+                  </FieldShell>
+                ) : (
+                  <DestinationFields option={destOption} values={state.destination.fieldValues[dk] ?? {}} onChange={(v) => setDest({ fieldValues: { ...state.destination.fieldValues, [dk]: v } })} />
+                )}
+                {state.destination.credentialMode === 'fields' && (
+                  <p className="flex items-start gap-1.5 text-xs text-amber-700">
+                    <AlertTriangle className="mt-0.5 h-3.5 w-3.5 shrink-0" />
+                    These details are written into the component's YAML as a connection string. An environment variable keeps the secret out of the file.
+                  </p>
+                )}
+              </>
+            ) : (
+              <p className="rounded-md bg-gray-50 p-3 text-xs text-gray-600">
+                {destLabel(dk)} reads its credentials from environment variables when it runs, following dlt's standard names. Nothing to enter here.
               </p>
             )}
           </div>
-
-          <div className="grid grid-cols-2 gap-4">
-            {props.dataset_name && (
-              <FieldShell label="Dataset / schema" description="Where the tables are created. Defaults to the asset name.">
-                <input className={inputClass} value={state.destination.datasetName} onChange={(e) => setDest({ datasetName: e.target.value })} />
-              </FieldShell>
-            )}
-            {props.bucket_url && ['filesystem', 'databricks', 'athena'].includes(state.destination.kind) && (
-              <FieldShell label="Bucket / path URL" required={state.destination.kind === 'filesystem'} description="e.g. s3://my-bucket/raw. Also the staging area for Databricks and Athena.">
-                <input className={inputClass} value={state.destination.bucketUrl} onChange={(e) => setDest({ bucketUrl: e.target.value })} />
-              </FieldShell>
-            )}
-            {props.athena_query_result_bucket && state.destination.kind === 'athena' && (
-              <FieldShell label="Athena query results bucket">
-                <input className={inputClass} value={state.destination.athenaQueryResultBucket} onChange={(e) => setDest({ athenaQueryResultBucket: e.target.value })} />
-              </FieldShell>
-            )}
-          </div>
-          {props.persist_only && !fileSource && (
-            <label className="flex items-start gap-2 text-sm">
-              <input type="checkbox" className="mt-0.5 h-4 w-4" checked={state.destination.persistOnly} onChange={(e) => setDest({ persistOnly: e.target.checked })} />
-              <span>
-                <span className="font-medium text-gray-800">Only write to the destination</span>
-                <span className="block text-xs text-gray-500">Skip reading the data back as a DataFrame afterwards. Faster; downstream assets then read from the destination.</span>
-              </span>
-            </label>
-          )}
         </>
       )}
     </div>
@@ -286,7 +308,7 @@ export function IngestionWizard({ componentType, onClose, onSave, onUseFullForm 
       <dl className="divide-y divide-gray-100 rounded-md border border-gray-200 text-sm">
         <Row label="Source">{loaded?.name?.replace(/Component$/, '') ?? componentType}</Row>
         <Row label="Asset"><code>{state.assetName}</code></Row>
-        {hasDestination && <Row label="Destination">{state.destination.kind || 'Kept in memory'}{state.destination.datasetName ? ` · ${state.destination.datasetName}` : ''}</Row>}
+        {hasDestination && <Row label="Destination">{state.destination.kind ? destLabel(state.destination.kind) : 'Kept in memory'}{state.destination.datasetName ? ` · ${state.destination.datasetName}` : ''}</Row>}
         {hasPartitions && <Row label="Partitions">{PARTITION_KINDS.find((k) => k.value === p.type)?.label ?? 'None'}{p.start ? ` from ${p.start}` : ''}</Row>}
       </dl>
 

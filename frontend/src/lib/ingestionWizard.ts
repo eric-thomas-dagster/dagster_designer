@@ -4,6 +4,8 @@
  * finally writes. No React here so it can be tested directly.
  */
 
+import { DEFAULT_DESTINATION_RULE } from './ingestionDestinations';
+
 export type FieldSchema = {
   type?: string;
   label?: string;
@@ -211,11 +213,12 @@ export function buildAttributes(schema: ComponentSchemaShape, state: WizardState
   const d = state.destination;
   if (d.kind && props.destination) {
     attrs.destination = d.kind;
-    const rule = props.destination_credentials_url?.['x-dagster-destination-fields'];
-    const option = rule?.options?.[d.kind];
-    if (d.credentialMode === 'env' && d.envName) {
-      attrs[rule?.related_env_var_field ?? 'destination_credentials_env_var'] = d.envName;
-    } else if (d.credentialMode === 'fields' && option) {
+    const rule = props.destination_credentials_url?.['x-dagster-destination-fields'] ?? DEFAULT_DESTINATION_RULE;
+    const option = rule.options?.[d.kind];
+    // Destinations without a credential form (DuckDB, storage, Databricks, Athena) read theirs from the environment.
+    if (option && d.credentialMode === 'env' && d.envName) {
+      attrs[rule.related_env_var_field ?? 'destination_credentials_env_var'] = d.envName;
+    } else if (option && d.credentialMode === 'fields') {
       const raw = option.credential_format === 'json_blob' ? d.fieldValues[d.kind]?.__json : '';
       const url = option.credential_format === 'json_blob' ? raw : assembleDestinationUrl(option, d.fieldValues[d.kind] ?? {});
       if (url) attrs.destination_credentials_url = url;
