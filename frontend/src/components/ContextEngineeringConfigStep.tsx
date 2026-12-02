@@ -6,6 +6,7 @@ import { notify } from './Notifications';
 import { extractComponentId } from '@/lib/componentId';
 import { TextSamplePreviewPanel } from './TextSamplePreviewPanel';
 import type { ComponentInstance } from '@/types';
+import { installViaCli } from '../lib/installViaCli';
 
 /**
  * Bespoke config step for context_engineering_pipeline -- chunk, (optionally)
@@ -148,7 +149,7 @@ export function ContextEngineeringConfigStep({
       let n = 2;
       while (existingNames.has(derivedName)) { derivedName = `${base}_${n}`; n += 1; }
 
-      const installRes = await fetch(`${API_BASE}/templates/install-via-cli/dataframe_from_csv`, {
+      const installRes = await installViaCli('dataframe_from_csv', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ project_id: currentProject.id, config: {}, template_only: true }),

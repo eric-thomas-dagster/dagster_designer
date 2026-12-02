@@ -5,6 +5,7 @@ import { useProjectStore } from '@/hooks/useProject';
 import { notify } from './Notifications';
 import { API_BASE } from '@/services/api';
 import { ComponentIcon } from './ComponentIcon';
+import { installViaCli } from '../lib/installViaCli';
 
 interface ManifestComponent {
   id: string;
@@ -74,7 +75,7 @@ export function CommunityAvailableSection({
     mutationFn: async (componentId: string) => {
       if (!currentProject) throw new Error('No project selected');
       setInstallingId(componentId);
-      const res = await fetch(`${API_BASE}/templates/install-via-cli/${componentId}`, {
+      const res = await installViaCli(componentId, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         // template_only: install the component class only, no demo

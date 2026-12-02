@@ -8,6 +8,7 @@ import {
 import { useProjectStore } from '@/hooks/useProject';
 import { notify } from './Notifications';
 import { API_BASE } from '@/services/api';
+import { installViaCli } from '../lib/installViaCli';
 
 interface ManifestComponent {
   id: string;
@@ -71,7 +72,7 @@ export function AddActivationDialog({ open, onOpenChange, onTargetPicked }: AddA
     mutationFn: async (componentId: string) => {
       if (!currentProject) throw new Error('No project selected');
       setInstallingId(componentId);
-      const res = await fetch(`${API_BASE}/templates/install-via-cli/${componentId}`, {
+      const res = await installViaCli(componentId, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ project_id: currentProject.id, config: {}, template_only: true }),

@@ -6,6 +6,7 @@ import { useProjectStore } from '@/hooks/useProject';
 import { notify } from './Notifications';
 import { API_BASE } from '@/services/api';
 import { PathPickerButton } from './PathPickerButton';
+import { installViaCli } from '../lib/installViaCli';
 
 // Same lenient substring check as ComponentConfigModal's isDataFrameType --
 // community components phrase x-dagster-io.outputs.type by hand (not a
@@ -215,7 +216,7 @@ export function DocumentExtractionWizard({
         // path that both writes the real defs.yaml AND syncs
         // project.components -- the same mechanism every other save in
         // this app already uses.
-        const listerInstallRes = await fetch(`${API_BASE}/templates/install-via-cli/file_lister`, {
+        const listerInstallRes = await installViaCli('file_lister', {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
           body: JSON.stringify({ project_id: currentProject.id, config: {}, template_only: true }),
@@ -239,7 +240,7 @@ export function DocumentExtractionWizard({
         await loadProject(currentProject.id);
       }
 
-      const res = await fetch(`${API_BASE}/templates/install-via-cli/${opt.id}`, {
+      const res = await installViaCli(opt.id, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ project_id: currentProject.id, config: {}, template_only: true }),

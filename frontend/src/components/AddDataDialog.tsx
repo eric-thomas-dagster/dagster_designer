@@ -9,6 +9,7 @@ import { useProjectStore } from '@/hooks/useProject';
 import { notify } from './Notifications';
 import { API_BASE, designerLocApi, authoredApi, projectsApi, SANDBOX_LOCATION_NAME } from '@/services/api';
 import type { ConfigureAuthoringPayload } from './AddComponentModal';
+import { installViaCli } from '../lib/installViaCli';
 
 interface ManifestComponent {
   id: string;
@@ -206,7 +207,7 @@ export function AddDataDialog({ open, onOpenChange, onSourcePicked, onCloudSourc
         return { component_type: componentType, cloudPayload: payload };
       }
 
-      const res = await fetch(`${API_BASE}/templates/install-via-cli/${componentId}`, {
+      const res = await installViaCli(componentId, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         // template_only: install the component but DO NOT drop a demo

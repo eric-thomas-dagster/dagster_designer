@@ -4,6 +4,7 @@ import { useProjectStore } from '@/hooks/useProject';
 import { notify } from './Notifications';
 import { API_BASE } from '@/services/api';
 import { PathPickerButton } from './PathPickerButton';
+import { installViaCli } from '../lib/installViaCli';
 
 // Same lenient substring check used by every other wizard here --
 // community components phrase x-dagster-io's outputs.type by hand, not a
@@ -118,7 +119,7 @@ export function SingleComponentWizard({
       // the raw defs.yaml; configure is the one path that does both,
       // confirmed the hard way debugging the classifier wizard's own
       // "materialize first" dead end.
-      const installRes = await fetch(`${API_BASE}/templates/install-via-cli/${sourceComponentId}`, {
+      const installRes = await installViaCli(sourceComponentId, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ project_id: currentProject.id, config: {}, template_only: true }),
@@ -158,7 +159,7 @@ export function SingleComponentWizard({
     if (!currentProject || !selectedSource || installingTargetId) return;
     setInstallingTargetId(opt.id);
     try {
-      const res = await fetch(`${API_BASE}/templates/install-via-cli/${opt.id}`, {
+      const res = await installViaCli(opt.id, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ project_id: currentProject.id, config: {}, template_only: true }),

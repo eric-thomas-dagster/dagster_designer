@@ -8,6 +8,7 @@ import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { notify } from './Notifications';
 import { API_BASE } from '@/services/api';
 import { ComponentIcon } from './ComponentIcon';
+import { installViaCli } from '../lib/installViaCli';
 
 const iconMap: Record<string, React.ComponentType<any>> = {
   database: Database,
@@ -115,7 +116,7 @@ export function ComponentPalette({ onComponentClick }: ComponentPaletteProps) {
     mutationFn: async (componentId: string) => {
       if (!currentProject) throw new Error('No project selected');
       setInstallingId(componentId);
-      const res = await fetch(`${API_BASE}/templates/install-via-cli/${componentId}`, {
+      const res = await installViaCli(componentId, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         // template_only=true: install the template but don't create a

@@ -6,6 +6,7 @@ import { useProjectStore } from '@/hooks/useProject';
 import { notify } from './Notifications';
 import { API_BASE } from '@/services/api';
 import { ComponentIcon } from './ComponentIcon';
+import { installViaCli } from '../lib/installViaCli';
 
 interface ComponentTemplate {
   id: string;
@@ -173,7 +174,7 @@ export function CommunityTemplates({ onComponentInstalled }: CommunityTemplatesP
     mutationFn: async (component: ComponentTemplate) => {
       if (!currentProject) throw new Error('No project selected');
 
-      const response = await fetch(`${API_BASE}/templates/install-via-cli/${component.id}`, {
+      const response = await installViaCli(component.id, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         // template_only=true: install the template but don't drop a demo

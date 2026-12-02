@@ -4,6 +4,7 @@ import * as Dialog from '@radix-ui/react-dialog';
 import { X, Search, Package, Loader2, Download, Info } from 'lucide-react';
 import { notify } from './Notifications';
 import { API_BASE } from '@/services/api';
+import { installViaCli } from '../lib/installViaCli';
 
 interface ManifestComponent {
   id: string;
@@ -73,7 +74,7 @@ export function CommunityTransformPicker({
       // upstream key (last segment). e.g. "unique_dedup__stg_customers".
       const upstreamShort = upstreamAssetKey.split('/').pop() || 'input';
       const instanceName = `${componentId}__${upstreamShort}`.replace(/[^a-zA-Z0-9_]/g, '_');
-      const res = await fetch(`${API_BASE}/templates/install-via-cli/${componentId}`, {
+      const res = await installViaCli(componentId, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({

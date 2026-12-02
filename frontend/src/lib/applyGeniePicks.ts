@@ -1,6 +1,7 @@
 import { API_BASE } from '@/services/api';
 import { useProjectStore } from '@/hooks/useProject';
 import { dbg } from '@/lib/debug';
+import { installViaCli } from '@/lib/installViaCli';
 
 export interface GeniePickLike {
   component_type: string;
@@ -191,7 +192,7 @@ export async function applyGeniePicks(
           attributes.upstream_asset_keys = pick.upstream_asset_names;
         }
       }
-      const res = await fetch(`${API_BASE}/templates/install-via-cli/${pick.component_type}`, {
+      const res = await installViaCli(pick.component_type, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({

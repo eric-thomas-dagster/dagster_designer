@@ -4,6 +4,7 @@ import { useProjectStore } from '@/hooks/useProject';
 import { notify } from './Notifications';
 import { API_BASE } from '@/services/api';
 import { PathPickerButton } from './PathPickerButton';
+import { installViaCli } from '../lib/installViaCli';
 
 // Same lenient substring check used by DocumentExtractionWizard/
 // ComponentConfigModal -- community components phrase x-dagster-io's
@@ -222,7 +223,7 @@ export function ClassificationWizard({
       // the one path that both writes the real defs.yaml AND syncs
       // project.components -- the same mechanism every other save in this
       // app (ComponentConfigModal, ClassifierConfigStep, ...) already uses.
-      const installRes = await fetch(`${API_BASE}/templates/install-via-cli/${componentId}`, {
+      const installRes = await installViaCli(componentId, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ project_id: currentProject.id, config: {}, template_only: true }),
@@ -258,7 +259,7 @@ export function ClassificationWizard({
     if (!currentProject || !selectedSource || installingId) return;
     setInstallingId(opt.id);
     try {
-      const res = await fetch(`${API_BASE}/templates/install-via-cli/${opt.id}`, {
+      const res = await installViaCli(opt.id, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ project_id: currentProject.id, config: {}, template_only: true }),

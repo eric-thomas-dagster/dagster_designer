@@ -1,7 +1,6 @@
 import { useState } from 'react';
 import { Sparkles, FileText, BrainCircuit, Search, ShieldCheck, Film, Mic, Loader2, Wand2 } from 'lucide-react';
 import { useProjectStore } from '@/hooks/useProject';
-import { API_BASE } from '@/services/api';
 import { notify } from './Notifications';
 import { AgentPipelineBuilder } from './AgentPipelineBuilder';
 import { DocumentExtractionWizard } from './DocumentExtractionWizard';
@@ -26,6 +25,7 @@ import { JoinConfigStep } from './JoinConfigStep';
 import { DataPreviewModal } from './DataPreviewModal';
 import { ComponentConfigModal } from './ComponentConfigModal';
 import { extractComponentId } from '@/lib/componentId';
+import { installViaCli } from '../lib/installViaCli';
 
 interface HubCard {
   id: string;
@@ -143,7 +143,7 @@ export function AiMlHub() {
     if (!currentProject || installingRag) return;
     setInstallingRag(true);
     try {
-      const res = await fetch(`${API_BASE}/templates/install-via-cli/context_engineering_pipeline`, {
+      const res = await installViaCli('context_engineering_pipeline', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ project_id: currentProject.id, config: {}, template_only: true }),

@@ -251,6 +251,9 @@ class InstallComponentRequest(BaseModel):
     # heuristic covers this too, but the flag is unambiguous and future-proof
     # against callers that pass attributes={} for other reasons.
     template_only: bool = False
+    # Set by the UI after the user agrees to upgrade a deliberately pinned dagster-community-components so a component
+    # newer than the pin can be used (without it, such an install is refused with a 409 -- see ensure_package_provides).
+    upgrade_package: bool = False
 
 
 def validate_component_config(component_dir: Path, attributes: dict) -> tuple[dict, list[str]]:
@@ -1338,8 +1341,15 @@ async def _install_component_via_cli_locked(
                 missing_system_deps = [f for f in brew_formulas if _sh2.which(f) is None]
             except Exception as e:
                 print(f"[CLI Install] Warning: could not check system dependencies: {e}")
-            from ..services.component_dependencies import ensure_dependencies as _ensure_deps
+            from ..services.component_dependencies import ensure_dependencies as _ensure_deps, ensure_package_provides as _ensure_pkg
             async with _install_lock_for(request.project_id):
+                if as_package:
+                    _up = await asyncio.to_thread(
+                        _ensure_pkg, project_dir, component_id,
+                        install_mode=install_mode, allow_pinned_upgrade=request.upgrade_package,
+                    )
+                    if _up["blocked"]:
+                        raise HTTPException(status_code=409, detail={"code": "component_requires_package_upgrade", "message": _up["blocked"]})
                 skip_deps = await asyncio.to_thread(_ensure_deps, project_dir, {component_id})
             return {
                 "success": True,
@@ -1423,6 +1433,20 @@ async def _install_component_via_cli_locked(
     # system deps) doesn't needlessly queue behind another install.
     dep_result: dict | None = None
     async with _install_lock_for(request.project_id):
+        # Before the CLI writes anything: refuse (409) if the project is deliberately pinned to a package version that
+        # lacks this component, rather than leave a stub referencing a class that can't load.
+        from ..services.component_dependencies import ensure_package_provides
+        if as_package:
+            up = await asyncio.to_thread(
+                ensure_package_provides, project_dir, component_id,
+                install_mode=install_mode, allow_pinned_upgrade=request.upgrade_package,
+            )
+            if up["blocked"]:
+                raise HTTPException(status_code=409, detail={"code": "component_requires_package_upgrade", "message": up["blocked"]})
+            if up["upgraded"]:
+                print(f"[CLI Install] Upgraded dagster-community-components: {component_id} wasn't in the project's version")
+            if up["failed"]:
+                print(f"[CLI Install] Warning: could not upgrade dagster-community-components: {up['failed']}")
         result = await asyncio.to_thread(_run, False)
         stdout = result.stdout or ""
         stderr = result.stderr or ""

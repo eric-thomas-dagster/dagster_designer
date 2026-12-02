@@ -16,6 +16,7 @@ import { DOCUMENT_EXTRACTOR_FAMILY } from '@/lib/documentExtractorFamily';
 import { extractComponentId } from '@/lib/componentId';
 import { isFieldVisible as isFieldVisibleRule, labelFor as labelForRule } from '@/lib/fieldVisibility';
 import { dbg } from '@/lib/debug';
+import { installViaCli } from '../lib/installViaCli';
 
 // `x-dagster-io` type fields (inputs.type, outputs.type, accepts[]) are
 // freeform strings community component authors write by hand, not a
@@ -361,7 +362,7 @@ export function ComponentConfigModal({
         setCreatingResourceType(existing.component_type);
         return;
       }
-      const response = await fetch(`${API_BASE}/templates/install-via-cli/${templateId}`, {
+      const response = await installViaCli(templateId, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ project_id: currentProject.id, config: {}, template_only: true }),

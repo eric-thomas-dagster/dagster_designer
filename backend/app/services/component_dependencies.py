@@ -100,6 +100,64 @@ def install_requirements(project_dir: Path, requirements: list[str], timeout: in
     return True, ""
 
 
+def package_provides(project_dir: Path, component_id: str) -> bool | None:
+    """Does the project's installed dagster-community-components package ship `component_id`?
+    None when it can't tell (no venv / package / readable registry) -- never block on that."""
+    reg = load_registry(project_dir)
+    if not reg:
+        return None
+    return any(path.split("/")[-2:-1] == [component_id] for path in reg.values())
+
+
+def package_pin(project_dir: Path) -> str | None:
+    """The version specifier the project's pyproject.toml puts on dagster-community-components (e.g. '==0.10.120',
+    '<0.11'), or None if it's listed bare / not listed (the uv.lock then holds whatever was current when it was made,
+    which isn't a choice anyone made)."""
+    import re
+    try:
+        text = (project_dir / "pyproject.toml").read_text()
+    except OSError:
+        return None
+    m = re.search(r"""["']dagster[-_]community[-_]components(?:\[[^\]]*\])?\s*([<>=!~][^"']*)["']""", text)
+    return m.group(1).strip() if m else None
+
+
+def ensure_package_provides(project_dir: Path, component_id: str, *, install_mode: str = "as_package",
+                            allow_pinned_upgrade: bool = False) -> dict:
+    """Package-mode installs only write a `type: dagster_community_components.<X>Component` reference; the class itself
+    comes from the project's dagster-community-components. The palette's catalog is newer than that version, so a
+    freshly offered component can be missing from it (Anthropic usage ingestion vs a project on 0.10.120): the schema
+    lookup then 404s and the config form spins forever.
+
+    If the project's package lacks the component: upgrade just that package -- unless the user deliberately pinned it
+    (a version specifier in pyproject, or the vendored_pinned install mode), in which case report `blocked` with a
+    message instead, and upgrade only when the caller says the user agreed (`allow_pinned_upgrade`). Never raises.
+    Returns {"upgraded": bool, "blocked": message | None, "failed": reason | None}."""
+    out = {"upgraded": False, "blocked": None, "failed": None}
+    if package_provides(project_dir, component_id) is not False:
+        return out
+    pin = package_pin(project_dir)
+    if (install_mode == "vendored_pinned" or pin) and not allow_pinned_upgrade:
+        what = f"pinned to dagster-community-components{pin}" if pin else "set to keep component versions pinned"
+        out["blocked"] = (
+            f"'{component_id}' needs a newer dagster-community-components than this project has installed, and the "
+            f"project is {what}. Upgrade the package to use it (or pick a different component)."
+        )
+        return out
+    from .component_type_resolver import _cache
+    ok, msg = install_requirements(
+        project_dir, ["dagster-community-components", "--upgrade-package", "dagster-community-components"]
+    )
+    _cache.clear()
+    if not ok:
+        out["failed"] = msg
+    elif package_provides(project_dir, component_id) is False:
+        out["failed"] = f"the latest dagster-community-components still lacks {component_id}"
+    else:
+        out["upgraded"] = True
+    return out
+
+
 def ensure_dependencies(project_dir: Path, component_ids: set[str] | list[str]) -> dict:
     """Install whatever the given components need that the project's venv lacks. Never raises.
     Returns {"checked": [...ids], "installed": [...requirements], "failed": "reason" | None}."""
