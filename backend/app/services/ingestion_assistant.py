@@ -210,9 +210,9 @@ def pick_provider() -> tuple[str, str]:
     raise GenieError("Describe-to-fill needs an AI key. Add an Anthropic or OpenAI key under AI settings, or pick a source from the list.")
 
 
-async def _model_post(body: dict[str, Any]) -> dict[str, Any]:
-    """Send one turn to whichever provider is configured; always return Anthropic-shaped content blocks."""
-    provider, _ = pick_provider()
+async def _model_post(body: dict[str, Any], provider: str | None = None) -> dict[str, Any]:
+    """Send one turn to a provider (default: whichever key is configured); always return Anthropic-shaped content blocks."""
+    provider = provider or pick_provider()[0]
     async with httpx.AsyncClient(timeout=90.0) as client:
         if provider == "anthropic":
             headers = {"x-api-key": os.environ["ANTHROPIC_API_KEY"], "anthropic-version": "2023-06-01", "content-type": "application/json"}

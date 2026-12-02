@@ -19,7 +19,7 @@ from typing import Any, Callable
 
 import httpx
 
-from . import genie_playbooks
+from . import genie_playbooks, genie_scout
 
 MANIFEST_URL = (
     "https://raw.githubusercontent.com/eric-thomas-dagster/dagster-component-templates/"
@@ -1657,6 +1657,18 @@ async def plan(
                 filtered = [*filtered, c]
             priority_ids = {*priority_ids, c["id"]}
             schema_ids = {*schema_ids, c["id"]}
+
+    # Scout: a cheap model call over the WHOLE catalog (names only), so a capability-style ask ("mask PII columns") still
+    # surfaces the right components when the keyword prefilter above missed them. Failure just means keyword-only.
+    if scoped_ids is None:
+        by_id = {c["id"]: c for c in components}
+        scouted = await genie_scout.scout(task, components, "anthropic" if is_anthropic else "openai")
+        have = {c["id"] for c in filtered}
+        for cid in scouted:
+            if cid not in have:
+                filtered = [*filtered, by_id[cid]]
+            priority_ids = {*priority_ids, cid}
+            schema_ids = {*schema_ids, cid}
 
     # Real schemas for `schema_ids` -- a SMALLER, higher-confidence subset
     # of priority_ids (forced mentions + top 20 by actual keyword score;
