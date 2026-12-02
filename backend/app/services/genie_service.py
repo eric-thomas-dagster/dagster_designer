@@ -19,6 +19,8 @@ from typing import Any, Callable
 
 import httpx
 
+from . import genie_playbooks
+
 MANIFEST_URL = (
     "https://raw.githubusercontent.com/eric-thomas-dagster/dagster-component-templates/"
     "main/manifest.json"
@@ -1645,6 +1647,17 @@ async def plan(
     else:
         filtered, priority_ids, schema_ids = _keyword_prefilter(components, task, cap=catalog_cap)
 
+    # Playbooks (adapted from the DCC Agent): a matching one guarantees its named components are in front of the model,
+    # with real schemas, even when the keyword prefilter missed them -- and its hint goes into the prompt below.
+    playbooks = genie_playbooks.matching_playbooks(task) if scoped_ids is None else []
+    if playbooks:
+        have = {c["id"] for c in filtered}
+        for c in genie_playbooks.boosted_components(playbooks, components):
+            if c["id"] not in have:
+                filtered = [*filtered, c]
+            priority_ids = {*priority_ids, c["id"]}
+            schema_ids = {*schema_ids, c["id"]}
+
     # Real schemas for `schema_ids` -- a SMALLER, higher-confidence subset
     # of priority_ids (forced mentions + top 20 by actual keyword score;
     # see _keyword_prefilter), not all of priority_ids. Confirmed live as
@@ -1685,6 +1698,9 @@ async def plan(
         task, lines, existing_assets or [], previous_plan=previous_plan, refinement=refinement,
         claude_md=claude_md, common_fields_block=common_fields_block,
     )
+    hints = genie_playbooks.hints_block(playbooks)
+    if hints:
+        variable_suffix = variable_suffix + "\n" + hints + "\n"
 
     # Real conversation history path (see `history` param docstring above).
     # `stable_prefix` (catalog + existing_assets + CLAUDE.md) gets
@@ -2471,7 +2487,7 @@ async def plan(
         model_used=model,
         tokens_prompt=usage.get("prompt_tokens", 0),
         tokens_completion=usage.get("completion_tokens", 0),
-        notes=notes,
+        notes=[*genie_playbooks.migration_notes(task), *notes],
         clarifying_question=clarifying_question,
     )
 
