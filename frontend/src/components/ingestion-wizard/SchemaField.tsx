@@ -54,11 +54,32 @@ export function SchemaField({
   }
 
   if (field.enum?.length) {
-    const shown = value ?? field.default ?? '';
+    const shown = String(value ?? field.default ?? '');
+    // A handful of choices read best all at once; a long list stays a dropdown.
+    if (field.enum.length <= 6) {
+      const options = [...(required ? [] : ['']), ...field.enum];
+      return (
+        <FieldShell label={label} required={required} description={description}>
+          <div className="flex flex-wrap gap-2" role="radiogroup" aria-label={label}>
+            {options.map((o) => (
+              <button
+                key={o || 'none'}
+                type="button"
+                role="radio"
+                aria-checked={shown === o}
+                onClick={() => onChange(o || undefined)}
+                className={`rounded-full border px-3.5 py-1.5 text-sm ${shown === o ? 'border-blue-500 bg-blue-50 font-medium text-blue-700' : 'border-gray-300 text-gray-700 hover:border-gray-400'}`}
+              >
+                {o || 'None'}
+              </button>
+            ))}
+          </div>
+        </FieldShell>
+      );
+    }
     return (
       <FieldShell label={label} required={required} description={description}>
-        <select className={inputClass} value={String(shown)} onChange={(e) => onChange(e.target.value || undefined)}>
-          {/* A required choice with no default starts unset, so picking it is a real decision. */}
+        <select className={inputClass} value={shown} onChange={(e) => onChange(e.target.value || undefined)}>
           {(!required || shown === '') && <option value="">{required ? 'Choose…' : '—'}</option>}
           {field.enum.map((o) => <option key={o} value={o}>{o}</option>)}
         </select>
