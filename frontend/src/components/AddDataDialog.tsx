@@ -10,6 +10,7 @@ import { notify } from './Notifications';
 import { API_BASE, designerLocApi, authoredApi, projectsApi, SANDBOX_LOCATION_NAME } from '@/services/api';
 import type { ConfigureAuthoringPayload } from './AddComponentModal';
 import { installViaCli } from '../lib/installViaCli';
+import { dropSuperseded } from '../lib/ingestionCatalog';
 
 interface ManifestComponent {
   id: string;
@@ -244,7 +245,7 @@ export function AddDataDialog({ open, onOpenChange, onSourcePicked, onCloudSourc
 
   const dataComponents = useMemo(() => {
     const all = manifest?.components ?? [];
-    return all.filter((c) => DATA_CATEGORIES.has((c.category || '').toLowerCase()));
+    return dropSuperseded(all.filter((c) => DATA_CATEGORIES.has((c.category || '').toLowerCase())));
   }, [manifest]);
 
   const q = query.trim().toLowerCase();
