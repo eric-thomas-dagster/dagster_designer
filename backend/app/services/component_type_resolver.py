@@ -63,3 +63,21 @@ def resolve_component_type(project_dir: Path, component_id: str, type_str: str) 
     if len(by_case) == 1:
         return PREFIX + by_case[0]
     return type_str
+
+
+def package_schema_json(project_dir: Path, component_type: str) -> dict | None:
+    """The `schema.json` a community component ships inside the project's installed dagster_community_components package
+    (`assets/<category>/<id>/schema.json`), or None. In package mode (the default) nothing is vendored into the project,
+    so this is the only place the catalog's labels, enums, destination lists and field rules live."""
+    import json
+    if not isinstance(component_type, str) or not component_type.startswith(PREFIX):
+        return None
+    registry_file = _registry_file(project_dir)
+    rel = load_registry(project_dir).get(component_type[len(PREFIX):])
+    if registry_file is None or not rel:
+        return None
+    schema_file = registry_file.parent / Path(rel).parent / "schema.json"
+    try:
+        return json.loads(schema_file.read_text())
+    except (OSError, ValueError):
+        return None

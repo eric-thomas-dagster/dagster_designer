@@ -119,31 +119,37 @@ describe('validation helpers', () => {
   });
 });
 
-import { applyOverrides, componentIdFromType } from './ingestionOverrides';
+import { componentIdFromType } from './ingestionSources';
 import { isVisible, isRequired, missingRequiredNames, splitConnectFields } from './ingestionWizard';
 
-const sftpRaw: ComponentSchemaShape = {
+// SFTP's schema as shipped in dagster-community-components 0.10.202: the rules live in schema.json.
+const sftp: ComponentSchemaShape = {
   required: ['asset_name', 'remote_path', 'table_name'],
   properties: {
-    asset_name: { type: 'string' }, host: { type: 'string' }, port: { type: 'integer' },
-    username_env_var: { type: 'string' }, password_env_var: { type: 'string' }, private_key_env_var: { type: 'string' },
-    resource_key: { type: 'string' }, known_hosts_path: { type: 'string' }, remote_path: { type: 'string' },
-    file_pattern: { type: 'string' }, table_name: { type: 'string' },
-    dedup_mode: { type: 'string', enum: ['skip_if_loaded', 'replace_file', 'none'] },
-    on_success: { type: 'string', enum: ['leave', 'archive', 'delete'] }, archive_path: { type: 'string' },
-    on_failure: { type: 'string', enum: ['leave', 'quarantine'] }, quarantine_path: { type: 'string' },
-    minimum_interval_seconds: { type: 'integer' },
+    asset_name: { type: 'string' },
+    host: { type: 'string', 'x-dagster-required-unless': ['resource_key'] },
+    port: { type: 'integer', default: 22 },
+    username_env_var: { type: 'string', label: 'Username variable', 'x-dagster-required-unless': ['resource_key'] },
+    password_env_var: { type: 'string', 'x-dagster-required-unless': ['private_key_env_var', 'resource_key'] },
+    private_key_env_var: { type: 'string', 'x-dagster-required-unless': ['password_env_var', 'resource_key'] },
+    resource_key: { type: 'string', label: 'Saved connection', 'x-dagster-resource-type': ['SFTPResource'] },
+    known_hosts_path: { type: 'string' },
+    remote_path: { type: 'string', label: 'Folder' },
+    file_pattern: { type: 'string', default: '*' },
+    table_name: { type: 'string' },
+    dedup_mode: { type: 'string', required: true, enum: ['skip_if_loaded', 'replace_file', 'none'] },
+    on_success: { type: 'string', enum: ['leave', 'archive', 'delete'], default: 'leave' },
+    archive_path: { type: 'string', required: true, 'x-dagster-visible-when': { field: 'on_success', values: ['archive'] } },
+    on_failure: { type: 'string', enum: ['leave', 'quarantine'], default: 'leave' },
+    quarantine_path: { type: 'string', required: true, 'x-dagster-visible-when': { field: 'on_failure', values: ['quarantine'] } },
+    minimum_interval_seconds: { type: 'integer', default: 300 },
   },
 };
-const sftp: ComponentSchemaShape = { ...sftpRaw, properties: applyOverrides('sftp_ingestion', sftpRaw.properties!) };
 
-describe('overrides', () => {
-  it('maps a component type to its id and relabels fields', () => {
+describe('componentIdFromType', () => {
+  it('maps a component type to its id', () => {
     expect(componentIdFromType('dagster_community_components.SftpIngestionComponent')).toBe('sftp_ingestion');
     expect(componentIdFromType('dagster_community_components.S3IngestionComponent')).toBe('s3_ingestion');
-    expect(sftp.properties!.remote_path.label).toBe('Folder');
-    expect(sftp.properties!.username_env_var.label).toBe('Username variable');
-    expect(applyOverrides('unknown_ingestion', sftpRaw.properties!)).toBe(sftpRaw.properties);
   });
 });
 
@@ -206,5 +212,43 @@ describe('saved connections', () => {
     expect(a.host).toBeUndefined();
     expect(a.username_env_var).toBeUndefined();
     expect(missingRequiredNames(sftp, { asset_name: 'x', resource_key: 'partner_sftp', remote_path: '/in', table_name: 't', dedup_mode: 'none' })).toEqual([]);
+  });
+});
+
+import { newSecret, secretToConfig, envTemplateName } from './ingestionWizard';
+
+describe('secret fields: variable or value', () => {
+  const sf: ComponentSchemaShape = {
+    required: ['asset_name'],
+    properties: {
+      asset_name: { type: 'string' }, username: { type: 'string', 'x-dagster-required-unless': ['resource_key'] },
+      password: { type: 'string', 'ui:widget': 'password', 'x-dagster-required-unless': ['resource_key'] },
+      security_token: { type: 'string', 'ui:widget': 'password', 'x-dagster-required-unless': ['resource_key'] },
+      resource_key: { type: 'string', 'x-dagster-required-unless': ['username', 'password', 'security_token'] },
+    },
+  };
+  it('suggests a variable name and defaults to the variable choice', () => {
+    expect(newSecret('password', 'salesforce_ingestion')).toMatchObject({ mode: 'env', envName: 'SALESFORCE_PASSWORD' });
+    expect(newSecret('security_token', 'salesforce_ingestion').envName).toBe('SALESFORCE_SECURITY_TOKEN');
+  });
+  it('writes a variable as a template and a typed value as text', () => {
+    expect(secretToConfig({ ...newSecret('password', 'salesforce_ingestion') })).toBe('{{ env.SALESFORCE_PASSWORD }}');
+    expect(secretToConfig({ ...newSecret('password', 's'), mode: 'value', value: 'hunter2' })).toBe('hunter2');
+    expect(secretToConfig({ ...newSecret('password', 's'), envName: '' })).toBeUndefined();
+    expect(envTemplateName('{{ env.X_1 }}')).toBe('X_1');
+    expect(envTemplateName('plain')).toBeNull();
+  });
+  it('builds attributes from secrets, lists their variables, and flags an empty one as missing', () => {
+    const v = { username: 'me@x.com', password: newSecret('password', 'salesforce_ingestion'), security_token: { ...newSecret('security_token', 'salesforce_ingestion'), mode: 'value' as const, value: 'tok' } };
+    const a = buildAttributes(sf, { ...base(), assetName: 'sf', values: v });
+    expect(a).toMatchObject({ username: 'me@x.com', password: '{{ env.SALESFORCE_PASSWORD }}', security_token: 'tok' });
+    expect(referencedEnvVars(sf, a)).toEqual(['SALESFORCE_PASSWORD']);
+    const empty = buildAttributes(sf, { ...base(), assetName: 'sf', values: { username: 'u', password: { ...newSecret('password', 's'), envName: '' } } });
+    expect(missingRequiredNames(sf, empty)).toEqual(['password', 'security_token']);
+  });
+  it('a saved connection replaces the credentials', () => {
+    const a = buildAttributes(sf, { ...base(), assetName: 'sf', values: { resource_key: 'sf_conn', username: 'u', password: newSecret('password', 'salesforce_ingestion') } });
+    expect(a.password).toBeUndefined();
+    expect(missingRequiredNames(sf, a)).toEqual([]);
   });
 });

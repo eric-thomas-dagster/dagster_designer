@@ -1,7 +1,7 @@
 import { useState } from 'react';
 import { EnvVarPicker } from './EnvVarPicker';
 import {
-  compatibleResources, isResourceField, type ProjectResource,
+  compatibleResources, isResourceField, isSecretValue, newSecret, type ProjectResource, type SecretValue,
   envVarCounterpart, isEnvVarNameField, isSecretValueField, labelFor, suggestEnvName, type FieldSchema,
 } from '@/lib/ingestionWizard';
 
@@ -157,19 +157,13 @@ export function SchemaField({
   }
 
   if (isSecretValueField(name, field)) {
-    const counterpart = envVarCounterpart(name, allProps);
-    if (counterpart) return null; // the *_env_var field is shown instead
+    if (envVarCounterpart(name, allProps)) return null; // the *_env_var field is shown instead
     return (
-      <FieldShell label={label} required={required} description={description}>
-        <input
-          type="password"
-          autoComplete="off"
-          className={inputClass}
-          value={typeof value === 'string' ? value : ''}
-          onChange={(e) => onChange(e.target.value)}
-        />
-        <p className="mt-1 text-xs text-amber-700">This value is written into the component's YAML. Prefer a resource or an env-var field if the component offers one.</p>
-      </FieldShell>
+      <SecretField
+        label={label} required={required} description={description}
+        value={isSecretValue(value) ? value : newSecret(name, sourceName)}
+        onChange={onChange} projectId={projectId} suggestion={suggestEnvName(name, sourceName)} canCreateEnv={canCreateEnv}
+      />
     );
   }
 
@@ -231,6 +225,41 @@ function JsonField({
         }}
       />
       {error && <p className="mt-1 text-xs text-amber-700">{error}</p>}
+    </FieldShell>
+  );
+}
+
+/** A credential: by default a variable read at run time, so the secret never lands in the configuration. */
+function SecretField({
+  label, required, description, value, onChange, projectId, suggestion, canCreateEnv,
+}: {
+  label: string; required?: boolean; description?: string; value: SecretValue; onChange: (v: SecretValue) => void;
+  projectId: string; suggestion: string; canCreateEnv: boolean;
+}) {
+  const choices: Array<[SecretValue['mode'], string, string]> = [
+    ['env', 'Environment variable', 'recommended'],
+    ['value', 'Enter the value', 'stored in the configuration as text'],
+  ];
+  return (
+    <FieldShell label={label} required={required} description={description}>
+      <div className="space-y-2">
+        <div className="flex flex-col gap-1.5 text-sm">
+          {choices.map(([mode, text, hint]) => (
+            <label key={mode} className="flex cursor-pointer items-baseline gap-2">
+              <input type="radio" checked={value.mode === mode} onChange={() => onChange({ ...value, mode })} />
+              <span>{text} <span className="text-xs text-gray-500">· {hint}</span></span>
+            </label>
+          ))}
+        </div>
+        {value.mode === 'env' ? (
+          <EnvVarPicker projectId={projectId} value={value.envName} onChange={(envName) => onChange({ ...value, envName })} suggestion={suggestion} canCreate={canCreateEnv} />
+        ) : (
+          <>
+            <input type="password" autoComplete="off" className={inputClass} value={value.value} onChange={(e) => onChange({ ...value, value: e.target.value })} />
+            <p className="text-xs text-amber-700">This value is written into the component's YAML (and any pull request). Use an environment variable to keep it out.</p>
+          </>
+        )}
+      </div>
     </FieldShell>
   );
 }

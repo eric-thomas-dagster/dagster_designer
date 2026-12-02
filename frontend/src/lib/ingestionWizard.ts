@@ -173,6 +173,25 @@ export function partitionProblem(p: PartitionChoice): string | null {
   return null;
 }
 
+// ── Secret values: an env var reference or a typed value ────────────────────────────────────────────────────
+/** What a credential field holds while editing: a variable to read at run time (recommended) or the value itself. */
+export type SecretValue = { __secret: true; mode: 'env' | 'value'; envName: string; value: string };
+export const isSecretValue = (v: unknown): v is SecretValue =>
+  typeof v === 'object' && v !== null && (v as SecretValue).__secret === true;
+export const newSecret = (fieldName: string, sourceName: string): SecretValue =>
+  ({ __secret: true, mode: 'env', envName: suggestEnvName(fieldName, sourceName), value: '' });
+
+/** How a variable is referenced inside a component's YAML (Dagster's own template syntax; None when unset). */
+export const envTemplate = (name: string) => `{{ env.${name} }}`;
+const ENV_TEMPLATE = /^\{\{\s*env\.([A-Za-z_][A-Za-z0-9_]*)\s*\}\}$/;
+export const envTemplateName = (text: string): string | null => ENV_TEMPLATE.exec(text.trim())?.[1] ?? null;
+
+/** The value a secret writes: the template for a variable, the text for a typed value, nothing when empty. */
+export function secretToConfig(s: SecretValue): string | undefined {
+  if (s.mode === 'env') return s.envName.trim() ? envTemplate(s.envName.trim()) : undefined;
+  return s.value.trim() ? s.value : undefined;
+}
+
 // ── Final attributes ─────────────────────────────────────────────────────────────────────────────────────────
 export type WizardState = {
   assetName: string;
@@ -200,7 +219,8 @@ export function buildAttributes(schema: ComponentSchemaShape, state: WizardState
   const props = schema.properties ?? {};
   const attrs: Record<string, unknown> = { asset_name: state.assetName };
 
-  for (const [name, value] of Object.entries(state.values)) {
+  for (const [name, raw] of Object.entries(state.values)) {
+    const value = isSecretValue(raw) ? secretToConfig(raw) : raw;
     if (!props[name] || isBlank(value)) continue;
     if (value === props[name].default) continue;
     attrs[name] = value;
@@ -250,6 +270,10 @@ export function referencedEnvVars(schema: ComponentSchemaShape, attrs: Record<st
   for (const [name, value] of Object.entries(attrs)) {
     if (typeof value !== 'string' || !value) continue;
     if (isEnvVarNameField(name, props[name]) || name === 'destination_credentials_env_var') names.add(value);
+    else {
+      const fromTemplate = envTemplateName(value);
+      if (fromTemplate) names.add(fromTemplate);
+    }
   }
   return [...names];
 }
@@ -257,6 +281,7 @@ export function referencedEnvVars(schema: ComponentSchemaShape, attrs: Record<st
 // ── Rules: visibility, required-unless, and what counts as "up front" ───────────────────────────────────────
 type Rules = {
   required?: boolean;
+  'x-dagster-schema-required'?: boolean;
   'x-dagster-required-unless'?: string[];
   'x-dagster-visible-when'?: { field: string; values: string[] };
 };
@@ -280,7 +305,7 @@ export function isVisible(props: Record<string, FieldSchema>, attrs: Record<stri
 /** Required outright (schema `required` list or the field's own flag), or required unless an alternative is set. */
 export function isRequired(schema: ComponentSchemaShape, attrs: Record<string, unknown>, name: string): boolean {
   const props = schema.properties ?? {};
-  if ((schema.required ?? []).includes(name) || rulesOf(props[name]).required === true) return true;
+  if ((schema.required ?? []).includes(name) || rulesOf(props[name]).required === true || rulesOf(props[name])['x-dagster-schema-required'] === true) return true;
   const unless = rulesOf(props[name])['x-dagster-required-unless'];
   return !!unless && !unless.some((k) => hasValue(attrs[k]));
 }

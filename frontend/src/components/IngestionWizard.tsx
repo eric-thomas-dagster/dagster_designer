@@ -8,11 +8,11 @@ import { CreateEnvVarForm, EnvVarPicker, useProjectEnvVars } from './ingestion-w
 import { FieldShell, SchemaField } from './ingestion-wizard/SchemaField';
 import { Collapsible, Row, WizardShell } from './ingestion-wizard/WizardShell';
 import { ATHENA_DESTINATIONS, BUCKET_DESTINATIONS, DEFAULT_DESTINATION_RULE, DESTINATION_ENUM, DESTINATION_LABELS } from '@/lib/ingestionDestinations';
-import { FILE_SOURCES, applyOverrides, componentIdFromType } from '@/lib/ingestionOverrides';
+import { FILE_SOURCES, componentIdFromType } from '@/lib/ingestionSources';
 import {
   PARTITION_KINDS, NO_PARTITIONS, assembleDestinationUrl, buildAttributes, defaultAssetName, envVarCounterpart,
   fieldsReplacedBy, groupFields, isRequired, isResourceField, projectResources, isSecretValueField, isTimePartition, isVisible, labelFor, missingDestinationFields, missingRequiredNames, partitionProblem, splitConnectFields,
-  referencedEnvVars, sanitizeAssetName, suggestEnvName, type ComponentSchemaShape, type DestinationOption,
+  newSecret, referencedEnvVars, sanitizeAssetName, suggestEnvName, type ComponentSchemaShape, type DestinationOption,
   type FieldSchema, type WizardState,
 } from '@/lib/ingestionWizard';
 
@@ -35,11 +35,8 @@ export function IngestionWizard({ componentType, onClose, onSave, onUseFullForm 
   const isCloud = !!(currentProject as any)?.is_dagster_plus;
   const { data: loaded, isLoading, isError } = useComponent(componentType, projectId);
   const componentId = componentIdFromType(componentType);
-  // The served schema with this source's corrections (labels, required-unless, conditional fields, defaults) applied.
-  const schema = useMemo<ComponentSchemaShape>(() => {
-    const raw = (loaded?.schema ?? {}) as ComponentSchemaShape;
-    return { ...raw, properties: applyOverrides(componentId, (raw.properties ?? {}) as Record<string, FieldSchema>) };
-  }, [loaded, componentId]);
+  // The served schema: field rules (required-unless, conditional fields, saved-connection types) come from schema.json.
+  const schema = (loaded?.schema ?? {}) as ComponentSchemaShape;
   const props = (schema.properties ?? {}) as Record<string, FieldSchema>;
   const groups = useMemo(() => groupFields(schema), [schema]);
   const sourceName = componentType.slice(componentType.lastIndexOf('.') + 1).replace(/Component$/, '').replace(/([a-z0-9])([A-Z])/g, '$1_$2').toLowerCase();
@@ -63,6 +60,16 @@ export function IngestionWizard({ componentType, onClose, onSave, onUseFullForm 
   const setValue = (name: string, value: unknown) => setState((s) => ({ ...s, values: { ...s.values, [name]: value } }));
   const setDest = (patch: Partial<WizardState['destination']>) => setState((s) => ({ ...s, destination: { ...s.destination, ...patch } }));
 
+  // Credentials the source needs start on the recommended choice, a variable with a suggested name.
+  const [seeded, setSeeded] = useState(false);
+  if (loaded && !seeded) {
+    const seed: Record<string, unknown> = {};
+    for (const n of Object.keys(props)) {
+      if (isSecretValueField(n, props[n]) && !envVarCounterpart(n, props) && isRequired(schema, {}, n)) seed[n] = newSecret(n, sourceName);
+    }
+    setSeeded(true);
+    if (Object.keys(seed).length) setState((s) => ({ ...s, values: { ...seed, ...s.values } }));
+  }
   const attributes = useMemo(() => buildAttributes(schema, state), [schema, state]);
   const envNames = useMemo(() => referencedEnvVars(schema, attributes), [schema, attributes]);
   const { data: envVars } = useProjectEnvVars(projectId);

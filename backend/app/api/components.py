@@ -127,7 +127,9 @@ def _find_installed_schema_json(project, component_type: str) -> dict | None:
     elif (src := project_dir / "src" / directory_name / "components").exists():
         components_dir = src
     if not components_dir:
-        return None
+        # Package mode: nothing is vendored into the project, but the installed package ships the same schema.json.
+        from ..services.component_type_resolver import package_schema_json
+        return package_schema_json(project_dir, component_type)
 
     parts = component_type.split(".")
     component_id: str | None = None
@@ -147,7 +149,8 @@ def _find_installed_schema_json(project, component_type: str) -> dict | None:
             continue
         if component_id or data.get("component_type") == component_type:
             return data
-    return None
+    from ..services.component_type_resolver import package_schema_json
+    return package_schema_json(project_dir, component_type)
 
 
 async def _get_component_schema_via_dg(project, component_type: str) -> "ComponentSchema | None":
@@ -269,9 +272,14 @@ async def _get_component_schema_via_dg(project, component_type: str) -> "Compone
                         field_schema["x-dagster-group"] = json_field["x-dagster-group"]
                     # Field rules (required-unless, conditional visibility, which resource types a saved-connection
                     # field accepts) -- schema.json-only as well; the ingestion wizard enforces them.
-                    for rule_key in ("x-dagster-required-unless", "x-dagster-visible-when", "x-dagster-resource-type"):
+                    for rule_key in ("x-dagster-required-unless", "x-dagster-visible-when", "x-dagster-resource-type", "x-dagster-label-by"):
                         if rule_key not in field_schema and rule_key in json_field:
                             field_schema[rule_key] = json_field[rule_key]
+                    # schema.json's own per-field `required: true`, kept apart from the standard JSON-schema `required`
+                    # list (which would make the full form demand a conditionally-visible field such as an archive
+                    # folder). Only the ingestion wizard reads this one.
+                    if json_field.get("required") is True:
+                        field_schema["x-dagster-schema-required"] = True
                     # Same reasoning, for the structured per-destination
                     # credential-field UI (trigger_field/options/template) --
                     # also schema.json-only, never derivable from a plain
