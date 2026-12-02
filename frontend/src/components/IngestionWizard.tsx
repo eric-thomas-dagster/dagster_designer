@@ -1,12 +1,12 @@
 import { useMemo, useState } from 'react';
-import * as Dialog from '@radix-ui/react-dialog';
 import yaml from 'js-yaml';
-import { AlertTriangle, ArrowLeft, ArrowRight, Check, ChevronDown, ChevronRight, Loader2, X } from 'lucide-react';
+import { AlertTriangle, Check } from 'lucide-react';
 import { useComponent } from '@/hooks/useComponentRegistry';
 import { useProjectStore } from '@/hooks/useProject';
 import type { ComponentInstance } from '@/types';
 import { CreateEnvVarForm, EnvVarPicker, useProjectEnvVars } from './ingestion-wizard/EnvVarPicker';
 import { FieldShell, SchemaField } from './ingestion-wizard/SchemaField';
+import { Collapsible, Row, WizardShell } from './ingestion-wizard/WizardShell';
 import { ATHENA_DESTINATIONS, BUCKET_DESTINATIONS, DEFAULT_DESTINATION_RULE, DESTINATION_ENUM, DESTINATION_LABELS } from '@/lib/ingestionDestinations';
 import { FILE_SOURCES, applyOverrides, componentIdFromType } from '@/lib/ingestionOverrides';
 import {
@@ -344,102 +344,26 @@ export function IngestionWizard({ componentType, onClose, onSave, onUseFullForm 
   );
 
   const body: Record<StepId, React.ReactNode> = { connect: connectStep, destination: destinationStep, partitions: partitionsStep, review: reviewStep };
-  const last = stepIndex === steps.length - 1;
 
   return (
-    <Dialog.Root open onOpenChange={(o) => !o && onClose()}>
-      <Dialog.Portal>
-        <Dialog.Overlay className="fixed inset-0 z-50 bg-black/50" />
-        <Dialog.Content className="fixed left-1/2 top-1/2 z-50 flex h-[85vh] max-h-[760px] w-[760px] max-w-[95vw] -translate-x-1/2 -translate-y-1/2 flex-col rounded-lg bg-white shadow-xl">
-          <div className="flex items-start justify-between border-b border-gray-200 px-6 py-4">
-            <div>
-              <Dialog.Title className="text-lg font-semibold text-gray-900">
-                Add {loaded?.name?.replace(/Component$/, '').replace(/([a-z0-9])([A-Z])/g, '$1 $2') ?? 'ingestion'}
-              </Dialog.Title>
-              <Dialog.Description className="mt-0.5 text-sm text-gray-500">
-                {typeof loaded?.description === 'string' && loaded.description !== 'None' ? loaded.description.split('\n')[0] : 'Set up where the data comes from and where it goes.'}
-              </Dialog.Description>
-            </div>
-            <Dialog.Close asChild>
-              <button className="rounded-lg p-2 hover:bg-gray-100" aria-label="Close"><X className="h-5 w-5 text-gray-500" /></button>
-            </Dialog.Close>
-          </div>
-
-          <ol className="flex items-center gap-2 border-b border-gray-100 px-6 py-3 text-sm">
-            {steps.map((id, i) => (
-              <li key={id} className="flex items-center gap-2">
-                <button
-                  type="button"
-                  disabled={i > stepIndex}
-                  onClick={() => setStepIndex(i)}
-                  className={`flex items-center gap-1.5 ${i === stepIndex ? 'font-semibold text-blue-700' : i < stepIndex ? 'text-gray-700 hover:underline' : 'text-gray-400'}`}
-                >
-                  <span className={`flex h-5 w-5 items-center justify-center rounded-full text-xs ${i < stepIndex ? 'bg-emerald-500 text-white' : i === stepIndex ? 'bg-blue-600 text-white' : 'bg-gray-200 text-gray-600'}`}>
-                    {i < stepIndex ? <Check className="h-3 w-3" /> : i + 1}
-                  </span>
-                  {STEP_LABEL[id]}
-                </button>
-                {i < steps.length - 1 && <ChevronRight className="h-4 w-4 text-gray-300" />}
-              </li>
-            ))}
-          </ol>
-
-          <div className="flex-1 overflow-y-auto px-6 py-5">
-            {isLoading ? (
-              <div className="flex h-full items-center justify-center gap-2 text-sm text-gray-500"><Loader2 className="h-4 w-4 animate-spin" /> Loading the source's settings…</div>
-            ) : isError || !loaded ? (
-              <div className="space-y-3 text-sm text-gray-700">
-                <p>Couldn't load this source's settings, so the guided setup isn't available.</p>
-                <button className="text-blue-600 hover:underline" onClick={() => onUseFullForm(componentType)}>Open the full configuration form instead</button>
-              </div>
-            ) : body[current]}
-          </div>
-
-          <div className="flex items-center justify-between border-t border-gray-200 px-6 py-3">
-            <button type="button" className="text-xs text-gray-500 hover:underline" onClick={() => onUseFullForm(componentType)}>
-              Use the full form
-            </button>
-            <div className="flex items-center gap-3">
-              {problem && <span className="max-w-[320px] truncate text-xs text-amber-700" title={problem}>{problem}</span>}
-              {stepIndex > 0 && (
-                <button type="button" onClick={() => setStepIndex(stepIndex - 1)} className="inline-flex items-center gap-1 rounded-md border border-gray-300 px-3 py-2 text-sm hover:bg-gray-50">
-                  <ArrowLeft className="h-4 w-4" /> Back
-                </button>
-              )}
-              {last ? (
-                <button type="button" disabled={!!problem || saving} onClick={save} className="inline-flex items-center gap-1.5 rounded-md bg-blue-600 px-4 py-2 text-sm font-medium text-white disabled:opacity-50">
-                  {saving && <Loader2 className="h-4 w-4 animate-spin" />} Add ingestion
-                </button>
-              ) : (
-                <button type="button" disabled={!!problem || isLoading || !loaded} onClick={() => setStepIndex(stepIndex + 1)} className="inline-flex items-center gap-1 rounded-md bg-blue-600 px-4 py-2 text-sm font-medium text-white disabled:opacity-50">
-                  Next <ArrowRight className="h-4 w-4" />
-                </button>
-              )}
-            </div>
-          </div>
-        </Dialog.Content>
-      </Dialog.Portal>
-    </Dialog.Root>
-  );
-}
-
-function Row({ label, children }: { label: string; children: React.ReactNode }) {
-  return (
-    <div className="flex gap-4 px-4 py-2.5">
-      <dt className="w-28 shrink-0 text-gray-500">{label}</dt>
-      <dd className="text-gray-900">{children}</dd>
-    </div>
-  );
-}
-
-function Collapsible({ open, onToggle, label, children }: { open: boolean; onToggle: () => void; label: string; children: React.ReactNode }) {
-  return (
-    <div className="rounded-md border border-gray-200">
-      <button type="button" onClick={onToggle} className="flex w-full items-center gap-1.5 px-3 py-2 text-left text-sm font-medium text-gray-700 hover:bg-gray-50">
-        {open ? <ChevronDown className="h-4 w-4" /> : <ChevronRight className="h-4 w-4" />} {label}
-      </button>
-      {open && <div className="border-t border-gray-100 p-3">{children}</div>}
-    </div>
+    <WizardShell
+      title={`Add ${loaded?.name?.replace(/Component$/, '').replace(/([a-z0-9])([A-Z])/g, '$1 $2') ?? 'ingestion'}`}
+      description={typeof loaded?.description === 'string' && loaded.description !== 'None' ? loaded.description.split('\n')[0] : 'Set up where the data comes from and where it goes.'}
+      steps={steps.map((id) => STEP_LABEL[id])}
+      stepIndex={stepIndex}
+      onStep={setStepIndex}
+      loading={isLoading}
+      loadingLabel="Loading the source's settings…"
+      failed={isError || !loaded}
+      problem={problem}
+      saving={saving}
+      finishLabel="Add ingestion"
+      onFinish={save}
+      onClose={onClose}
+      onUseFullForm={() => onUseFullForm(componentType)}
+    >
+      {body[current]}
+    </WizardShell>
   );
 }
 

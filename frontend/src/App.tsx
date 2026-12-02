@@ -9,6 +9,8 @@ import { ComponentPalette } from './components/ComponentPalette';
 import { ProjectComponentsList } from './components/ProjectComponentsList';
 import { ComponentConfigModal } from './components/ComponentConfigModal';
 import { IngestionWizard } from './components/IngestionWizard';
+import { ReplicationWizard } from './components/ReplicationWizard';
+import { isReplicationType } from './lib/replicationWizard';
 import { AgentPipelineBuilder } from './components/AgentPipelineBuilder';
 import { DocumentExtractionReview } from './components/DocumentExtractionReview';
 import { DocumentExtractorConfigStep } from './components/DocumentExtractorConfigStep';
@@ -2316,20 +2318,23 @@ function App() {
         />
       )}
 
-      {ingestionWizardType && currentProject && (
-        <IngestionWizard
-          componentType={ingestionWizardType}
-          onClose={() => setIngestionWizardType(null)}
-          onSave={async (component) => {
-            await handleSaveComponent(component);
-            setIngestionWizardType(null);
-          }}
-          onUseFullForm={(type) => {
-            setIngestionWizardType(null);
-            setAddingComponentType(type);
-          }}
-        />
-      )}
+      {ingestionWizardType && currentProject && (() => {
+        const Wizard = isReplicationType(ingestionWizardType) ? ReplicationWizard : IngestionWizard;
+        return (
+          <Wizard
+            componentType={ingestionWizardType}
+            onClose={() => setIngestionWizardType(null)}
+            onSave={async (component) => {
+              await handleSaveComponent(component);
+              setIngestionWizardType(null);
+            }}
+            onUseFullForm={(type) => {
+              setIngestionWizardType(null);
+              setAddingComponentType(type);
+            }}
+          />
+        );
+      })()}
 
       {genieEditTarget && currentProject && (
         <AgentPipelineBuilder
