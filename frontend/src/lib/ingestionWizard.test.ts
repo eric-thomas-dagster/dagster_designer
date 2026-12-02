@@ -181,3 +181,30 @@ describe('SFTP rules', () => {
     expect(a.host).toBe('h');
   });
 });
+
+import { projectResources, compatibleResources, fieldsReplacedBy } from './ingestionWizard';
+
+describe('saved connections', () => {
+  const comps = [
+    { component_type: 'dagster_community_components.SftpResourceComponent', attributes: { resource_key: 'partner_sftp' } },
+    { component_type: 'dagster_community_components.S3BucketResourceComponent', attributes: { resource_key: 'raw_bucket' } },
+    { component_type: 'dagster_community_components.SftpIngestionComponent', attributes: { asset_name: 'x' } },
+    { component_type: 'dagster_community_components.SftpResourceComponent', attributes: { resource_key: 'partner_sftp' } },
+  ];
+  it('lists resource components once each and ignores consumers', () => {
+    expect(projectResources(comps).map((r) => r.key)).toEqual(['partner_sftp', 'raw_bucket']);
+  });
+  it('filters by the declared resource type, case-insensitively', () => {
+    const rs = projectResources(comps);
+    expect(compatibleResources({ 'x-dagster-resource-type': ['SFTPResource'] }, rs).map((r) => r.key)).toEqual(['partner_sftp']);
+    expect(compatibleResources({}, rs)).toHaveLength(2);
+  });
+  it('a chosen connection replaces the host and credential fields and they are not written', () => {
+    expect(fieldsReplacedBy(sftp.properties!, 'resource_key').sort()).toEqual(['host', 'password_env_var', 'private_key_env_var', 'username_env_var']);
+    const a = buildAttributes(sftp, { ...base(), values: { resource_key: 'partner_sftp', host: 'h', username_env_var: 'U' } });
+    expect(a).toMatchObject({ resource_key: 'partner_sftp' });
+    expect(a.host).toBeUndefined();
+    expect(a.username_env_var).toBeUndefined();
+    expect(missingRequiredNames(sftp, { asset_name: 'x', resource_key: 'partner_sftp', remote_path: '/in', table_name: 't', dedup_mode: 'none' })).toEqual([]);
+  });
+});

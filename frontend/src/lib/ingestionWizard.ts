@@ -205,6 +205,10 @@ export function buildAttributes(schema: ComponentSchemaShape, state: WizardState
     if (value === props[name].default) continue;
     attrs[name] = value;
   }
+  // A chosen saved connection replaces the inline connection fields; don't write both.
+  for (const name of Object.keys(props)) {
+    if (isResourceField(name, props[name]) && attrs[name]) for (const r of fieldsReplacedBy(props, name)) delete attrs[r];
+  }
   // A conditional field that isn't showing (an archive folder when nothing is archived) is not written.
   for (const name of Object.keys(attrs)) {
     if (name !== 'asset_name' && !isVisible(props, attrs, name)) delete attrs[name];
@@ -308,7 +312,43 @@ export function splitConnectFields(
   const props = schema.properties ?? {};
   const visible = names.filter((n) => isVisible(props, attrs, n));
   const isPrimary = (n: string) =>
-    isRequired(schema, attrs, n) || isEnvVarNameField(n, props[n]) || CONNECTION_NAME.test(n) ||
+    isResourceField(n, props[n]) || isRequired(schema, attrs, n) || isEnvVarNameField(n, props[n]) || CONNECTION_NAME.test(n) ||
     !!rulesOf(props[n])['x-dagster-required-unless'];
-  return { primary: visible.filter(isPrimary), optional: visible.filter((n) => !isPrimary(n)) };
+  // A saved-connection field goes first: choosing one changes which of the others are needed.
+  const primary = visible.filter(isPrimary).sort((a, b) => Number(isResourceField(b, props[b])) - Number(isResourceField(a, props[a])));
+  return { primary, optional: visible.filter((n) => !isPrimary(n)) };
+}
+
+// ── Saved connections (resources) ────────────────────────────────────────────────────────────────────────────
+export type ProjectResource = { key: string; type: string };
+
+/** Resource components already in the project: any component that registers itself under a `resource_key`. */
+export function projectResources(components: Array<{ component_type?: string; type?: string; attributes?: Record<string, unknown> }>): ProjectResource[] {
+  const seen = new Set<string>();
+  const out: ProjectResource[] = [];
+  for (const c of components) {
+    const type = c.component_type ?? c.type ?? '';
+    const key = c.attributes?.resource_key;
+    const cls = type.slice(type.lastIndexOf('.') + 1);
+    if (typeof key !== 'string' || !key || seen.has(key) || !/resource|io.?manager/i.test(cls)) continue;
+    seen.add(key);
+    out.push({ key, type });
+  }
+  return out;
+}
+
+/** Resources a field can pick from: those of a declared type (matched as a case-insensitive substring), or all. */
+export function compatibleResources(field: FieldSchema | undefined, resources: ProjectResource[]): ProjectResource[] {
+  const wanted = (field?.['x-dagster-resource-type'] as string[] | undefined)?.map((t) => t.toLowerCase());
+  if (!wanted) return resources;
+  return resources.filter((r) => wanted.some((t) => r.type.toLowerCase().includes(t)));
+}
+
+/** True for a field that references a saved connection rather than holding a value of its own. */
+export const isResourceField = (name: string, field?: FieldSchema) =>
+  name === 'resource_key' || field?.['ui:widget'] === 'resource-picker' || field?.['x-dagster-resource-type'] !== undefined;
+
+/** Connection fields a chosen saved connection replaces (the ones that are required only when none is chosen). */
+export function fieldsReplacedBy(props: Record<string, FieldSchema>, resourceField: string): string[] {
+  return Object.keys(props).filter((n) => (rulesOf(props[n])['x-dagster-required-unless'] ?? []).includes(resourceField));
 }

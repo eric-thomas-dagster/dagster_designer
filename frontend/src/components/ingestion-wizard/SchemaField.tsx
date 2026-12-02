@@ -1,6 +1,7 @@
 import { useState } from 'react';
 import { EnvVarPicker } from './EnvVarPicker';
 import {
+  compatibleResources, isResourceField, type ProjectResource,
   envVarCounterpart, isEnvVarNameField, isSecretValueField, labelFor, suggestEnvName, type FieldSchema,
 } from '@/lib/ingestionWizard';
 
@@ -24,7 +25,7 @@ export function FieldShell({
 
 /** One schema field as the right kind of input. Credentials become an env var picker. */
 export function SchemaField({
-  name, field, value, onChange, required, projectId, sourceName, canCreateEnv, allProps,
+  name, field, value, onChange, required, projectId, sourceName, canCreateEnv, allProps, resources = [],
 }: {
   name: string;
   field: FieldSchema;
@@ -35,9 +36,43 @@ export function SchemaField({
   sourceName: string;
   canCreateEnv: boolean;
   allProps: Record<string, FieldSchema>;
+  /** Resource components already in the project, for saved-connection fields. */
+  resources?: ProjectResource[];
 }) {
   const label = labelFor(name, field);
   const description = typeof field.description === 'string' ? field.description : undefined;
+
+  if (isResourceField(name, field)) {
+    const choices = compatibleResources(field, resources);
+    // A field that names its resource type is hidden when the project has none to pick from.
+    if (!choices.length && field['x-dagster-resource-type']) return null;
+    if (!choices.length) {
+      return (
+        <FieldShell label={label} required={required} description={description}>
+          <input className={inputClass} value={typeof value === 'string' ? value : ''} onChange={(e) => onChange(e.target.value || undefined)} />
+        </FieldShell>
+      );
+    }
+    const current = typeof value === 'string' ? value : '';
+    return (
+      <FieldShell label={label} required={required} description={description ?? 'Reuse a connection already set up in this project instead of entering the details again.'}>
+        <div className="flex flex-wrap gap-2" role="radiogroup" aria-label={label}>
+          {[{ key: '', type: '' }, ...choices].map((r) => (
+            <button
+              key={r.key || 'none'}
+              type="button"
+              role="radio"
+              aria-checked={current === r.key}
+              onClick={() => onChange(r.key || undefined)}
+              className={`rounded-full border px-3.5 py-1.5 text-sm ${current === r.key ? 'border-blue-500 bg-blue-50 font-medium text-blue-700' : 'border-gray-300 text-gray-700 hover:border-gray-400'}`}
+            >
+              {r.key || 'Enter details instead'}
+            </button>
+          ))}
+        </div>
+      </FieldShell>
+    );
+  }
 
   if (isEnvVarNameField(name, field)) {
     return (

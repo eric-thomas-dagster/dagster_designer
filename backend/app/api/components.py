@@ -267,6 +267,11 @@ async def _get_component_schema_via_dg(project, component_type: str) -> "Compone
                         field_schema["label"] = json_field["label"]
                     if not field_schema.get("x-dagster-group") and json_field.get("x-dagster-group"):
                         field_schema["x-dagster-group"] = json_field["x-dagster-group"]
+                    # Field rules (required-unless, conditional visibility, which resource types a saved-connection
+                    # field accepts) -- schema.json-only as well; the ingestion wizard enforces them.
+                    for rule_key in ("x-dagster-required-unless", "x-dagster-visible-when", "x-dagster-resource-type"):
+                        if rule_key not in field_schema and rule_key in json_field:
+                            field_schema[rule_key] = json_field[rule_key]
                     # Same reasoning, for the structured per-destination
                     # credential-field UI (trigger_field/options/template) --
                     # also schema.json-only, never derivable from a plain

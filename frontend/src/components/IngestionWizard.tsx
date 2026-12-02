@@ -11,7 +11,7 @@ import { ATHENA_DESTINATIONS, BUCKET_DESTINATIONS, DEFAULT_DESTINATION_RULE, DES
 import { FILE_SOURCES, applyOverrides, componentIdFromType } from '@/lib/ingestionOverrides';
 import {
   PARTITION_KINDS, NO_PARTITIONS, assembleDestinationUrl, buildAttributes, defaultAssetName, envVarCounterpart,
-  groupFields, isRequired, isSecretValueField, isTimePartition, isVisible, labelFor, missingDestinationFields, missingRequiredNames, partitionProblem, splitConnectFields,
+  fieldsReplacedBy, groupFields, isRequired, isResourceField, projectResources, isSecretValueField, isTimePartition, isVisible, labelFor, missingDestinationFields, missingRequiredNames, partitionProblem, splitConnectFields,
   referencedEnvVars, sanitizeAssetName, suggestEnvName, type ComponentSchemaShape, type DestinationOption,
   type FieldSchema, type WizardState,
 } from '@/lib/ingestionWizard';
@@ -137,13 +137,19 @@ export function IngestionWizard({ componentType, onClose, onSave, onUseFullForm 
           sourceName={sourceName}
           canCreateEnv={!isCloud}
           allProps={props}
+          resources={resources}
         />
       );
     });
 
   // ── Steps ──────────────────────────────────────────────────────────────────────────────────────────────────
   // A raw secret field whose env-var counterpart exists is replaced by that counterpart, so it isn't listed at all.
-  const shown = groups.connect.filter((n) => !(isSecretValueField(n, props[n]) && envVarCounterpart(n, props)));
+  const resources = useMemo(() => projectResources((currentProject?.components ?? []) as any[]), [currentProject]);
+  // With a saved connection chosen, the host / credential fields it replaces aren't asked for.
+  const replaced = new Set(
+    groups.connect.filter((n) => isResourceField(n, props[n]) && attributes[n]).flatMap((n) => fieldsReplacedBy(props, n)),
+  );
+  const shown = groups.connect.filter((n) => !(isSecretValueField(n, props[n]) && envVarCounterpart(n, props)) && !replaced.has(n));
   const { primary: connectRequired, optional: connectOptional } = splitConnectFields(schema, attributes, shown);
 
   const connectStep = (

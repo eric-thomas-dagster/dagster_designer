@@ -11,6 +11,7 @@ type Patch = Partial<FieldSchema> & {
   required?: boolean;
   'x-dagster-required-unless'?: string[];
   'x-dagster-visible-when'?: { field: string; values: string[] };
+  'x-dagster-resource-type'?: string[];
 };
 
 const REPEAT_FILES: Patch = {
@@ -44,11 +45,11 @@ const AFTER_LOADING = (pathField: string): Record<string, Patch> => ({
   },
 });
 
-const bucketSource = (noun: string): Record<string, Patch> => ({
+const bucketSource = (noun: string, resourceTypes: string[]): Record<string, Patch> => ({
   sensor_name: { required: false, description: 'Name of the monitor sensor. Defaults to <asset name>_monitor.' },
   bucket_name: { label: 'Bucket' },
   prefix: { label: 'Folder', description: `${noun} prefix to watch, e.g. incoming/.` },
-  resource_key: { label: 'Saved connection' },
+  resource_key: { label: 'Saved connection', 'x-dagster-resource-type': resourceTypes },
   ...SCHEDULE,
   minimum_interval_seconds: { default: 300 },
   dedup_mode: REPEAT_FILES,
@@ -75,7 +76,7 @@ const OVERRIDES: Record<string, Record<string, Patch>> = {
       'x-dagster-required-unless': ['password_env_var', 'resource_key'],
       description: 'Environment variable holding the path to the SSH private key file. Use this or a password.',
     },
-    resource_key: { label: 'Saved connection' },
+    resource_key: { label: 'Saved connection', 'x-dagster-resource-type': ['SFTPResource'] },
     auto_accept_unknown_host_key: { label: 'Trust the server’s host key on first connect', default: false },
     remote_path: { label: 'Folder', description: 'Folder on the server to watch, e.g. /incoming.' },
     file_pattern: { default: '*', description: 'File name or glob pattern to pick up, e.g. orders.csv or *.csv.' },
@@ -86,18 +87,18 @@ const OVERRIDES: Record<string, Record<string, Patch>> = {
     ...AFTER_LOADING('archive_path'),
   },
   s3_ingestion: {
-    ...bucketSource('Key'),
+    ...bucketSource('Key', ['S3BucketResource']),
     region_name: { label: 'Region', description: 'AWS region, e.g. us-east-1.' },
   },
   gcs_ingestion: {
-    ...bucketSource('Blob name'),
+    ...bucketSource('Blob name', ['GcsBucketResource', 'GcsObjectResource']),
     credentials_env_var: {
       label: 'Key file variable',
       description: 'Environment variable holding the path to the service account key file. Leave empty to use default credentials.',
     },
   },
   adls_ingestion: {
-    ...bucketSource('Directory'),
+    ...bucketSource('Directory', ['AdlsResource']),
     storage_account_name: { label: 'Storage account' },
     container_name: { label: 'Container' },
     directory_path: { label: 'Folder', description: 'Directory to watch, e.g. incoming/.' },
