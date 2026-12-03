@@ -70,6 +70,50 @@ PLAYBOOKS: tuple[Playbook, ...] = (
         ("filesystem_monitor", "s3_monitor"),
     ),
     Playbook(
+        "pandas-chain",
+        _rx(r"\bpandas\b"),
+        "When the user names pandas and describes a chain of 2+ transformations (load, clean, rename, pivot, rolling...), "
+        "that is ONE `pandas_pipeline` pick with every step in `config.steps`, not a separate component per verb. "
+        "A single transformation is better served by its dedicated component.",
+        ("pandas_pipeline",),
+    ),
+    Playbook(
+        "polars-chain",
+        _rx(r"\bpolars\b"),
+        "A chain of 2+ steps in polars is ONE `polars_pipeline` pick (the steps fuse into one lazy query plan).",
+        ("polars_pipeline",),
+    ),
+    Playbook(
+        "spark-or-snowpark-chain",
+        _rx(r"\b(pyspark|spark|snowpark)\b"),
+        "A multi-step job on Spark is ONE `pyspark_pipeline` pick; a multi-step job pushed down into Snowflake with "
+        "Snowpark is ONE `snowpark_pipeline` pick. Put every step in that pick's `config.steps`.",
+        ("pyspark_pipeline", "snowpark_pipeline"),
+    ),
+    Playbook(
+        "warehouse-pushdown-chain",
+        _rx(r"(in|inside|within)\s+(the\s+)?(warehouse|snowflake|bigquery|redshift|databricks)\b.{0,80}\b(sql|pushdown|push down)|\b(entirely|all)\b.{0,20}\bsql\b"),
+        "A multi-step transformation that must run as SQL inside the warehouse is ONE `warehouse_pipeline` pick (compiled "
+        "to one CTE/CTAS plan per output). Use `sql_transform` instead only for a single query.",
+        ("warehouse_pipeline",),
+    ),
+    Playbook(
+        "knowledge-base-build",
+        _rx(r"(knowledge base|vector (store|db|database)|searchable).{0,100}(chunk|embed)|(chunk|embed).{0,100}(knowledge base|vector (store|db|database))"),
+        "Building a knowledge base from raw text is ONE `context_engineering_pipeline` pick whose steps are chunk -> classify "
+        "-> embed -> write_vector_store (it stamps provenance on every chunk for citations). Do NOT split it into separate "
+        "chunker / embedder / vector-store-writer components. The query side (retrieve, rerank, generate) is `rag_pipeline`.",
+        ("context_engineering_pipeline", "rag_pipeline"),
+    ),
+    Playbook(
+        "ml-training-pipeline",
+        _rx(r"\btrain\w*\b.{0,60}\b(model|classifier|regressor)\b.{0,200}\b(split|scale|grid|search|evaluate|cross.?valid|shap)\b"),
+        "Training an ML model with feature engineering, a split, tuning and evaluation is ONE `ml_pipeline` pick: scaling, "
+        "splitting, training, search and evaluation are all steps inside it. Do NOT add separate scaler or splitter "
+        "components in front of it. The data load can be its `source:`.",
+        ("ml_pipeline",),
+    ),
+    Playbook(
         "ml-scoring",
         _rx(r"(score|predict|inference|classifier|model).{0,30}(nightly|daily|hourly|batch)"),
         "For batch ML scoring: pull features with an ingestion component, score with a model asset, and write predictions "

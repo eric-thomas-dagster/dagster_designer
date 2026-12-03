@@ -31,3 +31,16 @@ def test_migration_notes_name_the_skill():
     assert gp.migration_notes("run airflow-style sensors in dagster")  # mentions airflow -> still routed
     assert gp.migration_notes("load stripe charges") == []
     assert "streamsets" in gp.migration_notes("port our StreamSets pipelines")[0]
+
+
+def test_pipeline_playbooks_match_their_asks():
+    from app.services.genie_playbooks import matching_playbooks
+
+    def names(ask):
+        return {p.name for p in matching_playbooks(ask)}
+
+    assert "pandas-chain" in names("In pandas: load the CSV, drop nulls, pivot by region")
+    assert "knowledge-base-build" in names("Turn our docs into a searchable knowledge base: chunk, classify and embed the text")
+    assert "ml-training-pipeline" in names("Train a churn model: scale the features, split, grid-search XGBoost and evaluate with SHAP")
+    assert "warehouse-pushdown-chain" in names("Run entirely as SQL in BigQuery: stage, clean, enrich")
+    assert not names("Keep only the orders where status is shipped.")
