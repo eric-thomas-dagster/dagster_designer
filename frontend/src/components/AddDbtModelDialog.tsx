@@ -12,7 +12,9 @@ import { onAiProvidersChanged } from './SettingsDialog';
 // available-per-provider entry becomes the default.
 const AI_MODEL_OPTIONS = [
   { value: 'claude-sonnet-4-5', label: 'Claude Sonnet 4.5 (recommended)' },
-  { value: 'gpt-4o', label: 'GPT-4o (recommended)' },
+  { value: 'gpt-5.4-mini', label: 'GPT-5.4 mini (recommended)' },
+  { value: 'gpt-5.5', label: 'GPT-5.5 (highest quality, slower)' },
+  { value: 'gpt-4o', label: 'GPT-4o' },
   { value: 'claude-opus-4-5', label: 'Claude Opus 4.5 (highest quality)' },
   { value: 'gpt-4o-mini', label: 'GPT-4o mini (fast, cheap)' },
   { value: 'claude-haiku-4-5', label: 'Claude Haiku 4.5 (fast)' },

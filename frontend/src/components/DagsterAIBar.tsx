@@ -38,7 +38,9 @@ interface AIPlanResponse {
 // the highest-cost tier when Sonnet handles the planner just fine.
 const MODEL_OPTIONS = [
   { value: 'claude-sonnet-4-5', label: 'Claude Sonnet 4.5 (recommended)' },
-  { value: 'gpt-4o', label: 'GPT-4o (recommended)' },
+  { value: 'gpt-5.4-mini', label: 'GPT-5.4 mini (recommended)' },
+  { value: 'gpt-5.5', label: 'GPT-5.5 (highest quality, slower)' },
+  { value: 'gpt-4o', label: 'GPT-4o' },
   { value: 'claude-opus-4-5', label: 'Claude Opus 4.5 (highest quality)' },
   { value: 'gpt-5-mini', label: 'GPT-5 mini' },
   { value: 'gpt-4.1-mini', label: 'GPT-4.1 mini' },

@@ -18,7 +18,7 @@ from typing import Any, Awaitable, Callable
 from . import genie_service
 
 MAX_PICKS = 12
-SCOUT_MODELS = {"anthropic": "claude-haiku-5-5", "openai": "gpt-4o-mini"}
+SCOUT_MODELS = {"anthropic": "claude-haiku-5-5", "openai": "gpt-5.4-mini"}
 
 SYSTEM_PROMPT = """You find components for a data-engineering request. Below is the full list of components, one per line \
 as `id | name`. Names alone can mislead, so use search_components (short keyword queries, one per stage) to read descriptions and validation tiers before choosing; prefer `live`-validated components when two fit equally. Then call select_components with the ids of the components that could be part of \

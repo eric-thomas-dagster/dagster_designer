@@ -32,7 +32,7 @@ MANIFEST_URL = (
 # names, wrong per-step arg structure. gpt-4o holds structure much better;
 # per-plan cost is still cents. Users can override per-request via the AI
 # bar model picker (Sonnet 4.5 is strongest if ANTHROPIC_API_KEY is set).
-DEFAULT_MODEL = "gpt-4o"
+DEFAULT_MODEL = "gpt-5.4-mini"
 
 # Components that exist in the manifest but shouldn't be surfaced to users or the LLM.
 # DependencyGraphComponent is our fallback mechanism for persisting manual graph
@@ -1459,6 +1459,20 @@ def _anthropic_cached_messages(history_messages: list[dict[str, Any]]) -> list[d
 _RETRY_AFTER_RE = re.compile(r"try again in ([\d.]+)s", re.IGNORECASE)
 
 
+def _openai_modern_params(url: str, body: dict) -> dict:
+    """GPT-5 / GPT-6 / o-series reject `max_tokens` (it is `max_completion_tokens`) and any non-default `temperature`.
+
+    Applied centrally so every OpenAI call in this module works with the newer models; older models are untouched.
+    """
+    model = str(body.get("model") or "")
+    if "api.openai.com" not in url or not re.match(r"(gpt-[5-9]|o\d)", model):
+        return body
+    fixed = {k: v for k, v in body.items() if k != "temperature"}
+    if "max_tokens" in fixed:
+        fixed["max_completion_tokens"] = fixed.pop("max_tokens")
+    return fixed
+
+
 async def _post_with_retry(
     client: "httpx.AsyncClient", url: str, *, headers: dict, json_body: dict, max_retries: int = 2,
 ) -> "httpx.Response":
@@ -1472,7 +1486,7 @@ async def _post_with_retry(
     """
     last_response = None
     for attempt in range(max_retries + 1):
-        r = await client.post(url, headers=headers, json=json_body)
+        r = await client.post(url, headers=headers, json=_openai_modern_params(url, json_body))
         if r.status_code != 429 or attempt == max_retries:
             return r
         last_response = r
