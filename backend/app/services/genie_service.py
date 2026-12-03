@@ -914,6 +914,16 @@ SYSTEM_PROMPT = (
     "  i.e. the real diff. There is NO `get_pull_request_diff` tool on it -- a "
     "  `mcp_tool_name` that the server doesn't have fails at run time. Other tools: "
     "  `get_pull_request`, `get_pull_request_comments`, `get_pull_request_reviews`.\n"
+    "- MULTI-STEP WORK = ONE PIPELINE PICK (critical): do NOT stack one single-step component per verb. "
+    "  (a) THREE OR MORE transformation steps in a row over data that is already an asset (filter, parse dates, join, "
+    "  aggregate, rank, sessionize...) -> ONE `polars_pipeline` (the default for DataFrames; fast) or `pandas_pipeline` "
+    "  (only when pandas-specific behaviour is needed). If the data is huge (hundreds of millions of rows, memory "
+    "  problems) use `pyspark_pipeline`. If the inputs are WAREHOUSE tables and the result should stay in the warehouse "
+    "  use `warehouse_pipeline` (or `snowpark_pipeline` for Snowflake-native Python/ML). One or two steps: use the "
+    "  dedicated component. (b) Predicting something (churn, conversion, price...) with a feature table, and wanting to "
+    "  know how good it is or what drives it -> ONE `ml_pipeline` (scaling, split, training, evaluation, "
+    "  interpretability are steps inside it). (c) Letting people ask questions over documents with cited answers -> "
+    "  `context_engineering_pipeline` to build the knowledge base plus `rag_pipeline` to answer.\n"
     "- WHOLE-PIPELINE COMPONENTS (critical): if a catalog entry lists "
     "  `produces: [...multi_asset...]`, that component emits N first-class "
     "  Dagster assets from a SINGLE instance via its own `steps:` list "
@@ -3028,7 +3038,9 @@ def _per_row_partition_misuse(picks: list[GeniePick]) -> bool:
     nothing here needs actual pipeline orchestration."
     """
     for p in picks:
-        if p.component_type not in _AGENTIC_PIPELINE_FAMILY or p.action == "remove":
+        # Only agentic_pipeline: its per-row-LLM-op chain is the failure this guards. polars/pandas/warehouse/ml pipelines
+        # use ops like filter, join and train that are never in _WHOLE_PIPELINE_ONLY_OPS, so they used to trip it falsely.
+        if p.component_type != "agentic_pipeline" or p.action == "remove":
             continue
         config = p.config or {}
         steps = config.get("steps")

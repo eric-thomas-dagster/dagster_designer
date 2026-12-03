@@ -26,6 +26,7 @@ the answer. First break the request into its stages (source, each transformation
 then pick candidates for EACH stage, so no stage is left without a candidate. A component that already covers several \
 stages (for example an ingestion with a built-in destination) is better than several small ones.
 
+- For multi-step work include the whole-pipeline components (polars_pipeline, pandas_pipeline, pyspark_pipeline, warehouse_pipeline, snowpark_pipeline, ml_pipeline, agentic_pipeline, context_engineering_pipeline, rag_pipeline) when the request chains three or more steps, trains or predicts, builds a knowledge base, or involves agent-style reasoning.
 - Choose only ids that appear in the list. Never invent one.
 - Prefer a vendor-specific component when the request names a vendor.
 - Include a component when a close alternative might be better, up to the limit; a downstream planner makes the final choice.
