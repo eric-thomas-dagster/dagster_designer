@@ -20,7 +20,10 @@ import sys
 import time
 import uuid
 from pathlib import Path
+
 from typing import Any
+
+from ..core.uv_binary import venv_bin_path
 
 _SKIP = {".venv", "venv", "node_modules", "__pycache__", ".git", ".designer_dagster_home", "dbt_packages", "target"}
 PROFILE_CHARS = 7000
@@ -113,7 +116,7 @@ async def data_profile(project_dir: Path | None) -> str:
     if not project_dir or not project_dir.is_dir():
         return ""
     files = find_duckdb_files(project_dir)
-    py = project_dir / ".venv" / "bin" / "python"
+    py = venv_bin_path(project_dir / ".venv", "python")
     if not files or not py.exists():
         return ""
     try:
