@@ -66,7 +66,7 @@ export function ClaudeCodeSettings({
 
       {installed ? (
         <p className="mt-2 inline-flex items-center gap-1 text-xs text-emerald-700">
-          <CheckCircle2 className="h-3.5 w-3.5" /> Claude Code found{status?.claude_code_version ? ` (${status.claude_code_version})` : ''}
+          <CheckCircle2 className="h-3.5 w-3.5" /> Claude Code found{status?.claude_code_version ? ` (${status.claude_code_version.split(' ')[0]})` : ''}
           {enabled ? ' — on. Choose "Claude Code" in the AI bar\'s model menu.' : ' — switch it on to use it.'}
         </p>
       ) : (
