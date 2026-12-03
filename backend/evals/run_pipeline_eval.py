@@ -30,8 +30,9 @@ def to_id(t):  # SomeNameComponent -> some_name
 
 
 async def main():
-    sem = asyncio.Semaphore(3)
-    results = await asyncio.gather(*(run(c, sem) for c in CASES))
+    sem = asyncio.Semaphore(6)
+    repeat = int(os.getenv("EVAL_REPEAT", "1"))
+    results = await asyncio.gather(*(run(c, sem) for c in CASES for _ in range(repeat)))
     ok = 0
     for case, types, q in results:
         ids = [to_id(t) for t in types]

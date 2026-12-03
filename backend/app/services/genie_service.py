@@ -343,7 +343,7 @@ def _pip_available(pkg: str) -> bool:
 
 
 # Always shown to the planner at full detail (see _keyword_prefilter).
-_ALWAYS_OFFERED_COMPONENT_IDS = ("dataframe_transformer", "agentic_pipeline")
+_ALWAYS_OFFERED_COMPONENT_IDS = ("dataframe_transformer", "agentic_pipeline", "polars_pipeline", "pandas_pipeline")
 
 
 def _keyword_prefilter(
