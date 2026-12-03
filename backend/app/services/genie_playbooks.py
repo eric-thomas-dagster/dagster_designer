@@ -94,7 +94,9 @@ PLAYBOOKS: tuple[Playbook, ...] = (
         "warehouse-pushdown-chain",
         _rx(r"(in|inside|within)\s+(the\s+)?(warehouse|snowflake|bigquery|redshift|databricks)\b.{0,80}\b(sql|pushdown|push down)|\b(entirely|all)\b.{0,20}\bsql\b"),
         "A multi-step transformation that must run as SQL inside the warehouse is ONE `warehouse_pipeline` pick (compiled "
-        "to one CTE/CTAS plan per output). Use `sql_transform` instead only for a single query.",
+        "to one CTE/CTAS plan per output). Use `sql_transform` instead only for a single query. To reference an earlier step "
+        "inside SQL, give the step `source: {kind: ref, ref: <step_id>}` and put the query in an `op: sql` operation using "
+        "`<<step_id>>` (or `<<self>>`); a `source: {kind: sql}` does NOT resolve `<<step_id>>`, it reaches the warehouse verbatim.",
         ("warehouse_pipeline",),
     ),
     Playbook(
