@@ -20,7 +20,9 @@ SCOUT_MODELS = {"anthropic": "claude-haiku-5-5", "openai": "gpt-4o-mini"}
 
 SYSTEM_PROMPT = """You find components for a data-engineering request. Below is the full list of components, one per line \
 as `id | name`. Read the request and call select_components with the ids of the components that could be part of \
-the answer: every stage of the request (sources, transformations, quality checks, destinations, enrichment).
+the answer. First break the request into its stages (source, each transformation, quality check, enrichment, destination), \
+then pick candidates for EACH stage, so no stage is left without a candidate. A component that already covers several \
+stages (for example an ingestion with a built-in destination) is better than several small ones.
 
 - Choose only ids that appear in the list. Never invent one.
 - Prefer a vendor-specific component when the request names a vendor.
