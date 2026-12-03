@@ -3320,6 +3320,8 @@ export const aiApi = {
     (await api.get<{ notes: ProjectNote[] }>(`/ai/project-notes/${projectId}`)).data.notes,
   addProjectNote: async (projectId: string, text: string): Promise<ProjectNote[]> =>
     (await api.post<{ notes: ProjectNote[] }>(`/ai/project-notes/${projectId}`, { text })).data.notes,
+  editProjectNote: async (projectId: string, noteId: string, text: string): Promise<ProjectNote[]> =>
+    (await api.put<{ notes: ProjectNote[] }>(`/ai/project-notes/${projectId}/${noteId}`, { text })).data.notes,
   deleteProjectNote: async (projectId: string, noteId: string): Promise<ProjectNote[]> =>
     (await api.delete<{ notes: ProjectNote[] }>(`/ai/project-notes/${projectId}/${noteId}`)).data.notes,
   setClaudeCode: async (enabled: boolean): Promise<AiProvidersStatus> => {

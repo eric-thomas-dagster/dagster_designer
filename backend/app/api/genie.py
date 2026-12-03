@@ -201,11 +201,15 @@ async def genie_plan(req: GeniePlanRequest) -> GeniePlanResponse:
             if project:
                 project_dir = settings.projects_dir / (project.directory_name or project.id)
             result = await claude_code_planner.plan(
-                req.task, existing, project_dir, history=req.history, model=req.model,
+                req.task, existing, project_dir, history=req.history, model=req.model, project_id=req.project_id,
             )
         else:
+            project_dir = None
+            if req.project_id and (proj := project_service.get_project(req.project_id)):
+                project_dir = settings.projects_dir / (proj.directory_name or proj.id)
             result = await plan(
                 task=req.task,
+                project_context=await project_context.gather_context(req.task, project_dir, req.project_id, existing),
                 existing_assets=existing,
                 model=req.model or DEFAULT_MODEL,
                 previous_plan=req.previous_plan,
@@ -274,6 +278,11 @@ async def add_project_note(project_id: str, req: AddProjectNoteRequest) -> Proje
     return ProjectNotesResponse(notes=project_context.add_note(_project_dir_or_404(project_id), req.text))
 
 
+@router.put("/project-notes/{project_id}/{note_id}", response_model=ProjectNotesResponse)
+async def edit_project_note(project_id: str, note_id: str, req: AddProjectNoteRequest) -> ProjectNotesResponse:
+    return ProjectNotesResponse(notes=project_context.edit_note(_project_dir_or_404(project_id), note_id, req.text))
+
+
 @router.delete("/project-notes/{project_id}/{note_id}", response_model=ProjectNotesResponse)
 async def delete_project_note(project_id: str, note_id: str) -> ProjectNotesResponse:
     return ProjectNotesResponse(notes=project_context.delete_note(_project_dir_or_404(project_id), note_id))
@@ -300,7 +309,7 @@ async def genie_plan_stream(req: GeniePlanRequest):
 
     async def events():
         try:
-            async for ev in claude_code_planner.plan_stream(req.task, existing, project_dir, history=req.history, model=req.model):
+            async for ev in claude_code_planner.plan_stream(req.task, existing, project_dir, history=req.history, model=req.model, project_id=req.project_id):
                 if ev["type"] == "plan":
                     yield json.dumps({"type": "plan", "plan": _plan_response(ev["plan"]).model_dump()}) + "\n"
                 else:

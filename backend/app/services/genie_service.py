@@ -1325,6 +1325,7 @@ def _build_user_prompt(
     refinement: str | None = None,
     claude_md: str = "",
     common_fields_block: str = "",
+    project_context: str = "",
 ) -> tuple[str, str]:
     """Returns (stable_prefix, variable_suffix) -- see the comment above
     `stable_parts` below for why this is split instead of one string."""
@@ -1398,6 +1399,8 @@ def _build_user_prompt(
         stable_parts.append(common_fields_block)
     stable_parts.append(f"Available components ({len(catalog_lines)} shown):\n{catalog}")
     stable_parts.append(f"Existing assets in the graph:\n{existing}")
+    if project_context:
+        stable_parts.append(project_context)  # saved facts, a data profile, recent runs: see project_context.py
     stable_prefix = "\n\n".join(stable_parts) + "\n"
 
     parts = [f"Task:\n{task}"]
@@ -1556,6 +1559,7 @@ async def plan(
     task: str,
     existing_assets: list[dict[str, Any]] | None = None,
     model: str = DEFAULT_MODEL,
+    project_context: str = "",
     # None -> picked per-model below, once we know which provider this
     # request is actually going to. Pass an explicit int to override
     # either way.
@@ -1732,7 +1736,7 @@ async def plan(
     lines = _catalog_lines(filtered, priority_ids=priority_ids, schemas_by_id=schemas_by_id, common_fields=common_fields)
     stable_prefix, variable_suffix = _build_user_prompt(
         task, lines, existing_assets or [], previous_plan=previous_plan, refinement=refinement,
-        claude_md=claude_md, common_fields_block=common_fields_block,
+        claude_md=claude_md, common_fields_block=common_fields_block, project_context=project_context,
     )
     hints = genie_playbooks.hints_block(playbooks)
     if hints:

@@ -3,7 +3,8 @@ import { createPortal } from 'react-dom';
 import { useQueryClient } from '@tanstack/react-query';
 import { readPlanStream } from '@/lib/planStream';
 import { PlanNotes } from './PlanNotes';
-import { Sparkles, ArrowUp, Loader2, ChevronDown, X, Check } from 'lucide-react';
+import { ProjectNotesDialog } from './ProjectNotesDialog';
+import { Sparkles, ArrowUp, Loader2, ChevronDown, X, Check, BookOpen } from 'lucide-react';
 import { useProjectStore } from '@/hooks/useProject';
 import { notify, confirmDialog } from './Notifications';
 import { API_BASE, aiApi, aiFixApi, type AiProvidersStatus } from '@/services/api';
@@ -62,6 +63,19 @@ export function DagsterAIBar() {
   // A failed run stays on screen (a toast vanishes before you can read it, which looked like the AI just quitting).
   const [runError, setRunError] = useState<{ message: string; lastStep: string | null } | null>(null);
   const lastProgress = useRef<string | null>(null);
+  const [showNotes, setShowNotes] = useState(false);
+  const [noteCount, setNoteCount] = useState(0);
+  useEffect(() => {
+    if (!currentProject) return;
+    let cancelled = false;
+    aiApi.projectNotes(currentProject.id).then((n) => { if (!cancelled) setNoteCount(n.length); }).catch(() => {});
+    const onChanged = (e: Event) => {
+      const d = (e as CustomEvent).detail;
+      if (d?.projectId === currentProject.id) setNoteCount(d.count);
+    };
+    window.addEventListener('designer-ai-notes-changed', onChanged);
+    return () => { cancelled = true; window.removeEventListener('designer-ai-notes-changed', onChanged); };
+  }, [currentProject?.id]);
   const [applying, setApplying] = useState(false);
   const [plan, setPlan] = useState<AIPlanResponse | null>(null);
   const [refinement, setRefinement] = useState('');
@@ -472,6 +486,16 @@ ANTHROPIC_API_KEY=sk-ant-...`}
               className={`flex-1 resize-none border-none outline-none text-sm placeholder-gray-400 bg-transparent max-h-[120px] py-1 ${thinking && progress ? 'italic text-gray-500' : ''}`}
             />
             <div className="flex items-center gap-1 flex-shrink-0">
+              {currentProject && (
+                <button
+                  onClick={() => setShowNotes(true)}
+                  title="What the AI knows about this project"
+                  aria-label="Project notes for the AI"
+                  className="inline-flex items-center gap-1 rounded px-1.5 py-1 text-xs text-gray-500 hover:bg-gray-100 hover:text-gray-800"
+                >
+                  <BookOpen className="w-3.5 h-3.5" />{noteCount > 0 && <span>{noteCount}</span>}
+                </button>
+              )}
               <div className="relative">
                 <button
                   onClick={() => setShowModelMenu((v) => !v)}
@@ -522,6 +546,10 @@ ANTHROPIC_API_KEY=sk-ant-...`}
           </>
         )}
       </div>
+
+      {showNotes && currentProject && (
+        <ProjectNotesDialog projectId={currentProject.id} projectName={currentProject.name} onClose={() => setShowNotes(false)} onChanged={(n) => setNoteCount(n.length)} />
+      )}
 
       {claudeOffer && currentProject && createPortal(
         <div className="fixed inset-0 z-[70] bg-black/40 flex items-center justify-center p-4">

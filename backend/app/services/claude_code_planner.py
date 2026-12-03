@@ -315,22 +315,6 @@ def _describe_tool(name: str, args: dict[str, Any]) -> str | None:
     return None
 
 
-async def gather_context(task: str, project_dir: Path | None) -> str:
-    """The data profile, the person's saved notes and (for debugging asks) recent runs, as prompt sections."""
-    parts: list[str] = []
-    notes = project_context.notes_block(project_dir)
-    if notes:
-        parts.append(f"CONFIRMED FACTS from the person about this project (treat as true; never list as assumptions):\n{notes}")
-    profile = await project_context.data_profile(project_dir)
-    if profile:
-        parts.append(f"DATA PROFILE (real values from the materialized data; treat as true):\n{profile}")
-    if project_context.wants_run_history(task):
-        runs = project_context.run_summary(project_dir)
-        if runs:
-            parts.append(f"RECENT RUNS (newest first):\n{runs}")
-    return "\n\n".join(parts)
-
-
 def _has_plan(result: dict[str, Any] | None) -> bool:
     if not result or result.get("is_error"):
         return False
@@ -387,6 +371,7 @@ async def plan_stream(
     *,
     history: list[dict[str, str]] | None = None,
     model: str | None = None,
+    project_id: str | None = None,
 ):
     """Like plan(), but an async generator of events: {"type": "status", "text"} while Claude Code works, then one
     {"type": "plan", "plan": GeniePlan}. If Claude Code stops without returning a plan it is retried once. Failures are
@@ -402,7 +387,7 @@ async def plan_stream(
     overview = project_overview(project_dir)
     candidates = candidate_lines(task, components)
     yield {"type": "status", "text": "Looking at your data…"}
-    extra = await gather_context(task, project_dir)
+    extra = await project_context.gather_context(task, project_dir, project_id, existing_assets)
     deadline = asyncio.get_event_loop().time() + TIMEOUT_SECONDS
 
     out: dict[str, Any] = {}
@@ -430,6 +415,7 @@ async def plan(
     *,
     history: list[dict[str, str]] | None = None,
     model: str | None = None,
+    project_id: str | None = None,
 ) -> GeniePlan:
     claude = find_claude_cli()
     if not claude:
@@ -440,7 +426,7 @@ async def plan(
     cmd = _command(
         claude, task, existing_assets or [], history, model, stream=False,
         overview=project_overview(project_dir), candidates=candidate_lines(task, comps_for_prompt),
-        extra=await gather_context(task, project_dir),
+        extra=await project_context.gather_context(task, project_dir, project_id, existing_assets),
     )
     cwd = str(project_dir) if project_dir and project_dir.is_dir() else tempfile.gettempdir()
     proc = await asyncio.create_subprocess_exec(

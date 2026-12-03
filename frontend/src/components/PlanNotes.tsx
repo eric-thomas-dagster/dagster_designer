@@ -24,7 +24,9 @@ export function PlanNotes({ projectId, notes }: { projectId: string; notes: stri
   const remember = async (text: string) => {
     setBusy(text);
     try {
-      setSaved(await aiApi.addProjectNote(projectId, text));
+      const next = await aiApi.addProjectNote(projectId, text);
+      setSaved(next);
+      window.dispatchEvent(new CustomEvent('designer-ai-notes-changed', { detail: { projectId, count: next.length } }));
       notify.success('Saved. Every later plan for this project will start from it.');
     } catch (e: any) {
       notify.error(e?.response?.data?.detail || 'Could not save that.');
@@ -33,7 +35,11 @@ export function PlanNotes({ projectId, notes }: { projectId: string; notes: stri
     }
   };
   const forget = async (id: string) => {
-    try { setSaved(await aiApi.deleteProjectNote(projectId, id)); } catch { notify.error('Could not remove that.'); }
+    try {
+      const next = await aiApi.deleteProjectNote(projectId, id);
+      setSaved(next);
+      window.dispatchEvent(new CustomEvent('designer-ai-notes-changed', { detail: { projectId, count: next.length } }));
+    } catch { notify.error('Could not remove that.'); }
   };
 
   if (!notes.length && !saved.length) return null;

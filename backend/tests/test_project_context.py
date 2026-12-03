@@ -74,3 +74,44 @@ def test_data_profile_runs_in_the_project_python(tmp_path):
     assert "total DECIMAL(3,1) | 5.0 .. 10.0" in text
     assert "x@y.com" not in text and "email VARCHAR | 2 distinct" in text  # sensitive-looking columns never show values
     assert asyncio.run(pc.data_profile(tmp_path / "empty")) == ""
+
+
+def test_profile_rows_computes_from_a_sample_and_hides_sensitive_values():
+    rows = [{"status": "paid", "total": 10.0, "email": "a@x.com", "d": "2026-01-02"}, {"status": "cancelled", "total": 5.5, "email": "b@x.com", "d": "2026-03-01"}, {"status": "paid", "total": None, "email": "c@x.com", "d": "2026-02-01"}]
+    t = pc.profile_rows("orders", ["status", "total", "email", "d"], {"status": "str", "total": "float64", "email": "str", "d": "datetime"}, rows, 3000)
+    text = pc.format_profile([{**t, "table": t["_label"]}])
+    assert "orders (sample of 3 of 3,000 rows)" in text
+    assert "status str | values: paid (2), cancelled (1)" in text
+    assert "total float64 | 5.5 .. 10.0 | 1 nulls" in text
+    assert "d datetime | 2026-01-02 .. 2026-03-01" in text
+    assert "a@x.com" not in text and "email str | 3 distinct" in text
+
+
+def test_pick_assets_prefers_mentioned_and_skips_covered():
+    existing = [{"name": "raw_orders"}, {"name": "customers"}, {"name": "orders"}, {"name": "stg_orders"}]
+    names = [a["name"] for a in pc._pick_assets(existing, "rank customers by orders", {"orders"})]
+    assert names[0] == "customers" and "orders" not in names and names[-1] in {"raw_orders", "stg_orders"}
+
+
+def test_covered_names_reads_table_headers():
+    assert pc._covered_names("main.orders (10 rows)\n  id VARCHAR\nmain.customers (3 rows)") == {"orders", "customers"}
+
+
+def test_edit_note(tmp_path):
+    notes = pc.add_note(tmp_path, "a fact")
+    assert pc.edit_note(tmp_path, notes[0]["id"], "  a better   fact ")[0]["text"] == "a better fact"
+    assert pc.edit_note(tmp_path, notes[0]["id"], "   ")[0]["text"] == "a better fact"
+
+
+def test_preview_profile_skips_when_nothing_to_sample():
+    assert asyncio.run(pc.preview_profile(None, [{"name": "x"}], "t", set())) == ""
+    assert asyncio.run(pc.preview_profile("p", [], "t", set())) == ""
+
+
+def test_api_planner_prompt_includes_project_context():
+    from app.services.genie_service import _build_user_prompt
+
+    stable, _variable = _build_user_prompt("t", ["- x"], [], project_context="CONFIRMED FACTS from the person:\n- cancelled means status = cancelled")
+    assert "CONFIRMED FACTS" in stable and "cancelled means status = cancelled" in stable
+    stable_without, _ = _build_user_prompt("t", ["- x"], [])
+    assert "CONFIRMED FACTS" not in stable_without
