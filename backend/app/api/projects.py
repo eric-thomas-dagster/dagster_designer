@@ -7772,7 +7772,7 @@ class MonitorAskResponse(BaseModel):
     used_context: dict  # what we passed to the model — helps debugging
 
 
-ANTHROPIC_MODEL = "claude-sonnet-4-6"
+ANTHROPIC_MODEL = "claude-sonnet-5-5"
 OPENAI_MODEL = "gpt-4o-mini"
 
 

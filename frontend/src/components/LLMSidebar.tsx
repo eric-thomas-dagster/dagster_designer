@@ -40,6 +40,9 @@ const PROVIDERS: Provider[] = [
     id: 'anthropic',
     label: 'Anthropic',
     models: [
+      'claude-opus-5-5',
+      'claude-sonnet-5-5',
+      'claude-haiku-5-5',
       'claude-opus-4-1-20250805',
       'claude-sonnet-4-5-20250929',
       'claude-3-5-sonnet-20241022',

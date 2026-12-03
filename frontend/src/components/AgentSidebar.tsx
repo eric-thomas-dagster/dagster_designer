@@ -33,7 +33,7 @@ const PROVIDERS: Provider[] = [
   {
     id: 'anthropic',
     label: 'Anthropic',
-    models: ['claude-opus-4-1', 'claude-sonnet-4-5', 'claude-3-5-sonnet-20241022'],
+    models: ['claude-opus-5-5', 'claude-sonnet-5-5', 'claude-opus-4-1', 'claude-sonnet-4-5', 'claude-3-5-sonnet-20241022'],
     match: (t) => /anthropic|claude/i.test(t),
   },
   {

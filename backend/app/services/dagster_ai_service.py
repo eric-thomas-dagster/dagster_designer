@@ -320,7 +320,7 @@ async def fallback_chat(question: str, history: list[dict] | None = None) -> str
                 "https://api.anthropic.com/v1/messages",
                 headers=headers,
                 json={
-                    "model": "claude-sonnet-4-5",
+                    "model": "claude-sonnet-5-5",
                     "max_tokens": 1024,
                     "system": system_prompt,
                     "messages": messages,
