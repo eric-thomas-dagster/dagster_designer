@@ -19,6 +19,8 @@ const AI_MODEL_OPTIONS = [
   { value: 'gpt-4o', label: 'GPT-4o' },
   { value: 'gpt-4o-mini', label: 'GPT-4o mini (fast, cheap)' },
   { value: 'claude-haiku-5-5', label: 'Claude Haiku 5.5 (fastest)' },
+  // Your own Claude Code install: no API key needed (turned on in Settings).
+  { value: 'claude-code', label: 'Claude Code (no API key)' },
 ];
 
 interface AddDbtModelDialogProps {

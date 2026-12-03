@@ -318,6 +318,8 @@ const MODEL_OPTIONS = [
   { value: 'gpt-4.1-mini', label: 'GPT-4.1 mini' },
   { value: 'gpt-4o-mini', label: 'GPT-4o mini (fast, cheap)' },
   { value: 'claude-haiku-5-5', label: 'Claude Haiku 5.5 (fastest)' },
+  // Your own Claude Code install (no API key needed; turned on in Settings). Slower, but it reads the project.
+  { value: 'claude-code', label: 'Claude Code (no API key, ~1 min)' },
 ];
 
 export function AgentPipelineBuilder({

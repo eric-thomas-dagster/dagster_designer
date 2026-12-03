@@ -293,7 +293,7 @@ async def genie_plan(req: GeniePlanRequest) -> GeniePlanResponse:
             if project:
                 project_dir = settings.projects_dir / (project.directory_name or project.id)
             result = await claude_code_planner.plan(
-                req.task, existing, project_dir, history=req.history, model=req.model, project_id=req.project_id,
+                req.task, existing, project_dir, history=req.history, model=req.model, project_id=req.project_id, scope=req.scope,
             )
         else:
             project_dir = None
@@ -405,7 +405,7 @@ async def genie_plan_stream(req: GeniePlanRequest):
 
     async def events():
         try:
-            async for ev in claude_code_planner.plan_stream(req.task, existing, project_dir, history=req.history, model=req.model, project_id=req.project_id):
+            async for ev in claude_code_planner.plan_stream(req.task, existing, project_dir, history=req.history, model=req.model, project_id=req.project_id, scope=req.scope):
                 if ev["type"] == "plan":
                     yield json.dumps({"type": "plan", "plan": _plan_response(ev["plan"], req.project_id).model_dump()}) + "\n"
                 else:

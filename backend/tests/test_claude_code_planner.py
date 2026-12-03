@@ -123,3 +123,12 @@ def test_to_plan_splits_confirm_from_fyi_assumptions_and_accepts_plain_strings()
     ]}}
     notes = cc.to_plan(data, "t", {}, "x").notes
     assert notes == ["Assumption: Top 10% means the top decile", "Note: Read profiles.yml", "Assumption: legacy plain string"]
+
+
+def test_scoped_pool_limits_candidates_to_the_builders_components():
+    comps = [{"id": "agentic_pipeline", "name": "Agentic"}, {"id": "csv_ingest", "name": "CSV"}]
+    pool, note = cc.scoped_pool(comps, "agents_pipelines")
+    assert {c["id"] for c in pool} <= {"agentic_pipeline", "synthetic_data_generator"} | {c["id"] for c in comps}
+    assert "csv_ingest" not in {c["id"] for c in pool}
+    assert note.startswith("This request comes from a builder")
+    assert cc.scoped_pool(comps, None) == (comps, "")

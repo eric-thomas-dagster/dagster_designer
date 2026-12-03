@@ -1,0 +1,153 @@
+"""Claude Code as a plain model: one call in, text or a tool choice out. Used wherever Designer makes its own model call and the
+person has no API key but does have Claude Code installed and switched on in Settings.
+
+Each call is `claude -p` with every tool disabled (it only thinks), so it takes a couple of seconds and needs nothing from the
+project. The tool-calling variant asks for a structured answer ({calls | reply}) and returns it in the Anthropic Messages shape,
+so existing tool loops can use it unchanged.
+"""
+
+from __future__ import annotations
+
+import asyncio
+import json
+import os
+import tempfile
+import uuid
+from typing import Any
+
+from . import claude_code_planner
+from .genie_service import GenieError
+
+TIMEOUT_SECONDS = 180.0
+MODEL_ENV = "DESIGNER_CLAUDE_CODE_MODEL"  # optional alias for `--model` (e.g. "sonnet"); default is Claude Code's own
+
+NOT_AVAILABLE = (
+    "No AI provider is configured. Add an API key or a local model in Settings, or turn on Claude Code there "
+    "(it needs no key)."
+)
+
+
+def available() -> bool:
+    """Claude Code is installed and the person turned it on."""
+    return claude_code_planner.enabled() and bool(claude_code_planner.find_claude_cli())
+
+
+def _render(content: Any) -> str:
+    """One Anthropic-style message body (a string, or a list of text / tool_use / tool_result blocks) as plain text."""
+    if isinstance(content, str):
+        return content
+    parts: list[str] = []
+    for b in content or []:
+        if not isinstance(b, dict):
+            continue
+        t = b.get("type")
+        if t == "text":
+            parts.append(b.get("text", ""))
+        elif t == "tool_use":
+            parts.append(f"[you called {b.get('name')} with {json.dumps(b.get('input') or {})}]")
+        elif t == "tool_result":
+            inner = b.get("content")
+            parts.append(f"[tool result: {_render(inner) if not isinstance(inner, str) else inner}]")
+    return "\n".join(p for p in parts if p)
+
+
+def transcript(messages: list[dict[str, Any]]) -> str:
+    """The conversation so far, ending with what to answer. A single user message is passed through as it is."""
+    msgs = [m for m in messages if m.get("role") in ("user", "assistant") and m.get("content")]
+    if len(msgs) == 1 and msgs[0]["role"] == "user":
+        return _render(msgs[0]["content"])
+    lines = [f"{'User' if m['role'] == 'user' else 'Assistant'}: {_render(m['content'])}" for m in msgs]
+    return "Conversation so far:\n\n" + "\n\n".join(lines) + "\n\nWrite the Assistant's next turn."
+
+
+async def _run(prompt: str, *, system: str, schema: dict[str, Any] | None, model: str | None, timeout: float) -> dict[str, Any]:
+    claude = claude_code_planner.find_claude_cli()
+    if not claude:
+        raise GenieError("Claude Code isn't installed. Install it from https://claude.com/claude-code, or add an API key in Settings.")
+    cmd = [claude, "-p", prompt, "--output-format", "json", "--no-session-persistence", "--tools", ""]
+    alias = model or os.getenv(MODEL_ENV, "").strip()
+    if alias and alias != claude_code_planner.MODEL_ID:
+        cmd[1:1] = ["--model", alias.split(":", 1)[1] if ":" in alias else alias]
+    if system:
+        cmd += ["--system-prompt", system]
+    if schema:
+        cmd += ["--json-schema", json.dumps(schema)]
+    proc = await asyncio.create_subprocess_exec(
+        *cmd, cwd=tempfile.gettempdir(), stdout=asyncio.subprocess.PIPE, stderr=asyncio.subprocess.PIPE, stdin=asyncio.subprocess.DEVNULL,
+    )
+    try:
+        stdout, stderr = await asyncio.wait_for(proc.communicate(), timeout=timeout)
+    except asyncio.TimeoutError:
+        proc.kill()
+        raise GenieError("Claude Code took too long to answer. Try again, or add an API key in Settings.")
+    text = stdout.decode("utf-8", "replace").strip()
+    if not text:
+        raise GenieError(f"Claude Code produced no output. {stderr.decode('utf-8', 'replace')[:200]}".strip())
+    try:
+        data = json.loads(text)
+    except json.JSONDecodeError:
+        raise GenieError(f"Claude Code's answer wasn't readable: {text[:200]}")
+    if isinstance(data, dict) and data.get("is_error"):
+        raise GenieError(f"Claude Code reported an error: {str(data.get('result') or '')[:300]}")
+    return data if isinstance(data, dict) else {"result": data}
+
+
+async def complete(system: str, messages: list[dict[str, Any]], *, model: str | None = None, timeout: float = TIMEOUT_SECONDS) -> str:
+    """A text reply to the conversation."""
+    data = await _run(transcript(messages), system=system, schema=None, model=model, timeout=timeout)
+    return str(data.get("result") or "")
+
+
+def _tool_schema(tool_names: list[str], force: bool) -> dict[str, Any]:
+    props: dict[str, Any] = {
+        "calls": {
+            "type": "array",
+            "description": "Tools to call now (empty when you are answering instead).",
+            "items": {
+                "type": "object",
+                "properties": {"tool": {"type": "string", "enum": tool_names}, "input": {"type": "object"}},
+                "required": ["tool", "input"],
+            },
+        },
+    }
+    required = ["calls"]
+    if not force:
+        props["reply"] = {"type": "string", "description": "Your answer to the person, when no tool call is needed."}
+        required.append("reply")
+    return {"type": "object", "properties": props, "required": required}
+
+
+def _tools_prompt(tools: list[dict[str, Any]], force: bool) -> str:
+    listing = "\n".join(
+        f"- {t['name']}: {t.get('description', '')}\n  input schema: {json.dumps(t.get('input_schema') or {})}" for t in tools
+    )
+    how = "You must call at least one tool." if force else "Call tools when you need them; otherwise put your answer in `reply` and leave `calls` empty."
+    return f"\n\nYou can call these tools. {how} Tool inputs must follow the input schema.\n{listing}"
+
+
+async def messages_response(body: dict[str, Any], *, timeout: float = TIMEOUT_SECONDS) -> dict[str, Any]:
+    """Answer an Anthropic Messages request (`system`, `messages`, optional `tools`) and return the Messages response shape:
+    {"content": [text | tool_use blocks], "stop_reason": ...}."""
+    system = body.get("system") or ""
+    if isinstance(system, list):
+        system = "\n".join(b.get("text", "") for b in system if isinstance(b, dict))
+    tools = body.get("tools") or []
+    messages = body.get("messages") or []
+    if not tools:
+        return {"content": [{"type": "text", "text": await complete(system, messages, timeout=timeout)}], "stop_reason": "end_turn"}
+
+    force = bool(body.get("tool_choice")) and (body["tool_choice"] if isinstance(body["tool_choice"], str) else body["tool_choice"].get("type")) in ("required", "any", "tool")
+    names = [t["name"] for t in tools]
+    data = await _run(transcript(messages), system=system + _tools_prompt(tools, force), schema=_tool_schema(names, force), model=None, timeout=timeout)
+    out = data.get("structured_output")
+    if not isinstance(out, dict):
+        raise GenieError("Claude Code didn't return a usable answer. Try again.")
+    blocks: list[dict[str, Any]] = []
+    reply = (out.get("reply") or "").strip()
+    if reply:
+        blocks.append({"type": "text", "text": reply})
+    for c in out.get("calls") or []:
+        if isinstance(c, dict) and c.get("tool") in names:
+            blocks.append({"type": "tool_use", "id": f"cc_{uuid.uuid4().hex[:12]}", "name": c["tool"], "input": c.get("input") or {}})
+    has_call = any(b["type"] == "tool_use" for b in blocks)
+    return {"content": blocks, "stop_reason": "tool_use" if has_call else "end_turn"}

@@ -158,6 +158,25 @@ def candidate_lines(task: str, components: list[dict[str, Any]], limit: int = 10
     return "\n".join(genie_scout.result_line(c) for c in picked)
 
 
+def scoped_pool(components: list[dict[str, Any]], scope: str | None) -> tuple[list[dict[str, Any]], str]:
+    """For a scoped flow (e.g. "Build an agent or pipeline"), only that flow's components, plus the rule saying so."""
+    if not scope:
+        return components, ""
+    resolver = genie_service._SCOPE_COMPONENT_ID_RESOLVERS.get(scope)
+    if resolver is None:
+        raise GenieError(f"Unknown scope {scope!r}")
+    ids = resolver(components)
+    pool = [c for c in components if c.get("id") in ids]
+    from . import genie_scout
+
+    note = (
+        "This request comes from a builder that only offers these components. Pick ONLY from this list "
+        "(use `dagster-component schema <id>` for any field details):\n" + "\n".join(genie_scout.result_line(c) for c in pool)
+        + "\n\n"
+    )
+    return pool, note
+
+
 def build_prompt(
     task: str,
     existing_assets: list[dict[str, Any]],
@@ -372,6 +391,7 @@ async def plan_stream(
     history: list[dict[str, str]] | None = None,
     model: str | None = None,
     project_id: str | None = None,
+    scope: str | None = None,
 ):
     """Like plan(), but an async generator of events: {"type": "status", "text"} while Claude Code works, then one
     {"type": "plan", "plan": GeniePlan}. If Claude Code stops without returning a plan it is retried once. Failures are
@@ -383,11 +403,12 @@ async def plan_stream(
     manifest = await genie_service.fetch_manifest()
     components = [c for c in manifest.get("components", []) if c.get("id")]
     by_id = {c["id"]: c for c in components}
+    components, scope_note = scoped_pool(components, scope)
     cwd = str(project_dir) if project_dir and project_dir.is_dir() else tempfile.gettempdir()
     overview = project_overview(project_dir)
     candidates = candidate_lines(task, components)
     yield {"type": "status", "text": "Looking at your data…"}
-    extra = await project_context.gather_context(task, project_dir, project_id, existing_assets)
+    extra = scope_note + await project_context.gather_context(task, project_dir, project_id, existing_assets)
     deadline = asyncio.get_event_loop().time() + TIMEOUT_SECONDS
 
     out: dict[str, Any] = {}
@@ -416,6 +437,7 @@ async def plan(
     history: list[dict[str, str]] | None = None,
     model: str | None = None,
     project_id: str | None = None,
+    scope: str | None = None,
 ) -> GeniePlan:
     claude = find_claude_cli()
     if not claude:
@@ -423,10 +445,11 @@ async def plan(
 
     manifest_for_prompt = await genie_service.fetch_manifest()
     comps_for_prompt = [c for c in manifest_for_prompt.get("components", []) if c.get("id")]
+    comps_for_prompt, scope_note = scoped_pool(comps_for_prompt, scope)
     cmd = _command(
         claude, task, existing_assets or [], history, model, stream=False,
         overview=project_overview(project_dir), candidates=candidate_lines(task, comps_for_prompt),
-        extra=await project_context.gather_context(task, project_dir, project_id, existing_assets),
+        extra=scope_note + await project_context.gather_context(task, project_dir, project_id, existing_assets),
     )
     cwd = str(project_dir) if project_dir and project_dir.is_dir() else tempfile.gettempdir()
     proc = await asyncio.create_subprocess_exec(

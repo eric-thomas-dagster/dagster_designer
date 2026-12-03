@@ -207,12 +207,21 @@ def pick_provider() -> tuple[str, str]:
         return "anthropic", os.getenv("DESIGNER_ASSISTANT_MODEL") or DEFAULT_MODEL
     if os.getenv("OPENAI_API_KEY"):
         return "openai", os.getenv("DESIGNER_ASSISTANT_MODEL") or genie_service.DEFAULT_MODEL
-    raise GenieError("Describe-to-fill needs an AI key. Add an Anthropic or OpenAI key under AI settings, or pick a source from the list.")
+    from . import claude_code_llm
+
+    if claude_code_llm.available():
+        return "claude-code", "claude-code"
+    raise GenieError("Describe-to-fill needs an AI key. Add an Anthropic or OpenAI key (or turn on Claude Code) under AI settings, or pick a source from the list.")
 
 
 async def _model_post(body: dict[str, Any], provider: str | None = None) -> dict[str, Any]:
     """Send one turn to a provider (default: whichever key is configured); always return Anthropic-shaped content blocks."""
     provider = provider or pick_provider()[0]
+    if provider == "claude-code":
+        from . import claude_code_llm
+
+        # The assistant always answers through a tool (fetch_schema or answer), so make Claude Code do the same.
+        return await claude_code_llm.messages_response({**body, "tool_choice": {"type": "any"}})
     async with httpx.AsyncClient(timeout=90.0) as client:
         if provider == "anthropic":
             headers = {"x-api-key": os.environ["ANTHROPIC_API_KEY"], "anthropic-version": "2023-06-01", "content-type": "application/json"}
@@ -250,6 +259,8 @@ async def fill(
     if not description:
         raise GenieError("Describe what you want to load.")
     post = post or _model_post
+    if post is _model_post and model and model.split(":", 1)[0] == "claude-code":
+        post = lambda body: _model_post(body, "claude-code")  # noqa: E731 -- the person picked Claude Code explicitly
     if components is None:
         components = (await genie_service.fetch_manifest()).get("components", [])
     pool = data_components(components)

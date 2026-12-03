@@ -7824,11 +7824,21 @@ async def _call_llm(system_prompt: str, user_prompt: str, prior_turns: list[dict
     openai_key = _os.getenv("OPENAI_API_KEY")
 
     if not anthropic_key and not openai_key:
+        from ..services import claude_code_llm
+        from ..services.genie_service import GenieError
+
+        if claude_code_llm.available():
+            # No API key, but the person turned Claude Code on in Settings: it answers instead.
+            msgs = [t for t in (prior_turns or []) if t.get("role") in ("user", "assistant") and t.get("content")]
+            try:
+                return await claude_code_llm.complete(system_prompt, msgs + [{"role": "user", "content": user_prompt}])
+            except GenieError as e:
+                raise HTTPException(status_code=502, detail=str(e))
         raise HTTPException(
             status_code=400,
             detail=(
-                "No LLM API key configured. Set ANTHROPIC_API_KEY (preferred) or "
-                "OPENAI_API_KEY in your .env / shell env and restart the backend."
+                "No LLM API key configured. Add one in Settings (or turn on Claude Code there, which needs no key), "
+                "or set ANTHROPIC_API_KEY / OPENAI_API_KEY in your .env and restart the backend."
             ),
         )
 
@@ -7935,6 +7945,41 @@ async def _call_llm_with_mcp(
         return await _call_llm(system_prompt, user_prompt, prior_turns), []
 
 
+async def _cc_mcp_tool_loop(system_prompt, user_prompt, prior_turns, mcp, tools, max_iterations) -> tuple[str, list[str]]:
+    """The same loop as _run_mcp_tool_loop, answered by Claude Code (no API key): each turn it either calls Dagster+ tools or replies."""
+    from ..services import claude_code_llm
+    from ..services.dagster_plus_mcp import DagsterPlusMcpError
+    from ..services.genie_service import GenieError
+
+    anth_tools = [
+        {"name": t["name"], "description": t.get("description", ""), "input_schema": t.get("inputSchema") or {"type": "object", "properties": {}}}
+        for t in tools
+    ]
+    messages: list[dict] = [t for t in (prior_turns or []) if t.get("role") in ("user", "assistant") and t.get("content")]
+    messages.append({"role": "user", "content": user_prompt})
+    used: list[str] = []
+    for _ in range(max_iterations):
+        try:
+            resp = await claude_code_llm.messages_response({"system": system_prompt, "messages": messages, "tools": anth_tools})
+        except GenieError as e:
+            raise HTTPException(status_code=502, detail=str(e))
+        calls = [b for b in resp["content"] if b["type"] == "tool_use"]
+        text = "\n".join(b["text"] for b in resp["content"] if b["type"] == "text").strip()
+        if not calls:
+            return text, used
+        results = []
+        for c in calls:
+            used.append(c["name"])
+            try:
+                out = await mcp.call_tool(c["name"], c["input"])
+            except DagsterPlusMcpError as e:
+                out = f"Error calling {c['name']}: {e}"
+            results.append({"type": "tool_result", "tool_use_id": c["id"], "content": str(out)})
+        messages.append({"role": "assistant", "content": resp["content"]})
+        messages.append({"role": "user", "content": results})
+    return text or "I looked things up but ran out of steps before finishing. Ask again, a bit narrower.", used
+
+
 async def _run_mcp_tool_loop(
     system_prompt: str,
     user_prompt: str,
@@ -7956,7 +8001,11 @@ async def _run_mcp_tool_loop(
     anthropic_key = _os.getenv("ANTHROPIC_API_KEY")
     openai_key = _os.getenv("OPENAI_API_KEY")
     if not anthropic_key and not openai_key:
-        raise HTTPException(status_code=400, detail="No LLM API key configured.")
+        from ..services import claude_code_llm
+
+        if not claude_code_llm.available():
+            raise HTTPException(status_code=400, detail="No LLM API key configured. Add one in Settings, or turn on Claude Code there.")
+        return await _cc_mcp_tool_loop(system_prompt, user_prompt, prior_turns, mcp, tools, max_iterations)
 
     normalized: list[dict] = []
     for turn in (prior_turns or []):
