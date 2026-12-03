@@ -7199,11 +7199,23 @@ class Monitor(BaseModel):
     # the frontend can render a per-row sparkline without a second
     # round-trip.
     recent_statuses: list[str] = []
+    # When each of those ran (ISO-8601, same order and length when known) -- for the sparkline's hover text.
+    recent_times: list[str] = []
 
 
 class MonitorsResponse(BaseModel):
     monitors: list[Monitor]
     stats: dict[str, int]               # total / passing / failing / warn / never_run
+
+
+def _epoch_to_iso(ts) -> str | None:
+    """Dagster's GraphQL timestamps are epoch seconds (float)."""
+    try:
+        from datetime import datetime, timezone
+
+        return datetime.fromtimestamp(float(ts), tz=timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+    except (TypeError, ValueError, OSError, OverflowError):
+        return None
 
 
 async def _enrich_recent_statuses_via_graphql(project: Project, monitors: list["Monitor"]) -> None:
@@ -7232,9 +7244,13 @@ async def _enrich_recent_statuses_via_graphql(project: Project, monitors: list["
         execs = data.get("assetCheckExecutions") or []
         # Newest-first from Dagster; reverse to chronological so the
         # sparkline reads left-to-right (oldest -> newest).
-        statuses = [(e.get("status") or "").lower() for e in execs if e.get("status")]
+        kept = [e for e in execs if e.get("status")]
+        statuses = [(e.get("status") or "").lower() for e in kept]
         statuses.reverse()
         monitor.recent_statuses = statuses[-20:]
+        times = [_epoch_to_iso(e.get("timestamp")) for e in kept]
+        times.reverse()
+        monitor.recent_times = times[-20:] if all(times) else []
 
     # Only asset-check monitors have `<asset>::<check>` ids that map
     # to Dagster's `assetCheckExecutions` query.
@@ -7458,12 +7474,14 @@ async def list_monitors(project_id: str):
         from ..services.monitor_history import read_events
         raw = read_events(root, limit=5000)
         by_id: dict[str, list[str]] = {}
+        times_by_id: dict[str, list[str | None]] = {}
         for evt in raw:
             mid = evt.get('monitor_id')
             st = evt.get('status')
             if not mid or not st:
                 continue
             by_id.setdefault(mid, []).append(st)
+            times_by_id.setdefault(mid, []).append(evt.get('ts'))
         for m in monitors:
             # Results read from the project's own Dagster instance (above) are the real history;
             # this log only fills monitors the instance knows nothing about. Overwriting
@@ -7474,6 +7492,8 @@ async def list_monitors(project_id: str):
             statuses = by_id.get(m.id) or []
             # Keep only the tail (already chronological — newest last).
             m.recent_statuses = statuses[-20:]
+            times = (times_by_id.get(m.id) or [])[-20:]
+            m.recent_times = [t for t in times if t] if len(times) == len(m.recent_statuses) and all(times) else []
     except Exception as e:
         print(f"[monitors] sparkline enrichment failed: {e}", flush=True)
 

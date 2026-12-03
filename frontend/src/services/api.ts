@@ -1073,6 +1073,8 @@ export const projectsApi = {
       tags: string[];
       description: string | null;
       recent_statuses: string[];
+      /** When each of those ran (ISO-8601, same order); empty when unknown. */
+      recent_times?: string[];
     }>;
     stats: Record<string, number>;
   }> => {

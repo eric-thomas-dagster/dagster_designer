@@ -73,11 +73,13 @@ def read_latest_check_results(project_dir: Path) -> dict[tuple[str, str], dict]:
         # A failed WARN-severity check is a warning, not a failure.
         if mapped == "fail" and evaluation and "AssetCheckSeverity.WARN" in str(evaluation):
             mapped = "warn"
-        entry = out.setdefault((_asset_key_to_path(asset_key), check_name), {"recent": []})
+        entry = out.setdefault((_asset_key_to_path(asset_key), check_name), {"recent": [], "recent_ts": []})
         entry["recent"].append(mapped)  # rows are in id order => oldest first
+        entry["recent_ts"].append(_iso(created))
         entry.update(status=mapped, last_run_at=_iso(created), run_id=run_id)
     for entry in out.values():
         entry["recent"] = entry["recent"][-_HISTORY:]
+        entry["recent_ts"] = entry["recent_ts"][-_HISTORY:]
     return out
 
 
@@ -158,6 +160,8 @@ def apply_local_check_results(project_dir: Path, monitors: Iterable[Any]) -> int
             m.last_run_at = r["last_run_at"]
         if r.get("recent") and not m.recent_statuses:
             m.recent_statuses = list(r["recent"])
+            ts = list(r.get("recent_ts") or [])
+            m.recent_times = ts if len(ts) == len(m.recent_statuses) and all(ts) else []
         applied += 1
     return applied
 

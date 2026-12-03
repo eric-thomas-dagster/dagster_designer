@@ -17,6 +17,7 @@ import { classifyStatus, statusTextClass } from '@/lib/status';
 import { useGroupByCodeLocation } from '@/hooks/useGroupByCodeLocation';
 import { GroupByLocationToggle } from './GroupByLocationToggle';
 import { SortableTh, nextSortState } from './SortableTh';
+import { formatRelative } from './ingestionShared';
 
 type MonitorSortColumn = 'label' | 'kind' | 'status' | 'source';
 
@@ -417,6 +418,18 @@ export function MonitorsPanel({ onOpenFile, onOpenRun, openMonitorQuery, onOpenM
 }
 
 function MonitorRowGroup({ group, onSelect }: { group: { location: string | null; rows: Monitor[] }; onSelect: (m: Monitor) => void }) {
+  const { currentProject } = useProjectStore();
+  // Technology kinds (snowflake, dbt, python, ...) of each asset in the graph, so a monitor row can show what it watches.
+  const kindsByAsset = useMemo(() => {
+    const m = new Map<string, string[]>();
+    for (const n of currentProject?.graph?.nodes || []) {
+      if (n.node_kind !== 'asset') continue;
+      const d = n.data as any;
+      const kinds = Array.isArray(d.kinds) ? (d.kinds as string[]) : [];
+      if (kinds.length) m.set((d.asset_key as string) || n.id, kinds);
+    }
+    return m;
+  }, [currentProject]);
   return (
     <>
       {group.location && (
@@ -459,6 +472,16 @@ function MonitorRowGroup({ group, onSelect }: { group: { location: string | null
                               )}
                             </div>
                           )}
+                          {(() => {
+                            const kinds = Array.from(new Set(m.target_asset_keys.flatMap((t) => kindsByAsset.get(t) ?? []))).slice(0, 4);
+                            return kinds.length > 0 ? (
+                              <div className="mt-1 flex flex-wrap gap-1">
+                                {kinds.map((k) => (
+                                  <span key={k} className="px-1.5 py-0.5 rounded bg-indigo-50 dark:bg-indigo-950 border border-indigo-200 dark:border-indigo-800 text-indigo-700 dark:text-indigo-300 text-[10px] font-mono">{k}</span>
+                                ))}
+                              </div>
+                            ) : null;
+                          })()}
                         </td>
                         <td className="px-4 py-2.5 whitespace-nowrap">
                           <span className={`inline-flex items-center gap-1 px-1.5 py-0.5 text-[10px] rounded border whitespace-nowrap ${Kind.tone}`}>
@@ -469,9 +492,9 @@ function MonitorRowGroup({ group, onSelect }: { group: { location: string | null
                         <td className="px-4 py-2.5">
                           <StatusPill monitor={m} />
                         </td>
-                        <td className="px-4 py-2.5 w-[110px] max-w-[110px]">
+                        <td className="px-4 py-2.5 w-[170px] max-w-[170px]">
                           <div className="overflow-hidden">
-                            <RowSparkline statuses={m.recent_statuses ?? []} />
+                            <RowSparkline statuses={m.recent_statuses ?? []} times={m.recent_times ?? []} />
                           </div>
                         </td>
                         <td className="px-4 py-2.5 text-xs text-gray-600 truncate max-w-[200px]" title={m.source_project ?? ''}>
@@ -1075,22 +1098,46 @@ function PassFailStrip({ events }: { events: Array<{ status: string }> }) {
  * history. Right-most is the newest. Empty state renders muted dashes
  * so the column doesn't collapse.
  */
-function RowSparkline({ statuses }: { statuses: string[] }) {
-  const slots = statuses.slice(-20);
-  if (slots.length === 0) {
+const SPARK_SLOTS = 20;
+
+function RowSparkline({ statuses, times = [] }: { statuses: string[]; times?: string[] }) {
+  const recent = statuses.slice(-SPARK_SLOTS);
+  if (recent.length === 0) {
     return <span className="text-[10px] text-gray-300 italic">no runs</span>;
   }
+  const when = times.length === statuses.length ? times.slice(-SPARK_SLOTS) : [];
+  const classes = recent.map(classifyStatus);
+  const passing = classes.filter((c) => c === 'success').length;
+  const empty = SPARK_SLOTS - recent.length;
   return (
-    <div className="flex items-center gap-[1.5px]" title={`Last ${slots.length} run${slots.length === 1 ? '' : 's'} (oldest → newest)`}>
-      {slots.map((s, i) => {
-        const c = classifyStatus(s);
-        const tone = c === 'success' ? 'bg-emerald-500'
-          : c === 'failure' ? 'bg-rose-500'
-          : c === 'warning' ? 'bg-amber-500'
-          : c === 'skipped' ? 'bg-slate-400'
-          : 'bg-gray-300';
-        return <span key={i} className={`inline-block ${tone} rounded-sm`} style={{ width: 3, height: 12 }} />;
-      })}
+    <div className="flex flex-col gap-0.5">
+      <div className="flex items-end gap-[1.5px]" style={{ height: 14 }}>
+        {Array.from({ length: empty }).map((_, i) => (
+          <span key={`e${i}`} className="inline-block rounded-sm bg-gray-100" style={{ width: 3, height: 4 }} />
+        ))}
+        {recent.map((s, i) => {
+          const c = classes[i];
+          const tone = c === 'success' ? 'bg-emerald-500'
+            : c === 'failure' ? 'bg-rose-500'
+            : c === 'warning' ? 'bg-amber-500'
+            : c === 'skipped' ? 'bg-slate-400'
+            : 'bg-gray-300';
+          // Problems stand out: failures and warnings are the tall bars.
+          const height = c === 'failure' ? 14 : c === 'warning' ? 11 : 8;
+          const at = when[i] ? new Date(when[i]).toLocaleString() : null;
+          return (
+            <span
+              key={i}
+              className={`inline-block ${tone} rounded-sm`}
+              style={{ width: 3, height }}
+              title={`${at ? `${at} — ` : ''}${s || 'unknown'}`}
+            />
+          );
+        })}
+      </div>
+      <span className="text-[10px] text-gray-500 whitespace-nowrap">
+        {passing}/{recent.length} passing{when.length > 0 && ` · ${formatRelative(when[when.length - 1])}`}
+      </span>
     </div>
   );
 }
