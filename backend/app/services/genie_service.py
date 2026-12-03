@@ -3480,7 +3480,7 @@ async def _repair_picks(
             r = await client.post(
                 "https://api.openai.com/v1/chat/completions",
                 headers={"Authorization": f"Bearer {api_key}", "Content-Type": "application/json"},
-                json={
+                json=_openai_modern_params("https://api.openai.com", {
                     "model": model,
                     "messages": [
                         {"role": "system", "content": "You are repairing a Dagster component plan. Respond with ONLY the corrected JSON object."},
@@ -3488,7 +3488,7 @@ async def _repair_picks(
                     ],
                     "response_format": {"type": "json_object"},
                     "temperature": 0.1,
-                },
+                }),
             )
             if r.status_code != 200:
                 return None

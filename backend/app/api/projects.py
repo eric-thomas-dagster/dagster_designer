@@ -7772,8 +7772,14 @@ class MonitorAskResponse(BaseModel):
     used_context: dict  # what we passed to the model — helps debugging
 
 
+def _openai_params(url: str, body: dict) -> dict:
+    from ..services.genie_service import _openai_modern_params  # lazy: genie_service is heavy and imported elsewhere on demand
+
+    return _openai_modern_params(url, body)
+
+
 ANTHROPIC_MODEL = "claude-sonnet-5-5"
-OPENAI_MODEL = "gpt-4o-mini"
+OPENAI_MODEL = "gpt-5.4-mini"
 
 
 async def _call_llm(system_prompt: str, user_prompt: str, prior_turns: list[dict] | None = None) -> str:
@@ -7839,12 +7845,12 @@ async def _call_llm(system_prompt: str, user_prompt: str, prior_turns: list[dict
                 "Authorization": f"Bearer {openai_key}",
                 "content-type": "application/json",
             },
-            json={
+            json=_openai_params("https://api.openai.com", {
                 "model": OPENAI_MODEL,
                 "messages": messages,
                 "temperature": 0.3,
                 "max_tokens": 2048,
-            },
+            }),
         )
     if r.status_code != 200:
         raise HTTPException(status_code=502, detail=f"OpenAI error {r.status_code}: {r.text[:400]}")
@@ -7987,7 +7993,7 @@ async def _run_mcp_tool_loop(
             r = await client.post(
                 "https://api.openai.com/v1/chat/completions",
                 headers={"Authorization": f"Bearer {openai_key}", "content-type": "application/json"},
-                json={"model": OPENAI_MODEL, "messages": messages, "tools": openai_tools, "temperature": 0.3, "max_tokens": 2048},
+                json=_openai_params("https://api.openai.com", {"model": OPENAI_MODEL, "messages": messages, "tools": openai_tools, "temperature": 0.3, "max_tokens": 2048}),
             )
             if r.status_code != 200:
                 raise HTTPException(status_code=502, detail=f"OpenAI error {r.status_code}: {r.text[:400]}")

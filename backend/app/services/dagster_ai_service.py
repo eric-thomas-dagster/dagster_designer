@@ -26,6 +26,8 @@ from typing import AsyncIterator
 
 import httpx
 
+from .genie_service import _openai_modern_params
+
 CLAUDE_BIN_NAME = "claude"
 DAGSTER_SKILLS_MARKETPLACE = "dagster-io/skills"
 DAGSTER_EXPERT_PLUGIN = "dagster-expert@dagster"
@@ -335,10 +337,10 @@ async def fallback_chat(question: str, history: list[dict] | None = None) -> str
             r = await client.post(
                 "https://api.openai.com/v1/chat/completions",
                 headers={"Authorization": f"Bearer {openai_key}", "Content-Type": "application/json"},
-                json={
-                    "model": "gpt-4o",
+                json=_openai_modern_params("https://api.openai.com", {
+                    "model": "gpt-5.4-mini",
                     "messages": [{"role": "system", "content": system_prompt}, *messages],
-                },
+                }),
             )
             if r.status_code != 200:
                 raise RuntimeError(f"OpenAI error {r.status_code}: {r.text[:400]}")

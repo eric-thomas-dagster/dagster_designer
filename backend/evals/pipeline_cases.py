@@ -1,4 +1,4 @@
-"""Asks that should be answered with ONE whole-pipeline component (and a few that should NOT be).
+"""EXPLICIT asks (they name the engine). See natural_cases.py for realistic ones. Asks that should be answered with ONE whole-pipeline component (and a few that should NOT be).
 
 `expect`: the component id that should be among the picks. `forbid`: ids that mean the planner chose wrong.
 Run: backend/.venv/bin/python evals/run_pipeline_eval.py
