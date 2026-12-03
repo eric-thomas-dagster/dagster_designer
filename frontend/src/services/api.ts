@@ -242,6 +242,18 @@ export const projectsApi = {
     return response.data;
   },
 
+  /** Creates the offline sample project (a small pipeline that runs with nothing to install or configure). */
+  createSample: async () => {
+    const response = await api.post<Project>('/projects/sample');
+    return response.data;
+  },
+
+  /** The project's folder on this machine (404 for a Dagster+ project, which has none). */
+  folder: async (id: string) => {
+    const response = await api.get<{ path: string }>(`/projects/${id}/folder`);
+    return response.data;
+  },
+
   import: async (path: string) => {
     const response = await api.post<Project>('/projects/import', { path });
     return response.data;
@@ -3291,6 +3303,12 @@ export interface AiProvidersStatus {
   claude_code_installed: boolean;
   claude_code_version: string | null;
   claude_code_enabled: boolean;
+  // A local / self-hosted OpenAI-compatible server (Ollama, LM Studio, vLLM, ...). Optional so older callers and mocks still type-check.
+  local_available?: boolean;
+  local_base_url?: string;
+  local_model?: string;
+  local_api_key_configured?: boolean;
+  local_prefer?: boolean;
 }
 
 export interface ProjectNote {
@@ -3311,6 +3329,13 @@ export const aiApi = {
     openai_api_key?: string;
     anthropic_api_key?: string;
     anthropic_workspace_id?: string;
+    // Local server: '' clears the URL / model / key.
+    local_base_url?: string;
+    local_model?: string;
+    local_api_key?: string;
+    local_prefer?: boolean;
+    // false = apply to the running backend only, without writing the .env file (keys held in the OS keychain).
+    persist?: boolean;
   }): Promise<AiProvidersStatus> => {
     const response = await api.post<AiProvidersStatus>('/ai/keys', keys);
     return response.data;
@@ -3326,6 +3351,16 @@ export const aiApi = {
     (await api.delete<{ notes: ProjectNote[] }>(`/ai/project-notes/${projectId}/${noteId}`)).data.notes,
   setClaudeCode: async (enabled: boolean): Promise<AiProvidersStatus> => {
     const response = await api.post<AiProvidersStatus>('/ai/claude-code', { enabled });
+    return response.data;
+  },
+  // Local model servers already running on this machine (Ollama, LM Studio, ...).
+  detectLocal: async (): Promise<{ servers: { name: string; base_url: string; models: string[] }[] }> => {
+    const response = await api.get<{ servers: { name: string; base_url: string; models: string[] }[] }>('/ai/local/detect');
+    return response.data;
+  },
+  // Models the local server reports; `baseUrl` tests a URL before it is saved.
+  localModels: async (baseUrl?: string): Promise<{ models: string[]; error: string | null }> => {
+    const response = await api.get<{ models: string[]; error: string | null }>('/ai/local/models', { params: baseUrl ? { base_url: baseUrl } : {} });
     return response.data;
   },
 };

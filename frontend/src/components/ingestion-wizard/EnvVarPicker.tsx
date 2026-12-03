@@ -3,7 +3,7 @@ import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { AlertTriangle, CheckCircle2, KeyRound, Loader2, Plus } from 'lucide-react';
 import { envVarsApi } from '@/services/api';
 import { notify } from '../Notifications';
-import { isValidEnvName } from '@/lib/ingestionWizard';
+import { isValidEnvName } from '@/lib/ingestionWizardFlow';
 
 export const envVarsQueryKey = (projectId: string) => ['ingestion-wizard-env-vars', projectId];
 

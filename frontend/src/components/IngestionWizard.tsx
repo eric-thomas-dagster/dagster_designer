@@ -14,7 +14,7 @@ import {
   fieldsReplacedBy, groupFields, isRequired, isResourceField, projectResources, isSecretValueField, isTimePartition, isVisible, labelFor, missingDestinationFields, missingRequiredNames, partitionProblem, splitConnectFields,
   newSecret, referencedEnvVars, sanitizeAssetName, suggestEnvName, type ComponentSchemaShape, type DestinationOption,
   type FieldSchema, type WizardState,
-} from '@/lib/ingestionWizard';
+} from '@/lib/ingestionWizardFlow';
 
 type Props = {
   componentType: string;

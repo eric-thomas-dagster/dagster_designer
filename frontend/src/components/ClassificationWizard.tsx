@@ -1,4 +1,5 @@
 import { useMemo, useState } from 'react';
+import { isDbtBackedType } from '@/lib/dbtUpstream';
 import { X, ArrowLeft, ArrowRight, Loader2, BrainCircuit, MessageSquareText, Sparkles, Image as ImageIcon, Headset, FileSpreadsheet, FolderOpen, Gauge, Scale, ShieldAlert, FileSearch, FileStack, GraduationCap, Wrench } from 'lucide-react';
 import { useProjectStore } from '@/hooks/useProject';
 import { notify } from './Notifications';
@@ -183,6 +184,7 @@ export function ClassificationWizard({
         // gap that hid SQL-backed transformer outputs from this picker
         // while TransformSourcePicker's broader filter still found them.
         // Only exclude on a POSITIVE non-dataframe signal (e.g. "image").
+        if (isDbtBackedType((n.data as any)?.component_type)) return false; // dbt tables aren't DataFrames
         return !ioOutputType || isDataFrameType(ioOutputType);
       })
       .map((n) => {
@@ -320,11 +322,11 @@ export function ClassificationWizard({
                       }}
                       className="w-full flex items-center justify-between px-3 py-2 text-left border border-gray-200 rounded-md hover:border-blue-300 hover:bg-blue-50/40"
                     >
-                      <div>
-                        <div className="text-sm font-medium text-gray-900">{s.label}</div>
-                        {s.componentType && <div className="text-xs text-gray-400 font-mono">{s.componentType}</div>}
+                      <div className="min-w-0 flex-1">
+                        <div className="text-sm font-medium text-gray-900 truncate">{s.label}</div>
+                        {s.componentType && <div className="text-xs text-gray-400 font-mono truncate" title={s.componentType}>{s.componentType}</div>}
                       </div>
-                      <ArrowRight className="w-4 h-4 text-gray-300" />
+                      <ArrowRight className="w-4 h-4 text-gray-300 flex-shrink-0 ml-2" />
                     </button>
                   ))}
                 </div>

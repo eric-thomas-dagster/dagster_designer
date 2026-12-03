@@ -8,8 +8,11 @@ import { API_BASE, assetsApi, aiApi, type AiProvidersStatus } from '@/services/a
 import { pickFile } from '@/services/tauri';
 import { applyGeniePicks, resolveComponentIdFromCurrentProject, type GeniePickLike } from '@/lib/applyGeniePicks';
 import { parseUpstreamAssetKeys } from '@/lib/upstreamAssetKeys';
+import { availableModels as filterModels } from '@/lib/aiModels';
 import { parseStepMetadataFields, formatCost, formatLatency } from '@/lib/stepMetadata';
 import type { ComponentInstance } from '@/types';
+import { RequiredResourcesBanner, type RequiredResource } from './RequiredResourcesBanner';
+import { DetectedLocalModel } from './DetectedLocalModel';
 
 interface AgentPick extends GeniePickLike {
   reason: string;
@@ -27,6 +30,8 @@ interface AgentPlanResponse {
   // Genie needs an answer before it can finish -- see the ASK RATHER
   // THAN FABRICATE A DATA SOURCE rule in genie_service.py.
   clarifying_question: ClarifyingQuestion | null;
+  // Resources the plan refers to (e.g. the context receipt store), installed separately from the picks.
+  requires_resources?: RequiredResource[];
 }
 
 // A turn in the conversation. "genie" turns carry the plan they resulted
@@ -373,13 +378,7 @@ export function AgentPipelineBuilder({
   // Mirrors DagsterAIBar's provider-aware model selection so a configured
   // Anthropic-only key actually gets used instead of silently defaulting
   // to a provider with no key.
-  const availableModels = useMemo(() => {
-    if (!providers) return MODEL_OPTIONS;
-    return MODEL_OPTIONS.filter((m) => {
-      const isClaude = m.value.startsWith('claude');
-      return isClaude ? providers.anthropic_available : providers.openai_available;
-    });
-  }, [providers]);
+  const availableModels = useMemo(() => filterModels(MODEL_OPTIONS, providers), [providers]);
   const [model, setModel] = useState(MODEL_OPTIONS[0].value);
   useEffect(() => {
     if (!providers || availableModels.length === 0) return;
@@ -627,6 +626,7 @@ export function AgentPipelineBuilder({
                   <div className="text-xs text-gray-600 mb-2">
                     Add an OpenAI or Anthropic key to plan agents/pipelines — takes effect immediately, no restart needed.
                   </div>
+                  <div className="mb-2"><DetectedLocalModel /></div>
                   <button
                     onClick={openSettings}
                     className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium bg-primary text-primary-foreground rounded-md hover:bg-accent"
@@ -757,6 +757,14 @@ export function AgentPipelineBuilder({
                           <div className="bg-gray-50 border border-gray-200 text-gray-600 rounded-lg px-3 py-2 text-sm">
                             {turn.plan.notes.join('\n') || 'Could not build a plan for that — try adding more detail.'}
                           </div>
+                        )}
+
+                        {currentProject && (
+                          <RequiredResourcesBanner
+                            resources={turn.plan.requires_resources}
+                            projectId={currentProject.id}
+                            onInstalled={() => queryClient.invalidateQueries({ queryKey: ['installed-resources', currentProject.id] })}
+                          />
                         )}
 
                         {/* Info/warning notes (auto-repair, dropped/renamed

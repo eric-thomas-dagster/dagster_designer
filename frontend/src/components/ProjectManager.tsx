@@ -7,10 +7,12 @@ import { ConnectDagsterPlusDialog } from './ConnectDagsterPlusDialog';
 import { GitCommitDialog } from './GitCommitDialog';
 import { Launchpad } from './Launchpad';
 import { notify, confirmDialog } from './Notifications';
-import { onMenuAction, onBackendReady, isTauri, pickDirectory } from '@/services/tauri';
+import { onMenuAction, onBackendReady, isTauri, pickDirectory, getPlatform, revealInFileManager, openInEditor, type EditorId } from '@/services/tauri';
+import { fileManagerName } from '@/lib/fileManager';
 import { openSettings } from './SettingsDialog';
 import {
   FolderOpen,
+  Code2,
   Plus,
   Save,
   Download,
@@ -37,6 +39,7 @@ export function ProjectManager() {
     loadProjects,
     loadProject,
     createProject,
+    createSampleProject,
     importProject,
     saveProject,
   } = useProjectStore();
@@ -193,6 +196,18 @@ export function ProjectManager() {
     }
   }, [currentProject]);
 
+  const handleTrySample = async () => {
+    try {
+      setIsCreating(true);
+      await createSampleProject();
+      notify.info('Setting up the sample project… this takes a minute the first time. The graph will appear on its own.');
+    } catch {
+      notify.error('Could not create the sample project.');
+    } finally {
+      setIsCreating(false);
+    }
+  };
+
   const handleCreateProject = async () => {
     if (!newProjectName.trim()) return;
 
@@ -228,6 +243,20 @@ export function ProjectManager() {
       notify.error('Failed to create project. Check the console for details.');
     } finally {
       setIsCreating(false);
+    }
+  };
+
+  // The desktop app's folder shortcuts: find the project's folder on this machine, then act on it.
+  const [platform, setPlatform] = useState<string | null>(null);
+  useEffect(() => {
+    if (isTauri) getPlatform().then(setPlatform);
+  }, []);
+  const openProjectFolder = async (projectId: string, action: (path: string) => Promise<void>) => {
+    try {
+      const { path } = await projectsApi.folder(projectId);
+      await action(path);
+    } catch (e: any) {
+      notify.error(e?.response?.data?.detail || e?.message || 'Could not open the project folder.');
     }
   };
 
@@ -1175,7 +1204,17 @@ export function ProjectManager() {
 
             <div className="space-y-2 max-h-96 overflow-y-auto">
               {projects.length === 0 && (
-                <p className="text-center text-gray-500 py-8">No projects yet</p>
+                <div className="text-center py-8">
+                  <p className="text-gray-500">No projects yet</p>
+                  <button
+                    onClick={handleTrySample}
+                    disabled={isCreating}
+                    className="mt-3 px-4 py-2 text-sm font-medium bg-primary text-primary-foreground rounded-md hover:bg-accent disabled:opacity-50"
+                  >
+                    Try a sample project
+                  </button>
+                  <p className="mt-2 text-xs text-gray-400">A small coffee-shop pipeline that runs offline. Nothing to set up.</p>
+                </div>
               )}
               {projects.length > 0 && filteredProjects.length === 0 && (
                 <p className="text-center text-gray-500 py-8">
@@ -1218,6 +1257,31 @@ export function ProjectManager() {
                       Updated: {new Date(project.updated_at).toLocaleDateString()}
                     </div>
                   </button>
+                  {isTauri && !(project as any).is_dagster_plus && (
+                    <>
+                      <button
+                        onClick={(e) => { e.stopPropagation(); openProjectFolder(project.id, (path) => revealInFileManager(path)); }}
+                        className="p-2 text-gray-400 hover:text-gray-700 hover:bg-gray-100 rounded transition-colors opacity-0 group-hover:opacity-100"
+                        title={`Show in ${fileManagerName(platform)}`}
+                      >
+                        <FolderOpen className="w-4 h-4" />
+                      </button>
+                      <button
+                        onClick={(e) => { e.stopPropagation(); openProjectFolder(project.id, (path) => openInEditor('code' as EditorId, path)); }}
+                        className="p-2 text-gray-400 hover:text-gray-700 hover:bg-gray-100 rounded transition-colors opacity-0 group-hover:opacity-100"
+                        title="Open in VS Code"
+                      >
+                        <Code2 className="w-4 h-4" />
+                      </button>
+                      <button
+                        onClick={(e) => { e.stopPropagation(); openProjectFolder(project.id, (path) => openInEditor('cursor' as EditorId, path)); }}
+                        className="px-1.5 py-2 text-[10px] font-semibold text-gray-400 hover:text-gray-700 hover:bg-gray-100 rounded transition-colors opacity-0 group-hover:opacity-100"
+                        title="Open in Cursor"
+                      >
+                        Cursor
+                      </button>
+                    </>
+                  )}
                   <button
                     onClick={async (e) => {
                       e.stopPropagation();

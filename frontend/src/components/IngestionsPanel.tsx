@@ -7,7 +7,7 @@ import { assetsApi, projectsApi, partitionsApi, type IngestionEvent, type Backfi
 import { AiAssistantPanel } from './AiAssistantPanel';
 import { notify } from './Notifications';
 import { AddDataDialog } from './AddDataDialog';
-import type { IngestionPrefill } from '../lib/ingestionWizard';
+import type { IngestionPrefill } from '../lib/ingestionWizardFlow';
 import { IngestionDetailPage } from './IngestionDetailPage';
 import { KIND_META, formatRelative, type SourceKind } from './ingestionShared';
 import type { ConfigureAuthoringPayload } from './AddComponentModal';

@@ -6,7 +6,7 @@
  * credential rules are the ones the community components publish (see notion_ingestion/schema.json), kept in sync by
  * hand; a schema that does carry its own rule wins.
  */
-import type { DestinationRule } from './ingestionWizard';
+import type { DestinationRule } from './ingestionWizardFlow';
 
 export const DESTINATION_LABELS: Record<string, string> = {
   "snowflake": "Snowflake",

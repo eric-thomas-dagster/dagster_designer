@@ -6,12 +6,12 @@ import type { ComponentInstance } from '@/types';
 import { EnvVarPicker, CreateEnvVarForm, useProjectEnvVars } from './ingestion-wizard/EnvVarPicker';
 import { FieldShell } from './ingestion-wizard/SchemaField';
 import { Chips, Collapsible, Row, WizardShell } from './ingestion-wizard/WizardShell';
-import { sanitizeAssetName } from '@/lib/ingestionWizard';
+import { sanitizeAssetName } from '@/lib/ingestionWizardFlow';
 import {
   DB_LABELS, DB_TYPES, DEFAULT_REPLICATION, MODES, URL_EXAMPLES, buildReplicationAttributes, connectionsProblem,
   defaultReplicationAssetName, describeReplication, modeProblem, replicationEnvVars, splitList, suggestedEndpointEnv,
   tablesProblem, type Endpoint, type ReplicationChoice,
-} from '@/lib/replicationWizard';
+} from '@/lib/replicationWizardFlow';
 
 type Props = {
   componentType: string;

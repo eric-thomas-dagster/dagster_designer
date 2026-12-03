@@ -1,4 +1,5 @@
 import { useMemo, useState } from 'react';
+import { isDbtBackedType } from '@/lib/dbtUpstream';
 import { X, ArrowLeft, ArrowRight, Loader2, FolderOpen } from 'lucide-react';
 import { useProjectStore } from '@/hooks/useProject';
 import { notify } from './Notifications';
@@ -98,6 +99,7 @@ export function SingleComponentWizard({
         // output was invisible here, forcing "connect a new source" over
         // reusing the asset already in the graph. Same fix already
         // shipped for ClassificationWizard's identical filter.
+        if (isDbtBackedType((n.data as any)?.component_type)) return false; // dbt tables aren't DataFrames
         return !ioOutputType || isDataFrameType(ioOutputType);
       })
       .map((n) => ({
@@ -203,11 +205,11 @@ export function SingleComponentWizard({
                       onClick={() => { setSelectedSource(s.assetKey); setStep(2); }}
                       className="w-full flex items-center justify-between px-3 py-2 text-left border border-gray-200 rounded-md hover:border-blue-300 hover:bg-blue-50/40"
                     >
-                      <div>
-                        <div className="text-sm font-medium text-gray-900">{s.label}</div>
-                        {s.componentType && <div className="text-xs text-gray-400 font-mono">{s.componentType}</div>}
+                      <div className="min-w-0 flex-1">
+                        <div className="text-sm font-medium text-gray-900 truncate">{s.label}</div>
+                        {s.componentType && <div className="text-xs text-gray-400 font-mono truncate" title={s.componentType}>{s.componentType}</div>}
                       </div>
-                      <ArrowRight className="w-4 h-4 text-gray-300" />
+                      <ArrowRight className="w-4 h-4 text-gray-300 flex-shrink-0 ml-2" />
                     </button>
                   ))}
                 </div>

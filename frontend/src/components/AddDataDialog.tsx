@@ -8,7 +8,7 @@ import {
 import { useProjectStore } from '@/hooks/useProject';
 import { notify } from './Notifications';
 import { API_BASE, designerLocApi, authoredApi, projectsApi, ingestionAssistantApi, SANDBOX_LOCATION_NAME } from '@/services/api';
-import type { IngestionPrefill } from '../lib/ingestionWizard';
+import type { IngestionPrefill } from '../lib/ingestionWizardFlow';
 import type { ConfigureAuthoringPayload } from './AddComponentModal';
 import { installViaCli } from '../lib/installViaCli';
 import { dropSuperseded } from '../lib/ingestionCatalog';

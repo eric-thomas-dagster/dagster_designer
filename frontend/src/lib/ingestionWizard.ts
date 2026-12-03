@@ -1,422 +1,193 @@
+import { extractComponentId } from './componentId';
+import { classifyGenericField, type GenericFieldGroupKey } from './genericFields';
+
 /**
- * Pure logic behind the ingestion wizard: which of a component's schema fields belong on which step, how a
- * credential is recognised, how a destination's structured fields become a connection string, and what the wizard
- * finally writes. No React here so it can be tested directly.
+ * Logic behind the guided "Add data" wizard for SaaS ingestion components
+ * (the ~170 `*_ingestion` templates). They all share one shape -- a few
+ * connection fields, a few "what to pull" fields, a dlt-style destination
+ * block, then the same catalog/scheduling boilerplate -- so the wizard is
+ * driven by the component's own schema rather than written per component.
  */
 
-import { DEFAULT_DESTINATION_RULE, DESTINATION_ENUM } from './ingestionDestinations';
-
-export type FieldSchema = {
-  type?: string;
-  label?: string;
-  description?: string;
-  default?: unknown;
-  enum?: string[];
-  items?: { type?: string };
-  'ui:widget'?: string;
-  'x-dagster-group'?: string;
-  'x-dagster-destination-fields'?: DestinationRule;
-  [key: string]: unknown;
-};
-
-export type DestinationField = {
+export interface FieldEntry {
   name: string;
-  label?: string;
-  required?: boolean;
-  description?: string;
-  widget?: string;
-  default?: string;
-};
+  schema: any;
+}
 
-export type DestinationOption = {
-  fields?: DestinationField[];
-  template?: { base: string; query_params?: Record<string, string> };
-  credential_format?: 'json_blob';
-  description?: string;
-  placeholder?: string;
-};
+export interface WizardFields {
+  /** asset_name, credentials and other connection details. */
+  connect: FieldEntry[];
+  /** Resources, date ranges, filters -- what to pull. */
+  load: FieldEntry[];
+  /** destination / dataset / credentials for where it lands. */
+  destination: FieldEntry[];
+  /** Catalog + scheduling boilerplate, kept out of the main flow. */
+  more: Record<GenericFieldGroupKey, FieldEntry[]>;
+}
 
-export type DestinationRule = {
-  trigger_field: string;
-  related_env_var_field?: string;
-  options: Record<string, DestinationOption>;
-};
-
-export type ComponentSchemaShape = {
-  properties?: Record<string, FieldSchema>;
-  required?: string[];
-};
-
-// Fields every asset-producing component shares. They go on the Review step ("Asset details"), never on Connect.
-const ASSET_DETAIL_FIELDS = new Set([
-  'asset_name', 'description', 'group_name', 'owners', 'asset_tags', 'kinds', 'deps', 'column_lineage',
-  'freshness_max_lag_minutes', 'freshness_cron', 'include_preview_metadata', 'preview_rows', 'on_schema_change',
-  'asset_shape', 'hash_columns', 'hash_salt', 'hash_salt_env_var', 'exclude_columns', 'max_rows_per_resource',
+// Components with (or planned to have) their own dedicated wizard; the generic
+// one must not claim them even though their schemas look similar.
+const OWN_WIZARD = new Set([
+  'database_replication',
+  'sling_replication_asset',
+  'sql_to_database_asset',
+  'dlt_rest_api_source',
+  'dlt_pipeline_assets',
+  'dlt_dataframe_writer',
+  'rest_api_ingestion',
 ]);
+
 const DESTINATION_FIELDS = new Set([
-  'destination', 'dataset_name', 'destination_credentials_url', 'destination_credentials_env_var', 'bucket_url',
-  'athena_query_result_bucket', 'persist_only',
+  'destination',
+  'dataset_name',
+  'persist_only',
+  'destination_credentials_url',
+  'destination_credentials_env_var',
+  'bucket_url',
+  'athena_query_result_bucket',
 ]);
-const isRetryField = (n: string) => /^retry_policy_/.test(n);
-const isPartitionField = (n: string) =>
-  /^partition_/.test(n) || n === 'dynamic_partition_name' || /^backfill_policy/.test(n);
 
-export type FieldGroups = {
-  connect: string[];
-  destination: string[];
-  partitions: string[];
-  assetDetails: string[];
-  advanced: string[];
-};
+const CONNECTION_PATTERN =
+  /(key|token|secret|password|passwd|credential|auth|client_id|url|domain|subdomain|host|account|site|workspace|org|tenant|region|username|email|instance|api_version)/i;
+const SECRET_PATTERN = /(key|token|secret|password|passwd|credential)/i;
 
-/** Which step each of a component's fields belongs on, in schema order. */
-export function groupFields(schema: ComponentSchemaShape): FieldGroups {
-  const out: FieldGroups = { connect: [], destination: [], partitions: [], assetDetails: [], advanced: [] };
-  for (const [name, field] of Object.entries(schema.properties ?? {})) {
-    if (name === 'asset_name') continue; // asked for first, on its own
-    if (DESTINATION_FIELDS.has(name) || field['x-dagster-group'] === 'destination') out.destination.push(name);
-    else if (isPartitionField(name)) out.partitions.push(name);
-    else if (ASSET_DETAIL_FIELDS.has(name)) out.assetDetails.push(name);
-    else if (isRetryField(name) || field['x-dagster-group'] === 'advanced') out.advanced.push(name);
-    else out.connect.push(name);
-  }
-  return out;
+/** The short template id for any component_type shape (`pkg.components.<id>.component.Cls` or `pkg.Cls`). */
+export function ingestionComponentKey(componentType: string): string {
+  const id = extractComponentId(componentType);
+  if (id !== componentType) return id;
+  const cls = componentType.split('.').pop() ?? componentType;
+  return cls
+    .replace(/Component$/, '')
+    .replace(/([a-z0-9])([A-Z])/g, '$1_$2')
+    .replace(/([A-Z]+)([A-Z][a-z])/g, '$1_$2')
+    .toLowerCase();
 }
 
-/** True when the field holds the NAME of an environment variable (`api_key_env_var`, `database_url_env`, ...). */
-export function isEnvVarNameField(name: string, field?: FieldSchema): boolean {
-  return /(_env_var|_env|_envvar)$/.test(name) || field?.['ui:widget'] === 'env_var';
+/** True for a new-instance schema shaped like a SaaS ingestion: it names its asset and either
+ *  carries the dlt-style destination block or is a `*_ingestion` template (the DataFrame-only
+ *  ones have no destination fields), and no dedicated wizard owns it. */
+export function isSaasIngestionSchema(componentType: string, properties: Record<string, any> | undefined): boolean {
+  if (!properties || !('asset_name' in properties)) return false;
+  const key = ingestionComponentKey(componentType);
+  if (OWN_WIZARD.has(key)) return false;
+  const hasDestinationBlock = 'destination' in properties && 'destination_credentials_url' in properties;
+  return hasDestinationBlock || key.endsWith('_ingestion');
 }
 
-const SECRET_NAME = /(^|_)(api_?key|access_?token|auth_?token|token|secret|client_?secret|password|passwd|private_?key)$/;
-
-/** A field that takes a secret VALUE directly (as opposed to the name of a variable holding it). */
-export function isSecretValueField(name: string, field?: FieldSchema): boolean {
-  if (isEnvVarNameField(name, field)) return false;
-  return field?.['ui:widget'] === 'password' || SECRET_NAME.test(name);
+export function isSecretField(name: string, schema?: any): boolean {
+  // An explicit `x-dagster-secret` in the template's schema.json wins over the name guess.
+  if (schema && typeof schema['x-dagster-secret'] === 'boolean') return schema['x-dagster-secret'];
+  // `*_env_var` fields already hold the NAME of an environment variable, and `*_resource_key` the key of a resource.
+  return SECRET_PATTERN.test(name) && !/(^|_)resource_(key|name)$/.test(name) && !/_env(_var)?$/.test(name);
 }
 
-/** The env-var NAME field that stands in for a secret value field, if the schema has one (`api_key` <-> `api_key_env_var`). */
-export function envVarCounterpart(name: string, props: Record<string, FieldSchema>): string | null {
-  for (const suffix of ['_env_var', '_env']) {
-    if (props[name + suffix]) return name + suffix;
-  }
-  return null;
-}
-
-export const ENV_NAME_PATTERN = /^[A-Z_][A-Z0-9_]*$/;
-export const isValidEnvName = (name: string) => ENV_NAME_PATTERN.test(name);
-
-/** A sensible variable name to offer: `anthropic_usage_ingestion` + `admin_api_key_env_var` -> ANTHROPIC_ADMIN_API_KEY. */
-export function suggestEnvName(fieldName: string, sourceName: string): string {
-  const stem = fieldName.replace(/_(env_var|env|envvar)$/, '');
-  const source = sourceName.replace(/_(ingestion|to_database_asset|source)$/, '').split('_')[0] || '';
-  const upper = (s: string) => s.toUpperCase().replace(/[^A-Z0-9]+/g, '_').replace(/^_+|_+$/g, '');
-  const a = upper(source);
-  const b = upper(stem);
-  return b.startsWith(a) || !a ? b : `${a}_${b}`;
-}
-
-export const humanize = (name: string) =>
-  name.replace(/_/g, ' ').replace(/\b\w/g, (c) => c.toUpperCase());
-
-export const labelFor = (name: string, field?: FieldSchema) => field?.label || humanize(name);
-
-/** A usable asset name: lowercase letters, digits and underscores, not starting with a digit. */
-export function sanitizeAssetName(text: string): string {
-  const s = text.trim().toLowerCase().replace(/[^a-z0-9_]+/g, '_').replace(/^_+|_+$/g, '');
-  return /^[0-9]/.test(s) ? `_${s}` : s;
-}
-
-export function defaultAssetName(componentType: string): string {
-  const cls = componentType.slice(componentType.lastIndexOf('.') + 1).replace(/Component$/, '');
-  const snake = cls.replace(/([a-z0-9])([A-Z])/g, '$1_$2').replace(/([A-Z]+)([A-Z][a-z])/g, '$1_$2').toLowerCase();
-  return sanitizeAssetName(snake.replace(/_ingestion$/, ''));
-}
-
-/** Connection string from a destination's structured fields (same rules the full form uses). */
-export function assembleDestinationUrl(option: DestinationOption, values: Record<string, string>): string {
-  const get = (name: string) => values[name] || option.fields?.find((f) => f.name === name)?.default || '';
-  let url = String(option.template?.base ?? '').replace(/\{(\w+)\}/g, (_m, key: string) => encodeURIComponent(get(key)));
-  const params = Object.entries(option.template?.query_params ?? {})
-    .map(([q, field]) => [q, get(field)] as const)
-    .filter(([, v]) => v)
-    .map(([q, v]) => `${q}=${encodeURIComponent(v)}`);
-  if (params.length) url += (url.includes('?') ? '&' : '?') + params.join('&');
-  return url;
-}
-
-export function missingDestinationFields(option: DestinationOption | undefined, values: Record<string, string>): string[] {
-  return (option?.fields ?? []).filter((f) => f.required && !values[f.name] && !f.default).map((f) => f.label || f.name);
-}
-
-// ── Partitions ───────────────────────────────────────────────────────────────────────────────────────────────
-export const PARTITION_KINDS = [
-  { value: '', label: 'No partitions', hint: 'Each run loads everything.' },
-  { value: 'daily', label: 'Daily', hint: 'One partition per day. Backfill any day.' },
-  { value: 'hourly', label: 'Hourly', hint: 'One partition per hour.' },
-  { value: 'weekly', label: 'Weekly', hint: 'One partition per week.' },
-  { value: 'monthly', label: 'Monthly', hint: 'One partition per month.' },
-  { value: 'static', label: 'Fixed list', hint: 'A fixed set of named partitions, such as regions.' },
-  { value: 'dynamic', label: 'Dynamic', hint: 'Partitions added over time, such as one per customer.' },
-] as const;
-
-export type PartitionChoice = { type: string; start: string; values: string; dynamicName: string };
-export const NO_PARTITIONS: PartitionChoice = { type: '', start: '', values: '', dynamicName: '' };
-const TIME_BASED = new Set(['daily', 'hourly', 'weekly', 'monthly']);
-export const isTimePartition = (type: string) => TIME_BASED.has(type);
-
-export function partitionProblem(p: PartitionChoice): string | null {
-  if (isTimePartition(p.type) && !/^\d{4}-\d{2}-\d{2}/.test(p.start.trim())) return 'Pick a start date for the first partition.';
-  if (p.type === 'static' && !p.values.split(',').some((v) => v.trim())) return 'List at least one partition value.';
-  if (p.type === 'dynamic' && !p.dynamicName.trim()) return 'Name the dynamic partition set.';
-  return null;
-}
-
-// ── Secret values: an env var reference or a typed value ────────────────────────────────────────────────────
-/** What a credential field holds while editing: a variable to read at run time (recommended) or the value itself. */
-export type SecretValue = { __secret: true; mode: 'env' | 'value'; envName: string; value: string };
-export const isSecretValue = (v: unknown): v is SecretValue =>
-  typeof v === 'object' && v !== null && (v as SecretValue).__secret === true;
-export const newSecret = (fieldName: string, sourceName: string): SecretValue =>
-  ({ __secret: true, mode: 'env', envName: suggestEnvName(fieldName, sourceName), value: '' });
-
-/** How a variable is referenced inside a component's YAML (Dagster's own template syntax; None when unset). */
-export const envTemplate = (name: string) => `{{ env.${name} }}`;
-const ENV_TEMPLATE = /^\{\{\s*env\.([A-Za-z_][A-Za-z0-9_]*)\s*\}\}$/;
-export const envTemplateName = (text: string): string | null => ENV_TEMPLATE.exec(text.trim())?.[1] ?? null;
-
-/** The value a secret writes: the template for a variable, the text for a typed value, nothing when empty. */
-export function secretToConfig(s: SecretValue): string | undefined {
-  if (s.mode === 'env') return s.envName.trim() ? envTemplate(s.envName.trim()) : undefined;
-  return s.value.trim() ? s.value : undefined;
-}
-
-// ── Final attributes ─────────────────────────────────────────────────────────────────────────────────────────
-export type WizardState = {
-  assetName: string;
-  /** Values for connect / asset-detail / advanced fields, keyed by field name. */
-  values: Record<string, unknown>;
-  destination: {
-    kind: string; // '' = keep as a DataFrame (no destination)
-    credentialMode: 'env' | 'fields';
-    envName: string;
-    fieldValues: Record<string, Record<string, string>>;
-    datasetName: string;
-    bucketUrl: string;
-    athenaQueryResultBucket: string;
-    persistOnly: boolean;
+export function classifyIngestionFields(properties: Record<string, any>, required: string[] = []): WizardFields {
+  const out: WizardFields = {
+    connect: [],
+    load: [],
+    destination: [],
+    more: { metadata: [], freshness: [], partition: [], retry: [], preview: [], dependencies: [] },
   };
-  partitions: PartitionChoice;
-};
-
-const isBlank = (v: unknown) =>
-  v === undefined || v === null || v === '' || (Array.isArray(v) && v.length === 0) ||
-  (typeof v === 'object' && !Array.isArray(v) && Object.keys(v as object).length === 0);
-
-/** The attributes to write: only what was set, so the saved file stays small and readable. */
-export function buildAttributes(schema: ComponentSchemaShape, state: WizardState): Record<string, unknown> {
-  const props = schema.properties ?? {};
-  const attrs: Record<string, unknown> = { asset_name: state.assetName };
-
-  for (const [name, raw] of Object.entries(state.values)) {
-    const value = isSecretValue(raw) ? secretToConfig(raw) : raw;
-    if (!props[name] || isBlank(value)) continue;
-    if (value === props[name].default) continue;
-    attrs[name] = value;
-  }
-  // A chosen saved connection replaces the inline connection fields; don't write both.
-  for (const name of Object.keys(props)) {
-    if (isResourceField(name, props[name]) && attrs[name]) for (const r of fieldsReplacedBy(props, name)) delete attrs[r];
-  }
-  // A conditional field that isn't showing (an archive folder when nothing is archived) is not written.
-  for (const name of Object.keys(attrs)) {
-    if (name !== 'asset_name' && !isVisible(props, attrs, name)) delete attrs[name];
-  }
-
-  const d = state.destination;
-  if (d.kind && props.destination) {
-    attrs.destination = d.kind;
-    const rule = props.destination_credentials_url?.['x-dagster-destination-fields'] ?? DEFAULT_DESTINATION_RULE;
-    const option = rule.options?.[d.kind];
-    // Destinations without a credential form (DuckDB, storage, Databricks, Athena) read theirs from the environment.
-    if (option && d.credentialMode === 'env' && d.envName) {
-      attrs[rule.related_env_var_field ?? 'destination_credentials_env_var'] = d.envName;
-    } else if (option && d.credentialMode === 'fields') {
-      const raw = option.credential_format === 'json_blob' ? d.fieldValues[d.kind]?.__json : '';
-      const url = option.credential_format === 'json_blob' ? raw : assembleDestinationUrl(option, d.fieldValues[d.kind] ?? {});
-      if (url) attrs.destination_credentials_url = url;
-    }
-    if (d.datasetName) attrs.dataset_name = d.datasetName;
-    if (d.bucketUrl) attrs.bucket_url = d.bucketUrl;
-    if (d.athenaQueryResultBucket) attrs.athena_query_result_bucket = d.athenaQueryResultBucket;
-    if (props.persist_only && d.persistOnly !== props.persist_only.default) attrs.persist_only = d.persistOnly;
-  }
-
-  const p = state.partitions;
-  if (p.type && props.partition_type) {
-    attrs.partition_type = p.type === 'dynamic' ? 'dynamic' : p.type;
-    if (isTimePartition(p.type) && p.start) attrs.partition_start = p.start.trim();
-    if (p.type === 'static') attrs.partition_values = p.values.split(',').map((v) => v.trim()).filter(Boolean).join(',');
-    if (p.type === 'dynamic' && p.dynamicName) attrs.dynamic_partition_name = p.dynamicName.trim();
-  }
-  return attrs;
-}
-
-/** Names of environment variables the final attributes point at. */
-export function referencedEnvVars(schema: ComponentSchemaShape, attrs: Record<string, unknown>): string[] {
-  const props = schema.properties ?? {};
-  const names = new Set<string>();
-  for (const [name, value] of Object.entries(attrs)) {
-    if (typeof value !== 'string' || !value) continue;
-    if (isEnvVarNameField(name, props[name]) || name === 'destination_credentials_env_var') names.add(value);
-    else {
-      const fromTemplate = envTemplateName(value);
-      if (fromTemplate) names.add(fromTemplate);
-    }
-  }
-  return [...names];
-}
-
-// ── Rules: visibility, required-unless, and what counts as "up front" ───────────────────────────────────────
-type Rules = {
-  required?: boolean;
-  'x-dagster-schema-required'?: boolean;
-  'x-dagster-required-unless'?: string[];
-  'x-dagster-visible-when'?: { field: string; values: string[] };
-};
-const rulesOf = (f?: FieldSchema) => (f ?? {}) as Rules;
-
-const hasValue = (v: unknown) =>
-  !(v === undefined || v === null || v === '' || (Array.isArray(v) && v.length === 0) ||
-    (typeof v === 'object' && !Array.isArray(v) && Object.keys(v as object).length === 0));
-
-/** A field's value as it will be saved: what was set, else the schema default. */
-const effective = (props: Record<string, FieldSchema>, attrs: Record<string, unknown>, key: string) =>
-  attrs[key] !== undefined ? attrs[key] : props[key]?.default;
-
-/** False when the field declares `x-dagster-visible-when` and its trigger field has another value. */
-export function isVisible(props: Record<string, FieldSchema>, attrs: Record<string, unknown>, name: string): boolean {
-  const rule = rulesOf(props[name])['x-dagster-visible-when'];
-  if (!rule) return true;
-  return rule.values.includes(String(effective(props, attrs, rule.field) ?? ''));
-}
-
-/** Required outright (schema `required` list or the field's own flag), or required unless an alternative is set. */
-export function isRequired(schema: ComponentSchemaShape, attrs: Record<string, unknown>, name: string): boolean {
-  const props = schema.properties ?? {};
-  if ((schema.required ?? []).includes(name) || rulesOf(props[name]).required === true || rulesOf(props[name])['x-dagster-schema-required'] === true) return true;
-  const unless = rulesOf(props[name])['x-dagster-required-unless'];
-  return !!unless && !unless.some((k) => hasValue(attrs[k]));
-}
-
-/** Names of visible, required fields that are still empty, in schema order. */
-export function missingRequiredNames(schema: ComponentSchemaShape, attrs: Record<string, unknown>): string[] {
-  const props = schema.properties ?? {};
-  return Object.keys(props).filter(
-    (n) => isVisible(props, attrs, n) && isRequired(schema, attrs, n) && !hasValue(effective(props, attrs, n)) && n !== 'persist_only',
-  );
-}
-
-/** Required fields (by the schema) that the attributes still lack, as labels. */
-export function missingRequired(schema: ComponentSchemaShape, attrs: Record<string, unknown>): string[] {
-  const props = schema.properties ?? {};
-  return missingRequiredNames(schema, attrs).map((n) => labelFor(n, props[n]));
-}
-
-const CONNECTION_NAME = /^(host|hostname|url|base_url|endpoint|account|account_id|domain|subdomain|workspace|instance|project|project_id|database|bucket_name|region_name|username|user)$/;
-
-/**
- * Splits the Connect step's fields into those shown up front and those under "More options". Up front: anything
- * required (now or unless something else is set), every credential, and the usual connection settings -- otherwise a
- * source whose schema marks nothing required would open with an empty form.
- */
-export function splitConnectFields(
-  schema: ComponentSchemaShape, attrs: Record<string, unknown>, names: string[],
-): { primary: string[]; optional: string[] } {
-  const props = schema.properties ?? {};
-  const visible = names.filter((n) => isVisible(props, attrs, n));
-  const isPrimary = (n: string) =>
-    isResourceField(n, props[n]) || isRequired(schema, attrs, n) || isEnvVarNameField(n, props[n]) || CONNECTION_NAME.test(n) ||
-    !!rulesOf(props[n])['x-dagster-required-unless'];
-  // A saved-connection field goes first: choosing one changes which of the others are needed.
-  const primary = visible.filter(isPrimary).sort((a, b) => Number(isResourceField(b, props[b])) - Number(isResourceField(a, props[a])));
-  return { primary, optional: visible.filter((n) => !isPrimary(n)) };
-}
-
-// ── Saved connections (resources) ────────────────────────────────────────────────────────────────────────────
-export type ProjectResource = { key: string; type: string };
-
-/** Resource components already in the project: any component that registers itself under a `resource_key`. */
-export function projectResources(components: Array<{ component_type?: string; type?: string; attributes?: Record<string, unknown> }>): ProjectResource[] {
-  const seen = new Set<string>();
-  const out: ProjectResource[] = [];
-  for (const c of components) {
-    const type = c.component_type ?? c.type ?? '';
-    const key = c.attributes?.resource_key;
-    const cls = type.slice(type.lastIndexOf('.') + 1);
-    if (typeof key !== 'string' || !key || seen.has(key) || !/resource|io.?manager/i.test(cls)) continue;
-    seen.add(key);
-    out.push({ key, type });
-  }
-  return out;
-}
-
-/** Resources a field can pick from: those of a declared type (matched as a case-insensitive substring), or all. */
-export function compatibleResources(field: FieldSchema | undefined, resources: ProjectResource[]): ProjectResource[] {
-  const wanted = (field?.['x-dagster-resource-type'] as string[] | undefined)?.map((t) => t.toLowerCase());
-  if (!wanted) return resources;
-  return resources.filter((r) => wanted.some((t) => r.type.toLowerCase().includes(t)));
-}
-
-/** True for a field that references a saved connection rather than holding a value of its own. */
-export const isResourceField = (name: string, field?: FieldSchema) =>
-  name === 'resource_key' || field?.['ui:widget'] === 'resource-picker' || field?.['x-dagster-resource-type'] !== undefined;
-
-/** Connection fields a chosen saved connection replaces (the ones that are required only when none is chosen). */
-export function fieldsReplacedBy(props: Record<string, FieldSchema>, resourceField: string): string[] {
-  return Object.keys(props).filter((n) => (rulesOf(props[n])['x-dagster-required-unless'] ?? []).includes(resourceField));
-}
-
-// ── Describe-to-fill: turn an assistant answer into starting wizard state ───────────────────────────────────
-export type IngestionPrefill = {
-  assetName?: string;
-  attributes: Record<string, unknown>;
-  /** One line shown at the top of the wizard: what was picked and why. */
-  summary?: string;
-  assumptions?: string[];
-  needsFromUser?: string[];
-};
-
-const DESTINATION_KEYS = new Set([
-  'destination', 'destination_credentials_url', 'destination_credentials_env_var', 'dataset_name', 'bucket_url',
-  'athena_query_result_bucket', 'persist_only',
-]);
-
-/** Apply a prefill on top of the wizard's blank state. Only fields the schema has are used; credentials are never filled. */
-export function applyPrefill(schema: ComponentSchemaShape, base: WizardState, prefill?: IngestionPrefill | null): WizardState {
-  if (!prefill) return base;
-  const props = schema.properties ?? {};
-  const a = prefill.attributes ?? {};
-  const values: Record<string, unknown> = { ...base.values };
-  for (const [name, value] of Object.entries(a)) {
-    if (!props[name] || DESTINATION_KEYS.has(name) || isBlank(value)) continue;
-    if (isSecretValueField(name, props[name])) {
-      // The form shows the *_env_var field instead when there is one; otherwise only an env template is kept.
-      const envName = typeof value === 'string' && !envVarCounterpart(name, props) ? envTemplateName(value) : null;
-      if (envName) values[name] = { __secret: true, mode: 'env', envName, value: '' } satisfies SecretValue;
+  const req = new Set(required);
+  for (const [name, schema] of Object.entries(properties)) {
+    const lower = name.toLowerCase();
+    const entry = { name, schema };
+    if (lower === 'asset_name') {
+      out.connect.unshift(entry);
       continue;
     }
-    values[name] = value;
+    if (DESTINATION_FIELDS.has(lower) || schema?.['x-dagster-destination-fields']) {
+      out.destination.push(entry);
+      continue;
+    }
+    // An explicit `x-dagster-step` in the template's schema.json wins over the name guesses below.
+    const step: unknown = schema?.['x-dagster-step'];
+    if (step === 'connect' || step === 'load' || step === 'destination') {
+      out[step].push(entry);
+      continue;
+    }
+    if (step === 'advanced') {
+      out.more.metadata.push(entry);
+      continue;
+    }
+    const boiler = classifyGenericField(name);
+    if (boiler) {
+      out.more[boiler].push(entry);
+      continue;
+    }
+    // `partition_*` siblings that don't match the generic patterns (partition_dimensions etc. are matched; these are not)
+    if (/^(backfill_|column_lineage$|deps$)/.test(lower)) {
+      out.more.partition.push(entry);
+      continue;
+    }
+    const isConnection =
+      !(/(^|_)resource_(key|name)$/.test(lower)) && (req.has(name) || CONNECTION_PATTERN.test(lower)) && !/(^|_)(resources|streams)$/.test(lower);
+    (isConnection ? out.connect : out.load).push(entry);
   }
-  const kind = typeof a.destination === 'string' && DESTINATION_ENUM.includes(a.destination) && props.destination ? a.destination : '';
-  const str = (k: string) => (typeof a[k] === 'string' ? (a[k] as string) : '');
-  return {
-    ...base,
-    assetName: prefill.assetName ? sanitizeAssetName(prefill.assetName) || base.assetName : base.assetName,
-    values,
-    destination: kind
-      ? { ...base.destination, kind, datasetName: str('dataset_name'), bucketUrl: str('bucket_url'), athenaQueryResultBucket: str('athena_query_result_bucket') }
-      : base.destination,
-  };
+  return out;
+}
+
+/** Missing required fields among `entries`, judged against the current form values. */
+export function missingRequired(entries: FieldEntry[], required: string[], values: Record<string, any>): string[] {
+  const req = new Set(required);
+  return entries
+    .filter((e) => req.has(e.name))
+    .filter((e) => {
+      const v = values[e.name];
+      if (v === undefined || v === null) return true;
+      if (typeof v === 'string') return v.trim() === '';
+      if (Array.isArray(v)) return v.length === 0;
+      return false;
+    })
+    .map((e) => e.name);
+}
+
+/** Options to offer as chips for a field: an explicit `x-dagster-options` list, else an array
+ *  field's `items.enum`, else whatever the description lists in prose. */
+export function optionsFor(schema: any): string[] {
+  const explicit = schema?.['x-dagster-options'];
+  if (Array.isArray(explicit) && explicit.length > 0) return explicit.map(String);
+  const itemEnum = schema?.items?.enum;
+  if (Array.isArray(itemEnum) && itemEnum.length > 0) return itemEnum.map(String);
+  if (schema?.type === 'array' || schema?.type === 'string') return parseOptionList(schema?.description);
+  return [];
+}
+
+const TOKEN = /^[A-Za-z][A-Za-z0-9_\-]{0,39}$/;
+
+/** Option names a field's own description lists, e.g.
+ *  "Comma-separated list of resources to extract: employees, performance_cycles"
+ *  or "Resources (customers, orders, products)". Empty when nothing reliable is found. */
+export function parseOptionList(description: string | undefined): string[] {
+  if (!description) return [];
+  const candidates: string[] = [];
+  const colon = description.match(/:\s*([^:.\n]+?)\s*(?:\.|$)/);
+  if (colon) candidates.push(colon[1]);
+  const paren = description.match(/\(([^()]+)\)/g);
+  if (paren) for (const p of paren) candidates.push(p.slice(1, -1).replace(/^(e\.g\.|eg|such as|options?:)\s*/i, ''));
+  for (const c of candidates) {
+    const parts = c.split(/\s*,\s*/).map((p) => p.trim().replace(/^(and|or)\s+/, ''));
+    if (parts.length >= 2 && parts.length <= 40 && parts.every((p) => TOKEN.test(p))) return parts;
+  }
+  return [];
+}
+
+/** Read a list-ish field value (array, or comma-separated string) as names. */
+export function selectedOptions(value: unknown): string[] {
+  if (Array.isArray(value)) return value.map(String);
+  if (typeof value === 'string') return value.split(',').map((s) => s.trim()).filter(Boolean);
+  return [];
+}
+
+/** Toggle one option, keeping the field's own representation (array stays array, string stays comma-separated). */
+export function toggleOption(current: unknown, option: string, fieldType: string | undefined): string[] | string {
+  const sel = selectedOptions(current);
+  const next = sel.includes(option) ? sel.filter((s) => s !== option) : [...sel, option];
+  return fieldType === 'array' || Array.isArray(current) ? next : next.join(',');
+}
+
+/** `${SERVICE_FIELD}` style env-var reference for a secret field. */
+export function envVarReference(componentType: string, fieldName: string): string {
+  const base = ingestionComponentKey(componentType).replace(/_ingestion$/, '');
+  return '${' + `${base}_${fieldName}`.toUpperCase().replace(/[^A-Z0-9_]/g, '_') + '}';
 }

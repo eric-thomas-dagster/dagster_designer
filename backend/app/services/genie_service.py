@@ -14,7 +14,7 @@ import asyncio
 import json
 import os
 import re
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from typing import Any, Callable
 
 import httpx
@@ -77,6 +77,7 @@ _AI_HINT_SUBSTRINGS = (
     "claude", "anthropic", "openai", "agentic", "agent", "chatbot",
     "embedding", "transcri", "extract", "machine learning",
     "artificial intelligence", "large language model",
+    "context engineering", "knowledge base", "vector", "retrieval", "chunk", "receipt",
 )
 
 
@@ -91,8 +92,8 @@ def agents_pipelines_component_ids(components: list[dict[str, Any]]) -> set[str]
     real manifest tagging gap (vanta_evidence_response_agent has no
     `agent` tag despite its name). Deliberately excludes id-suffix
     `_pipeline` -- that would also pull in huggingface_pipeline (a plain
-    inference pipeline) and rag_pipeline (belongs to the separate RAG &
-    Vector Search bin's own guided-form curation, not this one).
+    inference pipeline) and rag_pipeline (curated by the separate RAG &
+    Vector Search bin; it is added back explicitly via `always` below so an agent plan can include its query side).
     """
     trigger_tags = {"agent", "multi-agent"}
     agent_ids = {
@@ -135,9 +136,10 @@ def agents_pipelines_component_ids(components: list[dict[str, Any]]) -> set[str]
     # silently left it OUT of this pool -- the Agent Builder could not pick the one component built for exactly this
     # (several reviewers + a combiner as steps of ONE pipeline) and fell back to five separate agents. Always include it,
     # plus the per-row LLM components the planner prompt tells it to reach for when a task is "for every row".
-    always = {"agentic_pipeline", "litellm_inference_asset", "openai_llm", "openrouter_llm"} & {
-        c["id"] for c in components if c.get("id")
-    }
+    # The whole-agentic-pipeline-in-one-YAML component, the per-row LLM components the planner prompt recommends, and the
+    # knowledge-base build/query pair carry no `agent` tag and no `_agent` suffix, so the rules above would leave them out.
+    # genie_catalog supplies them: manifest `builders: [agents_pipelines]` first, built-in defaults when it isn't declared.
+    always = _catalog.builder_pool_ids(components, _catalog.BUILDER_AGENTS_PIPELINES)
     return agent_ids | source_ids | always
 
 
@@ -148,16 +150,20 @@ def agents_pipelines_component_ids(components: list[dict[str, Any]]) -> set[str]
 # token budget and doesn't need catalog-wide prefiltering.
 _SCOPE_COMPONENT_ID_RESOLVERS: dict[str, Callable[[list[dict[str, Any]]], set[str]]] = {
     "agents_pipelines": agents_pipelines_component_ids,
+    "rag": lambda components: _catalog.builder_pool_ids(components, _catalog.BUILDER_RAG),
 }
 
 
 # Manifest cache — in-memory (15 min TTL) with a disk fallback so we survive
 # GitHub's 60/hr unauthenticated rate-limit on raw.githubusercontent.com.
-_manifest_cache: dict[str, Any] = {"data": None, "fetched_at": 0.0}
+_manifest_cache: dict[str, Any] = {"data": None, "fetched_at": 0.0, "etag": None}
 _MANIFEST_TTL = 900.0  # seconds
 
 # Look up disk cache next to the backend package.
 from pathlib import Path as _Path
+
+from app.services import genie_catalog as _catalog
+from app.services import llm_endpoints as _endpoints
 
 _DISK_CACHE_PATH = _Path(__file__).resolve().parent.parent.parent / ".manifest_cache.json"
 
@@ -225,6 +231,9 @@ class GeniePlan:
     # None means the plan is complete and ready to apply -- see
     # GenieClarifyingQuestion.
     clarifying_question: GenieClarifyingQuestion | None = None
+    # Resources (e.g. the context receipt store) the picked configs refer to. Installed from the Resources tab, never as
+    # picks, so the UI surfaces them as a separate "install this too" list: [{component_id, resource_key, reason, needed_by}].
+    requires_resources: list[dict[str, str]] = field(default_factory=list)
 
 
 class GenieError(RuntimeError):
@@ -263,11 +272,19 @@ async def fetch_manifest() -> dict[str, Any]:
             _manifest_cache["fetched_at"] = 0.0  # force refresh attempt
             cached = disk
 
+    # Conditional request: a 304 costs no body and (for raw.githubusercontent.com) is far cheaper against the unauthenticated
+    # rate limit, so the TTL refresh can be frequent without risking the 60/hr cap. Only sent when the ETag belongs to the
+    # data we're holding, so a disk-warmed cache without an ETag always gets a full fetch.
+    headers = {"If-None-Match": _manifest_cache["etag"]} if cached and _manifest_cache.get("etag") else {}
     try:
         async with httpx.AsyncClient() as client:
-            r = await client.get(MANIFEST_URL, timeout=15.0)
+            r = await client.get(MANIFEST_URL, timeout=15.0, headers=headers)
+            if r.status_code == 304 and cached:
+                _manifest_cache["fetched_at"] = now
+                return cached
             r.raise_for_status()
             data = r.json()
+            _manifest_cache["etag"] = r.headers.get("etag")
     except httpx.HTTPStatusError as e:
         if cached:
             return cached
@@ -891,6 +908,16 @@ SYSTEM_PROMPT = (
     "  needs agentic_pipeline-only machinery (MCP "
     "  tools, routing between specialists, multi-agent debate) that "
     "  doesn't apply per-row.\n"
+    "- CONTEXT / KNOWLEDGE-BASE REQUESTS (critical): when the request is to build, index or govern a "
+    "  searchable knowledge base from raw text (tickets, docs, code) -- chunking, classifying, embedding, "
+    "  writing to a vector store -- pick ONE `context_engineering_pipeline` (steps: chunk first, then "
+    "  classify/embed/write_vector_store, optional filter/dedupe/sensitivity/stamp), NOT `agentic_pipeline`. "
+    "  It is the BUILD side only; if the request also asks to answer questions from it, add a separate "
+    "  `rag_pipeline` pick for the query side, and chain `agentic_pipeline` only for LLM orchestration "
+    "  on top. Its `receipts:` block needs the `context_receipt_store` RESOURCE (`resource_key: "
+    "  context_receipts`), which is installed from the Resources panel, never as a pick: set the key "
+    "  and mention in `reason` that the store resource must be installed. `execution_mode: sql` supports "
+    "  only chunk/classify/embed.\n"
     "- PREFER `agentic_pipeline` FOR ANYTHING AGENTIC (critical): when the request is built "
     "  from LLM / agent steps -- several reviewers or specialists, routing, debate, "
     "  critique/revise, summarising or combining several outputs, an agent loop "
@@ -1509,6 +1536,35 @@ async def _post_with_retry(
     return last_response  # pragma: no cover -- loop always returns above
 
 
+async def _post_chat_completions(
+    client: "httpx.AsyncClient", target: "_endpoints.ChatTarget", body: dict, *, max_retries: int = 2,
+) -> "httpx.Response":
+    """OpenAI-style chat POST to `target` (OpenAI, or a local OpenAI-compatible server).
+
+    On top of _post_with_retry: a local server that refuses `response_format: json_object` (LM Studio, some llama.cpp builds) is
+    retried once without it -- the prompts already say "respond with ONLY JSON" -- and one that isn't running becomes a
+    message saying so instead of a raw connection error.
+    """
+    body = {**body, "model": target.model}
+    try:
+        r = await _post_with_retry(client, target.url, headers=target.headers, json_body=body, max_retries=max_retries)
+        if target.is_local and "response_format" in body and _endpoints.json_mode_rejected(r.status_code, r.text):
+            body = {k: v for k, v in body.items() if k != "response_format"}
+            r = await _post_with_retry(client, target.url, headers=target.headers, json_body=body, max_retries=max_retries)
+        return r
+    except httpx.TransportError as e:
+        if target.is_local:
+            raise GenieError(_endpoints.unreachable_message(target, e)) from e
+        raise
+
+
+def _chat_target_or_error(model: str) -> "_endpoints.ChatTarget":
+    try:
+        return _endpoints.resolve_chat_target(model)
+    except _endpoints.EndpointNotConfigured as e:
+        raise GenieError(str(e)) from e
+
+
 def _friendly_provider_error(provider: str, status_code: int, response_text: str) -> str:
     """Turn a raw provider error response into something a user can act
     on, instead of a scary unfiltered JSON dump (same complaint the 429
@@ -1640,12 +1696,9 @@ async def plan(
                 "where you run the backend, then restart."
             )
     else:
-        api_key = os.getenv("OPENAI_API_KEY")
-        if not api_key:
-            raise GenieError(
-                "OPENAI_API_KEY is not set on the backend. Set it in the shell env "
-                "where you run the backend, then restart."
-            )
+        # OpenAI or a local OpenAI-compatible server (model "local:<name>") -- resolved per call by _post_chat_completions.
+        _chat_target_or_error(model)
+        api_key = ""
 
     # Fetch manifest + CLAUDE.md in parallel — both have 15-min in-memory
     # caches so this is fast on subsequent calls.
@@ -1899,12 +1952,11 @@ async def plan(
             # long and reusable turn to turn, instead of invalidating on
             # the first variable token the way the old task-first
             # ordering did.
-            r = await _post_with_retry(
+            _target = _chat_target_or_error(model)
+            r = await _post_chat_completions(
                 client,
-                "https://api.openai.com/v1/chat/completions",
-                headers={"Authorization": f"Bearer {api_key}", "Content-Type": "application/json"},
-                json_body={
-                    "model": model,
+                _target,
+                {
                     "messages": (
                         [{"role": "system", "content": SYSTEM_PROMPT}] + history_messages
                         if history_messages is not None
@@ -1918,9 +1970,9 @@ async def plan(
                 },
             )
             if r.status_code == 429:
-                raise GenieError("OpenAI is rate-limiting this API key right now. Wait a few seconds and try again.")
+                raise GenieError(f"{_target.label} is rate-limiting this API key right now. Wait a few seconds and try again.")
             if r.status_code != 200:
-                raise GenieError(_friendly_provider_error("OpenAI", r.status_code, r.text))
+                raise GenieError(_friendly_provider_error(_target.label, r.status_code, r.text))
             data = r.json()
 
             try:
@@ -2075,6 +2127,12 @@ async def plan(
                     (pp for pp in (previous_plan or []) if pp.get("asset_name") == target_name),
                     None,
                 )
+                if prev_match is not None and action == "remove":
+                    # The model is retracting its OWN earlier proposal (e.g.
+                    # after the user said "yes, rebuild it that way"). Nothing
+                    # was applied, so dropping it is the whole job -- reviving
+                    # it as an "add" re-trips the per-row-misuse block forever.
+                    continue
                 if prev_match is not None:
                     merged_config = dict(prev_match.get("config") or {})
                     merged_config.update(p.get("config") or {})
@@ -2312,11 +2370,11 @@ async def plan(
         # each side and the name lookup missed, match those two directly.
         prev_family_picks = [
             pp for pp in (previous_plan or [])
-            if pp.get("component_type") in _AGENTIC_PIPELINE_FAMILY
+            if _has_check(pp.get("component_type") or "", _catalog.CHECK_MODEL_PROVIDER)
         ]
         for pk in picks:
             prev = prev_by_name.get(pk.asset_name)
-            if prev is None and pk.component_type in _AGENTIC_PIPELINE_FAMILY and len(prev_family_picks) == 1:
+            if prev is None and _has_check(pk.component_type, _catalog.CHECK_MODEL_PROVIDER) and len(prev_family_picks) == 1:
                 prev = prev_family_picks[0]
             prev_config = prev.get("config") if prev else None
             if isinstance(prev_config, dict) and isinstance(pk.config, dict):
@@ -2327,7 +2385,7 @@ async def plan(
     # against, since it also covers a brand new step added THIS turn that
     # has no prior-turn counterpart at all to restore from.
     for pk in picks:
-        if pk.component_type in _AGENTIC_PIPELINE_FAMILY and isinstance(pk.config, dict):
+        if _has_check(pk.component_type, _catalog.CHECK_MODEL_PROVIDER) and isinstance(pk.config, dict):
             _fill_forward_model_fields(pk.config)
 
     picks_by_name: dict[str, GeniePick] = {pk.asset_name: pk for pk in picks}
@@ -2393,8 +2451,10 @@ async def plan(
     # that explicit).
     coord_issues = _detect_coordination_issues(picks)
     schema_issues = await _detect_schema_issues(picks, components_by_id)
-    all_issues = schema_issues + coord_issues
-    if schema_issues or (coord_issues and len(picks) >= 2):
+    pipeline_checks = _catalog.pipeline_checks_by_type(components)
+    context_issues = _context_pipeline_issues(picks, pipeline_checks)
+    all_issues = schema_issues + coord_issues + context_issues
+    if schema_issues or context_issues or (coord_issues and len(picks) >= 2):
         try:
             repaired_picks = await _repair_picks(
                 original_picks=picks,
@@ -2428,7 +2488,7 @@ async def plan(
     # it must never reach "Ready" even if every other check would
     # otherwise be satisfied (model/api_key_env_var can be fully
     # resolved and this is STILL broken -- that's exactly what happened).
-    if _per_row_partition_misuse(picks):
+    if _per_row_partition_misuse(picks, pipeline_checks):
         clarifying_question = GenieClarifyingQuestion(
             question=(
                 "This pipeline processes each row of a DataFrame "
@@ -2455,7 +2515,7 @@ async def plan(
     # own targeted question rather than falling through to the generic
     # one. Checked BEFORE the generic backstop so it wins when both would
     # otherwise fire on the same TODO value.
-    if _model_provider_gap(picks) and clarifying_question is None:
+    if _model_provider_gap(picks, pipeline_checks) and clarifying_question is None:
         clarifying_question = GenieClarifyingQuestion(
             question="Which LLM provider/model should this pipeline use? "
             "(applies to every step)",
@@ -2529,6 +2589,7 @@ async def plan(
         tokens_completion=usage.get("completion_tokens", 0),
         notes=[*genie_playbooks.migration_notes(task), *notes],
         clarifying_question=clarifying_question,
+        requires_resources=_catalog.required_resources(picks, components),
     )
 
 
@@ -2567,11 +2628,8 @@ async def generate_dbt_model_sql(
                 "ANTHROPIC_API_KEY is not set on the backend. Set it in Settings -> AI Providers, then try again."
             )
     else:
-        api_key = os.getenv("OPENAI_API_KEY")
-        if not api_key:
-            raise GenieError(
-                "OPENAI_API_KEY is not set on the backend. Set it in Settings -> AI Providers, then try again."
-            )
+        _chat_target_or_error(model)
+        api_key = ""
 
     model_columns = model_columns or {}
     if available_models:
@@ -2631,12 +2689,11 @@ async def generate_dbt_model_sql(
             blocks = data.get("content") or []
             content = next((b.get("text", "") for b in blocks if b.get("type") == "text"), "")
         else:
-            r = await _post_with_retry(
+            _target = _chat_target_or_error(model)
+            r = await _post_chat_completions(
                 client,
-                "https://api.openai.com/v1/chat/completions",
-                headers={"Authorization": f"Bearer {api_key}", "Content-Type": "application/json"},
-                json_body={
-                    "model": model,
+                _target,
+                {
                     "messages": [
                         {"role": "system", "content": system_prompt},
                         {"role": "user", "content": task},
@@ -2645,9 +2702,9 @@ async def generate_dbt_model_sql(
                 },
             )
             if r.status_code == 429:
-                raise GenieError("OpenAI is rate-limiting this API key right now. Wait a few seconds and try again.")
+                raise GenieError(f"{_target.label} is rate-limiting this API key right now. Wait a few seconds and try again.")
             if r.status_code != 200:
-                raise GenieError(_friendly_provider_error("OpenAI", r.status_code, r.text))
+                raise GenieError(_friendly_provider_error(_target.label, r.status_code, r.text))
             data = r.json()
             try:
                 content = data["choices"][0]["message"]["content"]
@@ -2949,7 +3006,16 @@ def _has_todo_placeholder(picks: list[GeniePick]) -> bool:
 # repeated once per nested block, it's worth anticipating deterministically
 # rather than leaving each block's TODO-or-not up to the model's judgment
 # every time -- see PICK A MODEL/PROVIDER ONCE, APPLY EVERYWHERE.
-_AGENTIC_PIPELINE_FAMILY = {"agentic_pipeline", "ml_pipeline", "polars_pipeline", "warehouse_pipeline"}
+# Kept for callers/tests that import it; which checks apply to a component now comes from genie_catalog (manifest
+# `genie_checks`, else DEFAULT_PIPELINE_CHECKS) via _has_check below.
+_AGENTIC_PIPELINE_FAMILY = {
+    cid for cid, checks in _catalog.DEFAULT_PIPELINE_CHECKS.items() if _catalog.CHECK_MODEL_PROVIDER in checks
+}
+
+
+def _has_check(component_type: str, check: str, checks: dict[str, frozenset[str]] | None = None) -> bool:
+    return check in (checks if checks is not None else _catalog.DEFAULT_PIPELINE_CHECKS).get(component_type, frozenset())
+
 # Ops whose `model`/`api_key_env_var` live directly on the step dict
 # itself (per steps_schemas, both are `required`) -- as opposed to
 # route/debate/critique_loop, where those fields live one level down in a
@@ -2957,7 +3023,7 @@ _AGENTIC_PIPELINE_FAMILY = {"agentic_pipeline", "ml_pipeline", "polars_pipeline"
 _DIRECT_MODEL_OPS = {"llm_call", "synthesize"}
 
 
-def _model_provider_gap(picks: list[GeniePick]) -> bool:
+def _model_provider_gap(picks: list[GeniePick], checks: dict[str, frozenset[str]] | None = None) -> bool:
     """True if any agentic-pipeline-family pick has a step (or nested
     specialist/proposer/router/arbitrator block) that declares `model`/
     `api_key_env_var` but leaves either missing or TODO-placeholdered.
@@ -2990,8 +3056,69 @@ def _model_provider_gap(picks: list[GeniePick]) -> bool:
     return any(
         _scan(p.config)
         for p in picks
-        if p.component_type in _AGENTIC_PIPELINE_FAMILY and p.action != "remove"
+        if _has_check(p.component_type, _catalog.CHECK_MODEL_PROVIDER, checks) and p.action != "remove"
     )
+
+
+# Ops the warehouse-native (`execution_mode: sql`) statement can run; retrieval_eval works in both modes.
+_CONTEXT_SQL_OPS = {"chunk", "classify", "embed", "retrieval_eval"}
+_CONTEXT_KNOWN_OPS = {
+    "chunk", "classify", "embed", "write_vector_store", "enrich", "filter", "dedupe", "sensitivity", "stamp", "retrieval_eval",
+}
+_CONTEXT_EMBED_KEYED = {"openai": "OpenAI", "cohere": "Cohere"}
+
+
+def _context_pipeline_issues(picks: list[GeniePick], checks: dict[str, frozenset[str]] | None = None) -> list[str]:
+    """Concrete, fixable problems in a knowledge-base build (context_engineering_pipeline-style picks).
+
+    Returned as issue strings for the same targeted repair call the schema/coordination issues use, rather than a hard
+    block: every one has an obvious fix the model can apply (reorder, drop an op, add the missing field).
+    """
+    issues: list[str] = []
+    for p in picks:
+        if p.action == "remove" or not _has_check(p.component_type, _catalog.CHECK_CONTEXT_PIPELINE, checks):
+            continue
+        cfg = p.config or {}
+        steps = [s for s in (cfg.get("steps") or []) if isinstance(s, dict)]
+        name = p.asset_name
+        if not steps:
+            continue
+        ops = [s.get("op") for s in steps]
+        if ops[0] != "chunk":
+            issues.append(f"'{name}': the first step must be `chunk` (found `{ops[0]}`).")
+        for s in steps:
+            op = s.get("op")
+            if op and op not in _CONTEXT_KNOWN_OPS:
+                issues.append(f"'{name}': step '{s.get('id')}' uses unknown op `{op}`; valid ops are {sorted(_CONTEXT_KNOWN_OPS)}.")
+        if cfg.get("execution_mode") == "sql":
+            for s in steps:
+                if s.get("op") not in _CONTEXT_SQL_OPS:
+                    issues.append(
+                        f"'{name}': execution_mode 'sql' supports only chunk/classify/embed/retrieval_eval; "
+                        f"step '{s.get('id')}' (`{s.get('op')}`) needs python mode."
+                    )
+                elif s.get("op") == "classify" and s.get("mode") == "custom":
+                    issues.append(f"'{name}': classify `mode: custom` is python-only and can't run in execution_mode 'sql'.")
+            if not cfg.get("output_table"):
+                issues.append(f"'{name}': execution_mode 'sql' writes to a table, so `output_table` is required.")
+        elif "write_vector_store" not in ops:
+            issues.append(f"'{name}': python mode needs a final `write_vector_store` step or nothing is indexed.")
+        for s in steps:
+            op, sid = s.get("op"), s.get("id")
+            if op == "enrich" and _is_todo_or_missing(s.get("model")):
+                issues.append(f"'{name}': enrich step '{sid}' calls an LLM per chunk and needs `model`.")
+            if op == "classify" and s.get("mode") == "llm" and _is_todo_or_missing(s.get("model")):
+                issues.append(f"'{name}': classify step '{sid}' uses `mode: llm` and needs `model`.")
+            if op == "embed":
+                provider = s.get("provider", "sentence_transformers")
+                if provider in _CONTEXT_EMBED_KEYED and _is_todo_or_missing(s.get("api_key_env_var")):
+                    issues.append(f"'{name}': embed step '{sid}' uses {_CONTEXT_EMBED_KEYED[provider]} and needs `api_key_env_var`.")
+                if provider == "litellm" and _is_todo_or_missing(s.get("model")):
+                    issues.append(f"'{name}': embed step '{sid}' uses litellm and needs `model` as '<provider>/<model>'.")
+        receipts = cfg.get("receipts")
+        if isinstance(receipts, dict) and cfg.get("execution_mode") != "sql" and _is_todo_or_missing(receipts.get("resource_key")):
+            issues.append(f"'{name}': receipts needs `resource_key` naming the context receipt store resource (default `context_receipts`).")
+    return issues
 
 
 # Ops that only ever produce ONE aggregate result (a routing decision, a
@@ -3006,7 +3133,7 @@ _WHOLE_PIPELINE_ONLY_OPS = {
 }
 
 
-def _per_row_partition_misuse(picks: list[GeniePick]) -> bool:
+def _per_row_partition_misuse(picks: list[GeniePick], checks: dict[str, frozenset[str]] | None = None) -> bool:
     """True if an agentic_pipeline-family pick is built as a plain linear
     chain of per-row-only ops (classify/llm_call/extract, each reading the
     previous step's single output as `source`) with NOTHING that actually
@@ -3042,9 +3169,7 @@ def _per_row_partition_misuse(picks: list[GeniePick]) -> bool:
     nothing here needs actual pipeline orchestration."
     """
     for p in picks:
-        # Only agentic_pipeline: its per-row-LLM-op chain is the failure this guards. polars/pandas/warehouse/ml pipelines
-        # use ops like filter, join and train that are never in _WHOLE_PIPELINE_ONLY_OPS, so they used to trip it falsely.
-        if p.component_type != "agentic_pipeline" or p.action == "remove":
+        if not _has_check(p.component_type, _catalog.CHECK_PER_ROW_MISUSE, checks) or p.action == "remove":
             continue
         config = p.config or {}
         steps = config.get("steps")
@@ -3493,18 +3618,19 @@ async def _repair_picks(
             blocks = data.get("content") or []
             text = next((b.get("text", "") for b in blocks if b.get("type") == "text"), "")
         else:
-            r = await client.post(
-                "https://api.openai.com/v1/chat/completions",
-                headers={"Authorization": f"Bearer {api_key}", "Content-Type": "application/json"},
-                json=_openai_modern_params("https://api.openai.com", {
-                    "model": model,
+            _target = _chat_target_or_error(model)
+            r = await _post_chat_completions(
+                client,
+                _target,
+                {
                     "messages": [
                         {"role": "system", "content": "You are repairing a Dagster component plan. Respond with ONLY the corrected JSON object."},
                         {"role": "user", "content": repair_prompt},
                     ],
                     "response_format": {"type": "json_object"},
                     "temperature": 0.1,
-                }),
+                },
+                max_retries=0,
             )
             if r.status_code != 200:
                 return None
@@ -3537,7 +3663,7 @@ async def _repair_picks(
             # a hallucinated addition.
             continue
         repaired_config = p.get("config") or original.config
-        if original.component_type in _AGENTIC_PIPELINE_FAMILY:
+        if _has_check(original.component_type, _catalog.CHECK_MODEL_PROVIDER):
             _reapply_resolved_model_fields(repaired_config, original.config)
         out.append(
             GeniePick(

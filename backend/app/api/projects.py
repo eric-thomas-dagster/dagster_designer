@@ -126,6 +126,20 @@ async def create_project(project_create: ProjectCreate, background_tasks: Backgr
     return project
 
 
+@router.post("/sample", response_model=Project, status_code=201)
+async def create_sample_project(background_tasks: BackgroundTasks):
+    """Create the first-run sample project: a small offline pipeline (assets, a check, a schedule) so a new user has something real
+    to open. Created like any project; the sample files are written before the background dependency install loads the definitions."""
+    from ..services import sample_project_service as sample
+
+    name = sample.unique_name([p.name for p in project_service.list_projects()])
+    project = project_service.create_project(ProjectCreate(name=name, description=sample.SAMPLE_DESCRIPTION))
+    defs_dir = project_service._get_project_dir(project) / "src" / project_service.get_project_root_module(project) / "defs"
+    sample.add_sample_files(defs_dir)
+    background_tasks.add_task(_install_dependencies_and_generate_assets, project)
+    return project
+
+
 class ComponentSourceYamlUpdate(BaseModel):
     """Request to patch a component instance's `attributes:` block directly
     in its own defs.yaml, for a project whose normal component-save path
@@ -906,6 +920,21 @@ async def get_asset_live_status(project_id: str):
         if d:
             statuses[node.data.get("asset_key") or node.id] = d
     return {"statuses": statuses}
+
+
+@router.get("/{project_id}/folder")
+async def get_project_folder(project_id: str):
+    """The project's folder on this machine, for "reveal in Finder" and "open in editor" in the desktop app.
+
+    A Dagster+ project is a connection, not a folder, so it has none (404).
+    """
+    project = project_service.get_project(project_id)
+    if project is None:
+        raise HTTPException(status_code=404, detail="Project not found")
+    folder = project_service._get_project_dir(project).resolve()
+    if getattr(project, "is_dagster_plus", False) or not folder.is_dir():
+        raise HTTPException(status_code=404, detail="This project has no folder on this machine")
+    return {"path": str(folder)}
 
 
 @router.get("/{project_id}", response_model=Project)
@@ -9566,11 +9595,13 @@ async def get_monitor_history(project_id: str, monitor_id: str, limit: int = 200
         ts = e.get("ts")
         status = e.get("status")
         for me in (e.get("metadata") or []):
-            label = me.get("label")
-            v = me.get("value")
-            if not label or not isinstance(v, (int, float)):
-                continue
-            metrics_by_label.setdefault(label, []).append({"ts": ts, "value": float(v), "status": status})
+            # Number-looking text ("1234", "12.5%") trends too: a check that
+            # used to report text and now reports a real number is one series.
+            # Bools chart as 1/0 and JSON dicts expand to one series per
+            # numeric key (`label.key`).
+            from ..core.metadata_numeric import series_numbers
+            for series_label, v in series_numbers(me):
+                metrics_by_label.setdefault(series_label, []).append({"ts": ts, "value": v, "status": status})
     # `event.value`/`value_label` — the legacy single-metric fallback,
     # used by locally-recorded dbt-test events which don't have a
     # `metadata` list. Keep it in the map so those series still render.

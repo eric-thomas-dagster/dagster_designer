@@ -1,10 +1,18 @@
-import { useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { X, Loader2, FileText, Plus, Sparkles, Image as ImageIcon, Crosshair } from 'lucide-react';
 import { useProjectStore } from '@/hooks/useProject';
 import { projectsApi, API_BASE } from '@/services/api';
 import { notify } from './Notifications';
 import { DocumentPreviewPanel } from './DocumentPreviewPanel';
 import { DocumentAnnotator, type FieldRegion } from './DocumentAnnotator';
+import { ExtractionTryPanel } from './ExtractionTryPanel';
+import { UnattendedSection, type WatchDraft } from './UnattendedSection';
+import { scoreResults, type TryResult } from '@/lib/extractionTry';
+import {
+  automationNames, buildValidation, freezeDescription, processedDirFor, validationDraftFromConfig, watchDirectory, watchPattern,
+  type ValidationDraft,
+} from '@/lib/extractionFreeze';
+import { createWatchAutomation } from '@/lib/extractionAutomation';
 import type { ComponentInstance } from '@/types';
 
 // Mirrors structured_document_extractor's own `_PRESET_FIELDS` (see that
@@ -88,6 +96,36 @@ export function DocumentExtractorConfigStep({
   const [newField, setNewField] = useState('');
   const [model, setModel] = useState(seedAttrs.model || 'gpt-4o');
   const [apiKeyEnvVar, setApiKeyEnvVar] = useState(seedAttrs.api_key_env_var || 'OPENAI_API_KEY');
+  // For a local / self-hosted model (e.g. OLLAMA_API_BASE with model 'ollama/llava'); empty = the provider's default endpoint.
+  const [apiBaseEnvVar, setApiBaseEnvVar] = useState<string>(seedAttrs.api_base_env_var || '');
+
+  // Run unattended: validation rules, and an optional folder watch (a sensor + job created alongside the extractor).
+  const [sampleResults, setSampleResults] = useState<TryResult[]>([]);
+  const [validationDraft, setValidationDraft] = useState<ValidationDraft>(() => validationDraftFromConfig(seedAttrs.validation));
+  const watchDir = !upstreamAssetKey ? watchDirectory(effectiveSourcePath) : null;
+  const automation = automationNames(seedAttrs.asset_name || component?.label || defaultAssetName(initialDocType, upstreamAssetKey));
+  const [watch, setWatch] = useState<WatchDraft>({
+    enabled: !!currentProject?.components.some((c) => c.attributes?.sensor_name === automation.sensor),
+    pattern: watchPattern([]),
+    intervalSeconds: 60,
+  });
+  const watchPatternTouched = useRef(false);
+  useEffect(() => {
+    // Until the pattern is edited by hand, follow the sample files' extensions.
+    if (!watchPatternTouched.current && sampleResults.length > 0) {
+      setWatch((w) => ({ ...w, pattern: watchPattern(sampleResults.map((r) => r.file)) }));
+    }
+  }, [sampleResults]);
+  const processedDir = watchDir ? processedDirFor(watchDir) : '';
+  const changeWatch = (next: WatchDraft) => {
+    if (next.pattern !== watch.pattern) watchPatternTouched.current = true;
+    if (next.enabled && !watch.enabled && postProcess === 'none' && processedDir) {
+      // Without moving finished files the extractor would re-read the whole folder on every run.
+      setPostProcess('move');
+      setPostProcessDir(postProcessDir || processedDir);
+    }
+    setWatch(next);
+  };
   const [postProcess, setPostProcess] = useState<'none' | 'move' | 'delete'>(seedAttrs.post_process || 'none');
   const [postProcessDir, setPostProcessDir] = useState(seedAttrs.post_process_dir || '');
   const [saving, setSaving] = useState(false);
@@ -156,6 +194,7 @@ export function DocumentExtractorConfigStep({
         model,
         api_key_env_var: apiKeyEnvVar,
       };
+      if (apiBaseEnvVar.trim()) config.api_base_env_var = apiBaseEnvVar.trim();
       if (upstreamAssetKey) {
         config.upstream_asset_key = upstreamAssetKey;
         config.input_column = 'local_path';
@@ -169,6 +208,13 @@ export function DocumentExtractorConfigStep({
         config.post_process = postProcess;
         if (postProcess === 'move') config.post_process_dir = postProcessDir.trim();
       }
+      const validation = buildValidation(validationDraft, outputFields);
+      if (validation) {
+        config.validation = validation;
+        const score = scoreResults(sampleResults);
+        const frozen = freezeDescription(documentType, sampleResults.length, score.marked, score.correct);
+        if (frozen) config.description = frozen;
+      }
 
       const res = await fetch(`${API_BASE}/templates/configure/${componentId}`, {
         method: 'POST',
@@ -177,6 +223,19 @@ export function DocumentExtractorConfigStep({
       });
       const body = await res.json().catch(() => ({} as any));
       if (!res.ok) throw new Error(body.detail || 'Failed to configure component');
+
+      if (watch.enabled && watchDir) {
+        try {
+          await createWatchAutomation(currentProject.id, {
+            assetName: assetName.trim(),
+            directory: watchDir,
+            pattern: watch.pattern,
+            intervalSeconds: watch.intervalSeconds,
+          });
+        } catch (e: any) {
+          notify.error(`The extractor was saved, but watching the folder wasn't set up: ${e?.message ?? e}`);
+        }
+      }
 
       await loadProject(currentProject.id);
       try {
@@ -337,6 +396,19 @@ export function DocumentExtractorConfigStep({
                   className="w-full px-2.5 py-1.5 text-sm border border-gray-300 rounded-md focus:outline-none focus:ring-2 focus:ring-blue-500 font-mono"
                 />
               </div>
+              <div className="col-span-2">
+                <label className="block text-xs font-medium text-gray-700 mb-1">
+                  API base env var <span className="text-gray-400 font-normal">(optional, for a local model)</span>
+                </label>
+                <input
+                  type="text"
+                  value={apiBaseEnvVar}
+                  onChange={(e) => setApiBaseEnvVar(e.target.value)}
+                  placeholder="OLLAMA_API_BASE"
+                  className="w-full px-2.5 py-1.5 text-sm border border-gray-300 rounded-md focus:outline-none focus:ring-2 focus:ring-blue-500 font-mono"
+                />
+                <p className="text-[10px] text-gray-400 mt-0.5">Name of the env var holding the server URL, e.g. OLLAMA_API_BASE=http://localhost:11434 with model <span className="font-mono">ollama/llava</span>. Leave empty for OpenAI, Anthropic and other hosted providers.</p>
+              </div>
             </div>
 
             {!upstreamAssetKey && (
@@ -367,8 +439,28 @@ export function DocumentExtractorConfigStep({
                 </p>
               </div>
             )}
+
+            <UnattendedSection
+              fields={outputFields}
+              draft={validationDraft}
+              onDraft={setValidationDraft}
+              sampleResults={sampleResults}
+              watch={watch}
+              onWatch={changeWatch}
+              watchDir={watchDir}
+              processedDir={processedDir}
+            />
           </div>
         </div>
+
+        <ExtractionTryPanel
+          sourcePath={effectiveSourcePath}
+          upstreamAssetKey={upstreamAssetKey}
+          apiKeyEnvVar={apiKeyEnvVar}
+          assetName={assetName}
+          onResults={setSampleResults}
+          settings={{ outputFields, documentType, model, apiBaseEnvVar: apiBaseEnvVar.trim() || undefined, fieldRegions }}
+        />
 
         <div className="flex justify-end gap-2 px-6 py-4 border-t border-gray-200">
           {isEditing && onReviewExtractions && (
