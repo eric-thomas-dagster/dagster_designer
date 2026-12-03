@@ -34,10 +34,10 @@ export function ClaudeCodeSettings({
   };
 
   return (
-    <div className="mb-5 rounded-lg border border-violet-200 bg-violet-50/60 p-4">
+    <div className="mb-5 rounded-lg border border-violet-200 bg-violet-50/60 p-4 dark:border-violet-400/30 dark:bg-violet-500/10">
       <div className="flex items-start justify-between gap-3">
         <div className="flex items-center gap-2 text-sm font-semibold text-gray-900">
-          <Terminal className="h-4 w-4 text-violet-600" /> Use Claude Code — no API key needed
+          <Terminal className="h-4 w-4 text-violet-600 dark:text-violet-300" /> Use Claude Code — no API key needed
         </div>
         {installed && (
           <button
@@ -47,7 +47,7 @@ export function ClaudeCodeSettings({
             aria-label="Use Claude Code for planning"
             disabled={saving}
             onClick={toggle}
-            className={`relative inline-flex h-5 w-9 shrink-0 items-center rounded-full transition-colors disabled:opacity-50 ${enabled ? 'bg-violet-600' : 'bg-gray-300'}`}
+            className={`relative inline-flex h-5 w-9 shrink-0 items-center rounded-full transition-colors disabled:opacity-50 ${enabled ? 'bg-violet-600' : 'bg-gray-300 dark:bg-white/20'}`}
           >
             <span className={`inline-block h-4 w-4 transform rounded-full bg-white transition-transform ${enabled ? 'translate-x-4' : 'translate-x-0.5'}`} />
           </button>
@@ -72,8 +72,8 @@ export function ClaudeCodeSettings({
       ) : (
         <div className="mt-2 text-xs text-gray-600">
           <p>Claude Code isn't installed on this computer. To install it, run this in a terminal, then reopen Settings:</p>
-          <code className="mt-1 block rounded bg-white px-2 py-1.5 font-mono text-[11px] text-gray-800 select-all">{INSTALL_COMMAND}</code>
-          <a href="https://claude.com/claude-code" target="_blank" rel="noopener noreferrer" className="mt-1 inline-flex items-center gap-1 text-violet-700 hover:underline">
+          <code className="mt-1 block rounded bg-white px-2 py-1.5 font-mono text-[11px] text-gray-800 select-all dark:bg-black/30 dark:text-gray-200">{INSTALL_COMMAND}</code>
+          <a href="https://claude.com/claude-code" target="_blank" rel="noopener noreferrer" className="mt-1 inline-flex items-center gap-1 text-violet-700 hover:underline dark:text-violet-300">
             About Claude Code <ExternalLink className="h-3 w-3" />
           </a>
         </div>
