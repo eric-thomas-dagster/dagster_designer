@@ -80,3 +80,36 @@ def test_describe_event_passes_short_narration_but_not_the_long_writeup():
 def test_describe_event_cleans_component_names():
     assert cc.describe_event(_tool("Bash", command="dagster-component info polars_pipeline; echo x")) == ["Checking the details of polars_pipeline"]
     assert cc.describe_event(_tool("Bash", command="dagster-component schema --help")) == ["Looking through the project"]
+
+
+def test_project_overview_skips_noise(tmp_path):
+    (tmp_path / "src" / "app" / "defs" / "x").mkdir(parents=True)
+    (tmp_path / "src" / "app" / "defs" / "x" / "defs.yaml").write_text("type: a")
+    (tmp_path / ".venv").mkdir()
+    (tmp_path / ".venv" / "junk.py").write_text("")
+    (tmp_path / "node_modules").mkdir()
+    out = cc.project_overview(tmp_path)
+    assert "defs.yaml" in out and ".venv" not in out and "node_modules" not in out
+    assert cc.project_overview(None) == "(no project folder)"
+
+
+def test_candidate_lines_include_matches_and_pipelines():
+    comps = [
+        {"id": "rank", "name": "Rank", "category": "transformation", "description": "rank rows by a column", "validation": {"level": "live"}},
+        {"id": "polars_pipeline", "name": "Polars Pipeline", "category": "transformation", "description": "multi step"},
+    ]
+    text = cc.candidate_lines("rank customers", comps)
+    assert "rank | Rank | transformation | live" in text and "polars_pipeline" in text
+
+
+def test_has_plan():
+    assert cc._has_plan({"structured_output": {"picks": []}})
+    assert cc._has_plan({"result": '{"picks": []}'})
+    assert not cc._has_plan({"result": "I could not do it"})
+    assert not cc._has_plan({"is_error": True, "structured_output": {"picks": []}})
+    assert not cc._has_plan(None)
+
+
+def test_build_prompt_adds_overview_and_candidates():
+    p = cc.build_prompt("t", [], None, overview="src/app/defs/x/defs.yaml", candidates="rank | Rank")
+    assert "src/app/defs/x/defs.yaml" in p and "rank | Rank" in p

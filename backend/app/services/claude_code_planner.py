@@ -56,15 +56,22 @@ PLAN_SCHEMA: dict[str, Any] = {
 
 RULES = """You are PLANNING additions or edits to the Dagster project in the current folder. Do not write or change any file.
 
-How to work:
-- Read what exists first: the project's assets and their columns, its defs, and CLAUDE.md if present.
-- Find components with the dagster-component CLI (`dagster-component search "<terms>" --json`, `info <id>`, `schema <id>`). Every component id and every config field must come from that CLI output. Never invent one.
+The request message already contains a project overview and a list of likely components. Use them: do not list directories or explore the whole project. Read only the specific files that matter (a dbt model, a defs.yaml).
+
+The dagster-component CLI (you know its flags, do NOT run --help):
+- dagster-component search "<terms>" --json --limit 8     (short keyword queries, vendor or capability words)
+- dagster-component info <id>
+- dagster-component schema <id> --format json              (the real field names; run it for EVERY component you pick)
+Run independent commands in the same turn (several `schema` calls at once). Bash only runs dagster-component commands: no pipes, no echo, no python. Use Read, Glob and Grep for files.
+
+How to plan:
+- Every component id and every config field must come from the CLI output. Never invent one.
 - Prefer ONE whole-pipeline component for multi-step work (polars_pipeline / pandas_pipeline for 3+ DataFrame steps, warehouse_pipeline for steps that stay inside the warehouse, pyspark_pipeline for huge data, ml_pipeline for training and evaluation, agentic_pipeline for LLM/agent reasoning, context_engineering_pipeline plus rag_pipeline for knowledge bases). Use a dedicated component for one or two simple steps.
 - Use the real asset names as upstream_asset_names, and only columns that really exist.
 - Credentials are never typed into config: use an environment-variable NAME field and leave the value to the person.
 - Anything the request needs that the project does not have (a column, a status, a connection) goes in `assumptions`, in plain words, so the person can confirm it.
 - Ask a clarifying_question ONLY when a required value truly cannot be assumed (for example which database to write to). A plan must not add incomplete assets: leave `picks` empty rather than guess a missing connection, and give 2-4 short `options` when you can.
-- Return the plan as the structured result."""
+- You MUST finish by returning the structured result, even if some command was refused: plan with what you have and say what you could not check in `assumptions`."""
 
 
 def status() -> dict[str, Any]:
@@ -98,8 +105,60 @@ def _describe_assets(existing: list[dict[str, Any]]) -> str:
     return "\n".join(lines) or "(none yet)"
 
 
-def build_prompt(task: str, existing_assets: list[dict[str, Any]], history: list[dict[str, str]] | None) -> str:
+_SKIP_DIRS = {".venv", "venv", "node_modules", "__pycache__", ".git", "target", "dbt_packages", "logs", ".pytest_cache", ".mypy_cache", "dist", "build"}
+
+
+def project_overview(project_dir: Path | None, max_lines: int = 90) -> str:
+    """A short map of the project so Claude Code doesn't spend turns listing directories."""
+    if not project_dir or not project_dir.is_dir():
+        return "(no project folder)"
+    lines: list[str] = []
+
+    def walk(d: Path, depth: int) -> None:
+        if depth > 5 or len(lines) >= max_lines:
+            return
+        try:
+            entries = sorted(d.iterdir(), key=lambda e: (not e.is_dir(), e.name))
+        except OSError:
+            return
+        for e in entries:
+            if e.name in _SKIP_DIRS or e.name.startswith(".") or len(lines) >= max_lines:
+                continue
+            rel = e.relative_to(project_dir)
+            if e.is_dir():
+                lines.append(f"{rel}/")
+                walk(e, depth + 1)
+            elif e.suffix in {".yaml", ".yml", ".sql", ".py", ".toml", ".md", ".csv"} and ("defs" in rel.parts or "models" in rel.parts or "seeds" in rel.parts or depth <= 1):
+                lines.append(str(rel))
+
+    walk(project_dir, 0)
+    return "\n".join(lines) or "(empty)"
+
+
+def candidate_lines(task: str, components: list[dict[str, Any]], limit: int = 10) -> str:
+    """Likely components from a quick local keyword search, plus the whole-pipeline family, to start from (not a limit)."""
+    from . import genie_scout
+
+    picked = genie_scout.search_components(components, task, limit=limit)
+    by_id = {c["id"]: c for c in components if c.get("id")}
+    for cid in ("polars_pipeline", "pandas_pipeline", "warehouse_pipeline", "ml_pipeline", "agentic_pipeline"):
+        if cid in by_id and cid not in {c["id"] for c in picked}:
+            picked.append(by_id[cid])
+    return "\n".join(genie_scout.result_line(c) for c in picked)
+
+
+def build_prompt(
+    task: str,
+    existing_assets: list[dict[str, Any]],
+    history: list[dict[str, str]] | None,
+    overview: str = "",
+    candidates: str = "",
+) -> str:
     parts = [f"Request:\n{task.strip()}", f"Assets already in the graph (from the person's canvas):\n{_describe_assets(existing_assets)}"]
+    if overview:
+        parts.append(f"Project files (already listed for you):\n{overview}")
+    if candidates:
+        parts.append(f"Likely components (id | name | category | validation | description). A starting point, not a limit; confirm with `schema`:\n{candidates}")
     prior = [h for h in (history or [])[:-1] if h.get("content")]
     if prior:
         convo = "\n".join(f"{h['role']}: {str(h['content'])[:1500]}" for h in prior[-6:])
@@ -166,12 +225,13 @@ def to_plan(data: dict[str, Any], task: str, components_by_id: dict[str, dict[st
     )
 
 
-def _command(claude: str, task: str, existing_assets: list[dict[str, Any]], history: list[dict[str, str]] | None, model: str | None, *, stream: bool) -> list[str]:
+def _command(claude: str, task: str, existing_assets: list[dict[str, Any]], history: list[dict[str, str]] | None, model: str | None, *, stream: bool, overview: str = "", candidates: str = "") -> list[str]:
     cmd = [
-        claude, "-p", build_prompt(task, existing_assets, history),
+        claude, "-p", build_prompt(task, existing_assets, history, overview, candidates),
         "--output-format", "stream-json" if stream else "json", "--json-schema", json.dumps(PLAN_SCHEMA),
         "--no-session-persistence", "--append-system-prompt", RULES,
         "--allowedTools", "Read", "Glob", "Grep", "Bash(dagster-component:*)",
+        "--disallowedTools", "Skill",  # the CLI cheat sheet is in the rules; loading the skill costs a turn
     ]
     if stream:
         cmd.append("--verbose")  # stream-json needs it
@@ -238,37 +298,33 @@ def _describe_tool(name: str, args: dict[str, Any]) -> str | None:
     return None
 
 
-async def plan_stream(
-    task: str,
-    existing_assets: list[dict[str, Any]] | None,
-    project_dir: Path | None,
-    *,
-    history: list[dict[str, str]] | None = None,
-    model: str | None = None,
-):
-    """Like plan(), but an async generator of events: {"type": "status", "text"} while Claude Code works, then one
-    {"type": "plan", "plan": GeniePlan}. Failures are raised as GenieError."""
-    claude = find_claude_cli()
-    if not claude:
-        raise GenieError("Claude Code isn't installed. Install it from https://claude.com/claude-code, or choose another model.")
-    cwd = str(project_dir) if project_dir and project_dir.is_dir() else tempfile.gettempdir()
+def _has_plan(result: dict[str, Any] | None) -> bool:
+    if not result or result.get("is_error"):
+        return False
+    if isinstance(result.get("structured_output"), dict):
+        return True
+    try:
+        return isinstance(json.loads(result.get("result") or ""), dict)
+    except (TypeError, json.JSONDecodeError):
+        return False
+
+
+async def _stream_run(cmd: list[str], cwd: str, deadline: float, out: dict[str, Any]):
+    """Run one Claude Code process, yielding status events; the final result event is left in out["result"]."""
     proc = await asyncio.create_subprocess_exec(
-        *_command(claude, task, existing_assets or [], history, model, stream=True),
-        cwd=cwd, stdout=asyncio.subprocess.PIPE, stderr=asyncio.subprocess.PIPE, stdin=asyncio.subprocess.DEVNULL,
+        *cmd, cwd=cwd, stdout=asyncio.subprocess.PIPE, stderr=asyncio.subprocess.PIPE, stdin=asyncio.subprocess.DEVNULL,
         limit=16 * 1024 * 1024,  # one stream-json line can hold a whole file read
     )
-    result: dict[str, Any] | None = None
-    deadline = asyncio.get_event_loop().time() + TIMEOUT_SECONDS
+    too_slow = "Claude Code took too long (over 5 minutes). Try a narrower request, or pick another model."
     try:
-        yield {"type": "status", "text": "Starting Claude Code…"}
         while True:
             remaining = deadline - asyncio.get_event_loop().time()
             if remaining <= 0:
-                raise GenieError("Claude Code took too long (over 5 minutes). Try a narrower request, or pick another model.")
+                raise GenieError(too_slow)
             try:
                 raw = await asyncio.wait_for(proc.stdout.readline(), timeout=remaining)
             except asyncio.TimeoutError:
-                raise GenieError("Claude Code took too long (over 5 minutes). Try a narrower request, or pick another model.")
+                raise GenieError(too_slow)
             if not raw:
                 break
             line = raw.decode("utf-8", "replace").strip()
@@ -279,19 +335,56 @@ async def plan_stream(
             except json.JSONDecodeError:
                 continue
             if event.get("type") == "result":
-                result = event
+                out["result"] = event
                 continue
             for text in describe_event(event):
                 yield {"type": "status", "text": text}
         await proc.wait()
+        if out.get("result") is None:
+            out["stderr"] = (await proc.stderr.read()).decode("utf-8", "replace")[:300]
     finally:
         if proc.returncode is None:
             proc.kill()
-    if result is None:
-        err = (await proc.stderr.read()).decode("utf-8", "replace")[:200]
-        raise GenieError(f"Claude Code finished without a result. {err}".strip())
+
+
+async def plan_stream(
+    task: str,
+    existing_assets: list[dict[str, Any]] | None,
+    project_dir: Path | None,
+    *,
+    history: list[dict[str, str]] | None = None,
+    model: str | None = None,
+):
+    """Like plan(), but an async generator of events: {"type": "status", "text"} while Claude Code works, then one
+    {"type": "plan", "plan": GeniePlan}. If Claude Code stops without returning a plan it is retried once. Failures are
+    raised as GenieError with the reason."""
+    claude = find_claude_cli()
+    if not claude:
+        raise GenieError("Claude Code isn't installed. Install it from https://claude.com/claude-code, or choose another model.")
+    yield {"type": "status", "text": "Starting Claude Code…"}
     manifest = await genie_service.fetch_manifest()
-    by_id = {c["id"]: c for c in manifest.get("components", []) if c.get("id")}
+    components = [c for c in manifest.get("components", []) if c.get("id")]
+    by_id = {c["id"]: c for c in components}
+    cwd = str(project_dir) if project_dir and project_dir.is_dir() else tempfile.gettempdir()
+    overview = project_overview(project_dir)
+    candidates = candidate_lines(task, components)
+    deadline = asyncio.get_event_loop().time() + TIMEOUT_SECONDS
+
+    out: dict[str, Any] = {}
+    for attempt in (1, 2):
+        out = {}
+        retry_note = "" if attempt == 1 else "\n\nIMPORTANT: your previous attempt ended without returning the structured result. Return it now with what you know, and put anything you could not check in `assumptions`."
+        cmd = _command(claude, task + retry_note, existing_assets or [], history, model, stream=True, overview=overview, candidates=candidates)
+        async for ev in _stream_run(cmd, cwd, deadline, out):
+            yield ev
+        if _has_plan(out.get("result")):
+            break
+        if attempt == 1:
+            yield {"type": "status", "text": "Claude Code stopped before finishing. Trying once more…"}
+
+    result = out.get("result")
+    if result is None:
+        raise GenieError(f"Claude Code stopped without an answer. {out.get('stderr', '')}".strip())
     yield {"type": "plan", "plan": to_plan(result, task, by_id, "Claude Code")}
 
 
@@ -307,7 +400,12 @@ async def plan(
     if not claude:
         raise GenieError("Claude Code isn't installed. Install it from https://claude.com/claude-code, or choose another model.")
 
-    cmd = _command(claude, task, existing_assets or [], history, model, stream=False)
+    manifest_for_prompt = await genie_service.fetch_manifest()
+    comps_for_prompt = [c for c in manifest_for_prompt.get("components", []) if c.get("id")]
+    cmd = _command(
+        claude, task, existing_assets or [], history, model, stream=False,
+        overview=project_overview(project_dir), candidates=candidate_lines(task, comps_for_prompt),
+    )
     cwd = str(project_dir) if project_dir and project_dir.is_dir() else tempfile.gettempdir()
     proc = await asyncio.create_subprocess_exec(
         *cmd, cwd=cwd, stdout=asyncio.subprocess.PIPE, stderr=asyncio.subprocess.PIPE, stdin=asyncio.subprocess.DEVNULL,

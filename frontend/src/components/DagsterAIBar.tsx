@@ -58,6 +58,9 @@ export function DagsterAIBar() {
   const [thinking, setThinking] = useState(false);
   // Claude Code narrates what it's doing; shown in place of the prompt while it works.
   const [progress, setProgress] = useState<string | null>(null);
+  // A failed run stays on screen (a toast vanishes before you can read it, which looked like the AI just quitting).
+  const [runError, setRunError] = useState<{ message: string; lastStep: string | null } | null>(null);
+  const lastProgress = useRef<string | null>(null);
   const [applying, setApplying] = useState(false);
   const [plan, setPlan] = useState<AIPlanResponse | null>(null);
   const [refinement, setRefinement] = useState('');
@@ -139,6 +142,8 @@ export function DagsterAIBar() {
     if (thinking) return;
 
     setThinking(true);
+    setRunError(null);
+    lastProgress.current = null;
     if (!isRefinement) setPlan(null);
     try {
       const existing = currentProject.graph.nodes
@@ -188,7 +193,7 @@ export function DagsterAIBar() {
         throw new Error(err.detail || `HTTP ${res.status}`);
       }
       const data: AIPlanResponse = streaming
-        ? await readPlanStream<AIPlanResponse>(res, setProgress)
+        ? await readPlanStream<AIPlanResponse>(res, (t) => { lastProgress.current = t; setProgress(t); })
         : await res.json();
       setPlan(data);
       setHistory([...thisTurnHistory, { role: 'assistant', content: JSON.stringify(data) }]);
@@ -200,6 +205,7 @@ export function DagsterAIBar() {
     } catch (e) {
       const msg = e instanceof Error ? e.message : String(e);
       notify.error(`Dagster AI failed: ${msg}`);
+      setRunError({ message: msg, lastStep: lastProgress.current });
     } finally {
       setThinking(false);
       setProgress(null);
@@ -446,6 +452,18 @@ ANTHROPIC_API_KEY=sk-ant-...`}
             </div>
           </div>
         ) : (
+          <>
+          {runError && !thinking && (
+            <div role="alert" className="mx-4 mt-2.5 flex items-start gap-2 rounded-md border border-red-200 bg-red-50 px-3 py-2 text-xs text-red-800 dark:border-red-400/30 dark:bg-red-500/10 dark:text-red-200">
+              <div className="flex-1 min-w-0">
+                <div className="font-medium">The AI stopped before it could make a plan.</div>
+                <div className="mt-0.5 break-words">{runError.message}</div>
+                {runError.lastStep && <div className="mt-0.5 opacity-70">Last thing it was doing: {runError.lastStep}</div>}
+              </div>
+              <button onClick={() => submit()} className="shrink-0 font-medium underline">Try again</button>
+              <button onClick={() => setRunError(null)} aria-label="Dismiss" className="shrink-0"><X className="w-3.5 h-3.5" /></button>
+            </div>
+          )}
           <div className="flex items-start gap-2 px-4 py-2.5">
             <Sparkles className="w-5 h-5 text-primary flex-shrink-0 mt-1" />
             <textarea
@@ -511,6 +529,7 @@ ANTHROPIC_API_KEY=sk-ant-...`}
               </button>
             </div>
           </div>
+          </>
         )}
       </div>
 
