@@ -4,6 +4,9 @@ import { BookOpen, Check, Pencil, Plus, Trash2, X } from 'lucide-react';
 import { aiApi, type ProjectNote } from '@/services/api';
 import { notify } from './Notifications';
 
+// Last notes seen per project, so reopening the dialog shows them at once while a fresh copy loads behind them.
+const notesCache = new Map<string, ProjectNote[]>();
+
 /** Everything the AI has been told is true about this project. Added from a plan's "Confirm & remember", or typed here. */
 export function ProjectNotesDialog({ projectId, projectName, onClose, onChanged }: {
   projectId: string;
@@ -11,14 +14,16 @@ export function ProjectNotesDialog({ projectId, projectName, onClose, onChanged 
   onClose: () => void;
   onChanged?: (notes: ProjectNote[]) => void;
 }) {
-  const [notes, setNotes] = useState<ProjectNote[] | null>(null);
+  const [notes, setNotes] = useState<ProjectNote[] | null>(() => notesCache.get(projectId) ?? null);
   const [draft, setDraft] = useState('');
   const [editing, setEditing] = useState<{ id: string; text: string } | null>(null);
   const [busy, setBusy] = useState(false);
 
   useEffect(() => {
-    aiApi.projectNotes(projectId).then(setNotes).catch(() => setNotes([]));
+    aiApi.projectNotes(projectId).then(setNotes).catch(() => setNotes((cur) => cur ?? []));
   }, [projectId]);
+
+  useEffect(() => { if (notes) notesCache.set(projectId, notes); }, [notes, projectId]);
 
   const run = async (fn: () => Promise<ProjectNote[]>) => {
     setBusy(true);
