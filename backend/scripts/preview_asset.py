@@ -557,13 +557,27 @@ def create_mock_context(asset_key=None):
     class SimpleMockContext:
         def __init__(self):
             self.log = self.SimpleLogger()
+            # Preview runs an UNPARTITIONED materialization. Community components probe the whole partition API
+            # (has_partition_key, has_partition_key_range, partition_keys, partition_time_window, ... -- over a
+            # thousand call sites), so every probe must answer "no partition" instead of raising AttributeError.
             self.has_partition_key = False
+            self.has_partition_key_range = False
             self.partition_key = None
+            self.partition_key_range = None
+            self.partition_keys = []
+            self.partition_time_window = None
             self._output_metadata = {}
             self.resources = {}
             self.run = SimpleMockRun()
             self.run_id = "preview"
             self.asset_key = asset_key
+
+        def __getattr__(self, name):
+            # Only reached for attributes not set above. A `has_*` probe (has_partition_key_range, has_tag, ...) is a
+            # yes/no question, and the answer for a preview is "no"; anything else is a real missing attribute.
+            if name.startswith("has_"):
+                return False
+            raise AttributeError(f"{type(self).__name__!r} object has no attribute {name!r}")
 
         def add_output_metadata(self, metadata, output_name=None):
             if output_name:
