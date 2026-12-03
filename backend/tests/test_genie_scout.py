@@ -50,3 +50,44 @@ async def test_scout_never_raises():
 
     assert await gs.scout("x", COMPS, "anthropic", post=boom) == []
     assert await gs.scout("x", COMPS, "anthropic", post=text_only) == []
+
+
+SEARCHABLE = [
+    {"id": "unique_dedup", "name": "Unique / Dedup", "category": "transformation", "description": "Remove duplicate records", "validation": {"level": "live"}},
+    {"id": "stripe_customer_upsert", "name": "Stripe Customer Upsert", "category": "reverse_etl", "description": "Upsert customers"},
+    {"id": "s3_resource", "name": "S3", "category": "resource", "description": "duplicate"},
+]
+
+
+def test_search_ranks_by_field_and_skips_non_plannable():
+    ids = [c["id"] for c in gs.search_components(SEARCHABLE, "duplicate records")]
+    assert ids[0] == "unique_dedup" and "s3_resource" not in ids
+    assert gs.search_components(SEARCHABLE, "") == []
+    assert [c["id"] for c in gs.search_components(SEARCHABLE, "customers")] == ["stripe_customer_upsert"]
+
+
+def test_result_line_has_tier_and_description():
+    assert gs.result_line(SEARCHABLE[0]) == "unique_dedup | Unique / Dedup | transformation | live | Remove duplicate records"
+
+
+@pytest.mark.asyncio
+async def test_scout_searches_then_selects():
+    sent = []
+
+    async def post(body):
+        sent.append(body)
+        if len(sent) == 1:
+            return {"content": [{"type": "tool_use", "id": "s1", "name": "search_components", "input": {"query": "duplicate"}}]}
+        return {"content": [{"type": "tool_use", "id": "s2", "name": "select_components", "input": {"component_ids": ["unique_dedup"]}}]}
+
+    assert await gs.scout("merge duplicates", SEARCHABLE, "anthropic", post=post) == ["unique_dedup"]
+    result = sent[1]["messages"][-1]["content"][0]
+    assert result["tool_use_id"] == "s1" and "unique_dedup" in result["content"]
+
+
+@pytest.mark.asyncio
+async def test_scout_gives_up_after_max_turns_without_selecting():
+    async def post(body):
+        return {"content": [{"type": "tool_use", "id": "x", "name": "search_components", "input": {"query": "dup"}}]}
+
+    assert await gs.scout("x", SEARCHABLE, "openai", post=post) == []
