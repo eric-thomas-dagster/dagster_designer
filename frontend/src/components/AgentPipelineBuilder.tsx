@@ -357,7 +357,7 @@ export function AgentPipelineBuilder({
     const load = () => {
       aiApi.providers()
         .then((d) => { if (!cancelled) setProviders(d); })
-        .catch(() => { if (!cancelled) setProviders({ openai_available: false, anthropic_available: false, any_available: false, anthropic_workspace_id_configured: false }); });
+        .catch(() => { if (!cancelled) setProviders({ openai_available: false, anthropic_available: false, any_available: false, anthropic_workspace_id_configured: false, claude_code_installed: false, claude_code_version: null, claude_code_enabled: false }); });
     };
     load();
     const unsubscribe = onAiProvidersChanged(load);

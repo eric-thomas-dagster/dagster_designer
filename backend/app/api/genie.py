@@ -17,7 +17,8 @@ from ..services.genie_service import (
     GenieError,
     plan,
 )
-from ..services import dagster_ai_service, ingestion_assistant
+from ..services import claude_code_planner, dagster_ai_service, ingestion_assistant
+from ..services.project_service import project_service
 from .assets import get_known_schemas
 
 router = APIRouter(prefix="/ai", tags=["ai"])
@@ -46,6 +47,11 @@ class AiProvidersStatus(BaseModel):
     # dagster_ai_service.py). Most keys don't need this, so it's surfaced
     # as informational status, never required for anthropic_available.
     anthropic_workspace_id_configured: bool = False
+    # Claude Code (the CLI), used as a planner without any API key. Installed = the `claude` binary was found;
+    # enabled = the person turned it on in Settings.
+    claude_code_installed: bool = False
+    claude_code_version: str | None = None
+    claude_code_enabled: bool = False
 
 
 @router.get("/providers", response_model=AiProvidersStatus)
@@ -55,10 +61,14 @@ async def ai_providers_status() -> AiProvidersStatus:
     setup instructions when nothing's configured."""
     openai = bool(os.getenv("OPENAI_API_KEY"))
     anthropic = bool(os.getenv("ANTHROPIC_API_KEY"))
+    cc = claude_code_planner.status()
     return AiProvidersStatus(
         openai_available=openai,
         anthropic_available=anthropic,
-        any_available=openai or anthropic,
+        any_available=openai or anthropic or (cc["installed"] and cc["enabled"]),
+        claude_code_installed=cc["installed"],
+        claude_code_version=cc["version"],
+        claude_code_enabled=cc["enabled"],
         anthropic_workspace_id_configured=bool(os.getenv("ANTHROPIC_WORKSPACE_ID")),
     )
 
@@ -102,6 +112,21 @@ async def set_ai_keys(request: SetAiKeysRequest) -> AiProvidersStatus:
             unset_key(str(_ENV_PATH), env_var)
             os.environ.pop(env_var, None)
 
+    return await ai_providers_status()
+
+
+class ClaudeCodeSettingRequest(BaseModel):
+    enabled: bool
+
+
+@router.post("/claude-code", response_model=AiProvidersStatus)
+async def set_claude_code(request: ClaudeCodeSettingRequest) -> AiProvidersStatus:
+    """Turn "plan with my Claude Code install" on or off (saved with the API keys, applied immediately)."""
+    _ENV_PATH.parent.mkdir(parents=True, exist_ok=True)
+    _ENV_PATH.touch(exist_ok=True)
+    value = "1" if request.enabled else "0"
+    set_key(str(_ENV_PATH), claude_code_planner.ENV_FLAG, value)
+    os.environ[claude_code_planner.ENV_FLAG] = value
     return await ai_providers_status()
 
 
@@ -170,15 +195,24 @@ async def genie_plan(req: GeniePlanRequest) -> GeniePlanResponse:
                 a.setdefault("dtypes", known[name].get("dtypes"))
 
     try:
-        result = await plan(
-            task=req.task,
-            existing_assets=existing,
-            model=req.model or DEFAULT_MODEL,
-            previous_plan=req.previous_plan,
-            refinement=req.refinement,
-            scope=req.scope,
-            history=req.history,
-        )
+        if claude_code_planner.is_claude_code_model(req.model):
+            project = project_service.get_project(req.project_id) if req.project_id else None
+            project_dir = None
+            if project:
+                project_dir = settings.projects_dir / (project.directory_name or project.id)
+            result = await claude_code_planner.plan(
+                req.task, existing, project_dir, history=req.history, model=req.model,
+            )
+        else:
+            result = await plan(
+                task=req.task,
+                existing_assets=existing,
+                model=req.model or DEFAULT_MODEL,
+                previous_plan=req.previous_plan,
+                refinement=req.refinement,
+                scope=req.scope,
+                history=req.history,
+            )
     except GenieError as e:
         raise HTTPException(status_code=400, detail=str(e))
 

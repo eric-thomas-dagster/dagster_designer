@@ -3287,6 +3287,10 @@ export interface AiProvidersStatus {
   anthropic_available: boolean;
   any_available: boolean;
   anthropic_workspace_id_configured: boolean;
+  /** Claude Code (the CLI) can plan without an API key: found on this machine, and switched on in Settings. */
+  claude_code_installed: boolean;
+  claude_code_version: string | null;
+  claude_code_enabled: boolean;
 }
 
 export const aiApi = {
@@ -3303,6 +3307,10 @@ export const aiApi = {
     anthropic_workspace_id?: string;
   }): Promise<AiProvidersStatus> => {
     const response = await api.post<AiProvidersStatus>('/ai/keys', keys);
+    return response.data;
+  },
+  setClaudeCode: async (enabled: boolean): Promise<AiProvidersStatus> => {
+    const response = await api.post<AiProvidersStatus>('/ai/claude-code', { enabled });
     return response.data;
   },
 };

@@ -5,6 +5,7 @@ import { notify, confirmDialog } from './Notifications';
 import { isTauri, getProjectsDir, setProjectsDir, pickDirectory } from '@/services/tauri';
 import { useProjectStore } from '@/hooks/useProject';
 import { PromotionSettingsModal } from './PromotionSettingsModal';
+import { ClaudeCodeSettings } from './ClaudeCodeSettings';
 
 // Lightweight module-level pub-sub, same pattern as Notifications.tsx's
 // toast/confirm queues -- avoids threading "is settings open" state through
@@ -160,8 +161,9 @@ function SettingsDialog({ onClose }: { onClose: () => void }) {
 
         <div className="flex-1 min-h-0 overflow-y-auto px-6 py-4">
         {tab === 'ai' && (<>
+        <ClaudeCodeSettings status={status} onChange={setStatus} />
         <p className="text-sm text-gray-500 mb-4">
-          Used by the AI assistant across every project. Saved keys apply immediately — no restart needed.
+          Or add an API key. Used by the AI assistant across every project. Saved keys apply immediately — no restart needed.
         </p>
         <div className="space-y-4">
           <ProviderField

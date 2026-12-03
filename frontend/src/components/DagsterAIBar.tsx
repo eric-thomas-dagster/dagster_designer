@@ -46,6 +46,8 @@ const MODEL_OPTIONS = [
   { value: 'gpt-4.1-mini', label: 'GPT-4.1 mini' },
   { value: 'gpt-4o-mini', label: 'GPT-4o mini (fast, cheap)' },
   { value: 'claude-haiku-5-5', label: 'Claude Haiku 5.5 (fastest)' },
+  // Runs the person's own Claude Code install inside the project folder: slower (~1 min) but reads the real project.
+  { value: 'claude-code', label: 'Claude Code (reads your project, ~1 min)' },
 ];
 
 export function DagsterAIBar() {
@@ -89,7 +91,7 @@ export function DagsterAIBar() {
     const load = () => {
       aiApi.providers()
         .then((d) => { if (!cancelled) setProviders(d); })
-        .catch(() => { if (!cancelled) setProviders({ openai_available: false, anthropic_available: false, any_available: false, anthropic_workspace_id_configured: false }); });
+        .catch(() => { if (!cancelled) setProviders({ openai_available: false, anthropic_available: false, any_available: false, anthropic_workspace_id_configured: false, claude_code_installed: false, claude_code_version: null, claude_code_enabled: false }); });
       fetch(`${API_BASE}/ai/dagster-expert/status`)
         .then((r) => r.json())
         .then((d) => { if (!cancelled) setCliAvailable(!!d?.cli_available); })
@@ -105,6 +107,7 @@ export function DagsterAIBar() {
   const availableModels = useMemo(() => {
     if (!providers) return MODEL_OPTIONS;
     return MODEL_OPTIONS.filter((m) => {
+      if (m.value === 'claude-code') return providers.claude_code_installed && providers.claude_code_enabled;
       const isClaude = m.value.startsWith('claude');
       return isClaude ? providers.anthropic_available : providers.openai_available;
     });

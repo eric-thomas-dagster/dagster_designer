@@ -1,0 +1,83 @@
+import { useState } from 'react';
+import { CheckCircle2, ExternalLink, Terminal } from 'lucide-react';
+import { aiApi, type AiProvidersStatus } from '@/services/api';
+import { notify } from './Notifications';
+
+const INSTALL_COMMAND = 'curl -fsSL https://claude.ai/install.sh | bash';
+
+/**
+ * "Use Claude Code instead of an API key". Genie plans much better with it because it works inside the project folder:
+ * it reads the real assets and columns, looks components up with the community-components CLI, and says what it assumed.
+ */
+export function ClaudeCodeSettings({
+  status,
+  onChange,
+}: {
+  status: AiProvidersStatus | null;
+  onChange: (next: AiProvidersStatus) => void;
+}) {
+  const [saving, setSaving] = useState(false);
+  const installed = status?.claude_code_installed ?? false;
+  const enabled = status?.claude_code_enabled ?? false;
+
+  const toggle = async () => {
+    setSaving(true);
+    try {
+      onChange(await aiApi.setClaudeCode(!enabled));
+      notify.success(enabled ? 'Claude Code turned off.' : 'Claude Code turned on — pick it from the model menu in the AI bar.');
+      window.dispatchEvent(new Event('dagster-ai-providers-changed'));
+    } catch (e: any) {
+      notify.error(e?.response?.data?.detail || 'Could not change the Claude Code setting.');
+    } finally {
+      setSaving(false);
+    }
+  };
+
+  return (
+    <div className="mb-5 rounded-lg border border-violet-200 bg-violet-50/60 p-4">
+      <div className="flex items-start justify-between gap-3">
+        <div className="flex items-center gap-2 text-sm font-semibold text-gray-900">
+          <Terminal className="h-4 w-4 text-violet-600" /> Use Claude Code — no API key needed
+        </div>
+        {installed && (
+          <button
+            type="button"
+            role="switch"
+            aria-checked={enabled}
+            aria-label="Use Claude Code for planning"
+            disabled={saving}
+            onClick={toggle}
+            className={`relative inline-flex h-5 w-9 shrink-0 items-center rounded-full transition-colors disabled:opacity-50 ${enabled ? 'bg-violet-600' : 'bg-gray-300'}`}
+          >
+            <span className={`inline-block h-4 w-4 transform rounded-full bg-white transition-transform ${enabled ? 'translate-x-4' : 'translate-x-0.5'}`} />
+          </button>
+        )}
+      </div>
+
+      <p className="mt-2 text-sm text-gray-700">
+        If you have Claude Code installed, Designer can use it to plan. It is <strong>better</strong> than a plain API call because it
+        works inside your project: it reads your real assets and columns, looks components up with the community-components CLI,
+        checks their actual fields, and tells you what it had to assume before anything is added to the graph.
+      </p>
+      <p className="mt-1.5 text-xs text-gray-500">
+        Trade-off: it takes about a minute per request, and it uses your Claude Code login and usage instead of an API key.
+        It only plans — Designer still makes the changes itself.
+      </p>
+
+      {installed ? (
+        <p className="mt-2 inline-flex items-center gap-1 text-xs text-emerald-700">
+          <CheckCircle2 className="h-3.5 w-3.5" /> Claude Code found{status?.claude_code_version ? ` (${status.claude_code_version})` : ''}
+          {enabled ? ' — on. Choose "Claude Code" in the AI bar\'s model menu.' : ' — switch it on to use it.'}
+        </p>
+      ) : (
+        <div className="mt-2 text-xs text-gray-600">
+          <p>Claude Code isn't installed on this computer. To install it, run this in a terminal, then reopen Settings:</p>
+          <code className="mt-1 block rounded bg-white px-2 py-1.5 font-mono text-[11px] text-gray-800 select-all">{INSTALL_COMMAND}</code>
+          <a href="https://claude.com/claude-code" target="_blank" rel="noopener noreferrer" className="mt-1 inline-flex items-center gap-1 text-violet-700 hover:underline">
+            About Claude Code <ExternalLink className="h-3 w-3" />
+          </a>
+        </div>
+      )}
+    </div>
+  );
+}
