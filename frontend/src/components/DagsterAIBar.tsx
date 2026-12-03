@@ -2,6 +2,7 @@ import { useState, useRef, useEffect, useMemo } from 'react';
 import { createPortal } from 'react-dom';
 import { useQueryClient } from '@tanstack/react-query';
 import { readPlanStream } from '@/lib/planStream';
+import { PlanNotes } from './PlanNotes';
 import { Sparkles, ArrowUp, Loader2, ChevronDown, X, Check } from 'lucide-react';
 import { useProjectStore } from '@/hooks/useProject';
 import { notify, confirmDialog } from './Notifications';
@@ -341,18 +342,7 @@ export function DagsterAIBar() {
                 </div>
               );
             })}
-            {plan.notes.length > 0 && (
-              <div className="px-4 py-2 bg-gray-50 border-t border-gray-100 text-xs space-y-0.5">
-                {plan.notes.map((n, i) => {
-                  const isInfo = n.startsWith('ℹ');
-                  return (
-                    <div key={i} className={isInfo ? 'text-gray-600' : 'text-amber-700'}>
-                      {n}
-                    </div>
-                  );
-                })}
-              </div>
-            )}
+            {currentProject && <PlanNotes projectId={currentProject.id} notes={plan.notes} />}
           </div>
 
           {/* Refinement input */}

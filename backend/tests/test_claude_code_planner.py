@@ -113,3 +113,13 @@ def test_has_plan():
 def test_build_prompt_adds_overview_and_candidates():
     p = cc.build_prompt("t", [], None, overview="src/app/defs/x/defs.yaml", candidates="rank | Rank")
     assert "src/app/defs/x/defs.yaml" in p and "rank | Rank" in p
+
+
+def test_to_plan_splits_confirm_from_fyi_assumptions_and_accepts_plain_strings():
+    data = {"structured_output": {"picks": [], "assumptions": [
+        {"text": "Top 10% means the top decile", "needs_confirmation": True},
+        {"text": "Read profiles.yml", "needs_confirmation": False},
+        "legacy plain string",
+    ]}}
+    notes = cc.to_plan(data, "t", {}, "x").notes
+    assert notes == ["Assumption: Top 10% means the top decile", "Note: Read profiles.yml", "Assumption: legacy plain string"]

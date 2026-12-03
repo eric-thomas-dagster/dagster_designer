@@ -18,7 +18,7 @@ import tempfile
 from pathlib import Path
 from typing import Any
 
-from . import genie_service
+from . import genie_service, project_context
 from .dagster_ai_service import find_claude_cli
 from .genie_service import GenieClarifyingQuestion, GenieError, GeniePick, GeniePlan
 
@@ -49,7 +49,17 @@ PLAN_SCHEMA: dict[str, Any] = {
             "properties": {"question": {"type": "string"}, "options": {"type": "array", "items": {"type": "string"}}},
             "required": ["question"],
         },
-        "assumptions": {"type": "array", "items": {"type": "string"}},
+        "assumptions": {
+            "type": "array",
+            "items": {
+                "type": "object",
+                "properties": {
+                    "text": {"type": "string"},
+                    "needs_confirmation": {"type": "boolean", "description": "true only when a wrong guess would change the results (a definition, a missing column, a threshold); false for FYI."},
+                },
+                "required": ["text"],
+            },
+        },
     },
     "required": ["picks"],
 }
@@ -69,7 +79,8 @@ How to plan:
 - Prefer ONE whole-pipeline component for multi-step work (polars_pipeline / pandas_pipeline for 3+ DataFrame steps, warehouse_pipeline for steps that stay inside the warehouse, pyspark_pipeline for huge data, ml_pipeline for training and evaluation, agentic_pipeline for LLM/agent reasoning, context_engineering_pipeline plus rag_pipeline for knowledge bases). Use a dedicated component for one or two simple steps.
 - Use the real asset names as upstream_asset_names, and only columns that really exist.
 - Credentials are never typed into config: use an environment-variable NAME field and leave the value to the person.
-- Anything the request needs that the project does not have (a column, a status, a connection) goes in `assumptions`, in plain words, so the person can confirm it.
+- The request includes a DATA PROFILE (real column types, ranges and values) and CONFIRMED FACTS from the person. Treat both as true: never list them as assumptions.
+- Anything the request needs that neither the project nor the profile answers (a definition, a missing column, a threshold) goes in `assumptions` with needs_confirmation=true, in plain words. Use needs_confirmation=false only for minor FYIs. Keep the list short: fewer than 6.
 - Ask a clarifying_question ONLY when a required value truly cannot be assumed (for example which database to write to). A plan must not add incomplete assets: leave `picks` empty rather than guess a missing connection, and give 2-4 short `options` when you can.
 - You MUST finish by returning the structured result, even if some command was refused: plan with what you have and say what you could not check in `assumptions`."""
 
@@ -153,10 +164,13 @@ def build_prompt(
     history: list[dict[str, str]] | None,
     overview: str = "",
     candidates: str = "",
+    extra: str = "",
 ) -> str:
     parts = [f"Request:\n{task.strip()}", f"Assets already in the graph (from the person's canvas):\n{_describe_assets(existing_assets)}"]
     if overview:
         parts.append(f"Project files (already listed for you):\n{overview}")
+    if extra:
+        parts.append(extra)
     if candidates:
         parts.append(f"Likely components (id | name | category | validation | description). A starting point, not a limit; confirm with `schema`:\n{candidates}")
     prior = [h for h in (history or [])[:-1] if h.get("content")]
@@ -208,7 +222,10 @@ def to_plan(data: dict[str, Any], task: str, components_by_id: dict[str, dict[st
             reason=str(raw.get("reason") or ""),
             action=action,
         ))
-    notes += [f"Assumption: {a}" for a in out.get("assumptions") or [] if a]
+    for a in out.get("assumptions") or []:
+        text, confirm = (a, True) if isinstance(a, str) else (a.get("text"), a.get("needs_confirmation", True))
+        if text:
+            notes.append(f"{'Assumption' if confirm else 'Note'}: {text}")
 
     question = None
     cq = out.get("clarifying_question")
@@ -225,9 +242,9 @@ def to_plan(data: dict[str, Any], task: str, components_by_id: dict[str, dict[st
     )
 
 
-def _command(claude: str, task: str, existing_assets: list[dict[str, Any]], history: list[dict[str, str]] | None, model: str | None, *, stream: bool, overview: str = "", candidates: str = "") -> list[str]:
+def _command(claude: str, task: str, existing_assets: list[dict[str, Any]], history: list[dict[str, str]] | None, model: str | None, *, stream: bool, overview: str = "", candidates: str = "", extra: str = "") -> list[str]:
     cmd = [
-        claude, "-p", build_prompt(task, existing_assets, history, overview, candidates),
+        claude, "-p", build_prompt(task, existing_assets, history, overview, candidates, extra),
         "--output-format", "stream-json" if stream else "json", "--json-schema", json.dumps(PLAN_SCHEMA),
         "--no-session-persistence", "--append-system-prompt", RULES,
         "--allowedTools", "Read", "Glob", "Grep", "Bash(dagster-component:*)",
@@ -296,6 +313,22 @@ def _describe_tool(name: str, args: dict[str, Any]) -> str | None:
         desc = str(args.get("description") or "").strip()
         return desc[:100] if desc else "Looking through the project"
     return None
+
+
+async def gather_context(task: str, project_dir: Path | None) -> str:
+    """The data profile, the person's saved notes and (for debugging asks) recent runs, as prompt sections."""
+    parts: list[str] = []
+    notes = project_context.notes_block(project_dir)
+    if notes:
+        parts.append(f"CONFIRMED FACTS from the person about this project (treat as true; never list as assumptions):\n{notes}")
+    profile = await project_context.data_profile(project_dir)
+    if profile:
+        parts.append(f"DATA PROFILE (real values from the materialized data; treat as true):\n{profile}")
+    if project_context.wants_run_history(task):
+        runs = project_context.run_summary(project_dir)
+        if runs:
+            parts.append(f"RECENT RUNS (newest first):\n{runs}")
+    return "\n\n".join(parts)
 
 
 def _has_plan(result: dict[str, Any] | None) -> bool:
@@ -368,13 +401,15 @@ async def plan_stream(
     cwd = str(project_dir) if project_dir and project_dir.is_dir() else tempfile.gettempdir()
     overview = project_overview(project_dir)
     candidates = candidate_lines(task, components)
+    yield {"type": "status", "text": "Looking at your data…"}
+    extra = await gather_context(task, project_dir)
     deadline = asyncio.get_event_loop().time() + TIMEOUT_SECONDS
 
     out: dict[str, Any] = {}
     for attempt in (1, 2):
         out = {}
         retry_note = "" if attempt == 1 else "\n\nIMPORTANT: your previous attempt ended without returning the structured result. Return it now with what you know, and put anything you could not check in `assumptions`."
-        cmd = _command(claude, task + retry_note, existing_assets or [], history, model, stream=True, overview=overview, candidates=candidates)
+        cmd = _command(claude, task + retry_note, existing_assets or [], history, model, stream=True, overview=overview, candidates=candidates, extra=extra)
         async for ev in _stream_run(cmd, cwd, deadline, out):
             yield ev
         if _has_plan(out.get("result")):
@@ -405,6 +440,7 @@ async def plan(
     cmd = _command(
         claude, task, existing_assets or [], history, model, stream=False,
         overview=project_overview(project_dir), candidates=candidate_lines(task, comps_for_prompt),
+        extra=await gather_context(task, project_dir),
     )
     cwd = str(project_dir) if project_dir and project_dir.is_dir() else tempfile.gettempdir()
     proc = await asyncio.create_subprocess_exec(

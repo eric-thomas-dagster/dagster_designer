@@ -3293,6 +3293,12 @@ export interface AiProvidersStatus {
   claude_code_enabled: boolean;
 }
 
+export interface ProjectNote {
+  id: string;
+  text: string;
+  created_at: string;
+}
+
 export const aiApi = {
   providers: async (): Promise<AiProvidersStatus> => {
     const response = await api.get<AiProvidersStatus>('/ai/providers');
@@ -3309,6 +3315,13 @@ export const aiApi = {
     const response = await api.post<AiProvidersStatus>('/ai/keys', keys);
     return response.data;
   },
+  /** Facts the person confirmed about a project; given to every AI plan for it. */
+  projectNotes: async (projectId: string): Promise<ProjectNote[]> =>
+    (await api.get<{ notes: ProjectNote[] }>(`/ai/project-notes/${projectId}`)).data.notes,
+  addProjectNote: async (projectId: string, text: string): Promise<ProjectNote[]> =>
+    (await api.post<{ notes: ProjectNote[] }>(`/ai/project-notes/${projectId}`, { text })).data.notes,
+  deleteProjectNote: async (projectId: string, noteId: string): Promise<ProjectNote[]> =>
+    (await api.delete<{ notes: ProjectNote[] }>(`/ai/project-notes/${projectId}/${noteId}`)).data.notes,
   setClaudeCode: async (enabled: boolean): Promise<AiProvidersStatus> => {
     const response = await api.post<AiProvidersStatus>('/ai/claude-code', { enabled });
     return response.data;

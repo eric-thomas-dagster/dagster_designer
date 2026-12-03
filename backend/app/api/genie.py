@@ -17,7 +17,7 @@ from ..services.genie_service import (
     GenieError,
     plan,
 )
-from ..services import claude_code_planner, dagster_ai_service, ingestion_assistant
+from ..services import claude_code_planner, dagster_ai_service, ingestion_assistant, project_context
 from ..services.project_service import project_service
 from .assets import get_known_schemas
 
@@ -246,6 +246,37 @@ def _plan_response(result) -> GeniePlanResponse:
             else None
         ),
     )
+
+
+class ProjectNotesResponse(BaseModel):
+    notes: list[dict[str, Any]]
+
+
+class AddProjectNoteRequest(BaseModel):
+    text: str
+
+
+def _project_dir_or_404(project_id: str):
+    project = project_service.get_project(project_id)
+    if not project:
+        raise HTTPException(status_code=404, detail="Project not found")
+    return settings.projects_dir / (project.directory_name or project.id)
+
+
+@router.get("/project-notes/{project_id}", response_model=ProjectNotesResponse)
+async def get_project_notes(project_id: str) -> ProjectNotesResponse:
+    """Facts the person confirmed about this project ("cancelled means status = returned"). Given to every AI plan."""
+    return ProjectNotesResponse(notes=project_context.load_notes(_project_dir_or_404(project_id)))
+
+
+@router.post("/project-notes/{project_id}", response_model=ProjectNotesResponse)
+async def add_project_note(project_id: str, req: AddProjectNoteRequest) -> ProjectNotesResponse:
+    return ProjectNotesResponse(notes=project_context.add_note(_project_dir_or_404(project_id), req.text))
+
+
+@router.delete("/project-notes/{project_id}/{note_id}", response_model=ProjectNotesResponse)
+async def delete_project_note(project_id: str, note_id: str) -> ProjectNotesResponse:
+    return ProjectNotesResponse(notes=project_context.delete_note(_project_dir_or_404(project_id), note_id))
 
 
 @router.post("/plan-stream")
