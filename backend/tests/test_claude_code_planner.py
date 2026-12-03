@@ -53,3 +53,30 @@ def test_build_prompt_includes_assets_and_prior_turns():
     p = cc.build_prompt("now add a filter", [{"name": "orders", "columns": ["id", "amount"]}],
                         [{"role": "user", "content": "first ask"}, {"role": "assistant", "content": "plan"}, {"role": "user", "content": "now add a filter"}])
     assert "orders" in p and "id, amount" in p and "first ask" in p
+
+
+def _tool(name, **inp):
+    return {"type": "assistant", "message": {"content": [{"type": "tool_use", "name": name, "input": inp}]}}
+
+
+def test_describe_event_reads_like_progress():
+    d = cc.describe_event
+    assert d(_tool("Read", file_path="/a/b/customers.sql")) == ["Reading customers.sql"]
+    assert d(_tool("Bash", command='dagster-component search "customer value" | head')) == ["Searching components for “customer value”"]
+    assert d(_tool("Bash", command="dagster-component schema rank --format json")) == ["Checking the fields of rank"]
+    assert d(_tool("Grep", pattern="orders")) == ["Searching the project for “orders”"]
+    assert d(_tool("StructuredOutput", picks=[])) == ["Writing up the plan"]
+    assert d(_tool("Bash", command="ls", description="List the project files")) == ["List the project files"]
+    assert d({"type": "user"}) == []
+
+
+def test_describe_event_passes_short_narration_but_not_the_long_writeup():
+    short = {"type": "assistant", "message": {"content": [{"type": "text", "text": "I'll look at the project. Then search."}]}}
+    assert cc.describe_event(short) == ["I'll look at the project."]
+    long = {"type": "assistant", "message": {"content": [{"type": "text", "text": "## Finding\n\nThe project already has it."}]}}
+    assert cc.describe_event(long) == []
+
+
+def test_describe_event_cleans_component_names():
+    assert cc.describe_event(_tool("Bash", command="dagster-component info polars_pipeline; echo x")) == ["Checking the details of polars_pipeline"]
+    assert cc.describe_event(_tool("Bash", command="dagster-component schema --help")) == ["Looking through the project"]

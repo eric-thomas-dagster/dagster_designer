@@ -1,6 +1,7 @@
 import { useState, useRef, useEffect, useMemo } from 'react';
 import { createPortal } from 'react-dom';
 import { useQueryClient } from '@tanstack/react-query';
+import { readPlanStream } from '@/lib/planStream';
 import { Sparkles, ArrowUp, Loader2, ChevronDown, X, Check } from 'lucide-react';
 import { useProjectStore } from '@/hooks/useProject';
 import { notify, confirmDialog } from './Notifications';
@@ -55,6 +56,8 @@ export function DagsterAIBar() {
   const queryClient = useQueryClient();
   const [task, setTask] = useState('');
   const [thinking, setThinking] = useState(false);
+  // Claude Code narrates what it's doing; shown in place of the prompt while it works.
+  const [progress, setProgress] = useState<string | null>(null);
   const [applying, setApplying] = useState(false);
   const [plan, setPlan] = useState<AIPlanResponse | null>(null);
   const [refinement, setRefinement] = useState('');
@@ -173,7 +176,9 @@ export function DagsterAIBar() {
         history: thisTurnHistory,
       };
 
-      const res = await fetch(`${API_BASE}/ai/plan`, {
+      const streaming = model === 'claude-code';
+      if (streaming) setProgress('Starting Claude Code…');
+      const res = await fetch(`${API_BASE}/ai/${streaming ? 'plan-stream' : 'plan'}`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify(body),
@@ -182,7 +187,9 @@ export function DagsterAIBar() {
         const err = await res.json().catch(() => ({ detail: 'Unknown error' }));
         throw new Error(err.detail || `HTTP ${res.status}`);
       }
-      const data: AIPlanResponse = await res.json();
+      const data: AIPlanResponse = streaming
+        ? await readPlanStream<AIPlanResponse>(res, setProgress)
+        : await res.json();
       setPlan(data);
       setHistory([...thisTurnHistory, { role: 'assistant', content: JSON.stringify(data) }]);
       if (isRefinement) setRefinement('');
@@ -195,6 +202,7 @@ export function DagsterAIBar() {
       notify.error(`Dagster AI failed: ${msg}`);
     } finally {
       setThinking(false);
+      setProgress(null);
     }
   };
 
@@ -346,7 +354,7 @@ export function DagsterAIBar() {
             <div className="flex items-center gap-2">
               <input
                 type="text"
-                value={refinement}
+                value={thinking && progress ? progress : refinement}
                 onChange={(e) => setRefinement(e.target.value)}
                 onKeyDown={(e) => {
                   if (e.key === 'Enter' && !e.shiftKey && refinement.trim()) {
@@ -442,7 +450,7 @@ ANTHROPIC_API_KEY=sk-ant-...`}
             <Sparkles className="w-5 h-5 text-primary flex-shrink-0 mt-1" />
             <textarea
               ref={inputRef}
-              value={task}
+              value={thinking && progress ? progress : task}
               onChange={(e) => setTask(e.target.value)}
               onKeyDown={(e) => {
                 if (e.key === 'Enter' && !e.shiftKey) {
@@ -453,7 +461,7 @@ ANTHROPIC_API_KEY=sk-ant-...`}
               placeholder="Ask Dagster AI to build a pipeline (e.g. 'Ingest sales.csv, join with customers, aggregate by month, write to CSV')"
               rows={1}
               disabled={thinking || applying}
-              className="flex-1 resize-none border-none outline-none text-sm placeholder-gray-400 bg-transparent max-h-[120px] py-1"
+              className={`flex-1 resize-none border-none outline-none text-sm placeholder-gray-400 bg-transparent max-h-[120px] py-1 ${thinking && progress ? 'italic text-gray-500' : ''}`}
             />
             <div className="flex items-center gap-1 flex-shrink-0">
               <div className="relative">

@@ -216,6 +216,10 @@ async def genie_plan(req: GeniePlanRequest) -> GeniePlanResponse:
     except GenieError as e:
         raise HTTPException(status_code=400, detail=str(e))
 
+    return _plan_response(result)
+
+
+def _plan_response(result) -> GeniePlanResponse:
     return GeniePlanResponse(
         picks=[
             GeniePickResponse(
@@ -242,6 +246,40 @@ async def genie_plan(req: GeniePlanRequest) -> GeniePlanResponse:
             else None
         ),
     )
+
+
+@router.post("/plan-stream")
+async def genie_plan_stream(req: GeniePlanRequest):
+    """Claude Code planning with live progress. Newline-delimited JSON: {"type":"status","text"} lines while it works,
+    then {"type":"plan","plan":{...}} (or {"type":"error","detail"}). Only for the Claude Code model."""
+    if not claude_code_planner.is_claude_code_model(req.model):
+        raise HTTPException(status_code=400, detail="Streaming progress is only available for the Claude Code model.")
+    existing = list(req.existing_assets or [])
+    project_dir = None
+    if req.project_id:
+        known = get_known_schemas(req.project_id)
+        for a in existing:
+            name = a.get("name")
+            if name and name in known:
+                a.setdefault("columns", known[name].get("columns"))
+                a.setdefault("dtypes", known[name].get("dtypes"))
+        project = project_service.get_project(req.project_id)
+        if project:
+            project_dir = settings.projects_dir / (project.directory_name or project.id)
+
+    async def events():
+        try:
+            async for ev in claude_code_planner.plan_stream(req.task, existing, project_dir, history=req.history, model=req.model):
+                if ev["type"] == "plan":
+                    yield json.dumps({"type": "plan", "plan": _plan_response(ev["plan"]).model_dump()}) + "\n"
+                else:
+                    yield json.dumps(ev) + "\n"
+        except GenieError as e:
+            yield json.dumps({"type": "error", "detail": str(e)}) + "\n"
+        except Exception as e:  # noqa: BLE001
+            yield json.dumps({"type": "error", "detail": f"{type(e).__name__}: {str(e)[:200]}"}) + "\n"
+
+    return StreamingResponse(events(), media_type="application/x-ndjson")
 
 
 # --- "Ask Dagster AI" panel ---------------------------------------------
