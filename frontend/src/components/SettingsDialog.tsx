@@ -1,13 +1,14 @@
 import { useEffect, useRef, useState } from 'react';
 import { X, KeyRound, ExternalLink, CheckCircle2, FolderCog, Github, Zap } from 'lucide-react';
-import { aiApi, appSettingsApi, projectsApi, promotionApi, type AiProvidersStatus } from '@/services/api';
+import { aiApi, aboutApi, appSettingsApi, projectsApi, promotionApi, type AiProvidersStatus } from '@/services/api';
 import { notify, confirmDialog } from './Notifications';
-import { isTauri, getProjectsDir, setProjectsDir, pickDirectory, secretSet, secretDelete, secretsAvailable } from '@/services/tauri';
+import { isTauri, getAppVersion, openExternalUrl, getProjectsDir, setProjectsDir, pickDirectory, secretSet, secretDelete, secretsAvailable } from '@/services/tauri';
 import { saveKeys, clearKey as clearKeyEverywhere, type KeyBody, type KeySaveDeps } from '@/lib/keySaving';
 import { useProjectStore } from '@/hooks/useProject';
 import { PromotionSettingsModal } from './PromotionSettingsModal';
 import { ClaudeCodeSettings } from './ClaudeCodeSettings';
 import { DetectedLocalModel } from './DetectedLocalModel';
+import { REPO_APP, REPO_DESKTOP } from './HelpHost';
 
 // Lightweight module-level pub-sub, same pattern as Notifications.tsx's
 // toast/confirm queues -- avoids threading "is settings open" state through
@@ -21,7 +22,12 @@ function emit() {
   listeners.forEach((l) => l(isOpen));
 }
 
-export function openSettings() {
+let requestedTab: SettingsTab | null = null;
+
+/** Open Settings, optionally straight to one tab (the Help menu's "About" does). */
+// (Also used directly as an onClick, so anything that isn't a tab name, like a click event, means "no tab".)
+export function openSettings(tab?: SettingsTab | object) {
+  requestedTab = typeof tab === 'string' ? tab : null;
   isOpen = true;
   emit();
 }
@@ -33,7 +39,7 @@ function closeSettingsInternal() {
 
 // Fired after a successful key save so any open "needs an API key" banner
 // can refetch provider status without a full reload.
-type SettingsTab = 'ai' | 'projects' | 'performance' | 'github';
+type SettingsTab = 'ai' | 'projects' | 'performance' | 'github' | 'about';
 // Each section of settings gets its own tab, so the dialog stays one screen tall however many sections it grows.
 // Only the AI tab has a Save button (the others apply as you change them).
 const SETTINGS_TABS: Array<{ id: SettingsTab; label: string; desktopOnly?: boolean }> = [
@@ -41,6 +47,7 @@ const SETTINGS_TABS: Array<{ id: SettingsTab; label: string; desktopOnly?: boole
   { id: 'projects', label: 'Projects folder', desktopOnly: true },
   { id: 'performance', label: 'Performance' },
   { id: 'github', label: 'GitHub' },
+  { id: 'about', label: 'About' },
 ];
 
 const PROVIDERS_CHANGED_EVENT = 'dagster-ai-providers-changed';
@@ -78,7 +85,13 @@ function SettingsDialog({ onClose }: { onClose: () => void }) {
   const [anthropicKey, setAnthropicKey] = useState('');
   const [anthropicWorkspaceId, setAnthropicWorkspaceId] = useState('');
   const [saving, setSaving] = useState(false);
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => { if (e.key === 'Escape' && !e.defaultPrevented) onClose(); };
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  }, [onClose]);
   const [tab, setTab] = useState<SettingsTab>(() => {
+    if (requestedTab) { const r = requestedTab; requestedTab = null; return r; }
     try {
       const t = localStorage.getItem('designer:settings-tab') as SettingsTab | null;
       return t && SETTINGS_TABS.some((x) => x.id === t) ? t : 'ai';
@@ -361,6 +374,7 @@ function SettingsDialog({ onClose }: { onClose: () => void }) {
         {tab === 'projects' && isTauri && <ProjectsFolderSection />}
         {tab === 'performance' && <FastLoadingSection />}
         {tab === 'github' && <GitHubSection />}
+        {tab === 'about' && <AboutSection />}
         </div>
 
         <div className="flex justify-end gap-2 px-6 py-4 border-t border-gray-100 flex-shrink-0">
@@ -595,6 +609,61 @@ function ProjectsFolderSection() {
  *  into it, so "where do I configure GitHub" has an answer from the one
  *  place people already look for settings, without risking the
  *  existing (larger, working) form by merging it in wholesale. */
+const REPO_COMPONENTS = 'https://github.com/eric-thomas-dagster/dagster-component-templates';
+const COMPONENT_SITE = 'https://dagster-component-ui.vercel.app';
+
+function AboutSection() {
+  const [desktop, setDesktop] = useState<string | null>(null);
+  const [backend, setBackend] = useState<{ backend_version: string; commit: string | null } | null>(null);
+  useEffect(() => {
+    getAppVersion().then(setDesktop);
+    aboutApi.get().then(setBackend).catch(() => setBackend(null));
+  }, []);
+
+  const Row = ({ label, value }: { label: string; value: string }) => (
+    <div className="flex justify-between gap-4 py-1.5 border-b border-gray-100 text-sm">
+      <span className="text-gray-500">{label}</span>
+      <span className="font-mono text-gray-900">{value}</span>
+    </div>
+  );
+  const Link = ({ href, label }: { href: string; label: string }) => (
+    <button
+      type="button"
+      onClick={() => openExternalUrl(href)}
+      className="flex items-center gap-1.5 text-sm text-primary hover:underline text-left"
+    >
+      <ExternalLink className="w-3.5 h-3.5 shrink-0" />
+      <span>{label}</span>
+      <span className="text-xs text-gray-400 truncate">{href.replace('https://', '')}</span>
+    </button>
+  );
+
+  return (
+    <div className="pt-1 space-y-4">
+      <div>
+        <h3 className="text-sm font-semibold text-gray-900 mb-1">Dagster Designer</h3>
+        <Row label="Desktop app" value={desktop ?? (isTauri ? 'unknown' : 'not running in the desktop app')} />
+        <Row label="Backend" value={!backend ? 'unavailable' : backend.commit ? `commit ${backend.commit}` : isTauri ? 'bundled with the desktop app' : 'running'} />
+      </div>
+      <div className="space-y-1.5">
+        <h3 className="text-sm font-semibold text-gray-900">Source</h3>
+        <Link href={REPO_APP} label="Designer (UI + backend)" />
+        <Link href={REPO_DESKTOP} label="Desktop app wrapper" />
+        <Link href={REPO_COMPONENTS} label="Community components" />
+        <Link href={COMPONENT_SITE} label="Components registry" />
+      </div>
+      <div>
+        <h3 className="text-sm font-semibold text-gray-900 mb-1">About</h3>
+        <p className="text-xs text-gray-600 leading-relaxed">
+          Designer is a personal project by Eric Thomas, built alongside the Dagster Community Components library it
+          draws from. It is not an official Prefect or Dagster product, so treat it as a fast-moving companion to Dagster
+          rather than a supported release. Bug reports and ideas are welcome as issues on GitHub.
+        </p>
+      </div>
+    </div>
+  );
+}
+
 function GitHubSection() {
   const [tokenPresent, setTokenPresent] = useState<boolean | null>(null);
   const [mappingCount, setMappingCount] = useState(0);

@@ -103,6 +103,12 @@ export function DagsterAIBar() {
   const [history, setHistory] = useState<{ role: 'user' | 'assistant'; content: string }[]>([]);
   const [showModelMenu, setShowModelMenu] = useState(false);
   const inputRef = useRef<HTMLTextAreaElement | null>(null);
+  // Cmd/Ctrl+K (see lib/shortcuts.ts) jumps here.
+  useEffect(() => {
+    const focus = () => inputRef.current?.focus();
+    window.addEventListener('designer:focus-ai', focus);
+    return () => window.removeEventListener('designer:focus-ai', focus);
+  }, []);
 
   // Which LLM providers have API keys? Filter the model dropdown and show
   // setup guidance rather than letting the user pick a model that'll 400.

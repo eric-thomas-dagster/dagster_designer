@@ -3901,6 +3901,10 @@ export interface AppSettings {
   fast_local_loading: boolean;
 }
 
+export const aboutApi = {
+  get: async (): Promise<{ backend_version: string; commit: string | null }> => (await api.get('/about')).data,
+};
+
 export const appSettingsApi = {
   get: async (): Promise<AppSettings> => (await api.get('/app-settings')).data,
   update: async (changes: Partial<AppSettings>): Promise<AppSettings> =>

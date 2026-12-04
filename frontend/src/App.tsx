@@ -38,6 +38,8 @@ import type { ConfigureAuthoringPayload } from './components/AddComponentModal';
 import { useDrafts } from './hooks/useDrafts';
 import { NotificationHost, notify, confirmDialog } from './components/Notifications';
 import { SettingsHost, openSettings } from './components/SettingsDialog';
+import { HelpHost, HelpMenuButton } from './components/HelpHost';
+import { cycleTab } from './lib/shortcuts';
 import { PreferencesHost, openPreferences } from './components/PreferencesDialog';
 import { useProjectStore } from './hooks/useProject';
 import { useRunNotifications } from './hooks/useRunNotifications';
@@ -316,6 +318,9 @@ function StatusStrip(props: StatusStripProps) {
   );
 }
 
+// Left-to-right order of the nav rail, for Cmd/Ctrl+Alt+Arrow section cycling. Tabs a project doesn't show are skipped.
+const SECTION_ORDER = ['assets', 'ingestions', 'dbt', 'monitors', 'alerts', 'runs', 'pipelines', 'primitives', 'library', 'code', 'resources'] as const;
+
 function App() {
   useRunNotifications();
   useBackgroundMode();
@@ -385,6 +390,8 @@ function App() {
   // Also broadcasts to the module-level activeTab store so page components
   // can tell whether they're the one currently visible (for usePageActions)
   // without this being threaded through as a prop everywhere.
+  const activeMainTabRef = useRef(activeMainTab);
+  activeMainTabRef.current = activeMainTab;
   const setActiveMainTab = (tab: string) => {
     setActiveMainTabState(tab);
     setActiveTabGlobal(tab);
@@ -605,8 +612,18 @@ function App() {
   useEffect(() => {
     const isCloudProject = !!currentProject && !!(currentProject as any).is_dagster_plus;
     const unlistenPromise = onMenuAction((id) => {
+      if (id === 'ai:focus') {
+        // The AI bar lives on the Assets canvas: get there first, then let it mount before focusing.
+        setActiveMainTab('assets');
+        setTimeout(() => window.dispatchEvent(new Event('designer:focus-ai')), 80);
+        return;
+      }
       if (!id.startsWith('view:')) return;
       const tab = id.slice('view:'.length);
+      if (tab === 'next' || tab === 'prev') {
+        setActiveMainTab(cycleTab(SECTION_ORDER, activeMainTabRef.current, tab === 'next' ? 1 : -1, isCloudProject ? new Set(['code']) : new Set()));
+        return;
+      }
       if (tab === 'code' && isCloudProject) return;
       setActiveMainTab(tab);
     });
@@ -1560,6 +1577,13 @@ function App() {
             >
               <Settings className="w-4 h-4" />
             </button>
+            <HelpMenuButton
+              className={`p-1.5 rounded transition-colors ${
+                isTauri
+                  ? 'text-gray-500 hover:text-gray-900 hover:bg-black/5 dark:text-white/50 dark:hover:text-white dark:hover:bg-white/5'
+                  : 'text-white/50 hover:text-white hover:bg-white/5'
+              }`}
+            />
           </div>
           {!navCollapsed && (
             <span className={`text-[11px] ${isTauri ? 'text-gray-400 dark:text-white/40' : 'text-white/40'}`} title="Dagster Designer version">v{appVersion}</span>
@@ -2986,6 +3010,7 @@ function App() {
 
       <NotificationHost />
       <SettingsHost />
+      <HelpHost />
       <DropImportOverlay />
       <DeepLinkHost onOpenAsset={(nodeId) => { setActiveMainTab('assets'); setDetailNodeId(nodeId); }} />
       <PreferencesHost />

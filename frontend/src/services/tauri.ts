@@ -248,14 +248,25 @@ export async function secretDelete(name: string): Promise<void> {
  * function, mirroring `@tauri-apps/api/event`'s own `listen()`.
  */
 export async function onMenuAction(handler: (id: string) => void): Promise<() => void> {
-  if (!isTauri) return () => {};
+  // In-page shortcuts (see lib/shortcuts.ts) feed the same listeners as the native menu, so a keypress and the menu item
+  // behind it run the same code, and they work in a plain browser and on Windows, which have no native menu.
+  localMenuListeners.add(handler);
+  const removeLocal = () => { localMenuListeners.delete(handler); };
+  if (!isTauri) return removeLocal;
   try {
     const { listen } = await import('@tauri-apps/api/event');
     const unlisten = await listen<string>('menu-action', (event) => handler(event.payload));
-    return unlisten;
+    return () => { removeLocal(); unlisten(); };
   } catch {
-    return () => {};
+    return removeLocal;
   }
+}
+
+const localMenuListeners = new Set<(id: string) => void>();
+
+/** Run a menu action from inside the page, exactly as if the native menu had sent it. */
+export function emitMenuAction(id: string): void {
+  [...localMenuListeners].forEach((l) => l(id));
 }
 
 /**
@@ -326,5 +337,16 @@ export async function setBackgroundMode(enabled: boolean): Promise<void> {
     await invoke('set_background_mode', { enabled });
   } catch {
     // An older shell without the command just keeps its old behaviour.
+  }
+}
+
+/** The desktop app's own version (0.1.<build number>); null in a plain browser. */
+export async function getAppVersion(): Promise<string | null> {
+  if (!isTauri) return null;
+  try {
+    const { getVersion } = await import('@tauri-apps/api/app');
+    return await getVersion();
+  } catch {
+    return null;
   }
 }
