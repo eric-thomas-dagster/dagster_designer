@@ -1,3 +1,4 @@
+import { askToInstallSkill } from '@/lib/expertSkill';
 import { useEffect, useRef, useState } from 'react';
 import { Sparkles, Loader2, ArrowUp, ExternalLink, X } from 'lucide-react';
 import { API_BASE } from '@/services/api';
@@ -56,16 +57,13 @@ export function DagsterExpertPanel({ onClose, pendingQuestion, onPendingQuestion
           if (s.dagster_expert_installed) {
             setTier('cli');
           } else {
-            // "I definitely want the dagster skill installed if
-            // possible" — try it silently before falling back, rather
-            // than just nudging the user to do it themselves.
+            // The skill goes into the user's own Claude Code, so ask first. A past "no" skips straight to the API fallback.
+            const fallback = s.anthropic_available || s.openai_available || s.local_available ? 'fallback' : 'none';
             setInstalling(true);
             try {
-              await fetch(`${API_BASE}/ai/dagster-expert/install`, { method: 'POST' });
+              const result = await askToInstallSkill();
               if (cancelled) return;
-              setTier('cli');
-            } catch {
-              if (!cancelled) setTier(s.anthropic_available || s.openai_available || s.local_available ? 'fallback' : 'none');
+              setTier(result === 'installed' || result === 'nothing' ? 'cli' : fallback);
             } finally {
               if (!cancelled) setInstalling(false);
             }

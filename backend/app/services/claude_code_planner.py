@@ -177,6 +177,12 @@ def scoped_pool(components: list[dict[str, Any]], scope: str | None) -> tuple[li
     return pool, note
 
 
+def _skill_extra() -> str:
+    from . import community_skill_service
+    g = community_skill_service.planner_guidance()
+    return f"\n\n{g}" if g else ""
+
+
 def build_prompt(
     task: str,
     existing_assets: list[dict[str, Any]],
@@ -267,7 +273,11 @@ def _command(claude: str, task: str, existing_assets: list[dict[str, Any]], hist
         "--output-format", "stream-json" if stream else "json", "--json-schema", json.dumps(PLAN_SCHEMA),
         "--no-session-persistence", "--append-system-prompt", RULES,
         "--allowedTools", "Read", "Glob", "Grep", "Bash(dagster-component:*)",
-        "--disallowedTools", "Skill",  # the CLI cheat sheet is in the rules; loading the skill costs a turn
+        # The CLI cheat sheet is in the rules and the installed skill's guidance goes in the prompt (see
+        # community_skill_service.planner_guidance), so loading the skill itself would only cost a turn. This only plans, so the
+        # commands that change a project are off too.
+        "--disallowedTools", "Skill", "Bash(dagster-component add:*)", "Bash(dagster-component update:*)",
+        "Bash(dagster-component remove:*)", "Bash(dagster-component init:*)", "Bash(dagster-component sync-deps:*)",
     ]
     if stream:
         cmd.append("--verbose")  # stream-json needs it
@@ -408,7 +418,7 @@ async def plan_stream(
     overview = project_overview(project_dir)
     candidates = candidate_lines(task, components)
     yield {"type": "status", "text": "Looking at your data…"}
-    extra = scope_note + await project_context.gather_context(task, project_dir, project_id, existing_assets)
+    extra = scope_note + await project_context.gather_context(task, project_dir, project_id, existing_assets) + _skill_extra()
     deadline = asyncio.get_event_loop().time() + TIMEOUT_SECONDS
 
     out: dict[str, Any] = {}
@@ -449,7 +459,7 @@ async def plan(
     cmd = _command(
         claude, task, existing_assets or [], history, model, stream=False,
         overview=project_overview(project_dir), candidates=candidate_lines(task, comps_for_prompt),
-        extra=scope_note + await project_context.gather_context(task, project_dir, project_id, existing_assets),
+        extra=scope_note + await project_context.gather_context(task, project_dir, project_id, existing_assets) + _skill_extra(),
     )
     cwd = str(project_dir) if project_dir and project_dir.is_dir() else tempfile.gettempdir()
     proc = await asyncio.create_subprocess_exec(

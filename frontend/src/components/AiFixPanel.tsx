@@ -1,3 +1,4 @@
+import { askToInstallSkill } from '@/lib/expertSkill';
 import { useEffect, useRef, useState } from 'react';
 import { Sparkles, Loader2, CheckCircle2, XCircle, Undo2, Check, ChevronDown, ChevronRight, Square } from 'lucide-react';
 import { API_BASE, aiFixApi, type AiFixResult, type AiFixStatus } from '@/services/api';
@@ -178,8 +179,7 @@ export function AiFixPanel({ projectId, errorText, onKept, task, quietIfUnavaila
             disabled={installing}
             onClick={async () => {
               setInstalling(true);
-              try { await aiFixApi.installSkill(); setStatus(await aiFixApi.status()); }
-              catch (e: any) { notify.error(e?.response?.data?.detail || 'Failed to install the skill.'); }
+              try { if ((await askToInstallSkill(true)) === 'installed') setStatus(await aiFixApi.status()); }
               finally { setInstalling(false); }
             }}
             className="px-2 py-1 text-xs font-medium text-primary border border-primary/40 rounded hover:bg-primary/5 disabled:opacity-50 flex-shrink-0"

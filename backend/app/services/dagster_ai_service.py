@@ -28,6 +28,7 @@ import httpx
 
 from .genie_service import _openai_modern_params
 from . import llm_endpoints as _endpoints
+from . import community_skill_service
 
 CLAUDE_BIN_NAME = "claude"
 DAGSTER_SKILLS_MARKETPLACE = "dagster-io/skills"
@@ -189,7 +190,93 @@ async def _run(cmd: list[str], timeout: float = 30.0) -> tuple[int, str, str]:
     return proc.returncode or 0, stdout.decode(errors="replace"), stderr.decode(errors="replace")
 
 
+SKILL_NAME = "dagster-expert"
+_SKILL_LEAD = f"/{SKILL_NAME} "
+_skill_cmd_cache: dict[str, tuple[float, str | None]] = {}
+
+
+def pick_skill_command(slash_commands: list[str]) -> str | None:
+    """The slash command the CLI actually registered for the dagster-expert skill, from its init event's command list.
+
+    Plugin skills are namespaced by their plugin (`dagster-expert:dagster-expert`), and which spelling a given Claude Code
+    version accepts has changed, so ask the CLI instead of hard-coding one.
+    """
+    names = [c.lstrip("/") for c in slash_commands if isinstance(c, str)]
+    for want in (f"{SKILL_NAME}:{SKILL_NAME}", SKILL_NAME):
+        if want in names:
+            return want
+    return next((n for n in names if n.endswith(f":{SKILL_NAME}")), None)
+
+
+async def _probe_slash_commands(claude_bin: str, timeout: float = 25.0) -> list[str]:
+    """Start a throwaway headless session just long enough to read its init event, which lists every slash command."""
+    proc = await asyncio.create_subprocess_exec(
+        claude_bin, "-p", "x", "--output-format", "stream-json", "--verbose",
+        stdin=asyncio.subprocess.DEVNULL, stdout=asyncio.subprocess.PIPE, stderr=asyncio.subprocess.DEVNULL,
+        limit=8 * 1024 * 1024,
+    )
+    assert proc.stdout is not None
+    try:
+        async with asyncio.timeout(timeout):
+            for _ in range(40):
+                line = await proc.stdout.readline()
+                if not line:
+                    break
+                try:
+                    ev = json.loads(line)
+                except json.JSONDecodeError:
+                    continue
+                if ev.get("type") == "system" and ev.get("subtype") == "init":
+                    return [str(c) for c in ev.get("slash_commands", [])]
+    finally:
+        if proc.returncode is None:
+            try:
+                proc.kill()
+            except ProcessLookupError:
+                pass
+        await proc.wait()
+    return []
+
+
+async def skill_command(claude_bin: str) -> str | None:
+    """The working slash command for the skill, or None when this Claude Code has no such skill. Cached briefly.
+
+    Raises nothing: when the probe itself fails the answer is unknown, reported as the plain name so behaviour is unchanged.
+    """
+    import time
+    hit = _skill_cmd_cache.get(claude_bin)
+    if hit and time.monotonic() - hit[0] < (3600 if hit[1] else 60):
+        return hit[1]
+    try:
+        cmds = await _probe_slash_commands(claude_bin)
+    except Exception:
+        return SKILL_NAME
+    if not cmds:  # no init event: can't tell, so don't claim the skill is missing
+        return SKILL_NAME
+    found = pick_skill_command(cmds)
+    _skill_cmd_cache[claude_bin] = (time.monotonic(), found)
+    return found
+
+
+def apply_skill_command(prompt: str, command: str | None) -> str:
+    """Rewrite a prompt that starts with the bare `/dagster-expert ` for what this CLI accepts.
+
+    Without the command registered at all, ask for the skill in words instead of sending a slash command that errors with
+    "Unknown command".
+    """
+    if not prompt.startswith(_SKILL_LEAD):
+        return prompt
+    body = prompt[len(_SKILL_LEAD):]
+    if command:
+        return f"/{command} {body}"
+    return f"Use the {SKILL_NAME} skill if you have it. {body}"
+
+
 async def dagster_expert_installed(claude_bin: str) -> bool:
+    # What counts is whether this CLI registered the skill's command: the plugin list can say "enabled" for a plugin whose
+    # slash command then isn't recognised ("Unknown command: /dagster-expert").
+    if await skill_command(claude_bin) is None:
+        return False
     try:
         code, stdout, _ = await _run([claude_bin, "plugin", "list", "--json"], timeout=15.0)
     except Exception:
@@ -213,6 +300,7 @@ async def status() -> dict:
     return {
         "cli_available": bool(claude_bin),
         "dagster_expert_installed": installed,
+        "community_skill_installed": community_skill_service.installed(),
         "openai_available": bool(os.getenv("OPENAI_API_KEY")),
         "anthropic_available": bool(os.getenv("ANTHROPIC_API_KEY")),
         "local_available": _endpoints.local_available(),
@@ -251,6 +339,11 @@ async def ensure_dagster_expert_installed() -> dict:
     )
     if code != 0:
         raise RuntimeError(f"claude plugin install failed: {(stderr or stdout).strip()[:400]}")
+    _skill_cmd_cache.clear()  # a "not registered" answer from before the install is stale now
+    if await skill_command(claude_bin) is None:
+        raise RuntimeError(
+            "The skill was installed but this Claude Code doesn't list it yet. Restart Claude Code (or this app) and try again."
+        )
     return {"already_installed": False, "install_output": stdout.strip()}
 
 
@@ -265,7 +358,7 @@ async def stream_cli_chat(question: str) -> AsyncIterator[str]:
     if not claude_bin:
         raise RuntimeError("Claude Code CLI not found on PATH")
 
-    prompt = f"/dagster-expert {question}"
+    prompt = apply_skill_command(f"{_SKILL_LEAD}{question}", await skill_command(claude_bin))
     proc = await asyncio.create_subprocess_exec(
         claude_bin, "-p", prompt, "--output-format", "stream-json", "--verbose",
         stdout=asyncio.subprocess.PIPE,

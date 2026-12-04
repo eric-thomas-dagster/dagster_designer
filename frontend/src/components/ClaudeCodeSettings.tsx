@@ -1,7 +1,8 @@
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import { CheckCircle2, ExternalLink, Terminal } from 'lucide-react';
 import { aiApi, type AiProvidersStatus } from '@/services/api';
 import { notify } from './Notifications';
+import { askToInstallSkill, fetchSkillStatus, type SkillStatus } from '@/lib/expertSkill';
 
 const INSTALL_COMMAND = 'curl -fsSL https://claude.ai/install.sh | bash';
 
@@ -19,6 +20,15 @@ export function ClaudeCodeSettings({
   const [saving, setSaving] = useState(false);
   const installed = status?.claude_code_installed ?? false;
   const enabled = status?.claude_code_enabled ?? false;
+  const [skills, setSkills] = useState<SkillStatus | null>(null);
+  const [skillBusy, setSkillBusy] = useState(false);
+  useEffect(() => {
+    if (installed) fetchSkillStatus().then(setSkills);
+  }, [installed]);
+  const installSkills = async () => {
+    setSkillBusy(true);
+    try { await askToInstallSkill(true); setSkills(await fetchSkillStatus()); } finally { setSkillBusy(false); }
+  };
 
   const toggle = async () => {
     setSaving(true);
@@ -69,7 +79,27 @@ export function ClaudeCodeSettings({
           <CheckCircle2 className="h-3.5 w-3.5" /> Claude Code found{status?.claude_code_version ? ` (${status.claude_code_version.split(' ')[0]})` : ''}
           {enabled ? ' — on. Choose "Claude Code" in the AI bar\'s model menu.' : ' — switch it on to use it.'}
         </p>
-      ) : (
+      ) : null}
+
+      {installed && skills && (
+        <div className="mt-3 flex items-center justify-between gap-3 rounded border border-violet-200 bg-white/70 px-3 py-2 text-xs text-gray-700 dark:border-violet-400/30 dark:bg-black/20">
+          {skills.expert && skills.community ? (
+            <span className="inline-flex items-center gap-1 text-emerald-700"><CheckCircle2 className="h-3.5 w-3.5" /> Dagster skills installed (dagster-expert and dagster-community-components): Claude Code knows current Dagster and the components registry.</span>
+          ) : (
+            <>
+              <span>
+                Add Dagster's skills so Claude Code knows the dg CLI and the components registry:{' '}
+                <strong>{[!skills.expert && 'dagster-expert', !skills.community && 'dagster-community-components'].filter(Boolean).join(' and ')}</strong>. You'll be asked first.
+              </span>
+              <button type="button" disabled={skillBusy} onClick={installSkills} className="shrink-0 rounded border border-violet-400 px-2 py-1 font-medium text-violet-700 hover:bg-violet-50 disabled:opacity-50">
+                {skillBusy ? 'Installing…' : 'Install…'}
+              </button>
+            </>
+          )}
+        </div>
+      )}
+
+      {!installed && (
         <div className="mt-2 text-xs text-gray-600">
           <p>Claude Code isn't installed on this computer. To install it, run this in a terminal, then reopen Settings:</p>
           <code className="mt-1 block rounded bg-white px-2 py-1.5 font-mono text-[11px] text-gray-800 select-all dark:bg-black/30 dark:text-gray-200">{INSTALL_COMMAND}</code>

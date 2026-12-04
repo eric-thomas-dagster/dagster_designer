@@ -469,6 +469,7 @@ async def genie_builders() -> list[BuilderInfo]:
 class DagsterAiStatusResponse(BaseModel):
     cli_available: bool
     dagster_expert_installed: bool
+    community_skill_installed: bool = False
     openai_available: bool
     anthropic_available: bool
     reference_docs_available: bool
@@ -489,6 +490,16 @@ async def dagster_expert_install():
     already-installed one."""
     try:
         return await dagster_ai_service.ensure_dagster_expert_installed()
+    except RuntimeError as e:
+        raise HTTPException(status_code=400, detail=str(e))
+
+
+@router.post("/community-skill/install")
+async def community_skill_install():
+    """Copy the dagster-community-components skill into the user's Claude Code skills folder (the frontend asks first)."""
+    from ..services import community_skill_service
+    try:
+        return await community_skill_service.install()
     except RuntimeError as e:
         raise HTTPException(status_code=400, detail=str(e))
 

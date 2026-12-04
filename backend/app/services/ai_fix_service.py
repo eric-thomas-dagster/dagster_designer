@@ -304,6 +304,8 @@ async def stream_task(
     claude_bin: str, project_dir: Path, mode: Mode, prompt: str, env: dict[str, str],
 ) -> AsyncIterator[str]:
     """Yield the CLI's stream-json lines, then a final designer event."""
+    from . import dagster_ai_service
+    prompt = dagster_ai_service.apply_skill_command(prompt, await dagster_ai_service.skill_command(claude_bin))
     proc = await asyncio.create_subprocess_exec(
         claude_bin, *build_cli_args(mode, prompt),
         cwd=str(project_dir), env=env,
