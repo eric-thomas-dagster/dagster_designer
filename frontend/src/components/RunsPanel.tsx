@@ -384,10 +384,29 @@ export function RunsPanel({ initialRunId, initialTag }: { initialRunId?: string;
             {error}
           </div>
         )}
-        {!loading && !error && runs.length === 0 && !warning && (
-          <div className="text-center py-16 text-gray-500">
-            <Play className="w-10 h-10 mx-auto mb-3 text-gray-300" />
-            <p className="text-sm">No runs found for the current filters.</p>
+        {loading && runs.length === 0 && !error && (
+          <div className="flex items-center justify-center h-full text-gray-400">
+            <Loader2 className="w-6 h-6 animate-spin" />
+          </div>
+        )}
+        {!loading && !error && runs.length === 0 && (
+          <div className="flex items-center justify-center h-full min-h-[16rem] text-gray-500">
+            <div className="text-center max-w-sm">
+              <PlayCircle className="w-16 h-16 mx-auto mb-4 text-gray-400" />
+              {statusFilter.size > 0 || jobFilter || codeLocation || tagKey || dateFrom || dateTo ? (
+                <>
+                  <p className="text-lg font-medium">No runs match these filters</p>
+                  <p className="text-sm mt-2">Try clearing a filter or widening the date range.</p>
+                </>
+              ) : (
+                <>
+                  <p className="text-lg font-medium">No runs yet</p>
+                  <p className="text-sm mt-2">
+                    Materialize an asset or launch a job and it will show up here with its status, duration and logs.
+                  </p>
+                </>
+              )}
+            </div>
           </div>
         )}
         {runs.length > 0 && <RunsTable runs={runs} onOpen={openRun} />}
