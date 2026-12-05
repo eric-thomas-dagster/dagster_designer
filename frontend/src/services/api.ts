@@ -145,6 +145,22 @@ function watchForStartedRun(projectId: string, assetKeys?: string[]) {
 }
 
 // Components API
+// Opening a project asks for one schema per component type, and each can take seconds on the backend (a `dg` call). Browsers allow
+// about six connections per host, so firing them all at once left no room for anything else (lazy panels never loaded). Two at a time.
+const SCHEMA_FETCH_LIMIT = 2;
+let schemaFetchesRunning = 0;
+const schemaFetchQueue: Array<() => void> = [];
+async function limitSchemaFetches<T>(run: () => Promise<T>): Promise<T> {
+  if (schemaFetchesRunning >= SCHEMA_FETCH_LIMIT) await new Promise<void>((resolve) => schemaFetchQueue.push(resolve));
+  schemaFetchesRunning += 1;
+  try {
+    return await run();
+  } finally {
+    schemaFetchesRunning -= 1;
+    schemaFetchQueue.shift()?.();
+  }
+}
+
 export const componentsApi = {
   list: async (category?: string) => {
     const params = category ? { category } : {};
@@ -155,11 +171,11 @@ export const componentsApi = {
     return response.data;
   },
 
-  get: async (componentType: string, projectId?: string) => {
+  get: (componentType: string, projectId?: string) => limitSchemaFetches(async () => {
     const params = projectId ? { project_id: projectId } : {};
     const response = await api.get<ComponentSchema>(`/components/${componentType}`, { params });
     return response.data;
-  },
+  }),
 };
 
 // Projects API

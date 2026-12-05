@@ -23,6 +23,10 @@ router = APIRouter(prefix="/components", tags=["components"])
 # stale schema surviving a real edit for long.
 _dg_component_schema_cache: dict[tuple[str, str], tuple[float, "ComponentSchema | None"]] = {}
 _DG_SCHEMA_CACHE_TTL_SECONDS = 30
+# A schema that resolved is kept much longer than a miss: each one costs a `dg` subprocess (10-20 s) and a project fires one per
+# component type on open, so a 30 s lifetime meant re-paying that for every reload. Misses stay short so a component installed or
+# fixed a moment later is picked up quickly.
+_DG_SCHEMA_HIT_TTL_SECONDS = 10 * 60
 
 
 def _normalize_json_schema_for_ui(schema, defs: dict, _depth: int = 0):
@@ -226,7 +230,8 @@ async def _get_component_schema_via_dg(project, component_type: str) -> "Compone
     now = time.time()
     if cache_key in _dg_component_schema_cache:
         cached_at, cached_value = _dg_component_schema_cache[cache_key]
-        if now - cached_at < _DG_SCHEMA_CACHE_TTL_SECONDS:
+        ttl = _DG_SCHEMA_HIT_TTL_SECONDS if cached_value is not None else _DG_SCHEMA_CACHE_TTL_SECONDS
+        if now - cached_at < ttl:
             return cached_value
 
     from ..services.project_service import project_service

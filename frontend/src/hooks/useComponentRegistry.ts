@@ -14,6 +14,7 @@ export function useComponent(componentType: string, projectId?: string) {
     queryKey: ['component', componentType, projectId],
     queryFn: () => componentsApi.get(componentType, projectId),
     enabled: !!componentType,
+    staleTime: 10 * 60 * 1000, // a schema only changes when the component code does
     // A 404 here means Designer just doesn't have a schema for this
     // component type at all (e.g. a project-local custom component --
     // Designer can only introspect its own built-in component libraries).
