@@ -7774,6 +7774,13 @@ async def add_monitor(project_id: str, request: AddMonitorRequest):
         )
 
     module_name = project_service.get_project_root_module(project) or ''
+    # The type below imports from the project's own copy of
+    # dagster_designer_components. A project that has never had another
+    # Designer component written (e.g. its assets all came from community
+    # components) doesn't have that copy yet, so make sure it exists --
+    # otherwise the whole project fails to load on the first monitor.
+    if not (project_service._get_project_dir(project) / 'src' / module_name / 'dagster_designer_components').exists():
+        project_service._copy_component_classes_to_project(project)
     doc: dict[str, Any] = {
         'type': f'{module_name}.dagster_designer_components.EnhancedAssetCheckComponent',
         'attributes': attributes,

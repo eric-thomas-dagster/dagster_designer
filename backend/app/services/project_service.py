@@ -2628,7 +2628,12 @@ class ProjectService:
         import shutil
 
         project_dir = self._get_project_dir(project)
-        module_name = project.directory_name.replace("-", "_")
+        if project.dagster_package_subdir:
+            project_dir = project_dir / project.dagster_package_subdir
+        # The real importable package: directory_name for scaffolded projects
+        # in older layouts, but an imported or renamed project keeps its own
+        # root_module (e.g. "synthetic_commerce" in project_<id>_synthetic_commerce).
+        module_name = self.get_project_root_module(project).replace("-", "_")
         project_src_dir = project_dir / "src" / module_name
 
         if not project_src_dir.exists():
