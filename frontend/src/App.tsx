@@ -39,6 +39,8 @@ import { useDrafts } from './hooks/useDrafts';
 import { NotificationHost, notify, confirmDialog } from './components/Notifications';
 import { SettingsHost, openSettings } from './components/SettingsDialog';
 import { HelpHost, HelpMenuButton } from './components/HelpHost';
+import { TourHost } from './components/TourHost';
+import { pickTourAsset } from './lib/tour';
 import { cycleTab } from './lib/shortcuts';
 import { PreferencesHost, openPreferences } from './components/PreferencesDialog';
 import { useProjectStore } from './hooks/useProject';
@@ -612,6 +614,18 @@ function App() {
   useEffect(() => {
     const isCloudProject = !!currentProject && !!(currentProject as any).is_dagster_plus;
     const unlistenPromise = onMenuAction((id) => {
+      if (id.startsWith('tour:')) {
+        if (id === 'tour:view-graph' || id === 'tour:view-catalog') {
+          window.dispatchEvent(new CustomEvent('designer:tour-view', { detail: id === 'tour:view-catalog' ? 'catalog' : 'graph' }));
+        } else if (id === 'tour:close-asset') {
+          setDetailNodeId(null); setDetailInitialTab(undefined); setSelectedNodeId(null);
+        } else if (id === 'tour:select-asset') {
+          const g = useProjectStore.getState().currentProject?.graph;
+          const pick = g ? pickTourAsset(g.nodes as any, g.edges as any) : null;
+          if (pick) setSelectedNodeId(pick);
+        }
+        return;
+      }
       if (id === 'ai:focus') {
         // The AI bar lives on the Assets canvas: get there first, then let it mount before focusing.
         setActiveMainTab('assets');
@@ -3011,6 +3025,7 @@ function App() {
       <NotificationHost />
       <SettingsHost />
       <HelpHost />
+      <TourHost />
       <DropImportOverlay />
       <DeepLinkHost onOpenAsset={(nodeId) => { setActiveMainTab('assets'); setDetailNodeId(nodeId); }} />
       <PreferencesHost />

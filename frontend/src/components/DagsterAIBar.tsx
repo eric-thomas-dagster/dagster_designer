@@ -107,7 +107,25 @@ export function DagsterAIBar() {
   useEffect(() => {
     const focus = () => inputRef.current?.focus();
     window.addEventListener('designer:focus-ai', focus);
-    return () => window.removeEventListener('designer:focus-ai', focus);
+    // The guided tour types a sample request here, letter by letter, without submitting it.
+    let typer: number | undefined;
+    const typeIn = (e: Event) => {
+      const text = String((e as CustomEvent).detail ?? '');
+      window.clearInterval(typer);
+      let n = 0;
+      setTask('');
+      typer = window.setInterval(() => {
+        n += 1;
+        setTask(text.slice(0, n));
+        if (n >= text.length) window.clearInterval(typer);
+      }, 38);
+    };
+    window.addEventListener('designer:tour-type', typeIn);
+    return () => {
+      window.removeEventListener('designer:focus-ai', focus);
+      window.removeEventListener('designer:tour-type', typeIn);
+      window.clearInterval(typer);
+    };
   }, []);
 
   // Which LLM providers have API keys? Filter the model dropdown and show

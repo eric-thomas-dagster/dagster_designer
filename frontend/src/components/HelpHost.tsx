@@ -1,12 +1,13 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import ReactMarkdown from 'react-markdown';
-import { X, Keyboard, Sparkles, MessageSquare, BookOpen, Info, ExternalLink, CircleHelp, ScrollText, Copy } from 'lucide-react';
+import { X, Keyboard, Sparkles, MessageSquare, BookOpen, Info, ExternalLink, CircleHelp, ScrollText, Copy, PlayCircle } from 'lucide-react';
 import { aboutApi } from '@/services/api';
 import { emitMenuAction, getAppVersion, getPlatform, isTauri, onMenuAction, openExternalUrl } from '@/services/tauri';
 import { SHORTCUTS, isTypingTarget, keyParts, shortcutForEvent, type ShortcutGroup } from '@/lib/shortcuts';
 import { buildIssueUrl, releaseNotesFor, type Release } from '@/lib/helpLinks';
 import { notify } from './Notifications';
 import { openSettings } from './SettingsDialog';
+import { startTour } from './TourHost';
 
 export const REPO_APP = 'https://github.com/eric-thomas-dagster/dagster_designer';
 export const REPO_DESKTOP = 'https://github.com/eric-thomas-dagster/dagster-designer-desktop';
@@ -29,6 +30,7 @@ export const HELP_ACTIONS: Record<string, () => void> = {
   'help:shortcuts': openShortcuts,
   'help:whats-new': openWhatsNew,
   'help:feedback': openFeedback,
+  'help:tour': startTour,
   'help:about': () => openSettings('about'),
   'help:docs': () => { openExternalUrl(`${REPO_APP}#readme`); },
   'help:release-notes': () => { openExternalUrl(`${REPO_DESKTOP}/releases`); },
@@ -258,6 +260,7 @@ export function HelpMenuButton({ className }: { className: string }) {
     return () => { document.removeEventListener('mousedown', onDown); window.removeEventListener('keydown', onKey); };
   }, [open]);
   const items: Array<[string, string, React.ReactNode, string?]> = [
+    ['help:tour', 'Take the tour', <PlayCircle className="w-4 h-4" />],
     ['help:shortcuts', 'Keyboard shortcuts', <Keyboard className="w-4 h-4" />, '?'],
     ['help:whats-new', "What's new", <Sparkles className="w-4 h-4" />],
     ['help:release-notes', 'Release notes', <ScrollText className="w-4 h-4" />],

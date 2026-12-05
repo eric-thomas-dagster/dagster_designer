@@ -710,6 +710,13 @@ function GraphEditorInner({ onNodeSelect, onPrimitiveClick, onAddDataSource, onV
     onViewModeChange?.(viewMode);
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [viewMode]);
+
+  // The guided tour flips between the graph and the catalog (see lib/tour.ts).
+  useEffect(() => {
+    const onView = (e: Event) => setViewMode((e as CustomEvent).detail === 'catalog' ? 'catalog' : 'graph');
+    window.addEventListener('designer:tour-view', onView);
+    return () => window.removeEventListener('designer:tour-view', onView);
+  }, [setViewMode]);
   // Lineage graph hides "external leaves" by default -- any is_external
   // node with no downstream edge inside this project. That covers both
   // warehouse-connection scrapes (Databricks/BigQuery info_schema) AND
