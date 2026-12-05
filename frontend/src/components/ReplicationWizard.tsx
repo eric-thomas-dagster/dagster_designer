@@ -6,7 +6,7 @@ import type { ComponentInstance } from '@/types';
 import { EnvVarPicker, CreateEnvVarForm, useProjectEnvVars } from './ingestion-wizard/EnvVarPicker';
 import { FieldShell } from './ingestion-wizard/SchemaField';
 import { Chips, Collapsible, Row, WizardShell } from './ingestion-wizard/WizardShell';
-import { sanitizeAssetName } from '@/lib/ingestionWizardFlow';
+import { sanitizeAssetName, typingAssetName } from '@/lib/ingestionWizardFlow';
 import {
   DB_LABELS, DB_TYPES, DEFAULT_REPLICATION, MODES, URL_EXAMPLES, buildReplicationAttributes, connectionsProblem,
   defaultReplicationAssetName, describeReplication, modeProblem, replicationEnvVars, splitList, suggestedEndpointEnv,
@@ -154,7 +154,7 @@ export function ReplicationWizard({ componentType, onClose, onSave, onUseFullFor
   const review = (
     <div className="space-y-5">
       <FieldShell label="Asset name" required description="How the copy appears in the catalog.">
-        <input className={inputClass} value={name} onChange={(e) => { setAssetTouched(true); setAssetName(sanitizeAssetName(e.target.value)); }} />
+        <input className={inputClass} value={name} onChange={(e) => { setAssetTouched(true); setAssetName(typingAssetName(e.target.value)); }} onBlur={() => setAssetName((n) => sanitizeAssetName(n))} />
       </FieldShell>
       <dl className="divide-y divide-gray-100 rounded-md border border-gray-200 text-sm">
         <Row label="Copies">{describeReplication(choice)}</Row>

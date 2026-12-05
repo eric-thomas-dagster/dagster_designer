@@ -1,6 +1,6 @@
 import { describe, it, expect } from 'vitest';
 import {
-  groupFields, isEnvVarNameField, isSecretValueField, envVarCounterpart, suggestEnvName, sanitizeAssetName,
+  groupFields, isEnvVarNameField, isSecretValueField, envVarCounterpart, suggestEnvName, sanitizeAssetName, typingAssetName,
   defaultAssetName, assembleDestinationUrl, buildAttributes, referencedEnvVars, missingRequired, partitionProblem,
   NO_PARTITIONS, type ComponentSchemaShape, type WizardState,
 } from './ingestionWizardFlow';
@@ -69,6 +69,15 @@ describe('names', () => {
   it('sanitizes asset names', () => {
     expect(sanitizeAssetName(' My Claude-Usage! ')).toBe('my_claude_usage');
     expect(sanitizeAssetName('9lives')).toBe('_9lives');
+  });
+
+  it('keeps a trailing underscore while typing, so a name can be typed one key at a time', () => {
+    let typed = '';
+    for (const ch of 'partner_invoices') typed = typingAssetName(typed + ch);
+    expect(typed).toBe('partner_invoices');
+    expect(typingAssetName('My Name')).toBe('my_name');
+    expect(typingAssetName('9lives')).toBe('_9lives');
+    expect(sanitizeAssetName('partner_invoices_')).toBe('partner_invoices');
   });
   it('derives a default from the component class', () => {
     expect(defaultAssetName('dagster_community_components.AnthropicUsageIngestionComponent')).toBe('anthropic_usage');

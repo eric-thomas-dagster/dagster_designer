@@ -128,6 +128,13 @@ export function sanitizeAssetName(text: string): string {
   return /^[0-9]/.test(s) ? `_${s}` : s;
 }
 
+/** What to keep while someone is still typing an asset name: the same characters as `sanitizeAssetName`, but nothing is trimmed, so a trailing
+ * underscore survives until the next letter arrives (trimming on every keystroke made `partner_invoices` impossible to type). Tidy it on blur. */
+export function typingAssetName(text: string): string {
+  const s = text.toLowerCase().replace(/[^a-z0-9_]/g, '_');
+  return /^[0-9]/.test(s) ? `_${s}` : s;
+}
+
 export function defaultAssetName(componentType: string): string {
   const cls = componentType.slice(componentType.lastIndexOf('.') + 1).replace(/Component$/, '');
   const snake = cls.replace(/([a-z0-9])([A-Z])/g, '$1_$2').replace(/([A-Z]+)([A-Z][a-z])/g, '$1_$2').toLowerCase();

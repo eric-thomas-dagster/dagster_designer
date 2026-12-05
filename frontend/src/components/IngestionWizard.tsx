@@ -12,7 +12,7 @@ import { FILE_SOURCES, componentIdFromType } from '@/lib/ingestionSources';
 import {
   PARTITION_KINDS, NO_PARTITIONS, applyPrefill, type IngestionPrefill, assembleDestinationUrl, buildAttributes, defaultAssetName, envVarCounterpart,
   fieldsReplacedBy, groupFields, isRequired, isResourceField, projectResources, isSecretValueField, isTimePartition, isVisible, labelFor, missingDestinationFields, missingRequiredNames, partitionProblem, splitConnectFields,
-  newSecret, referencedEnvVars, sanitizeAssetName, suggestEnvName, type ComponentSchemaShape, type DestinationOption,
+  newSecret, referencedEnvVars, sanitizeAssetName, suggestEnvName, typingAssetName, type ComponentSchemaShape, type DestinationOption,
   type FieldSchema, type WizardState,
 } from '@/lib/ingestionWizardFlow';
 
@@ -179,7 +179,8 @@ export function IngestionWizard({ componentType, onClose, onSave, onUseFullForm,
         <input
           className={inputClass}
           value={state.assetName}
-          onChange={(e) => setState((s) => ({ ...s, assetName: sanitizeAssetName(e.target.value) }))}
+          onChange={(e) => setState((s) => ({ ...s, assetName: typingAssetName(e.target.value) }))}
+          onBlur={() => setState((s) => ({ ...s, assetName: sanitizeAssetName(s.assetName) }))}
         />
       </FieldShell>
       {renderFields(connectRequired)}
@@ -323,7 +324,7 @@ export function IngestionWizard({ componentType, onClose, onSave, onUseFullForm,
       )}
       {p.type === 'dynamic' && (
         <FieldShell label="Partition set name" required description="Partitions are added to this set over time, from a sensor or by hand.">
-          <input className={inputClass} value={p.dynamicName} onChange={(e) => setState((s) => ({ ...s, partitions: { ...s.partitions, dynamicName: sanitizeAssetName(e.target.value) } }))} />
+          <input className={inputClass} value={p.dynamicName} onChange={(e) => setState((s) => ({ ...s, partitions: { ...s.partitions, dynamicName: typingAssetName(e.target.value) } }))} onBlur={() => setState((s) => ({ ...s, partitions: { ...s.partitions, dynamicName: sanitizeAssetName(s.partitions.dynamicName) } }))} />
         </FieldShell>
       )}
     </div>
