@@ -228,7 +228,15 @@ export async function applyGeniePicks(
     }
   }
 
-  const results = await Promise.allSettled(picks.map(processPick));
+  // One at a time: installs run `uvx dagster-component add` against the project's shared environment and write the
+  // instance's defs.yaml in a read-merge-write step. Run in parallel, two warehouse_pipeline picks intermittently
+  // ended up with the CLI stub's placeholder asset_name (`warehouse_pipeline`), so the schedule that selected the
+  // real asset names failed to load and the whole plan was undone.
+  const results: PromiseSettledResult<Awaited<ReturnType<typeof processPick>>>[] = [];
+  for (const pick of picks) {
+    try { results.push({ status: 'fulfilled', value: await processPick(pick) }); }
+    catch (reason) { results.push({ status: 'rejected', reason }); }
+  }
   for (const result of results) {
     if (result.status === 'fulfilled') {
       const { ok, warning, addedName, error } = result.value;
