@@ -107,6 +107,39 @@ class PipelineResponse(BaseModel):
     files_created: List[str]
 
 
+def _root_module(project_path, directory_name: str) -> str:
+    """The project's real package: pyproject's [tool.dg.project].root_module, else the directory name. A project
+    folder is project_<id>_<slug> but its package is just <slug>, so assuming they match made pipelines for
+    such projects fail with "Could not find defs directory"."""
+    try:
+        import toml
+        data = toml.load(project_path / "pyproject.toml")
+        root = data.get("tool", {}).get("dg", {}).get("project", {}).get("root_module")
+        if root:
+            return root
+    except Exception:
+        pass
+    return directory_name
+
+
+COMMUNITY_SENSOR_TYPES = {"file", "filesystem", "s3"}
+
+
+def _quote(v) -> str:
+    import json as _json
+    return _json.dumps(v)
+
+
+def uses_designer_components(trigger_type: str, sensor_config: dict | None) -> bool:
+    """True when the generated pipeline still needs the project's copy of dagster_designer_components: only for
+    primitive sensor kinds the community catalog has no equivalent for (run_status, email, database, webhook, custom)."""
+    if trigger_type != "sensor" or not sensor_config:
+        return False
+    if sensor_config.get("component_type", "primitive") != "primitive":
+        return False
+    return sensor_config.get("sensor_type", "custom") not in COMMUNITY_SENSOR_TYPES
+
+
 def generate_defs_yaml(
     pipeline_name: str,
     description: str,
@@ -116,39 +149,59 @@ def generate_defs_yaml(
     cron_schedule: str | None = None,
     sensor_config: dict | None = None
 ) -> str:
-    """Generate defs.yaml with job component and optional schedule/sensor."""
+    """Generate defs.yaml for a pipeline from community components: a CronScheduleComponent (which defines its own
+    job over the selected assets) for a schedule, an AssetJobComponent for a manual or sensor-triggered pipeline."""
     components = []
+    asset_list_lines = "\n".join([f"    - {_quote(asset)}" for asset in asset_selection])
 
-    # Add job component
-    asset_list_lines = "\n".join([f"    - {asset}" for asset in asset_selection])
-    job_component = f"""type: {project_module}.dagster_designer_components.JobComponent
-attributes:
-  job_name: {pipeline_name}
-  description: "{description}"
-  asset_selection:
-{asset_list_lines}
-"""
-    components.append(job_component)
-
-    # Add schedule component if schedule trigger
     if trigger_type == "schedule" and cron_schedule:
-        schedule_component = f"""type: {project_module}.dagster_designer_components.ScheduleComponent
+        components.append(f"""type: dagster_community_components.CronScheduleComponent
 attributes:
   schedule_name: {pipeline_name}_schedule
-  cron_expression: "{cron_schedule}"
+  cron_expression: {_quote(cron_schedule)}
   job_name: {pipeline_name}
-  description: "Schedule for {description}"
   default_status: RUNNING
-"""
-        components.append(schedule_component)
+  asset_keys:
+{asset_list_lines}
+""")
+    else:
+        components.append(f"""type: dagster_community_components.AssetJobComponent
+attributes:
+  job_name: {pipeline_name}
+  description: {_quote(description)}
+  asset_keys:
+{asset_list_lines}
+""")
 
-    # Add sensor component if sensor trigger
-    elif trigger_type == "sensor" and sensor_config:
+    # Sensor-triggered pipelines add a sensor next to the job.
+    if trigger_type == "sensor" and sensor_config:
         sensor_type = sensor_config.get("sensor_type", "custom")
         is_primitive = sensor_config.get("component_type", "primitive") == "primitive"
 
-        if is_primitive:
-            # Use primitive SensorComponent
+        if is_primitive and sensor_type in COMMUNITY_SENSOR_TYPES:
+            import posixpath
+            if sensor_type == "s3":
+                attrs = {"sensor_name": f"{pipeline_name}_sensor", "bucket_name": sensor_config.get("bucket_name", ""), "job_name": pipeline_name,
+                         "minimum_interval_seconds": 30, "default_status": "RUNNING"}
+                if sensor_config.get("prefix"): attrs["prefix"] = sensor_config["prefix"]
+                if sensor_config.get("pattern"): attrs["key_pattern"] = sensor_config["pattern"]
+                if sensor_config.get("aws_region"): attrs["region_name"] = sensor_config["aws_region"]
+                ctype = "dagster_community_components.S3MonitorSensorComponent"
+            else:
+                if sensor_type == "file":
+                    fp = sensor_config.get("file_path", "")
+                    directory, pattern = posixpath.dirname(fp) or ".", posixpath.basename(fp)
+                else:
+                    directory, pattern = sensor_config.get("directory_path", "."), sensor_config.get("file_pattern")
+                attrs = {"sensor_name": f"{pipeline_name}_sensor", "directory_path": directory, "job_name": pipeline_name,
+                         "minimum_interval_seconds": 30, "default_status": "RUNNING"}
+                if pattern: attrs["file_pattern"] = pattern
+                if sensor_config.get("recursive"): attrs["recursive"] = True
+                ctype = "dagster_community_components.FilesystemMonitorSensorComponent"
+            import yaml as _yaml
+            components.append(_yaml.safe_dump({"type": ctype, "attributes": attrs}, sort_keys=False))
+        elif is_primitive:
+            # No community equivalent for this kind: Designer's own SensorComponent
             sensor_attrs = [
                 f"  sensor_name: {pipeline_name}_sensor",
                 f"  sensor_type: {sensor_type}",
@@ -316,11 +369,12 @@ async def create_pipeline(
 
         # Detect project structure and find defs directory
         # Check for src layout first
-        src_module_dir = project_path / "src" / directory_name
+        module_name = _root_module(project_path, directory_name)
+        src_module_dir = project_path / "src" / module_name
         if src_module_dir.exists():
             # Src layout
             defs_dir = src_module_dir / "defs"
-            project_module = directory_name
+            project_module = module_name
         else:
             # Non-src layout - module is directly in project
             module_dir = project_path / directory_name
@@ -358,6 +412,13 @@ async def create_pipeline(
         defs_yaml_file = pipeline_dir / "defs.yaml"
         defs_yaml_file.write_text(defs_yaml_content)
         files_created.append(str(defs_yaml_file.relative_to(project_path)))
+
+        # Only a primitive sensor kind with no community equivalent still needs Designer's own components.
+        if uses_designer_components(pipeline.trigger_type, pipeline.sensor_config):
+            from ..services.project_service import project_service as _ps
+            _proj = _ps.get_project(project_id)
+            if _proj:
+                _ps._copy_component_classes_to_project(_proj)
 
         return PipelineResponse(
             id=f"pipeline_{pipeline.name}",
@@ -410,7 +471,8 @@ async def get_pipeline_details(project_id: str, pipeline_name: str):
             raise HTTPException(status_code=404, detail="Project directory not found")
 
         # Detect project structure and find defs directory
-        src_module_dir = project_path / "src" / directory_name
+        module_name = _root_module(project_path, directory_name)
+        src_module_dir = project_path / "src" / module_name
         if src_module_dir.exists():
             defs_dir = src_module_dir / "defs"
         else:
@@ -453,7 +515,7 @@ async def get_pipeline_details(project_id: str, pipeline_name: str):
                 # Check if this is a JobComponent
                 if 'JobComponent' in component.get('type', ''):
                     attrs = component.get('attributes', {})
-                    asset_selection = attrs.get('asset_selection', [])
+                    asset_selection = attrs.get('asset_keys') or attrs.get('asset_selection', [])
                     description = attrs.get('description', '')
 
                 # Check if this is a ScheduleComponent
@@ -461,6 +523,9 @@ async def get_pipeline_details(project_id: str, pipeline_name: str):
                     trigger_type = "schedule"
                     attrs = component.get('attributes', {})
                     cron_schedule = attrs.get('cron_expression', '')
+                    # A CronScheduleComponent defines its own job, so the selection lives on it.
+                    if not asset_selection:
+                        asset_selection = attrs.get('asset_keys') or attrs.get('asset_selection', [])
 
                 # Check if this is a SensorComponent
                 elif 'SensorComponent' in component.get('type', ''):
@@ -699,7 +764,8 @@ async def list_pipelines(project_id: str):
             raise HTTPException(status_code=404, detail="Project directory not found")
 
         # Detect project structure and find defs directory
-        src_module_dir = project_path / "src" / directory_name
+        module_name = _root_module(project_path, directory_name)
+        src_module_dir = project_path / "src" / module_name
         if src_module_dir.exists():
             defs_dir = src_module_dir / "defs"
         else:
