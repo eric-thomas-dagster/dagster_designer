@@ -184,7 +184,11 @@ export async function applyGeniePicks(
       // every single one of these picks, which also kept the dialog open
       // (a warning means apply() doesn't auto-close) even on a fully
       // successful install.
-      if (!AGENTIC_PIPELINE_FAMILY.has(pick.component_type)) {
+      // A check-only pick (target_asset_key: "a check on an EXISTING asset") must not also get asset_name /
+      // upstream_asset_keys: components like data_contract treat the two shapes as mutually exclusive and
+      // fail to load, which undid the whole apply and handed a perfectly good plan off to Claude Code.
+      const isCheckOnly = pick.config?.target_asset_key != null;
+      if (!AGENTIC_PIPELINE_FAMILY.has(pick.component_type) && !isCheckOnly) {
         attributes.asset_name = pick.config?.asset_name || pick.asset_name;
         if (pick.upstream_asset_names?.length > 0) {
           // upstream_asset_keys is schema'd as an array on every component
