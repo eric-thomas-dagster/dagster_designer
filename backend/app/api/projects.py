@@ -7343,6 +7343,12 @@ async def list_monitors(project_id: str):
         except Exception:
             return None
 
+    # Monitors the wizard wrote live in defs/monitors/<name>/ and name their check
+    # <name>; whichever component type wrote them (Designer's or the community
+    # EnhancedDataQualityChecks), they are deletable from the UI like before.
+    _wizard_dir = project_service._get_project_dir(project) / 'src' / (project_service.get_project_root_module(project) or '') / 'defs' / 'monitors'
+    wizard_monitor_names = {d.name for d in _wizard_dir.iterdir() if d.is_dir()} if _wizard_dir.is_dir() else set()
+
     for node in project.graph.nodes:
         if node.node_kind != 'asset':
             continue
@@ -7354,7 +7360,7 @@ async def list_monitors(project_id: str):
             name = check.get('name') or check.get('key') or 'check'
             monitors.append(Monitor(
                 id=str(check.get('key') or f"{asset_key}::{name}"),
-                kind='enhanced_check' if is_enhanced else 'asset_check',
+                kind='enhanced_check' if (is_enhanced or name in wizard_monitor_names) else 'asset_check',
                 label=name,
                 check_kind=(check.get('check_kind') or check.get('kind') or None),
                 target_asset_keys=[asset_key] if asset_key else [],
@@ -7774,23 +7780,31 @@ async def add_monitor(project_id: str, request: AddMonitorRequest):
         )
 
     module_name = project_service.get_project_root_module(project) or ''
-    # The type below imports from the project's own copy of
-    # dagster_designer_components. A project that has never had another
-    # Designer component written (e.g. its assets all came from community
-    # components) doesn't have that copy yet, so make sure it exists --
-    # otherwise the whole project fails to load on the first monitor.
-    if not (project_service._get_project_dir(project) / 'src' / module_name / 'dagster_designer_components').exists():
-        project_service._copy_component_classes_to_project(project)
-    doc: dict[str, Any] = {
-        'type': f'{module_name}.dagster_designer_components.EnhancedAssetCheckComponent',
-        'attributes': attributes,
-    }
+    # Prefer the community EnhancedDataQualityChecks component (ships in
+    # dagster-community-components, nothing to copy into the project). Kinds it
+    # has no equivalent for (freshness, advanced params_json) still use
+    # Designer's own component, which needs its package copied into the
+    # project first -- otherwise the whole project fails to load on that monitor.
+    from ..services.community_monitor import COMMUNITY_TYPE, build_attributes as _community_attributes
+    community_attrs = None if request.params_json is not None else _community_attributes(
+        effective_kind, params, name=name, asset=request.target_asset_key, severity=request.severity or 'warn',
+    )
+    if community_attrs is not None:
+        doc: dict[str, Any] = {'type': COMMUNITY_TYPE, 'attributes': community_attrs}
+    else:
+        if not (project_service._get_project_dir(project) / 'src' / module_name / 'dagster_designer_components').exists():
+            project_service._copy_component_classes_to_project(project)
+        doc = {
+            'type': f'{module_name}.dagster_designer_components.EnhancedAssetCheckComponent',
+            'attributes': attributes,
+        }
 
     defs_yaml_path = defs_root / 'defs.yaml'
     header = (
         f"# Monitor written by Dagster Designer's Add-monitor wizard.\n"
-        f"# Rename `type:` to match your project's enhanced-check component if different.\n"
-        f"# See docs: https://dagster.io/community-components/enhanced-asset-check\n"
+        + ("# Uses the community EnhancedDataQualityChecks component.\n" if community_attrs is not None else
+           "# Rename `type:` to match your project's enhanced-check component if different.\n")
+        + f"# See docs: https://dagster.io/community-components/enhanced-asset-check\n"
     )
     defs_yaml_path.write_text(header + _yaml.dump(doc, sort_keys=False))
     return AddMonitorResponse(
@@ -9451,7 +9465,7 @@ async def delete_monitor(project_id: str, request: DeleteMonitorRequest):
         if not project.directory_name:
             raise HTTPException(status_code=500, detail="Project has no directory_name.")
         # monitor_id can be a full check key like "asset_key::check_name" — take the last segment
-        candidate_name = request.monitor_id.rsplit('::', 1)[-1]
+        candidate_name = request.monitor_id.replace('::', ':').rsplit(':', 1)[-1]
         # Sanitize — no path traversal.
         if not candidate_name.replace('_', '').replace('-', '').isalnum():
             raise HTTPException(status_code=400, detail=f"Cannot infer safe monitor directory name from '{request.monitor_id}'.")
