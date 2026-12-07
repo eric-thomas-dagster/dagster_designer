@@ -337,5 +337,12 @@ export function resolveComponentIdFromCurrentProject(assetName: string): string 
   const node = currentProject?.graph.nodes.find(
     (n: any) => (n.data?.asset_key || n.data?.label || n.id) === assetName,
   );
-  return node ? ((node.data as any)?.component_id || node.id) : null;
+  if (node) return (node.data as any)?.component_id || node.id;
+  // Not an asset: a schedule, sensor or job is named by an attribute (schedule_name, ...), and its instance id
+  // (the folder, e.g. daily_commerce_schedule) is a different string -- the plan only knows the former.
+  const NAME_FIELDS = ['asset_name', 'schedule_name', 'sensor_name', 'job_name', 'name'];
+  const comp = (currentProject?.components || []).find((c: any) =>
+    c.id === assetName || NAME_FIELDS.some((f) => c.attributes?.[f] === assetName),
+  );
+  return comp ? (comp as any).id : null;
 }
