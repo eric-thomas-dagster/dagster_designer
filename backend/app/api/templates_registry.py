@@ -1692,6 +1692,12 @@ async def _install_component_via_cli_locked(
         if allowed_keys is not None:
             existing_attrs = {k: v for k, v in existing_attrs.items() if k in allowed_keys}
 
+        # A check-only instance (`target_asset_key`: a check on an EXISTING asset) is mutually exclusive with the
+        # new-asset fields. The CLI's stub carries `asset_name: <component id>` as a placeholder, which survives the
+        # filter above whenever the schema has an asset_name field (data_contract does) and then fails the load.
+        if request.attributes.get("target_asset_key") and "asset_name" not in request.attributes:
+            existing_attrs = {k: v for k, v in existing_attrs.items() if k not in ("asset_name", "compute")}
+
         merged: dict = {**existing_attrs}
         dropped: list = []
         for k, v in request.attributes.items():
