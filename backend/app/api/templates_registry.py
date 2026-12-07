@@ -54,10 +54,58 @@ def package_requirements_path(project_dir: Path, component_id: str) -> Path | No
     """The requirements.txt a community component ships inside the installed dagster_community_components package."""
     for pattern in (".venv/lib/python*/site-packages", ".venv/Lib/site-packages"):
         for sp in project_dir.glob(pattern):
-            hits = sorted((sp / "dagster_community_components" / "assets").glob(f"*/{component_id}/requirements.txt"))
+            pkg = sp / "dagster_community_components"
+            # assets/<category>/<id>/, but checks/sensors/jobs sit directly under their own folder.
+            hits = sorted(pkg.glob(f"assets/*/{component_id}/requirements.txt")) + sorted(pkg.glob(f"*/{component_id}/requirements.txt"))
             if hits:
                 return hits[0]
     return None
+
+
+def normalize_data_quality_assets(value):
+    """Reshape the `assets` attribute of enhanced_data_quality_checks the way its models require. An AI plan
+    writes the natural flat shape (`uniqueness_check: [{column: id}]`, `null_check: [{column: id}]`,
+    `range_check: [{column: price, min_value: 0}]`), which fails the component's validation (it wants
+    `columns: [...]` lists) and takes the whole project down on load."""
+    if not isinstance(value, dict):
+        return value
+    per_column_keys = {"uniqueness_check": ("max_duplicates", "max_duplicate_pct"),
+                       "range_check": ("min_value", "max_value", "target_value", "tolerance_pct", "tolerance_check_type")}
+    out: dict = {}
+    for asset, checks in value.items():
+        if not isinstance(checks, dict):
+            out[asset] = checks
+            continue
+        new_checks: dict = {}
+        for ctype, entries in checks.items():
+            if not isinstance(entries, list) or ctype not in ("uniqueness_check", "null_check", "range_check"):
+                new_checks[ctype] = entries
+                continue
+            fixed = []
+            for e in entries:
+                if not isinstance(e, dict):
+                    fixed.append(e)
+                    continue
+                e = dict(e)
+                col = e.pop("column", None)
+                cols = e.get("columns")
+                if ctype == "null_check":
+                    if cols is None and col is not None:
+                        e["columns"] = [col]
+                elif cols is None and col is not None:
+                    spec = {"column": col}
+                    for k in per_column_keys[ctype]:
+                        if k in e:
+                            spec[k] = e.pop(k)
+                    e["columns"] = [spec]
+                elif isinstance(cols, list):
+                    e["columns"] = [{"column": c} if isinstance(c, str) else c for c in cols]
+                    if col is not None:
+                        e["columns"].insert(0, {"column": col})
+                fixed.append(e)
+            new_checks[ctype] = fixed
+        out[asset] = new_checks
+    return out
 
 
 def coerce_alias_value(target_key: str, value):
@@ -1652,6 +1700,8 @@ async def _install_component_via_cli_locked(
                 merged[k] = v
                 continue
             if k in allowed_keys:
+                if k == "assets" and component_id == "enhanced_data_quality_checks":
+                    v = normalize_data_quality_assets(v)
                 v, type_ok = coerce_to_schema(schema_props.get(k), v)
                 if not type_ok:
                     print(f"[CLI Install] '{k}'={v!r} doesn't fit the schema type for {component_id}; dropping it", flush=True)
