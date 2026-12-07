@@ -500,12 +500,14 @@ async def _clone_and_setup_dbt_project(
             component_id = f"dbt_{dbt_project_name.replace('-', '_').replace(' ', '_').lower()}"
             component = {
                 "id": component_id,
-                "component_type": f"{project_service.get_project_root_module(project)}.dagster_designer_components.DbtProjectWithTranslatorComponent",
+                "component_type": project_service._enriched_dbt_component_type(project_service.get_project_root_module(project)),
                 "label": dbt_project_name,
-                "attributes": {
-                    "project": relative_path
-                }
+                "attributes": project_service._enriched_dbt_attributes(relative_path),
             }
+            try:
+                project_service._install_enriched_dbt_project_component(project_service._get_project_dir(project))
+            except Exception as e:
+                print(f"[WARN] Could not install enriched_dbt_project: {e}")
 
             # Add to project components
             if not project.components:

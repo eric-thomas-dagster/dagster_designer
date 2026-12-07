@@ -80,14 +80,14 @@ class PrimitivesService:
                 config = yaml.safe_load(content)
 
                 # Check if this is a schedule component
-                if config.get("type") == "dagster_designer_components.ScheduleComponent":
+                if str(config.get("type", "")).endswith(("dagster_designer_components.ScheduleComponent", "CronScheduleComponent")):
                     attrs = config.get("attributes", {})
                     schedules.append({
                         "name": attrs.get("schedule_name", yaml_file.stem),
                         "file": str(yaml_file.relative_to(project_path)),
                         "cron_schedule": attrs.get("cron_expression", ""),
                         "job_name": attrs.get("job_name", ""),
-                        "timezone": attrs.get("timezone", "UTC"),
+                        "timezone": attrs.get("timezone") or attrs.get("execution_timezone", "UTC"),
                         "description": attrs.get("description", ""),
                     })
             except Exception as e:
@@ -113,13 +113,13 @@ class PrimitivesService:
                 config = yaml.safe_load(content)
 
                 # Check if this is a job component
-                if config.get("type") == "dagster_designer_components.JobComponent":
+                if str(config.get("type", "")).endswith(("dagster_designer_components.JobComponent", "AssetJobComponent")):
                     attrs = config.get("attributes", {})
                     jobs.append({
                         "name": attrs.get("job_name", yaml_file.stem),
                         "file": str(yaml_file.relative_to(project_path)),
                         "description": attrs.get("description", ""),
-                        "selection": attrs.get("asset_selection", []),
+                        "selection": attrs.get("asset_selection") or attrs.get("asset_keys") or [],
                         "tags": attrs.get("tags", {}),
                     })
             except Exception as e:
