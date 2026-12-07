@@ -2876,6 +2876,18 @@ class ProjectService:
                 component_dir.mkdir(parents=True, exist_ok=True)
                 print(f"[YAML Generation] Created directory: {component_dir}", flush=True)
 
+            # Job / schedule / sensor / asset-check primitives are written as community components (no copy of
+            # dagster_designer_components needed); only what the catalog can't express falls through to Designer's own.
+            if component_type in ("job", "schedule", "sensor", "asset_check"):
+                from .primitive_adapters import to_community
+                _drop = {"deps", "label", "componentType", "component_type", "attributes"}
+                converted = to_community(component_type, {k: v for k, v in component.attributes.items() if k not in _drop}, defs_dir)
+                if converted:
+                    with open(yaml_file, "w") as f:
+                        yaml.dump({"type": converted[0], "attributes": converted[1]}, f, default_flow_style=False, sort_keys=False)
+                    print(f"✅ Generated community YAML for {component_type}: {yaml_file}", flush=True)
+                    continue
+
             # Use 'attributes' for dbt components (they use a different format)
             # Use 'params' for other components
             is_dbt_component = (

@@ -660,19 +660,25 @@ from typing import Any
         """
         project_path = self._get_project_path(project_id)
 
-        # For jobs, schedules, sensors, and asset_checks, fix the module path in the YAML if needed
+        # Jobs, schedules, sensors and checks are written as community components where the catalog has an
+        # equivalent; only the rest keeps Designer's own component (and so its package copy).
+        converted_to_community = False
         if primitive_type in ["job", "schedule", "sensor", "asset_check"]:
             import yaml
             try:
                 config = yaml.safe_load(code)
                 if config and "type" in config:
-                    # If the type doesn't have the project module prefix, add it
-                    if not config["type"].startswith(project_path.name):
-                        component_class = config["type"].split(".")[-1]  # Get JobComponent, ScheduleComponent, etc.
+                    from .primitive_adapters import convert_designer_yaml
+                    community = convert_designer_yaml(config, self._find_defs_dir(project_path))
+                    if community:
+                        code = yaml.dump(community, default_flow_style=False, sort_keys=False)
+                        converted_to_community = True
+                    elif not config["type"].startswith(project_path.name):
+                        component_class = config["type"].split(".")[-1]
                         config["type"] = f"{project_path.name}.dagster_designer_components.{component_class}"
                         code = yaml.dump(config, default_flow_style=False, sort_keys=False)
             except Exception as e:
-                print(f"Warning: Could not fix module path in YAML: {e}")
+                print(f"Warning: Could not convert component YAML: {e}")
 
         # Determine file location based on primitive type
         # Try src/{project_name}/defs/ (created by tool) first
@@ -742,8 +748,9 @@ from typing import Any
             # Create component instance directory if it doesn't exist
             file_dir.mkdir(parents=True, exist_ok=True)
 
-            # Install component implementations in lib directory
-            self._ensure_component_implementations(project_path, primitive_type)
+            # Install component implementations in lib directory (only Designer-typed ones need them)
+            if not converted_to_community:
+                self._ensure_component_implementations(project_path, primitive_type)
 
         # Save the template code
         # For primitives, always save as defs.yaml inside the component folder
@@ -755,6 +762,15 @@ from typing import Any
         file_path.write_text(code)
 
         return file_path
+
+    def _find_defs_dir(self, project_path: Path) -> Path | None:
+        d = project_path / "src" / project_path.name / "defs"
+        if d.exists():
+            return d
+        for item in project_path.iterdir():
+            if item.is_dir() and not item.name.startswith(".") and item.name not in ["src", "tests", "dbt_project"] and (item / "defs").exists():
+                return item / "defs"
+        return None
 
     def _ensure_component_implementations(self, project_path: Path, primitive_type: PrimitiveType):
         """
