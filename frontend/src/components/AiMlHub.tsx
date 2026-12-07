@@ -53,7 +53,7 @@ const CARDS: HubCard[] = [
   {
     id: 'agents_pipelines',
     label: 'Agents & Pipelines',
-    description: 'Describe what it should do in plain English — Genie picks the right agent framework or whole-pipeline component and drafts the config.',
+    description: 'Describe what it should do in plain English — Dagster AI picks the right agent framework or whole-pipeline component and drafts the config.',
     icon: Sparkles,
     count: 16,
     status: 'ready',

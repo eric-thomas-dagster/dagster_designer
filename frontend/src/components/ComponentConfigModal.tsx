@@ -111,7 +111,7 @@ interface ComponentConfigModalProps {
   availableSchedules?: string[];
   availableSensors?: string[];
   onSaveDraft?: (attributes: Record<string, any>) => Promise<void> | void;
-  /** Offers an "Edit with Genie" escape hatch instead of the raw form,
+  /** Offers an "Edit with Dagster AI" escape hatch instead of the raw form,
    *  for the whole-pipeline family (agentic_pipeline & co.) whose config
    *  is deeply nested (steps/specialists/proposers) -- see
    *  AGENTIC_PIPELINE_FAMILY. Only rendered when this AND `component`
@@ -2651,7 +2651,7 @@ export function ComponentConfigModal({
                 className="inline-flex items-center gap-1.5 px-2.5 py-1.5 text-xs font-medium text-violet-700 bg-violet-50 border border-violet-200 rounded-md hover:bg-violet-100"
                 title="Describe what to change in plain English instead of editing the raw config"
               >
-                <Sparkles className="w-3.5 h-3.5" /> Edit with Genie
+                <Sparkles className="w-3.5 h-3.5" /> Edit with Dagster AI
               </button>
             )}
             {!isNew && !isDraftMode && component && onReviewExtractions && DOCUMENT_EXTRACTOR_FAMILY.has(extractComponentId(component.component_type)) && (

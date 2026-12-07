@@ -1,6 +1,6 @@
 // The guided tour: a narrated walk through the high-value parts of Designer. The app drives itself (switching tabs, typing into
-// the Genie bar) while a caption card shows the narration and the macOS voice reads it. Steps navigate through the same
-// menu-action ids the keyboard shortcuts use (see lib/shortcuts.ts), plus a few `tour:*` ones App.tsx and the Genie bar handle.
+// the Dagster AI bar) while a caption card shows the narration and the macOS voice reads it. Steps navigate through the same
+// menu-action ids the keyboard shortcuts use (see lib/shortcuts.ts), plus a few `tour:*` ones App.tsx and the Dagster AI bar handle.
 
 export interface TourStep {
   id: string;
@@ -9,7 +9,7 @@ export interface TourStep {
   narration: string;
   /** Menu-action ids to fire when the step starts, in order. */
   actions?: string[];
-  /** Text typed into the Genie bar, character by character, for the Genie steps. */
+  /** Text typed into the Dagster AI bar, character by character, for the Genie steps. */
   typeIntoGenie?: string;
   /** Extra pause after the narration ends, before the next step starts by itself. */
   pauseAfterMs?: number;
@@ -27,14 +27,14 @@ export const TOUR_STEPS: TourStep[] = [
   },
   {
     id: 'genie',
-    title: 'Genie: describe it, get a pipeline',
+    title: 'Dagster AI: describe it, get a pipeline',
     actions: ['ai:focus'],
     typeIntoGenie: 'Pull orders from Stripe, join them with customers, and show monthly revenue by region',
     narration:
-      'The most important part of the app is the Genie bar. You describe what you want in plain English, like this. ' +
-      'Genie looks at your real project, your actual assets and their real columns, and picks from more than a thousand ready made components. ' +
+      'The most important part of the app is the Dagster AI bar. You describe what you want in plain English, like this. ' +
+      'Dagster AI looks at your real project, your actual assets and their real columns, and picks from more than a thousand ready made components. ' +
       'It shows you its plan and what it had to assume before anything is added, so you stay in control. ' +
-      'And if you have Claude Code installed, Genie can use that instead, with no API key at all.',
+      'And if you have Claude Code installed, Dagster AI can use that instead, with no API key at all.',
     pauseAfterMs: 1500,
   },
   {
@@ -91,7 +91,7 @@ export const TOUR_STEPS: TourStep[] = [
     actions: ['view:assets', 'tour:view-graph', 'ai:focus'],
     typeIntoGenie: 'Build an agent that reads support tickets, classifies how urgent they are, and drafts a reply',
     narration:
-      'And now the part I find most exciting. Genie can build agentic pipelines too. Describe an agent, one that reads support tickets, ' +
+      'And now the part I find most exciting. Dagster AI can build agentic pipelines too. Describe an agent, one that reads support tickets, ' +
       'decides how urgent each one is, and drafts a reply, and it assembles the whole thing, with models, steps, and guardrails, ' +
       'as an ordinary pipeline you can inspect, schedule, and monitor like any other.',
     pauseAfterMs: 1500,

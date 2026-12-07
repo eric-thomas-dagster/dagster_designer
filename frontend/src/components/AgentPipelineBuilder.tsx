@@ -592,7 +592,7 @@ export function AgentPipelineBuilder({
           <div className="flex items-center gap-2">
             <Sparkles className="w-5 h-5 text-primary" />
             <h2 className="text-lg font-semibold">
-              {editingComponent ? `Edit "${seedPick!.asset_name}" with Genie` : 'Build an agent or pipeline'}
+              {editingComponent ? `Edit "${seedPick!.asset_name}" with Dagster AI` : 'Build an agent or pipeline'}
             </h2>
           </div>
           <button onClick={onClose} aria-label="Close">
@@ -624,7 +624,7 @@ export function AgentPipelineBuilder({
               <div className="flex items-start gap-3 px-4 py-3 border border-amber-200 bg-amber-50 rounded-md">
                 <Sparkles className="w-5 h-5 text-amber-500 flex-shrink-0 mt-0.5" />
                 <div className="flex-1 min-w-0 text-sm">
-                  <div className="font-semibold text-gray-900 mb-1">Genie needs an API key</div>
+                  <div className="font-semibold text-gray-900 mb-1">Dagster AI needs an API key</div>
                   <div className="text-xs text-gray-600 mb-2">
                     Add an OpenAI or Anthropic key to plan agents/pipelines — takes effect immediately, no restart needed.
                   </div>
