@@ -75,3 +75,14 @@ def test_missing_requirements_in_a_real_venv_python(tmp_path):
     (tmp_path / ".venv").symlink_to(Path(sys.prefix))      # this test env stands in for a project venv
     got = cd.missing_requirements(tmp_path, ["pytest>=1", "definitely-not-installed-xyz>=1", "pytest<0.0001", "colorama; sys_platform=='nonexistent'"])
     assert got == ["definitely-not-installed-xyz>=1", "pytest<0.0001"]
+
+
+def test_requirements_found_for_checks_and_sensors_that_do_not_live_under_assets(tmp_path):
+    p = _project(tmp_path)
+    pkg = p / ".venv/lib/python3.12/site-packages/dagster_community_components"
+    for folder, cid, reqs in [("asset_checks", "pandera_asset_check", "dagster-pandera>=0.1\n"), ("sensors", "s3_sensor", "boto3\n")]:
+        d = pkg / folder / cid
+        d.mkdir(parents=True)
+        (d / "requirements.txt").write_text(reqs)
+    assert cd.requirements_for_component(p, "pandera_asset_check") == ["dagster-pandera>=0.1"]
+    assert cd.requirements_for_component(p, "s3_sensor") == ["boto3"]

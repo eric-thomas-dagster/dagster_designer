@@ -42,7 +42,12 @@ def requirements_for_component(project_dir: Path, component_id: str) -> list[str
     candidates: list[Path] = []
     for pattern in (".venv/lib/python*/site-packages", ".venv/Lib/site-packages"):
         for sp in project_dir.glob(pattern):
-            candidates += sorted((sp / "dagster_community_components" / "assets").glob(f"*/{component_id}/requirements.txt"))
+            pkg = sp / "dagster_community_components"
+            # Assets live at assets/<category>/<id>/, but checks, sensors, jobs, schedules, ... sit directly under their
+            # own folder (asset_checks/<id>/, sensors/<id>/): a lookup limited to assets/ found no requirements for them
+            # and silently skipped the install (pandera_asset_check -> "No module named 'dagster_pandera'").
+            candidates += sorted(pkg.glob(f"assets/*/{component_id}/requirements.txt"))
+            candidates += sorted(pkg.glob(f"*/{component_id}/requirements.txt"))
     candidates += list(project_dir.glob(f"src/*/components/{component_id}/requirements.txt"))
     candidates += list(project_dir.glob(f"*/components/{component_id}/requirements.txt"))
     for c in candidates:
