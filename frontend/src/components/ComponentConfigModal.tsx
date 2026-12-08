@@ -1799,6 +1799,48 @@ export function ComponentConfigModal({
       );
     }
 
+    // Credential fields. The catalog marks them with "ui:widget": "env_var" (the field holds the NAME of an
+    // environment variable) or "password"/"secret" (a literal secret). Without this they were plain text inputs, so a
+    // secret was shown in the clear and an env-var field didn't say it wants a name, not a value.
+    const credentialWidget = String(fieldSchema?.['ui:widget'] || '').toLowerCase();
+    if (fieldType !== 'object' && fieldType !== 'array' && (credentialWidget === 'env_var' || credentialWidget === 'password' || credentialWidget === 'secret')) {
+      const str = typeof value === 'string' ? value : '';
+      if (credentialWidget === 'env_var') {
+        // An env-var name looks like DATABASE_URL (or a Jinja/${} reference); anything else is probably a pasted secret.
+        const looksLikeName = str === '' || /^[A-Za-z_][A-Za-z0-9_]*$/.test(str) || /^\s*(\{\{|\$\{)/.test(str);
+        return (
+          <div className="space-y-1">
+            <input
+              type="text"
+              value={str}
+              onChange={(e) => handleFieldChange(fieldName, e.target.value)}
+              placeholder="ENV_VAR_NAME"
+              spellCheck={false}
+              autoComplete="off"
+              className="w-full px-3 py-2 text-sm font-mono border border-gray-300 rounded-md focus:outline-none focus:ring-2 focus:ring-blue-500"
+            />
+            <p className={`text-xs ${looksLikeName ? 'text-gray-500' : 'text-amber-700'}`}>
+              {looksLikeName
+                ? 'Name of an environment variable that holds the value. Set it in the project environment, not here.'
+                : 'This looks like a value, not a variable name. Enter the name of an environment variable that holds it, so the secret is not stored in the YAML.'}
+            </p>
+          </div>
+        );
+      }
+      return (
+        <div className="space-y-1">
+          <input
+            type="password"
+            value={str}
+            onChange={(e) => handleFieldChange(fieldName, e.target.value)}
+            autoComplete="new-password"
+            className="w-full px-3 py-2 text-sm border border-gray-300 rounded-md focus:outline-none focus:ring-2 focus:ring-blue-500"
+          />
+          <p className="text-xs text-gray-500">Stored as written in the component YAML. Prefer a *_env_var field when the component has one.</p>
+        </div>
+      );
+    }
+
     // Special handling for a top-level `resource_key` field -- the
     // established reverse_etl/ingestion convention for "which registered
     // resource provides this destination's auth" (e.g. braze_sink's
