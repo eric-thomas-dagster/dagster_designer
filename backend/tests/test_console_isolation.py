@@ -11,6 +11,7 @@ import pytest
 from app.core import console_isolation as ci
 
 BACKEND = Path(__file__).resolve().parents[1]
+REAL_PLATFORM = sys.platform  # ci.sys IS sys: tests below patch the global sys.platform
 
 
 def test_no_creationflags_off_windows(monkeypatch):
@@ -23,7 +24,7 @@ def test_windows_gets_its_own_hidden_console(monkeypatch):
     monkeypatch.setattr(ci.sys, "platform", "win32")
     assert ci.isolated_console_kwargs() == {"creationflags": 0x08000000}
     assert ci.isolated_console_kwargs(new_process_group=True) == {"creationflags": 0x08000000 | 0x00000200}
-    if sys.platform == "win32":  # the constants match the stdlib's
+    if REAL_PLATFORM == "win32":  # the constants match the stdlib's
         assert ci.CREATE_NO_WINDOW == subprocess.CREATE_NO_WINDOW
         assert ci.CREATE_NEW_PROCESS_GROUP == subprocess.CREATE_NEW_PROCESS_GROUP
 
@@ -115,7 +116,7 @@ def test_off_the_main_thread_it_does_not_raise(monkeypatch):
     assert ci.ignore_stray_console_events() == []
 
 
-@pytest.mark.skipif(sys.platform != "win32", reason="real CREATE_NO_WINDOW spawn")
+@pytest.mark.skipif(REAL_PLATFORM != "win32", reason="real CREATE_NO_WINDOW spawn")
 def test_an_isolated_child_still_runs_and_its_output_is_captured():
     r = subprocess.run(
         [sys.executable, "-c", "import sys; print('hi'); print('err', file=sys.stderr); sys.exit(4)"],
