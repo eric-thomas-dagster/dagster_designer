@@ -16,6 +16,7 @@ from ..services.dagster_plus_client import (
     DELETE_SECRET_MUTATION,
     DagsterPlusError,
 )
+from ..services.dagster_plus_token import project_token as project_dagster_plus_token
 
 router = APIRouter(prefix="/env", tags=["env"])
 
@@ -206,7 +207,7 @@ def _dagster_plus_creds(project) -> tuple[str, str, str, str]:
     return (
         project.dagster_plus_org or "",
         project.dagster_plus_deployment or "",
-        project.dagster_plus_token or "",
+        project_dagster_plus_token(project),
         project.dagster_plus_region,
     )
 

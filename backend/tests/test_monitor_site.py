@@ -107,3 +107,10 @@ def test_host_specific_protection_rules_fail_early():
     _, pub = _docs(_req(target="azure_static_web_apps", target_config={**swa, "azure_sku": "Standard"},
                         protection={"mode": "azure_entra", "azure_tenant_id": "0f0e0d0c-1111-2222-3333-444455556666"}))
     assert pub["attributes"]["protection"]["client_secret_env_var"] == "AZURE_SIGNIN_CLIENT_SECRET"
+
+
+def test_band_off_is_written_as_null_and_overrides_a_width():
+    site, _ = _docs(_req(display={"band_off": True, "band_sigmas": 2.5}))
+    assert "expected_band" in site["attributes"] and site["attributes"]["expected_band"] is None
+    site, _ = _docs(_req(display={}))
+    assert "expected_band" not in site["attributes"]  # unset: the component's default band

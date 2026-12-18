@@ -4037,7 +4037,7 @@ export interface MonitorSiteRequest {
   selection: { keys: string[]; groups: string[]; kinds?: string[]; key_prefixes?: string[] };
   display: {
     site_title?: string; tagline?: string; accent?: string; theme?: 'auto' | 'light' | 'dark';
-    lookback_days?: number; refresh_seconds?: number; run_now?: boolean; show_preview_metadata?: boolean; band_sigmas?: number;
+    lookback_days?: number; refresh_seconds?: number; run_now?: boolean; show_preview_metadata?: boolean; band_sigmas?: number; band_off?: boolean;
   };
   target: string;
   target_config: Record<string, string | boolean>;

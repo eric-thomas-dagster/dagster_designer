@@ -147,6 +147,8 @@ class MonitorSiteDisplay(BaseModel):
     run_now: Optional[bool] = None
     show_preview_metadata: Optional[bool] = None
     band_sigmas: Optional[float] = Field(None, gt=0, le=10)
+    # No expected band on the charts and no out-of-band flags: written as `expected_band: null` (the library's "off").
+    band_off: bool = False
 
 
 class MonitorSiteProtection(BaseModel):
@@ -234,7 +236,9 @@ def build_monitor_site_components(req: MonitorSiteRequest) -> list[dict[str, Any
             val = val.strip() or None
         if val is not None:
             site[key] = val
-    if d.band_sigmas is not None:
+    if d.band_off:
+        site["expected_band"] = None  # written as null via configure's keep_null; omitting it means the default band
+    elif d.band_sigmas is not None:
         site["expected_band"] = {"sigmas": d.band_sigmas}
     if req.group_name:
         site["group_name"] = req.group_name
@@ -383,7 +387,8 @@ async def create_monitor_site(project_id: str, req: MonitorSiteRequest):
         await install_component_via_cli(c["component_id"], InstallComponentRequest(project_id=project_id, template_only=True))
         result = await configure_component(
             c["component_id"],
-            InstallComponentRequest(project_id=project_id, config={"name": c["name"], **c["attributes"]}),
+            InstallComponentRequest(project_id=project_id, config={"name": c["name"], **c["attributes"]},
+                                    keep_null=[k for k, v in c["attributes"].items() if v is None]),
         )
         if isinstance(result, dict) and result.get("success") is False:
             done = f" ({', '.join(w['name'] for w in written)} was written)" if written else ""

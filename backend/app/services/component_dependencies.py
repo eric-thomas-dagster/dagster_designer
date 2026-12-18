@@ -139,7 +139,7 @@ def upgrade_package(project_dir: Path, requirement: list[str] | None = None) -> 
 
 
 def ensure_package_provides(project_dir: Path, component_id: str, *, install_mode: str = "as_package",
-                            allow_pinned_upgrade: bool = False) -> dict:
+                            allow_pinned_upgrade: bool = False, latest: str | None = None) -> dict:
     """Package-mode installs only write a `type: dagster_community_components.<X>Component` reference; the class itself
     comes from the project's dagster-community-components. The palette's catalog is newer than that version, so a
     freshly offered component can be missing from it (Anthropic usage ingestion vs a project on 0.10.120): the schema
@@ -147,7 +147,9 @@ def ensure_package_provides(project_dir: Path, component_id: str, *, install_mod
 
     If the project's package lacks the component: upgrade just that package -- unless the user deliberately pinned it
     (a version specifier in pyproject, or the vendored_pinned install mode), in which case report `blocked` with a
-    message instead, and upgrade only when the caller says the user agreed (`allow_pinned_upgrade`). Never raises.
+    message instead, and upgrade only when the caller says the user agreed (`allow_pinned_upgrade`). A pin is then moved
+    the way "Upgrade library" moves it (`library_versions.upgrade_requirement`: `==` stays pinned, to `latest`), since a
+    bare `uv add` can't get past it; `latest` is the newest release, which the async caller looks up. Never raises.
     Returns {"upgraded": bool, "blocked": message | None, "failed": reason | None}."""
     out = {"upgraded": False, "blocked": None, "failed": None}
     if package_provides(project_dir, component_id) is not False:
@@ -160,7 +162,15 @@ def ensure_package_provides(project_dir: Path, component_id: str, *, install_mod
             f"project is {what}. Upgrade the package to use it (or pick a different component)."
         )
         return out
-    ok, msg = upgrade_package(project_dir)
+    requirement = None
+    if pin:
+        if not latest:
+            out["failed"] = (f"the project pins dagster-community-components{pin} and the latest release couldn't be "
+                             "looked up to move the pin to (offline?)")
+            return out
+        from .library_versions import upgrade_requirement
+        requirement = upgrade_requirement(pin, latest)
+    ok, msg = upgrade_package(project_dir, requirement)
     if not ok:
         out["failed"] = msg
     elif package_provides(project_dir, component_id) is False:

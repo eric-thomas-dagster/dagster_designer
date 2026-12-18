@@ -689,6 +689,7 @@ class ProjectService:
                 data = json.load(f)
             _project_json_cache[project_id] = (mtime, data)
 
+        data = self._migrate_account_token_out(project_file, project_id, data)
         project = Project(**data)
         try:
             project.root_module = self.get_project_root_module(project)
@@ -699,6 +700,22 @@ class ProjectService:
         self._enrich_with_partition_configs(project)
 
         return project
+
+    def _migrate_account_token_out(self, project_file: Path, project_id: str, data: dict) -> dict:
+        """A project file holding a copy of the signed-in Dagster+ account's token (connected before projects stopped
+        storing it) loses that copy: the token stays in the environment (the OS keychain on the desktop) and is read
+        from there. A different, pasted token is kept. Only the token key changes in the file."""
+        from .dagster_plus_token import is_account_token
+        if not data.get("dagster_plus_token") or not is_account_token(data.get("dagster_plus_org"), data["dagster_plus_token"]):
+            return data
+        data = {k: v for k, v in data.items() if k != "dagster_plus_token"}
+        try:
+            with open(project_file, "w") as f:
+                json.dump(data, f, indent=2, default=str)
+            _project_json_cache[project_id] = (project_file.stat().st_mtime, data)
+        except OSError:
+            pass  # read-only checkout: keep using the file as it is; the token resolves from the environment anyway
+        return data
 
     def list_projects(self) -> list[Project]:
         """List all projects."""

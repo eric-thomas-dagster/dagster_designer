@@ -29,6 +29,7 @@ from ..core.uv_binary import venv_bin_path
 from ..services.project_service import project_service
 from ..services.dagster_plus_client import query as dp_query, DagsterPlusError, RUNS_QUERY
 from .dagster_webserver import resolve_local_graphql_port
+from ..services.dagster_plus_token import project_token as project_dagster_plus_token
 
 
 router = APIRouter(prefix="/projects", tags=["runs"])
@@ -219,7 +220,7 @@ async def query_runs(project_id: str, params: RunsQueryParams):
             data = await dp_query(
                 project.dagster_plus_org or "",
                 project.dagster_plus_deployment or "",
-                project.dagster_plus_token or "",
+                project_dagster_plus_token(project),
                 RUNS_QUERY,
                 variables={
                     "limit": limit,
@@ -326,7 +327,7 @@ async def list_code_locations(project_id: str):
             data = await dp_query(
                 project.dagster_plus_org or "",
                 project.dagster_plus_deployment or "",
-                project.dagster_plus_token or "",
+                project_dagster_plus_token(project),
                 CODE_LOCATIONS_QUERY,
             )
         except DagsterPlusError as e:
@@ -393,7 +394,7 @@ async def list_job_names(project_id: str):
             data = await dp_query(
                 project.dagster_plus_org or "",
                 project.dagster_plus_deployment or "",
-                project.dagster_plus_token or "",
+                project_dagster_plus_token(project),
                 JOB_NAMES_QUERY,
             )
         except DagsterPlusError as e:
@@ -481,7 +482,7 @@ async def list_tag_keys(project_id: str):
             data = await dp_query(
                 project.dagster_plus_org or "",
                 project.dagster_plus_deployment or "",
-                project.dagster_plus_token or "",
+                project_dagster_plus_token(project),
                 RUN_TAG_KEYS_QUERY,
             )
         except DagsterPlusError:
@@ -509,7 +510,7 @@ async def list_tag_values(project_id: str, key: str):
             data = await dp_query(
                 project.dagster_plus_org or "",
                 project.dagster_plus_deployment or "",
-                project.dagster_plus_token or "",
+                project_dagster_plus_token(project),
                 RUN_TAG_VALUES_QUERY,
                 variables={"tagKeys": [key]},
             )
@@ -714,7 +715,7 @@ async def get_run_detail(project_id: str, run_id: str):
             return await dp_query(
                 project.dagster_plus_org or "",
                 project.dagster_plus_deployment or "",
-                project.dagster_plus_token or "",
+                project_dagster_plus_token(project),
                 gql,
                 variables=variables,
             )
@@ -1040,7 +1041,7 @@ async def get_run_logs(
         data = await dp_query(
             project.dagster_plus_org or "",
             project.dagster_plus_deployment or "",
-            project.dagster_plus_token or "",
+            project_dagster_plus_token(project),
             RUN_LOGS_QUERY,
             variables=variables,
         )
@@ -1260,7 +1261,7 @@ async def reexecute_run(project_id: str, run_id: str, request: ReexecuteRequest)
             return await dp_query(
                 project.dagster_plus_org or "",
                 project.dagster_plus_deployment or "",
-                project.dagster_plus_token or "",
+                project_dagster_plus_token(project),
                 gql,
                 variables=variables,
             )
@@ -1328,7 +1329,7 @@ async def terminate_run(project_id: str, run_id: str):
         data = await dp_query(
             project.dagster_plus_org or "",
             project.dagster_plus_deployment or "",
-            project.dagster_plus_token or "",
+            project_dagster_plus_token(project),
             TERMINATE_MUTATION,
             variables=variables,
         )
@@ -1379,7 +1380,7 @@ async def get_run_status(project_id: str, run_id: str):
         data = await dp_query(
             project.dagster_plus_org or "",
             project.dagster_plus_deployment or "",
-            project.dagster_plus_token or "",
+            project_dagster_plus_token(project),
             STATUS_QUERY,
             variables=variables,
         )

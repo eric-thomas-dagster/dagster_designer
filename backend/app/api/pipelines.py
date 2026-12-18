@@ -15,6 +15,7 @@ from app.services.dagster_plus_client import (
     LAUNCH_RUN_MUTATION,
     DagsterPlusError,
 )
+from ..services.dagster_plus_token import project_token as project_dagster_plus_token
 
 router = APIRouter(prefix="/pipelines", tags=["pipelines"])
 
@@ -31,7 +32,7 @@ async def _list_cloud_jobs(project) -> list[dict]:
         data = await dagster_plus_query(
             project.dagster_plus_org or "",
             project.dagster_plus_deployment or "",
-            project.dagster_plus_token or "",
+            project_dagster_plus_token(project),
             JOBS_QUERY,
             region=project.dagster_plus_region,
         )
@@ -66,7 +67,7 @@ async def _launch_cloud_job(project, location_name: str, repository_name: str, j
         data = await dagster_plus_query(
             project.dagster_plus_org or "",
             project.dagster_plus_deployment or "",
-            project.dagster_plus_token or "",
+            project_dagster_plus_token(project),
             LAUNCH_RUN_MUTATION,
             variables={"selector": {
                 "jobName": job_name,

@@ -8,6 +8,7 @@ from app.services.template_service import TemplateService, PrimitiveType
 from app.services.partition_validation import validate_partition_compatibility, get_partition_summary
 from app.models.partition import PartitionConfig
 from app.core.uv_binary import venv_bin_path
+from ..services.dagster_plus_token import project_token as project_dagster_plus_token
 
 router = APIRouter(prefix="/templates", tags=["templates"])
 template_service = TemplateService()
@@ -729,7 +730,7 @@ async def _list_cloud_resources(project) -> dict:
         data = await dagster_plus_query(
             project.dagster_plus_org or "",
             project.dagster_plus_deployment or "",
-            project.dagster_plus_token or "",
+            project_dagster_plus_token(project),
             RESOURCES_QUERY,
             region=project.dagster_plus_region,
         )

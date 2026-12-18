@@ -16,6 +16,7 @@ from typing import Any
 from ..services.project_service import project_service
 from ..core.uv_binary import find_uv_binary, env_with_bundled_uv_on_path, project_subprocess_env
 from ..services.dagster_plus_client import query as dagster_plus_query, ASSET_MATERIALIZATIONS_QUERY, DagsterPlusError
+from ..services.dagster_plus_token import project_token as project_dagster_plus_token
 
 router = APIRouter(prefix="/assets", tags=["assets"])
 
@@ -233,7 +234,7 @@ async def _cloud_ingestion_events(project, limit: int) -> list[dict]:
         data = await dagster_plus_query(
             project.dagster_plus_org or "",
             project.dagster_plus_deployment or "",
-            project.dagster_plus_token or "",
+            project_dagster_plus_token(project),
             ASSET_MATERIALIZATIONS_QUERY,
             variables={"limit": min(limit, 50)},  # per-asset cap -- this is per assetNode, not a global limit
             region=project.dagster_plus_region,
@@ -487,7 +488,7 @@ async def get_asset_insights_metrics(project_id: str, asset_key: str, days: int 
 
     try:
         async with DagsterPlusMcpSession(
-            project.dagster_plus_org or "", project.dagster_plus_token or "", project.dagster_plus_region,
+            project.dagster_plus_org or "", project_dagster_plus_token(project), project.dagster_plus_region,
         ) as mcp:
             results = await _asyncio.gather(*(
                 _fetch_insight_metric(
@@ -558,7 +559,7 @@ async def get_asset_change_history(project_id: str, asset_key: str, limit: int =
     try:
         data = await dp_query(
             project.dagster_plus_org or "", project.dagster_plus_deployment or "",
-            project.dagster_plus_token or "", ASSET_DIFF_HISTORY_QUERY,
+            project_dagster_plus_token(project), ASSET_DIFF_HISTORY_QUERY,
             variables={"assetKey": {"path": path}, "limit": max(1, min(limit, 200))},
             region=project.dagster_plus_region,
         )
@@ -649,7 +650,7 @@ async def get_deployment_insights_metrics(project_id: str, days: int = 30):
 
     try:
         async with DagsterPlusMcpSession(
-            project.dagster_plus_org or "", project.dagster_plus_token or "", project.dagster_plus_region,
+            project.dagster_plus_org or "", project_dagster_plus_token(project), project.dagster_plus_region,
         ) as mcp:
             results = await _asyncio.gather(*(
                 _fetch_insight_metric(
@@ -714,7 +715,7 @@ async def get_asset_insights_breakdown(project_id: str, metric_name: str = "__da
 
     try:
         async with DagsterPlusMcpSession(
-            project.dagster_plus_org or "", project.dagster_plus_token or "", project.dagster_plus_region,
+            project.dagster_plus_org or "", project_dagster_plus_token(project), project.dagster_plus_region,
         ) as mcp:
             raw = await mcp.call_tool("get_asset_metrics", {
                 "metric_name": metric_name, "after": after, "before": before,
@@ -787,7 +788,7 @@ async def get_job_insights_breakdown(project_id: str, metric_name: str = "__dags
 
     try:
         async with DagsterPlusMcpSession(
-            project.dagster_plus_org or "", project.dagster_plus_token or "", project.dagster_plus_region,
+            project.dagster_plus_org or "", project_dagster_plus_token(project), project.dagster_plus_region,
         ) as mcp:
             raw = await mcp.call_tool("get_job_metrics", {
                 "metric_name": metric_name, "after": after, "before": before,
@@ -878,7 +879,7 @@ async def get_job_insights_metrics(project_id: str, job_name: str, days: int = 3
 
     try:
         async with DagsterPlusMcpSession(
-            project.dagster_plus_org or "", project.dagster_plus_token or "", project.dagster_plus_region,
+            project.dagster_plus_org or "", project_dagster_plus_token(project), project.dagster_plus_region,
         ) as mcp:
             selector = await _resolve_job_selector(mcp, job_name, project.dagster_plus_deployment)
             if selector is None:
