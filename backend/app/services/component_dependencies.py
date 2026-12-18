@@ -127,6 +127,17 @@ def package_pin(project_dir: Path) -> str | None:
     return m.group(1).strip() if m else None
 
 
+def upgrade_package(project_dir: Path, requirement: list[str] | None = None) -> tuple[bool, str]:
+    """Upgrade the project's dagster-community-components (`uv add`, so pyproject and uv.lock follow) and forget the
+    cached class registry. `requirement` overrides the default bare upgrade, e.g. to move a `==` pin. Returns (ok, msg)."""
+    from .component_type_resolver import _cache
+    ok, msg = install_requirements(
+        project_dir, requirement or ["dagster-community-components", "--upgrade-package", "dagster-community-components"]
+    )
+    _cache.clear()
+    return ok, msg
+
+
 def ensure_package_provides(project_dir: Path, component_id: str, *, install_mode: str = "as_package",
                             allow_pinned_upgrade: bool = False) -> dict:
     """Package-mode installs only write a `type: dagster_community_components.<X>Component` reference; the class itself
@@ -149,11 +160,7 @@ def ensure_package_provides(project_dir: Path, component_id: str, *, install_mod
             f"project is {what}. Upgrade the package to use it (or pick a different component)."
         )
         return out
-    from .component_type_resolver import _cache
-    ok, msg = install_requirements(
-        project_dir, ["dagster-community-components", "--upgrade-package", "dagster-community-components"]
-    )
-    _cache.clear()
+    ok, msg = upgrade_package(project_dir)
     if not ok:
         out["failed"] = msg
     elif package_provides(project_dir, component_id) is False:

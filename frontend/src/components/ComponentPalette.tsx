@@ -9,6 +9,8 @@ import { notify } from './Notifications';
 import { API_BASE } from '@/services/api';
 import { ComponentIcon } from './ComponentIcon';
 import { installViaCli } from '../lib/installViaCli';
+import { useLibraryVersion } from '../lib/libraryVersion';
+import { LibraryVersionBadge, LibraryVersionBar } from './LibraryVersionBar';
 
 const iconMap: Record<string, React.ComponentType<any>> = {
   database: Database,
@@ -112,10 +114,12 @@ export function ComponentPalette({ onComponentClick }: ComponentPaletteProps) {
   // Uses the official dagster-community-components-cli (via `uvx`). The CLI
   // owns file layout + dependency install; the backend returns the canonical
   // `component_type` it wrote into defs.yaml so we can drop the node.
+  const { data: versionStatus } = useLibraryVersion(currentProject?.id);
   const installMutation = useMutation({
     mutationFn: async (componentId: string) => {
       if (!currentProject) throw new Error('No project selected');
       setInstallingId(componentId);
+      const componentName = manifest?.components.find((c) => c.id === componentId)?.name;
       const res = await installViaCli(componentId, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
@@ -123,7 +127,7 @@ export function ComponentPalette({ onComponentClick }: ComponentPaletteProps) {
         // demo instance on the graph. The config modal opens right
         // after; if the user cancels, the graph stays clean.
         body: JSON.stringify({ project_id: currentProject.id, config: {}, template_only: true }),
-      });
+      }, { versionStatus, componentName });
       const body = await res.json().catch(() => ({} as any));
       if (!res.ok) throw new Error(body.detail || 'Install failed');
       return body as { component_type: string };
@@ -132,6 +136,7 @@ export function ComponentPalette({ onComponentClick }: ComponentPaletteProps) {
       notify.success('Component installed. Adding to graph…');
       if (currentProject) {
         await queryClient.invalidateQueries({ queryKey: ['installed-components', currentProject.id] });
+        await queryClient.invalidateQueries({ queryKey: ['library-version', currentProject.id] });
         await loadProject(currentProject.id);
       }
       onComponentClick(data.component_type);
@@ -279,6 +284,8 @@ export function ComponentPalette({ onComponentClick }: ComponentPaletteProps) {
             className="w-full pl-8 pr-3 py-1.5 text-sm border border-gray-300 rounded-md focus:outline-none focus:ring-2 focus:ring-blue-500"
           />
         </div>
+
+        <LibraryVersionBar compact className="mb-2" components={manifest?.components} />
 
         {/* Category filter — chips reflect the categories present in the
              current data (registry + installed), sorted by count desc. */}
@@ -448,6 +455,7 @@ export function ComponentPalette({ onComponentClick }: ComponentPaletteProps) {
                           >
                             <ComponentIcon icon={comp.icon} title={comp.name} className="text-gray-400 group-hover:text-primary flex-shrink-0" />
                             <span className="text-sm text-gray-900 truncate flex-1">{comp.name}</span>
+                            <LibraryVersionBadge status={versionStatus} componentId={comp.id} />
                             {isInstalling ? (
                               <Loader2 className="w-3.5 h-3.5 text-primary animate-spin flex-shrink-0" />
                             ) : (

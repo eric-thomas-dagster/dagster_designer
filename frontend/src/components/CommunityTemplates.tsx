@@ -7,6 +7,8 @@ import { notify } from './Notifications';
 import { API_BASE } from '@/services/api';
 import { ComponentIcon } from './ComponentIcon';
 import { installViaCli } from '../lib/installViaCli';
+import { componentVersionNote, useLibraryVersion, type LibraryVersionStatus } from '../lib/libraryVersion';
+import { LibraryVersionBadge, LibraryVersionBar, LibraryVersionNotice } from './LibraryVersionBar';
 
 interface ComponentTemplate {
   id: string;
@@ -47,9 +49,10 @@ interface ComponentDetails {
 interface RowExtraProps {
   components: ComponentTemplate[];
   onSelect: (c: ComponentTemplate) => void;
+  versionStatus?: LibraryVersionStatus | null;
 }
 
-function TemplateRow({ index, style, components, onSelect }: RowComponentProps<RowExtraProps>) {
+function TemplateRow({ index, style, components, onSelect, versionStatus }: RowComponentProps<RowExtraProps>) {
   const c = components[index];
   if (!c) return null;
   return (
@@ -65,6 +68,7 @@ function TemplateRow({ index, style, components, onSelect }: RowComponentProps<R
             <span className="text-[10px] uppercase tracking-wide bg-gray-100 text-gray-600 px-1.5 py-0.5 rounded flex-shrink-0">
               {c.category}
             </span>
+            <LibraryVersionBadge status={versionStatus} componentId={c.id} />
           </div>
           <div className="text-xs text-gray-500 truncate mt-0.5">{c.description}</div>
           {c.tags && c.tags.length > 0 && (
@@ -87,9 +91,10 @@ interface VirtualComponentListProps {
   components: ComponentTemplate[];
   rowHeight: number;
   onSelect: (c: ComponentTemplate) => void;
+  versionStatus?: LibraryVersionStatus | null;
 }
 
-function VirtualComponentList({ components, rowHeight, onSelect }: VirtualComponentListProps) {
+function VirtualComponentList({ components, rowHeight, onSelect, versionStatus }: VirtualComponentListProps) {
   // Measure the parent container so we can hand react-window an explicit pixel
   // height. Relying on `h-full` inside nested flex-1/min-h-0 chains has been
   // flaky (list rendered a scrollbar but wouldn't actually scroll).
@@ -114,7 +119,7 @@ function VirtualComponentList({ components, rowHeight, onSelect }: VirtualCompon
           rowComponent={TemplateRow}
           rowCount={components.length}
           rowHeight={rowHeight}
-          rowProps={{ components, onSelect }}
+          rowProps={{ components, onSelect, versionStatus }}
           overscanCount={6}
         />
       )}
@@ -136,6 +141,7 @@ export function CommunityTemplates({ onComponentInstalled }: CommunityTemplatesP
   const [searchQuery, setSearchQuery] = useState('');
   const [selectedCategory, setSelectedCategory] = useState<string>('all');
   const [selectedComponent, setSelectedComponent] = useState<ComponentTemplate | null>(null);
+  const { data: versionStatus } = useLibraryVersion(currentProject?.id);
 
   const { data: manifest, isLoading, error } = useQuery({
     queryKey: ['community-templates-manifest'],
@@ -181,7 +187,7 @@ export function CommunityTemplates({ onComponentInstalled }: CommunityTemplatesP
         // instance on the graph. onComponentInstalled opens the config
         // modal right after; if the user cancels, the graph stays clean.
         body: JSON.stringify({ project_id: currentProject.id, config: {}, template_only: true }),
-      });
+      }, { versionStatus, componentName: component.name });
 
       const body = await response.json().catch(() => ({} as any));
       if (!response.ok) throw new Error(body.detail || 'Failed to install component');
@@ -192,6 +198,7 @@ export function CommunityTemplates({ onComponentInstalled }: CommunityTemplatesP
       setSelectedComponent(null);
       if (currentProject) {
         await queryClient.invalidateQueries({ queryKey: ['installed-components', currentProject.id] });
+        await queryClient.invalidateQueries({ queryKey: ['library-version', currentProject.id] });
         await loadProject(currentProject.id);
       }
       onComponentInstalled?.(data.component_type);
@@ -293,6 +300,14 @@ export function CommunityTemplates({ onComponentInstalled }: CommunityTemplatesP
           </div>
         </div>
 
+        <LibraryVersionBar
+          components={manifest?.components}
+          onSelectComponent={(id) => {
+            const c = manifest?.components.find((x) => x.id === id);
+            if (c) setSelectedComponent(c);
+          }}
+        />
+
         <div className="flex gap-1.5 overflow-x-auto pb-1 -mx-1 px-1" style={{ scrollbarWidth: 'thin' }}>
           {categories.map((cat) => {
             const active = selectedCategory === cat;
@@ -333,6 +348,7 @@ export function CommunityTemplates({ onComponentInstalled }: CommunityTemplatesP
             components={filteredComponents}
             rowHeight={ROW_HEIGHT}
             onSelect={setSelectedComponent}
+            versionStatus={versionStatus}
           />
         )}
       </div>
@@ -374,6 +390,7 @@ export function CommunityTemplates({ onComponentInstalled }: CommunityTemplatesP
                 </div>
               ) : componentDetails ? (
                 <div className="space-y-6">
+                  <LibraryVersionNotice status={versionStatus} componentId={selectedComponent.id} />
                   {/* Dependencies */}
                   {selectedComponent.dependencies.pip.length > 0 && (
                     <div>
@@ -459,11 +476,11 @@ export function CommunityTemplates({ onComponentInstalled }: CommunityTemplatesP
               </button>
               <button
                 onClick={() => installMutation.mutate(selectedComponent)}
-                disabled={installMutation.isPending || !currentProject}
+                disabled={installMutation.isPending || !currentProject || componentVersionNote(versionStatus, selectedComponent.id)?.kind === 'unreleased'}
                 className="px-4 py-2 bg-blue-600 text-white rounded-md hover:bg-blue-700 flex items-center gap-2 disabled:opacity-50 disabled:cursor-not-allowed transition-colors"
               >
                 <Download className="w-4 h-4" />
-                {installMutation.isPending ? 'Installing...' : 'Install Component'}
+                {installMutation.isPending ? 'Installing...' : componentVersionNote(versionStatus, selectedComponent.id)?.kind === 'upgrade' ? 'Upgrade library & install' : 'Install Component'}
               </button>
             </div>
           </div>

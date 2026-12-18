@@ -795,6 +795,48 @@ async def configure_component(
         )
 
 
+def _project_dir_or_404(project_id: str) -> Path:
+    project = project_service.get_project(project_id)
+    if not project:
+        raise HTTPException(status_code=404, detail="Project not found")
+    project_dir = project_service._get_project_dir(project)
+    return project_dir if project_dir.is_absolute() else project_dir.resolve()
+
+
+@router.get("/library-version/{project_id}")
+async def get_library_version(project_id: str, releases: bool = False):
+    """The project's installed version of Eric's component library vs the latest release, the catalog components the
+    installed version lacks, and (with `releases=true`) what each newer release added or changed. Best-effort: offline
+    or rate-limited lookups leave fields empty rather than failing."""
+    from ..services import library_versions as lv
+    project_dir = _project_dir_or_404(project_id)
+    try:
+        components = (await fetch_manifest()).get("components", [])
+    except Exception:
+        components = []
+    status = await lv.version_status(project_dir, components, with_releases=releases)
+    from ..services.component_dependencies import package_pin
+    status["pin"] = package_pin(project_dir)
+    return status
+
+
+@router.post("/library-version/{project_id}/upgrade")
+async def upgrade_library_version(project_id: str):
+    """Upgrade the project's dagster-community-components to the latest release (the same `uv add` path a component
+    install uses when the package lacks it). A `==` pin is moved to the latest release, so the project stays pinned."""
+    from ..services import library_versions as lv
+    from ..services.component_dependencies import package_pin, upgrade_package
+    project_dir = _project_dir_or_404(project_id)
+    before = lv.installed_version(project_dir)
+    latest = ((await lv.pypi_info()) or {}).get("latest")
+    req = lv.upgrade_requirement(package_pin(project_dir), latest)
+    async with _install_lock_for(project_id):
+        ok, msg = await asyncio.to_thread(upgrade_package, project_dir, req)
+    if not ok:
+        raise HTTPException(status_code=500, detail=f"Could not upgrade {lv.PACKAGE}: {msg}")
+    return {"success": True, "previous": before, "installed": lv.installed_version(project_dir), "latest": latest}
+
+
 @router.get("/installed/{project_id}")
 async def get_installed_components(project_id: str):
     """Get list of installed community components for a project."""
