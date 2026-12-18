@@ -3,6 +3,7 @@ import { useProjectStore } from '@/hooks/useProject';
 import { codegenApi, projectsApi, filesApi, pipelinesApi, partitionsApi, type BackfillRequest, type PartitionInfoResponse } from '@/services/api';
 import { PartitionBackfill } from './PartitionBackfill';
 import { DbtCloudImportModal } from './DbtCloudImportModal';
+import { MigrationImportModal } from './MigrationImportModal';
 import { ConnectDagsterPlusDialog } from './ConnectDagsterPlusDialog';
 import { GitCommitDialog } from './GitCommitDialog';
 import { Launchpad } from './Launchpad';
@@ -29,6 +30,7 @@ import {
   Cloud,
   HardDrive,
   Workflow,
+  ArrowRightLeft,
 } from 'lucide-react';
 import { dbg } from '@/lib/debug';
 
@@ -47,6 +49,7 @@ export function ProjectManager() {
   const [showNewDialog, setShowNewDialog] = useState(false);
   const [showImportDialog, setShowImportDialog] = useState(false);
   const [showDbtCloudImportDialog, setShowDbtCloudImportDialog] = useState(false);
+  const [showMigrationImportDialog, setShowMigrationImportDialog] = useState(false);
   const [showDagsterPlusDialog, setShowDagsterPlusDialog] = useState(false);
   const [showProjectsDialog, setShowProjectsDialog] = useState(false);
   const [projectsFilter, setProjectsFilter] = useState<'all' | 'cloud' | 'local'>('all');
@@ -92,6 +95,7 @@ export function ProjectManager() {
     setShowNewDialog(false);
     setShowImportDialog(false);
     setShowDbtCloudImportDialog(false);
+    setShowMigrationImportDialog(false);
     setShowDagsterPlusDialog(false);
     setShowProjectsDialog(false);
     setShowCodePreview(false);
@@ -135,6 +139,10 @@ export function ProjectManager() {
         case 'project:import-dbt-cloud':
           closeAllDialogs();
           setShowDbtCloudImportDialog(true);
+          break;
+        case 'project:import-from':
+          closeAllDialogs();
+          setShowMigrationImportDialog(true);
           break;
         case 'project:open-dagster-plus':
           closeAllDialogs();
@@ -728,6 +736,17 @@ export function ProjectManager() {
                 >
                   <Cloud className="w-4 h-4" />
                   <span>Import from dbt Cloud</span>
+                </button>
+                <button
+                  onClick={() => {
+                    closeAllDialogs();
+                    setShowMigrationImportDialog(true);
+                    setShowProjectMenu(false);
+                  }}
+                  className="w-full flex items-center space-x-2 px-4 py-2 text-sm text-gray-700 hover:bg-gray-50"
+                >
+                  <ArrowRightLeft className="w-4 h-4" />
+                  <span>Import from…</span>
                 </button>
                 <button
                   onClick={() => {
@@ -1440,6 +1459,21 @@ export function ProjectManager() {
           // Load the newly created project
           loadProject(projectId);
           setShowDbtCloudImportDialog(false);
+        }}
+      />
+
+      <MigrationImportModal
+        isOpen={showMigrationImportDialog}
+        onClose={() => setShowMigrationImportDialog(false)}
+        projects={projects}
+        currentProjectId={currentProject?.id}
+        onImported={async (projectId) => {
+          // The backend has created (or added to) the project; discover its assets, then open it in the graph.
+          await loadProjects();
+          await loadProject(projectId);
+          projectsApi.regenerateAssets(projectId, true)
+            .then(() => loadProject(projectId))
+            .catch((e: any) => notify.error(e?.response?.data?.detail || e?.message || 'Imported, but its assets could not be loaded yet.'));
         }}
       />
 
