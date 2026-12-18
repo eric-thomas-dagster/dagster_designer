@@ -1008,7 +1008,8 @@ async def get_manifest() -> TemplateManifest:
                 response = await client.get(MANIFEST_URL, timeout=10.0)
                 response.raise_for_status()
                 data = response.json()
-        except httpx.HTTPError:
+        except httpx.HTTPError as fetch_error:
+            print(f"[catalog] GitHub manifest fetch failed ({type(fetch_error).__name__}: {fetch_error}); using the bundled catalog", flush=True)
             # GitHub unreachable: the desktop app ships the catalog that matches its bundled library wheel. Cached only
             # briefly (see below), so the live catalog comes back soon after the network does.
             data = offline_bundle.snapshot_manifest()

@@ -37,7 +37,10 @@ export function useCatalogStatus() {
   useEffect(() => {
     if (reload && Date.now() - lastReload.current > 25_000) {
       lastReload.current = Date.now();
-      queryClient.invalidateQueries({ queryKey: ['community-templates-manifest'] });
+      // Ask again once the reload lands, so the notice clears as soon as the live catalog is in.
+      queryClient
+        .invalidateQueries({ queryKey: ['community-templates-manifest'] })
+        .then(() => queryClient.invalidateQueries({ queryKey: ['catalog-status'] }));
     }
   }, [reload, data, queryClient]);
   return query;
