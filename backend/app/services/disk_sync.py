@@ -1,0 +1,97 @@
+"""Bring a project's component list in line with files changed outside Designer.
+
+Unlike /discover-components (which clears the list and rebuilds it), this only touches the components whose `defs.yaml` the
+change batch names, so everything Designer keeps about the others (labels, layout, extra fields) stays as it was:
+- a new `<defs>/<id>/defs.yaml` adds that component;
+- an edited one updates its type, attributes and translation, but only when the file uses `attributes:` (the shape discovery
+  reads). Components Designer writes in another shape are left alone; the asset graph refresh still picks their changes up;
+- a deleted one (or its folder) removes that component.
+"""
+
+from __future__ import annotations
+
+import re
+from datetime import datetime
+
+# <module>/defs/<id>/defs.yaml or src/<module>/defs/<id>/defs.yaml: the two layouts discovery reads.
+_COMPONENT_YAML = re.compile(r"^(?:src/)?[^/]+/defs/(?P<id>[^/]+)/defs\.ya?ml$")
+_COMPONENT_DIR = re.compile(r"^(?:src/)?[^/]+/defs/(?P<id>[^/]+)$")
+
+
+def component_ids_in(changes: list[dict]) -> tuple[set[str], set[str]]:
+    """(ids whose defs.yaml was added or edited, ids whose defs.yaml or folder was deleted) in a change batch."""
+    touched: set[str] = set()
+    deleted: set[str] = set()
+    for c in changes:
+        path = str(c.get("path", "")).replace("\\", "/").strip("/")
+        kind = str(c.get("kind", "")).lower()
+        m = _COMPONENT_YAML.match(path)
+        if m:
+            (deleted if kind == "deleted" else touched).add(m.group("id"))
+            continue
+        m = _COMPONENT_DIR.match(path)
+        if m and kind == "deleted":
+            deleted.add(m.group("id"))
+    return touched, deleted - touched
+
+
+def _uses_attributes_shape(project_dir, component_id: str) -> bool:
+    import yaml
+
+    for defs_yaml in list(project_dir.glob(f"src/*/defs/{component_id}/defs.yaml")) + list(project_dir.glob(f"*/defs/{component_id}/defs.yaml")):
+        try:
+            with open(defs_yaml) as f:
+                data = yaml.safe_load(f) or {}
+        except Exception:
+            return False
+        return isinstance(data, dict) and "type" in data and isinstance(data.get("attributes"), dict)
+    return False
+
+
+def sync_components(project_service, project_id: str, changes: list[dict]):
+    """Apply a change batch to the stored project. Returns (project, summary) or (None, None) when there is no such project."""
+    project = project_service.get_project(project_id)
+    if project is None:
+        return None, None
+    summary = {"added": [], "updated": [], "removed": []}
+    if getattr(project, "is_dagster_plus", False):
+        return project, summary
+
+    touched, deleted = component_ids_in(changes)
+    if not touched and not deleted:
+        return project, summary
+
+    project_dir = project_service._get_project_dir(project)
+    on_disk = {}
+    if touched:
+        scratch = project.model_copy(deep=True)
+        scratch.components = []
+        project_service._discover_components(scratch)
+        on_disk = {c.id: c for c in scratch.components}
+
+    by_id = {c.id: c for c in project.components}
+    for cid in sorted(touched):
+        found = on_disk.get(cid)
+        if found is None:
+            continue  # unreadable or not a component file (no `type:`): leave things as they are
+        existing = by_id.get(cid)
+        if existing is None:
+            project.components.append(found)
+            summary["added"].append(cid)
+        elif _uses_attributes_shape(project_dir, cid):
+            if (existing.component_type, existing.attributes, existing.translation) != (found.component_type, found.attributes, found.translation):
+                existing.component_type = found.component_type
+                existing.attributes = found.attributes
+                existing.translation = found.translation
+                summary["updated"].append(cid)
+
+    for cid in sorted(deleted):
+        still_there = list(project_dir.glob(f"src/*/defs/{cid}/defs.yaml")) + list(project_dir.glob(f"*/defs/{cid}/defs.yaml"))
+        if cid in by_id and not still_there:
+            project.components = [c for c in project.components if c.id != cid]
+            summary["removed"].append(cid)
+
+    if any(summary.values()):
+        project.updated_at = datetime.now()
+        project_service._save_project(project)
+    return project, summary

@@ -350,3 +350,73 @@ export async function getAppVersion(): Promise<string | null> {
     return null;
   }
 }
+
+/**
+ * Project folders the OS hands to the desktop app: `designer .` in a terminal, a jump-list / Dock / tray / Open Recent entry,
+ * a folder dropped on the Dock icon, or the app launched with a folder argument. Folders that arrived before the page was ready
+ * are delivered first, then each new one as it comes. A no-op outside the desktop app.
+ */
+export async function onOpenProjectPath(handler: (path: string) => void): Promise<() => void> {
+  if (!isTauri) return () => {};
+  try {
+    const { invoke } = await import('@tauri-apps/api/core');
+    const { listen } = await import('@tauri-apps/api/event');
+    const unlisten = await listen<string>('open-project-path', (event) => handler(event.payload));
+    const pending = await invoke<string[]>('take_pending_open_paths').catch(() => [] as string[]);
+    pending.forEach(handler);
+    return unlisten;
+  } catch {
+    return () => {};
+  }
+}
+
+export interface RecentProject {
+  path: string;
+  name: string;
+}
+
+/** Puts a project at the top of Open Recent (menu bar, Dock, jump list, tray). Best effort; desktop app only. */
+export async function noteRecentProject(path: string, name: string): Promise<void> {
+  if (!isTauri) return;
+  try {
+    const { invoke } = await import('@tauri-apps/api/core');
+    await invoke('note_recent_project', { path, name });
+  } catch {
+    // An older shell without the command just has no recent list.
+  }
+}
+
+/** The recent projects, newest first. Empty outside the desktop app. */
+export async function getRecentProjects(): Promise<RecentProject[]> {
+  if (!isTauri) return [];
+  try {
+    const { invoke } = await import('@tauri-apps/api/core');
+    return await invoke<RecentProject[]>('get_recent_projects');
+  } catch {
+    return [];
+  }
+}
+
+export async function clearRecentProjects(): Promise<void> {
+  if (!isTauri) return;
+  try {
+    const { invoke } = await import('@tauri-apps/api/core');
+    await invoke('clear_recent_projects');
+  } catch {
+    /* nothing to clear */
+  }
+}
+
+/** Opens a recent project the same way the native Open Recent menu does (it comes back as an open-project-path event). */
+export async function openRecentProject(path: string): Promise<void> {
+  if (!isTauri) return;
+  const { invoke } = await import('@tauri-apps/api/core');
+  await invoke('open_recent_project', { path });
+}
+
+/** Offers to install the `designer` terminal command (the shell shows its own confirmation and result). Desktop app only. */
+export async function installCliCommand(): Promise<void> {
+  if (!isTauri) return;
+  const { invoke } = await import('@tauri-apps/api/core');
+  await invoke('install_cli_command');
+}

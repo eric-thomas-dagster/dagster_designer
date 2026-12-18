@@ -605,6 +605,7 @@ class ProjectService:
             description=f"Imported from {project_path}",
             directory_name=dir_name,
             is_imported=True,  # Mark as imported
+            imported_from=str(source_path),
         )
 
         # Copy project to projects directory

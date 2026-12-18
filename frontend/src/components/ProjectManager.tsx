@@ -8,6 +8,7 @@ import { ConnectDagsterPlusDialog } from './ConnectDagsterPlusDialog';
 import { GitCommitDialog } from './GitCommitDialog';
 import { PublishMonitorSiteDialog } from './PublishMonitorSiteDialog';
 import { Launchpad } from './Launchpad';
+import { RecentProjectsMenuSection } from './RecentProjectsMenuSection';
 import { notify, confirmDialog } from './Notifications';
 import { onMenuAction, onBackendReady, isTauri, pickDirectory, getPlatform, revealInFileManager, openInEditor, type EditorId } from '@/services/tauri';
 import { fileManagerName } from '@/lib/fileManager';
@@ -775,6 +776,7 @@ export function ProjectManager() {
                   <FolderOpen className="w-4 h-4" />
                   <span>Open Project</span>
                 </button>
+                <RecentProjectsMenuSection onDone={() => setShowProjectMenu(false)} />
                 {currentProject && (
                   <>
                     <div className="border-t border-gray-200 my-1" />

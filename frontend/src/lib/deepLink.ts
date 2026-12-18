@@ -3,6 +3,7 @@
  *
  *   dagster-designer://project?project=<name>
  *   dagster-designer://asset?project=<name>&key=<asset key>
+ *   dagster-designer://open?path=<absolute folder>      (opens the project in that folder, or offers to import it)
  *
  * Projects are found by name (ids are different on every machine). A link comes from outside the app, so parsing is strict:
  * anything that isn't exactly one of these shapes is rejected rather than guessed at.
@@ -12,10 +13,12 @@ export const DEEP_LINK_SCHEME = 'dagster-designer';
 
 export type DeepLink =
   | { kind: 'project'; project: string }
-  | { kind: 'asset'; project: string; assetKey: string };
+  | { kind: 'asset'; project: string; assetKey: string }
+  | { kind: 'open'; path: string };
 
 const MAX_PROJECT = 200;
 const MAX_KEY = 500;
+const MAX_PATH = 1024;
 // eslint-disable-next-line no-control-regex
 const CONTROL_CHARS = /[\u0000-\u001f\u007f]/;
 
@@ -34,6 +37,10 @@ export function parseDeepLink(raw: string): DeepLink | null {
     return null;
   }
   if (url.protocol !== `${DEEP_LINK_SCHEME}:`) return null;
+  if (url.hostname.toLowerCase() === 'open') {
+    const path = clean(url.searchParams.get('path'), MAX_PATH);
+    return path && isAbsolutePath(path) ? { kind: 'open', path } : null;
+  }
   const project = clean(url.searchParams.get('project'), MAX_PROJECT);
   if (!project) return null;
   switch (url.hostname.toLowerCase()) {
@@ -46,6 +53,16 @@ export function parseDeepLink(raw: string): DeepLink | null {
     default:
       return null;
   }
+}
+
+/** An absolute folder path on macOS/Linux (`/…`) or Windows (`C:\…`, `C:/…`, `\\server\share`). Relative paths are refused: a
+ *  link has no working directory to be relative to. */
+export function isAbsolutePath(path: string): boolean {
+  return path.startsWith('/') || /^[A-Za-z]:[\\/]/.test(path) || path.startsWith('\\\\');
+}
+
+export function buildOpenLink(path: string): string {
+  return `${DEEP_LINK_SCHEME}://open?${new URLSearchParams({ path })}`;
 }
 
 export function buildProjectLink(project: string): string {

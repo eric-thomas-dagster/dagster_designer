@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { buildAssetLink, buildProjectLink, findProjectForLink, parseDeepLink } from './deepLink';
+import { buildAssetLink, buildOpenLink, buildProjectLink, findProjectForLink, isAbsolutePath, parseDeepLink } from './deepLink';
 
 describe('parseDeepLink', () => {
   it('reads a project link', () => {
@@ -65,5 +65,26 @@ describe('findProjectForLink', () => {
   it('reports no match', () => {
     expect(findProjectForLink(projects, 'missing')).toEqual({ project: null, ambiguous: false });
     expect(findProjectForLink([], 'x')).toEqual({ project: null, ambiguous: false });
+  });
+});
+
+describe('open links', () => {
+  it('opens an absolute folder on any platform', () => {
+    expect(parseDeepLink('dagster-designer://open?path=%2FUsers%2Fme%2Fsales')).toEqual({ kind: 'open', path: '/Users/me/sales' });
+    expect(parseDeepLink(buildOpenLink('C:\\Users\\me\\My Sales'))).toEqual({ kind: 'open', path: 'C:\\Users\\me\\My Sales' });
+    expect(parseDeepLink(buildOpenLink('\\\\server\\share\\p'))).toEqual({ kind: 'open', path: '\\\\server\\share\\p' });
+  });
+
+  it('refuses relative, empty, oversized and control-character paths', () => {
+    for (const bad of ['sales', './sales', '..\\sales', 'C:sales', '', '   ', '/a\u0000b', '/' + 'x'.repeat(2000)]) {
+      expect(parseDeepLink(buildOpenLink(bad))).toBeNull();
+    }
+    expect(parseDeepLink('dagster-designer://open')).toBeNull();
+  });
+
+  it('knows absolute paths', () => {
+    expect(isAbsolutePath('/x')).toBe(true);
+    expect(isAbsolutePath('D:/x')).toBe(true);
+    expect(isAbsolutePath('x/y')).toBe(false);
   });
 });

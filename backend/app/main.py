@@ -51,7 +51,8 @@ from fastapi.middleware.cors import CORSMiddleware
 
 from .core.config import settings
 from .services.telemetry_service import log_designer_action, telemetry_uploader
-from .api import components, projects, git, codegen, dagster, files, templates, primitives, dagster_webserver, dbt_adapters, integrations, env_vars, pipelines, templates_registry, dbt_cloud, assets, dependencies, pipeline_templates, genie, alerts, runs, designer_loc, drafts, authored, promotion, preview, app_settings, about, ai_fix, knowledge_base, extraction, migration_import, monitor_site, dagster_plus_auth
+from .api import components, projects, git, codegen, dagster, files, templates, primitives, dagster_webserver, dbt_adapters, integrations, env_vars, pipelines, templates_registry, dbt_cloud, assets, dependencies, pipeline_templates, genie, alerts, runs, designer_loc, drafts, authored, promotion, preview, app_settings, about, ai_fix, knowledge_base, extraction, migration_import, monitor_site, dagster_plus_auth, live
+from .services import project_watcher
 
 # Create FastAPI app
 app = FastAPI(
@@ -69,6 +70,31 @@ app.add_middleware(
 )
 
 # Include routers
+
+
+class _DesignerWritesMiddleware:
+    """Marks a project busy while a request that names it (its id in the URL) runs, plus a short tail, so the live-refresh
+    watcher can tell Designer's own file writes from outside edits (see services/project_watcher.py). GETs don't write."""
+
+    def __init__(self, app):
+        self.app = app
+
+    async def __call__(self, scope, receive, send):
+        if scope.get("type") != "http" or scope.get("method") in ("GET", "HEAD", "OPTIONS"):
+            return await self.app(scope, receive, send)
+        ids = project_watcher.project_ids_in(scope.get("path", ""))
+        if not ids:
+            return await self.app(scope, receive, send)
+        project_watcher.mark_busy(ids)
+        try:
+            await self.app(scope, receive, send)
+        finally:
+            project_watcher.mark_done(ids)
+
+
+app.add_middleware(_DesignerWritesMiddleware)
+
+app.include_router(live.router, prefix=settings.api_prefix)  # Live refresh (file watching) + opening a folder from the OS
 app.include_router(components.router, prefix=settings.api_prefix)
 app.include_router(projects.router, prefix=settings.api_prefix)
 app.include_router(git.router, prefix=settings.api_prefix)

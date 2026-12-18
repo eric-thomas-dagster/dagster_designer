@@ -2,6 +2,7 @@ import { useEffect, useRef } from 'react';
 import { useProjectStore } from '@/hooks/useProject';
 import { onDeepLink } from '@/services/tauri';
 import { findProjectForLink, parseDeepLink } from '@/lib/deepLink';
+import { openProjectFolder } from '@/lib/openFolder';
 import { notify } from './Notifications';
 
 /**
@@ -20,6 +21,10 @@ export function DeepLinkHost({ onOpenAsset }: { onOpenAsset: (nodeId: string) =>
       const link = parseDeepLink(raw);
       if (!link) {
         notify.warning('That link is not a valid Dagster Designer link.');
+        return;
+      }
+      if (link.kind === 'open') {
+        await openProjectFolder(link.path);
         return;
       }
       try {

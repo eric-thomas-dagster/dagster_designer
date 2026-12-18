@@ -264,6 +264,20 @@ export const projectsApi = {
     return response.data;
   },
 
+  /** Which project a folder on disk is: a Designer project ("existing"), Designer's copy of a folder imported earlier
+   *  ("imported"), or a Dagster project Designer doesn't have yet ("importable"). 400 when it isn't a Dagster project. */
+  resolveFolder: async (path: string) => {
+    const response = await api.post<{ status: 'existing' | 'imported' | 'importable'; path: string; project_id?: string; name: string }>(
+      '/projects/resolve-folder',
+      { path },
+    );
+    return response.data;
+  },
+  /** Applies a batch of files changed outside Designer (from the live-refresh stream) to the stored component list. */
+  syncFromDisk: async (id: string, changes: { kind: string; path: string }[]) => {
+    const response = await api.post<{ added: string[]; updated: string[]; removed: string[] }>(`/projects/${id}/sync-from-disk`, { changes });
+    return response.data;
+  },
   /** The project's folder on this machine (404 for a Dagster+ project, which has none). */
   folder: async (id: string) => {
     const response = await api.get<{ path: string }>(`/projects/${id}/folder`);
