@@ -132,3 +132,18 @@ def test_manifest_endpoint_falls_back_to_the_bundled_catalog(bundle, monkeypatch
     assert ob.catalog_status()["source"] == "bundled"
     details = asyncio.run(tr.get_component_details("ab_controls"))
     assert details["readme"] == "# AB controls" and details["schema"]["component_type"].endswith("ABControlsComponent")
+
+
+def test_windows_exe_dir_copies_extensionless_uv(tmp_path):
+    from app.core.uv_binary import _windows_exe_dir
+
+    bundled = tmp_path / "bin"
+    bundled.mkdir()
+    (bundled / "uv").write_bytes(b"uv-binary")
+    (bundled / "uvx").write_bytes(b"uvx-binary")
+    out = _windows_exe_dir(bundled, cache_root=tmp_path / "cache")
+    assert (out / "uv.exe").read_bytes() == b"uv-binary"
+    assert (out / "uvx.exe").read_bytes() == b"uvx-binary"
+    # Already .exe: used as is.
+    (bundled / "uv.exe").write_bytes(b"x")
+    assert _windows_exe_dir(bundled, cache_root=tmp_path / "cache") == bundled

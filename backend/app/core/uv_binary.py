@@ -138,5 +138,37 @@ def env_with_bundled_uv_on_path(base_env: dict[str, str] | None = None) -> dict[
     env = dict(base_env) if base_env is not None else os.environ.copy()
     bundled_dir = _bundled_uv_dir()
     if bundled_dir:
-        env["PATH"] = f"{bundled_dir}{os.pathsep}{env.get('PATH', '')}"
+        path_dir = _windows_exe_dir(bundled_dir) if sys.platform == "win32" else bundled_dir
+        env["PATH"] = f"{path_dir}{os.pathsep}{env.get('PATH', '')}"
     return env
+
+
+def _windows_exe_dir(bundled_dir: Path, cache_root: Path | None = None) -> Path:
+    """A directory holding the bundled uv/uvx as uv.exe/uvx.exe.
+
+    The installer ships them as bin/uv and bin/uvx with no extension, which is
+    fine when we run them by full path but invisible to a third-party tool that
+    runs a bare "uv": Windows resolves that only to uv.exe. So copy them, once
+    per change, to a per-user folder under their .exe names. Falls back to the
+    bundled dir itself if they already have the extension or the copy fails.
+    """
+    if (bundled_dir / "uv.exe").exists() or not (bundled_dir / "uv").exists():
+        return bundled_dir
+    root = cache_root or Path(os.environ.get("LOCALAPPDATA") or Path.home() / "AppData" / "Local")
+    target = root / "dagster-designer" / "uv-bin"
+    try:
+        target.mkdir(parents=True, exist_ok=True)
+        for name in ("uv", "uvx"):
+            src = bundled_dir / name
+            if not src.exists():
+                continue
+            dst = target / f"{name}.exe"
+            st = src.stat()
+            if dst.exists() and dst.stat().st_size == st.st_size and dst.stat().st_mtime >= st.st_mtime:
+                continue
+            tmp = target / f"{name}.exe.tmp{os.getpid()}"
+            shutil.copy2(src, tmp)
+            os.replace(tmp, dst)
+        return target
+    except OSError:
+        return bundled_dir
