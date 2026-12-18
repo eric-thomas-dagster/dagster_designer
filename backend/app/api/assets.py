@@ -5,6 +5,7 @@ import sys
 import json
 import shutil
 import subprocess
+from ..core.console_isolation import isolated_console_kwargs
 import importlib.util
 import time
 from datetime import datetime, timezone
@@ -1268,6 +1269,7 @@ async def preview_asset_data(
                 capture_output=True,
                 text=True,
                 timeout=60,  # 60 second timeout for asset execution
+                **isolated_console_kwargs(),
             )
 
         if result.returncode != 0:

@@ -140,6 +140,18 @@ app.include_router(monitor_site.router, prefix=settings.api_prefix)  # Publish m
 
 
 @app.on_event("startup")
+async def _ignore_stray_console_events():
+    # Windows: a Ctrl+Break/Ctrl+C sent inside a project's process tree once reached this
+    # backend through the shared console and shut uvicorn down. Runs after uvicorn installed
+    # its own handlers, so it replaces them; the desktop app stops the backend by killing it,
+    # not with a console event. No-op elsewhere. See core/console_isolation.py.
+    from .core.console_isolation import ignore_stray_console_events
+    ignored = ignore_stray_console_events()
+    if ignored:
+        print(f"[startup] ignoring stray console events: {', '.join(ignored)}", flush=True)
+
+
+@app.on_event("startup")
 async def _startup_telemetry():
     # Starts the same upload thread dagster-daemon uses, so queued
     # telemetry (ours + any dg dev subprocess's, sharing ~/.dagster/logs/)

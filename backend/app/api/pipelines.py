@@ -8,6 +8,7 @@ from pydantic import BaseModel
 
 from app.core.config import settings
 from app.core.uv_binary import venv_bin_path
+from app.core.console_isolation import isolated_console_kwargs
 from app.services.project_service import project_service
 from app.services.dagster_plus_client import (
     query as dagster_plus_query,
@@ -1054,7 +1055,8 @@ async def _run_job_launch_in_background(project_id: str, project_path: Path, job
                     env=env,
                     capture_output=True,
                     text=True,
-                    timeout=300  # 5 minute timeout
+                    timeout=300,  # 5 minute timeout
+                    **isolated_console_kwargs(),
                 )
 
         result = await _run_launch()

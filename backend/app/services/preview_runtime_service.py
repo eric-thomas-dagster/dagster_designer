@@ -17,6 +17,7 @@ import atexit
 import os
 import socket
 import subprocess
+from ..core.console_isolation import isolated_console_kwargs
 import time
 from pathlib import Path
 from typing import Literal
@@ -186,6 +187,7 @@ def _start_process(state: PreviewState, env_overrides: dict[str, str]) -> None:
         text=True,
         bufsize=1,
         env=env,
+        **isolated_console_kwargs(new_process_group=True),
     )
     state.proc = proc
     state.pid = proc.pid
