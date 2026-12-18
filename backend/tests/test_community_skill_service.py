@@ -48,3 +48,14 @@ def test_planner_guidance_uses_the_installed_skill(tmp_path):
 def test_planner_guidance_is_empty_when_not_installed(tmp_path):
     from app.services.community_skill_service import planner_guidance
     assert planner_guidance(tmp_path) == ""
+
+
+def test_extracts_a_named_migration_skill(tmp_path):
+    data = _tar({
+        "repo-main/skills/dagster-community-components/SKILL.md": b"# main",
+        "repo-main/skills/migrating-ssis-to-dagster/SKILL.md": b"# ssis",
+        "repo-main/skills/migrating-ssis-to-dagster/src/ssis_to_dagster/cli.py": b"x",
+    })
+    assert extract_skill(data, tmp_path, "migrating-ssis-to-dagster") == 2
+    assert (tmp_path / "SKILL.md").read_text() == "# ssis"
+    assert (tmp_path / "src" / "ssis_to_dagster" / "cli.py").exists()

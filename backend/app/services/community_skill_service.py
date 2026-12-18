@@ -15,7 +15,6 @@ import httpx
 
 SKILL_NAME = "dagster-community-components"
 TARBALL = "https://codeload.github.com/eric-thomas-dagster/dagster-community-components-cli/tar.gz/refs/heads/main"
-_PREFIX_PART = ("skills", SKILL_NAME)
 _MAX_FILE_BYTES = 2 * 1024 * 1024
 _MAX_FILES = 200
 
@@ -24,28 +23,30 @@ def skills_root() -> Path:
     return Path.home() / ".claude" / "skills"
 
 
-def skill_dir() -> Path:
-    return skills_root() / SKILL_NAME
+def skill_dir(name: str = SKILL_NAME) -> Path:
+    return skills_root() / name
 
 
-def installed() -> bool:
-    return (skill_dir() / "SKILL.md").is_file()
+def installed(name: str = SKILL_NAME) -> bool:
+    return (skill_dir(name) / "SKILL.md").is_file()
 
 
-def extract_skill(tar_bytes: bytes, dest: Path) -> int:
-    """Write skills/dagster-community-components/** from a repo tarball into `dest`. Returns the file count.
+def extract_skill(tar_bytes: bytes, dest: Path, name: str = SKILL_NAME, max_files: int = _MAX_FILES) -> int:
+    """Write skills/<name>/** from a repo tarball into `dest`. Returns the file count.
 
-    Only regular files under that folder are taken, with every path checked to stay inside `dest`.
+    Only regular files under that folder are taken, with every path checked to stay inside `dest`. The CLI repo holds the
+    dagster-community-components skill and the migrating-*-to-dagster skills side by side, so any of them installs this way.
     """
+    prefix = ("skills", name)
     count = 0
     with tarfile.open(fileobj=io.BytesIO(tar_bytes), mode="r:gz") as tf:
         for m in tf:
             if not m.isfile() or m.size > _MAX_FILE_BYTES:
                 continue
             parts = PurePosixPath(m.name).parts[1:]  # drop the "<repo>-main" top folder
-            if parts[: len(_PREFIX_PART)] != _PREFIX_PART or len(parts) <= len(_PREFIX_PART):
+            if parts[: len(prefix)] != prefix or len(parts) <= len(prefix):
                 continue
-            rel = PurePosixPath(*parts[len(_PREFIX_PART):])
+            rel = PurePosixPath(*parts[len(prefix):])
             if ".." in rel.parts or rel.is_absolute():
                 continue
             target = dest.joinpath(*rel.parts)
@@ -55,30 +56,31 @@ def extract_skill(tar_bytes: bytes, dest: Path) -> int:
                 continue
             target.write_bytes(f.read())
             count += 1
-            if count > _MAX_FILES:
+            if count > max_files:
                 raise RuntimeError("The skill download was unexpectedly large; stopping.")
     return count
 
 
-async def install() -> dict:
+async def install(name: str = SKILL_NAME, max_files: int = _MAX_FILES) -> dict:
     """Download the current skill and put it in ~/.claude/skills, replacing an older copy."""
     try:
-        async with httpx.AsyncClient(follow_redirects=True, timeout=60.0) as client:
+        async with httpx.AsyncClient(follow_redirects=True, timeout=120.0) as client:
             r = await client.get(TARBALL)
             r.raise_for_status()
     except httpx.HTTPError as e:
         raise RuntimeError(f"Couldn't download the skill from GitHub: {e}") from e
 
-    staging = skills_root() / f".{SKILL_NAME}.new"
+    skills_root().mkdir(parents=True, exist_ok=True)
+    staging = skills_root() / f".{name}.new"
     shutil.rmtree(staging, ignore_errors=True)
     try:
-        if extract_skill(r.content, staging) == 0 or not (staging / "SKILL.md").is_file():
+        if extract_skill(r.content, staging, name, max_files) == 0 or not (staging / "SKILL.md").is_file():
             raise RuntimeError("The download didn't contain the skill (its location in the repo may have moved).")
-        shutil.rmtree(skill_dir(), ignore_errors=True)
-        staging.replace(skill_dir())
+        shutil.rmtree(skill_dir(name), ignore_errors=True)
+        staging.replace(skill_dir(name))
     finally:
         shutil.rmtree(staging, ignore_errors=True)
-    return {"installed": True, "path": str(skill_dir())}
+    return {"installed": True, "path": str(skill_dir(name))}
 
 
 GUIDANCE_BUDGET = 9500

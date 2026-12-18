@@ -302,12 +302,17 @@ async def iter_lines(stream, chunk: int = 65536, max_line: int = 16 * 1024 * 102
 
 async def stream_task(
     claude_bin: str, project_dir: Path, mode: Mode, prompt: str, env: dict[str, str],
+    *, cli_args: list[str] | None = None, timeout: float = RUN_TIMEOUT_SECONDS,
 ) -> AsyncIterator[str]:
-    """Yield the CLI's stream-json lines, then a final designer event."""
-    from . import dagster_ai_service
-    prompt = dagster_ai_service.apply_skill_command(prompt, await dagster_ai_service.skill_command(claude_bin))
+    """Yield the CLI's stream-json lines, then a final designer event.
+
+    `cli_args` replaces the mode's own arguments (the migration import builds its own: other tools, other folders)."""
+    if cli_args is None:
+        from . import dagster_ai_service
+        prompt = dagster_ai_service.apply_skill_command(prompt, await dagster_ai_service.skill_command(claude_bin))
+        cli_args = build_cli_args(mode, prompt)
     proc = await asyncio.create_subprocess_exec(
-        claude_bin, *build_cli_args(mode, prompt),
+        claude_bin, *cli_args,
         cwd=str(project_dir), env=env,
         stdin=asyncio.subprocess.DEVNULL,
         stdout=asyncio.subprocess.PIPE, stderr=asyncio.subprocess.PIPE,
@@ -316,7 +321,7 @@ async def stream_task(
     stderr_task = asyncio.create_task(proc.stderr.read())
     timed_out = False
     try:
-        async with asyncio.timeout(RUN_TIMEOUT_SECONDS):
+        async with asyncio.timeout(timeout):
             async for line in iter_lines(proc.stdout):
                 decoded = line.decode(errors="replace").rstrip("\n")
                 if decoded:
