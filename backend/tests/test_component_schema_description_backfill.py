@@ -252,3 +252,61 @@ def test_backfills_structured_destination_credential_fields(isolated_projects_di
         schema = asyncio.run(_get_component_schema_via_dg(project, component_type))
 
     assert schema.schema["properties"]["destination_credentials_url"]["x-dagster-destination-fields"] == xdf
+
+
+def test_backfills_rules_into_nested_object_fields(isolated_projects_dir):
+    """static_site_publish's `protection` is a nested model: `dg` resolves its fields (mode as an enum, signin as
+    another nested model), but the per-mode `x-dagster-visible-when` rules and env-var widgets only live in
+    schema.json -- the backfill has to reach into nested `properties`, at any depth, not just top-level fields."""
+    tmp_path = isolated_projects_dir
+    project, project_dir = _make_project(tmp_path, directory_name="project_site", root_module="site_pkg")
+    component_type = "site_pkg.components.static_site_publish.StaticSitePublishComponent"
+    _write_schema_json(
+        project_dir, "site_pkg", "static_site_publish", component_type,
+        {
+            "protection": {
+                "type": "object",
+                "x-dagster-visible-when": {"field": "target", "values": ["netlify"]},
+                "properties": {
+                    "mode": {"type": "string", "enum": ["password", "signin"]},
+                    "password_env_var": {
+                        "type": "string", "ui:widget": "env_var",
+                        "x-dagster-visible-when": {"field": "mode", "values": ["password"]},
+                    },
+                    "signin": {
+                        "type": "object",
+                        "x-dagster-visible-when": {"field": "mode", "values": ["signin"]},
+                        "properties": {"client_id_env_var": {"type": "string", "ui:widget": "env_var"}},
+                    },
+                },
+            },
+            "function_env": {"type": "object", "additionalProperties": {"type": "string"}},
+        },
+    )
+    fake_result = _fake_dg_result(
+        properties={
+            "protection": {
+                "type": "object",
+                "properties": {
+                    "mode": {"type": "string", "enum": ["password", "signin"]},
+                    "password_env_var": {"type": "string", "default": "SITE_PASSWORD"},
+                    "signin": {"type": "object", "properties": {"client_id_env_var": {"type": "string"}}},
+                },
+            },
+            "function_env": {"type": "object"},
+        },
+        required=[],
+    )
+
+    with patch("app.api.components.subprocess.run", return_value=fake_result):
+        schema = asyncio.run(_get_component_schema_via_dg(project, component_type))
+
+    props = schema.schema["properties"]
+    protection = props["protection"]
+    assert protection["x-dagster-visible-when"] == {"field": "target", "values": ["netlify"]}
+    assert protection["properties"]["password_env_var"]["x-dagster-visible-when"] == {"field": "mode", "values": ["password"]}
+    assert protection["properties"]["password_env_var"]["ui:widget"] == "env_var"
+    signin = protection["properties"]["signin"]
+    assert signin["x-dagster-visible-when"] == {"field": "mode", "values": ["signin"]}
+    assert signin["properties"]["client_id_env_var"]["ui:widget"] == "env_var"
+    assert props["function_env"]["additionalProperties"] == {"type": "string"}

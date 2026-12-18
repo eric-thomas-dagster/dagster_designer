@@ -5,6 +5,7 @@
  */
 
 import { DEFAULT_DESTINATION_RULE, DESTINATION_ENUM } from './ingestionDestinations';
+import { isFieldVisible, type VisibleWhenRule } from './fieldVisibility';
 
 export type FieldSchema = {
   type?: string;
@@ -290,7 +291,7 @@ type Rules = {
   required?: boolean;
   'x-dagster-schema-required'?: boolean;
   'x-dagster-required-unless'?: string[];
-  'x-dagster-visible-when'?: { field: string; values: string[] };
+  'x-dagster-visible-when'?: VisibleWhenRule | VisibleWhenRule[];
 };
 const rulesOf = (f?: FieldSchema) => (f ?? {}) as Rules;
 
@@ -304,9 +305,8 @@ const effective = (props: Record<string, FieldSchema>, attrs: Record<string, unk
 
 /** False when the field declares `x-dagster-visible-when` and its trigger field has another value. */
 export function isVisible(props: Record<string, FieldSchema>, attrs: Record<string, unknown>, name: string): boolean {
-  const rule = rulesOf(props[name])['x-dagster-visible-when'];
-  if (!rule) return true;
-  return rule.values.includes(String(effective(props, attrs, rule.field) ?? ''));
+  // Same rule as the full config form (lists of rules, boolean values, the trigger's default when unset).
+  return isFieldVisible(props[name], attrs, props);
 }
 
 /** Required outright (schema `required` list or the field's own flag), or required unless an alternative is set. */
