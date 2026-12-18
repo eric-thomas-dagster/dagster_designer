@@ -2,6 +2,7 @@
 
 import asyncio
 import subprocess
+from ..core.console_isolation import isolated_console_kwargs
 import psutil
 import socket
 import re
@@ -166,7 +167,8 @@ def _spawn_dev_server(cmd: list[str], cwd: str, env: dict[str, str], log_path: P
         return subprocess.Popen(
             cmd, cwd=cwd, env=env,
             stdin=subprocess.DEVNULL, stdout=log_file, stderr=subprocess.STDOUT,
-            start_new_session=True,
+            start_new_session=True,  # POSIX only; on Windows the next line does the job
+            **isolated_console_kwargs(new_process_group=True),
         )
     finally:
         log_file.close()  # the child holds its own descriptor

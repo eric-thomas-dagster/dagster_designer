@@ -5,6 +5,7 @@ import json
 import re
 import asyncio
 import subprocess
+from ..core.console_isolation import isolated_console_kwargs
 from pathlib import Path
 from typing import Any, Literal
 
@@ -2834,6 +2835,7 @@ async def validate_project(project_id: str):
                 text=True,
                 timeout=180,  # 180 seconds for massive dbt projects
                 env=env,
+                **isolated_console_kwargs(),
             )
             if result.returncode == 0:
                 break
@@ -2947,6 +2949,7 @@ async def validate_project(project_id: str):
                         text=True,
                         timeout=180,
                         env=env,
+                        **isolated_console_kwargs(),
                     )
                     if result.returncode == 0:
                         has_assets = "Assets" in result.stdout and "│" in result.stdout
@@ -3195,7 +3198,8 @@ async def materialize_assets(project_id: str, request: MaterializeRequest):
             env=env,
             capture_output=True,
             text=True,
-            timeout=300  # 5 minute timeout
+            timeout=300,  # 5 minute timeout
+            **isolated_console_kwargs(),
         )
 
         print(f"[materialize] Return code: {result.returncode}")
@@ -5010,6 +5014,7 @@ async def _run_backfill_in_background(project_id: str, project_dir: Path, reques
                 capture_output=True,
                 text=True,
                 timeout=300,  # 5 minute timeout per partition
+                **isolated_console_kwargs(),
             )
             if result.returncode != 0 and "--partition-range" in partition_args and _needs_single_run_policy(result.stderr):
                 # A range is ONE launch only for assets with a single-run backfill policy (this one

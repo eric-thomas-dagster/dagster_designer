@@ -18,6 +18,7 @@ import atexit
 import shutil
 import socket
 import subprocess
+from ..core.console_isolation import isolated_console_kwargs
 import time
 from pathlib import Path
 from typing import Literal
@@ -217,6 +218,7 @@ def _start_process(state: DesignerLocState) -> None:
         stderr=subprocess.STDOUT,
         text=True,
         bufsize=1,
+        **isolated_console_kwargs(new_process_group=True),
     )
     state.proc = proc
     state.pid = proc.pid

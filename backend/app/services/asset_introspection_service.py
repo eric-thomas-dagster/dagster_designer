@@ -5,6 +5,7 @@ import os
 import json
 import shlex
 import subprocess
+from ..core.console_isolation import isolated_console_kwargs
 import sys
 import time
 from pathlib import Path
@@ -474,6 +475,7 @@ class AssetIntrospectionService:
                     text=True,
                     check=True,
                     timeout=180,  # 180 seconds for massive dbt projects
+                    **isolated_console_kwargs(),
                 )
                 print(f"[Asset Introspection] Command completed successfully", flush=True)
             else:
@@ -486,6 +488,7 @@ class AssetIntrospectionService:
                     text=True,
                     check=True,
                     timeout=180,  # 180 seconds for massive dbt projects
+                    **isolated_console_kwargs(),
                 )
                 print(f"[Asset Introspection] Command completed successfully", flush=True)
 
@@ -602,6 +605,7 @@ class AssetIntrospectionService:
                         stderr=asyncio.subprocess.PIPE,
                         cwd=str(work_dir.resolve()),
                         env=run_env,
+                        **isolated_console_kwargs(),
                     )
 
                     # Wait for completion with timeout
