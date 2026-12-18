@@ -6,6 +6,7 @@ import { DbtCloudImportModal } from './DbtCloudImportModal';
 import { MigrationImportModal } from './MigrationImportModal';
 import { ConnectDagsterPlusDialog } from './ConnectDagsterPlusDialog';
 import { GitCommitDialog } from './GitCommitDialog';
+import { PublishMonitorSiteDialog } from './PublishMonitorSiteDialog';
 import { Launchpad } from './Launchpad';
 import { notify, confirmDialog } from './Notifications';
 import { onMenuAction, onBackendReady, isTauri, pickDirectory, getPlatform, revealInFileManager, openInEditor, type EditorId } from '@/services/tauri';
@@ -31,6 +32,7 @@ import {
   HardDrive,
   Workflow,
   ArrowRightLeft,
+  Globe,
 } from 'lucide-react';
 import { dbg } from '@/lib/debug';
 
@@ -72,6 +74,7 @@ export function ProjectManager() {
   const [showProjectMenu, setShowProjectMenu] = useState(false);
   const [showActionsMenu, setShowActionsMenu] = useState(false);
   const [showGitCommitDialog, setShowGitCommitDialog] = useState(false);
+  const [showPublishSite, setShowPublishSite] = useState(false);
   const [isRegeneratingLineage, setIsRegeneratingLineage] = useState(false);
   const [isValidating, setIsValidating] = useState(false);
   const [isDiscoveringComponents, setIsDiscoveringComponents] = useState(false);
@@ -944,6 +947,16 @@ export function ProjectManager() {
                     <GitBranch className="w-4 h-4" />
                     <span>Generate GitHub Actions</span>
                   </button>
+                  <button
+                    onClick={() => {
+                      setShowPublishSite(true);
+                      setShowActionsMenu(false);
+                    }}
+                    className="w-full flex items-center space-x-2 px-4 py-2 text-sm text-gray-700 hover:bg-gray-50"
+                  >
+                    <Globe className="w-4 h-4" />
+                    <span>Publish Monitor Site…</span>
+                  </button>
                   <div className="border-t border-gray-200 my-1" />
                   <button
                     onClick={() => {
@@ -982,6 +995,10 @@ export function ProjectManager() {
           </div>
         )}
       </div>
+
+      {currentProject && (
+        <PublishMonitorSiteDialog open={showPublishSite} onOpenChange={setShowPublishSite} projectId={currentProject.id} />
+      )}
 
       {/* New Project Dialog */}
       {showNewDialog && (

@@ -3970,3 +3970,49 @@ export const ingestionAssistantApi = {
     return response.data;
   },
 };
+
+// ---- Publish monitor site (ingestion_monitor_site / asset_check_monitor_site + static_site_publish) ----
+export interface MonitorSiteTargetField {
+  name: string;
+  label: string;
+  required?: boolean;
+  kind?: 'text' | 'env_var' | 'boolean' | 'select';
+  default?: string | boolean;
+  options?: string[];
+  placeholder?: string;
+  help?: string;
+}
+export interface MonitorSiteOptions {
+  targets: Array<{ id: string; label: string; fields: MonitorSiteTargetField[]; protection: string[] }>;
+  protection_modes: Record<string, { label: string; help: string }>;
+  default_graphql_url: string | null;
+}
+export interface MonitorSiteRequest {
+  site_kind: 'assets' | 'checks';
+  site_name: string;
+  publish_name?: string;
+  group_name?: string;
+  graphql_url: string;
+  token_env_var: string;
+  selection: { keys: string[]; groups: string[]; kinds?: string[]; key_prefixes?: string[] };
+  display: {
+    site_title?: string; tagline?: string; accent?: string; theme?: 'auto' | 'light' | 'dark';
+    lookback_days?: number; refresh_seconds?: number; run_now?: boolean; show_preview_metadata?: boolean; band_sigmas?: number;
+  };
+  target: string;
+  target_config: Record<string, string | boolean>;
+  public_url?: string;
+  protection: {
+    mode: string; password_env_var?: string; user?: string; allowed_email_domains?: string[]; allowed_emails?: string[];
+    issuer?: string; client_id_env_var?: string; client_secret_env_var?: string; session_secret_env_var?: string;
+    azure_tenant_id?: string; managed_by?: string;
+  };
+}
+export const monitorSiteApi = {
+  options: async (projectId: string): Promise<MonitorSiteOptions> =>
+    (await api.get<MonitorSiteOptions>(`/monitor-site/${projectId}/options`)).data,
+  preview: async (projectId: string, req: MonitorSiteRequest): Promise<{ yaml: string }> =>
+    (await api.post<{ yaml: string }>(`/monitor-site/${projectId}/preview`, req)).data,
+  create: async (projectId: string, req: MonitorSiteRequest): Promise<{ components: Array<{ name: string; type: string }>; asset_keys: string[] }> =>
+    (await api.post(`/monitor-site/${projectId}`, req, { timeout: 900_000 })).data,
+};
