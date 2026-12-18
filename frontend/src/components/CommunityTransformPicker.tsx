@@ -127,10 +127,10 @@ export function CommunityTransformPicker({
           <div className="flex-shrink-0 flex items-center justify-between px-4 py-3 border-b border-gray-200">
             <div>
               <Dialog.Title className="text-base font-semibold text-gray-900">
-                Add community transform
+                Add a library transform
               </Dialog.Title>
               <Dialog.Description className="text-xs text-gray-500 mt-0.5">
-                Pick one of 124+ community transformation components. Installs
+                Pick one of 124+ transformation components from Eric's component library. Installs
                 via the CLI and chains onto{' '}
                 <span className="font-mono text-gray-700">{upstreamAssetKey}</span>.
               </Dialog.Description>

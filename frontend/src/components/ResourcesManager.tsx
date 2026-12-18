@@ -184,7 +184,7 @@ export function ResourcesManager({ onOpenFile, onComponentInstalled }: Resources
                   // states (no FINISHED instance vs. installs awaiting
                   // configuration).
                   ? `No configured instances yet — ${pendingCount} install${pendingCount === 1 ? '' : 's'} below ${pendingCount === 1 ? 'is' : 'are'} waiting to be configured.`
-                  : 'None yet — install one from the community catalog below.'}
+                  : 'None yet — install one from Eric's component library below.'}
               </span>
             ) : groupByLocation ? (
               locationOptions.map((loc) => {
@@ -245,7 +245,7 @@ export function ResourcesManager({ onOpenFile, onComponentInstalled }: Resources
         <div className="flex-1 overflow-y-auto min-h-0 bg-white">
           <CommunityAvailableSection
             categories={['io_manager', 'io_managers']}
-            title="Community IO managers"
+            title="IO managers from Eric's component library"
             onInstalled={(componentType) => {
               refetchInstalled();
               onComponentInstalled?.(componentType);
@@ -257,7 +257,7 @@ export function ResourcesManager({ onOpenFile, onComponentInstalled }: Resources
         <div className="flex-1 overflow-y-auto min-h-0 bg-white">
           <CommunityAvailableSection
             categories={['resource', 'resources']}
-            title="Community resources"
+            title="Resources from Eric's component library"
             onInstalled={(componentType) => {
               refetchInstalled();
               onComponentInstalled?.(componentType);
@@ -283,7 +283,7 @@ export function ResourcesManager({ onOpenFile, onComponentInstalled }: Resources
         // the text in the middle of that empty space, which read as "a
         // lot of dead space" rather than a compact note.
         <div className="text-xs text-gray-400 text-center px-6 py-3">
-          Install a resource or IO manager from the community catalog above and configure it there. Need something fully custom? Write it directly in the Code tab.
+          Install a resource or IO manager from Eric's component library above and configure it there. Need something fully custom? Write it directly in the Code tab.
         </div>
       )}
     </div>

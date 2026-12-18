@@ -35,7 +35,7 @@ export function Library({ onComponentInstalled }: LibraryProps = {}) {
         >
           <Blocks className="w-4 h-4" />
           <span>Components</span>
-          <span className="text-xs text-gray-400">896 community templates</span>
+          <span className="text-xs text-gray-400">Templates from Eric's component library</span>
         </button>
         <button
           onClick={() => setTab('integrations')}

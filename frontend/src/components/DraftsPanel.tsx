@@ -133,7 +133,7 @@ export function DraftsPanel({ open, onOpenChange, projectId, refreshKey, onDraft
       // will download the component's source at refresh-state time.
       if ((r.installer_files?.length ?? 0) > 0) {
         bits.push(
-          `Community installer updated (${r.installer_files!.length} file). On merge + refresh-state, the deployment will download the component's source automatically.`,
+          `Component library installer updated (${r.installer_files!.length} file). On merge + refresh-state, the deployment will download the component's source automatically.`,
         );
       }
       notify.success(bits.join(' · '));

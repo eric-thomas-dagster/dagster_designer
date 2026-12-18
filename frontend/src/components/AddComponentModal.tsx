@@ -488,7 +488,7 @@ export function AddComponentModal({
                   <ul className="space-y-0.5 pl-3.5 list-disc marker:text-sky-400">
                     <li><strong>Long-lived deployment</strong> with supported components → Designer forks a fresh <em>branch deployment</em> from it and applies your draft there. Never mutates the source deployment. First boot ~30–90s (image pull), then ~1s per apply.</li>
                     <li><strong>Branch deployment</strong> with supported components → applies directly to that BD (~1s). Any user of the BD sees your in-flight state.</li>
-                    <li><strong>Designer sandbox</strong> → laptop-local <code className="text-[10px]">dg dev</code> with Designer's full catalog (~944 community components + built-ins). Writes real files you can commit. Always available regardless of what any deployment exposes.</li>
+                    <li><strong>Designer sandbox</strong> → laptop-local <code className="text-[10px]">dg dev</code> with Designer's full catalog (~944 components from Eric's component library + built-ins). Writes real files you can commit. Always available regardless of what any deployment exposes.</li>
                   </ul>
                   <p className="text-sky-700/80">"Supported" = a code location that registers app-managed component types (<code className="text-[10px]">isAppManaged: true</code>) via <code className="text-[10px]">get_form_config()</code>. Nothing? Author in the sandbox and promote via PR.</p>
                   <div className="mt-1.5 pt-1.5 border-t border-sky-200/70 text-sky-800">
@@ -531,8 +531,8 @@ export function AddComponentModal({
                 <p className="mt-1 text-[11px] text-gray-500">
                   Authoring always runs in a sandbox — never against the deployment directly, and
                   never with prod credentials. Deployments marked <em>sandbox only</em> just don't
-                  expose customer types you can extend; you can still install from the community
-                  catalog into your sandbox.
+                  expose customer types you can extend; you can still install from Eric's component
+                  library into your sandbox.
                 </p>
               </div>
             )}
@@ -562,7 +562,7 @@ export function AddComponentModal({
                   {locations.filter((l) => l.source === 'dagster_plus').length === 0 && (
                     <p className="mt-1 text-[11px] text-gray-500">
                       No customer code locations in this deployment expose <code>isAppManaged</code> types.
-                      Only branch deployments (or locs configured with the Community Component Installer) support authoring today.
+                      Only branch deployments (or locs configured with the component library installer) support authoring today.
                     </p>
                   )}
                 </>
@@ -684,7 +684,7 @@ export function AddComponentModal({
                             ))}
                             {t.communityId && (
                               <span className="text-[10px] px-1.5 py-0.5 rounded bg-purple-50 text-purple-700 border border-purple-200">
-                                community
+                                library
                               </span>
                             )}
                             {/* Green ✓ badge when this community component

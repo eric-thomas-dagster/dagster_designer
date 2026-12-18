@@ -8,7 +8,7 @@ const INSTALL_COMMAND = 'curl -fsSL https://claude.ai/install.sh | bash';
 
 /**
  * "Use Claude Code instead of an API key". Genie plans much better with it because it works inside the project folder:
- * it reads the real assets and columns, looks components up with the community-components CLI, and says what it assumed.
+ * it reads the real assets and columns, looks components up with the CLI for Eric's component library, and says what it assumed.
  */
 export function ClaudeCodeSettings({
   status,
@@ -66,7 +66,7 @@ export function ClaudeCodeSettings({
 
       <p className="mt-2 text-sm text-gray-700">
         If you have Claude Code installed, Designer can use it to plan. It is <strong>better</strong> than a plain API call because it
-        works inside your project: it reads your real assets and columns, looks components up with the community-components CLI,
+        works inside your project: it reads your real assets and columns, looks components up with the CLI for Eric's component library,
         checks their actual fields, and tells you what it had to assume before anything is added to the graph.
       </p>
       <p className="mt-1.5 text-xs text-gray-500">

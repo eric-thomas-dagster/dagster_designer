@@ -660,14 +660,14 @@ function AboutSection() {
         <h3 className="text-sm font-semibold text-gray-900">Source</h3>
         <Link href={REPO_APP} label="Designer (UI + backend)" />
         <Link href={REPO_DESKTOP} label="Desktop app wrapper" />
-        <Link href={REPO_COMPONENTS} label="Community components" />
+        <Link href={REPO_COMPONENTS} label="Eric's component library" />
         <Link href={COMPONENT_SITE} label="Components registry" />
       </div>
       <div>
         <h3 className="text-sm font-semibold text-gray-900 mb-1">About</h3>
         <p className="text-xs text-gray-600 leading-relaxed">
-          Designer is a personal project by Eric Thomas, built alongside the Dagster Community Components library it
-          draws from. It is not an official Prefect or Dagster product, so treat it as a fast-moving companion to Dagster
+          Designer is a personal project by Eric Thomas, built alongside Eric's component library, which it
+          draws from. It is not an official Dagster product, so treat it as a fast-moving companion to Dagster
           rather than a supported release. Bug reports and ideas are welcome as issues on GitHub.
         </p>
       </div>

@@ -1884,10 +1884,10 @@ export function DataPreviewModal({
                   <Package className="w-4 h-4 text-primary flex-shrink-0" />
                   <div className="flex-1 min-w-0">
                     <div className="text-xs font-semibold text-primary">
-                      Community transform
+                      Library transform
                     </div>
                     <div className="text-[11px] text-gray-500">
-                      Pick from 124+ community components
+                      Pick from 124+ components in Eric's component library
                     </div>
                   </div>
                   <Plus className="w-4 h-4 text-primary/60 group-hover:text-primary flex-shrink-0" />
