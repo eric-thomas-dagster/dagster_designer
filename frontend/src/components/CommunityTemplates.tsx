@@ -1,4 +1,5 @@
 import { useState, useMemo, useRef, useEffect } from 'react';
+import { OfflineCatalogNotice } from './OfflineCatalogNotice';
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
 import { Search, Download, ExternalLink, X, ChevronRight, Package } from 'lucide-react';
 import { List, type RowComponentProps } from 'react-window';
@@ -299,6 +300,8 @@ export function CommunityTemplates({ onComponentInstalled }: CommunityTemplatesP
               : `${filteredComponents.length.toLocaleString()} of ${totalCount.toLocaleString()}`}
           </div>
         </div>
+
+        <OfflineCatalogNotice />
 
         <LibraryVersionBar
           components={manifest?.components}

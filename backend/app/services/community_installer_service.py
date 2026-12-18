@@ -239,5 +239,9 @@ async def resolve_catalog_component_type(catalog_id: str) -> str | None:
             r.raise_for_status()
             return r.json().get("component_type")
     except Exception as e:
+        from ..core import offline_bundle
+        bundled = offline_bundle.snapshot_json(schema_url)
+        if isinstance(bundled, dict) and bundled.get("component_type"):
+            return bundled["component_type"]
         print(f"[community-installer] schema fetch failed for catalog id {catalog_id!r}: {e}")
         return None

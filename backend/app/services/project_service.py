@@ -17,6 +17,7 @@ from typing import Dict, Tuple
 
 from ..core.config import settings
 from ..core.uv_binary import find_uv_binary, env_with_bundled_uv_on_path, venv_bin_path, project_subprocess_env
+from ..core import offline_bundle
 from ..models.project import Project, ProjectCreate, ProjectUpdate
 from ..models.partition import PartitionConfig
 from ..models.freshness import FreshnessPolicy
@@ -128,6 +129,10 @@ class ProjectService:
 
         # Clean up any orphaned files from previous failed attempts
         self._cleanup_orphaned_projects()
+
+        # Desktop app with no package index reachable: create-dagster (and everything after it) installs from the
+        # bundled wheels. A no-op online and outside the desktop app.
+        offline_bundle.refresh_network_mode()
 
         project_id = str(uuid.uuid4())
         print(f"📋 Generated project ID: {project_id}")
@@ -627,6 +632,7 @@ class ProjectService:
 
         # Install dependencies with uv
         print(f"📥 Installing project dependencies with uv...")
+        offline_bundle.refresh_network_mode()
         self._install_dependencies_with_uv(project)
 
         # Write any custom lineage edges as a native post_processing block
@@ -1800,6 +1806,8 @@ class ProjectService:
                 raise Exception(f"create-dagster failed: {result.stderr}")
 
             print(f"Successfully scaffolded project at {project_dir}")
+            if offline_bundle.offline_mode_active():
+                offline_bundle.narrow_requires_python(project_dir)
 
         except subprocess.TimeoutExpired:
             print(f"Timeout running create-dagster")
@@ -2022,6 +2030,7 @@ class ProjectService:
             try:
                 # Run the synchronous install in a thread pool to not block
                 loop = asyncio.get_event_loop()
+                await loop.run_in_executor(None, offline_bundle.refresh_network_mode)
                 output = await loop.run_in_executor(None, self._install_dependencies_with_uv, project)
 
                 # Success!
@@ -2080,6 +2089,10 @@ class ProjectService:
                     log(f"✅ Fixed directory permissions on Windows")
             except Exception as e:
                 log(f"⚠️  Could not fix directory permissions: {e}")
+
+        # A project created offline was limited to the bundled Python; online again, give it back its own range.
+        if not offline_bundle.offline_mode_active() and offline_bundle.restore_requires_python(project_dir):
+            log("ℹ️  Restored the project's requires-python (it was narrowed while creating it offline)")
 
         activated_env_vars = self._ensure_env_file_from_example(project_dir)
         if activated_env_vars:
