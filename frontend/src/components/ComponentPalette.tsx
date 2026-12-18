@@ -378,7 +378,7 @@ export function ComponentPalette({ onComponentClick }: ComponentPaletteProps) {
             {isLoadingManifest && !selectedCategory && !searchActive && (
               <div className="text-xs text-gray-400 px-1 py-1 flex items-center gap-1.5">
                 <Loader2 className="w-3.5 h-3.5 animate-spin" />
-                Loading community catalog…
+                Loading Eric's component library…
               </div>
             )}
 

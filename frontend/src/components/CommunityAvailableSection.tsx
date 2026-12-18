@@ -131,7 +131,7 @@ export function CommunityAvailableSection({
     return (
       <div className="px-4 py-2 text-xs text-gray-500 flex items-center gap-1.5">
         <Loader2 className="w-3.5 h-3.5 animate-spin" />
-        Loading community catalog…
+        Loading Eric's component library…
       </div>
     );
   }
@@ -160,7 +160,7 @@ export function CommunityAvailableSection({
             type="text"
             value={search}
             onChange={(e) => setSearch(e.target.value)}
-            placeholder="Filter community components…"
+            placeholder="Filter library components…"
             className="w-full px-2.5 py-1.5 text-sm border border-gray-200 rounded focus:outline-none focus:ring-2 focus:ring-primary/30 focus:border-primary"
           />
           {/* No max-height/overflow here on purpose -- every caller

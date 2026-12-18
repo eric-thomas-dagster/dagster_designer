@@ -367,7 +367,7 @@ export function MonitorsPanel({ onOpenFile, onOpenRun, openMonitorQuery, onOpenM
                 {monitors.length === 0 && (
                   <>
                     <p className="text-xs text-gray-500 mt-1 max-w-md mx-auto mb-4">
-                      Add native asset checks, community enhanced checks, or dbt tests to protect your assets.
+                      Add native asset checks, enhanced checks from Eric's component library, or dbt tests to protect your assets.
                       We'll pull them all together here.
                     </p>
                     <button

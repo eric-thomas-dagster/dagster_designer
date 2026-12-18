@@ -255,7 +255,7 @@ export function SandboxStatusPill({ projectId, isDagsterPlus, status, onPromoted
                 <div className="mt-2 space-y-2">
                   <p className="text-gray-500">
                     Sandbox components aren't tied to a repo. Pick one, pick where it should
-                    land, and Designer opens a PR — bootstrapping the community-component
+                    land, and Designer opens a PR — bootstrapping the component library
                     installer into that repo first if it's not there yet.
                   </p>
                   {components === null ? (

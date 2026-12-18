@@ -625,14 +625,14 @@ export function PrimitivesManager({
               which requires local write access. Hidden for Dagster+
               cloud projects (read-only). */}
           {!(currentProject as any)?.is_dagster_plus && (
-            <CommunityAvailableSection categories={['jobs', 'job']} title="Community jobs" />
+            <CommunityAvailableSection categories={['jobs', 'job']} title="Jobs from Eric's component library" />
           )}
         </Tabs.Content>
 
         <Tabs.Content value="sensor" className="flex-1 overflow-y-auto">
           {renderPrimitivesList(getMergedPrimitives('sensor'), 'sensor')}
           {!(currentProject as any)?.is_dagster_plus && (
-            <CommunityAvailableSection categories={['sensor', 'sensors']} title="Community sensors" />
+            <CommunityAvailableSection categories={['sensor', 'sensors']} title="Sensors from Eric's component library" />
           )}
         </Tabs.Content>
 
@@ -641,7 +641,7 @@ export function PrimitivesManager({
           {!(currentProject as any)?.is_dagster_plus && (
             <CommunityAvailableSection
               categories={['check', 'checks', 'asset_check', 'asset_checks']}
-              title="Community asset checks"
+              title="Asset checks from Eric's component library"
             />
           )}
         </Tabs.Content>

@@ -1495,7 +1495,7 @@ export function PipelineBuilder() {
                           </optgroup>
 
                           {communitySensors.length > 0 && (
-                            <optgroup label="Installed Community Sensors">
+                            <optgroup label="Installed library sensors">
                               {communitySensors.map((component) => (
                                 <option key={component.id} value={component.id}>
                                   {component.name}

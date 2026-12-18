@@ -635,7 +635,7 @@ ${generateYamlAttributes(communityAssetCheckAttributes, 1)}`;
               className="flex items-center space-x-2 px-4 py-3 text-sm text-gray-600 hover:text-gray-900 border-b-2 border-transparent data-[state=active]:border-blue-600 data-[state=active]:text-blue-600"
             >
               <Users className="w-4 h-4" />
-              <span>Community</span>
+              <span>Component library</span>
             </Tabs.Trigger>
             <Tabs.Trigger
               value="pipelines"
@@ -1450,7 +1450,7 @@ ${generateYamlAttributes(communityAssetCheckAttributes, 1)}`;
                   <option value="webhook">Webhook Sensor</option>
                 </optgroup>
                 {communitySensors.length > 0 && (
-                  <optgroup label="Installed Community Sensors">
+                  <optgroup label="Installed library sensors">
                     {communitySensors.map((component) => (
                       <option key={component.id} value={component.id}>
                         {component.name}
@@ -2140,7 +2140,7 @@ ${generateYamlAttributes(communityAssetCheckAttributes, 1)}`;
                 </optgroup>
 
                 {communityAssetChecks.length > 0 && (
-                  <optgroup label="Community Asset Checks">
+                  <optgroup label="Library asset checks">
                     {communityAssetChecks.map((component) => (
                       <option key={component.id} value={component.id}>
                         {component.name}
