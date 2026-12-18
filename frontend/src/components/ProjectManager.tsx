@@ -1,4 +1,5 @@
 import { useState, useEffect, useRef } from 'react';
+import { OfflineCatalogNotice } from './OfflineCatalogNotice';
 import { useProjectStore } from '@/hooks/useProject';
 import { codegenApi, projectsApi, filesApi, pipelinesApi, partitionsApi, type BackfillRequest, type PartitionInfoResponse } from '@/services/api';
 import { PartitionBackfill } from './PartitionBackfill';
@@ -1034,6 +1035,7 @@ export function ProjectManager() {
             </div>
 
             <div className="space-y-4">
+              <OfflineCatalogNotice variant="project" />
               <div>
                 <label className="block text-sm font-medium text-gray-700 mb-1">
                   Project Name

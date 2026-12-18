@@ -46,6 +46,14 @@ try:
 except Exception as _e:  # pragma: no cover
     print(f"[main] dotenv not available: {_e}")
 
+# Desktop app: let uv find the bundled Python instead of downloading one, and work out up front whether packages have to
+# come from the bundled wheels (no package index reachable) -- see core/offline_bundle.py. No-ops without the bundle.
+from .core import offline_bundle as _offline_bundle
+_offline_bundle.put_bundled_python_on_path()
+if _offline_bundle.bundle_dir():
+    import threading as _threading
+    _threading.Thread(target=_offline_bundle.refresh_network_mode, daemon=True).start()
+
 from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
 

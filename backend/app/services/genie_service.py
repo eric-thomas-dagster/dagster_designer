@@ -288,6 +288,9 @@ async def fetch_manifest() -> dict[str, Any]:
     except httpx.HTTPStatusError as e:
         if cached:
             return cached
+        snapshot = _bundled_manifest()
+        if snapshot:
+            return snapshot
         raise GenieError(
             f"Could not fetch component manifest ({e.response.status_code}). "
             "GitHub may be rate-limiting unauthenticated requests; try again in an hour."
@@ -295,12 +298,25 @@ async def fetch_manifest() -> dict[str, Any]:
     except httpx.HTTPError as e:
         if cached:
             return cached
+        snapshot = _bundled_manifest()
+        if snapshot:
+            return snapshot
         raise GenieError(f"Could not fetch component manifest: {e}") from e
 
     _manifest_cache["data"] = data
     _manifest_cache["fetched_at"] = now
     _save_disk_cache(data)
     return data
+
+
+def _bundled_manifest() -> dict[str, Any] | None:
+    """The catalog that shipped with the desktop app, when GitHub can't be reached and nothing was cached yet. Not put
+    in the cache, so the next call tries GitHub again."""
+    from app.core import offline_bundle
+    snapshot = offline_bundle.snapshot_manifest()
+    if snapshot:
+        offline_bundle.note_catalog_source("bundled")
+    return snapshot
 
 
 async def fetch_claude_md() -> str:
@@ -2763,6 +2779,12 @@ async def _fetch_schema(url: str, client: "httpx.AsyncClient | None" = None) -> 
                 _schema_cache[url] = (now, None)
                 return None
             schema = r.json()
+        except httpx.HTTPError:
+            # Offline: the desktop app's bundled library wheel has every schema.json.
+            from app.core import offline_bundle
+            schema = offline_bundle.snapshot_json(url)
+            _schema_cache[url] = (now, schema)
+            return schema
         except Exception:
             _schema_cache[url] = (now, None)
             return None

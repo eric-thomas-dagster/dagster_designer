@@ -14,6 +14,7 @@ from typing import Any, List, Optional
 from ..services.project_service import project_service
 from ..core.uv_binary import find_uv_binary, env_with_bundled_uv_on_path, project_subprocess_env
 from ..services.genie_service import fetch_manifest
+from ..core import offline_bundle
 
 router = APIRouter(prefix="/templates", tags=["templates"])
 
@@ -969,56 +970,68 @@ async def get_manifest() -> TemplateManifest:
     import time as _time
     if _manifest_cache is not None and (_time.time() - _manifest_cache[0]) < _MANIFEST_CACHE_TTL_SECONDS:
         return _manifest_cache[1]
+    source = "live"
     try:
-        async with httpx.AsyncClient() as client:
-            # No explicit cache-busting headers -- this endpoint now has
-            # its own short TTL cache above, so there's no need to also
-            # defeat GitHub's own CDN caching on every cold fetch.
-            response = await client.get(MANIFEST_URL, timeout=10.0)
-            response.raise_for_status()
-            data = response.json()
+        try:
+            async with httpx.AsyncClient() as client:
+                # No explicit cache-busting headers -- this endpoint now has
+                # its own short TTL cache above, so there's no need to also
+                # defeat GitHub's own CDN caching on every cold fetch.
+                response = await client.get(MANIFEST_URL, timeout=10.0)
+                response.raise_for_status()
+                data = response.json()
+        except httpx.HTTPError:
+            # GitHub unreachable: the desktop app ships the catalog that matches its bundled library wheel. Cached only
+            # briefly (see below), so the live catalog comes back soon after the network does.
+            data = offline_bundle.snapshot_manifest()
+            if data is None:
+                raise
+            source = "bundled"
 
-            # Components that shouldn't be surfaced in the UI.
-            # dependency_graph is an internal fallback we use to persist manual
-            # graph edges — users should use each component's own upstream fields
-            # (upstream_asset_keys, left_asset_key, etc.) instead.
-            HIDDEN_IDS = {"dependency_graph"}
+        # Components that shouldn't be surfaced in the UI.
+        # dependency_graph is an internal fallback we use to persist manual
+        # graph edges — users should use each component's own upstream fields
+        # (upstream_asset_keys, left_asset_key, etc.) instead.
+        HIDDEN_IDS = {"dependency_graph"}
 
-            # Validate components individually to gracefully handle invalid entries
-            valid_components = []
-            invalid_components = []
+        # Validate components individually to gracefully handle invalid entries
+        valid_components = []
+        invalid_components = []
 
-            for component_data in data.get('components', []):
-                if component_data.get('id') in HIDDEN_IDS:
-                    continue
-                try:
-                    # Validate individual component
-                    component = ComponentTemplate(**component_data)
-                    valid_components.append(component)
-                except Exception as e:
-                    # Log warning but don't fail entire manifest
-                    component_id = component_data.get('id', 'unknown')
-                    print(f"[WARNING] Invalid component '{component_id}' in manifest: {str(e)}")
-                    invalid_components.append({
-                        'id': component_id,
-                        'error': str(e)
-                    })
+        for component_data in data.get('components', []):
+            if component_data.get('id') in HIDDEN_IDS:
+                continue
+            try:
+                # Validate individual component
+                component = ComponentTemplate(**component_data)
+                valid_components.append(component)
+            except Exception as e:
+                # Log warning but don't fail entire manifest
+                component_id = component_data.get('id', 'unknown')
+                print(f"[WARNING] Invalid component '{component_id}' in manifest: {str(e)}")
+                invalid_components.append({
+                    'id': component_id,
+                    'error': str(e)
+                })
 
-            # Log summary if any components were invalid
-            if invalid_components:
-                print(f"[WARNING] Filtered out {len(invalid_components)} invalid components from manifest:")
-                for invalid in invalid_components:
-                    print(f"  - {invalid['id']}: {invalid['error']}")
+        # Log summary if any components were invalid
+        if invalid_components:
+            print(f"[WARNING] Filtered out {len(invalid_components)} invalid components from manifest:")
+            for invalid in invalid_components:
+                print(f"  - {invalid['id']}: {invalid['error']}")
 
-            # Return manifest with only valid components
-            manifest = TemplateManifest(
-                version=data.get('version', '1.0.0'),
-                repository=data.get('repository', ''),
-                last_updated=data.get('last_updated', ''),
-                components=valid_components
-            )
-            _manifest_cache = (_time.time(), manifest)
-            return manifest
+        # Return manifest with only valid components
+        manifest = TemplateManifest(
+            version=data.get('version', '1.0.0'),
+            repository=data.get('repository', ''),
+            last_updated=data.get('last_updated', ''),
+            components=valid_components
+        )
+        # A bundled fallback is kept for a minute instead of five, so the next request tries GitHub again soon.
+        fetched_at = _time.time() if source == "live" else _time.time() - _MANIFEST_CACHE_TTL_SECONDS + 60
+        _manifest_cache = (fetched_at, manifest)
+        offline_bundle.note_catalog_source(source)
+        return manifest
     except httpx.HTTPError as e:
         raise HTTPException(
             status_code=502,
@@ -1029,6 +1042,16 @@ async def get_manifest() -> TemplateManifest:
             status_code=500,
             detail=f"Error processing manifest: {str(e)}"
         )
+
+
+@router.get("/catalog-status")
+async def get_catalog_status():
+    """Where the catalog is coming from right now: "live" (GitHub main) or "bundled" (the snapshot that shipped with the
+    desktop app, used while GitHub can't be reached), plus what was bundled. The UI shows "using bundled catalog from
+    <date>" from it. Polled by the UI, so it also notices the network coming back (the probe is cached for 30s)."""
+    if offline_bundle.bundle_dir():
+        await asyncio.to_thread(offline_bundle.refresh_network_mode)
+    return offline_bundle.catalog_status()
 
 
 @router.get("/component/{component_id}")
@@ -1049,18 +1072,31 @@ async def get_component_details(component_id: str):
 
         # Fetch additional files -- independent URLs, no reason to pay for
         # 3 sequential round trips when they can run concurrently.
-        async with httpx.AsyncClient() as client:
-            readme_response, schema_response, example_response = await asyncio.gather(
-                client.get(component.readme_url, timeout=10.0),
-                client.get(component.schema_url, timeout=10.0),
-                client.get(component.example_url, timeout=10.0),
-            )
+        try:
+            async with httpx.AsyncClient() as client:
+                readme_response, schema_response, example_response = await asyncio.gather(
+                    client.get(component.readme_url, timeout=10.0),
+                    client.get(component.schema_url, timeout=10.0),
+                    client.get(component.example_url, timeout=10.0),
+                )
 
+                return {
+                    "component": component.dict(),
+                    "readme": readme_response.text,
+                    "schema": schema_response.json(),
+                    "example": example_response.text,
+                }
+        except httpx.HTTPError:
+            # Offline: the same files ship inside the bundled library wheel.
+            schema = offline_bundle.snapshot_json(component.schema_url)
+            if schema is None:
+                raise
+            text = lambda url: (offline_bundle.snapshot_file(url) or b"").decode("utf-8", "replace")  # noqa: E731
             return {
                 "component": component.dict(),
-                "readme": readme_response.text,
-                "schema": schema_response.json(),
-                "example": example_response.text,
+                "readme": text(component.readme_url),
+                "schema": schema,
+                "example": text(component.example_url),
             }
 
     except HTTPException:
@@ -1522,6 +1558,9 @@ async def _install_component_via_cli_locked(
     # endpoint, so unrelated work (parsing the written defs.yaml, checking
     # system deps) doesn't needlessly queue behind another install.
     dep_result: dict | None = None
+    # Offline (desktop app, index unreachable): every uv call below installs from the bundled wheels, and the CLI reads
+    # the bundled manifest. A no-op online and outside the desktop app.
+    offline = await asyncio.to_thread(offline_bundle.refresh_network_mode)
     async with _install_lock_for(request.project_id):
         # Before the CLI writes anything: refuse (409) if the project is deliberately pinned to a package version that
         # lacks this component, rather than leave a stub referencing a class that can't load.
@@ -1540,7 +1579,8 @@ async def _install_component_via_cli_locked(
         result = await asyncio.to_thread(_run, False)
         stdout = result.stdout or ""
         stderr = result.stderr or ""
-        if result.returncode != 0 and "Component not found" in (stdout + stderr):
+        # --refresh re-fetches the manifest, which can't work offline: the bundled one is all there is.
+        if result.returncode != 0 and "Component not found" in (stdout + stderr) and not offline:
             print(f"[CLI Install] {component_id} not in cached manifest, retrying with --refresh")
             result = await asyncio.to_thread(_run, True)
             stdout = result.stdout or ""

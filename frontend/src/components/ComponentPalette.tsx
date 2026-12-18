@@ -1,4 +1,5 @@
 import { useMemo, useState } from 'react';
+import { OfflineCatalogNotice } from './OfflineCatalogNotice';
 import { useComponentRegistry } from '@/hooks/useComponentRegistry';
 import { Database, ArrowRight, Download, RefreshCw, Box, Search, Plus, Code, FileText, Play, Clock, Radar, CheckCircle, FileCode, Loader2, Sparkles } from 'lucide-react';
 import { CreatePythonAssetDialog } from './CreatePythonAssetDialog';
@@ -286,6 +287,7 @@ export function ComponentPalette({ onComponentClick }: ComponentPaletteProps) {
         </div>
 
         <LibraryVersionBar compact className="mb-2" components={manifest?.components} />
+        <OfflineCatalogNotice className="mb-2" />
 
         {/* Category filter — chips reflect the categories present in the
              current data (registry + installed), sorted by count desc. */}
