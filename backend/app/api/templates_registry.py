@@ -586,7 +586,7 @@ async def configure_component(
 
         # Validate component configuration against schema
         validated_attributes, validation_errors = validate_component_config(
-            component_dir, raw_attributes, keep_null=request.keep_null
+            component_dir, raw_attributes, keep_null=getattr(request, "keep_null", None) or ()
         )
 
         print(f"[Configure] Validated attributes: {json.dumps(validated_attributes, indent=2)[:500]}")
