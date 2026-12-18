@@ -184,7 +184,7 @@ export function ResourcesManager({ onOpenFile, onComponentInstalled }: Resources
                   // states (no FINISHED instance vs. installs awaiting
                   // configuration).
                   ? `No configured instances yet — ${pendingCount} install${pendingCount === 1 ? '' : 's'} below ${pendingCount === 1 ? 'is' : 'are'} waiting to be configured.`
-                  : 'None yet — install one from Eric's component library below.'}
+                  : "None yet — install one from Eric's component library below."}
               </span>
             ) : groupByLocation ? (
               locationOptions.map((loc) => {
