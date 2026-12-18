@@ -85,13 +85,20 @@ def _handler_for(attempt: LoginAttempt) -> type[BaseHTTPRequestHandler]:
             self.end_headers()
 
         def do_POST(self) -> None:  # noqa: N802
+            # Read the body before any reply: answering early leaves the client mid-send, which Windows turns into a reset.
+            try:
+                length = min(int(self.headers.get("Content-Length") or 0), 64 * 1024)
+                raw = self.rfile.read(length) if length else b""
+            except Exception:
+                raw = None
             if parse.urlparse(self.path).path != "/callback":
                 self._reply(404, {"ok": False, "error": "Page not found"})
                 return
             try:
-                length = int(self.headers.get("Content-Length") or 0)
-                body = json.loads(self.rfile.read(length) or b"{}")
+                body = json.loads(raw or b"{}") if raw is not None else None
             except Exception:
+                body = None
+            if body is None:
                 self._reply(400, {"ok": False, "error": "Invalid body"})
                 return
             if not isinstance(body, dict) or not body.get("nonce") or not secrets.compare_digest(
