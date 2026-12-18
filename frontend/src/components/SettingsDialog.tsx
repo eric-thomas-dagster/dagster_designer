@@ -9,6 +9,7 @@ import { PromotionSettingsModal } from './PromotionSettingsModal';
 import { ClaudeCodeSettings } from './ClaudeCodeSettings';
 import { DetectedLocalModel } from './DetectedLocalModel';
 import { REPO_APP, REPO_DESKTOP } from './HelpHost';
+import { DagsterPlusSignIn } from './DagsterPlusSignIn';
 
 // Lightweight module-level pub-sub, same pattern as Notifications.tsx's
 // toast/confirm queues -- avoids threading "is settings open" state through
@@ -39,11 +40,12 @@ function closeSettingsInternal() {
 
 // Fired after a successful key save so any open "needs an API key" banner
 // can refetch provider status without a full reload.
-type SettingsTab = 'ai' | 'projects' | 'performance' | 'github' | 'about';
+type SettingsTab = 'ai' | 'dagster-plus' | 'projects' | 'performance' | 'github' | 'about';
 // Each section of settings gets its own tab, so the dialog stays one screen tall however many sections it grows.
 // Only the AI tab has a Save button (the others apply as you change them).
 const SETTINGS_TABS: Array<{ id: SettingsTab; label: string; desktopOnly?: boolean }> = [
   { id: 'ai', label: 'AI keys' },
+  { id: 'dagster-plus', label: 'Dagster+' },
   { id: 'projects', label: 'Projects folder', desktopOnly: true },
   { id: 'performance', label: 'Performance' },
   { id: 'github', label: 'GitHub' },
@@ -371,6 +373,15 @@ function SettingsDialog({ onClose }: { onClose: () => void }) {
 
         </>)}
 
+        {tab === 'dagster-plus' && (
+          <div className="space-y-3">
+            <h3 className="text-sm font-semibold text-gray-900">Dagster+ account</h3>
+            <p className="text-xs text-gray-500">
+              Sign in once and use it when you open a Dagster+ project, instead of pasting a user token.
+            </p>
+            <DagsterPlusSignIn />
+          </div>
+        )}
         {tab === 'projects' && isTauri && <ProjectsFolderSection />}
         {tab === 'performance' && <FastLoadingSection />}
         {tab === 'github' && <GitHubSection />}

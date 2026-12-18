@@ -51,7 +51,7 @@ from fastapi.middleware.cors import CORSMiddleware
 
 from .core.config import settings
 from .services.telemetry_service import log_designer_action, telemetry_uploader
-from .api import components, projects, git, codegen, dagster, files, templates, primitives, dagster_webserver, dbt_adapters, integrations, env_vars, pipelines, templates_registry, dbt_cloud, assets, dependencies, pipeline_templates, genie, alerts, runs, designer_loc, drafts, authored, promotion, preview, app_settings, about, ai_fix, knowledge_base, extraction, migration_import, monitor_site
+from .api import components, projects, git, codegen, dagster, files, templates, primitives, dagster_webserver, dbt_adapters, integrations, env_vars, pipelines, templates_registry, dbt_cloud, assets, dependencies, pipeline_templates, genie, alerts, runs, designer_loc, drafts, authored, promotion, preview, app_settings, about, ai_fix, knowledge_base, extraction, migration_import, monitor_site, dagster_plus_auth
 
 # Create FastAPI app
 app = FastAPI(
@@ -99,6 +99,7 @@ app.include_router(promotion.router, prefix=settings.api_prefix)  # New: Promoti
 app.include_router(app_settings.router, prefix=settings.api_prefix)
 app.include_router(about.router, prefix=settings.api_prefix)
 app.include_router(ai_fix.router, prefix=settings.api_prefix)
+app.include_router(dagster_plus_auth.router, prefix=settings.api_prefix)  # Sign in to Dagster+ through the browser
 app.include_router(migration_import.router, prefix=settings.api_prefix)  # File > Import from... (migration skills via Claude Code)
 app.include_router(preview.router, prefix=settings.api_prefix)  # New: Preview (git-backed sandbox worktree for M6)
 app.include_router(monitor_site.router, prefix=settings.api_prefix)  # Publish monitor site dialog
