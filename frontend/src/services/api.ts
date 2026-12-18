@@ -3921,6 +3921,32 @@ export const aboutApi = {
   get: async (): Promise<{ backend_version: string; commit: string | null }> => (await api.get('/about')).data,
 };
 
+// Sign in to Dagster+ through the browser -- see backend/app/api/dagster_plus_auth.py
+export interface DagsterPlusSession {
+  signed_in: boolean;
+  organization?: string | null;
+  region?: string | null;
+  deployments?: string[];
+  error?: string | null;
+}
+
+export const dagsterPlusAuthApi = {
+  start: async (region: 'us' | 'eu'): Promise<{ login_id: string; url: string }> =>
+    (await api.post('/dagster-plus/auth/start', { region })).data,
+  status: async (loginId: string): Promise<{ status: string; organization?: string | null; error?: string | null }> =>
+    (await api.get(`/dagster-plus/auth/login/${encodeURIComponent(loginId)}`)).data,
+  /** Returns the token once, only so the desktop app can put it in the OS keychain. Never display or log it. */
+  finish: async (loginId: string, persist: boolean): Promise<{ organization: string; region: string; token: string }> =>
+    (await api.post(`/dagster-plus/auth/login/${encodeURIComponent(loginId)}/finish`, { persist })).data,
+  cancel: async (loginId: string): Promise<void> => {
+    await api.post(`/dagster-plus/auth/login/${encodeURIComponent(loginId)}/cancel`);
+  },
+  persist: async (): Promise<DagsterPlusSession> => (await api.post('/dagster-plus/auth/persist')).data,
+  session: async (check = false): Promise<DagsterPlusSession> =>
+    (await api.get('/dagster-plus/auth/session', { params: check ? { check: true } : {} })).data,
+  logout: async (): Promise<DagsterPlusSession> => (await api.post('/dagster-plus/auth/logout')).data,
+};
+
 export const appSettingsApi = {
   get: async (): Promise<AppSettings> => (await api.get('/app-settings')).data,
   update: async (changes: Partial<AppSettings>): Promise<AppSettings> =>

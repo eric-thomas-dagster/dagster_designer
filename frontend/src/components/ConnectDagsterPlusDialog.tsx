@@ -1,8 +1,9 @@
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import * as Dialog from '@radix-ui/react-dialog';
 import { X, Cloud, Loader2, CheckCircle2, XCircle, ExternalLink, Info, Eye, EyeOff } from 'lucide-react';
 import { projectsApi } from '@/services/api';
 import { notify } from './Notifications';
+import { DagsterPlusSignIn, useDagsterPlusSession } from './DagsterPlusSignIn';
 
 interface ConnectDagsterPlusDialogProps {
   open: boolean;
@@ -43,6 +44,23 @@ export function ConnectDagsterPlusDialog({ open, onOpenChange, onConnected }: Co
     deployments?: Array<{ deployment_name: string; deployment_type: string | null; deployment_status: string | null }>;
     default_deployment?: string | null;
   } | null>(null);
+  // Signed in through the browser (Settings → Dagster+, or the button below)? Then a blank token means "use that account".
+  const { session } = useDagsterPlusSession();
+  const signedIn = !!session?.signed_in;
+  const useSession = signedIn && !token.trim();
+  const canSubmit = !!org.trim() && (!!token.trim() || useSession);
+  const adoptSession = (s: { organization: string; region: string }) => {
+    setOrg(s.organization);
+    setRegion(s.region === 'eu' ? 'eu' : 'us');
+    setToken('');
+    setTestResult(null);
+  };
+  useEffect(() => {
+    if (open && session?.signed_in && session.organization && !org.trim()) {
+      adoptSession({ organization: session.organization, region: session.region || 'us' });
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [open, session?.signed_in, session?.organization]);
 
   const reset = () => {
     setName(''); setDescription(''); setOrg(''); setRegion('us'); setDeployment(''); setToken('');
@@ -51,8 +69,8 @@ export function ConnectDagsterPlusDialog({ open, onOpenChange, onConnected }: Co
   };
 
   const testConn = async () => {
-    if (!org.trim() || !token.trim()) {
-      notify.error('Enter an org and token before testing.');
+    if (!canSubmit) {
+      notify.error('Sign in to Dagster+, or enter an org and token, before testing.');
       return;
     }
     setTesting(true);
@@ -80,8 +98,8 @@ deployment: deployment.trim(),
   };
 
   const connect = async () => {
-    if (!org.trim() || !token.trim()) {
-      notify.error('Enter an org and token.');
+    if (!canSubmit) {
+      notify.error('Sign in to Dagster+, or enter an org and token.');
       return;
     }
     setConnecting(true);
@@ -133,6 +151,7 @@ deployment: deployment.trim(),
           </div>
 
           <div className="p-5 overflow-y-auto flex-1 space-y-4">
+            <DagsterPlusSignIn compact onSignedIn={adoptSession} />
             <div className="grid grid-cols-2 gap-3">
               <div className="col-span-2">
                 <label className="text-[10px] uppercase tracking-wider text-gray-500 mb-1 block">Display name</label>
@@ -177,7 +196,7 @@ deployment: deployment.trim(),
               </div>
               <div className="col-span-2">
                 <label className="text-[10px] uppercase tracking-wider text-gray-500 mb-1 block">
-                  User token{token && (
+                  User token{signedIn && <span className="ml-1 normal-case tracking-normal text-gray-400">· optional — blank uses your signed-in account</span>}{token && (
                     <span className="ml-1 normal-case tracking-normal text-gray-400">· {token.length} chars</span>
                   )}
                 </label>
@@ -185,7 +204,7 @@ deployment: deployment.trim(),
                   <input
                     type={showToken ? 'text' : 'password'}
                     value={token} onChange={(e) => setToken(e.target.value)}
-                    placeholder="user:hexstring..."
+                    placeholder={useSession ? `using your sign-in (${session?.organization})` : 'user:hexstring...'}
                     autoComplete="off"
                     spellCheck={false}
                     className="w-full pl-3 pr-10 py-2 text-sm font-mono border border-gray-300 rounded focus:outline-none focus:ring-2 focus:ring-blue-500" />
@@ -309,7 +328,7 @@ deployment: deployment.trim(),
           <div className="px-5 py-3 border-t border-gray-200 flex items-center justify-between gap-2">
             <button
               onClick={testConn}
-              disabled={testing || !org.trim() || !token.trim()}
+              disabled={testing || !canSubmit}
               className="inline-flex items-center gap-1.5 px-3 py-1.5 text-sm text-gray-700 border border-gray-300 rounded hover:bg-gray-50 disabled:opacity-50"
             >
               {testing ? <Loader2 className="w-4 h-4 animate-spin" /> : <CheckCircle2 className="w-4 h-4" />}
@@ -319,7 +338,7 @@ deployment: deployment.trim(),
               <button onClick={() => onOpenChange(false)} className="px-3 py-1.5 text-sm text-gray-700 hover:bg-gray-100 rounded">Cancel</button>
               <button
                 onClick={connect}
-                disabled={connecting || !org.trim() || !token.trim()}
+                disabled={connecting || !canSubmit}
                 className="inline-flex items-center gap-1.5 px-4 py-1.5 text-sm font-medium text-white rounded bg-gradient-to-br from-blue-500 to-cyan-500 hover:from-blue-600 hover:to-cyan-600 disabled:opacity-50"
               >
                 {connecting ? <Loader2 className="w-4 h-4 animate-spin" /> : <Cloud className="w-4 h-4" />}

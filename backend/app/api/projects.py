@@ -234,7 +234,7 @@ class ConnectDagsterPlusRequest(BaseModel):
     description: str | None = None
     org: str                           # subdomain (e.g. 'acme' or 'acme.dagster.plus')
     deployment: str = "prod"           # deployment name — usually 'prod'
-    token: str                         # Dagster+ user token (read scope is enough)
+    token: str = ""                    # Dagster+ user token (read scope is enough); blank = the signed-in account's
     location: str | None = None        # optional code-location filter
     region: str = "us"                 # 'us' or 'eu' -- picked once, up front, at connect time
 
@@ -280,6 +280,10 @@ async def test_dagster_plus_connection(request: ConnectDagsterPlusRequest):
     from ..services.dagster_plus_client import (
         query, DagsterPlusError, PING_QUERY, DEPLOYMENTS_QUERY, probe_default_deployment,
     )
+    try:
+        request = _with_signed_in_token(request)
+    except HTTPException as e:
+        return TestDagsterPlusResponse(ok=False, detail=str(e.detail))
     try:
         data = await query(request.org, request.deployment, request.token, PING_QUERY, region=request.region)
     except DagsterPlusError as e:
@@ -327,6 +331,19 @@ async def test_dagster_plus_connection(request: ConnectDagsterPlusRequest):
     )
 
 
+def _with_signed_in_token(request: ConnectDagsterPlusRequest) -> ConnectDagsterPlusRequest:
+    """A blank token means "use the account signed in through the browser" (Settings / Sign in to Dagster+)."""
+    if (request.token or "").strip():
+        return request
+    from .dagster_plus_auth import signed_in_account
+
+    account = signed_in_account()
+    if not account:
+        raise HTTPException(status_code=400, detail="Sign in to Dagster+ or paste a user token.")
+    org = request.org.strip() or account["organization"]
+    return request.model_copy(update={"token": account["token"], "org": org, "region": request.region or account["region"]})
+
+
 def _safe(s: str) -> str:
     """Best-effort ASCII sanitization for messages that flow through
     HTTP headers or ASCII-only encoders. Preserves human-readable
@@ -352,6 +369,7 @@ async def connect_dagster_plus(request: ConnectDagsterPlusRequest):
     the new project."""
     from ..services.dagster_plus_client import query, DagsterPlusError, PING_QUERY, probe_default_deployment
 
+    request = _with_signed_in_token(request)
     # Verify the token round-trips before we persist anything.
     try:
         await query(request.org, request.deployment, request.token, PING_QUERY, region=request.region)
