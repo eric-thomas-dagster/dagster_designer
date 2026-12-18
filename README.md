@@ -6,15 +6,25 @@ A visual pipeline designer for Dagster with drag-and-drop component editing, ins
 
 ## Download
 
-The desktop app (macOS + Windows) is built automatically from the latest commit on every push -- grab the most recent installer from the [**latest release**](https://github.com/eric-thomas-dagster/dagster-designer-desktop/releases/latest). Each build has its own version (`v0.1.<build>`) with release notes listing what changed, and older builds stay downloadable on the releases page. `latest` always points at the newest one, so expect it to move fast.
+The desktop app (macOS on Apple Silicon, Windows, and Linux `.AppImage`/`.deb`) is built automatically from the latest commit on every push -- grab the most recent installer from the [**latest release**](https://github.com/eric-thomas-dagster/dagster-designer-desktop/releases/latest). Each build has its own version (`v0.1.<build>`) with release notes listing what changed, and older builds stay downloadable on the releases page. `latest` always points at the newest one, so expect it to move fast.
 
 Unsigned for now, so the OS will warn on first launch:
-- **macOS**: right-click the app → Open (instead of double-clicking) to bypass Gatekeeper the first time.
+- **macOS**: open it once, then go to System Settings → Privacy & Security and click "Open Anyway" (on older macOS, right-click the app → Open).
 - **Windows**: click "More info" → "Run anyway" on the SmartScreen prompt.
+
+The desktop app works on first launch with no network: it bundles Python, the backend's dependencies, the wheels a new project needs, and a snapshot of the component catalog.
 
 Prefer to build from source instead? See [the desktop shell's own repo](https://github.com/eric-thomas-dagster/dagster-designer-desktop) and the sections below for running the backend/frontend directly.
 
 ## Features
+
+### ✨ New
+- **Eric's component library, version-aware**: the catalog and palette show the project's installed library version against the latest release, flag components that need an upgrade, offer a one-click Upgrade, and list what's new in each release.
+- **Smarter config forms**: fields appear only when they apply (for example, only the chosen hosting target's settings), using the library's `x-dagster-visible-when` schema rule; nested settings such as a site's `protection` get real fields instead of raw JSON.
+- **Import from another tool**: Project ▸ Import from… converts an Airflow, Azure Data Factory, SSIS, Synapse/Fabric, Control-M, Redwood RunMyJobs, Alteryx, SnapLogic, StreamSets or dbt Cloud export into a Dagster project, using the library's migration skills through Claude Code.
+- **Publish monitor site**: a guided dialog (Monitors ▸ Publish site, or Actions ▸ Publish Monitor Site…) that writes a monitoring site for chosen assets or checks plus its host (Vercel, Netlify, Cloudflare Pages, AWS Lambda, Azure Static Web Apps or Cloud Run) and sign-in protection, wired together.
+- **Sign in to Dagster+**: browser sign-in (US or EU) from Settings ▸ Dagster+ or the Open Dagster+ Project dialog, the same flow as `dg plus login`; no token pasting.
+- **Live refresh**: edits made outside Designer (Claude Code, an editor, `git pull`) show up in the graph and forms automatically.
 
 ### 🎨 Visual Design & Editing
 - **Drag-and-Drop Graph Editor**: Visual pipeline designer powered by React Flow
