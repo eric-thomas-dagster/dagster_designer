@@ -24,6 +24,7 @@ from ..services.project_service import project_service
 from ..services.asset_introspection_service import asset_introspection_service
 from ..services.git_service import git_service
 from ..services import promotion_config
+from ..services.dagster_plus_token import project_token as project_dagster_plus_token, token_to_store
 
 router = APIRouter(prefix="/projects", tags=["projects"])
 
@@ -405,7 +406,8 @@ async def connect_dagster_plus(request: ConnectDagsterPlusRequest):
     project.dagster_plus_org = request.org.strip()
     project.dagster_plus_region = (request.region or "us").strip().lower()
     project.dagster_plus_deployment = deployment
-    project.dagster_plus_token = request.token
+    # The signed-in account's token stays in the environment (the OS keychain on the desktop), not in the project file.
+    project.dagster_plus_token = token_to_store(project.dagster_plus_org, request.token)
     project.dagster_plus_location = (request.location or "").strip() or None
     project_service._save_project(project)
     return _strip_token(project)
@@ -449,7 +451,7 @@ async def update_dagster_plus_token(project_id: str, request: UpdateDagsterPlusT
     except DagsterPlusError as e:
         raise HTTPException(status_code=400, detail=f"Couldn't connect to Dagster+ with this token: {e}")
 
-    project.dagster_plus_token = token
+    project.dagster_plus_token = token_to_store(project.dagster_plus_org, token)
     project_service._save_project(project)
     return _strip_token(project)
 
@@ -481,7 +483,7 @@ async def get_dagster_plus_assets(project_id: str):
         data = await query(
             project.dagster_plus_org or "",
             project.dagster_plus_deployment or "",
-            project.dagster_plus_token or "",
+            project_dagster_plus_token(project),
             ASSETS_QUERY,
             region=project.dagster_plus_region,
         )
@@ -527,7 +529,7 @@ async def get_dagster_plus_asset_checks(project_id: str):
         data = await query(
             project.dagster_plus_org or "",
             project.dagster_plus_deployment or "",
-            project.dagster_plus_token or "",
+            project_dagster_plus_token(project),
             ASSET_CHECKS_QUERY,
             region=project.dagster_plus_region,
         )
@@ -587,7 +589,7 @@ async def list_dagster_plus_deployments(project_id: str):
         data = await query(
             project.dagster_plus_org or "",
             "",  # org-level endpoint
-            project.dagster_plus_token or "",
+            project_dagster_plus_token(project),
             DEPLOYMENTS_QUERY,
             region=project.dagster_plus_region,
         )
@@ -616,7 +618,7 @@ async def list_dagster_plus_deployments(project_id: str):
     default_deployment: str | None = None
     try:
         default_deployment = await probe_default_deployment(
-            project.dagster_plus_org or "", project.dagster_plus_token or "", region=project.dagster_plus_region,
+            project.dagster_plus_org or "", project_dagster_plus_token(project), region=project.dagster_plus_region,
         )
     except Exception as e:
         # Non-fatal -- the picker just won't show a "default" badge.
@@ -648,7 +650,7 @@ async def switch_dagster_plus_deployment(project_id: str, request: SwitchDeploym
             # deployment name now.
             from ..services.dagster_plus_client import probe_default_deployment
             deployment = await probe_default_deployment(
-                project.dagster_plus_org or "", project.dagster_plus_token or "", region=project.dagster_plus_region
+                project.dagster_plus_org or "", project_dagster_plus_token(project), region=project.dagster_plus_region
             )
         project.dagster_plus_deployment = deployment
         project_service._save_project(project)
@@ -684,7 +686,7 @@ async def get_dagster_plus_runs(project_id: str, limit: int = 25):
         data = await query(
             project.dagster_plus_org or "",
             project.dagster_plus_deployment or "",
-            project.dagster_plus_token or "",
+            project_dagster_plus_token(project),
             RUNS_QUERY,
             variables={"limit": max(1, min(limit, 100))},
             region=project.dagster_plus_region,
@@ -1058,7 +1060,7 @@ async def _run_dagster_graphql(project: Project, query_str: str, variables: dict
             return await dp_query(
                 project.dagster_plus_org or "",
                 project.dagster_plus_deployment or "",
-                project.dagster_plus_token or "",
+                project_dagster_plus_token(project),
                 query_str,
                 variables=variables,
                 region=project.dagster_plus_region,
@@ -1135,7 +1137,7 @@ async def _hydrate_cloud_graph(project: Project, force: bool = False) -> None:
 
     org = project.dagster_plus_org or ""
     dep = project.dagster_plus_deployment or ""
-    tok = project.dagster_plus_token or ""
+    tok = project_dagster_plus_token(project)
     reg = project.dagster_plus_region
     if not org or not tok:
         return
@@ -4081,7 +4083,7 @@ async def get_asset_partition_status(project_id: str, asset_key: str):
         try:
             data = await dp_query(
                 project.dagster_plus_org or "", project.dagster_plus_deployment or "",
-                project.dagster_plus_token or "", ASSET_PARTITION_STATUS_QUERY,
+                project_dagster_plus_token(project), ASSET_PARTITION_STATUS_QUERY,
                 variables={"assetKey": {"path": path}}, region=project.dagster_plus_region,
             )
         except DagsterPlusError as e:
@@ -4133,7 +4135,7 @@ async def _resolve_asset_job_selector_cloud(project: Project, path: list[str]) -
     # the partition arg is required by the query shape but unused here.
     data = await dp_query(
         project.dagster_plus_org or "", project.dagster_plus_deployment or "",
-        project.dagster_plus_token or "", ASSET_PARTITION_DETAIL_QUERY,
+        project_dagster_plus_token(project), ASSET_PARTITION_DETAIL_QUERY,
         variables={"assetKey": {"path": path}, "partition": "__unused__"},
         region=project.dagster_plus_region,
     )
@@ -4171,7 +4173,7 @@ async def get_asset_partition_detail(project_id: str, asset_key: str, partition:
         try:
             data = await dp_query(
                 project.dagster_plus_org or "", project.dagster_plus_deployment or "",
-                project.dagster_plus_token or "", ASSET_PARTITION_DETAIL_QUERY,
+                project_dagster_plus_token(project), ASSET_PARTITION_DETAIL_QUERY,
                 variables=variables, region=project.dagster_plus_region,
             )
         except DagsterPlusError as e:
@@ -4246,7 +4248,7 @@ async def materialize_asset_partition(project_id: str, asset_key: str, partition
     try:
         data = await dp_query(
             project.dagster_plus_org or "", project.dagster_plus_deployment or "",
-            project.dagster_plus_token or "", LAUNCH_PARTITION_RUN_MUTATION,
+            project_dagster_plus_token(project), LAUNCH_PARTITION_RUN_MUTATION,
             variables={"executionParams": execution_params}, region=project.dagster_plus_region,
         )
     except DagsterPlusError as e:
@@ -7981,14 +7983,14 @@ async def _call_llm_with_mcp(
     Returns (answer, tool_names_used) -- the caller can surface which
     tools were consulted so users see when the assistant looked something
     up live vs. answered from the page's own context."""
-    if not getattr(project, "is_dagster_plus", False) or not project.dagster_plus_org or not project.dagster_plus_token:
+    if not getattr(project, "is_dagster_plus", False) or not project.dagster_plus_org or not project_dagster_plus_token(project):
         return await _call_llm(system_prompt, user_prompt, prior_turns), []
 
     from ..services.dagster_plus_mcp import DagsterPlusMcpSession, DagsterPlusMcpError
 
     try:
         async with DagsterPlusMcpSession(
-            project.dagster_plus_org, project.dagster_plus_token, project.dagster_plus_region,
+            project.dagster_plus_org, project_dagster_plus_token(project), project.dagster_plus_region,
         ) as mcp:
             tools = await mcp.list_tools()
             # Tool schemas require a `deployment_name` argument the model

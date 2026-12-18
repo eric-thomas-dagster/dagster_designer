@@ -108,6 +108,7 @@ export function PublishMonitorSiteDialog({ open, onOpenChange, projectId, onCrea
   const [runNow, setRunNow] = useState(true);
   const [showPreviews, setShowPreviews] = useState(false);
   const [bandSigmas, setBandSigmas] = useState('3');
+  const [bandOn, setBandOn] = useState(true);
 
   // Host
   const [target, setTarget] = useState('vercel');
@@ -186,7 +187,7 @@ export function PublishMonitorSiteDialog({ open, onOpenChange, projectId, onCrea
       display: {
         site_title: siteTitle || undefined, tagline: tagline || undefined, accent: accent || undefined, theme,
         lookback_days: num(lookbackDays), refresh_seconds: num(refreshSeconds), run_now: runNow,
-        show_preview_metadata: showPreviews, band_sigmas: num(bandSigmas),
+        show_preview_metadata: showPreviews, band_sigmas: bandOn ? num(bandSigmas) : undefined, band_off: !bandOn,
       },
       target,
       target_config: cfg,
@@ -410,12 +411,15 @@ export function PublishMonitorSiteDialog({ open, onOpenChange, projectId, onCrea
                     </label>
                     <TextField label="Lookback (days)" value={lookbackDays} onChange={setLookbackDays} />
                     <TextField label="Refresh every (s, 0 = never)" value={refreshSeconds} onChange={setRefreshSeconds} />
-                    <TextField label={siteKind === 'assets' ? 'Row-count band width (σ)' : 'Value band width (σ)'} value={bandSigmas} onChange={setBandSigmas}
-                      help="Counts outside the band are flagged." />
+                    {bandOn && (
+                      <TextField label={siteKind === 'assets' ? 'Row-count band width (σ)' : 'Value band width (σ)'} value={bandSigmas} onChange={setBandSigmas}
+                        help="Counts outside the band are flagged." />
+                    )}
                   </div>
                   <div className="flex gap-5 mt-3 text-sm text-gray-700">
                     <label className="flex items-center gap-2"><input type="checkbox" checked={runNow} onChange={(e) => setRunNow(e.target.checked)} /> Run now buttons</label>
                     <label className="flex items-center gap-2"><input type="checkbox" checked={showPreviews} onChange={(e) => setShowPreviews(e.target.checked)} /> Show data previews</label>
+                    <label className="flex items-center gap-2"><input type="checkbox" checked={bandOn} onChange={(e) => setBandOn(e.target.checked)} /> Expected band</label>
                   </div>
                 </div>
               </>

@@ -303,14 +303,20 @@ class InstallComponentRequest(BaseModel):
     # Set by the UI after the user agrees to upgrade a deliberately pinned dagster-community-components so a component
     # newer than the pin can be used (without it, such an install is refused with a 409 -- see ensure_package_provides).
     upgrade_package: bool = False
+    # Fields whose null is a deliberate choice and must be written as `field: null` rather than dropped (the save step
+    # otherwise drops None so the component's default applies). Only honoured for fields whose schema type allows
+    # null, e.g. the monitor sites' `expected_band: null` = no band, where leaving it out would mean the default band.
+    keep_null: List[str] = []
 
 
-def validate_component_config(component_dir: Path, attributes: dict) -> tuple[dict, list[str]]:
+def validate_component_config(component_dir: Path, attributes: dict, keep_null=()) -> tuple[dict, list[str]]:
     """Validate component configuration against its schema.
 
     Args:
         component_dir: Path to the component directory containing schema.json
         attributes: Dictionary of attribute values to validate
+        keep_null: Field names whose None is intentional: written as null when the schema allows null for that
+            field, instead of being dropped like other empty values.
 
     Returns:
         Tuple of (cleaned_attributes, validation_errors)
@@ -359,6 +365,11 @@ def validate_component_config(component_dir: Path, attributes: dict) -> tuple[di
             # Check if field is required
             if key in required_fields:
                 validation_errors.append(f"Required field '{key}' cannot be None")
+                continue
+
+            # A deliberate null (e.g. expected_band: null = band off) on a field that accepts null is kept.
+            if key in keep_null and _schema_allows_null(prop):
+                cleaned_attributes[key] = None
                 continue
 
             # For optional fields, check if there's a default
@@ -454,6 +465,14 @@ def validate_component_config(component_dir: Path, attributes: dict) -> tuple[di
         print(f"[Validation] Cleaned attribute keys: {list(cleaned_attributes.keys())}")
 
     return cleaned_attributes, validation_errors
+
+
+def _schema_allows_null(prop: dict) -> bool:
+    """True when a JSON-schema property accepts null (type list with "null", type "null", or an anyOf/oneOf branch)."""
+    t = prop.get('type')
+    if t == 'null' or (isinstance(t, list) and 'null' in t):
+        return True
+    return any(isinstance(b, dict) and _schema_allows_null(b) for b in (prop.get('anyOf') or []) + (prop.get('oneOf') or []))
 
 
 @router.get("/check-instance/{project_id}/{component_id}/{instance_name}")
@@ -567,7 +586,7 @@ async def configure_component(
 
         # Validate component configuration against schema
         validated_attributes, validation_errors = validate_component_config(
-            component_dir, raw_attributes
+            component_dir, raw_attributes, keep_null=getattr(request, "keep_null", None) or ()
         )
 
         print(f"[Configure] Validated attributes: {json.dumps(validated_attributes, indent=2)[:500]}")
@@ -819,6 +838,15 @@ async def get_library_version(project_id: str, releases: bool = False):
     from ..services.component_dependencies import package_pin
     status["pin"] = package_pin(project_dir)
     return status
+
+
+async def _latest_library_release() -> str | None:
+    """The newest dagster-community-components release (cached; the last one seen when offline), for moving a pin."""
+    from ..services import library_versions as lv
+    try:
+        return ((await lv.pypi_info()) or {}).get("latest")
+    except Exception:
+        return None
 
 
 @router.post("/library-version/{project_id}/upgrade")
@@ -1473,6 +1501,7 @@ async def _install_component_via_cli_locked(
                     _up = await asyncio.to_thread(
                         _ensure_pkg, project_dir, component_id,
                         install_mode=install_mode, allow_pinned_upgrade=request.upgrade_package,
+                        latest=await _latest_library_release() if request.upgrade_package else None,
                     )
                     if _up["blocked"]:
                         raise HTTPException(status_code=409, detail={"code": "component_requires_package_upgrade", "message": _up["blocked"]})
@@ -1569,6 +1598,7 @@ async def _install_component_via_cli_locked(
             up = await asyncio.to_thread(
                 ensure_package_provides, project_dir, component_id,
                 install_mode=install_mode, allow_pinned_upgrade=request.upgrade_package,
+                latest=await _latest_library_release() if request.upgrade_package else None,
             )
             if up["blocked"]:
                 raise HTTPException(status_code=409, detail={"code": "component_requires_package_upgrade", "message": up["blocked"]})

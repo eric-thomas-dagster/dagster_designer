@@ -46,6 +46,7 @@ from ..services.dagster_plus_client import (
     SET_ALERT_POLICY_MUTE_MUTATION,
     DagsterPlusError,
 )
+from ..services.dagster_plus_token import project_token as project_dagster_plus_token
 
 
 router = APIRouter(prefix="/projects", tags=["alerts"])
@@ -719,7 +720,7 @@ def _dagster_plus_creds(project) -> tuple[str, str, str, str]:
     return (
         project.dagster_plus_org or "",
         project.dagster_plus_deployment or "",
-        project.dagster_plus_token or "",
+        project_dagster_plus_token(project),
         project.dagster_plus_region,
     )
 
@@ -1362,7 +1363,7 @@ async def list_custom_metrics(project_id: str):
         data = await dp_query(
             project.dagster_plus_org or "",
             project.dagster_plus_deployment or "",
-            project.dagster_plus_token or "",
+            project_dagster_plus_token(project),
             CUSTOM_METRICS_LIST_QUERY,
         )
     except DagsterPlusError as e:
@@ -1392,7 +1393,7 @@ async def ensure_custom_metric(project_id: str, request: EnsureMetricRequest):
         data = await dp_query(
             project.dagster_plus_org or "",
             project.dagster_plus_deployment or "",
-            project.dagster_plus_token or "",
+            project_dagster_plus_token(project),
             CUSTOM_METRICS_LIST_QUERY,
         )
     except DagsterPlusError as e:
@@ -1410,7 +1411,7 @@ async def ensure_custom_metric(project_id: str, request: EnsureMetricRequest):
         data = await dp_query(
             project.dagster_plus_org or "",
             project.dagster_plus_deployment or "",
-            project.dagster_plus_token or "",
+            project_dagster_plus_token(project),
             CREATE_CUSTOM_METRIC_MUTATION,
             variables={
                 "customMetricInput": {
@@ -1518,7 +1519,7 @@ async def create_metric_threshold_alert(project_id: str, request: MetricThreshol
         data = await dp_query(
             project.dagster_plus_org or "",
             project.dagster_plus_deployment or "",
-            project.dagster_plus_token or "",
+            project_dagster_plus_token(project),
             CREATE_OR_UPDATE_ALERT_POLICY_MUTATION,
             # `document` is a GenericScalar (JSON object), not a
             # serialized string -- pass the dict straight through.

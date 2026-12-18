@@ -26,6 +26,7 @@ import httpx
 import psutil
 
 from ..core.uv_binary import find_uv_binary, venv_bin_path, project_subprocess_env, env_with_bundled_uv_on_path
+from .dagster_plus_token import project_token as project_dagster_plus_token
 
 DESIGNER_LOCS_ROOT = Path.home() / ".dagster-designer" / "designer-locs"
 DESIGNER_LOCS_ROOT.mkdir(parents=True, exist_ok=True)
@@ -763,7 +764,7 @@ async def publish_serverless(project_id: str, location_name: str | None) -> dict
     if not project.is_dagster_plus:
         raise RuntimeError("Direct publish is only meaningful for Dagster+ projects.")
     org = project.dagster_plus_org or ""
-    token = project.dagster_plus_token or ""
+    token = project_dagster_plus_token(project)
     deployment = project.dagster_plus_deployment or ""
     if not org or not token or not deployment:
         raise RuntimeError("Project is missing a Dagster+ org, token, or deployment.")

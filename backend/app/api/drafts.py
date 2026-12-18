@@ -11,6 +11,7 @@ from pydantic import BaseModel
 from ..services import drafts_service
 from ..services import promotion_service
 from ..services.project_service import project_service
+from ..services.dagster_plus_token import project_token as project_dagster_plus_token
 
 
 router = APIRouter(prefix="/projects/{project_id}/drafts", tags=["drafts"])
@@ -108,7 +109,7 @@ async def promote_endpoint(project_id: str, draft_id: str):
     if not project.is_dagster_plus:
         raise HTTPException(status_code=400, detail="Promotion is only meaningful for Dagster+ drafts.")
     org = project.dagster_plus_org or ""
-    token = project.dagster_plus_token or ""
+    token = project_dagster_plus_token(project)
     try:
         result = await promotion_service.promote_draft(project_id, draft, org, token)
     except RuntimeError as e:

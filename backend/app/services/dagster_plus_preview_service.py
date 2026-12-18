@@ -37,6 +37,7 @@ from ..core.config import settings
 from ..models.project import Project
 from .dagster_plus_client import DagsterPlusError, _graphql_url, query as dp_query
 from .drafts_service import Draft
+from .dagster_plus_token import project_token as project_dagster_plus_token
 
 
 # --- persistence -----------------------------------------------------------
@@ -286,7 +287,7 @@ async def _classify_deployment(project: Project, deployment: str) -> dict:
         data = await dp_query(
             project.dagster_plus_org or "",
             deployment,
-            project.dagster_plus_token or "",
+            project_dagster_plus_token(project),
             CURRENT_DEPLOYMENT_QUERY,
         )
     except DagsterPlusError as e:
@@ -307,7 +308,7 @@ async def _location_metadata(project: Project, base_deployment: str, location_na
     data = await dp_query(
         project.dagster_plus_org or "",
         base_deployment,
-        project.dagster_plus_token or "",
+        project_dagster_plus_token(project),
         LOCATIONS_METADATA_QUERY,
     )
     ws = data.get("workspaceOrError") or {}
@@ -423,7 +424,7 @@ async def _create_bd(
         data = await dp_query(
             project.dagster_plus_org or "",
             base_deployment,
-            project.dagster_plus_token or "",
+            project_dagster_plus_token(project),
             CREATE_BD_MUTATION,
             variables,
         )
@@ -464,7 +465,7 @@ async def _add_location_to_bd(
         data = await dp_query(
             project.dagster_plus_org or "",
             bd_name,
-            project.dagster_plus_token or "",
+            project_dagster_plus_token(project),
             ADD_LOCATION_MUTATION,
             {"location": selector},
         )
@@ -496,7 +497,7 @@ async def _wait_for_location(
             data = await dp_query(
                 project.dagster_plus_org or "",
                 bd_name,
-                project.dagster_plus_token or "",
+                project_dagster_plus_token(project),
                 "query { workspaceOrError { ... on Workspace { locationEntries { name loadStatus } } } }",
             )
         except DagsterPlusError:
@@ -527,7 +528,7 @@ async def _refresh_defs_state(project: Project, deployment: str, location_name: 
         data = await dp_query(
             project.dagster_plus_org or "",
             deployment,
-            project.dagster_plus_token or "",
+            project_dagster_plus_token(project),
             REFRESH_DEFS_STATE_MUTATION,
             {"locationName": location_name},
         )
@@ -552,7 +553,7 @@ async def _registered_app_managed_types(
         data = await dp_query(
             project.dagster_plus_org or "",
             deployment,
-            project.dagster_plus_token or "",
+            project_dagster_plus_token(project),
             COMPONENT_TYPES_QUERY,
             {"locationName": location_name},
         )
@@ -603,7 +604,7 @@ async def _find_installer_instance(project: Project, bd_name: str, location_name
         data = await dp_query(
             project.dagster_plus_org or "",
             bd_name,
-            project.dagster_plus_token or "",
+            project_dagster_plus_token(project),
             APP_MANAGED_COMPONENTS_QUERY,
             {"locationName": location_name},
         )
@@ -668,7 +669,7 @@ async def _ensure_installer_lists_community_id(
         r = await dp_query(
             project.dagster_plus_org or "",
             bd_name,
-            project.dagster_plus_token or "",
+            project_dagster_plus_token(project),
             SET_APP_MANAGED_COMPONENT_MUTATION,
             {
                 "locationName": location_name,
@@ -761,7 +762,7 @@ async def _apply_drafts(
             r = await dp_query(
                 project.dagster_plus_org or "",
                 bd_name,
-                project.dagster_plus_token or "",
+                project_dagster_plus_token(project),
                 SET_APP_MANAGED_COMPONENT_MUTATION,
                 {
                     "locationName": location_name,
@@ -980,7 +981,7 @@ async def resolve_defs_yaml_type(
         data = await dp_query(
             project.dagster_plus_org or "",
             query_target,
-            project.dagster_plus_token or "",
+            project_dagster_plus_token(project),
             COMPONENT_TYPES_QUERY,
             {"locationName": location_name},
         )
@@ -1037,7 +1038,7 @@ async def list_installed_community_components(
         data = await dp_query(
             project.dagster_plus_org or "",
             base_deployment,
-            project.dagster_plus_token or "",
+            project_dagster_plus_token(project),
             APP_MANAGED_COMPONENTS_QUERY,
             {"locationName": location_name},
         )
@@ -1118,7 +1119,7 @@ async def check_resources_for_promote(
         data = await dp_query(
             project.dagster_plus_org or "",
             base_deployment,
-            project.dagster_plus_token or "",
+            project_dagster_plus_token(project),
             LOCATION_RESOURCES_QUERY,
             {"locationName": location_name, "repositoryName": "__repository__"},
         )
@@ -1198,7 +1199,7 @@ async def clear_preview_state_for_draft(
         data = await dp_query(
             project.dagster_plus_org or "",
             target_deployment,
-            project.dagster_plus_token or "",
+            project_dagster_plus_token(project),
             DELETE_APP_MANAGED_COMPONENT_MUTATION,
             {"locationName": location_name, "componentId": component_id},
         )
@@ -1239,7 +1240,7 @@ async def teardown_remote_preview(project: Project, base_deployment: str, locati
         await dp_query(
             project.dagster_plus_org or "",
             base_deployment,
-            project.dagster_plus_token or "",
+            project_dagster_plus_token(project),
             DELETE_DEPLOYMENT_MUTATION,
             {"deploymentId": bd_id},
         )

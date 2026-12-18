@@ -19,6 +19,7 @@ from fastapi import APIRouter, HTTPException, Query
 from ..services import designer_loc_service
 from ..services.dagster_plus_client import DagsterPlusError, query as dagster_plus_query
 from ..services.project_service import project_service
+from ..services.dagster_plus_token import project_token as project_dagster_plus_token
 
 
 router = APIRouter(prefix="/projects/{project_id}/authored", tags=["authored"])
@@ -228,7 +229,7 @@ async def deployments(project_id: str):
         data = await dagster_plus_query(
             project.dagster_plus_org or "",
             project.dagster_plus_deployment or "",
-            project.dagster_plus_token or "",
+            project_dagster_plus_token(project),
             DEPLOYMENTS_LIST_QUERY,
         )
     except DagsterPlusError as e:
@@ -285,7 +286,7 @@ async def deployment_support(project_id: str):
         data = await dagster_plus_query(
             project.dagster_plus_org or "",
             project.dagster_plus_deployment or "",
-            project.dagster_plus_token or "",
+            project_dagster_plus_token(project),
             DEPLOYMENTS_LIST_QUERY,
         )
     except DagsterPlusError as e:
@@ -325,7 +326,7 @@ async def _deployment_supports_authoring(project, deployment_name: str) -> bool:
         data = await dagster_plus_query(
             project.dagster_plus_org or "",
             deployment_name,
-            project.dagster_plus_token or "",
+            project_dagster_plus_token(project),
             CODE_LOCATIONS_QUERY,
         )
     except DagsterPlusError:
@@ -385,7 +386,7 @@ async def locations(
             data = await dagster_plus_query(
                 project.dagster_plus_org or "",
                 dep,
-                project.dagster_plus_token or "",
+                project_dagster_plus_token(project),
                 CODE_LOCATIONS_QUERY,
             )
             ws = data.get("workspaceOrError") or {}
@@ -435,7 +436,7 @@ async def _location_has_app_managed_types(project, location_name: str, deploymen
         data = await dagster_plus_query(
             project.dagster_plus_org or "",
             deployment,
-            project.dagster_plus_token or "",
+            project_dagster_plus_token(project),
             CLOUD_COMPONENT_TYPES_QUERY,
             {"locationName": location_name},
         )
@@ -481,7 +482,7 @@ async def component_types(
         data = await dagster_plus_query(
             project.dagster_plus_org or "",
             dep,
-            project.dagster_plus_token or "",
+            project_dagster_plus_token(project),
             CLOUD_COMPONENT_TYPES_QUERY,
             {"locationName": location},
         )
@@ -539,7 +540,7 @@ async def assets(
         data = await dagster_plus_query(
             project.dagster_plus_org or "",
             dep,
-            project.dagster_plus_token or "",
+            project_dagster_plus_token(project),
             ASSET_NODES_QUERY,
         )
     except DagsterPlusError as e:
@@ -584,7 +585,7 @@ async def primitives(
         data = await dagster_plus_query(
             project.dagster_plus_org or "",
             dep,
-            project.dagster_plus_token or "",
+            project_dagster_plus_token(project),
             PRIMITIVES_QUERY,
         )
     except DagsterPlusError as e:
