@@ -201,10 +201,10 @@ import { projectResources, compatibleResources, fieldsReplacedBy } from './inges
 
 describe('saved connections', () => {
   const comps = [
-    { component_type: 'dagster_community_components.SftpResourceComponent', attributes: { resource_key: 'partner_sftp' } },
+    { component_type: 'dagster_community_components.SFTPResourceComponent', attributes: { resource_key: 'partner_sftp' } },
     { component_type: 'dagster_community_components.S3BucketResourceComponent', attributes: { resource_key: 'raw_bucket' } },
     { component_type: 'dagster_community_components.SftpIngestionComponent', attributes: { asset_name: 'x' } },
-    { component_type: 'dagster_community_components.SftpResourceComponent', attributes: { resource_key: 'partner_sftp' } },
+    { component_type: 'dagster_community_components.SFTPResourceComponent', attributes: { resource_key: 'partner_sftp' } },
   ];
   it('lists resource components once each and ignores consumers', () => {
     expect(projectResources(comps).map((r) => r.key)).toEqual(['partner_sftp', 'raw_bucket']);
