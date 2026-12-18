@@ -2,13 +2,14 @@ import { useEffect, useMemo, useState } from 'react';
 import {
   ShieldCheck, TestTube2, Zap, Sparkles, AlertTriangle, CheckCircle2, XCircle,
   Search, Loader2, Clock, X, Play, FileText, ChevronDown, Send, MessageSquare,
-  Lightbulb, ChevronRight,
+  Lightbulb, ChevronRight, Globe,
 } from 'lucide-react';
 import { projectsApi } from '@/services/api';
 import { useProjectStore } from '@/hooks/useProject';
 import { AddMonitorDialog } from './AddMonitorDialog';
 import { MonitorDetailPage } from './MonitorDetailPage';
 import { GenerateMonitorsDialog } from './GenerateMonitorsDialog';
+import { PublishMonitorSiteDialog } from './PublishMonitorSiteDialog';
 import { AutoCoverageModal } from './AssetDetailPage';
 import { assetsApi } from '@/services/api';
 import { notify } from './Notifications';
@@ -86,6 +87,7 @@ export function MonitorsPanel({ onOpenFile, onOpenRun, openMonitorQuery, onOpenM
   const [selected, setSelected] = useState<Monitor | null>(null);
   const [showAddMonitor, setShowAddMonitor] = useState(false);
   const [showGenerate, setShowGenerate] = useState(false);
+  const [showPublishSite, setShowPublishSite] = useState(false);
   const isCloud = !!(currentProject as any)?.is_dagster_plus;
 
   const refresh = async () => {
@@ -186,6 +188,7 @@ export function MonitorsPanel({ onOpenFile, onOpenRun, openMonitorQuery, onOpenM
     { id: 'refresh', label: 'Refresh', accelerator: 'CmdOrCtrl+R', handler: refresh },
     { id: 'generate', label: 'Generate with AI…', handler: () => setShowGenerate(true) },
     { id: 'new', label: 'New Monitor…', accelerator: 'CmdOrCtrl+Shift+N', handler: () => setShowAddMonitor(true) },
+    { id: 'publish-site', label: 'Publish Monitor Site…', handler: () => setShowPublishSite(true) },
   ]);
 
   if (!currentProject) {
@@ -225,6 +228,13 @@ export function MonitorsPanel({ onOpenFile, onOpenRun, openMonitorQuery, onOpenM
           >
             {loading ? <Loader2 className="w-4 h-4 animate-spin" /> : <Zap className="w-4 h-4" />}
             Refresh
+          </button>
+          <button
+            onClick={() => setShowPublishSite(true)}
+            className="flex items-center gap-1.5 px-3 py-1.5 text-sm font-medium text-gray-700 border border-gray-300 rounded-md hover:bg-gray-50"
+            title="Build and host a live monitoring site for these assets"
+          >
+            <Globe className="w-4 h-4" /> Publish site
           </button>
           <button
             onClick={() => setShowGenerate(true)}
@@ -404,6 +414,12 @@ export function MonitorsPanel({ onOpenFile, onOpenRun, openMonitorQuery, onOpenM
         onOpenChange={setShowAddMonitor}
         projectId={currentProject.id}
         onSaved={refresh}
+      />
+
+      <PublishMonitorSiteDialog
+        open={showPublishSite}
+        onOpenChange={setShowPublishSite}
+        projectId={currentProject.id}
       />
 
       {/* Generate with AI */}
