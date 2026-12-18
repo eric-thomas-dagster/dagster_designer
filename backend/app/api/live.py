@@ -1,0 +1,79 @@
+"""Live refresh and opening projects from the OS.
+
+- GET  /projects/{id}/watch           server-sent events: batches of files changed in the project's folder outside Designer.
+- POST /projects/{id}/sync-from-disk  apply such a batch to the stored component list (see services/disk_sync.py).
+- POST /projects/resolve-folder       which project a folder on disk is (see services/open_folder.py).
+"""
+
+from __future__ import annotations
+
+import json
+from pathlib import Path
+
+from fastapi import APIRouter, HTTPException, Request
+from fastapi.responses import StreamingResponse
+from pydantic import BaseModel, Field
+
+from ..core.config import settings
+from ..services import disk_sync, project_watcher
+from ..services.open_folder import resolve_folder
+from ..services.project_service import project_service
+
+router = APIRouter(prefix="/projects", tags=["live"])
+
+
+def _sse(event: str, data) -> str:
+    return f"event: {event}\ndata: {json.dumps(data)}\n\n"
+
+
+@router.get("/{project_id}/watch")
+async def watch_project(project_id: str, request: Request):
+    """Stream outside changes to the project's files. Events: `ready` once watching, `changes` ({"changes": [{kind, path}]}),
+    `unavailable` if the folder can't be watched; a comment line every few seconds keeps the connection alive."""
+    project = project_service.get_project(project_id)
+    if project is None:
+        raise HTTPException(status_code=404, detail="Project not found")
+    if getattr(project, "is_dagster_plus", False):
+        raise HTTPException(status_code=404, detail="A Dagster+ project has no local folder to watch")
+    root = project_service._get_project_dir(project)
+    if not root.is_dir():
+        raise HTTPException(status_code=404, detail="This project has no folder on this machine")
+
+    async def stream():
+        yield _sse("ready", {"path": str(root)})
+        try:
+            async for batch in project_watcher.watch_project(project_id, root, request.is_disconnected):
+                yield ": keep-alive\n\n" if batch is None else _sse("changes", {"changes": batch})
+        except Exception as e:  # e.g. the OS ran out of watches; the page falls back to refreshing on focus
+            yield _sse("unavailable", {"reason": str(e)})
+
+    return StreamingResponse(
+        stream(),
+        media_type="text/event-stream",
+        headers={"Cache-Control": "no-cache", "X-Accel-Buffering": "no"},
+    )
+
+
+class SyncFromDiskRequest(BaseModel):
+    changes: list[dict] = Field(default_factory=list, description="A batch from /watch: [{kind, path}]")
+
+
+@router.post("/{project_id}/sync-from-disk")
+async def sync_from_disk(project_id: str, request: SyncFromDiskRequest):
+    """Add, update or remove the components whose defs.yaml the batch names. Returns what changed."""
+    project, summary = disk_sync.sync_components(project_service, project_id, request.changes)
+    if project is None:
+        raise HTTPException(status_code=404, detail="Project not found")
+    return summary
+
+
+class ResolveFolderRequest(BaseModel):
+    path: str
+
+
+@router.post("/resolve-folder")
+async def resolve_project_folder(request: ResolveFolderRequest):
+    try:
+        return resolve_folder(Path(settings.projects_dir), request.path)
+    except ValueError as e:
+        raise HTTPException(status_code=400, detail=str(e))

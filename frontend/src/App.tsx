@@ -59,6 +59,9 @@ import { dbg } from '@/lib/debug';
 import { lazyComponent } from './lib/lazyComponent';
 import { DropImportOverlay } from './components/DropImportOverlay';
 import { DeepLinkHost } from './components/DeepLinkHost';
+import { LiveRefreshHost } from './components/LiveRefreshHost';
+import { OpenFromOsHost } from './components/OpenFromOsHost';
+import { PROJECT_SYNCED_EVENT, type ProjectSyncedDetail } from './lib/liveRefresh';
 
 // Screens and dialogs load their code the first time they open, which keeps the first load small.
 const ComponentConfigModal = lazyComponent(() => import('./components/ComponentConfigModal'), 'ComponentConfigModal');
@@ -328,6 +331,36 @@ function App() {
   useBackgroundMode();
   const [selectedNodeId, setSelectedNodeId] = useState<string | null>(null);
   const [editingComponent, setEditingComponent] = useState<ComponentInstance | null>(null);
+  // Bumped to remount the open component form with the values now on disk (live refresh, see LiveRefreshHost).
+  const [editingFormVersion, setEditingFormVersion] = useState(0);
+  const editingComponentRef = useRef(editingComponent);
+  editingComponentRef.current = editingComponent;
+  useEffect(() => {
+    const onSynced = (event: Event) => {
+      const { updated, removed } = (event as CustomEvent<ProjectSyncedDetail>).detail;
+      const open = editingComponentRef.current;
+      if (!open) return;
+      if (removed.includes(open.id)) {
+        notify.warning(`"${open.label || open.id}" was deleted outside Designer while its form is open. Saving would add it back.`, 10_000);
+      } else if (updated.includes(open.id)) {
+        notify.info(`"${open.label || open.id}" changed outside Designer while its form is open. Saving keeps what's in the form.`, {
+          durationMs: 15_000,
+          action: {
+            label: 'Load the new values',
+            onClick: () => {
+              const fresh = useProjectStore.getState().currentProject?.components.find((c) => c.id === open.id);
+              if (fresh) {
+                setEditingComponent(fresh);
+                setEditingFormVersion((v) => v + 1);
+              }
+            },
+          },
+        });
+      }
+    };
+    window.addEventListener(PROJECT_SYNCED_EVENT, onSynced);
+    return () => window.removeEventListener(PROJECT_SYNCED_EVENT, onSynced);
+  }, []);
   // Schedules/sensors/jobs opened for editing from the Automations tab have
   // no asset-graph node for handleSaveComponent's usual source-path lookup
   // (component_id -> node.data.source) -- ComponentConfigModal's onSave
@@ -2387,6 +2420,7 @@ function App() {
         />
       ) : (editingComponent || addingComponentType) && currentProject && (
         <ComponentConfigModal
+          key={`${editingComponent?.id ?? 'new'}:${editingFormVersion}`}
           component={editingComponent}
           componentType={addingComponentType || undefined}
           onSave={handleSaveComponent}
@@ -3028,6 +3062,8 @@ function App() {
       <TourHost />
       <DropImportOverlay />
       <DeepLinkHost onOpenAsset={(nodeId) => { setActiveMainTab('assets'); setDetailNodeId(nodeId); }} />
+      <OpenFromOsHost />
+      <LiveRefreshHost />
       <PreferencesHost />
     </div>
   );

@@ -27,6 +27,7 @@ import { notify, confirmDialog } from './Notifications';
 import { useIsDarkMode } from '@/hooks/useIsDarkMode';
 import { useUnsavedChangesStore } from '@/hooks/useUnsavedChanges';
 import { useProjectStore } from '@/hooks/useProject';
+import { FILES_CHANGED_EVENT, openFileImpact, type FilesChangedDetail } from '@/lib/liveRefresh';
 
 interface AssetRefInfo {
   key: string;
@@ -363,6 +364,39 @@ export function CodeEditor({ projectId, fileToOpen, onFileOpened }: CodeEditorPr
     },
   });
 
+  // Live refresh: files changed outside Designer (see LiveRefreshHost). Open files without unsaved edits reload quietly; ones
+  // with unsaved edits keep them, with a warning that saving overwrites the disk's newer version.
+  const openFilesRef = useRef(openFiles);
+  openFilesRef.current = openFiles;
+  const warnedConflicts = useRef(new Set<string>());
+  useEffect(() => {
+    const onChanged = (event: Event) => {
+      const { projectId: changedProject, changes } = (event as CustomEvent<FilesChangedDetail>).detail;
+      if (changedProject !== projectId) return;
+      queryClient.invalidateQueries({ queryKey: ['files', projectId] });
+      const { reload, conflicts, deleted } = openFileImpact(openFilesRef.current, changes);
+      for (const path of reload) {
+        filesApi
+          .read(projectId, path)
+          .then((data) => {
+            if (data.is_binary) return;
+            setOpenFiles((prev) => prev.map((f) => (f.path === path && !f.isDirty ? { ...f, content: data.content || '' } : f)));
+          })
+          .catch(() => {});
+      }
+      for (const path of conflicts) {
+        if (warnedConflicts.current.has(path)) continue;
+        warnedConflicts.current.add(path);
+        notify.warning(`${path} changed on disk while you have unsaved edits here. Saving will overwrite the newer version on disk.`, 10_000);
+      }
+      for (const path of deleted) {
+        notify.warning(`${path} was deleted outside Designer. It's still open here; saving would create it again.`, 8000);
+      }
+    };
+    window.addEventListener(FILES_CHANGED_EVENT, onChanged);
+    return () => window.removeEventListener(FILES_CHANGED_EVENT, onChanged);
+  }, [projectId, queryClient]);
+
   // Write file mutation
   const writeFileMutation = useMutation({
     mutationFn: ({
@@ -376,6 +410,7 @@ export function CodeEditor({ projectId, fileToOpen, onFileOpened }: CodeEditorPr
     }) => filesApi.write(projectId, filePath, content),
     onSuccess: (_, variables) => {
       // Mark file as clean
+      warnedConflicts.current.delete(variables.filePath);
       setOpenFiles((prev) =>
         prev.map((f) => (f.path === variables.filePath ? { ...f, isDirty: false } : f))
       );
