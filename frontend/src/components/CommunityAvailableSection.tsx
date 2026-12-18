@@ -6,6 +6,8 @@ import { notify } from './Notifications';
 import { API_BASE } from '@/services/api';
 import { ComponentIcon } from './ComponentIcon';
 import { installViaCli } from '../lib/installViaCli';
+import { useLibraryVersion } from '../lib/libraryVersion';
+import { LibraryVersionBadge } from './LibraryVersionBar';
 
 interface ManifestComponent {
   id: string;
@@ -46,6 +48,7 @@ export function CommunityAvailableSection({
   const [installingId, setInstallingId] = useState<string | null>(null);
   const [expanded, setExpanded] = useState(true);
   const [search, setSearch] = useState('');
+  const { data: versionStatus } = useLibraryVersion(currentProject?.id);
 
   const { data: manifest, isLoading } = useQuery({
     queryKey: ['community-templates-manifest'],
@@ -75,6 +78,7 @@ export function CommunityAvailableSection({
     mutationFn: async (componentId: string) => {
       if (!currentProject) throw new Error('No project selected');
       setInstallingId(componentId);
+      const componentName = manifest?.components.find((c) => c.id === componentId)?.name;
       const res = await installViaCli(componentId, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
@@ -83,7 +87,7 @@ export function CommunityAvailableSection({
         // onInstalled below hands the caller the component_type so it
         // can open a real configure-and-create step right after.
         body: JSON.stringify({ project_id: currentProject.id, template_only: true }),
-      });
+      }, { versionStatus, componentName });
       const body = await res.json().catch(() => ({} as any));
       if (!res.ok) throw new Error(body.detail || 'Install failed');
       return body as { component_type: string };
@@ -95,6 +99,7 @@ export function CommunityAvailableSection({
         await queryClient.invalidateQueries({ queryKey: ['primitives', currentProject.id] });
         await queryClient.invalidateQueries({ queryKey: ['definitions', currentProject.id] });
         await queryClient.invalidateQueries({ queryKey: ['installed-resources', currentProject.id] });
+        await queryClient.invalidateQueries({ queryKey: ['library-version', currentProject.id] });
         await loadProject(currentProject.id);
       }
       onInstalled?.(data.component_type);
@@ -177,7 +182,10 @@ export function CommunityAvailableSection({
                 >
                   <ComponentIcon icon={comp.icon} title={comp.name} size={16} />
                   <div className="min-w-0 flex-1">
-                    <div className="text-sm text-gray-900 truncate">{comp.name}</div>
+                    <div className="flex items-center gap-1.5 min-w-0">
+                      <span className="text-sm text-gray-900 truncate">{comp.name}</span>
+                      <LibraryVersionBadge status={versionStatus} componentId={comp.id} />
+                    </div>
                     {comp.description && (
                       <div className="text-[11px] text-gray-500 truncate">{comp.description}</div>
                     )}
