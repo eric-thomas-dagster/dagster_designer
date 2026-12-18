@@ -14,7 +14,8 @@ import { parseUpstreamAssetKeys } from '@/lib/upstreamAssetKeys';
 import { AGENTIC_PIPELINE_FAMILY } from '@/lib/agenticPipelineFamily';
 import { DOCUMENT_EXTRACTOR_FAMILY } from '@/lib/documentExtractorFamily';
 import { extractComponentId } from '@/lib/componentId';
-import { isFieldVisible as isFieldVisibleRule, labelFor as labelForRule } from '@/lib/fieldVisibility';
+import { isFieldVisible as isFieldVisibleRule, isScalarMapSchema, labelFor as labelForRule, pruneHiddenFields } from '@/lib/fieldVisibility';
+import { SchemaValueField } from './SchemaObjectFields';
 import { IngestionWizardBody } from './IngestionWizardBody';
 import { ReplicationWizardBody } from './ReplicationWizardBody';
 import { DltRestWizardBody } from './DltRestWizardBody';
@@ -706,7 +707,10 @@ export function ComponentConfigModal({
       missing.push('Instance Name');
     }
 
+    const schemaProps = componentSchema.schema?.properties || {};
     for (const fieldName of required) {
+      // A required field hidden by its x-dagster-visible-when rule doesn't apply right now.
+      if (schemaProps[fieldName] && !isFieldVisibleRule(schemaProps[fieldName], formData, schemaProps)) continue;
       const fieldValue = formData[fieldName];
 
       // Check if the field is missing or empty
@@ -913,6 +917,11 @@ export function ComponentConfigModal({
       }
     }
 
+    // What gets saved: the form minus values of fields their
+    // x-dagster-visible-when rule hides (e.g. s3 settings after switching
+    // target to netlify), which a component's validator may reject.
+    const savedData = pruneHiddenFields(componentSchema.schema?.properties, formData);
+
     // Independent of the component's own attributes -- apply regardless
     // of which save path below runs.
     await applyLineageDepsChanges();
@@ -923,7 +932,7 @@ export function ComponentConfigModal({
     // land the change in the drafts store or the sandbox filesystem.
     if (isDraftMode && onSaveDraft) {
       try {
-        await onSaveDraft(formData);
+        await onSaveDraft(savedData);
         onClose();
       } catch (error: any) {
         notify.error(`Failed to save: ${error?.message || String(error)}`);
@@ -966,7 +975,7 @@ export function ComponentConfigModal({
             project_id: currentProject.id,
             config: {
               name: instanceName,
-              ...formData,
+              ...savedData,
               ...(renamedFrom ? { _renamed_from: renamedFrom } : {}),
             }
           })
@@ -998,7 +1007,7 @@ export function ComponentConfigModal({
         }
         if (result.assets_regenerated) {
           notify.success(`Component configured successfully!\n\nYAML file: ${result.yaml_file}\n\nThe asset has been added to your project.`);
-          onInstanceCreated?.({ component_type: type, attributes: formData });
+          onInstanceCreated?.({ component_type: type, attributes: savedData });
           onClose();
         } else {
           // Dagster's real component loading (stricter than this form's
@@ -1022,7 +1031,7 @@ export function ComponentConfigModal({
         type: type, // Add type field for App.tsx to check
         label: label || componentSchema.name,
         description: description || undefined,
-        attributes: formData,
+        attributes: savedData,
         translation: Object.keys(translation).length > 0 ? translation : undefined,
         is_asset_factory: ['dbt', 'fivetran', 'sling', 'dlt', 'airbyte'].some(
           (lib) => type.toLowerCase().includes(lib)
@@ -1037,111 +1046,6 @@ export function ComponentConfigModal({
       ...prev,
       [field]: value,
     }));
-  };
-
-  const handleNestedFieldChange = (parentField: string, subField: string, value: any) => {
-    setFormData((prev) => ({
-      ...prev,
-      [parentField]: {
-        ...(prev[parentField] || {}),
-        [subField]: value,
-      },
-    }));
-  };
-
-  const renderNestedField = (parentField: string, subField: string, fieldSchema: any, value: any) => {
-    const fieldType = fieldSchema.type;
-
-    if (fieldType === 'string') {
-      if (fieldSchema.multiline) {
-        return (
-          <textarea
-            value={value || ''}
-            onChange={(e) => handleNestedFieldChange(parentField, subField, e.target.value)}
-            className="w-full px-3 py-2 text-sm border border-gray-300 rounded-md focus:outline-none focus:ring-2 focus:ring-blue-500 font-mono"
-            placeholder={fieldSchema.description || subField}
-            rows={6}
-          />
-        );
-      }
-
-      return (
-        <input
-          type="text"
-          value={value || ''}
-          onChange={(e) => handleNestedFieldChange(parentField, subField, e.target.value)}
-          className="w-full px-3 py-2 text-sm border border-gray-300 rounded-md focus:outline-none focus:ring-2 focus:ring-blue-500"
-          placeholder={fieldSchema.description || subField}
-        />
-      );
-    }
-
-    if (fieldType === 'array') {
-      // Arrays of scalars → one item per line; arrays of objects → pretty
-      // JSON so nested step configs (agentic_pipeline.steps, debate
-      // proposers, etc.) render as editable YAML-ish text instead of
-      // `[object Object]` — that's what value.join('\n') produces when
-      // items are dicts.
-      const hasObjects = Array.isArray(value) && value.some((v) => v !== null && typeof v === 'object');
-      if (hasObjects) {
-        return (
-          <textarea
-            value={Array.isArray(value) ? JSON.stringify(value, null, 2) : ''}
-            onChange={(e) => {
-              try {
-                const parsed = JSON.parse(e.target.value);
-                if (Array.isArray(parsed)) {
-                  handleNestedFieldChange(parentField, subField, parsed);
-                }
-              } catch {
-                // Invalid JSON, ignore — user is mid-edit
-              }
-            }}
-            className="w-full px-3 py-2 text-sm border border-gray-300 rounded-md focus:outline-none focus:ring-2 focus:ring-blue-500 font-mono"
-            placeholder="[]"
-            rows={Math.min(20, Math.max(6, JSON.stringify(value ?? [], null, 2).split('\n').length))}
-          />
-        );
-      }
-      return (
-        <textarea
-          value={Array.isArray(value) ? value.join('\n') : ''}
-          onChange={(e) =>
-            handleNestedFieldChange(parentField, subField, e.target.value.split('\n').filter(Boolean))
-          }
-          className="w-full px-3 py-2 text-sm border border-gray-300 rounded-md focus:outline-none focus:ring-2 focus:ring-blue-500 font-mono"
-          placeholder="One item per line"
-          rows={3}
-        />
-      );
-    }
-
-    if (fieldType === 'object') {
-      return (
-        <textarea
-          value={typeof value === 'object' ? JSON.stringify(value, null, 2) : ''}
-          onChange={(e) => {
-            try {
-              handleNestedFieldChange(parentField, subField, JSON.parse(e.target.value));
-            } catch {
-              // Invalid JSON, ignore
-            }
-          }}
-          className="w-full px-3 py-2 text-sm border border-gray-300 rounded-md focus:outline-none focus:ring-2 focus:ring-blue-500 font-mono"
-          placeholder="{}"
-          rows={4}
-        />
-      );
-    }
-
-    return (
-      <input
-        type="text"
-        value={value || ''}
-        onChange={(e) => handleNestedFieldChange(parentField, subField, e.target.value)}
-        className="w-full px-3 py-2 text-sm border border-gray-300 rounded-md focus:outline-none focus:ring-2 focus:ring-blue-500"
-      />
-    );
   };
 
   // Enum inference — some community templates put the choice list only
@@ -2592,30 +2496,18 @@ export function ComponentConfigModal({
     }
 
     if (fieldType === 'object') {
-      // Check if this object has nested properties defined in the schema
-      if (fieldSchema.properties && typeof fieldSchema.properties === 'object') {
-        const objValue = value || {};
-        dbg('[ComponentConfigModal] Rendering nested object fields for:', fieldName, Object.keys(fieldSchema.properties));
-
+      // Objects with `properties` render as real (recursive) fields, and
+      // free-form scalar maps (`additionalProperties: {type: string}`, e.g.
+      // static_site_publish's function_env) as key/value rows -- see
+      // SchemaObjectFields. Nested fields follow x-dagster-visible-when
+      // scoped to their own object (protection.* by protection.mode).
+      if ((fieldSchema.properties && typeof fieldSchema.properties === 'object') || isScalarMapSchema(fieldSchema)) {
         return (
-          <div className="space-y-3 pl-4 border-l-2 border-blue-200 bg-blue-50 p-3 rounded">
-            <div className="text-xs text-blue-600 font-medium mb-2">
-              ↳ Nested fields ({Object.keys(fieldSchema.properties).length})
-            </div>
-            {Object.entries(fieldSchema.properties).map(([subFieldName, subFieldSchema]: [string, any]) => (
-              <div key={subFieldName}>
-                <label className="block text-xs font-medium text-gray-700 mb-1">
-                  {subFieldName}
-                  {subFieldSchema.description && (
-                    <span className="font-normal text-gray-500 ml-1 text-xs">
-                      - {subFieldSchema.description}
-                    </span>
-                  )}
-                </label>
-                {renderNestedField(fieldName, subFieldName, subFieldSchema, objValue[subFieldName])}
-              </div>
-            ))}
-          </div>
+          <SchemaValueField
+            schema={fieldSchema}
+            value={value}
+            onChange={(v) => handleFieldChange(fieldName, v)}
+          />
         );
       }
 
@@ -2973,7 +2865,7 @@ export function ComponentConfigModal({
               // bucket_url is the first real user: it's the final write
               // target for destination=filesystem, but just a staging area
               // for databricks/athena -- same field, different real meaning.
-              const isFieldVisible = (fieldSchema: any): boolean => isFieldVisibleRule(fieldSchema, formData);
+              const isFieldVisible = (fieldSchema: any): boolean => isFieldVisibleRule(fieldSchema, formData, properties);
               const labelFor = (fieldName: string, fieldSchema: any): string =>
                 labelForRule(fieldSchema, formData, prettifyFieldName(fieldName));
 
