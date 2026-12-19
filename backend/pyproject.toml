@@ -9,17 +9,17 @@ include = ["app*"]
 name = "dagster-designer-backend"
 version = "0.1.0"
 description = "Backend API for Dagster visual pipeline designer"
-requires-python = ">=3.10,<3.13"
+requires-python = ">=3.11,<3.13"
 dependencies = [
     "fastapi>=0.115.0",
     "uvicorn[standard]>=0.32.0",
     "pydantic>=2.9.2",
     "pydantic-settings>=2.6.0",
-    "dagster==1.12.1",
-    "dagster-dbt>=0.25.0",
-    "dagster-fivetran>=0.25.0",
-    "dagster-sling>=0.25.0",
-    "dagster-dlt>=0.25.0",
+    "dagster==1.13.35",
+    "dagster-dbt>=0.29.35",
+    "dagster-fivetran>=0.29.35",
+    "dagster-sling>=0.29.35",
+    "dagster-dlt>=0.29.35",
     "gitpython>=3.1.43",
     "pyyaml>=6.0.2",
     "ruamel.yaml>=0.18.6",

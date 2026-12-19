@@ -2,11 +2,11 @@ fastapi==0.115.0
 uvicorn[standard]==0.32.0
 pydantic==2.9.2
 pydantic-settings==2.6.0
-dagster>=1.9.0
-dagster-dbt>=0.25.9
-dagster-fivetran>=0.25.9
-dagster-sling>=0.25.9
-dagster-dlt>=0.25.9
+dagster>=1.13.35
+dagster-dbt>=0.29.35
+dagster-fivetran>=0.29.35
+dagster-sling>=0.29.35
+dagster-dlt>=0.29.35
 gitpython==3.1.43
 pyyaml==6.0.2
 jinja2==3.1.4
