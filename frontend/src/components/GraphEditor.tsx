@@ -3845,8 +3845,8 @@ function ConnectionSection({
 }: {
   source: string;
   assets: Node[];
-  renderRow: (n: Node) => JSX.Element;
-  headerRow: JSX.Element;
+  renderRow: (n: Node) => React.JSX.Element;
+  headerRow: React.JSX.Element;
 }) {
   const [expanded, setExpanded] = useState(false);
   return (
