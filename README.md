@@ -212,7 +212,7 @@ See [STATE_BACKED_COMPONENTS.md](STATE_BACKED_COMPONENTS.md) for details.
 
 ## Prerequisites
 
-- Python 3.10+
+- Python 3.11+
 - Node.js 18+
 - npm or yarn
 
@@ -529,7 +529,7 @@ The property panel automatically generates form fields based on Pydantic schemas
 ## Troubleshooting
 
 **Backend won't start**:
-- Ensure Python 3.10+ is installed
+- Ensure Python 3.11+ is installed
 - Check that all dependencies are installed: `pip install -r requirements.txt`
 - Verify port 8000 is not in use
 
