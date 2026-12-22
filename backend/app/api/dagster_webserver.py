@@ -609,7 +609,14 @@ async def start_dagster_ui(project_id: str):
                 cmd = [uv_bin, "run", "dagster", "dev", "-p", str(port), "-h", "0.0.0.0"]
 
             log_path = _dev_server_log_path(project_path)
-            process = _spawn_dev_server(cmd, str(project_path), _dev_server_env(project_path), log_path)
+            dev_env = _dev_server_env(project_path)
+            # Create the instance databases in one process first, so dg dev's webserver and daemon don't race to.
+            from ..services.dagster_home_repair import ensure_instance_initialized
+
+            await asyncio.to_thread(
+                ensure_instance_initialized, project_path, dev_env, venv_bin_path(project_path / ".venv", "python")
+            )
+            process = _spawn_dev_server(cmd, str(project_path), dev_env, log_path)
 
             # Wait (off the event loop -- a blocking poll) for dg dev to report its port.
             actual_port, startup_log = await asyncio.to_thread(

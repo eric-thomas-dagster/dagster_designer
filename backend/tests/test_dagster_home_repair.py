@@ -48,3 +48,30 @@ def test_leaves_unknown_revisions_alone(tmp_path):
 
 def test_no_home_is_fine(tmp_path):
     assert repair_alembic_heads(tmp_path / "missing") == []
+
+
+def test_init_skips_when_runs_db_exists(tmp_path):
+    from app.services.dagster_home_repair import ensure_instance_initialized
+
+    db = tmp_path / ".designer_dagster_home" / "history" / "runs.db"
+    db.parent.mkdir(parents=True)
+    db.write_bytes(b"")
+    assert ensure_instance_initialized(tmp_path, {}, tmp_path / "python.exe") is False
+
+
+def test_init_creates_a_single_head_runs_db(tmp_path):
+    """Real Dagster: one process creates runs.db with exactly one schema version."""
+    import os
+    import sys
+
+    from app.services.dagster_home_repair import ensure_instance_initialized
+
+    home = tmp_path / ".designer_dagster_home"
+    home.mkdir()
+    env = dict(os.environ, DAGSTER_HOME=str(home))
+    assert ensure_instance_initialized(tmp_path, env, sys.executable) is True
+    con = sqlite3.connect(home / "history" / "runs.db")
+    try:
+        assert len(con.execute("select version_num from alembic_version").fetchall()) == 1
+    finally:
+        con.close()
