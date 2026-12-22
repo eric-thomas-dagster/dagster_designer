@@ -1,3 +1,4 @@
+from pydantic import field_validator
 from pydantic_settings import BaseSettings
 from pathlib import Path
 
@@ -27,6 +28,16 @@ class Settings(BaseSettings):
     # Git
     default_branch: str = "main"
 
+    @field_validator("data_dir", "projects_dir")
+    @classmethod
+    def _absolute(cls, value: Path) -> Path:
+        # Make these absolute once, at startup. Scaffolding runs commands from
+        # inside projects_dir, so a relative path such as the default
+        # "./projects" would be applied twice (projects/projects/...) and the
+        # new project could not be found. The desktop app passes absolute
+        # paths; this matters when the backend runs from a source checkout.
+        return value.expanduser().resolve()
+
     class Config:
         env_file = ".env"
         env_file_encoding = "utf-8"
@@ -34,6 +45,9 @@ class Settings(BaseSettings):
         # ANTHROPIC_API_KEY, etc.) so they flow through to os.getenv without
         # tripping pydantic's "extra_forbidden" validation.
         extra = "ignore"
+        # Run validators on default values too, so the default "./projects"
+        # also becomes absolute.
+        validate_default = True
 
 
 settings = Settings()
