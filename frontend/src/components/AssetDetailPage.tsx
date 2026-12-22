@@ -23,6 +23,7 @@ const ModelMetricsView = lazy(() =>
 );
 import { hasModelMetrics } from '@/lib/modelMetrics';
 import type { GraphNode, ComponentInstance } from '@/types';
+import { Term, Plain } from './Term';
 
 const isDbtComponentType = (t: string | undefined | null): boolean => !!t && /\bdbt[_.]|^dbt/i.test(t);
 
@@ -172,7 +173,7 @@ export function AssetDetailPage({ nodeId, onClose, onNewPrimitiveForAsset, onNav
             <div className="flex items-center gap-1 text-xs text-gray-500 mb-1 truncate">
               <span>Catalog</span>
               <ChevronRight className="w-3 h-3 flex-shrink-0" />
-              <span>All assets</span>
+              <Term name="asset">{'All '}<Plain text="assets" /></Term>
               {groupName && (
                 <>
                   <ChevronRight className="w-3 h-3 flex-shrink-0" />
@@ -211,8 +212,9 @@ export function AssetDetailPage({ nodeId, onClose, onNewPrimitiveForAsset, onNav
             title={isCloud ? 'Not available on Dagster+ (read-only)' : !data.is_materializable ? 'Asset is not materializable' : 'Materialize this asset'}
           >
             <Play className="w-4 h-4" />
-            Materialize
+            <Plain text="Materialize" />
           </button>
+          <Term name="materialize" side="bottom" className="text-xs text-gray-500">What is this?</Term>
         </div>
       </div>
 
@@ -725,7 +727,7 @@ export function PartitionsTab({
       <Section title="Partition status" icon={<Calendar className="w-4 h-4 text-gray-500" />}>
         <div className="grid grid-cols-2 md:grid-cols-4 gap-4">
           <Kpi label="Total" value={status.total} />
-          <Kpi label="Materialized" value={status.materialized} />
+          <Kpi label={<Term name="materialize"><Plain text="Materialized" /></Term>} value={status.materialized} />
           <Kpi label="Failed" value={status.failed} />
           <Kpi label="Missing" value={status.missing} />
         </div>
@@ -938,7 +940,7 @@ function PartitionDetailPanel({
             className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium bg-primary text-primary-foreground rounded-md hover:bg-accent disabled:opacity-50"
           >
             {materializing ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <Play className="w-3.5 h-3.5" />}
-            {materializing ? 'Materializing…' : `Materialize this partition${isCloud ? ' (Dagster+)' : ''}`}
+            {materializing ? <><Plain text="Materializing" />…</> : <><Plain text="Materialize" /> this <Term name="partition">partition</Term>{isCloud ? ' (Dagster+)' : ''}</>}
           </button>
         </div>
       )}
@@ -2499,7 +2501,7 @@ function Section({ title, icon, headerRight, compact, children }: {
   );
 }
 
-function Kpi({ label, value, tone }: { label: string; value: string | number; tone?: 'success' | 'error' | 'neutral' | 'warning' }) {
+function Kpi({ label, value, tone }: { label: React.ReactNode; value: string | number; tone?: 'success' | 'error' | 'neutral' | 'warning' }) {
   const toneStyle = tone === 'success' ? 'text-emerald-700'
     : tone === 'error' ? 'text-rose-700'
     : tone === 'warning' ? 'text-amber-700'

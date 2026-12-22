@@ -7,6 +7,7 @@ import { X, Save, Settings, Play, Trash2, Plus, Wand2, Database, Search, Package
 import { Launchpad } from './Launchpad';
 import { PartitionBackfill } from './PartitionBackfill';
 import { PartitionConfig } from './PartitionConfig';
+import { Plain } from './Term';
 import { lazyComponent } from '../lib/lazyComponent';
 // Loaded the first time it is shown, not at startup.
 const DataPreviewModal = lazyComponent(() => import('./DataPreviewModal'), 'DataPreviewModal');
@@ -840,7 +841,7 @@ export function PropertyPanel({ nodeId, onConfigureComponent, onOpenFile, onNewP
                     className="flex items-center space-x-1 px-3 py-1.5 text-sm bg-emerald-600 text-white rounded-md hover:bg-emerald-700 disabled:bg-gray-400 disabled:cursor-not-allowed"
                   >
                     <Play className="w-4 h-4" />
-                    <span>{isMaterializing ? 'Materializing...' : 'Materialize'}</span>
+                    <span><Plain text={isMaterializing ? 'Materializing' : 'Materialize'} />{isMaterializing ? '...' : ''}</span>
                     <ChevronDown className="w-3 h-3" />
                   </button>
                 </DropdownMenu.Trigger>

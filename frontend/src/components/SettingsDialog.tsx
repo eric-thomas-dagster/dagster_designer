@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from 'react';
-import { X, KeyRound, ExternalLink, CheckCircle2, FolderCog, Github, Zap } from 'lucide-react';
+import { X, KeyRound, ExternalLink, CheckCircle2, FolderCog, Github, Zap, Sparkles } from 'lucide-react';
+import { useSimpleMode } from '@/hooks/useSimpleMode';
 import { aiApi, aboutApi, appSettingsApi, projectsApi, promotionApi, type AiProvidersStatus } from '@/services/api';
 import { notify, confirmDialog } from './Notifications';
 import { isTauri, getAppVersion, openExternalUrl, getProjectsDir, setProjectsDir, pickDirectory, secretSet, secretDelete, secretsAvailable } from '@/services/tauri';
@@ -40,11 +41,12 @@ function closeSettingsInternal() {
 
 // Fired after a successful key save so any open "needs an API key" banner
 // can refetch provider status without a full reload.
-type SettingsTab = 'ai' | 'dagster-plus' | 'projects' | 'performance' | 'github' | 'about';
+type SettingsTab = 'ai' | 'view' | 'dagster-plus' | 'projects' | 'performance' | 'github' | 'about';
 // Each section of settings gets its own tab, so the dialog stays one screen tall however many sections it grows.
 // Only the AI tab has a Save button (the others apply as you change them).
 const SETTINGS_TABS: Array<{ id: SettingsTab; label: string; desktopOnly?: boolean }> = [
   { id: 'ai', label: 'AI keys' },
+  { id: 'view', label: 'Simple mode' },
   { id: 'dagster-plus', label: 'Dagster+' },
   { id: 'projects', label: 'Projects folder', desktopOnly: true },
   { id: 'performance', label: 'Performance' },
@@ -383,6 +385,7 @@ function SettingsDialog({ onClose }: { onClose: () => void }) {
           </div>
         )}
         {tab === 'projects' && isTauri && <ProjectsFolderSection />}
+        {tab === 'view' && <SimpleModeSection />}
         {tab === 'performance' && <FastLoadingSection />}
         {tab === 'github' && <GitHubSection />}
         {tab === 'about' && <AboutSection />}
@@ -414,6 +417,41 @@ function SettingsDialog({ onClose }: { onClose: () => void }) {
  * definitions load. Applied to Designer's local subprocess environment only --
  * nothing is written to project files -- so Dagster+ deployments still
  * advertise the whole library. */
+/** Simple mode: plain words and a grouped sidebar. Applies at once; stored on this machine only. */
+function SimpleModeSection() {
+  const { simple, showAdvanced, setSimpleMode, setShowAdvanced } = useSimpleMode();
+  return (
+    <div className="pt-1 space-y-4">
+      <div>
+        <div className="flex items-center gap-2 mb-1">
+          <Sparkles className="w-4 h-4 text-primary" />
+          <h3 className="text-sm font-semibold text-gray-900">Simple mode</h3>
+        </div>
+        <label className="flex items-start gap-2 text-sm text-gray-700 cursor-pointer">
+          <input type="checkbox" className="mt-0.5" checked={simple} onChange={(e) => setSimpleMode(e.target.checked)} />
+          <span>
+            Use plain words and a shorter sidebar
+            <span className="block text-xs text-gray-500 mt-0.5">
+              For people new to Dagster: says Run instead of Materialize and Table or file instead of Asset, groups the
+              sidebar under Sources, Steps, Outputs, Schedule, Checks and alerts, and Run history, and tucks away the
+              developer tabs. Nothing about your project changes; turn it off any time for the full view.
+            </span>
+          </span>
+        </label>
+      </div>
+      <label className={`flex items-start gap-2 text-sm cursor-pointer ${simple ? 'text-gray-700' : 'text-gray-400'}`}>
+        <input type="checkbox" className="mt-0.5" checked={!simple || showAdvanced} disabled={!simple} onChange={(e) => setShowAdvanced(e.target.checked)} />
+        <span>
+          Show advanced features
+          <span className="block text-xs text-gray-500 mt-0.5">
+            Adds the Code, Resources and dbt tabs and the Dagster+ deployment controls. Always shown when Simple mode is off.
+          </span>
+        </span>
+      </label>
+    </div>
+  );
+}
+
 function FastLoadingSection() {
   const [enabled, setEnabled] = useState<boolean | null>(null);
   const [saving, setSaving] = useState(false);
