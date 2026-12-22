@@ -562,7 +562,7 @@ export function AgentPipelineBuilder({
         // click. Said plainly so the user knows nothing is broken AND
         // nothing silently landed, rather than reading like an ordinary
         // per-pick failure.
-        notify.error(`This plan would have broken the project, so nothing was added:\n${rolledBack}`);
+        notify.problem(`This plan would have broken the project, so nothing was added:\n${rolledBack}`, { title: 'Change undone' });
         return;
       }
 

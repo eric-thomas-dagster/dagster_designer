@@ -30,6 +30,8 @@ interface Props {
   task?: string;
   /** Render nothing (rather than an install hint) when Claude Code isn't available. */
   quietIfUnavailable?: boolean;
+  /** Start Explain as soon as Claude Code is known to be available (used by the "Explain this error" dialog). */
+  autoStart?: 'explain';
 }
 
 function describeTool(name: string, input: any): string {
@@ -62,7 +64,7 @@ function DiffView({ diff }: { diff: string }) {
   );
 }
 
-export function AiFixPanel({ projectId, errorText, onKept, task, quietIfUnavailable }: Props) {
+export function AiFixPanel({ projectId, errorText, onKept, task, quietIfUnavailable, autoStart }: Props) {
   const [status, setStatus] = useState<AiFixStatus | null>(null);
   const [installing, setInstalling] = useState(false);
   const [phase, setPhase] = useState<Phase>('idle');
@@ -77,6 +79,7 @@ export function AiFixPanel({ projectId, errorText, onKept, task, quietIfUnavaila
   const [busy, setBusy] = useState(false);
   const [reverted, setReverted] = useState(false);
   const abortRef = useRef<AbortController | null>(null);
+  const autoStarted = useRef(false);
 
   useEffect(() => {
     aiFixApi.status().then(setStatus).catch(() => setStatus(null));
@@ -165,6 +168,14 @@ export function AiFixPanel({ projectId, errorText, onKept, task, quietIfUnavaila
     } catch (e: any) { notify.error(e?.response?.data?.detail || e?.message || 'Failed to undo.'); }
     finally { setBusy(false); }
   };
+
+  useEffect(() => {
+    if (autoStart === 'explain' && !task && status?.can_run && !autoStarted.current) {
+      autoStarted.current = true;
+      run('explain');
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [autoStart, status, task]);
 
   // ---- not available: stay out of the way, but say how to get it ---------
   if (!status) return null;

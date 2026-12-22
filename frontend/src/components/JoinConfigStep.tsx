@@ -214,7 +214,7 @@ export function JoinConfigStep({
         });
         if (!result.ok) {
           await loadProject(currentProject.id);
-          notify.error(`This join would have broken the project, so it was undone:\n${result.error}`);
+          notify.problem(`This join would have broken the project, so it was undone:\n${result.error}`, { title: 'Change undone' });
           return;
         }
       }

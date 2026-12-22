@@ -167,7 +167,7 @@ export function GenerateMonitorsDialog({ open, onOpenChange, projectId, onGenera
       });
       if (!result.ok) {
         setCreating(false);
-        notify.error(`These monitors would have broken the project, so they were undone:\n${result.error}`);
+        notify.problem(`These monitors would have broken the project, so they were undone:\n${result.error}`, { title: 'Change undone' });
         return;
       }
     }

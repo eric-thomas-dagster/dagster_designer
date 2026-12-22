@@ -12,6 +12,7 @@ import { PublishMonitorSiteDialog } from './PublishMonitorSiteDialog';
 import { Launchpad } from './Launchpad';
 import { RecentProjectsMenuSection } from './RecentProjectsMenuSection';
 import { notify, confirmDialog } from './Notifications';
+import { materializeFailure } from '@/lib/materializeError';
 import { onMenuAction, onBackendReady, isTauri, pickDirectory, getPlatform, revealInFileManager, openInEditor, type EditorId } from '@/services/tauri';
 import { fileManagerName } from '@/lib/fileManager';
 import { openSettings } from './SettingsDialog';
@@ -239,8 +240,8 @@ export function ProjectManager() {
       setIsCreating(true);
       await createSampleProject();
       notify.info('Setting up the sample project… this takes a minute the first time. The graph will appear on its own.');
-    } catch {
-      notify.error('Could not create the sample project.');
+    } catch (e) {
+      notify.problem(e, { title: 'Could not create the sample project' });
     } finally {
       setIsCreating(false);
     }
@@ -282,7 +283,7 @@ export function ProjectManager() {
       afterCreateAddDataRef.current = null;
     } catch (error) {
       console.error('Failed to create project:', error);
-      notify.error('Failed to create project. Check the console for details.');
+      notify.problem(error, { title: 'Could not create the project' });
     } finally {
       setIsCreating(false);
     }
@@ -298,7 +299,7 @@ export function ProjectManager() {
       const { path } = await projectsApi.folder(projectId);
       await action(path);
     } catch (e: any) {
-      notify.error(e?.response?.data?.detail || e?.message || 'Could not open the project folder.');
+      notify.problem(e, { title: 'Could not open the project folder' });
     }
   };
 
@@ -318,7 +319,7 @@ export function ProjectManager() {
       notify.success('Project imported successfully!');
     } catch (error) {
       console.error('Failed to import project:', error);
-      notify.error('Failed to import project. Check the console for details.');
+      notify.problem(error, { title: 'Could not import the project' });
     } finally {
       setIsImporting(false);
     }
@@ -460,7 +461,7 @@ export function ProjectManager() {
     const detail = error?.response?.data?.detail;
     const reason = (typeof detail === 'string' ? detail : detail?.message || detail?.error) || error?.message || 'unknown error';
     setMaterializeAllResult({ success: false, message: `Failed to materialize assets: ${reason}` });
-    notify.error(`Failed to materialize assets: ${reason}`, 20000);
+    notify.problem(error, { title: 'Materialize All failed', durationMs: 20000 });
   };
 
   // Runs the non-partitioned remainder of "Materialize All" in one launch.
@@ -483,11 +484,9 @@ export function ProjectManager() {
         notify.success(`${runnable.length} asset(s) materialized successfully!`);
       } else {
         console.error('Materialization failed:', result.stderr);
-        // A desktop app has no visible console -- show the tail of the
-        // actual error right in the toast instead of pointing at one.
-        const tail = (result.stderr || result.message || '')
-          .trim().split('\n').filter(Boolean).slice(-8).join('\n');
-        notify.error(`Materialization failed:\n${tail || 'no error output was returned'}`, 20000);
+        // A desktop app has no visible console -- explain the actual error right in the toast (raw output under Details).
+        const { excerpt, details } = materializeFailure(result);
+        notify.problem(excerpt, { title: 'Materialize All failed', details, durationMs: 20000 });
       }
     } catch (error: any) {
       console.error('Materialize all failed:', error);
@@ -505,8 +504,8 @@ export function ProjectManager() {
       asset_keys: materializeAllPicker.allAssetKeys,
     });
     if (!r.success) {
-      const tail = (r.stderr || r.message || '').trim().split('\n').filter(Boolean).slice(-8).join('\n');
-      notify.error(`Materialize All failed:\n${tail}`, 20000);
+      const { excerpt, details } = materializeFailure(r);
+      notify.problem(excerpt, { title: 'Materialize All failed', details, durationMs: 20000 });
       throw new Error(r.message || 'Backfill failed'); // keeps the picker open
     }
     notify.success(r.message || 'Materialize All launched -- check the Runs page for progress.');
@@ -535,7 +534,8 @@ export function ProjectManager() {
           notify.success('Assets materialized successfully!');
         } else {
           console.error('Materialization failed:', result.stderr);
-          notify.error('Materialization failed. Check console for details.');
+          const { excerpt, details } = materializeFailure(result);
+          notify.problem(excerpt, { title: 'Materialization failed', details });
         }
       } else if (launchpadMode === 'job') {
         const result = await pipelinesApi.launch(currentProject.id, selectedJobName, config, tags);
@@ -545,7 +545,8 @@ export function ProjectManager() {
           notify.success('Job launched successfully!');
         } else {
           console.error('Job launch failed:', result.stderr);
-          notify.error('Job launch failed. Check console for details.');
+          const { excerpt, details } = materializeFailure(result);
+          notify.problem(excerpt, { title: 'Job launch failed', details });
         }
       }
     } catch (error) {
@@ -1374,7 +1375,7 @@ export function ProjectManager() {
                         }
                       } catch (error) {
                         console.error('Failed to delete project:', error);
-                        notify.error('Failed to delete project. Check console for details.');
+                        notify.problem(error, { title: 'Could not delete the project' });
                       }
                     }}
                     className="p-2 text-gray-400 hover:text-red-600 hover:bg-red-50 rounded transition-colors opacity-0 group-hover:opacity-100"
@@ -1523,7 +1524,7 @@ export function ProjectManager() {
           await loadProject(projectId);
           projectsApi.regenerateAssets(projectId, true)
             .then(() => loadProject(projectId))
-            .catch((e: any) => notify.error(e?.response?.data?.detail || e?.message || 'Imported, but its assets could not be loaded yet.'));
+            .catch((e: any) => notify.problem(e, { title: 'Imported, but its assets could not be loaded yet' }));
         }}
       />
 

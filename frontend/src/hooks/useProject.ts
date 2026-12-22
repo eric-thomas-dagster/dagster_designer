@@ -101,7 +101,7 @@ async function ensureComponentDependencies(projectId: string) {
     if (!r) return;
     const { notify } = await import('@/components/Notifications');
     if (r.installed.length > 0) notify.success(`Installed the packages your components needed: ${r.installed.slice(0, 6).join(', ')}${r.installed.length > 6 ? '…' : ''}`, { durationMs: 10_000 });
-    else if (r.failed) notify.warning(`Some packages your components need could not be installed:\n${r.failed}`, 30_000);
+    else if (r.failed) notify.problem(r.failed, { title: 'Some packages your components need could not be installed', kind: 'warning', durationMs: 30_000 });
   } catch {
     _depsChecked.delete(projectId); // try again next time the project is opened
   }

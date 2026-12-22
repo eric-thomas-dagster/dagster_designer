@@ -819,7 +819,7 @@ export function ComponentConfigModal({
       });
       await loadProject(currentProject.id);
       if (!result.ok) {
-        notify.error(`Dependencies would have broken the project, so they were undone:\n${result.error}`);
+        notify.problem(`Dependencies would have broken the project, so they were undone:\n${result.error}`, { title: 'Change undone' });
       }
     } catch (error: any) {
       notify.error(
@@ -878,7 +878,7 @@ export function ComponentConfigModal({
       });
       await loadProject(currentProject.id);
       if (!result.ok) {
-        notify.error(`Common fields would have broken the project, so they were undone:\n${result.error}`);
+        notify.problem(`Common fields would have broken the project, so they were undone:\n${result.error}`, { title: 'Change undone' });
       }
     } catch (error: any) {
       notify.error(

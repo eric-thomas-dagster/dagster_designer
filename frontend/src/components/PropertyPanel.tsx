@@ -177,7 +177,7 @@ export function PropertyPanel({ nodeId, onConfigureComponent, onOpenFile, onNewP
           );
         });
         if (!result.ok) {
-          notify.error(`Adding "${assetKey}" to ${category} "${primitiveName}" would have broken the project, so it was undone:\n${result.error}`);
+          notify.problem(`Adding "${assetKey}" to ${category} "${primitiveName}" would have broken the project, so it was undone:\n${result.error}`, { title: 'Change undone' });
           return;
         }
         notify.success(`Added "${assetKey}" to ${category} "${primitiveName}".`);

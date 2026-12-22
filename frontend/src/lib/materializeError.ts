@@ -13,6 +13,17 @@
  * real "Catalog Error: table does not exist" was sitting right there in
  * stdout while the UI showed only opaque dagster internals.
  */
+/**
+ * For a failed materialize/launch result: `excerpt` is what to explain (the extracted error plus the backend's own
+ * message), `details` is the excerpt followed by the end of the full output, for the toast's Details disclosure.
+ */
+export function materializeFailure(result: { stdout?: string; stderr?: string; message?: string }): { excerpt: string; details: string } {
+  const best = extractMaterializeErrorMessage(result.stdout, result.stderr);
+  const excerpt = [result.message, best !== 'unknown error' ? best : ''].filter(Boolean).join('\n\n') || 'unknown error';
+  const full = [result.stderr, result.stdout].filter(Boolean).join('\n').replace(/\x1b\[[0-9;]*m/g, '').slice(-6000).trim();
+  return { excerpt, details: full && full !== best ? `${excerpt}\n\n--- End of the run output ---\n${full}` : excerpt };
+}
+
 export function extractMaterializeErrorMessage(stdout: string | undefined, stderr: string | undefined): string {
   // dbt colors its failure header, so on the wire it's actually
   // "\x1b[31mFailure in model ...\x1b[0m" -- strip ANSI codes first, both

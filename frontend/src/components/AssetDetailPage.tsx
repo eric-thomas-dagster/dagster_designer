@@ -1716,7 +1716,7 @@ function DefinitionSection({ node, isCloud }: { node: GraphNode; isCloud: boolea
       });
       if (!result.ok) {
         await loadProject(currentProject.id);
-        notify.error(`This change would have broken the project, so it was undone:\n${result.error}`);
+        notify.problem(`This change would have broken the project, so it was undone:\n${result.error}`, { title: 'Change undone' });
         return;
       }
 
@@ -1941,7 +1941,7 @@ export function AutomationSection({ node, isCloud, jobs, schedules, sensors, onN
           );
         });
         if (!result.ok) {
-          notify.error(`Adding "${assetKey}" to ${category} "${primitiveName}" would have broken the project, so it was undone:\n${result.error}`);
+          notify.problem(`Adding "${assetKey}" to ${category} "${primitiveName}" would have broken the project, so it was undone:\n${result.error}`, { title: 'Change undone' });
           setAttaching(null);
           return;
         }
@@ -2259,7 +2259,7 @@ export function AutoCoverageModal({ assetKey, onClose }: { assetKey: string; onC
         });
         if (!result.ok) {
           await loadProject(currentProject.id);
-          notify.error(`These checks would have broken the project, so they were undone:\n${result.error}`);
+          notify.problem(`These checks would have broken the project, so they were undone:\n${result.error}`, { title: 'Change undone' });
           return;
         }
       }

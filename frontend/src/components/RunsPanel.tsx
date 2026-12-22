@@ -1612,7 +1612,7 @@ export function StartDgDevButton({ onStarted }: { onStarted: () => void }) {
       const detail = e?.response?.data?.detail;
       const message = typeof detail === 'string' ? detail : detail?.message || detail?.error || e?.message;
       useProjectStore.setState({ devServerStartStatus: 'error', devServerStartError: message || 'Failed to start dg dev.' });
-      notify.error(message || 'Failed to start dg dev.');
+      notify.problem(e, { title: 'The local Dagster server did not start' });
     } finally {
       setBusy(false);
     }

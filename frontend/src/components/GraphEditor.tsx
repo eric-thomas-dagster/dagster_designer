@@ -41,6 +41,7 @@ import { DagsterAIBar } from './DagsterAIBar';
 import { AddDataDialog } from './AddDataDialog';
 import type { IngestionPrefill } from '../lib/ingestionWizardFlow';
 import { notify, confirmDialog } from './Notifications';
+import { materializeFailure } from '@/lib/materializeError';
 import { LazyCatalog } from './LazyCatalog';
 import { AutoCoverageModal } from './AssetDetailPage';
 import { useGroupByCodeLocation } from '@/hooks/useGroupByCodeLocation';
@@ -688,7 +689,7 @@ function GraphEditorInner({ onNodeSelect, onPrimitiveClick, onAddDataSource, onV
       try {
         await useProjectStore.getState().loadLazyGroup(g);
       } catch (e: any) {
-        notify.error(`Couldn't load the assets in "${g}": ${e?.response?.data?.detail || e?.message || e}`);
+        notify.problem(e, { title: `Couldn't load the assets in "${g}"` });
         return;
       }
     }
@@ -887,12 +888,11 @@ function GraphEditorInner({ onNodeSelect, onPrimitiveClick, onAddDataSource, onV
           setPreviewAssetKey(assetKey);
           await loadProject(currentProject.id);
         } else {
-          const tail = (result.stderr || result.stdout || '').split('\n').slice(-4).join(' | ');
-          notify.error(`Materialize failed: ${tail || 'unknown error'}`);
+          const { excerpt, details } = materializeFailure(result);
+          notify.problem(excerpt, { title: `Materializing ${assetKey} failed`, details });
         }
       } catch (e) {
-        const msg = e instanceof Error ? e.message : String(e);
-        notify.error(`Materialize failed: ${msg}`);
+        notify.problem(e, { title: `Materializing ${assetKey} failed` });
       } finally {
         setNodes((nds) =>
           nds.map((n) =>
@@ -929,7 +929,8 @@ function GraphEditorInner({ onNodeSelect, onPrimitiveClick, onAddDataSource, onV
       if (result.success) {
         notify.success(`Asset ${assetKey} materialized successfully!`);
       } else {
-        notify.error(`Failed to materialize asset ${assetKey}`);
+        const { excerpt, details } = materializeFailure(result);
+        notify.problem(excerpt, { title: `Materializing ${assetKey} failed`, details });
       }
       // materialize() blocks until the run actually finishes, so the
       // backend's status fields (last_run_status/stale_status/...) are
@@ -940,7 +941,7 @@ function GraphEditorInner({ onNodeSelect, onPrimitiveClick, onAddDataSource, onV
       await loadProject(currentProject.id);
     } catch (error) {
       console.error('Materialize failed:', error);
-      notify.error(`Failed to materialize asset ${assetKey}`);
+      notify.problem(error, { title: `Materializing ${assetKey} failed` });
     }
   }, [currentProject, loadProject]);
 
@@ -958,7 +959,8 @@ function GraphEditorInner({ onNodeSelect, onPrimitiveClick, onAddDataSource, onV
         notify.success(`Asset ${launchpadAssetKey}${partitionMsg} materialized successfully!`);
         await loadProject(currentProject.id);
       } else {
-        notify.error(`Failed to materialize asset ${launchpadAssetKey}`);
+        const { excerpt, details } = materializeFailure(result);
+        notify.problem(excerpt, { title: `Materializing ${launchpadAssetKey} failed`, details });
       }
     } catch (error) {
       console.error('Materialize failed:', error);
@@ -2262,7 +2264,7 @@ function GraphEditorInner({ onNodeSelect, onPrimitiveClick, onAddDataSource, onV
             if (projectBeforeConnect) setCurrentProject(projectBeforeConnect);
           });
           if (!result.ok) {
-            notify.error(`This connection would have broken the project, so it was undone:\n${result.error}`);
+            notify.problem(`This connection would have broken the project, so it was undone:\n${result.error}`, { title: 'Connection undone' });
             return;
           }
 
@@ -2374,17 +2376,15 @@ function GraphEditorInner({ onNodeSelect, onPrimitiveClick, onAddDataSource, onV
         // failure, which meant this always showed harmless boilerplate
         // instead of the actual error (confirmed live: a genuine CheckError
         // was completely hidden behind it, several hundred lines in).
-        const fullErr = result.stderr || result.message || 'Unknown error';
-        const errorMsg = fullErr.slice(-500);
-        notify.error(`Materialization failed:\n\n${errorMsg}`);
+        const { excerpt, details } = materializeFailure(result);
+        notify.problem(excerpt, { title: 'Materialization failed', details });
         console.error('Materialization failed - stderr:', result.stderr);
         console.error('Materialization failed - stdout:', result.stdout);
         console.error('Materialization failed - message:', result.message);
       }
     } catch (error: any) {
       console.error('Materialize selected failed:', error);
-      const errorMsg = error?.response?.data?.detail || error?.message || String(error);
-      notify.error(`Failed to materialize assets:\n\n${errorMsg}`);
+      notify.problem(error, { title: 'Materialization failed' });
     } finally {
       setIsMaterializing(false);
     }
