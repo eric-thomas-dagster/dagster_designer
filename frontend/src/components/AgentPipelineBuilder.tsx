@@ -13,9 +13,12 @@ import { parseStepMetadataFields, formatCost, formatLatency } from '@/lib/stepMe
 import type { ComponentInstance } from '@/types';
 import { RequiredResourcesBanner, type RequiredResource } from './RequiredResourcesBanner';
 import { DetectedLocalModel } from './DetectedLocalModel';
+import { PlanSteps } from './PlanSteps';
 
 interface AgentPick extends GeniePickLike {
   reason: string;
+  /** The component's human name ("CSV File Reader"); missing from an older backend. */
+  display_name?: string;
 }
 
 interface ClarifyingQuestion {
@@ -32,6 +35,11 @@ interface AgentPlanResponse {
   clarifying_question: ClarifyingQuestion | null;
   // Resources the plan refers to (e.g. the context receipt store), installed separately from the picks.
   requires_resources?: RequiredResource[];
+  /** One or two plain sentences about the whole plan; missing from an older backend (PlanSteps then builds one). */
+  summary?: string;
+  model_used?: string;
+  tokens_prompt?: number;
+  tokens_completion?: number;
 }
 
 // A turn in the conversation. "genie" turns carry the plan they resulted
@@ -718,27 +726,22 @@ export function AgentPipelineBuilder({
                         <Sparkles className="w-3.5 h-3.5 text-violet-600" />
                       </div>
                       <div className="space-y-2 min-w-0">
-                        {/* Picks proposed so far this turn */}
+                        {/* Picks proposed so far this turn: a plain summary and numbered steps, with component ids,
+                            config, model and tokens under Details. The first turn when editing is the existing
+                            component itself, so it gets no summary. */}
                         {turn.plan.picks.length > 0 && (
-                          <div className="space-y-2">
-                            {turn.plan.picks.map((pick, j) => (
-                              <div key={j} className="border border-gray-200 rounded-md p-3 bg-gray-50">
-                                <div className="flex items-center gap-2 mb-1">
-                                  <span className="text-sm font-medium text-gray-900">{pick.asset_name}</span>
-                                  <span className="text-xs text-gray-400 font-mono">{pick.component_type}</span>
-                                </div>
-                                {pick.reason && <p className="text-xs text-gray-600 mb-2">{pick.reason}</p>}
-                                <details className="text-xs text-gray-500">
-                                  <summary className="cursor-pointer hover:text-gray-700">
-                                    Config ({Object.keys(pick.config || {}).length} field
-                                    {Object.keys(pick.config || {}).length === 1 ? '' : 's'})
-                                  </summary>
-                                  <pre className="mt-1.5 p-2 bg-white border border-gray-200 rounded text-[11px] overflow-x-auto whitespace-pre-wrap">
-                                    {JSON.stringify(pick.config, null, 2)}
-                                  </pre>
-                                </details>
-                              </div>
-                            ))}
+                          <div className="border border-gray-200 rounded-md p-3 bg-gray-50">
+                            <PlanSteps
+                              picks={turn.plan.picks}
+                              summary={turn.plan.summary}
+                              showSummary={!(i === 0 && editingComponent)}
+                              modelUsed={turn.plan.model_used}
+                              tokens={
+                                turn.plan.tokens_prompt !== undefined
+                                  ? turn.plan.tokens_prompt + (turn.plan.tokens_completion ?? 0)
+                                  : undefined
+                              }
+                            />
                           </div>
                         )}
 
@@ -749,7 +752,7 @@ export function AgentPipelineBuilder({
                           </div>
                         ) : i === 0 && editingComponent ? (
                           <div className="bg-gray-50 border border-gray-200 text-gray-700 rounded-lg px-3 py-2 text-sm">
-                            This is the current config — expand it below. What would you like to change?
+                            This is the current config — open Details above to see it. What would you like to change?
                           </div>
                         ) : turn.plan.picks.length > 0 ? (
                           <div className="bg-emerald-50 border border-emerald-200 text-emerald-800 rounded-lg px-3 py-2 text-sm">

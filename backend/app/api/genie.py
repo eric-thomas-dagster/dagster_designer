@@ -245,6 +245,8 @@ class GeniePickResponse(BaseModel):
     config: dict[str, Any]
     reason: str
     action: str = "add"
+    # The component's human name ("CSV File Reader"); "" from an older planner.
+    display_name: str = ""
 
 
 class GenieClarifyingQuestionResponse(BaseModel):
@@ -272,6 +274,8 @@ class GeniePlanResponse(BaseModel):
     # Resources the plan refers to (e.g. the context receipt store); each is installed from the Resources tab.
     # `installed` is only filled when the request carried a project_id.
     requires_resources: list[RequiredResourceResponse] = []
+    # One or two plain sentences about the whole plan, for the top of the plan card. "" when there are no picks.
+    summary: str = ""
 
 
 @router.post("/plan", response_model=GeniePlanResponse)
@@ -329,6 +333,7 @@ def _plan_response(result, project_id: str | None = None) -> GeniePlanResponse:
                 config=p.config,
                 reason=p.reason,
                 action=p.action,
+                display_name=p.display_name,
             )
             for p in result.picks
         ],
@@ -349,6 +354,7 @@ def _plan_response(result, project_id: str | None = None) -> GeniePlanResponse:
             RequiredResourceResponse(**r, installed=_resource_installed(project_id, r["resource_key"]))
             for r in result.requires_resources
         ],
+        summary=result.summary,
     )
 
 

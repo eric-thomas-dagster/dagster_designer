@@ -3,6 +3,7 @@ import { createPortal } from 'react-dom';
 import { useQueryClient } from '@tanstack/react-query';
 import { readPlanStream } from '@/lib/planStream';
 import { PlanNotes } from './PlanNotes';
+import { PlanSteps } from './PlanSteps';
 import { ProjectNotesDialog } from './ProjectNotesDialog';
 import { Sparkles, ArrowUp, Loader2, ChevronDown, X, Check, BookOpen } from 'lucide-react';
 import { useProjectStore } from '@/hooks/useProject';
@@ -24,6 +25,8 @@ interface AIPick {
    *  component. "edit" merges `config` into an existing instance's
    *  attributes. "remove" deletes an existing instance outright. */
   action?: 'add' | 'edit' | 'remove';
+  /** The component's human name ("CSV File Reader"); missing from an older backend. */
+  display_name?: string;
 }
 
 interface AIPlanResponse {
@@ -33,6 +36,8 @@ interface AIPlanResponse {
   tokens_prompt: number;
   tokens_completion: number;
   notes: string[];
+  /** One or two plain sentences about the whole plan; missing from an older backend (PlanSteps then builds one). */
+  summary?: string;
 }
 
 // Ordered so that the FIRST entry the user can actually use (per API-key
@@ -320,10 +325,7 @@ export function DagsterAIBar() {
             <div className="flex items-center gap-2 min-w-0">
               <Sparkles className="w-4 h-4 text-primary flex-shrink-0" />
               <span className="text-sm font-medium text-gray-900 truncate">
-                Dagster AI plan · {plan.picks.length} pick{plan.picks.length === 1 ? '' : 's'}
-              </span>
-              <span className="text-[11px] text-gray-400 flex-shrink-0">
-                {plan.model_used} · {plan.tokens_prompt + plan.tokens_completion} tokens
+                Dagster AI plan · {plan.picks.length} step{plan.picks.length === 1 ? '' : 's'}
               </span>
             </div>
             <button
@@ -337,57 +339,16 @@ export function DagsterAIBar() {
           </div>
 
           <div className="max-h-64 overflow-y-auto">
-            {plan.picks.map((pick, i) => {
-              // Format config entries so column names and other AI-guessed
-              // values are visible before the user applies — helps catch
-              // hallucinations like `col: purchase_price` when the actual
-              // upstream column is `amount` or similar.
-              const configEntries = Object.entries(pick.config || {})
-                .filter(([k]) => k !== 'asset_name' && k !== 'upstream_asset_keys')
-                .filter(([, v]) => v !== null && v !== undefined && v !== '');
-              const action = pick.action || 'add';
-              const actionTone =
-                action === 'remove' ? 'text-red-700 bg-red-50 border-red-200'
-                : action === 'edit' ? 'text-amber-700 bg-amber-50 border-amber-200'
-                : 'text-emerald-700 bg-emerald-50 border-emerald-200';
-              return (
-                <div key={i} className="px-4 py-2.5 border-b border-gray-100 last:border-b-0 text-sm">
-                  <div className="flex items-baseline gap-2">
-                    <span className="text-xs text-gray-400 font-mono w-5 flex-shrink-0">{i + 1}.</span>
-                    <span className={`text-[10px] uppercase tracking-wide font-semibold border px-1.5 py-0.5 rounded ${actionTone}`}>
-                      {action}
-                    </span>
-                    <span className="font-medium text-gray-900">{pick.asset_name}</span>
-                    {action === 'add' && (
-                      <span className="text-[10px] uppercase tracking-wide text-gray-400 bg-gray-100 px-1.5 py-0.5 rounded">
-                        {pick.component_type}
-                      </span>
-                    )}
-                  </div>
-                  {pick.upstream_asset_names.length > 0 && (
-                    <div className="mt-1 pl-7 text-xs text-gray-500">
-                      from: <span className="font-mono">{pick.upstream_asset_names.join(', ')}</span>
-                    </div>
-                  )}
-                  {pick.reason && (
-                    <div className="mt-1 pl-7 text-xs text-gray-500 italic">{pick.reason}</div>
-                  )}
-                  {configEntries.length > 0 && (
-                    <div className="mt-1 pl-7 text-[11px] font-mono text-gray-600 bg-gray-50 rounded px-2 py-1 space-y-0.5">
-                      {configEntries.map(([k, v]) => (
-                        <div key={k} className="truncate" title={`${k}: ${JSON.stringify(v)}`}>
-                          <span className="text-gray-500">{k}</span>
-                          {': '}
-                          <span className="text-gray-800">
-                            {typeof v === 'string' ? v : JSON.stringify(v)}
-                          </span>
-                        </div>
-                      ))}
-                    </div>
-                  )}
-                </div>
-              );
-            })}
+            {/* Plain words first for people new to Dagster; component ids, raw config (where an AI-guessed column
+                like `purchase_price` shows up before applying), model and tokens stay one click away under Details. */}
+            <div className="px-4 py-2.5 border-b border-gray-100">
+              <PlanSteps
+                picks={plan.picks}
+                summary={plan.summary}
+                modelUsed={plan.model_used}
+                tokens={plan.tokens_prompt + plan.tokens_completion}
+              />
+            </div>
             {currentProject && <PlanNotes projectId={currentProject.id} notes={plan.notes} />}
           </div>
 

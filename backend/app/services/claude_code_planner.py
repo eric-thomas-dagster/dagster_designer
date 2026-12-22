@@ -18,7 +18,7 @@ import tempfile
 from pathlib import Path
 from typing import Any
 
-from . import genie_service, project_context
+from . import genie_service, plan_summary, project_context
 from .dagster_ai_service import find_claude_cli
 from .genie_service import GenieClarifyingQuestion, GenieError, GeniePick, GeniePlan
 
@@ -48,6 +48,10 @@ PLAN_SCHEMA: dict[str, Any] = {
             "type": ["object", "null"],
             "properties": {"question": {"type": "string"}, "options": {"type": "array", "items": {"type": "string"}}},
             "required": ["question"],
+        },
+        "summary": {
+            "type": "string",
+            "description": "One or two plain sentences about the whole plan for someone who has never used Dagster: what happens to their data, in order, any schedule first. No component ids or field names.",
         },
         "assumptions": {
             "type": "array",
@@ -82,6 +86,7 @@ How to plan:
 - The request includes a DATA PROFILE (real column types, ranges and values) and CONFIRMED FACTS from the person. Treat both as true: never list them as assumptions.
 - Anything the request needs that neither the project nor the profile answers (a definition, a missing column, a threshold) goes in `assumptions` with needs_confirmation=true, in plain words. Use needs_confirmation=false only for minor FYIs. Keep the list short: fewer than 6.
 - Ask a clarifying_question ONLY when a required value truly cannot be assumed (for example which database to write to). A plan must not add incomplete assets: leave `picks` empty rather than guess a missing connection, and give 2-4 short `options` when you can.
+- Write `summary` for someone who has never used Dagster or Python: one or two sentences saying what the pipeline does with their data, in order, any schedule first (e.g. "Every day at 7:00: read sales.csv, total revenue by region, save summary.csv"). No component ids, asset keys or config field names.
 - You MUST finish by returning the structured result, even if some command was refused: plan with what you have and say what you could not check in `assumptions`."""
 
 
@@ -277,6 +282,7 @@ def to_plan(data: dict[str, Any], task: str, components_by_id: dict[str, dict[st
             config=raw.get("config") if isinstance(raw.get("config"), dict) else {},
             reason=str(raw.get("reason") or ""),
             action=action,
+            display_name=plan_summary.display_name(cid, components_by_id),
         ))
     for a in out.get("assumptions") or []:
         text, confirm = (a, True) if isinstance(a, str) else (a.get("text"), a.get("needs_confirmation", True))
@@ -295,6 +301,7 @@ def to_plan(data: dict[str, Any], task: str, components_by_id: dict[str, dict[st
         tokens_prompt=int(usage.get("input_tokens", 0)) + int(usage.get("cache_read_input_tokens", 0)) + int(usage.get("cache_creation_input_tokens", 0)),
         tokens_completion=int(usage.get("output_tokens", 0)),
         notes=notes, clarifying_question=question,
+        summary=plan_summary.summary_for(out.get("summary"), picks, components_by_id),
     )
 
 
