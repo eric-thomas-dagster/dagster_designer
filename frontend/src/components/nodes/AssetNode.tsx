@@ -1,7 +1,8 @@
 import { memo } from 'react';
 import { Handle, Position, NodeProps } from 'reactflow';
-import { Layers, Database, Users, CheckCircle, X, Wand2, Search, Package, AlertTriangle, Zap, Clock, Play, Radar, Loader2 } from 'lucide-react';
+import { Layers, Database, Users, CheckCircle, X, Wand2, Search, Package, AlertTriangle, Zap, Clock, Play, Radar, Loader2, Eye } from 'lucide-react';
 import { classifyStatus } from '@/lib/status';
+import { openRunResult } from '@/lib/runResult';
 
 // Icon mapping for component icons
 const componentIconMap: Record<string, any> = {
@@ -288,6 +289,22 @@ export const AssetNode = memo(({ data, selected, id }: NodeProps) => {
           >
             {truncatedDescription}
           </div>
+        )}
+
+        {/* "See the result" once this asset's last run succeeded: its rows, row count and any file it wrote. */}
+        {!isPipelineBuilder && classifyStatus(data.last_run_status) === 'success' && (
+          <button
+            type="button"
+            onClick={(e) => {
+              e.stopPropagation();
+              openRunResult([data.asset_key || data.label]);
+            }}
+            className="nodrag w-full inline-flex items-center justify-center gap-1 px-1.5 py-0.5 rounded text-[10px] font-medium text-emerald-700 bg-emerald-50 border border-emerald-200 hover:bg-emerald-100"
+            title="See what this step made"
+          >
+            <Eye className="w-2.5 h-2.5" />
+            See the result
+          </button>
         )}
 
         {/* Metadata badges (facets) */}

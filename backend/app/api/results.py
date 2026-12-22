@@ -1,0 +1,247 @@
+""""See the result": what a pipeline produced, in plain terms.
+
+After a run, people who aren't data engineers want to see what they made: the
+first rows, how many rows there are, and -- when the pipeline writes a file --
+where that file is, with a way to open it. Table rows for assets that don't
+write a file still come from the existing `/assets/{id}/{key}/preview`
+endpoint; this module adds what that one can't tell you:
+
+* the files an asset writes, read from its component's own config
+  (`sinks: [{kind: csv, path: ...}]` on pandas/polars pipelines, `file_path`
+  on the dataframe_to_csv / parquet / excel / json writers), and
+* the rows and row count read straight from that written file, so the view
+  shows what actually landed on disk rather than re-running the asset.
+
+Opening a file goes through the desktop shell first (frontend); `open` here is
+the fallback, and only ever opens a path that is one of the asset's declared
+outputs, never an arbitrary path from the request.
+"""
+
+from __future__ import annotations
+
+import json
+import os
+import subprocess
+import sys
+from datetime import datetime, timezone
+from pathlib import Path
+from typing import Any
+
+import yaml
+from fastapi import APIRouter, HTTPException
+from pydantic import BaseModel
+
+from ..services.project_service import project_service
+
+router = APIRouter(prefix="/results", tags=["results"])
+
+# Sink kinds that write a file (`table` writes to a database, not a file).
+_FILE_SINK_KINDS = {"csv", "parquet", "ndjson", "json", "jsonl", "excel", "xlsx", "avro", "encrypted_file", "file"}
+# Writer components whose `file_path` attribute is the file they write (rather than read).
+_WRITER_TYPE_HINTS = ("dataframeto", "dataframe_to", "tocsv", "toparquet", "toexcel", "tojson", "toavro", "sink", "writer", "export")
+_READABLE = {".csv", ".tsv", ".txt", ".parquet", ".json", ".ndjson", ".jsonl", ".xlsx", ".xls"}
+_SKIP_DIRS = {".venv", "venv", "node_modules", ".git", "__pycache__", ".local_defs_state"}
+
+
+class OutputFile(BaseModel):
+    path: str
+    kind: str
+    exists: bool
+    size_bytes: int | None = None
+    modified_at: str | None = None
+
+
+class ResultTable(BaseModel):
+    columns: list[str]
+    rows: list[dict[str, Any]]
+    row_count: int | None = None
+    source_path: str
+    error: str | None = None
+
+
+class AssetResultResponse(BaseModel):
+    asset_key: str
+    files: list[OutputFile]
+    # Rows read from the first readable output file; null when the asset writes no
+    # file (the frontend then falls back to the regular preview endpoint).
+    table: ResultTable | None = None
+
+
+class OpenRequest(BaseModel):
+    asset_key: str
+    path: str
+    reveal: bool = False
+
+
+def _iter_defs_yaml(root: Path):
+    for dirpath, dirs, files in os.walk(root):
+        dirs[:] = [d for d in dirs if d not in _SKIP_DIRS]
+        if "defs.yaml" in files:
+            yield Path(dirpath) / "defs.yaml"
+
+
+def _asset_names(attrs: dict) -> set[str]:
+    names: set[str] = set()
+    for k in ("asset_name", "asset_key", "name"):
+        v = attrs.get(k)
+        if isinstance(v, str) and v:
+            names.add(v)
+    return names
+
+
+def _component_configs(project, project_dir: Path, asset_key: str) -> list[tuple[str, dict]]:
+    """(component_type, attributes) for every component that produces `asset_key`."""
+    found: list[tuple[str, dict]] = []
+    last = asset_key.split("/")[-1]
+    for node in getattr(project.graph, "nodes", None) or []:
+        data = node.data or {}
+        if (data.get("asset_key") or node.id) == asset_key and isinstance(data.get("component_attributes"), dict):
+            found.append((str(data.get("component_type") or ""), data["component_attributes"]))
+    if found:
+        return found
+    # The saved graph can lag behind defs.yaml (e.g. right after an AI plan is applied), so read the files too.
+    for f in _iter_defs_yaml(project_dir / "src"):
+        try:
+            docs = list(yaml.safe_load_all(f.read_text(encoding="utf-8")))
+        except Exception:
+            continue
+        for doc in docs:
+            if not isinstance(doc, dict) or not isinstance(doc.get("attributes"), dict):
+                continue
+            attrs = doc["attributes"]
+            if asset_key in _asset_names(attrs) or last in _asset_names(attrs):
+                found.append((str(doc.get("type") or ""), attrs))
+    return found
+
+
+def _resolve(raw: str, project_dir: Path) -> Path | None:
+    if not isinstance(raw, str) or not raw.strip() or "://" in raw:
+        return None  # cloud paths (s3://, gs://...) can't be opened locally
+    p = Path(os.path.expanduser(os.path.expandvars(raw.strip())))
+    return p if p.is_absolute() else (project_dir / p).resolve()
+
+
+def declared_output_files(component_type: str, attrs: dict, project_dir: Path) -> list[tuple[Path, str]]:
+    """Files a component writes, as (absolute path, kind)."""
+    out: list[tuple[Path, str]] = []
+    for sink in attrs.get("sinks") or []:
+        if not isinstance(sink, dict):
+            continue
+        kind = str(sink.get("kind") or "").lower()
+        raw = sink.get("path") or sink.get("file_path")
+        if kind in _FILE_SINK_KINDS or (raw and kind != "table"):
+            p = _resolve(raw, project_dir) if raw else None
+            if p:
+                out.append((p, kind or p.suffix.lstrip(".") or "file"))
+    t = component_type.lower().replace(".", "")
+    if any(h in t for h in _WRITER_TYPE_HINTS):
+        for k in ("file_path", "output_path", "path"):
+            p = _resolve(attrs.get(k), project_dir) if attrs.get(k) else None
+            if p:
+                out.append((p, p.suffix.lstrip(".").lower() or "file"))
+                break
+    seen: set[str] = set()
+    uniq = []
+    for p, kind in out:
+        if str(p) not in seen:
+            seen.add(str(p))
+            uniq.append((p, kind))
+    return uniq
+
+
+def _file_info(p: Path, kind: str) -> OutputFile:
+    if p.is_file():
+        st = p.stat()
+        return OutputFile(
+            path=str(p), kind=kind, exists=True, size_bytes=st.st_size,
+            modified_at=datetime.fromtimestamp(st.st_mtime, tz=timezone.utc).isoformat(),
+        )
+    return OutputFile(path=str(p), kind=kind, exists=False)
+
+
+def read_table(p: Path, limit: int) -> ResultTable:
+    """First `limit` rows plus the total row count of a written file."""
+    import pandas as pd
+
+    ext = p.suffix.lower()
+    try:
+        if ext == ".parquet":
+            df = pd.read_parquet(p)
+        elif ext in (".ndjson", ".jsonl"):
+            df = pd.read_json(p, lines=True)
+        elif ext == ".json":
+            try:
+                df = pd.read_json(p)
+            except ValueError:
+                df = pd.read_json(p, lines=True)
+        elif ext in (".xlsx", ".xls"):
+            df = pd.read_excel(p)
+        else:
+            df = pd.read_csv(p, sep="\t" if ext == ".tsv" else ",")
+        head = df.head(limit)
+        return ResultTable(
+            columns=[str(c) for c in head.columns],
+            rows=json.loads(head.to_json(orient="records", date_format="iso")),
+            row_count=int(len(df)),
+            source_path=str(p),
+        )
+    except Exception as e:  # unreadable/locked file: still show the path
+        return ResultTable(columns=[], rows=[], row_count=None, source_path=str(p), error=str(e)[:500])
+
+
+def _project_and_dir(project_id: str):
+    project = project_service.get_project(project_id)
+    if not project:
+        raise HTTPException(status_code=404, detail="Project not found")
+    return project, project_service._get_project_dir(project)
+
+
+def _outputs_for(project, project_dir: Path, asset_key: str) -> list[tuple[Path, str]]:
+    outs: list[tuple[Path, str]] = []
+    for ctype, attrs in _component_configs(project, project_dir, asset_key):
+        outs.extend(declared_output_files(ctype, attrs, project_dir))
+    return outs
+
+
+@router.get("/{project_id}/asset", response_model=AssetResultResponse)
+async def asset_result(project_id: str, asset_key: str, limit: int = 50):
+    """The files `asset_key` writes, and the first rows + row count of the first one that exists."""
+    project, project_dir = _project_and_dir(project_id)
+    limit = max(1, min(limit, 500))
+    outs = _outputs_for(project, project_dir, asset_key)
+    files = [_file_info(p, kind) for p, kind in outs]
+    table = None
+    for p, _kind in outs:
+        if p.is_file() and p.suffix.lower() in _READABLE:
+            import asyncio
+            table = await asyncio.to_thread(read_table, p, limit)
+            break
+    return AssetResultResponse(asset_key=asset_key, files=files, table=table)
+
+
+@router.post("/{project_id}/open")
+async def open_output(project_id: str, req: OpenRequest):
+    """Open one of an asset's declared output files (or show it in its folder) with the OS.
+
+    The desktop shell is tried first; this is the fallback. Only paths the asset's own config
+    declares are accepted."""
+    project, project_dir = _project_and_dir(project_id)
+    allowed = {os.path.normcase(str(p)): p for p, _ in _outputs_for(project, project_dir, req.asset_key)}
+    p = allowed.get(os.path.normcase(str(Path(req.path))))
+    if p is None:
+        raise HTTPException(status_code=400, detail="That file isn't one of this asset's outputs")
+    if not p.exists():
+        raise HTTPException(status_code=404, detail=f"The file isn't there yet: {p}")
+    try:
+        if sys.platform == "win32":
+            if req.reveal:
+                subprocess.Popen(["explorer", f"/select,{p}"])
+            else:
+                os.startfile(str(p))  # type: ignore[attr-defined]
+        elif sys.platform == "darwin":
+            subprocess.Popen(["open", "-R", str(p)] if req.reveal else ["open", str(p)])
+        else:
+            subprocess.Popen(["xdg-open", str(p.parent if req.reveal else p)])
+    except Exception as e:
+        raise HTTPException(status_code=500, detail=f"Couldn't open it: {e}")
+    return {"ok": True}

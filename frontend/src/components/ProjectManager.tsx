@@ -12,6 +12,7 @@ import { PublishMonitorSiteDialog } from './PublishMonitorSiteDialog';
 import { Launchpad } from './Launchpad';
 import { RecentProjectsMenuSection } from './RecentProjectsMenuSection';
 import { notify, confirmDialog } from './Notifications';
+import { seeResultAction, producedAssetKeys } from '@/lib/runResult';
 import { materializeFailure } from '@/lib/materializeError';
 import { onMenuAction, onBackendReady, isTauri, pickDirectory, getPlatform, revealInFileManager, openInEditor, type EditorId } from '@/services/tauri';
 import { fileManagerName } from '@/lib/fileManager';
@@ -481,7 +482,7 @@ export function ProjectManager() {
 
       if (result.success) {
         dbg('Materialization output:', result.stdout);
-        notify.success(`${runnable.length} asset(s) materialized successfully!`);
+        notify.success(`Done: ${runnable.length} asset${runnable.length === 1 ? '' : 's'} ran successfully.`, { action: seeResultAction(producedAssetKeys(currentProject).filter((k) => runnable.includes(k))), durationMs: 10000 });
       } else {
         console.error('Materialization failed:', result.stderr);
         // A desktop app has no visible console -- explain the actual error right in the toast (raw output under Details).
@@ -531,7 +532,7 @@ export function ProjectManager() {
 
         if (result.success) {
           dbg('Materialization output:', result.stdout);
-          notify.success('Assets materialized successfully!');
+          notify.success('Done: your pipeline ran successfully.', { action: seeResultAction(producedAssetKeys(currentProject)), durationMs: 10000 });
         } else {
           console.error('Materialization failed:', result.stderr);
           const { excerpt, details } = materializeFailure(result);

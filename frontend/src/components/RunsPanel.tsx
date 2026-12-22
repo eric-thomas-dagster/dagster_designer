@@ -4,11 +4,12 @@ import 'reactflow/dist/style.css';
 import {
   Play, RefreshCw, Loader2, ChevronRight, ChevronLeft, ExternalLink,
   CheckCircle2, XCircle, Clock, Ban, Search, Filter as FilterIcon,
-  Copy, Tag as TagIcon, Layers, FileText, PlayCircle,
+  Copy, Tag as TagIcon, Layers, FileText, PlayCircle, Eye,
 } from 'lucide-react';
 import { useProjectStore } from '@/hooks/useProject';
 import { runsApi, dagsterUIApi, type Run, type RunDetail } from '@/services/api';
 import { notify } from './Notifications';
+import { openRunResult } from '@/lib/runResult';
 import { Notice } from './Notice';
 import { Term, Plain } from './Term';
 
@@ -459,11 +460,54 @@ function RunRow({ run, onOpen }: { run: Run; onOpen: () => void }) {
           </span>
         ) : '—'}
       </td>
-      <td className="px-3 py-2 text-right">
-        <ExternalLink className="w-3.5 h-3.5 text-gray-400" />
+      <td className="px-3 py-2 text-right whitespace-nowrap">
+        {isSucceeded(run.status) && (run.materializations ?? 1) > 0 && <RowSeeResult runId={run.run_id} />}
+        <ExternalLink className="w-3.5 h-3.5 text-gray-400 inline-block align-middle" />
       </td>
     </tr>
   );
+}
+
+function isSucceeded(status: string | null | undefined): boolean {
+  const s = (status || '').toUpperCase();
+  return s === 'SUCCESS' || s === 'SUCCEEDED';
+}
+
+/** "See the result": what a finished run produced (rows, row count, the file it wrote). */
+function SeeResultButton({ onClick, compact }: { onClick: () => void; compact?: boolean }) {
+  return (
+    <button
+      onClick={(e) => { e.stopPropagation(); onClick(); }}
+      className={compact
+        ? 'inline-flex items-center gap-1 mr-2 px-2 py-0.5 rounded text-[11px] font-medium text-emerald-700 bg-emerald-50 border border-emerald-200 hover:bg-emerald-100 align-middle'
+        : 'inline-flex items-center gap-1.5 px-3 py-1.5 rounded-md text-xs font-medium text-white bg-emerald-600 hover:bg-emerald-700'}
+    >
+      <Eye className={compact ? 'w-3 h-3' : 'w-3.5 h-3.5'} /> See the result
+    </button>
+  );
+}
+
+/** Row button: the list doesn't carry asset keys, so read the run's materializations first. */
+function RowSeeResult({ runId }: { runId: string }) {
+  const { currentProject } = useProjectStore();
+  const [busy, setBusy] = useState(false);
+  const go = async () => {
+    if (!currentProject || busy) return;
+    setBusy(true);
+    try {
+      const d = await runsApi.detail(currentProject.id, runId);
+      const keys = d.materializations.map((m) => m.asset_key).reverse();
+      if (keys.length === 0) notify.info('This run finished but didn’t make anything new to show.');
+      else openRunResult(keys);
+    } catch (e) {
+      notify.problem(e, { title: 'Couldn’t load what this run made' });
+    } finally {
+      setBusy(false);
+    }
+  };
+  return busy
+    ? <Loader2 className="w-3.5 h-3.5 mr-2 inline-block align-middle animate-spin text-emerald-600" />
+    : <SeeResultButton compact onClick={go} />;
 }
 
 function StatusBadge({ status }: { status: string }) {
@@ -602,6 +646,9 @@ function RunDetailPage({ runId, onBack }: { runId: string; onBack: () => void })
           </div>
         </div>
         <div className="flex-shrink-0 flex items-center gap-2">
+          {isSucceeded(detail.status) && detail.materializations.length > 0 && (
+            <SeeResultButton onClick={() => openRunResult(detail.materializations.map((m) => m.asset_key).reverse())} />
+          )}
           <ReexecuteMenu runId={detail.run_id} status={detail.status} onLaunched={(newId) => { notify.success(`Launched new run ${newId.slice(0, 8)}. Opening…`); }} />
           {['STARTED', 'STARTING', 'QUEUED'].includes(detail.status.toUpperCase()) && (
             <TerminateButton runId={detail.run_id} onDone={load} />
@@ -1362,6 +1409,11 @@ function StepTimeline({ steps, onOpenStepLogs, selectedStep }: { steps: RunDetai
 function RunMaterializationsTab({ detail }: { detail: RunDetail }) {
   return (
     <div className="max-w-[1600px] mx-auto">
+      {isSucceeded(detail.status) && detail.materializations.length > 0 && (
+        <div className="mb-3 flex justify-end">
+          <SeeResultButton onClick={() => openRunResult(detail.materializations.map((m) => m.asset_key).reverse())} />
+        </div>
+      )}
       <Card title={`Materialized assets (${detail.materializations.length})`}>
         {detail.materializations.length === 0 ? (
           <p className="text-sm text-gray-500 italic">No assets materialized in this run.</p>

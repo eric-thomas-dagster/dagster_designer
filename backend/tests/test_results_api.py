@@ -1,0 +1,71 @@
+"""'See the result': output files declared by a component, and rows read from them."""
+
+import asyncio
+from types import SimpleNamespace
+
+import pytest
+from fastapi import HTTPException
+
+from app.api import results
+
+
+def _project(tmp_path, nodes=()):
+    return SimpleNamespace(graph=SimpleNamespace(nodes=list(nodes))), tmp_path
+
+
+def _write_defs(tmp_path, name, text):
+    d = tmp_path / "src" / "proj" / "defs" / name
+    d.mkdir(parents=True)
+    (d / "defs.yaml").write_text(text, encoding="utf-8")
+
+
+def test_pipeline_csv_sink_is_an_output_and_table_sinks_are_not(tmp_path):
+    attrs = {"asset_name": "rev", "sinks": [
+        {"from": "rev", "kind": "csv", "path": "out/rev.csv"},
+        {"from": "rev", "kind": "table", "table": "analytics.rev"},
+        {"from": "rev", "kind": "parquet", "path": "s3://bucket/rev.parquet"},
+    ]}
+    outs = results.declared_output_files("dagster_community_components.PolarsPipelineComponent", attrs, tmp_path)
+    assert outs == [((tmp_path / "out" / "rev.csv").resolve(), "csv")]
+
+
+def test_writer_file_path_counts_but_a_reader_file_path_does_not(tmp_path):
+    w = results.declared_output_files("dagster_community_components.DataframeToCsvComponent", {"file_path": str(tmp_path / "a.csv")}, tmp_path)
+    assert w == [(tmp_path / "a.csv", "csv")]
+    r = results.declared_output_files("dagster_community_components.DataframeFromCsvComponent", {"file_path": str(tmp_path / "a.csv")}, tmp_path)
+    assert r == []
+
+
+def test_asset_result_reads_rows_and_count_from_the_written_file(monkeypatch, tmp_path):
+    out = tmp_path / "rev.csv"
+    out.write_text("region,revenue\nEast,10\nWest,20\nNorth,5\n", encoding="utf-8")
+    _write_defs(tmp_path, "rev", f"type: dagster_community_components.PandasPipelineComponent\nattributes:\n  asset_name: rev\n  sinks:\n  - from: rev\n    kind: csv\n    path: '{out}'\n")
+    monkeypatch.setattr(results, "_project_and_dir", lambda pid: _project(tmp_path))
+
+    r = asyncio.run(results.asset_result("p", "rev", limit=2))
+    assert [f.path for f in r.files] == [str(out)] and r.files[0].exists and r.files[0].size_bytes
+    assert r.table.columns == ["region", "revenue"]
+    assert r.table.rows == [{"region": "East", "revenue": 10}, {"region": "West", "revenue": 20}]
+    assert r.table.row_count == 3
+
+
+def test_asset_without_file_output_has_no_table(monkeypatch, tmp_path):
+    _write_defs(tmp_path, "s", "type: x.DataframeFromCsvComponent\nattributes:\n  asset_name: sales\n  file_path: C:/data/sales.csv\n")
+    monkeypatch.setattr(results, "_project_and_dir", lambda pid: _project(tmp_path))
+    r = asyncio.run(results.asset_result("p", "sales"))
+    assert r.files == [] and r.table is None
+
+
+def test_missing_output_file_is_listed_but_not_read(monkeypatch, tmp_path):
+    node = SimpleNamespace(id="rev", data={"asset_key": "rev", "component_type": "x.PolarsPipelineComponent",
+                                           "component_attributes": {"sinks": [{"kind": "csv", "path": str(tmp_path / "nope.csv")}]}})
+    monkeypatch.setattr(results, "_project_and_dir", lambda pid: _project(tmp_path, [node]))
+    r = asyncio.run(results.asset_result("p", "rev"))
+    assert len(r.files) == 1 and not r.files[0].exists and r.table is None
+
+
+def test_open_refuses_paths_that_are_not_declared_outputs(monkeypatch, tmp_path):
+    monkeypatch.setattr(results, "_project_and_dir", lambda pid: _project(tmp_path))
+    with pytest.raises(HTTPException) as e:
+        asyncio.run(results.open_output("p", results.OpenRequest(asset_key="rev", path=str(tmp_path / "secret.txt"))))
+    assert e.value.status_code == 400

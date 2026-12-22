@@ -41,6 +41,7 @@ import { DagsterAIBar } from './DagsterAIBar';
 import { AddDataDialog } from './AddDataDialog';
 import type { IngestionPrefill } from '../lib/ingestionWizardFlow';
 import { notify, confirmDialog } from './Notifications';
+import { seeResultAction } from '@/lib/runResult';
 import { materializeFailure } from '@/lib/materializeError';
 import { LazyCatalog } from './LazyCatalog';
 import { AutoCoverageModal } from './AssetDetailPage';
@@ -927,7 +928,7 @@ function GraphEditorInner({ onNodeSelect, onPrimitiveClick, onAddDataSource, onV
     try {
       const result = await projectsApi.materialize(currentProject.id, [assetKey]);
       if (result.success) {
-        notify.success(`Asset ${assetKey} materialized successfully!`);
+        notify.success(`Done: ${assetKey} ran successfully.`, { action: seeResultAction([assetKey]), durationMs: 10000 });
       } else {
         const { excerpt, details } = materializeFailure(result);
         notify.problem(excerpt, { title: `Materializing ${assetKey} failed`, details });
@@ -956,7 +957,7 @@ function GraphEditorInner({ onNodeSelect, onPrimitiveClick, onAddDataSource, onV
       const result = await projectsApi.materialize(currentProject.id, [launchpadAssetKey], config, tags, partition);
       if (result.success) {
         const partitionMsg = partition ? ` (partition: ${partition})` : '';
-        notify.success(`Asset ${launchpadAssetKey}${partitionMsg} materialized successfully!`);
+        notify.success(`Done: ${launchpadAssetKey}${partitionMsg} ran successfully.`, { action: seeResultAction([launchpadAssetKey]), durationMs: 10000 });
         await loadProject(currentProject.id);
       } else {
         const { excerpt, details } = materializeFailure(result);
@@ -2366,7 +2367,7 @@ function GraphEditorInner({ onNodeSelect, onPrimitiveClick, onAddDataSource, onV
       dbg('[GraphEditor] Materialization result:', result);
 
       if (result.success) {
-        notify.success(`Successfully materialized ${runnable.length} asset(s)!\n\nOutput:\n${result.stdout.slice(0, 500)}`);
+        notify.success(`Done: ${runnable.length} asset${runnable.length === 1 ? '' : 's'} ran successfully.`, { action: seeResultAction(runnable), durationMs: 10000 });
         dbg('Materialization output:', result.stdout);
         await loadProject(currentProject.id);
       } else {
