@@ -55,3 +55,72 @@ export async function installViaCli(componentId: string, init: RequestInit, opts
   try { payload = JSON.parse(String(init.body ?? '{}')); } catch { /* keep {} */ }
   return fetch(url, { ...init, body: JSON.stringify({ ...payload, upgrade_package: true }) });
 }
+
+export interface BatchInstallItem {
+  component_id: string;
+  instance_name: string;
+  attributes: Record<string, any>;
+}
+
+export interface BatchInstallResult {
+  component_id: string;
+  instance_name: string | null;
+  ok: boolean;
+  component_type?: string;
+  defs_yaml?: string;
+  dropped_attributes?: string[];
+  warning?: string | null;
+  error?: string;
+}
+
+export interface BatchInstallResponse {
+  ok: boolean;
+  /** true/false when the single definitions load settled it, null when it couldn't (timeout, no environment). */
+  valid: boolean | null;
+  rolled_back: boolean;
+  error: string | null;
+  validation_error: string | null;
+  failing_components: string[];
+  /** The refreshed project (graph included) when the load succeeded. */
+  project: any | null;
+  results: BatchInstallResult[];
+  dependencies?: { installed?: string[]; failed?: string | null } | null;
+  missing_system_deps?: string[];
+  warnings: string[];
+  timings?: Record<string, number>;
+}
+
+/**
+ * POST /templates/install-batch: add several component instances, then validate and refresh the project with ONE
+ * definitions load. Same pinned-library handling as installViaCli: on a 409 `component_requires_package_upgrade`, ask
+ * and retry with `upgrade_package: true`. Throws with a readable message on any other HTTP error.
+ */
+export async function installBatch(projectId: string, items: BatchInstallItem[]): Promise<BatchInstallResponse> {
+  const url = `${API_BASE}/templates/install-batch`;
+  const send = (extra: Record<string, unknown> = {}) =>
+    fetch(url, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ project_id: projectId, items, ...extra }),
+    });
+  let res = await send();
+  if (res.status === 409) {
+    const body = await res.clone().json().catch(() => null as any);
+    const detail = body?.detail;
+    if (detail && typeof detail === 'object' && detail.code === UPGRADE_CODE) {
+      const message: string = detail.message || 'A component needs a newer dagster-community-components.';
+      const upgrade = await confirmDialog(
+        `${message}\n\nUpgrade dagster-community-components in this project now? Other components keep working; the package is upgraded to the latest release.`,
+        { title: 'Upgrade required' },
+      );
+      if (!upgrade) throw new Error(message);
+      res = await send({ upgrade_package: true });
+    }
+  }
+  const body = await res.json().catch(() => ({} as any));
+  if (!res.ok) {
+    const detail = body?.detail;
+    throw new Error(typeof detail === 'string' ? detail : detail?.message || `HTTP ${res.status}`);
+  }
+  return body as BatchInstallResponse;
+}

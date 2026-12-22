@@ -51,6 +51,68 @@ ATTRIBUTE_ALIAS_MAP = {
 }
 
 
+def merge_plan_attributes(component_id: str, attributes: dict, allowed_keys: "set | None", schema_props: dict,
+                          base: "dict | None" = None) -> "tuple[dict, list]":
+    """Fit a caller's (usually an AI plan's) attributes to the component's schema: keep known keys (reshaped to the
+    declared type), rewrite common wrong names via ATTRIBUTE_ALIAS_MAP, drop the rest. With no schema
+    (allowed_keys None) the caller is trusted. Returns (merged, dropped keys)."""
+    merged: dict = dict(base or {})
+    dropped: list = []
+    for k, v in attributes.items():
+        if allowed_keys is None:
+            merged[k] = v
+            continue
+        if k in allowed_keys:
+            if k == "assets" and component_id == "enhanced_data_quality_checks":
+                v = normalize_data_quality_assets(v)
+            v, type_ok = coerce_to_schema(schema_props.get(k), v)
+            if not type_ok:
+                print(f"[CLI Install] '{k}'={v!r} doesn't fit the schema type for {component_id}; dropping it", flush=True)
+                dropped.append(k)
+                continue
+            merged[k] = v
+            continue
+        aliased = ATTRIBUTE_ALIAS_MAP.get(k)
+        if aliased and aliased in allowed_keys:
+            v, shape_ok = coerce_alias_value(aliased, v)
+            if shape_ok:
+                v, shape_ok = coerce_to_schema(schema_props.get(aliased), v)
+            if not shape_ok:
+                dropped.append(k)
+                continue
+            merged[aliased] = v
+            print(f"[CLI Install] Aliased attribute '{k}' → '{aliased}' for {component_id}")
+            continue
+        dropped.append(k)
+    return merged, dropped
+
+
+def installed_component_schema_props(project_dir: Path, component_id: str, component_type: "str | None") -> "dict | None":
+    """The attribute schema of a community component from the project's own installed package (or a vendored copy):
+    {field: spec}. No `dg` run -- the schema.json ships next to the component. None when it can't be found."""
+    candidates: list[Path] = []
+    for pattern in (".venv/lib/python*/site-packages", ".venv/Lib/site-packages"):
+        for sp in project_dir.glob(pattern):
+            pkg = sp / "dagster_community_components"
+            candidates += sorted(pkg.glob(f"assets/*/{component_id}/schema.json"))
+            candidates += sorted(pkg.glob(f"*/{component_id}/schema.json"))
+    candidates += list(project_dir.glob(f"src/*/components/{component_id}/schema.json"))
+    if not candidates and component_type:
+        from ..services.asset_introspection_service import find_installed_component_schema
+        found = find_installed_component_schema(project_dir, component_type)
+        if found:
+            candidates.append(found)
+    for c in candidates:
+        try:
+            schema = json.loads(c.read_text(encoding="utf-8"))
+        except Exception:
+            continue
+        props = schema.get("properties") or schema.get("attributes")
+        if isinstance(props, dict) and props:
+            return props
+    return None
+
+
 def package_requirements_path(project_dir: Path, component_id: str) -> Path | None:
     """The requirements.txt a community component ships inside the installed dagster_community_components package."""
     for pattern in (".venv/lib/python*/site-packages", ".venv/Lib/site-packages"):
@@ -1517,13 +1579,7 @@ async def _install_component_via_cli_locked(
             }
 
     def _build_cmd(refresh: bool) -> list[str]:
-        cmd = [
-            find_uv_binary("uvx"),
-            "--from", "dagster-community-components-cli",
-            "dagster-component",
-        ]
-        if refresh:
-            cmd.append("--refresh")
+        cmd = _cli_base_cmd(refresh)
         cmd += ["add", component_id, "--auto-install", "--manager", "uv", "--force"]
         if as_package:
             cmd += ["--as-package", "--target-dir", f"src/{root_module}/defs/{component_id}"]
@@ -1778,6 +1834,13 @@ async def _install_component_via_cli_locked(
         # can introspect the real installed package directly regardless
         # of install mode, so fall back to that.
         if allowed_keys is None:
+            # The installed package ships each component's schema.json: read it instead of loading the whole project
+            # with `dg` (13-25s on a slow machine) just to learn the field names.
+            local_props = installed_component_schema_props(project_dir, component_id, component_type)
+            if local_props:
+                allowed_keys = set(local_props.keys())
+                schema_props = local_props
+        if allowed_keys is None:
             try:
                 from .components import _get_component_schema_via_dg
                 from ..services.asset_introspection_service import get_project_defs_lock
@@ -1811,36 +1874,7 @@ async def _install_component_via_cli_locked(
         if request.attributes.get("target_asset_key") and "asset_name" not in request.attributes:
             existing_attrs = {k: v for k, v in existing_attrs.items() if k not in ("asset_name", "compute")}
 
-        merged: dict = {**existing_attrs}
-        dropped: list = []
-        for k, v in request.attributes.items():
-            if allowed_keys is None:
-                # No schema — trust the caller.
-                merged[k] = v
-                continue
-            if k in allowed_keys:
-                if k == "assets" and component_id == "enhanced_data_quality_checks":
-                    v = normalize_data_quality_assets(v)
-                v, type_ok = coerce_to_schema(schema_props.get(k), v)
-                if not type_ok:
-                    print(f"[CLI Install] '{k}'={v!r} doesn't fit the schema type for {component_id}; dropping it", flush=True)
-                    dropped.append(k)
-                    continue
-                merged[k] = v
-                continue
-            # Try aliasing.
-            aliased = ATTRIBUTE_ALIAS_MAP.get(k)
-            if aliased and aliased in allowed_keys:
-                v, shape_ok = coerce_alias_value(aliased, v)
-                if shape_ok:
-                    v, shape_ok = coerce_to_schema(schema_props.get(aliased), v)
-                if not shape_ok:
-                    dropped.append(k)
-                    continue
-                merged[aliased] = v
-                print(f"[CLI Install] Aliased attribute '{k}' → '{aliased}' for {component_id}")
-                continue
-            dropped.append(k)
+        merged, dropped = merge_plan_attributes(component_id, request.attributes, allowed_keys, schema_props, base=existing_attrs)
         if dropped:
             print(f"[CLI Install] Dropped unknown attributes for {component_id}: {dropped} (schema keys: {sorted(allowed_keys or [])})")
             # Surfaced in the response below -- this used to be log-only,
@@ -1954,6 +1988,366 @@ async def _install_component_via_cli_locked(
         "missing_system_deps": missing_system_deps,
         "dependencies": dep_result,
     }
+
+
+# ── install-batch: a whole AI plan's adds in one go ───────────────────────────
+#
+# "Apply to graph" used to call install-via-cli once per pick: a CLI run that wrote a placeholder stub into a folder
+# named after the component id, a dependency install, often a `dg list defs` just to learn the schema, a project save,
+# then /validate (another `dg list defs`) and an asset refresh (another). On a slow machine each `dg list defs` is
+# 13-25s, so a two-pick plan took minutes. This endpoint writes every pick's FINAL defs.yaml (one CLI call when the CLI
+# has `add --from-plan`, else one CLI call per pick straight into the final folder), checks attributes against the
+# schema.json the installed package ships, installs dependencies once, saves the project once, and loads it ONCE
+# (`dg list defs --json`): that run is both the validation and the asset refresh.
+
+# Where uvx gets the CLI from. Overridable (a local checkout, a pinned version) for testing a CLI change in Designer.
+COMPONENT_CLI_FROM = os.environ.get("DESIGNER_COMPONENT_CLI_FROM") or "dagster-community-components-cli"
+_cli_add_features_cache: dict[str, set] = {}
+
+
+def _cli_base_cmd(refresh: bool = False) -> list[str]:
+    cmd = [find_uv_binary("uvx"), "--from", COMPONENT_CLI_FROM, "dagster-component"]
+    if refresh:
+        cmd.append("--refresh")
+    return cmd
+
+
+def _cli_add_features(project_dir: Path) -> set:
+    """Which optional `add` flags the CLI uvx resolves has (read from `add --help`, once per backend process).
+    Designer must keep working with the released CLI, which may predate `--from-plan`."""
+    cached = _cli_add_features_cache.get(COMPONENT_CLI_FROM)
+    if cached is not None:
+        return cached
+    try:
+        r = subprocess.run(
+            [*_cli_base_cmd(), "add", "--help"], cwd=str(project_dir),
+            env=env_with_bundled_uv_on_path(project_subprocess_env(project_dir)),
+            capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=180,
+        )
+    except Exception as e:
+        print(f"[Install Batch] Couldn't read the CLI's `add --help` ({e}); using per-component installs")
+        return set()
+    text = (r.stdout or "") + (r.stderr or "")
+    features = {f for f in ("--from-plan", "--json", "--no-stub-attributes") if f in text}
+    if r.returncode == 0:
+        _cli_add_features_cache[COMPONENT_CLI_FROM] = features
+    return features
+
+
+def _published_type(entry: dict) -> "str | None":
+    t = entry.get("component_type")
+    if isinstance(t, str) and t.startswith("dagster_component_templates."):
+        t = t.replace("dagster_component_templates.", "dagster_community_components.", 1)
+    return t if isinstance(t, str) and t else None
+
+
+class BatchInstallItem(BaseModel):
+    component_id: str
+    instance_name: Optional[str] = None
+    attributes: dict = {}
+
+
+class BatchInstallRequest(BaseModel):
+    project_id: str
+    items: List[BatchInstallItem]
+    upgrade_package: bool = False
+    recalculate_layout: bool = False
+
+
+@router.post("/install-batch")
+async def install_components_batch(request: BatchInstallRequest):
+    """Add several component instances, then validate and refresh the project with a single definitions load.
+
+    Response: {ok, valid, rolled_back, error, validation_error, failing_components, project, results: [{component_id,
+    instance_name, ok, component_type, defs_yaml, dropped_attributes, error}], dependencies, missing_system_deps,
+    warnings, timings}. `valid` is True/False when the load settled it and None when it couldn't (timeout, no venv): a
+    confirmed failure removes the instances this call added again (`rolled_back`); an inconclusive one leaves them."""
+    lock = _install_endpoint_locks.setdefault(request.project_id, asyncio.Lock())
+    async with lock:
+        return await _install_batch_locked(request)
+
+
+async def _install_batch_locked(request: BatchInstallRequest):
+    import shutil as _sh
+    import tempfile
+    import time as _time
+    from ..services.component_dependencies import ensure_dependencies, ensure_package_provides, package_provides
+    from ..services.component_type_resolver import resolve_component_type
+
+    started = _time.monotonic()
+    timings: dict = {}
+    mark = [started]
+
+    def _lap(name: str) -> None:
+        now = _time.monotonic()
+        timings[name] = round(now - mark[0], 2)
+        mark[0] = now
+
+    project = project_service.get_project(request.project_id)
+    if not project:
+        raise HTTPException(status_code=404, detail="Project not found")
+    if not request.items:
+        raise HTTPException(status_code=400, detail="No components to install")
+    project_dir = project_service._get_project_dir(project)
+    if not project_dir.is_absolute():
+        project_dir = project_dir.resolve()
+    if not project_dir.exists():
+        raise HTTPException(status_code=404, detail=f"Project directory not found: {project_dir}")
+
+    install_mode = getattr(project, "component_install_mode", None) or "as_package"
+    results: list[dict] = []
+    warnings: list[str] = []
+    added_dirs: list[Path] = []
+    added_names: list[str] = []
+    dep_result: dict | None = None
+    manifest_by_id = {c.get("id"): c for c in (await fetch_manifest()).get("components", [])}
+
+    if install_mode != "as_package":
+        # Vendored modes copy the component's files into the project: keep the per-component install (it reads the
+        # vendored schema.json, so no `dg` run there either) and still validate and refresh once below.
+        for it in request.items:
+            try:
+                r = await _install_component_via_cli_locked(it.component_id, InstallComponentRequest(
+                    project_id=request.project_id, attributes=it.attributes or {}, instance_name=it.instance_name,
+                    upgrade_package=request.upgrade_package,
+                ))
+                rel = r.get("defs_yaml")
+                if rel:
+                    added_dirs.append((project_dir / rel).parent)
+                    added_names.append((project_dir / rel).parent.name)
+                results.append({"component_id": it.component_id, "instance_name": (project_dir / rel).parent.name if rel else it.instance_name,
+                                "ok": True, "component_type": r.get("component_type"), "defs_yaml": rel,
+                                "dropped_attributes": r.get("dropped_attributes") or [],
+                                "warning": r.get("components_list_warning")})
+            except HTTPException as e:
+                results.append({"component_id": it.component_id, "instance_name": it.instance_name, "ok": False,
+                                "error": e.detail if isinstance(e.detail, str) else json.dumps(e.detail)})
+        _lap("install")
+    else:
+        root_module = project_service.get_project_root_module(project)
+        defs_root = project_dir / "src" / root_module / "defs"
+        offline = await asyncio.to_thread(offline_bundle.refresh_network_mode)
+        planned: list[dict] = []
+        async with _install_lock_for(request.project_id):
+            # The class comes from the project's dagster-community-components: make sure that version has every
+            # component in the plan (upgrade unless deliberately pinned -- then refuse the whole batch, like one add).
+            latest = await _latest_library_release() if request.upgrade_package else None
+            for cid in dict.fromkeys(it.component_id for it in request.items):
+                up = await asyncio.to_thread(
+                    ensure_package_provides, project_dir, cid, install_mode=install_mode,
+                    allow_pinned_upgrade=request.upgrade_package, latest=latest,
+                )
+                if up["blocked"]:
+                    raise HTTPException(status_code=409, detail={"code": "component_requires_package_upgrade", "message": up["blocked"]})
+                if up["failed"]:
+                    warnings.append(f"couldn't upgrade dagster-community-components for {cid}: {up['failed']}")
+            _lap("package_check")
+
+            taken: set = set()
+            for it in request.items:
+                cid = it.component_id
+                entry = manifest_by_id.get(cid)
+                ctype = _published_type(entry) if entry else None
+                if not ctype:
+                    results.append({"component_id": cid, "instance_name": it.instance_name, "ok": False,
+                                    "error": f"'{cid}' isn't in the component library"})
+                    continue
+                ctype = resolve_component_type(project_dir, cid, ctype)
+                props = installed_component_schema_props(project_dir, cid, ctype)
+                attrs = dict(it.attributes or {})
+                merged, dropped = merge_plan_attributes(cid, attrs, set(props) if props else None, props or {})
+                if dropped:
+                    print(f"[Install Batch] Dropped unknown attributes for {cid}: {dropped}")
+                name = it.instance_name or cid
+                candidate, i = name, 2
+                while (defs_root / candidate).exists() or candidate in taken:
+                    candidate = f"{name}_{i}"
+                    i += 1
+                taken.add(candidate)
+                planned.append({"component_id": cid, "instance_name": candidate, "component_type": ctype,
+                                "attributes": merged, "dropped": dropped, "dir": defs_root / candidate})
+            _lap("plan")
+
+            env = env_with_bundled_uv_on_path(project_subprocess_env(project_dir))
+
+            def _run_cli(args: list[str], refresh: bool = False):
+                cmd = [*_cli_base_cmd(refresh), *args]
+                print(f"[Install Batch] Running: {' '.join(cmd)}")
+                return subprocess.run(cmd, cwd=str(project_dir), env=env, capture_output=True, text=True,
+                                      encoding="utf-8", errors="replace", timeout=600)
+
+            written: list[dict] = []
+            if planned:
+                features = await asyncio.to_thread(_cli_add_features, project_dir)
+                _lap("cli_feature_check")
+                if "--from-plan" in features:
+                    plan = {"components": [
+                        {"id": p["component_id"], "type": p["component_type"], "attributes": p["attributes"],
+                         "target_dir": str(p["dir"].relative_to(project_dir)).replace("\\", "/")}
+                        for p in planned
+                    ]}
+                    fd, plan_path = tempfile.mkstemp(prefix="designer-plan-", suffix=".json")
+                    with os.fdopen(fd, "w", encoding="utf-8") as f:
+                        json.dump(plan, f)
+                    try:
+                        args = ["add", "--from-plan", plan_path, "--auto-install", "--manager", "uv", "--json"]
+                        r = await asyncio.to_thread(_run_cli, args)
+                        if r.returncode == 1 and "Component not found" in (r.stdout + r.stderr) and not offline:
+                            r = await asyncio.to_thread(_run_cli, args, True)
+                    finally:
+                        try:
+                            os.unlink(plan_path)
+                        except OSError:
+                            pass
+                    print(f"[Install Batch] CLI rc={r.returncode}\nstderr: {r.stderr[-3000:]}")
+                    if r.returncode not in (0, 2):
+                        detail = (r.stderr or r.stdout or "unknown error").strip().splitlines()
+                        raise HTTPException(status_code=500, detail=f"CLI install failed: {' | '.join(detail[-5:])}")
+                    if r.returncode == 2:
+                        warnings.append("the CLI couldn't install every package the new components need")
+                    written = planned
+                    _lap("cli_add_from_plan")
+                else:
+                    # Released CLI without --from-plan: one `add` per pick, straight into the pick's final folder (no
+                    # stub under the component id, nothing to rename), all at once unless the package itself is still
+                    # missing (then the first run installs it and the rest wait).
+                    no_stub = ["--no-stub-attributes"] if "--no-stub-attributes" in features else []
+
+                    def _args(p: dict) -> list[str]:
+                        rel = str(p["dir"].relative_to(project_dir)).replace("\\", "/")
+                        return ["add", p["component_id"], "--as-package", "--target-dir", rel,
+                                "--auto-install", "--manager", "uv", *no_stub]
+
+                    async def _one(p: dict):
+                        r = await asyncio.to_thread(_run_cli, _args(p))
+                        if r.returncode != 0 and "Component not found" in (r.stdout + r.stderr) and not offline:
+                            r = await asyncio.to_thread(_run_cli, _args(p), True)
+                        return r
+
+                    if package_provides(project_dir, planned[0]["component_id"]) is None:
+                        outcomes = [await _one(planned[0])] + list(await asyncio.gather(*(_one(p) for p in planned[1:])))
+                    else:
+                        outcomes = list(await asyncio.gather(*(_one(p) for p in planned)))
+                    for p, r in zip(planned, outcomes):
+                        if r.returncode != 0:
+                            detail = (r.stderr or r.stdout or "unknown error").strip().splitlines()
+                            results.append({"component_id": p["component_id"], "instance_name": p["instance_name"],
+                                            "ok": False, "error": f"CLI install failed: {' | '.join(detail[-5:])}"})
+                            _sh.rmtree(p["dir"], ignore_errors=True)
+                            continue
+                        written.append(p)
+                    _lap("cli_add_per_pick")
+
+                # The final defs.yaml: the plan's (schema-checked) attributes under the real class name. The batch CLI
+                # already wrote exactly this; rewriting keeps one YAML style and covers the per-pick fallback.
+                for p in written:
+                    defs_yaml = p["dir"] / "defs.yaml"
+                    header = ""
+                    try:
+                        first = defs_yaml.read_text(encoding="utf-8").splitlines()[0]
+                        if first.startswith("# yaml-language-server"):
+                            header = first + "\n"
+                    except (OSError, IndexError):
+                        pass
+                    doc: dict = {"type": p["component_type"]}
+                    if p["attributes"]:
+                        doc["attributes"] = p["attributes"]
+                    p["dir"].mkdir(parents=True, exist_ok=True)
+                    defs_yaml.write_text(header + yaml.safe_dump(doc, sort_keys=False, allow_unicode=True), encoding="utf-8")
+                    added_dirs.append(p["dir"])
+                    added_names.append(p["instance_name"])
+                    results.append({"component_id": p["component_id"], "instance_name": p["instance_name"], "ok": True,
+                                    "component_type": p["component_type"],
+                                    "defs_yaml": str(defs_yaml.relative_to(project_dir)),
+                                    "dropped_attributes": p["dropped"]})
+                _lap("write_defs")
+
+                # Dependencies, once for the whole plan (a check only, when the batch CLI already installed them).
+                ids = {p["component_id"] for p in written}
+                if ids:
+                    dep_result = await asyncio.to_thread(ensure_dependencies, project_dir, ids)
+                    if dep_result.get("failed"):
+                        warnings.append(f"couldn't install the packages the new components need ({dep_result['failed']})")
+                _lap("dependencies")
+
+        # Register the new instances on the project in ONE save (the Project Components sidebar lists them).
+        if added_names:
+            try:
+                from ..models.project import ComponentInstance, ProjectUpdate
+                project = project_service.get_project(request.project_id) or project
+                existing_ids = {c.id for c in project.components}
+                new_components = [
+                    ComponentInstance(
+                        id=r["instance_name"], component_type=r["component_type"],
+                        label=r["instance_name"].replace("_", " ").title(),
+                        attributes=next((p["attributes"] for p in planned if p["instance_name"] == r["instance_name"]), {}),
+                        translation=None, post_processing=None, is_asset_factory=False,
+                    )
+                    for r in results if r.get("ok") and r["instance_name"] not in existing_ids
+                ]
+                if new_components:
+                    project_service.update_project(request.project_id, ProjectUpdate(components=project.components + new_components))
+            except Exception as e:
+                print(f"[Install Batch] Warning: could not add the new instances to project.components: {e}")
+                warnings.append(f"installed on disk, but couldn't add them to the project's component list ({e})")
+            _lap("save_project")
+
+    missing_system_deps: list[str] = []
+    try:
+        for r in results:
+            if r.get("ok"):
+                brew = ((manifest_by_id.get(r["component_id"]) or {}).get("dependencies") or {}).get("brew") or []
+                missing_system_deps += [f for f in brew if _sh.which(f) is None and f not in missing_system_deps]
+    except Exception as e:
+        print(f"[Install Batch] Warning: could not check system dependencies: {e}")
+
+    response: dict = {
+        "ok": True, "valid": None, "rolled_back": False, "error": None, "validation_error": None,
+        "failing_components": [], "project": None, "results": results, "dependencies": dep_result,
+        "missing_system_deps": missing_system_deps, "warnings": warnings, "timings": timings,
+    }
+    if not added_names:
+        response["ok"] = False
+        response["error"] = "; ".join(r.get("error") or "" for r in results if not r.get("ok")) or "Nothing was installed"
+        timings["total"] = round(_time.monotonic() - started, 2)
+        return response
+
+    # ONE definitions load: validates the whole project (Dagster's load is all-or-nothing) and refreshes the graph.
+    from .projects import refresh_project_assets, _validation_headline, _extract_failing_components
+    from ..services.asset_introspection_service import invalidate_project_caches
+    project = project_service.get_project(request.project_id) or project
+    try:
+        updated = await refresh_project_assets(project, recalculate_layout=request.recalculate_layout)
+        response["valid"] = True
+        response["project"] = updated
+    except RuntimeError as e:
+        tail = "\n".join(str(e).strip().splitlines()[-40:])
+        if "timed out" in str(e):
+            warnings.append(f"couldn't confirm the project still loads: {tail}")
+        else:
+            # Confirmed failure: undo exactly what this call added, leaving the project as it was.
+            for d in added_dirs:
+                _sh.rmtree(d, ignore_errors=True)
+            try:
+                from ..models.project import ProjectUpdate
+                fresh = project_service.get_project(request.project_id)
+                if fresh:
+                    project_service.update_project(request.project_id, ProjectUpdate(
+                        components=[c for c in fresh.components if c.id not in set(added_names)]))
+            except Exception as rb:
+                print(f"[Install Batch] Rollback couldn't update project.components: {rb}")
+            invalidate_project_caches(request.project_id)
+            response.update({
+                "ok": False, "valid": False, "rolled_back": True,
+                "error": _validation_headline(tail), "validation_error": tail,
+                "failing_components": _extract_failing_components(tail.splitlines()),
+            })
+    except Exception as e:
+        warnings.append(f"couldn't confirm the project still loads: {e}")
+    _lap("load_defs")
+    timings["total"] = round(_time.monotonic() - started, 2)
+    print(f"[Install Batch] {len(added_names)} instance(s), valid={response['valid']}, timings={timings}", flush=True)
+    return response
 
 
 class InstallSystemDepsRequest(BaseModel):

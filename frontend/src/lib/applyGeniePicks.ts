@@ -1,7 +1,8 @@
 import { API_BASE } from '@/services/api';
 import { useProjectStore } from '@/hooks/useProject';
 import { dbg } from '@/lib/debug';
-import { installViaCli } from '@/lib/installViaCli';
+import { installBatch, type BatchInstallItem } from '@/lib/installViaCli';
+import { conciseValidationReason } from './validationReason';
 
 export interface GeniePickLike {
   component_type: string;
@@ -66,31 +67,10 @@ export async function applyGeniePicks(
   const warnings: string[] = [];
   const errors: string[] = [];
   const reason = (e: unknown) => (e instanceof Error ? e.message : String(e));
-  // Every "add" pick's instance_name that successfully installed THIS
-  // call -- the exact set to roll back (delete again) if the project as
-  // a whole fails to validate afterward. Not "edit"/"remove" picks: there
-  // isn't a clean, safe auto-undo for those (an edit's prior attributes
-  // aren't tracked anywhere to restore, and a remove already succeeded at
-  // deleting something real) -- scoping rollback to adds keeps it a
-  // strictly reversible action.
-  const addedInstanceNames: string[] = [];
 
-  // Each pick's own work (install/edit/remove) touches only its own
-  // component's files, so picks are safe to apply concurrently instead of
-  // one at a time -- EXCEPT "add" picks each also trigger install-via-
-  // cli's own `uv add` for the component's dependencies, which mutates
-  // the whole project's shared pyproject.toml/uv.lock. That race is now
-  // closed server-side (install_component_via_cli holds a per-project
-  // lock around its uv-add-triggering steps -- see templates_registry.py),
-  // so firing every pick in parallel here is safe: concurrent installs
-  // for the SAME project serialize on the backend instead of racing, and
-  // picks for DIFFERENT projects (not a thing in practice, but if it were)
-  // would run fully in parallel. This replaces what was previously a
-  // strictly sequential for-loop paying N full network round-trips in a
-  // row for an N-pick plan.
   const snapshotGraphNodes = useProjectStore.getState().currentProject?.graph.nodes;
 
-  async function processPick(pick: GeniePickLike): Promise<{ ok: boolean; warning?: string; addedName?: string; error?: string }> {
+  async function processPick(pick: GeniePickLike): Promise<{ ok: boolean; warning?: string; error?: string }> {
     const action = pick.action || 'add';
 
     if (action === 'remove') {
@@ -139,116 +119,60 @@ export async function applyGeniePicks(
       }
     }
 
-    // add. pick.component_type is actually the manifest component_id
-    // (e.g. "agentic_pipeline"). Pass the AI's proposed attrs as
-    // `attributes` so the CLI-based endpoint merges them into the stub
-    // defs.yaml -- otherwise the LLM's carefully-planned config gets
-    // discarded and the user has to re-enter it by hand.
+    // "add" picks are installed together below (one batch request), never here.
+    return { ok: false, error: `${pick.asset_name}: unexpected action '${action}'` };
+  }
+
+  /** The install request for an "add" pick, or a skip (already in the graph) / error. */
+  function buildAddItem(pick: GeniePickLike): { item?: BatchInstallItem; warning?: string; error?: string } {
+    // pick.component_type is actually the manifest component_id (e.g. "agentic_pipeline"). The AI's proposed attrs go
+    // in as `attributes` so the planned config is written, not discarded.
     //
-    // Guard against re-adding something already there: confirmed live as
-    // the exact root cause of a real duplicate-asset-key breakage -- a
-    // plan got applied once (partially, since one pick failed at the
-    // time), the user reopened the app and hit "Add to graph" again on
-    // the SAME still-open conversation, and install-via-cli's own
-    // dedup-by-suffix behavior (naming the new instance
-    // "incoming_support_tickets_2") created a SECOND component whose
-    // `asset_name` attribute was still the original, unsuffixed name --
-    // two components, same asset key, whole project fails to load.
-    // install-via-cli has no way to know "this exact asset already
-    // exists, don't make a sibling" -- checking the current graph here,
-    // before ever calling it, does. Checked against a snapshot taken
-    // before any pick started (nothing in this loop mutates the stored
-    // graph until the final regenerateAssets below), so this stays
-    // correct run concurrently.
+    // Guard against re-adding something already there: confirmed live as the root cause of a duplicate-asset-key
+    // breakage -- a plan applied once (partially), then "Add to graph" again on the same conversation, made a second
+    // component ("incoming_support_tickets_2") whose `asset_name` was still the original name, and the whole project
+    // failed to load. Checked against a snapshot taken before any pick started.
     if (snapshotGraphNodes?.some((n: any) => (n.data?.asset_key || n.id) === pick.asset_name)) {
-      return { ok: true, warning: `${pick.asset_name}: already exists in the project -- skipped re-adding it.` };
+      return { warning: `${pick.asset_name}: already exists in the project -- skipped re-adding it.` };
     }
     try {
-      // Building `attributes` used to sit OUTSIDE this try block --
-      // confirmed live as a real bug: a malformed pick (e.g. `config`
-      // coming back null/undefined from a planner edge case) threw here,
-      // UNCAUGHT, which aborted the whole `for` loop -- not just this one
-      // pick -- with nothing surfaced to the user at all (apply()'s own
-      // try/finally in AgentPipelineBuilder.tsx has no catch around this
-      // call). Every pick after the one that crashed silently never got
-      // installed. Moving the construction inside the try turns that into
-      // an ordinary per-pick failure.
+      // Built inside try: a malformed pick (config null from a planner edge case) must fail just that pick.
       const attributes: Record<string, any> = { ...pick.config };
-      // Confirmed live: for an agentic_pipeline-family pick, `pick.config`
-      // ALREADY has the right fields (asset_name_prefix, source) filled
-      // in correctly -- unconditionally adding asset_name/
-      // upstream_asset_keys on top just produced two sets of fields, the
-      // real ones AND a redundant, schema-invalid pair the backend
-      // silently dropped. Harmless when the real fields win, but it
-      // generated a confusing "dropped unrecognized field(s)" warning on
-      // every single one of these picks, which also kept the dialog open
-      // (a warning means apply() doesn't auto-close) even on a fully
-      // successful install.
+      // An agentic_pipeline-family pick's config already names its asset (asset_name_prefix) and source; adding
+      // asset_name/upstream_asset_keys on top only produced schema-invalid fields and a "dropped field(s)" warning.
       // A check-only pick (target_asset_key: "a check on an EXISTING asset") must not also get asset_name /
-      // upstream_asset_keys: components like data_contract treat the two shapes as mutually exclusive and
-      // fail to load, which undid the whole apply and handed a perfectly good plan off to Claude Code.
+      // upstream_asset_keys: components like data_contract treat the two shapes as mutually exclusive.
       const isCheckOnly = pick.config?.target_asset_key != null;
       if (!AGENTIC_PIPELINE_FAMILY.has(pick.component_type) && !isCheckOnly) {
         attributes.asset_name = pick.config?.asset_name || pick.asset_name;
         // A config that already names its own input (pandas_pipeline's `steps:`, a `source:` block, or its own
-        // upstream key) must not also get upstream_asset_keys: pandas_pipeline treats the two as mutually exclusive
-        // ("choose ONE shape") and fails to load, which undid a correct AI plan on Apply.
+        // upstream key) must not also get upstream_asset_keys: pandas_pipeline treats the two as mutually exclusive.
         const c = pick.config ?? {};
         const ownsInput = c.steps != null || c.source != null || c.upstream_asset_key != null || c.upstream_asset_keys != null;
         if (pick.upstream_asset_names?.length > 0 && !ownsInput) {
-          // upstream_asset_keys is schema'd as an array on every component
-          // we've seen -- must be written as one, never joined into a string.
+          // upstream_asset_keys is schema'd as an array -- never joined into a string.
           attributes.upstream_asset_keys = pick.upstream_asset_names;
         }
       }
-      const res = await installViaCli(pick.component_type, {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          project_id: projectId,
-          config: {},
-          attributes,
-          instance_name: pick.asset_name,
-        }),
-      });
-      const body = await res.json().catch(() => ({} as any));
-      if (!res.ok) {
-        throw new Error(body.detail || `HTTP ${res.status}`);
-      }
-      let warning: string | undefined;
-      if (body.dropped_attributes?.length) {
-        warning = `${pick.asset_name}: dropped unrecognized field(s) ${body.dropped_attributes.join(', ')}`;
-      }
-      if (body.components_list_warning) {
-        warning = `${pick.asset_name}: ${body.components_list_warning}`;
-      }
-      if (body.dependencies?.failed) {
-        // The component is in the project but can't run until its packages are installed -- say so, don't let it fail later.
-        warning = `${pick.asset_name}: couldn't install the packages it needs (${body.dependencies.failed})`;
-      }
-      return { ok: true, warning, addedName: pick.asset_name };
+      return { item: { component_id: pick.component_type, instance_name: pick.asset_name, attributes } };
     } catch (e) {
-      console.warn(`[applyGeniePicks] Failed to install ${pick.component_type}:`, e);
-      return { ok: false, error: `${pick.asset_name}: ${reason(e)}` };
+      return { error: `${pick.asset_name}: ${reason(e)}` };
     }
   }
 
-  // One at a time: installs run `uvx dagster-component add` against the project's shared environment and write the
-  // instance's defs.yaml in a read-merge-write step. Run in parallel, two warehouse_pipeline picks intermittently
-  // ended up with the CLI stub's placeholder asset_name (`warehouse_pipeline`), so the schedule that selected the
-  // real asset names failed to load and the whole plan was undone.
+  // Edits and removes first, one at a time (each is its own small request).
   const results: PromiseSettledResult<Awaited<ReturnType<typeof processPick>>>[] = [];
-  for (const pick of picks) {
+  const addPicks = picks.filter((p) => (p.action || 'add') === 'add');
+  for (const pick of picks.filter((p) => (p.action || 'add') !== 'add')) {
     try { results.push({ status: 'fulfilled', value: await processPick(pick) }); }
     catch (reason) { results.push({ status: 'rejected', reason }); }
   }
   for (const result of results) {
     if (result.status === 'fulfilled') {
-      const { ok, warning, addedName, error } = result.value;
+      const { ok, warning, error } = result.value;
       if (ok) installed++; else failed++;
       if (error) errors.push(error);
       if (warning) warnings.push(warning);
-      if (addedName) addedInstanceNames.push(addedName);
     } else {
       failed++;
       errors.push(`unexpected error: ${reason(result.reason)}`);
@@ -256,32 +180,62 @@ export async function applyGeniePicks(
     }
   }
 
-  // Dagster's definitions build is all-or-nothing: ONE bad pick (a
-  // duplicate asset key from double-applying a plan, a dangling
-  // upstream_asset_key no asset actually provides, ...) fails the ENTIRE
-  // project, not just that pick -- every tab (Runs, Assets, Ingestions,
-  // everything) goes down until someone notices and manually deletes the
-  // right component. Confirmed live, repeatedly, in this exact session.
-  // Validating the whole project right here, before anything else
-  // touches the store, and auto-reverting the adds that just happened if
-  // it fails, turns "silently broken until you reopen the project" into
-  // "this specific change didn't stick, here's why, nothing else changed."
-  const { projectsApi } = await import('@/services/api');
-  if (addedInstanceNames.length > 0) {
-    const { validateProjectOrRollback } = await import('./validateProjectOrRollback');
-    const result = await validateProjectOrRollback(projectId, async () => {
-      for (const name of addedInstanceNames) {
-        try {
-          await projectsApi.deleteComponentInstance(projectId, name);
-        } catch (e) {
-          console.error(`[applyGeniePicks] Rollback failed to delete ${name} -- project may still be broken:`, e);
+  // Then every add in ONE request: the backend writes each pick's final defs.yaml, installs dependencies once, and
+  // loads the project once (`dg list defs --json`). That single load is both the validation -- Dagster's definitions
+  // build is all-or-nothing, so one bad pick (a duplicate asset key, a dangling upstream) fails the ENTIRE project --
+  // and the asset refresh. On a confirmed failure the backend removes the instances it just added, so the project is
+  // left as it was. Used to be one install request per pick, then /validate, then regenerate-assets: three or more
+  // full project loads plus a CLI run and a dependency install per pick, minutes on a slow machine.
+  const addItems: BatchInstallItem[] = [];
+  for (const pick of addPicks) {
+    const { item, warning, error } = buildAddItem(pick);
+    if (item) addItems.push(item);
+    else if (error) { failed++; errors.push(error); }
+    else { installed++; if (warning) warnings.push(warning); }
+  }
+  let refreshedProject: any = null;
+  if (addItems.length > 0) {
+    try {
+      const batch = await installBatch(projectId, addItems);
+      if (batch.timings) dbg('[applyGeniePicks] install-batch timings (s):', batch.timings);
+      if (batch.rolled_back) {
+        return {
+          installed: 0,
+          failed: picks.length,
+          warnings,
+          errors,
+          rolledBack:
+            conciseValidationReason(batch.validation_error) ||
+            batch.error ||
+            'The resulting project failed to validate (Dagster rejected the combined definitions). The change was undone.',
+        };
+      }
+      for (const r of batch.results) {
+        const name = r.instance_name || r.component_id;
+        if (r.ok) {
+          installed++;
+          if (r.dropped_attributes?.length) warnings.push(`${name}: dropped unrecognized field(s) ${r.dropped_attributes.join(', ')}`);
+          if (r.warning) warnings.push(`${name}: ${r.warning}`);
+        } else {
+          failed++;
+          errors.push(`${name}: ${r.error || 'not installed'}`);
         }
       }
-    });
-    if (!result.ok) {
-      return { installed: 0, failed: picks.length, warnings, errors, rolledBack: result.error };
+      // Package installs, system tools, "couldn't confirm it loads": the components are in, but say so.
+      warnings.push(...(batch.warnings || []));
+      if (batch.missing_system_deps?.length) warnings.push(`needs system tools that aren't installed: ${batch.missing_system_deps.join(', ')}`);
+      refreshedProject = batch.project;
+    } catch (e) {
+      console.warn('[applyGeniePicks] install-batch failed:', e);
+      failed += addItems.length;
+      errors.push(...addItems.map((it) => `${it.instance_name}: ${reason(e)}`));
     }
   }
+  if (refreshedProject) {
+    useProjectStore.getState().setCurrentProject(refreshedProject);
+    return { installed, failed, warnings, errors };
+  }
+  const { projectsApi } = await import('@/services/api');
 
   // install-via-cli only writes defs.yaml files -- it doesn't update the
   // project's graph JSON with the new asset nodes. Trigger asset
