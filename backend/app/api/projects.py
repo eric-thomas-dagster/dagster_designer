@@ -3184,6 +3184,9 @@ async def materialize_assets(project_id: str, request: MaterializeRequest):
         dagster_home = project_path_abs / ".designer_dagster_home"
         dagster_home.mkdir(exist_ok=True)
         env["DAGSTER_HOME"] = str(dagster_home)
+        from ..services.dagster_home_repair import repair_alembic_heads
+
+        repair_alembic_heads(project_path_abs)
 
         print(f"[materialize] Using venv: {project_path_abs / '.venv'}")
 
@@ -4991,6 +4994,9 @@ async def _run_backfill_in_background(project_id: str, project_dir: Path, reques
         dagster_home = project_dir_abs / ".designer_dagster_home"
         dagster_home.mkdir(exist_ok=True)
         env["DAGSTER_HOME"] = str(dagster_home)
+        from ..services.dagster_home_repair import repair_alembic_heads
+
+        repair_alembic_heads(project_dir_abs)
 
         all_stdout: list[str] = []
         all_stderr: list[str] = []
