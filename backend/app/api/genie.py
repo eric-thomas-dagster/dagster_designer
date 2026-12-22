@@ -16,6 +16,7 @@ from ..services.genie_service import (
     _SCOPE_COMPONENT_ID_RESOLVERS,
     DEFAULT_MODEL,
     GenieError,
+    timezone_note,
     fetch_manifest,
     plan,
 )
@@ -230,6 +231,8 @@ class GeniePlanRequest(BaseModel):
     # Currently just "agents_pipelines" (the AI/ML page's scoped "describe
     # your agent" flow).
     scope: str | None = None
+    # The browser's IANA time zone, so a named time ("every morning at 7") is scheduled in local time, not UTC.
+    timezone: str | None = None
     # Real multi-turn conversation: [{role: "user"|"assistant", content},
     # ...], ending in the newest user message. When sent, REPLACES
     # previous_plan/refinement -- see plan()'s `history` param docstring.
@@ -304,6 +307,7 @@ async def genie_plan(req: GeniePlanRequest) -> GeniePlanResponse:
                 project_dir = settings.projects_dir / (project.directory_name or project.id)
             result = await claude_code_planner.plan(
                 req.task, existing, project_dir, history=req.history, model=req.model, project_id=req.project_id, scope=req.scope,
+                timezone=req.timezone,
             )
         else:
             project_dir = None
@@ -311,7 +315,7 @@ async def genie_plan(req: GeniePlanRequest) -> GeniePlanResponse:
                 project_dir = settings.projects_dir / (proj.directory_name or proj.id)
             result = await plan(
                 task=req.task,
-                project_context=await project_context.gather_context(req.task, project_dir, req.project_id, existing),
+                project_context=timezone_note(req.timezone) + await project_context.gather_context(req.task, project_dir, req.project_id, existing),
                 existing_assets=existing,
                 model=req.model or DEFAULT_MODEL,
                 previous_plan=req.previous_plan,
@@ -418,7 +422,7 @@ async def genie_plan_stream(req: GeniePlanRequest):
 
     async def events():
         try:
-            async for ev in claude_code_planner.plan_stream(req.task, existing, project_dir, history=req.history, model=req.model, project_id=req.project_id, scope=req.scope):
+            async for ev in claude_code_planner.plan_stream(req.task, existing, project_dir, history=req.history, model=req.model, project_id=req.project_id, scope=req.scope, timezone=req.timezone):
                 if ev["type"] == "plan":
                     yield json.dumps({"type": "plan", "plan": _plan_response(ev["plan"], req.project_id).model_dump()}) + "\n"
                 else:

@@ -190,7 +190,12 @@ export async function applyGeniePicks(
       const isCheckOnly = pick.config?.target_asset_key != null;
       if (!AGENTIC_PIPELINE_FAMILY.has(pick.component_type) && !isCheckOnly) {
         attributes.asset_name = pick.config?.asset_name || pick.asset_name;
-        if (pick.upstream_asset_names?.length > 0) {
+        // A config that already names its own input (pandas_pipeline's `steps:`, a `source:` block, or its own
+        // upstream key) must not also get upstream_asset_keys: pandas_pipeline treats the two as mutually exclusive
+        // ("choose ONE shape") and fails to load, which undid a correct AI plan on Apply.
+        const c = pick.config ?? {};
+        const ownsInput = c.steps != null || c.source != null || c.upstream_asset_key != null || c.upstream_asset_keys != null;
+        if (pick.upstream_asset_names?.length > 0 && !ownsInput) {
           // upstream_asset_keys is schema'd as an array on every component
           // we've seen -- must be written as one, never joined into a string.
           attributes.upstream_asset_keys = pick.upstream_asset_names;

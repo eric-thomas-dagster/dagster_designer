@@ -2833,6 +2833,7 @@ async def validate_project(project_id: str):
                 cwd=str(project_dir.absolute()),
                 capture_output=True,
                 text=True,
+                encoding="utf-8", errors="replace",  # dg prints UTF-8 (table borders, …); the Windows default cp1252 left stdout None
                 timeout=180,  # 180 seconds for massive dbt projects
                 env=env,
                 **isolated_console_kwargs(),
@@ -2947,6 +2948,7 @@ async def validate_project(project_id: str):
                         cwd=str(project_dir.absolute()),
                         capture_output=True,
                         text=True,
+                        encoding="utf-8", errors="replace",  # dg prints UTF-8 (table borders, …); the Windows default cp1252 left stdout None
                         timeout=180,
                         env=env,
                         **isolated_console_kwargs(),

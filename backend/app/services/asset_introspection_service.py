@@ -473,6 +473,7 @@ class AssetIntrospectionService:
                     env=run_env,
                     capture_output=True,
                     text=True,
+                    encoding="utf-8", errors="replace",  # dg prints UTF-8 (table borders, …); the Windows default cp1252 left stdout None
                     check=True,
                     timeout=180,  # 180 seconds for massive dbt projects
                     **isolated_console_kwargs(),
@@ -486,6 +487,7 @@ class AssetIntrospectionService:
                     cwd=project_dir,
                     capture_output=True,
                     text=True,
+                    encoding="utf-8", errors="replace",  # dg prints UTF-8 (table borders, …); the Windows default cp1252 left stdout None
                     check=True,
                     timeout=180,  # 180 seconds for massive dbt projects
                     **isolated_console_kwargs(),

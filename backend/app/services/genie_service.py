@@ -248,6 +248,21 @@ class GenieError(RuntimeError):
     pass
 
 
+def timezone_note(tz: str | None) -> str:
+    """Tell the planner the person's local time zone, so "every morning at 7" means 7:00 where they are, not UTC.
+
+    `tz` is the browser's IANA name (Intl.DateTimeFormat().resolvedOptions().timeZone); anything that isn't a known
+    zone is ignored."""
+    # A name check rather than zoneinfo: on Windows zoneinfo needs the tzdata package, which may be missing.
+    if not tz or not re.fullmatch(r"(UTC|[A-Za-z_]+(/[A-Za-z0-9_+\-]+){1,2})", tz):
+        return ""
+    return (
+        f"\n\nThe person's local time zone is {tz}. A time of day they name (\"7am\", \"every morning at 7\") is in {tz}: "
+        f"set the schedule's time zone field to \"{tz}\" (execution_timezone on cron_schedule) and keep the cron at that local "
+        "time. Never schedule a named time in UTC, and don't ask which time zone they mean.\n"
+    )
+
+
 def _load_disk_cache() -> dict[str, Any] | None:
     try:
         if _DISK_CACHE_PATH.exists():
