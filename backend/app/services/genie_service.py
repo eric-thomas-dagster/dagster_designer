@@ -19,7 +19,7 @@ from typing import Any, Callable
 
 import httpx
 
-from . import genie_playbooks, genie_scout
+from . import genie_playbooks, genie_scout, plan_summary
 
 MANIFEST_URL = (
     "https://raw.githubusercontent.com/eric-thomas-dagster/dagster-component-templates/"
@@ -205,6 +205,8 @@ class GeniePick:
     # existing_assets). "remove" deletes an existing instance outright
     # (config is ignored).
     action: str = "add"
+    # The catalog's human name for component_type ("CSV File Reader"), shown on the plan card instead of the id.
+    display_name: str = ""
 
 
 @dataclass
@@ -234,6 +236,10 @@ class GeniePlan:
     # Resources (e.g. the context receipt store) the picked configs refer to. Installed from the Resources tab, never as
     # picks, so the UI surfaces them as a separate "install this too" list: [{component_id, resource_key, reason, needed_by}].
     requires_resources: list[dict[str, str]] = field(default_factory=list)
+    # One or two plain sentences about the whole plan for the top of the plan card ("Every day at 7:00: read sales.csv,
+    # total revenue by region, save summary.csv"). The planner's own `summary` when it gave one, otherwise built from
+    # the picks (plan_summary.fallback_summary). "" when there are no picks.
+    summary: str = ""
 
 
 class GenieError(RuntimeError):
@@ -752,7 +758,12 @@ SYSTEM_PROMPT = (
     '     ...\n'
     '  ],\n'
     '   "clarifying_question": {"question": "<specific question>", "options": ["<choice 1>", "<choice 2>", ...]} '
-    "or null}\n\n"
+    "or null,\n"
+    '   "summary": "<one or two plain sentences about the whole plan>"}\n\n'
+    "`summary` is for someone who has never used Dagster or Python: say what "
+    "the pipeline does with their data, in order, with any schedule first -- "
+    "e.g. \"Every day at 7:00: read sales.csv, total revenue by region, save "
+    "summary.csv\". No component ids, asset keys or config field names.\n\n"
     "`clarifying_question` is OPTIONAL -- see ASK RATHER THAN FABRICATE A "
     "DATA SOURCE below for exactly when to set it (and when NOT to: null "
     "or omitted whenever the plan is complete and doesn't need anything "
@@ -2596,6 +2607,9 @@ async def plan(
                 options=["Add a new one instead"],
             )
 
+    for pk in picks:
+        pk.display_name = plan_summary.display_name(pk.component_type, components_by_id)
+
     usage = data.get("usage") or {}
     return GeniePlan(
         picks=picks,
@@ -2606,6 +2620,7 @@ async def plan(
         notes=[*genie_playbooks.migration_notes(task), *notes],
         clarifying_question=clarifying_question,
         requires_resources=_catalog.required_resources(picks, components),
+        summary=plan_summary.summary_for(parsed.get("summary"), picks, components_by_id),
     )
 
 
