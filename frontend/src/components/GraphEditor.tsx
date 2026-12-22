@@ -789,6 +789,22 @@ function GraphEditorInner({ onNodeSelect, onPrimitiveClick, onAddDataSource, onV
     }
   }, [onNodesChangeRaw]);
   const [edges, setEdges, onEdgesChangeRaw] = useEdgesState([]);
+  // ReactFlow's `fitView` prop only fits once, when the canvas mounts. A new project (a starter) mounts empty and its
+  // boxes arrive minutes later, after setup -- they landed half off screen. Fit again whenever the canvas goes from
+  // empty to having boxes.
+  const hasNodes = nodes.length > 0;
+  useEffect(() => {
+    if (!hasNodes) return;
+    let raf2 = 0;
+    const raf1 = requestAnimationFrame(() => {
+      raf2 = requestAnimationFrame(() => fitView({ padding: 0.2, duration: 300 }));
+    });
+    return () => {
+      cancelAnimationFrame(raf1);
+      if (raf2) cancelAnimationFrame(raf2);
+    };
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- fitView is stable; see the fit-on-filter effect above
+  }, [hasNodes]);
   // Always-current mirror of `edges`, read by arrangeGroups instead of the
   // `edges` closure variable directly. The auto-arrange-on-load effect below
   // calls arrangeGroups from inside a setTimeout captured at effect-run

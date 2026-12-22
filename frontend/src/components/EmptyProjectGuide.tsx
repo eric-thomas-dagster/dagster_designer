@@ -1,6 +1,7 @@
 import { useEffect, useState } from 'react';
-import { Database, PlayCircle, Sparkles } from 'lucide-react';
+import { Database, Loader2, PlayCircle, Sparkles } from 'lucide-react';
 import { emitMenuAction } from '@/services/tauri';
+import { useProjectStore } from '@/hooks/useProject';
 import { startTour } from './TourHost';
 
 interface EmptyProjectGuideProps {
@@ -24,7 +25,29 @@ export function EmptyProjectGuide({ empty, onAddData }: EmptyProjectGuideProps) 
     const t = window.setTimeout(() => setShow(true), 1200);
     return () => window.clearTimeout(t);
   }, [empty]);
+  // A new project (a starter especially) still installing its packages or reading its pipeline isn't empty yet: that
+  // can take a few minutes the first time, and "Your project is empty" read as if the starter had failed.
+  const settingUp = useProjectStore(
+    (st) => st.dependencyInstallStatus === 'installing' || st.assetGenerationStatus === 'generating',
+  );
   if (!show) return null;
+
+  if (settingUp) {
+    return (
+      <div className="absolute inset-0 z-10 flex items-center justify-center pointer-events-none">
+        <div className="pointer-events-auto w-[min(26rem,90%)] rounded-xl border border-gray-200 bg-white/95 shadow-lg p-5" role="status">
+          <h2 className="flex items-center gap-2 text-base font-semibold text-gray-900">
+            <Loader2 className="w-4 h-4 animate-spin text-indigo-600" />
+            Setting up your project
+          </h2>
+          <p className="mt-1 text-sm text-gray-600">
+            Installing what it needs and reading its steps. The first time this can take a few minutes; the boxes
+            appear here on their own when it's ready.
+          </p>
+        </div>
+      </div>
+    );
+  }
 
   const step = 'flex items-start gap-3 w-full text-left rounded-lg border border-gray-200 bg-white px-3 py-2.5 hover:border-indigo-300 hover:bg-indigo-50/40 transition';
   return (
