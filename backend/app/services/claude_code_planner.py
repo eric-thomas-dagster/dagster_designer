@@ -22,7 +22,7 @@ from typing import Any
 from . import genie_service, plan_summary, project_context
 from ..core.uv_binary import env_with_bundled_uv_on_path
 from .dagster_ai_service import find_claude_cli
-from .genie_service import GenieClarifyingQuestion, GenieError, GeniePick, GeniePlan
+from .genie_service import GenieClarifyingQuestion, GenieError, GeniePick, GeniePlan, timezone_note
 
 MODEL_ID = "claude-code"
 ENV_FLAG = "DESIGNER_USE_CLAUDE_CODE"
@@ -490,6 +490,7 @@ async def plan_stream(
     model: str | None = None,
     project_id: str | None = None,
     scope: str | None = None,
+    timezone: str | None = None,
 ):
     """Like plan(), but an async generator of events: {"type": "status", "text"} while Claude Code works, then one
     {"type": "plan", "plan": GeniePlan}. If Claude Code stops without returning a plan it is retried once. Failures are
@@ -506,7 +507,7 @@ async def plan_stream(
     overview = project_overview(project_dir)
     candidates = candidate_lines(task, components)
     yield {"type": "status", "text": "Looking at your data…"}
-    extra = scope_note + await project_context.gather_context(task, project_dir, project_id, existing_assets) + _skill_extra()
+    extra = scope_note + timezone_note(timezone) + await project_context.gather_context(task, project_dir, project_id, existing_assets) + _skill_extra()
     deadline = asyncio.get_event_loop().time() + TIMEOUT_SECONDS
 
     out: dict[str, Any] = {}
@@ -536,6 +537,7 @@ async def plan(
     model: str | None = None,
     project_id: str | None = None,
     scope: str | None = None,
+    timezone: str | None = None,
 ) -> GeniePlan:
     claude = find_claude_cli()
     if not claude:
@@ -547,7 +549,7 @@ async def plan(
     cmd = _command(
         claude, task, existing_assets or [], history, model, stream=False,
         overview=project_overview(project_dir), candidates=candidate_lines(task, comps_for_prompt),
-        extra=scope_note + await project_context.gather_context(task, project_dir, project_id, existing_assets) + _skill_extra(),
+        extra=scope_note + timezone_note(timezone) + await project_context.gather_context(task, project_dir, project_id, existing_assets) + _skill_extra(),
     )
     cwd = str(project_dir) if project_dir and project_dir.is_dir() else tempfile.gettempdir()
     proc = await asyncio.create_subprocess_exec(

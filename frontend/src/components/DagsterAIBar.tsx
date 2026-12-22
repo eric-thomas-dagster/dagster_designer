@@ -230,6 +230,8 @@ export function DagsterAIBar() {
       const body: Record<string, any> = {
         task: task.trim(),
         existing_assets: existing,
+        // So "every morning at 7" is scheduled at 7:00 here, not UTC.
+        timezone: Intl.DateTimeFormat().resolvedOptions().timeZone,
         model,
         project_id: currentProject.id,
         history: thisTurnHistory,
