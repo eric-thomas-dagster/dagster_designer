@@ -355,6 +355,11 @@ def _command(claude: str, task: str, existing_assets: list[dict[str, Any]], hist
         claude, "-p", build_prompt(task, existing_assets, history, overview, candidates, extra),
         "--output-format", "stream-json" if stream else "json", "--json-schema", json.dumps(PLAN_SCHEMA),
         "--no-session-persistence", "--max-turns", str(MAX_TURNS), "--append-system-prompt", RULES,
+        # Plan with only what planning needs. By default `claude -p` also loads the person's own MCP servers, plugins,
+        # skills and hooks, which put ~18k tokens of tool definitions into EVERY turn (measured: 24.7k -> 6.2k).
+        # Sign-in is unaffected (it is not a setting source).
+        "--strict-mcp-config", "--disable-slash-commands", "--setting-sources", "project,local",
+        "--tools", "Read", "Glob", "Grep", "Bash",
         "--allowedTools", "Read", "Glob", "Grep", "Bash(dagster-component:*)",
         # The CLI cheat sheet is in the rules and the installed skill's guidance goes in the prompt (see
         # community_skill_service.planner_guidance), so loading the skill itself would only cost a turn. This only plans, so the

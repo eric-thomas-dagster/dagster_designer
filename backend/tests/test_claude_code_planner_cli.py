@@ -37,6 +37,14 @@ def test_command_caps_turns():
     assert cmd[cmd.index("--max-turns") + 1] == str(ccp.MAX_TURNS)
 
 
+def test_command_loads_only_planning_tools():
+    cmd = ccp._command("claude", "task", [], None, None, stream=False)
+    assert "--strict-mcp-config" in cmd and "--disable-slash-commands" in cmd
+    assert cmd[cmd.index("--setting-sources") + 1] == "project,local"
+    i = cmd.index("--tools")
+    assert cmd[i + 1 : i + 5] == ["Read", "Glob", "Grep", "Bash"]
+
+
 def test_cache_reads_reported_apart():
     data = {
         "result": {"picks": [], "summary": ""},
