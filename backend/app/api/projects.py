@@ -2448,6 +2448,41 @@ async def clone_repo(project_id: str, request: CloneRepoRequest):
     return CloneRepoResponse(project=project, repo_name=repo_name)
 
 
+# Fields through which a component declares its own input; one that has any of these (and not the field we would
+# write) reads its upstream its own way, so lineage must not add another (same rule as the AI plan's Apply).
+_OWN_INPUT_FIELDS = ("steps", "source", "upstream_asset_key", "upstream_asset_keys")
+
+
+def _upstream_field_for(project_dir, component, n_keys: int):
+    """Which attribute Regenerate Lineage may write a component's upstream asset keys into, or None.
+
+    Writing `upstream_asset_keys` into a component whose schema doesn't declare it makes Dagster refuse to load the
+    whole project ("Extra inputs are not permitted"), seen live on a polars_pipeline. So: a component that already
+    defines its input keeps it; otherwise use the field its installed schema.json declares (plural, or the singular
+    when there is exactly one upstream). With no schema to check (a custom component), keep the old behaviour."""
+    import re
+    from .templates_registry import installed_component_schema_props
+
+    attrs = component.attributes or {}
+    if "upstream_asset_keys" in attrs:
+        return "upstream_asset_keys"
+    if any(k in attrs for k in _OWN_INPUT_FIELDS):
+        return None
+    cls = (component.component_type or "").rsplit(".", 1)[-1]
+    cid = re.sub(r"(?<!^)(?=[A-Z])", "_", re.sub(r"Component$", "", cls)).lower()
+    try:
+        props = installed_component_schema_props(Path(project_dir), cid, component.component_type)
+    except Exception:
+        props = None
+    if props is None:
+        return "upstream_asset_keys"
+    if "upstream_asset_keys" in props:
+        return "upstream_asset_keys"
+    if "upstream_asset_key" in props and n_keys == 1:
+        return "upstream_asset_key"
+    return None
+
+
 @router.post("/{project_id}/regenerate-assets", response_model=Project)
 async def regenerate_assets(project_id: str, recalculate_layout: bool = True):
     """Regenerate assets for a project by running dg list defs.
@@ -2563,12 +2598,16 @@ async def refresh_project_assets(project, recalculate_layout: bool = False):
                         upstream_keys.append(asset_key)
 
                 if upstream_keys:
-                    # Set upstream_asset_keys in component attributes
+                    field = _upstream_field_for(project_service._get_project_dir(project), component, len(upstream_keys))
+                    if field is None:
+                        print(f"[regenerate_assets] Not writing upstream keys into '{component.label}': its schema "
+                              f"doesn't take them, or it already defines its own input", flush=True)
+                        continue
                     if not component.attributes:
                         component.attributes = {}
-                    component.attributes["upstream_asset_keys"] = ", ".join(upstream_keys)
+                    component.attributes[field] = ", ".join(upstream_keys) if field == "upstream_asset_keys" else upstream_keys[0]
                     components_updated += 1
-                    print(f"[regenerate_assets] Auto-populated upstream_asset_keys for '{component.label}': {upstream_keys}", flush=True)
+                    print(f"[regenerate_assets] Auto-populated {field} for '{component.label}': {upstream_keys}", flush=True)
 
     if components_updated > 0:
         print(f"[regenerate_assets] Auto-populated upstream_asset_keys for {components_updated} component(s)", flush=True)
