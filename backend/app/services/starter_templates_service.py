@@ -35,6 +35,10 @@ _SCHEMA_URL = "https://raw.githubusercontent.com/eric-thomas-dagster/dagster-com
 _SCHEMA_PATHS = {PANDAS_PIPELINE: "assets/transforms/pandas_pipeline", CRON_SCHEDULE: "schedules/cron_schedule"}
 
 
+# with_columns `expressions:` (SQL) can only ADD a column: reusing an existing name leaves a duplicate `<name>_1`.
+# Overwriting one (rounding a total) goes through `python_expressions:` instead.
+
+
 def _url(name: str) -> str:
     return f"{DATA_BASE_URL}/{name}"
 
@@ -84,7 +88,7 @@ def _daily_sales(tz: str) -> list[tuple[str, str, dict]]:
                         "units": {"col": "quantity", "agg": "sum"},
                         "revenue": {"col": "revenue", "agg": "sum"},
                     }},
-                    {"op": "with_columns", "expressions": {"revenue": "round(revenue, 2)"}},
+                    {"op": "with_columns", "python_expressions": {"revenue": "df['revenue'].round(2)"}},
                     {"op": "sort", "by": ["order_date"], "descending": True},
                 ],
             }],
@@ -152,7 +156,7 @@ def _weekly_report(tz: str) -> list[tuple[str, str, dict]]:
                         "orders": {"col": "order_id", "agg": "count"},
                         "revenue": {"col": "revenue", "agg": "sum"},
                     }},
-                    {"op": "with_columns", "expressions": {"revenue": "round(revenue, 2)"}},
+                    {"op": "with_columns", "python_expressions": {"revenue": "df['revenue'].round(2)"}},
                     {"op": "sort", "by": ["week_starting"], "descending": True},
                 ],
             }],
