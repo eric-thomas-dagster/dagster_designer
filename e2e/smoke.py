@@ -35,7 +35,9 @@ FIXTURE = ROOT / "e2e" / "fixture_project"
 _venv_py = BACKEND / (".venv/Scripts/python.exe" if os.name == "nt" else ".venv/bin/python")
 BACKEND_PYTHON = os.environ.get("SMOKE_BACKEND_PYTHON") or (str(_venv_py) if _venv_py.exists() else sys.executable)
 
-TABS = ["Monitors", "Runs", "Automation", "Code", "Resources", "Pipelines", "Alerts", "dbt", "Assets"]
+# A fresh browser starts in Simple mode (plain labels, grouped sidebar). The run turns on its Advanced switch so the
+# developer tabs (Code, Resources, dbt) are covered too. Tabs are found by role, so a group heading never matches.
+TABS = ["Monitors", "Runs", "Schedules & triggers", "Code", "Resources", "Pipelines", "Alerts", "dbt", "Tables & files"]
 ASSETS = ["raw_orders", "clean_orders", "order_totals", "lonely_asset"]
 # Requests that must never be made for a local project (they 400 and just add noise / load).
 FORBIDDEN_REQUESTS = ("/preview/status",)
@@ -153,6 +155,7 @@ def run(lazy: bool) -> int:
             channel = os.environ.get("SMOKE_BROWSER_CHANNEL")
             browser = p.chromium.launch(headless=True, **({"channel": channel} if channel else {}))
             pg = browser.new_page(viewport={"width": 1600, "height": 1000})
+            pg.add_init_script("try { localStorage.setItem('designer:show-advanced', '1'); } catch (e) {}")
             pg.set_default_timeout(30000)
             pg.on("pageerror", lambda e: page_errors.append(str(e)[:300]))
             console_errors: list[str] = []
@@ -280,7 +283,7 @@ def run(lazy: bool) -> int:
                 pg.wait_for_timeout(3000)
 
             for tab in TABS:
-                loc = pg.get_by_text(tab, exact=True)
+                loc = pg.get_by_role("tab", name=tab, exact=True)
                 if loc.count() == 0:
                     check(False, f"tab {tab} is present")
                     continue

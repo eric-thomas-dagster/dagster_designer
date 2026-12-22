@@ -208,7 +208,7 @@ export function AiMlHub() {
     <div className="h-full overflow-y-auto bg-gray-50">
       <div className="px-8 py-6 space-y-6">
         <div>
-          <h2 className="text-lg font-semibold text-gray-900">Builders</h2>
+          <h2 className="text-lg font-semibold text-gray-900">AI &amp; ML</h2>
           <p className="text-sm text-gray-500 mt-1">
             Curated, guided builders for the AI/ML catalog and for cleaning up data before it gets there — describe or configure what you need instead of hunting through a component list.
           </p>

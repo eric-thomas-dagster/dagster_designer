@@ -1,5 +1,6 @@
 import { useState } from 'react';
 import { Calendar, Info } from 'lucide-react';
+import { Term } from './Term';
 
 export interface PartitionConfig {
   enabled: boolean;
@@ -71,7 +72,7 @@ export function PartitionConfig({ config, onChange, supportedPartitionTypes }: P
       <div className="flex items-center justify-between mb-3">
         <div className="flex items-center gap-2">
           <Calendar className="w-4 h-4 text-gray-500" />
-          <span className="text-sm font-medium text-gray-700">Partitions</span>
+          <span className="text-sm font-medium text-gray-700"><Term name="partition">Partitions</Term></span>
         </div>
         <div className="flex items-center gap-2">
           {currentConfig.enabled && (

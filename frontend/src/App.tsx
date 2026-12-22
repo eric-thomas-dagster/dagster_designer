@@ -47,6 +47,9 @@ import { PreferencesHost, openPreferences } from './components/PreferencesDialog
 import { useProjectStore } from './hooks/useProject';
 import { useRunNotifications } from './hooks/useRunNotifications';
 import { useBackgroundMode } from './hooks/useBackgroundMode';
+import { useSimpleMode } from './hooks/useSimpleMode';
+import { Term } from './components/Term';
+import { buildNavGroups, navDescription } from './lib/simpleMode';
 import { setActiveTabGlobal } from './services/activeTab';
 import { onMenuAction, onQuitRequested, onBackendReady, confirmQuit, openExternalUrl, getPlatform, isTauri } from './services/tauri';
 import { WindowsCaptionButtons } from './components/WindowsCaptionButtons';
@@ -330,6 +333,7 @@ const SECTION_ORDER = ['assets', 'ingestions', 'dbt', 'monitors', 'alerts', 'run
 function App() {
   useRunNotifications();
   useBackgroundMode();
+  const { simple: simpleMode, showAdvanced, advanced: showAdvancedFeatures, setShowAdvanced: setShowAdvancedPref } = useSimpleMode();
   const [selectedNodeId, setSelectedNodeId] = useState<string | null>(null);
   const [editingComponent, setEditingComponent] = useState<ComponentInstance | null>(null);
   // Bumped to remount the open component form with the values now on disk (live refresh, see LiveRefreshHost).
@@ -1449,7 +1453,7 @@ function App() {
   const navItems = [
     { value: 'assets', label: 'Assets', icon: Network },
     { value: 'ingestions', label: 'Ingestions', icon: Download },
-    { value: 'ai-ml', label: 'Builders', icon: Sparkles },
+    { value: 'ai-ml', label: 'AI & ML', icon: Sparkles },
     { value: 'activate', label: 'Activate', icon: Send },
     { value: 'dbt', label: 'dbt', icon: Database },
     { value: 'monitors', label: 'Monitors', icon: ShieldCheck },
@@ -1471,6 +1475,15 @@ function App() {
     ...(isCloudProject ? [] : [{ value: 'code', label: 'Code', icon: FileCode, onHover: handleCodeTabHover }]),
     { value: 'resources', label: 'Resources', icon: Settings },
   ];
+  // Simple mode regroups and relabels these (plain headings, advanced tabs behind a switch); tab ids never change.
+  const navGroups = buildNavGroups(navItems, { simple: simpleMode, showAdvanced });
+  const visibleNavItems = navGroups.flatMap((g) => g.items);
+  const activeTabHidden = !!currentProject && navItems.some((n) => n.value === activeMainTab) && !visibleNavItems.some((n) => n.value === activeMainTab);
+  // Turning Advanced off while on one of its tabs would leave a page with no highlighted tab; go back to the graph instead.
+  useEffect(() => {
+    if (activeTabHidden) setActiveMainTab('assets');
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [activeTabHidden]);
 
   // No bg-background on the root div in the desktop app: it sits directly
   // between the (transparent, vibrancy-backed) window and the nav rail, so
@@ -1570,7 +1583,18 @@ function App() {
           <Tabs.Root value={activeMainTab} onValueChange={setActiveMainTab} orientation="vertical" className="flex-1 flex flex-col overflow-hidden">
             <Tooltip.Provider delayDuration={200}>
               <Tabs.List className="flex-1 flex flex-col gap-0.5 px-2 py-3 overflow-y-auto" aria-label="Main navigation">
-                {navItems.map(({ value, label, icon: Icon, onHover }) => {
+                {navGroups.map((group, gi) => (
+                  <div key={group.id} role="presentation" className={`flex flex-col gap-0.5 ${gi > 0 && simpleMode ? (navCollapsed ? 'mt-1 pt-1 border-t border-current/10' : 'mt-3') : ''}`}>
+                  {group.heading && !navCollapsed && (
+                    <div
+                      role="presentation"
+                      className={`px-3 pb-1 text-[10px] font-semibold uppercase tracking-wider select-none ${isTauri ? 'text-gray-400 dark:text-white/40' : 'text-white/40'}`}
+                    >
+                      {group.heading}
+                    </div>
+                  )}
+                {group.items.map(({ value, label, icon: Icon, onHover }) => {
+                  const description = navDescription(value);
                   const trigger = (
                     <Tabs.Trigger
                       key={value}
@@ -1587,7 +1611,7 @@ function App() {
                       {!navCollapsed && <span>{label}</span>}
                     </Tabs.Trigger>
                   );
-                  if (!navCollapsed) return trigger;
+                  if (!navCollapsed && !description) return trigger;
                   return (
                     <Tooltip.Root key={`${value}-tt`}>
                       <Tooltip.Trigger asChild>{trigger}</Tooltip.Trigger>
@@ -1595,17 +1619,37 @@ function App() {
                         <Tooltip.Content
                           side="right"
                           sideOffset={8}
-                          className="px-2 py-1 rounded-md bg-gray-900 text-white text-xs font-medium shadow-lg z-50 select-none"
+                          className="max-w-[260px] px-2 py-1 rounded-md bg-gray-900 text-white text-xs shadow-lg z-50 select-none"
                         >
-                          {label}
+                          {navCollapsed && <span className="block font-medium">{label}</span>}
+                          {description && <span className={`block ${navCollapsed ? 'text-white/75 mt-0.5' : ''}`}>{description}</span>}
                           <Tooltip.Arrow className="fill-gray-900" width={8} height={4} />
                         </Tooltip.Content>
                       </Tooltip.Portal>
                     </Tooltip.Root>
                   );
                 })}
+                  </div>
+                ))}
               </Tabs.List>
             </Tooltip.Provider>
+            {simpleMode && !navCollapsed && (
+              <label
+                className={`mx-2 mb-2 px-3 py-1.5 flex items-center justify-between gap-2 rounded-md text-xs cursor-pointer select-none ${
+                  isTauri ? 'text-gray-500 hover:bg-black/5 dark:text-white/50 dark:hover:bg-white/5' : 'text-white/50 hover:bg-white/5'
+                }`}
+                title="Show the Code, Resources and dbt tabs and the Dagster+ deployment controls"
+              >
+                <span>Advanced</span>
+                <input
+                  type="checkbox"
+                  role="switch"
+                  aria-label="Show advanced features"
+                  checked={showAdvanced}
+                  onChange={(e) => setShowAdvancedPref(e.target.checked)}
+                />
+              </label>
+            )}
           </Tabs.Root>
         )}
         <div
@@ -1680,12 +1724,17 @@ function App() {
                 <span className="text-sm font-semibold text-gray-900 truncate">{currentProject.name}</span>
                 <span className="text-xs text-gray-400">/</span>
                 <span className="text-sm text-gray-600">
-                  {navItems.find((n) => n.value === activeMainTab)?.label ?? activeMainTab}
+                  {(() => {
+                    const tabLabel = visibleNavItems.find((n) => n.value === activeMainTab)?.label ?? navItems.find((n) => n.value === activeMainTab)?.label ?? activeMainTab;
+                    // The graph is where the word asset first shows up, so it gets the plain-words explanation.
+                    return activeMainTab === 'assets' ? <Term name="asset" side="bottom">{tabLabel}</Term> : tabLabel;
+                  })()}
                 </span>
                 {!(currentProject as any)?.is_dagster_plus && (
                   <>
                     <span className="text-xs text-gray-400 ml-2">·</span>
-                    <DagsterCloudChip projectId={currentProject.id} />
+                    {/* dagster_cloud.yaml code locations (what Dagster+ and its branch deployments deploy): Advanced in Simple mode. */}
+                    {showAdvancedFeatures && <DagsterCloudChip projectId={currentProject.id} />}
                     <button
                       onClick={() => setHeaderGitCommitOpen(true)}
                       className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[11px] font-medium border border-gray-200 bg-white text-gray-700 hover:bg-gray-50 whitespace-nowrap"

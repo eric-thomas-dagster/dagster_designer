@@ -1,0 +1,237 @@
+// Simple mode: plain words and a shorter, grouped sidebar for people who have never used Dagster, Python or dbt.
+// It only changes wording and layout. Routes, tab ids and everything sent to the backend stay the same.
+
+export const SIMPLE_MODE_KEY = 'designer:simple-mode';
+export const SHOW_ADVANCED_KEY = 'designer:show-advanced';
+export const SIMPLE_MODE_EVENT = 'designer-simple-mode-changed';
+
+/** Keys an earlier version of Designer writes on first use. If any is already there, this person used Designer before
+ *  Simple mode existed, so they keep the view they know. */
+const EXISTING_USER_KEYS = [
+  'designer:last-seen-version',
+  'designer:settings-tab',
+  'nav.collapsed',
+  'componentsSidebar.collapsed',
+  'addComponentBanner.collapsed',
+  'runsPanel.topPct',
+];
+
+type StorageLike = Pick<Storage, 'getItem' | 'setItem'>;
+
+function storage(): StorageLike | null {
+  try {
+    return typeof localStorage === 'undefined' ? null : localStorage;
+  } catch {
+    return null;
+  }
+}
+
+/** Whether Simple mode is on. The first time this runs it decides once (on for new people, off for anyone who used
+ *  Designer before) and saves that, so the answer never flips later when other keys get written. */
+export function resolveSimpleMode(s: StorageLike | null = storage()): boolean {
+  if (!s) return true;
+  try {
+    const raw = s.getItem(SIMPLE_MODE_KEY);
+    if (raw === '1') return true;
+    if (raw === '0') return false;
+    const existing = EXISTING_USER_KEYS.some((k) => s.getItem(k) !== null);
+    const on = !existing;
+    s.setItem(SIMPLE_MODE_KEY, on ? '1' : '0');
+    return on;
+  } catch {
+    return true;
+  }
+}
+
+export function setSimpleMode(on: boolean, s: StorageLike | null = storage()): void {
+  try {
+    s?.setItem(SIMPLE_MODE_KEY, on ? '1' : '0');
+  } catch {
+    // Still applies for this session.
+  }
+  notify();
+}
+
+/** Whether the advanced tabs (Code, Resources, dbt, Dagster+ deployment controls) show while in Simple mode. Off by default. */
+export function getShowAdvanced(s: StorageLike | null = storage()): boolean {
+  try {
+    return s?.getItem(SHOW_ADVANCED_KEY) === '1';
+  } catch {
+    return false;
+  }
+}
+
+export function setShowAdvanced(on: boolean, s: StorageLike | null = storage()): void {
+  try {
+    s?.setItem(SHOW_ADVANCED_KEY, on ? '1' : '0');
+  } catch {
+    // Still applies for this session.
+  }
+  notify();
+}
+
+function notify() {
+  if (typeof window !== 'undefined') window.dispatchEvent(new Event(SIMPLE_MODE_EVENT));
+}
+
+// ---- Wording ----------------------------------------------------------------------------------------------------
+
+/** The Dagster word and the plain word Simple mode shows instead. Only for labels people read; never for ids. */
+const PLAIN_WORDS: Record<string, string> = {
+  Materialize: 'Run',
+  'Materialize all': 'Run all',
+  'Materialize selected': 'Run selected',
+  Materializing: 'Running',
+  Materialized: 'Built',
+  'Last materialized': 'Last run',
+  'Never materialized': 'Never run',
+  Asset: 'Table or file',
+  Assets: 'Tables & files',
+  asset: 'table or file',
+  assets: 'tables and files',
+};
+
+/** The label to show: the plain word in Simple mode, the Dagster word otherwise. Unknown labels come back unchanged. */
+export function plainLabel(label: string, simple: boolean): string {
+  if (!simple) return label;
+  return PLAIN_WORDS[label] ?? label;
+}
+
+// ---- Sidebar ----------------------------------------------------------------------------------------------------
+
+export type NavGroupId = 'top' | 'sources' | 'steps' | 'outputs' | 'schedule' | 'checks' | 'runs' | 'advanced';
+
+export const NAV_GROUP_LABELS: Record<NavGroupId, string> = {
+  top: '',
+  sources: 'Sources',
+  steps: 'Steps',
+  outputs: 'Outputs',
+  schedule: 'Schedule',
+  checks: 'Checks & alerts',
+  runs: 'Run history',
+  advanced: 'Advanced',
+};
+
+interface NavMeta {
+  /** Label in the normal view. */
+  label: string;
+  /** Label in Simple mode, if different. */
+  simpleLabel?: string;
+  /** One line, shown on hover in both views. */
+  description: string;
+  group: NavGroupId;
+}
+
+/** Every sidebar tab, keyed by its (unchanged) tab id. */
+export const NAV_META: Record<string, NavMeta> = {
+  assets: {
+    label: 'Assets',
+    simpleLabel: 'Tables & files',
+    description: 'A map of every table, file and model in this project and how each one feeds the next.',
+    group: 'top',
+  },
+  ingestions: {
+    label: 'Ingestions',
+    description: 'Bring data in from apps, databases, files and APIs.',
+    group: 'sources',
+  },
+  'ai-ml': {
+    label: 'AI & ML',
+    description: 'Steps that use AI or machine learning: extract from documents, classify, transcribe, predict.',
+    group: 'steps',
+  },
+  library: {
+    label: 'Library',
+    description: 'Browse ready-made building blocks and add them to the project.',
+    group: 'steps',
+  },
+  dbt: {
+    label: 'dbt',
+    description: 'SQL models, tests and sources from a dbt project.',
+    group: 'advanced',
+  },
+  activate: {
+    label: 'Activate',
+    description: 'Send finished data out to other tools: CRMs, ad platforms, spreadsheets, email.',
+    group: 'outputs',
+  },
+  pipelines: {
+    label: 'Pipelines',
+    description: 'Chain steps into a pipeline you can run together or on a schedule.',
+    group: 'schedule',
+  },
+  primitives: {
+    label: 'Automation',
+    simpleLabel: 'Schedules & triggers',
+    description: 'Schedules, triggers that react to new data, jobs and checks: when and how things run.',
+    group: 'schedule',
+  },
+  monitors: {
+    label: 'Monitors',
+    description: 'Watch data for problems like late updates, missing rows or bad values.',
+    group: 'checks',
+  },
+  alerts: {
+    label: 'Alerts',
+    description: 'Get told by email, Slack or elsewhere when something fails or a monitor trips.',
+    group: 'checks',
+  },
+  runs: {
+    label: 'Runs',
+    description: 'Every time something ran: what ran, when, and whether it worked.',
+    group: 'runs',
+  },
+  insights: {
+    label: 'Insights',
+    description: 'Cost, usage and reliability over time, from Dagster+.',
+    group: 'runs',
+  },
+  code: {
+    label: 'Code',
+    description: 'The project files Designer writes for you, if you want to read or edit them directly.',
+    group: 'advanced',
+  },
+  resources: {
+    label: 'Resources',
+    description: 'Shared connections and settings, like database logins, that many steps reuse.',
+    group: 'advanced',
+  },
+};
+
+const GROUP_ORDER: NavGroupId[] = ['top', 'sources', 'steps', 'outputs', 'schedule', 'checks', 'runs', 'advanced'];
+
+export interface NavItemLike {
+  value: string;
+  label: string;
+}
+
+export interface NavGroup<T extends NavItemLike> {
+  id: NavGroupId;
+  /** Empty for the ungrouped view and the top group. */
+  heading: string;
+  items: T[];
+}
+
+/** The sidebar as groups. Outside Simple mode it is today's flat list, in today's order, as one unlabelled group.
+ *  In Simple mode tabs get plain labels and headings, and the advanced ones show only when `showAdvanced` is on. */
+export function buildNavGroups<T extends NavItemLike>(
+  items: T[],
+  opts: { simple: boolean; showAdvanced: boolean },
+): NavGroup<T>[] {
+  if (!opts.simple) {
+    return [{ id: 'top', heading: '', items: items.map((i) => ({ ...i, label: NAV_META[i.value]?.label ?? i.label })) }];
+  }
+  const groups = new Map<NavGroupId, T[]>();
+  for (const item of items) {
+    const meta = NAV_META[item.value];
+    const group: NavGroupId = meta?.group ?? 'steps';
+    if (group === 'advanced' && !opts.showAdvanced) continue;
+    const label = meta?.simpleLabel ?? meta?.label ?? item.label;
+    groups.set(group, [...(groups.get(group) ?? []), { ...item, label }]);
+  }
+  return GROUP_ORDER.filter((g) => groups.has(g)).map((g) => ({ id: g, heading: NAV_GROUP_LABELS[g], items: groups.get(g)! }));
+}
+
+export function navDescription(value: string): string | undefined {
+  return NAV_META[value]?.description;
+}

@@ -55,6 +55,7 @@ import { Play, Plus, Layers, CheckCircle, Group, Ungroup } from 'lucide-react';
 import type { GraphNode, GraphEdge, ComponentSchema, LazyGraphInfo } from '@/types';
 import { dbg } from '@/lib/debug';
 import { takePendingAddData } from './WelcomeScreen';
+import { Term, Plain } from './Term';
 
 // Node for the "collapse to groups" mode. Fixed width (so edges hit
 // consistent x-anchors), auto height (so content doesn't leave blank
@@ -3280,14 +3281,16 @@ function GraphEditorInner({ onNodeSelect, onPrimitiveClick, onAddDataSource, onV
               <span className="text-xs text-gray-500 mr-1 whitespace-nowrap">
                 {selectedAssets.length} selected
               </span>
+              <Term name="materialize" asChild side="bottom">
               <button
                 onClick={handleMaterializeSelected}
                 disabled={isMaterializing}
                 className="flex items-center gap-1.5 px-3 py-1.5 text-sm font-medium bg-primary text-primary-foreground rounded-md hover:bg-accent disabled:opacity-50 disabled:cursor-not-allowed"
               >
                 <Play className="w-4 h-4" />
-                <span>{isMaterializing ? 'Materializing…' : 'Materialize'}</span>
+                <span><Plain text={isMaterializing ? 'Materializing' : 'Materialize'} />{isMaterializing ? '…' : ''}</span>
               </button>
+              </Term>
             </>
           )}
           {/* Add data button - only meaningful in Graph view (Catalog is
@@ -3605,7 +3608,7 @@ function GraphEditorInner({ onNodeSelect, onPrimitiveClick, onAddDataSource, onV
           <div className="flex-1 min-h-0 overflow-y-auto bg-gray-50 p-6 space-y-4">
             <div className="bg-white border border-gray-200 rounded-lg overflow-hidden">
               <div className="px-4 py-3 border-b border-gray-100 flex items-center justify-between">
-                <h2 className="text-sm font-semibold text-gray-900">Asset catalog</h2>
+                <h2 className="text-sm font-semibold text-gray-900"><Term name="asset"><Plain text="Asset" /></Term> catalog</h2>
                 <span className="text-xs text-gray-500">
                   {primaryAssets.length} asset{primaryAssets.length === 1 ? '' : 's'}
                 </span>

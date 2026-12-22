@@ -10,6 +10,7 @@ import { useProjectStore } from '@/hooks/useProject';
 import { runsApi, dagsterUIApi, type Run, type RunDetail } from '@/services/api';
 import { notify } from './Notifications';
 import { Notice } from './Notice';
+import { Term, Plain } from './Term';
 
 /**
  * Runs surface -- paginated list of Dagster run history.
@@ -402,7 +403,7 @@ export function RunsPanel({ initialRunId, initialTag }: { initialRunId?: string;
                 <>
                   <p className="text-lg font-medium">No runs yet</p>
                   <p className="text-sm mt-2">
-                    Materialize an asset or launch a job and it will show up here with its status, duration and logs.
+                    <Plain text="Materialize" /> a <Term name="asset"><Plain text="asset" /></Term> or launch a <Term name="job">job</Term> and it will show up here with its status, duration and logs.
                   </p>
                 </>
               )}
@@ -422,8 +423,8 @@ function RunsTable({ runs, onOpen }: { runs: Run[]; onOpen: (r: Run) => void }) 
         <thead className="bg-gray-50 border-b border-gray-100">
           <tr>
             <th className="text-left px-3 py-2 text-[10px] font-medium text-gray-600 uppercase tracking-wider">Status</th>
-            <th className="text-left px-3 py-2 text-[10px] font-medium text-gray-600 uppercase tracking-wider">Run</th>
-            <th className="text-left px-3 py-2 text-[10px] font-medium text-gray-600 uppercase tracking-wider">Job</th>
+            <th className="text-left px-3 py-2 text-[10px] font-medium text-gray-600 uppercase tracking-wider"><Term name="run">Run</Term></th>
+            <th className="text-left px-3 py-2 text-[10px] font-medium text-gray-600 uppercase tracking-wider"><Term name="job">Job</Term></th>
             <th className="text-left px-3 py-2 text-[10px] font-medium text-gray-600 uppercase tracking-wider">Started</th>
             <th className="text-left px-3 py-2 text-[10px] font-medium text-gray-600 uppercase tracking-wider">Duration</th>
             <th className="text-left px-3 py-2 text-[10px] font-medium text-gray-600 uppercase tracking-wider">Steps</th>
@@ -1369,8 +1370,8 @@ function RunMaterializationsTab({ detail }: { detail: RunDetail }) {
             <thead className="bg-gray-50">
               <tr>
                 <th className="text-left px-3 py-2 text-[10px] font-medium text-gray-600 uppercase tracking-wider">Asset key</th>
-                <th className="text-left px-3 py-2 text-[10px] font-medium text-gray-600 uppercase tracking-wider">Partition</th>
-                <th className="text-left px-3 py-2 text-[10px] font-medium text-gray-600 uppercase tracking-wider">Materialized</th>
+                <th className="text-left px-3 py-2 text-[10px] font-medium text-gray-600 uppercase tracking-wider"><Term name="partition">Partition</Term></th>
+                <th className="text-left px-3 py-2 text-[10px] font-medium text-gray-600 uppercase tracking-wider"><Plain text="Materialized" /></th>
                 <th className="text-left px-3 py-2 text-[10px] font-medium text-gray-600 uppercase tracking-wider">Metadata</th>
               </tr>
             </thead>
