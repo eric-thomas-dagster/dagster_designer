@@ -1015,6 +1015,9 @@ async def _run_job_launch_in_background(project_id: str, project_path: Path, job
         dagster_home = project_path_abs / ".designer_dagster_home"
         dagster_home.mkdir(exist_ok=True)
         env["DAGSTER_HOME"] = str(dagster_home)
+        from ..services.dagster_home_repair import repair_alembic_heads
+
+        repair_alembic_heads(project_path_abs)
 
         print(f"[launch_job] Using venv: {project_path_abs / '.venv'}")
 

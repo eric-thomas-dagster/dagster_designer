@@ -131,6 +131,9 @@ def _dev_server_env(project_path: Path) -> dict[str, str]:
     dagster_home = project_path.absolute() / ".designer_dagster_home"
     dagster_home.mkdir(exist_ok=True)
     env["DAGSTER_HOME"] = str(dagster_home)
+    from ..services.dagster_home_repair import repair_alembic_heads
+
+    repair_alembic_heads(project_path.absolute())  # a double-stamped runs.db stops dg dev from ever starting
     return env
 
 
