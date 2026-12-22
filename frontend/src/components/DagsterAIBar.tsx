@@ -200,6 +200,23 @@ export function DagsterAIBar() {
     lastProgress.current = null;
     if (!isRefinement) setPlan(null);
     try {
+      // Sent before the providers check came back, `model` is still the hard-coded default (Sonnet) even when there
+      // is no Anthropic key, and the plan fails with "ANTHROPIC_API_KEY is not set". Wait for the check and use a
+      // model that can actually answer (Claude Code, a local model, ...).
+      let useModel = model;
+      if (!providers) {
+        try {
+          const loaded = await aiApi.providers();
+          setProviders(loaded);
+          const usable = filterModels(MODEL_OPTIONS, loaded);
+          if (usable.length > 0 && !usable.find((m) => m.value === useModel)) {
+            useModel = usable[0].value;
+            setModel(useModel);
+          }
+        } catch {
+          // Keep the default; the backend's own error explains what's missing.
+        }
+      }
       const existing = currentProject.graph.nodes
         .filter((n) => n.type === 'asset' || n.data?.asset_key)
         .map((n) => ({
@@ -232,12 +249,12 @@ export function DagsterAIBar() {
         existing_assets: existing,
         // So "every morning at 7" is scheduled at 7:00 here, not UTC.
         timezone: Intl.DateTimeFormat().resolvedOptions().timeZone,
-        model,
+        model: useModel,
         project_id: currentProject.id,
         history: thisTurnHistory,
       };
 
-      const streaming = model === 'claude-code';
+      const streaming = useModel === 'claude-code';
       if (streaming) setProgress('Starting Claude Code…');
       const res = await fetch(`${API_BASE}/ai/${streaming ? 'plan-stream' : 'plan'}`, {
         method: 'POST',
