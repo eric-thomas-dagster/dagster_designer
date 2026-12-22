@@ -32,7 +32,8 @@ interface ProjectStore {
   loadProject: (id: string, opts?: { silent?: boolean }) => Promise<void>;
   loadProjects: () => Promise<void>;
   createProject: (name: string, description?: string, gitRepo?: string, gitBranch?: string) => Promise<Project>;
-  createSampleProject: () => Promise<Project>;
+  /** The offline sample, or with `starterId` one of the welcome screen's ready-made outcome projects. */
+  createSampleProject: (starterId?: string) => Promise<Project>;
   importProject: (path: string) => Promise<Project>;
   updateGraph: (nodes: GraphNode[], edges: GraphEdge[]) => Promise<void>;
   updateComponents: (components: ComponentInstance[]) => Promise<void>;
@@ -299,10 +300,12 @@ export const useProjectStore = create<ProjectStore>((set, get) => ({
     }
   },
 
-  createSampleProject: async () => {
+  createSampleProject: async (starterId?: string) => {
     set({ isLoading: true, error: null });
     try {
-      const project = await projectsApi.createSample();
+      const project = starterId
+        ? await projectsApi.createStarter(starterId, Intl.DateTimeFormat().resolvedOptions().timeZone)
+        : await projectsApi.createSample();
       set({ currentProject: project, projects: [project, ...get().projects], isLoading: false });
       set({ dependencyInstallStatus: 'installing', dependencyInstallError: null });
       get().pollDependencyStatus(project.id);

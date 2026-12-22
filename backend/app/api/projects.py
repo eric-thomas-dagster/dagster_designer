@@ -142,6 +142,40 @@ async def create_sample_project(background_tasks: BackgroundTasks):
     return project
 
 
+class StarterCreate(BaseModel):
+    """The browser's IANA time zone (Intl.DateTimeFormat().resolvedOptions().timeZone), so a starter's schedule runs at
+    the hour the person reads on its card, not in UTC."""
+    timezone: str | None = None
+
+
+@router.get("/starters")
+async def list_starter_templates():
+    """Outcome-based starter projects ("Daily sales summary", "Clean up a spreadsheet", ...) for the welcome screen."""
+    from ..services import starter_templates_service as starters
+    return {"starters": starters.list_starters()}
+
+
+@router.post("/starters/{starter_id}", response_model=Project, status_code=201)
+async def create_starter_project(starter_id: str, body: StarterCreate, background_tasks: BackgroundTasks):
+    """Create a working project from a starter: community-library components reading sample data from a public URL, so
+    it runs here right away and deploys to Dagster+ unchanged. Created like the sample project: files first, then the
+    background install (which also installs the starter's packages, added to pyproject.toml here) loads the definitions."""
+    from ..services import sample_project_service as sample
+    from ..services import starter_templates_service as starters
+
+    starter = starters.STARTERS.get(starter_id)
+    if not starter:
+        raise HTTPException(status_code=404, detail=f"Unknown starter '{starter_id}'")
+    name = sample.unique_name([p.name for p in project_service.list_projects()], base=starter["project_name"])
+    project = project_service.create_project(ProjectCreate(name=name, description=starter["description"]))
+    project_dir = project_service._get_project_dir(project)
+    starters.add_packages(project_dir / "pyproject.toml")
+    defs_dir = project_dir / "src" / project_service.get_project_root_module(project) / "defs"
+    starters.add_starter_files(defs_dir, starter_id, body.timezone)
+    background_tasks.add_task(_install_dependencies_and_generate_assets, project)
+    return project
+
+
 class ComponentSourceYamlUpdate(BaseModel):
     """Request to patch a component instance's `attributes:` block directly
     in its own defs.yaml, for a project whose normal component-save path

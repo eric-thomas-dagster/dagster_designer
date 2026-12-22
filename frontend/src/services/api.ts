@@ -264,6 +264,14 @@ export const projectsApi = {
     return response.data;
   },
 
+  /** Creates a ready-made project for an outcome ("Daily sales summary", ...) from the welcome screen. Its sample data
+   *  comes from a public URL, so it runs here and deploys to Dagster+ as is. `timezone` makes its schedule run at the
+   *  hour the card names, in the person's own time zone. */
+  createStarter: async (starterId: string, timezone?: string) => {
+    const response = await api.post<Project>(`/projects/starters/${encodeURIComponent(starterId)}`, { timezone });
+    return response.data;
+  },
+
   /** Which project a folder on disk is: a Designer project ("existing"), Designer's copy of a folder imported earlier
    *  ("imported"), or a Dagster project Designer doesn't have yet ("importable"). 400 when it isn't a Dagster project. */
   resolveFolder: async (path: string) => {
