@@ -48,7 +48,7 @@ export function PublishServerlessDialog({ open, onOpenChange, projectId, project
       notify.success(`Published to Serverless location "${r.location_name}" on ${r.deployment}.`);
       onOpenChange(false);
     } catch (e: any) {
-      notify.error(`Publish failed: ${e?.response?.data?.detail || e?.message || String(e)}`);
+      notify.problem(e, { title: 'Publish failed' });
     } finally {
       setPublishing(false);
     }

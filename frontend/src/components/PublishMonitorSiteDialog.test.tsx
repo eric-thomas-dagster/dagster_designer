@@ -37,7 +37,7 @@ vi.mock('@/hooks/useProject', () => ({
     loadProject: vi.fn(async () => {}),
   }),
 }));
-vi.mock('./Notifications', () => ({ notify: { success: vi.fn(), error: vi.fn() } }));
+vi.mock('./Notifications', () => ({ notify: { success: vi.fn(), error: vi.fn(), problem: vi.fn() } }));
 
 import { PublishMonitorSiteDialog } from './PublishMonitorSiteDialog';
 

@@ -96,7 +96,7 @@ export function PostProcessingRulesDialog({ open, onOpenChange }: PostProcessing
       });
       if (!result.ok) {
         await loadProject(currentProject.id);
-        notify.error(`These rules would have broken the project, so they were undone:\n${result.error}`);
+        notify.problem(`These rules would have broken the project, so they were undone:\n${result.error}`, { title: 'Change undone' });
         return;
       }
 

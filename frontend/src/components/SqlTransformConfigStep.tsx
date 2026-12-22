@@ -67,7 +67,7 @@ export function SqlTransformConfigStep({
       });
       if (!result.ok) {
         await loadProject(currentProject.id);
-        notify.error(`This source would have broken the project, so it was undone:\n${result.error}`);
+        notify.problem(`This source would have broken the project, so it was undone:\n${result.error}`, { title: 'Change undone' });
         setSaving(false);
         return;
       }

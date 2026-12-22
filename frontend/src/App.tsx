@@ -37,7 +37,8 @@ import { SandboxStatusPill, pillLabel as sandboxPillLabel } from './components/S
 import { useDesignerLoc } from './hooks/useDesignerLoc';
 import type { ConfigureAuthoringPayload } from './components/AddComponentModal';
 import { useDrafts } from './hooks/useDrafts';
-import { NotificationHost, notify, confirmDialog } from './components/Notifications';
+import { NotificationHost, notify, confirmDialog, ExplainErrorButton } from './components/Notifications';
+import { friendlyError } from '@/lib/friendlyError';
 import { SettingsHost, openSettings } from './components/SettingsDialog';
 import { HelpHost, HelpMenuButton } from './components/HelpHost';
 import { TourHost } from './components/TourHost';
@@ -155,12 +156,21 @@ interface StatusStripProps {
   isValidating: boolean;
 }
 
+/** A status-strip error's raw text as one plain sentence + next step (the raw text stays in the hover title). */
+function friendlyDetail(raw?: string | null): { detail?: string | null; rawDetail?: string } {
+  if (!raw) return { detail: raw };
+  const f = friendlyError(raw);
+  return { detail: f.kind === 'unknown' ? f.summary : `${f.summary} ${f.hint}`, rawDetail: raw };
+}
+
 function StatusStrip(props: StatusStripProps) {
   const items: Array<{
     key: string;
     kind: 'progress' | 'success' | 'error' | 'warning';
     label: string;
     detail?: string | null;
+    /** Raw error text behind `detail`: shown on hover and offered to "Explain this error". */
+    rawDetail?: string;
     actionLabel?: string;
     onAction?: () => void;
     onDismiss?: () => void;
@@ -192,7 +202,7 @@ function StatusStrip(props: StatusStripProps) {
       key: 'dep-install',
       kind: 'error',
       label: 'Dependency install failed',
-      detail: props.dependencyInstallError,
+      ...friendlyDetail(props.dependencyInstallError),
       actionLabel: props.dependencyInstallOutput ? 'Details' : undefined,
       onAction: props.dependencyInstallOutput ? props.onViewDependencyDetails : undefined,
       onDismiss: props.onDismissDependency,
@@ -221,7 +231,7 @@ function StatusStrip(props: StatusStripProps) {
       key: 'asset-gen',
       kind: 'error',
       label: 'Asset generation failed',
-      detail: props.assetGenerationError,
+      ...friendlyDetail(props.assetGenerationError),
       onDismiss: props.onDismissAssetGen,
       dismissable: true,
     });
@@ -247,8 +257,8 @@ function StatusStrip(props: StatusStripProps) {
     items.push({
       key: 'dev-server',
       kind: 'error',
-      label: 'dg dev server failed to start',
-      detail: props.devServerStartError,
+      label: 'The local Dagster server did not start',
+      ...friendlyDetail(props.devServerStartError),
       onDismiss: props.onDismissDevServerStart,
       dismissable: true,
     });
@@ -301,8 +311,9 @@ function StatusStrip(props: StatusStripProps) {
             <Icon className={`w-3.5 h-3.5 flex-shrink-0 ${s.iconClass}`} />
             <span className="font-medium whitespace-nowrap">{item.label}</span>
             {item.detail && (
-              <span className="text-gray-500 truncate max-w-xs">{item.detail}</span>
+              <span className="text-gray-500 truncate max-w-xs" title={item.rawDetail ? `${item.detail}\n\n${item.rawDetail}` : undefined}>{item.detail}</span>
             )}
+            {item.rawDetail && item.kind === 'error' && <ExplainErrorButton text={`${item.label}\n\n${item.rawDetail}`} />}
             {item.actionLabel && item.onAction && (
               <button
                 onClick={item.onAction}
@@ -905,7 +916,7 @@ function App() {
       }
     } catch (e) {
       console.error('[Validation] resolve missing assets failed:', e);
-      notify.error('Could not clean up the references. Check the console for details.');
+      notify.problem(e, { title: 'Could not clean up the references' });
     } finally {
       setIsResolvingMissing(false);
     }
@@ -922,7 +933,7 @@ function App() {
       setShowValidationDialog(true);
     } catch (error) {
       console.error('Failed to validate project:', error);
-      notify.error('Failed to validate project. Check console for details.');
+      notify.problem(error, { title: 'Could not check the project' });
     } finally {
       setIsValidating(false);
     }
@@ -1065,12 +1076,12 @@ function App() {
           await projectsApi.regenerateAssets(currentProject.id, false);
           await useProjectStore.getState().loadProject(currentProject.id);
           if (!result.ok) {
-            notify.error(`This change would have broken the project, so it was undone:\n${result.error}`);
+            notify.problem(`This change would have broken the project, so it was undone:\n${result.error}`, { title: 'Change undone' });
           } else {
             notify.success(`Added ${instanceName}`);
           }
         } catch (error) {
-          notify.error(`Failed to add: ${error instanceof Error ? error.message : 'Unknown error'}`);
+          notify.problem(error, { title: 'Could not add the component' });
         }
         setEditingComponent(null);
         setAddingComponentType(null);
@@ -1116,7 +1127,7 @@ function App() {
             await projectsApi.regenerateAssets(currentProject.id, false);
             const { loadProject } = useProjectStore.getState();
             await loadProject(currentProject.id);
-            notify.error(`This change would have broken the project, so it was undone:\n${result.error}`);
+            notify.problem(`This change would have broken the project, so it was undone:\n${result.error}`, { title: 'Change undone' });
             setEditingComponent(null);
             setAddingComponentType(null);
             return;
@@ -1135,7 +1146,7 @@ function App() {
         }
       } catch (error) {
         console.error('Failed to save component to source YAML:', error);
-        notify.error(`Failed to save: ${error instanceof Error ? error.message : 'Unknown error'}`);
+        notify.problem(error, { title: 'Could not save' });
       }
       setEditingComponent(null);
       setAddingComponentType(null);
@@ -1202,14 +1213,14 @@ function App() {
       await loadProject(currentProject.id);
 
       if (!result.ok) {
-        notify.error(`This change would have broken the project, so it was undone:\n${result.error}`);
+        notify.problem(`This change would have broken the project, so it was undone:\n${result.error}`, { title: 'Change undone' });
         setEditingComponent(null);
         setAddingComponentType(null);
         return;
       }
     } catch (error) {
       console.error('Failed to save component:', error);
-      notify.error('Failed to save component. Check console for details.');
+      notify.problem(error, { title: 'Could not save the component' });
       return;
     }
 
@@ -1341,7 +1352,7 @@ function App() {
       await loadProject(currentProject.id);
     } catch (error) {
       console.error('Failed to delete component:', error);
-      notify.error('Failed to delete component. Check console for details.');
+      notify.problem(error, { title: 'Could not delete the component' });
     }
   };
 
@@ -1404,7 +1415,7 @@ function App() {
       }
     } catch (error) {
       console.error('Failed to kill Dagster processes:', error);
-      notify.error('Failed to kill Dagster processes. Check console for details.');
+      notify.problem(error, { title: 'Could not stop the Dagster processes' });
     }
   };
 
@@ -1839,7 +1850,7 @@ function App() {
                                 const r = await designerLocApi.publishServerless(currentProject.id);
                                 notify.success(`Published to Serverless location "${r.location_name}" on ${r.deployment}.`);
                               } catch (e: any) {
-                                notify.error(`Publish failed: ${e?.response?.data?.detail || e?.message || String(e)}`);
+                                notify.problem(e, { title: 'Publish failed' });
                               } finally {
                                 setPublishingServerless(false);
                               }

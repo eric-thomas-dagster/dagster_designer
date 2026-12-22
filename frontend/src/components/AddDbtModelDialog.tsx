@@ -210,7 +210,7 @@ export function AddDbtModelDialog({ open, onOpenChange, projectId, onCreated }: 
           });
         });
         if (!result.ok) {
-          notify.error(`This model would have broken the project, so it was undone:\n${result.error}`);
+          notify.problem(`This model would have broken the project, so it was undone:\n${result.error}`, { title: 'Change undone' });
           return;
         }
       }

@@ -314,7 +314,7 @@ export function AddMonitorDialog({ open, onOpenChange, projectId, onSaved, initi
         }
       });
       if (!result.ok) {
-        notify.error(`This monitor would have broken the project, so it was undone:\n${result.error}`);
+        notify.problem(`This monitor would have broken the project, so it was undone:\n${result.error}`, { title: 'Change undone' });
         setSaving(false);
         return;
       }

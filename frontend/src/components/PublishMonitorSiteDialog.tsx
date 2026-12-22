@@ -274,7 +274,7 @@ export function PublishMonitorSiteDialog({ open, onOpenChange, projectId, onCrea
       notify.success('Monitor site built and published. The publish asset\'s metadata has the URL.');
       onOpenChange(false); reset();
     } catch (e: any) {
-      notify.error(`Materialize failed: ${e?.response?.data?.detail ?? e?.message ?? e}`);
+      notify.problem(e, { title: 'Building the monitor site failed' });
     } finally {
       setMaterializing(false);
     }

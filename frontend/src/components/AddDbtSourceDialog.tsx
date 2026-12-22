@@ -93,7 +93,7 @@ export function AddDbtSourceDialog({ open, onOpenChange, projectId, dbtRelativeP
         });
       });
       if (!result.ok) {
-        notify.error(`This source would have broken the project, so it was undone:\n${result.error}`);
+        notify.problem(`This source would have broken the project, so it was undone:\n${result.error}`, { title: 'Change undone' });
         return;
       }
 

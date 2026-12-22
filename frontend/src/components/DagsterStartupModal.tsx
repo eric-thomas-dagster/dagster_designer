@@ -2,6 +2,8 @@ import { useEffect, useState, useRef } from 'react';
 import { X, Terminal, CheckCircle, XCircle, Loader } from 'lucide-react';
 import { API_BASE } from '@/services/api';
 import { dbg } from '@/lib/debug';
+import { friendlyError, type FriendlyError } from '@/lib/friendlyError';
+import { ExplainErrorButton } from './Notifications';
 
 interface DagsterStartupModalProps {
   projectId: string;
@@ -14,6 +16,8 @@ export function DagsterStartupModal({ projectId, onClose, onSuccess }: DagsterSt
   const [command, setCommand] = useState('');
   const [output, setOutput] = useState<string[]>([]);
   const [, setError] = useState<string>('');
+  // Plain-words explanation of a failed start; the raw output stays in the terminal box below as the details.
+  const [problem, setProblem] = useState<(FriendlyError & { raw: string }) | null>(null);
   const outputEndRef = useRef<HTMLDivElement>(null);
   const hasStartedRef = useRef(false);
   const currentProjectIdRef = useRef<string | null>(null);
@@ -42,6 +46,7 @@ export function DagsterStartupModal({ projectId, onClose, onSuccess }: DagsterSt
     try {
       setOutput([]);
       setStatus('starting');
+      setProblem(null);
 
       // Show initial output
       setOutput([
@@ -245,6 +250,8 @@ export function DagsterStartupModal({ projectId, onClose, onSuccess }: DagsterSt
       }
 
       setError(errorMsg);
+      const raw = [errorMsg, ...errorDetails].join('\n');
+      setProblem({ ...friendlyError(raw), raw });
       setOutput([
         '❌ Failed to start Dagster UI',
         '',
@@ -284,6 +291,17 @@ export function DagsterStartupModal({ projectId, onClose, onSuccess }: DagsterSt
           </button>
         </div>
 
+        {status === 'error' && problem && (
+          <div className="mx-4 mt-4 p-3 rounded-md border border-red-200 bg-red-50">
+            <p className="text-sm font-medium text-red-900">{problem.summary}</p>
+            {problem.hint && <p className="text-xs text-red-800 mt-1">{problem.hint}</p>}
+            <div className="mt-2 flex items-center gap-3">
+              <span className="text-xs text-gray-600">The full output is below.</span>
+              <ExplainErrorButton text={`Failed to start the Dagster UI\n\n${problem.raw}`} />
+            </div>
+          </div>
+        )}
+
         {/* Command */}
         {command && (
           <div className="px-4 pt-4">
@@ -317,7 +335,7 @@ export function DagsterStartupModal({ projectId, onClose, onSuccess }: DagsterSt
           <div className="text-sm text-gray-600">
             {status === 'starting' && 'Please wait while Dagster UI starts...'}
             {status === 'success' && 'Redirecting to Dagster UI...'}
-            {status === 'error' && 'Failed to start. Check the output above for details.'}
+            {status === 'error' && 'Dagster did not start. Fix the problem above, then Retry.'}
           </div>
           <div className="flex space-x-2">
             {status === 'error' && (

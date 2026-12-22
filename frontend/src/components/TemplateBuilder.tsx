@@ -513,7 +513,7 @@ ${generateYamlAttributes(communityAssetCheckAttributes, 1)}`;
             );
           });
           if (!result.ok) {
-            notify.error(`This ${activeTab} would have broken the project, so it was undone:\n${result.error}`);
+            notify.problem(`This ${activeTab} would have broken the project, so it was undone:\n${result.error}`, { title: 'Change undone' });
             return;
           }
         }
