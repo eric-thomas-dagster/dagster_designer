@@ -133,6 +133,26 @@ function classify(comp: ManifestComponent): Group {
   return { key: `bin:${bin.id}`, label: bin.label, icon: bin.icon };
 }
 
+/** How well a component matches a search: name beats id beats tags beats description; whole words and starts count extra. */
+export function searchScore(c: ManifestComponent, q: string): number {
+  const words = (text: string) => text.toLowerCase().split(/[^a-z0-9]+/).filter(Boolean);
+  const field = (text: string, weight: number) => {
+    const t = text.toLowerCase();
+    if (!t.includes(q)) return 0;
+    let score = weight;
+    const w = words(t);
+    if (w.includes(q)) score += weight;
+    if (t.startsWith(q) || w[0] === q) score += weight / 2;
+    return score;
+  };
+  return (
+    field(c.name, 40) +
+    field(c.id.replace(/_/g, ' '), 30) +
+    Math.max(0, ...(c.tags || []).map((t) => field(t, 15))) +
+    field(c.description || '', 5)
+  );
+}
+
 export function AddDataDialog({ open, onOpenChange, onSourcePicked, onCloudSourcePicked, initialQuery }: AddDataDialogProps) {
   const [query, setQuery] = useState('');
   useEffect(() => {
@@ -297,7 +317,9 @@ export function AddDataDialog({ open, onOpenChange, onSourcePicked, onCloudSourc
 
   const grouped = useMemo(() => {
     const buckets = new Map<string, Group & { items: ManifestComponent[] }>();
-    for (const c of filtered) {
+    // While searching, best matches first: "csv" should put DataFrame from CSV ahead of things that only mention CSV.
+    const ranked = q ? [...filtered].sort((x, y) => searchScore(y, q) - searchScore(x, q)) : filtered;
+    for (const c of ranked) {
       const g = classify(c);
       if (!buckets.has(g.key)) buckets.set(g.key, { ...g, items: [] });
       buckets.get(g.key)!.items.push(c);
@@ -309,10 +331,12 @@ export function AddDataDialog({ open, onOpenChange, onSourcePicked, onCloudSourc
       ...BINS.map((b) => `bin:${b.id}`),
       `bin:${OTHER_BIN.id}`,
     ];
-    return order
+    const groups = order
       .map((key) => buckets.get(key))
       .filter((v): v is Group & { items: ManifestComponent[] } => !!v);
-  }, [filtered]);
+    // The group holding the best match leads (stable sort keeps the authored order among equals).
+    return q ? groups.sort((g1, g2) => searchScore(g2.items[0], q) - searchScore(g1.items[0], q)) : groups;
+  }, [filtered, q]);
 
   return (
     <Dialog.Root open={open} onOpenChange={onOpenChange}>
