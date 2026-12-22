@@ -1,0 +1,109 @@
+// "See the result": after a run, show people what their pipeline made -- the first rows, how many rows, and the file it
+// wrote (with Open file / Show in folder). Any screen can open it with openRunResult(); RunResultDialog (mounted once
+// next to the toasts) listens here. No React in this module so lists, toasts and canvas nodes can all import it cheaply.
+import { humanize } from './planSummary';
+
+export interface RunResultRequest {
+  /** Asset keys the run produced, in the order to show them. */
+  assetKeys: string[];
+  /** Optional heading, e.g. "Your pipeline finished". */
+  title?: string;
+}
+
+type Listener = (req: RunResultRequest | null) => void;
+let current: RunResultRequest | null = null;
+let listeners: Listener[] = [];
+
+export function openRunResult(assetKeys: string[], opts: { title?: string } = {}): void {
+  const keys = Array.from(new Set(assetKeys.filter(Boolean)));
+  if (keys.length === 0) return;
+  current = { assetKeys: keys, title: opts.title };
+  listeners.forEach((l) => l(current));
+}
+
+export function closeRunResult(): void {
+  current = null;
+  listeners.forEach((l) => l(null));
+}
+
+export function currentRunResult(): RunResultRequest | null {
+  return current;
+}
+
+export function subscribeRunResult(l: Listener): () => void {
+  listeners.push(l);
+  return () => { listeners = listeners.filter((x) => x !== l); };
+}
+
+/** The toast button that opens the result ({action} for notify.success). */
+export function seeResultAction(assetKeys: string[]): { label: string; onClick: () => void } {
+  return { label: 'See the result', onClick: () => openRunResult(assetKeys) };
+}
+
+/** "analytics/revenue_by_region" -> "Revenue by region". */
+export function resultName(assetKey: string): string {
+  const last = assetKey.split('/').filter(Boolean).pop() || assetKey;
+  return humanize(last);
+}
+
+export function formatCount(n: number | null | undefined, noun = 'row'): string {
+  if (n == null) return '';
+  return `${n.toLocaleString()} ${noun}${n === 1 ? '' : 's'}`;
+}
+
+export function formatBytes(n: number | null | undefined): string {
+  if (n == null) return '';
+  if (n < 1024) return `${n} bytes`;
+  const units = ['KB', 'MB', 'GB', 'TB'];
+  let v = n / 1024;
+  let i = 0;
+  while (v >= 1024 && i < units.length - 1) { v /= 1024; i++; }
+  return `${v < 10 ? v.toFixed(1) : Math.round(v)} ${units[i]}`;
+}
+
+/** Plain name for a file kind: "csv" -> "CSV file", "ndjson" -> "JSON lines file". */
+export function fileKindLabel(kind: string | null | undefined): string {
+  const k = (kind || '').toLowerCase();
+  const names: Record<string, string> = {
+    csv: 'CSV file', tsv: 'TSV file', parquet: 'Parquet file', json: 'JSON file', ndjson: 'JSON lines file',
+    jsonl: 'JSON lines file', excel: 'Excel file', xlsx: 'Excel file', xls: 'Excel file', avro: 'Avro file',
+    encrypted_file: 'Encrypted file',
+  };
+  return names[k] || 'File';
+}
+
+/** A table cell as short text: null -> "", objects as JSON, long text cut. */
+export function cellText(v: unknown, max = 120): string {
+  if (v == null) return '';
+  const s = typeof v === 'object' ? JSON.stringify(v) : String(v);
+  return s.length > max ? `${s.slice(0, max - 1)}…` : s;
+}
+
+/** The folder part of a path, for "in <folder>" lines. Handles Windows and POSIX separators. */
+export function folderOf(path: string): string {
+  const i = Math.max(path.lastIndexOf('/'), path.lastIndexOf('\\'));
+  return i > 0 ? path.slice(0, i) : path;
+}
+
+export function fileNameOf(path: string): string {
+  const i = Math.max(path.lastIndexOf('/'), path.lastIndexOf('\\'));
+  return i >= 0 ? path.slice(i + 1) : path;
+}
+
+interface GraphLike {
+  graph?: {
+    nodes?: Array<{ id: string; node_kind?: string; data?: any }>;
+    edges?: Array<{ source: string; target: string }>;
+  };
+}
+
+/**
+ * Every runnable asset of a project, end results first: assets nothing else reads from come before the steps that
+ * feed them, so "See the result" after "run everything" opens on the final output rather than the raw input.
+ */
+export function producedAssetKeys(project: GraphLike | null | undefined): string[] {
+  const nodes = (project?.graph?.nodes || []).filter((n) => n.node_kind === 'asset' && n.data?.is_executable !== false);
+  const feeds = new Set((project?.graph?.edges || []).map((e) => e.source));
+  const key = (n: { id: string; data?: any }) => n.data?.asset_key || n.id;
+  return [...nodes.filter((n) => !feeds.has(n.id)), ...nodes.filter((n) => feeds.has(n.id))].map(key);
+}

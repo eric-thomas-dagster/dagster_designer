@@ -2836,6 +2836,37 @@ export interface CreateTransformerRequest {
   };
 }
 
+export interface ResultOutputFile {
+  path: string;
+  kind: string;
+  exists: boolean;
+  size_bytes: number | null;
+  modified_at: string | null;
+}
+
+export interface AssetResult {
+  asset_key: string;
+  files: ResultOutputFile[];
+  /** Rows read from the first output file that exists; null when the asset writes no file. */
+  table: {
+    columns: string[];
+    rows: Record<string, any>[];
+    row_count: number | null;
+    source_path: string;
+    error: string | null;
+  } | null;
+}
+
+/** "See the result" after a run (backend/app/api/results.py). */
+export const resultsApi = {
+  asset: async (projectId: string, assetKey: string, limit = 50): Promise<AssetResult> =>
+    (await api.get<AssetResult>(`/results/${projectId}/asset`, { params: { asset_key: assetKey, limit: String(limit) } })).data,
+  /** Opens (or reveals) one of the asset's declared output files with the OS -- the fallback when the desktop shell can't. */
+  open: async (projectId: string, assetKey: string, path: string, reveal = false): Promise<void> => {
+    await api.post(`/results/${projectId}/open`, { asset_key: assetKey, path, reveal });
+  },
+};
+
 export const assetsApi = {
   previewData: async (
     projectId: string,

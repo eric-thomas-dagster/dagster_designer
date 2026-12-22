@@ -189,6 +189,13 @@ export async function revealInFileManager(path: string): Promise<void> {
   await revealItemInDir(path);
 }
 
+/** Opens a file in its default app (Excel for a CSV, ...). Throws if it can't. */
+export async function openFilePath(path: string): Promise<void> {
+  if (!isTauri) throw new Error('Only available in the desktop app');
+  const { openPath } = await import('@tauri-apps/plugin-opener');
+  await openPath(path);
+}
+
 export type EditorId = 'code' | 'cursor';
 
 /** Opens a folder in VS Code or Cursor. Throws a readable message when the editor isn't installed. */

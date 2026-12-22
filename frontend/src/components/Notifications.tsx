@@ -2,9 +2,23 @@ import { Suspense, lazy, useEffect, useRef, useState } from 'react';
 import { CheckCircle, AlertCircle, AlertTriangle, Info, X, ChevronDown, ChevronRight, Copy, Check, Sparkles } from 'lucide-react';
 import { friendlyError } from '@/lib/friendlyError';
 import { useProjectStore } from '@/hooks/useProject';
+import { currentRunResult, subscribeRunResult } from '@/lib/runResult';
 
 // Lazy so the toast host doesn't pull the AI-fix panel (and its import of `notify`) into every bundle that shows a toast.
 const AiFixPanel = lazy(() => import('./AiFixPanel').then((m) => ({ default: m.AiFixPanel })));
+// "See the result" (opened with openRunResult from a toast, the Runs page or a canvas node); loaded on first open.
+const RunResultDialog = lazy(() => import('./RunResultDialog').then((m) => ({ default: m.RunResultDialog })));
+
+function RunResultHost() {
+  const [open, setOpen] = useState(() => currentRunResult() !== null);
+  useEffect(() => subscribeRunResult((r) => setOpen(r !== null)), []);
+  if (!open) return null;
+  return (
+    <Suspense fallback={null}>
+      <RunResultDialog />
+    </Suspense>
+  );
+}
 
 type ToastKind = 'success' | 'error' | 'info' | 'warning';
 
@@ -372,6 +386,7 @@ export function NotificationHost() {
       </div>
 
       <ExplainErrorDialog />
+      <RunResultHost />
 
       {confirm && (
         <div
