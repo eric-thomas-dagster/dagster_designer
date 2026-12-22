@@ -49,6 +49,10 @@ _dependency_locks: Dict[str, asyncio.Lock] = {}
 _project_json_cache: dict[str, tuple[float, dict]] = {}
 
 
+# Type prefix of components from Eric's component library.
+LIBRARY_COMPONENT_PREFIX = "dagster_community_components."
+
+
 class ProjectService:
     """Service for project CRUD operations."""
 
@@ -2785,6 +2789,17 @@ class ProjectService:
             self._enriched_dbt_component_type(module_name): self._enriched_dbt_component_type(module_name),
         }
 
+        # Components from Eric's component library (installed as the
+        # dagster-community-components package) are referenced by their own
+        # type. They were missing from this map, so every new instance the
+        # Add data wizard, the palette or a config form saved was skipped
+        # ("not in type map") while the save still reported success: the
+        # component showed in the side panel but no asset ever appeared.
+        for _comp in project.components:
+            _ctype = _comp.get("component_type", "") if isinstance(_comp, dict) else _comp.component_type
+            if _ctype.startswith(LIBRARY_COMPONENT_PREFIX):
+                component_type_map[_ctype] = _ctype
+
         print(f"[YAML Generation] Processing {len(project.components)} components", flush=True)
         sys.stdout.flush()
 
@@ -2925,7 +2940,8 @@ class ProjectService:
                 component_type.startswith("dagster_dbt") or
                 "DbtProject" in component_type
             )
-            params_key = "attributes" if is_dbt_component else "params"
+            # Library components read `attributes:` like dbt (and every current dg component).
+            params_key = "attributes" if is_dbt_component or component_type.startswith(LIBRARY_COMPONENT_PREFIX) else "params"
 
             # For dbt components, handle special field mappings and nesting translation
             if is_dbt_component:
