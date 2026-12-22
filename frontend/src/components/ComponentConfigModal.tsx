@@ -16,6 +16,7 @@ import { DOCUMENT_EXTRACTOR_FAMILY } from '@/lib/documentExtractorFamily';
 import { extractComponentId } from '@/lib/componentId';
 import { isFieldVisible as isFieldVisibleRule, isScalarMapSchema, labelFor as labelForRule, pruneHiddenFields } from '@/lib/fieldVisibility';
 import { SchemaValueField } from './SchemaObjectFields';
+import { PathFieldWrapper } from './PathField';
 import { IngestionWizardBody } from './IngestionWizardBody';
 import { ReplicationWizardBody } from './ReplicationWizardBody';
 import { DltRestWizardBody } from './DltRestWizardBody';
@@ -2011,15 +2012,23 @@ export function ComponentConfigModal({
       }
 
       return (
-        <input
-          type="text"
-          value={displayValue}
-          onChange={(e) => handleFieldChange(fieldName, e.target.value)}
-          className="w-full px-3 py-2 text-sm border border-gray-300 rounded-md focus:outline-none focus:ring-2 focus:ring-blue-500"
-          placeholder={placeholder}
-          readOnly={hasDisplayVersion}
-          title={hasDisplayVersion ? `Actual path: ${value}` : undefined}
-        />
+        <PathFieldWrapper
+          name={fieldName}
+          schema={fieldSchema}
+          value={value}
+          disabled={hasDisplayVersion || columnWidget}
+          onPicked={(p) => handleFieldChange(fieldName, p)}
+        >
+          <input
+            type="text"
+            value={displayValue}
+            onChange={(e) => handleFieldChange(fieldName, e.target.value)}
+            className="w-full px-3 py-2 text-sm border border-gray-300 rounded-md focus:outline-none focus:ring-2 focus:ring-blue-500"
+            placeholder={placeholder}
+            readOnly={hasDisplayVersion}
+            title={hasDisplayVersion ? `Actual path: ${value}` : undefined}
+          />
+        </PathFieldWrapper>
       );
     }
 
@@ -2550,12 +2559,14 @@ export function ComponentConfigModal({
     }
 
     return (
-      <input
-        type="text"
-        value={value}
-        onChange={(e) => handleFieldChange(fieldName, e.target.value)}
-        className="w-full px-3 py-2 text-sm border border-gray-300 rounded-md focus:outline-none focus:ring-2 focus:ring-blue-500"
-      />
+      <PathFieldWrapper name={fieldName} schema={fieldSchema} value={value} onPicked={(p) => handleFieldChange(fieldName, p)}>
+        <input
+          type="text"
+          value={value}
+          onChange={(e) => handleFieldChange(fieldName, e.target.value)}
+          className="w-full px-3 py-2 text-sm border border-gray-300 rounded-md focus:outline-none focus:ring-2 focus:ring-blue-500"
+        />
+      </PathFieldWrapper>
     );
   };
 
