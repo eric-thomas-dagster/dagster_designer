@@ -762,6 +762,22 @@ def _catalog_lines(
     return lines
 
 
+# Exact field names for polars_pipeline's most used operations. Without them both planners guessed (live:
+# `with_columns` with `columns:` and `group_by` with `by:`, twice), and the run failed. Shared by the API planner's
+# SYSTEM_PROMPT and the Claude Code planner's RULES. Matches assets/transforms/polars_pipeline/README.md.
+POLARS_OPS_NOTE = (
+    "polars_pipeline operation fields (use these exact names): "
+    "filter {predicate: \"<SQL condition>\"}; "
+    "with_columns {expressions: {new_col: \"<SQL expression>\"}}; "
+    "select / drop {columns: [cols]}; "
+    "rename {mapping: {old: new}}; "
+    "cast {mapping: {col: <polars dtype>}}; "
+    "group_by {group_by: [cols], aggregations: {out_col: {col: <col>, agg: sum|mean|min|max|count|median|first|last|nunique}}}; "
+    "sort {by: [cols], descending?: bool}; "
+    "sql {sql: \"SELECT ... FROM self\"}."
+)
+
+
 SYSTEM_PROMPT = (
     "You are a Dagster pipeline planner. Given a user task and a catalog of available "
     "components, produce a JSON plan of picks that add, edit, or remove assets in the "
@@ -1306,6 +1322,7 @@ SYSTEM_PROMPT = (
     "  is a summarize that only produced `customer_id` and `total_purchase`.\n"
     "  If the user's task implies a column the upstream doesn't produce, "
     "  either add an upstream pick that produces it, or drop the reference.\n"
+    + "\n- " + POLARS_OPS_NOTE + "\n"
 )
 
 
