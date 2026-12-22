@@ -1,4 +1,5 @@
 import { X } from 'lucide-react';
+import { PathFieldWrapper } from './PathField';
 
 interface InlineAttributesFormProps {
   /** JSON-Schema `properties` object from the component's schema. */
@@ -408,13 +409,15 @@ function renderField(
   }
 
   return (
-    <input
-      type="text"
-      value={value ?? ''}
-      onChange={(e) => onChange(fieldName, e.target.value)}
-      className="w-full px-2 py-1.5 text-xs border border-gray-300 rounded focus:outline-none focus:ring-2 focus:ring-blue-500"
-      placeholder={placeholder}
-    />
+    <PathFieldWrapper name={fieldName} schema={fieldSchema} value={value} compact disabled={columnPending} onPicked={(p) => onChange(fieldName, p)}>
+      <input
+        type="text"
+        value={value ?? ''}
+        onChange={(e) => onChange(fieldName, e.target.value)}
+        className="w-full px-2 py-1.5 text-xs border border-gray-300 rounded focus:outline-none focus:ring-2 focus:ring-blue-500"
+        placeholder={placeholder}
+      />
+    </PathFieldWrapper>
   );
 }
 

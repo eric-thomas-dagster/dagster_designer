@@ -1,5 +1,6 @@
 import { useState } from 'react';
 import { EnvVarPicker } from './EnvVarPicker';
+import { PathFieldWrapper } from '../PathField';
 import {
   compatibleResources, isResourceField, isSecretValue, newSecret, type ProjectResource, type SecretValue,
   envVarCounterpart, isEnvVarNameField, isSecretValueField, labelFor, suggestEnvName, type FieldSchema,
@@ -173,12 +174,14 @@ export function SchemaField({
       {multiline ? (
         <textarea className={`${inputClass} font-mono`} rows={3} value={String(value ?? '')} onChange={(e) => onChange(e.target.value)} />
       ) : (
-        <input
-          className={inputClass}
-          value={String(value ?? '')}
-          placeholder={field.default != null ? String(field.default) : undefined}
-          onChange={(e) => onChange(e.target.value)}
-        />
+        <PathFieldWrapper name={name} schema={field} value={value} onPicked={(p) => onChange(p)}>
+          <input
+            className={inputClass}
+            value={String(value ?? '')}
+            placeholder={field.default != null ? String(field.default) : undefined}
+            onChange={(e) => onChange(e.target.value)}
+          />
+        </PathFieldWrapper>
       )}
     </FieldShell>
   );

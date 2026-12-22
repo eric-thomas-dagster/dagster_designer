@@ -12,6 +12,7 @@
  */
 import { isFieldVisible, isScalarMapSchema, mapToRows, rowsToMap } from '@/lib/fieldVisibility';
 import { useEffect, useState } from 'react';
+import { PathFieldWrapper } from './PathField';
 
 const inputClass =
   'w-full px-3 py-2 text-sm border border-gray-300 rounded-md focus:outline-none focus:ring-2 focus:ring-blue-500';
@@ -89,7 +90,7 @@ export function KeyValueEditor({
   );
 }
 
-function ScalarField({ schema, value, onChange }: { schema: any; value: any; onChange: (v: any) => void }) {
+function ScalarField({ name, schema, value, onChange }: { name?: string; schema: any; value: any; onChange: (v: any) => void }) {
   const type = schema?.type;
   const widget = String(schema?.['ui:widget'] || schema?.['x-dagster-widget'] || '').toLowerCase();
 
@@ -165,7 +166,7 @@ function ScalarField({ schema, value, onChange }: { schema: any; value: any; onC
       />
     );
   }
-  return (
+  const input = (
     <input
       type="text"
       value={value ?? ''}
@@ -173,6 +174,12 @@ function ScalarField({ schema, value, onChange }: { schema: any; value: any; onC
       onChange={(e) => onChange(e.target.value === '' ? undefined : e.target.value)}
       className={inputClass}
     />
+  );
+  if (!name) return input;
+  return (
+    <PathFieldWrapper name={name} schema={schema} value={value} onPicked={onChange}>
+      {input}
+    </PathFieldWrapper>
   );
 }
 
@@ -229,7 +236,7 @@ function JsonObjectField({ value, onChange }: { value: any; onChange: (v: any) =
 }
 
 /** One schema value of any shape. */
-export function SchemaValueField({ schema, value, onChange }: { schema: any; value: any; onChange: (v: any) => void }) {
+export function SchemaValueField({ name, schema, value, onChange }: { name?: string; schema: any; value: any; onChange: (v: any) => void }) {
   if (schema?.type === 'object' && schema.properties && typeof schema.properties === 'object') {
     return <SchemaObjectFields schema={schema} value={value} onChange={onChange} />;
   }
@@ -238,7 +245,7 @@ export function SchemaValueField({ schema, value, onChange }: { schema: any; val
   }
   if (schema?.type === 'object') return <JsonObjectField value={value} onChange={onChange} />;
   if (schema?.type === 'array') return <ArrayField value={value} onChange={onChange} />;
-  return <ScalarField schema={schema} value={value} onChange={onChange} />;
+  return <ScalarField name={name} schema={schema} value={value} onChange={onChange} />;
 }
 
 /**
@@ -264,7 +271,7 @@ export function SchemaObjectFields({ schema, value, onChange }: { schema: any; v
         <div key={name}>
           <label className="block text-xs font-medium text-gray-700 mb-1">{fs.label || prettify(name)}</label>
           {fs.description && <p className="text-xs text-gray-500 mb-1">{fs.description}</p>}
-          <SchemaValueField schema={fs} value={obj[name]} onChange={(v) => setSub(name, v)} />
+          <SchemaValueField name={name} schema={fs} value={obj[name]} onChange={(v) => setSub(name, v)} />
         </div>
       ))}
     </div>
