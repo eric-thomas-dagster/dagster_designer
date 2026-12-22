@@ -14,6 +14,7 @@ import type { ComponentInstance } from '@/types';
 import { RequiredResourcesBanner, type RequiredResource } from './RequiredResourcesBanner';
 import { DetectedLocalModel } from './DetectedLocalModel';
 import { PlanSteps } from './PlanSteps';
+import { UseClaudeCodeButton } from './UseClaudeCodeButton';
 
 interface AgentPick extends GeniePickLike {
   reason: string;
@@ -632,11 +633,17 @@ export function AgentPipelineBuilder({
               <div className="flex items-start gap-3 px-4 py-3 border border-amber-200 bg-amber-50 rounded-md">
                 <Sparkles className="w-5 h-5 text-amber-500 flex-shrink-0 mt-0.5" />
                 <div className="flex-1 min-w-0 text-sm">
-                  <div className="font-semibold text-gray-900 mb-1">Dagster AI needs an API key</div>
+                  <div className="font-semibold text-gray-900 mb-1">
+                    {providers.claude_code_installed ? 'Turn on the AI planner' : 'Dagster AI needs an API key'}
+                  </div>
                   <div className="text-xs text-gray-600 mb-2">
-                    Add an OpenAI or Anthropic key to plan agents/pipelines — takes effect immediately, no restart needed.
+                    {providers.claude_code_installed
+                      ? 'Claude Code is installed on this computer, so the planner can use it. No API key needed. Or add an OpenAI or Anthropic key instead.'
+                      : 'Add an OpenAI or Anthropic key to plan agents/pipelines — takes effect immediately, no restart needed.'}
                   </div>
                   <div className="mb-2"><DetectedLocalModel /></div>
+                  <div className="flex flex-wrap items-center gap-2">
+                  {providers.claude_code_installed && <UseClaudeCodeButton onEnabled={setProviders} />}
                   <button
                     onClick={openSettings}
                     className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium bg-primary text-primary-foreground rounded-md hover:bg-accent"
@@ -644,6 +651,7 @@ export function AgentPipelineBuilder({
                     <Sparkles className="w-3.5 h-3.5" />
                     Add API key…
                   </button>
+                  </div>
                 </div>
               </div>
             )}

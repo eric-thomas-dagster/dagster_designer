@@ -14,6 +14,7 @@ import { DetectedLocalModel } from './DetectedLocalModel';
 import { openSettings, onAiProvidersChanged } from './SettingsDialog';
 import { applyGeniePicks, resolveComponentIdFromCurrentProject } from '@/lib/applyGeniePicks';
 import { availableModels as filterModels, claudeCodeNeedsSignIn } from '@/lib/aiModels';
+import { UseClaudeCodeButton } from './UseClaudeCodeButton';
 
 interface AIPick {
   component_type: string;
@@ -449,10 +450,15 @@ export function DagsterAIBar() {
             <Sparkles className="w-5 h-5 text-gray-400 flex-shrink-0 mt-0.5" />
             <div className="flex-1 min-w-0 text-sm">
               <div className="font-semibold text-gray-900 mb-1">
-                Dagster AI canvas planner needs an API key
+                {providers.claude_code_installed ? 'Turn on the AI planner' : 'Dagster AI canvas planner needs an API key'}
               </div>
               <div className="text-xs text-gray-600 space-y-2">
-                {cliAvailable ? (
+                {providers.claude_code_installed ? (
+                  <div>
+                    Claude Code is installed on this computer, so the planner can use it. No API key needed. Or add an
+                    {' '}OpenAI or Anthropic key instead.
+                  </div>
+                ) : cliAvailable ? (
                   <div>
                     The canvas planner generates structured pipeline plans and needs a direct OpenAI or Anthropic key.
                     {' '}For free-form Dagster Q&amp;A, try <strong>Dagster AI</strong> in the Code Editor — it works via your Claude Code login.
@@ -461,13 +467,18 @@ export function DagsterAIBar() {
                   <div>Add an OpenAI or Anthropic key to unlock the AI canvas planner — takes effect immediately, no restart needed.</div>
                 )}
                 <DetectedLocalModel />
-                <button
-                  onClick={openSettings}
-                  className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium bg-primary text-primary-foreground rounded-md hover:bg-accent"
-                >
-                  <Sparkles className="w-3.5 h-3.5" />
-                  Add API key…
-                </button>
+                <div className="flex flex-wrap items-center gap-2">
+                  {providers.claude_code_installed && <UseClaudeCodeButton onEnabled={setProviders} />}
+                  <button
+                    onClick={openSettings}
+                    className={providers.claude_code_installed
+                      ? 'inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium border border-gray-300 rounded-md hover:bg-gray-50'
+                      : 'inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium bg-primary text-primary-foreground rounded-md hover:bg-accent'}
+                  >
+                    <Sparkles className="w-3.5 h-3.5" />
+                    Add API key…
+                  </button>
+                </div>
                 <details className="pt-0.5">
                   <summary className="cursor-pointer text-gray-500 hover:text-gray-700">
                     Prefer to set it manually?
