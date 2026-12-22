@@ -139,6 +139,8 @@ export function ProjectManager() {
         setShowNewDialog(true);
       } else if (detail.action === 'sample') {
         handleTrySample();
+      } else if (detail.action === 'starter') {
+        handleTrySample(detail.id);
       } else if (detail.action === 'open') {
         setShowProjectsDialog(true);
       }
@@ -236,13 +238,17 @@ export function ProjectManager() {
     }
   }, [currentProject]);
 
-  const handleTrySample = async () => {
+  const handleTrySample = async (starterId?: string) => {
     try {
       setIsCreating(true);
-      await createSampleProject();
-      notify.info('Setting up the sample project… this takes a minute the first time. The graph will appear on its own.');
+      await createSampleProject(starterId);
+      notify.info(
+        starterId
+          ? 'Setting up your project… this takes a minute or two the first time. The graph will appear on its own; then open an asset and press Materialize.'
+          : 'Setting up the sample project… this takes a minute the first time. The graph will appear on its own.'
+      );
     } catch (e) {
-      notify.problem(e, { title: 'Could not create the sample project' });
+      notify.problem(e, { title: starterId ? 'Could not create the project' : 'Could not create the sample project' });
     } finally {
       setIsCreating(false);
     }
@@ -1278,7 +1284,7 @@ export function ProjectManager() {
                 <div className="text-center py-8">
                   <p className="text-gray-500">No projects yet</p>
                   <button
-                    onClick={handleTrySample}
+                    onClick={() => handleTrySample()}
                     disabled={isCreating}
                     className="mt-3 px-4 py-2 text-sm font-medium bg-primary text-primary-foreground rounded-md hover:bg-accent disabled:opacity-50"
                   >

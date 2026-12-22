@@ -1,4 +1,4 @@
-import { FileSpreadsheet, Plug, ShoppingBag, FolderOpen, Network } from 'lucide-react';
+import { FileSpreadsheet, Plug, ShoppingBag, FolderOpen, Network, TrendingUp, Sparkles, CalendarClock, Combine, Cloud } from 'lucide-react';
 
 /**
  * What a person sees with no project open. It used to say only "No project selected / Create or open a project to get
@@ -8,6 +8,7 @@ import { FileSpreadsheet, Plug, ShoppingBag, FolderOpen, Network } from 'lucide-
 export type WelcomeAction =
   | { action: 'new'; then?: { addData: string } }
   | { action: 'sample' }
+  | { action: 'starter'; id: string }
   | { action: 'open' };
 
 export function startWelcomeAction(detail: WelcomeAction) {
@@ -35,6 +36,15 @@ const CARDS: { title: string; body: string; icon: typeof Network; detail: Welcom
   },
 ];
 
+// Ready-made projects named by what they produce. Ids match backend/app/services/starter_templates_service.py. Each one
+// reads its sample data from a public URL (not a file on this computer), so it runs here and deploys to Dagster+ as is.
+const STARTERS: { id: string; title: string; body: string; icon: typeof Network }[] = [
+  { id: 'daily_sales_summary', title: 'Daily sales summary', body: 'Orders, units and revenue per day, refreshed every morning.', icon: TrendingUp },
+  { id: 'clean_spreadsheet', title: 'Clean up a spreadsheet', body: 'Trim spaces, fix capitals, remove duplicates and blank rows.', icon: Sparkles },
+  { id: 'weekly_report', title: 'Weekly report from a Google Sheet or URL', body: 'Totals for each week from any CSV link, rebuilt every Monday.', icon: CalendarClock },
+  { id: 'combine_files', title: 'Combine two files', body: 'Match orders to customers and get one combined table.', icon: Combine },
+];
+
 export function WelcomeScreen() {
   return (
     <div className="w-full max-w-3xl px-6 text-left">
@@ -60,6 +70,27 @@ export function WelcomeScreen() {
             <span className="text-xs leading-relaxed text-gray-500">{body}</span>
           </button>
         ))}
+      </div>
+      <div className="mt-8">
+        <h2 className="text-sm font-semibold text-gray-900">Or start from a ready-made project</h2>
+        <p className="mt-1 flex items-center gap-1.5 text-xs text-gray-500">
+          <Cloud className="h-3.5 w-3.5" /> Comes with sample data and runs right away, on your computer or in Dagster+.
+        </p>
+        <div className="mt-3 grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3">
+          {STARTERS.map(({ id, title, body, icon: Icon }) => (
+            <button
+              key={id}
+              type="button"
+              onClick={() => startWelcomeAction({ action: 'starter', id })}
+              className="group flex flex-col items-start gap-1.5 rounded-lg border border-gray-200 bg-white p-3 text-left transition hover:border-indigo-300 hover:shadow-sm focus:outline-none focus:ring-2 focus:ring-indigo-400"
+            >
+              <span className="flex items-center gap-2 text-sm font-medium text-gray-900">
+                <Icon className="h-4 w-4 flex-shrink-0 text-indigo-500" /> {title}
+              </span>
+              <span className="text-xs leading-relaxed text-gray-500">{body}</span>
+            </button>
+          ))}
+        </div>
       </div>
       <div className="mt-6 text-center">
         <button
