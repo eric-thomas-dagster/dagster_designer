@@ -85,8 +85,8 @@ How to plan:
 - You MUST finish by returning the structured result, even if some command was refused: plan with what you have and say what you could not check in `assumptions`."""
 
 
-def status() -> dict[str, Any]:
-    """Whether Claude Code is installed, and whether the person turned it on."""
+def status(refresh: bool = False) -> dict[str, Any]:
+    """Whether Claude Code is installed, whether the person turned it on, and whether it is signed in."""
     path = find_claude_cli()
     version = None
     if path:
@@ -96,7 +96,38 @@ def status() -> dict[str, Any]:
             version = subprocess.run([path, "--version"], capture_output=True, text=True, timeout=10).stdout.strip() or None
         except Exception:  # noqa: BLE001
             version = None
-    return {"installed": bool(path), "version": version, "enabled": enabled()}
+    return {"installed": bool(path), "version": version, "enabled": enabled(), "signed_in": signed_in(path, refresh) if path else None}
+
+
+_SIGNED_IN_CACHE: dict[str, tuple[float, bool | None]] = {}
+_SIGNED_IN_TTL = 60.0
+
+
+def signed_in(path: str, refresh: bool = False) -> bool | None:
+    """Whether the Claude Code CLI is signed in, from `claude auth status --json` (`loggedIn`). None when that can't be
+    told (an older CLI without the command, a timeout): callers treat None as "maybe" and don't block on it. Without
+    this, the AI bar took a request and failed a minute later with "Not logged in · Please run /login"."""
+    import time
+
+    cached = _SIGNED_IN_CACHE.get(path)
+    if cached and not refresh and time.monotonic() - cached[0] < _SIGNED_IN_TTL:
+        return cached[1]
+    result = _read_signed_in(path)
+    _SIGNED_IN_CACHE[path] = (time.monotonic(), result)
+    return result
+
+
+def _read_signed_in(path: str) -> bool | None:
+    import json
+    import subprocess
+
+    try:
+        out = subprocess.run([path, "auth", "status", "--json"], capture_output=True, text=True, timeout=10)
+        data = json.loads(out.stdout or "{}")
+    except Exception:  # noqa: BLE001
+        return None
+    value = data.get("loggedIn") if isinstance(data, dict) else None
+    return value if isinstance(value, bool) else None
 
 
 def enabled() -> bool:

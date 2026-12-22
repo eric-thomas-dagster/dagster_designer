@@ -20,6 +20,7 @@ const ModelEvaluationPanel = lazy(() =>
 import { extractComponentId } from '@/lib/componentId';
 import { PropertyPanel } from './components/PropertyPanel';
 import { ProjectManager } from './components/ProjectManager';
+import { WelcomeScreen } from './components/WelcomeScreen';
 // Lazy: pulls in Monaco (+ the embedded terminal's xterm) -- together a
 // large chunk of the app's single eager bundle, for a tab most sessions
 // never open. Loaded on first visit to the Code tab instead of on every
@@ -1212,6 +1213,35 @@ function App() {
     setEditingComponent(null);
     setAddingComponentType(null);
 
+    // A NEW component that isn't flagged as an asset factory (every component from Eric's component library) used to
+    // close the form with no message and no refresh, so the canvas stayed empty until a reload. Re-read the assets now
+    // and say what happened: added and visible, or saved but producing nothing yet.
+    if (existingIndex < 0 && !component.is_asset_factory) {
+      const name = component.label || component.id;
+      try {
+        const regenerated = await projectsApi.regenerateAssets(currentProject.id, false);
+        await useProjectStore.getState().loadProject(currentProject.id);
+        const nodes: any[] = regenerated?.graph?.nodes ?? [];
+        // Asset-to-component matching is fuzzy for these types, so accept either sign: a node whose source file is in this
+        // component's own defs folder, or simply more nodes than before the save.
+        const fromThisComponent = nodes.some(
+          (n) => n.data?.component_id === component.id || String(n.data?.source ?? '').replace(/\\/g, '/').includes(`/${component.id}/`),
+        );
+        if (fromThisComponent || nodes.length > previousNodes.length) {
+          notify.success(`Added ${name}. It's on the canvas.`);
+        } else {
+          notify.warning(`Saved ${name}, but it hasn't produced anything on the canvas yet. Open it to check its settings.`);
+        }
+      } catch (error) {
+        console.error('Failed to refresh assets after adding a component:', error);
+        notify.warning(`Saved ${name}. Refresh the canvas to see it.`);
+      }
+      return;
+    }
+    if (existingIndex >= 0 && !component.is_asset_factory) {
+      notify.success(`Saved ${component.label || component.id}.`);
+    }
+
     // Trigger asset regeneration if it's an asset factory
     if (component.is_asset_factory) {
       try {
@@ -2245,11 +2275,7 @@ function App() {
                 <p className="text-sm mt-1 text-gray-400">{loadingCloudLabel ? `Talking to ${loadingCloudLabel}` : 'Fetching assets and lineage.'}</p>
               </>
             ) : (
-              <>
-                <Network className="w-16 h-16 mx-auto mb-4 text-gray-400" />
-                <p className="text-lg">No project selected</p>
-                <p className="text-sm mt-2">Create or open a project to get started</p>
-              </>
+              <WelcomeScreen />
             )}
           </div>
         </div>

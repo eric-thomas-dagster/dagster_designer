@@ -12,7 +12,7 @@ import { AiFixPanel } from './AiFixPanel';
 import { DetectedLocalModel } from './DetectedLocalModel';
 import { openSettings, onAiProvidersChanged } from './SettingsDialog';
 import { applyGeniePicks, resolveComponentIdFromCurrentProject } from '@/lib/applyGeniePicks';
-import { availableModels as filterModels } from '@/lib/aiModels';
+import { availableModels as filterModels, claudeCodeNeedsSignIn } from '@/lib/aiModels';
 
 interface AIPick {
   component_type: string;
@@ -152,6 +152,19 @@ export function DagsterAIBar() {
   }, []);
 
   const availableModels = useMemo(() => filterModels(MODEL_OPTIONS, providers), [providers]);
+  const [recheckingSignIn, setRecheckingSignIn] = useState(false);
+  const recheckSignIn = async () => {
+    setRecheckingSignIn(true);
+    try {
+      const next = await aiApi.providers(true);
+      setProviders(next);
+      if (claudeCodeNeedsSignIn(next)) notify.warning('Claude Code still isn\'t signed in.');
+    } catch {
+      notify.error('Could not check Claude Code right now.');
+    } finally {
+      setRecheckingSignIn(false);
+    }
+  };
 
   const [model, setModel] = useState(MODEL_OPTIONS[0].value);
   // Once providers load, snap `model` to a supported one if the default isn't.
@@ -436,7 +449,39 @@ export function DagsterAIBar() {
       )}
 
       <div className="bg-white border border-gray-200 rounded-2xl shadow-lg pointer-events-auto">
-        {providers && !providers.any_available ? (
+        {providers && !providers.any_available && claudeCodeNeedsSignIn(providers) ? (
+          // Claude Code is the only planner and it is signed out: say so before the person types a request, instead of
+          // failing a minute later with the CLI's "Not logged in · Please run /login".
+          <div className="flex items-start gap-3 px-4 py-3">
+            <Sparkles className="w-5 h-5 text-gray-400 flex-shrink-0 mt-0.5" />
+            <div className="flex-1 min-w-0 text-sm">
+              <div className="font-semibold text-gray-900 mb-1">Sign in to Claude Code to use the AI planner</div>
+              <div className="text-xs text-gray-600 space-y-2">
+                <div>
+                  Claude Code is installed but not signed in. Open a terminal, run{' '}
+                  <code className="px-1 py-0.5 rounded bg-gray-100 font-mono text-[11px] select-all">claude auth login</code>
+                  {' '}and finish signing in in your browser, then come back here. Or add an API key instead.
+                </div>
+                <div className="flex flex-wrap gap-2">
+                  <button
+                    onClick={recheckSignIn}
+                    disabled={recheckingSignIn}
+                    className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium bg-primary text-primary-foreground rounded-md hover:bg-accent disabled:opacity-60"
+                  >
+                    {recheckingSignIn ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <Check className="w-3.5 h-3.5" />}
+                    I've signed in, check again
+                  </button>
+                  <button
+                    onClick={openSettings}
+                    className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium border border-gray-300 rounded-md hover:bg-gray-50"
+                  >
+                    Add API key…
+                  </button>
+                </div>
+              </div>
+            </div>
+          </div>
+        ) : providers && !providers.any_available ? (
           // No API keys — surface actionable setup instructions instead of
           // letting the user type and hit an opaque error.
           <div className="flex items-start gap-3 px-4 py-3">

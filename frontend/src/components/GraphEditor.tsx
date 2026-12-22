@@ -54,6 +54,7 @@ import { projectsApi, componentsApi, partitionsApi, API_BASE } from '@/services/
 import { Play, Plus, Layers, CheckCircle, Group, Ungroup } from 'lucide-react';
 import type { GraphNode, GraphEdge, ComponentSchema, LazyGraphInfo } from '@/types';
 import { dbg } from '@/lib/debug';
+import { takePendingAddData } from './WelcomeScreen';
 
 // Node for the "collapse to groups" mode. Fixed width (so edges hit
 // consistent x-anchors), auto height (so content doesn't leave blank
@@ -506,6 +507,19 @@ function nodeById<T extends { id: string }>(nodes: T[], id: string): T | undefin
 
 function GraphEditorInner({ onNodeSelect, onPrimitiveClick, onAddDataSource, onViewModeChange, onOpenAssetDetail, ribbonHost }: GraphEditorProps) {
   const [addDataOpen, setAddDataOpen] = useState(false);
+  const [addDataQuery, setAddDataQuery] = useState<string | undefined>(undefined);
+  // The welcome screen asks for Add data right after it creates a project; this canvas may mount after that request.
+  useEffect(() => {
+    const take = () => {
+      const q = takePendingAddData();
+      if (q === null) return;
+      setAddDataQuery(q);
+      setAddDataOpen(true);
+    };
+    take();
+    window.addEventListener('designer:open-add-data', take);
+    return () => window.removeEventListener('designer:open-add-data', take);
+  }, []);
   // Group-collapse toggle -- folds assets by group_name into one node
   // per group, edges aggregated. Auto-on for large cloud graphs
   // (>60 assets) so users see manageable structure by default.
@@ -3815,7 +3829,8 @@ function GraphEditorInner({ onNodeSelect, onPrimitiveClick, onAddDataSource, onV
           uses so the config modal opens right after install. */}
       <AddDataDialog
         open={addDataOpen}
-        onOpenChange={setAddDataOpen}
+        onOpenChange={(o) => { setAddDataOpen(o); if (!o) setAddDataQuery(undefined); }}
+        initialQuery={addDataQuery}
         onSourcePicked={(componentType, prefill) => {
           onAddDataSource?.(componentType, prefill);
         }}

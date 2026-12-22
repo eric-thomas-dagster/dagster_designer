@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest';
-import { anyProviderConfigured, availableModels, localModelOption } from './aiModels';
+import { anyProviderConfigured, availableModels, claudeCodeNeedsSignIn, localModelOption } from './aiModels';
 
 const OPTIONS = [
   { value: 'claude-sonnet-4-5', label: 'Claude' },
@@ -39,5 +39,20 @@ describe('anyProviderConfigured', () => {
     expect(anyProviderConfigured(none)).toBe(false);
     expect(anyProviderConfigured({ ...none, local_available: true })).toBe(true);
     expect(anyProviderConfigured(null)).toBe(false);
+  });
+});
+
+describe('Claude Code sign-in', () => {
+  const cc = [{ value: 'claude-code', label: 'Claude Code' }];
+  const on = { ...none, claude_code_installed: true, claude_code_enabled: true };
+  it('is offered when signed in or when the sign-in is unknown', () => {
+    expect(availableModels(cc, { ...on, claude_code_signed_in: true })).toEqual(cc);
+    expect(availableModels(cc, on)).toEqual(cc);
+  });
+  it('is not offered when signed out, and says it needs a sign-in', () => {
+    expect(availableModels(cc, { ...on, claude_code_signed_in: false })).toEqual([]);
+    expect(claudeCodeNeedsSignIn({ ...on, claude_code_signed_in: false })).toBe(true);
+    expect(claudeCodeNeedsSignIn({ ...on, claude_code_signed_in: null })).toBe(false);
+    expect(claudeCodeNeedsSignIn({ ...none, claude_code_signed_in: false })).toBe(false);
   });
 });

@@ -178,7 +178,7 @@ def run(lazy: bool) -> int:
 
             pg.goto(f"http://127.0.0.1:{ui_port}/")
             pg.wait_for_timeout(2500)
-            pg.get_by_role("button", name="Project").click()
+            pg.get_by_role("button", name="Project", exact=True).click()
             pg.get_by_text("Open Project", exact=True).click()
             pg.wait_for_timeout(800)
             pg.get_by_text("smoke-fixture", exact=False).first.click()
@@ -251,7 +251,7 @@ def run(lazy: bool) -> int:
                 pg.reload()
                 pg.wait_for_timeout(2500)
                 try:
-                    pg.get_by_role("button", name="Project").click()
+                    pg.get_by_role("button", name="Project", exact=True).click()
                     pg.get_by_text("Open Project", exact=True).click()
                     pg.wait_for_timeout(800)
                     pg.get_by_text("smoke-fixture", exact=False).first.click()
@@ -273,7 +273,7 @@ def run(lazy: bool) -> int:
                 pg.unroute_all()
                 pg.reload()
                 pg.wait_for_timeout(2000)
-                pg.get_by_role("button", name="Project").click()
+                pg.get_by_role("button", name="Project", exact=True).click()
                 pg.get_by_text("Open Project", exact=True).click()
                 pg.wait_for_timeout(800)
                 pg.get_by_text("smoke-fixture", exact=False).first.click()
