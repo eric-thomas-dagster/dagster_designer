@@ -1327,15 +1327,19 @@ class AssetIntrospectionService:
         # Keep assigning assets to layers until all are assigned
         while len(assigned) < len(assets):
             current_layer = []
+            # Only assets placed in EARLIER layers count as ready. Checking the live `assigned` set (which this loop
+            # grows) put an asset in the same column as inputs placed moments earlier in the same pass -- e.g. a
+            # join stacked under both of its sources instead of to their right.
+            done_before = set(assigned)
 
             for asset in assets:
                 asset_key = asset.get("key")
                 if asset_key in assigned:
                     continue
 
-                # Check if all dependencies are already assigned
+                # Check if all dependencies are in earlier layers
                 deps = asset.get("deps", [])
-                if all(dep in assigned or dep not in asset_map for dep in deps):
+                if all(dep in done_before or dep not in asset_map for dep in deps):
                     current_layer.append(asset)
                     assigned.add(asset_key)
 

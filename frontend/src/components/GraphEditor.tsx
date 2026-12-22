@@ -1,5 +1,7 @@
 import React, { memo, useCallback, useEffect, useRef, useState } from 'react';
 import { EmptyProjectGuide } from './EmptyProjectGuide';
+import { layoutLeftToRight } from '@/lib/graphLayout';
+import { isManualLayout, markManualLayout } from '@/lib/manualLayout';
 import { ioIncompatibility } from '@/lib/ioCompat';
 import { createPortal } from 'react-dom';
 import ReactFlow, {
@@ -1189,6 +1191,7 @@ function GraphEditorInner({ onNodeSelect, onPrimitiveClick, onAddDataSource, onV
 
   // Track if we should auto-arrange groups after load
   const shouldAutoArrange = useRef(false);
+  const lastArrangeKey = useRef<string | null>(null);
   // Set right before this component's own save effect calls updateGraph(),
   // and consumed here. Without this, ANY updateGraph() call -- even one
   // that only wrote freshly-measured node dimensions, not a real content
@@ -1270,6 +1273,14 @@ function GraphEditorInner({ onNodeSelect, onPrimitiveClick, onAddDataSource, onV
       }
       if (hasOverlap && names.length > 1 && !willBeGrouped) {
         dbg('[GraphEditor] Group boxes overlap — scheduling auto-arrange');
+        shouldAutoArrange.current = true;
+      }
+      // Lay the canvas out left to right whenever a project opens or its set of assets changes, unless the user has
+      // dragged boxes into place in it. Keyed on the asset ids so the auto-save round trip (which re-fires this
+      // effect with the same assets) doesn't re-arrange again and again.
+      const arrangeKey = `${currentProject.id}|${assetNodes.map((n: GraphNode) => n.id).sort().join(',')}`;
+      if (!willBeGrouped && assetNodes.length > 0 && !isManualLayout(currentProject.id) && lastArrangeKey.current !== arrangeKey) {
+        lastArrangeKey.current = arrangeKey;
         shouldAutoArrange.current = true;
       }
 
@@ -1484,258 +1495,25 @@ function GraphEditorInner({ onNodeSelect, onPrimitiveClick, onAddDataSource, onV
   }, [currentProject?.id, currentProject?.graph]); // Re-run when project ID or graph data changes
 
 
-  // Function to arrange groups in a grid to avoid overlaps
+  // Left-to-right layout with each group kept together -- see lib/graphLayout.ts. Used by the Arrange button and,
+  // on load, for any project whose boxes the user hasn't dragged into place themselves.
   const arrangeGroups = useCallback(() => {
-    // Proper two-level layout:
-    //   1) Intra-group: topologically layer each group's assets left-to-right
-    //      using only edges internal to the group. Within a layer, sort by
-    //      indegree then stable order so parallel branches line up.
-    //   2) Inter-group: topologically layer the GROUPS themselves using
-    //      cross-group edges (source group → target group). Place groups in
-    //      columns by layer, rows by order within layer.
-    const currentNodes = getNodes();
-    const currentEdges = edgesRef.current;
-
-    const NODE_W = 220;
-    const NODE_H = 100;
-    const NODE_H_GAP = 80;      // horizontal gap between layers within a group
-    const NODE_V_GAP = 40;      // vertical gap between siblings within a layer
-    const GROUP_H_GAP = 200;    // horizontal gap between group columns
-    const GROUP_V_GAP = 200;    // vertical gap between group rows within a column
-    const GROUP_PADDING = 60;   // padding inside each group's bounding box
-
-    // 1) Bucket assets by group_name (ungrouped assets get a synthetic "_" group).
-    const buckets = new Map<string, Node[]>();
-    for (const n of currentNodes) {
-      if (n.data?.node_kind !== 'asset') continue;
-      const g = (n.data?.group_name as string) || '_';
-      if (!buckets.has(g)) buckets.set(g, []);
-      buckets.get(g)!.push(n);
-    }
-    if (buckets.size === 0) return;
-
-    // Index nodes → group so we can classify edges as intra/inter-group.
-    const nodeToGroup = new Map<string, string>();
-    for (const [g, ns] of buckets) for (const n of ns) nodeToGroup.set(n.id, g);
-
-    // 2) For each group, run a longest-path topological layering on the
-    //    subgraph induced by intra-group edges. Node's layer = 1 + max(layer
-    //    of intra-group predecessors), or 0 if none.
-    const nodePos = new Map<string, { x: number; y: number }>();
-    const groupBoxes = new Map<string, { w: number; h: number }>();
-
-    for (const [g, ns] of buckets) {
-      const idsInGroup = new Set(ns.map((n) => n.id));
-      const intraPreds = new Map<string, string[]>();
-      for (const e of currentEdges) {
-        if (idsInGroup.has(e.source) && idsInGroup.has(e.target)) {
-          const arr = intraPreds.get(e.target) ?? [];
-          arr.push(e.source);
-          intraPreds.set(e.target, arr);
-        }
-      }
-      // Longest-path layer assignment (memoized DFS with cycle guard).
-      const layer = new Map<string, number>();
-      const visiting = new Set<string>();
-      const compute = (id: string): number => {
-        if (layer.has(id)) return layer.get(id)!;
-        if (visiting.has(id)) return 0; // cycle — bail
-        visiting.add(id);
-        const preds = intraPreds.get(id) ?? [];
-        const l = preds.length === 0 ? 0 : Math.max(...preds.map(compute)) + 1;
-        visiting.delete(id);
-        layer.set(id, l);
-        return l;
-      };
-      ns.forEach((n) => compute(n.id));
-
-      // Bucket nodes by layer for stable within-layer ordering.
-      const byLayer = new Map<number, Node[]>();
-      ns.forEach((n) => {
-        const l = layer.get(n.id) ?? 0;
-        if (!byLayer.has(l)) byLayer.set(l, []);
-        byLayer.get(l)!.push(n);
-      });
-      // Sort within-layer by predecessor count (single-parent nodes first)
-      // then id for determinism.
-      for (const arr of byLayer.values()) {
-        arr.sort((a, b) => {
-          const pa = intraPreds.get(a.id)?.length ?? 0;
-          const pb = intraPreds.get(b.id)?.length ?? 0;
-          return pa - pb || a.id.localeCompare(b.id);
-        });
-      }
-
-      // Assign positions relative to the group's local origin.
-      const sortedLayers = Array.from(byLayer.keys()).sort((a, b) => a - b);
-      let groupW = 0;
-      let groupH = 0;
-      sortedLayers.forEach((l, li) => {
-        const rows = byLayer.get(l)!;
-        rows.forEach((n, ri) => {
-          nodePos.set(n.id, {
-            x: li * (NODE_W + NODE_H_GAP),
-            y: ri * (NODE_H + NODE_V_GAP),
-          });
-        });
-        groupW = Math.max(groupW, li * (NODE_W + NODE_H_GAP) + NODE_W);
-        groupH = Math.max(groupH, rows.length * (NODE_H + NODE_V_GAP) - NODE_V_GAP);
-      });
-      groupBoxes.set(g, {
-        w: groupW + GROUP_PADDING * 2,
-        h: Math.max(groupH, NODE_H) + GROUP_PADDING * 2,
-      });
-    }
-
-    // 3) Inter-group topological layering: same longest-path idea, but on
-    //    cross-group edges. Groups with no cross-group predecessors go in
-    //    column 0. Columns are laid out left-to-right.
-    const groupPreds = new Map<string, Set<string>>();
-    for (const e of currentEdges) {
-      const sg = nodeToGroup.get(e.source);
-      const tg = nodeToGroup.get(e.target);
-      if (!sg || !tg || sg === tg) continue;
-      if (!groupPreds.has(tg)) groupPreds.set(tg, new Set());
-      groupPreds.get(tg)!.add(sg);
-    }
-    const groupLayer = new Map<string, number>();
-    const groupVisiting = new Set<string>();
-    const computeGroup = (g: string): number => {
-      if (groupLayer.has(g)) return groupLayer.get(g)!;
-      if (groupVisiting.has(g)) return 0;
-      groupVisiting.add(g);
-      const preds = groupPreds.get(g);
-      const l = !preds || preds.size === 0 ? 0 : Math.max(...Array.from(preds).map(computeGroup)) + 1;
-      groupVisiting.delete(g);
-      groupLayer.set(g, l);
-      return l;
-    };
-    Array.from(buckets.keys()).forEach(computeGroup);
-
-    // Bucket groups by column (layer).
-    const groupsByCol = new Map<number, string[]>();
-    for (const g of buckets.keys()) {
-      const l = groupLayer.get(g) ?? 0;
-      if (!groupsByCol.has(l)) groupsByCol.set(l, []);
-      groupsByCol.get(l)!.push(g);
-    }
-    const cols = Array.from(groupsByCol.keys()).sort((a, b) => a - b);
-    // Groups with a downstream cross-group edge come first — this preserves
-    // dependency alignment across columns so an edge from col N's last group
-    // doesn't have to cross col N's first group to reach col N+1.
-    for (const arr of groupsByCol.values()) {
-      arr.sort((a, b) => {
-        const aHasDown = Array.from(groupPreds.entries()).some(([_g, preds]) => preds.has(a));
-        const bHasDown = Array.from(groupPreds.entries()).some(([_g, preds]) => preds.has(b));
-        if (aHasDown !== bHasDown) return aHasDown ? -1 : 1;
-        return a.localeCompare(b);
-      });
-    }
-
-    // Equalize width across each column: every group in column N is padded
-    // to the widest group in that column. Ensures every source node's right
-    // edge sits at the same X as the column's boundary, so edges to N+1 exit
-    // cleanly into inter-column empty space instead of clipping through a
-    // wider neighbor group's box.
-    const colWidths = new Map<number, number>();
-    for (const c of cols) {
-      const maxW = Math.max(...groupsByCol.get(c)!.map((g) => groupBoxes.get(g)!.w));
-      colWidths.set(c, maxW);
-      // Extend each narrow group's box to the column's max width so their
-      // right edge lines up (visual GroupOverlay will match).
-      for (const g of groupsByCol.get(c)!) {
-        const box = groupBoxes.get(g)!;
-        groupBoxes.set(g, { w: maxW, h: box.h });
-      }
-    }
-    const colX = new Map<number, number>();
-    let runX = 0;
-    for (const c of cols) {
-      colX.set(c, runX);
-      runX += (colWidths.get(c) ?? 0) + GROUP_H_GAP;
-    }
-
-    // Initial anchor placement — top-down within each column.
-    const groupAnchor = new Map<string, { x: number; y: number }>();
-    for (const c of cols) {
-      let y = 0;
-      for (const g of groupsByCol.get(c)!) {
-        groupAnchor.set(g, { x: colX.get(c) ?? 0, y });
-        y += (groupBoxes.get(g)!.h) + GROUP_V_GAP;
-      }
-    }
-
-    // Barycenter refinement: for each column (right-to-left then left-to-
-    // right, a few passes), sort groups by the mean Y of their neighbors in
-    // the adjacent column. This aligns each group vertically with its
-    // upstream/downstream group so cross-group edges travel roughly
-    // horizontally instead of cutting diagonally across other groups.
-    const groupsDownstream = (g: string): string[] => {
-      const out: string[] = [];
-      for (const [target, preds] of groupPreds) {
-        if (preds.has(g)) out.push(target);
-      }
-      return out;
-    };
-    const relayoutCol = (c: number, list: string[]) => {
-      let y = 0;
-      for (const g of list) {
-        groupAnchor.set(g, { x: colX.get(c) ?? 0, y });
-        y += (groupBoxes.get(g)!.h) + GROUP_V_GAP;
-      }
-    };
-    for (let pass = 0; pass < 3; pass++) {
-      // Right-to-left: order each col by mean Y of DOWNSTREAM groups.
-      for (let i = cols.length - 1; i >= 0; i--) {
-        const c = cols[i];
-        const list = groupsByCol.get(c)!;
-        list.sort((a, b) => {
-          const yA = groupsDownstream(a).map((d) => groupAnchor.get(d)?.y ?? 0);
-          const yB = groupsDownstream(b).map((d) => groupAnchor.get(d)?.y ?? 0);
-          const ba = yA.length ? yA.reduce((x, y) => x + y, 0) / yA.length : Infinity;
-          const bb = yB.length ? yB.reduce((x, y) => x + y, 0) / yB.length : Infinity;
-          if (ba !== bb) return ba - bb;
-          return a.localeCompare(b);
-        });
-        relayoutCol(c, list);
-      }
-      // Left-to-right: order each col by mean Y of UPSTREAM groups.
-      for (const c of cols) {
-        const list = groupsByCol.get(c)!;
-        list.sort((a, b) => {
-          const upA = Array.from(groupPreds.get(a) ?? []);
-          const upB = Array.from(groupPreds.get(b) ?? []);
-          const yA = upA.map((u) => groupAnchor.get(u)?.y ?? 0);
-          const yB = upB.map((u) => groupAnchor.get(u)?.y ?? 0);
-          const ba = yA.length ? yA.reduce((x, y) => x + y, 0) / yA.length : Infinity;
-          const bb = yB.length ? yB.reduce((x, y) => x + y, 0) / yB.length : Infinity;
-          if (ba !== bb) return ba - bb;
-          return a.localeCompare(b);
-        });
-        relayoutCol(c, list);
-      }
-    }
-
-    // 4) Final positions = group anchor + intra-group offset (with padding).
-    const finalPos = new Map<string, { x: number; y: number }>();
-    for (const n of currentNodes) {
-      if (n.data?.node_kind !== 'asset') continue;
-      const g = (n.data?.group_name as string) || '_';
-      const anchor = groupAnchor.get(g);
-      const local = nodePos.get(n.id);
-      if (!anchor || !local) continue;
-      finalPos.set(n.id, {
-        x: anchor.x + GROUP_PADDING + local.x,
-        y: anchor.y + GROUP_PADDING + local.y,
-      });
-    }
-
-    setNodes((nds) =>
-      nds.map((n) => (finalPos.has(n.id) ? { ...n, position: finalPos.get(n.id)! } : n)),
+    const currentNodes = getNodes().filter((n) => n.data?.node_kind === 'asset');
+    if (currentNodes.length === 0) return;
+    const pos = layoutLeftToRight(
+      currentNodes.map((n) => ({
+        id: n.id,
+        width: typeof n.width === 'number' ? n.width : undefined,
+        height: typeof n.height === 'number' ? n.height : undefined,
+        group: (n.data?.group_name as string) || null,
+      })),
+      edgesRef.current.map((e) => ({ source: e.source, target: e.target })),
     );
-    // No `edges` dependency here on purpose -- reads edgesRef.current instead
-    // (see its declaration) specifically so this function is never stale
-    // regardless of which render's closure ends up calling it.
+    setNodes((nds) => nds.map((n) => (pos.has(n.id) ? { ...n, position: pos.get(n.id)! } : n)));
+    // Fit after the move lands (two frames: commit, then ReactFlow's measurement pass).
+    requestAnimationFrame(() => requestAnimationFrame(() => fitView({ padding: 0.15, duration: 300, maxZoom: 1 })));
+    // No `edges` dependency on purpose -- reads edgesRef.current so it's never stale inside a setTimeout.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [setNodes, getNodes]);
 
   // Auto-regenerate assets if project has components but no assets
@@ -3381,7 +3159,7 @@ function GraphEditorInner({ onNodeSelect, onPrimitiveClick, onAddDataSource, onV
                 {collapseToGroups ? <Ungroup className="w-4 h-4" /> : <Group className="w-4 h-4" />}
               </button>
               <button
-                onClick={arrangeGroups}
+                onClick={() => { markManualLayout(currentProject?.id, false); arrangeGroups(); }}
                 tabIndex={inGraph ? 0 : -1}
                 className="inline-flex items-center justify-center w-8 h-8 text-gray-700 hover:bg-gray-100 rounded"
                 title="Arrange groups in a grid to prevent overlaps (preserves positions within groups)"
@@ -3709,6 +3487,8 @@ function GraphEditorInner({ onNodeSelect, onPrimitiveClick, onAddDataSource, onV
         onNodeClick={onNodeClick}
         onNodeMouseEnter={(_, node) => setHoveredNodeId(node.id)}
         onNodeMouseLeave={() => setHoveredNodeId(null)}
+        // Dragging a box means the user is arranging this project by hand: stop re-arranging it on load.
+        onNodeDragStop={() => markManualLayout(currentProject?.id, true)}
         onPaneClick={onPaneClick}
         onSelectionChange={onSelectionChange}
         onDrop={onDrop}
