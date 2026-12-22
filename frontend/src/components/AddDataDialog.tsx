@@ -1,4 +1,4 @@
-import { useMemo, useRef, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import * as Dialog from '@radix-ui/react-dialog';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import {
@@ -48,6 +48,8 @@ interface AddDataDialogProps {
    *  other sandbox-authored component.
    */
   onCloudSourcePicked?: (payload: ConfigureAuthoringPayload) => void;
+  /** Search to start with when the dialog opens (the welcome screen's "Load a spreadsheet" passes "csv"). */
+  initialQuery?: string;
 }
 
 // Only ingestion-shaped categories from the community manifest — we want
@@ -131,8 +133,11 @@ function classify(comp: ManifestComponent): Group {
   return { key: `bin:${bin.id}`, label: bin.label, icon: bin.icon };
 }
 
-export function AddDataDialog({ open, onOpenChange, onSourcePicked, onCloudSourcePicked }: AddDataDialogProps) {
+export function AddDataDialog({ open, onOpenChange, onSourcePicked, onCloudSourcePicked, initialQuery }: AddDataDialogProps) {
   const [query, setQuery] = useState('');
+  useEffect(() => {
+    if (open && initialQuery !== undefined) setQuery(initialQuery);
+  }, [open, initialQuery]);
   const [installingId, setInstallingId] = useState<string | null>(null);
   const [describing, setDescribing] = useState(false);
   const [describeError, setDescribeError] = useState<string | null>(null);
@@ -367,6 +372,18 @@ export function AddDataDialog({ open, onOpenChange, onSourcePicked, onCloudSourc
             {describeError && <p className="mt-2 text-xs text-amber-700">{describeError}</p>}
           </div>
 
+          {/* Installing a source can take a minute or two the first time (it downloads packages). Say so plainly: a small
+              spinner on the card alone read as "nothing happened" in a newcomer walkthrough. */}
+          {installingId && (
+            <div role="status" className="mx-6 mt-3 flex items-center gap-2 rounded-md border border-blue-200 bg-blue-50 px-3 py-2 text-sm text-blue-900">
+              <Loader2 className="h-4 w-4 animate-spin flex-shrink-0" />
+              <span>
+                Setting up <strong>{manifest?.components.find((c) => c.id === installingId)?.name ?? installingId}</strong>… This can
+                take a minute or two the first time. The setup form opens as soon as it's ready.
+              </span>
+            </div>
+          )}
+
           {/* Body */}
           <div className="flex-1 overflow-y-auto px-6 py-4">
             {isLoading && (
@@ -394,7 +411,7 @@ export function AddDataDialog({ open, onOpenChange, onSourcePicked, onCloudSourc
                       {items.slice(0, 24).map((comp) => (
                         <button
                           key={comp.id}
-                          disabled={install.isPending && installingId === comp.id}
+                          disabled={install.isPending}
                           onClick={() => install.mutate(comp.id)}
                           className="text-left p-3 border border-gray-200 rounded-lg hover:border-blue-300 hover:shadow-sm bg-white flex items-start gap-3 disabled:opacity-60 disabled:cursor-progress group"
                         >

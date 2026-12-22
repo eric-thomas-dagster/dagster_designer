@@ -1,4 +1,5 @@
 import { useState, useEffect, useRef } from 'react';
+import { requestAddData, type WelcomeAction } from './WelcomeScreen';
 import { OfflineCatalogNotice } from './OfflineCatalogNotice';
 import { useProjectStore } from '@/hooks/useProject';
 import { codegenApi, projectsApi, filesApi, pipelinesApi, partitionsApi, type BackfillRequest, type PartitionInfoResponse } from '@/services/api';
@@ -65,6 +66,8 @@ export function ProjectManager() {
   const [selectedTemplate, setSelectedTemplate] = useState<string | null>(null);
   const [codePreview, setCodePreview] = useState<Record<string, string>>({});
   const [isCreating, setIsCreating] = useState(false);
+  // Set by a welcome-screen card: open Add data with this search once the new project exists. Cleared by closeAllDialogs.
+  const afterCreateAddDataRef = useRef<string | null>(null);
   const [isImporting, setIsImporting] = useState(false);
   const [isMaterializingAll, setIsMaterializingAll] = useState(false);
   // "Materialize All" where every partitioned asset shares one partition
@@ -97,6 +100,7 @@ export function ProjectManager() {
   // behind it). Call this before opening any one of them so only ever one
   // is on screen at a time.
   const closeAllDialogs = () => {
+    afterCreateAddDataRef.current = null;
     setShowNewDialog(false);
     setShowImportDialog(false);
     setShowDbtCloudImportDialog(false);
@@ -120,6 +124,27 @@ export function ProjectManager() {
     const unlistenPromise = onBackendReady(() => loadProjects());
     return () => { unlistenPromise.then((fn) => fn()); };
   }, [loadProjects]);
+
+  // The welcome screen's goal cards (WelcomeScreen.tsx). "Load a spreadsheet" and "Pull data from an app" open New Project
+  // and remember to open Add data once the project exists.
+  useEffect(() => {
+    const onWelcome = (e: Event) => {
+      const detail = (e as CustomEvent<WelcomeAction>).detail;
+      if (!detail) return;
+      closeAllDialogs();
+      if (detail.action === 'new') {
+        afterCreateAddDataRef.current = detail.then ? detail.then.addData : null;
+        setShowNewDialog(true);
+      } else if (detail.action === 'sample') {
+        handleTrySample();
+      } else if (detail.action === 'open') {
+        setShowProjectsDialog(true);
+      }
+    };
+    window.addEventListener('designer:welcome', onWelcome);
+    return () => window.removeEventListener('designer:welcome', onWelcome);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
 
   // Mirrors the in-page "Project" dropdown's actions in the native macOS
   // menu bar (see src-tauri/src/main.rs). No-op outside Tauri.
@@ -251,6 +276,10 @@ export function ProjectManager() {
       setNewProjectGitBranch('main');
       setSelectedTemplate(null);
       setShowNewDialog(false);
+      if (afterCreateAddDataRef.current !== null && !newProjectGitRepo && !selectedTemplate) {
+        requestAddData(afterCreateAddDataRef.current);
+      }
+      afterCreateAddDataRef.current = null;
     } catch (error) {
       console.error('Failed to create project:', error);
       notify.error('Failed to create project. Check the console for details.');
@@ -1046,7 +1075,7 @@ export function ProjectManager() {
                   onChange={(e) => setNewProjectName(e.target.value)}
                   onKeyPress={(e) => e.key === 'Enter' && handleCreateProject()}
                   className="w-full px-3 py-2 border border-gray-300 rounded-md focus:outline-none focus:ring-2 focus:ring-blue-500"
-                  placeholder="My Dagster Pipeline"
+                  placeholder="e.g. Daily sales report"
                   autoFocus
                 />
               </div>
@@ -1063,7 +1092,7 @@ export function ProjectManager() {
                   placeholder="https://github.com/user/repo.git"
                 />
                 <p className="text-xs text-gray-500 mt-1">
-                  Import an existing dbt project or other code from a git repository
+                  Leave this empty to start fresh. Fill it in only to bring in existing code, such as a dbt project.
                 </p>
               </div>
 
@@ -1083,7 +1112,7 @@ export function ProjectManager() {
               )}
 
               <div className="border-t pt-4">
-                <p className="text-sm font-medium text-gray-700 mb-2">Quick Start Templates</p>
+                <p className="text-sm font-medium text-gray-700 mb-2">Or start from an example</p>
                 <div className="space-y-2">
                   <button
                     onClick={() => loadExampleProject('jaffle')}
@@ -1097,7 +1126,7 @@ export function ProjectManager() {
                       Jaffle Shop
                     </div>
                     <div className={`text-xs ${selectedTemplate === 'jaffle' ? 'text-blue-700' : 'text-gray-600'}`}>
-                      Classic dbt example project
+                      A small online shop's customers and orders, turned into ready-to-use tables by dbt
                     </div>
                   </button>
                   <button
@@ -1114,7 +1143,7 @@ export function ProjectManager() {
                     <div
                       className={`text-xs ${selectedTemplate === 'synthetic_commerce' ? 'text-blue-700' : 'text-gray-600'}`}
                     >
-                      Partitioned assets, schedules, a sensor, asset checks, and dbt -- no external credentials needed
+                      A busier shop that refreshes daily on a schedule and checks its own data. No accounts or passwords needed
                     </div>
                   </button>
                 </div>

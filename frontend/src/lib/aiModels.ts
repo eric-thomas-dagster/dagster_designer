@@ -13,6 +13,8 @@ export interface ProviderFlags {
   /** The person's own Claude Code install: found on this machine, and switched on in Settings. */
   claude_code_installed?: boolean;
   claude_code_enabled?: boolean;
+  /** false = installed but not signed in; null/undefined = unknown (still offered). */
+  claude_code_signed_in?: boolean | null;
 }
 
 /** The picker entry for the user's local server. The backend reads the `local:` prefix; an empty name means "the default
@@ -28,12 +30,22 @@ export function localModelOption(p: ProviderFlags): ModelOption | null {
 export function availableModels(options: ModelOption[], providers: ProviderFlags | null | undefined): ModelOption[] {
   if (!providers) return options;
   const hosted = options.filter((m) => {
-    // Claude Code runs the local CLI, so it needs no API key -- only the install and the Settings switch.
-    if (m.value === 'claude-code') return !!providers.claude_code_installed && !!providers.claude_code_enabled;
+    // Claude Code runs the local CLI, so it needs no API key -- only the install, the Settings switch and a sign-in.
+    if (m.value === 'claude-code') return claudeCodeReady(providers);
     return m.value.startsWith('claude') ? providers.anthropic_available : providers.openai_available;
   });
   const local = localModelOption(providers);
   return local ? [...hosted, local] : hosted;
+}
+
+/** Claude Code is installed, switched on, and not known to be signed out. */
+export function claudeCodeReady(p: ProviderFlags): boolean {
+  return !!p.claude_code_installed && !!p.claude_code_enabled && p.claude_code_signed_in !== false;
+}
+
+/** Installed and switched on, but `claude auth status` says it isn't signed in. */
+export function claudeCodeNeedsSignIn(p: ProviderFlags | null | undefined): boolean {
+  return !!p && !!p.claude_code_installed && !!p.claude_code_enabled && p.claude_code_signed_in === false;
 }
 
 /** True when anything at all can answer: a hosted key or a local server. */

@@ -3335,6 +3335,8 @@ export interface AiProvidersStatus {
   claude_code_installed: boolean;
   claude_code_version: string | null;
   claude_code_enabled: boolean;
+  /** From `claude auth status`: false = installed but not signed in (planning with it would fail); null/absent = unknown. */
+  claude_code_signed_in?: boolean | null;
   // A local / self-hosted OpenAI-compatible server (Ollama, LM Studio, vLLM, ...). Optional so older callers and mocks still type-check.
   local_available?: boolean;
   local_base_url?: string;
@@ -3350,8 +3352,9 @@ export interface ProjectNote {
 }
 
 export const aiApi = {
-  providers: async (): Promise<AiProvidersStatus> => {
-    const response = await api.get<AiProvidersStatus>('/ai/providers');
+  /** `refresh` re-checks the Claude Code sign-in now instead of using the backend's answer from the last minute. */
+  providers: async (refresh = false): Promise<AiProvidersStatus> => {
+    const response = await api.get<AiProvidersStatus>('/ai/providers', refresh ? { params: { refresh: true } } : undefined);
     return response.data;
   },
   // Pass a key to set it, or '' to clear it. Omit a field to leave that

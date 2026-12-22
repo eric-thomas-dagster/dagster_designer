@@ -54,6 +54,8 @@ class AiProvidersStatus(BaseModel):
     claude_code_installed: bool = False
     claude_code_version: str | None = None
     claude_code_enabled: bool = False
+    # From `claude auth status`: False = installed but not signed in, so planning with it would fail. None = unknown.
+    claude_code_signed_in: bool | None = None
     # A local / self-hosted OpenAI-compatible server (Ollama, LM Studio, vLLM, ...). `local_base_url` and `local_model` are
     # echoed back (not secret) so Settings can show what's configured; the optional key never is.
     local_available: bool = False
@@ -63,18 +65,19 @@ class AiProvidersStatus(BaseModel):
     local_prefer: bool = False
 
 
-def _providers_status() -> AiProvidersStatus:
+def _providers_status(refresh: bool = False) -> AiProvidersStatus:
     openai = bool(os.getenv("OPENAI_API_KEY"))
     anthropic = bool(os.getenv("ANTHROPIC_API_KEY"))
     local = llm_endpoints.local_available()
-    cc = claude_code_planner.status()
+    cc = claude_code_planner.status(refresh)
     return AiProvidersStatus(
         openai_available=openai,
         anthropic_available=anthropic,
-        any_available=openai or anthropic or local or (cc["installed"] and cc["enabled"]),
+        any_available=openai or anthropic or local or (cc["installed"] and cc["enabled"] and cc["signed_in"] is not False),
         claude_code_installed=cc["installed"],
         claude_code_version=cc["version"],
         claude_code_enabled=cc["enabled"],
+        claude_code_signed_in=cc["signed_in"],
         anthropic_workspace_id_configured=bool(os.getenv("ANTHROPIC_WORKSPACE_ID")),
         local_available=local,
         local_base_url=os.getenv("LOCAL_LLM_BASE_URL", "").strip(),
@@ -85,11 +88,12 @@ def _providers_status() -> AiProvidersStatus:
 
 
 @router.get("/providers", response_model=AiProvidersStatus)
-async def ai_providers_status() -> AiProvidersStatus:
+async def ai_providers_status(refresh: bool = False) -> AiProvidersStatus:
     """Report which LLM providers have their API keys configured. The
     frontend uses this to hide models the user can't reach and to show
-    setup instructions when nothing's configured."""
-    return _providers_status()
+    setup instructions when nothing's configured. `refresh` re-checks the Claude Code sign-in instead of using the
+    last minute's answer (the AI bar's "Check again" after someone signs in)."""
+    return _providers_status(refresh)
 
 
 class SetAiKeysRequest(BaseModel):
