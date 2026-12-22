@@ -2245,8 +2245,7 @@ class ProjectService:
 
                 # Use subprocess.Popen for real-time output streaming
                 import time
-                import os
-                import threading
+                import threading  # no local `import os`: it made os local to the whole function and broke the icacls step above
                 start_time = time.time()
 
                 # Add UV_NO_WORKSPACE to prevent scanning sibling projects
