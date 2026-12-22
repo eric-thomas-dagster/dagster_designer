@@ -22,7 +22,7 @@ from typing import Any
 from . import genie_service, plan_summary, project_context
 from ..core.uv_binary import env_with_bundled_uv_on_path
 from .dagster_ai_service import find_claude_cli
-from .genie_service import GenieClarifyingQuestion, GenieError, GeniePick, GeniePlan, timezone_note
+from .genie_service import POLARS_OPS_NOTE, GenieClarifyingQuestion, GenieError, GeniePick, GeniePlan, timezone_note
 
 MODEL_ID = "claude-code"
 ENV_FLAG = "DESIGNER_USE_CLAUDE_CODE"
@@ -130,6 +130,7 @@ How to plan:
 - Ask a clarifying_question ONLY when a required value truly cannot be assumed (for example which database to write to). A plan must not add incomplete assets: leave `picks` empty rather than guess a missing connection, and give 2-4 short `options` when you can.
 - Write `summary` for someone who has never used Dagster or Python: one or two sentences saying what the pipeline does with their data, in order, any schedule first (e.g. "Every day at 7:00: read sales.csv, total revenue by region, save summary.csv"). No component ids, asset keys or config field names.
 - You MUST finish by returning the structured result, even if some command was refused: plan with what you have and say what you could not check in `assumptions`."""
+RULES += "\n- " + POLARS_OPS_NOTE + "\n"
 
 
 def status(refresh: bool = False) -> dict[str, Any]:
