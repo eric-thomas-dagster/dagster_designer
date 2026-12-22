@@ -39,7 +39,7 @@ def test_to_plan_maps_picks_drops_unknown_and_keeps_assumptions_and_question():
     assert plan.picks[0].upstream_asset_names == ["a"] and plan.picks[0].action == "add"
     assert any("made_up" in n for n in plan.notes) and "Assumption: no segment column" in plan.notes
     assert plan.clarifying_question.options == ["A", "B"]
-    assert (plan.tokens_prompt, plan.tokens_completion) == (12, 5)
+    assert (plan.tokens_prompt, plan.tokens_cached, plan.tokens_completion) == (2, 10, 5)
 
 
 def test_to_plan_errors_are_readable():

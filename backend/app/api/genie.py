@@ -269,6 +269,8 @@ class GeniePlanResponse(BaseModel):
     tokens_prompt: int
     tokens_completion: int
     notes: list[str]
+    # Prompt tokens read from the prompt cache (Claude Code), not counted in tokens_prompt.
+    tokens_cached: int = 0
     # None means the plan is complete and ready to apply.
     clarifying_question: GenieClarifyingQuestionResponse | None = None
     # Resources the plan refers to (e.g. the context receipt store); each is installed from the Resources tab.
@@ -341,6 +343,7 @@ def _plan_response(result, project_id: str | None = None) -> GeniePlanResponse:
         model_used=result.model_used,
         tokens_prompt=result.tokens_prompt,
         tokens_completion=result.tokens_completion,
+        tokens_cached=result.tokens_cached,
         notes=result.notes,
         clarifying_question=(
             GenieClarifyingQuestionResponse(
