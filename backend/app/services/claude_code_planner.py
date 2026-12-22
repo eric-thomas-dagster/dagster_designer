@@ -14,17 +14,59 @@ from __future__ import annotations
 import asyncio
 import json
 import os
+import shutil
 import tempfile
 from pathlib import Path
 from typing import Any
 
 from . import genie_service, plan_summary, project_context
+from ..core.uv_binary import env_with_bundled_uv_on_path
 from .dagster_ai_service import find_claude_cli
 from .genie_service import GenieClarifyingQuestion, GenieError, GeniePick, GeniePlan
 
 MODEL_ID = "claude-code"
 ENV_FLAG = "DESIGNER_USE_CLAUDE_CODE"
 TIMEOUT_SECONDS = 300.0
+# A plan takes a handful of turns (look at the project, search, read a few schemas, answer). Without a cap a planner that
+# keeps failing a lookup loops until the timeout, and every turn re-reads the whole conversation.
+MAX_TURNS = 20
+CLI_PACKAGE = "dagster-community-components-cli"
+CLI_NAME = "dagster-component"
+
+
+def _cli_shim_dir(root: Path | None = None) -> Path | None:
+    """A folder holding a `dagster-component` command that runs the CLI through uvx.
+
+    The rules tell Claude Code to run `dagster-component search/schema`, and its permissions only allow Bash commands that
+    start with `dagster-component`. The CLI is not installed anywhere on PATH (the rest of Designer runs it as
+    `uvx --from dagster-community-components-cli dagster-component`), so without this every lookup fails and the planner
+    guesses field names from files instead, at many times the tokens. Both a sh script (Claude Code's Bash on Windows is
+    Git Bash) and a .cmd are written.
+    """
+    base = root or Path(os.environ.get("LOCALAPPDATA") or tempfile.gettempdir()) / "dagster-designer" / "cli-shim"
+    sh = f'#!/bin/sh\nexec uvx --from {CLI_PACKAGE} {CLI_NAME} "$@"\n'
+    cmd = f"@uvx --from {CLI_PACKAGE} {CLI_NAME} %*\r\n"
+    try:
+        base.mkdir(parents=True, exist_ok=True)
+        for name, text in ((CLI_NAME, sh), (f"{CLI_NAME}.cmd", cmd)):
+            path = base / name
+            if not path.exists() or path.read_text(encoding="utf-8") != text:
+                path.write_text(text, encoding="utf-8", newline="")
+                path.chmod(0o755)
+    except OSError:
+        return None
+    return base
+
+
+def planner_env(base_env: dict[str, str] | None = None, shim_root: Path | None = None) -> dict[str, str]:
+    """The environment Claude Code plans in: bundled uv/uvx on PATH, plus `dagster-component` when it isn't installed."""
+    env = env_with_bundled_uv_on_path(base_env)
+    if shutil.which(CLI_NAME, path=env.get("PATH")):
+        return env
+    shim = _cli_shim_dir(shim_root)
+    if shim:
+        env["PATH"] = f"{shim}{os.pathsep}{env.get('PATH', '')}"
+    return env
 
 PLAN_SCHEMA: dict[str, Any] = {
     "type": "object",
@@ -298,7 +340,10 @@ def to_plan(data: dict[str, Any], task: str, components_by_id: dict[str, dict[st
     usage = data.get("usage") or {}
     return GeniePlan(
         picks=picks, task=task, model_used=model_label,
-        tokens_prompt=int(usage.get("input_tokens", 0)) + int(usage.get("cache_read_input_tokens", 0)) + int(usage.get("cache_creation_input_tokens", 0)),
+        # Fresh prompt tokens only. Each agent turn re-reads the whole conversation from the prompt cache; counting those
+        # reads too made a 20-turn plan look like 650k tokens. They are reported apart, as tokens_cached.
+        tokens_prompt=int(usage.get("input_tokens", 0)) + int(usage.get("cache_creation_input_tokens", 0)),
+        tokens_cached=int(usage.get("cache_read_input_tokens", 0)),
         tokens_completion=int(usage.get("output_tokens", 0)),
         notes=notes, clarifying_question=question,
         summary=plan_summary.summary_for(out.get("summary"), picks, components_by_id),
@@ -309,7 +354,12 @@ def _command(claude: str, task: str, existing_assets: list[dict[str, Any]], hist
     cmd = [
         claude, "-p", build_prompt(task, existing_assets, history, overview, candidates, extra),
         "--output-format", "stream-json" if stream else "json", "--json-schema", json.dumps(PLAN_SCHEMA),
-        "--no-session-persistence", "--append-system-prompt", RULES,
+        "--no-session-persistence", "--max-turns", str(MAX_TURNS), "--append-system-prompt", RULES,
+        # Plan with only what planning needs. By default `claude -p` also loads the person's own MCP servers, plugins,
+        # skills and hooks, which put ~18k tokens of tool definitions into EVERY turn (measured: 24.7k -> 6.2k).
+        # Sign-in is unaffected (it is not a setting source).
+        "--strict-mcp-config", "--disable-slash-commands", "--setting-sources", "project,local",
+        "--tools", "Read", "Glob", "Grep", "Bash",
         "--allowedTools", "Read", "Glob", "Grep", "Bash(dagster-component:*)",
         # The CLI cheat sheet is in the rules and the installed skill's guidance goes in the prompt (see
         # community_skill_service.planner_guidance), so loading the skill itself would only cost a turn. This only plans, so the
@@ -397,7 +447,7 @@ async def _stream_run(cmd: list[str], cwd: str, deadline: float, out: dict[str, 
     """Run one Claude Code process, yielding status events; the final result event is left in out["result"]."""
     proc = await asyncio.create_subprocess_exec(
         *cmd, cwd=cwd, stdout=asyncio.subprocess.PIPE, stderr=asyncio.subprocess.PIPE, stdin=asyncio.subprocess.DEVNULL,
-        limit=16 * 1024 * 1024,  # one stream-json line can hold a whole file read
+        env=planner_env(), limit=16 * 1024 * 1024,  # one stream-json line can hold a whole file read
     )
     too_slow = "Claude Code took too long (over 5 minutes). Try a narrower request, or pick another model."
     try:
@@ -502,6 +552,7 @@ async def plan(
     cwd = str(project_dir) if project_dir and project_dir.is_dir() else tempfile.gettempdir()
     proc = await asyncio.create_subprocess_exec(
         *cmd, cwd=cwd, stdout=asyncio.subprocess.PIPE, stderr=asyncio.subprocess.PIPE, stdin=asyncio.subprocess.DEVNULL,
+        env=planner_env(),
     )
     try:
         stdout, stderr = await asyncio.wait_for(proc.communicate(), timeout=TIMEOUT_SECONDS)

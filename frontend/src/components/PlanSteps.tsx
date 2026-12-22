@@ -12,6 +12,8 @@ interface PlanStepsProps {
   /** Shown under Details only: engineer-facing. */
   modelUsed?: string;
   tokens?: number;
+  /** Prompt tokens read from the prompt cache (Claude Code), shown apart from `tokens`. */
+  tokensCached?: number;
   /** False to leave the summary out (e.g. a card that shows an existing component, not a plan). */
   showSummary?: boolean;
 }
@@ -27,7 +29,7 @@ function configEntries(config: Record<string, any> | null | undefined) {
  * why), with the component ids, raw config, model and token count tucked under a "Details" disclosure that starts
  * closed. Used by the Dagster AI bar and by "Build an agent or pipeline".
  */
-export function PlanSteps({ picks, summary, modelUsed, tokens, showSummary = true }: PlanStepsProps) {
+export function PlanSteps({ picks, summary, modelUsed, tokens, tokensCached, showSummary = true }: PlanStepsProps) {
   const text = showSummary ? planSummary({ summary, picks }) : '';
   return (
     <div className="text-sm">
@@ -85,7 +87,8 @@ export function PlanSteps({ picks, summary, modelUsed, tokens, showSummary = tru
             {modelUsed && (
               <div className="text-gray-400">
                 {modelUsed}
-                {tokens !== undefined && ` · ${tokens} tokens`}
+                {tokens !== undefined && ` · ${tokens.toLocaleString()} tokens`}
+                {!!tokensCached && ` (+${tokensCached.toLocaleString()} cached)`}
               </div>
             )}
           </div>

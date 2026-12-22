@@ -36,6 +36,7 @@ interface AIPlanResponse {
   model_used: string;
   tokens_prompt: number;
   tokens_completion: number;
+  tokens_cached?: number;
   notes: string[];
   /** One or two plain sentences about the whole plan; missing from an older backend (PlanSteps then builds one). */
   summary?: string;
@@ -348,6 +349,7 @@ export function DagsterAIBar() {
                 summary={plan.summary}
                 modelUsed={plan.model_used}
                 tokens={plan.tokens_prompt + plan.tokens_completion}
+                tokensCached={plan.tokens_cached}
               />
             </div>
             {currentProject && <PlanNotes projectId={currentProject.id} notes={plan.notes} />}

@@ -240,6 +240,8 @@ class GeniePlan:
     # total revenue by region, save summary.csv"). The planner's own `summary` when it gave one, otherwise built from
     # the picks (plan_summary.fallback_summary). "" when there are no picks.
     summary: str = ""
+    # Prompt tokens served from the prompt cache (Claude Code re-reads its conversation each turn). Not in tokens_prompt.
+    tokens_cached: int = 0
 
 
 class GenieError(RuntimeError):
