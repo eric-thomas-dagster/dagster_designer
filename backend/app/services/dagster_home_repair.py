@@ -80,3 +80,35 @@ def repair_alembic_heads(project_dir: Path) -> list[str]:
     for line in fixes:
         print(f"[dagster_home_repair] {line}")
     return fixes
+
+
+def ensure_instance_initialized(project_dir: Path, env: dict, python_exe: Path, timeout: int = 180) -> bool:
+    """Create the project's Dagster instance databases in ONE process, before `dg dev` starts.
+
+    `dg dev` starts the webserver and the daemon side by side, and on a brand-new project both create
+    history/runs.db and stamp its schema at the same moment -- the likely way a fresh runs.db ended up with two rows
+    in alembic_version (see repair_alembic_heads). Opening the instance once first means both find it ready.
+    Does nothing when runs.db already exists. Returns True when it ran and succeeded. Never raises."""
+    import subprocess
+
+    runs_db = Path(project_dir) / ".designer_dagster_home" / "history" / "runs.db"
+    if runs_db.exists() or not Path(python_exe).exists():
+        return False
+    code = (
+        "from dagster import DagsterInstance\n"
+        "i = DagsterInstance.get()\n"
+        "i.get_runs(limit=1)\n"
+        "i.event_log_storage.get_asset_records()\n"
+        "i.dispose()\n"
+    )
+    try:
+        r = subprocess.run([str(python_exe), "-c", code], cwd=str(project_dir), env=env, capture_output=True,
+                           text=True, encoding="utf-8", errors="replace", timeout=timeout)
+    except Exception as e:  # noqa: BLE001
+        print(f"[dagster_home_repair] instance init skipped: {e}", flush=True)
+        return False
+    if r.returncode != 0:
+        print(f"[dagster_home_repair] instance init failed ({r.returncode}): {(r.stderr or '')[-500:]}", flush=True)
+        return False
+    print(f"[dagster_home_repair] initialized the Dagster instance for {Path(project_dir).name}", flush=True)
+    return True
