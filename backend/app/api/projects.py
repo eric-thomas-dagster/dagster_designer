@@ -172,6 +172,9 @@ async def create_starter_project(starter_id: str, body: StarterCreate, backgroun
     starters.add_packages(project_dir / "pyproject.toml")
     defs_dir = project_dir / "src" / project_service.get_project_root_module(project) / "defs"
     starters.add_starter_files(defs_dir, starter_id, body.timezone)
+    # Register the files just written as the project's components. Without this the starter's steps reached the
+    # canvas (from Dagster's own definitions) but Designer listed "No components added yet" and couldn't edit them.
+    project = project_service.discover_components_for_project(project.id) or project
     background_tasks.add_task(_install_dependencies_and_generate_assets, project)
     return project
 
