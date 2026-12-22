@@ -36,7 +36,12 @@ export function subscribeRunResult(l: Listener): () => void {
 }
 
 /** The toast button that opens the result ({action} for notify.success). */
+/** Fired when a run of these assets succeeded, so open previews can drop a stale error or old rows. */
+export const ASSETS_RAN_EVENT = 'designer:assets-ran';
+
 export function seeResultAction(assetKeys: string[]): { label: string; onClick: () => void } {
+  // Every "Done: ... ran successfully" toast builds its button here, so this is also where the success is announced.
+  window.dispatchEvent(new CustomEvent(ASSETS_RAN_EVENT, { detail: { assetKeys } }));
   return { label: 'See the result', onClick: () => openRunResult(assetKeys) };
 }
 

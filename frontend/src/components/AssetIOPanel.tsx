@@ -6,6 +6,7 @@ import { notify } from './Notifications';
 import { ColumnProfileStrip } from './ColumnProfileStrip';
 import { ColumnProfilePanel } from './ColumnProfilePanel';
 import { extractMaterializeErrorMessage } from '@/lib/materializeError';
+import { ASSETS_RAN_EVENT } from '@/lib/runResult';
 
 interface AssetIOPanelProps {
   projectId: string;
@@ -247,10 +248,14 @@ function PreviewTable({
   const [running, setRunning] = useState(false);
   const [materializeError, setMaterializeError] = useState<string | null>(null);
 
+  // Set just before a refetch that must skip the backend's preview cache (after a run, the cached answer is stale).
+  const skipServerCache = useRef(false);
   const { data, isLoading, error, refetch } = useQuery({
     queryKey: ['asset-preview', projectId, assetKey, sampleLimit],
     queryFn: async (): Promise<AssetDataPreview> => {
-      const r = await assetsApi.previewData(projectId, assetKey, { sampleLimit });
+      const noCache = skipServerCache.current;
+      skipServerCache.current = false;
+      const r = await assetsApi.previewData(projectId, assetKey, { sampleLimit, noCache });
       return r;
     },
     // Backend cache already handles TTL; keep react-query in sync by not
@@ -258,6 +263,20 @@ function PreviewTable({
     // rapid selection changes without going stale.
     staleTime: 30_000,
   });
+
+  // A run started elsewhere (the toolbar's Materialize, the launchpad) succeeded: show its rows, not the cached error.
+  useEffect(() => {
+    const onRan = (e: Event) => {
+      const keys: string[] = (e as CustomEvent).detail?.assetKeys ?? [];
+      if (keys.length === 0 || keys.includes(assetKey)) {
+        setMaterializeError(null);
+        skipServerCache.current = true;
+        void refetch();
+      }
+    };
+    window.addEventListener(ASSETS_RAN_EVENT, onRan);
+    return () => window.removeEventListener(ASSETS_RAN_EVENT, onRan);
+  }, [assetKey, refetch]);
 
   const isNotMaterialized = useMemo(() => {
     const msg = data?.error || (error instanceof Error ? error.message : '');
@@ -287,6 +306,7 @@ function PreviewTable({
         return;
       }
       notify.success(`Materialized ${assetKey}. Loading…`);
+      skipServerCache.current = true;
       await refetch();
     } catch (e) {
       const msg = e instanceof Error ? e.message : String(e);
