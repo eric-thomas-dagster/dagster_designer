@@ -2469,112 +2469,121 @@ async def regenerate_assets(project_id: str, recalculate_layout: bool = True):
         raise HTTPException(status_code=404, detail="Project not found")
 
     try:
-        # Clear cache to ensure fresh introspection
-        asset_introspection_service.clear_cache(project.id)
-        print(f"[regenerate_assets] Cleared asset cache for project {project.id}", flush=True)
-
-        # Get assets from dg list defs (using async version for non-blocking)
-        asset_nodes, asset_edges = await asset_introspection_service.get_assets_for_project_async(project, recalculate_layout=recalculate_layout)
-        print(f"[regenerate_assets] Got {len(asset_nodes)} nodes, {len(asset_edges)} edges from introspection", flush=True)
-        sys.stdout.flush()
-
-        # Update project graph with assets (preserving any non-asset nodes and partition configs)
-        non_asset_nodes = [n for n in project.graph.nodes if n.node_kind != "asset"]
-
-        # Create a map of existing partition configs by node ID
-        existing_partition_configs = {}
-        for node in project.graph.nodes:
-            if node.data and node.data.get("partition_config"):
-                existing_partition_configs[node.id] = node.data["partition_config"]
-
-        # Preserve partition configs in regenerated asset nodes
-        for node in asset_nodes:
-            if node.id in existing_partition_configs:
-                if not node.data:
-                    node.data = {}
-                node.data["partition_config"] = existing_partition_configs[node.id]
-                print(f"[regenerate_assets] Preserved partition config for node: {node.id}", flush=True)
-
-        project.graph.nodes = non_asset_nodes + asset_nodes
-
-        # Merge introspected edges with custom lineage edges
-        from ..models.graph import GraphEdge
-
-        # Create a map of edge IDs for quick lookup
-        edge_map = {edge.id: edge for edge in asset_edges}
-
-        # Process custom lineage edges
-        custom_edges_added = 0
-        for custom_lineage in project.custom_lineage:
-            edge_id = f"{custom_lineage.source}_to_{custom_lineage.target}"
-
-            if edge_id in edge_map:
-                # Edge already exists from introspection, just mark it as custom
-                edge_map[edge_id].is_custom = True
-                print(f"[regenerate_assets] Marked existing edge as custom: {edge_id}", flush=True)
-            else:
-                # Edge doesn't exist, create a new custom edge
-                edge_map[edge_id] = GraphEdge(
-                    id=edge_id,
-                    source=custom_lineage.source,
-                    target=custom_lineage.target,
-                    is_custom=True
-                )
-                custom_edges_added += 1
-                print(f"[regenerate_assets] Added new custom edge: {edge_id}", flush=True)
-
-        # Convert edge map back to list
-        project.graph.edges = list(edge_map.values())
-
-        print(f"[regenerate_assets] Updated project.graph: {len(project.graph.nodes)} nodes, {len(asset_edges)} introspected edges + {custom_edges_added} new custom edges = {len(project.graph.edges)} total", flush=True)
-
-        # Auto-populate upstream_asset_keys for components based on graph edges
-        components_updated = 0
-        for component in project.components:
-            # Find the component's node in the graph
-            component_node = next((n for n in project.graph.nodes
-                                 if n.id == component.id or n.data.get("label") == component.label), None)
-
-            if component_node:
-                # Find all incoming edges to this component's node
-                incoming_edges = [e for e in project.graph.edges if e.target == component_node.id]
-
-                if incoming_edges:
-                    # Extract source asset keys from incoming edges
-                    upstream_keys = []
-                    for edge in incoming_edges:
-                        source_node = next((n for n in project.graph.nodes if n.id == edge.source), None)
-                        if source_node:
-                            asset_key = source_node.data.get("asset_key") or source_node.data.get("label") or edge.source
-                            upstream_keys.append(asset_key)
-
-                    if upstream_keys:
-                        # Set upstream_asset_keys in component attributes
-                        if not component.attributes:
-                            component.attributes = {}
-                        component.attributes["upstream_asset_keys"] = ", ".join(upstream_keys)
-                        components_updated += 1
-                        print(f"[regenerate_assets] Auto-populated upstream_asset_keys for '{component.label}': {upstream_keys}", flush=True)
-
-        if components_updated > 0:
-            print(f"[regenerate_assets] Auto-populated upstream_asset_keys for {components_updated} component(s)", flush=True)
-
-        print(f"[regenerate_assets] Calling update_project to save...", flush=True)
-        sys.stdout.flush()
-
-        # Save updated project (with both graph and component changes)
-        updated_project = project_service.update_project(project_id, ProjectUpdate(graph=project.graph, components=project.components))
-
-        print(f"[regenerate_assets] update_project returned project with {len(updated_project.graph.nodes if updated_project else 0)} nodes", flush=True)
-        print(f"[regenerate_assets] ====== END ======\n", flush=True)
-        sys.stdout.flush()
-
-        return updated_project if updated_project else project
-
+        return await refresh_project_assets(project, recalculate_layout=recalculate_layout)
     except Exception as e:
         print(f"[regenerate_assets] ERROR: {e}", flush=True)
         sys.stdout.flush()
         raise HTTPException(status_code=500, detail=f"Failed to regenerate assets: {str(e)}")
+
+
+async def refresh_project_assets(project, recalculate_layout: bool = False):
+    """Run ONE fresh `dg list defs --json` and fold its assets into the project graph, then save.
+
+    Raises RuntimeError (from the introspection service) when the definitions don't load, so a caller can use the
+    same run as its validation instead of loading the project a second time (see templates_registry's install-batch)."""
+    import sys
+    project_id = project.id
+    # Clear cache to ensure fresh introspection
+    asset_introspection_service.clear_cache(project.id)
+    print(f"[regenerate_assets] Cleared asset cache for project {project.id}", flush=True)
+
+    # Get assets from dg list defs (using async version for non-blocking)
+    asset_nodes, asset_edges = await asset_introspection_service.get_assets_for_project_async(project, recalculate_layout=recalculate_layout)
+    print(f"[regenerate_assets] Got {len(asset_nodes)} nodes, {len(asset_edges)} edges from introspection", flush=True)
+    sys.stdout.flush()
+
+    # Update project graph with assets (preserving any non-asset nodes and partition configs)
+    non_asset_nodes = [n for n in project.graph.nodes if n.node_kind != "asset"]
+
+    # Create a map of existing partition configs by node ID
+    existing_partition_configs = {}
+    for node in project.graph.nodes:
+        if node.data and node.data.get("partition_config"):
+            existing_partition_configs[node.id] = node.data["partition_config"]
+
+    # Preserve partition configs in regenerated asset nodes
+    for node in asset_nodes:
+        if node.id in existing_partition_configs:
+            if not node.data:
+                node.data = {}
+            node.data["partition_config"] = existing_partition_configs[node.id]
+            print(f"[regenerate_assets] Preserved partition config for node: {node.id}", flush=True)
+
+    project.graph.nodes = non_asset_nodes + asset_nodes
+
+    # Merge introspected edges with custom lineage edges
+    from ..models.graph import GraphEdge
+
+    # Create a map of edge IDs for quick lookup
+    edge_map = {edge.id: edge for edge in asset_edges}
+
+    # Process custom lineage edges
+    custom_edges_added = 0
+    for custom_lineage in project.custom_lineage:
+        edge_id = f"{custom_lineage.source}_to_{custom_lineage.target}"
+
+        if edge_id in edge_map:
+            # Edge already exists from introspection, just mark it as custom
+            edge_map[edge_id].is_custom = True
+            print(f"[regenerate_assets] Marked existing edge as custom: {edge_id}", flush=True)
+        else:
+            # Edge doesn't exist, create a new custom edge
+            edge_map[edge_id] = GraphEdge(
+                id=edge_id,
+                source=custom_lineage.source,
+                target=custom_lineage.target,
+                is_custom=True
+            )
+            custom_edges_added += 1
+            print(f"[regenerate_assets] Added new custom edge: {edge_id}", flush=True)
+
+    # Convert edge map back to list
+    project.graph.edges = list(edge_map.values())
+
+    print(f"[regenerate_assets] Updated project.graph: {len(project.graph.nodes)} nodes, {len(asset_edges)} introspected edges + {custom_edges_added} new custom edges = {len(project.graph.edges)} total", flush=True)
+
+    # Auto-populate upstream_asset_keys for components based on graph edges
+    components_updated = 0
+    for component in project.components:
+        # Find the component's node in the graph
+        component_node = next((n for n in project.graph.nodes
+                             if n.id == component.id or n.data.get("label") == component.label), None)
+
+        if component_node:
+            # Find all incoming edges to this component's node
+            incoming_edges = [e for e in project.graph.edges if e.target == component_node.id]
+
+            if incoming_edges:
+                # Extract source asset keys from incoming edges
+                upstream_keys = []
+                for edge in incoming_edges:
+                    source_node = next((n for n in project.graph.nodes if n.id == edge.source), None)
+                    if source_node:
+                        asset_key = source_node.data.get("asset_key") or source_node.data.get("label") or edge.source
+                        upstream_keys.append(asset_key)
+
+                if upstream_keys:
+                    # Set upstream_asset_keys in component attributes
+                    if not component.attributes:
+                        component.attributes = {}
+                    component.attributes["upstream_asset_keys"] = ", ".join(upstream_keys)
+                    components_updated += 1
+                    print(f"[regenerate_assets] Auto-populated upstream_asset_keys for '{component.label}': {upstream_keys}", flush=True)
+
+    if components_updated > 0:
+        print(f"[regenerate_assets] Auto-populated upstream_asset_keys for {components_updated} component(s)", flush=True)
+
+    print(f"[regenerate_assets] Calling update_project to save...", flush=True)
+    sys.stdout.flush()
+
+    # Save updated project (with both graph and component changes)
+    updated_project = project_service.update_project(project_id, ProjectUpdate(graph=project.graph, components=project.components))
+
+    print(f"[regenerate_assets] update_project returned project with {len(updated_project.graph.nodes if updated_project else 0)} nodes", flush=True)
+    print(f"[regenerate_assets] ====== END ======\n", flush=True)
+    sys.stdout.flush()
+
+    return updated_project if updated_project else project
 
 
 @router.delete("/{project_id}/regenerate-assets/cache")
@@ -2829,7 +2838,7 @@ async def validate_project(project_id: str):
         while True:
             result = await asyncio.to_thread(
                 subprocess.run,
-                [str(venv_dg.absolute()), "list", "defs"],
+                [str(venv_dg.absolute()), "list", "defs", "--json"],
                 cwd=str(project_dir.absolute()),
                 capture_output=True,
                 text=True,
@@ -2859,22 +2868,7 @@ async def validate_project(project_id: str):
 
         # If return code is 0, project is valid (even if there are warnings in stderr)
         if result.returncode == 0:
-            # Count assets from output (look for the Assets section)
-            has_assets = "Assets" in result.stdout and "│" in result.stdout
-
-            # Return full output (no truncation)
-            stdout_full = result.stdout if result.stdout else "No output"
-
-            record_last_run_result(project_id, True, None)
-            return {
-                "valid": True,
-                "message": "Project validation successful! All component definitions are valid." +
-                         (f"\n\nFound assets in the project." if has_assets else ""),
-                "details": {
-                    "stdout": stdout_full,
-                    "warnings": result.stderr if result.stderr else None  # Show full warnings
-                }
-            }
+            return _validation_success(project_id, result.stdout, result.stderr)
         else:
             # A moved/copied project directory carries its old .venv along
             # with it, but each console-script wrapper (bin/dg, bin/dagster,
@@ -2944,7 +2938,7 @@ async def validate_project(project_id: str):
                         _shutil.rmtree(d, ignore_errors=True)
                     result = await asyncio.to_thread(
                         subprocess.run,
-                        [str(venv_dg.absolute()), "list", "defs"],
+                        [str(venv_dg.absolute()), "list", "defs", "--json"],
                         cwd=str(project_dir.absolute()),
                         capture_output=True,
                         text=True,
@@ -2954,17 +2948,7 @@ async def validate_project(project_id: str):
                         **isolated_console_kwargs(),
                     )
                     if result.returncode == 0:
-                        has_assets = "Assets" in result.stdout and "│" in result.stdout
-                        record_last_run_result(project_id, True, None)
-                        return {
-                            "valid": True,
-                            "message": "Project validation successful! All component definitions are valid." +
-                                     (f"\n\nFound assets in the project." if has_assets else ""),
-                            "details": {
-                                "stdout": result.stdout if result.stdout else "No output",
-                                "warnings": result.stderr if result.stderr else None
-                            }
-                        }
+                        return _validation_success(project_id, result.stdout, result.stderr)
                     # Fall through to the normal failure-parsing path below
                     # using this retry's (new) stderr, in case clearing the
                     # cache wasn't sufficient to fix the real problem.
@@ -3023,6 +3007,58 @@ _FAILING_COMPONENT_PATTERNS = [
     re.compile(r"defs[/\\]([^/\\]+):"),
     re.compile(r"component_id[:\s]+['\"]?([\w\-]+)['\"]?"),
 ]
+
+
+def summarize_defs_json(stdout: str | None) -> tuple[dict | None, str]:
+    """Parse `dg list defs --json` output into (data, a short readable listing). data is None when it isn't JSON
+    (an older dg, or noise before the payload) -- the exit code alone still decides validity."""
+    import json as _json
+    text = (stdout or "").strip()
+    data = None
+    if text:
+        try:
+            data = _json.loads(text)
+        except ValueError:
+            start = text.find("{")
+            try:
+                data = _json.loads(text[start:]) if start >= 0 else None
+            except ValueError:
+                data = None
+    if not isinstance(data, dict):
+        return None, text or "No output"
+    lines: list[str] = []
+    for kind, title in (("assets", "Assets"), ("asset_checks", "Asset checks"), ("jobs", "Jobs"),
+                        ("schedules", "Schedules"), ("sensors", "Sensors"), ("resources", "Resources")):
+        items = data.get(kind) or []
+        if not items:
+            continue
+        names = []
+        for it in items:
+            name = it.get("key") or it.get("name") if isinstance(it, dict) else it
+            names.append(str(name))
+        lines.append(f"{title} ({len(items)}): " + ", ".join(names[:50]) + (" ..." if len(names) > 50 else ""))
+    return data, "\n".join(lines) or "No definitions found."
+
+
+def _validation_success(project_id: str, stdout: str | None, stderr: str | None) -> dict:
+    """The /validate response for a `dg list defs --json` that exited 0. Also primes the introspection cache with the
+    parsed definitions, so an asset refresh right after a validation doesn't load the project again."""
+    import time as _time
+    from ..services.asset_introspection_service import record_last_run_result, _assets_cache
+    data, listing = summarize_defs_json(stdout)
+    record_last_run_result(project_id, True, None)
+    if data is not None:
+        _assets_cache[project_id] = (_time.time(), data)
+    has_assets = bool(data and data.get("assets"))
+    return {
+        "valid": True,
+        "message": "Project validation successful! All component definitions are valid." +
+                   ("\n\nFound assets in the project." if has_assets else ""),
+        "details": {
+            "stdout": listing,
+            "warnings": stderr if stderr else None,
+        },
+    }
 
 
 def _validation_headline(error: str | None) -> str:
