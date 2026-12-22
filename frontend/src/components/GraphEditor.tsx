@@ -5,6 +5,7 @@ import { createPortal } from 'react-dom';
 import ReactFlow, {
   Node,
   Edge,
+  EdgeChange,
   addEdge,
   Connection,
   useNodesState,
@@ -787,7 +788,7 @@ function GraphEditorInner({ onNodeSelect, onPrimitiveClick, onAddDataSource, onV
       onNodesChangeRaw(real);
     }
   }, [onNodesChangeRaw]);
-  const [edges, setEdges, onEdgesChange] = useEdgesState([]);
+  const [edges, setEdges, onEdgesChangeRaw] = useEdgesState([]);
   // Always-current mirror of `edges`, read by arrangeGroups instead of the
   // `edges` closure variable directly. The auto-arrange-on-load effect below
   // calls arrangeGroups from inside a setTimeout captured at effect-run
@@ -1025,68 +1026,61 @@ function GraphEditorInner({ onNodeSelect, onPrimitiveClick, onAddDataSource, onV
     }
   }, [currentProject?.id]);
 
-  // Helper function to sync edges with DependencyGraphComponent
-  const syncDependencyGraph = useCallback(async (updatedEdges: Edge[]) => {
-    if (!currentProject) return;
-
-    try {
-      // Extract asset edges (exclude custom lineage edges)
-      const assetEdges = updatedEdges
-        .filter(e => !e.data?.is_custom)
-        .map(e => ({
-          source: e.source,
-          target: e.target
-        }));
-
-      // Find DependencyGraphComponent in project
-      const depGraphComponent = currentProject.components.find(
-        c => c.component_type === 'dagster_component_templates.DependencyGraphComponent'
-      );
-
-      if (assetEdges.length > 0) {
-        if (!depGraphComponent) {
-          // Create new DependencyGraphComponent
-          dbg('[GraphEditor] Creating DependencyGraphComponent with', assetEdges.length, 'edges');
-          const newComponents = [
-            ...currentProject.components,
-            {
-              id: `dep_graph_${Date.now()}`,
-              component_type: 'dagster_component_templates.DependencyGraphComponent',
-              label: 'Dependency Graph',
-              attributes: {
-                edges: assetEdges
-              },
-              translation: null,
-              post_processing: null,
-              is_asset_factory: false
-            }
-          ];
-
-          await projectsApi.update(currentProject.id, { components: newComponents });
-        } else {
-          // Update existing DependencyGraphComponent
-          dbg('[GraphEditor] Updating DependencyGraphComponent with', assetEdges.length, 'edges');
-          const updatedComponents = currentProject.components.map(c =>
-            c.id === depGraphComponent.id
-              ? { ...c, attributes: { ...c.attributes, edges: assetEdges } }
-              : c
-          );
-
-          await projectsApi.update(currentProject.id, { components: updatedComponents });
-        }
-      } else if (depGraphComponent) {
-        // Remove DependencyGraphComponent if no edges
-        dbg('[GraphEditor] Removing DependencyGraphComponent (no edges)');
-        const updatedComponents = currentProject.components.filter(
-          c => c.id !== depGraphComponent.id
-        );
-
-        await projectsApi.update(currentProject.id, { components: updatedComponents });
-      }
-    } catch (error) {
-      console.error('[GraphEditor] Failed to sync DependencyGraphComponent:', error);
+  // The DependencyGraphComponent holds ONLY the edges a user drew to a component node by hand. It used to be
+  // re-synced from every edge on the canvas whenever the graph changed, so merely opening a project copied the
+  // lineage Dagster itself reports into a new dep_graph_* component (and a root defs.yaml) nobody asked for. Now it
+  // changes only when the user draws or deletes such an edge.
+  const updateDependencyEdges = useCallback(async (
+    add: { source: string; target: string }[],
+    remove: { source: string; target: string }[],
+  ) => {
+    const proj = useProjectStore.getState().currentProject;
+    if (!proj) return;
+    const DG = 'dagster_component_templates.DependencyGraphComponent';
+    const dg = proj.components.find((c) => c.component_type === DG);
+    const key = (e: { source: string; target: string }) => `${e.source}->${e.target}`;
+    const before: { source: string; target: string }[] = ((dg?.attributes?.edges as any[]) || []).filter(
+      (e) => e && typeof e.source === 'string' && typeof e.target === 'string',
+    );
+    const dropped = new Set(remove.map(key));
+    const next = before.filter((e) => !dropped.has(key(e)));
+    for (const e of add) if (!next.some((n) => key(n) === key(e))) next.push({ source: e.source, target: e.target });
+    if (next.length === before.length && next.every((e, i) => key(e) === key(before[i]))) return;
+    let components;
+    if (!dg) {
+      components = [...proj.components, {
+        id: `dep_graph_${Date.now()}`,
+        component_type: DG,
+        label: 'Dependency Graph',
+        attributes: { edges: next },
+        translation: null,
+        post_processing: null,
+        is_asset_factory: false,
+      }];
+    } else if (next.length === 0) {
+      components = proj.components.filter((c) => c.id !== dg.id);
+    } else {
+      components = proj.components.map((c) => (c.id === dg.id ? { ...c, attributes: { ...c.attributes, edges: next } } : c));
     }
-  }, [currentProject]);
+    try {
+      const updated = await projectsApi.update(proj.id, { components } as any);
+      if (updated && (updated as any).components) useProjectStore.setState({ currentProject: updated as any });
+    } catch (error) {
+      console.error('[GraphEditor] Failed to update the dependency edges:', error);
+    }
+  }, []);
+
+  // Keyboard/selection deletes of a hand-drawn component edge must also leave the dependency component.
+  const onEdgesChange = useCallback((changes: EdgeChange[]) => {
+    const removedIds = new Set(changes.filter((c) => c.type === 'remove').map((c) => (c as { id: string }).id));
+    if (removedIds.size) {
+      const removed = edges
+        .filter((e) => removedIds.has(e.id) && !e.data?.is_custom)
+        .map((e) => ({ source: e.source, target: e.target }));
+      if (removed.length) updateDependencyEdges([], removed);
+    }
+    onEdgesChangeRaw(changes);
+  }, [edges, onEdgesChangeRaw, updateDependencyEdges]);
 
   // Handle node deletion (used for keyboard shortcuts)
   const handleDeleteNode = useCallback(async (nodeId: string) => {
@@ -1095,6 +1089,10 @@ function GraphEditorInner({ onNodeSelect, onPrimitiveClick, onAddDataSource, onV
     // Optimistic UI: remove locally so the pointer/keyboard delete
     // feels instant.
     setNodes((nds) => nds.filter((node) => node.id !== nodeId));
+    const touching = edges
+      .filter((e) => (e.source === nodeId || e.target === nodeId) && !e.data?.is_custom)
+      .map((e) => ({ source: e.source, target: e.target }));
+    if (touching.length) updateDependencyEdges([], touching);
     setEdges((eds) => eds.filter((edge) => edge.source !== nodeId && edge.target !== nodeId));
     onNodeSelect(null);
 
@@ -1133,7 +1131,7 @@ function GraphEditorInner({ onNodeSelect, onPrimitiveClick, onAddDataSource, onV
     } catch (e) {
       console.error('[GraphEditor] persist-after-delete failed:', e);
     }
-  }, [setNodes, setEdges, onNodeSelect, currentProject, nodes]);
+  }, [setNodes, setEdges, onNodeSelect, currentProject, nodes, edges, updateDependencyEdges]);
 
   // Handle keyboard delete
   useEffect(() => {
@@ -1886,10 +1884,8 @@ function GraphEditorInner({ onNodeSelect, onPrimitiveClick, onAddDataSource, onV
     isSelfInflictedGraphUpdate.current = true;
     updateGraph(graphNodes, graphEdges);
 
-    // Sync edges with DependencyGraphComponent
-    syncDependencyGraph(edges);
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [nodes, edges, syncDependencyGraph]); // Only depend on nodes and edges - currentProject and updateGraph are stable
+  }, [nodes, edges]); // Only depend on nodes and edges - currentProject and updateGraph are stable
 
   // Validate column compatibility between source and target nodes
   const validateColumnCompatibility = useCallback(
@@ -2281,6 +2277,9 @@ function GraphEditorInner({ onNodeSelect, onPrimitiveClick, onAddDataSource, onV
       // For component nodes, use the old behavior
       // Add the edge
       setEdges((eds) => addEdge(connection, eds));
+      if (connection.source && connection.target) {
+        updateDependencyEdges([{ source: connection.source, target: connection.target }], []);
+      }
 
       // Check if target is a component node that should have dependencies
       const isTargetComponent = targetNode?.type === 'component';
