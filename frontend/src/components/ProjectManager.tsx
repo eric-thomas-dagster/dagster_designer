@@ -70,6 +70,9 @@ export function ProjectManager() {
   const [isCreating, setIsCreating] = useState(false);
   // Set by a welcome-screen card: open Add data with this search once the new project exists. Cleared by closeAllDialogs.
   const afterCreateAddDataRef = useRef<string | null>(null);
+  // Same goal as state, so the dialog can show only what that goal needs: a name. A Git field and a list of example
+  // projects read as odd right after picking "Load a spreadsheet". null = the full New Project dialog.
+  const [newProjectGoal, setNewProjectGoal] = useState<string | null>(null);
   const [isImporting, setIsImporting] = useState(false);
   const [isMaterializingAll, setIsMaterializingAll] = useState(false);
   // "Materialize All" where every partitioned asset shares one partition
@@ -103,6 +106,7 @@ export function ProjectManager() {
   // is on screen at a time.
   const closeAllDialogs = () => {
     afterCreateAddDataRef.current = null;
+    setNewProjectGoal(null);
     setShowNewDialog(false);
     setShowImportDialog(false);
     setShowDbtCloudImportDialog(false);
@@ -136,6 +140,9 @@ export function ProjectManager() {
       closeAllDialogs();
       if (detail.action === 'new') {
         afterCreateAddDataRef.current = detail.then ? detail.then.addData : null;
+        setNewProjectGoal(detail.then ? detail.then.addData : null);
+        setNewProjectGitRepo('');
+        setSelectedTemplate(null);
         setShowNewDialog(true);
       } else if (detail.action === 'sample') {
         handleTrySample();
@@ -288,6 +295,7 @@ export function ProjectManager() {
         requestAddData(afterCreateAddDataRef.current);
       }
       afterCreateAddDataRef.current = null;
+      setNewProjectGoal(null);
     } catch (error) {
       console.error('Failed to create project:', error);
       notify.problem(error, { title: 'Could not create the project' });
@@ -1059,11 +1067,12 @@ export function ProjectManager() {
             )}
 
             <div className="flex items-center justify-between mb-4">
-              <h2 className="text-lg font-semibold">New Project</h2>
+              <h2 className="text-lg font-semibold">{newProjectGoal !== null ? 'Name your project' : 'New Project'}</h2>
               <button
                 onClick={() => {
                   setShowNewDialog(false);
                   setSelectedTemplate(null);
+                  setNewProjectGoal(null);
                 }}
                 disabled={isCreating}
               >
@@ -1073,6 +1082,13 @@ export function ProjectManager() {
 
             <div className="space-y-4">
               <OfflineCatalogNotice variant="project" />
+              {newProjectGoal !== null && (
+                <p className="text-sm text-gray-600">
+                  {newProjectGoal === 'csv'
+                    ? "Give it a name you'll recognize. Next you'll pick your spreadsheet or CSV file."
+                    : "Give it a name you'll recognize. Next you'll pick the app to pull data from."}
+                </p>
+              )}
               <div>
                 <label className="block text-sm font-medium text-gray-700 mb-1">
                   Project Name
@@ -1088,6 +1104,7 @@ export function ProjectManager() {
                 />
               </div>
 
+              {newProjectGoal === null && (<>
               <div>
                 <label className="block text-sm font-medium text-gray-700 mb-1">
                   Git Repository (Optional)
@@ -1156,6 +1173,7 @@ export function ProjectManager() {
                   </button>
                 </div>
               </div>
+              </>)}
 
               <div className="flex justify-end space-x-2">
                 <button
@@ -1173,7 +1191,7 @@ export function ProjectManager() {
                   disabled={isCreating}
                   className="px-4 py-2 text-sm bg-blue-600 text-white rounded-md hover:bg-blue-700 disabled:opacity-50 disabled:cursor-not-allowed"
                 >
-                  Create
+                  {newProjectGoal !== null ? 'Next' : 'Create'}
                 </button>
               </div>
             </div>
