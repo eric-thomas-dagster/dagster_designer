@@ -1071,6 +1071,17 @@ function GraphEditorInner({ onNodeSelect, onPrimitiveClick, onAddDataSource, onV
   }, []);
 
   // Keyboard/selection deletes of a hand-drawn component edge must also leave the dependency component.
+  // Stable, and a no-op when the selected assets are the same: React Flow calls this again whenever the handler's
+  // identity changes, so an inline handler that always set a new array re-rendered the editor forever
+  // ("Maximum update depth exceeded" the moment an asset was clicked).
+  const onSelectionChange = useCallback(({ nodes: sel }: { nodes: Node[] }) => {
+    const assetIds = sel.filter((n) => n.data?.node_kind === 'asset').map((n) => n.id);
+    if (assetIds.length === 0) return;
+    setSelectedAssets((prev) =>
+      prev.length === assetIds.length && prev.every((id, i) => id === assetIds[i]) ? prev : assetIds,
+    );
+  }, []);
+
   const onEdgesChange = useCallback((changes: EdgeChange[]) => {
     const removedIds = new Set(changes.filter((c) => c.type === 'remove').map((c) => (c as { id: string }).id));
     if (removedIds.size) {
@@ -3683,14 +3694,7 @@ function GraphEditorInner({ onNodeSelect, onPrimitiveClick, onAddDataSource, onV
         onNodeMouseEnter={(_, node) => setHoveredNodeId(node.id)}
         onNodeMouseLeave={() => setHoveredNodeId(null)}
         onPaneClick={onPaneClick}
-        onSelectionChange={({ nodes: sel }) => {
-          const assetIds = sel
-            .filter((n) => n.data?.node_kind === 'asset')
-            .map((n) => n.id);
-          if (assetIds.length > 0) {
-            setSelectedAssets(assetIds);
-          }
-        }}
+        onSelectionChange={onSelectionChange}
         onDrop={onDrop}
         onDragOver={onDragOver}
         nodeTypes={nodeTypes}
