@@ -3544,7 +3544,8 @@ function GraphEditorInner({ onNodeSelect, onPrimitiveClick, onAddDataSource, onV
         )}
         <Background variant={BackgroundVariant.Dots} gap={16} size={1} />
         <Controls />
-        <MiniMap />
+        {/* The minimap covers half of a narrow graph pane; only shown on wide windows */}
+        <MiniMap className="!hidden xl:!block" />
       </ReactFlow>
       {/* Docked at the bottom of the graph pane (above the I/O panel when
           it's open) so the AI bar never covers input/output previews.

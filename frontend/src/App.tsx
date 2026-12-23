@@ -560,6 +560,14 @@ function App() {
   useEffect(() => {
     try { localStorage.setItem('componentsSidebar.collapsed', componentsSidebarCollapsed ? '1' : '0'); } catch { /* ignore */ }
   }, [componentsSidebarCollapsed]);
+  // On a small window, opening an asset's details folds the components sidebar away so the graph keeps a usable
+  // width (the person can open it again; this only runs when a selection starts).
+  const hadSelectionRef = useRef(false);
+  useEffect(() => {
+    const has = !!selectedNodeId;
+    if (has && !hadSelectionRef.current && window.innerWidth < 1440) setComponentsSidebarCollapsed(true);
+    hadSelectionRef.current = has;
+  }, [selectedNodeId]);
 
   // Clear the selection whenever the currently-selected node disappears from
   // the graph (typically after a delete + project reload). Without this the
@@ -2174,7 +2182,7 @@ function App() {
 
             {/* Property Panel */}
             {selectedNodeId && (
-              <aside className="w-96 flex-shrink-0 bg-white border-l border-gray-200 overflow-y-auto">
+              <aside className="w-80 2xl:w-96 flex-shrink-0 bg-white border-l border-gray-200 overflow-y-auto">
                 <PropertyPanel
                   nodeId={selectedNodeId}
                   onConfigureComponent={setEditingComponent}

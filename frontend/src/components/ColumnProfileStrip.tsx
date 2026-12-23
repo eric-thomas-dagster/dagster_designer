@@ -1,4 +1,5 @@
-import { useMemo } from 'react';
+import { useEffect, useMemo, useState } from 'react';
+import { ChevronDown, ChevronRight } from 'lucide-react';
 
 interface ColumnProfileStripProps {
   rows: Array<Record<string, any>>;
@@ -296,5 +297,40 @@ export function ColumnHeaderSummary({ rows, column, dtype }: { rows: Array<Recor
         {blanks > 0 && <span className="text-amber-700"> · {blanks} blank</span>}
       </div>
     </div>
+  );
+}
+
+const STATS_KEY = 'columnStats.expanded';
+const STATS_EVENT = 'designer-column-stats-changed';
+
+/** Whether table headers show the full column profile or the one-line summary. Remembered, and shared by every table
+ *  that offers the toggle (the Transform editor and the asset output preview). */
+export function useColumnStatsExpanded(): [boolean, (v: boolean) => void] {
+  const read = () => { try { return localStorage.getItem(STATS_KEY) === '1'; } catch { return false; } };
+  const [expanded, setExpanded] = useState<boolean>(read);
+  useEffect(() => {
+    const onChange = () => setExpanded(read());
+    window.addEventListener(STATS_EVENT, onChange);
+    return () => window.removeEventListener(STATS_EVENT, onChange);
+  }, []);
+  const set = (v: boolean) => {
+    try { localStorage.setItem(STATS_KEY, v ? '1' : '0'); } catch { /* ignore */ }
+    setExpanded(v);
+    window.dispatchEvent(new Event(STATS_EVENT));
+  };
+  return [expanded, set];
+}
+
+export function ColumnStatsToggle({ expanded, onChange }: { expanded: boolean; onChange: (v: boolean) => void }) {
+  return (
+    <button
+      onClick={() => onChange(!expanded)}
+      className="inline-flex items-center gap-1 text-[11px] text-gray-500 hover:text-gray-800"
+      aria-expanded={expanded}
+      title={expanded ? 'Show a one-line summary under each column name' : 'Show nulls, distinct values and top values under each column name'}
+    >
+      {expanded ? <ChevronDown className="w-3 h-3" /> : <ChevronRight className="w-3 h-3" />}
+      Column stats
+    </button>
   );
 }
