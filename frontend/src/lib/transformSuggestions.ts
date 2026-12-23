@@ -1,4 +1,5 @@
 import { computeProfile } from '@/components/ColumnProfileStrip';
+import { columnTraits, newStep, type RecipeStep } from '@/lib/recipeSteps';
 
 /**
  * Trifacta/Dataprep-style transform suggestions -- two sources:
@@ -44,7 +45,9 @@ export type SuggestionAction =
   | { type: 'dateExtractOp'; column: string; part: string; into: string }
   | { type: 'numericOp'; column: string; op: string; digits: number; into: string }
   | { type: 'fillDirectionOp'; column: string; direction: 'ffill' | 'bfill' }
-  | { type: 'excludeValues'; column: string; values: string[] };
+  | { type: 'excludeValues'; column: string; values: string[] }
+  | { type: 'orderedStep'; step: RecipeStep }
+  | { type: 'sort'; column: string; ascending: boolean };
 
 export interface TransformSuggestion {
   id: string;
@@ -524,4 +527,64 @@ export function computeSelectionSuggestions(
   }
 
   return suggestions;
+}
+
+/**
+ * Suggestions for the newer recipe steps (lib/recipeSteps), read off the CURRENT result: numbers stored as text, dates
+ * written as text in a non-ISO format, cells holding lists, two columns that fill each other's blanks. A step already
+ * in the recipe for that column isn't suggested again, so each suggestion goes away once taken.
+ */
+export function computeStepSuggestions(
+  rows: Array<Record<string, any>>,
+  columns: string[],
+  steps: RecipeStep[],
+): TransformSuggestion[] {
+  if (!rows.length || !columns.length) return [];
+  const out: TransformSuggestion[] = [];
+  const has = (kind: RecipeStep['kind'], column: string) => steps.some((s) =>
+    s.kind === kind && ('column' in s ? s.column === column : 'columns' in s ? s.columns.includes(column) : false));
+  for (const col of columns) {
+    const t = columnTraits(col, rows);
+    if (t.numericText && !has('cast', col)) {
+      out.push({
+        id: `step-cast-${col}`, column: col,
+        title: `Make "${col}" a number column`,
+        description: 'These values are numbers stored as text, so sorting and math treat them as text.',
+        action: { type: 'orderedStep', step: { kind: 'cast', column: col, to: rows.every((r) => r[col] == null || Number.isInteger(Number(String(r[col]).trim()))) ? 'integer' : 'decimal' } },
+      });
+    } else if (t.dateText && t.dateText !== '%Y-%m-%d' && t.dateText !== '%Y-%m-%d %H:%M:%S' && !has('parseDate', col)) {
+      out.push({
+        id: `step-date-${col}`, column: col,
+        title: `Read "${col}" as dates`,
+        description: `These values look like dates written ${t.dateText === '%m/%d/%Y' ? '03/14/2025' : t.dateText === '%d/%m/%Y' ? '14/03/2025' : 'as text'}.`,
+        action: { type: 'orderedStep', step: { kind: 'parseDate', column: col, format: t.dateText, into: col } },
+      });
+    } else if (t.listDelimiter && t.listDelimiter.share >= 0.3 && !has('explode', col)) {
+      const avg = rows.reduce((a, r) => a + String(r[col] ?? '').length, 0) / rows.length;
+      if (avg <= 60) {
+        out.push({
+          id: `step-explode-${col}`, column: col,
+          title: `One row per item in "${col}"`,
+          description: `${Math.round(t.listDelimiter.share * 100)}% of values hold a list separated by "${t.listDelimiter.delimiter}".`,
+          action: { type: 'orderedStep', step: { kind: 'explode', column: col, delimiter: t.listDelimiter.delimiter } },
+        });
+      }
+    }
+  }
+  // Two columns that fill each other's blanks (phone / mobile).
+  const pair = newStep('coalesce', columns, rows);
+  if (pair.kind === 'coalesce' && pair.columns.length === 2 && !steps.some((s) => s.kind === 'coalesce')) {
+    const [a, b] = pair.columns;
+    const isBlank = (v: any) => v == null || String(v).trim() === '';
+    const fills = rows.filter((r) => isBlank(r[a]) && !isBlank(r[b])).length;
+    if (fills >= 2 && fills / rows.length >= 0.05) {
+      out.push({
+        id: `step-coalesce-${a}-${b}`, column: a,
+        title: `Fill blanks in "${a}" from "${b}"`,
+        description: `${fills} rows have no ${a} but do have ${b}.`,
+        action: { type: 'orderedStep', step: pair },
+      });
+    }
+  }
+  return out.slice(0, 4);
 }

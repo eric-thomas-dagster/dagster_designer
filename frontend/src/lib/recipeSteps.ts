@@ -120,6 +120,85 @@ export function newStep(kind: StepKind, columns: string[], rows: Row[] = []): Re
   }
 }
 
+/** What a column's values look like: drives the column menu's suggested steps and the "Suggested next" list. */
+export interface ColumnTraits {
+  /** Numbers written as text ("42", " 3.5"). */
+  numericText: boolean;
+  /** Real numbers. */
+  numbers: boolean;
+  /** Text that reads as dates, and the format that fits best. */
+  dateText: DateFormat | null;
+  /** A separator most list-like cells share (",", ";" or "|"), with the share of values holding it. */
+  listDelimiter: { delimiter: string; share: number } | null;
+  /** Blank values in the sample. */
+  blanks: number;
+  total: number;
+}
+
+export function columnTraits(column: string, rows: Row[]): ColumnTraits {
+  const sample = rows.slice(0, 500);
+  const strings = sample.some((r) => typeof r[column] === 'string');
+  let dateText: DateFormat | null = null;
+  if (strings && !sample.some((r) => typeof r[column] === 'number')) {
+    let top = 0;
+    for (const f of DATE_FORMATS) {
+      const sc = share(sample, column, (v) => parseDateValue(v, f) !== null);
+      if (sc > top + 1e-9) { top = sc; dateText = f; }
+    }
+    if (top < 0.8) dateText = null;
+  }
+  let listDelimiter: ColumnTraits['listDelimiter'] = null;
+  for (const d of [',', ';', '|']) {
+    const sh = share(sample, column, (v) => typeof v === 'string' && v.includes(d));
+    if (sh >= 0.2 && (!listDelimiter || sh > listDelimiter.share)) listDelimiter = { delimiter: d, share: sh };
+  }
+  // Digits that are really codes (phone numbers, ZIPs, IDs, anything with a leading zero) stay text.
+  const codeLike = /phone|mobile|fax|zip|postal|code|sku|account|(^|_)id$|_id_|^id_/i.test(column)
+    || sample.some((r) => typeof r[column] === 'string' && /^0\d/.test(r[column].trim()));
+  return {
+    numericText: !codeLike && share(sample, column, looksNumericText) >= 0.8,
+    numbers: share(sample, column, (v) => typeof v === 'number') >= 0.8,
+    dateText,
+    listDelimiter,
+    blanks: sample.filter((r) => blank(r[column]) || String(r[column]).trim() === '').length,
+    total: sample.length,
+  };
+}
+
+/** A new step of `kind` aimed at `column` (picked from that column's menu); its other fields are read from the data. */
+export function stepForColumn(kind: StepKind, column: string, columns: string[], rows: Row[] = []): RecipeStep {
+  const sample = rows.slice(0, 500);
+  const t = columnTraits(column, rows);
+  switch (kind) {
+    case 'cast':
+      if (t.numericText) return { kind, column, to: share(sample, column, (v) => Number.isInteger(Number(String(v).trim()))) === 1 ? 'integer' : 'decimal' };
+      if (share(sample, column, (v) => typeof v === 'string' && castValue(v, 'boolean') !== null) >= 0.9) return { kind, column, to: 'boolean' };
+      return { kind, column, to: t.numbers ? 'text' : 'decimal' };
+    case 'parseDate':
+      return { kind, column, format: t.dateText ?? 'auto', into: column };
+    case 'coalesce': {
+      // The column that fills most of this one's blanks, preferring one that is itself blank where this one isn't
+      // (phone / mobile) over one that is simply always filled (a name).
+      const isBlank = (v: any) => blank(v) || String(v).trim() === '';
+      let partner = '', top = 0;
+      columns.forEach((c) => {
+        if (c === column) return;
+        const fills = sample.filter((r) => isBlank(r[column]) && !isBlank(r[c])).length;
+        const complements = sample.filter((r) => !isBlank(r[column]) && isBlank(r[c])).length;
+        const score = fills > 0 ? fills + complements * 2 : 0;
+        if (score > top) { top = score; partner = c; }
+      });
+      return { kind, columns: partner ? [column, partner] : [column], into: `${column}_filled` };
+    }
+    case 'explode':
+      return { kind, column, delimiter: t.listDelimiter?.delimiter ?? ',' };
+    case 'topN': {
+      const base = newStep('topN', columns.filter((c) => c !== column), rows) as Extract<RecipeStep, { kind: 'topN' }>;
+      return { ...base, orderBy: column, descending: true };
+    }
+  }
+}
+
 /** A step with every field it needs (the rest are skipped by preview, recipe panel and save alike). */
 export function isComplete(s: RecipeStep): boolean {
   switch (s.kind) {
