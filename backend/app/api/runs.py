@@ -17,7 +17,6 @@ from __future__ import annotations
 
 import asyncio
 import json
-import subprocess
 from pathlib import Path
 from typing import Any
 
@@ -35,7 +34,78 @@ from ..services.dagster_plus_token import project_token as project_dagster_plus_
 router = APIRouter(prefix="/projects", tags=["runs"])
 
 
+# Each _query_local call starts a Python process that imports dagster: 12-13s measured on Windows. Several panels
+# poll the run list, so on a fresh project the calls queued up, filled the browser's six connections to the backend,
+# and starved everything else (Add data sat on "Loading data sources..." for minutes). The run list now:
+#  - answers at once when the instance has no runs yet (no runs.db, or an empty runs table), with no process;
+#  - reuses the last answer while runs.db and its WAL are unchanged (any new or updated run rewrites them);
+#  - shares one process between identical calls made at the same time (every mode, not just the run list).
+_LIST_RUNS_CACHE: dict[tuple, tuple[tuple, dict]] = {}
+_IN_FLIGHT: dict[tuple, "asyncio.Future"] = {}
+
+
+def _runs_db_signature(dagster_home: Path) -> tuple | None:
+    """(size, mtime) of runs.db and its WAL, or None when there is no runs.db. Not -shm: readers touch it."""
+    db = dagster_home / "history" / "runs.db"
+    if not db.exists():
+        return None
+    sig = []
+    for p in (db, db.with_name("runs.db-wal")):
+        try:
+            st = p.stat()
+            sig.append((st.st_size, st.st_mtime_ns))
+        except OSError:
+            sig.append(None)
+    return tuple(sig)
+
+
+def _runs_db_is_empty(dagster_home: Path) -> bool:
+    db = dagster_home / "history" / "runs.db"
+    if not db.exists():
+        return True
+    import sqlite3
+    try:
+        conn = sqlite3.connect(f"file:{db.as_posix()}?mode=ro", uri=True, timeout=1)
+        try:
+            return conn.execute("SELECT 1 FROM runs LIMIT 1").fetchone() is None
+        finally:
+            conn.close()
+    except sqlite3.Error:
+        return False  # unknown schema or locked: let the real query answer
+
+
 async def _query_local(project, mode: str, args: dict | None = None) -> dict[str, Any]:
+    project_dir = project_service._get_project_dir(project)
+    dagster_home = project_dir / ".designer_dagster_home"
+    cache_key = (str(dagster_home), mode, json.dumps(args or {}, sort_keys=True))
+    if mode == "list_runs":
+        sig = _runs_db_signature(dagster_home)
+        hit = _LIST_RUNS_CACHE.get(cache_key)
+        if hit and sig is not None and hit[0] == sig:
+            return hit[1]
+        if await asyncio.to_thread(_runs_db_is_empty, dagster_home):
+            return {"runs": [], "next_cursor": None}
+    pending = _IN_FLIGHT.get(cache_key)
+    if pending is not None:
+        return await asyncio.shield(pending)
+    fut = asyncio.get_running_loop().create_future()
+    _IN_FLIGHT[cache_key] = fut
+    try:
+        sig_before = _runs_db_signature(dagster_home) if mode == "list_runs" else None
+        data = await _query_local_uncached(project, mode, args)
+        if mode == "list_runs" and sig_before is not None and sig_before == _runs_db_signature(dagster_home):
+            _LIST_RUNS_CACHE[cache_key] = (sig_before, data)
+        fut.set_result(data)
+        return data
+    except BaseException as e:
+        fut.set_exception(e)
+        fut.exception()  # mark retrieved, so a failure nobody else awaited isn't logged as unhandled
+        raise
+    finally:
+        _IN_FLIGHT.pop(cache_key, None)
+
+
+async def _query_local_uncached(project, mode: str, args: dict | None = None) -> dict[str, Any]:
     """Run scripts/query_local_runs.py in the project's own venv against
     its persistent instance (.designer_dagster_home) -- the direct-
     instance replacement for what used to be an HTTP call to a live
@@ -59,20 +129,18 @@ async def _query_local(project, mode: str, args: dict | None = None) -> dict[str
     if not venv_python.exists():
         raise HTTPException(status_code=500, detail="Project virtual environment not found. Please reinstall dependencies.")
 
-    cmd = [str(venv_python.absolute()), "-m", "scripts.query_local_runs", str(dagster_home), mode, json.dumps(args or {})]
-    # Must run with cwd=the backend directory for `-m scripts....` to
-    # resolve -- Path.cwd() already IS that directory at runtime (Designer
-    # always launches uvicorn with the backend dir as cwd), same
-    # convention materialize_assets' own extract_run_metadata.py call uses.
-    result = await asyncio.to_thread(
-        subprocess.run, cmd, cwd=str(Path.cwd()), capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=30,
-    )
-    if result.returncode != 0 and not result.stdout.strip():
-        raise HTTPException(status_code=502, detail=f"Local run query failed: {result.stderr[-2000:] or 'unknown error'}")
+    # A warm per-project worker (services/local_runs_worker.py) answers in milliseconds; a fresh process per call
+    # cost 8-17s. Must run with cwd=the backend directory for `-m scripts....` to resolve -- Path.cwd() already IS
+    # that directory at runtime (Designer always launches uvicorn with the backend dir as cwd).
+    from ..services import local_runs_worker
     try:
-        data = json.loads(result.stdout.strip().splitlines()[-1])
-    except Exception:
-        raise HTTPException(status_code=502, detail=f"Local run query returned invalid output: {result.stdout[-500:]}")
+        data = await asyncio.to_thread(
+            local_runs_worker.query, venv_python.absolute(), dagster_home, Path.cwd(), mode, args or {},
+        )
+    except local_runs_worker.WorkerError as e:
+        raise HTTPException(status_code=504, detail=f"Reading this project's run history timed out or failed ({e}). Try again in a moment.")
+    if isinstance(data, dict) and data.get("fatal"):
+        raise HTTPException(status_code=502, detail=data.get("error"))
     if isinstance(data, dict) and data.get("error") and not data.get("traceback") is None:
         # Only script-level hard failures carry a traceback (see
         # query_local_runs.main's except branch) -- a mode-level "not

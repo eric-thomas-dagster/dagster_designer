@@ -1053,13 +1053,44 @@ _manifest_cache: tuple[float, "TemplateManifest"] | None = None
 _MANIFEST_CACHE_TTL_SECONDS = 300
 
 
+_manifest_refresh: "asyncio.Task | None" = None
+
+
 @router.get("/manifest")
 async def get_manifest() -> TemplateManifest:
-    """Fetch the component templates manifest from GitHub."""
+    """The component templates manifest from GitHub, stale-while-revalidate: a stale cached copy is returned at once
+    and refreshed in the background, so only the very first request after startup waits on the 3 MB download (and
+    warm_manifest_cache, run at startup, usually takes that one too). Concurrent cold callers share one fetch."""
+    import time as _time
+    cached = _manifest_cache
+    if cached is not None:
+        if (_time.time() - cached[0]) >= _MANIFEST_CACHE_TTL_SECONDS:
+            _start_manifest_refresh()
+        return cached[1]
+    return await asyncio.shield(_start_manifest_refresh())
+
+
+def _start_manifest_refresh() -> "asyncio.Task":
+    global _manifest_refresh
+    if _manifest_refresh is None or _manifest_refresh.done():
+        _manifest_refresh = asyncio.create_task(_fetch_manifest_uncached())
+        # A background refresh that fails keeps the old copy; read the exception so asyncio doesn't log it as unseen.
+        _manifest_refresh.add_done_callback(lambda t: t.cancelled() or t.exception())
+    return _manifest_refresh
+
+
+async def warm_manifest_cache() -> None:
+    """Startup hook: fetch the catalog before the first Add data click needs it."""
+    try:
+        await _start_manifest_refresh()
+    except Exception as e:  # noqa: BLE001 -- the next request retries
+        print(f"[catalog] startup warm-up failed: {e}", flush=True)
+
+
+async def _fetch_manifest_uncached() -> TemplateManifest:
+    """Fetch the component templates manifest from GitHub and cache it."""
     global _manifest_cache
     import time as _time
-    if _manifest_cache is not None and (_time.time() - _manifest_cache[0]) < _MANIFEST_CACHE_TTL_SECONDS:
-        return _manifest_cache[1]
     source = "live"
     try:
         try:

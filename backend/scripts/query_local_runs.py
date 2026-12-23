@@ -605,7 +605,45 @@ MODES = {
 }
 
 
+SERVE_PREFIX = "@@QLR "
+
+
+def serve(dagster_home: str) -> None:
+    """Long-lived worker: imports dagster and opens the instance once, then answers one request per stdin line
+    ({"mode": ..., "args": {...}}) with one stdout line, SERVE_PREFIX + JSON. Starting a process per query cost
+    8-17s on Windows (the dagster import alone is ~7s); a warm worker answers in milliseconds. The prefix keeps any
+    stray library output on stdout from being read as an answer."""
+    def reply(obj) -> None:
+        sys.stdout.write(SERVE_PREFIX + json.dumps(obj) + "\n")
+        sys.stdout.flush()
+
+    try:
+        from dagster import DagsterInstance
+        instance = DagsterInstance.from_config(dagster_home)
+    except Exception as e:
+        reply({"error": f"Failed to open instance at {dagster_home}: {e}", "traceback": "", "fatal": True})
+        return
+    reply({"ready": True})
+    for line in sys.stdin:
+        line = line.strip()
+        if not line:
+            continue
+        try:
+            req = json.loads(line)
+            mode = req.get("mode")
+            if mode not in MODES:
+                reply({"error": f"Unknown mode '{mode}'"})
+                continue
+            reply(MODES[mode](instance, req.get("args") or {}))
+        except Exception as e:
+            import traceback
+            reply({"error": str(e), "traceback": traceback.format_exc()})
+
+
 def main():
+    if len(sys.argv) == 3 and sys.argv[2] == "--serve":
+        serve(sys.argv[1])
+        return
     if len(sys.argv) < 3:
         print(json.dumps({"error": "Usage: query_local_runs.py <dagster_home> <mode> [json_args]"}))
         sys.exit(1)

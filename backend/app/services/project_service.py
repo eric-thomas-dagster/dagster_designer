@@ -1048,6 +1048,9 @@ class ProjectService:
             project_dir = self._get_project_dir(project)
             if project_dir.exists():
                 print(f"🗑️  Deleting project directory: {project_dir}")
+                # Its warm run-history worker holds runs.db open, which blocks deleting the folder on Windows.
+                from . import local_runs_worker
+                local_runs_worker.stop_for(project_dir / ".designer_dagster_home")
                 shutil.rmtree(project_dir)
                 print(f"✅ Project directory deleted")
 
