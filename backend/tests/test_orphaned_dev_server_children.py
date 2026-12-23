@@ -10,8 +10,15 @@ from app.api import dagster_webserver as dw
 
 class FakeProc:
     def __init__(self, pid, ppid, cmd):
-        self.info = {"pid": pid, "ppid": ppid, "cmdline": cmd.split(" ") if cmd else []}
+        self.info = {"pid": pid, "name": "python.exe" if "python" in cmd else "some-daemon"}
+        self._ppid, self._cmd = ppid, cmd.split(" ") if cmd else []
         self.pid = pid
+
+    def ppid(self):
+        return self._ppid
+
+    def cmdline(self):
+        return self._cmd
 
     def cwd(self):
         raise dw.psutil.NoSuchProcess(self.pid)  # these aren't `dg dev` roots
@@ -66,3 +73,12 @@ def test_orphans_outside_this_installs_projects_dir_are_left_alone(sweep):
 def test_unrelated_orphans_and_empty_cmdlines_are_left_alone(sweep, root):
     c = cmds(root)
     assert sweep([FakeProc(40, 1, c["train"]), FakeProc(41, 1, ""), FakeProc(42, 1, "/usr/bin/some-daemon")]) == []
+
+
+def test_command_lines_of_unrelated_programs_are_not_read(sweep):
+    # reading all of them is what took 17 s on Windows
+    class Slow(FakeProc):
+        def cmdline(self):
+            raise AssertionError("read an unrelated program's command line")
+
+    assert sweep([Slow(50, 1, "/usr/bin/some-daemon")]) == []

@@ -473,6 +473,7 @@ async def list_components(category: str | None = None):
     Args:
         category: Optional category filter (dbt, fivetran, sling, dlt)
     """
+    await asyncio.to_thread(component_registry.initialize)
     if category:
         components = component_registry.get_components_by_category(category)
     else:
@@ -492,6 +493,7 @@ async def get_component(component_type: str, project_id: str | None = None):
         component_type: Component type (e.g., dagster_dbt.DbtProjectComponent)
         project_id: Optional project ID to check for installed community components
     """
+    await asyncio.to_thread(component_registry.initialize)
     # First check built-in component registry
     component = component_registry.get_component(component_type)
 

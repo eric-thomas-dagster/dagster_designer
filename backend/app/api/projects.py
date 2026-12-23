@@ -7,6 +7,7 @@ import asyncio
 import os
 import subprocess
 from ..core.console_isolation import isolated_console_kwargs
+from ..core.project_files import SKIP_DIRS, find_defs_dir, find_files
 from pathlib import Path
 from typing import Any, Literal
 
@@ -2170,14 +2171,6 @@ def _asset_key_of_instance(instance_dir: Path, fallback: str) -> str:
         return fallback
 
 
-def _find_instance_dir(project_dir: Path, component_id: str) -> Path | None:
-    skip_parts = {'.venv', 'venv', 'node_modules', '.git', '__pycache__', '.local_defs_state'}
-    for candidate in project_dir.rglob(f"defs/{component_id}"):
-        if candidate.is_dir() and not any(part in skip_parts for part in candidate.parts):
-            return candidate
-    return None
-
-
 class ResolveMissingAssetsRequest(BaseModel):
     dry_run: bool = False
 
@@ -2257,7 +2250,7 @@ async def get_asset_references(project_id: str, component_id: str):
     if not project:
         raise HTTPException(status_code=404, detail="Project not found")
     project_dir = project_service._get_project_dir(project)
-    inst = _find_instance_dir(project_dir, component_id)
+    inst = find_defs_dir(project_dir, component_id)
     if inst is None:
         return {"asset_key": component_id, "references": []}
     key = _asset_key_of_instance(inst, component_id)
@@ -2271,17 +2264,6 @@ async def get_asset_references(project_id: str, component_id: str):
             for r in refs
         ],
     }
-
-
-def _find_instance_dir(project_dir: Path, component_id: str) -> Path | None:
-    """The project's defs/<component_id> folder. Skips .venv and friends before descending: an rglob walked all of the
-    environment (thousands of folders, seconds per delete) and only then ignored it."""
-    skip = {'.venv', 'venv', 'node_modules', '.git', '__pycache__'}
-    for root, dirs, _files in os.walk(project_dir):
-        dirs[:] = [d for d in dirs if d not in skip]
-        if os.path.basename(root) == "defs" and (Path(root) / component_id).is_dir():
-            return Path(root) / component_id
-    return None
 
 
 @router.delete("/{project_id}/component-instances/{component_id}", response_model=Project)
@@ -2321,7 +2303,7 @@ async def delete_component_instance(project_id: str, component_id: str, cascade:
     # whose defs.yaml was sitting right there on disk the whole time.
     # Search for the actual defs/<component_id> folder instead of guessing
     # its parent package name.
-    component_instance_dir = await asyncio.to_thread(_find_instance_dir, project_dir, component_id)
+    component_instance_dir = await asyncio.to_thread(find_defs_dir, project_dir, component_id)
 
     # NOTE: don't 404 if the on-disk folder is missing. The `components`
     # list in the project JSON is the authoritative record of what
@@ -4113,12 +4095,8 @@ async def get_community_component_config(project_id: str, component_id: str):
     # is the project's own folder name, not the src/ package name, and using
     # it here built a path that never matched the real defs/ folder for any
     # project where those two differ (routinely true for imported projects).
-    skip_parts = {'.venv', 'venv', 'node_modules', '.git', '__pycache__'}
-    defs_yaml_path = None
-    for candidate in project_dir.rglob(f"defs/{component_id}/defs.yaml"):
-        if not any(part in skip_parts for part in candidate.parts):
-            defs_yaml_path = candidate
-            break
+    instance_dir = await asyncio.to_thread(find_defs_dir, project_dir, component_id)
+    defs_yaml_path = instance_dir / "defs.yaml" if instance_dir else None
 
     if not defs_yaml_path or not defs_yaml_path.exists():
         raise HTTPException(
@@ -5408,11 +5386,7 @@ def _find_dbt_projects(project_root: Path) -> list[DbtProjectSummary]:
         return out
     # `.local_defs_state` holds Dagster's STAGED COPY of each dbt project (state-backed component) -- listing it
     # showed every dbt project twice once its component had built.
-    skip_parts = {'.venv', 'venv', 'node_modules', '.git', 'target', 'dbt_packages', '__pycache__',
-                  '.local_defs_state', '.designer_dagster_home'}
-    for p in project_root.rglob('dbt_project.yml'):
-        if any(part in skip_parts for part in p.parts):
-            continue
+    for p in find_files(project_root, 'dbt_project.yml', SKIP_DIRS | {'target', 'dbt_packages'}):
         try:
             parsed = _yaml.safe_load(p.read_text()) or {}
         except Exception:
@@ -5450,10 +5424,7 @@ def _find_remote_git_dbt_projects(project_root: Path) -> list[DbtProjectSummary]
     out: list[DbtProjectSummary] = []
     if not project_root.exists():
         return out
-    skip_parts = {'.venv', 'venv', 'node_modules', '.git', 'target', 'dbt_packages', '__pycache__'}
-    for p in project_root.rglob('defs.yaml'):
-        if any(part in skip_parts for part in p.parts):
-            continue
+    for p in find_files(project_root, 'defs.yaml', SKIP_DIRS | {'target', 'dbt_packages'}):
         try:
             parsed = _yaml.safe_load(p.read_text()) or {}
         except Exception:

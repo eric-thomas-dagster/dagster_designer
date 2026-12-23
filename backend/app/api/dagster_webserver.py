@@ -54,6 +54,19 @@ def find_available_port(start_port: int = 3000, max_attempts: int = 10) -> int:
     raise RuntimeError(f"No available port found in range {start_port}-{start_port + max_attempts}")
 
 
+def _candidate_processes():
+    """Processes that could belong to a dev server. A command line is slow to read on Windows (17 s for all ~400
+    processes when cold) and a name is not, so only these get the full look."""
+    for proc in psutil.process_iter(['pid', 'name']):
+        name = (proc.info.get('name') or '').lower()
+        if not name or any(part in name for part in ('python', 'uv', 'dg', 'dagster')):
+            yield proc
+
+
+def _cmdline(proc: psutil.Process) -> str:
+    return ' '.join(proc.cmdline() or [])
+
+
 def check_dagster_webserver(port: int | None = None, project_path: Path | None = None) -> tuple[bool, int | None, int | None]:
     """Check if Dagster webserver is running.
 
@@ -73,7 +86,7 @@ def check_dagster_webserver(port: int | None = None, project_path: Path | None =
     # by orphans from earlier sessions -- would be invisible to this check,
     # defeating the dedup it exists to provide and letting a duplicate get
     # spawned right on top of it.
-    for proc in psutil.process_iter(['pid', 'name', 'cmdline']):
+    for proc in _candidate_processes():
         try:
             # Check all network connections for this process
             for conn in proc.net_connections():
@@ -81,9 +94,8 @@ def check_dagster_webserver(port: int | None = None, project_path: Path | None =
                     found_port = conn.laddr.port
                     if port is None or port == found_port:
                         # Verify it's a Dagster-related process by checking parent or self
-                        cmdline = proc.info.get('cmdline')
-                        if cmdline:
-                            cmdline_str = ' '.join(cmdline)
+                        cmdline_str = _cmdline(proc)
+                        if cmdline_str:
                             # Check if this or parent is a dagster process
                             if any(pattern in cmdline_str for pattern in ['dagster', 'dg dev']):
                                 # If project_path is specified, verify it matches
@@ -281,10 +293,9 @@ def find_all_designer_dev_servers() -> list[tuple[int, int, str]]:
     """
     projects_root = str(settings.projects_dir.resolve())
     roots: list[psutil.Process] = []
-    for proc in psutil.process_iter(['pid', 'cmdline']):
+    for proc in _candidate_processes():
         try:
-            cmdline = proc.info.get('cmdline') or []
-            cmdline_str = ' '.join(cmdline)
+            cmdline_str = _cmdline(proc)
             if not any(pattern in cmdline_str for pattern in ['dg dev', 'dagster dev']):
                 continue
             if not proc.cwd().startswith(projects_root):
@@ -321,15 +332,15 @@ def find_all_designer_dev_servers() -> list[tuple[int, int, str]]:
     # still sending heartbeats... multiple daemon processes" -- and backfills/schedules/sensors
     # on that instance fail or never run. Only ppid==1 processes count, so a live one-shot
     # `dg list defs` (whose transient code server has a live parent) is never touched.
-    for proc in psutil.process_iter(['pid', 'ppid', 'cmdline']):
+    for proc in _candidate_processes():
         try:
-            if proc.info['pid'] in seen_pids or proc.info.get('ppid') != 1:
+            if proc.pid in seen_pids or proc.ppid() != 1:
                 continue
-            cmdline_str = ' '.join(proc.info.get('cmdline') or [])
+            cmdline_str = _cmdline(proc)
             if not _is_dev_server_child_cmdline(cmdline_str) or projects_root not in cmdline_str:
                 continue
-            found.append((proc.info['pid'], 0, projects_root))
-            seen_pids.add(proc.info['pid'])
+            found.append((proc.pid, 0, projects_root))
+            seen_pids.add(proc.pid)
         except (psutil.NoSuchProcess, psutil.AccessDenied, psutil.ZombieProcess):
             continue
     return found
