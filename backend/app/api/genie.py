@@ -94,7 +94,9 @@ async def ai_providers_status(refresh: bool = False) -> AiProvidersStatus:
     frontend uses this to hide models the user can't reach and to show
     setup instructions when nothing's configured. `refresh` re-checks the Claude Code sign-in instead of using the
     last minute's answer (the AI bar's "Check again" after someone signs in)."""
-    return _providers_status(refresh)
+    import asyncio
+
+    return await asyncio.to_thread(_providers_status, refresh)  # runs the Claude Code CLI: seconds when cold
 
 
 class SetAiKeysRequest(BaseModel):

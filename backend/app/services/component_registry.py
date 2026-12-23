@@ -1,14 +1,50 @@
 """Component registry service for discovering and introspecting Dagster components."""
 
+import hashlib
 import importlib
 import inspect
+import json
 import os
 import pkgutil
 import sys
+import threading
+from pathlib import Path
 from typing import Any, Optional, Dict, List
 from pydantic import BaseModel
 
 from ..models.component import ComponentSchema
+
+
+def _cache_path() -> Path:
+    """What discovery finds depends only on the installed dagster packages and this file, so its result is kept on disk
+    under a name made from both; an upgrade gets a new name and a fresh discovery."""
+    from importlib.metadata import distributions
+
+    from ..core.config import settings
+
+    names = {f"{d.metadata['Name']}=={d.version}" for d in distributions() if (d.metadata["Name"] or "").lower().startswith("dagster")}
+    key = "\n".join([sys.version, *sorted(names)]).encode("utf-8") + Path(__file__).read_bytes()
+    return settings.data_dir / "cache" / f"component_registry_{hashlib.sha256(key).hexdigest()[:16]}.json"
+
+
+def _read_cache(path: Path) -> dict[str, ComponentSchema] | None:
+    try:
+        raw = json.loads(path.read_text(encoding="utf-8"))
+        return {k: ComponentSchema(**v) for k, v in raw.items()} or None
+    except Exception:  # noqa: BLE001 -- missing, half-written or from another version: discover again
+        return None
+
+
+def _write_cache(path: Path, components: dict[str, ComponentSchema]) -> None:
+    try:
+        path.parent.mkdir(parents=True, exist_ok=True)
+        for old in path.parent.glob("component_registry_*.json"):
+            old.unlink(missing_ok=True)
+        tmp = path.with_suffix(".tmp")
+        tmp.write_text(json.dumps({k: c.model_dump(mode="json") for k, c in components.items()}), encoding="utf-8")
+        tmp.replace(path)
+    except Exception as e:  # noqa: BLE001 -- only a cache
+        print(f"[component_registry] couldn't save the component list: {e}", flush=True)
 
 
 class ComponentRegistry:
@@ -37,11 +73,24 @@ class ComponentRegistry:
     def __init__(self):
         self._components: dict[str, ComponentSchema] = {}
         self._initialized = False
+        self._lock = threading.Lock()
 
     def initialize(self):
-        """Discover and register all available Dagster components."""
-        if self._initialized:
-            return
+        """Discover and register all available Dagster components. Slow the first time (it imports every dagster
+        integration, ~28 s on a cold Windows disk): call it off the event loop."""
+        with self._lock:
+            if self._initialized:
+                return
+            path = _cache_path()
+            cached = _read_cache(path)
+            if cached is not None:
+                self._components = cached
+                self._initialized = True
+                return
+            self._discover()
+            _write_cache(path, self._components)
+
+    def _discover(self):
 
         # Try to use Dagster's built-in component registry
         try:

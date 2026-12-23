@@ -109,11 +109,10 @@ def ensure_env_var(project_dir: Path, url: str, preferred: str = DEFAULT_ENV_VAR
 # ---------------------------------------------------------------------------
 
 def _find_profiles_yml(project_dir: Path) -> Path | None:
-    skip = {".venv", "node_modules", "__pycache__", ".dbt", "target", "dbt_packages"}
-    for p in sorted(project_dir.rglob("profiles.yml"), key=lambda q: len(q.parts)):
-        if not any(part in skip for part in p.relative_to(project_dir).parts):
-            return p
-    return None
+    from ..core.project_files import SKIP_DIRS, find_files
+
+    found = find_files(project_dir, "profiles.yml", SKIP_DIRS | {".dbt", "target", "dbt_packages"})
+    return min(found, key=lambda q: len(q.parts), default=None)
 
 
 def dbt_profile_target(project_dir: Path) -> dict[str, Any] | None:

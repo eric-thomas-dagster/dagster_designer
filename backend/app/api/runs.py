@@ -172,7 +172,8 @@ class RunsListResponse(BaseModel):
     error: str | None = None     # populated on non-fatal issues (e.g. local dev not running)
 
 
-LOCAL_GRAPHQL_URL_TEMPLATE = "http://localhost:{port}/graphql"
+# Not "localhost": Windows tries IPv6 first, dg dev isn't there, and every call spends 2 s finding out.
+LOCAL_GRAPHQL_URL_TEMPLATE = "http://127.0.0.1:{port}/graphql"
 
 
 def _build_filter(
