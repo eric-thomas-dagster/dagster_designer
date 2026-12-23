@@ -13,7 +13,7 @@ import { lazyComponent } from '../lib/lazyComponent';
 const DataPreviewModal = lazyComponent(() => import('./DataPreviewModal'), 'DataPreviewModal');
 import { notify, confirmDialog } from './Notifications';
 import { downstreamAssetLabels, summarizeNames } from '@/lib/dependents';
-import { assetsApi, projectsApi, primitivesApi, partitionsApi, templatesApi, API_BASE, type BackfillRequest } from '@/services/api';
+import { assetsApi, projectsApi, primitivesApi, partitionsApi, API_BASE, type BackfillRequest } from '@/services/api';
 import type { ComponentInstance } from '@/types';
 import { InlineAttributesForm, MAX_INLINE_SETTINGS, inlineSettingCount } from './InlineAttributesForm';
 import { pickSpecializedSidebar } from './SpecializedSidebar';
@@ -194,16 +194,6 @@ export function PropertyPanel({ nodeId, onConfigureComponent, onOpenFile, onNewP
     }
   };
 
-  // Fetch installed templates for this project
-  const { data: installedTemplates } = useQuery({
-    queryKey: ['installed-templates', currentProject?.id],
-    queryFn: async () => {
-      if (!currentProject?.id) return { components: [] };
-      return templatesApi.getInstalled(currentProject.id);
-    },
-    enabled: !!currentProject?.id,
-    staleTime: 30000, // Refetch after 30 seconds
-  });
 
   // NOTE: do NOT early-return here. There's a "!node" early return further
   // down, but it's after ALL hooks. Returning here would skip the useState /
@@ -2199,11 +2189,6 @@ export function PropertyPanel({ nodeId, onConfigureComponent, onOpenFile, onNewP
             projectId={currentProject.id}
             assetKey={assetKey}
             assetName={node.data.label || node.id}
-            hasTransformerComponent={installedTemplates?.components?.some(c =>
-              c.id === 'dataframe_transformer' ||
-              c.component_type?.includes('dataframe_transformer') ||
-              c.component_type?.includes('DataFrameTransformerComponent')
-            ) || false}
             onTransformerCreated={(updatedProject) => {
               // Use the updated project data from the API response
               // This avoids a race condition from reloading the project
