@@ -5,8 +5,6 @@ never has to touch env vars. Env vars still work as a fallback for
 scripted setups (e.g. someone else's dev box) but the UI-saved config
 always wins.
 """
-from __future__ import annotations
-
 import json
 import os
 import threading
@@ -46,6 +44,14 @@ class RepoMapping(BaseModel):
 class PromotionConfig(BaseModel):
     github_token: str = ""
     mappings: list[RepoMapping] = Field(default_factory=list)
+    # How the token got here: "pasted", "github_app" / "oauth_app" (Sign in with GitHub, device flow) or "gh_cli".
+    github_token_source: str = ""
+    github_login: str = ""
+    # GitHub App sign-ins expire (8h) and come with a refresh token (6 months); renewed in get_github_token().
+    github_refresh_token: str = ""
+    github_token_expires_at: float = 0
+    # Client ID of the GitHub App (or OAuth App) used for "Sign in with GitHub". Public, not a secret.
+    github_client_id: str = ""
 
 
 # Hardcoded fallback so a fresh Designer install still works against
@@ -68,7 +74,7 @@ def load() -> PromotionConfig:
         if not CONFIG_PATH.exists():
             return PromotionConfig()
         try:
-            return PromotionConfig(**json.loads(CONFIG_PATH.read_text()))
+            return PromotionConfig(**json.loads(CONFIG_PATH.read_text(encoding="utf-8")))
         except Exception as e:
             # Silently falling back to an empty config here used to mean
             # a corrupt file (a truncated write from a crash mid-save) read
@@ -92,16 +98,40 @@ def save(config: PromotionConfig) -> None:
     # unparseable config behind (see load()'s corruption handling above).
     with _lock:
         tmp_path = CONFIG_PATH.with_suffix(".tmp")
-        tmp_path.write_text(json.dumps(config.model_dump(), indent=2))
+        tmp_path.write_text(json.dumps(config.model_dump(), indent=2), encoding="utf-8")
         os.replace(tmp_path, CONFIG_PATH)
 
 
 def get_github_token() -> str:
-    """Resolve the token: UI config > env var. Empty string if neither set."""
+    """Resolve the token: UI config > env var. Empty string if neither set.
+
+    A "Sign in with GitHub" token from a GitHub App expires after 8 hours; it's renewed here, a few minutes early,
+    with its refresh token (no client secret needed for device-flow tokens)."""
     cfg = load()
     if cfg.github_token:
+        if cfg.github_refresh_token and cfg.github_token_expires_at and time.time() > cfg.github_token_expires_at - 300:
+            try:
+                from . import github_auth_service
+                renewed = github_auth_service.refresh_saved_token()
+                if renewed:
+                    return renewed
+            except Exception as e:
+                print(f"[promotion_config] GitHub token refresh failed: {e}")
         return cfg.github_token
     return os.getenv("DAGSTER_DESIGNER_GITHUB_TOKEN", "").strip()
+
+
+# Client ID of Designer's own GitHub App, used by "Sign in with GitHub". Public (it's in every sign-in URL);
+# empty until the app is registered. DAGSTER_DESIGNER_GITHUB_CLIENT_ID or the saved setting override it.
+BUILTIN_GITHUB_CLIENT_ID = ""
+
+
+def github_client_id() -> str:
+    return (
+        os.getenv("DAGSTER_DESIGNER_GITHUB_CLIENT_ID", "").strip()
+        or load().github_client_id.strip()
+        or BUILTIN_GITHUB_CLIENT_ID
+    )
 
 
 def find_mapping(org: str, location: str) -> Optional[RepoMapping]:
@@ -153,6 +183,9 @@ def masked_config() -> dict:
     return {
         "github_token_preview": masked,
         "github_token_present": bool(tok or os.getenv("DAGSTER_DESIGNER_GITHUB_TOKEN")),
+        "github_token_source": cfg.github_token_source or ("pasted" if tok else ""),
+        "github_login": cfg.github_login,
+        "github_client_id": cfg.github_client_id,
         "mappings": [m.model_dump() for m in cfg.mappings],
         "defaults": [m.model_dump() for m in _HARDCODED_DEFAULTS],
     }

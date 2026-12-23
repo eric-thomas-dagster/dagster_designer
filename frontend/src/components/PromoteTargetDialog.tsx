@@ -2,6 +2,7 @@ import { useEffect, useState } from 'react';
 import * as Dialog from '@radix-ui/react-dialog';
 import { GitPullRequest, Loader2, Search, X } from 'lucide-react';
 import { promotionApi, type RepoMapping } from '@/services/api';
+import { GitHubSignIn } from './GitHubSignIn';
 
 /**
  * Shown when Promote has nowhere to send the pull request yet: asks for the GitHub repo, branch and folder for
@@ -113,24 +114,31 @@ export function PromoteTargetDialog({ open, onOpenChange, org, location, hasToke
               after that, {purpose === 'promote' ? 'Promote opens the pull request' : 'Local starts the preview'} straight away.
             </Dialog.Description>
 
-            {!tokenSaved && (
-              <label className="block">
-                <span className="text-xs font-medium text-gray-700">GitHub token</span>
-                <input
-                  type="password"
-                  value={token}
-                  onChange={(e) => setToken(e.target.value)}
-                  autoComplete="off"
-                  placeholder="github_pat_…"
-                  className="mt-1 w-full px-2 py-1.5 font-mono text-[13px] border border-gray-300 rounded-md"
-                />
-                <span className="mt-1 block text-[11px] text-gray-500">
-                  Designer uses it to read the repo and open pull requests. Give it <em>Contents</em> and <em>Pull requests</em> write access to the repo.{' '}
-                  <a href="https://github.com/settings/personal-access-tokens/new" target="_blank" rel="noreferrer" className="text-primary underline">Create one on GitHub</a>.
-                  It's saved on this computer only.
-                </span>
-              </label>
-            )}
+            <div>
+              <span className="text-xs font-medium text-gray-700 block mb-1">GitHub account</span>
+              <GitHubSignIn
+                compact
+                onChange={(st) => { setTokenSaved(st.signed_in); if (st.signed_in) setToken(''); }}
+                renderPasteField={() => (
+                  <label className="block">
+                    <input
+                      type="password"
+                      value={token}
+                      onChange={(e) => setToken(e.target.value)}
+                      autoComplete="off"
+                      placeholder="github_pat_…"
+                      aria-label="GitHub token"
+                      className="w-full px-2 py-1.5 font-mono text-[13px] border border-gray-300 rounded-md"
+                    />
+                    <span className="mt-1 block text-[11px] text-gray-500">
+                      Give it <em>Contents</em> and <em>Pull requests</em> write access to the repo.{' '}
+                      <a href="https://github.com/settings/personal-access-tokens/new" target="_blank" rel="noreferrer" className="text-primary underline">Create one on GitHub</a>.
+                      Saved on this computer only.
+                    </span>
+                  </label>
+                )}
+              />
+            </div>
 
             <label className="block">
               <span className="text-xs font-medium text-gray-700">Repository</span>
