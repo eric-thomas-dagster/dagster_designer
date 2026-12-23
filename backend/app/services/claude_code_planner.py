@@ -13,6 +13,7 @@ from __future__ import annotations
 
 import asyncio
 import json
+import re
 import os
 import shutil
 import tempfile
@@ -298,6 +299,28 @@ def _parse_output(stdout: str) -> dict[str, Any]:
     raise GenieError("Claude Code returned nothing Designer could read. Try again, or pick another model.")
 
 
+def _norm(name: str) -> str:
+    return re.sub(r"[^a-z0-9]", "", name.lower())
+
+
+def resolve_component_id(cid: str, components_by_id: dict[str, dict[str, Any]]) -> str:
+    """The catalog id for what the model wrote. It sometimes gives the Python class or its import path
+    ("dagster_community_components.PolarsPipelineComponent") instead of the id ("polars_pipeline"); that pick used to
+    be dropped, leaving "Total revenue by region" with an empty plan."""
+    if cid in components_by_id or not cid:
+        return cid
+    for comp_id, entry in components_by_id.items():
+        if entry.get("component_type") == cid:
+            return comp_id
+    short = _norm(cid.rsplit(".", 1)[-1])
+    stripped = short[: -len("component")] if short.endswith("component") else short
+    for comp_id, entry in components_by_id.items():
+        ctype = str(entry.get("component_type") or "")
+        if _norm(ctype.rsplit(".", 1)[-1]) == short or _norm(comp_id) in (short, stripped):
+            return comp_id
+    return cid
+
+
 def to_plan(data: dict[str, Any], task: str, components_by_id: dict[str, dict[str, Any]], model_label: str) -> GeniePlan:
     """Turn Claude Code's structured result into a GeniePlan, dropping anything that isn't a real component."""
     if data.get("is_error"):
@@ -315,7 +338,7 @@ def to_plan(data: dict[str, Any], task: str, components_by_id: dict[str, dict[st
     notes: list[str] = []
     picks: list[GeniePick] = []
     for raw in out.get("picks") or []:
-        cid = str(raw.get("component_id") or "")
+        cid = resolve_component_id(str(raw.get("component_id") or ""), components_by_id)
         action = raw.get("action") or "add"
         if action == "add" and cid not in components_by_id:
             notes.append(f"⚠︎ Dropped a pick: '{cid}' is not a component in the catalog.")
