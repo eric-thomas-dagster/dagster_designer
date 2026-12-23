@@ -98,7 +98,7 @@ function hasFriendlyForm(op: PipelineOp): boolean {
   const name = String(op.op).toLowerCase();
   if (name === 'rename') return !op.name_expression;
   if (name === 'with_columns') return !op.bulk_python_expressions;
-  return ['sort', 'unique', 'drop_nulls', 'select', 'drop', 'head', 'limit', 'tail', 'sample', 'fill_null', 'filter', 'cast', 'group_by'].includes(name);
+  return ['sort', 'unique', 'drop_nulls', 'select', 'drop', 'head', 'limit', 'tail', 'sample', 'text_case', 'fill_null', 'filter', 'cast', 'group_by'].includes(name);
 }
 
 function FriendlyForm({ draft, set, columns }: FormProps) {
@@ -200,6 +200,23 @@ function FriendlyForm({ draft, set, columns }: FormProps) {
         </>
       );
     }
+    case 'text_case':
+      return (
+        <>
+          <div>
+            <span className={labelCls}>Columns</span>
+            <ColumnPick columns={columns} value={asList(draft.columns)} onChange={(c) => set({ columns: c })} />
+          </div>
+          <div>
+            <span className={labelCls}>Make the text</span>
+            <Segmented value={String(draft.case ?? 'title')} onChange={(v) => set({ case: v })} options={[
+              { value: 'title', label: 'Title Case' }, { value: 'sentence', label: 'Sentence case' },
+              { value: 'upper', label: 'UPPERCASE' }, { value: 'lower', label: 'lowercase' },
+            ]} />
+            <p className={helpCls}>Title Case capitalizes every word ("Sam Moore"); Sentence case only the first letter ("Sam moore").</p>
+          </div>
+        </>
+      );
     case 'fill_null':
       return (
         <div>

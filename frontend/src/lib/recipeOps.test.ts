@@ -187,4 +187,15 @@ describe('warehouse ops', () => {
     expect(describeOp({ op: 'top_n', sort_by: 'revenue', n: 5 })).toMatchObject({ label: 'Top 5', detail: 'by revenue' });
     expect(describeOp({ op: 'lookup', right: 'dim.customers' })).toMatchObject({ label: 'Look up', detail: 'in dim.customers' });
   });
+
+  it('turns Sentence case into code for every engine, and labels text_case ops', () => {
+    const steps = { ...empty, stringOperations: [{ column: 'name', operation: 'sentence' }] };
+    expect(JSON.stringify(recipeToPipelineOps(steps, 'polars').operations)).toContain('str.slice(1).str.to_lowercase()');
+    expect(JSON.stringify(recipeToPipelineOps(steps, 'pandas').operations)).toContain('.str[1:].str.lower()');
+    const wh = recipeToWarehouseOps({ ...steps, allColumns: ['name', 'n'], selectedColumns: ['name', 'n'] }, 'duckdb');
+    expect(wh.unsupportedSteps).toEqual([]);
+    expect(JSON.stringify(wh.operations)).toContain('LOWER(SUBSTR(');
+    expect(describeOp({ op: 'text_case', columns: ['name'], case: 'sentence' })).toMatchObject({ label: 'Sentence case', detail: 'name' });
+    expect(isEditableOp({ op: 'text_case', columns: ['name'], case: 'upper' }, 'polars')).toBe(true);
+  });
 });
