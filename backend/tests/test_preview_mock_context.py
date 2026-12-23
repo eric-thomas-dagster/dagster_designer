@@ -30,3 +30,26 @@ def test_unknown_has_probe_is_false_but_other_attrs_still_raise():
     except AttributeError:
         return
     raise AssertionError("expected AttributeError")
+
+
+def _mod():
+    spec = importlib.util.spec_from_file_location("preview_asset_under_test", SCRIPT)
+    mod = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(mod)
+    return mod
+
+
+def test_polars_results_preview_like_pandas():
+    import pytest
+    pl = pytest.importorskip("polars")
+    pd = pytest.importorskip("pandas")
+    mod = _mod()
+    df = pl.DataFrame({"id": [1, 2, 3], "region": ["West", "East", None]})
+    for value in (df, df.lazy()):
+        head, rows, dtypes = mod.polars_result_for_preview(value, 2)
+        assert isinstance(head, pd.DataFrame)
+        assert list(head.columns) == ["id", "region"] and len(head) == 2
+        assert rows == 3
+        assert dtypes == {"id": "Int64", "region": "String"}
+    plain = pd.DataFrame({"a": [1]})
+    assert mod.polars_result_for_preview(plain, 5) == (plain, None, None)
