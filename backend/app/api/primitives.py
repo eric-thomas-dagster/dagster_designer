@@ -1319,11 +1319,12 @@ async def list_all_definitions(project_id: str):
                 "sensors": yaml_data.get("sensors", []),
                 "asset_checks": [],
                 "validation_error": "Project virtual environment not found",
-                "using_fallback": True
+                "using_fallback": True,
+                # Not a failure: the project's Python environment is still being created (a new project, or a step
+                # being added). The UI must not say "validation failed" for this, and it isn't cached, so the next
+                # check sees the real answer as soon as the install finishes.
+                "not_ready": True,
             }
-
-            # Cache the fallback results
-            _definitions_cache[project_id] = (time.time(), result_data)
             return result_data
 
         # Use the asset introspection service's async method with locking
