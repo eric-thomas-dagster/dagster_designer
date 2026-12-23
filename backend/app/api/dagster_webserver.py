@@ -482,7 +482,7 @@ async def get_dagster_ui_status(project_id: str) -> DagsterUIStatus:
     if not project_path.exists():
         raise HTTPException(status_code=404, detail=f"Project directory not found")
 
-    is_running, pid, port_found = check_dagster_webserver(project_path=project_path)
+    is_running, pid, port_found = await asyncio.to_thread(check_dagster_webserver, project_path=project_path)
 
     if is_running and port_found:
         # Cache it for next time
@@ -564,7 +564,7 @@ async def start_dagster_ui(project_id: str):
             raise HTTPException(status_code=404, detail=f"Project directory not found")
 
         # Check if already running for this specific project
-        is_running, pid, port_found = check_dagster_webserver(project_path=project_path)
+        is_running, pid, port_found = await asyncio.to_thread(check_dagster_webserver, project_path=project_path)
         if is_running and port_found:
             return {
                 "message": "Dagster UI is already running",
@@ -590,7 +590,7 @@ async def start_dagster_ui(project_id: str):
 
         # Find an available port
         try:
-            port = find_available_port(start_port=3000)
+            port = await asyncio.to_thread(find_available_port, start_port=3000)
         except RuntimeError as e:
             raise HTTPException(status_code=500, detail=str(e))
 
@@ -733,7 +733,7 @@ async def stop_dagster_ui(project_id: str):
     if not project_path.exists():
         raise HTTPException(status_code=404, detail=f"Project directory not found")
 
-    is_running, pid, port_found = check_dagster_webserver(project_path=project_path)
+    is_running, pid, port_found = await asyncio.to_thread(check_dagster_webserver, project_path=project_path)
 
     if not is_running or pid is None:
         raise HTTPException(
