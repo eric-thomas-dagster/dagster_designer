@@ -35,6 +35,21 @@ export interface ApplyGeniePicksResult {
   rolledBack?: string;
 }
 
+/** Dropped fields worth telling the person about. buildAddItem adds asset_name / upstream_asset_keys to every step, and
+ * checks, alerts and schedules have no such fields: that's only news when the plan wrote the field itself, or when the
+ * step's own settings never mention the asset it depends on (the link really was lost). */
+export function reallyDropped(dropped: string[] | undefined, pick: GeniePickLike | undefined): string[] {
+  if (!dropped?.length || !pick) return dropped ?? [];
+  const config = pick.config ?? {};
+  const settings = JSON.stringify(config);
+  return dropped.filter((field) => {
+    if (field in config) return true;
+    if (field === 'asset_name') return false;
+    if (field === 'upstream_asset_keys') return (pick.upstream_asset_names ?? []).some((n) => !settings.includes(n));
+    return true;
+  });
+}
+
 /**
  * Applies a full Genie plan's picks (add/edit/remove) to a project:
  * installs each pick via the appropriate endpoint, waits for freshly
@@ -61,6 +76,7 @@ export async function applyGeniePicks(
   projectId: string,
   picks: GeniePickLike[],
   resolveComponentId: (assetName: string) => string | null,
+  onProgress?: (message: string) => void,
 ): Promise<ApplyGeniePicksResult> {
   let installed = 0;
   let failed = 0;
@@ -81,7 +97,7 @@ export async function applyGeniePicks(
       }
       try {
         const { projectsApi } = await import('@/services/api');
-        await projectsApi.deleteComponentInstance(projectId, componentId);
+        await projectsApi.deleteComponentInstance(projectId, componentId, { refresh: false }); // one reload below covers all
         return { ok: true };
       } catch (e) {
         console.warn(`[applyGeniePicks] Failed to remove ${pick.asset_name}:`, e);
@@ -164,6 +180,7 @@ export async function applyGeniePicks(
   const results: PromiseSettledResult<Awaited<ReturnType<typeof processPick>>>[] = [];
   const addPicks = picks.filter((p) => (p.action || 'add') === 'add');
   for (const pick of picks.filter((p) => (p.action || 'add') !== 'add')) {
+    onProgress?.(`${pick.action === 'remove' ? 'Removing' : 'Changing'} ${pick.asset_name}…`);
     try { results.push({ status: 'fulfilled', value: await processPick(pick) }); }
     catch (reason) { results.push({ status: 'rejected', reason }); }
   }
@@ -196,7 +213,7 @@ export async function applyGeniePicks(
   let refreshedProject: any = null;
   if (addItems.length > 0) {
     try {
-      const batch = await installBatch(projectId, addItems);
+      const batch = await installBatch(projectId, addItems, onProgress);
       if (batch.timings) dbg('[applyGeniePicks] install-batch timings (s):', batch.timings);
       if (batch.rolled_back) {
         return {
@@ -214,7 +231,8 @@ export async function applyGeniePicks(
         const name = r.instance_name || r.component_id;
         if (r.ok) {
           installed++;
-          if (r.dropped_attributes?.length) warnings.push(`${name}: dropped unrecognized field(s) ${r.dropped_attributes.join(', ')}`);
+          const lost = reallyDropped(r.dropped_attributes, addPicks.find((p) => p.asset_name === r.instance_name));
+          if (lost.length) warnings.push(`${name}: dropped unrecognized field(s) ${lost.join(', ')}`);
           if (r.warning) warnings.push(`${name}: ${r.warning}`);
         } else {
           failed++;
@@ -252,6 +270,7 @@ export async function applyGeniePicks(
       .map((p) => (p.config?.asset_name as string) || p.asset_name)
       .filter(Boolean),
   );
+  onProgress?.('Checking that everything works together…');
   let updatedProject: any = null;
   const MAX_RETRIES = 4;
   const RETRY_DELAY_MS = 1500;

@@ -24,6 +24,8 @@ async def fix_picks(plan: Any, existing_assets: list[dict[str, Any]], project_id
     """Fix the plan's picks in place (see the module docstring) and return the plan. Never raises."""
     try:
         await _fix_picks(plan, existing_assets, project_id)
+        _pandas_for_dashboards(plan)
+        await _hold_back_incomplete(plan, project_id)
     except Exception as e:
         print(f"[genie] plan fix-ups skipped: {e}")
     return plan
@@ -53,6 +55,10 @@ async def _fix_picks(plan: Any, existing_assets: list[dict[str, Any]], project_i
                 pick.asset_name = same_kind[0]
             else:
                 pick.action = action = "add"
+        if pick.component_type in NAMED_PIPELINES:
+            pick.config = _flat_ops(pick.config or {})
+        if pick.component_type == "enhanced_data_quality_checks":
+            pick.config = _checks_under_asset(pick.config or {}, list(pick.upstream_asset_names or []))
         if action == "add" and pick.component_type in NAMED_PIPELINES and not (pick.config or {}).get("asset_name"):
             pick.config = {**(pick.config or {}), "asset_name": pick.asset_name}
 
@@ -70,6 +76,101 @@ def _components(project_id: str | None) -> list[Any]:
     except Exception:
         return []
     return list(getattr(project, "components", None) or [])
+
+
+def _pandas_for_dashboards(plan: Any) -> None:
+    """html_dashboard up to library 0.10.273 can't read a polars table, which is what polars_pipeline hands on."""
+    fed = {u for p in plan.picks if p.component_type == "html_dashboard" for u in p.upstream_asset_names or []}
+    for p in plan.picks:
+        if (p.action or "add") == "add" and p.component_type == "polars_pipeline" and p.asset_name in fed:
+            p.config = {**(p.config or {}), "output_type": "pandas"}
+
+
+# Filled in by the app when the plan is applied, so never "missing".
+_APP_FILLED = {"asset_name", "upstream_asset_key", "upstream_asset_keys"}
+
+
+async def _hold_back_incomplete(plan: Any, project_id: str | None) -> None:
+    """Take out new steps that lack a required setting, and ask for it. One incomplete step (a Google Sheet without its
+    spreadsheet id) made the whole plan fail to load, and every other step was undone with it."""
+    from .genie_service import GenieClarifyingQuestion
+    from .planner_prompt_facts import load_schemas
+
+    adds = [p for p in plan.picks if (p.action or "add") == "add"]
+    if not adds:
+        return
+    by_id = {c["id"]: c for c in (await fetch_manifest()).get("components", []) if c.get("id")}
+    schemas = await load_schemas(list(dict.fromkeys(p.component_type for p in adds)), by_id, _project_dir(project_id))
+    missing: dict[str, list[tuple[str, str]]] = {}
+    for p in adds:
+        for name, spec in (schemas.get(p.component_type) or {}).items():
+            if (isinstance(spec, dict) and spec.get("required") is True and spec.get("default") is None
+                    and name not in _APP_FILLED and (p.config or {}).get(name) in (None, "")):
+                missing.setdefault(p.asset_name, []).append((name, str(spec.get("label") or name.replace("_", " "))))
+    if not missing:
+        return
+    held = set(missing)
+    while True:  # a step fed by a held-back one can't be added either
+        more = {p.asset_name for p in adds if p.asset_name not in held and held & set(p.upstream_asset_names or [])}
+        if not more:
+            break
+        held |= more
+    names = {p.asset_name: (p.display_name or p.component_type) for p in adds}
+    plan.picks = [p for p in plan.picks if not ((p.action or "add") == "add" and p.asset_name in held)]
+    wants = "; ".join(f"{names[a]} needs {', '.join(label for _, label in fields)}" for a, fields in missing.items())
+    plan.notes.append(f"Note: Left out for now: {', '.join(names[a] for a in names if a in held)}. {wants}.")
+    if not plan.clarifying_question:
+        plan.clarifying_question = GenieClarifyingQuestion(question=f"To add the rest: {wants}. What should I use?", options=None)
+
+
+def _project_dir(project_id: str | None) -> Path | None:
+    if not project_id:
+        return None
+    try:
+        from .project_service import project_service
+
+        project = project_service.get_project(project_id)
+        return project_service._get_project_dir(project).resolve() if project else None
+    except Exception:
+        return None
+
+
+def _flat_ops(config: dict[str, Any]) -> dict[str, Any]:
+    """[{sort: {by: [x]}}] -> [{op: sort, by: [x]}]: the library rejects a step without an `op` key."""
+    def flat(steps: Any) -> Any:
+        if not isinstance(steps, list):
+            return steps
+        out = []
+        for s in steps:
+            if isinstance(s, dict) and "op" not in s and len(s) == 1:
+                (name, fields), = s.items()
+                if isinstance(fields, dict):
+                    s = {"op": name, **fields}
+            out.append(s)
+        return out
+
+    new = dict(config)
+    if "operations" in new:
+        new["operations"] = flat(new["operations"])
+    if not new.get("steps") and isinstance(new.get("sinks"), list):
+        # The flat form's only step is called "_default"; plans name the asset, which loads and then fails when it runs.
+        new["sinks"] = [{**k, "from": "_default"} if isinstance(k, dict) else k for k in new["sinks"]]
+    if isinstance(new.get("steps"), list):
+        new["steps"] = [{**s, "operations": flat(s["operations"])} if isinstance(s, dict) and "operations" in s else s for s in new["steps"]]
+    return new
+
+
+def _checks_under_asset(config: dict[str, Any], targets: list[str]) -> dict[str, Any]:
+    """Move top-level `null_check: [...]` and friends under the asset they are for. Left at the top with no asset they
+    installed without error and checked nothing."""
+    loose = {k: v for k, v in config.items() if k.endswith("_check") and isinstance(v, list) and v}
+    named = [k for k in (config.get("assets") or {})] if isinstance(config.get("assets"), dict) else []
+    target = named[0] if len(named) == 1 else targets[0] if len(targets) == 1 and not named else None
+    if not loose or not target or config.get("asset_key") or config.get("asset_selection"):
+        return config
+    rest = {k: v for k, v in config.items() if k not in loose}
+    rest["assets"] = {target: {**((config.get("assets") or {}).get(target) or {}), **loose}}
+    return rest
 
 
 def _component_for(asset: dict[str, Any], comps: list[Any]) -> Any:

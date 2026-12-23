@@ -766,7 +766,9 @@ def _catalog_lines(
 # `with_columns` with `columns:` and `group_by` with `by:`, twice), and the run failed. Shared by the API planner's
 # SYSTEM_PROMPT and the Claude Code planner's RULES. Matches assets/transforms/polars_pipeline/README.md.
 POLARS_OPS_NOTE = (
-    "polars_pipeline operation fields (use these exact names): "
+    "polars_pipeline `operations` is a list of flat steps, each with an `op` key: "
+    "[{op: with_columns, expressions: {revenue: \"units * price\"}}, {op: sort, by: [revenue], descending: true}]. "
+    "Never nest the fields under the op's name. Trim text columns only, not numbers. Fields per op (exact names): "
     "filter {predicate: \"<SQL condition>\"}; "
     "with_columns {expressions: {new_col: \"<SQL expression>\"}}; "
     "select / drop {columns: [cols]}; "
@@ -774,6 +776,7 @@ POLARS_OPS_NOTE = (
     "cast {mapping: {col: <polars dtype>}}; "
     "group_by {group_by: [cols], aggregations: {out_col: {col: <col>, agg: sum|mean|min|max|count|median|first|last|nunique}}}; "
     "sort {by: [cols], descending?: bool}; "
+    "unique {subset?: [cols], keep?: first|last}; drop_nulls {subset?: [cols]}; "
     "sql {sql: \"SELECT ... FROM self\"}."
 )
 

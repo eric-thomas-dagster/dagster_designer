@@ -101,6 +101,7 @@ export function DagsterAIBar() {
     return () => { cancelled = true; window.removeEventListener('designer-ai-notes-changed', onChanged); };
   }, [currentProject?.id]);
   const [applying, setApplying] = useState(false);
+  const [applyStatus, setApplyStatus] = useState('');
   const [plan, setPlan] = useState<AIPlanResponse | null>(null);
   const [refinement, setRefinement] = useState('');
   // When Dagster AI can't do the task from the component catalog (no plan, or its change was undone because the project
@@ -338,11 +339,13 @@ export function DagsterAIBar() {
       if (!ok) return;
     }
     setApplying(true);
+    setApplyStatus('Getting ready…');
     try {
       const { installed, failed, warnings, errors, rolledBack } = await applyGeniePicks(
         currentProject.id,
         plan.picks,
         resolveComponentIdFromCurrentProject,
+        setApplyStatus,
       );
 
       // Refresh the palette + primitives lists so newly-installed community
@@ -495,6 +498,7 @@ export function DagsterAIBar() {
           </div>
 
           <div className="px-4 py-2 bg-white flex items-center justify-end gap-2">
+            {applying && <span role="status" className="mr-auto text-xs text-gray-600">{applyStatus}</span>}
             <button
               onClick={cancel}
               disabled={applying}

@@ -63,3 +63,39 @@ def test_peek_columns_reads_csv_header(tmp_path):
     cols, dtypes = fixes._peek_columns(f)
     assert cols == ["order_id", "units", "unit_price"] and dtypes["unit_price"] == "float64"
     assert fixes._local_source_file({"file_path": str(f)}) == f
+
+
+def test_step_missing_a_required_setting_is_held_back_and_asked_for(monkeypatch):
+    async def manifest():
+        return CATALOG
+
+    async def schemas(ids, by_id, project_dir):
+        return {"sheet": {"spreadsheet_id": {"type": "string", "required": True, "label": "Spreadsheet ID"},
+                          "asset_name": {"type": "string", "required": True}, "mode": {"required": True, "default": "append"}}}
+
+    from app.services import planner_prompt_facts
+    monkeypatch.setattr(fixes, "fetch_manifest", manifest)
+    monkeypatch.setattr(planner_prompt_facts, "load_schemas", schemas)
+    monkeypatch.setattr(fixes, "_components", lambda pid: [])
+    plan = SimpleNamespace(notes=[], clarifying_question=None, picks=[
+        _pick(asset_name="monthly", config={"asset_name": "monthly"}),
+        _pick(asset_name="to_sheet", component_type="sheet", display_name="Google Sheet", upstream_asset_names=["monthly"]),
+        _pick(asset_name="after_sheet", component_type="other", upstream_asset_names=["to_sheet"]),
+        _pick(asset_name="sheet_ok", component_type="sheet", config={"spreadsheet_id": "abc"}),
+    ])
+    asyncio.run(fixes.fix_picks(plan, EXISTING, None))
+    assert [p.asset_name for p in plan.picks] == ["monthly", "sheet_ok"]
+    assert "Google Sheet needs Spreadsheet ID" in plan.clarifying_question.question
+
+
+def test_sinks_of_a_flat_pipeline_point_at_its_only_step():
+    fixed = fixes._flat_ops({"operations": [], "sinks": [{"from": "monthly", "kind": "parquet", "path": "x.parquet"}]})
+    assert fixed["sinks"][0]["from"] == "_default"
+    stepped = {"steps": [{"id": "a", "operations": []}], "sinks": [{"from": "a"}]}
+    assert fixes._flat_ops(stepped)["sinks"] == [{"from": "a"}]
+
+
+def test_a_pipeline_feeding_a_dashboard_hands_on_pandas(monkeypatch):
+    picks = _run([_pick(asset_name="by_region"), _pick(asset_name="other"),
+                  _pick(asset_name="dash", component_type="html_dashboard", upstream_asset_names=["by_region"])], monkeypatch)
+    assert [p.config.get("output_type") for p in picks] == ["pandas", None, None]

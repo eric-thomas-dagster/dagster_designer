@@ -6,6 +6,7 @@ import asyncio
 import httpx
 import yaml
 import json
+import re
 import subprocess
 import os
 from pathlib import Path
@@ -2085,6 +2086,37 @@ class BatchInstallRequest(BaseModel):
     recalculate_layout: bool = False
 
 
+# What the running install is doing now, in plain words, by project id. The page polls it while "Add to graph" works.
+_install_progress: dict[str, str] = {}
+
+
+@router.get("/install-progress/{project_id}")
+async def install_progress(project_id: str) -> dict:
+    return {"message": _install_progress.get(project_id)}
+
+
+def _prerequisites_message(missing: list[str]) -> str:
+    names = [re.split(r"[\[<>=!~; ]", m, maxsplit=1)[0] for m in missing]
+    shown = ", ".join(names[:3]) + (f" and {len(names) - 3} more" if len(names) > 3 else "")
+    return f"Installing prerequisites: {shown}. Only needed the first time; it can take a few minutes…"
+
+
+async def _announce_prerequisites(project_id: str, project_dir: Path, component_ids: set[str]) -> None:
+    """Say what is being downloaded, checked alongside the install so it adds no time to it."""
+    from ..services.component_dependencies import missing_requirements, requirements_for_component
+
+    def check() -> list[str]:
+        wanted = [r for cid in sorted(component_ids) for r in requirements_for_component(project_dir, cid)]
+        return missing_requirements(project_dir, list(dict.fromkeys(wanted)))
+
+    try:
+        missing = await asyncio.to_thread(check)
+        if missing and project_id in _install_progress:
+            _install_progress[project_id] = _prerequisites_message(missing)
+    except Exception as e:
+        print(f"[Install Batch] couldn't list prerequisites: {e}")
+
+
 @router.post("/install-batch")
 async def install_components_batch(request: BatchInstallRequest):
     """Add several component instances, then validate and refresh the project with a single definitions load.
@@ -2095,7 +2127,11 @@ async def install_components_batch(request: BatchInstallRequest):
     confirmed failure removes the instances this call added again (`rolled_back`); an inconclusive one leaves them."""
     lock = _install_endpoint_locks.setdefault(request.project_id, asyncio.Lock())
     async with lock:
-        return await _install_batch_locked(request)
+        _install_progress[request.project_id] = "Getting ready…"
+        try:
+            return await _install_batch_locked(request)
+        finally:
+            _install_progress.pop(request.project_id, None)
 
 
 async def _install_batch_locked(request: BatchInstallRequest):
@@ -2208,7 +2244,11 @@ async def _install_batch_locked(request: BatchInstallRequest):
                                       encoding="utf-8", errors="replace", timeout=600)
 
             written: list[dict] = []
+            announce = None
             if planned:
+                _install_progress[request.project_id] = f"Adding {len(planned)} step{'s' if len(planned) != 1 else ''} to your project…"
+                announce = asyncio.create_task(
+                    _announce_prerequisites(request.project_id, project_dir, {p["component_id"] for p in planned}))
                 features = await asyncio.to_thread(_cli_add_features, project_dir)
                 _lap("cli_feature_check")
                 if "--from-plan" in features:
@@ -2300,6 +2340,8 @@ async def _install_batch_locked(request: BatchInstallRequest):
                     if dep_result.get("failed"):
                         warnings.append(f"couldn't install the packages the new components need ({dep_result['failed']})")
                 _lap("dependencies")
+            if announce:
+                announce.cancel()  # late news once the packages are in
 
         # Register the new instances on the project in ONE save (the Project Components sidebar lists them).
         if added_names:
@@ -2347,6 +2389,7 @@ async def _install_batch_locked(request: BatchInstallRequest):
     from .projects import refresh_project_assets, _validation_headline, _extract_failing_components
     from ..services.asset_introspection_service import invalidate_project_caches
     project = project_service.get_project(request.project_id) or project
+    _install_progress[request.project_id] = "Checking that everything works together…"
     try:
         updated = await refresh_project_assets(project, recalculate_layout=request.recalculate_layout)
         response["valid"] = True
