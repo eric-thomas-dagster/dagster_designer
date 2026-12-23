@@ -1,4 +1,4 @@
-import { useState, useEffect, useRef, lazy, Suspense } from 'react';
+import { useState, useEffect, useRef, useMemo, lazy, Suspense } from 'react';
 import * as Tabs from '@radix-ui/react-tabs';
 import * as DropdownMenu from '@radix-ui/react-dropdown-menu';
 import * as Tooltip from '@radix-ui/react-tooltip';
@@ -38,6 +38,8 @@ import { useDesignerLoc } from './hooks/useDesignerLoc';
 import type { ConfigureAuthoringPayload } from './components/AddComponentModal';
 import { useDrafts } from './hooks/useDrafts';
 import { NotificationHost, notify, confirmDialog, ExplainErrorButton } from './components/Notifications';
+import { QuickScheduleDialog, type QuickSchedulePlan } from './components/QuickScheduleDialog';
+import { SANDBOX_LOCATION, type PickableAsset } from './lib/quickSchedule';
 import { friendlyError } from '@/lib/friendlyError';
 import { SettingsHost, openSettings } from './components/SettingsDialog';
 import { HelpHost, HelpMenuButton } from './components/HelpHost';
@@ -541,6 +543,8 @@ function App() {
   };
   const [primitiveToOpen, setPrimitiveToOpen] = useState<{ category: string; name: string } | null>(null);
   const [addComponentOpen, setAddComponentOpen] = useState(false);
+  const [quickScheduleOpen, setQuickScheduleOpen] = useState(false);
+  const [sandboxAssetKeys, setSandboxAssetKeys] = useState<string[]>([]);
   const [addComponentProducesFilter, setAddComponentProducesFilter] = useState<any[] | undefined>(undefined);
   const [draftsPanelOpen, setDraftsPanelOpen] = useState(false);
   // Header-level "Deploy"/"Push to GitHub" — reported as hidden when
@@ -1535,6 +1539,84 @@ function App() {
   // nothing useful to show for a native job beyond "you can run it".
   const hasPipelines = !isCloudProject;
   const { drafts: allDrafts, refresh: refreshDrafts, refreshKey: draftsRefreshKey } = useDrafts(currentProject?.id ?? null);
+
+  // ---- "+ Add → Schedule": pick what and when; deployment assets become drafts (PR), sandbox assets go to the sandbox ----
+  useEffect(() => {
+    if (!quickScheduleOpen || !currentProject || !isCloudProject) return;
+    let alive = true;
+    import('./services/api').then(({ authoredApi }) =>
+      authoredApi.assets(currentProject.id, undefined, SANDBOX_LOCATION)
+        .then((r) => { if (alive) setSandboxAssetKeys(r.asset_keys ?? []); })
+        .catch(() => { if (alive) setSandboxAssetKeys([]); }));
+    return () => { alive = false; };
+  }, [quickScheduleOpen, currentProject?.id, isCloudProject]);
+
+  const schedulableAssets: PickableAsset[] = useMemo(() => {
+    const seen = new Set<string>();
+    const out: PickableAsset[] = [];
+    for (const n of (currentProject?.graph?.nodes ?? []) as any[]) {
+      const d = n.data ?? {};
+      const key: string | undefined = d.asset_key || d.label;
+      if (!key || d.is_materializable === false || d.is_external) continue;
+      const location: string = d.code_location || d.location_name || '';
+      if (!location || location === SANDBOX_LOCATION) continue;
+      const id = `${location}::${key}`;
+      if (seen.has(id)) continue;
+      seen.add(id);
+      out.push({ key, group: d.group_name || d.group || 'default', location });
+    }
+    for (const key of sandboxAssetKeys) out.push({ key, group: 'sandbox', location: SANDBOX_LOCATION });
+    return out.sort((a, b) => a.location.localeCompare(b.location) || a.group.localeCompare(b.group) || a.key.localeCompare(b.key));
+  }, [currentProject?.graph, sandboxAssetKeys]);
+
+  const createQuickSchedule = async (plan: QuickSchedulePlan) => {
+    if (!currentProject) return;
+    const { default: jsYaml } = await import('js-yaml');
+    const { authoredApi, designerLocApi, draftsApi } = await import('./services/api');
+    let draftsMade = 0;
+    for (const part of plan.parts) {
+      if (part.location === SANDBOX_LOCATION) {
+        // Use the sandbox's installed cron_schedule, installing it from Eric's component library the first time.
+        let componentType: string | null = null;
+        try {
+          const t = await authoredApi.componentTypes(currentProject.id, SANDBOX_LOCATION);
+          // Sandbox type names are full dotted paths, e.g. ds_<id>.components.cron_schedule.component.CronScheduleComponent.
+          const hit = t.types.find((x) => x.name.includes('cron_schedule') && x.name.endsWith('.CronScheduleComponent'));
+          if (hit) componentType = hit.name;
+        } catch { /* install below */ }
+        if (!componentType) {
+          notify.info('Adding the Cron Schedule component to your sandbox (about 30s)…');
+          componentType = (await designerLocApi.installCommunityComponent(currentProject.id, 'cron_schedule')).component_type;
+        }
+        if (!componentType) throw new Error('Could not add the Cron Schedule component to the sandbox.');
+        await designerLocApi.scaffoldComponent(currentProject.id, {
+          component_type: componentType,
+          attributes_yaml: jsYaml.dump({ type: componentType, attributes: part.attributes }, { lineWidth: 100 }),
+          component_id: part.attributes.schedule_name,
+        });
+        notify.success(`Schedule "${part.attributes.schedule_name}" added to your sandbox`);
+      } else {
+        // The PR step resolves this to the library's canonical type and sets up its installer in the repo.
+        const componentType = 'dagster_component_templates.cron_schedule';
+        await draftsApi.create(currentProject.id, {
+          location_name: part.location,
+          deployment_name: (currentProject as any).dagster_plus_deployment || null,
+          component_type: componentType,
+          attributes: jsYaml.dump({ type: componentType, attributes: part.attributes }, { lineWidth: 100 }),
+          component_id: part.attributes.schedule_name,
+        });
+        draftsMade += 1;
+      }
+    }
+    if (draftsMade > 0) {
+      notify.success(draftsMade === 1
+        ? 'Schedule saved as a draft. Open a pull request from the Drafts panel when it looks right.'
+        : `${draftsMade} schedule drafts saved. Open pull requests from the Drafts panel when they look right.`);
+      refreshDrafts();
+      setDraftsPanelOpen(true);
+    }
+    useProjectStore.getState().loadProject(currentProject.id);
+  };
   const navItems = [
     { value: 'assets', label: 'Assets', icon: Network },
     { value: 'ingestions', label: 'Ingestions', icon: Download },
@@ -1867,7 +1949,7 @@ function App() {
                         >
                           <QuickAddItem label="Any component" onSelect={() => { setAddComponentProducesFilter(undefined); setAddComponentOpen(true); }} />
                           <DropdownMenu.Separator className="h-px bg-gray-200 my-1" />
-                          <QuickAddItem label="Schedule" onSelect={() => { setAddComponentProducesFilter(['schedule']); setAddComponentOpen(true); }} />
+                          <QuickAddItem label="Schedule" onSelect={() => setQuickScheduleOpen(true)} />
                           <QuickAddItem label="Job" onSelect={() => { setAddComponentProducesFilter(['job']); setAddComponentOpen(true); }} />
                           <QuickAddItem label="Asset" onSelect={() => { setAddComponentProducesFilter(['asset', 'multi_asset']); setAddComponentOpen(true); }} />
                           <QuickAddItem label="Sensor" onSelect={() => { setAddComponentProducesFilter(['sensor']); setAddComponentOpen(true); }} />
@@ -3134,6 +3216,13 @@ function App() {
 
       {isCloudProject && currentProject && (
         <>
+          <QuickScheduleDialog
+            open={quickScheduleOpen}
+            onOpenChange={setQuickScheduleOpen}
+            assets={schedulableAssets}
+            onCreate={createQuickSchedule}
+            onOpenFullDialog={() => { setAddComponentProducesFilter(['schedule']); setAddComponentOpen(true); }}
+          />
           <AddComponentModal
             open={addComponentOpen}
             onOpenChange={setAddComponentOpen}

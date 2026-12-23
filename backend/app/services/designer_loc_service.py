@@ -314,19 +314,44 @@ async def _ensure_running_locked(state: DesignerLocState) -> DesignerLocState:
     return state
 
 
+def _kill_process_tree(proc: subprocess.Popen) -> None:
+    """Stop `dg dev` and everything it started. Terminating only the top process left its dagster-webserver child
+    running on Windows, still holding the port: the next start then failed to bind while the old server answered."""
+    try:
+        import psutil
+        try:
+            children = psutil.Process(proc.pid).children(recursive=True)
+        except psutil.NoSuchProcess:
+            children = []
+        for p in [*children]:
+            try:
+                p.terminate()
+            except psutil.NoSuchProcess:
+                pass
+        try:
+            proc.terminate()
+        except Exception:
+            pass
+        _, alive = psutil.wait_procs(children, timeout=5)
+        for p in alive:
+            try:
+                p.kill()
+            except psutil.NoSuchProcess:
+                pass
+        proc.wait(timeout=5)
+    except Exception:
+        try:
+            proc.kill()
+        except Exception:
+            pass
+
+
 def stop(project_id: str) -> None:
     """Terminate the subprocess for this project, if running."""
     state = _states.get(project_id)
     if not state or not state.proc:
         return
-    try:
-        state.proc.terminate()
-        state.proc.wait(timeout=5)
-    except Exception:
-        try:
-            state.proc.kill()
-        except Exception:
-            pass
+    _kill_process_tree(state.proc)
     state.status = "missing"
     state.pid = None
     state.port = None
@@ -391,6 +416,17 @@ def _run_dagster_component_add(state: DesignerLocState, component_id: str) -> tu
         "--manager", "uv",
         "--force",
     ]
+    module_name = state.dir().name
+    defs_dir_candidates = [
+        state.dir() / "src" / module_name / "defs" / component_id,
+        state.dir() / module_name / "defs" / component_id,
+    ]
+    # The CLI also writes the template's example as a live instance (defs/<id>/defs.yaml). Its example points at
+    # assets the sandbox doesn't have -- cron_schedule's "nightly_etl" schedules orders_clean etc. -- so it stopped the
+    # whole sandbox loading. The instance the user actually wants is written later by scaffold_component. Note which
+    # instance dirs already existed so only the CLI's fresh example is removed below, never something the user made.
+    preexisting_instances = {cd for cd in defs_dir_candidates if cd.exists()}
+
     _log(state, f"dagster-component add {component_id}")
     result = subprocess.run(
         cmd,
@@ -416,27 +452,26 @@ def _run_dagster_component_add(state: DesignerLocState, component_id: str) -> tu
     # implementation + schema.json land under src/<module>/components/<id>/,
     # but the *instance* defs.yaml (with the `type:` line we need) lands
     # under the sibling src/<module>/defs/<id>/ instead.
-    module_name = state.dir().name
     comp_dir_candidates = [
         state.dir() / "src" / module_name / "components" / component_id,
         state.dir() / module_name / "components" / component_id,
-    ]
-    defs_dir_candidates = [
-        state.dir() / "src" / module_name / "defs" / component_id,
-        state.dir() / module_name / "defs" / component_id,
     ]
     canonical_type: str | None = None
     req_path: Path | None = None
     for cd in defs_dir_candidates:
         defs = cd / "defs.yaml"
         if defs.exists():
-            for line in defs.read_text().splitlines():
+            for line in defs.read_text(encoding="utf-8", errors="replace").splitlines():
                 line = line.strip()
                 if line.startswith("type:"):
                     canonical_type = line.split(":", 1)[1].strip().strip('"').strip("'")
                     break
             if canonical_type:
                 break
+    for cd in defs_dir_candidates:
+        if cd not in preexisting_instances and cd.exists():
+            shutil.rmtree(cd, ignore_errors=True)
+            _log(state, f"removed the template's example instance ({cd.name})")
     for cd in comp_dir_candidates:
         req = cd / "requirements.txt"
         if req.exists():
