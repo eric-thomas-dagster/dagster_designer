@@ -30,7 +30,7 @@ def _commit() -> str | None:
     try:
         out = subprocess.run(
             ["git", "-C", str(_REPO_ROOT), "rev-parse", "--short", "HEAD"],
-            capture_output=True, text=True, timeout=3,
+            capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=3,
             creationflags=0x08000000 if os.name == "nt" else 0,
         )
         return out.stdout.strip() or None

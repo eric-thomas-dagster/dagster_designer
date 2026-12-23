@@ -65,7 +65,7 @@ async def _query_local(project, mode: str, args: dict | None = None) -> dict[str
     # always launches uvicorn with the backend dir as cwd), same
     # convention materialize_assets' own extract_run_metadata.py call uses.
     result = await asyncio.to_thread(
-        subprocess.run, cmd, cwd=str(Path.cwd()), capture_output=True, text=True, timeout=30,
+        subprocess.run, cmd, cwd=str(Path.cwd()), capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=30,
     )
     if result.returncode != 0 and not result.stdout.strip():
         raise HTTPException(status_code=502, detail=f"Local run query failed: {result.stderr[-2000:] or 'unknown error'}")

@@ -86,7 +86,7 @@ def missing_requirements(project_dir: Path, requirements: list[str]) -> list[str
     if not py.exists():
         return []
     try:
-        r = subprocess.run([str(py), "-c", _CHECK_SCRIPT, json.dumps(requirements)], capture_output=True, text=True, timeout=60,
+        r = subprocess.run([str(py), "-c", _CHECK_SCRIPT, json.dumps(requirements)], capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=60,
                            env=project_subprocess_env(project_dir))
         return json.loads(r.stdout.strip().splitlines()[-1]) if r.returncode == 0 and r.stdout.strip() else []
     except Exception:
@@ -97,7 +97,7 @@ def install_requirements(project_dir: Path, requirements: list[str], timeout: in
     """`uv add` them (recorded in pyproject, so they survive a re-sync). Returns (ok, short message)."""
     try:
         r = subprocess.run([find_uv_binary("uv"), "add", *requirements], cwd=str(project_dir),
-                           env=project_subprocess_env(project_dir), capture_output=True, text=True, timeout=timeout)
+                           env=project_subprocess_env(project_dir), capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=timeout)
     except Exception as e:
         return False, str(e)[:300]
     if r.returncode != 0:

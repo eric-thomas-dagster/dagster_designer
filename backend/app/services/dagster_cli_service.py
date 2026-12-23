@@ -44,7 +44,7 @@ class DagsterCLIService:
                 cwd=self.projects_dir,
                 env=env_with_bundled_uv_on_path(),
                 capture_output=True,
-                text=True,
+                text=True, encoding="utf-8", errors="replace",
                 timeout=120,
             )
 
@@ -102,7 +102,7 @@ class DagsterCLIService:
                 cmd,
                 cwd=project_path,
                 capture_output=True,
-                text=True,
+                text=True, encoding="utf-8", errors="replace",
                 timeout=60,
             )
 
@@ -147,7 +147,7 @@ class DagsterCLIService:
                 ["python", str(inspect_script)],
                 cwd=project_path,
                 capture_output=True,
-                text=True,
+                text=True, encoding="utf-8", errors="replace",
                 timeout=30,
             )
 
@@ -249,7 +249,7 @@ except Exception as e:
                 ["dg", "list", "components"],
                 cwd=str(self.projects_dir),
                 capture_output=True,
-                text=True,
+                text=True, encoding="utf-8", errors="replace",
                 timeout=30,
             )
 
@@ -293,7 +293,7 @@ except Exception as e:
                 ["dg", "scaffold", "defs", component_type, "--help"],
                 cwd=str(self.projects_dir),
                 capture_output=True,
-                text=True,
+                text=True, encoding="utf-8", errors="replace",
                 timeout=10,
             )
 

@@ -121,7 +121,7 @@ class DagsterProjectGenerator:
                     cwd=str(dbt_projects_dir),
                     check=True,
                     capture_output=True,
-                    text=True
+                    text=True, encoding="utf-8", errors="replace"
                 )
             except subprocess.CalledProcessError as e:
                 raise Exception(f"Failed to clone {project_name}: {e.stderr}")
@@ -200,7 +200,7 @@ class DagsterProjectGenerator:
                 cwd=self.output_dir,
                 check=True,
                 capture_output=True,
-                text=True
+                text=True, encoding="utf-8", errors="replace"
             )
         except subprocess.CalledProcessError as e:
             raise Exception(f"Failed to install dependencies: {e.stderr}")
@@ -213,7 +213,7 @@ class DagsterProjectGenerator:
                 ["create-dagster", "--version"],
                 cwd=str(Path.home()),
                 capture_output=True,
-                text=True,
+                text=True, encoding="utf-8", errors="replace",
                 check=True,
             )
             self.cli_command = "create-dagster"
@@ -224,7 +224,7 @@ class DagsterProjectGenerator:
                     ["dg", "--version"],
                     cwd=str(Path.home()),
                     capture_output=True,
-                    text=True,
+                    text=True, encoding="utf-8", errors="replace",
                     check=True,
                 )
                 self.cli_command = "dg"
@@ -301,7 +301,7 @@ class DagsterProjectGenerator:
                     check=True,
                     cwd=self.output_dir,
                     capture_output=True,
-                    text=True,
+                    text=True, encoding="utf-8", errors="replace",
                 )
             else:
                 # No CLI available, create minimal structure

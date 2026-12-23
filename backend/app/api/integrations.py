@@ -57,7 +57,7 @@ def check_integration_installed(project_dir: Path, package: str) -> tuple[bool, 
             [find_uv_binary("uv"), "pip", "show", package],
             cwd=str(project_dir.absolute()),
             capture_output=True,
-            text=True,
+            text=True, encoding="utf-8", errors="replace",
             timeout=10,
             env=env
         )
@@ -127,7 +127,7 @@ async def install_integration(project_id: str, request: InstallIntegrationReques
             [find_uv_binary("uv"), "pip", "install", package_name],
             cwd=str(project_dir.absolute()),
             capture_output=True,
-            text=True,
+            text=True, encoding="utf-8", errors="replace",
             timeout=300,  # 5 minute timeout
             env=env
         )

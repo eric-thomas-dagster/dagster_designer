@@ -361,7 +361,7 @@ async def _run_dg_env(project_dir: Path, action: str, scope: DagsterPlusScope) -
     # one, for the duration of the dg plus env call.
     result = await asyncio.to_thread(
         subprocess.run,
-        cmd, cwd=str(project_dir), capture_output=True, text=True, timeout=60,
+        cmd, cwd=str(project_dir), capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=60,
     )
     return result.returncode, result.stdout, result.stderr
 
@@ -412,7 +412,7 @@ async def get_dagster_plus_scope(project_id: str):
                 [str(dg_path), "plus", *subcommand, "--json"],
                 cwd=str(project_dir),
                 capture_output=True,
-                text=True,
+                text=True, encoding="utf-8", errors="replace",
                 timeout=15,
             )
             if result.returncode != 0:
@@ -567,7 +567,7 @@ async def scoped_fetch_from_plus(project_id: str, scope: DagsterPlusScope):
             cmd += ["--deployment", scope.deployment]
         if scope.code_location:
             cmd += ["--code-location", scope.code_location]
-        result = await asyncio.to_thread(subprocess.run, cmd, cwd=str(project_dir), capture_output=True, text=True, timeout=60)
+        result = await asyncio.to_thread(subprocess.run, cmd, cwd=str(project_dir), capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=60)
         if result.returncode != 0:
             detail = (result.stderr or result.stdout or "dg plus env pull failed").strip()
             if "login" in detail.lower() or "auth" in detail.lower():
@@ -656,7 +656,7 @@ async def scoped_push_to_plus(project_id: str, request: ScopedPushRequest):
             cmd += ["--deployment", request.scope.deployment]
         if request.scope.code_location:
             cmd += ["--code-location", request.scope.code_location]
-        result = await asyncio.to_thread(subprocess.run, cmd, cwd=str(project_dir), capture_output=True, text=True, timeout=60)
+        result = await asyncio.to_thread(subprocess.run, cmd, cwd=str(project_dir), capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=60)
         if result.returncode != 0:
             detail = (result.stderr or result.stdout or "dg plus env push failed").strip()
             if "--path" in detail or "unexpected" in detail.lower():

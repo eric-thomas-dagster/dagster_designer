@@ -657,7 +657,7 @@ async def create_python_asset_file(request: CreatePythonAssetFileRequest):
                     cmd,
                     cwd=str(project_path),
                     capture_output=True,
-                    text=True,
+                    text=True, encoding="utf-8", errors="replace",
                     timeout=30,
                 )
 

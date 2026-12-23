@@ -1390,7 +1390,7 @@ async def install_component(
                         capture_output=True,
                         cwd=str(project_dir),
                         env=project_subprocess_env(project_dir),
-                        text=True,
+                        text=True, encoding="utf-8", errors="replace",
                         timeout=300
                     )
                     print(f"[Install] Requirements installed successfully and added to pyproject.toml")
@@ -1607,7 +1607,7 @@ async def _install_component_via_cli_locked(
                 # requirements.txt and must land them in the right venv.
                 env=env_with_bundled_uv_on_path(project_subprocess_env(project_dir)),
                 capture_output=True,
-                text=True,
+                text=True, encoding="utf-8", errors="replace",
                 timeout=300,
             )
         except subprocess.TimeoutExpired:
@@ -2402,7 +2402,7 @@ async def install_system_deps(request: InstallSystemDepsRequest):
         result = subprocess.run(
             ["brew", "install", *request.formulas],
             capture_output=True,
-            text=True,
+            text=True, encoding="utf-8", errors="replace",
             timeout=600,
         )
     except subprocess.TimeoutExpired:
