@@ -3597,6 +3597,10 @@ export const draftsApi = {
     mapping: { owner_repo: string; default_branch: string; defs_subdir: string; has_token: boolean } | null;
     status: 'draft' | 'promoted';
     promoted_pr_url: string | null;
+    org?: string;
+    location_name?: string;
+    has_token?: boolean;
+    suggested_repo?: string | null;
   }> => {
     const r = await api.get(`/projects/${projectId}/drafts/${draftId}/promote-info`);
     return r.data as any;
