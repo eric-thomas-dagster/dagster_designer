@@ -218,7 +218,7 @@ function SettingsDialog({ onClose }: { onClose: () => void }) {
   return (
     <div className="fixed inset-0 bg-black bg-opacity-50 flex items-center justify-center z-50">
       {/* Fixed height (capped to the window): header, tabs and the Close/Save row never move between tabs; only the middle scrolls. */}
-      <div className="bg-white rounded-lg shadow-xl w-full max-w-lg h-[min(34rem,90vh)] flex flex-col">
+      <div className="bg-white rounded-lg shadow-xl w-full max-w-2xl h-[min(36rem,90vh)] flex flex-col">
         <div className="flex items-center justify-between px-6 pt-6 mb-1 flex-shrink-0">
           <div className="flex items-center gap-2">
             <KeyRound className="w-5 h-5 text-primary" />
@@ -228,14 +228,14 @@ function SettingsDialog({ onClose }: { onClose: () => void }) {
             <X className="w-5 h-5 text-gray-400 hover:text-gray-600" />
           </button>
         </div>
-        <div className="flex gap-1 px-6 mt-3 border-b border-gray-200 flex-shrink-0" role="tablist">
+        <div className="flex gap-1 px-6 mt-3 border-b border-gray-200 flex-shrink-0 overflow-x-auto overflow-y-hidden" role="tablist">
           {SETTINGS_TABS.filter((t) => !t.desktopOnly || isTauri).map((t) => (
             <button
               key={t.id}
               role="tab"
               aria-selected={tab === t.id}
               onClick={() => chooseTab(t.id)}
-              className={`px-3 py-2 text-sm -mb-px border-b-2 transition-colors ${
+              className={`px-3 py-2 text-sm -mb-px border-b-2 transition-colors whitespace-nowrap flex-shrink-0 ${
                 tab === t.id ? 'border-primary text-primary font-medium' : 'border-transparent text-gray-500 hover:text-gray-800'
               }`}
             >
