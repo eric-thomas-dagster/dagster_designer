@@ -14,6 +14,8 @@ import { SelectionSuggestionPopover } from './SelectionSuggestionPopover';
 import { JoinConfigStep } from './JoinConfigStep';
 import { computeColumnSuggestions, computeSelectionSuggestions, type TransformSuggestion } from '@/lib/transformSuggestions';
 import { dbg } from '@/lib/debug';
+import { describeOp, isEditableOp, recipeToPipelineOps, type PipelineEngine, type PipelineOp } from '@/lib/recipeOps';
+import { PipelineOpEditor } from './PipelineOpEditor';
 
 interface DataPreviewModalProps {
   isOpen: boolean;
@@ -25,6 +27,9 @@ interface DataPreviewModalProps {
   hasTransformerComponent?: boolean;
   existingComponentAttributes?: Record<string, any>;
   existingComponentId?: string; // ID of component being edited (if editing)
+  /** "Edit steps" on a pandas_pipeline / polars_pipeline: the editor opens on its upstream (`assetKey`) with these ops
+   *  as saved recipe steps, and saving writes the ops back into that component's defs.yaml. */
+  existingPipeline?: { componentId: string; engine: PipelineEngine; operations: PipelineOp[] };
   /** Optional initial mode. AssetIOPanel's "Transform" button opens the modal
       pre-flipped to transform mode instead of view. */
   initialMode?: 'view' | 'transform' | 'profile';
@@ -84,6 +89,7 @@ export function DataPreviewModal({
   hasTransformerComponent = true, // Default to true for backward compatibility
   existingComponentAttributes,
   existingComponentId,
+  existingPipeline,
   initialMode = 'view',
   onOpenLaunchpad,
   onHandoffToAutoML,
@@ -249,6 +255,14 @@ export function DataPreviewModal({
   // corresponding step. Null = show final result (apply everything).
   const [previewAtStep, setPreviewAtStep] = useState<number | null>(null);
 
+  // Saved steps of the pipeline being edited (existingPipeline). The data the editor works on is the upstream with
+  // these applied by the library itself (backend preview); steps added now apply on top, in the browser.
+  const [baseOps, setBaseOps] = useState<PipelineOp[]>(() => existingPipeline?.operations ?? []);
+  const [baseStepView, setBaseStepView] = useState<number | null>(null);
+  const [baseStepData, setBaseStepData] = useState<AssetDataPreview | null>(null);
+  const [editingBaseOp, setEditingBaseOp] = useState<number | null>(null);
+  const pipelineEngine: PipelineEngine = existingPipeline?.engine ?? 'polars';
+
   // Accordion state for transform sections
   const [expandedSections, setExpandedSections] = useState<Set<string>>(new Set(['columns', 'filters']));
 
@@ -263,12 +277,43 @@ export function DataPreviewModal({
     }
   }, [isOpen]);
 
-  // Initialize selected columns when data loads
+  // Initialize selected columns when data loads. When the saved steps change the columns (editing a pipeline), a
+  // selection that was "everything" follows the new columns instead of turning into a Hide-columns step.
+  const prevColumnsRef = React.useRef<string[]>([]);
   React.useEffect(() => {
-    if (data && data.columns && selectedColumns.size === 0 && !existingComponentAttributes) {
-      setSelectedColumns(new Set(data.columns));
+    if (data && data.columns && !existingComponentAttributes) {
+      const prev = prevColumnsRef.current;
+      const wasAll = selectedColumns.size === prev.length && prev.every((c) => selectedColumns.has(c));
+      if (selectedColumns.size === 0 || wasAll) setSelectedColumns(new Set(data.columns));
+      prevColumnsRef.current = data.columns;
     }
   }, [data]);
+
+  // Editing a pipeline: open straight in Transform, and re-preview whenever a saved step is edited or removed.
+  React.useEffect(() => {
+    if (existingPipeline && isOpen) setMode('transform');
+  }, [existingPipeline, isOpen]);
+  const baseOpsKey = JSON.stringify(baseOps);
+  const firstBaseOpsKey = React.useRef(baseOpsKey);
+  React.useEffect(() => {
+    if (!existingPipeline || baseOpsKey === firstBaseOpsKey.current) return;
+    firstBaseOpsKey.current = baseOpsKey;
+    setBaseStepView(null);
+    loadData({ operations: baseOps });
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [baseOpsKey]);
+  // Clicking a saved step shows the data as of that step (previewed by the library, like the steps themselves).
+  React.useEffect(() => {
+    if (baseStepView === null || !existingPipeline) { setBaseStepData(null); return; }
+    let cancelled = false;
+    setBaseStepData(null);
+    assetsApi.previewPipelineOps(projectId, {
+      upstreamAssetKey: assetKey, engine: existingPipeline.engine, operations: baseOps.slice(0, baseStepView + 1), sampleLimit: 500,
+    }).then((r) => { if (!cancelled) setBaseStepData(r); })
+      .catch((e) => { if (!cancelled) setBaseStepData({ success: false, error: e?.message || String(e) } as AssetDataPreview); });
+    return () => { cancelled = true; };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [baseStepView]);
 
   // Load existing component configuration for editing
   React.useEffect(() => {
@@ -409,15 +454,20 @@ export function DataPreviewModal({
   const [opsSidebarCollapsed, setOpsSidebarCollapsed] = useState(false);
   const [recipePanelCollapsed, setRecipePanelCollapsed] = useState(false);
 
-  const loadData = async (opts?: { sampleLimit?: number; noCache?: boolean }) => {
+  const loadData = async (opts?: { sampleLimit?: number; noCache?: boolean; operations?: PipelineOp[] }) => {
     setLoading(true);
     setError(null);
 
     try {
-      const result = await assetsApi.previewData(projectId, assetKey, {
-        sampleLimit: opts?.sampleLimit ?? sampleLimit,
-        noCache: opts?.noCache,
-      });
+      const result = existingPipeline
+        ? await assetsApi.previewPipelineOps(projectId, {
+            upstreamAssetKey: assetKey, engine: existingPipeline.engine,
+            operations: opts?.operations ?? baseOps, sampleLimit: opts?.sampleLimit ?? Math.max(sampleLimit, 500),
+          })
+        : await assetsApi.previewData(projectId, assetKey, {
+            sampleLimit: opts?.sampleLimit ?? sampleLimit,
+            noCache: opts?.noCache,
+          });
 
       if (!result.success) {
         setError(result.error || 'Failed to load asset data');
@@ -1431,11 +1481,64 @@ export function DataPreviewModal({
     });
   };
 
+  /** The steps added in this session as pipeline ops (+ any step no op can express). */
+  const newStepOps = (engine: PipelineEngine) => recipeToPipelineOps({
+    filters, dropDuplicates, dropNA, fillNAValue, groupByColumns, aggregations, sortColumns, sortAscending,
+    columnRenames, replaceOps, splitOps, caseWhenOps, concatOps, dateExtractOps, substringOps, numericOps, binOps,
+    dedupeSubset, cumsumOps, fillDirectionOps, countMatchOps, windowOps, stringOperations, calculatedColumns,
+    columnsToDrop: Array.from(columnsToDrop), selectedColumns: Array.from(selectedColumns), allColumns: data?.columns ?? [],
+    pivotConfig, unpivotConfig, sampleConfig, limitRows,
+    orderedOutputColumns: columnOrder.length > 0 && previewAtStep === null ? (transformedData?.columns ?? null) : null,
+  }, engine);
+
   const handleSaveAsNewAsset = async () => {
+    if (existingPipeline) {
+      const { operations, unsupportedSteps } = newStepOps(existingPipeline.engine);
+      if (unsupportedSteps.length > 0) {
+        notify.error(`${unsupportedSteps.join(', ')} can't be saved as a pipeline step yet. Remove it and save again.`);
+        return;
+      }
+      setSaving(true);
+      try {
+        const updatedProject = await assetsApi.updatePipelineRecipe(projectId, existingPipeline.componentId, [...baseOps, ...operations]);
+        if (onTransformerCreated && updatedProject) onTransformerCreated(updatedProject);
+        notify.success(`Saved the steps of ${existingPipeline.componentId}. Run it to see the result.`);
+        handleClose();
+      } catch (err: any) {
+        notify.error(`Couldn't save the steps: ${err?.response?.data?.detail || err.message}`);
+      } finally {
+        setSaving(false);
+      }
+      return;
+    }
+
     if (!newAssetName.trim()) {
       notify.error('Please enter a name for the new asset');
       return;
     }
+
+    // A recipe is a polars_pipeline from Eric's component library -- unless it uses a step no pipeline op expresses
+    // (a random / fraction sample), which still goes to the older DataFrameTransformerComponent.
+    const conversion = newStepOps('polars');
+    if (conversion.unsupportedSteps.length === 0) {
+      setSaving(true);
+      try {
+        const updatedProject = await assetsApi.createPipelineAsset(projectId, {
+          sourceAssetKey: assetKey, newAssetName: newAssetName.trim(), operations: conversion.operations,
+        });
+        if (onTransformerCreated && updatedProject) onTransformerCreated(updatedProject);
+        notify.success(`Created ${newAssetName.trim()}`);
+        const createdAssetKey = newAssetName.trim().replace(/-/g, '_').replace(/ /g, '_').toLowerCase();
+        if (onHandoffToAutoML || onHandoffToJoin) setJustSavedAssetKey(createdAssetKey);
+        else handleClose();
+      } catch (err: any) {
+        notify.error(`Failed to create asset: ${err?.response?.data?.detail || err.message}`);
+      } finally {
+        setSaving(false);
+      }
+      return;
+    }
+    notify.info(`${conversion.unsupportedSteps.join(', ')} has no pipeline step, so this asset uses the older transformer component.`);
 
     setSaving(true);
     try {
@@ -1540,11 +1643,15 @@ export function DataPreviewModal({
     setNewCalcColExpr('');
     setPivotConfig(null);
     setUnpivotConfig(null);
+    setBaseStepView(null);
+    setEditingBaseOp(null);
     setExpandedSections(new Set(['columns', 'filters'])); // Reset to default expanded sections
     onClose();
   };
 
-  const displayData = mode === 'transform' ? transformedData : data;
+  const displayData = baseStepView !== null
+    ? (baseStepData ?? { success: false, error: 'Loading this step…' } as AssetDataPreview)
+    : mode === 'transform' ? transformedData : data;
 
   // Column-profile-driven suggestions, recomputed live off whatever's
   // CURRENTLY on screen (not the original raw data) -- fixing the
@@ -1748,11 +1855,21 @@ export function DataPreviewModal({
     if (limitRows !== null && limitRows > 0) {
       steps.push({ id: 'limit', icon: 'play', label: 'Limit', detail: `${limitRows} rows`, onRemove: () => setLimitRows(null) });
     }
-    return steps.map((st) => {
+    const newSteps = steps.map((st) => {
       const sec = sectionForStep(st.id);
       return sec ? { ...st, onEdit: () => revealSection(sec) } : st;
     });
-  }, [filters, dropDuplicates, dropNA, fillNAValue, groupByColumns, aggregations, sortColumns, sortAscending, columnRenames, replaceOps, splitOps, caseWhenOps, concatOps, dateExtractOps, substringOps, numericOps, countMatchOps, windowOps, stringOperations, calculatedColumns, columnsToDrop, pivotConfig, unpivotConfig, sampleConfig, limitRows, binOps, dedupeSubset, cumsumOps, fillDirectionOps, selectedColumns, data]);
+    const savedSteps: RecipeStep[] = baseOps.map((op, i) => {
+      const d = describeOp(op);
+      const editable = isEditableOp(op, pipelineEngine);
+      return {
+        id: `saved-${i}`, icon: d.icon, label: d.label, detail: d.detail, saved: true, locked: !editable,
+        onEdit: editable ? () => setEditingBaseOp(i) : undefined,
+        onRemove: editable ? () => setBaseOps((arr) => arr.filter((_, j) => j !== i)) : undefined,
+      };
+    });
+    return [...savedSteps, ...newSteps];
+  }, [baseOps, pipelineEngine, filters, dropDuplicates, dropNA, fillNAValue, groupByColumns, aggregations, sortColumns, sortAscending, columnRenames, replaceOps, splitOps, caseWhenOps, concatOps, dateExtractOps, substringOps, numericOps, countMatchOps, windowOps, stringOperations, calculatedColumns, columnsToDrop, pivotConfig, unpivotConfig, sampleConfig, limitRows, binOps, dedupeSubset, cumsumOps, fillDirectionOps, selectedColumns, data]);
 
   return (
     <Dialog.Root open={isOpen} onOpenChange={handleClose}>
@@ -1783,7 +1900,7 @@ export function DataPreviewModal({
               <TableIcon className="w-5 h-5 text-blue-600" />
               <div>
                 <Dialog.Title className="text-lg font-semibold text-gray-900">
-                  {mode === 'view' ? 'Data Preview' : 'Transform Data'}: {assetName}
+                  {existingPipeline ? `Edit steps: ${existingPipeline.componentId}` : `${mode === 'view' ? 'Data Preview' : 'Transform Data'}: ${assetName}`}
                 </Dialog.Title>
                 {displayData && displayData.success && (
                   <div className="text-sm text-gray-500 mt-1">
@@ -3774,8 +3891,13 @@ export function DataPreviewModal({
                     <div className="space-y-3">
                       <h3 className="text-sm font-semibold text-gray-900 flex items-center">
                         <Save className="w-4 h-4 mr-2 text-green-600" />
-                        {existingComponentId ? 'Update Transformation' : 'Save Transformation'}
+                        {existingPipeline ? `Save steps of ${existingPipeline.componentId}` : existingComponentId ? 'Update Transformation' : 'Save Transformation'}
                       </h3>
+                      {existingPipeline ? (
+                        <p className="text-xs text-gray-500">
+                          Saves {baseOps.length + recipeSteps.filter((st) => !st.saved).length} step(s) into this asset's pipeline, in the order shown in the recipe.
+                        </p>
+                      ) : (
                       <input
                         type="text"
                         value={newAssetName}
@@ -3784,18 +3906,19 @@ export function DataPreviewModal({
                         disabled={!!existingComponentId}
                         className="w-full text-sm border border-gray-300 rounded-lg px-3 py-2.5 focus:ring-2 focus:ring-green-500 focus:border-transparent disabled:bg-gray-100 disabled:cursor-not-allowed"
                       />
+                      )}
                       <button
                         onClick={handleSaveAsNewAsset}
-                        disabled={!newAssetName.trim() || saving}
+                        disabled={(!existingPipeline && !newAssetName.trim()) || saving}
                         className="w-full px-4 py-3 text-sm font-semibold text-white bg-green-600 rounded-lg hover:bg-green-700 disabled:opacity-50 disabled:cursor-not-allowed transition-all shadow-sm hover:shadow-md"
                       >
                         {saving ? (
                           <span className="flex items-center justify-center">
                             <div className="animate-spin rounded-full h-4 w-4 border-b-2 border-white mr-2"></div>
-                            {existingComponentId ? 'Saving...' : 'Creating...'}
+                            {existingComponentId || existingPipeline ? 'Saving...' : 'Creating...'}
                           </span>
                         ) : (
-                          existingComponentId ? 'Save Changes' : 'Create New Asset'
+                          existingComponentId || existingPipeline ? 'Save Changes' : 'Create New Asset'
                         )}
                       </button>
                     </div>
@@ -4185,13 +4308,30 @@ export function DataPreviewModal({
                 </div>
               )}
             </div>
+            {editingBaseOp !== null && baseOps[editingBaseOp] && (
+              <PipelineOpEditor
+                op={baseOps[editingBaseOp]}
+                columns={Array.from(new Set([...(baseStepData?.columns ?? []), ...(data?.columns ?? [])].map(String)))}
+                onClose={() => setEditingBaseOp(null)}
+                onSave={(op) => {
+                  const i = editingBaseOp;
+                  setBaseOps((arr) => arr.map((o, j) => (j === i ? op : o)));
+                  setEditingBaseOp(null);
+                }}
+              />
+            )}
             {mode === 'transform' && (
               <RecipePanel
                 steps={recipeSteps}
-                previewAtStep={previewAtStep}
-                onSelectStep={setPreviewAtStep}
+                previewAtStep={baseStepView ?? (previewAtStep !== null ? baseOps.length + previewAtStep : null)}
+                onSelectStep={(i) => {
+                  if (i === null) { setBaseStepView(null); setPreviewAtStep(null); }
+                  else if (i < baseOps.length) { setPreviewAtStep(null); setBaseStepView(i); }
+                  else { setBaseStepView(null); setPreviewAtStep(i - baseOps.length); }
+                }}
                 onClearAll={() => {
                   setPreviewAtStep(null);
+                  setBaseStepView(null);
                   setFilters([]);
                   setCaseWhenOps([]);
                   setConcatOps([]);

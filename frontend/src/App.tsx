@@ -57,7 +57,9 @@ import { WindowsCaptionButtons } from './components/WindowsCaptionButtons';
 import { hasUnsavedChanges } from './hooks/useUnsavedChanges';
 import { Network, FileCode, Zap, Package, ExternalLink, Settings, SlidersHorizontal, Workflow, ChevronDown, Skull, AlertTriangle, X, Loader2, CheckCircle, XCircle, PanelLeftClose, PanelLeft, Clock, Play, Radar, Timer, Download, Database, ShieldCheck, Cloud, Bell, BarChart3, Sparkles, Send } from 'lucide-react';
 import { projectsApi as _projectsApi } from './services/api';
-import { dagsterUIApi, projectsApi, filesApi, primitivesApi, dagsterPlusOrgBaseUrl } from './services/api';
+import { dagsterUIApi, projectsApi, filesApi, primitivesApi, dagsterPlusOrgBaseUrl, assetsApi } from './services/api';
+import { subscribeRecipeEditor } from './lib/recipeEditor';
+import type { PipelineEngine, PipelineOp } from './lib/recipeOps';
 import type { ComponentInstance } from './types';
 import { API_BASE } from '@/services/api';
 import { dbg } from '@/lib/debug';
@@ -579,6 +581,31 @@ function App() {
   const [dataPreviewAssetName, setDataPreviewAssetName] = useState<string>('');
   const [dataPreviewComponentAttributes, setDataPreviewComponentAttributes] = useState<Record<string, any> | undefined>(undefined);
   const [dataPreviewComponentId, setDataPreviewComponentId] = useState<string | undefined>(undefined);
+  // "Edit steps" on a pandas_pipeline / polars_pipeline: the editor opens on its upstream with its ops as steps.
+  const [dataPreviewPipeline, setDataPreviewPipeline] = useState<{ componentId: string; engine: PipelineEngine; operations: PipelineOp[] } | undefined>(undefined);
+  useEffect(() => subscribeRecipeEditor(async (componentId) => {
+    const project = useProjectStore.getState().currentProject;
+    if (!project) return;
+    try {
+      const recipe = await assetsApi.getPipelineRecipe(project.id, componentId);
+      if (!recipe.editable || !recipe.engine || !recipe.upstream_asset_key) {
+        notify.info(recipe.reason || "This component's steps can't be opened in the editor.");
+        return;
+      }
+      const upstreamKey = recipe.upstream_asset_key;
+      const upstreamNode = project.graph.nodes.find((n) => n.data?.asset_key === upstreamKey || n.id === upstreamKey);
+      setEditingComponent(null);
+      setAddingComponentType(null);
+      setDataPreviewAssetKey(upstreamKey);
+      setDataPreviewAssetName(upstreamNode?.data?.label || upstreamKey);
+      setDataPreviewComponentAttributes(undefined);
+      setDataPreviewComponentId(undefined);
+      setDataPreviewPipeline({ componentId, engine: recipe.engine, operations: recipe.operations });
+      setShowDataPreview(true);
+    } catch (e: any) {
+      notify.error(`Couldn't open the steps of ${componentId}: ${e?.response?.data?.detail || e?.message || e}`);
+    }
+  }), []);
   const {
     currentProject,
     assetGenerationStatus,
@@ -1000,6 +1027,7 @@ function App() {
     setDataPreviewAssetName(upstreamNode?.data?.label || upstreamAssetKey);
     setDataPreviewComponentAttributes(componentAttributes);
     setDataPreviewComponentId(componentId);
+    setDataPreviewPipeline(undefined);
     setShowDataPreview(true);
 
     // Close the component config modal
@@ -2960,6 +2988,8 @@ function App() {
           assetName={dataPreviewAssetName}
           existingComponentAttributes={dataPreviewComponentAttributes}
           existingComponentId={dataPreviewComponentId}
+          existingPipeline={dataPreviewPipeline}
+          onTransformerCreated={() => { useProjectStore.getState().loadProject(currentProject.id, { silent: true }); }}
           onHandoffToAutoML={(newAssetKey) => {
             setShowDataPreview(false);
             setPendingAutoMLUpstreamAssetKey(newAssetKey);

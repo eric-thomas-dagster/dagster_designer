@@ -1,4 +1,5 @@
-import { Filter, ArrowDownUp, SortAsc, Sigma, Trash2, RotateCw, Wand2, Group, Calculator, Columns3, Package, PackageOpen, Play, X, PanelRight, PanelRightClose, Pencil } from 'lucide-react';
+import React from 'react';
+import { Filter, ArrowDownUp, SortAsc, Sigma, Trash2, RotateCw, Wand2, Group, Calculator, Columns3, Package, PackageOpen, Play, X, PanelRight, PanelRightClose, Pencil, Lock } from 'lucide-react';
 
 /**
  * Right-side "recipe" panel — shows every op currently applied to the
@@ -17,7 +18,12 @@ export interface RecipeStep {
   detail?: string;
   /** Jump to this step's controls on the left so it can be changed. */
   onEdit?: () => void;
-  onRemove: () => void;
+  /** Absent on a locked step. */
+  onRemove?: () => void;
+  /** A saved step the editor has no form for: shown read-only and saved back untouched. */
+  locked?: boolean;
+  /** Steps already saved in the pipeline vs ones added in this session (a divider separates them). */
+  saved?: boolean;
 }
 
 const ICONS = {
@@ -106,9 +112,13 @@ export function RecipePanel({ steps, onClearAll, previewAtStep = null, onSelectS
           const Icon = ICONS[step.icon] ?? Filter;
           const isSelected = previewAtStep === i;
           const isPast = previewAtStep !== null && i > previewAtStep;
+          const firstNew = !step.saved && i > 0 && steps[i - 1].saved;
           return (
+            <React.Fragment key={step.id}>
+            {firstNew && (
+              <div className="text-[10px] uppercase tracking-wide text-gray-400 pt-2 pb-0.5 px-1">Added now</div>
+            )}
             <div
-              key={step.id}
               onClick={onSelectStep ? () => onSelectStep(isSelected ? null : i) : undefined}
               className={`group flex items-start gap-2 px-2 py-1.5 border rounded ${
                 isSelected
@@ -137,6 +147,11 @@ export function RecipePanel({ steps, onClearAll, previewAtStep = null, onSelectS
                   </div>
                 )}
               </div>
+              {step.locked && (
+                <span className="p-0.5 text-gray-400 flex-shrink-0" title="The editor has no form for this step. It's kept as it is when you save.">
+                  <Lock className="w-3.5 h-3.5" />
+                </span>
+              )}
               {step.onEdit && (
                 <button
                   onClick={(e) => { e.stopPropagation(); step.onEdit?.(); }}
@@ -147,15 +162,18 @@ export function RecipePanel({ steps, onClearAll, previewAtStep = null, onSelectS
                   <Pencil className="w-3.5 h-3.5" />
                 </button>
               )}
-              <button
-                onClick={(e) => { e.stopPropagation(); step.onRemove(); }}
-                className="opacity-0 group-hover:opacity-100 p-0.5 text-gray-400 hover:text-red-600 hover:bg-red-50 rounded flex-shrink-0"
-                title="Remove step"
-                aria-label="Remove step"
-              >
-                <Trash2 className="w-3.5 h-3.5" />
-              </button>
+              {step.onRemove && (
+                <button
+                  onClick={(e) => { e.stopPropagation(); step.onRemove?.(); }}
+                  className="opacity-0 group-hover:opacity-100 p-0.5 text-gray-400 hover:text-red-600 hover:bg-red-50 rounded flex-shrink-0"
+                  title="Remove step"
+                  aria-label="Remove step"
+                >
+                  <Trash2 className="w-3.5 h-3.5" />
+                </button>
+              )}
             </div>
+            </React.Fragment>
           );
         })}
         {previewAtStep !== null && onSelectStep && (
