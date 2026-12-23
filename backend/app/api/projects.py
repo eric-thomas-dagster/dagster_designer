@@ -97,11 +97,29 @@ async def _install_dependencies_and_generate_assets(project: Project):
         await _install_and_generate(project)
     finally:
         project_watcher.mark_done([project.id])
+    if project_service.get_dependency_status(project.id)["status"] == "success":
+        from ..services import spare_env
+        project_dir = project_service._get_project_dir(project)
+        await asyncio.to_thread(spare_env.precompile, project_dir)
+        await asyncio.to_thread(spare_env.prepare, project_service.projects_dir, project_dir)
+
+
+def _has_definitions(project_dir: Path, module: str) -> bool:
+    """Whether anything has been put in the project's defs folder yet (True when it can't be told)."""
+    defs = project_dir / "src" / module / "defs"
+    if not defs.is_dir():
+        return True
+    return any(f.is_file() and f.name != "__init__.py" and f.suffix != ".pyc" for f in defs.rglob("*"))
 
 
 async def _install_and_generate(project: Project):
     # Install dependencies first
     await project_service.install_dependencies_async(project)
+
+    if not _has_definitions(project_service._get_project_dir(project), project_service.get_project_root_module(project)):
+        # Brand new and empty: there is nothing to read, so don't make anyone wait for Dagster to say so.
+        _asset_generation_status[project.id] = {"status": "success", "error": None, "node_count": 0}
+        return
 
     # After dependencies are installed, regenerate assets
     print(f"[Background] Dependencies installed for {project.name}. Generating assets...")
@@ -110,7 +128,8 @@ async def _install_and_generate(project: Project):
         asset_introspection_service.clear_cache(project.id)
         asset_nodes, asset_edges = await asset_introspection_service.get_assets_for_project_async(project, recalculate_layout=True)
 
-        # Save the generated assets to the project
+        # Save the generated assets to the project as it is now: something may have been added while this ran.
+        project = project_service.get_project(project.id) or project
         project.graph.nodes = asset_nodes
         project.graph.edges = asset_edges
         project_service._save_project(project)
@@ -150,6 +169,8 @@ async def create_sample_project(background_tasks: BackgroundTasks):
     project = await asyncio.to_thread(project_service.create_project, ProjectCreate(name=name, description=sample.SAMPLE_DESCRIPTION))
     defs_dir = project_service._get_project_dir(project) / "src" / project_service.get_project_root_module(project) / "defs"
     sample.add_sample_files(defs_dir)
+    project.graph.nodes, project.graph.edges = sample.preview()
+    project_service._save_project(project)
     background_tasks.add_task(_install_dependencies_and_generate_assets, project)
     return project
 

@@ -49,6 +49,24 @@ _dependency_locks: Dict[str, asyncio.Lock] = {}
 _project_json_cache: dict[str, tuple[float, dict]] = {}
 
 
+def _installed_editable(project_dir: Path) -> bool:
+    """Whether the project itself is already in its environment as an editable install of this very folder."""
+    import tomllib
+    from importlib.metadata import distributions
+    from urllib.parse import urlparse
+    from urllib.request import url2pathname
+    try:
+        name = tomllib.loads((project_dir / "pyproject.toml").read_text(encoding="utf-8"))["project"]["name"]
+        site = [project_dir / ".venv" / "Lib" / "site-packages", *(project_dir / ".venv" / "lib").glob("python*/site-packages")]
+        for dist in distributions(name=name, path=[str(p) for p in site if p.is_dir()]):
+            info = json.loads(dist.read_text("direct_url.json") or "{}")
+            if (info.get("dir_info") or {}).get("editable"):
+                return Path(url2pathname(urlparse(info["url"]).path)).resolve() == project_dir.resolve()
+    except (OSError, KeyError, ValueError):
+        pass
+    return False
+
+
 def _delete_folder(folder: Path) -> None:
     """Delete a folder and everything in it. git marks its object files read-only, and Windows refuses to delete those, so
     clear the flag and try again; a file a just-stopped process still holds gets a few seconds to be let go."""
@@ -2154,6 +2172,13 @@ class ProjectService:
                 _dependency_status[project.id] = {'status': 'error', 'error': error_msg, 'output': current_output}
                 print(f"❌ [ASYNC] Failed to install dependencies for project {project.id}: {error_msg}")
 
+    async def wait_until_installed(self, project_id: str) -> None:
+        """Wait for a new project's first install, if one is running: adding a step before its packages are there fails."""
+        lock = _dependency_locks.get(project_id)
+        if lock is not None:
+            async with lock:
+                pass
+
     def get_dependency_status(self, project_id: str) -> Dict[str, str]:
         """Get the current dependency installation status for a project."""
         return _dependency_status.get(project_id, {'status': 'idle', 'error': None, 'output': ''})
@@ -2400,6 +2425,10 @@ class ProjectService:
 
             # Install all dependencies including dev dependencies
             # We need dagster-dg-cli (dg command) for asset introspection
+            if not project.is_imported and not project.git_repo:
+                from . import spare_env
+                if spare_env.take(self.projects_dir, project_dir):
+                    log("⚡ Using the environment Designer had ready")
             log("📥 Step 2/3: Syncing dependencies (installing packages)...")
             log("⏳ This may take 1-3 minutes for large projects...")
 
@@ -2411,6 +2440,9 @@ class ProjectService:
             # Add UV_NO_WORKSPACE to prevent scanning sibling projects
             env = os.environ.copy()
             env['UV_NO_WORKSPACE'] = '1'
+            # Precompiling (on by default, see main.py) can take longer than installing, with someone waiting. What gets
+            # loaded next compiles itself; an empty project is compiled in the background (spare_env.precompile).
+            env['UV_COMPILE_BYTECODE'] = '0'
 
             # Add verbose flag to get more output from UV
             # Use UV directly (not uvx) for much faster performance
@@ -2489,6 +2521,12 @@ class ProjectService:
             # Skip dagster-webserver installation during project creation for faster setup
             # It will be installed on-demand when user opens Dagster UI
             # This saves 30-60 seconds during project creation
+
+            # `uv sync` has already done this for a project it can build (every one Designer creates), so don't make
+            # the person wait for it twice.
+            if not project.dagster_package_subdir and _installed_editable(project_dir):
+                log("✅ Project setup complete")
+                return '\n'.join(output_lines)
 
             # Install project in editable mode so dg can import it
             # This is required for both scaffolded and imported projects

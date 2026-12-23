@@ -186,7 +186,7 @@ function StatusStrip(props: StatusStripProps) {
       key: 'dep-install',
       kind: 'progress',
       label: 'Installing what this project needs',
-      detail: 'Only the first time; it can take a few minutes',
+      detail: 'In the background; you can carry on',
       actionLabel: props.dependencyInstallOutput ? 'Details' : undefined,
       onAction: props.dependencyInstallOutput ? props.onViewDependencyDetails : undefined,
       dismissable: false,
