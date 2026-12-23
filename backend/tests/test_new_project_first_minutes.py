@@ -1,0 +1,73 @@
+"""What a newcomer meets first: a starter's steps show before its packages are installed, a run isn't held up by a
+partition lookup, and Dagster's own files don't look like someone editing the project."""
+from types import SimpleNamespace
+
+import pytest
+
+from app.api.projects import _mentions_partitions
+from app.services import project_watcher
+from app.services.starter_templates_service import STARTERS, add_starter_files, steps_preview
+
+
+def _components(defs_dir):
+    import yaml
+    out = []
+    for f in sorted(defs_dir.glob("*/defs.yaml")):
+        doc = yaml.safe_load(f.read_text(encoding="utf-8"))
+        out.append(SimpleNamespace(id=f.parent.name, component_type=doc["type"], attributes=doc.get("attributes") or {}))
+    return out
+
+
+@pytest.mark.parametrize("starter_id", sorted(STARTERS))
+def test_every_starter_shows_its_steps_at_once(tmp_path, starter_id):
+    add_starter_files(tmp_path, starter_id, "UTC")
+    nodes, edges = steps_preview(_components(tmp_path))
+    assert nodes
+    # Anything after the first column is connected to something.
+    fed = {e.target for e in edges}
+    assert {n.id for n in nodes if n.position["x"] > 100} == fed
+
+
+def test_combine_files_lines_up_left_to_right(tmp_path):
+    add_starter_files(tmp_path, "combine_files", "UTC")
+    nodes, edges = steps_preview(_components(tmp_path))
+    assert {(e.source, e.target) for e in edges} == {("orders", "orders_with_customers"), ("customers", "orders_with_customers")}
+    x = {n.id: n.position["x"] for n in nodes}
+    assert x["orders"] == x["customers"] < x["orders_with_customers"]
+
+
+def test_partition_lookup_is_skipped_only_when_nothing_mentions_them(tmp_path):
+    defs = tmp_path / "src" / "p" / "defs" / "a"
+    defs.mkdir(parents=True)
+    (defs / "defs.yaml").write_text("type: x.Y\nattributes: {asset_name: a}\n", encoding="utf-8")
+    bundled = tmp_path / "src" / "p" / "dagster_designer_components"
+    bundled.mkdir()
+    (bundled / "python_asset.py").write_text("partitions_def = None", encoding="utf-8")
+    assert not _mentions_partitions(tmp_path)
+    (defs / "defs.yaml").write_text("type: x.Y\nattributes: {asset_name: a, partition_type: daily}\n", encoding="utf-8")
+    assert _mentions_partitions(tmp_path)
+
+
+def test_dagsters_own_files_are_not_outside_edits():
+    no_dbt = lambda parts: False  # noqa: E731
+    assert project_watcher.is_ignored((".designer_dagster_home", "history", "runs.db"), no_dbt)
+    assert not project_watcher.is_ignored(("src", "p", "defs", "a", "defs.yaml"), no_dbt)
+
+
+def test_early_boxes_have_the_same_shape_as_real_ones(tmp_path):
+    """The canvas loops over these lists; a dict there took the whole page down."""
+    add_starter_files(tmp_path, "combine_files", "UTC")
+    for node in steps_preview(_components(tmp_path))[0]:
+        for field in ("tags", "owners", "kinds", "checks", "jobs", "schedules", "sensors", "deps"):
+            assert isinstance(node.data[field], list), field
+
+
+def test_a_folder_with_read_only_git_files_can_be_deleted(tmp_path):
+    """git marks its objects read-only; on Windows that made every project impossible to delete."""
+    from app.services.project_service import _delete_folder
+    obj = tmp_path / "proj" / ".git" / "objects" / "04" / "ce0d"
+    obj.parent.mkdir(parents=True)
+    obj.write_bytes(b"x")
+    obj.chmod(0o444)
+    _delete_folder(tmp_path / "proj")
+    assert not (tmp_path / "proj").exists()

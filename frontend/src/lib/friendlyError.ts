@@ -261,7 +261,7 @@ const RULES: Rule[] = [
   },
   {
     kind: 'network',
-    test: /Network Error|Failed to fetch|NetworkError|ECONNREFUSED|ECONNRESET|ENOTFOUND|getaddrinfo|Connection refused|Could not resolve host|Name or service not known|socket hang up|ERR_NETWORK|Max retries exceeded|SSL: CERTIFICATE_VERIFY_FAILED/i,
+    test: /Network Error|status code 50[234]|Failed to fetch|NetworkError|ECONNREFUSED|ECONNRESET|ENOTFOUND|getaddrinfo|Connection refused|Could not resolve host|Name or service not known|socket hang up|ERR_NETWORK|Max retries exceeded|SSL: CERTIFICATE_VERIFY_FAILED/i,
     build: () => ({
       summary: 'Could not connect to the server.',
       hint: 'Check your internet connection, VPN or proxy, and that the address is right, then try again.',

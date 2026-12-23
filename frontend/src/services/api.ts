@@ -1,3 +1,4 @@
+import { trackRun } from '@/lib/runningAssets';
 import axios from 'axios';
 import { notify } from '@/components/Notifications';
 import { openRun, openRunsList } from '@/lib/runLink';
@@ -354,6 +355,7 @@ export const projectsApi = {
     // `dg launch` blocks until the run finishes, so while it does, watch for the run
     // it creates and offer a "View run" link right away (to follow it live).
     const watcher = watchForStartedRun(projectId, assetKeys);
+    const finished = trackRun(projectId, assetKeys);
     try {
       const response = await api.post<MaterializeResponse>(
         `/projects/${projectId}/materialize`,
@@ -361,6 +363,7 @@ export const projectsApi = {
       );
       return response.data;
     } finally {
+      finished();
       void watcher.stop();
     }
   },

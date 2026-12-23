@@ -279,3 +279,41 @@ def add_packages(pyproject: Path, packages: list[str] = PACKAGES) -> list[str]:
     body += "".join(f'\n    "{p}",' for p in added) + "\n"
     pyproject.write_text(text[: m.start(1)] + body + text[m.end(1):], encoding="utf-8")
     return added
+
+
+def steps_preview(components: list) -> tuple[list, list]:
+    """The canvas for a starter whose packages aren't installed yet, from its settings alone: a box per step, and a line
+    for each `upstream_asset_key` in them."""
+    from ..models.graph import GraphEdge, GraphNode
+
+    def upstreams(value) -> list[str]:
+        if isinstance(value, dict):
+            own = [value["upstream_asset_key"]] if isinstance(value.get("upstream_asset_key"), str) else []
+            return own + [u for v in value.values() for u in upstreams(v)]
+        if isinstance(value, list):
+            return [u for v in value for u in upstreams(v)]
+        return []
+
+    steps = {c.attributes["asset_name"]: c for c in components if c.attributes.get("asset_name")}
+    deps = {name: [u for u in dict.fromkeys(upstreams(c.attributes)) if u in steps] for name, c in steps.items()}
+    column: dict[str, int] = {}
+    for _ in steps:  # enough passes for the longest chain
+        for name in steps:
+            column[name] = max((column.get(u, 0) + 1 for u in deps[name]), default=0)
+    row: dict[int, int] = {}
+    nodes, edges = [], []
+    for name, c in steps.items():
+        x = column[name]
+        y = row[x] = row.get(x, -1) + 1
+        nodes.append(GraphNode(
+            id=name, type="asset", node_kind="asset", source_component=c.id,
+            position={"x": 100 + 450 * x, "y": 100 + 180 * y},
+            data={
+                "label": name, "asset_key": name, "name": name, "description": c.attributes.get("description") or "",
+                "group_name": c.attributes.get("group_name") or "default", "kinds": c.attributes.get("kinds") or [],
+                "owners": [], "tags": [], "checks": [], "jobs": [], "schedules": [], "sensors": [], "deps": deps[name],
+                "component_type": c.component_type, "component_id": c.id, "component_attributes": c.attributes,
+            },
+        ))
+        edges += [GraphEdge(id=f"{u}_to_{name}", source=u, target=name) for u in deps[name]]
+    return nodes, edges

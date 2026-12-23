@@ -24,7 +24,7 @@ IGNORED_DIRS = frozenset({
     ".venv", "venv", ".tox", ".nox",
     "node_modules",
     "__pycache__", ".pytest_cache", ".mypy_cache", ".ruff_cache", ".ipynb_checkpoints",
-    ".dagster", ".dagster_home", "dagster_home",
+    ".dagster", ".dagster_home", "dagster_home", ".designer_dagster_home", ".local_defs_state", ".dg",
     ".idea", ".vscode", ".cursor",
 })
 # dbt's own output folders: ignored only inside a dbt project (next to dbt_project.yml), since `target` or `logs` could be a
