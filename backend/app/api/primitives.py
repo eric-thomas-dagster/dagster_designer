@@ -576,7 +576,7 @@ async def list_all_primitives(project_id: str):
 
 
 @router.get("/details/{project_id}/{category}/{name:path}")
-async def get_primitive_details(project_id: str, category: PrimitiveCategory, name: str):
+async def get_primitive_details(project_id: str, category: PrimitiveCategory, name: str, asset_key: str | None = None):
     """
     Get detailed information about a specific primitive.
 
@@ -615,6 +615,16 @@ async def get_primitive_details(project_id: str, category: PrimitiveCategory, na
             }
 
         primitive = primitives_service.get_primitive_details(project_id, category, name)
+
+        if not primitive and category == "asset_check":
+            # Checks a library step adds (column_schema_change, freshness...) aren't Designer-managed files, so the
+            # lookup above misses them, yet the list shows them from the stored graph. Answer from that same list;
+            # many assets share a check name, so asset_key picks the right one.
+            listed = (await list_all_primitives(project_id)).get("primitives", {}).get("asset_checks", [])
+            same_name = [c for c in listed if c.get("name") == name]
+            primitive = next((c for c in same_name if asset_key and c.get("asset_key") == asset_key), None) or (
+                same_name[0] if same_name else None
+            )
 
         if not primitive:
             raise HTTPException(

@@ -483,7 +483,7 @@ function calculateEdgeHandles(sourceNode: Node | undefined, targetNode: Node | u
 
 interface GraphEditorProps {
   onNodeSelect: (nodeId: string | null) => void;
-  onPrimitiveClick?: (category: 'job' | 'schedule' | 'sensor' | 'asset_check', name: string) => void;
+  onPrimitiveClick?: (category: 'job' | 'schedule' | 'sensor' | 'asset_check', name: string, assetKey?: string) => void;
   /** Callback fired when the user picks a data source from the "+ Add data"
    *  dialog after the CLI install completes. Wire the same way ComponentPalette
    *  passes the component_type up so App can open the config modal. */

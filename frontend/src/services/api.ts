@@ -2106,10 +2106,12 @@ export const primitivesApi = {
   getDetails: async (
     projectId: string,
     category: PrimitiveCategory,
-    name: string
+    name: string,
+    assetKey?: string,
   ): Promise<PrimitiveDetailsResponse> => {
     const response = await api.get<PrimitiveDetailsResponse>(
-      `/primitives/details/${projectId}/${category}/${encodeURIComponent(name)}`
+      `/primitives/details/${projectId}/${category}/${encodeURIComponent(name)}`,
+      { params: assetKey ? { asset_key: assetKey } : undefined },
     );
     return response.data;
   },
