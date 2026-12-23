@@ -146,3 +146,22 @@ def test_inline_source_only_for_polars():
 def test_new_polars_attributes():
     attrs = new_polars_pipeline_attributes("clean", "raw", [{"op": "unique"}], group_name="g")
     assert attrs["upstream_asset_key"] == "raw" and attrs["operations"] == [{"op": "unique"}] and attrs["group_name"] == "g"
+
+
+def test_new_pipeline_assets_get_a_plain_description():
+    from app.services.pipeline_recipe_service import describe_recipe, new_polars_pipeline_attributes
+    ops = [
+        {"op": "unique"},
+        {"op": "with_columns", "python_expressions": {"region": 'pl.col("region").str.to_titlecase()'}},
+        {"op": "text_case", "columns": ["customer"], "case": "title"},
+        {"op": "fill_null", "columns": ["amount"], "value": 0},
+        {"op": "sort", "by": ["order_date"]},
+    ]
+    assert describe_recipe("sales_raw", ops) == (
+        "From sales_raw: removes duplicate rows; changes region; fixes the capitalization of customer; "
+        "fills blanks in amount; sorts by order_date."
+    )
+    assert describe_recipe("sales_raw", []) == "Built from sales_raw."
+    assert "LazyFrame" not in new_polars_pipeline_attributes("clean", "sales_raw", ops)["description"]
+    long = describe_recipe("t", [{"op": "with_columns", "python_expressions": {f"c{i}": "x"}} for i in range(5)] + [{"op": f"op_{i}"} for i in range(40)])
+    assert len(long) <= 240 and long.endswith("...")

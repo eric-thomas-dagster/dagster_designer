@@ -169,12 +169,31 @@ export function computeColumnSuggestions(
           description: `The same value appears with different capitalization (e.g. "Yes" and "yes"). Making it all ${label}, like most values already are, merges them.`,
           action: { type: 'stringOp', column: col, operation: target },
         });
+      } else {
+        // Different values, but a few break the column's usual style: "BEN CHO" and "carla diaz" among Title Case
+        // names. Only when most values agree on Title Case or UPPER CASE (a lowercase majority is too often codes,
+        // emails or ids) and the odd ones out are a minority.
+        const target = dominantCasing(values);
+        const lettered = values.filter((v) => /[A-Za-z]/.test(v));
+        const odd = lettered.filter((v) => !matchesCasing(v.trim(), target));
+        if (target !== 'lower' && lettered.length >= 4 && odd.length > 0 && odd.length <= lettered.length * 0.4) {
+          const label = target === 'title' ? 'Title Case' : 'UPPER CASE';
+          candidates.push({
+            id: `${target}-odd-${col}`,
+            column: col,
+            title: `Make "${col}" ${label}`,
+            description: `${odd.length} value${odd.length === 1 ? '' : 's'} (e.g. "${odd[0].trim()}") ${odd.length === 1 ? "isn't" : "aren't"} in ${label} like the rest.`,
+            action: { type: 'stringOp', column: col, operation: target },
+          });
+        }
       }
     }
 
     // Punctuation present (skip very short values -- likely codes where
     // the hyphen/etc. IS the meaningful content, not noise).
-    if (profile.kind === 'string' && values.some((v) => v.length > 6 && PUNCTUATION_RE.test(v))) {
+    // Not for dates: the "-" and ":" in "2026-11-02 08:30" are structure, not stray punctuation.
+    const allDates = values.length > 0 && values.every((v) => recognizeTimestamp(v) !== null);
+    if (profile.kind === 'string' && !allDates && values.some((v) => v.length > 6 && PUNCTUATION_RE.test(v))) {
       candidates.push({
         id: `punct-${col}`,
         column: col,
@@ -276,6 +295,8 @@ export function computeColumnSuggestions(
  *    like "CHI-202425-001", which free text won't have.
  */
 function detectStructuredSplit(column: string, values: string[], takenInto: Set<string>): TransformSuggestion | null {
+  // "2026-11-02" has a consistent "-" shape too, but splitting a date into three columns is never the fix.
+  if (values.length > 0 && values.every((v) => recognizeTimestamp(v) !== null)) return null;
   const avgLen = values.reduce((a, v) => a + v.length, 0) / values.length;
   if (avgLen > 30) return null;
 
@@ -319,6 +340,12 @@ function charClassSignature(v: string): string {
 
 /** The casing most values already use: 'title' ("North East"), 'upper' ("NE") or 'lower' (the default, and for
  * anything mixed like "iPhone"). Values with no letters don't vote. */
+function matchesCasing(v: string, target: 'title' | 'upper' | 'lower'): boolean {
+  if (target === 'upper') return v === v.toUpperCase();
+  if (target === 'lower') return v === v.toLowerCase();
+  return v.split(/\s+/).every((w) => !/[A-Za-z]/.test(w) || w === w.charAt(0).toUpperCase() + w.slice(1).toLowerCase());
+}
+
 export function dominantCasing(values: string[]): 'title' | 'upper' | 'lower' {
   const votes = { title: 0, upper: 0, lower: 0 };
   for (const raw of values) {

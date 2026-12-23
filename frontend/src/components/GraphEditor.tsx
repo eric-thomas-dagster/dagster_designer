@@ -3039,7 +3039,7 @@ function GraphEditorInner({ onNodeSelect, onPrimitiveClick, onAddDataSource, onV
             <select
               value={assetLens}
               onChange={(e) => setAssetLens(e.target.value as AssetLens)}
-              className="text-xs px-2 py-1 border border-gray-300 rounded bg-white max-w-[140px]"
+              className="text-xs px-2 py-1 border border-gray-300 rounded bg-white max-w-[190px]"
               title="Color nodes by"
             >
               {ASSET_LENS_OPTIONS.map((o) => (

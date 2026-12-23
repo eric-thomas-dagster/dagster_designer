@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { describeOp, isEditableOp, recipeToPipelineOps, recipeToWarehouseOps, type RecipeState } from './recipeOps';
+import { describeOp, friendlyStringStep, isEditableOp, recipeToPipelineOps, recipeToWarehouseOps, type RecipeState } from './recipeOps';
 
 const empty: RecipeState = {
   filters: [], dropDuplicates: false, dropNA: false, fillNAValue: '', groupByColumns: [], aggregations: {},
@@ -197,5 +197,22 @@ describe('warehouse ops', () => {
     expect(JSON.stringify(wh.operations)).toContain('LOWER(SUBSTR(');
     expect(describeOp({ op: 'text_case', columns: ['name'], case: 'sentence' })).toMatchObject({ label: 'Sentence case', detail: 'name' });
     expect(isEditableOp({ op: 'text_case', columns: ['name'], case: 'upper' }, 'polars')).toBe(true);
+  });
+});
+
+describe('friendlyStringStep', () => {
+  it('names the text steps Designer writes, for polars and pandas', () => {
+    expect(friendlyStringStep('region', 'pl.col("region").cast(pl.String).str.to_titlecase()')).toBe('Title Case region');
+    expect(friendlyStringStep('region', 'df["region"].astype(str).str.title()')).toBe('Title Case region');
+    expect(friendlyStringStep('name', 'pl.col("name").cast(pl.String).str.strip_chars()')).toBe('Trim spaces in name');
+    expect(friendlyStringStep('c', 'pl.col("c").cast(pl.String).str.to_uppercase()')).toBe('UPPER CASE c');
+    expect(friendlyStringStep('c', 'pl.concat_str([pl.col("c").cast(pl.String).str.slice(0, 1).str.to_uppercase(), pl.col("c").cast(pl.String).str.slice(1).str.to_lowercase()])')).toBe('Sentence case c');
+  });
+  it('keeps the code for anything else', () => {
+    expect(friendlyStringStep('total', 'pl.col("price") * pl.col("qty")')).toBeNull();
+    expect(friendlyStringStep('b', 'pl.col("a").str.to_titlecase()')).toBeNull();
+  });
+  it('labels a saved Title Case step in the recipe panel', () => {
+    expect(describeOp({ op: 'with_columns', python_expressions: { region: 'pl.col("region").cast(pl.String).str.to_titlecase()' } }).label).toBe('Title Case region');
   });
 });

@@ -790,6 +790,23 @@ const list = (v: any) => (Array.isArray(v) ? v.join(', ') : v === undefined || v
 
 export type OpIcon = 'filter' | 'sort' | 'rank' | 'sigma' | 'rotate' | 'wand' | 'group' | 'calc' | 'cols' | 'package' | 'packageOpen' | 'play' | 'arrows';
 
+/** The words for a text step Designer itself wrote as a one-column expression (see stringOpExpr): "Title Case
+ *  region" instead of `pl.col("region").cast(pl.String).str.to_titlecase()`. Null for anything else, which keeps the
+ *  code as the detail. */
+export function friendlyStringStep(column: string, code: string): string | null {
+  const c = code.replace(/\s+/g, '');
+  const q = column.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+  // The expression must read this same column, so a derived column ("a" from "b") keeps its code.
+  if (!new RegExp(`(pl\\.col|df\\[)\\(?["']${q}["']`).test(c)) return null;
+  if (/concat_str\(\[.*slice\(0,1\)\.str\.to_uppercase\(\).*slice\(1\)\.str\.to_lowercase\(\)/.test(c) || /\.str\[:1\]\.str\.upper\(\)\+.*\.str\[1:\]\.str\.lower\(\)$/.test(c)) return `Sentence case ${column}`;
+  if (/\.str\.(to_titlecase|title)\(\)$/.test(c)) return `Title Case ${column}`;
+  if (/\.str\.(to_uppercase|upper)\(\)$/.test(c)) return `UPPER CASE ${column}`;
+  if (/\.str\.(to_lowercase|lower)\(\)$/.test(c)) return `lower case ${column}`;
+  if (/\.str\.(strip_chars|strip)\(\)$/.test(c)) return `Trim spaces in ${column}`;
+  if (/\.str\.replace(_all)?\(.*\[\^\\w\\s\]/.test(c)) return `Remove punctuation from ${column}`;
+  return null;
+}
+
 /** A one-line label + detail for an existing op, for the recipe panel. */
 export function describeOp(op: PipelineOp): { label: string; detail?: string; icon: OpIcon } {
   const kind = String(op?.op ?? '?').toLowerCase();
@@ -798,6 +815,8 @@ export function describeOp(op: PipelineOp): { label: string; detail?: string; ic
     case 'with_columns': {
       const all = { ...(op.expressions || {}), ...(op.python_expressions || {}) };
       const names = Object.keys(all);
+      const friendly = names.length === 1 ? friendlyStringStep(names[0], String(all[names[0]])) : null;
+      if (friendly) return { label: friendly, icon: 'wand' };
       return { label: names.length ? `Set ${names.join(', ')}` : 'Add columns', detail: names.length === 1 ? String(all[names[0]]) : undefined, icon: 'calc' };
     }
     case 'select': return { label: 'Keep columns', detail: list(op.columns), icon: 'cols' };
