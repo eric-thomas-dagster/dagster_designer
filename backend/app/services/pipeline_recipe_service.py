@@ -298,10 +298,75 @@ def write_recipe(parsed: dict, operations: list[dict], step: int | None = None) 
     return new
 
 
+def _cols(value) -> list[str]:
+    if isinstance(value, dict):
+        return [str(k) for k in value]
+    if isinstance(value, (list, tuple)):
+        return [str(c) if not isinstance(c, dict) else str(c.get("name") or c.get("column") or "") for c in value]
+    return [str(value)] if value else []
+
+
+def _names(cols: list[str]) -> str:
+    cols = [c for c in cols if c]
+    if not cols:
+        return "columns"
+    return ", ".join(cols[:3]) + (f" and {len(cols) - 3} more" if len(cols) > 3 else "")
+
+
+def describe_recipe(upstream_asset_key: str, operations: list[dict]) -> str:
+    """A plain-English description of a saved recipe ("From sales_raw: removes duplicate rows; changes region."),
+    so a new asset doesn't carry the component's generic, technical default description."""
+    phrases: list[str] = []
+    for op in operations or []:
+        if not isinstance(op, dict):
+            continue
+        kind = str(op.get("op") or op.get("type") or "")
+        cols = _cols(op.get("columns") or op.get("column") or op.get("subset"))
+        if kind in ("unique", "dedupe", "drop_duplicates"):
+            phrase = "removes duplicate rows"
+        elif kind == "filter":
+            phrase = "keeps only matching rows"
+        elif kind == "with_columns":
+            phrase = f"changes {_names(_cols(op.get('python_expressions') or op.get('expressions') or op.get('columns')))}"
+        elif kind == "select":
+            phrase = f"keeps {_names(cols)}"
+        elif kind == "drop":
+            phrase = f"removes {_names(cols)}"
+        elif kind == "rename":
+            phrase = f"renames {_names(_cols(op.get('mapping') or op.get('columns')))}"
+        elif kind == "sort":
+            phrase = f"sorts by {_names(_cols(op.get('by') or op.get('columns')))}"
+        elif kind == "group_by":
+            phrase = f"summarizes by {_names(_cols(op.get('by') or op.get('keys')))}"
+        elif kind == "text_case":
+            phrase = f"fixes the capitalization of {_names(cols)}"
+        elif kind == "fill_null":
+            phrase = f"fills blanks in {_names(cols)}" if cols else "fills blanks"
+        elif kind == "drop_nulls":
+            phrase = "removes rows with blanks"
+        elif kind in ("head", "limit"):
+            phrase = f"keeps the first {op.get('n', '')} rows".replace("first  rows", "first rows")
+        elif kind == "sample":
+            phrase = "takes a random sample"
+        elif kind == "join":
+            phrase = f"joins {op.get('right') or op.get('right_asset_key') or 'another table'}"
+        elif kind:
+            phrase = kind.replace("_", " ")
+        else:
+            continue
+        if not phrases or phrases[-1] != phrase:
+            phrases.append(phrase)
+    if not phrases:
+        return f"Built from {upstream_asset_key}."
+    text = f"From {upstream_asset_key}: {'; '.join(phrases)}."
+    return text if len(text) <= 240 else text[:237].rstrip("; ,") + "..."
+
+
 def new_polars_pipeline_attributes(asset_name: str, upstream_asset_key: str, operations: list[dict],
                                    group_name: str | None = None) -> dict:
     """Attributes for a recipe saved as a new asset: flat shape, one upstream, the ops in order."""
-    attrs: dict = {"asset_name": asset_name, "upstream_asset_key": upstream_asset_key, "operations": list(operations)}
+    attrs: dict = {"asset_name": asset_name, "upstream_asset_key": upstream_asset_key, "operations": list(operations),
+                   "description": describe_recipe(upstream_asset_key, operations)}
     if group_name:
         attrs["group_name"] = group_name
     attrs["include_preview_metadata"] = True
@@ -316,7 +381,8 @@ def new_warehouse_pipeline_attributes(asset_name: str, upstream_asset_key: str, 
     source, the upstream asset as the one dep (so lineage and run order hold), the result written next to it."""
     attrs: dict = {"asset_name": asset_name, "dialect": dialect, **connection,
                    "source": {"upstream_table": upstream_table}, "operations": list(operations),
-                   "output_table": output_table, "mode": "replace", "deps": [upstream_asset_key]}
+                   "output_table": output_table, "mode": "replace", "deps": [upstream_asset_key],
+                   "description": describe_recipe(upstream_asset_key, operations)}
     if group_name:
         attrs["group_name"] = group_name
     attrs["include_preview_metadata"] = True

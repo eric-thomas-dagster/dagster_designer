@@ -21,6 +21,20 @@ describe('computeColumnSuggestions', () => {
     expect(s?.description).toContain('Title Case');
   });
 
+  it('suggests Title Case when a few names break the usual style', () => {
+    const rows = ['Ana Lopez', 'BEN CHO', 'carla diaz', 'Dev Patel', 'Eve Kim', 'Finn Ode', 'Gia Rossi'].map((customer) => ({ customer }));
+    const s = computeColumnSuggestions(rows, ['customer']).find((x) => x.column === 'customer');
+    expect(s?.action).toMatchObject({ type: 'stringOp', operation: 'title' });
+    expect(s?.description).toContain('2 values');
+  });
+
+  it('does not push a style on lowercase codes or a mixed column', () => {
+    const codes = ['abc1', 'def2', 'GHI3', 'jkl4', 'mno5'].map((c) => ({ c }));
+    expect(computeColumnSuggestions(codes, ['c']).some((x) => x.action.type === 'stringOp' && x.column === 'c')).toBe(false);
+    const mixed = ['Ana', 'BEN', 'carla', 'DEV', 'eve', 'Finn'].map((c) => ({ c }));
+    expect(computeColumnSuggestions(mixed, ['c']).some((x) => x.action.type === 'stringOp' && x.column === 'c')).toBe(false);
+  });
+
   it('dominantCasing reads title, upper and lower, and defaults to lower', () => {
     expect(dominantCasing(['North East', 'West', 'south'])).toBe('title');
     expect(dominantCasing(['NE', 'SW', 'nw'])).toBe('upper');
@@ -136,6 +150,13 @@ describe('computeColumnSuggestions', () => {
     const rows = [{ v: 'a-100-x' }, { v: 'alpha-200-y' }, { v: 'ab-300-z' }];
     const suggestions = computeColumnSuggestions(rows, ['v']);
     expect(suggestions.some((s) => s.action.type === 'splitOp')).toBe(false);
+  });
+
+  it('does not suggest splitting a date column by "-"', () => {
+    const rows = [{ d: '2026-11-02' }, { d: '2026-11-03' }, { d: '2026-11-05' }];
+    const suggestions = computeColumnSuggestions(rows, ['d']);
+    expect(suggestions.some((s) => s.action.type === 'splitOp')).toBe(false);
+    expect(suggestions.some((s) => s.action.type === 'stringOp' && s.action.operation === 'remove_punctuation')).toBe(false);
   });
 
   it('still suggests a split for a genuine fixed-shape code', () => {

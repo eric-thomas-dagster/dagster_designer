@@ -4226,7 +4226,7 @@ export function DataPreviewModal({
                     <div className="animate-spin rounded-full h-12 w-12 border-b-2 border-blue-600 mx-auto mb-4"></div>
                     <p className="text-gray-600">Loading asset data…</p>
                     <p className="text-xs text-gray-400 mt-2">
-                      dbt models query the warehouse; this can take a few seconds.
+                      Runs the steps before this one to get a sample. Usually a few seconds.
                     </p>
                   </div>
                 </div>
