@@ -88,3 +88,15 @@ def unique_name(existing: list[str], base: str = SAMPLE_NAME) -> str:
     while f"{base} {n}".lower() in taken:
         n += 1
     return f"{base} {n}"
+
+
+def preview() -> tuple[list, list]:
+    """The sample's boxes for the canvas while its packages install; the real definitions replace them afterwards."""
+    from types import SimpleNamespace
+    from .starter_templates_service import steps_preview
+    steps = [("raw_orders", None), ("cleaned_orders", "raw_orders"), ("revenue_by_product", "cleaned_orders")]
+    return steps_preview([
+        SimpleNamespace(id=name, component_type="python", attributes={
+            "asset_name": name, "group_name": "coffee_shop", "kinds": ["python"], **({"upstream_asset_key": up} if up else {}),
+        }) for name, up in steps
+    ])

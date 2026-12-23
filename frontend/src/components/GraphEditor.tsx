@@ -3603,6 +3603,7 @@ function GraphEditorInner({ onNodeSelect, onPrimitiveClick, onAddDataSource, onV
       <div className="flex-1 min-h-0 relative">
       <EmptyProjectGuide
         empty={!readOnlyMode && !isLoading && !!currentProject && nodes.length === 0 && (currentProject.graph?.nodes?.length ?? 0) === 0}
+        imported={!!currentProject?.is_imported || !!currentProject?.git_repo}
         onAddData={() => { setAddDataQuery(undefined); setAddDataOpen(true); }}
       />
       <ReactFlow

@@ -71,3 +71,86 @@ def test_a_folder_with_read_only_git_files_can_be_deleted(tmp_path):
     obj.chmod(0o444)
     _delete_folder(tmp_path / "proj")
     assert not (tmp_path / "proj").exists()
+
+
+def test_the_sample_shows_its_steps_at_once():
+    from app.services.sample_project_service import SAMPLE_ASSETS_PY, preview
+    nodes, edges = preview()
+    assert [n.position["x"] for n in nodes] == sorted({n.position["x"] for n in nodes})  # one after another
+    assert len(edges) == 2
+    assert all(f"def {n.id}(" in SAMPLE_ASSETS_PY for n in nodes)
+
+
+def test_only_an_empty_project_skips_reading_its_definitions(tmp_path):
+    from app.api.projects import _has_definitions
+    assert _has_definitions(tmp_path, "p")  # no such folder: can't tell, so read it
+    defs = tmp_path / "src" / "p" / "defs"
+    defs.mkdir(parents=True)
+    (defs / "__init__.py").write_text("", encoding="utf-8")
+    assert not _has_definitions(tmp_path, "p")
+    (defs / "a").mkdir()
+    (defs / "a" / "defs.yaml").write_text("type: x.Y\n", encoding="utf-8")
+    assert _has_definitions(tmp_path, "p")
+
+
+def test_the_spare_environment_moves_into_a_new_project_once(tmp_path):
+    from app.services import spare_env
+    spare = tmp_path / spare_env.FOLDER / "ready"
+    spare.mkdir(parents=True)
+    (spare / "pyvenv.cfg").write_text("home = x\n", encoding="utf-8")
+    one, two = tmp_path / "project_1", tmp_path / "project_2"
+    one.mkdir(), two.mkdir()
+    assert spare_env.take(tmp_path, one) and (one / ".venv" / "pyvenv.cfg").is_file()
+    assert not spare_env.take(tmp_path, two) and not (two / ".venv").exists()
+
+
+def test_a_project_keeps_the_environment_it_has(tmp_path):
+    from app.services import spare_env
+    spare = tmp_path / spare_env.FOLDER / "ready"
+    spare.mkdir(parents=True)
+    (spare / "pyvenv.cfg").write_text("home = x\n", encoding="utf-8")
+    (tmp_path / "p" / ".venv").mkdir(parents=True)
+    assert not spare_env.take(tmp_path, tmp_path / "p") and spare.exists()
+
+
+def test_editable_install_is_recognised_only_for_this_folder(tmp_path):
+    import json
+    from app.services.project_service import _installed_editable
+    p = tmp_path / "proj"
+    info = p / ".venv" / "Lib" / "site-packages" / "my_proj-0.1.0.dist-info"
+    info.mkdir(parents=True)
+    (p / "pyproject.toml").write_text('[project]\nname = "my_proj"\n', encoding="utf-8")
+    (info / "METADATA").write_text("Metadata-Version: 2.1\nName: my-proj\nVersion: 0.1.0\n", encoding="utf-8")
+    assert not _installed_editable(p)
+    (info / "direct_url.json").write_text(json.dumps({"url": p.as_uri(), "dir_info": {"editable": True}}), encoding="utf-8")
+    assert _installed_editable(p)
+    (info / "direct_url.json").write_text(json.dumps({"url": tmp_path.as_uri(), "dir_info": {"editable": True}}), encoding="utf-8")
+    assert not _installed_editable(p)
+
+
+def test_adding_a_step_waits_for_the_first_install():
+    import asyncio
+    from app.services import project_service as ps
+
+    async def go():
+        svc, order = ps.project_service, []
+        lock = ps._dependency_locks["t-wait"] = asyncio.Lock()
+
+        async def install():
+            async with lock:
+                await asyncio.sleep(0.05)
+                order.append("installed")
+
+        async def add():
+            await asyncio.sleep(0.01)
+            await svc.wait_until_installed("t-wait")
+            order.append("added")
+
+        try:
+            await asyncio.gather(install(), add())
+        finally:
+            ps._dependency_locks.pop("t-wait")
+        await svc.wait_until_installed("never-seen")  # an ordinary project: nothing to wait for
+        return order
+
+    assert asyncio.run(go()) == ["installed", "added"]

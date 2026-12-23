@@ -7,6 +7,8 @@ import { startTour } from './TourHost';
 interface EmptyProjectGuideProps {
   /** True while the project has no assets at all (not just none matching a filter). */
   empty: boolean;
+  /** A project brought in from elsewhere: nothing shows yet, but it isn't empty. */
+  imported?: boolean;
   onAddData: () => void;
 }
 
@@ -15,7 +17,7 @@ interface EmptyProjectGuideProps {
  * Dagster nothing about where to start; this names the three ways in. It waits a moment before appearing so it never
  * flashes while a project is still loading.
  */
-export function EmptyProjectGuide({ empty, onAddData }: EmptyProjectGuideProps) {
+export function EmptyProjectGuide({ empty, imported = false, onAddData }: EmptyProjectGuideProps) {
   const [show, setShow] = useState(false);
   useEffect(() => {
     if (!empty) {
@@ -25,14 +27,14 @@ export function EmptyProjectGuide({ empty, onAddData }: EmptyProjectGuideProps) 
     const t = window.setTimeout(() => setShow(true), 1200);
     return () => window.clearTimeout(t);
   }, [empty]);
-  // A new project (a starter especially) still installing its packages or reading its pipeline isn't empty yet: that
-  // can take a few minutes the first time, and "Your project is empty" read as if the starter had failed.
+  // An imported project still installing its packages or reading its pipeline isn't empty, it just isn't readable yet.
+  // A brand-new one really is empty, so offer its first steps at once: choosing them doesn't need the install to finish.
   const settingUp = useProjectStore(
     (st) => st.dependencyInstallStatus === 'installing' || st.assetGenerationStatus === 'generating',
   );
   if (!show) return null;
 
-  if (settingUp) {
+  if (settingUp && imported) {
     return (
       <div className="absolute inset-0 z-10 flex items-center justify-center pointer-events-none">
         <div className="pointer-events-auto w-[min(26rem,90%)] rounded-xl border border-gray-200 bg-white/95 shadow-lg p-5" role="status">
@@ -55,6 +57,12 @@ export function EmptyProjectGuide({ empty, onAddData }: EmptyProjectGuideProps) 
       <div className="pointer-events-auto w-[min(26rem,90%)] rounded-xl border border-gray-200 bg-white/95 shadow-lg p-5" role="region" aria-label="Get started">
         <h2 className="text-base font-semibold text-gray-900">Your project is empty</h2>
         <p className="mt-1 text-sm text-gray-600">Start with your data. Each step shows up here as a box, and lines show where data flows.</p>
+        {settingUp && (
+          <p className="mt-2 flex items-center gap-1.5 text-xs text-gray-500" role="status">
+            <Loader2 className="w-3 h-3 animate-spin text-indigo-600" />
+            Setup is finishing in the background. You can start now.
+          </p>
+        )}
         <div className="mt-4 space-y-2">
           <button type="button" className={step} onClick={onAddData}>
             <Database className="w-5 h-5 mt-0.5 text-indigo-600 shrink-0" />

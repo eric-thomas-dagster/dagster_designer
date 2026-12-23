@@ -591,6 +591,7 @@ async def configure_component(
     request: InstallComponentRequest
 ):
     """Configure an installed community component by updating its YAML file."""
+    await project_service.wait_until_installed(request.project_id)
     try:
         # Get project
         project = project_service.get_project(request.project_id)
@@ -1488,6 +1489,7 @@ async def install_component_via_cli(
     import asyncio
     lock = _install_endpoint_locks.setdefault(request.project_id, asyncio.Lock())
     async with lock:
+        await project_service.wait_until_installed(request.project_id)
         return await _install_component_via_cli_locked(component_id, request)
 
 
@@ -2133,6 +2135,9 @@ async def install_components_batch(request: BatchInstallRequest):
     async with lock:
         _install_progress[request.project_id] = "Getting ready…"
         try:
+            if project_service.get_dependency_status(request.project_id)["status"] == "installing":
+                _install_progress[request.project_id] = "Finishing your project's setup first…"
+            await project_service.wait_until_installed(request.project_id)
             return await _install_batch_locked(request)
         finally:
             _install_progress.pop(request.project_id, None)
