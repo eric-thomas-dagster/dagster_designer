@@ -4,6 +4,7 @@ import { X, FileEdit, Trash2, Loader2, Layers, ExternalLink, GitPullRequest, Set
 import { draftsApi, previewApi, promotionApi, SANDBOX_LOCATION_NAME, type Draft } from '@/services/api';
 import { notify } from './Notifications';
 import { PromotionSettingsModal } from './PromotionSettingsModal';
+import { PromoteTargetDialog } from './PromoteTargetDialog';
 import { usePreviews } from '@/hooks/usePreviews';
 import { useRemotePreviews } from '@/hooks/useRemotePreviews';
 
@@ -32,6 +33,8 @@ export function DraftsPanel({ open, onOpenChange, projectId, refreshKey, onDraft
   const [expandedId, setExpandedId] = useState<string | null>(null);
   const [promotingId, setPromotingId] = useState<string | null>(null);
   const [settingsOpen, setSettingsOpen] = useState(false);
+  // Promote with no repo for the draft's code location yet: ask where the PR goes, then promote.
+  const [targetAsk, setTargetAsk] = useState<{ draftId: string; org: string; location: string; hasToken: boolean; suggestedRepo?: string | null; then: 'promote' | 'preview' } | null>(null);
   const { forDraft: previewForDraft, refresh: refreshPreviews } = usePreviews(open ? projectId : null);
   const {
     previews: remotePreviews,
@@ -99,6 +102,18 @@ export function DraftsPanel({ open, onOpenChange, projectId, refreshKey, onDraft
   const handlePromote = async (draftId: string) => {
     setPromotingId(draftId);
     try {
+      const info = await draftsApi.promoteInfo(projectId, draftId).catch(() => null);
+      if (info && (!info.mapping || info.has_token === false)) {
+        setTargetAsk({
+          draftId,
+          org: info.org ?? '',
+          location: info.location_name ?? drafts.find((x) => x.id === draftId)?.location_name ?? '',
+          hasToken: !!info.has_token,
+          suggestedRepo: info.suggested_repo,
+          then: 'promote',
+        });
+        return;
+      }
       const r = await draftsApi.promote(projectId, draftId);
       // Mark row as promoted in-place so the UI updates without a refetch.
       setDrafts((d) => d.map((x) => (
@@ -160,6 +175,15 @@ export function DraftsPanel({ open, onOpenChange, projectId, refreshKey, onDraft
 
   const handlePreview = async (d: Draft) => {
     if (!d.deployment_name) return;
+    // Local preview clones the location's repo: with no repo for it yet, ask first (same prompt as Promote).
+    const info = await draftsApi.promoteInfo(projectId, d.id).catch(() => null);
+    if (info && (!info.mapping || info.has_token === false)) {
+      setTargetAsk({
+        draftId: d.id, org: info.org ?? '', location: info.location_name ?? d.location_name,
+        hasToken: !!info.has_token, suggestedRepo: info.suggested_repo, then: 'preview',
+      });
+      return;
+    }
     const key = `${d.deployment_name}::${d.location_name}`;
     setBootingKey(key);
     const showTokenGate = (detail: string) => {
@@ -595,6 +619,23 @@ export function DraftsPanel({ open, onOpenChange, projectId, refreshKey, onDraft
         </Dialog.Content>
       </Dialog.Portal>
       <PromotionSettingsModal open={settingsOpen} onOpenChange={setSettingsOpen} />
+      <PromoteTargetDialog
+        open={!!targetAsk}
+        onOpenChange={(o) => { if (!o) setTargetAsk(null); }}
+        org={targetAsk?.org ?? ''}
+        location={targetAsk?.location ?? ''}
+        hasToken={targetAsk?.hasToken ?? false}
+        suggestedRepo={targetAsk?.suggestedRepo}
+        onSaved={() => {
+          const ask = targetAsk;
+          setTargetAsk(null);
+          if (!ask) return;
+          if (ask.then === 'promote') handlePromote(ask.draftId);
+          else { const d = drafts.find((x) => x.id === ask.draftId); if (d) handlePreview(d); }
+        }}
+        onOpenFullSettings={() => setSettingsOpen(true)}
+        purpose={targetAsk?.then ?? 'promote'}
+      />
     </Dialog.Root>
   );
 }

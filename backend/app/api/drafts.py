@@ -10,6 +10,7 @@ from pydantic import BaseModel
 
 from ..services import drafts_service
 from ..services import promotion_service
+from ..services import promotion_config
 from ..services.project_service import project_service
 from ..services.dagster_plus_token import project_token as project_dagster_plus_token
 
@@ -92,6 +93,11 @@ async def promote_info(project_id: str, draft_id: str):
     return {
         "available": info is not None and info.get("has_token"),
         "mapping": info,
+        # For the "where should this pull request go?" prompt when there's no mapping yet.
+        "org": org,
+        "location_name": draft.location_name,
+        "has_token": bool(promotion_config.get_github_token()),
+        "suggested_repo": getattr(project, "git_repo", None) or None,
         "status": draft.status,
         "promoted_pr_url": draft.promoted_pr_url,
     }
