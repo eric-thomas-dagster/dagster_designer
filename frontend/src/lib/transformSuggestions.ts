@@ -158,12 +158,16 @@ export function computeColumnSuggestions(
       }
       const inconsistent = Array.from(byLower.values()).some((variants) => variants.size > 1);
       if (inconsistent) {
+        // Merge them into the style most values already use ("West" / "west" / "WEST" -> "West" when that's the
+        // usual one), not always lowercase.
+        const target = dominantCasing(values);
+        const label = target === 'title' ? 'Title Case' : target === 'upper' ? 'UPPER CASE' : 'lower case';
         candidates.push({
-          id: `lower-${col}`,
+          id: `${target}-${col}`,
           column: col,
           title: `Standardize casing in "${col}"`,
-          description: 'The same value appears with different capitalization (e.g. "Yes" and "yes") -- lowercasing would merge them.',
-          action: { type: 'stringOp', column: col, operation: 'lower' },
+          description: `The same value appears with different capitalization (e.g. "Yes" and "yes"). Making it all ${label}, like most values already are, merges them.`,
+          action: { type: 'stringOp', column: col, operation: target },
         });
       }
     }
@@ -230,7 +234,9 @@ export function computeColumnSuggestions(
     // High-ish null rate, not empty/all-null -- forward-fill is a
     // reasonable, precise (per-column) default suggestion rather than the
     // blanket drop-every-row-with-any-null flag.
-    if (profile.nullFrac > 0.05 && profile.nullFrac < 1) {
+    // Not for numbers: copying the previous row's amount into a blank invents a value. It fits labels left blank
+    // under the row above (a spreadsheet's merged cells), which is where it's offered.
+    if (profile.kind !== 'numeric' && profile.nullFrac > 0.05 && profile.nullFrac < 1) {
       candidates.push({
         id: `ffill-${col}`,
         column: col,
@@ -311,6 +317,22 @@ function charClassSignature(v: string): string {
   return sig;
 }
 
+/** The casing most values already use: 'title' ("North East"), 'upper' ("NE") or 'lower' (the default, and for
+ * anything mixed like "iPhone"). Values with no letters don't vote. */
+export function dominantCasing(values: string[]): 'title' | 'upper' | 'lower' {
+  const votes = { title: 0, upper: 0, lower: 0 };
+  for (const raw of values) {
+    const v = raw.trim();
+    if (!/[A-Za-z]/.test(v)) continue;
+    if (v === v.toLowerCase()) votes.lower += 1;
+    else if (v === v.toUpperCase()) votes.upper += 1;
+    else if (v.split(/\s+/).every((w) => !/[A-Za-z]/.test(w) || w === w.charAt(0).toUpperCase() + w.slice(1).toLowerCase())) votes.title += 1;
+  }
+  if (votes.title > votes.lower && votes.title >= votes.upper) return 'title';
+  if (votes.upper > votes.lower) return 'upper';
+  return 'lower';
+}
+
 function detectPatternOutliers(column: string, values: string[]): TransformSuggestion | null {
   // Need enough rows to call a minority shape an "outlier" with any
   // confidence rather than just "this column has two legitimate formats".
@@ -329,6 +351,10 @@ function detectPatternOutliers(column: string, values: string[]): TransformSugge
 
   const bySizeDesc = Array.from(bySignature.values()).sort((a, b) => b.length - a.length);
   const dominantValues = bySizeDesc[0];
+  // A shape needs a structural anchor -- a digit or punctuation, as in "CHI-001" -- to say anything. Plain words
+  // differ only in length ("west" is aaaa, "north" is aaaaa), so without one, ordinary category values like
+  // "north" and "south" would be flagged as breaking the pattern.
+  if (!/[^Aa\s]/.test(charClassSignature(dominantValues[0]))) return null;
   const dominantShare = dominantValues.length / values.length;
   if (dominantShare < 0.7) return null;
 

@@ -1,9 +1,11 @@
 import * as Dialog from '@radix-ui/react-dialog';
+import { useEffect, useState } from 'react';
 import { ArrowLeft, ArrowRight, Check, ChevronDown, ChevronRight, Loader2, X } from 'lucide-react';
 
 /** The frame every ingestion wizard shares: title, step bar, scrolling body, and Back / Next / finish footer. */
 export function WizardShell({
   title, description, steps, stepIndex, onStep, loading, loadingLabel, failed, failedMessage, problem, saving,
+  savingLabel = 'Adding it and checking the project still loads. This can take up to a minute.',
   finishLabel, onFinish, onClose, onUseFullForm, children,
 }: {
   title: string;
@@ -18,6 +20,8 @@ export function WizardShell({
   /** Why the current step can't continue yet; blocks Next / finish. */
   problem: string | null;
   saving?: boolean;
+  /** Shown beside the finish button while saving, with the seconds so far, so a long save doesn't look frozen. */
+  savingLabel?: string;
   finishLabel: string;
   onFinish: () => void;
   onClose: () => void;
@@ -25,6 +29,7 @@ export function WizardShell({
   children: React.ReactNode;
 }) {
   const last = stepIndex === steps.length - 1;
+  const savingFor = useElapsedSeconds(!!saving);
   return (
     <Dialog.Root open onOpenChange={(o) => !o && onClose()}>
       <Dialog.Portal>
@@ -73,7 +78,9 @@ export function WizardShell({
           <div className="flex items-center justify-between border-t border-gray-200 px-6 py-3">
             <button type="button" className="text-xs text-gray-500 hover:underline" onClick={onUseFullForm}>Use the full form</button>
             <div className="flex items-center gap-3">
-              {problem && <span className="max-w-[320px] truncate text-xs text-amber-700" title={problem}>{problem}</span>}
+              {saving ? (
+                <span className="max-w-[360px] text-xs text-gray-600" role="status">{savingLabel}{savingFor >= 3 ? ` (${savingFor}s)` : ''}</span>
+              ) : problem && <span className="max-w-[320px] truncate text-xs text-amber-700" title={problem}>{problem}</span>}
               {stepIndex > 0 && (
                 <button type="button" onClick={() => onStep(stepIndex - 1)} className="inline-flex items-center gap-1 rounded-md border border-gray-300 px-3 py-2 text-sm hover:bg-gray-50">
                   <ArrowLeft className="h-4 w-4" /> Back
@@ -94,6 +101,19 @@ export function WizardShell({
       </Dialog.Portal>
     </Dialog.Root>
   );
+}
+
+/** Whole seconds since `active` became true; 0 while inactive. */
+function useElapsedSeconds(active: boolean): number {
+  const [seconds, setSeconds] = useState(0);
+  useEffect(() => {
+    setSeconds(0);
+    if (!active) return;
+    const started = Date.now();
+    const id = window.setInterval(() => setSeconds(Math.floor((Date.now() - started) / 1000)), 1000);
+    return () => window.clearInterval(id);
+  }, [active]);
+  return seconds;
 }
 
 export function Row({ label, children }: { label: string; children: React.ReactNode }) {
