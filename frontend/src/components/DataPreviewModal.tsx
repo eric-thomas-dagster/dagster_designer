@@ -15,7 +15,7 @@ import { SelectionSuggestionPopover } from './SelectionSuggestionPopover';
 import { JoinConfigStep } from './JoinConfigStep';
 import { computeColumnSuggestions, computeSelectionSuggestions, type TransformSuggestion } from '@/lib/transformSuggestions';
 import { dbg } from '@/lib/debug';
-import { describeOp, isEditableOp, recipeToPipelineOps, type PipelineEngine, type PipelineOp } from '@/lib/recipeOps';
+import { describeOp, isEditableOp, recipeToPipelineOps, recipeToWarehouseOps, type PipelineEngine, type PipelineOp, type WarehouseDialect } from '@/lib/recipeOps';
 import { PipelineOpEditor } from './PipelineOpEditor';
 
 interface DataPreviewModalProps {
@@ -30,7 +30,7 @@ interface DataPreviewModalProps {
   existingComponentId?: string; // ID of component being edited (if editing)
   /** "Edit steps" on a pandas_pipeline / polars_pipeline: the editor opens on its upstream (`assetKey`) with these ops
    *  as saved recipe steps, and saving writes the ops back into that component's defs.yaml. */
-  existingPipeline?: { componentId: string; engine: PipelineEngine; operations: PipelineOp[] };
+  existingPipeline?: { componentId: string; engine: PipelineEngine; operations: PipelineOp[]; dialect?: WarehouseDialect | null };
   /** Optional initial mode. AssetIOPanel's "Transform" button opens the modal
       pre-flipped to transform mode instead of view. */
   initialMode?: 'view' | 'transform' | 'profile';
@@ -313,6 +313,7 @@ export function DataPreviewModal({
     setBaseStepData(null);
     assetsApi.previewPipelineOps(projectId, {
       upstreamAssetKey: assetKey, engine: existingPipeline.engine, operations: baseOps.slice(0, baseStepView + 1), sampleLimit: 500,
+      componentId: existingPipeline.componentId,
     }).then((r) => { if (!cancelled) setBaseStepData(r); })
       .catch((e) => { if (!cancelled) setBaseStepData({ success: false, error: e?.message || String(e) } as AssetDataPreview); });
     return () => { cancelled = true; };
@@ -465,7 +466,7 @@ export function DataPreviewModal({
     try {
       const result = existingPipeline
         ? await assetsApi.previewPipelineOps(projectId, {
-            upstreamAssetKey: assetKey, engine: existingPipeline.engine,
+            upstreamAssetKey: assetKey, engine: existingPipeline.engine, componentId: existingPipeline.componentId,
             operations: opts?.operations ?? baseOps, sampleLimit: opts?.sampleLimit ?? Math.max(sampleLimit, 500),
           })
         : await assetsApi.previewData(projectId, assetKey, {
@@ -1487,15 +1488,19 @@ export function DataPreviewModal({
     });
   };
 
-  /** The steps added in this session as pipeline ops (+ any step no op can express). */
-  const newStepOps = (engine: PipelineEngine) => recipeToPipelineOps({
+  /** The steps added in this session as pipeline ops (+ any step no op can express). A warehouse pipeline gets SQL
+   *  ops written for its dialect. */
+  const newStepOps = (engine: PipelineEngine, dialect?: WarehouseDialect | null) => {
+    const state = {
     filters, dropDuplicates, dropNA, fillNAValue, groupByColumns, aggregations, sortColumns, sortAscending,
     columnRenames, replaceOps, splitOps, caseWhenOps, concatOps, dateExtractOps, substringOps, numericOps, binOps,
     dedupeSubset, cumsumOps, fillDirectionOps, countMatchOps, windowOps, stringOperations, calculatedColumns,
     columnsToDrop: Array.from(columnsToDrop), selectedColumns: Array.from(selectedColumns), allColumns: data?.columns ?? [],
     pivotConfig, unpivotConfig, sampleConfig, limitRows,
     orderedOutputColumns: columnOrder.length > 0 && previewAtStep === null ? (transformedData?.columns ?? null) : null,
-  }, engine);
+    };
+    return engine === 'warehouse' ? recipeToWarehouseOps(state, dialect || 'duckdb') : recipeToPipelineOps(state, engine);
+  };
 
   /**
    * A save answered 409 ops_not_in_library: the project's copy of Eric's component library is too old for a step (e.g.
@@ -1524,9 +1529,11 @@ export function DataPreviewModal({
 
   const handleSaveAsNewAsset = async () => {
     if (existingPipeline) {
-      const { operations, unsupportedSteps } = newStepOps(existingPipeline.engine);
+      const { operations, unsupportedSteps } = newStepOps(existingPipeline.engine, existingPipeline.dialect);
       if (unsupportedSteps.length > 0) {
-        notify.error(`${unsupportedSteps.join(', ')} can't be saved as a pipeline step yet. Remove it and save again.`);
+        notify.error(existingPipeline.engine === 'warehouse'
+          ? `${unsupportedSteps.join(', ')} can't be written as SQL for ${existingPipeline.dialect || 'this warehouse'} yet. Remove it and save again.`
+          : `${unsupportedSteps.join(', ')} can't be saved as a pipeline step yet. Remove it and save again.`);
         return;
       }
       setSaving(true);
@@ -1561,19 +1568,33 @@ export function DataPreviewModal({
       return;
     }
 
-    // A recipe is a polars_pipeline from Eric's component library. It falls back to the older
-    // DataFrameTransformerComponent only when a step has no pipeline op, or the project's copy of the library is too
-    // old for one of the ops (e.g. `sample`) -- the backend answers 409 ops_not_in_library then.
-    const conversion = newStepOps('polars');
-    let fallbackReason: string | null = conversion.unsupportedSteps.length > 0
-      ? `${conversion.unsupportedSteps.join(', ')} has no pipeline step, so this asset uses the older transformer component.`
-      : null;
+    // A recipe is a pipeline from Eric's component library: a warehouse_pipeline (SQL run in the warehouse) when the
+    // upstream lives in a warehouse, else a polars_pipeline. It falls back to the older SqlTransformerComponent /
+    // DataFrameTransformerComponent when a step has no op (SQL this warehouse can't do portably), or the project's copy
+    // of the library is too old for one of the ops -- the backend answers 409 ops_not_in_library then.
+    let target: Awaited<ReturnType<typeof assetsApi.getWarehouseTarget>> | null = null;
+    try {
+      target = await assetsApi.getWarehouseTarget(projectId, assetKey);
+    } catch {
+      target = null;
+    }
+    const useWarehouse = !!(target?.warehouse && target.supported && target.dialect);
+    const conversion = useWarehouse ? newStepOps('warehouse', target!.dialect as WarehouseDialect) : newStepOps('polars');
+    let fallbackReason: string | null = null;
+    if (target?.warehouse && !useWarehouse) {
+      fallbackReason = `${assetName} lives in a warehouse, but ${target.reason ? target.reason.charAt(0).toLowerCase() + target.reason.slice(1) : 'its connection is unknown'} This asset uses the SQL transformer.`;
+    } else if (conversion.unsupportedSteps.length > 0) {
+      fallbackReason = useWarehouse
+        ? `${conversion.unsupportedSteps.join(', ')} can't be written as ${target!.dialect} SQL yet, so this asset uses the SQL transformer.`
+        : `${conversion.unsupportedSteps.join(', ')} has no pipeline step, so this asset uses the older transformer component.`;
+    }
     if (!fallbackReason) {
       setSaving(true);
       for (let attempt = 0; ; attempt++) {
         try {
           const updatedProject = await assetsApi.createPipelineAsset(projectId, {
             sourceAssetKey: assetKey, newAssetName: newAssetName.trim(), operations: conversion.operations,
+            engine: useWarehouse ? 'warehouse' : 'polars',
           });
           if (onTransformerCreated && updatedProject) onTransformerCreated(updatedProject);
           notify.success(`Created ${newAssetName.trim()}`);
@@ -1590,10 +1611,10 @@ export function DataPreviewModal({
           }
           // Offer the upgrade once; saying no (or a failed upgrade, or an upgrade that still lacks the op) saves
           // with the older transformer component instead.
-          if (attempt === 0 && await offerLibraryUpgrade(detail, 'Not now saves this asset with the older transformer component instead.')) {
+          if (attempt === 0 && await offerLibraryUpgrade(detail, `Not now saves this asset with the older ${useWarehouse ? 'SQL transformer' : 'transformer component'} instead.`)) {
             continue;
           }
-          fallbackReason = `${detail.message} Saved with the older transformer component for now.`;
+          fallbackReason = `${detail.message} Saved with the older ${useWarehouse ? 'SQL transformer' : 'transformer component'} for now.`;
           break;
         }
       }

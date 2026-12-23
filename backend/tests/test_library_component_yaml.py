@@ -99,3 +99,28 @@ def test_library_component_keeps_description_its_schema_accepts(service, tmp_pat
     assert kept["attributes"] == {"asset_name": "contacts_raw", "description": "A contact list exactly as exported."}
     dropped = yaml.safe_load((defs_dir / "other" / "defs.yaml").read_text())
     assert dropped["attributes"] == {"asset_name": "other"}
+
+
+def test_library_component_keeps_deps_its_schema_declares(service, tmp_path):
+    """warehouse_pipeline reads a table, so `deps` is how it waits on the asset writing that table: when a library
+    component's schema declares `deps`, the list must reach defs.yaml (polars_pipeline's doesn't, so it's dropped)."""
+    project_dir = tmp_path / "my_proj"
+    defs_dir = project_dir / "src" / "my_proj" / "defs"
+    defs_dir.mkdir(parents=True)
+    _install_fake_library(project_dir, {
+        "WarehousePipelineComponent": {"asset_name": {"type": "string"}, "deps": {"type": "array"}},
+    })
+    project = Project(
+        id="proj1", name="My Proj", directory_name="my_proj",
+        components=[ComponentInstance(
+            id="top_customers",
+            component_type="dagster_community_components.WarehousePipelineComponent",
+            label="top_customers",
+            attributes={"asset_name": "top_customers", "deps": ["active_customers"]},
+        )],
+    )
+
+    service._generate_component_yaml_files(project)
+
+    written = yaml.safe_load((defs_dir / "top_customers" / "defs.yaml").read_text())
+    assert written["attributes"] == {"asset_name": "top_customers", "deps": ["active_customers"]}

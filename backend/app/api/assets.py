@@ -1181,6 +1181,29 @@ async def preview_asset_data(
     # Get project module name
     project_module = project_service.get_project_root_module(project)
 
+    # A warehouse_pipeline's asset IS its output table (the asset returns nothing unless return_dataframe): read the
+    # table in the warehouse instead of loading the asset's value.
+    try:
+        import yaml as _yaml
+        from ..services.warehouse_recipe_service import _defs_yaml_for_asset, _warehouse_pipeline_target, component_class
+        _found = _defs_yaml_for_asset(project_dir / "src" / project_module, asset_key)
+        if _found and component_class(_found[1].get("type")) == "WarehousePipelineComponent":
+            _attrs = _found[1].get("attributes") or {}
+            _t = _warehouse_pipeline_target(_attrs, asset_key, project_dir)
+            if _t.get("table") and _t.get("dialect"):
+                out = await _run_warehouse_preview(project, _attrs, {"upstream_table": _t["table"]}, _t["dialect"], [], sample_limit)
+                if not out.get("success"):
+                    err = out.get("error") or ""
+                    if "does not exist" in err.lower() or "not found" in err.lower() or "no such table" in err.lower():
+                        err = f"{asset_key} hasn't been materialized yet (its table {_t['table']} doesn't exist). Run it first. ({err})"
+                    return AssetDataResponse(success=False, error=err)
+                _PREVIEW_CACHE[cache_key] = (time.time(), out)
+                return AssetDataResponse(**{k: v for k, v in out.items() if k in AssetDataResponse.model_fields})
+    except HTTPException:
+        raise
+    except Exception as _e:  # noqa: BLE001 -- fall through to the normal preview
+        print(f"[preview] warehouse_pipeline table preview skipped: {_e}", flush=True)
+
     # Set up environment. project_subprocess_env already fixes PATH/
     # VIRTUAL_ENV/PYTHONHOME (see its docstring) -- without that, a
     # state-backed dbt component's manifest refresh (run as part of just
@@ -1743,6 +1766,15 @@ async def create_transformer_asset(project_id: str, request: CreateTransformerRe
             elif 'SqlTransformer' in (_c.component_type or ''):
                 upstream_is_warehouse = True
             break
+    # A warehouse_pipeline upstream (Eric's component library) is a table too; this path is only reached for
+    # recipes the warehouse_pipeline path can't express, so point the SqlTransformer at that table and connection.
+    warehouse_pipeline_upstream: dict | None = None
+    if not upstream_is_warehouse:
+        from ..services.warehouse_recipe_service import resolve_warehouse_target
+        _t = resolve_warehouse_target(project_dir, src_dir, request.sourceAssetKey, project.components)
+        if _t.get("source_kind") == "warehouse_pipeline" and _t.get("table"):
+            upstream_is_warehouse = True
+            warehouse_pipeline_upstream = _t
 
     # Build transformation configuration for the transformer component
     # The DataFrameTransformerComponent expects specific attributes, not a transforms array
@@ -1889,6 +1921,14 @@ async def create_transformer_asset(project_id: str, request: CreateTransformerRe
             "upstream_table": f"main.{request.sourceAssetKey.rsplit('/', 1)[-1]}",
             "output_schema": "main",
         }
+        if warehouse_pipeline_upstream:
+            sql_attrs["upstream_table"] = warehouse_pipeline_upstream["table"]
+            if "." in warehouse_pipeline_upstream["table"]:
+                sql_attrs["output_schema"] = warehouse_pipeline_upstream["table"].rsplit(".", 1)[0]
+            if warehouse_pipeline_upstream.get("database_url_env_var"):
+                sql_attrs["connection_url_env_var"] = warehouse_pipeline_upstream["database_url_env_var"]
+            elif warehouse_pipeline_upstream.get("database_url"):
+                sql_attrs["connection_url"] = warehouse_pipeline_upstream["database_url"]
         sql_attrs.update(_translate_transform_config_to_sql_attrs(request.transformConfig))
 
         # Auto-detect a Dagster resource_key from the upstream's defs.yaml so
@@ -2687,12 +2727,16 @@ class PipelineOpsPreviewRequest(BaseModel):
     engine: str = "pandas"
     operations: list[dict] = []
     sampleLimit: int = 500
+    # engine 'warehouse': the warehouse_pipeline whose table / dialect / connection the ops run against.
+    componentId: str | None = None
 
 
 class CreatePipelineRequest(BaseModel):
     sourceAssetKey: str
     newAssetName: str
     operations: list[dict]
+    # 'warehouse' when the editor wrote SQL ops for a warehouse upstream (see GET warehouse-target); else polars.
+    engine: str | None = None
 
 
 class UpdatePipelineRecipeRequest(BaseModel):
@@ -2758,11 +2802,82 @@ def _pipeline_defs_yaml(project, component_id: str) -> Path:
     return path
 
 
+async def _run_warehouse_preview(project, attrs: dict, source: dict, dialect: str, operations: list[dict],
+                                 sample_limit: int) -> dict:
+    """warehouse_pipeline ops compiled by the library and run (SELECT ... LIMIT) in the warehouse, in the project's
+    Python, with the project's .env applied the way `dg` applies it. Writes nothing."""
+    from ..services.warehouse_recipe_service import connection_url, read_env_file
+
+    project_dir = project_service._get_project_dir(project)
+    env = project_subprocess_env(project_dir, fast_load=True)
+    env.update({k: v for k, v in read_env_file(project_dir).items() if k not in env})
+    payload = json.dumps({
+        "url": connection_url(project_dir, attrs), "dialect": dialect, "source": source,
+        "operations": operations, "sample_limit": max(1, min(sample_limit, 5000)),
+    }, default=str)
+    try:
+        result = await asyncio.to_thread(
+            subprocess.run,
+            [str(project_service._get_project_python_path(project)), "-m", "scripts.preview_warehouse_ops"],
+            input=payload, cwd=Path.cwd(), env=env, capture_output=True, text=True, timeout=90,
+            **isolated_console_kwargs(),
+        )
+    except subprocess.TimeoutExpired:
+        return {"success": False, "error": "The warehouse took longer than 90 seconds to answer."}
+    try:
+        last = (result.stdout or "").strip().splitlines()[-1:] or [""]
+        out = json.loads(last[0] or "{}")
+    except json.JSONDecodeError:
+        return {"success": False, "error": f"Couldn't preview the steps: {(result.stderr or result.stdout or '')[-400:]}"}
+    if not out.get("success"):
+        return {"success": False, "error": out.get("error") or "Couldn't preview the steps.", "failed_step": out.get("failed_step")}
+    return out
+
+
+@router.get("/{project_id}/warehouse-target")
+async def get_warehouse_target(project_id: str, asset_key: str):
+    """Whether an upstream asset lives in a warehouse, and if so the table, SQL dialect and connection a new
+    warehouse_pipeline on it would use. `warehouse` with a `reason` means the editor keeps the SqlTransformer path."""
+    from ..services.warehouse_recipe_service import resolve_warehouse_target
+
+    project = project_service.get_project(project_id)
+    if not project:
+        raise HTTPException(status_code=404, detail="Project not found")
+    project_dir = project_service._get_project_dir(project)
+    src_dir = project_dir / "src" / project_service.get_project_root_module(project)
+    t = resolve_warehouse_target(project_dir, src_dir, asset_key, project.components)
+    # Never send a derived URL (it can hold a password) to the browser.
+    return {
+        "warehouse": bool(t.get("warehouse")),
+        "table": t.get("table"),
+        "dialect": t.get("dialect"),
+        "database_url_env_var": t.get("database_url_env_var"),
+        "supported": bool(t.get("warehouse")) and not t.get("reason") and bool(t.get("dialect")),
+        "reason": t.get("reason"),
+    }
+
+
 @router.post("/{project_id}/pipeline-preview")
 async def preview_pipeline_operations(project_id: str, request: PipelineOpsPreviewRequest):
     """Preview an upstream asset with pipeline ops applied, run by the library component's own code in the project's
     Python. The Transform editor uses it for a pipeline component's existing steps (its own new steps it previews in
     the browser, on top of this)."""
+    if request.engine == "warehouse":
+        import yaml as _yaml
+        project = project_service.get_project(project_id)
+        if not project:
+            raise HTTPException(status_code=404, detail="Project not found")
+        if not request.componentId:
+            raise HTTPException(status_code=400, detail="componentId is required to preview warehouse steps.")
+        path = _pipeline_defs_yaml(project, request.componentId)
+        parsed = _yaml.safe_load(path.read_text(encoding="utf-8")) or {}
+        from ..services.pipeline_recipe_service import read_recipe
+        info = read_recipe(parsed)
+        if not info.get("upstream_table"):
+            return {"success": False, "error": info.get("reason") or "This warehouse pipeline has no table to preview."}
+        return await _run_warehouse_preview(project, parsed.get("attributes") or {}, {"upstream_table": info["upstream_table"]},
+                                            info.get("dialect") or "", request.operations, request.sampleLimit)
+
     upstream = await preview_asset_data(project_id, request.upstreamAssetKey, sample_limit=max(1, min(request.sampleLimit, 5000)))
     if not upstream.success or not request.operations:
         return upstream
@@ -2858,12 +2973,25 @@ async def update_pipeline_recipe(project_id: str, component_id: str, request: Up
 
 @router.post("/{project_id}/create-pipeline")
 async def create_pipeline_asset(project_id: str, request: CreatePipelineRequest):
-    """Save a recipe as a new asset: a polars_pipeline from Eric's component library with `upstream_asset_key` +
-    `operations`. Its packages (polars, pyarrow, ...) are installed the way every library component's are."""
+    """Save a recipe as a new asset from Eric's component library.
+
+    * A DataFrame upstream: a polars_pipeline with `upstream_asset_key` + `operations`.
+    * A warehouse upstream (dbt model, SqlTransformer / SqlJoin output, another warehouse_pipeline): a
+      warehouse_pipeline with the upstream's table as `source`, the upstream asset in `deps`, the SQL `operations`
+      (the editor writes them for the dialect GET warehouse-target reported) and `database_url_env_var`.
+    Its packages are installed the way every library component's are (plus the warehouse's SQLAlchemy driver)."""
     import yaml as _yaml
     from ..models.project import ProjectUpdate, ComponentInstance
-    from ..services.pipeline_recipe_service import POLARS_PIPELINE_TYPE, new_polars_pipeline_attributes, find_defs_yaml
-    from ..services.component_dependencies import ensure_package_provides, ensure_dependencies
+    from ..services.pipeline_recipe_service import (
+        POLARS_PIPELINE_TYPE, WAREHOUSE_PIPELINE_TYPE, new_polars_pipeline_attributes,
+        new_warehouse_pipeline_attributes, find_defs_yaml,
+    )
+    from ..services.warehouse_recipe_service import (
+        DRIVER_PACKAGES, output_table_for, resolve_warehouse_target, save_target_connection,
+    )
+    from ..services.component_dependencies import (
+        ensure_package_provides, ensure_dependencies, missing_requirements, install_requirements,
+    )
     from ..services.asset_introspection_service import asset_introspection_service
 
     project = project_service.get_project(project_id)
@@ -2877,18 +3005,39 @@ async def create_pipeline_asset(project_id: str, request: CreatePipelineRequest)
         raise HTTPException(status_code=400, detail="Give the new asset a name.")
     if find_defs_yaml(project_dir, component_id) is not None or any(c.id == component_id for c in project.components):
         raise HTTPException(status_code=409, detail=f"There's already a component named '{component_id}'. Pick another name.")
+    src_dir = project_dir / "src" / project_service.get_project_root_module(project)
+
+    target = resolve_warehouse_target(project_dir, src_dir, request.sourceAssetKey, project.components)
+    warehouse = bool(target.get("warehouse"))
+    if warehouse and (target.get("reason") or not target.get("dialect")):
+        raise HTTPException(status_code=409, detail=(
+            f"{request.sourceAssetKey} lives in a warehouse, but its steps can't be saved as a warehouse_pipeline: "
+            f"{target.get('reason') or 'unknown SQL dialect.'}"))
+    if warehouse and request.engine != "warehouse":
+        raise HTTPException(status_code=400, detail=(
+            f"{request.sourceAssetKey} lives in a warehouse, so its steps must be SQL. Reopen the editor and save again."))
+    if not warehouse and request.engine == "warehouse":
+        raise HTTPException(status_code=400, detail=f"{request.sourceAssetKey} doesn't live in a warehouse Designer can name.")
+    library_id = "warehouse_pipeline" if warehouse else "polars_pipeline"
 
     install_mode = getattr(project, "component_install_mode", None) or "as_package"
-    provided = await asyncio.to_thread(ensure_package_provides, project_dir, "polars_pipeline", install_mode=install_mode)
+    provided = await asyncio.to_thread(ensure_package_provides, project_dir, library_id, install_mode=install_mode)
     if provided.get("blocked") or provided.get("failed"):
-        raise HTTPException(status_code=409, detail=provided.get("blocked") or f"Couldn't install polars_pipeline: {provided['failed']}")
-    deps = await asyncio.to_thread(ensure_dependencies, project_dir, {"polars_pipeline"})
+        raise HTTPException(status_code=409, detail=provided.get("blocked") or f"Couldn't install {library_id}: {provided['failed']}")
+    deps = await asyncio.to_thread(ensure_dependencies, project_dir, {library_id})
     if deps.get("failed"):
-        raise HTTPException(status_code=500, detail=f"Couldn't install polars_pipeline's packages: {deps['failed']}")
+        raise HTTPException(status_code=500, detail=f"Couldn't install {library_id}'s packages: {deps['failed']}")
     try:
-        await asyncio.to_thread(_check_ops_in_library, project, "polars", request.operations)
+        await asyncio.to_thread(_check_ops_in_library, project, "warehouse" if warehouse else "polars", request.operations)
     except OpsNotInLibrary as e:
         raise HTTPException(status_code=409, detail={"code": "ops_not_in_library", "missing": e.missing, "message": str(e)})
+    if warehouse:
+        # The SQLAlchemy driver for the warehouse. Best effort: the upstream already running usually means it's there.
+        drivers = await asyncio.to_thread(missing_requirements, project_dir, DRIVER_PACKAGES.get(target["dialect"], []))
+        if drivers:
+            ok, msg = await asyncio.to_thread(install_requirements, project_dir, drivers)
+            if not ok:
+                print(f"[Create Pipeline] Warning: couldn't install {drivers}: {msg}", flush=True)
 
     # Same group as the upstream, so the new asset lands next to it.
     group_name = None
@@ -2898,17 +3047,24 @@ async def create_pipeline_asset(project_id: str, request: CreatePipelineRequest)
             group_name = ((_yaml.safe_load(upstream_yaml.read_text(encoding="utf-8")) or {}).get("attributes") or {}).get("group_name")
         except Exception:
             group_name = None
-    attributes = new_polars_pipeline_attributes(component_id, request.sourceAssetKey, request.operations, group_name)
+    if warehouse:
+        component_type = WAREHOUSE_PIPELINE_TYPE
+        attributes = new_warehouse_pipeline_attributes(
+            component_id, request.sourceAssetKey, target["table"], target["dialect"], request.operations,
+            save_target_connection(project_dir, target), output_table_for(target["table"], component_id), group_name,
+        )
+    else:
+        component_type = POLARS_PIPELINE_TYPE
+        attributes = new_polars_pipeline_attributes(component_id, request.sourceAssetKey, request.operations, group_name)
 
-    src_dir = project_dir / "src" / project_service.get_project_root_module(project)
     defs_dir = src_dir / "defs" / component_id
     defs_dir.mkdir(parents=True, exist_ok=True)
     (defs_dir / "defs.yaml").write_text(
-        _yaml.safe_dump({"type": POLARS_PIPELINE_TYPE, "attributes": attributes}, sort_keys=False, allow_unicode=True, width=120),
+        _yaml.safe_dump({"type": component_type, "attributes": attributes}, sort_keys=False, allow_unicode=True, width=120),
         encoding="utf-8",
     )
     project.components.append(ComponentInstance(
-        id=component_id, component_type=POLARS_PIPELINE_TYPE, label=request.newAssetName.strip(),
+        id=component_id, component_type=component_type, label=request.newAssetName.strip(),
         attributes=attributes, translation=None, post_processing=None, is_asset_factory=False,
     ))
 

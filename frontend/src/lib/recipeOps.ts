@@ -15,9 +15,16 @@
  *
  * Every recipe step has a pipeline op today. `unsupportedSteps` stays for any future step that doesn't; the editor saves
  * such recipes the old way (DataFrameTransformerComponent).
+ *
+ * Upstreams that live in a warehouse (dbt models, SQL transforms, other warehouse_pipelines) get a warehouse_pipeline
+ * instead: recipeToWarehouseOps() writes the same steps as SQL ops for the warehouse's dialect, run in the warehouse.
+ * Steps SQL can't express portably there are listed in `unsupportedSteps`, and those recipes keep the old
+ * SqlTransformerComponent.
  */
 
-export type PipelineEngine = 'pandas' | 'polars';
+export type PipelineEngine = 'pandas' | 'polars' | 'warehouse';
+/** warehouse_pipeline's dialects (component.py _SUPPORTED_DIALECTS; 'postgresql' is written 'postgres'). */
+export type WarehouseDialect = 'duckdb' | 'postgres' | 'snowflake' | 'bigquery' | 'redshift' | 'databricks' | 'mssql' | 'mysql';
 export type PipelineOp = { op: string; [field: string]: any };
 
 export interface FilterCond { column: string; operator: string; value: string }
@@ -390,6 +397,320 @@ export function recipeToPipelineOps(s: RecipeState, engine: PipelineEngine = 'po
   return { operations: ops, unsupportedSteps };
 }
 
+// ---------- warehouse_pipeline (SQL in the warehouse) ----------
+
+/** SQL text for one warehouse dialect: identifiers, literals, casts and the functions that differ between them. */
+export function warehouseSql(d: WarehouseDialect) {
+  const backtick = d === 'mysql' || d === 'bigquery' || d === 'databricks';
+  const q = (c: string) => (d === 'mssql' ? `[${c.replace(/]/g, ']]')}]` : backtick ? `\`${c.replace(/`/g, '``')}\`` : `"${c.replace(/"/g, '""')}"`);
+  const lit = (v: string) => `'${(backtick ? String(v).replace(/\\/g, '\\\\') : String(v)).replace(/'/g, "''")}'`;
+  const textType = d === 'bigquery' || d === 'databricks' ? 'STRING' : d === 'mysql' ? 'CHAR' : d === 'mssql' ? 'NVARCHAR(MAX)' : 'VARCHAR';
+  const str = (c: string) => `CAST(${q(c)} AS ${textType})`;
+  const num = (c: string) => ({
+    duckdb: `TRY_CAST(${q(c)} AS DOUBLE)`, databricks: `TRY_CAST(${q(c)} AS DOUBLE)`, mssql: `TRY_CAST(${q(c)} AS FLOAT)`,
+    snowflake: `TRY_TO_DOUBLE(TO_VARCHAR(${q(c)}))`, bigquery: `SAFE_CAST(${q(c)} AS FLOAT64)`,
+    postgres: `CAST(${q(c)} AS DOUBLE PRECISION)`, redshift: `CAST(${q(c)} AS DOUBLE PRECISION)`, mysql: `CAST(${q(c)} AS DECIMAL(38,10))`,
+  } as Record<WarehouseDialect, string>)[d];
+  const ts = (c: string) => `CAST(${q(c)} AS ${d === 'mysql' ? 'DATETIME' : d === 'mssql' ? 'DATETIME2' : 'TIMESTAMP'})`;
+  const concat = (parts: string[]) => (d === 'mysql' || d === 'mssql' ? `CONCAT(${parts.join(', ')})` : parts.join(' || '));
+  /** The editor's filter semantics: text compares ignore case, > and < compare numbers. */
+  const predicate = (column: string, operator: string, value: string) => {
+    const v = (value ?? '').trim();
+    const lowered = `LOWER(${str(column)})`;
+    switch (operator) {
+      case 'equals': return `${lowered} = ${lit(v.toLowerCase())}`;
+      case 'not_equals': return `COALESCE(${lowered}, '') <> ${lit(v.toLowerCase())}`;
+      case 'contains': return `${lowered} LIKE ${lit(`%${v.toLowerCase()}%`)}`;
+      case 'not_contains': return `COALESCE(${lowered}, '') NOT LIKE ${lit(`%${v.toLowerCase()}%`)}`;
+      case 'greater_than': return isNum(v) ? `${num(column)} > ${Number(v)}` : `${q(column)} > ${lit(v)}`;
+      case 'less_than': return isNum(v) ? `${num(column)} < ${Number(v)}` : `${q(column)} < ${lit(v)}`;
+      default: return '1 = 0';
+    }
+  };
+  const over = (partitionBy: string[], orderBy?: string, asc = true, frame = false) => {
+    const parts: string[] = [];
+    if (partitionBy.length) parts.push(`PARTITION BY ${partitionBy.map(q).join(', ')}`);
+    if (orderBy) parts.push(`ORDER BY ${q(orderBy)} ${asc ? 'ASC' : 'DESC'}`);
+    if (orderBy && frame) parts.push('ROWS BETWEEN UNBOUNDED PRECEDING AND CURRENT ROW');
+    return `OVER (${parts.join(' ')})`;
+  };
+  const split = (c: string, delim: string, i: number): string | null => {
+    if (d === 'bigquery') return `SPLIT(${str(c)}, ${lit(delim)})[SAFE_OFFSET(${i})]`;
+    if (d === 'mssql' || d === 'mysql') return null;
+    return `SPLIT_PART(${str(c)}, ${lit(delim)}, ${i + 1})`;
+  };
+  const datePart = (c: string, part: string): string | null => {
+    if (part === 'dayofweek') {
+      if (d === 'postgres' || d === 'redshift' || d === 'duckdb') return `CAST(EXTRACT(DOW FROM ${ts(c)}) AS INTEGER)`;
+      if (d === 'bigquery') return `EXTRACT(DAYOFWEEK FROM ${ts(c)}) - 1`;
+      if (d === 'mysql' || d === 'databricks') return `DAYOFWEEK(${ts(c)}) - 1`;
+      if (d === 'snowflake') return `MOD(DAYOFWEEKISO(${ts(c)}), 7)`;
+      return null;
+    }
+    const p = ({ year: 'YEAR', month: 'MONTH', day: 'DAY', hour: 'HOUR' } as Record<string, string>)[part] ?? 'YEAR';
+    return d === 'mssql' ? `DATEPART(${p.toLowerCase()}, ${ts(c)})` : `CAST(EXTRACT(${p} FROM ${ts(c)}) AS INTEGER)`;
+  };
+  const substring = (c: string, start: number, length: number | null) => {
+    const fn = d === 'bigquery' ? 'SUBSTR' : 'SUBSTRING';
+    if (length !== null && length !== undefined) return `${fn}(${str(c)}, ${start}, ${length})`;
+    return d === 'mssql' ? `SUBSTRING(${str(c)}, ${start}, LEN(${str(c)}))` : `${fn}(${str(c)}, ${start})`;
+  };
+  const stringOp = (c: string, op: string): string | null => {
+    const s = str(c);
+    switch (op) {
+      case 'upper': return `UPPER(${s})`;
+      case 'lower': return `LOWER(${s})`;
+      case 'trim': return `TRIM(${s})`;
+      case 'title': return ['postgres', 'snowflake', 'redshift', 'bigquery', 'databricks'].includes(d) ? `INITCAP(${s})` : null;
+      case 'remove_punctuation':
+        if (d === 'postgres' || d === 'duckdb') return `REGEXP_REPLACE(${s}, '[[:punct:]]', '', 'g')`;
+        if (['snowflake', 'bigquery', 'mysql', 'redshift'].includes(d)) return `REGEXP_REPLACE(${s}, '[[:punct:]]', '')`;
+        return null;
+      default: return null;
+    }
+  };
+  return { q, lit, str, num, ts, concat, predicate, over, split, datePart, substring, stringOp };
+}
+
+const SQL_AGGS = new Set(['sum', 'count', 'mean', 'min', 'max', 'median', 'nunique']);
+
+/** The editor's steps as warehouse_pipeline SQL ops for `dialect`, in the order the preview applies them. Columns are
+ *  tracked through the steps so a step that changes a column in place (warehouse_pipeline has no rename and its
+ *  with_columns only adds) becomes one `sql` projection over every column. */
+export function recipeToWarehouseOps(s: RecipeState, dialect: WarehouseDialect): RecipeConversion {
+  const d = dialect;
+  const W = warehouseSql(d);
+  const ops: PipelineOp[] = [];
+  const unsupportedSteps: string[] = [];
+  const skip = (label: string) => { if (!unsupportedSteps.includes(label)) unsupportedSteps.push(label); };
+  let cols: string[] | null = s.allColumns.length ? [...s.allColumns] : null;
+
+  /** SELECT every current column, replacing / renaming some. */
+  const project = (exprs: Record<string, string>, renames: Record<string, string> = {}) => {
+    const sel = (cols as string[]).map((c) => {
+      const out = renames[c] ?? c;
+      return exprs[c] !== undefined ? `${exprs[c]} AS ${W.q(out)}` : out !== c ? `${W.q(c)} AS ${W.q(out)}` : W.q(c);
+    });
+    ops.push({ op: 'sql', sql: `SELECT ${sel.join(', ')} FROM <<self>>` });
+    cols = (cols as string[]).map((c) => renames[c] ?? c);
+  };
+  /** Set columns to SQL expressions: new ones are added (with_columns), existing ones replaced in place. */
+  const setColumns = (label: string, exprs: Record<string, string>, inPlace = false) => {
+    const names = Object.keys(exprs);
+    if (names.length === 0) return;
+    const existing = cols ? names.filter((n) => cols!.includes(n)) : [];
+    if (existing.length > 0 || (inPlace && cols === null)) {
+      if (cols === null) { skip(label); return; }
+      const added = names.filter((n) => !cols!.includes(n));
+      project(Object.fromEntries(existing.map((n) => [n, exprs[n]])));
+      if (added.length) { ops.push({ op: 'with_columns', expressions: Object.fromEntries(added.map((n) => [n, exprs[n]])) }); cols.push(...added); }
+      return;
+    }
+    ops.push({ op: 'with_columns', expressions: exprs });
+    if (cols) cols.push(...names);
+  };
+
+  // 1. filters
+  s.filters.forEach((f) => {
+    if (!f.column || !(f.value ?? '').trim()) return;
+    ops.push({ op: 'filter', predicate: W.predicate(f.column, f.operator, f.value) });
+  });
+  // 2-4. rows
+  if (s.dropDuplicates) ops.push({ op: 'distinct' });
+  if (s.dropNA) {
+    if (cols) ops.push({ op: 'filter', predicate: cols.map((c) => `${W.q(c)} IS NOT NULL`).join(' AND ') });
+    else skip('Drop rows with blanks');
+  }
+  if (s.fillNAValue) skip('Fill blanks');
+  // 5. group by / aggregate
+  const aggEntries = Object.entries(s.aggregations);
+  if (aggEntries.some(([, agg]) => !SQL_AGGS.has(agg))) {
+    skip('First / last value of a group');
+  } else if (s.groupByColumns.length > 0 && aggEntries.length > 0) {
+    ops.push({
+      op: 'group_by', group_by: [...s.groupByColumns],
+      aggregations: Object.fromEntries(aggEntries.map(([col, agg]) => [col, { col, agg }])),
+    });
+    cols = [...s.groupByColumns, ...aggEntries.map(([c]) => c).filter((c) => !s.groupByColumns.includes(c))];
+  } else if (s.groupByColumns.length > 0) {
+    ops.push({ op: 'select', columns: [...s.groupByColumns] }, { op: 'distinct' });
+    cols = [...s.groupByColumns];
+  } else if (aggEntries.length > 0) {
+    const fn: Record<string, (c: string) => string> = {
+      sum: (c) => `SUM(${W.q(c)})`, count: () => 'COUNT(*)', mean: (c) => `AVG(${W.q(c)})`, min: (c) => `MIN(${W.q(c)})`,
+      max: (c) => `MAX(${W.q(c)})`, median: (c) => `MEDIAN(${W.q(c)})`, nunique: (c) => `COUNT(DISTINCT ${W.q(c)})`,
+    };
+    ops.push({ op: 'sql', sql: `SELECT ${aggEntries.map(([c, agg]) => `${fn[agg](c)} AS ${W.q(c)}`).join(', ')} FROM <<self>>` });
+    cols = aggEntries.map(([c]) => c);
+  }
+  // 6. sort
+  if (s.sortColumns.length > 0) {
+    ops.push(s.sortAscending ? { op: 'sort', by: [...s.sortColumns] } : { op: 'sort', by: [...s.sortColumns], descending: true });
+  }
+  // 7. rename (a projection: warehouse_pipeline has no rename op)
+  const renames = Object.fromEntries(Object.entries(s.columnRenames).filter(([a, b]) => a && b && a !== b));
+  if (Object.keys(renames).length > 0) {
+    if (cols) project({}, renames);
+    else skip('Rename columns');
+  }
+  const rename = (c: string) => s.columnRenames[c] || c;
+  // 8. replace (text, in place)
+  s.replaceOps.forEach((r) => {
+    if (!r.column || !r.find) return;
+    if (r.find.startsWith('/') && r.find.lastIndexOf('/') > 0) { skip('Replace with a pattern'); return; }
+    setColumns('Replace text', { [r.column]: `REPLACE(${W.str(r.column)}, ${W.lit(r.find)}, ${W.lit(r.replace)})` }, true);
+  });
+  // 9. split
+  s.splitOps.forEach((sp) => {
+    const targets = csv(sp.into);
+    if (!sp.column || !sp.delimiter || targets.length === 0) return;
+    const exprs = targets.map((_, i) => W.split(sp.column, sp.delimiter, i));
+    if (exprs.some((e) => e === null)) { skip('Split a column'); return; }
+    setColumns('Split a column', Object.fromEntries(targets.map((t, i) => [t, exprs[i] as string])));
+  });
+  // 10. case-when
+  s.caseWhenOps.forEach((cw) => {
+    const branches = cw.branches.filter((b) => b.column);
+    if (!cw.into || branches.length === 0) return;
+    const expr = `CASE ${branches.map((b) => `WHEN ${W.predicate(b.column, b.operator, b.value)} THEN ${W.lit(b.then)}`).join(' ')} ELSE ${W.lit(cw.else ?? '')} END`;
+    setColumns('If / then column', { [cw.into]: expr });
+  });
+  // 11. concat
+  s.concatOps.forEach((c) => {
+    const cs = csv(c.columns);
+    if (!c.into || cs.length === 0) return;
+    const parts: string[] = [];
+    cs.forEach((x, i) => { if (i > 0 && c.separator) parts.push(W.lit(c.separator)); parts.push(`COALESCE(${W.str(x)}, '')`); });
+    setColumns('Combine columns', { [c.into]: W.concat(parts) });
+  });
+  // 12. date parts (day of week: Sunday = 0, like the preview)
+  s.dateExtractOps.forEach((dt) => {
+    if (!dt.column || !dt.into) return;
+    const expr = W.datePart(dt.column, dt.part);
+    if (expr === null) { skip('Day of week'); return; }
+    setColumns('Date part', { [dt.into]: expr });
+  });
+  // 13. substring (start is 1-based in the editor, as in SQL)
+  s.substringOps.forEach((sub) => {
+    if (!sub.column || !sub.into) return;
+    setColumns('Part of text', { [sub.into]: W.substring(sub.column, Math.max(1, sub.start || 1), sub.length) });
+  });
+  // 14. numeric
+  s.numericOps.forEach((n) => {
+    if (!n.column || !n.into) return;
+    const x = W.num(n.column);
+    const expr = ({ floor: `FLOOR(${x})`, ceil: d === 'mssql' ? `CEILING(${x})` : `CEIL(${x})`, abs: `ABS(${x})` } as Record<string, string>)[n.op]
+      ?? `ROUND(${x}, ${Math.max(0, n.digits ?? 0)})`;
+    setColumns('Round numbers', { [n.into]: expr });
+  });
+  // 15a. bin
+  s.binOps.forEach((b) => {
+    const bounds = csv(b.boundaries).map(Number).filter((n) => !isNaN(n));
+    if (!b.column || !b.into || bounds.length === 0) return;
+    const labels = csv(b.labels);
+    const x = W.num(b.column);
+    const expr = `CASE WHEN ${x} IS NULL THEN NULL ${bounds.map((bd, i) => `WHEN ${x} <= ${bd} THEN ${W.lit(binLabel(bounds, labels, i))}`).join(' ')} ELSE ${W.lit(binLabel(bounds, labels, bounds.length))} END`;
+    setColumns('Group numbers into ranges', { [b.into]: expr });
+  });
+  // 15b. dedupe on some columns: one row per key (which one isn't defined in SQL without an order)
+  if (s.dedupeSubset && csv(s.dedupeSubset.subsetCols).length > 0) {
+    const subset = csv(s.dedupeSubset.subsetCols);
+    if (cols) {
+      const rn = '_dedup_rn';
+      ops.push({ op: 'sql', sql: `SELECT ${cols.map(W.q).join(', ')} FROM (SELECT *, ROW_NUMBER() OVER (PARTITION BY ${subset.map(W.q).join(', ')} ORDER BY ${subset.map(W.q).join(', ')}) AS ${W.q(rn)} FROM <<self>>) AS _t WHERE ${W.q(rn)} = 1` });
+    } else {
+      skip('Remove duplicates by column');
+    }
+  }
+  // 15c. running total
+  s.cumsumOps.forEach((c) => {
+    if (!c.column || !c.into || !c.orderBy) return;
+    setColumns('Running total', { [c.into]: `SUM(COALESCE(${W.num(c.column)}, 0)) ${W.over(csv(c.partitionBy), c.orderBy, c.orderAsc, true)}` });
+  });
+  // 15d. fill down / up: IGNORE NULLS isn't portable across warehouses
+  s.fillDirectionOps.forEach((f) => { if (f.column && f.orderBy) skip('Fill down / up'); });
+  // 15. count matching
+  s.countMatchOps.forEach((c) => {
+    if (!c.column || !c.into || !(c.value ?? '').trim()) return;
+    setColumns('Count matching rows', { [c.into]: `SUM(CASE WHEN ${W.predicate(c.column, c.operator, c.value)} THEN 1 ELSE 0 END) ${W.over(csv(c.partitionBy))}` });
+  });
+  // 16. rank / row number (the library's rank op: real SQL window functions)
+  s.windowOps.forEach((w) => {
+    if (!w.orderBy || !w.into) return;
+    const method = w.kind === 'row_number' ? 'row_number' : w.kind === 'dense_rank' ? 'dense_rank' : 'rank';
+    if (cols && cols.includes(w.into)) {
+      const fn = method === 'row_number' ? 'ROW_NUMBER()' : method === 'dense_rank' ? 'DENSE_RANK()' : 'RANK()';
+      setColumns('Rank rows', { [w.into]: `${fn} ${W.over(csv(w.partitionBy), w.orderBy, w.orderAsc)}` });
+      return;
+    }
+    const op: PipelineOp = { op: 'rank', order_by: [w.orderBy], method, ascending: w.orderAsc, output_column: w.into };
+    const parts = csv(w.partitionBy);
+    if (parts.length) op.group_by = parts;
+    ops.push(op);
+    if (cols) cols.push(w.into);
+  });
+  // 17. text cleanup (in place)
+  s.stringOperations.forEach((so) => {
+    const expr = W.stringOp(so.column, so.operation);
+    if (expr === null) { skip(so.operation === 'title' ? 'Title Case' : 'Remove punctuation'); return; }
+    setColumns('Clean up text', { [so.column]: expr }, true);
+  });
+  // 18. calculated columns (the user's own SQL)
+  Object.entries(s.calculatedColumns).forEach(([name, expr]) => {
+    if (name && expr) setColumns('Calculated column', { [name]: expr });
+  });
+  // 19. drop columns (picked by their original names, dropped after renames)
+  if (s.columnsToDrop.length > 0) {
+    const dropped = Array.from(new Set(s.columnsToDrop.map(rename)));
+    if (cols) {
+      const kept = cols.filter((c) => !dropped.includes(c));
+      ops.push({ op: 'select', columns: kept });
+      cols = kept;
+    } else if (['duckdb', 'snowflake', 'bigquery', 'databricks'].includes(d)) {
+      ops.push({ op: 'drop', columns: dropped });
+    } else {
+      skip('Remove columns');
+    }
+  }
+  // 19b. keep only the ticked columns (+ columns the steps created)
+  const grouped = s.groupByColumns.length > 0 || aggEntries.length > 0;
+  if (!grouped && s.selectedColumns.length > 0 && s.selectedColumns.length < s.allColumns.length) {
+    const dropped = new Set(s.columnsToDrop.map(rename));
+    const kept = s.allColumns.filter((c) => s.selectedColumns.includes(c)).map(rename);
+    const created = cols ? cols.filter((c) => !s.allColumns.map(rename).includes(c)) : [];
+    const columns = Array.from(new Set([...kept, ...created])).filter((c) => !dropped.has(c));
+    ops.push({ op: 'select', columns });
+    cols = columns;
+  }
+  // 20. pivot needs its values up front in SQL; unpivot is a UNION ALL per column
+  if (s.pivotConfig && s.pivotConfig.index && s.pivotConfig.columns && s.pivotConfig.values) skip('Pivot');
+  if (s.unpivotConfig && s.unpivotConfig.id_vars) {
+    const ids: string[] = Array.isArray(s.unpivotConfig.id_vars) ? s.unpivotConfig.id_vars : csv(String(s.unpivotConfig.id_vars));
+    let vals: string[] = Array.isArray(s.unpivotConfig.value_vars) ? s.unpivotConfig.value_vars : csv(String(s.unpivotConfig.value_vars || ''));
+    if (!vals.length && cols) vals = cols.filter((c) => !ids.includes(c));
+    if (!vals.length) {
+      skip('Unpivot');
+    } else {
+      const op: PipelineOp = { op: 'unpivot', id_columns: ids, value_columns: vals };
+      if (s.unpivotConfig.var_name) op.var_column = s.unpivotConfig.var_name;
+      if (s.unpivotConfig.value_name) op.value_column = s.unpivotConfig.value_name;
+      ops.push(op);
+      cols = [...ids, String(op.var_column ?? 'variable'), String(op.value_column ?? 'value')];
+    }
+  }
+  // column order as a final select
+  if (s.orderedOutputColumns && s.orderedOutputColumns.length > 0) ops.push({ op: 'select', columns: [...s.orderedOutputColumns] });
+  // 21. sample
+  if (s.sampleConfig && (s.sampleConfig.n || s.sampleConfig.fraction)) {
+    if (s.sampleConfig.n && !s.sampleConfig.random) ops.push({ op: 'limit', n: s.sampleConfig.n });
+    else skip(s.sampleConfig.random ? 'Random sample' : 'Sample a fraction of rows');
+  }
+  // 22. limit
+  if (s.limitRows !== null && s.limitRows > 0) ops.push({ op: 'limit', n: s.limitRows });
+
+  return { operations: ops, unsupportedSteps };
+}
+
 // ---------- existing ops: labels and editability ----------
 
 const COMMON_OPS = ['filter', 'with_columns', 'select', 'drop', 'rename', 'group_by', 'sort', 'head', 'tail', 'head_per_group',
@@ -399,6 +720,9 @@ const COMMON_OPS = ['filter', 'with_columns', 'select', 'drop', 'rename', 'group
 export const EDITABLE_OPS: Record<PipelineEngine, Set<string>> = {
   pandas: new Set(COMMON_OPS),
   polars: new Set([...COMMON_OPS, 'explode', 'to_datetime', 'coalesce']),
+  // warehouse_pipeline's single-table ops (joins / unions / lookups read another table: shown locked, kept as written).
+  warehouse: new Set(['filter', 'with_columns', 'select', 'drop', 'group_by', 'sort', 'limit', 'top_n', 'top_n_per_group',
+    'dedup', 'distinct', 'sql', 'pivot', 'unpivot', 'rank', 'window_calculation']),
 };
 
 export function isEditableOp(op: PipelineOp, engine: PipelineEngine): boolean {
@@ -438,7 +762,14 @@ export function describeOp(op: PipelineOp): { label: string; detail?: string; ic
     case 'pivot': return { label: 'Pivot', detail: `${list(op.pivot_column)} → columns`, icon: 'arrows' };
     case 'unpivot': return { label: 'Unpivot', detail: list(op.value_columns), icon: 'arrows' };
     case 'rank': return { label: 'Rank', detail: list(op.order_by), icon: 'rank' };
-    case 'join': return { label: 'Join', detail: op.right?.ref ? `with step ${op.right.ref}` : undefined, icon: 'arrows' };
+    case 'join': return { label: 'Join', detail: op.right?.ref ? `with step ${op.right.ref}` : typeof op.right === 'string' ? `with ${op.right}` : undefined, icon: 'arrows' };
+    case 'distinct': return { label: 'Drop duplicates', icon: 'wand' };
+    case 'dedup': return { label: 'Drop duplicates', detail: op.subset ? `by ${list(op.subset)}` : undefined, icon: 'wand' };
+    case 'top_n': return { label: `Top ${op.n}`, detail: `by ${list(op.sort_by)}`, icon: 'rank' };
+    case 'top_n_per_group': return { label: `Top ${op.n} per group`, detail: `${list(op.group_by)} · by ${list(op.sort_by)}`, icon: 'rank' };
+    case 'window_calculation': return { label: String(op.function || 'Window').toUpperCase(), detail: list(op.order_by), icon: 'rank' };
+    case 'union': return { label: 'Append rows', detail: typeof op.other === 'string' ? `from ${op.other}` : op.other?.ref ? `from step ${op.other.ref}` : undefined, icon: 'arrows' };
+    case 'lookup': return { label: 'Look up', detail: typeof op.right === 'string' ? `in ${op.right}` : op.right?.ref ? `in step ${op.right.ref}` : undefined, icon: 'arrows' };
     default: return { label: kind, icon: 'package' };
   }
 }

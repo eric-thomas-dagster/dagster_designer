@@ -59,7 +59,7 @@ import { Network, FileCode, Zap, Package, ExternalLink, Settings, SlidersHorizon
 import { projectsApi as _projectsApi } from './services/api';
 import { dagsterUIApi, projectsApi, filesApi, primitivesApi, dagsterPlusOrgBaseUrl, assetsApi } from './services/api';
 import { subscribeRecipeEditor } from './lib/recipeEditor';
-import type { PipelineEngine, PipelineOp } from './lib/recipeOps';
+import type { PipelineEngine, PipelineOp, WarehouseDialect } from './lib/recipeOps';
 import type { ComponentInstance } from './types';
 import { API_BASE } from '@/services/api';
 import { dbg } from '@/lib/debug';
@@ -582,17 +582,18 @@ function App() {
   const [dataPreviewComponentAttributes, setDataPreviewComponentAttributes] = useState<Record<string, any> | undefined>(undefined);
   const [dataPreviewComponentId, setDataPreviewComponentId] = useState<string | undefined>(undefined);
   // "Edit steps" on a pandas_pipeline / polars_pipeline: the editor opens on its upstream with its ops as steps.
-  const [dataPreviewPipeline, setDataPreviewPipeline] = useState<{ componentId: string; engine: PipelineEngine; operations: PipelineOp[] } | undefined>(undefined);
+  const [dataPreviewPipeline, setDataPreviewPipeline] = useState<{ componentId: string; engine: PipelineEngine; operations: PipelineOp[]; dialect?: WarehouseDialect | null } | undefined>(undefined);
   useEffect(() => subscribeRecipeEditor(async (componentId) => {
     const project = useProjectStore.getState().currentProject;
     if (!project) return;
     try {
       const recipe = await assetsApi.getPipelineRecipe(project.id, componentId);
-      if (!recipe.editable || !recipe.engine || !recipe.upstream_asset_key) {
+      // A warehouse_pipeline reads a table; with no single upstream asset in `deps` the table names the data.
+      const upstreamKey = recipe.upstream_asset_key || recipe.upstream_table;
+      if (!recipe.editable || !recipe.engine || !upstreamKey) {
         notify.info(recipe.reason || "This component's steps can't be opened in the editor.");
         return;
       }
-      const upstreamKey = recipe.upstream_asset_key;
       const upstreamNode = project.graph.nodes.find((n) => n.data?.asset_key === upstreamKey || n.id === upstreamKey);
       setEditingComponent(null);
       setAddingComponentType(null);
@@ -600,7 +601,10 @@ function App() {
       setDataPreviewAssetName(upstreamNode?.data?.label || upstreamKey);
       setDataPreviewComponentAttributes(undefined);
       setDataPreviewComponentId(undefined);
-      setDataPreviewPipeline({ componentId, engine: recipe.engine, operations: recipe.operations });
+      setDataPreviewPipeline({
+        componentId, engine: recipe.engine, operations: recipe.operations,
+        dialect: (recipe.dialect === 'postgresql' ? 'postgres' : recipe.dialect) as WarehouseDialect | null,
+      });
       setShowDataPreview(true);
     } catch (e: any) {
       notify.error(`Couldn't open the steps of ${componentId}: ${e?.response?.data?.detail || e?.message || e}`);
