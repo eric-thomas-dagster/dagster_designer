@@ -695,6 +695,8 @@ async def start_dagster_ui(project_id: str):
             await asyncio.to_thread(
                 ensure_instance_initialized, project_path, dev_env, venv_bin_path(project_path / ".venv", "python")
             )
+            from ..services import dagster_reload
+            files = await asyncio.to_thread(dagster_reload.fingerprint, project_path)
             process = _spawn_dev_server(cmd, str(project_path), dev_env, log_path)
 
             # Wait (off the event loop -- a blocking poll) for dg dev to report its port.
@@ -704,6 +706,7 @@ async def start_dagster_ui(project_id: str):
 
             # Cache the port and PID for this project
             _project_ports[project_id] = (actual_port, process.pid)
+            dagster_reload.note_started(project_id, files)
 
             return {
                 "message": "Dagster UI started successfully",

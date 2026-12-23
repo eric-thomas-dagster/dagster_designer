@@ -232,6 +232,9 @@ def record_last_run_result(project_id: str, valid: bool, error: str | None, star
     if started is not None and started < _changed_at.get(project_id, 0):
         return
     _last_run_result[project_id] = (time.time(), valid, error)
+    if valid:
+        from . import dagster_reload
+        dagster_reload.project_checked(project_id)
 
 
 def get_recent_run_result(project_id: str, max_age: float = LAST_RUN_RESULT_TTL_SECONDS) -> "Tuple[bool, str | None] | None":
