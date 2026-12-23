@@ -1051,6 +1051,8 @@ class ProjectService:
                 # Its warm run-history worker holds runs.db open, which blocks deleting the folder on Windows.
                 from . import local_runs_worker
                 local_runs_worker.stop_for(project_dir / ".designer_dagster_home")
+                from . import warm_defs
+                warm_defs.stop(project_dir)
                 shutil.rmtree(project_dir)
                 print(f"✅ Project directory deleted")
 
@@ -1074,6 +1076,9 @@ class ProjectService:
         restart) can no longer find these projects to act on them.
         """
         import shutil
+
+        from . import warm_defs
+        warm_defs.stop()
 
         target_dir = Path(target_dir)
         if action == "move":

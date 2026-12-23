@@ -382,6 +382,10 @@ export const projectsApi = {
     return response.data;
   },
 
+  prepareCheck: async (projectId: string) => {
+    await api.post(`/projects/${projectId}/prepare-check`);
+  },
+
   validate: async (projectId: string) => {
     const response = await api.post<{
       valid: boolean | null;  // null indicates pending/unknown status

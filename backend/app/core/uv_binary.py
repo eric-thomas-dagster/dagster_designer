@@ -28,6 +28,9 @@ def _bundled_uv_dir() -> Path | None:
 
 
 def find_uv_binary(name: str = "uv") -> str:
+    # Whoever asks is about to run uv, which may replace packages. Windows refuses that while a process has them open.
+    from ..services import warm_defs
+    warm_defs.stop()
     bundled_dir = _bundled_uv_dir()
     if bundled_dir:
         bundled = bundled_dir / name

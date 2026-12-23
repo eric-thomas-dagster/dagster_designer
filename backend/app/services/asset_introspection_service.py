@@ -134,7 +134,7 @@ def _load_yaml_document_at_line(yaml_path: "Path", target_line: int | None) -> t
     return docs[chosen_idx], chosen_idx, len(docs)
 
 
-from . import definitions_disk_cache
+from . import definitions_disk_cache, warm_defs
 
 
 
@@ -219,7 +219,18 @@ def is_transient_state_race(output: str | None) -> bool:
     return ".local_defs_state" in s and ("FileNotFoundError" in s or "No such file or directory" in s)
 
 
-def record_last_run_result(project_id: str, valid: bool, error: str | None) -> None:
+# When the user last saved a change to each project. A check that began before that says nothing about the change.
+_changed_at: Dict[str, float] = {}
+
+
+def note_project_changed(project_id: str) -> None:
+    _changed_at[project_id] = time.time()
+    _last_run_result.pop(project_id, None)
+
+
+def record_last_run_result(project_id: str, valid: bool, error: str | None, started: float | None = None) -> None:
+    if started is not None and started < _changed_at.get(project_id, 0):
+        return
     _last_run_result[project_id] = (time.time(), valid, error)
 
 
@@ -610,7 +621,18 @@ class AssetIntrospectionService:
                 # See core.uv_binary.project_subprocess_env's docstring.
                 from ..core.uv_binary import project_subprocess_env
                 run_env = project_subprocess_env(project_dir.absolute(), fast_load=True)
-                for attempt in range(len(TRANSIENT_RETRY_DELAYS) + 1):
+                # A process that has already done the slow start-up, if there is one. Anything but a clean load is
+                # done again the ordinary way below, so an error is always dg's own.
+                stdout = proc = None
+                warm = await asyncio.to_thread(warm_defs.take, project_dir, work_dir, run_env)
+                if warm is not None:
+                    try:
+                        done = await asyncio.to_thread(warm.run, 180.0)
+                        if done.returncode == 0:
+                            stdout = done.stdout
+                    except Exception as e:  # noqa: BLE001
+                        print(f"[Asset Introspection] warm load failed, running dg instead: {e}", flush=True)
+                for attempt in range(len(TRANSIENT_RETRY_DELAYS) + 1 if stdout is None else 0):
                     proc = await asyncio.create_subprocess_exec(
                         dg_cmd, "list", "defs", "--json",
                         stdout=asyncio.subprocess.PIPE,
@@ -631,7 +653,7 @@ class AssetIntrospectionService:
                         await proc.wait()
                         error_msg = "dg list defs timed out after 180 seconds"
                         print(f"❌ {error_msg}", flush=True)
-                        record_last_run_result(project.id, False, error_msg)
+                        record_last_run_result(project.id, False, error_msg, load_started)
                         raise RuntimeError(error_msg)
                     if (
                         proc.returncode != 0
@@ -644,14 +666,14 @@ class AssetIntrospectionService:
                         continue
                     break
 
-                if proc.returncode != 0:
+                if proc is not None and proc.returncode != 0:
                     error_msg = f"dg list defs failed with return code {proc.returncode}"
                     if stderr:
                         error_msg += f"\nStderr: {decode_tool_output(stderr)}"
                     if stdout:
                         error_msg += f"\nStdout: {decode_tool_output(stdout)}"
                     print(f"❌ {error_msg}", flush=True)
-                    record_last_run_result(project.id, False, error_msg)
+                    record_last_run_result(project.id, False, error_msg, load_started)
                     raise RuntimeError(error_msg)
 
                 print(f"[Asset Introspection] Command completed successfully", flush=True)
@@ -662,7 +684,7 @@ class AssetIntrospectionService:
                 print(f"[Asset Introspection] dg list defs took {load_seconds:.1f}s for project {project.id}", flush=True)
                 _assets_cache[project.id] = (time.time(), assets_data)
                 await asyncio.to_thread(definitions_disk_cache.store, project.id, project_dir, assets_data, load_seconds)
-                record_last_run_result(project.id, True, None)
+                record_last_run_result(project.id, True, None, load_started)
                 print(f"[Asset Introspection] Cached results for project {project.id}", flush=True)
 
                 return assets_data
@@ -670,7 +692,7 @@ class AssetIntrospectionService:
             except json.JSONDecodeError as e:
                 error_msg = f"Failed to parse dg list defs output: {e}"
                 print(f"❌ {error_msg}", flush=True)
-                record_last_run_result(project.id, False, error_msg)
+                record_last_run_result(project.id, False, error_msg, load_started)
                 raise RuntimeError(error_msg) from e
 
     async def get_assets_for_project_async(self, project: Project, recalculate_layout: bool = False) -> tuple[list[GraphNode], list[GraphEdge]]:

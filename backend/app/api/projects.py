@@ -2144,6 +2144,10 @@ async def update_project(project_id: str, project_update: ProjectUpdate):
     if not project:
         raise HTTPException(status_code=404, detail="Project not found")
 
+    # The check that follows this save must look at this save, however recently the previous one was checked.
+    from ..services.asset_introspection_service import note_project_changed
+    note_project_changed(project_id)
+
     print(f"[API PUT /projects/{project_id}] Update completed successfully", flush=True)
     sys.stdout.flush()
     return project
@@ -2786,6 +2790,20 @@ async def discover_components(project_id: str):
         raise HTTPException(status_code=500, detail=f"Failed to discover components: {str(e)}")
 
 
+@router.post("/{project_id}/prepare-check")
+async def prepare_check(project_id: str):
+    """The user is about to change something: get a definitions load ready, so checking the save is quick."""
+    from ..core.uv_binary import project_subprocess_env
+    from ..services import warm_defs
+
+    project = project_service.get_project(project_id)
+    if not project:
+        raise HTTPException(status_code=404, detail="Project not found")
+    project_dir = project_service._get_project_dir(project).absolute()
+    env = project_subprocess_env(project_dir, fast_load=True)
+    return {"ready": await asyncio.to_thread(warm_defs.prepare, project_dir, project_dir, env)}
+
+
 @router.post("/{project_id}/validate")
 async def validate_project(project_id: str):
     """Validate a project by running dg list defs and checking for errors.
@@ -2909,8 +2927,27 @@ async def validate_project(project_id: str):
         env = project_subprocess_env(project_dir.absolute(), fast_load=True)
 
         result = None
-        from ..services.asset_introspection_service import TRANSIENT_RETRY_DELAYS, is_transient_state_race
+        from ..services.asset_introspection_service import TRANSIENT_RETRY_DELAYS, decode_tool_output, is_transient_state_race
+        from ..services import definitions_disk_cache, warm_defs
+        from ..services.asset_introspection_service import _assets_cache
+        # A process that has already done the slow start-up, if there is one. Unless it loads cleanly, dg itself runs
+        # below, so what the user reads about a broken project never comes from a shortcut.
         attempt = 0
+        # Under the project's lock: a screen that refreshes meanwhile waits and reuses this answer instead of loading too.
+        async with get_project_defs_lock(project_id):
+            warm = await asyncio.to_thread(warm_defs.take, project_dir, project_dir, env)
+            if warm is not None:
+                try:
+                    done = await asyncio.to_thread(warm.run, 180)
+                    if done.returncode == 0:
+                        answer = _validation_success(project_id, decode_tool_output(done.stdout), decode_tool_output(done.stderr))
+                        if data := _assets_cache.get(project_id):
+                            await asyncio.to_thread(definitions_disk_cache.store, project_id, project_dir, data[1])
+                        return answer
+                    if done.returncode != warm_defs.NOT_USABLE:
+                        attempt = 1  # that was the first try; dg below is the one retry
+                except Exception as e:  # noqa: BLE001
+                    print(f"[validate] warm load failed, running dg instead: {e}", flush=True)
         while True:
             result = await asyncio.to_thread(
                 subprocess.run,

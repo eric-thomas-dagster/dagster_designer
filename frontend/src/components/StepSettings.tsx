@@ -1,6 +1,8 @@
 import { Suspense, useEffect, useMemo, useState } from 'react';
 import { Loader2, Settings } from 'lucide-react';
 import type { ComponentInstance } from '@/types';
+import { usePrepareCheck } from '@/hooks/usePrepareCheck';
+import { useProjectStore } from '@/hooks/useProject';
 import { essentialSettings, settingsToSave } from '@/lib/stepSettings';
 import { InlineAttributesForm } from './InlineAttributesForm';
 import { pickSpecializedSidebar } from './SpecializedSidebar';
@@ -22,6 +24,7 @@ interface StepSettingsProps {
 export function StepSettings({
   component, schema, unreadable, canOpenAll = true, onOpenAll, onSave, knownSchemas, availableAssets,
 }: StepSettingsProps) {
+  usePrepareCheck(useProjectStore((s) => s.currentProject?.id), component.id);
   const saved = useMemo(() => component.attributes || {}, [component.attributes]);
   const [values, setValues] = useState<Record<string, any>>(saved);
   const [saving, setSaving] = useState(false);
