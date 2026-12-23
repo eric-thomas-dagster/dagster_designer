@@ -155,6 +155,16 @@ export function searchScore(c: ManifestComponent, q: string): number {
   );
 }
 
+/** Lowest score a name, id or tag match can have; a description-only match scores below it. */
+const STRONG_MATCH = 15;
+
+/** When some results match by name, id or tag, drop the ones that only mention the word in their description:
+ *  searching "csv" listed Salesforce, Cognos and Google Drive cards (they can export CSV) beside CSV File. */
+export function focusMatches(items: ManifestComponent[], q: string): ManifestComponent[] {
+  const strong = items.filter((c) => searchScore(c, q) >= STRONG_MATCH);
+  return strong.length > 0 ? strong : items;
+}
+
 export function AddDataDialog({ open, onOpenChange, onSourcePicked, onCloudSourcePicked, initialQuery }: AddDataDialogProps) {
   // The install-mode footer is a power-user choice: shown only with advanced features on (always outside Simple mode).
   const { advanced } = useSimpleMode();
@@ -314,12 +324,12 @@ export function AddDataDialog({ open, onOpenChange, onSourcePicked, onCloudSourc
   const q = query.trim().toLowerCase();
   const filtered = useMemo(() => {
     if (!q) return dataComponents;
-    return dataComponents.filter((c) =>
+    return focusMatches(dataComponents.filter((c) =>
       c.id.toLowerCase().includes(q) ||
       c.name.toLowerCase().includes(q) ||
       (c.description || '').toLowerCase().includes(q) ||
       (c.tags || []).some((t) => t.toLowerCase().includes(q))
-    );
+    ), q);
   }, [dataComponents, q]);
 
   const grouped = useMemo(() => {

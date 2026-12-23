@@ -169,7 +169,7 @@ export const NAV_META: Record<string, NavMeta> = {
   monitors: {
     label: 'Monitors',
     description: 'Watch data for problems like late updates, missing rows or bad values.',
-    group: 'checks',
+    group: 'advanced',
   },
   alerts: {
     label: 'Alerts',
@@ -184,7 +184,7 @@ export const NAV_META: Record<string, NavMeta> = {
   insights: {
     label: 'Insights',
     description: 'Cost, usage and reliability over time, from Dagster+.',
-    group: 'runs',
+    group: 'advanced',
   },
   code: {
     label: 'Code',
