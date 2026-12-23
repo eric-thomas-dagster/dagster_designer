@@ -18,6 +18,8 @@ import { dbg } from '@/lib/debug';
 import { describeOp, isEditableOp, recipeToPipelineOps, recipeToWarehouseOps, type PipelineEngine, type PipelineOp, type WarehouseDialect } from '@/lib/recipeOps';
 import { PipelineOpEditor } from './PipelineOpEditor';
 import { openRecipeEditor, type ExistingPipeline } from '@/lib/recipeEditor';
+import { RecipeStepSection } from './RecipeStepSection';
+import { applyStep, createdColumn, describeStep, isComplete, STEP_KINDS, type RecipeStep as OrderedStep } from '@/lib/recipeSteps';
 
 interface DataPreviewModalProps {
   isOpen: boolean;
@@ -216,6 +218,9 @@ export function DataPreviewModal({
   // Bin/Bucket: {column, boundaries (csv of numbers), labels (csv, one more
   // than boundaries), into}. e.g. boundaries="10,20,30" labels="low,mid,high"
   // → three buckets: <=10 low, 10-20 mid, 20-30 high, >30 (unlabeled null).
+  // Newer steps (change type, parse dates, first non-blank, split into rows, top N per group) as one ordered list;
+  // see lib/recipeSteps. Applied right after renames, in the order added.
+  const [orderedSteps, setOrderedSteps] = useState<OrderedStep[]>([]);
   const [binOps, setBinOps] = useState<Array<{
     column: string;
     boundaries: string;  // comma-separated ascending numbers
@@ -721,6 +726,13 @@ export function DataPreviewModal({
       });
     }
 
+    // 7b. Ordered steps -- one gate per complete step, matching recipeSteps.
+    orderedSteps.forEach(step => {
+      if (!isComplete(step)) return;
+      if (!gate()) return;
+      result = applyStep(result, step);
+    });
+
     // 8. Apply column-level Replace ops
     // Per-op iteration so the step counter matches recipeSteps 1:1.
     replaceOps.forEach(op => {
@@ -1135,6 +1147,7 @@ export function DataPreviewModal({
     windowOps.forEach(op => pushDerived(op.into));
     binOps.forEach(op => pushDerived(op.into));
     cumsumOps.forEach(op => pushDerived(op.into));
+    orderedSteps.forEach(step => { if (isComplete(step)) pushDerived(createdColumn(step) ?? undefined); });
     // Split's `into` is a csv of NEW column names.
     splitOps.forEach(op => {
       if (!op.into) return;
@@ -1236,7 +1249,7 @@ export function DataPreviewModal({
       row_count: result.length,
       column_count: finalColumns.length,
     };
-  }, [data, mode, previewAtStep, filters, selectedColumns, dropDuplicates, dropNA, fillNAValue, sortColumns, sortAscending, groupByColumns, aggregations, columnRenames, columnsToDrop, stringOperations, calculatedColumns, columnOrder, limitRows, replaceOps, splitOps, windowOps, countMatchOps, caseWhenOps, concatOps, dateExtractOps, substringOps, numericOps, sampleConfig, binOps, dedupeSubset, cumsumOps, fillDirectionOps]);
+  }, [data, mode, previewAtStep, filters, selectedColumns, dropDuplicates, dropNA, fillNAValue, sortColumns, sortAscending, groupByColumns, aggregations, columnRenames, columnsToDrop, stringOperations, calculatedColumns, columnOrder, limitRows, replaceOps, splitOps, windowOps, countMatchOps, caseWhenOps, concatOps, dateExtractOps, substringOps, numericOps, sampleConfig, binOps, dedupeSubset, cumsumOps, fillDirectionOps, orderedSteps]);
 
   const toggleColumn = (column: string) => {
     const newSelected = new Set(selectedColumns);
@@ -1492,6 +1505,7 @@ export function DataPreviewModal({
       'dedupe-subset': 'dedupeSubset', cumsum: 'cumsum', fill: 'fillDir',
       count: 'countMatch', window: 'window', calc: 'calculated',
       pivot: 'reshape', unpivot: 'reshape', sample: 'sample',
+      cast: 'cast', parseDate: 'parseDate', coalesce: 'coalesce', explode: 'explode', topN: 'topN',
     };
     return map[base] ?? null;
   };
@@ -1515,7 +1529,7 @@ export function DataPreviewModal({
     columnRenames, replaceOps, splitOps, caseWhenOps, concatOps, dateExtractOps, substringOps, numericOps, binOps,
     dedupeSubset, cumsumOps, fillDirectionOps, countMatchOps, windowOps, stringOperations, calculatedColumns,
     columnsToDrop: Array.from(columnsToDrop), selectedColumns: Array.from(selectedColumns), allColumns: data?.columns ?? [],
-    pivotConfig, unpivotConfig, sampleConfig, limitRows,
+    pivotConfig, unpivotConfig, sampleConfig, limitRows, steps: orderedSteps,
     orderedOutputColumns: columnOrder.length > 0 && previewAtStep === null ? (transformedData?.columns ?? null) : null,
     };
     return engine === 'warehouse' ? recipeToWarehouseOps(state, dialect || 'duckdb') : recipeToPipelineOps(state, engine);
@@ -1642,6 +1656,13 @@ export function DataPreviewModal({
         return;
       }
     }
+    // The older transformer components have no form of the ordered steps: say so instead of saving without them.
+    const orderedLabels = orderedSteps.filter(isComplete).map((st) => describeStep(st).label);
+    if (orderedLabels.length > 0) {
+      notify.error(`Nothing was saved: ${orderedLabels.join(', ')} can only be saved as a pipeline step, and this recipe can't be one here. Remove ${orderedLabels.length > 1 ? 'those steps' : 'that step'} to save it with the older transformer.`);
+      setSaving(false);
+      return;
+    }
     notify.info(fallbackReason!);
 
     setSaving(true);
@@ -1747,6 +1768,7 @@ export function DataPreviewModal({
     setNewCalcColExpr('');
     setPivotConfig(null);
     setUnpivotConfig(null);
+    setOrderedSteps([]);
     setBaseStepView(null);
     setEditingBaseOp(null);
     setExpandedSections(new Set(['columns', 'filters'])); // Reset to default expanded sections
@@ -1828,6 +1850,15 @@ export function DataPreviewModal({
         onRemove: () => setColumnRenames({}),
       });
     }
+    // 7b. ordered steps
+    orderedSteps.forEach((step, i) => {
+      if (!isComplete(step)) return;
+      const { label, detail } = describeStep(step);
+      steps.push({
+        id: `${step.kind}-${i}`, icon: step.kind === 'topN' ? 'play' : step.kind === 'explode' ? 'arrows' : 'calc', label, detail,
+        onRemove: () => setOrderedSteps((arr) => arr.filter((_, j) => j !== i)),
+      });
+    });
     // 8. replace
     replaceOps.forEach((op, i) => {
       if (!op.column || !op.find) return;
@@ -1973,7 +2004,7 @@ export function DataPreviewModal({
       };
     });
     return [...savedSteps, ...newSteps];
-  }, [baseOps, pipelineEngine, filters, dropDuplicates, dropNA, fillNAValue, groupByColumns, aggregations, sortColumns, sortAscending, columnRenames, replaceOps, splitOps, caseWhenOps, concatOps, dateExtractOps, substringOps, numericOps, countMatchOps, windowOps, stringOperations, calculatedColumns, columnsToDrop, pivotConfig, unpivotConfig, sampleConfig, limitRows, binOps, dedupeSubset, cumsumOps, fillDirectionOps, selectedColumns, data]);
+  }, [baseOps, pipelineEngine, filters, dropDuplicates, dropNA, fillNAValue, groupByColumns, aggregations, sortColumns, sortAscending, columnRenames, replaceOps, splitOps, caseWhenOps, concatOps, dateExtractOps, substringOps, numericOps, countMatchOps, windowOps, stringOperations, calculatedColumns, columnsToDrop, pivotConfig, unpivotConfig, sampleConfig, limitRows, binOps, dedupeSubset, cumsumOps, fillDirectionOps, orderedSteps, selectedColumns, data]);
 
   return (
     <Dialog.Root open={isOpen} onOpenChange={handleClose}>
@@ -2399,6 +2430,19 @@ export function DataPreviewModal({
                       </div>
                     )}
                   </div>
+
+                  {STEP_KINDS.map(({ kind }) => (
+                    <RecipeStepSection
+                      key={kind}
+                      kind={kind}
+                      steps={orderedSteps}
+                      setSteps={setOrderedSteps}
+                      columns={Array.from(new Set([...(data?.columns ?? []), ...orderedSteps.map(createdColumn).filter((c): c is string => !!c)]))}
+                      rows={transformedData?.data ?? data?.data ?? []}
+                      expanded={expandedSections.has(kind)}
+                      onToggle={() => toggleSection(kind)}
+                    />
+                  ))}
 
                   {/* Accordion Section: Sorting */}
                   <div id="section-sorting" className="border border-gray-200 rounded-lg bg-white overflow-hidden">
@@ -4493,6 +4537,7 @@ export function DataPreviewModal({
                   setDedupeSubset(null);
                   setCumsumOps([]);
                   setFillDirectionOps([]);
+                  setOrderedSteps([]);
                 }}
                 collapsed={recipePanelCollapsed}
                 onToggleCollapsed={() => setRecipePanelCollapsed((v) => !v)}

@@ -13,14 +13,16 @@
  * dialects accept them; derived columns use python_expressions, written per engine (pandas: `df` / `pd`, polars:
  * `pl`), because the two SQL dialects differ too much for string, date and window functions.
  *
- * Every recipe step has a pipeline op today. `unsupportedSteps` stays for any future step that doesn't; the editor saves
- * such recipes the old way (DataFrameTransformerComponent).
+ * `unsupportedSteps` names steps an engine can't run (e.g. "Split into rows" on pandas_pipeline, which has no explode
+ * op); the editor refuses to save those rather than dropping them.
  *
  * Upstreams that live in a warehouse (dbt models, SQL transforms, other warehouse_pipelines) get a warehouse_pipeline
  * instead: recipeToWarehouseOps() writes the same steps as SQL ops for the warehouse's dialect, run in the warehouse.
  * Steps SQL can't express portably there are listed in `unsupportedSteps`, and those recipes keep the old
  * SqlTransformerComponent.
  */
+
+import { createdColumn, describeStep, isComplete, stepToOps, type RecipeStep } from './recipeSteps';
 
 export type PipelineEngine = 'pandas' | 'polars' | 'warehouse';
 /** warehouse_pipeline's dialects (component.py _SUPPORTED_DIALECTS; 'postgresql' is written 'postgres'). */
@@ -63,6 +65,8 @@ export interface RecipeState {
   unpivotConfig: Record<string, any> | null;
   sampleConfig: { n: number | null; fraction: number | null; random: boolean } | null;
   limitRows: number | null;
+  /** Newer steps, kept in the order the user added them (see recipeSteps.ts); applied right after renames. */
+  steps?: RecipeStep[];
   /** The previewed output columns, in display order, when the user reordered columns (emitted as a final select). */
   orderedOutputColumns?: string[] | null;
 }
@@ -188,6 +192,12 @@ export function recipeToPipelineOps(s: RecipeState, engine: PipelineEngine = 'po
   }
   // 7. rename
   if (Object.keys(s.columnRenames).length > 0) ops.push({ op: 'rename', mapping: { ...s.columnRenames } });
+  // 7b. the ordered steps (change type, parse dates, first non-blank, split into rows, top N per group)
+  (s.steps || []).forEach((step) => {
+    const stepOps = stepToOps(step, e);
+    if (stepOps === null) unsupportedSteps.push(describeStep(step).label);
+    else ops.push(...stepOps);
+  });
   // 8. replace
   s.replaceOps.forEach((r) => {
     if (!r.column || !r.find) return;
@@ -362,6 +372,7 @@ export function recipeToPipelineOps(s: RecipeState, engine: PipelineEngine = 'po
       ...s.splitOps.flatMap((o) => csv(o.into)),
       ...[...s.caseWhenOps, ...s.concatOps, ...s.dateExtractOps, ...s.substringOps, ...s.numericOps, ...s.binOps,
         ...s.cumsumOps, ...s.countMatchOps, ...s.windowOps].map((o) => o.into).filter(Boolean),
+      ...(s.steps || []).map(createdColumn).filter((c): c is string => !!c),
     ];
     const columns = Array.from(new Set([...kept, ...created])).filter((c) => !dropped.has(c));
     ops.push({ op: 'select', columns });
@@ -554,6 +565,36 @@ export function recipeToWarehouseOps(s: RecipeState, dialect: WarehouseDialect):
     else skip('Rename columns');
   }
   const rename = (c: string) => s.columnRenames[c] || c;
+  // 7b. the ordered steps, as portable SQL where there is one
+  (s.steps || []).forEach((step) => {
+    if (!isComplete(step)) return;
+    const label = describeStep(step).label;
+    switch (step.kind) {
+      case 'cast': {
+        const c = step.column;
+        const bigint = d === 'bigquery' ? 'INT64' : d === 'mysql' ? 'SIGNED' : 'BIGINT';
+        const words = (ws: string[]) => ws.map((w) => W.lit(w)).join(', ');
+        const expr = step.to === 'text' ? W.str(c)
+          : step.to === 'decimal' ? W.num(c)
+          : step.to === 'integer' ? `CAST(ROUND(${W.num(c)}) AS ${bigint})`
+          : d === 'mssql' ? null
+          : `CASE WHEN LOWER(TRIM(${W.str(c)})) IN (${words(['true', 't', 'yes', 'y', '1'])}) THEN TRUE WHEN LOWER(TRIM(${W.str(c)})) IN (${words(['false', 'f', 'no', 'n', '0'])}) THEN FALSE END`;
+        if (expr === null) skip(label); else setColumns(label, { [c]: expr }, true);
+        return;
+      }
+      case 'coalesce':
+        setColumns(label, { [step.into]: `COALESCE(${step.columns.map((c) => W.q(c)).join(', ')})` });
+        return;
+      case 'topN':
+        // warehouse_pipeline's top_n_per_group needs a column to rank by.
+        if (!step.orderBy) { skip(`${label} (pick a column to rank by)`); return; }
+        ops.push({ op: 'top_n_per_group', group_by: [...step.groupBy], sort_by: step.orderBy, n: step.n, ...(step.descending ? {} : { ascending: true }) });
+        return;
+      default:
+        // Parse dates and split into rows have no SQL that every warehouse accepts.
+        skip(label);
+    }
+  });
   // 8. replace (text, in place)
   s.replaceOps.forEach((r) => {
     if (!r.column || !r.find) return;
@@ -767,6 +808,10 @@ export function describeOp(op: PipelineOp): { label: string; detail?: string; ic
     case 'pivot': return { label: 'Pivot', detail: `${list(op.pivot_column)} → columns`, icon: 'arrows' };
     case 'unpivot': return { label: 'Unpivot', detail: list(op.value_columns), icon: 'arrows' };
     case 'rank': return { label: 'Rank', detail: list(op.order_by), icon: 'rank' };
+    case 'explode': return { label: 'Split into rows', detail: list(op.columns ?? op.column), icon: 'arrows' };
+    case 'to_datetime': return { label: 'Parse dates', detail: `${op.column}${op.pattern ? ` (${op.pattern})` : ''}`, icon: 'calc' };
+    case 'coalesce': return { label: `First non-blank → ${op.output_column}`, detail: list(op.columns), icon: 'calc' };
+    case 'head_per_group': return { label: `Top ${op.n} per group`, detail: list(op.group_by), icon: 'play' };
     case 'join': return { label: 'Join', detail: op.right?.ref ? `with step ${op.right.ref}` : typeof op.right === 'string' ? `with ${op.right}` : undefined, icon: 'arrows' };
     case 'distinct': return { label: 'Drop duplicates', icon: 'wand' };
     case 'dedup': return { label: 'Drop duplicates', detail: op.subset ? `by ${list(op.subset)}` : undefined, icon: 'wand' };
