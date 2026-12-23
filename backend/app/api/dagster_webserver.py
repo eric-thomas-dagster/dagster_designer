@@ -116,6 +116,15 @@ def check_dagster_webserver(port: int | None = None, project_path: Path | None =
     return False, None, None
 
 
+def _port_accepting(port: int, timeout: float = 0.3) -> bool:
+    import socket
+    try:
+        with socket.create_connection(("127.0.0.1", port), timeout=timeout):
+            return True
+    except OSError:
+        return False
+
+
 def _dev_server_env(project_path: Path) -> dict[str, str]:
     """The environment a project's `dg dev` must run in.
 
@@ -203,7 +212,9 @@ def trim_dev_server_log(log_path: Path, max_bytes: int = DEV_LOG_MAX_BYTES, keep
 
 def _wait_for_dev_server_startup(
     process: "subprocess.Popen", log_path: Path, requested_port: int, cmd: list[str],
-    timeout: float = 30.0, poll: float = 0.1,
+    # A first start on Windows can spend 20s+ just byte-compiling the venv before dagster loads; 30s was routinely
+    # too short, and the call then reported success for a server that wasn't up yet.
+    timeout: float = 120.0, poll: float = 0.1,
 ) -> tuple[int, list[str]]:
     """Follow the dev server's log until it reports its port, exits, or times out.
     Returns (port, startup_log lines). Raises HTTPException(500) if it exits first."""
@@ -328,6 +339,21 @@ def find_all_designer_dev_servers() -> list[tuple[int, int, str]]:
 _DEV_SERVER_CHILD_MARKERS = ("dagster._daemon run", "dagster_webserver", "dagster code-server start", "dagster api grpc")
 
 
+def existing_dev_server_for(project_path: Path) -> tuple[int, int] | None:
+    """(pid, port) of a dev server already running for this project, listening or not.
+
+    check_dagster_webserver only sees one that is LISTENING. A `dg dev` still loading the project (often over 30s
+    on Windows) isn't yet, so every start request in that window -- auto-start on open, the frontend's retry, a
+    Run click -- spawned another whole dev server tree; 13 orphaned processes for one project were reaped at a
+    single backend start. Port is 0 while it's still starting."""
+    target = str(project_path.resolve()).rstrip("\\/").lower()
+    entries = [e for e in find_all_designer_dev_servers() if e[2].rstrip("\\/").lower() == target]
+    if not entries:
+        return None
+    port = next((p for _, p, _ in entries if p), 0)
+    return entries[0][0], port
+
+
 def _is_dev_server_child_cmdline(cmdline_str: str) -> bool:
     return any(marker in cmdline_str for marker in _DEV_SERVER_CHILD_MARKERS)
 
@@ -422,6 +448,10 @@ async def get_dagster_ui_status(project_id: str) -> DagsterUIStatus:
         # Verify the process is still running
         try:
             proc = psutil.Process(cached_pid)
+            if proc.is_running() and not _port_accepting(cached_port):
+                # Spawned but still loading the project (the start call stops waiting after a while). Not "running"
+                # yet: a caller that opened the URL now would get a connection error. Keep the cache entry.
+                return DagsterUIStatus(running=False, url=f"http://localhost:{cached_port}", port=cached_port, pid=cached_pid)
             if proc.is_running():
                 return DagsterUIStatus(
                     running=True,
@@ -543,6 +573,21 @@ async def start_dagster_ui(project_id: str):
                 "pid": pid,
             }
 
+        # One still starting up (not listening yet) counts as running: don't spawn a second one beside it.
+        existing = await asyncio.to_thread(existing_dev_server_for, project_path)
+        if existing:
+            ex_pid, ex_port = existing
+            cached = _project_ports.get(project_id)
+            ex_port = ex_port or (cached[0] if cached else 0)
+            up = bool(ex_port) and _port_accepting(ex_port)
+            return {
+                "message": "Dagster UI is already running" if up else "Dagster UI is still starting",
+                "starting": not up,
+                "url": f"http://localhost:{ex_port}" if ex_port else None,
+                "port": ex_port or None,
+                "pid": ex_pid,
+            }
+
         # Find an available port
         try:
             port = find_available_port(start_port=3000)
@@ -570,8 +615,11 @@ async def start_dagster_ui(project_id: str):
         # quickstart project whose pyproject.toml listed it only under
         # optional-dependencies. Mirrors the equivalent on-demand install
         # project_service.py already does for a missing `dg` binary.
-        site_packages = next((project_path / ".venv").glob("lib/python*/site-packages"), None)
-        has_webserver = bool(site_packages and (site_packages / "dagster_webserver").exists())
+        # POSIX venvs use lib/pythonX.Y/site-packages, Windows ones Lib/site-packages. Only the first was checked, so
+        # on Windows every start re-ran `uv pip install dagster-webserver`.
+        venv_dir = project_path / ".venv"
+        site_dirs = [*venv_dir.glob("lib/python*/site-packages"), venv_dir / "Lib" / "site-packages"]
+        has_webserver = any((d / "dagster_webserver").exists() for d in site_dirs)
         if not has_webserver:
             print(f"[START DAGSTER UI] dagster-webserver not found in venv for {project_id}, installing...", flush=True)
             install_result = await asyncio.to_thread(

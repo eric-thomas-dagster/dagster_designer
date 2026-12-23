@@ -1,6 +1,6 @@
 import { useEffect, useState, useRef } from 'react';
 import { X, Terminal, CheckCircle, XCircle, Loader } from 'lucide-react';
-import { API_BASE } from '@/services/api';
+import { API_BASE, waitForDagsterUI } from '@/services/api';
 import { dbg } from '@/lib/debug';
 import { friendlyError, type FriendlyError } from '@/lib/friendlyError';
 import { ExplainErrorButton } from './Notifications';
@@ -105,8 +105,12 @@ export function DagsterStartupModal({ projectId, onClose, onSuccess }: DagsterSt
         throw error;
       }
 
-      // Parse successful response
-      const data = JSON.parse(text);
+      // Parse successful response. "starting" = one was already on its way up: wait for it rather than start another.
+      let data = JSON.parse(text);
+      if (data.starting) {
+        setOutput((o) => [...o, 'Dagster is already starting for this project. Waiting for it...']);
+        data = await waitForDagsterUI(projectId, data);
+      }
 
       // Show the command that was executed (from response if available)
       const cmd = data.command || 'uv run dg dev --port 3000 --host 0.0.0.0';
