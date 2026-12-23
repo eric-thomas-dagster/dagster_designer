@@ -1,4 +1,6 @@
-import { FileSpreadsheet, Plug, ShoppingBag, FolderOpen, Network, TrendingUp, Sparkles, CalendarClock, Combine, Cloud, History } from 'lucide-react';
+import { useEffect, useState } from 'react';
+import { aiApi } from '@/services/api';
+import { Wand2, Loader2, FileSpreadsheet, Plug, ShoppingBag, FolderOpen, Network, TrendingUp, Sparkles, CalendarClock, Combine, Cloud, History } from 'lucide-react';
 import { useProjectStore } from '@/hooks/useProject';
 import { lastProject } from '@/lib/lastProject';
 
@@ -12,7 +14,8 @@ export type WelcomeAction =
   | { action: 'sample' }
   | { action: 'starter'; id: string }
   | { action: 'open' }
-  | { action: 'continue'; id: string };
+  | { action: 'continue'; id: string }
+  | { action: 'ask'; text: string };
 
 export function startWelcomeAction(detail: WelcomeAction) {
   window.dispatchEvent(new CustomEvent<WelcomeAction>('designer:welcome', { detail }));
@@ -62,6 +65,7 @@ export function WelcomeScreen() {
           Build data pipelines by picking steps and filling in forms. No code needed to get started.
         </p>
       </div>
+      <AskBox />
       {resume && (
         <button
           type="button"
@@ -137,4 +141,92 @@ export function takePendingAddData(): string | null {
   const q = pendingAddData;
   pendingAddData = null;
   return q;
+}
+
+// "Describe what you want": AI builds it. Shown only when an AI model is set up (an API key, a local model or Claude
+// Code); without one the box would only lead to an error.
+const ASK_EXAMPLES = [
+  'Load a CSV of orders, total revenue by month, refresh every morning',
+  'Pull my Shopify orders and save them to a spreadsheet each week',
+  'Remove duplicate rows from a contacts file and fix the capitals',
+];
+
+function AskBox() {
+  const [available, setAvailable] = useState<boolean | null>(null);
+  const [text, setText] = useState('');
+  const [starting, setStarting] = useState(false);
+  useEffect(() => {
+    let alive = true;
+    aiApi.providers().then((p) => { if (alive) setAvailable(!!p.any_available); }).catch(() => { if (alive) setAvailable(false); });
+    return () => { alive = false; };
+  }, []);
+  if (!available) return null;
+  const go = () => {
+    const t = text.trim();
+    if (!t || starting) return;
+    setStarting(true);
+    startWelcomeAction({ action: 'ask', text: t });
+    // ProjectManager takes it from here; if creating the project fails it says so, and the box comes back.
+    setTimeout(() => setStarting(false), 4000);
+  };
+  return (
+    <div className="mb-6 rounded-xl border border-indigo-200 bg-white p-3 shadow-sm focus-within:border-indigo-400">
+      <label htmlFor="welcome-ask" className="flex items-center gap-1.5 text-sm font-medium text-gray-900">
+        <Wand2 className="h-4 w-4 text-indigo-500" /> Describe what you want, and AI will build it
+      </label>
+      <textarea
+        id="welcome-ask"
+        value={text}
+        onChange={(e) => setText(e.target.value)}
+        onKeyDown={(e) => { if (e.key === 'Enter' && !e.shiftKey) { e.preventDefault(); go(); } }}
+        rows={2}
+        maxLength={4000}
+        placeholder={`For example: ${ASK_EXAMPLES[0]}`}
+        className="mt-2 w-full resize-none rounded-md border-0 bg-transparent p-0 text-sm text-gray-900 placeholder:text-gray-400 focus:outline-none focus:ring-0"
+      />
+      <div className="mt-2 flex flex-wrap items-center gap-2">
+        {ASK_EXAMPLES.slice(1).map((ex) => (
+          <button key={ex} type="button" onClick={() => setText(ex)} className="rounded-full border border-gray-200 px-2.5 py-0.5 text-xs text-gray-600 hover:border-indigo-300 hover:text-indigo-700">
+            {ex}
+          </button>
+        ))}
+        <button
+          type="button"
+          onClick={go}
+          disabled={!text.trim() || starting}
+          className="ml-auto inline-flex items-center gap-1.5 rounded-md bg-indigo-600 px-3 py-1.5 text-sm font-medium text-white hover:bg-indigo-700 disabled:opacity-50"
+        >
+          {starting ? <Loader2 className="h-4 w-4 animate-spin" /> : <Wand2 className="h-4 w-4" />}
+          {starting ? 'Starting…' : 'Build it'}
+        </button>
+      </div>
+      <p className="mt-1.5 text-xs text-gray-500">This makes a new project. You’ll see the plan and approve it before anything is added.</p>
+    </div>
+  );
+}
+
+// The project the request needs is created first; the AI bar mounts after it and takes the request from here.
+let pendingGenieAsk: string | null = null;
+export const GENIE_ASK_EVENT = 'designer:genie-ask';
+
+export function requestGenieAsk(text: string) {
+  pendingGenieAsk = text;
+  window.dispatchEvent(new Event(GENIE_ASK_EVENT));
+}
+
+export function takePendingGenieAsk(): string | null {
+  const t = pendingGenieAsk;
+  pendingGenieAsk = null;
+  return t;
+}
+
+/** A short project name from what someone asked for: the first few meaningful words, title-cased, made unique. */
+export function projectNameFromAsk(text: string, taken: string[]): string {
+  const STOP = new Set(['a', 'an', 'the', 'my', 'me', 'i', 'to', 'of', 'and', 'from', 'for', 'in', 'on', 'it', 'them', 'please', 'want', 'would', 'like', 'can', 'you']);
+  const words = text.replace(/[^\p{L}\p{N}\s]/gu, ' ').split(/\s+/).filter(Boolean);
+  const keep = words.filter((w) => !STOP.has(w.toLowerCase())).slice(0, 4);
+  const base = keep.map((w) => w.charAt(0).toUpperCase() + w.slice(1).toLowerCase()).join(' ').slice(0, 40).trim() || 'AI project';
+  const lower = new Set(taken.map((t) => t.toLowerCase()));
+  if (!lower.has(base.toLowerCase())) return base;
+  for (let n = 2; ; n++) if (!lower.has(`${base} ${n}`.toLowerCase())) return `${base} ${n}`;
 }

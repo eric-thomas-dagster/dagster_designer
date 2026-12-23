@@ -128,6 +128,8 @@ How to plan:
 - The request includes a DATA PROFILE (real column types, ranges and values) and CONFIRMED FACTS from the person. Treat both as true: never list them as assumptions.
 - Anything the request needs that neither the project nor the profile answers (a definition, a missing column, a threshold) goes in `assumptions` with needs_confirmation=true, in plain words. Use needs_confirmation=false only for minor FYIs. Keep the list short: fewer than 6.
 - Ask a clarifying_question ONLY when a required value truly cannot be assumed (for example which database to write to). A plan must not add incomplete assets: leave `picks` empty rather than guess a missing connection, and give 2-4 short `options` when you can.
+- Also ask (picks empty, 2-4 `options` drawn from this project) when the GOAL itself is unclear, such as "make it better", "fix it" or "do something with my data": never invent work the person didn't ask for.
+- A request that isn't about building or changing a data pipeline (the weather, a joke, nonsense): picks empty, no question, and one plain `assumptions` line saying what you can help with here.
 - Write `summary` for someone who has never used Dagster or Python: one or two sentences saying what the pipeline does with their data, in order, any schedule first (e.g. "Every day at 7:00: read sales.csv, total revenue by region, save summary.csv"). No component ids, asset keys or config field names.
 - You MUST finish by returning the structured result, even if some command was refused: plan with what you have and say what you could not check in `assumptions`."""
 RULES += "\n- " + POLARS_OPS_NOTE + "\n"

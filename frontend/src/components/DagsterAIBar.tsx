@@ -1,3 +1,4 @@
+import { takePendingGenieAsk, GENIE_ASK_EVENT } from './WelcomeScreen';
 import { useState, useRef, useEffect, useMemo } from 'react';
 import { createPortal } from 'react-dom';
 import { useQueryClient } from '@tanstack/react-query';
@@ -40,6 +41,8 @@ interface AIPlanResponse {
   notes: string[];
   /** One or two plain sentences about the whole plan; missing from an older backend (PlanSteps then builds one). */
   summary?: string;
+  /** Set when the request can't be planned without one answer (which column, which database, what "better" means). */
+  clarifying_question?: { question: string; options?: string[] | null } | null;
 }
 
 // Ordered so that the FIRST entry the user can actually use (per API-key
@@ -201,10 +204,12 @@ export function DagsterAIBar() {
     el.style.height = `${Math.min(el.scrollHeight, 120)}px`;
   }, [task]);
 
-  const submit = async (refineWith?: string) => {
+  const submit = async (refineWith?: string, freshTask?: string) => {
     if (!currentProject) return;
+    // freshTask: a request handed over from elsewhere (the welcome page), used before `task` state catches up.
+    const taskText = (freshTask ?? task).trim();
     const isRefinement = !!refineWith;
-    if (!isRefinement && !task.trim()) return;
+    if (!isRefinement && !taskText) return;
     if (thinking) return;
 
     setThinking(true);
@@ -254,10 +259,10 @@ export function DagsterAIBar() {
       // a fresh task instead of accumulating across every submit.
       const thisTurnHistory = isRefinement && plan
         ? [...history, { role: 'user' as const, content: refineWith! }]
-        : [{ role: 'user' as const, content: task.trim() }];
+        : [{ role: 'user' as const, content: taskText }];
 
       const body: Record<string, any> = {
-        task: task.trim(),
+        task: taskText,
         existing_assets: existing,
         // So "every morning at 7" is scheduled at 7:00 here, not UTC.
         timezone: Intl.DateTimeFormat().resolvedOptions().timeZone,
@@ -283,9 +288,18 @@ export function DagsterAIBar() {
       setPlan(data);
       setHistory([...thisTurnHistory, { role: 'assistant', content: JSON.stringify(data) }]);
       if (isRefinement) setRefinement('');
-      if (data.picks.length === 0) {
-        notify.warning(data.notes.join('\n') || 'Dagster AI could not build a plan for that task.');
-        void offerClaude(task.trim(), data.notes.join('\n'));
+      if (data.picks.length === 0 && !data.clarifying_question) {
+        if (data.notes.length === 0) {
+          // Off-topic or unclear, with nothing to explain: say what it can do instead of a bare "could not".
+          notify.info('Dagster AI builds data pipelines in this project. Try describing data to load, clean, combine, summarize, schedule or check.');
+          setPlan(null);
+        } else {
+          // The notes say why (off-topic, no clear data task, nothing to change). Offering to hand the same request
+          // to Claude Code only makes sense when Claude Code wasn't the one that just answered.
+          notify.info(data.notes.map((n) => n.replace(/^(Note|Assumption):\s*/, '')).join('\n'), { durationMs: 12000 });
+          if (useModel !== 'claude-code') void offerClaude(taskText, data.notes.join('\n'));
+          setPlan(null);
+        }
       }
     } catch (e) {
       const msg = e instanceof Error ? e.message : String(e);
@@ -296,6 +310,22 @@ export function DagsterAIBar() {
       setProgress(null);
     }
   };
+
+  // "Describe what you want" on the welcome page creates a project and hands the words over to run here.
+  useEffect(() => {
+    if (!currentProject) return;
+    const take = () => {
+      const text = takePendingGenieAsk();
+      if (!text) return;
+      setTask(text);
+      if (narrow) setOpenWhenNarrow(true);
+      void submit(undefined, text);
+    };
+    take();
+    window.addEventListener(GENIE_ASK_EVENT, take);
+    return () => window.removeEventListener(GENIE_ASK_EVENT, take);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [currentProject?.id]);
 
   const apply = async () => {
     if (!plan || !currentProject || applying) return;
@@ -385,7 +415,9 @@ export function DagsterAIBar() {
             <div className="flex items-center gap-2 min-w-0">
               <Sparkles className="w-4 h-4 text-primary flex-shrink-0" />
               <span className="text-sm font-medium text-gray-900 truncate">
-                Dagster AI plan · {plan.picks.length} step{plan.picks.length === 1 ? '' : 's'}
+                {plan.picks.length === 0 && plan.clarifying_question
+                  ? 'Dagster AI has a question'
+                  : `Dagster AI plan · ${plan.picks.length} step${plan.picks.length === 1 ? '' : 's'}`}
               </span>
             </div>
             <button
@@ -401,7 +433,28 @@ export function DagsterAIBar() {
           <div className="max-h-64 overflow-y-auto">
             {/* Plain words first for people new to Dagster; component ids, raw config (where an AI-guessed column
                 like `purchase_price` shows up before applying), model and tokens stay one click away under Details. */}
-            <div className="px-4 py-2.5 border-b border-gray-100">
+            {plan.clarifying_question && (
+              <div className="px-4 py-2.5 border-b border-gray-100 bg-indigo-50/60">
+                <div className="text-sm text-gray-900">{plan.clarifying_question.question}</div>
+                {(plan.clarifying_question.options || []).length > 0 && (
+                  <div className="mt-2 flex flex-wrap gap-1.5">
+                    {(plan.clarifying_question.options || []).map((opt) => (
+                      <button
+                        key={opt}
+                        type="button"
+                        disabled={thinking || applying}
+                        onClick={() => void submit(opt)}
+                        className="px-2.5 py-1 text-xs rounded-full border border-indigo-200 bg-white text-indigo-800 hover:bg-indigo-100 disabled:opacity-50"
+                      >
+                        {opt}
+                      </button>
+                    ))}
+                  </div>
+                )}
+                <div className="mt-1.5 text-xs text-gray-500">Pick one, or type your own answer below.</div>
+              </div>
+            )}
+            {plan.picks.length > 0 && <div className="px-4 py-2.5 border-b border-gray-100">
               <PlanSteps
                 picks={plan.picks}
                 summary={plan.summary}
@@ -409,7 +462,7 @@ export function DagsterAIBar() {
                 tokens={plan.tokens_prompt + plan.tokens_completion}
                 tokensCached={plan.tokens_cached}
               />
-            </div>
+            </div>}
             {currentProject && <PlanNotes projectId={currentProject.id} notes={plan.notes} />}
           </div>
 
@@ -426,7 +479,7 @@ export function DagsterAIBar() {
                     submit(refinement.trim());
                   }
                 }}
-                placeholder="Refine this plan — e.g. 'use dbt instead' or 'add a schedule'"
+                placeholder={plan.picks.length === 0 && plan.clarifying_question ? 'Type your answer…' : "Refine this plan — e.g. 'use dbt instead' or 'add a schedule'"}
                 disabled={thinking || applying}
                 className="flex-1 px-3 py-1.5 text-sm bg-white border border-gray-200 rounded focus:outline-none focus:ring-2 focus:ring-primary/30 focus:border-primary placeholder-gray-400 disabled:opacity-50"
               />
@@ -451,7 +504,7 @@ export function DagsterAIBar() {
             </button>
             <button
               onClick={apply}
-              disabled={applying || plan.picks.length === 0}
+              disabled={applying || thinking || plan.picks.length === 0}
               className="flex items-center gap-1.5 px-3 py-1.5 text-sm font-medium bg-primary text-primary-foreground rounded hover:bg-accent disabled:opacity-50"
             >
               {applying ? (
