@@ -139,6 +139,18 @@ describe('recipeToWarehouseOps', () => {
     expect(recipeToWarehouseOps({ ...empty, columnsToDrop: ['city'] }, 'snowflake').operations).toEqual([{ op: 'drop', columns: ['city'] }]);
   });
 
+  it('writes samples as the sample op (first-N stays limit; MySQL and Redshift take n only)', () => {
+    const sample = (sampleConfig: any, d: any = 'duckdb') => recipeToWarehouseOps({ ...empty, sampleConfig }, d);
+    expect(sample({ n: 3, fraction: null, random: false }).operations).toEqual([{ op: 'limit', n: 3 }]);
+    expect(sample({ n: 3, fraction: null, random: true }).operations).toEqual([{ op: 'sample', n: 3 }]);
+    expect(sample({ n: null, fraction: 0.2, random: true }).operations).toEqual([{ op: 'sample', fraction: 0.2 }]);
+    expect(sample({ n: null, fraction: 0.2, random: false }).operations).toEqual([{ op: 'sample', fraction: 0.2, random: false }]);
+    expect(sample({ n: 3, fraction: null, random: true }, 'mysql').operations).toEqual([{ op: 'sample', n: 3 }]);
+    const r = sample({ n: null, fraction: 0.2, random: true }, 'redshift');
+    expect(r.operations).toEqual([]);
+    expect(r.unsupportedSteps).toEqual(['Sample a fraction of rows']);
+  });
+
   it('ranks with the library rank op', () => {
     const { operations } = recipeToWarehouseOps({ ...empty, allColumns: cols, selectedColumns: cols,
       windowOps: [{ kind: 'dense_rank', orderBy: 'amount', partitionBy: 'city', orderAsc: false, into: 'rk' }] }, 'duckdb');
@@ -150,9 +162,9 @@ describe('recipeToWarehouseOps', () => {
       ...empty, allColumns: cols, selectedColumns: cols, fillNAValue: '0',
       fillDirectionOps: [{ column: 'city', direction: 'ffill', partitionBy: '', orderBy: 'amount' }],
       pivotConfig: { index: 'name', columns: 'city', values: 'amount', aggfunc: 'sum' },
-      aggregations: { amount: 'first' }, sampleConfig: { n: 3, fraction: null, random: true },
+      aggregations: { amount: 'first' },
     }, 'duckdb');
-    expect(r.unsupportedSteps).toEqual(['Fill blanks', 'First / last value of a group', 'Fill down / up', 'Pivot', 'Random sample']);
+    expect(r.unsupportedSteps).toEqual(['Fill blanks', 'First / last value of a group', 'Fill down / up', 'Pivot']);
     // Without known columns an in-place change can't be projected.
     expect(recipeToWarehouseOps({ ...empty, columnRenames: { a: 'b' } }, 'duckdb').unsupportedSteps).toEqual(['Rename columns']);
     expect(recipeToWarehouseOps({ ...empty, stringOperations: [{ column: 'a', operation: 'title' }] }, 'duckdb').unsupportedSteps).toEqual(['Title Case']);

@@ -702,8 +702,13 @@ export function recipeToWarehouseOps(s: RecipeState, dialect: WarehouseDialect):
   if (s.orderedOutputColumns && s.orderedOutputColumns.length > 0) ops.push({ op: 'select', columns: [...s.orderedOutputColumns] });
   // 21. sample
   if (s.sampleConfig && (s.sampleConfig.n || s.sampleConfig.fraction)) {
-    if (s.sampleConfig.n && !s.sampleConfig.random) ops.push({ op: 'limit', n: s.sampleConfig.n });
-    else skip(s.sampleConfig.random ? 'Random sample' : 'Sample a fraction of rows');
+    // A plain first-N stays `limit`; random or fraction is warehouse_pipeline's `sample` op. MySQL and Redshift can't
+    // LIMIT by a computed count, so they take `n` only.
+    const { n, fraction, random } = s.sampleConfig;
+    if (n && !random) ops.push({ op: 'limit', n });
+    else if (n) ops.push({ op: 'sample', n });
+    else if (dialect === 'mysql' || dialect === 'redshift') skip('Sample a fraction of rows');
+    else ops.push({ op: 'sample', fraction, ...(random ? {} : { random: false }) });
   }
   // 22. limit
   if (s.limitRows !== null && s.limitRows > 0) ops.push({ op: 'limit', n: s.limitRows });
@@ -721,7 +726,7 @@ export const EDITABLE_OPS: Record<PipelineEngine, Set<string>> = {
   pandas: new Set(COMMON_OPS),
   polars: new Set([...COMMON_OPS, 'explode', 'to_datetime', 'coalesce']),
   // warehouse_pipeline's single-table ops (joins / unions / lookups read another table: shown locked, kept as written).
-  warehouse: new Set(['filter', 'with_columns', 'select', 'drop', 'group_by', 'sort', 'limit', 'top_n', 'top_n_per_group',
+  warehouse: new Set(['filter', 'with_columns', 'select', 'drop', 'group_by', 'sort', 'limit', 'sample', 'top_n', 'top_n_per_group',
     'dedup', 'distinct', 'sql', 'pivot', 'unpivot', 'rank', 'window_calculation']),
 };
 

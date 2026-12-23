@@ -89,7 +89,9 @@ export function DataPreviewModal({
   assetKey,
   assetName,
   onTransformerCreated,
-  hasTransformerComponent = true, // Default to true for backward compatibility
+  // Saving steps installs what it needs (polars_pipeline / warehouse_pipeline, or the older transformer it falls back
+  // to) on demand, so Transform is offered whether or not a transformer is installed yet. Pass false to hide it.
+  hasTransformerComponent = true,
   existingComponentAttributes,
   existingComponentId,
   existingPipeline,
