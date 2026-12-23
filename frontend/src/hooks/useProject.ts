@@ -262,12 +262,16 @@ export const useProjectStore = create<ProjectStore>((set, get) => ({
   },
 
   loadProjects: async () => {
-    set({ isLoading: true, error: null });
+    // A refresh with projects already listed is quiet: it shares isLoading with loadProject, so flipping it here
+    // while a project was opening cleared that project's loading state midway and redrew the Open Project list
+    // under the cursor (a first click on a project could do nothing).
+    const quiet = get().projects.length > 0;
+    if (!quiet) set({ isLoading: true, error: null });
     try {
       const data = await projectsApi.list();
-      set({ projects: data.projects, isLoading: false });
+      set(quiet ? { projects: data.projects } : { projects: data.projects, isLoading: false });
     } catch (error) {
-      set({ error: 'Failed to load projects', isLoading: false });
+      set(quiet ? {} : { error: 'Failed to load projects', isLoading: false });
     }
   },
 

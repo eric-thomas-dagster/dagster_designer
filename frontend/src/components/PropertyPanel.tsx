@@ -1,4 +1,5 @@
 import { useState, useEffect, useMemo, Suspense } from 'react';
+import { useSimpleMode } from '@/hooks/useSimpleMode';
 import { useQuery } from '@tanstack/react-query';
 import * as DropdownMenu from '@radix-ui/react-dropdown-menu';
 import { useProjectStore } from '@/hooks/useProject';
@@ -109,6 +110,8 @@ function FreshnessPolicySection({ isConfigured, children }: { isConfigured: bool
 }
 
 export function PropertyPanel({ nodeId, onConfigureComponent, onOpenFile, onNewPrimitiveForAsset, onOpenDetail, onOpenMonitor }: PropertyPanelProps) {
+  // Simple mode: name and description up front, the Dagster details (key, group, owners, tags...) folded away.
+  const { simple, advanced } = useSimpleMode();
   const { currentProject, updateGraph, loadProject } = useProjectStore();
   const node = currentProject?.graph.nodes.find((n) => n.id === nodeId);
 
@@ -759,7 +762,7 @@ export function PropertyPanel({ nodeId, onConfigureComponent, onOpenFile, onNewP
           <div className="flex items-center gap-2 mb-3 min-w-0">
             {componentIconName && <ComponentIcon className="w-5 h-5 text-primary flex-shrink-0" />}
             <h2 className="text-lg font-semibold text-gray-900 truncate">
-              {sourceComponent ? `${sourceComponent.label} Asset` : 'Asset Details'}
+              {sourceComponent ? `${sourceComponent.label}${simple ? '' : ' Asset'}` : simple ? 'Details' : 'Asset Details'}
             </h2>
           </div>
           {/* Actions row */}
@@ -996,6 +999,34 @@ export function PropertyPanel({ nodeId, onConfigureComponent, onOpenFile, onNewP
             </div>
           )}
 
+          {/* Label (Read-only) */}
+          <div>
+            <label className="block text-sm font-medium text-gray-700 mb-1">
+              {simple ? 'Name' : 'Label'}
+            </label>
+            <div className="px-3 py-2 text-sm bg-gray-50 border border-gray-200 rounded-md text-gray-900">
+              {node.data.label}
+            </div>
+          </div>
+
+          {/* Description (Editable) */}
+          <div>
+            <label className="block text-sm font-medium text-gray-700 mb-1">
+              Description
+            </label>
+            <textarea
+              value={editableMetadata.description}
+              onChange={(e) => {
+                setEditableMetadata({ ...editableMetadata, description: e.target.value });
+                setHasEdited(true);
+              }}
+              className="w-full px-3 py-2 text-sm border border-gray-300 rounded-md focus:outline-none focus:ring-2 focus:ring-blue-500"
+              placeholder="Add a description for this asset..."
+              rows={4}
+            />
+          </div>
+
+          <MoreDetails collapsed={!advanced}>
           {/* Asset Key (Read-only) */}
           <div>
             <label className="block text-sm font-medium text-gray-700 mb-1">
@@ -1068,33 +1099,6 @@ export function PropertyPanel({ nodeId, onConfigureComponent, onOpenFile, onNewP
               </p>
             </div>
           )}
-
-          {/* Label (Read-only) */}
-          <div>
-            <label className="block text-sm font-medium text-gray-700 mb-1">
-              Label
-            </label>
-            <div className="px-3 py-2 text-sm bg-gray-50 border border-gray-200 rounded-md text-gray-900">
-              {node.data.label}
-            </div>
-          </div>
-
-          {/* Description (Editable) */}
-          <div>
-            <label className="block text-sm font-medium text-gray-700 mb-1">
-              Description
-            </label>
-            <textarea
-              value={editableMetadata.description}
-              onChange={(e) => {
-                setEditableMetadata({ ...editableMetadata, description: e.target.value });
-                setHasEdited(true);
-              }}
-              className="w-full px-3 py-2 text-sm border border-gray-300 rounded-md focus:outline-none focus:ring-2 focus:ring-blue-500"
-              placeholder="Add a description for this asset..."
-              rows={4}
-            />
-          </div>
 
           {/* Group Name (Editable) */}
           <div>
@@ -1241,6 +1245,8 @@ export function PropertyPanel({ nodeId, onConfigureComponent, onOpenFile, onNewP
               </div>
             </div>
           )}
+
+          </MoreDetails>
 
           {/* Configure Component Node */}
           {node?.type === 'component' && onConfigureComponent && (
@@ -2001,7 +2007,8 @@ export function PropertyPanel({ nodeId, onConfigureComponent, onOpenFile, onNewP
           <div className="border-t border-gray-200 pt-4 mt-4">
             <div className="flex items-center justify-between mb-2">
               <label className="block text-sm font-medium text-gray-700">
-                Asset Checks {(node.data.checks?.length ?? 0) > 0 && <span className="text-orange-600">({node.data.checks!.length})</span>}
+                {/* Grey, not orange: having checks is good news, and orange read as "1 problem". */}
+                {simple ? 'Checks' : 'Asset Checks'} {(node.data.checks?.length ?? 0) > 0 && <span className="text-gray-500">({node.data.checks!.length})</span>}
               </label>
               {onNewPrimitiveForAsset && (
                 <button
@@ -2028,16 +2035,16 @@ export function PropertyPanel({ nodeId, onConfigureComponent, onOpenFile, onNewP
                   return (
                     <div
                       key={idx}
-                      className="bg-orange-50 border border-orange-200 rounded-md p-3 text-xs"
+                      className="bg-gray-50 border border-gray-200 rounded-md p-3 text-xs"
                     >
                       <div className="flex items-start justify-between gap-2">
                         <div className="flex-1 min-w-0">
-                          <div className="font-semibold text-orange-900 mb-1 break-words">
-                            {check.name}
+                          <div className="font-semibold text-gray-900 mb-1 break-words">
+                            {simple ? plainCheckName(check.name) : check.name}
                           </div>
                           {check.description && (
-                            <div className="text-orange-700 mb-2 break-words">
-                              {check.description}
+                            <div className="text-gray-600 mb-2 break-words">
+                              {(simple && plainCheckDescription(check.name)) || check.description}
                             </div>
                           )}
                           {isDbtTest && (
@@ -2389,4 +2396,28 @@ export function PropertyPanel({ nodeId, onConfigureComponent, onOpenFile, onNewP
 
   // If not a component node or no configure callback, show nothing
   return null;
+}
+
+/** Folds its children under "More details" (closed) when collapsed; otherwise renders them as they are. */
+function MoreDetails({ collapsed, children }: { collapsed: boolean; children: React.ReactNode }) {
+  if (!collapsed) return <>{children}</>;
+  return (
+    <details className="group rounded-md border border-gray-200">
+      <summary className="cursor-pointer select-none px-3 py-2 text-sm font-medium text-gray-700 hover:bg-gray-50">More details</summary>
+      <div className="space-y-4 px-3 pb-3 pt-1">{children}</div>
+    </details>
+  );
+}
+
+/** Plain descriptions for the same built-in checks; undefined keeps the original. */
+function plainCheckDescription(name: string): string | undefined {
+  if (/column_schema_change/.test(name)) return 'After each run, compares the columns with the previous run and warns if any were added, removed or changed type.';
+  return undefined;
+}
+
+/** Plain names for checks Dagster or Eric's component library add by themselves. */
+function plainCheckName(name: string): string {
+  if (/column_schema_change/.test(name)) return 'Tells you if the columns change';
+  if (/freshness/.test(name)) return 'Tells you if the data gets out of date';
+  return name.replace(/_/g, ' ').replace(/^\w/, (c) => c.toUpperCase());
 }

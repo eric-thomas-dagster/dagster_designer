@@ -1906,16 +1906,16 @@ function App() {
                     <button
                       onClick={() => setHeaderGitCommitOpen(true)}
                       className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[11px] font-medium border border-gray-200 bg-white text-gray-700 hover:bg-gray-50 whitespace-nowrap"
-                      title="Commit and push this project to GitHub"
+                      title={simpleMode ? 'Save a copy of this project to your GitHub repository' : 'Commit and push this project to GitHub'}
                     >
-                      Push
+                      {simpleMode ? 'Save to GitHub' : 'Push'}
                     </button>
                     <button
                       onClick={() => setLocalPublishOpen(true)}
                       className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[11px] font-medium border border-amber-200 bg-amber-50 text-amber-800 hover:bg-amber-100 whitespace-nowrap"
-                      title="Publish this project directly to a Dagster+ Serverless deployment, skipping git"
+                      title={simpleMode ? 'Run this project in Dagster+ in the cloud, so it keeps running when your computer is off' : 'Publish this project directly to a Dagster+ Serverless deployment, skipping git'}
                     >
-                      Publish
+                      {simpleMode ? 'Publish to Dagster+' : 'Publish'}
                     </button>
                   </>
                 )}

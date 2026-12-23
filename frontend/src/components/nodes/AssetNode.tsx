@@ -380,8 +380,9 @@ export const AssetNode = memo(({ data, selected, id }: NodeProps) => {
                 const name = typeof firstCheck === 'string' ? firstCheck : firstCheck?.name;
                 if (name) data.onPrimitiveClick?.('asset_check', name);
               }}
-              className="inline-flex items-center gap-0.5 px-1.5 py-0.5 rounded text-[10px] font-medium bg-orange-100 text-orange-700 border border-orange-300 cursor-pointer hover:bg-orange-200"
-              title={`${data.checks.length} check${data.checks.length !== 1 ? 's' : ''}`}
+              // Neutral: orange looked like "1 problem" when it only counts the checks that are set up.
+              className="inline-flex items-center gap-0.5 px-1.5 py-0.5 rounded text-[10px] font-medium bg-gray-100 text-gray-600 border border-gray-300 cursor-pointer hover:bg-gray-200"
+              title={`${data.checks.length} check${data.checks.length !== 1 ? 's' : ''} set up on this step`}
             >
               <CheckCircle className="w-2.5 h-2.5" />
               <span>{data.checks.length}</span>

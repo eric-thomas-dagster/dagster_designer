@@ -1,4 +1,5 @@
 import React, { memo, useCallback, useEffect, useRef, useState } from 'react';
+import { useSimpleMode } from '@/hooks/useSimpleMode';
 import { EmptyProjectGuide } from './EmptyProjectGuide';
 import { layoutLeftToRight } from '@/lib/graphLayout';
 import { isManualLayout, markManualLayout } from '@/lib/manualLayout';
@@ -513,6 +514,7 @@ function nodeById<T extends { id: string }>(nodes: T[], id: string): T | undefin
 }
 
 function GraphEditorInner({ onNodeSelect, onPrimitiveClick, onAddDataSource, onViewModeChange, onOpenAssetDetail, ribbonHost }: GraphEditorProps) {
+  const { advanced: advancedView } = useSimpleMode();
   const [addDataOpen, setAddDataOpen] = useState(false);
   const [addDataQuery, setAddDataQuery] = useState<string | undefined>(undefined);
   // The welcome screen asks for Add data right after it creates a project; this canvas may mount after that request.
@@ -2959,13 +2961,14 @@ function GraphEditorInner({ onNodeSelect, onPrimitiveClick, onAddDataSource, onV
             <input
               value={assetSearch}
               onChange={(e) => setAssetSearch(e.target.value)}
-              placeholder={lazyInfo ? 'Search assets (Enter)...' : 'Search assets...'}
+              placeholder={lazyInfo ? 'Search assets (Enter)...' : advancedView ? 'Search assets...' : 'Search...'}
               title={lazyInfo ? 'This project is loaded group by group: press Enter to search every asset in the Catalog' : undefined}
               onKeyDown={(e) => { if (lazyInfo && e.key === 'Enter') setViewMode('catalog'); }}
               className="w-full pl-7 pr-2 py-1 text-xs border border-gray-300 rounded"
             />
           </div>
-          <select
+          {/* Simple mode: group/kind filters and orphaned externals are Dagster ideas; groups show only if there are several. */}
+          {(advancedView || allGroups.length > 1) && <select
             value={groupFilter}
             onChange={(e) => setGroupFilter(e.target.value)}
             className="text-xs px-2 py-1 border border-gray-300 rounded bg-white max-w-[140px]"
@@ -2973,8 +2976,8 @@ function GraphEditorInner({ onNodeSelect, onPrimitiveClick, onAddDataSource, onV
           >
             <option value="all">All groups</option>
             {allGroups.map((g) => <option key={g} value={g}>{g}</option>)}
-          </select>
-          {allKinds.length > 0 && (
+          </select>}
+          {advancedView && allKinds.length > 0 && (
             <select
               value={kindFilter}
               onChange={(e) => setKindFilter(e.target.value)}
@@ -3051,7 +3054,7 @@ function GraphEditorInner({ onNodeSelect, onPrimitiveClick, onAddDataSource, onV
               ribbon jump height/position when switching Graph <-> Catalog.
               Reserving the same layout space in both views keeps the
               ribbon's shape stable regardless of which view is active. */}
-          <label
+          {advancedView && <label
             className={`inline-flex items-center gap-1 text-[11px] text-gray-700 cursor-pointer whitespace-nowrap ${inGraph ? '' : 'invisible pointer-events-none'}`}
             title="By default the lineage graph hides external assets that nothing in this project consumes (usually warehouse-catalog scrapes and orphaned observability nodes). Check to show them too."
           >
@@ -3063,7 +3066,7 @@ function GraphEditorInner({ onNodeSelect, onPrimitiveClick, onAddDataSource, onV
               tabIndex={inGraph ? 0 : -1}
             />
             <span>Include orphaned externals</span>
-          </label>
+          </label>}
           {/* Clears whichever of the filters above (search/group/kind/this
               checkbox) is active -- kept last so it always reads as "clear
               everything before me" rather than popping up in the middle of
