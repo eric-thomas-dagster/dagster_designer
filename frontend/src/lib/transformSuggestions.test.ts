@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { computeColumnSuggestions, computeSelectionSuggestions } from './transformSuggestions';
+import { computeColumnSuggestions, computeSelectionSuggestions, dominantCasing } from './transformSuggestions';
 
 describe('computeColumnSuggestions', () => {
   it('suggests trimming whitespace', () => {
@@ -12,6 +12,21 @@ describe('computeColumnSuggestions', () => {
     const rows = [{ status: 'Active' }, { status: 'active' }, { status: 'active' }];
     const suggestions = computeColumnSuggestions(rows, ['status']);
     expect(suggestions.some((s) => s.action.type === 'stringOp' && s.action.operation === 'lower')).toBe(true);
+  });
+
+  it('standardizes to the casing most values already use', () => {
+    const rows = ['West', 'East', 'West', 'North', 'east', 'South', 'West'].map((region) => ({ region }));
+    const s = computeColumnSuggestions(rows, ['region']).find((x) => x.column === 'region' && x.action.type === 'stringOp');
+    expect(s?.action).toMatchObject({ type: 'stringOp', operation: 'title' });
+    expect(s?.description).toContain('Title Case');
+  });
+
+  it('dominantCasing reads title, upper and lower, and defaults to lower', () => {
+    expect(dominantCasing(['North East', 'West', 'south'])).toBe('title');
+    expect(dominantCasing(['NE', 'SW', 'nw'])).toBe('upper');
+    expect(dominantCasing(['yes', 'Yes', 'no'])).toBe('lower');
+    expect(dominantCasing(['iPhone', 'iPad'])).toBe('lower');
+    expect(dominantCasing(['123', '456'])).toBe('lower');
   });
 
   it('does not suggest case normalization when casing is already consistent', () => {
@@ -51,10 +66,16 @@ describe('computeColumnSuggestions', () => {
     expect(suggestions.some((s) => s.action.type === 'numericOp' && s.action.op === 'round')).toBe(true);
   });
 
-  it('suggests forward-fill for a column with a moderate null rate', () => {
+  it('suggests forward-fill for a label column with a moderate null rate', () => {
+    const rows = [{ team: 'Red' }, { team: null }, { team: 'Blue' }, { team: 'Blue' }];
+    const suggestions = computeColumnSuggestions(rows, ['team']);
+    expect(suggestions.some((s) => s.action.type === 'fillDirectionOp' && s.action.direction === 'ffill')).toBe(true);
+  });
+
+  it('does not suggest forward-fill for a number column (it would invent amounts)', () => {
     const rows = [{ price: '10' }, { price: null }, { price: '30' }, { price: '40' }];
     const suggestions = computeColumnSuggestions(rows, ['price'], { price: 'float' });
-    expect(suggestions.some((s) => s.action.type === 'fillDirectionOp' && s.action.direction === 'ffill')).toBe(true);
+    expect(suggestions.some((s) => s.action.type === 'fillDirectionOp')).toBe(false);
   });
 
   it('suggests dropping duplicate rows when exact duplicates exist', () => {
@@ -136,6 +157,18 @@ describe('computeColumnSuggestions', () => {
       // It wins priority over whatever split suggestion the same column
       // might also qualify for -- one card, the most actionable one.
       expect(suggestions.filter((s) => s.column === 'code')).toHaveLength(1);
+    });
+
+    it('does not flag plain words that only differ in length (north among west/east)', () => {
+      const rows = ['west', 'east', 'west', 'north', 'east', 'south', 'west', 'east', 'west'].map((region) => ({ region }));
+      const suggestions = computeColumnSuggestions(rows, ['region']);
+      expect(suggestions.some((s) => s.action.type === 'excludeValues')).toBe(false);
+    });
+
+    it('does not flag names of different lengths', () => {
+      const rows = ['Ana Lopez', 'Ben Cho', 'Dev Patel', 'Eve Kim', 'Finn Ode', 'Gia Rossi', 'Bo Li'].map((customer) => ({ customer }));
+      const suggestions = computeColumnSuggestions(rows, ['customer']);
+      expect(suggestions.some((s) => s.action.type === 'excludeValues')).toBe(false);
     });
 
     it('does not flag anything when every value shares the same shape', () => {
