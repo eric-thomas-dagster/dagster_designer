@@ -1941,6 +1941,16 @@ export interface DagsterUIStatus {
   pid?: number;
 }
 
+/** Poll status until the project's dev server is listening (up to ~3 minutes; first loads on Windows can be slow). */
+export async function waitForDagsterUI<T extends { url: string; port: number; pid: number }>(projectId: string, fallback: T): Promise<T> {
+  for (let i = 0; i < 90; i++) {
+    await new Promise((r) => setTimeout(r, 2000));
+    const status = await dagsterUIApi.getStatus(projectId).catch(() => null);
+    if (status?.running && status.port) return { ...fallback, url: status.url, port: status.port, pid: status.pid ?? fallback.pid };
+  }
+  throw new Error('Dagster is taking too long to start. Check the Dagster log in the project for errors.');
+}
+
 export const dagsterUIApi = {
   getStatus: async (projectId: string): Promise<DagsterUIStatus> => {
     const response = await api.get<DagsterUIStatus>(`/dagster-ui/status/${projectId}`);
@@ -1948,9 +1958,12 @@ export const dagsterUIApi = {
   },
 
   start: async (projectId: string): Promise<{ message: string; url: string; port: number; pid: number }> => {
-    const response = await api.post<{ message: string; url: string; port: number; pid: number }>(
+    const response = await api.post<{ message: string; url: string; port: number; pid: number; starting?: boolean }>(
       `/dagster-ui/start/${projectId}`
     );
+    // A dev server for this project is already on its way up (the backend no longer spawns a second one beside it):
+    // wait for it instead of returning without an address.
+    if (response.data.starting) return waitForDagsterUI(projectId, response.data);
     return response.data;
   },
 
