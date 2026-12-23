@@ -53,6 +53,22 @@ _project_json_cache: dict[str, tuple[float, dict]] = {}
 LIBRARY_COMPONENT_PREFIX = "dagster_community_components."
 
 
+def _library_schema_props(project_dir: Path, component_type: str) -> dict | None:
+    """{field: spec} from the schema.json a library component ships in the project's installed package, or None."""
+    from .component_type_resolver import package_schema_json
+    from .asset_introspection_service import find_installed_component_schema
+    schema = package_schema_json(project_dir, component_type)
+    if schema is None:
+        found = find_installed_component_schema(project_dir, component_type)
+        if found:
+            try:
+                schema = json.loads(found.read_text(encoding="utf-8"))
+            except (OSError, ValueError):
+                schema = None
+    props = (schema or {}).get("properties") or (schema or {}).get("attributes")
+    return props if isinstance(props, dict) else None
+
+
 class ProjectService:
     """Service for project CRUD operations."""
 
@@ -2975,6 +2991,14 @@ class ProjectService:
                     'attributes',  # Nested attributes from buggy saves
                     'description',  # This goes in translation, not params
                 ]
+
+                # A component from Eric's component library takes `description` as a real field (the asset's
+                # description in the Dagster UI and catalog) whenever its schema declares it. Dropping it there
+                # lost every description set in Designer or by a starter. Other fields stay dropped: `deps`
+                # is drawn lineage, written to post_processing instead, and `label` is Designer's display name.
+                if component_type.startswith(LIBRARY_COMPONENT_PREFIX) and filtered_attributes.get("description"):
+                    if "description" in (_library_schema_props(project_dir, component_type) or {}):
+                        ui_only_fields.remove("description")
 
                 for field in ui_only_fields:
                     filtered_attributes.pop(field, None)
