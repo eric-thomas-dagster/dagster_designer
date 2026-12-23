@@ -14,9 +14,19 @@ type Listener = (req: RunResultRequest | null) => void;
 let current: RunResultRequest | null = null;
 let listeners: Listener[] = [];
 
-export function openRunResult(assetKeys: string[], opts: { title?: string } = {}): void {
+/** The canvas shows one step's data in its bottom panel. While it's on screen it takes single results, so the same rows
+ *  don't open twice in two places; it returns false when it can't show this one. */
+let viewer: ((assetKey: string) => boolean) | null = null;
+
+export function setResultViewer(v: ((assetKey: string) => boolean) | null): void {
+  viewer = v;
+}
+
+/** Show what these assets made: in the canvas's bottom panel when it can, else in the pop-up (`popup` forces that). */
+export function openRunResult(assetKeys: string[], opts: { title?: string; popup?: boolean } = {}): void {
   const keys = Array.from(new Set(assetKeys.filter(Boolean)));
   if (keys.length === 0) return;
+  if (keys.length === 1 && !opts.popup && viewer?.(keys[0])) return;
   current = { assetKeys: keys, title: opts.title };
   listeners.forEach((l) => l(current));
 }
@@ -35,13 +45,17 @@ export function subscribeRunResult(l: Listener): () => void {
   return () => { listeners = listeners.filter((x) => x !== l); };
 }
 
-/** The toast button that opens the result ({action} for notify.success). */
 /** Fired when a run of these assets succeeded, so open previews can drop a stale error or old rows. */
 export const ASSETS_RAN_EVENT = 'designer:assets-ran';
 
+export function announceRan(assetKeys: string[]): void {
+  if (typeof window !== 'undefined') window.dispatchEvent(new CustomEvent(ASSETS_RAN_EVENT, { detail: { assetKeys } }));
+}
+
+/** The toast button that opens the result ({action} for notify.success). */
 export function seeResultAction(assetKeys: string[]): { label: string; onClick: () => void } {
   // Every "Done: ... ran successfully" toast builds its button here, so this is also where the success is announced.
-  if (typeof window !== 'undefined') window.dispatchEvent(new CustomEvent(ASSETS_RAN_EVENT, { detail: { assetKeys } }));
+  announceRan(assetKeys);
   return { label: 'See the result', onClick: () => openRunResult(assetKeys) };
 }
 

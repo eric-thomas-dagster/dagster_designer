@@ -46,7 +46,7 @@ import { DagsterAIBar } from './DagsterAIBar';
 import { AddDataDialog } from './AddDataDialog';
 import type { IngestionPrefill } from '../lib/ingestionWizardFlow';
 import { notify, confirmDialog } from './Notifications';
-import { seeResultAction, openRunResult, assetsToRunForResult } from '@/lib/runResult';
+import { announceRan, seeResultAction, openRunResult, assetsToRunForResult, setResultViewer } from '@/lib/runResult';
 import { classifyStatus } from '@/lib/status';
 import { materializeFailure } from '@/lib/materializeError';
 import { LazyCatalog } from './LazyCatalog';
@@ -910,8 +910,8 @@ function GraphEditorInner({ onNodeSelect, onPrimitiveClick, onAddDataSource, onV
         // `+asset_key` in dg's selection syntax = "this asset and everything upstream."
         const result = await projectsApi.materialize(currentProject.id, [`+${assetKey}`]);
         if (result.success) {
-          notify.success(`Materialized ${assetKey} + upstream. Opening preview…`);
-          setPreviewAssetKey(assetKey);
+          announceRan([assetKey]);
+          openRunResult([assetKey]);
           await loadProject(currentProject.id);
         } else {
           const { excerpt, details } = materializeFailure(result);
@@ -931,6 +931,23 @@ function GraphEditorInner({ onNodeSelect, onPrimitiveClick, onAddDataSource, onV
     },
     [currentProject, loadProject],
   );
+
+  // "See the result" (on a box, in a toast) shows here in the bottom panel, not in a pop-up over it.
+  const canvasRef = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    setResultViewer((assetKey) => {
+      // Mounted but covered (another tab, the full asset page), or not the graph: leave it to the pop-up.
+      if (viewMode !== 'graph' || !canvasRef.current?.offsetParent) return false;
+      const node = getNodes().find((n) => n.id === assetKey || n.data?.asset_key === assetKey);
+      if (!node || (currentProject as any)?.is_dagster_plus) return false;
+      onNodeSelect(node.id);
+      setSelectedAssets([node.id]);
+      setNodes((nds) => nds.map((n) => ((n.selected ?? false) === (n.id === node.id) ? n : { ...n, selected: n.id === node.id })));
+      setIoPanelAssetKey(assetKey);
+      return true;
+    });
+    return () => setResultViewer(null);
+  }, [viewMode, getNodes, setNodes, onNodeSelect, currentProject]);
 
   // "Run to see the result" on an asset that hasn't run yet. Runs it plus only the upstream that has no result yet
   // (upstream that already ran is reused, not re-run), then opens what it made.
@@ -964,6 +981,7 @@ function GraphEditorInner({ onNodeSelect, onPrimitiveClick, onAddDataSource, onV
         const result = await projectsApi.materialize(currentProject.id, keys);
         if (result.success) {
           await loadProject(currentProject.id);
+          announceRan([assetKey]);
           openRunResult([assetKey]);
         } else {
           const { excerpt, details } = materializeFailure(result);
@@ -3039,7 +3057,7 @@ function GraphEditorInner({ onNodeSelect, onPrimitiveClick, onAddDataSource, onV
   }, [displayEdges, hoverLineage]);
 
   return (
-    <div className="w-full h-full flex flex-col">
+    <div ref={canvasRef} className="w-full h-full flex flex-col">
       {/* Slim header row -- filters on the left, actions on the right.
           Graph-only controls (collapse / arrange / show-leaves) hide
           in catalog view. Icon-only buttons on the right side keep the
@@ -3184,7 +3202,8 @@ function GraphEditorInner({ onNodeSelect, onPrimitiveClick, onAddDataSource, onV
           )}
         </div>
         <div className="flex items-center gap-1 flex-shrink-0">
-          {selectedAssets.length > 0 && (
+          {/* One selected step runs from its side panel; this is for several at once, or the list view (no side panel). */}
+          {(selectedAssets.length > 1 || (selectedAssets.length === 1 && !inGraph)) && (
             <>
               <span className="text-xs text-gray-500 mr-1 whitespace-nowrap">
                 {selectedAssets.length} selected
@@ -3647,8 +3666,8 @@ function GraphEditorInner({ onNodeSelect, onPrimitiveClick, onAddDataSource, onV
         )}
         <Background variant={BackgroundVariant.Dots} gap={16} size={1} />
         <Controls />
-        {/* The minimap covers half of a narrow graph pane; only shown on wide windows */}
-        <MiniMap className="!hidden xl:!block" />
+        {/* The minimap covers half of a narrow graph pane; only shown on wide windows. Top right: the AI bar is at the bottom. */}
+        <MiniMap position="top-right" className="!hidden xl:!block" />
       </ReactFlow>
       {/* Docked at the bottom of the graph pane (above the I/O panel when
           it's open) so the AI bar never covers input/output previews.

@@ -192,6 +192,10 @@ export function ComponentConfigModal({
         defaults[fieldName] = fieldSchema.default;
       }
     }
+    // File steps default to "no such file: carry on with an empty table", so a mistyped path gave a green run with no rows.
+    // Someone adding a step here wants to hear about it.
+    const onMissing = (componentSchema.schema.properties as Record<string, any>).on_missing_file;
+    if (onMissing?.enum?.includes('fail')) defaults.on_missing_file = 'fail';
     if (Object.keys(defaults).length === 0) return;
     setFormData((prev) => ({ ...defaults, ...prev }));
   }, [isNew, componentSchema]);

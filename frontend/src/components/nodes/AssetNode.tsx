@@ -251,7 +251,7 @@ export const AssetNode = memo(({ data, selected, id }: NodeProps) => {
           {/* Run to here — materializes this asset + all upstream, then opens
               the data preview. Only shown in the graph view (not pipeline
               builder), and only when the parent wires up the callback. */}
-          {!isPipelineBuilder && data.onRunToHere && (
+          {!isPipelineBuilder && data.onRunToHere && !isSelected && (
             <button
               onClick={(e) => {
                 e.stopPropagation();
@@ -260,7 +260,7 @@ export const AssetNode = memo(({ data, selected, id }: NodeProps) => {
               disabled={data.isRunningToHere}
               className="flex-shrink-0 opacity-0 group-hover/header:opacity-100 focus:opacity-100 data-[running=true]:opacity-100 w-5 h-5 rounded flex items-center justify-center bg-white/20 hover:bg-white/30 disabled:cursor-wait transition-opacity"
               data-running={data.isRunningToHere ? 'true' : 'false'}
-              title="Run to here — materialize this asset + upstream, then preview the output"
+              title="Run this step and every step before it, then show what it made"
             >
               {data.isRunningToHere ? (
                 <Loader2 className="w-3 h-3 text-white animate-spin" />
@@ -371,8 +371,8 @@ export const AssetNode = memo(({ data, selected, id }: NodeProps) => {
             </div>
           )}
 
-          {/* Source component badge with icon */}
-          {data.source_component && (() => {
+          {/* Source component badge with icon. Not for a generated id (comp-1797985057736): it says nothing. */}
+          {data.source_component && !/^(community_)?comp-\d+$/.test(data.source_component) && (() => {
             const componentIconName = data.component_icon;
             const ComponentIcon = componentIconName ? componentIconMap[componentIconName] || Package : Package;
             const componentName = data.source_component.replace('community_', '').replace(/_/g, ' ');

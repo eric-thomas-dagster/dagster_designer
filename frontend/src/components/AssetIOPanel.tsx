@@ -1,12 +1,14 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { useQuery } from '@tanstack/react-query';
-import { X, Wand2, Maximize2, ChevronRight, Table as TableIcon, Play, Loader2, AlertCircle, BarChart3 } from 'lucide-react';
-import { assetsApi, projectsApi, partitionsApi, type AssetDataPreview } from '@/services/api';
+import { X, FileText, CheckCircle2, Wand2, Maximize2, ChevronRight, Table as TableIcon, Play, Loader2, AlertCircle, BarChart3 } from 'lucide-react';
+import { assetsApi, projectsApi, partitionsApi, resultsApi, type AssetDataPreview } from '@/services/api';
 import { notify } from './Notifications';
 import { ColumnHeaderSummary, ColumnProfileStrip, ColumnStatsToggle, useColumnStatsExpanded } from './ColumnProfileStrip';
 import { ColumnProfilePanel } from './ColumnProfilePanel';
 import { extractMaterializeErrorMessage } from '@/lib/materializeError';
-import { ASSETS_RAN_EVENT } from '@/lib/runResult';
+import { ASSETS_RAN_EVENT, fileNameOf, openRunResult } from '@/lib/runResult';
+import { friendlyError } from '@/lib/friendlyError';
+import { useSimpleMode } from '@/hooks/useSimpleMode';
 
 interface AssetIOPanelProps {
   projectId: string;
@@ -144,7 +146,7 @@ export function AssetIOPanel({
               className={`flex items-center gap-1 px-2 py-0.5 text-[11px] rounded ${
                 activeView === 'profile' ? 'bg-white text-gray-900 shadow-sm' : 'text-gray-600'
               }`}
-              title="Column-by-column distribution profile"
+              title="What is in each column"
             >
               <BarChart3 className="w-3 h-3" />
               <span className="hidden xl:inline">Profile</span>
@@ -180,7 +182,7 @@ export function AssetIOPanel({
           <button
             onClick={() => onOpenPreview(currentAssetKey, activeView === 'profile' ? 'profile' : 'view')}
             className="flex items-center gap-1 px-2 py-1 text-xs text-gray-700 hover:bg-gray-100 rounded"
-            title="Open the full preview modal (more rows, full detail)"
+            title="Open a bigger view with more rows"
           >
             <Maximize2 className="w-3.5 h-3.5" />
             {/* Icon only on small windows, where the graph pane is narrow */}
@@ -252,7 +254,8 @@ function PreviewTable({
 
   // Set just before a refetch that must skip the backend's preview cache (after a run, the cached answer is stale).
   const skipServerCache = useRef(false);
-  const { data, isLoading, error, refetch } = useQuery({
+  const { simple } = useSimpleMode();
+  const { data: live, isFetching, error, refetch } = useQuery({
     queryKey: ['asset-preview', projectId, assetKey, sampleLimit],
     queryFn: async (): Promise<AssetDataPreview> => {
       const noCache = skipServerCache.current;
@@ -265,6 +268,24 @@ function PreviewTable({
     // rapid selection changes without going stale.
     staleTime: 30_000,
   });
+  // The rows shown last time come back at once; the read above replaces them when it finishes.
+  const { data: saved, isLoading: savedLoading } = useQuery({
+    queryKey: ['asset-preview-saved', projectId, assetKey, sampleLimit],
+    queryFn: () => assetsApi.previewSaved(projectId, assetKey, sampleLimit).catch(() => null),
+    enabled: !live,
+    staleTime: 0,
+    gcTime: 0,
+  });
+  const data = live ?? saved ?? undefined;
+  const isLoading = !data && (isFetching || savedLoading);
+  // The file this step wrote, and its last run: a step that sends or saves something has no rows of its own.
+  const { data: result, refetch: refetchResult } = useQuery({
+    queryKey: ['asset-result-info', projectId, assetKey],
+    queryFn: () => resultsApi.asset(projectId, assetKey, 1).catch(() => null),
+    staleTime: 10_000,
+  });
+  const files = (result?.files ?? []).filter((f) => f.exists);
+  const showDetails = () => openRunResult([assetKey], { popup: true });
 
   // A run started elsewhere (the toolbar's Materialize, the launchpad) succeeded: show its rows, not the cached error.
   useEffect(() => {
@@ -274,11 +295,12 @@ function PreviewTable({
         setMaterializeError(null);
         skipServerCache.current = true;
         void refetch();
+        void refetchResult();
       }
     };
     window.addEventListener(ASSETS_RAN_EVENT, onRan);
     return () => window.removeEventListener(ASSETS_RAN_EVENT, onRan);
-  }, [assetKey, refetch]);
+  }, [assetKey, refetch, refetchResult]);
 
   const isNotMaterialized = useMemo(() => {
     const msg = data?.error || (error instanceof Error ? error.message : '');
@@ -304,16 +326,16 @@ function PreviewTable({
       if (!r.success) {
         const message = extractMaterializeErrorMessage(r.stdout, r.stderr);
         setMaterializeError(message);
-        notify.error(`Materialize failed for ${assetKey}. See panel for details.`);
+        notify.error(`${assetKey} didn’t run. The reason is below.`);
         return;
       }
-      notify.success(`Materialized ${assetKey}. Loading…`);
+      notify.success(`${assetKey} ran.`);
       skipServerCache.current = true;
       await refetch();
     } catch (e) {
       const msg = e instanceof Error ? e.message : String(e);
       setMaterializeError(msg);
-      notify.error(`Materialize failed: ${msg}`);
+      notify.error(`${assetKey} didn’t run: ${msg}`);
     } finally {
       setRunning(false);
     }
@@ -323,17 +345,17 @@ function PreviewTable({
     return (
       <div className="flex items-center justify-center py-8 text-gray-500 text-xs gap-2">
         <Loader2 className="w-4 h-4 animate-spin" />
-        Loading preview…
+        Getting the rows…
       </div>
     );
   }
 
   if (isNotMaterialized || (data && !data.success && data.error)) {
-    if (isNotMaterialized) {
+    if (isNotMaterialized && files.length === 0) {
       return (
         <div className="flex flex-col items-center justify-center py-6 px-4 text-center text-xs gap-2">
           <TableIcon className="w-6 h-6 text-gray-300" />
-          <div className="text-gray-600">No data yet — asset hasn't been materialized.</div>
+          <div className="text-gray-600">{simple ? 'Nothing to show yet. Run this step to see its data.' : "No data yet — asset hasn't been materialized."}</div>
           <button
             onClick={handleRun}
             disabled={running}
@@ -347,7 +369,7 @@ function PreviewTable({
             ) : (
               <>
                 <Play className="w-3.5 h-3.5 fill-current" />
-                Run to here
+                {simple ? 'Run this step' : 'Run to here'}
               </>
             )}
           </button>
@@ -357,7 +379,7 @@ function PreviewTable({
                 <AlertCircle className="w-3.5 h-3.5 text-red-600 flex-shrink-0 mt-0.5" />
                 <div className="flex-1 min-w-0">
                   <div className="text-[11px] font-semibold text-red-900 mb-1">
-                    Last materialize failed
+                    The last run failed
                   </div>
                   <pre className="text-[10px] text-red-700 whitespace-pre-wrap font-mono overflow-x-auto">
                     {materializeError}
@@ -369,10 +391,27 @@ function PreviewTable({
         </div>
       );
     }
+    if (files.length > 0 || result?.last_run?.status === 'success') {
+      return (
+        <div className="m-3 flex items-start gap-2 rounded border border-emerald-200 bg-emerald-50 p-3 text-xs text-emerald-900">
+          <CheckCircle2 className="mt-0.5 h-4 w-4 flex-shrink-0 text-emerald-600" />
+          <div>
+            <div className="font-medium">
+              {files.length > 0 ? `This step saved ${files.map((f) => fileNameOf(f.path)).join(', ')}.` : 'This step ran. It doesn’t make a table, so there are no rows to show.'}
+            </div>
+            <button onClick={showDetails} className="mt-1 font-medium text-emerald-800 underline">See what it did</button>
+          </div>
+        </div>
+      );
+    }
+    const problem = friendlyError(data?.error || 'Preview failed.');
     return (
       <div className="flex items-start gap-2 p-4 text-xs text-red-700 bg-red-50 border border-red-200 rounded m-3">
         <AlertCircle className="w-4 h-4 flex-shrink-0 mt-0.5" />
-        <span>{data?.error || 'Preview failed.'}</span>
+        <div className="min-w-0">
+          <div>{simple ? problem.summary : data?.error || 'Preview failed.'}</div>
+          {simple && problem.hint && <div className="mt-0.5">{problem.hint}</div>}
+        </div>
       </div>
     );
   }
@@ -406,6 +445,20 @@ function PreviewTable({
         <span>{data.row_count?.toLocaleString() ?? '?'} rows</span>
         <span>·</span>
         <span>{data.column_count} columns</span>
+        {isFetching && (
+          <span className="inline-flex items-center gap-1 text-gray-400">
+            <Loader2 className="h-3 w-3 animate-spin" /> Checking for newer data…
+          </span>
+        )}
+        {!isFetching && !live && data.saved_at && (
+          <span className="text-amber-700">Couldn’t refresh. These rows are from {new Date(data.saved_at).toLocaleString()}.</span>
+        )}
+        {files.length > 0 && (
+          <button onClick={showDetails} className="inline-flex min-w-0 items-center gap-1 text-emerald-700 hover:underline" title={files[0].path}>
+            <FileText className="h-3 w-3 flex-shrink-0" />
+            <span className="truncate">Saved to {fileNameOf(files[0].path)}</span>
+          </button>
+        )}
         {(data as any).source && (
           <>
             <span>·</span>

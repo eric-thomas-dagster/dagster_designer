@@ -4,7 +4,8 @@ import { useGroupByCodeLocation } from '@/hooks/useGroupByCodeLocation';
 import { GroupByLocationToggle } from './GroupByLocationToggle';
 import { useThemePref } from '@/hooks/useThemePref';
 import type { ThemePref } from '@/lib/theme';
-import { useNotifyOnRunCompletion } from '@/hooks/useNotifyOnRunCompletion';
+import { useRunNotificationsPref } from '@/hooks/useRunNotificationsPref';
+import type { RunNotifications } from '@/lib/runNotificationsPref';
 import { useBackgroundModePref } from '@/hooks/useBackgroundMode';
 import { isTauri } from '@/services/tauri';
 import { useSimpleMode } from '@/hooks/useSimpleMode';
@@ -47,7 +48,7 @@ export function PreferencesHost() {
 function PreferencesDialog({ onClose }: { onClose: () => void }) {
   const [groupByLocationPref, setGroupByLocationPref] = useGroupByCodeLocation();
   const [themePref, setThemePref] = useThemePref();
-  const [notifyOnRunCompletion, setNotifyOnRunCompletion] = useNotifyOnRunCompletion();
+  const [runNotifications, setRunNotifications] = useRunNotificationsPref();
   const [keepInTray, setKeepInTray] = useBackgroundModePref();
   const { simple, showAdvanced, setSimpleMode, setShowAdvanced } = useSimpleMode();
 
@@ -130,18 +131,19 @@ function PreferencesDialog({ onClose }: { onClose: () => void }) {
             <div className="min-w-0">
               <div className="text-sm text-gray-900">Notify when a run finishes</div>
               <div className="text-xs text-gray-500 mt-0.5">
-                Show a native notification on success, failure, or cancellation. The in-app
-                toast always shows either way.
+                Show a desktop notification. Messages inside the app always show either way.
               </div>
             </div>
-            <label className="inline-flex items-center flex-shrink-0">
-              <input
-                type="checkbox"
-                checked={notifyOnRunCompletion}
-                onChange={(e) => setNotifyOnRunCompletion(e.target.checked)}
-                className="w-3.5 h-3.5"
-              />
-            </label>
+            <select
+              value={runNotifications}
+              onChange={(e) => setRunNotifications(e.target.value as RunNotifications)}
+              aria-label="Notify when a run finishes"
+              className="flex-shrink-0 rounded border border-gray-300 bg-white px-2 py-1 text-xs"
+            >
+              <option value="all">Every run</option>
+              <option value="failures">Only failures</option>
+              <option value="off">Never</option>
+            </select>
           </div>
           {isTauri && (
             <div className="flex items-start justify-between gap-4 mt-4">

@@ -2146,7 +2146,7 @@ function App() {
                 <button
                   onClick={() => setComponentsSidebarCollapsed(false)}
                   className="flex-1 flex flex-col items-center gap-2 pt-3 text-gray-400 hover:text-gray-700 hover:bg-gray-50 transition-colors"
-                  title="Show project components"
+                  title={simpleMode ? 'Show the list of steps' : 'Show project components'}
                   aria-label="Show project components"
                 >
                   <PanelLeft className="w-4 h-4" />
@@ -2192,7 +2192,7 @@ function App() {
                   >
                     <div className="px-4 py-3 bg-gray-50 border-b border-gray-200 flex items-center justify-between">
                       <h3 className="text-xs font-semibold text-gray-700 uppercase tracking-wider">
-                        Project Components
+                        {simpleMode ? 'Steps' : 'Project Components'}
                       </h3>
                       <button
                         onClick={() => setComponentsSidebarCollapsed(true)}
@@ -2226,7 +2226,7 @@ function App() {
               >
                 <div className="px-4 py-3 bg-gray-50 border-b border-gray-200">
                   <h3 className="text-xs font-semibold text-gray-700 uppercase tracking-wider">
-                    {isCloudProject ? 'Add to Sandbox' : 'Add Component'}
+                    {isCloudProject ? 'Add to Sandbox' : simpleMode ? 'Add a step' : 'Add Component'}
                   </h3>
                 </div>
                 <div className="flex-1 overflow-y-auto">
@@ -2288,6 +2288,7 @@ function App() {
                   onNewPrimitiveForAsset={(category, assetKey) => openNewPrimitive(category, assetKey)}
                   onOpenDetail={setDetailNodeId}
                   onOpenMonitor={handleOpenMonitor}
+                  onSaveComponent={handleSaveComponent}
                 />
               </aside>
             )}

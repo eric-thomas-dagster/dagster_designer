@@ -16,6 +16,7 @@ import { notify, confirmDialog } from './Notifications';
 import { downstreamAssetLabels, summarizeNames } from '@/lib/dependents';
 import { assetsApi, projectsApi, primitivesApi, partitionsApi, API_BASE, type BackfillRequest } from '@/services/api';
 import type { ComponentInstance } from '@/types';
+import { StepSettings } from './StepSettings';
 import { InlineAttributesForm, MAX_INLINE_SETTINGS, inlineSettingCount } from './InlineAttributesForm';
 import { pickSpecializedSidebar } from './SpecializedSidebar';
 import { AddDbtModelDialog } from './AddDbtModelDialog';
@@ -84,12 +85,15 @@ interface PropertyPanelProps {
   /** Jumps to this check's row in the Monitors tab (status/history), as an
    * alternative to opening its source code. */
   onOpenMonitor?: (assetKey: string, checkName: string) => void;
+  /** Saves a step's settings, checking the project still loads. */
+  onSaveComponent?: (component: ComponentInstance) => Promise<void>;
 }
 
 // Collapsible wrapper for the freshness policy section — collapsed by default
 // unless the asset already has one configured. Keeps the panel short when no
 // policy is set (users add via the "+ Add" dropdown or by expanding this).
 function FreshnessPolicySection({ isConfigured, children }: { isConfigured: boolean; children: React.ReactNode }) {
+  const { simple } = useSimpleMode();
   const [open, setOpen] = useState(isConfigured);
   return (
     <div className="border-t border-gray-200 pt-4 mt-4">
@@ -99,7 +103,7 @@ function FreshnessPolicySection({ isConfigured, children }: { isConfigured: bool
         className="w-full flex items-center justify-between text-left"
       >
         <span className="text-sm font-medium text-gray-700 flex items-center gap-2">
-          Freshness Policy
+          {simple ? 'Late-data rule' : 'Freshness Policy'}
           {!isConfigured && <span className="text-xs text-gray-400 font-normal">None</span>}
         </span>
         <ChevronDown className={`w-4 h-4 text-gray-400 transition-transform ${open ? 'rotate-180' : ''}`} />
@@ -109,7 +113,7 @@ function FreshnessPolicySection({ isConfigured, children }: { isConfigured: bool
   );
 }
 
-export function PropertyPanel({ nodeId, onConfigureComponent, onOpenFile, onNewPrimitiveForAsset, onOpenDetail, onOpenMonitor }: PropertyPanelProps) {
+export function PropertyPanel({ nodeId, onConfigureComponent, onOpenFile, onNewPrimitiveForAsset, onOpenDetail, onOpenMonitor, onSaveComponent }: PropertyPanelProps) {
   // Simple mode: name and description up front, the Dagster details (key, group, owners, tags...) folded away.
   const { simple, advanced } = useSimpleMode();
   const { currentProject, updateGraph, loadProject } = useProjectStore();
@@ -208,7 +212,9 @@ export function PropertyPanel({ nodeId, onConfigureComponent, onOpenFile, onNewP
 
   // Handle both backend structure (node_kind at top level) and React Flow structure (node_kind in data)
   const nodeKind = (node as any)?.node_kind || node?.data?.node_kind;
-  const sourceComponentId = (node as any)?.source_component || node?.data?.source_component;
+  // A graph saved before the backend linked steps on Windows only has the file: its folder is the component's id.
+  const sourceComponentId = (node as any)?.source_component || node?.data?.source_component
+    || /[\\/]defs[\\/]([^\\/]+)[\\/]defs\.ya?ml/.exec(String(node?.data?.source ?? ''))?.[1];
   const isAssetNode = nodeKind === 'asset';
 
   // Check if current component supports partitions (memoized for performance)
@@ -261,7 +267,8 @@ export function PropertyPanel({ nodeId, onConfigureComponent, onOpenFile, onNewP
       ? sourceComponentId.replace('community_', '')
       : sourceComponentId;
 
-    const comp = currentProject?.components.find((c) => c.id === componentId);
+    const instanceId = (node as any)?.data?.component_id;
+    const comp = currentProject?.components.find((c) => c.id === componentId || (!!instanceId && c.id === instanceId));
 
     if (comp) {
       // Found in components list - use it directly (has correct label)
@@ -357,7 +364,7 @@ export function PropertyPanel({ nodeId, onConfigureComponent, onOpenFile, onNewP
   // few lines below for the plain "Source Code" link) takes the raw
   // source string, `:line` suffix and all.
   const sourceComponentDefsYamlPath = useMemo(() => {
-    const source = node?.data?.source as string | undefined;
+    const source = (node?.data?.source as string | undefined)?.replace(/\\/g, '/');
     if (!source || !source.includes('/defs/')) return null;
     if (!source.includes('defs.yaml') && !source.includes('defs.yml')) return null;
     return source;
@@ -812,7 +819,7 @@ export function PropertyPanel({ nodeId, onConfigureComponent, onOpenFile, onNewP
                         className="flex items-center gap-2 px-3 py-2 text-sm text-gray-700 rounded hover:bg-gray-100 cursor-pointer outline-none"
                       >
                         <Play className="w-4 h-4" />
-                        Materialize
+                        <Plain text="Materialize" />
                       </DropdownMenu.Item>
                     )}
                     <DropdownMenu.Item
@@ -882,10 +889,10 @@ export function PropertyPanel({ nodeId, onConfigureComponent, onOpenFile, onNewP
                       </DropdownMenu.Label>
                       {([
                         { category: 'schedule' as const, label: 'Schedule', Icon: Clock },
-                        { category: 'job' as const, label: 'Job', Icon: Play },
-                        { category: 'sensor' as const, label: 'Sensor', Icon: Radar },
-                        { category: 'asset_check' as const, label: 'Asset Check', Icon: CheckCircle },
-                        { category: 'freshness_policy' as const, label: 'Freshness Policy', Icon: Timer },
+                        { category: 'job' as const, label: simple ? 'Group of steps' : 'Job', Icon: Play },
+                        { category: 'sensor' as const, label: simple ? 'Trigger' : 'Sensor', Icon: Radar },
+                        { category: 'asset_check' as const, label: simple ? 'Check' : 'Asset Check', Icon: CheckCircle },
+                        { category: 'freshness_policy' as const, label: simple ? 'Late-data rule' : 'Freshness Policy', Icon: Timer },
                       ]).map(({ category, label, Icon }) => (
                         <DropdownMenu.Item
                           key={category}
@@ -948,6 +955,24 @@ export function PropertyPanel({ nodeId, onConfigureComponent, onOpenFile, onNewP
         </div>
 
         <div className="flex-1 overflow-y-auto p-4 space-y-4">
+          {/* Simple mode: what this step reads or does comes first. The full view keeps its "Generated By Component" card. */}
+          {!advanced && sourceComponent && onConfigureComponent && onSaveComponent && (
+            <StepSettings
+              component={sourceComponent}
+              schema={sourceComponentSchema?.schema}
+              unreadable={sourceComponentSchemaError}
+              canOpenAll={!sourceComponentSchemaError || !!sourceComponentDefsYamlPath}
+              onOpenAll={handleOpenAdvanced}
+              onSave={onSaveComponent}
+              knownSchemas={knownSchemas}
+              availableAssets={
+                currentProject?.graph.nodes
+                  .filter((n: any) => n.node_kind === 'asset' || n.type === 'asset')
+                  .map((n: any) => n.data?.asset_key || n.id)
+                  .filter(Boolean) ?? []
+              }
+            />
+          )}
           {/* Full-page details escape hatch. The sidebar is intentionally
               compact; users clicking here get the Dagster-style asset
               page (status KPIs, columns, automation, freshness, etc.). */}
@@ -956,7 +981,7 @@ export function PropertyPanel({ nodeId, onConfigureComponent, onOpenFile, onNewP
               onClick={() => onOpenDetail(node.id)}
               className="w-full flex items-center justify-between gap-2 px-3 py-2 text-sm font-medium text-blue-700 bg-blue-50 border border-blue-200 rounded hover:bg-blue-100 transition"
             >
-              <span>View full asset details</span>
+              <span>{simple ? 'See everything about this step' : 'View full asset details'}</span>
               <span className="text-blue-500">↗</span>
             </button>
           )}
@@ -1017,7 +1042,7 @@ export function PropertyPanel({ nodeId, onConfigureComponent, onOpenFile, onNewP
                 setHasEdited(true);
               }}
               className="w-full px-3 py-2 text-sm border border-gray-300 rounded-md focus:outline-none focus:ring-2 focus:ring-blue-500"
-              placeholder="Add a description for this asset..."
+              placeholder={simple ? 'What is this step for?' : 'Add a description for this asset...'}
               rows={4}
             />
           </div>
@@ -1328,7 +1353,8 @@ export function PropertyPanel({ nodeId, onConfigureComponent, onOpenFile, onNewP
 
           {/* Source Component */}
           {sourceComponent && onConfigureComponent && (
-            <div className="border-t border-gray-200 pt-4 mt-4">
+            <div className={advanced ? 'border-t border-gray-200 pt-4 mt-4' : ''}>
+              {advanced && (<>
               <label className="block text-sm font-medium text-gray-700 mb-2">
                 Generated By Component
               </label>
@@ -1455,6 +1481,7 @@ export function PropertyPanel({ nodeId, onConfigureComponent, onOpenFile, onNewP
                 </div>
                 );
               })()}
+              </>)}
 
               {/* Partition Configuration for Component-Generated Assets */}
               {componentSupportsPartitions && (
@@ -1987,12 +2014,12 @@ export function PropertyPanel({ nodeId, onConfigureComponent, onOpenFile, onNewP
                     <div className="flex items-center justify-center space-x-2">
                       <Trash2 className="w-5 h-5 text-red-600 group-hover:text-red-700" />
                       <div className="text-sm font-semibold text-red-900 group-hover:text-red-950">
-                        Delete Component Instance
+                        {simple ? 'Delete this step' : 'Delete Component Instance'}
                       </div>
                     </div>
                   </button>
                   <p className="text-xs text-gray-600 mt-2 text-center">
-                    Remove this asset and its configuration permanently
+                    {simple ? 'Removes the step and its settings. Your source data is not touched.' : 'Remove this asset and its configuration permanently'}
                   </p>
                 </div>
               )}

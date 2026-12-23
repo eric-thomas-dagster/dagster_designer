@@ -8,6 +8,8 @@ import { useProjectStore } from '@/hooks/useProject';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { notify } from './Notifications';
 import { API_BASE } from '@/services/api';
+import { useSimpleMode } from '@/hooks/useSimpleMode';
+import { categoryLabel } from '@/lib/simpleMode';
 import { ComponentIcon } from './ComponentIcon';
 import { installViaCli } from '../lib/installViaCli';
 import { useLibraryVersion } from '../lib/libraryVersion';
@@ -258,10 +260,8 @@ export function ComponentPalette({ onComponentClick }: ComponentPaletteProps) {
     [groupedByCategory],
   );
 
-  const formatCategoryLabel = (cat: string) =>
-    cat === 'io_manager'
-      ? 'IO Managers'
-      : cat.split(/[_-]/).map((w) => w.charAt(0).toUpperCase() + w.slice(1)).join(' ');
+  const { simple } = useSimpleMode();
+  const formatCategoryLabel = (cat: string) => categoryLabel(cat, simple);
 
   const handleAssetCreated = async () => {
     // Reload the project to pick up the new asset
@@ -338,7 +338,7 @@ export function ComponentPalette({ onComponentClick }: ComponentPaletteProps) {
                 className="w-full flex items-center space-x-2 px-2.5 py-2 bg-gradient-to-br from-blue-50 to-indigo-50 border border-blue-200 rounded-md hover:border-blue-400 transition-all group"
               >
                 <FileCode className="w-4 h-4 text-blue-600" />
-                <span className="text-sm font-medium text-gray-900">Python Asset</span>
+                <span className="text-sm font-medium text-gray-900">{simple ? 'Your own Python code' : 'Python Asset'}</span>
                 <Plus className="w-3.5 h-3.5 text-blue-400 ml-auto group-hover:text-blue-600" />
               </button>
             )}
@@ -351,7 +351,7 @@ export function ComponentPalette({ onComponentClick }: ComponentPaletteProps) {
             {filteredProjectCustomComponents.length > 0 && (
               <div className="space-y-1.5">
                 <div className="text-xs font-semibold text-gray-500 uppercase tracking-wider px-1 pt-2 flex items-center justify-between">
-                  <span>Project Components</span>
+                  <span>{simple ? 'Made for this project' : 'Project Components'}</span>
                   <span className="text-gray-400 font-normal">{filteredProjectCustomComponents.length}</span>
                 </div>
                 {filteredProjectCustomComponents.map((comp) => (

@@ -88,7 +88,7 @@ describe('buildNavGroups', () => {
     expect(byGroup.sources).toEqual(['ingestions']);
     expect(byGroup.outputs).toEqual(['activate']);
     expect(byGroup.schedule).toEqual(['pipelines', 'primitives']);
-    expect(byGroup.checks).toEqual(['monitors', 'alerts']);
+    expect(byGroup.checks).toEqual(['alerts']);
     expect(groups.flatMap((g) => g.items).find((i) => i.value === 'primitives')!.label).toBe('Schedules & triggers');
     expect(groups.flatMap((g) => g.items).find((i) => i.value === 'assets')!.label).toBe('Tables & files');
   });
@@ -96,7 +96,7 @@ describe('buildNavGroups', () => {
     const groups = buildNavGroups(ITEMS, { simple: true, showAdvanced: true });
     const adv = groups.find((g) => g.id === 'advanced')!;
     expect(adv.heading).toBe('Advanced');
-    expect(adv.items.map((i) => i.value).sort()).toEqual(['code', 'dbt', 'resources']);
+    expect(adv.items.map((i) => i.value).sort()).toEqual(['code', 'dbt', 'monitors', 'resources']);
   });
   it('keeps the tab ids and passes through extra fields', () => {
     const groups = buildNavGroups([{ value: 'runs', label: 'Runs', extra: 1 }], { simple: true, showAdvanced: false });
@@ -107,5 +107,16 @@ describe('buildNavGroups', () => {
       expect(meta.description.length, id).toBeGreaterThan(10);
       expect(meta.description.includes('\n'), id).toBe(false);
     }
+  });
+});
+
+describe('component words', () => {
+  it('says component types and categories in words', async () => {
+    const { categoryLabel, componentTypeWords } = await import('./simpleMode');
+    expect(componentTypeWords('dagster_community_components.DataframeFromCsvComponent')).toBe('Dataframe from csv');
+    expect(componentTypeWords('x.LLMPromptComponent')).toBe('LLM prompt');
+    expect(categoryLabel('reverse_etl', true)).toBe('Send data out');
+    expect(categoryLabel('reverse_etl', false)).toBe('Reverse ETL');
+    expect(categoryLabel('ai', false)).toBe('AI');
   });
 });

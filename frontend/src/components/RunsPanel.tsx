@@ -10,6 +10,8 @@ import { useProjectStore } from '@/hooks/useProject';
 import { runsApi, dagsterUIApi, type Run, type RunDetail } from '@/services/api';
 import { notify } from './Notifications';
 import { openRunResult } from '@/lib/runResult';
+import { runName, statusWord } from '@/lib/runName';
+import { useSimpleMode } from '@/hooks/useSimpleMode';
 import { Notice } from './Notice';
 import { Term, Plain } from './Term';
 
@@ -27,6 +29,7 @@ import { Term, Plain } from './Term';
  * Clicking a row opens the run in the Dagster UI (local or cloud).
  */
 export function RunsPanel({ initialRunId, initialTag }: { initialRunId?: string; initialTag?: { tagKey?: string; tagValue?: string } } = {}) {
+  const { simple } = useSimpleMode();
   const { currentProject } = useProjectStore();
   const [runs, setRuns] = useState<Run[]>([]);
   const [selectedRunId, setSelectedRunId] = useState<string | null>(initialRunId ?? null);
@@ -212,14 +215,14 @@ export function RunsPanel({ initialRunId, initialTag }: { initialRunId?: string;
                         return next;
                       });
                     }}
-                    className={`px-2.5 py-1.5 text-xs font-medium uppercase tracking-wider rounded border ${
+                    className={`px-2.5 py-1.5 text-xs font-medium rounded border ${simple ? '' : 'uppercase tracking-wider'} ${
                       active
                         ? 'bg-blue-50 border-blue-400 text-blue-800'
                         : 'bg-white border-gray-300 text-gray-600 hover:border-gray-400'
                     }`}
-                    title={`Toggle ${s.toLowerCase()} filter`}
+                    title={simple ? 'Show only these runs' : `Toggle ${s.toLowerCase()} filter`}
                   >
-                    {s.toLowerCase()}
+                    {statusWord(s, simple)}
                   </button>
                 );
               })}
@@ -232,12 +235,12 @@ export function RunsPanel({ initialRunId, initialTag }: { initialRunId?: string;
                 </button>
               )}
             </div>
-            <div className="relative w-56">
+            {(!simple || jobNameOptions.length > 0) && <div className="relative w-56">
               <Search className="w-3.5 h-3.5 text-gray-400 absolute left-2 top-1/2 -translate-y-1/2 pointer-events-none" />
               <input
                 value={jobFilter}
                 onChange={(e) => setJobFilter(e.target.value)}
-                placeholder={jobNameOptions.length > 0 ? `Filter by job (${jobNameOptions.length} known)` : 'Filter by job name…'}
+                placeholder={simple ? 'Runs of one schedule or group…' : jobNameOptions.length > 0 ? `Filter by job (${jobNameOptions.length} known)` : 'Filter by job name…'}
                 list="runs-job-name-options"
                 className="w-full pl-7 pr-2 py-1 text-xs border border-gray-300 rounded"
               />
@@ -257,7 +260,7 @@ export function RunsPanel({ initialRunId, initialTag }: { initialRunId?: string;
                   ×
                 </button>
               )}
-            </div>
+            </div>}
             <button
               onClick={() => setShowAdvanced((v) => !v)}
               className={`inline-flex items-center gap-1.5 px-2.5 py-1.5 text-xs rounded border ${showAdvanced ? 'bg-blue-50 border-blue-300 text-blue-800' : 'bg-white border-gray-300 text-gray-700 hover:bg-gray-50'}`}
@@ -266,7 +269,7 @@ export function RunsPanel({ initialRunId, initialTag }: { initialRunId?: string;
               <FilterIcon className="w-3.5 h-3.5" />
               More filters
             </button>
-            {source && (
+            {source && !simple && (
               <span className="text-xs text-gray-500 ml-1">
                 Source: <span className="font-medium">{source === 'cloud' ? 'Dagster+' : 'Local dg dev'}</span>
               </span>
@@ -418,14 +421,15 @@ export function RunsPanel({ initialRunId, initialTag }: { initialRunId?: string;
 }
 
 function RunsTable({ runs, onOpen }: { runs: Run[]; onOpen: (r: Run) => void }) {
+  const { simple } = useSimpleMode();
   return (
     <div className="bg-white border border-gray-200 rounded-lg overflow-hidden">
       <table className="w-full text-sm">
         <thead className="bg-gray-50 border-b border-gray-100">
           <tr>
             <th className="text-left px-3 py-2 text-[10px] font-medium text-gray-600 uppercase tracking-wider">Status</th>
-            <th className="text-left px-3 py-2 text-[10px] font-medium text-gray-600 uppercase tracking-wider"><Term name="run">Run</Term></th>
-            <th className="text-left px-3 py-2 text-[10px] font-medium text-gray-600 uppercase tracking-wider"><Term name="job">Job</Term></th>
+            {!simple && <th className="text-left px-3 py-2 text-[10px] font-medium text-gray-600 uppercase tracking-wider"><Term name="run">Run</Term></th>}
+            <th className="text-left px-3 py-2 text-[10px] font-medium text-gray-600 uppercase tracking-wider">{simple ? 'What ran' : <Term name="job">Job</Term>}</th>
             <th className="text-left px-3 py-2 text-[10px] font-medium text-gray-600 uppercase tracking-wider">Started</th>
             <th className="text-left px-3 py-2 text-[10px] font-medium text-gray-600 uppercase tracking-wider">Duration</th>
             <th className="text-left px-3 py-2 text-[10px] font-medium text-gray-600 uppercase tracking-wider">Steps</th>
@@ -443,13 +447,14 @@ function RunsTable({ runs, onOpen }: { runs: Run[]; onOpen: (r: Run) => void }) 
 }
 
 function RunRow({ run, onOpen }: { run: Run; onOpen: () => void }) {
+  const { simple } = useSimpleMode();
   const duration = useMemo(() => formatDuration(run.start_time, run.end_time), [run.start_time, run.end_time]);
   const started = useMemo(() => formatRelativeTs(run.start_time), [run.start_time]);
   return (
     <tr onClick={onOpen} className="border-b border-gray-50 last:border-0 hover:bg-gray-50/50 cursor-pointer">
       <td className="px-3 py-2"><StatusBadge status={run.status} /></td>
-      <td className="px-3 py-2 font-mono text-[11px] text-gray-700 truncate max-w-[180px]" title={run.run_id}>{run.run_id.slice(0, 8)}</td>
-      <td className="px-3 py-2 text-xs text-gray-800">{run.job_name || run.pipeline_name || '—'}</td>
+      {!simple && <td className="px-3 py-2 font-mono text-[11px] text-gray-700 truncate max-w-[180px]" title={run.run_id}>{run.run_id.slice(0, 8)}</td>}
+      <td className="px-3 py-2 text-xs text-gray-800" title={(run.assets ?? []).join(', ') || run.job_name || undefined}>{runName(run)}</td>
       <td className="px-3 py-2 text-xs text-gray-700">{started}</td>
       <td className="px-3 py-2 text-xs text-gray-700 tabular-nums">{duration}</td>
       <td className="px-3 py-2 text-xs text-gray-700">
@@ -511,14 +516,15 @@ function RowSeeResult({ runId }: { runId: string }) {
 }
 
 function StatusBadge({ status }: { status: string }) {
+  const { simple } = useSimpleMode();
   // Matches Dagster's palette: blue running · green success · orange
   // retried · red failure · gray canceled/skipped.
   const s = status.toUpperCase();
   if (s === 'SUCCESS' || s === 'SUCCEEDED') {
-    return <span className="inline-flex items-center gap-1 px-1.5 py-0.5 text-[10px] font-medium rounded border bg-emerald-50 border-emerald-300 text-emerald-800"><CheckCircle2 className="w-3 h-3" />success</span>;
+    return <span className="inline-flex items-center gap-1 px-1.5 py-0.5 text-[10px] font-medium rounded border bg-emerald-50 border-emerald-300 text-emerald-800"><CheckCircle2 className="w-3 h-3" />{statusWord('SUCCESS', simple)}</span>;
   }
   if (s === 'FAILURE' || s === 'FAILED') {
-    return <span className="inline-flex items-center gap-1 px-1.5 py-0.5 text-[10px] font-medium rounded border bg-rose-50 border-rose-300 text-rose-800"><XCircle className="w-3 h-3" />failure</span>;
+    return <span className="inline-flex items-center gap-1 px-1.5 py-0.5 text-[10px] font-medium rounded border bg-rose-50 border-rose-300 text-rose-800"><XCircle className="w-3 h-3" />{statusWord('FAILURE', simple)}</span>;
   }
   if (s === 'STARTED' || s === 'RUNNING') {
     return <span className="inline-flex items-center gap-1 px-1.5 py-0.5 text-[10px] font-medium rounded border bg-blue-50 border-blue-300 text-blue-800"><Loader2 className="w-3 h-3 animate-spin" />running</span>;
@@ -530,7 +536,7 @@ function StatusBadge({ status }: { status: string }) {
     return <span className="inline-flex items-center gap-1 px-1.5 py-0.5 text-[10px] font-medium rounded border bg-gray-100 border-gray-300 text-gray-700"><Ban className="w-3 h-3" />canceled</span>;
   }
   if (s === 'QUEUED' || s === 'STARTING' || s === 'NOT_STARTED') {
-    return <span className="inline-flex items-center gap-1 px-1.5 py-0.5 text-[10px] font-medium rounded border bg-sky-50 border-sky-300 text-sky-800"><Clock className="w-3 h-3" />{s.toLowerCase()}</span>;
+    return <span className="inline-flex items-center gap-1 px-1.5 py-0.5 text-[10px] font-medium rounded border bg-sky-50 border-sky-300 text-sky-800"><Clock className="w-3 h-3" />{statusWord(s, simple)}</span>;
   }
   if (s === 'SKIPPED') {
     return <span className="inline-flex items-center gap-1 px-1.5 py-0.5 text-[10px] font-medium rounded border bg-gray-50 border-gray-300 text-gray-600">skipped</span>;
@@ -548,6 +554,7 @@ function StatusBadge({ status }: { status: string }) {
 type DetailTab = 'overview' | 'steps' | 'logs' | 'materializations' | 'config';
 
 function RunDetailPage({ runId, onBack }: { runId: string; onBack: () => void }) {
+  const { simple } = useSimpleMode();
   const { currentProject } = useProjectStore();
   const [detail, setDetail] = useState<RunDetail | null>(null);
   const [loading, setLoading] = useState(true);
@@ -621,7 +628,9 @@ function RunDetailPage({ runId, onBack }: { runId: string; onBack: () => void })
           </button>
           <div className="flex items-center gap-3">
             <h1 className="text-lg font-bold text-gray-900 flex items-center gap-2">
-              <span className="font-mono" title={detail.run_id}>{detail.run_id.slice(0, 8)}</span>
+              {simple
+                ? <span title={detail.run_id}>{runName(detail)}</span>
+                : <span className="font-mono" title={detail.run_id}>{detail.run_id.slice(0, 8)}</span>}
               <button
                 onClick={() => { navigator.clipboard.writeText(detail.run_id); notify.success('Run id copied'); }}
                 className="p-1 text-gray-400 hover:text-gray-700 hover:bg-gray-100 rounded"
@@ -638,8 +647,8 @@ function RunDetailPage({ runId, onBack }: { runId: string; onBack: () => void })
             )}
           </div>
           <div className="text-xs text-gray-500 mt-0.5 flex items-center gap-2">
-            <span>Job: <span className="font-medium text-gray-800">{detail.job_name || detail.pipeline_name || '—'}</span></span>
-            <span>· Started {started}</span>
+            {!simple && <span>Job: <span className="font-medium text-gray-800">{detail.job_name || detail.pipeline_name || '—'}</span> ·</span>}
+            <span>Started {started}</span>
             <span>· {duration}</span>
             {detail.source === 'cloud' && <span className="px-1.5 py-0.5 rounded bg-blue-50 border border-blue-200 text-blue-700 text-[9px] uppercase tracking-wider">Dagster+</span>}
             {detail.source === 'local' && <span className="px-1.5 py-0.5 rounded bg-gray-100 border border-gray-200 text-gray-700 text-[9px] uppercase tracking-wider">Local</span>}

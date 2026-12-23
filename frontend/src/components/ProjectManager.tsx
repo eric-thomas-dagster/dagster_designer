@@ -139,6 +139,14 @@ export function ProjectManager() {
     return () => { unlistenPromise.then((fn) => fn()); };
   }, [loadProjects]);
 
+  // Everywhere else (the web app, a slow start the signal above missed): keep asking until the backend answers, so the
+  // project list and "Continue with..." turn up by themselves.
+  useEffect(() => {
+    if (!projectsError || projects.length > 0) return;
+    const again = setTimeout(() => loadProjects(), 2500);
+    return () => clearTimeout(again);
+  }, [projectsError, projects.length, loadProjects]);
+
   // The welcome screen's goal cards (WelcomeScreen.tsx). "Load a spreadsheet" and "Pull data from an app" open New Project
   // and remember to open Add data once the project exists.
   useEffect(() => {

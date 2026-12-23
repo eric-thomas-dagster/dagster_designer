@@ -91,6 +91,26 @@ const PLAIN_WORDS: Record<string, string> = {
   assets: 'tables and files',
 };
 
+/** What a component is, in words: "x.DataframeFromCsvComponent" -> "Dataframe from csv". Used under a step's own name. */
+export function componentTypeWords(type: string): string {
+  const cls = (type.split('.').pop() || type).replace(/Component$/, '');
+  const words = cls.replace(/_/g, ' ').replace(/([a-z0-9])([A-Z])/g, '$1 $2').replace(/([A-Z]+)([A-Z][a-z])/g, '$1 $2').trim();
+  return words ? words[0].toUpperCase() + words.slice(1).split(' ').map((w) => (/^[A-Z0-9]{2,}$/.test(w) ? w : w.toLowerCase())).join(' ') : type;
+}
+
+const CATEGORY_WORDS: Record<string, string> = {
+  io_manager: 'IO Managers', ai: 'AI', ml: 'Machine learning', dlt: 'dlt', dbt: 'dbt', reverse_etl: 'Send data out', sink: 'Save data',
+  sinks: 'Save data', etl: 'ETL', transformation: 'Clean & reshape', transforms: 'Clean & reshape', integration: 'Apps & services', iot: 'IoT',
+};
+
+/** A component category as people would say it: "reverse_etl" -> "Send data out" ("Reverse ETL" outside Simple mode). */
+export function categoryLabel(category: string, simple: boolean): string {
+  const key = category.toLowerCase().replace(/-/g, '_');
+  if (simple && CATEGORY_WORDS[key]) return CATEGORY_WORDS[key];
+  if (key === 'io_manager') return 'IO Managers';
+  return category.split(/[_-]/).map((w) => (/^(ai|ml|etl|elt|io|api|iot|sql)$/i.test(w) ? w.toUpperCase() : /^(dlt|dbt)$/i.test(w) ? w.toLowerCase() : w.charAt(0).toUpperCase() + w.slice(1))).join(' ');
+}
+
 /** The label to show: the plain word in Simple mode, the Dagster word otherwise. Unknown labels come back unchanged. */
 export function plainLabel(label: string, simple: boolean): string {
   if (!simple) return label;

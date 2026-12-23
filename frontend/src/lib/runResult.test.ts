@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import {
   cellText, closeRunResult, currentRunResult, fileKindLabel, fileNameOf, folderOf, formatBytes, formatCount,
-  openRunResult, resultName, seeResultAction, subscribeRunResult, assetsToRunForResult,
+  openRunResult, setResultViewer, resultName, seeResultAction, subscribeRunResult, assetsToRunForResult,
 }  from './runResult';
 
 describe('runResult', () => {
@@ -89,5 +89,23 @@ describe('assetsToRunForResult', () => {
   });
   it('re-runs the asset itself even if it succeeded before', () => {
     expect(assetsToRunForResult('clean', [box('raw', true), box('clean', true)], edges)).toEqual(['clean']);
+  });
+});
+
+describe('setResultViewer', () => {
+  it('takes single results only, and the pop-up can still be asked for', () => {
+    const shown: string[] = [];
+    closeRunResult();
+    setResultViewer((k) => { shown.push(k); return k !== 'missing'; });
+    openRunResult(['a']);
+    expect(shown).toEqual(['a']);
+    expect(currentRunResult()).toBeNull();
+    openRunResult(['missing']);
+    expect(currentRunResult()?.assetKeys).toEqual(['missing']);
+    openRunResult(['a'], { popup: true });
+    openRunResult(['a', 'b']);
+    expect(shown).toEqual(['a', 'missing']);
+    setResultViewer(null);
+    closeRunResult();
   });
 });

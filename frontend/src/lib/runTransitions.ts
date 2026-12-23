@@ -1,3 +1,5 @@
+import { runName } from './runName';
+
 const TERMINAL = new Set(['SUCCESS', 'FAILURE', 'CANCELED']);
 
 export interface WatchedRun {
@@ -5,6 +7,8 @@ export interface WatchedRun {
   status: string;
   job_name?: string | null;
   pipeline_name?: string | null;
+  assets?: string[] | null;
+  asset_count?: number | null;
 }
 
 export interface FinishedRun {
@@ -27,7 +31,7 @@ export function detectFinishedRuns(seen: Map<string, string>, runs: WatchedRun[]
     if (prev === undefined || prev === status || TERMINAL.has(prev) || !TERMINAL.has(status)) continue;
     finished.push({
       runId: run.run_id,
-      label: run.job_name || run.pipeline_name || 'Run',
+      label: runName(run),
       status: status as FinishedRun['status'],
     });
   }

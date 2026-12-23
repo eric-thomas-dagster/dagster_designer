@@ -1,0 +1,65 @@
+"""Settings schemas of components that come from installed packages, kept on disk.
+
+Working one out runs two programs in the project's Python (10-18 s on Windows). The answer only depends on the packages
+installed there, so it is keyed by them. A component written in the project itself can change at any time: never stored.
+"""
+import functools
+import hashlib
+import json
+import os
+from pathlib import Path
+
+from ..core.config import settings
+from ..models.component import ComponentSchema
+
+
+def _site_packages(project_dir: Path) -> Path | None:
+    venv = project_dir / ".venv"
+    windows = venv / "Lib" / "site-packages"
+    if windows.is_dir():
+        return windows
+    return next(iter(sorted((venv / "lib").glob("python*/site-packages"))), None)
+
+
+@functools.lru_cache(maxsize=1)
+def _our_code() -> bytes:
+    """Changes when Designer changes how a schema is built."""
+    here = Path(__file__).resolve().parent.parent
+    files = [here / "api" / "components.py", here.parent / "scripts" / "inspect_component.py"]
+    return hashlib.sha256(b"".join(f.read_bytes() for f in files if f.exists())).digest()
+
+
+def path_for(project_dir: Path, component_type: str) -> Path | None:
+    """Where this schema is stored, or None when it must not be (not from an ordinary installed package)."""
+    site = _site_packages(project_dir)
+    package = component_type.split(".")[0]
+    # An editable install has no folder here: its code can change without a new version.
+    if site is None or not package.isidentifier() or not (site / package).is_dir():
+        return None
+    try:
+        installed = sorted(n for n in os.listdir(site) if n.endswith(".dist-info"))
+    except OSError:
+        return None
+    key = hashlib.sha256("\n".join([component_type, *installed]).encode("utf-8") + _our_code()).hexdigest()
+    return settings.data_dir / "cache" / "component_schemas" / f"{key[:32]}.json"
+
+
+def load(path: Path | None) -> ComponentSchema | None:
+    if path is None:
+        return None
+    try:
+        return ComponentSchema(**json.loads(path.read_text(encoding="utf-8")))
+    except (OSError, ValueError, TypeError):
+        return None
+
+
+def save(path: Path | None, component: ComponentSchema) -> None:
+    if path is None:
+        return
+    try:
+        path.parent.mkdir(parents=True, exist_ok=True)
+        tmp = path.with_suffix(f".{os.getpid()}.tmp")
+        tmp.write_text(json.dumps(component.model_dump(mode="json", by_alias=True)), encoding="utf-8")
+        tmp.replace(path)
+    except Exception as e:  # noqa: BLE001 -- only a cache
+        print(f"[component schema] could not save {component.type}: {e}", flush=True)

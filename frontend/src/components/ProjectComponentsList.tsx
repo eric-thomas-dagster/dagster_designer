@@ -1,7 +1,11 @@
 import { useMemo } from 'react';
+import { useQuery } from '@tanstack/react-query';
+import { API_BASE } from '@/services/api';
 import { useProjectStore } from '@/hooks/useProject';
 import { Settings, Trash2, FileCode } from 'lucide-react';
 import type { ComponentInstance } from '@/types';
+import { componentTypeWords } from '@/lib/simpleMode';
+import { useSimpleMode } from '@/hooks/useSimpleMode';
 
 interface ProjectComponentsListProps {
   onEditComponent: (component: ComponentInstance) => void;
@@ -36,6 +40,26 @@ interface DerivedInstance {
 
 export function ProjectComponentsList({ onEditComponent, onDeleteComponent, onOpenFile }: ProjectComponentsListProps) {
   const { currentProject } = useProjectStore();
+  const { simple } = useSimpleMode();
+  // The name the step was picked by ("CSV File"); same cached list the palette uses.
+  const { data: manifest } = useQuery({
+    queryKey: ['community-templates-manifest'],
+    queryFn: async (): Promise<{ components: { id: string; name: string }[] }> => {
+      const res = await fetch(`${API_BASE}/templates/manifest`);
+      if (!res.ok) throw new Error('Failed to fetch manifest');
+      return res.json();
+    },
+    staleTime: Infinity,
+    gcTime: Infinity,
+  });
+  const names = useMemo(() => new Map((manifest?.components ?? []).map((c) => [c.id, c.name])), [manifest]);
+  // In words, a step goes by what it makes; its label can be a class name ("DataframeFromCsvComponent").
+  const stepName = (c: { label: string; attributes?: Record<string, any> }) =>
+    (simple && typeof c.attributes?.asset_name === 'string' && c.attributes.asset_name) || c.label;
+  const typeName = (type: string) => {
+    const words = componentTypeWords(type);
+    return names.get(words.toLowerCase().replace(/ /g, '_')) ?? words;
+  };
 
   const bookkeptComponents = currentProject
     ? currentProject.components.filter((c) => !HIDDEN_COMPONENT_TYPES.test(c.component_type || ''))
@@ -78,7 +102,7 @@ export function ProjectComponentsList({ onEditComponent, onDeleteComponent, onOp
   if (!currentProject || (bookkeptComponents.length === 0 && derivedInstances.length === 0)) {
     return (
       <div className="p-4 text-center text-sm text-gray-500">
-        No components added yet
+        {simple ? 'No steps yet' : 'No components added yet'}
       </div>
     );
   }
@@ -105,17 +129,17 @@ export function ProjectComponentsList({ onEditComponent, onDeleteComponent, onOp
                 <span className="text-lg">{getIconForComponentType(component.component_type)}</span>
                 <div className="flex-1 min-w-0">
                   <p className="text-sm font-medium text-gray-900 truncate">
-                    {component.label}
+                    {stepName(component)}
                   </p>
-                  <p className="text-xs text-gray-500 truncate">
-                    {component.component_type.split('.').pop()}
+                  <p className="text-xs text-gray-500 truncate" title={component.component_type}>
+                    {simple ? typeName(component.component_type) : component.component_type.split('.').pop()}
                   </p>
                 </div>
               </div>
 
               {component.is_asset_factory && (
                 <div className="mt-2 text-xs text-purple-600 bg-purple-50 px-2 py-1 rounded inline-block">
-                  Asset Factory
+                  {simple ? 'Makes several tables' : 'Asset Factory'}
                 </div>
               )}
             </div>
@@ -124,7 +148,7 @@ export function ProjectComponentsList({ onEditComponent, onDeleteComponent, onOp
               <button
                 onClick={() => onEditComponent(component)}
                 className="p-1.5 text-gray-400 hover:text-blue-600 hover:bg-blue-50 rounded transition-colors"
-                title="Configure"
+                title={simple ? 'Change its settings' : 'Configure'}
               >
                 <Settings className="w-4 h-4" />
               </button>
@@ -151,10 +175,10 @@ export function ProjectComponentsList({ onEditComponent, onDeleteComponent, onOp
                 <span className="text-lg">{getIconForComponentType(component.component_type)}</span>
                 <div className="flex-1 min-w-0">
                   <p className="text-sm font-medium text-gray-900 truncate">
-                    {component.label}
+                    {stepName(component)}
                   </p>
-                  <p className="text-xs text-gray-500 truncate">
-                    {component.component_type.split('.').pop()}
+                  <p className="text-xs text-gray-500 truncate" title={component.component_type}>
+                    {simple ? typeName(component.component_type) : component.component_type.split('.').pop()}
                   </p>
                 </div>
               </div>
