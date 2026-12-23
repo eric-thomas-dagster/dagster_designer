@@ -2676,3 +2676,194 @@ async def get_asset_partitions(project_id: str, asset_key: str, limit: int = 500
         missing_count=missing,
         failed_count=fld,
     )
+
+
+# ---------------------------------------------------------------------------
+# Recipes as pipeline operations (Transform editor <-> pandas_pipeline / polars_pipeline)
+# ---------------------------------------------------------------------------
+
+class PipelineOpsPreviewRequest(BaseModel):
+    upstreamAssetKey: str
+    engine: str = "pandas"
+    operations: list[dict] = []
+    sampleLimit: int = 500
+
+
+class CreatePipelineRequest(BaseModel):
+    sourceAssetKey: str
+    newAssetName: str
+    operations: list[dict]
+
+
+class UpdatePipelineRecipeRequest(BaseModel):
+    operations: list[dict]
+
+
+def _pipeline_defs_yaml(project, component_id: str) -> Path:
+    from ..services.pipeline_recipe_service import find_defs_yaml
+
+    project_dir = project_service._get_project_dir(project)
+    path = find_defs_yaml(project_dir, component_id)
+    if path is None:
+        raise HTTPException(status_code=404, detail=f"No component '{component_id}' in this project.")
+    return path
+
+
+@router.post("/{project_id}/pipeline-preview")
+async def preview_pipeline_operations(project_id: str, request: PipelineOpsPreviewRequest):
+    """Preview an upstream asset with pipeline ops applied, run by the library component's own code in the project's
+    Python. The Transform editor uses it for a pipeline component's existing steps (its own new steps it previews in
+    the browser, on top of this)."""
+    upstream = await preview_asset_data(project_id, request.upstreamAssetKey, sample_limit=max(1, min(request.sampleLimit, 5000)))
+    if not upstream.success or not request.operations:
+        return upstream
+    project = project_service.get_project(project_id)
+    project_dir = project_service._get_project_dir(project)
+    payload = json.dumps({
+        "engine": "polars" if request.engine == "polars" else "pandas",
+        "rows": upstream.data or [],
+        "columns": upstream.columns or [],
+        "dtypes": upstream.dtypes or {},
+        "operations": request.operations,
+        "sample_limit": request.sampleLimit,
+    }, default=str)
+    try:
+        result = await asyncio.to_thread(
+            subprocess.run,
+            [str(project_service._get_project_python_path(project)), "-m", "scripts.preview_pipeline_ops"],
+            input=payload, cwd=Path.cwd(), env=project_subprocess_env(project_dir, fast_load=True),
+            capture_output=True, text=True, timeout=60, **isolated_console_kwargs(),
+        )
+    except subprocess.TimeoutExpired:
+        return {"success": False, "error": "Previewing the steps took longer than 60 seconds."}
+    try:
+        last = (result.stdout or "").strip().splitlines()[-1:] or [""]
+        out = json.loads(last[0] or "{}")
+    except json.JSONDecodeError:
+        return {"success": False, "error": f"Couldn't preview the steps: {(result.stderr or result.stdout or '')[-400:]}"}
+    if not out.get("success"):
+        return {"success": False, "error": out.get("error") or "Couldn't preview the steps.", "failed_step": out.get("failed_step")}
+    return out
+
+
+@router.get("/{project_id}/pipeline-recipe/{component_id}")
+async def get_pipeline_recipe(project_id: str, component_id: str):
+    """A pandas_pipeline / polars_pipeline component's steps, for the Transform editor's "Edit steps"."""
+    import yaml as _yaml
+    from ..services.pipeline_recipe_service import read_recipe
+
+    project = project_service.get_project(project_id)
+    if not project:
+        raise HTTPException(status_code=404, detail="Project not found")
+    path = _pipeline_defs_yaml(project, component_id)
+    try:
+        parsed = _yaml.safe_load(path.read_text(encoding="utf-8")) or {}
+    except Exception as e:
+        raise HTTPException(status_code=500, detail=f"Couldn't read {path.name}: {e}")
+    return {"component_id": component_id, **read_recipe(parsed)}
+
+
+@router.put("/{project_id}/pipeline-recipe/{component_id}")
+async def update_pipeline_recipe(project_id: str, component_id: str, request: UpdatePipelineRecipeRequest):
+    """Save edited steps into the component's own defs.yaml, in place: same type, same shape, every other attribute
+    kept. The project's copy of the component's attributes follows, so a later save doesn't write the old steps back."""
+    import yaml as _yaml
+    from ..models.project import ProjectUpdate
+    from ..services.pipeline_recipe_service import write_recipe
+    from ..services.asset_introspection_service import asset_introspection_service
+
+    project = project_service.get_project(project_id)
+    if not project:
+        raise HTTPException(status_code=404, detail="Project not found")
+    path = _pipeline_defs_yaml(project, component_id)
+    original = path.read_text(encoding="utf-8")
+    parsed = _yaml.safe_load(original) or {}
+    try:
+        updated = write_recipe(parsed, request.operations)
+    except ValueError as e:
+        raise HTTPException(status_code=400, detail=str(e))
+    path.write_text(_yaml.safe_dump(updated, sort_keys=False, allow_unicode=True, width=120), encoding="utf-8")
+
+    for comp in project.components:
+        if comp.id == component_id:
+            # Swap only the operations in the project's own copy: it can hold fields defs.yaml doesn't (e.g. the
+            # description), and those must survive the regeneration below.
+            try:
+                comp.attributes = write_recipe({"type": comp.component_type, "attributes": comp.attributes or {}},
+                                               request.operations)["attributes"]
+            except ValueError:
+                comp.attributes = {**(comp.attributes or {}), **(updated.get("attributes") or {})}
+            break
+    for key in list(_PREVIEW_CACHE):
+        if key[0] == project_id:
+            _PREVIEW_CACHE.pop(key, None)
+    asset_introspection_service.clear_cache(project.id)
+    updated_project = project_service.update_project(project_id, ProjectUpdate(components=project.components))
+    return updated_project or project
+
+
+@router.post("/{project_id}/create-pipeline")
+async def create_pipeline_asset(project_id: str, request: CreatePipelineRequest):
+    """Save a recipe as a new asset: a polars_pipeline from Eric's component library with `upstream_asset_key` +
+    `operations`. Its packages (polars, pyarrow, ...) are installed the way every library component's are."""
+    import yaml as _yaml
+    from ..models.project import ProjectUpdate, ComponentInstance
+    from ..services.pipeline_recipe_service import POLARS_PIPELINE_TYPE, new_polars_pipeline_attributes, find_defs_yaml
+    from ..services.component_dependencies import ensure_package_provides, ensure_dependencies
+    from ..services.asset_introspection_service import asset_introspection_service
+
+    project = project_service.get_project(project_id)
+    if not project:
+        raise HTTPException(status_code=404, detail="Project not found")
+    project_dir = project_service._get_project_dir(project)
+    if not project_dir.exists():
+        raise HTTPException(status_code=404, detail="Project directory not found")
+    component_id = request.newAssetName.strip().replace('-', '_').replace(' ', '_').lower()
+    if not component_id:
+        raise HTTPException(status_code=400, detail="Give the new asset a name.")
+    if find_defs_yaml(project_dir, component_id) is not None or any(c.id == component_id for c in project.components):
+        raise HTTPException(status_code=409, detail=f"There's already a component named '{component_id}'. Pick another name.")
+
+    install_mode = getattr(project, "component_install_mode", None) or "as_package"
+    provided = await asyncio.to_thread(ensure_package_provides, project_dir, "polars_pipeline", install_mode=install_mode)
+    if provided.get("blocked") or provided.get("failed"):
+        raise HTTPException(status_code=409, detail=provided.get("blocked") or f"Couldn't install polars_pipeline: {provided['failed']}")
+    deps = await asyncio.to_thread(ensure_dependencies, project_dir, {"polars_pipeline"})
+    if deps.get("failed"):
+        raise HTTPException(status_code=500, detail=f"Couldn't install polars_pipeline's packages: {deps['failed']}")
+
+    # Same group as the upstream, so the new asset lands next to it.
+    group_name = None
+    upstream_yaml = find_defs_yaml(project_dir, request.sourceAssetKey.split("/")[-1])
+    if upstream_yaml is not None:
+        try:
+            group_name = ((_yaml.safe_load(upstream_yaml.read_text(encoding="utf-8")) or {}).get("attributes") or {}).get("group_name")
+        except Exception:
+            group_name = None
+    attributes = new_polars_pipeline_attributes(component_id, request.sourceAssetKey, request.operations, group_name)
+
+    src_dir = project_dir / "src" / project_service.get_project_root_module(project)
+    defs_dir = src_dir / "defs" / component_id
+    defs_dir.mkdir(parents=True, exist_ok=True)
+    (defs_dir / "defs.yaml").write_text(
+        _yaml.safe_dump({"type": POLARS_PIPELINE_TYPE, "attributes": attributes}, sort_keys=False, allow_unicode=True, width=120),
+        encoding="utf-8",
+    )
+    project.components.append(ComponentInstance(
+        id=component_id, component_type=POLARS_PIPELINE_TYPE, label=request.newAssetName.strip(),
+        attributes=attributes, translation=None, post_processing=None, is_asset_factory=False,
+    ))
+
+    asset_introspection_service.clear_cache(project.id)
+    try:
+        asset_nodes, asset_edges = await asset_introspection_service.get_assets_for_project_async(project, recalculate_layout=True)
+        if any(n.id == component_id or n.data.get('asset_key') == component_id for n in asset_nodes):
+            project.graph.nodes = [n for n in project.graph.nodes if n.node_kind != "asset"] + asset_nodes
+            project.graph.edges = list({e.id: e for e in asset_edges}.values())
+        else:
+            print(f"[Create Pipeline] Warning: '{component_id}' not among the regenerated assets", flush=True)
+    except Exception as e:  # noqa: BLE001
+        print(f"[Create Pipeline] Warning: couldn't regenerate assets (the files were written): {e}", flush=True)
+
+    updated_project = project_service.update_project(project_id, ProjectUpdate(components=project.components, graph=project.graph))
+    return updated_project or project

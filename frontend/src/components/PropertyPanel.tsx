@@ -21,6 +21,7 @@ import { AddDbtModelDialog } from './AddDbtModelDialog';
 import { GitCommitDialog } from './GitCommitDialog';
 import { ColumnLineageOverlay } from './ColumnLineageOverlay';
 import { dbg } from '@/lib/debug';
+import { isPipelineComponentType, openRecipeEditor } from '@/lib/recipeEditor';
 
 // Icon mapping for component icons
 const iconMap: Record<string, any> = {
@@ -744,6 +745,14 @@ export function PropertyPanel({ nodeId, onConfigureComponent, onOpenFile, onNewP
       }
     };
 
+    // A pandas_pipeline / polars_pipeline behind this asset: its steps open in the Transform editor. Library
+    // components often have no source_component on the node, so fall back to the component naming this asset.
+    const assetKeyForPipeline = node.data.asset_key || node.id;
+    const pipelineComponentId = (sourceComponent && isPipelineComponentType(sourceComponent.component_type))
+      ? sourceComponent.id
+      : currentProject?.components.find((c) => isPipelineComponentType(c.component_type)
+          && (c.attributes?.asset_name === assetKeyForPipeline || c.id === assetKeyForPipeline))?.id;
+
     // Get component icon from node data
     const componentIconName = node.data.component_icon;
     const ComponentIcon = componentIconName ? iconMap[componentIconName] || Package : Package;
@@ -761,6 +770,16 @@ export function PropertyPanel({ nodeId, onConfigureComponent, onOpenFile, onNewP
           {/* Actions row */}
           <div className="flex items-center justify-end gap-2 mb-2">
             <div className="flex items-center gap-2">
+              {pipelineComponentId && (
+                <button
+                  onClick={() => openRecipeEditor(pipelineComponentId)}
+                  className="inline-flex items-center gap-1.5 px-3 py-1.5 text-sm font-medium text-gray-700 bg-white border border-gray-300 rounded-md hover:bg-gray-50"
+                  title="Open this asset's steps in the Transform editor, on its upstream data"
+                >
+                  <Wand2 className="w-4 h-4" />
+                  <span>Edit steps</span>
+                </button>
+              )}
               {/* Prominent Add dropdown for attaching automation to this asset */}
               {onNewPrimitiveForAsset && (
                 <DropdownMenu.Root>

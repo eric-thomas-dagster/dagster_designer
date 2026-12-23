@@ -2831,6 +2831,18 @@ export interface MediaProbeResult {
   error: string | null;
 }
 
+export interface PipelineRecipe {
+  component_id: string;
+  component_type: string | null;
+  engine: 'pandas' | 'polars' | null;
+  asset_name: string | null;
+  upstream_asset_key: string | null;
+  operations: Array<{ op: string; [field: string]: any }>;
+  shape: 'flat' | 'steps' | null;
+  editable: boolean;
+  reason: string | null;
+}
+
 export interface CreateTransformerRequest {
   sourceAssetKey: string;
   newAssetName: string;
@@ -2939,6 +2951,38 @@ export const assetsApi = {
     const response = await api.post<Project>(
       `/assets/${projectId}/create-transformer`,
       request
+    );
+    return response.data;
+  },
+
+  /** Save a Transform-editor recipe as a new polars_pipeline asset (`upstream_asset_key` + `operations`). */
+  createPipelineAsset: async (
+    projectId: string,
+    request: { sourceAssetKey: string; newAssetName: string; operations: Array<Record<string, any>> },
+  ): Promise<Project> => {
+    const response = await api.post<Project>(`/assets/${projectId}/create-pipeline`, request, { timeout: 15 * 60 * 1000 });
+    return response.data;
+  },
+
+  /** A pandas_pipeline / polars_pipeline component's steps, for "Edit steps". */
+  getPipelineRecipe: async (projectId: string, componentId: string): Promise<PipelineRecipe> => {
+    const response = await api.get<PipelineRecipe>(`/assets/${projectId}/pipeline-recipe/${encodeURIComponent(componentId)}`);
+    return response.data;
+  },
+
+  /** Save edited steps into the component's own defs.yaml, in place. */
+  updatePipelineRecipe: async (projectId: string, componentId: string, operations: Array<Record<string, any>>): Promise<Project> => {
+    const response = await api.put<Project>(`/assets/${projectId}/pipeline-recipe/${encodeURIComponent(componentId)}`, { operations });
+    return response.data;
+  },
+
+  /** The upstream asset's preview with pipeline ops applied by the library's own code (in the project's Python). */
+  previewPipelineOps: async (
+    projectId: string,
+    request: { upstreamAssetKey: string; engine: 'pandas' | 'polars'; operations: Array<Record<string, any>>; sampleLimit?: number },
+  ): Promise<AssetDataPreview & { failed_step?: number | null }> => {
+    const response = await api.post<AssetDataPreview & { failed_step?: number | null }>(
+      `/assets/${projectId}/pipeline-preview`, request, { timeout: 3 * 60 * 1000 },
     );
     return response.data;
   },

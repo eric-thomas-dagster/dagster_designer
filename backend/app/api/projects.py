@@ -3177,6 +3177,75 @@ class MaterializeResponse(BaseModel):
     stderr: str
 
 
+_NEVER_MATERIALIZED_PROBE = r"""
+import json, sys
+from dagster import AssetKey, DagsterInstance
+keys = json.loads(sys.argv[1])
+inst = DagsterInstance.get()
+print(json.dumps([k for k in keys if inst.get_latest_materialization_event(AssetKey.from_user_string(k)) is None]))
+"""
+
+
+def _never_materialized_upstream(project, asset_keys: list[str], venv_python, env: dict, cwd) -> list[str]:
+    """Upstream assets the selection needs that have never been materialized, upstream-first.
+
+    Without this, running an asset whose input was never built fails with a FileNotFoundError from the IO manager.
+    Walks the graph up from the selection and stops at anything already materialized, so a normal re-run adds
+    nothing. External, observable and partitioned assets are never added (they can't be launched this way)."""
+    import subprocess
+    nodes = {n.id: n for n in project.graph.nodes if n.node_kind == "asset"}
+    key_of = {nid: (n.data or {}).get("asset_key", nid) for nid, n in nodes.items()}
+    id_of = {k: nid for nid, k in key_of.items()}
+    parents: dict[str, list[str]] = {}
+    for e in project.graph.edges:
+        if e.source in nodes and e.target in nodes:
+            parents.setdefault(e.target, []).append(e.source)
+
+    def launchable(nid: str) -> bool:
+        d = nodes[nid].data or {}
+        if d.get("is_executable") is False or d.get("is_external") or d.get("is_observable") or d.get("is_source"):
+            return False
+        return not (d.get("partitions_def") or (d.get("attributes") or {}).get("partitions_def"))
+
+    selected = {id_of.get(k, k) for k in asset_keys}
+    candidates: list[str] = []
+    seen = set(selected)
+    stack = list(selected)
+    while stack:
+        for p in parents.get(stack.pop(), []):
+            if p not in seen:
+                seen.add(p)
+                stack.append(p)
+                if launchable(p):
+                    candidates.append(p)
+    if not candidates:
+        return []
+    try:
+        out = subprocess.run(
+            [str(venv_python), "-c", _NEVER_MATERIALIZED_PROBE, json.dumps([key_of[c] for c in candidates])],
+            cwd=str(cwd), env=env, capture_output=True, text=True, timeout=60, **isolated_console_kwargs(),
+        )
+        missing = set(json.loads(out.stdout.strip().splitlines()[-1]))
+    except Exception as e:  # noqa: BLE001 -- a failed probe must not block the run itself
+        print(f"[materialize] upstream check skipped: {e}")
+        return []
+
+    # Keep only missing upstream reachable through missing assets: a materialized parent is loaded as-is.
+    needed: list[str] = []
+    stack = list(selected)
+    visited = set(selected)
+    while stack:
+        for p in parents.get(stack.pop(), []):
+            if p in visited:
+                continue
+            visited.add(p)
+            if key_of[p] in missing:
+                needed.append(p)
+                stack.append(p)
+    # Upstream-first is only for the message; dg launch orders the run by dependencies itself.
+    return [key_of[n] for n in reversed(needed)]
+
+
 @router.post("/{project_id}/materialize", response_model=MaterializeResponse)
 async def materialize_assets(project_id: str, request: MaterializeRequest):
     """Materialize assets using dg launch command.
@@ -3300,6 +3369,17 @@ async def materialize_assets(project_id: str, request: MaterializeRequest):
 
         repair_alembic_heads(project_path_abs)
 
+        # Build never-materialized upstream assets in the same run, instead of failing on a missing input.
+        added_upstream: list[str] = []
+        if request.asset_keys and not request.partition:
+            added_upstream = await asyncio.to_thread(
+                _never_materialized_upstream, project, list(request.asset_keys), venv_python, env, project_path_abs,
+            )
+            if added_upstream:
+                i = cmd.index("--assets")
+                cmd[i + 1] = ",".join(added_upstream + [k for k in request.asset_keys if k not in added_upstream])
+                print(f"[materialize] Also materializing never-built upstream: {added_upstream}")
+
         print(f"[materialize] Using venv: {project_path_abs / '.venv'}")
 
         # Run command. `dg launch` can legitimately take a long time for a
@@ -3327,6 +3407,8 @@ async def materialize_assets(project_id: str, request: MaterializeRequest):
 
         success = result.returncode == 0
         message = "Materialization completed successfully" if success else "Materialization failed"
+        if added_upstream:
+            message += f" (also built {', '.join(added_upstream)}, which had never been materialized)"
 
         # Log an ingestion event per asset key we materialized so the
         # Ingestions tab has real numbers to trend on. We can't cheaply

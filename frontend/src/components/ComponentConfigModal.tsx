@@ -26,6 +26,7 @@ import { isSaasIngestionSchema } from '@/lib/ingestionWizard';
 import { GENERIC_FIELD_GROUPS, classifyGenericField, prettifyFieldName, type GenericFieldGroupKey } from '@/lib/genericFields';
 import { dbg } from '@/lib/debug';
 import { installViaCli } from '../lib/installViaCli';
+import { isPipelineComponentType, openRecipeEditor } from '@/lib/recipeEditor';
 
 // `x-dagster-io` type fields (inputs.type, outputs.type, accepts[]) are
 // freeform strings community component authors write by hand, not a
@@ -2697,6 +2698,22 @@ export function ComponentConfigModal({
           {componentSchema.description && (
             <div className="text-sm text-gray-600 bg-blue-50 border border-blue-200 rounded-md p-3">
               {componentSchema.description}
+            </div>
+          )}
+
+          {/* pandas_pipeline / polars_pipeline: their steps open in the Transform editor */}
+          {component?.id && isPipelineComponentType(type) && (
+            <div className="bg-blue-50 border border-blue-200 rounded-lg p-3 flex items-center justify-between gap-3">
+              <p className="text-sm text-blue-900">
+                Edit these steps in the Transform editor, with a live preview of the data at every step.
+              </p>
+              <button
+                type="button"
+                onClick={() => openRecipeEditor(component.id)}
+                className="flex-shrink-0 px-3 py-1.5 bg-primary text-white text-sm font-medium rounded-md hover:opacity-90"
+              >
+                Edit steps
+              </button>
             </div>
           )}
 
