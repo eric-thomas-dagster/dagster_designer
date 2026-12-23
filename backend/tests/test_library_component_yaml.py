@@ -3,6 +3,8 @@ defs.yaml. These types were missing from _generate_component_yaml_files'
 type map, so the Add data wizard's save reported success while writing
 nothing (reproduced in the desktop app with the CSV source)."""
 
+import json
+
 import yaml
 import pytest
 
@@ -46,3 +48,54 @@ def test_library_component_instance_gets_defs_yaml(service, tmp_path):
         "type": "dagster_community_components.DataframeFromCsvComponent",
         "attributes": {"asset_name": "sales", "file_path": "C:/data/sales.csv"},
     }
+
+
+def _install_fake_library(project_dir, schemas: dict[str, dict]):
+    """A dagster_community_components package in the project's venv: the class registry plus each schema.json."""
+    pkg = project_dir / ".venv" / "Lib" / "site-packages" / "dagster_community_components"
+    paths = {}
+    for class_name, props in schemas.items():
+        comp_dir = pkg / "assets" / "transforms" / class_name.lower()
+        comp_dir.mkdir(parents=True)
+        (comp_dir / "schema.json").write_text(json.dumps({"type": "object", "properties": props}))
+        paths[class_name] = f"assets/transforms/{class_name.lower()}/component.py"
+    (pkg / "__init__.py").write_text("_CLASS_PATHS = " + json.dumps(paths, indent=1) + "\n")
+
+
+def test_library_component_keeps_description_its_schema_accepts(service, tmp_path):
+    """The "Clean up a spreadsheet" starter's contacts_raw had a description in the project but none in defs.yaml,
+    so it never reached the Dagster UI or catalog."""
+    project_dir = tmp_path / "my_proj"
+    defs_dir = project_dir / "src" / "my_proj" / "defs"
+    defs_dir.mkdir(parents=True)
+    _install_fake_library(project_dir, {
+        "PandasPipelineComponent": {"asset_name": {"type": "string"}, "description": {"type": "string"}},
+        "NoDescriptionComponent": {"asset_name": {"type": "string"}},
+    })
+    project = Project(
+        id="proj1",
+        name="My Proj",
+        directory_name="my_proj",
+        components=[
+            ComponentInstance(
+                id="contacts_raw",
+                component_type="dagster_community_components.PandasPipelineComponent",
+                label="contacts_raw",
+                attributes={"asset_name": "contacts_raw", "description": "A contact list exactly as exported.",
+                            "label": "x", "deps": ["upstream"]},
+            ),
+            ComponentInstance(
+                id="other",
+                component_type="dagster_community_components.NoDescriptionComponent",
+                label="other",
+                attributes={"asset_name": "other", "description": "Not a field of this component."},
+            ),
+        ],
+    )
+
+    service._generate_component_yaml_files(project)
+
+    kept = yaml.safe_load((defs_dir / "contacts_raw" / "defs.yaml").read_text())
+    assert kept["attributes"] == {"asset_name": "contacts_raw", "description": "A contact list exactly as exported."}
+    dropped = yaml.safe_load((defs_dir / "other" / "defs.yaml").read_text())
+    assert dropped["attributes"] == {"asset_name": "other"}
