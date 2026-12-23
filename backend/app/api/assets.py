@@ -45,21 +45,49 @@ def clear_preview_cache(project_id: str) -> None:
     for key in list(_PREVIEW_CACHE.keys()):
         if key[0] == project_id:
             del _PREVIEW_CACHE[key]
-    for key in list(_SCHEMA_CACHE.keys()):
-        if key[0] == project_id:
-            del _SCHEMA_CACHE[key]
+    # Schemas are kept: a run rarely changes an asset's columns, and the next preview overwrites them anyway.
+    # Dropping them here (and keeping them only in memory) meant Dagster AI almost never had real columns -- after
+    # any run or backend restart it guessed, e.g. a "revenue" column that doesn't exist.
+
+
+def _schema_file(project_id: str) -> "Path | None":
+    try:
+        project = project_service.get_project(project_id)
+        if not project:
+            return None
+        return project_service._get_project_dir(project) / ".designer_dagster_home" / "known_schemas.json"
+    except Exception:
+        return None
+
+
+def remember_schema(project_id: str, asset_key: str, columns: list, dtypes: dict) -> None:
+    """Record an asset's observed columns, in memory and in the project, so they survive restarts."""
+    _SCHEMA_CACHE[(project_id, asset_key)] = {"columns": list(columns), "dtypes": dict(dtypes or {})}
+    path = _schema_file(project_id)
+    if not path:
+        return
+    try:
+        path.parent.mkdir(parents=True, exist_ok=True)
+        saved = json.loads(path.read_text(encoding="utf-8")) if path.exists() else {}
+        saved[asset_key] = _SCHEMA_CACHE[(project_id, asset_key)]
+        path.write_text(json.dumps(saved, indent=1), encoding="utf-8")
+    except Exception as e:  # best effort: the in-memory copy still works this session
+        print(f"[known-schemas] could not save for {project_id}: {e}")
 
 
 def get_known_schemas(project_id: str) -> dict[str, dict]:
     """Return `{asset_key: {columns, dtypes}}` for every asset in this
-    project we've successfully previewed. Genie planner uses this to give
-    the LLM real, current column info instead of relying on component
-    hints alone."""
-    return {
-        key[1]: value
-        for key, value in _SCHEMA_CACHE.items()
-        if key[0] == project_id
-    }
+    project we've successfully previewed, including previews from earlier sessions. Genie planner uses this to give
+    the LLM real column info instead of relying on component hints alone."""
+    out: dict[str, dict] = {}
+    path = _schema_file(project_id)
+    if path and path.exists():
+        try:
+            out.update(json.loads(path.read_text(encoding="utf-8")))
+        except Exception:
+            pass
+    out.update({key[1]: value for key, value in _SCHEMA_CACHE.items() if key[0] == project_id})
+    return out
 
 
 @router.get("/{project_id}/known-schemas")
@@ -1351,10 +1379,7 @@ async def preview_asset_data(
                 # Schema cache is keyed on (project, asset) — the schema
                 # doesn't depend on sample size, so a 100-row and 1000-row
                 # preview share the same schema entry.
-                _SCHEMA_CACHE[(project_id, asset_key)] = {
-                    'columns': list(cols),
-                    'dtypes': dict(output_data.get('dtypes') or {}),
-                }
+                remember_schema(project_id, asset_key, list(cols), dict(output_data.get('dtypes') or {}))
         return AssetDataResponse(**output_data)
 
     except json.JSONDecodeError as e:

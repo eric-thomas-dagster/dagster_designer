@@ -304,12 +304,15 @@ export function resolveComponentIdFromCurrentProject(assetName: string): string 
   const node = currentProject?.graph.nodes.find(
     (n: any) => (n.data?.asset_key || n.data?.label || n.id) === assetName,
   );
-  if (node) return (node.data as any)?.component_id || node.id;
-  // Not an asset: a schedule, sensor or job is named by an attribute (schedule_name, ...), and its instance id
+  if ((node?.data as any)?.component_id) return (node!.data as any).component_id;
+  // A graph node often has no component_id; its id is then the asset key, not the component instance's folder
+  // (e.g. "sales_2024" vs "comp-1797985057736"), and editing/removing by it failed with "No component instance".
+  // Not an asset either: a schedule, sensor or job is named by an attribute (schedule_name, ...), and its instance id
   // (the folder, e.g. daily_commerce_schedule) is a different string -- the plan only knows the former.
   const NAME_FIELDS = ['asset_name', 'schedule_name', 'sensor_name', 'job_name', 'name'];
   const comp = (currentProject?.components || []).find((c: any) =>
     c.id === assetName || NAME_FIELDS.some((f) => c.attributes?.[f] === assetName),
   );
-  return comp ? (comp as any).id : null;
+  if (comp) return (comp as any).id;
+  return node ? node.id : null;
 }

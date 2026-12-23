@@ -20,7 +20,7 @@ from ..services.genie_service import (
     fetch_manifest,
     plan,
 )
-from ..services import claude_code_planner, dagster_ai_service, ingestion_assistant, llm_endpoints, project_context
+from ..services import claude_code_planner, dagster_ai_service, genie_plan_fixes, ingestion_assistant, llm_endpoints, project_context
 from ..services.project_service import project_service
 from .assets import get_known_schemas
 
@@ -298,6 +298,10 @@ async def genie_plan(req: GeniePlanRequest) -> GeniePlanResponse:
             if name and name in known:
                 a.setdefault("columns", known[name].get("columns"))
                 a.setdefault("dtypes", known[name].get("dtypes"))
+        try:
+            genie_plan_fixes.fill_columns_from_files(req.project_id, existing)
+        except Exception as e:  # best effort: planning works without it
+            print(f"[genie] couldn't read source columns: {e}")
 
     try:
         if claude_code_planner.is_claude_code_model(req.model):
@@ -326,6 +330,7 @@ async def genie_plan(req: GeniePlanRequest) -> GeniePlanResponse:
     except GenieError as e:
         raise HTTPException(status_code=400, detail=str(e))
 
+    await genie_plan_fixes.fix_picks(result, existing, req.project_id)
     return _plan_response(result, req.project_id)
 
 
@@ -416,6 +421,10 @@ async def genie_plan_stream(req: GeniePlanRequest):
             if name and name in known:
                 a.setdefault("columns", known[name].get("columns"))
                 a.setdefault("dtypes", known[name].get("dtypes"))
+        try:
+            genie_plan_fixes.fill_columns_from_files(req.project_id, existing)
+        except Exception as e:  # best effort: planning works without it
+            print(f"[genie] couldn't read source columns: {e}")
         project = project_service.get_project(req.project_id)
         if project:
             project_dir = settings.projects_dir / (project.directory_name or project.id)
@@ -424,6 +433,7 @@ async def genie_plan_stream(req: GeniePlanRequest):
         try:
             async for ev in claude_code_planner.plan_stream(req.task, existing, project_dir, history=req.history, model=req.model, project_id=req.project_id, scope=req.scope, timezone=req.timezone):
                 if ev["type"] == "plan":
+                    await genie_plan_fixes.fix_picks(ev["plan"], existing, req.project_id)
                     yield json.dumps({"type": "plan", "plan": _plan_response(ev["plan"], req.project_id).model_dump()}) + "\n"
                 else:
                     yield json.dumps(ev) + "\n"
