@@ -3794,6 +3794,10 @@ function GroupOverlay({ nodes, setNodes, onCollapseGroup }: { nodes: Node[]; set
       .map((n) => n.data.group_name)
   );
 
+  // One group called "default" is no grouping at all: an outline labelled DEFAULT around every box just adds noise.
+  const groupNames = Object.keys(assetGroups);
+  if (groupNames.length === 1 && groupNames[0] === 'default') return null;
+
   return (
     <>
       {/* Background SVG for group boxes */}

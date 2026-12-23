@@ -852,18 +852,29 @@ export function PropertyPanel({ nodeId, onConfigureComponent, onOpenFile, onNewP
                   </DropdownMenu.Portal>
                 </DropdownMenu.Root>
               )}
+              {/* Split button: the big part runs it (the obvious click used to only open a menu, so nothing ran);
+                  the arrow holds Launchpad, View Data and the rest. Partitioned assets open the backfill picker. */}
               <DropdownMenu.Root open={showMaterializeMenu} onOpenChange={setShowMaterializeMenu}>
-                <DropdownMenu.Trigger asChild>
+                <div className="flex items-stretch">
                   <button
+                    onClick={isPartitioned ? handleOpenBackfill : handleMaterialize}
                     disabled={isMaterializing || !!(currentProject as any)?.is_dagster_plus}
                     title={(currentProject as any)?.is_dagster_plus ? "Not available on Dagster+ (read-only)" : undefined}
-                    className="flex items-center space-x-1 px-3 py-1.5 text-sm bg-emerald-600 text-white rounded-md hover:bg-emerald-700 disabled:bg-gray-400 disabled:cursor-not-allowed"
+                    className="flex items-center space-x-1 pl-3 pr-2 py-1.5 text-sm bg-emerald-600 text-white rounded-l-md hover:bg-emerald-700 disabled:bg-gray-400 disabled:cursor-not-allowed"
                   >
                     <Play className="w-4 h-4" />
                     <span><Plain text={isMaterializing ? 'Materializing' : 'Materialize'} />{isMaterializing ? '...' : ''}</span>
-                    <ChevronDown className="w-3 h-3" />
                   </button>
-                </DropdownMenu.Trigger>
+                  <DropdownMenu.Trigger asChild>
+                    <button
+                      aria-label="More ways to run"
+                      disabled={isMaterializing || !!(currentProject as any)?.is_dagster_plus}
+                      className="flex items-center px-1.5 text-white bg-emerald-600 border-l border-emerald-500 rounded-r-md hover:bg-emerald-700 disabled:bg-gray-400 disabled:cursor-not-allowed"
+                    >
+                      <ChevronDown className="w-3 h-3" />
+                    </button>
+                  </DropdownMenu.Trigger>
+                </div>
                 <DropdownMenu.Portal>
                   {/* Was a hand-rolled `absolute right-0` div with no
                       viewport-collision handling — reported rendering

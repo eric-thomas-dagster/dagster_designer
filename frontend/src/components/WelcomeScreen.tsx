@@ -1,4 +1,6 @@
-import { FileSpreadsheet, Plug, ShoppingBag, FolderOpen, Network, TrendingUp, Sparkles, CalendarClock, Combine, Cloud } from 'lucide-react';
+import { FileSpreadsheet, Plug, ShoppingBag, FolderOpen, Network, TrendingUp, Sparkles, CalendarClock, Combine, Cloud, History } from 'lucide-react';
+import { useProjectStore } from '@/hooks/useProject';
+import { lastProject } from '@/lib/lastProject';
 
 /**
  * What a person sees with no project open. It used to say only "No project selected / Create or open a project to get
@@ -9,7 +11,8 @@ export type WelcomeAction =
   | { action: 'new'; then?: { addData: string } }
   | { action: 'sample' }
   | { action: 'starter'; id: string }
-  | { action: 'open' };
+  | { action: 'open' }
+  | { action: 'continue'; id: string };
 
 export function startWelcomeAction(detail: WelcomeAction) {
   window.dispatchEvent(new CustomEvent<WelcomeAction>('designer:welcome', { detail }));
@@ -46,6 +49,10 @@ const STARTERS: { id: string; title: string; body: string; icon: typeof Network 
 ];
 
 export function WelcomeScreen() {
+  // Offer the last project only if it still exists (it may have been deleted since).
+  const projects = useProjectStore((s) => s.projects);
+  const last = lastProject();
+  const resume = last && projects.some((p) => p.id === last.id) ? last : null;
   return (
     <div className="w-full max-w-3xl px-6 text-left">
       <div className="text-center mb-8">
@@ -55,6 +62,18 @@ export function WelcomeScreen() {
           Build data pipelines by picking steps and filling in forms. No code needed to get started.
         </p>
       </div>
+      {resume && (
+        <button
+          type="button"
+          onClick={() => startWelcomeAction({ action: 'continue', id: resume.id })}
+          className="mb-4 flex w-full items-center justify-between gap-3 rounded-xl border border-indigo-200 bg-indigo-50 px-4 py-3 text-left transition hover:border-indigo-300 hover:bg-indigo-100 focus:outline-none focus:ring-2 focus:ring-indigo-400"
+        >
+          <span className="flex items-center gap-2 text-sm text-indigo-900">
+            <History className="h-4 w-4" /> Continue with <span className="font-semibold">{resume.name}</span>
+          </span>
+          <span className="text-xs text-indigo-700">Pick up where you left off →</span>
+        </button>
+      )}
       <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
         {CARDS.map(({ title, body, icon: Icon, detail }) => (
           <button

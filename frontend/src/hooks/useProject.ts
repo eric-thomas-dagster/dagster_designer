@@ -1,4 +1,5 @@
 import { create } from 'zustand';
+import { rememberLastProject } from '@/lib/lastProject';
 import type { Project, GraphNode, GraphEdge, ComponentInstance, PipelineGraph } from '@/types';
 import { projectsApi } from '@/services/api';
 import api from '@/services/api';
@@ -160,6 +161,7 @@ export const useProjectStore = create<ProjectStore>((set, get) => ({
       // them right after, below. Dagster+ projects hydrate their graph server-side, so they load as before.
       const prevForLive = get().currentProject;
       let project = await projectsApi.get(id, { live: false, lazy: true });
+      rememberLastProject(project.id, project.name);
       let keptSlices: Record<string, LazySlice> = {};
       if (project.graph.lazy) {
         // Very large project: re-load the groups that were open so a background refresh doesn't collapse them.
