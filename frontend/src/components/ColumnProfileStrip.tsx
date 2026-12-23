@@ -277,3 +277,24 @@ function classify(values: any[], dtypeHint?: string): Profile['kind'] {
   if (dateLike) return 'date';
   return 'string';
 }
+
+/** A column header's summary: one fill bar (how much of the column has a value) and one quiet line saying what the
+ *  values are and how many are blank. The full distribution lives in Profile mode. */
+export function ColumnHeaderSummary({ rows, column, dtype }: { rows: Array<Record<string, any>>; column: string; dtype?: string }) {
+  const p = useMemo<Profile>(() => computeProfile(rows, column, dtype), [rows, column, dtype]);
+  if (p.total === 0) return null;
+  const kind = ({ string: 'text', numeric: 'number', date: 'date', boolean: 'true / false' } as Record<string, string>)[p.kind] ?? 'empty';
+  const blanks = p.total - p.nonNull;
+  const filled = (p.nonNull / p.total) * 100;
+  return (
+    <div className="mt-1.5" title={`${p.nonNull} of ${p.total} sampled rows have a value · ${p.distinct} different values`}>
+      <div className="h-1 w-full rounded-full bg-amber-200 overflow-hidden">
+        <div className="h-full bg-emerald-500" style={{ width: `${filled}%` }} />
+      </div>
+      <div className="mt-1 text-[11px] font-normal text-gray-500 whitespace-nowrap">
+        {kind}
+        {blanks > 0 && <span className="text-amber-700"> · {blanks} blank</span>}
+      </div>
+    </div>
+  );
+}

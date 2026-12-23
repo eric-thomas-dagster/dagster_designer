@@ -24,10 +24,12 @@ interface Props {
   rows?: Record<string, any>[];
   expanded: boolean;
   onToggle: () => void;
+  /** Not in use and not opened: the sidebar shows only the steps in use. */
+  hidden?: boolean;
 }
 
 /** One accordion section of the Transform editor for a step kind of the ordered recipe list (see lib/recipeSteps). */
-export function RecipeStepSection({ kind, steps, setSteps, columns, rows, expanded, onToggle }: Props) {
+export function RecipeStepSection({ kind, steps, setSteps, columns, rows, expanded, onToggle, hidden }: Props) {
   const meta = STEP_KINDS.find((k) => k.kind === kind)!;
   const mine = steps.map((s, i) => [s, i] as const).filter(([s]) => s.kind === kind);
   const update = (i: number, patch: Partial<RecipeStep>) =>
@@ -122,7 +124,7 @@ export function RecipeStepSection({ kind, steps, setSteps, columns, rows, expand
   };
 
   return (
-    <div id={`section-${kind}`} className="border border-gray-200 rounded-lg bg-white overflow-hidden">
+    <div id={`section-${kind}`} className={`border border-gray-200 rounded-lg bg-white overflow-hidden${hidden ? ' hidden' : ''}`}>
       <button onClick={onToggle} className="w-full px-4 py-3 flex items-center justify-between hover:bg-gray-50 transition-colors">
         <div className="flex items-center space-x-2">
           <Wand2 className="w-4 h-4 text-blue-600" />

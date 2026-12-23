@@ -7,19 +7,22 @@ import { assetsApi, projectsApi, partitionsApi, type AssetDataPreview } from '@/
 import { notify, confirmDialog } from './Notifications';
 import { useLibraryVersion, useUpgradeLibrary } from '@/lib/libraryVersion';
 import { CommunityTransformPicker } from './CommunityTransformPicker';
-import { ColumnProfileStrip } from './ColumnProfileStrip';
+import { ColumnHeaderSummary, ColumnProfileStrip, computeProfile } from './ColumnProfileStrip';
+import { AddStepPicker } from './AddStepPicker';
+import { SuggestedNext } from './SuggestedNext';
+import { RECIPE_CATALOG, type CatalogEntry } from '@/lib/recipeCatalog';
 import { MultiColumnSelect } from './MultiColumnSelect';
 import { RecipePanel, type RecipeStep } from './RecipePanel';
 import { SuggestionsStrip } from './SuggestionsStrip';
 import { SelectionSuggestionPopover } from './SelectionSuggestionPopover';
 import { JoinConfigStep } from './JoinConfigStep';
-import { computeColumnSuggestions, computeSelectionSuggestions, type TransformSuggestion } from '@/lib/transformSuggestions';
+import { computeColumnSuggestions, computeSelectionSuggestions, computeStepSuggestions, type TransformSuggestion } from '@/lib/transformSuggestions';
 import { dbg } from '@/lib/debug';
 import { describeOp, isEditableOp, recipeToPipelineOps, recipeToWarehouseOps, type PipelineEngine, type PipelineOp, type WarehouseDialect } from '@/lib/recipeOps';
 import { PipelineOpEditor } from './PipelineOpEditor';
 import { openRecipeEditor, type ExistingPipeline } from '@/lib/recipeEditor';
 import { RecipeStepSection } from './RecipeStepSection';
-import { applyStep, createdColumn, describeStep, isComplete, STEP_KINDS, type RecipeStep as OrderedStep } from '@/lib/recipeSteps';
+import { applyStep, columnTraits, createdColumn, describeStep, isComplete, newStep, stepForColumn, STEP_KINDS, type RecipeStep as OrderedStep, type StepKind } from '@/lib/recipeSteps';
 
 interface DataPreviewModalProps {
   isOpen: boolean;
@@ -277,7 +280,7 @@ export function DataPreviewModal({
   const pipelineEngine: PipelineEngine = existingPipeline?.engine ?? 'polars';
 
   // Accordion state for transform sections
-  const [expandedSections, setExpandedSections] = useState<Set<string>>(new Set(['columns', 'filters']));
+  const [expandedSections, setExpandedSections] = useState<Set<string>>(new Set());
 
   // Track if a filter_expression exists that can't be edited in the visual editor
   const [hasFilterExpression, setHasFilterExpression] = useState(false);
@@ -1390,6 +1393,12 @@ export function DataPreviewModal({
         // so N of these together correctly means "none of these values".
         setFilters((prev) => [...prev, ...a.values.map((v) => ({ column: a.column, operator: 'not_equals' as const, value: v }))]);
         break;
+      case 'orderedStep':
+        setOrderedSteps((prev) => [...prev, a.step]);
+        break;
+      case 'sort':
+        handleSortByColumn(a.column, a.ascending);
+        break;
     }
     setDismissedSuggestionIds((prev) => new Set(prev).add(s.id));
   };
@@ -1511,6 +1520,7 @@ export function DataPreviewModal({
   };
 
   const revealSection = (sectionId: string) => {
+    setOpsSidebarCollapsed(false);
     setExpandedSections((prev) => new Set(prev).add(sectionId));
     // Wait a frame so the section has rendered open before scrolling/focusing.
     requestAnimationFrame(() => {
@@ -1771,7 +1781,7 @@ export function DataPreviewModal({
     setOrderedSteps([]);
     setBaseStepView(null);
     setEditingBaseOp(null);
-    setExpandedSections(new Set(['columns', 'filters'])); // Reset to default expanded sections
+    setExpandedSections(new Set());
     onClose();
   };
 
@@ -1786,9 +1796,27 @@ export function DataPreviewModal({
   // any other reason data changed shape.
   const columnSuggestions: TransformSuggestion[] = useMemo(() => {
     if (mode !== 'transform' || !displayData?.success || !displayData.data || !displayData.columns) return [];
-    return computeColumnSuggestions(displayData.data, displayData.columns, displayData.dtypes ?? undefined)
-      .filter((s) => !dismissedSuggestionIds.has(s.id));
-  }, [mode, displayData, dismissedSuggestionIds]);
+    const rows = displayData.data;
+    const cols = displayData.columns;
+    // Follow-ons: what usually comes next after a step already in the recipe.
+    const followOns: TransformSuggestion[] = [];
+    if (groupByColumns.length > 0 && sortColumns.length === 0) {
+      const measure = cols.find((c) => !groupByColumns.includes(c) && rows.some((r) => typeof r[c] === 'number'));
+      if (measure) {
+        followOns.push({
+          id: `follow-sort-${measure}`, column: measure,
+          title: `Sort by "${measure}", largest first`,
+          description: 'Puts the biggest groups at the top of the summary.',
+          action: { type: 'sort', column: measure, ascending: false },
+        });
+      }
+    }
+    return [
+      ...followOns,
+      ...computeStepSuggestions(rows, cols, orderedSteps),
+      ...computeColumnSuggestions(rows, cols, displayData.dtypes ?? undefined),
+    ].filter((s) => !dismissedSuggestionIds.has(s.id));
+  }, [mode, displayData, dismissedSuggestionIds, groupByColumns, sortColumns, orderedSteps]);
 
   const selectionSuggestions: TransformSuggestion[] = useMemo(() => {
     if (!selectionPopover) return [];
@@ -2006,6 +2034,77 @@ export function DataPreviewModal({
     return [...savedSteps, ...newSteps];
   }, [baseOps, pipelineEngine, filters, dropDuplicates, dropNA, fillNAValue, groupByColumns, aggregations, sortColumns, sortAscending, columnRenames, replaceOps, splitOps, caseWhenOps, concatOps, dateExtractOps, substringOps, numericOps, countMatchOps, windowOps, stringOperations, calculatedColumns, columnsToDrop, pivotConfig, unpivotConfig, sampleConfig, limitRows, binOps, dedupeSubset, cumsumOps, fillDirectionOps, orderedSteps, selectedColumns, data]);
 
+  // ---- Sidebar layout: only the sections in use (or just opened) are shown; "Add a step" opens the rest. ----
+  const sectionsInUse = useMemo(
+    () => new Set(recipeSteps.map((st) => sectionForStep(st.id)).filter((x): x is string => !!x)),
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [recipeSteps],
+  );
+  const sectionVisible = (id: string) => expandedSections.has(id) || sectionsInUse.has(id);
+  const ALL_SECTIONS = RECIPE_CATALOG.flatMap((g) => g.entries).filter((e) => !e.special).map((e) => e.section);
+  const visibleSectionCount = ALL_SECTIONS.filter(sectionVisible).length;
+  const ORDERED_KINDS = new Set<string>(STEP_KINDS.map((k) => k.kind));
+  const stepColumns = Array.from(new Set([...(data?.columns ?? []), ...orderedSteps.map(createdColumn).filter((c): c is string => !!c)]));
+  const stepRows = transformedData?.data ?? data?.data ?? [];
+
+  const pickCatalogStep = (entry: CatalogEntry) => {
+    if (entry.special === 'library') { setShowCommunityPicker(true); return; }
+    if (entry.special === 'join') { setShowJoinBuilder(true); return; }
+    if (ORDERED_KINDS.has(entry.section)) {
+      setOrderedSteps((prev) => [...prev, newStep(entry.section as StepKind, stepColumns, stepRows)]);
+    } else if (entry.section === 'filters') {
+      addFilter();
+    }
+    revealSection(entry.section);
+  };
+
+  /** A column name not already taken. */
+  const freshName = (base: string) => {
+    const taken = new Set([...stepColumns, ...(displayData?.columns ?? [])]);
+    let name = base, n = 2;
+    while (taken.has(name)) name = `${base}_${n++}`;
+    return name;
+  };
+
+  /** The steps a column's menu offers first, chosen by what its values look like (text, numbers, dates, lists,
+   *  blanks), each added already aimed at that column. */
+  const columnMenuSteps = (col: string): Array<{ label: string; run: () => void }> => {
+    const rows = displayData?.data ?? [];
+    if (!rows.length) return [];
+    const t = columnTraits(col, rows);
+    const kind = computeProfile(rows, col, displayData?.dtypes?.[col]).kind;
+    const items: Array<{ label: string; run: () => void }> = [];
+    const addStep = (k: StepKind) => () => { setOrderedSteps((p) => [...p, stepForColumn(k, col, stepColumns, rows)]); revealSection(k); };
+    const isText = kind === 'string' && !t.numericText;
+    const isNumber = kind === 'numeric' || t.numbers || t.numericText;
+    if (t.numericText) items.push({ label: 'Make it a number column', run: addStep('cast') });
+    if (t.dateText) items.push({ label: 'Read as dates', run: addStep('parseDate') });
+    if (kind === 'date' || t.dateText) {
+      items.push({ label: 'Year, month or weekday', run: () => { setDateExtractOps((p) => [...p, { column: col, part: 'year', into: freshName(`${col}_year`) }]); revealSection('dateExtract'); } });
+    }
+    if (t.listDelimiter) items.push({ label: `One row per item (split on "${t.listDelimiter.delimiter}")`, run: addStep('explode') });
+    if (isText && !t.dateText) {
+      items.push({ label: 'Find and replace', run: () => { setReplaceOps((p) => [...p, { column: col, find: '', replace: '' }]); revealSection('replace'); } });
+      const delim = ['-', '/', '_', '|', ' '].find((d) => rows.filter((r) => String(r[col] ?? '').includes(d)).length >= rows.length * 0.6) ?? '-';
+      items.push({ label: 'Split into columns', run: () => { setSplitOps((p) => [...p, { column: col, delimiter: delim, into: `${freshName(`${col}_1`)},${freshName(`${col}_2`)}` }]); revealSection('split'); } });
+      items.push({ label: 'Trim spaces', run: () => handleStringOperation(col, 'trim') });
+    }
+    if (isNumber && !t.numericText) {
+      items.push({ label: 'Round', run: () => { setNumericOps((p) => [...p, { column: col, op: 'round', digits: 2, into: freshName(`${col}_rounded`) }]); revealSection('numeric'); } });
+      items.push({ label: 'Bucket into ranges', run: () => { setBinOps((p) => [...p, { column: col, boundaries: '', labels: '', into: freshName(`${col}_band`) }]); revealSection('bin'); } });
+      items.push({ label: 'Rank rows by this', run: () => { setWindowOps((p) => [...p, { kind: 'rank', orderBy: col, partitionBy: '', orderAsc: false, into: freshName(`${col}_rank`) }]); revealSection('window'); } });
+      items.push({ label: 'Top 3 per group by this', run: addStep('topN') });
+      items.push({ label: 'Running total', run: () => { setCumsumOps((p) => [...p, { column: col, partitionBy: '', orderBy: '', orderAsc: true, into: freshName(`${col}_running`) }]); revealSection('cumsum'); } });
+    }
+    if (t.blanks > 0) {
+      items.push({ label: `Fill ${t.blanks} blank${t.blanks === 1 ? '' : 's'} from another column`, run: addStep('coalesce') });
+      items.push({ label: 'Fill blanks from the row above', run: () => { setFillDirectionOps((p) => [...p, { column: col, direction: 'ffill', partitionBy: '', orderBy: '' }]); revealSection('fillDir'); } });
+    }
+    items.push({ label: 'Keep one row per value', run: () => { setDedupeSubset({ subsetCols: col, keep: 'first' }); revealSection('dedupeSubset'); } });
+    if (!t.numericText) items.push({ label: 'Change type', run: addStep('cast') });
+    return items;
+  };
+
   return (
     <Dialog.Root open={isOpen} onOpenChange={handleClose}>
       <Dialog.Portal>
@@ -2154,50 +2253,27 @@ export function DataPreviewModal({
                 >
                   <PanelLeftClose className="w-4 h-4" />
                 </button>
-                {/* Escape hatch to the community catalog: 124+ transformation
-                    components that go beyond the built-in visual ops. Installs
-                    via CLI, chains onto this asset. User configures the new
-                    node's specific attributes from the graph. */}
-                <button
-                  onClick={() => setShowCommunityPicker(true)}
-                  className="mb-3 w-full flex items-center gap-2 px-3 py-2 border border-dashed border-primary/30 bg-primary/5 hover:bg-primary/10 rounded-lg text-left group"
-                >
-                  <Package className="w-4 h-4 text-primary flex-shrink-0" />
-                  <div className="flex-1 min-w-0">
-                    <div className="text-xs font-semibold text-primary">
-                      Library transform
-                    </div>
-                    <div className="text-[11px] text-gray-500">
-                      Pick from 124+ components in Eric's component library
-                    </div>
-                  </div>
-                  <Plus className="w-4 h-4 text-primary/60 group-hover:text-primary flex-shrink-0" />
-                </button>
-
-                {/* Bring in a second asset and combine rows -- a join needs
-                    a real second upstream, which no single-source op here
-                    can express, so this opens its own builder pre-seeded
-                    with the CURRENT asset as the left side rather than
-                    adding a fake "join op" to this asset's own config. */}
-                <button
-                  onClick={() => setShowJoinBuilder(true)}
-                  className="mb-3 w-full flex items-center gap-2 px-3 py-2 border border-dashed border-indigo-300 bg-indigo-50/60 hover:bg-indigo-50 rounded-lg text-left group"
-                >
-                  <Combine className="w-4 h-4 text-indigo-600 flex-shrink-0" />
-                  <div className="flex-1 min-w-0">
-                    <div className="text-xs font-semibold text-indigo-700">
-                      Join another asset in
-                    </div>
-                    <div className="text-[11px] text-gray-500">
-                      Combine this asset with a second one — pick the join type, preview, save
-                    </div>
-                  </div>
-                  <Plus className="w-4 h-4 text-indigo-400 group-hover:text-indigo-600 flex-shrink-0" />
-                </button>
-
+                {/* One searchable list of every step (library components and joins included) instead of a long
+                    accordion; the sections below show only the steps in use. */}
+                <AddStepPicker onPick={pickCatalogStep} />
+                <SuggestedNext
+                  limit={visibleSectionCount > 0 ? 2 : 4}
+                  suggestions={columnSuggestions}
+                  onApply={applySuggestion}
+                  onDismiss={(id) => setDismissedSuggestionIds((prev) => new Set(prev).add(id))}
+                />
+                {visibleSectionCount > 0 && (
+                  <div className="px-1 mb-1.5 text-[11px] font-semibold uppercase tracking-wide text-gray-400">Your steps</div>
+                )}
+                {visibleSectionCount === 0 && (
+                  <p className="px-1 mb-2 text-xs text-gray-500 leading-relaxed">
+                    Add a step above, pick one from a column's <ChevronDown className="inline w-3 h-3" /> menu, or take a
+                    suggestion. Your steps show here.
+                  </p>
+                )}
                 <div className="space-y-2 flex-1">
                   {/* Accordion Section: Column Selection */}
-                  <div id="section-columns" className="border border-gray-200 rounded-lg bg-white overflow-hidden">
+                  <div id="section-columns" className={`border border-gray-200 rounded-lg bg-white overflow-hidden${sectionVisible('columns') ? '' : ' hidden'}`}>
                     <button
                       onClick={() => toggleSection('columns')}
                       className="w-full px-4 py-3 flex items-center justify-between hover:bg-gray-50 transition-colors"
@@ -2263,7 +2339,7 @@ export function DataPreviewModal({
                   </div>
 
                   {/* Accordion Section: Filters */}
-                  <div id="section-filters" className="border border-gray-200 rounded-lg bg-white overflow-hidden">
+                  <div id="section-filters" className={`border border-gray-200 rounded-lg bg-white overflow-hidden${sectionVisible('filters') ? '' : ' hidden'}`}>
                     <button
                       onClick={() => toggleSection('filters')}
                       className="w-full px-4 py-3 flex items-center justify-between hover:bg-gray-50 transition-colors"
@@ -2363,7 +2439,7 @@ export function DataPreviewModal({
                   </div>
 
                   {/* Accordion Section: Row Operations */}
-                  <div id="section-rows" className="border border-gray-200 rounded-lg bg-white overflow-hidden">
+                  <div id="section-rows" className={`border border-gray-200 rounded-lg bg-white overflow-hidden${sectionVisible('rows') ? '' : ' hidden'}`}>
                     <button
                       onClick={() => toggleSection('rows')}
                       className="w-full px-4 py-3 flex items-center justify-between hover:bg-gray-50 transition-colors"
@@ -2437,15 +2513,16 @@ export function DataPreviewModal({
                       kind={kind}
                       steps={orderedSteps}
                       setSteps={setOrderedSteps}
-                      columns={Array.from(new Set([...(data?.columns ?? []), ...orderedSteps.map(createdColumn).filter((c): c is string => !!c)]))}
-                      rows={transformedData?.data ?? data?.data ?? []}
+                      columns={stepColumns}
+                      rows={stepRows}
                       expanded={expandedSections.has(kind)}
                       onToggle={() => toggleSection(kind)}
+                      hidden={!sectionVisible(kind)}
                     />
                   ))}
 
                   {/* Accordion Section: Sorting */}
-                  <div id="section-sorting" className="border border-gray-200 rounded-lg bg-white overflow-hidden">
+                  <div id="section-sorting" className={`border border-gray-200 rounded-lg bg-white overflow-hidden${sectionVisible('sorting') ? '' : ' hidden'}`}>
                     <button
                       onClick={() => toggleSection('sorting')}
                       className="w-full px-4 py-3 flex items-center justify-between hover:bg-gray-50 transition-colors"
@@ -2495,7 +2572,7 @@ export function DataPreviewModal({
                   </div>
 
                   {/* Accordion Section: Group & Aggregate */}
-                  <div id="section-aggregate" className="border border-gray-200 rounded-lg bg-white overflow-hidden">
+                  <div id="section-aggregate" className={`border border-gray-200 rounded-lg bg-white overflow-hidden${sectionVisible('aggregate') ? '' : ' hidden'}`}>
                     <button
                       onClick={() => toggleSection('aggregate')}
                       className="w-full px-4 py-3 flex items-center justify-between hover:bg-gray-50 transition-colors"
@@ -2634,7 +2711,7 @@ export function DataPreviewModal({
                   </div>
 
                   {/* Accordion Section: Calculated Columns */}
-                  <div id="section-calculated" className="border border-gray-200 rounded-lg bg-white overflow-hidden">
+                  <div id="section-calculated" className={`border border-gray-200 rounded-lg bg-white overflow-hidden${sectionVisible('calculated') ? '' : ' hidden'}`}>
                     <button
                       onClick={() => toggleSection('calculated')}
                       className="w-full px-4 py-3 flex items-center justify-between hover:bg-gray-50 transition-colors"
@@ -2720,7 +2797,7 @@ export function DataPreviewModal({
                   </div>
 
                   {/* Accordion Section: Replace */}
-                  <div id="section-replace" className="border border-gray-200 rounded-lg bg-white overflow-hidden">
+                  <div id="section-replace" className={`border border-gray-200 rounded-lg bg-white overflow-hidden${sectionVisible('replace') ? '' : ' hidden'}`}>
                     <button
                       onClick={() => toggleSection('replace')}
                       className="w-full px-4 py-3 flex items-center justify-between hover:bg-gray-50 transition-colors"
@@ -2790,7 +2867,7 @@ export function DataPreviewModal({
                   </div>
 
                   {/* Accordion Section: Split */}
-                  <div id="section-split" className="border border-gray-200 rounded-lg bg-white overflow-hidden">
+                  <div id="section-split" className={`border border-gray-200 rounded-lg bg-white overflow-hidden${sectionVisible('split') ? '' : ' hidden'}`}>
                     <button
                       onClick={() => toggleSection('split')}
                       className="w-full px-4 py-3 flex items-center justify-between hover:bg-gray-50 transition-colors"
@@ -2865,7 +2942,7 @@ export function DataPreviewModal({
                   </div>
 
                   {/* Accordion Section: Window / Ranking */}
-                  <div id="section-window" className="border border-gray-200 rounded-lg bg-white overflow-hidden">
+                  <div id="section-window" className={`border border-gray-200 rounded-lg bg-white overflow-hidden${sectionVisible('window') ? '' : ' hidden'}`}>
                     <button
                       onClick={() => toggleSection('window')}
                       className="w-full px-4 py-3 flex items-center justify-between hover:bg-gray-50 transition-colors"
@@ -2960,7 +3037,7 @@ export function DataPreviewModal({
                   </div>
 
                   {/* Accordion Section: Count Matching */}
-                  <div id="section-countMatch" className="border border-gray-200 rounded-lg bg-white overflow-hidden">
+                  <div id="section-countMatch" className={`border border-gray-200 rounded-lg bg-white overflow-hidden${sectionVisible('countMatch') ? '' : ' hidden'}`}>
                     <button
                       onClick={() => toggleSection('countMatch')}
                       className="w-full px-4 py-3 flex items-center justify-between hover:bg-gray-50 transition-colors"
@@ -3059,7 +3136,7 @@ export function DataPreviewModal({
                   </div>
 
                   {/* Accordion Section: Case-When */}
-                  <div id="section-caseWhen" className="border border-gray-200 rounded-lg bg-white overflow-hidden">
+                  <div id="section-caseWhen" className={`border border-gray-200 rounded-lg bg-white overflow-hidden${sectionVisible('caseWhen') ? '' : ' hidden'}`}>
                     <button
                       onClick={() => toggleSection('caseWhen')}
                       className="w-full px-4 py-3 flex items-center justify-between hover:bg-gray-50 transition-colors"
@@ -3182,7 +3259,7 @@ export function DataPreviewModal({
                   </div>
 
                   {/* Accordion Section: Concat Columns */}
-                  <div id="section-concat" className="border border-gray-200 rounded-lg bg-white overflow-hidden">
+                  <div id="section-concat" className={`border border-gray-200 rounded-lg bg-white overflow-hidden${sectionVisible('concat') ? '' : ' hidden'}`}>
                     <button
                       onClick={() => toggleSection('concat')}
                       className="w-full px-4 py-3 flex items-center justify-between hover:bg-gray-50 transition-colors"
@@ -3251,7 +3328,7 @@ export function DataPreviewModal({
                   </div>
 
                   {/* Accordion Section: Date Extract */}
-                  <div id="section-dateExtract" className="border border-gray-200 rounded-lg bg-white overflow-hidden">
+                  <div id="section-dateExtract" className={`border border-gray-200 rounded-lg bg-white overflow-hidden${sectionVisible('dateExtract') ? '' : ' hidden'}`}>
                     <button
                       onClick={() => toggleSection('dateExtract')}
                       className="w-full px-4 py-3 flex items-center justify-between hover:bg-gray-50 transition-colors"
@@ -3323,7 +3400,7 @@ export function DataPreviewModal({
                   </div>
 
                   {/* Accordion Section: Substring */}
-                  <div id="section-substring" className="border border-gray-200 rounded-lg bg-white overflow-hidden">
+                  <div id="section-substring" className={`border border-gray-200 rounded-lg bg-white overflow-hidden${sectionVisible('substring') ? '' : ' hidden'}`}>
                     <button
                       onClick={() => toggleSection('substring')}
                       className="w-full px-4 py-3 flex items-center justify-between hover:bg-gray-50 transition-colors"
@@ -3402,7 +3479,7 @@ export function DataPreviewModal({
                   </div>
 
                   {/* Accordion Section: Numeric Ops */}
-                  <div id="section-numeric" className="border border-gray-200 rounded-lg bg-white overflow-hidden">
+                  <div id="section-numeric" className={`border border-gray-200 rounded-lg bg-white overflow-hidden${sectionVisible('numeric') ? '' : ' hidden'}`}>
                     <button
                       onClick={() => toggleSection('numeric')}
                       className="w-full px-4 py-3 flex items-center justify-between hover:bg-gray-50 transition-colors"
@@ -3480,7 +3557,7 @@ export function DataPreviewModal({
                   </div>
 
                   {/* Accordion Section: Sample */}
-                  <div id="section-sample" className="border border-gray-200 rounded-lg bg-white overflow-hidden">
+                  <div id="section-sample" className={`border border-gray-200 rounded-lg bg-white overflow-hidden${sectionVisible('sample') ? '' : ' hidden'}`}>
                     <button
                       onClick={() => toggleSection('sample')}
                       className="w-full px-4 py-3 flex items-center justify-between hover:bg-gray-50 transition-colors"
@@ -3564,7 +3641,7 @@ export function DataPreviewModal({
                   </div>
 
                   {/* Accordion Section: Bin / Bucket */}
-                  <div id="section-bin" className="border border-gray-200 rounded-lg bg-white overflow-hidden">
+                  <div id="section-bin" className={`border border-gray-200 rounded-lg bg-white overflow-hidden${sectionVisible('bin') ? '' : ' hidden'}`}>
                     <button
                       onClick={() => toggleSection('bin')}
                       className="w-full px-4 py-3 flex items-center justify-between hover:bg-gray-50 transition-colors"
@@ -3639,7 +3716,7 @@ export function DataPreviewModal({
                   </div>
 
                   {/* Accordion Section: Dedupe with subset */}
-                  <div id="section-dedupeSubset" className="border border-gray-200 rounded-lg bg-white overflow-hidden">
+                  <div id="section-dedupeSubset" className={`border border-gray-200 rounded-lg bg-white overflow-hidden${sectionVisible('dedupeSubset') ? '' : ' hidden'}`}>
                     <button
                       onClick={() => toggleSection('dedupeSubset')}
                       className="w-full px-4 py-3 flex items-center justify-between hover:bg-gray-50 transition-colors"
@@ -3703,7 +3780,7 @@ export function DataPreviewModal({
                   </div>
 
                   {/* Accordion Section: Cumulative sum */}
-                  <div id="section-cumsum" className="border border-gray-200 rounded-lg bg-white overflow-hidden">
+                  <div id="section-cumsum" className={`border border-gray-200 rounded-lg bg-white overflow-hidden${sectionVisible('cumsum') ? '' : ' hidden'}`}>
                     <button
                       onClick={() => toggleSection('cumsum')}
                       className="w-full px-4 py-3 flex items-center justify-between hover:bg-gray-50 transition-colors"
@@ -3786,7 +3863,7 @@ export function DataPreviewModal({
                   </div>
 
                   {/* Accordion Section: Fill forward/backward */}
-                  <div id="section-fillDir" className="border border-gray-200 rounded-lg bg-white overflow-hidden">
+                  <div id="section-fillDir" className={`border border-gray-200 rounded-lg bg-white overflow-hidden${sectionVisible('fillDir') ? '' : ' hidden'}`}>
                     <button
                       onClick={() => toggleSection('fillDir')}
                       className="w-full px-4 py-3 flex items-center justify-between hover:bg-gray-50 transition-colors"
@@ -3871,7 +3948,7 @@ export function DataPreviewModal({
                   </div>
 
                   {/* Accordion Section: Advanced Reshaping */}
-                  <div id="section-reshape" className="border border-gray-200 rounded-lg bg-white overflow-hidden">
+                  <div id="section-reshape" className={`border border-gray-200 rounded-lg bg-white overflow-hidden${sectionVisible('reshape') ? '' : ' hidden'}`}>
                     <button
                       onClick={() => toggleSection('reshape')}
                       className="w-full px-4 py-3 flex items-center justify-between hover:bg-gray-50 transition-colors"
@@ -4212,7 +4289,7 @@ export function DataPreviewModal({
                 </div>
               )}
 
-              {mode === 'transform' && (
+              {mode === 'transform' && opsSidebarCollapsed && (
                 <SuggestionsStrip
                   suggestions={columnSuggestions}
                   onApply={applySuggestion}
@@ -4230,18 +4307,13 @@ export function DataPreviewModal({
                           {displayData.columns.map((col, idx) => (
                             <th
                               key={idx}
-                              className="px-4 py-3 text-left text-xs font-medium text-gray-700 uppercase tracking-wider"
+                              className="px-4 py-2.5 text-left align-top text-sm font-semibold text-gray-900 whitespace-nowrap"
                             >
                               <div className="flex items-start justify-between group">
-                                <div className="flex flex-col flex-1 min-w-0">
+                                <div className="flex flex-col flex-1 min-w-[6rem]">
                                   <span className="truncate">{col}</span>
-                                  {displayData.dtypes && displayData.dtypes[col] && (
-                                    <span className="text-[10px] text-gray-500 font-normal normal-case mt-1">
-                                      {displayData.dtypes[col]}
-                                    </span>
-                                  )}
                                   {displayData.data && (
-                                    <ColumnProfileStrip
+                                    <ColumnHeaderSummary
                                       rows={displayData.data}
                                       column={col}
                                       dtype={displayData.dtypes?.[col]}
@@ -4257,9 +4329,53 @@ export function DataPreviewModal({
                                     </DropdownMenu.Trigger>
                                     <DropdownMenu.Portal>
                                       <DropdownMenu.Content
-                                        className="min-w-[200px] bg-white rounded-lg shadow-lg border border-gray-200 p-1 z-[100]"
+                                        className="min-w-[220px] max-h-[var(--radix-dropdown-menu-content-available-height)] overflow-y-auto bg-white rounded-lg shadow-lg border border-gray-200 p-1 z-[100]"
                                         sideOffset={5}
+                                        collisionPadding={8}
                                       >
+                                        {/* Steps for this column first, chosen by what its values look like */}
+                                        {(() => {
+                                          const items = columnMenuSteps(col);
+                                          if (!items.length) return null;
+                                          return (
+                                            <>
+                                              <DropdownMenu.Label className="flex items-center gap-1.5 px-3 pt-1.5 pb-1 text-[11px] font-medium text-violet-700">
+                                                <Wand2 className="w-3.5 h-3.5" /> Suggested
+                                              </DropdownMenu.Label>
+                                              {items.slice(0, 4).map((it) => (
+                                                <DropdownMenu.Item
+                                                  key={it.label}
+                                                  className="flex items-center px-3 py-1.5 text-sm text-gray-800 rounded hover:bg-violet-50 cursor-pointer outline-none"
+                                                  onSelect={() => { it.run(); setOpenColumnMenu(null); }}
+                                                >
+                                                  {it.label}
+                                                </DropdownMenu.Item>
+                                              ))}
+                                              {items.length > 4 && (
+                                                <DropdownMenu.Sub>
+                                                  <DropdownMenu.SubTrigger className="flex items-center justify-between px-3 py-1.5 text-sm text-gray-600 rounded hover:bg-gray-100 cursor-pointer outline-none">
+                                                    More steps <ChevronRight className="w-3.5 h-3.5" />
+                                                  </DropdownMenu.SubTrigger>
+                                                  <DropdownMenu.Portal>
+                                                    <DropdownMenu.SubContent className="min-w-[200px] bg-white rounded-lg shadow-lg border border-gray-200 p-1 z-[100]" sideOffset={2}>
+                                                      {items.slice(4).map((it) => (
+                                                        <DropdownMenu.Item
+                                                          key={it.label}
+                                                          className="px-3 py-1.5 text-sm text-gray-700 rounded hover:bg-gray-100 cursor-pointer outline-none"
+                                                          onSelect={() => { it.run(); setOpenColumnMenu(null); }}
+                                                        >
+                                                          {it.label}
+                                                        </DropdownMenu.Item>
+                                                      ))}
+                                                    </DropdownMenu.SubContent>
+                                                  </DropdownMenu.Portal>
+                                                </DropdownMenu.Sub>
+                                              )}
+                                              <DropdownMenu.Separator className="h-px bg-gray-200 my-1" />
+                                            </>
+                                          );
+                                        })()}
+
                                         {/* Visibility */}
                                         <DropdownMenu.Item
                                           className="flex items-center px-3 py-2 text-sm text-gray-700 rounded hover:bg-gray-100 cursor-pointer outline-none"
@@ -4411,10 +4527,11 @@ export function DataPreviewModal({
                                           </DropdownMenu.Portal>
                                         </DropdownMenu.Sub>
 
-                                        {/* String Operations */}
+                                        {/* Text operations: not offered on number or date columns */}
+                                        {['string', 'null'].includes(computeProfile(displayData?.data ?? [], col, displayData?.dtypes?.[col]).kind) && (<>
                                         <DropdownMenu.Sub>
                                           <DropdownMenu.SubTrigger className="flex items-center px-3 py-2 text-sm text-gray-700 rounded hover:bg-gray-100 cursor-pointer outline-none">
-                                            <Columns3 className="w-4 h-4 mr-2" /> String Ops →
+                                            <Columns3 className="w-4 h-4 mr-2" /> Text →
                                           </DropdownMenu.SubTrigger>
                                           <DropdownMenu.Portal>
                                             <DropdownMenu.SubContent
@@ -4454,6 +4571,7 @@ export function DataPreviewModal({
                                             </DropdownMenu.SubContent>
                                           </DropdownMenu.Portal>
                                         </DropdownMenu.Sub>
+                                        </>)}
                                       </DropdownMenu.Content>
                                     </DropdownMenu.Portal>
                                   </DropdownMenu.Root>
