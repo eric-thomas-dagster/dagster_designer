@@ -97,7 +97,7 @@ export async function applyGeniePicks(
       }
       try {
         const { projectsApi } = await import('@/services/api');
-        await projectsApi.deleteComponentInstance(projectId, componentId);
+        await projectsApi.deleteComponentInstance(projectId, componentId, { refresh: false }); // one reload below covers all
         return { ok: true };
       } catch (e) {
         console.warn(`[applyGeniePicks] Failed to remove ${pick.asset_name}:`, e);
@@ -180,6 +180,7 @@ export async function applyGeniePicks(
   const results: PromiseSettledResult<Awaited<ReturnType<typeof processPick>>>[] = [];
   const addPicks = picks.filter((p) => (p.action || 'add') === 'add');
   for (const pick of picks.filter((p) => (p.action || 'add') !== 'add')) {
+    onProgress?.(`${pick.action === 'remove' ? 'Removing' : 'Changing'} ${pick.asset_name}…`);
     try { results.push({ status: 'fulfilled', value: await processPick(pick) }); }
     catch (reason) { results.push({ status: 'rejected', reason }); }
   }
@@ -269,6 +270,7 @@ export async function applyGeniePicks(
       .map((p) => (p.config?.asset_name as string) || p.asset_name)
       .filter(Boolean),
   );
+  onProgress?.('Checking that everything works together…');
   let updatedProject: any = null;
   const MAX_RETRIES = 4;
   const RETRY_DELAY_MS = 1500;

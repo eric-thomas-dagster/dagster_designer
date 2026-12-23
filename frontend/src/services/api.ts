@@ -320,9 +320,10 @@ export const projectsApi = {
   /** `cascade` (default on): also fix what else names the deleted asset -- a job/schedule/check over it is removed, a key is
    *  dropped from a list that names several -- so the project still loads. Without it a leftover reference stops the WHOLE
    *  project loading ("Selected keys must be a subset of existing executable asset keys"). */
-  deleteComponentInstance: async (projectId: string, componentId: string, opts?: { cascade?: boolean }) => {
+  /** `refresh: false` skips the project reload, for a caller removing several steps that reloads once at the end. */
+  deleteComponentInstance: async (projectId: string, componentId: string, opts?: { cascade?: boolean; refresh?: boolean }) => {
     const response = await api.delete<Project>(`/projects/${projectId}/component-instances/${componentId}`, {
-      params: { cascade: opts?.cascade ?? true },
+      params: { cascade: opts?.cascade ?? true, refresh: opts?.refresh ?? true },
     });
     return response.data;
   },

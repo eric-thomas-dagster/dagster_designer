@@ -4,6 +4,7 @@ import sys
 import json
 import re
 import asyncio
+import os
 import subprocess
 from ..core.console_isolation import isolated_console_kwargs
 from pathlib import Path
@@ -2272,8 +2273,19 @@ async def get_asset_references(project_id: str, component_id: str):
     }
 
 
+def _find_instance_dir(project_dir: Path, component_id: str) -> Path | None:
+    """The project's defs/<component_id> folder. Skips .venv and friends before descending: an rglob walked all of the
+    environment (thousands of folders, seconds per delete) and only then ignored it."""
+    skip = {'.venv', 'venv', 'node_modules', '.git', '__pycache__'}
+    for root, dirs, _files in os.walk(project_dir):
+        dirs[:] = [d for d in dirs if d not in skip]
+        if os.path.basename(root) == "defs" and (Path(root) / component_id).is_dir():
+            return Path(root) / component_id
+    return None
+
+
 @router.delete("/{project_id}/component-instances/{component_id}", response_model=Project)
-async def delete_component_instance(project_id: str, component_id: str, cascade: bool = False):
+async def delete_component_instance(project_id: str, component_id: str, cascade: bool = False, refresh: bool = True):
     """Delete a component instance (asset created from a component).
 
     This removes the component instance directory (/defs/{component_id}/)
@@ -2282,6 +2294,8 @@ async def delete_component_instance(project_id: str, component_id: str, cascade:
     Args:
         project_id: The project ID
         component_id: The component instance ID (asset name)
+        refresh: False skips reloading the project (~10 s) and only prunes the stored graph, for a caller removing
+            several steps that reloads once at the end.
     """
     from pathlib import Path
     import shutil
@@ -2307,12 +2321,7 @@ async def delete_component_instance(project_id: str, component_id: str, cascade:
     # whose defs.yaml was sitting right there on disk the whole time.
     # Search for the actual defs/<component_id> folder instead of guessing
     # its parent package name.
-    skip_parts = {'.venv', 'venv', 'node_modules', '.git', '__pycache__'}
-    component_instance_dir = None
-    for candidate in project_dir.rglob(f"defs/{component_id}"):
-        if candidate.is_dir() and not any(part in skip_parts for part in candidate.parts):
-            component_instance_dir = candidate
-            break
+    component_instance_dir = await asyncio.to_thread(_find_instance_dir, project_dir, component_id)
 
     # NOTE: don't 404 if the on-disk folder is missing. The `components`
     # list in the project JSON is the authoritative record of what
@@ -2393,10 +2402,12 @@ async def delete_component_instance(project_id: str, component_id: str, cascade:
         # that leaves the stored project out of sync. Fall back to pruning the deleted asset from the stored
         # graph; the next successful introspection reconciles the rest.
         try:
+            if not refresh:
+                raise RuntimeError("reload left to the caller")
             asset_nodes, asset_edges = await asset_introspection_service.get_assets_for_project_async(project, recalculate_layout=False)
             print(f"[Delete Component Instance] Got {len(asset_nodes)} nodes, {len(asset_edges)} edges from introspection")
         except Exception as intro_err:
-            print(f"[Delete Component Instance] Project doesn't load after the delete ({str(intro_err)[:200]}); pruning the stored graph instead", flush=True)
+            print(f"[Delete Component Instance] Not reloaded ({str(intro_err)[:200]}); pruning the stored graph instead", flush=True)
             gone = {n.id for n in project.graph.nodes
                     if n.node_kind == "asset" and (n.id == component_id or (n.data or {}).get("component_id") == component_id
                                                    or (n.data or {}).get("asset_key") == component_id)}
