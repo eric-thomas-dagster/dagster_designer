@@ -6,6 +6,7 @@ Storage: `~/.dagster-designer/config/promotion.json`.
 """
 
 import base64
+import subprocess
 
 import re
 
@@ -28,6 +29,8 @@ class SaveConfigBody(BaseModel):
     # Pass "__CLEAR__" to explicitly wipe the token.
     github_token: str = ""
     mappings: list[promotion_config.RepoMapping] = []
+    # Client ID for "Sign in with GitHub" (GitHub App or OAuth App). None keeps the saved one.
+    github_client_id: str | None = None
 
 
 class TestTokenBody(BaseModel):
@@ -77,17 +80,18 @@ async def get_config():
 @router.put("/config")
 async def save_config(body: SaveConfigBody):
     current = promotion_config.load()
-    if body.github_token == "__CLEAR__":
-        new_token = ""
-    elif body.github_token:
-        new_token = body.github_token
-    else:
-        # Empty string → preserve existing token (masked UI path).
-        new_token = current.github_token
-    updated = promotion_config.PromotionConfig(
-        github_token=new_token,
-        mappings=body.mappings,
-    )
+    # Keep the sign-in details (source, login, refresh token, client ID) unless the token itself changes.
+    updated = current.model_copy(update={"mappings": body.mappings})
+    if body.github_token == "__CLEAR__" or body.github_token:
+        updated = updated.model_copy(update={
+            "github_token": "" if body.github_token == "__CLEAR__" else body.github_token,
+            "github_token_source": "" if body.github_token == "__CLEAR__" else "pasted",
+            "github_login": "",
+            "github_refresh_token": "",
+            "github_token_expires_at": 0,
+        })
+    if body.github_client_id is not None:
+        updated = updated.model_copy(update={"github_client_id": body.github_client_id.strip()})
     try:
         promotion_config.save(updated)
     except Exception as e:
@@ -111,7 +115,7 @@ async def test_token(body: TestTokenBody):
 
     Uses the unsaved candidate token if provided, otherwise falls back to
     the saved one. Never persists anything."""
-    token = body.github_token or promotion_config.load().github_token
+    token = body.github_token or promotion_config.get_github_token()
     if not token:
         raise HTTPException(status_code=400, detail="No token to test (nothing provided and nothing saved).")
 
@@ -281,7 +285,7 @@ async def resolve_defs_subdir(body: ResolveDefsSubdirBody):
          that directory to the top of the list.
       2. Tree scoring: fall back to `**/defs/` search + heuristic
          scoring against the location name."""
-    tok = promotion_config.load().github_token
+    tok = promotion_config.get_github_token()
     if not tok:
         raise HTTPException(status_code=400, detail="Configure a GitHub token first (needed to read the target repo's tree).")
     if "/" not in body.owner_repo:
@@ -371,7 +375,7 @@ async def validate_defs_subdir(body: ValidateDefsSubdirBody):
     """Confirm that `defs_subdir` exists as a directory on the target
     branch. Called at save-time so users get an inline warning instead
     of a silent no-op after they promote."""
-    tok = promotion_config.load().github_token
+    tok = promotion_config.get_github_token()
     if not tok:
         return {"exists": None, "message": "No GitHub token — skipping path check."}
     if "/" not in body.owner_repo or not body.defs_subdir:
@@ -422,7 +426,7 @@ async def pr_status(body: PRStatusBody):
     or merged. Returns a `{draft_id → {state, merged, ...}}` map the
     Drafts panel uses to render live state — otherwise the "Open PR"
     button lies once the PR is closed on GitHub."""
-    tok = promotion_config.load().github_token
+    tok = promotion_config.get_github_token()
     if not tok:
         return {"statuses": {}, "message": "No GitHub token — skipping live check."}
 
@@ -476,3 +480,52 @@ async def pr_status(body: PRStatusBody):
                 }.get(effective, ""),
             }
     return {"statuses": out}
+
+
+# ---- Sign in with GitHub (no pasted token): device flow, or reuse the GitHub CLI's sign-in ----
+
+class DevicePollBody(BaseModel):
+    flow_id: str
+
+
+@router.get("/github/status")
+async def github_status():
+    from ..services import github_auth_service
+    return github_auth_service.status()
+
+
+@router.post("/github/device/start")
+async def github_device_start():
+    import asyncio
+    from ..services import github_auth_service
+    try:
+        return await asyncio.to_thread(github_auth_service.start_device_flow)
+    except (RuntimeError, httpx.HTTPError) as e:
+        raise HTTPException(status_code=400, detail=str(e))
+
+
+@router.post("/github/device/poll")
+async def github_device_poll(body: DevicePollBody):
+    import asyncio
+    from ..services import github_auth_service
+    try:
+        return await asyncio.to_thread(github_auth_service.poll_device_flow, body.flow_id)
+    except httpx.HTTPError as e:
+        return {"status": "error", "message": f"Couldn't reach GitHub: {e}"}
+
+
+@router.post("/github/gh-cli")
+async def github_gh_cli():
+    import asyncio
+    from ..services import github_auth_service
+    try:
+        return await asyncio.to_thread(github_auth_service.sign_in_with_gh_cli)
+    except (RuntimeError, httpx.HTTPError, subprocess.SubprocessError) as e:
+        raise HTTPException(status_code=400, detail=str(e))
+
+
+@router.post("/github/sign-out")
+async def github_sign_out():
+    from ..services import github_auth_service
+    github_auth_service.sign_out()
+    return {"ok": True}

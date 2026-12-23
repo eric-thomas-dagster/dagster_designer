@@ -6,6 +6,7 @@ import { notify, confirmDialog } from './Notifications';
 import { isTauri, getAppVersion, openExternalUrl, getProjectsDir, setProjectsDir, pickDirectory, secretSet, secretDelete, secretsAvailable } from '@/services/tauri';
 import { saveKeys, clearKey as clearKeyEverywhere, type KeyBody, type KeySaveDeps } from '@/lib/keySaving';
 import { useProjectStore } from '@/hooks/useProject';
+import { GitHubSignIn } from './GitHubSignIn';
 import { PromotionSettingsModal } from './PromotionSettingsModal';
 import { ClaudeCodeSettings } from './ClaudeCodeSettings';
 import { DetectedLocalModel } from './DetectedLocalModel';
@@ -736,16 +737,12 @@ function GitHubSection() {
         <h3 className="text-sm font-semibold text-gray-900">GitHub</h3>
       </div>
       <p className="text-xs text-gray-500 mb-2">
-        Token and repo mappings used for pushing local projects and promoting Dagster+ drafts to a PR.
+        Your GitHub account and repo mappings, used for pushing local projects and promoting Dagster+ drafts to a PR.
       </p>
-      <div className="flex items-center justify-between gap-2">
+      {!modalOpen && <GitHubSignIn onChange={refresh} />}
+      <div className="mt-2 flex items-center justify-between gap-2">
         <span className="text-xs text-gray-600">
-          {tokenPresent === null ? 'Loading…' : tokenPresent ? (
-            <span className="inline-flex items-center gap-1 text-emerald-700"><CheckCircle2 className="w-3.5 h-3.5" /> Token configured</span>
-          ) : (
-            <span className="text-amber-700">No token configured yet</span>
-          )}
-          {' · '}{mappingCount} repo mapping{mappingCount === 1 ? '' : 's'}
+          {tokenPresent === null ? 'Loading…' : `${mappingCount} repo mapping${mappingCount === 1 ? '' : 's'}`}
         </span>
         <button
           onClick={() => setModalOpen(true)}

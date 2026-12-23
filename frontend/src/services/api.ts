@@ -3701,18 +3701,38 @@ export interface RepoMapping {
 export interface PromotionConfig {
   github_token_preview: string;
   github_token_present: boolean;
+  /** "pasted" | "github_app" | "oauth_app" | "gh_cli" | "" */
+  github_token_source?: string;
+  github_login?: string;
+  github_client_id?: string;
   mappings: RepoMapping[];
   defaults: RepoMapping[];
 }
 
+export interface GitHubSignInStatus {
+  signed_in: boolean;
+  login: string;
+  source: string;
+  device_flow_available: boolean;
+  gh_cli_available: boolean;
+}
+
 export const promotionApi = {
+  // Sign in with GitHub instead of pasting a token: device flow (GitHub App or OAuth App), or the GitHub CLI.
+  githubStatus: async (): Promise<GitHubSignInStatus> => (await api.get('/promotion/github/status')).data,
+  githubDeviceStart: async (): Promise<{ flow_id: string; user_code: string; verification_uri: string; interval: number; expires_in: number }> =>
+    (await api.post('/promotion/github/device/start')).data,
+  githubDevicePoll: async (flowId: string): Promise<{ status: 'pending' | 'done' | 'expired' | 'denied' | 'error'; interval?: number; login?: string; source?: string; message?: string }> =>
+    (await api.post('/promotion/github/device/poll', { flow_id: flowId })).data,
+  githubUseCli: async (): Promise<{ status: 'done'; login: string; source: string }> => (await api.post('/promotion/github/gh-cli')).data,
+  githubSignOut: async (): Promise<void> => { await api.post('/promotion/github/sign-out'); },
   getConfig: async (): Promise<PromotionConfig> => {
     const r = await api.get('/promotion/config');
     return r.data as PromotionConfig;
   },
   // Pass `github_token: ""` to preserve the existing token, or
   // `"__CLEAR__"` to wipe it. Any other string replaces it.
-  saveConfig: async (body: { github_token: string; mappings: RepoMapping[] }): Promise<PromotionConfig> => {
+  saveConfig: async (body: { github_token: string; mappings: RepoMapping[]; github_client_id?: string }): Promise<PromotionConfig> => {
     const r = await api.put('/promotion/config', body);
     return r.data as PromotionConfig;
   },

@@ -1,6 +1,7 @@
 import { useEffect, useState } from 'react';
 import * as Dialog from '@radix-ui/react-dialog';
 import { X, Loader2, Trash2, Plus, KeyRound, GitBranch, CheckCircle2, AlertTriangle, Wand2, Search } from 'lucide-react';
+import { GitHubSignIn } from './GitHubSignIn';
 import { promotionApi, type PromotionConfig, type RepoMapping } from '@/services/api';
 import { notify } from './Notifications';
 
@@ -25,6 +26,7 @@ export function PromotionSettingsModal({ open, onOpenChange }: PromotionSettings
   const [loading, setLoading] = useState(false);
   const [saving, setSaving] = useState(false);
   const [tokenInput, setTokenInput] = useState('');
+  const [clientId, setClientId] = useState('');
   const [rows, setRows] = useState<RepoMapping[]>([]);
   const [testing, setTesting] = useState(false);
   const [testResult, setTestResult] = useState<Awaited<ReturnType<typeof promotionApi.testToken>> | null>(null);
@@ -95,6 +97,7 @@ export function PromotionSettingsModal({ open, onOpenChange }: PromotionSettings
         // so the user has something to edit rather than a blank slate.
         setRows(c.mappings.length > 0 ? c.mappings : c.defaults);
         setTokenInput('');
+        setClientId(c.github_client_id ?? '');
       })
       .catch(() => { /* leave form empty */ })
       .finally(() => { if (alive) setLoading(false); });
@@ -127,6 +130,7 @@ export function PromotionSettingsModal({ open, onOpenChange }: PromotionSettings
       const c = await promotionApi.saveConfig({
         github_token: tokenInput,
         mappings: clean,
+        github_client_id: clientId,
       });
       setConfig(c);
       setTokenInput('');
@@ -139,11 +143,7 @@ export function PromotionSettingsModal({ open, onOpenChange }: PromotionSettings
     }
   };
 
-  const handleClearToken = () => {
-    if (!confirm('Clear the saved GitHub token?')) return;
-    setTokenInput('__CLEAR__');
-    setTestResult(null);
-  };
+  // Clearing the saved token is Sign out in GitHubSignIn.
 
   // Test with the pasted token if present, otherwise the saved one.
   // Include current mapping repos so fine-grained PATs (empty scopes
@@ -183,9 +183,9 @@ export function PromotionSettingsModal({ open, onOpenChange }: PromotionSettings
           </div>
           <div className="px-5 py-4 space-y-6 overflow-auto">
             <Dialog.Description className="text-xs text-gray-500">
-              Configure the GitHub PAT + repo bindings Designer uses for git-backed flows:
+              Your GitHub account and the repo bindings Designer uses for git-backed flows:
               cloning the target repo to boot a <strong>local preview</strong> against a draft, and
-              opening a PR when you <strong>promote</strong> a draft. Same token, same mappings —
+              opening a PR when you <strong>promote</strong> a draft. Same account, same mappings —
               set once, both flows work.
               Settings persist in <code>~/.dagster-designer/config/promotion.json</code>.
             </Dialog.Description>
@@ -200,33 +200,19 @@ export function PromotionSettingsModal({ open, onOpenChange }: PromotionSettings
                 <section>
                   <div className="flex items-center gap-2 mb-2">
                     <KeyRound className="w-4 h-4 text-gray-700" />
-                    <h3 className="text-sm font-semibold text-gray-900">GitHub token</h3>
+                    <h3 className="text-sm font-semibold text-gray-900">GitHub account</h3>
                   </div>
                   <p className="text-xs text-gray-500 mb-2">
-                    Personal Access Token with <code>repo</code> scope. Create one at{' '}
-                    <a
-                      className="text-blue-600 hover:underline"
-                      href="https://github.com/settings/tokens?type=beta"
-                      target="_blank"
-                      rel="noreferrer"
-                    >
-                      github.com/settings/tokens
-                    </a>.
+                    Designer uses your GitHub account to open pull requests and to clone repos for local previews.
                   </p>
-                  {config?.github_token_present && !tokenInput && (
-                    <div className="text-xs mb-2 flex items-center gap-2">
-                      <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded bg-emerald-50 border border-emerald-200 text-emerald-800">
-                        ✓ token saved
-                      </span>
-                      <span className="text-gray-500 font-mono">{config.github_token_preview}</span>
-                      <button
-                        onClick={handleClearToken}
-                        className="ml-2 text-red-600 hover:underline"
-                      >
-                        clear
-                      </button>
-                    </div>
-                  )}
+                  <GitHubSignIn
+                    onChange={() => { setTokenInput(''); setTestResult(null); promotionApi.getConfig().then(setConfig).catch(() => {}); }}
+                    renderPasteField={() => (
+                      <div className="space-y-1">
+                        <p className="text-[11px] text-gray-500">
+                          A fine-grained token with Contents and Pull requests write access to your repos. Create one at{' '}
+                          <a className="text-blue-600 hover:underline" href="https://github.com/settings/personal-access-tokens/new" target="_blank" rel="noreferrer">github.com/settings/tokens</a>.
+                        </p>
                   <div className="flex items-stretch gap-2">
                     <input
                       type="password"
@@ -247,6 +233,21 @@ export function PromotionSettingsModal({ open, onOpenChange }: PromotionSettings
                       Test
                     </button>
                   </div>
+                      </div>
+                    )}
+                  />
+                  <details className="mt-2 text-[11px] text-gray-500">
+                    <summary className="cursor-pointer select-none">Sign-in app (advanced)</summary>
+                    <label className="mt-1.5 block">
+                      Client ID of the GitHub App (or OAuth App) used by Sign in with GitHub. Leave blank for Designer's own.
+                      <input
+                        value={clientId}
+                        onChange={(e) => setClientId(e.target.value)}
+                        placeholder="Iv23li…"
+                        className="mt-1 block w-64 px-2 py-1 font-mono text-xs border border-gray-300 rounded-md"
+                      />
+                    </label>
+                  </details>
                   {tokenInput === '__CLEAR__' && (
                     <p className="mt-1 text-[11px] text-red-700">Token will be cleared on save.</p>
                   )}
