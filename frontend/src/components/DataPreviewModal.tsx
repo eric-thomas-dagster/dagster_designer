@@ -1068,6 +1068,7 @@ export function DataPreviewModal({
                 txt.charAt(0).toUpperCase() + txt.substr(1).toLowerCase()
               );
               break;
+            case 'sentence': newRow[op.column] = val.charAt(0).toUpperCase() + val.slice(1).toLowerCase(); break;
             case 'trim': newRow[op.column] = val.trim(); break;
             case 'remove_punctuation':
               // Matches Python's str.translate(str.maketrans('', '',
@@ -4394,6 +4395,12 @@ export function DataPreviewModal({
                                                 onSelect={() => handleStringOperation(col, 'title')}
                                               >
                                                 Title Case
+                                              </DropdownMenu.Item>
+                                              <DropdownMenu.Item
+                                                className="px-3 py-2 text-sm text-gray-700 rounded hover:bg-gray-100 cursor-pointer outline-none"
+                                                onSelect={() => handleStringOperation(col, 'sentence')}
+                                              >
+                                                Sentence case
                                               </DropdownMenu.Item>
                                               <DropdownMenu.Item
                                                 className="px-3 py-2 text-sm text-gray-700 rounded hover:bg-gray-100 cursor-pointer outline-none"

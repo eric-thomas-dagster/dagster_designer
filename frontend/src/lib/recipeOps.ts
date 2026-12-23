@@ -132,10 +132,12 @@ function stringOpExpr(e: PipelineEngine, column: string, operation: string): str
   const s = strCol(e, column);
   const polars: Record<string, string> = {
     upper: `${s}.str.to_uppercase()`, lower: `${s}.str.to_lowercase()`, title: `${s}.str.to_titlecase()`,
+    sentence: `pl.concat_str([${s}.str.slice(0, 1).str.to_uppercase(), ${s}.str.slice(1).str.to_lowercase()])`,
     trim: `${s}.str.strip_chars()`, remove_punctuation: `${s}.str.replace_all(${py(PUNCTUATION)}, "")`,
   };
   const pandas: Record<string, string> = {
     upper: `${s}.str.upper()`, lower: `${s}.str.lower()`, title: `${s}.str.title()`,
+    sentence: `${s}.str[:1].str.upper() + ${s}.str[1:].str.lower()`,
     trim: `${s}.str.strip()`, remove_punctuation: `${s}.str.replace(${py(PUNCTUATION)}, "", regex=True)`,
   };
   return (e === 'polars' ? polars : pandas)[operation] ?? null;
@@ -461,6 +463,11 @@ export function warehouseSql(d: WarehouseDialect) {
       case 'upper': return `UPPER(${s})`;
       case 'lower': return `LOWER(${s})`;
       case 'trim': return `TRIM(${s})`;
+      // first character upper, the rest lower ("SAM MOORE" -> "Sam moore")
+      case 'sentence':
+        if (d === 'mssql') return `UPPER(LEFT(${s}, 1)) + LOWER(SUBSTRING(${s}, 2, LEN(${s})))`;
+        if (d === 'mysql') return `CONCAT(UPPER(SUBSTR(${s}, 1, 1)), LOWER(SUBSTR(${s}, 2)))`;
+        return `UPPER(SUBSTR(${s}, 1, 1)) || LOWER(SUBSTR(${s}, 2))`;
       case 'title': return ['postgres', 'snowflake', 'redshift', 'bigquery', 'databricks'].includes(d) ? `INITCAP(${s})` : null;
       case 'remove_punctuation':
         if (d === 'postgres' || d === 'duckdb') return `REGEXP_REPLACE(${s}, '[[:punct:]]', '', 'g')`;
@@ -718,8 +725,12 @@ export function recipeToWarehouseOps(s: RecipeState, dialect: WarehouseDialect):
 
 // ---------- existing ops: labels and editability ----------
 
+export const TEXT_CASE_LABELS: Record<string, string> = {
+  upper: 'UPPERCASE', lower: 'lowercase', title: 'Title Case', sentence: 'Sentence case',
+};
+
 const COMMON_OPS = ['filter', 'with_columns', 'select', 'drop', 'rename', 'group_by', 'sort', 'head', 'tail', 'head_per_group',
-  'limit', 'sample', 'unique', 'drop_nulls', 'fill_null', 'cast', 'sql', 'pivot', 'unpivot', 'rank', 'window_calculation'];
+  'limit', 'sample', 'text_case', 'unique', 'drop_nulls', 'fill_null', 'cast', 'sql', 'pivot', 'unpivot', 'rank', 'window_calculation'];
 /** Ops the editor can show a form for. Others (joins/unions/lookups across steps, route lanes, ops newer than this list)
  *  are shown read-only and saved back untouched. */
 export const EDITABLE_OPS: Record<PipelineEngine, Set<string>> = {
@@ -759,6 +770,7 @@ export function describeOp(op: PipelineOp): { label: string; detail?: string; ic
       detail: op.n != null ? `${op.n} rows` : `${Math.round(Number(op.fraction) * 100)}% of rows`, icon: 'play',
     };
     case 'tail': return { label: 'Last rows', detail: `${op.n} rows`, icon: 'play' };
+    case 'text_case': return { label: TEXT_CASE_LABELS[String(op.case)] ?? 'Change text case', detail: list(op.columns), icon: 'wand' };
     case 'unique': return { label: 'Drop duplicates', detail: op.subset ? `by ${list(op.subset)}${op.keep ? ` (keep ${op.keep})` : ''}` : undefined, icon: 'wand' };
     case 'drop_nulls': return { label: 'Drop rows with blanks', detail: op.subset ? `in ${list(op.subset)}` : undefined, icon: 'wand' };
     case 'fill_null': return { label: 'Fill blanks', detail: `with ${JSON.stringify(op.value ?? 0)}`, icon: 'wand' };
