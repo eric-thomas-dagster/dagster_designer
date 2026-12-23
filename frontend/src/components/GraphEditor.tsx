@@ -3419,7 +3419,7 @@ function GraphEditorInner({ onNodeSelect, onPrimitiveClick, onAddDataSource, onV
                   {primaryAssets.length} asset{primaryAssets.length === 1 ? '' : 's'}
                 </span>
               </div>
-              <table className="w-full text-sm">
+              <div className="overflow-x-auto"><table className="w-full text-sm">
                 {headerRow}
                 <tbody>
                   {(() => {
@@ -3456,7 +3456,7 @@ function GraphEditorInner({ onNodeSelect, onPrimitiveClick, onAddDataSource, onV
                     <tr><td colSpan={11} className="px-4 py-8 text-center text-xs text-gray-500 italic">No assets match the current filters.</td></tr>
                   )}
                 </tbody>
-              </table>
+              </table></div>
             </div>
 
             {connectionSources.map((src) => (
@@ -3693,10 +3693,10 @@ function ConnectionSection({
         </span>
       </button>
       {expanded && (
-        <table className="w-full text-sm">
+        <div className="overflow-x-auto"><table className="w-full text-sm">
           {headerRow}
           <tbody>{assets.map(renderRow)}</tbody>
-        </table>
+        </table></div>
       )}
     </div>
   );

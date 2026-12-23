@@ -165,11 +165,11 @@ export function SandboxStatusPill({ projectId, isDagsterPlus, status, onPromoted
     <div className="relative" ref={rootRef}>
       <button
         onClick={() => setOpen((v) => !v)}
-        className={`inline-flex items-center gap-1.5 px-2 py-0.5 rounded-full text-[11px] font-medium border ${tone}`}
-        title="Designer sandbox — a laptop-hosted Dagster subprocess for safely authoring components"
+        className={`inline-flex whitespace-nowrap items-center gap-1.5 px-2 py-0.5 rounded-full text-[11px] font-medium border ${tone}`}
+        title={`Designer sandbox: ${label}. A laptop-hosted Dagster subprocess for safely authoring components`}
       >
         {icon}
-        <span>Sandbox: {label}</span>
+        <span>Sandbox<span className="hidden 2xl:inline">: {label}</span></span>
         <ChevronDown className="w-3 h-3 opacity-60" />
       </button>
       {open && (

@@ -202,6 +202,10 @@ def _install(state: DesignerLocState) -> None:
     _log(state, "install complete")
 
 
+# How long a cold `dg dev` boot may take before the sandbox is reported as failed.
+READY_TIMEOUT_S = 240
+
+
 def _start_process(state: DesignerLocState) -> None:
     """Boot `dg dev` and wait for it to report ready."""
     state.status = "starting"
@@ -214,6 +218,8 @@ def _start_process(state: DesignerLocState) -> None:
     proc = subprocess.Popen(
         [str(dg), "dev", "--port", str(port), "--host", "127.0.0.1"],
         cwd=str(state.dir()),
+        # The sandbox's own venv (not this backend's) and UTF-8 output, like every other project tool.
+        env=project_subprocess_env(state.dir()),
         stdout=subprocess.PIPE,
         stderr=subprocess.STDOUT,
         text=True, encoding="utf-8", errors="replace",
@@ -224,43 +230,21 @@ def _start_process(state: DesignerLocState) -> None:
     state.pid = proc.pid
     state.port = port
 
-    stdout = proc.stdout
-    assert stdout is not None
-    # Look for the "Serving" line — dg dev prints it once ready.
+    # Read the log in the background and treat the webserver accepting connections as "ready". A cold first boot on
+    # Windows spends close to a minute just starting the daemons, so the old 60s wait on the "Serving" line timed out
+    # on sandboxes that were about to come up.
+    _drain_stdout_in_background(state)
     started = time.time()
-    while time.time() - started < 60:
-        line = stdout.readline()
-        if not line:
-            if proc.poll() is not None:
-                raise RuntimeError(f"dg dev exited early (code {proc.returncode})")
-            time.sleep(0.1)
-            continue
-        _log(state, line.rstrip())
-        if "Serving" in line or "dagster-webserver" in line.lower():
-            # The log line prints before the webserver actually accepts
-            # connections — a GraphQL call fired immediately after this
-            # (e.g. AddComponentModal's post-install type lookup) can hit
-            # a bare ConnectError. Poll the real port instead of trusting
-            # the log line alone.
-            _wait_for_port(state.port, timeout=15)
-            state.status = "ready"
-            _drain_stdout_in_background(state)
-            return
-    raise RuntimeError("dg dev did not report ready within 60s")
-
-
-def _wait_for_port(port: int, timeout: float = 15) -> None:
-    """Block (caller must be off the event loop) until something is
-    actually accepting TCP connections on `port`, or the timeout elapses.
-    Best-effort — a timeout here isn't fatal, the caller proceeds anyway
-    and a real failure just surfaces on the next request."""
-    deadline = time.time() + timeout
-    while time.time() < deadline:
+    while time.time() - started < READY_TIMEOUT_S:
+        if proc.poll() is not None:
+            raise RuntimeError(f"dg dev exited early (code {proc.returncode})")
         try:
             with socket.create_connection(("127.0.0.1", port), timeout=0.5):
+                state.status = "ready"
                 return
         except OSError:
-            time.sleep(0.2)
+            time.sleep(0.5)
+    raise RuntimeError(f"dg dev did not start serving within {READY_TIMEOUT_S}s")
 
 
 def _drain_stdout_in_background(state: DesignerLocState) -> None:
