@@ -31,6 +31,10 @@ TIMEOUT_SECONDS = 300.0
 # A plan takes a handful of turns (look at the project, search, read a few schemas, answer). Without a cap a planner that
 # keeps failing a lookup loops until the timeout, and every turn re-reads the whole conversation.
 MAX_TURNS = 20
+# How long Claude thinks before answering. The facts a plan needs are in the prompt, and at the CLI's default effort a
+# three-step cleanup spent over a minute thinking. DESIGNER_PLANNER_EFFORT overrides it.
+EFFORT_ENV = "DESIGNER_PLANNER_EFFORT"
+DEFAULT_EFFORT = "low"
 CLI_PACKAGE = "dagster-community-components-cli"
 CLI_NAME = "dagster-component"
 
@@ -118,17 +122,18 @@ The request message already contains a project overview and a list of likely com
 The dagster-component CLI (you know its flags, do NOT run --help):
 - dagster-component search "<terms>" --json --limit 8     (short keyword queries, vendor or capability words)
 - dagster-component info <id>
-- dagster-component schema <id> --format json              (the real field names; run it for EVERY component you pick)
+- dagster-component schema <id> --format json              (the real field names, for a component NOT in COMPONENT FIELDS)
+The request message has COMPONENT FIELDS (real schemas) and CURRENT SETTINGS (what existing steps are set to). When they cover the request, return the plan right away without running any command. The person is waiting: look up only what is missing.
 Run independent commands in the same turn (several `schema` calls at once). Bash only runs dagster-component commands: no pipes, no echo, no python. Use Read, Glob and Grep for files.
 
 How to plan:
-- Every component id and every config field must come from the CLI output. Never invent one.
+- Every component id and every config field must come from the message or the CLI output. Never invent one.
 - Prefer ONE whole-pipeline component for multi-step work (polars_pipeline / pandas_pipeline for 3+ DataFrame steps, warehouse_pipeline for steps that stay inside the warehouse, pyspark_pipeline for huge data, ml_pipeline for training and evaluation, agentic_pipeline for LLM/agent reasoning, context_engineering_pipeline plus rag_pipeline for knowledge bases). Use a dedicated component for one or two simple steps.
 - Use the real asset names as upstream_asset_names, and only columns that really exist.
 - Credentials are never typed into config: use an environment-variable NAME field and leave the value to the person.
 - The request includes a DATA PROFILE (real column types, ranges and values) and CONFIRMED FACTS from the person. Treat both as true: never list them as assumptions.
 - Anything the request needs that neither the project nor the profile answers (a definition, a missing column, a threshold) goes in `assumptions` with needs_confirmation=true, in plain words. Use needs_confirmation=false only for minor FYIs. Keep the list short: fewer than 6.
-- Ask a clarifying_question ONLY when a required value truly cannot be assumed (for example which database to write to). A plan must not add incomplete assets: leave `picks` empty rather than guess a missing connection, and give 2-4 short `options` when you can.
+- Ask a clarifying_question ONLY when a required value truly cannot be assumed (for example which database to write to). A plan must not add incomplete assets: leave out a step whose required field you don't know (keep the steps that are complete) and ask for that value, and give 2-4 short `options` when you can.
 - Also ask (picks empty, 2-4 `options` drawn from this project) when the GOAL itself is unclear, such as "make it better", "fix it" or "do something with my data": never invent work the person didn't ask for.
 - A request that isn't about building or changing a data pipeline (the weather, a joke, nonsense): picks empty, no question, and one plain `assumptions` line saying what you can help with here.
 - Write `summary` for someone who has never used Dagster or Python: one or two sentences saying what the pipeline does with their data, in order, any schedule first (e.g. "Every day at 7:00: read sales.csv, total revenue by region, save summary.csv"). No component ids, asset keys or config field names.
@@ -193,7 +198,8 @@ def _describe_assets(existing: list[dict[str, Any]]) -> str:
     lines = []
     for a in existing[:80]:
         cols = a.get("columns") or []
-        extra = f" columns: {', '.join(map(str, cols[:25]))}" if cols else ""
+        types = a.get("dtypes") or {}
+        extra = f" columns: {', '.join(f'{c} {types[c]}' if types.get(c) else str(c) for c in cols[:25])}" if cols else ""
         lines.append(f"- {a.get('name')} ({a.get('component_type') or 'asset'}){extra}")
     return "\n".join(lines) or "(none yet)"
 
@@ -228,11 +234,17 @@ def project_overview(project_dir: Path | None, max_lines: int = 90) -> str:
     return "\n".join(lines) or "(empty)"
 
 
-def candidate_lines(task: str, components: list[dict[str, Any]], limit: int = 10) -> str:
-    """Likely components from a quick local keyword search, plus the whole-pipeline family, to start from (not a limit)."""
-    from . import genie_scout
+def candidate_ids(task: str, components: list[dict[str, Any]], existing: list[dict[str, Any]] | None = None, limit: int = 10) -> list[str]:
+    from . import genie_scout, planner_prompt_facts
 
-    picked = genie_scout.search_components(components, task, limit=limit)
+    return [c["id"] for c in genie_scout.search_components(components, planner_prompt_facts.search_text(task, existing), limit=limit)]
+
+
+def candidate_lines(task: str, components: list[dict[str, Any]], limit: int = 10, existing: list[dict[str, Any]] | None = None) -> str:
+    """Likely components from a quick local keyword search, plus the whole-pipeline family, to start from (not a limit)."""
+    from . import genie_scout, planner_prompt_facts
+
+    picked = genie_scout.search_components(components, planner_prompt_facts.search_text(task, existing), limit=limit)
     by_id = {c["id"]: c for c in components if c.get("id")}
     for cid in ("polars_pipeline", "pandas_pipeline", "warehouse_pipeline", "ml_pipeline", "agentic_pipeline"):
         if cid in by_id and cid not in {c["id"] for c in picked}:
@@ -257,6 +269,19 @@ def scoped_pool(components: list[dict[str, Any]], scope: str | None) -> tuple[li
         + "\n\n"
     )
     return pool, note
+
+
+async def _prompt_facts(task: str, components: list[dict[str, Any]], existing: list[dict[str, Any]] | None, project_dir: Path | None, project_id: str | None) -> str:
+    """Schemas and current settings for the prompt; "" on any failure (the planner can still look them up itself)."""
+    from . import planner_prompt_facts
+
+    by_id = {c["id"]: c for c in components}
+    try:
+        block = await planner_prompt_facts.facts_block(candidate_ids(task, components, existing), by_id, set(by_id), project_dir, project_id)
+    except Exception as e:  # noqa: BLE001
+        print(f"[planner] prompt facts skipped: {e}")
+        return ""
+    return f"\n\n{block}" if block else ""
 
 
 def _skill_extra() -> str:
@@ -393,6 +418,9 @@ def _command(claude: str, task: str, existing_assets: list[dict[str, Any]], hist
         "--disallowedTools", "Skill", "Bash(dagster-component add:*)", "Bash(dagster-component update:*)",
         "Bash(dagster-component remove:*)", "Bash(dagster-component init:*)", "Bash(dagster-component sync-deps:*)",
     ]
+    effort = os.getenv(EFFORT_ENV, DEFAULT_EFFORT).strip().lower()
+    if effort in {"low", "medium", "high"}:
+        cmd += ["--effort", effort]
     if stream:
         cmd.append("--verbose")  # stream-json needs it
     chosen = model.split(":", 1)[1] if model and ":" in model else None
@@ -469,14 +497,32 @@ def _has_plan(result: dict[str, Any] | None) -> bool:
         return False
 
 
+def _prompt_to_stdin(cmd: list[str]) -> tuple[list[str], bytes]:
+    """`claude -p <prompt> ...` as (argv without the prompt, prompt bytes for stdin). Windows caps a command line at 32k
+    characters, so a prompt carrying schemas and a data profile can't be an argument."""
+    i = cmd.index("-p") + 1
+    return cmd[:i] + cmd[i + 1:], cmd[i].encode("utf-8")
+
+
+async def _send_prompt(proc: Any, prompt: bytes) -> None:
+    try:
+        proc.stdin.write(prompt)
+        await proc.stdin.drain()
+        proc.stdin.close()
+    except (BrokenPipeError, ConnectionResetError):  # it exited early; its own error is reported from its output
+        pass
+
+
 async def _stream_run(cmd: list[str], cwd: str, deadline: float, out: dict[str, Any]):
     """Run one Claude Code process, yielding status events; the final result event is left in out["result"]."""
+    argv, prompt = _prompt_to_stdin(cmd)
     proc = await asyncio.create_subprocess_exec(
-        *cmd, cwd=cwd, stdout=asyncio.subprocess.PIPE, stderr=asyncio.subprocess.PIPE, stdin=asyncio.subprocess.DEVNULL,
+        *argv, cwd=cwd, stdout=asyncio.subprocess.PIPE, stderr=asyncio.subprocess.PIPE, stdin=asyncio.subprocess.PIPE,
         env=planner_env(), limit=16 * 1024 * 1024,  # one stream-json line can hold a whole file read
     )
     too_slow = "Claude Code took too long (over 5 minutes). Try a narrower request, or pick another model."
     try:
+        await _send_prompt(proc, prompt)
         while True:
             remaining = deadline - asyncio.get_event_loop().time()
             if remaining <= 0:
@@ -531,9 +577,9 @@ async def plan_stream(
     components, scope_note = scoped_pool(components, scope)
     cwd = str(project_dir) if project_dir and project_dir.is_dir() else tempfile.gettempdir()
     overview = project_overview(project_dir)
-    candidates = candidate_lines(task, components)
+    candidates = candidate_lines(task, components, existing=existing_assets)
     yield {"type": "status", "text": "Looking at your data…"}
-    extra = scope_note + timezone_note(timezone) + await project_context.gather_context(task, project_dir, project_id, existing_assets) + _skill_extra()
+    extra = scope_note + timezone_note(timezone) + await project_context.gather_context(task, project_dir, project_id, existing_assets) + await _prompt_facts(task, components, existing_assets, project_dir, project_id) + _skill_extra()
     deadline = asyncio.get_event_loop().time() + TIMEOUT_SECONDS
 
     out: dict[str, Any] = {}
@@ -574,16 +620,17 @@ async def plan(
     comps_for_prompt, scope_note = scoped_pool(comps_for_prompt, scope)
     cmd = _command(
         claude, task, existing_assets or [], history, model, stream=False,
-        overview=project_overview(project_dir), candidates=candidate_lines(task, comps_for_prompt),
-        extra=scope_note + timezone_note(timezone) + await project_context.gather_context(task, project_dir, project_id, existing_assets) + _skill_extra(),
+        overview=project_overview(project_dir), candidates=candidate_lines(task, comps_for_prompt, existing=existing_assets),
+        extra=scope_note + timezone_note(timezone) + await project_context.gather_context(task, project_dir, project_id, existing_assets) + await _prompt_facts(task, comps_for_prompt, existing_assets, project_dir, project_id) + _skill_extra(),
     )
     cwd = str(project_dir) if project_dir and project_dir.is_dir() else tempfile.gettempdir()
+    argv, prompt = _prompt_to_stdin(cmd)
     proc = await asyncio.create_subprocess_exec(
-        *cmd, cwd=cwd, stdout=asyncio.subprocess.PIPE, stderr=asyncio.subprocess.PIPE, stdin=asyncio.subprocess.DEVNULL,
+        *argv, cwd=cwd, stdout=asyncio.subprocess.PIPE, stderr=asyncio.subprocess.PIPE, stdin=asyncio.subprocess.PIPE,
         env=planner_env(),
     )
     try:
-        stdout, stderr = await asyncio.wait_for(proc.communicate(), timeout=TIMEOUT_SECONDS)
+        stdout, stderr = await asyncio.wait_for(proc.communicate(prompt), timeout=TIMEOUT_SECONDS)
     except asyncio.TimeoutError:
         proc.kill()
         raise GenieError("Claude Code took too long (over 5 minutes). Try a narrower request, or pick another model.")

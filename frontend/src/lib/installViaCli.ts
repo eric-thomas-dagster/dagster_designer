@@ -95,7 +95,40 @@ export interface BatchInstallResponse {
  * definitions load. Same pinned-library handling as installViaCli: on a 409 `component_requires_package_upgrade`, ask
  * and retry with `upgrade_package: true`. Throws with a readable message on any other HTTP error.
  */
-export async function installBatch(projectId: string, items: BatchInstallItem[]): Promise<BatchInstallResponse> {
+export async function installBatch(
+  projectId: string,
+  items: BatchInstallItem[],
+  onProgress?: (message: string) => void,
+): Promise<BatchInstallResponse> {
+  const stop = onProgress ? watchInstallProgress(projectId, onProgress) : undefined;
+  try {
+    return await sendInstallBatch(projectId, items);
+  } finally {
+    stop?.();
+  }
+}
+
+/** Poll what the running install is doing ("Installing prerequisites: polars…"). Returns a stop function. */
+function watchInstallProgress(projectId: string, onProgress: (message: string) => void): () => void {
+  let stopped = false;
+  let last = '';
+  const tick = async () => {
+    try {
+      const res = await fetch(`${API_BASE}/templates/install-progress/${projectId}`);
+      const message = res.ok ? (await res.json())?.message : null;
+      if (!stopped && message && message !== last) onProgress((last = message));
+    } catch {
+      /* progress is a nicety; the install itself reports errors */
+    }
+  };
+  const timer = setInterval(tick, 1000);
+  return () => {
+    stopped = true;
+    clearInterval(timer);
+  };
+}
+
+async function sendInstallBatch(projectId: string, items: BatchInstallItem[]): Promise<BatchInstallResponse> {
   const url = `${API_BASE}/templates/install-batch`;
   const send = (extra: Record<string, unknown> = {}) =>
     fetch(url, {

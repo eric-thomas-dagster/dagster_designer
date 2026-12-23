@@ -14,6 +14,7 @@ from __future__ import annotations
 
 import asyncio
 import json
+import os
 import re
 import sqlite3
 import sys
@@ -82,14 +83,12 @@ print(json.dumps(out))
 
 
 def find_duckdb_files(project_dir: Path, limit: int = 3) -> list[Path]:
+    # Prune before descending: an rglob walked all of .venv (~9,500 folders, 5-40 s) and then threw those results away.
     found: list[Path] = []
-    for p in sorted(project_dir.rglob("*.duckdb")):
-        if any(part in _SKIP for part in p.relative_to(project_dir).parts):
-            continue
-        found.append(p)
-        if len(found) >= limit:
-            break
-    return found
+    for root, dirs, files in os.walk(project_dir):
+        dirs[:] = [d for d in dirs if d not in _SKIP]
+        found += [Path(root) / f for f in files if f.endswith(".duckdb")]
+    return sorted(found)[:limit]
 
 
 def format_profile(tables: list[dict[str, Any]], limit: int = PROFILE_CHARS) -> str:
@@ -115,7 +114,7 @@ async def data_profile(project_dir: Path | None) -> str:
     """The profile text for the project's DuckDB files, or "" when there is none or it can't be read."""
     if not project_dir or not project_dir.is_dir():
         return ""
-    files = find_duckdb_files(project_dir)
+    files = await asyncio.to_thread(find_duckdb_files, project_dir)
     py = venv_bin_path(project_dir / ".venv", "python")
     if not files or not py.exists():
         return ""
