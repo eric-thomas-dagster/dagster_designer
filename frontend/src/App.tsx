@@ -1800,15 +1800,16 @@ function App() {
       {/* Right side: header + content + status strip */}
       <div className="flex-1 flex flex-col overflow-hidden bg-background">
         <header
-          className={`h-14 flex-shrink-0 bg-white border-b border-gray-200 px-5 flex items-center justify-between ${isTauri ? 'titlebar-drag-region' : ''}`}
+          className={`h-14 flex-shrink-0 bg-white border-b border-gray-200 px-5 flex items-center justify-between gap-4 ${isTauri ? 'titlebar-drag-region' : ''}`}
           {...(isTauri ? { 'data-tauri-drag-region': true } : {})}
         >
           <div className="flex items-center gap-3 min-w-0">
             {currentProject ? (
               <>
-                <span className="text-sm font-semibold text-gray-900 truncate">{currentProject.name}</span>
-                <span className="text-xs text-gray-400">/</span>
-                <span className="text-sm text-gray-600">
+                <span className="text-sm font-semibold text-gray-900 truncate min-w-[5rem]" title={currentProject.name}>{currentProject.name}</span>
+                {/* A Dagster+ project's header carries more pills: below 2xl its breadcrumb gives way (the sidebar shows the tab anyway). */}
+                <span className={`text-xs text-gray-400 ${(currentProject as any)?.is_dagster_plus ? 'hidden 2xl:inline' : ''}`}>/</span>
+                <span className={`text-sm text-gray-600 ${(currentProject as any)?.is_dagster_plus ? 'hidden 2xl:inline' : ''}`}>
                   {(() => {
                     const tabLabel = visibleNavItems.find((n) => n.value === activeMainTab)?.label ?? navItems.find((n) => n.value === activeMainTab)?.label ?? activeMainTab;
                     // The graph is where the word asset first shows up, so it gets the plain-words explanation.
@@ -1950,10 +1951,12 @@ function App() {
                 <DropdownMenu.Trigger asChild>
                   <button
                     disabled={dagsterUILoading}
+                    aria-label="Dagster UI"
+                    title="Dagster UI"
                     className="flex items-center gap-2 px-3.5 py-1.5 bg-primary text-primary-foreground text-sm font-medium rounded-md hover:bg-accent disabled:opacity-50 disabled:cursor-not-allowed transition-colors whitespace-nowrap"
                   >
                     <ExternalLink className="w-4 h-4" />
-                    <span>{dagsterUILoading ? 'Starting…' : 'Dagster UI'}</span>
+                    <span className={(currentProject as any)?.is_dagster_plus ? 'hidden 2xl:inline' : ''}>{dagsterUILoading ? 'Starting…' : 'Dagster UI'}</span>
                     <ChevronDown className="w-3.5 h-3.5" />
                   </button>
                 </DropdownMenu.Trigger>

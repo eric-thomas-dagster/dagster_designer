@@ -88,7 +88,7 @@ export function LazyCatalog({
           {loading && <Loader2 className="w-4 h-4 animate-spin text-gray-400" />}
         </div>
         {error && <div className="px-4 py-2 text-xs text-rose-700 bg-rose-50 border-b border-rose-100">{error}</div>}
-        <table className="w-full text-sm">
+        <div className="overflow-x-auto"><table className="w-full text-sm">
           <thead>
             <tr className="border-b border-gray-100 text-left">
               <th className="px-4 py-2 text-xs font-medium text-gray-700 uppercase tracking-wider">Asset key</th>
@@ -128,7 +128,7 @@ export function LazyCatalog({
               <tr><td colSpan={5} className="px-4 py-8 text-center text-xs text-gray-500 italic">No assets match.</td></tr>
             )}
           </tbody>
-        </table>
+        </table></div>
         {rows.length < total && (
           <div className="px-4 py-3 text-center text-xs text-gray-600 bg-gray-50 border-t border-gray-100">
             Showing {rows.length.toLocaleString()} of {total.toLocaleString()} ·{' '}

@@ -750,10 +750,12 @@ export function ProjectManager() {
         <div className="relative">
           <button
             onClick={() => setShowProjectMenu(!showProjectMenu)}
-            className="flex items-center space-x-1 px-3 py-1.5 text-sm bg-white border border-gray-300 text-gray-700 rounded-md hover:bg-gray-50"
+            aria-label="Project"
+            title="Project"
+            className="flex items-center space-x-1 px-3 py-1.5 text-sm bg-white border border-gray-300 text-gray-700 rounded-md hover:bg-gray-50 whitespace-nowrap"
           >
             <FolderOpen className="w-4 h-4" />
-            <span>Project</span>
+            <span className={(currentProject as any)?.is_dagster_plus ? 'hidden 2xl:inline' : ''}>Project</span>
             <ChevronDown className="w-3 h-3" />
           </button>
 
@@ -878,10 +880,12 @@ export function ProjectManager() {
                 }
                 setShowActionsMenu(!showActionsMenu);
               }}
-              className="flex items-center space-x-1 px-3 py-1.5 text-sm bg-white border border-gray-300 text-gray-700 rounded-md hover:bg-gray-50"
+              aria-label="Actions"
+              title="Actions"
+              className="flex items-center space-x-1 px-3 py-1.5 text-sm bg-white border border-gray-300 text-gray-700 rounded-md hover:bg-gray-50 whitespace-nowrap"
             >
               <MoreVertical className="w-4 h-4" />
-              <span>Actions</span>
+              <span className={(currentProject as any)?.is_dagster_plus ? 'hidden 2xl:inline' : ''}>Actions</span>
               <ChevronDown className="w-3 h-3" />
             </button>
 
