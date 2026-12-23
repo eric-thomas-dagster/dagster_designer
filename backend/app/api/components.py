@@ -242,7 +242,7 @@ async def _introspect_component_class(project, component_type: str, env: dict, w
             cwd=str(Path(__file__).resolve().parent.parent.parent),
             env=run_env,
             capture_output=True,
-            text=True,
+            text=True, encoding="utf-8", errors="replace",
             timeout=30,
         )
         last_line = (result.stdout.strip().splitlines() or [""])[-1]
@@ -304,7 +304,7 @@ async def _get_component_schema_via_dg(project, component_type: str) -> "Compone
             cwd=str(work_dir),
             env=env,
             capture_output=True,
-            text=True,
+            text=True, encoding="utf-8", errors="replace",
             timeout=30,
         )
     except (subprocess.TimeoutExpired, OSError):
@@ -436,7 +436,7 @@ async def list_project_custom_components(project_id: str):
                 cwd=str(work_dir),
                 env=env,
                 capture_output=True,
-                text=True,
+                text=True, encoding="utf-8", errors="replace",
                 timeout=30,
             )
         except (subprocess.TimeoutExpired, OSError):

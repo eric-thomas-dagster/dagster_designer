@@ -72,7 +72,7 @@ def run_serverless_deploy(
         cmd,
         cwd=str(project_dir),
         capture_output=True,
-        text=True,
+        text=True, encoding="utf-8", errors="replace",
         timeout=900,
     )
     tail = (result.stdout or "").splitlines()[-30:] + (result.stderr or "").splitlines()[-10:]

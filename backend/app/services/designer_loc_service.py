@@ -173,7 +173,7 @@ def _scaffold(state: DesignerLocState) -> None:
         [find_uv_binary("uvx"), "create-dagster", "project", str(state.dir()), "--no-uv-sync"],
         input="y\ny\ny\ny\n",
         capture_output=True,
-        text=True,
+        text=True, encoding="utf-8", errors="replace",
         timeout=180,
     )
     if result.returncode != 0:
@@ -193,7 +193,7 @@ def _install(state: DesignerLocState) -> None:
         [find_uv_binary("uv"), "sync"],
         cwd=str(state.dir()),
         capture_output=True,
-        text=True,
+        text=True, encoding="utf-8", errors="replace",
         timeout=300,
     )
     if result.returncode != 0:
@@ -216,7 +216,7 @@ def _start_process(state: DesignerLocState) -> None:
         cwd=str(state.dir()),
         stdout=subprocess.PIPE,
         stderr=subprocess.STDOUT,
-        text=True,
+        text=True, encoding="utf-8", errors="replace",
         bufsize=1,
         **isolated_console_kwargs(new_process_group=True),
     )
@@ -412,7 +412,7 @@ def _run_dagster_component_add(state: DesignerLocState, component_id: str) -> tu
         # (this was the 400 "No such file or directory: 'uv'" on Add data).
         env=env_with_bundled_uv_on_path(project_subprocess_env(state.dir())),
         capture_output=True,
-        text=True,
+        text=True, encoding="utf-8", errors="replace",
         timeout=300,
     )
     if result.returncode != 0:
@@ -476,7 +476,7 @@ def _install_template_requirements(state: DesignerLocState, req_path: Path) -> N
         cwd=str(state.dir()),
         env=project_subprocess_env(state.dir()),
         capture_output=True,
-        text=True,
+        text=True, encoding="utf-8", errors="replace",
         timeout=300,
     )
     if add_result.returncode != 0:
@@ -616,7 +616,7 @@ async def scaffold_component(
                     cwd=str(state.dir()),
                     env=project_subprocess_env(state.dir()),
                     capture_output=True,
-                    text=True,
+                    text=True, encoding="utf-8", errors="replace",
                     timeout=300,
                 )
 

@@ -340,7 +340,7 @@ async def _setup_dbt_cloud_import(
             env=env,
             check=True,
             capture_output=True,
-            text=True,
+            text=True, encoding="utf-8", errors="replace",
             timeout=120
         )
         print(f"[INFO] Added dagster-dbt")
@@ -359,7 +359,7 @@ async def _setup_dbt_cloud_import(
                 env=env,
                 check=True,
                 capture_output=True,
-                text=True,
+                text=True, encoding="utf-8", errors="replace",
                 timeout=120
             )
             print(f"[INFO] Added {adapter}")
@@ -378,7 +378,7 @@ async def _setup_dbt_cloud_import(
             env=env,
             check=True,
             capture_output=True,
-            text=True,
+            text=True, encoding="utf-8", errors="replace",
             timeout=300
         )
         print(f"[INFO] Virtual environment setup complete")
@@ -444,7 +444,7 @@ async def _clone_and_setup_dbt_project(
             cwd=str(target_path.parent),
             check=True,
             capture_output=True,
-            text=True,
+            text=True, encoding="utf-8", errors="replace",
             timeout=300,
         )
         print(f"[INFO] Successfully cloned {dbt_project_name}")

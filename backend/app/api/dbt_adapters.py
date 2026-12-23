@@ -138,7 +138,7 @@ def check_adapter_installed(project_dir: Path, adapter_type: str) -> tuple[bool,
             [find_uv_binary("uv"), "pip", "show", package_name],
             cwd=str(project_dir.absolute()),
             capture_output=True,
-            text=True,
+            text=True, encoding="utf-8", errors="replace",
             timeout=10,
             env=env
         )
@@ -276,7 +276,7 @@ async def install_adapter(project_id: str, request: InstallAdapterRequest):
             [find_uv_binary("uv"), "pip", "install", package_name],
             cwd=str(project_dir.absolute()),
             capture_output=True,
-            text=True,
+            text=True, encoding="utf-8", errors="replace",
             timeout=300,  # 5 minute timeout
             env=env
         )

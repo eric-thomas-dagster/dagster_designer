@@ -136,6 +136,16 @@ def _load_yaml_document_at_line(yaml_path: "Path", target_line: int | None) -> t
 
 from . import definitions_disk_cache
 
+
+
+def decode_tool_output(data: bytes) -> str:
+    """Text from a project tool's stdout/stderr: UTF-8, or the Windows ANSI code page an older tool may still write in
+    (a stray cp1252 byte must not turn a good `dg list defs` into a failure)."""
+    try:
+        return data.decode("utf-8")
+    except UnicodeDecodeError:
+        return data.decode("cp1252", errors="replace")
+
 # Simple in-memory cache for asset introspection to avoid re-running slow dg list defs
 # Cache structure: {project_id: (timestamp, assets_data)}
 _assets_cache: Dict[str, Tuple[float, dict]] = {}
@@ -637,9 +647,9 @@ class AssetIntrospectionService:
                 if proc.returncode != 0:
                     error_msg = f"dg list defs failed with return code {proc.returncode}"
                     if stderr:
-                        error_msg += f"\nStderr: {stderr.decode()}"
+                        error_msg += f"\nStderr: {decode_tool_output(stderr)}"
                     if stdout:
-                        error_msg += f"\nStdout: {stdout.decode()}"
+                        error_msg += f"\nStdout: {decode_tool_output(stdout)}"
                     print(f"❌ {error_msg}", flush=True)
                     record_last_run_result(project.id, False, error_msg)
                     raise RuntimeError(error_msg)
@@ -647,7 +657,7 @@ class AssetIntrospectionService:
                 print(f"[Asset Introspection] Command completed successfully", flush=True)
 
                 # Parse and cache the results
-                assets_data = json.loads(stdout.decode())
+                assets_data = json.loads(decode_tool_output(stdout))
                 load_seconds = time.time() - load_started
                 print(f"[Asset Introspection] dg list defs took {load_seconds:.1f}s for project {project.id}", flush=True)
                 _assets_cache[project.id] = (time.time(), assets_data)

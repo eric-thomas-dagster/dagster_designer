@@ -356,7 +356,7 @@ class FileService:
                 cmd_list,
                 cwd=str(project_path.absolute()),
                 capture_output=True,
-                text=True,
+                text=True, encoding="utf-8", errors="replace",
                 timeout=timeout,
             )
 

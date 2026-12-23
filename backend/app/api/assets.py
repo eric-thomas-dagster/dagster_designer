@@ -1079,7 +1079,7 @@ async def media_probe(project_id: str, path: str):
         result = await asyncio.to_thread(
             subprocess.run,
             [ffprobe, "-v", "quiet", "-print_format", "json", "-show_format", "-show_streams", path],
-            capture_output=True, text=True, timeout=15,
+            capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=15,
         )
         if result.returncode != 0:
             return MediaProbeResponse(available=False, error=(result.stderr or "ffprobe failed").strip()[:300])
@@ -1290,7 +1290,7 @@ async def preview_asset_data(
                 cwd=Path.cwd(),  # Run from backend directory
                 env=env,
                 capture_output=True,
-                text=True,
+                text=True, encoding="utf-8", errors="replace",
                 timeout=60,  # 60 second timeout for asset execution
                 **isolated_console_kwargs(),
             )
@@ -1992,7 +1992,7 @@ async def create_transformer_asset(project_id: str, request: CreateTransformerRe
                     # itself runs from, since that internal `uv add` call
                     # installs the component's requirements.txt.
                     env=env_with_bundled_uv_on_path(project_subprocess_env(project_dir)),
-                    capture_output=True, text=True, timeout=300,
+                    capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=300,
                 )
                 if cli_result.returncode != 0:
                     tail = (cli_result.stderr or cli_result.stdout or "").strip().splitlines()[-5:]
@@ -2281,7 +2281,7 @@ async def create_join_asset(project_id: str, request: CreateJoinRequest):
                     ],
                     cwd=str(project_dir),
                     env=env_with_bundled_uv_on_path(project_subprocess_env(project_dir)),
-                    capture_output=True, text=True, timeout=300,
+                    capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=300,
                 )
                 if cli_result.returncode != 0:
                     tail = (cli_result.stderr or cli_result.stdout or "").strip().splitlines()[-5:]
@@ -2782,7 +2782,7 @@ def _check_ops_in_library(project, engine: str, operations: list) -> None:
     try:
         out = subprocess.run(
             [str(project_service._get_project_python_path(project)), "-c", _LIBRARY_OPS_PROBE, engine, str(project_dir)],
-            cwd=str(project_dir), capture_output=True, text=True, timeout=60,
+            cwd=str(project_dir), capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=60,
         )
         known = json.loads(out.stdout.strip().splitlines()[-1]) if out.stdout.strip() else None
     except Exception as e:  # noqa: BLE001
@@ -2822,7 +2822,7 @@ async def _run_warehouse_preview(project, attrs: dict, source: dict, dialect: st
         result = await asyncio.to_thread(
             subprocess.run,
             [str(project_service._get_project_python_path(project)), "-m", "scripts.preview_warehouse_ops"],
-            input=payload, cwd=Path.cwd(), env=env, capture_output=True, text=True, timeout=90,
+            input=payload, cwd=Path.cwd(), env=env, capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=90,
             **isolated_console_kwargs(),
         )
     except subprocess.TimeoutExpired:
@@ -2867,7 +2867,7 @@ async def _run_pipeline_ops_script(project, payload: dict) -> dict:
             subprocess.run,
             [str(project_service._get_project_python_path(project)), "-m", "scripts.preview_pipeline_ops"],
             input=json.dumps(payload, default=str), cwd=Path.cwd(), env=project_subprocess_env(project_dir, fast_load=True),
-            capture_output=True, text=True, timeout=60, **isolated_console_kwargs(),
+            capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=60, **isolated_console_kwargs(),
         )
     except subprocess.TimeoutExpired:
         return {"success": False, "error": "Previewing the steps took longer than 60 seconds."}

@@ -1226,7 +1226,7 @@ async def sync_alerts_to_cloud(project_id: str, request: SyncPushRequest):
             [cmd_bin, "api", "alert-policy", "sync", str(path)],
             cwd=str(project_dir),
             capture_output=True,
-            text=True,
+            text=True, encoding="utf-8", errors="replace",
             timeout=120,
         )
     except subprocess.TimeoutExpired:
@@ -1273,7 +1273,7 @@ async def sync_alerts_from_cloud(project_id: str):
             [cmd_bin, "api", "alert-policy", "list", "--output=json"],
             cwd=str(project_dir),
             capture_output=True,
-            text=True,
+            text=True, encoding="utf-8", errors="replace",
             timeout=60,
         )
     except subprocess.TimeoutExpired:

@@ -210,7 +210,7 @@ class ProjectService:
                         ["git", "clone", "--depth", "1", "-b", branch, repo_url, str(temp_repo_dir)],
                         cwd=temp_dir,
                         capture_output=True,
-                        text=True,
+                        text=True, encoding="utf-8", errors="replace",
                     )
 
                     # If clone failed because branch not found, try to detect default branch
@@ -222,7 +222,7 @@ class ProjectService:
                             ["git", "ls-remote", "--symref", repo_url, "HEAD"],
                             cwd=temp_dir,
                             capture_output=True,
-                            text=True,
+                            text=True, encoding="utf-8", errors="replace",
                             check=True,
                         )
 
@@ -240,7 +240,7 @@ class ProjectService:
                             ["git", "clone", "--depth", "1", "-b", default_branch, repo_url, str(temp_repo_dir)],
                             cwd=temp_dir,
                             capture_output=True,
-                            text=True,
+                            text=True, encoding="utf-8", errors="replace",
                             check=True,
                         )
                     elif result.returncode != 0:
@@ -1524,7 +1524,7 @@ class ProjectService:
                 cwd=str(project_dir),
                 check=True,
                 capture_output=True,
-                text=True,
+                text=True, encoding="utf-8", errors="replace",
             )
 
             # If a subdirectory was specified, return that path instead
@@ -1641,7 +1641,7 @@ class ProjectService:
                 [str(pip_path.resolve()), "install", "-e", ".", "--quiet"],
                 cwd=str(project_dir),
                 capture_output=True,
-                text=True,
+                text=True, encoding="utf-8", errors="replace",
                 timeout=300,  # 5 minute timeout
             )
 
@@ -1834,7 +1834,7 @@ class ProjectService:
                 # this matters.
                 env=env_with_bundled_uv_on_path(),
                 capture_output=True,
-                text=True,
+                text=True, encoding="utf-8", errors="replace",
                 timeout=120,
             )
 
@@ -1894,7 +1894,7 @@ class ProjectService:
                         cwd=str(project_dir.resolve()),
                         env=project_subprocess_env(project_dir),
                         capture_output=True,
-                        text=True,
+                        text=True, encoding="utf-8", errors="replace",
                         timeout=60,
                     )
 
@@ -2118,7 +2118,7 @@ class ProjectService:
                 result = subprocess.run(
                     ["icacls", str(project_dir), "/grant", f"{os.environ.get('USERNAME', 'Users')}:(OI)(CI)F", "/T", "/Q"],
                     capture_output=True,
-                    text=True,
+                    text=True, encoding="utf-8", errors="replace",
                 )
                 if result.returncode != 0:
                     log(f"⚠️  icacls permission fix returned {result.returncode}: {result.stderr.strip()}")
@@ -2159,7 +2159,7 @@ class ProjectService:
                         [find_uv_binary("uv"), "venv", ".venv"],
                         cwd=str(project_dir),
                         capture_output=True,
-                        text=True
+                        text=True, encoding="utf-8", errors="replace"
                     )
                     if result.returncode != 0:
                         raise subprocess.CalledProcessError(result.returncode, result.args, result.stdout, result.stderr)
@@ -2175,7 +2175,7 @@ class ProjectService:
                     [find_uv_binary("uv"), "pip", "install", "--python", venv_python, "dagster-dg-cli", "dagster-dg-core"],
                     cwd=str(project_dir),
                     capture_output=True,
-                    text=True
+                    text=True, encoding="utf-8", errors="replace"
                 )
                 if result.returncode != 0:
                     log(f"❌ Failed to install dagster-dg-cli: {result.stderr}")
@@ -2193,7 +2193,7 @@ class ProjectService:
                     cwd=str(install_dir),
                     stdout=subprocess.PIPE,
                     stderr=subprocess.STDOUT,
-                    text=True,
+                    text=True, encoding="utf-8", errors="replace",
                     bufsize=1,
                 )
 
@@ -2218,7 +2218,7 @@ class ProjectService:
                      "dagster", "dagster-webserver", "dagster-cloud", "dagster-dbt"],
                     cwd=str(project_dir),
                     capture_output=True,
-                    text=True
+                    text=True, encoding="utf-8", errors="replace"
                 )
                 if result.returncode != 0:
                     log(f"⚠️  Warning: Failed to install some Dagster packages: {result.stderr}")
@@ -2275,7 +2275,7 @@ class ProjectService:
                     cwd=str(project_dir),
                     stdout=subprocess.PIPE,
                     stderr=subprocess.STDOUT,
-                    text=True,
+                    text=True, encoding="utf-8", errors="replace",
                     bufsize=1,  # Line buffered
                     env=env,
                 )
@@ -2348,7 +2348,7 @@ class ProjectService:
                 cwd=str(project_dir),
                 stdout=subprocess.PIPE,
                 stderr=subprocess.STDOUT,
-                text=True,
+                text=True, encoding="utf-8", errors="replace",
                 bufsize=1,  # Line buffered
                 env=env,
             )
@@ -2407,7 +2407,7 @@ class ProjectService:
                     [find_uv_binary("uv"), "pip", "install", "--python", venv_python, "dagster-dg-cli", "dagster-dg-core"],
                     cwd=str(project_dir),
                     capture_output=True,
-                    text=True,
+                    text=True, encoding="utf-8", errors="replace",
                 )
                 if result.returncode != 0:
                     log(f"❌ Failed to install dagster-dg-cli: {result.stderr}")
@@ -2454,7 +2454,7 @@ class ProjectService:
                 env=install_env,
                 stdout=subprocess.PIPE,
                 stderr=subprocess.STDOUT,
-                text=True,
+                text=True, encoding="utf-8", errors="replace",
                 bufsize=1,  # Line buffered
             )
 
@@ -2666,7 +2666,7 @@ class ProjectService:
             cwd=str(project_dir),
             env=env_with_bundled_uv_on_path(project_subprocess_env(project_dir)),
             capture_output=True,
-            text=True,
+            text=True, encoding="utf-8", errors="replace",
             timeout=300,
         )
         if result.returncode != 0:

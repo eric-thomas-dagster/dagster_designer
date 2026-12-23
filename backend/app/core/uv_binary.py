@@ -100,6 +100,11 @@ def project_subprocess_env(project_dir: Path, fast_load: bool = False) -> dict[s
     env["VIRTUAL_ENV"] = str(venv_dir.resolve())
     env["PATH"] = f"{bin_dir}{os.pathsep}{env.get('PATH', '')}"
     env.pop("PYTHONHOME", None)
+    # Windows pipes default to the ANSI code page (cp1252), so a description with an em dash came back as byte 0x97,
+    # failed the UTF-8 decode of `dg list defs --json` and showed as "Project validation failed". Make the project's
+    # Python write UTF-8 everywhere.
+    env["PYTHONUTF8"] = "1"
+    env["PYTHONIOENCODING"] = "utf-8"
     # Lets a dbt profiles.yml reference the project's real data/ dir via
     # `{{ env_var('DESIGNER_PROJECT_DATA_DIR') }}` instead of a relative
     # path -- confirmed live as the root cause of a real materialize

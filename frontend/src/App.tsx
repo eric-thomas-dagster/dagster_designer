@@ -343,6 +343,17 @@ function StatusStrip(props: StatusStripProps) {
 // Left-to-right order of the nav rail, for Cmd/Ctrl+Alt+Arrow section cycling. Tabs a project doesn't show are skipped.
 const SECTION_ORDER = ['assets', 'ingestions', 'dbt', 'monitors', 'alerts', 'runs', 'pipelines', 'primitives', 'library', 'code', 'resources'] as const;
 
+// A dismissed "Project validation failed" notice stays dismissed, across reloads, until the project's error changes.
+const validationDismissKey = (projectId: string) => `validationDismissed.${projectId}`;
+function rememberValidationDismissal(projectId: string | undefined, error: string | undefined) {
+  if (!projectId) return;
+  try { localStorage.setItem(validationDismissKey(projectId), error ?? ''); } catch { /* ignore */ }
+}
+function validationErrorWasDismissed(projectId: string | undefined, error: string | undefined): boolean {
+  if (!projectId) return false;
+  try { return localStorage.getItem(validationDismissKey(projectId)) === (error ?? ''); } catch { return false; }
+}
+
 function App() {
   useRunNotifications();
   useBackgroundMode();
@@ -2420,9 +2431,13 @@ function App() {
           validationStatus={validationStatus}
           validationError={validationError}
           onDismissValidation={dismissValidationStatus}
-          validationFallback={!!backgroundValidationStatus?.using_fallback && !(backgroundValidationStatus as any)?.not_ready && !dismissedValidationError}
+          validationFallback={!!backgroundValidationStatus?.using_fallback && !(backgroundValidationStatus as any)?.not_ready && !dismissedValidationError
+            && !validationErrorWasDismissed(currentProject?.id, (backgroundValidationStatus as any)?.validation_error)}
           onViewValidationDetails={handleViewValidationDetails}
-          onDismissValidationFallback={() => setDismissedValidationError(true)}
+          onDismissValidationFallback={() => {
+            rememberValidationDismissal(currentProject?.id, (backgroundValidationStatus as any)?.validation_error);
+            setDismissedValidationError(true);
+          }}
           isValidating={isValidating}
         />
       </div>

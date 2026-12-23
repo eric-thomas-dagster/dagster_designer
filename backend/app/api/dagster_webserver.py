@@ -627,7 +627,7 @@ async def start_dagster_ui(project_id: str):
                 [find_uv_binary("uv"), "pip", "install", "--python", str(venv_python.absolute()), "dagster-webserver"],
                 cwd=str(project_path),
                 capture_output=True,
-                text=True,
+                text=True, encoding="utf-8", errors="replace",
                 timeout=180,
             )
             if install_result.returncode != 0:

@@ -140,7 +140,7 @@ def _uv_sync(state: PreviewState) -> None:
         [find_uv_binary("uv"), "sync"],
         cwd=str(state.worktree),
         capture_output=True,
-        text=True,
+        text=True, encoding="utf-8", errors="replace",
         timeout=600,
     )
     if result.returncode != 0:
@@ -184,7 +184,7 @@ def _start_process(state: PreviewState, env_overrides: dict[str, str]) -> None:
         cwd=str(state.worktree),
         stdout=subprocess.PIPE,
         stderr=subprocess.STDOUT,
-        text=True,
+        text=True, encoding="utf-8", errors="replace",
         bufsize=1,
         env=env,
         **isolated_console_kwargs(new_process_group=True),

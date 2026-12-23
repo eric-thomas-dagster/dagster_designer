@@ -1951,7 +1951,7 @@ async def _merge_local_last_run_status(project: Project) -> None:
             cwd=Path.cwd(),  # backend dir -- same convention as materialize_assets' extract_run_metadata call
             env=project_subprocess_env(project_dir),
             capture_output=True,
-            text=True,
+            text=True, encoding="utf-8", errors="replace",
             timeout=15,
         )
         if result.returncode != 0 or not result.stdout.strip():
@@ -3223,7 +3223,7 @@ def _never_materialized_upstream(project, asset_keys: list[str], venv_python, en
     try:
         out = subprocess.run(
             [str(venv_python), "-c", _NEVER_MATERIALIZED_PROBE, json.dumps([key_of[c] for c in candidates])],
-            cwd=str(cwd), env=env, capture_output=True, text=True, timeout=60, **isolated_console_kwargs(),
+            cwd=str(cwd), env=env, capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=60, **isolated_console_kwargs(),
         )
         missing = set(json.loads(out.stdout.strip().splitlines()[-1]))
     except Exception as e:  # noqa: BLE001 -- a failed probe must not block the run itself
@@ -3394,7 +3394,7 @@ async def materialize_assets(project_id: str, request: MaterializeRequest):
             cwd=str(project_path),
             env=env,
             capture_output=True,
-            text=True,
+            text=True, encoding="utf-8", errors="replace",
             timeout=300,  # 5 minute timeout
             **isolated_console_kwargs(),
         )
@@ -3467,7 +3467,7 @@ async def materialize_assets(project_id: str, request: MaterializeRequest):
                         cwd=Path.cwd(),  # backend dir -- same convention as preview_asset's call
                         env=env,
                         capture_output=True,
-                        text=True,
+                        text=True, encoding="utf-8", errors="replace",
                         timeout=30,
                     )
                     if meta_result.returncode == 0 and meta_result.stdout.strip():
@@ -4513,7 +4513,7 @@ async def get_partitions_summary(project_id: str):
             result = await asyncio.to_thread(
                 subprocess.run,
                 [str(project_python), "-m", "scripts.show_partitions", project_module, "--all"],
-                cwd=Path.cwd(), env=env, capture_output=True, text=True, timeout=120,
+                cwd=Path.cwd(), env=env, capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=120,
             )
     except subprocess.TimeoutExpired:
         raise HTTPException(status_code=504, detail="Timed out loading partition info")
@@ -4630,7 +4630,7 @@ async def get_asset_partitions(project_id: str, asset_key: str):
                 cwd=Path.cwd(),  # Run from backend directory
                 env=env,
                 capture_output=True,
-                text=True,
+                text=True, encoding="utf-8", errors="replace",
                 # Was 30s -- confirmed live this call came in at 30.159s
                 # against this project's catalog, meaning the ORIGINAL
                 # timeout was already being brushed up against, not
@@ -4750,7 +4750,7 @@ async def get_asset_config_schema(project_id: str, asset_key: str):
                 cwd=Path.cwd(),  # Run from backend directory
                 env=env,
                 capture_output=True,
-                text=True,
+                text=True, encoding="utf-8", errors="replace",
                 timeout=30,
             )
 
@@ -5214,7 +5214,7 @@ async def _run_backfill_in_background(project_id: str, project_dir: Path, reques
                 cwd=project_dir,
                 env=env,
                 capture_output=True,
-                text=True,
+                text=True, encoding="utf-8", errors="replace",
                 timeout=300,  # 5 minute timeout per partition
                 **isolated_console_kwargs(),
             )
@@ -5299,7 +5299,7 @@ async def _run_backfill_in_background(project_id: str, project_dir: Path, reques
                         cwd=Path.cwd(),
                         env=env,
                         capture_output=True,
-                        text=True,
+                        text=True, encoding="utf-8", errors="replace",
                         timeout=30,
                     )
                     if meta_result.returncode == 0 and meta_result.stdout.strip():
@@ -6297,7 +6297,7 @@ async def dbt_docs_generate(project_id: str, request: ScaffoldDbtDocsRequest):
     try:
         r = _sp.run(
             [dbt_bin, 'docs', 'generate', '--no-use-colors'],
-            cwd=str(dbt_root), env=_proj_env(root), capture_output=True, text=True, timeout=600,
+            cwd=str(dbt_root), env=_proj_env(root), capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=600,
         )
     except _sp.TimeoutExpired:
         raise HTTPException(status_code=504, detail="dbt docs generate timed out after 10 minutes")
@@ -10342,7 +10342,7 @@ async def dbt_model_preview(project_id: str, request: DbtModelPreviewRequest):
     from ..core.uv_binary import project_subprocess_env as _proj_env
     started = _time.time()
     try:
-        r = _sp.run(cmd, cwd=str(dbt_root), env=_proj_env(root), capture_output=True, text=True, timeout=180)
+        r = _sp.run(cmd, cwd=str(dbt_root), env=_proj_env(root), capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=180)
     except _sp.TimeoutExpired:
         return DbtModelPreviewResponse(success=False, error="dbt show timed out after 3 minutes.", duration_ms=int((_time.time() - started) * 1000))
 
@@ -10689,7 +10689,7 @@ async def run_dbt_model(project_id: str, request: RunDbtModelRequest):
     env = _proj_env(root)
     started = _time.time()
     try:
-        r = _sp.run(cmd, cwd=str(dbt_root), env=env, capture_output=True, text=True, timeout=600)
+        r = _sp.run(cmd, cwd=str(dbt_root), env=env, capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=600)
     except _sp.TimeoutExpired:
         raise HTTPException(status_code=504, detail="dbt run timed out after 10 minutes")
     duration_ms = int((_time.time() - started) * 1000)

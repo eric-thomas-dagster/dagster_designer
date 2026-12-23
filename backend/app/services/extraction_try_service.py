@@ -143,7 +143,7 @@ async def try_extraction(project_id: str, spec: dict[str, Any], use_cache: bool 
             subprocess.run,
             [str(project_service._get_project_python_path(project)), "-m", "scripts.try_extract"],
             input=json.dumps(request), cwd=Path(__file__).resolve().parent.parent.parent, env=env,
-            capture_output=True, text=True, timeout=RUN_TIMEOUT_SECONDS,
+            capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=RUN_TIMEOUT_SECONDS,
         )
         last = (proc.stdout.strip().splitlines() or [""])[-1]
         try:

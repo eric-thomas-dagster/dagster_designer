@@ -62,7 +62,7 @@ class ComponentInstaller:
                 [find_uv_binary("uv"), "add", package_name],
                 cwd=project_path,
                 capture_output=True,
-                text=True,
+                text=True, encoding="utf-8", errors="replace",
                 timeout=120,
             )
 

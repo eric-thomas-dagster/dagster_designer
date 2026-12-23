@@ -1057,7 +1057,7 @@ async def _run_job_launch_in_background(project_id: str, project_path: Path, job
                     cwd=str(project_path),
                     env=env,
                     capture_output=True,
-                    text=True,
+                    text=True, encoding="utf-8", errors="replace",
                     timeout=300,  # 5 minute timeout
                     **isolated_console_kwargs(),
                 )

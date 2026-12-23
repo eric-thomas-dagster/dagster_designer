@@ -907,7 +907,7 @@ def _search_primitive_definition_internal(project_id: str, primitive_type: str, 
                 ["find", ".", "-name", "defs.yaml", "-type", "f", "-not", "-path", "*/.venv/*"],
                 cwd=str(project_path),
                 capture_output=True,
-                text=True,
+                text=True, encoding="utf-8", errors="replace",
                 timeout=10,
             )
 
@@ -923,7 +923,7 @@ def _search_primitive_definition_internal(project_id: str, primitive_type: str, 
                         ["grep", "-n", "--", f"name: {name}", yaml_file],
                         cwd=str(project_path),
                         capture_output=True,
-                        text=True,
+                        text=True, encoding="utf-8", errors="replace",
                         timeout=5,
                     )
 
@@ -981,7 +981,7 @@ def _search_primitive_definition_internal(project_id: str, primitive_type: str, 
                         ["find", ".", "-name", "*.yml", "-type", "f", "-not", "-path", "*/.venv/*", "-not", "-path", "*/dbt_packages/*"],
                         cwd=str(project_path),
                         capture_output=True,
-                        text=True,
+                        text=True, encoding="utf-8", errors="replace",
                         timeout=10,
                     )
 
@@ -999,7 +999,7 @@ def _search_primitive_definition_internal(project_id: str, primitive_type: str, 
                             ["grep", "-n", "--", f"- name: {potential_model}", yml_file],
                             cwd=str(project_path),
                             capture_output=True,
-                            text=True,
+                            text=True, encoding="utf-8", errors="replace",
                             timeout=5,
                         )
 
@@ -1034,7 +1034,7 @@ def _search_primitive_definition_internal(project_id: str, primitive_type: str, 
                 ["grep", "-rn", "-E", pattern, "--include=*.py", "."],
                 cwd=str(project_path),
                 capture_output=True,
-                text=True,
+                text=True, encoding="utf-8", errors="replace",
                 timeout=10,
             )
 
@@ -1096,7 +1096,7 @@ def _build_asset_check_index(project_path: Path) -> Dict[str, Tuple[str, int]]:
             ["find", ".", "-name", "defs.yaml", "-type", "f", "-not", "-path", "*/.venv/*"],
             cwd=str(project_path),
             capture_output=True,
-            text=True,
+            text=True, encoding="utf-8", errors="replace",
             timeout=10,
         )
 
@@ -1124,7 +1124,7 @@ def _build_asset_check_index(project_path: Path) -> Dict[str, Tuple[str, int]]:
             ["find", ".", "-name", "*.yml", "-type", "f", "-not", "-path", "*/.venv/*", "-not", "-path", "*/dbt_packages/*"],
             cwd=str(project_path),
             capture_output=True,
-            text=True,
+            text=True, encoding="utf-8", errors="replace",
             timeout=10,
         )
 

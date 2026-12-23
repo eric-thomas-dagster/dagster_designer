@@ -299,7 +299,7 @@ async def install_component(request: InstallComponentRequest):
                 # env_with_bundled_uv_on_path() alone only did the latter.
                 env=env_with_bundled_uv_on_path(project_subprocess_env(dagster_project_path)),
                 capture_output=True,
-                text=True,
+                text=True, encoding="utf-8", errors="replace",
                 timeout=300,
             )
 

@@ -141,7 +141,7 @@ def status(refresh: bool = False) -> dict[str, Any]:
         import subprocess
 
         try:
-            version = subprocess.run([path, "--version"], capture_output=True, text=True, timeout=10).stdout.strip() or None
+            version = subprocess.run([path, "--version"], capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=10).stdout.strip() or None
         except Exception:  # noqa: BLE001
             version = None
     return {"installed": bool(path), "version": version, "enabled": enabled(), "signed_in": signed_in(path, refresh) if path else None}
@@ -170,7 +170,7 @@ def _read_signed_in(path: str) -> bool | None:
     import subprocess
 
     try:
-        out = subprocess.run([path, "auth", "status", "--json"], capture_output=True, text=True, timeout=10)
+        out = subprocess.run([path, "auth", "status", "--json"], capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=10)
         data = json.loads(out.stdout or "{}")
     except Exception:  # noqa: BLE001
         return None
