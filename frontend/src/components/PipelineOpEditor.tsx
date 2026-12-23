@@ -98,7 +98,7 @@ function hasFriendlyForm(op: PipelineOp): boolean {
   const name = String(op.op).toLowerCase();
   if (name === 'rename') return !op.name_expression;
   if (name === 'with_columns') return !op.bulk_python_expressions;
-  return ['sort', 'unique', 'drop_nulls', 'select', 'drop', 'head', 'limit', 'tail', 'fill_null', 'filter', 'cast', 'group_by'].includes(name);
+  return ['sort', 'unique', 'drop_nulls', 'select', 'drop', 'head', 'limit', 'tail', 'sample', 'fill_null', 'filter', 'cast', 'group_by'].includes(name);
 }
 
 function FriendlyForm({ draft, set, columns }: FormProps) {
@@ -169,6 +169,37 @@ function FriendlyForm({ draft, set, columns }: FormProps) {
           </div>
         </div>
       );
+    case 'sample': {
+      const byCount = draft.n != null;
+      return (
+        <>
+          <div>
+            <span className={labelCls}>Keep</span>
+            <div className="flex items-center gap-2">
+              <Segmented value={byCount ? 'n' : 'fraction'} onChange={(v) => (v === 'n'
+                ? set({ n: Math.max(1, Math.round(Number(draft.fraction ?? 0.1) * 100)), fraction: undefined })
+                : set({ fraction: 0.1, n: undefined }))} options={[
+                { value: 'n', label: 'A number of rows' }, { value: 'fraction', label: 'A share of rows' },
+              ]} />
+              {byCount ? (
+                <><input type="number" min={1} className={`${inputCls} w-28`} value={Number(draft.n)}
+                  onChange={(e) => set({ n: Number(e.target.value) })} /><span className="text-sm text-gray-600">rows</span></>
+              ) : (
+                <><input type="number" min={1} max={100} className={`${inputCls} w-24`} value={Math.round(Number(draft.fraction ?? 0) * 1000) / 10}
+                  onChange={(e) => set({ fraction: Number(e.target.value) / 100 })} /><span className="text-sm text-gray-600">% of rows</span></>
+              )}
+            </div>
+          </div>
+          <div>
+            <span className={labelCls}>Which rows</span>
+            <Segmented value={draft.random === false ? 'first' : 'random'} onChange={(v) => set({ random: v === 'random' ? undefined : false })} options={[
+              { value: 'random', label: 'Random rows' }, { value: 'first', label: 'The first rows' },
+            ]} />
+            <p className={helpCls}>Rows keep their original order either way.</p>
+          </div>
+        </>
+      );
+    }
     case 'fill_null':
       return (
         <div>
@@ -332,6 +363,7 @@ function FieldForm({ draft, set }: FormProps) {
 /** Leave out what the form added at its default, so an untouched step is saved exactly as it was written. */
 function tidy(original: PipelineOp, next: PipelineOp): PipelineOp {
   const out: PipelineOp = { ...next };
+  for (const k of Object.keys(out)) if (out[k] === undefined) delete out[k];
   const defaults: Record<string, unknown> = { descending: false, keep: 'first' };
   for (const k of Object.keys(out)) {
     if (k in original) continue;

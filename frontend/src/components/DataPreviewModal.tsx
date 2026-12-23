@@ -1187,12 +1187,14 @@ export function DataPreviewModal({
         ? Math.min(sampleConfig.n, result.length)
         : Math.floor(result.length * (sampleConfig.fraction ?? 0));
       if (sampleConfig.random) {
-        const arr = [...result];
-        for (let i = arr.length - 1; i > 0; i--) {
+        // Random rows, kept in their original order -- the same as the library's `sample` op.
+        const idx = result.map((_, i) => i);
+        for (let i = idx.length - 1; i > 0; i--) {
           const j = Math.floor(Math.random() * (i + 1));
-          [arr[i], arr[j]] = [arr[j], arr[i]];
+          [idx[i], idx[j]] = [idx[j], idx[i]];
         }
-        result = arr.slice(0, target);
+        const keep = new Set(idx.slice(0, target));
+        result = result.filter((_, i) => keep.has(i));
       } else {
         result = result.slice(0, target);
       }
@@ -1505,7 +1507,8 @@ export function DataPreviewModal({
         notify.success(`Saved the steps of ${existingPipeline.componentId}. Run it to see the result.`);
         handleClose();
       } catch (err: any) {
-        notify.error(`Couldn't save the steps: ${err?.response?.data?.detail || err.message}`);
+        const detail = err?.response?.data?.detail;
+        notify.error(`Couldn't save the steps: ${detail?.message || detail || err.message}`);
       } finally {
         setSaving(false);
       }
@@ -1517,10 +1520,14 @@ export function DataPreviewModal({
       return;
     }
 
-    // A recipe is a polars_pipeline from Eric's component library -- unless it uses a step no pipeline op expresses
-    // (a random / fraction sample), which still goes to the older DataFrameTransformerComponent.
+    // A recipe is a polars_pipeline from Eric's component library. It falls back to the older
+    // DataFrameTransformerComponent only when a step has no pipeline op, or the project's copy of the library is too
+    // old for one of the ops (e.g. `sample`) -- the backend answers 409 ops_not_in_library then.
     const conversion = newStepOps('polars');
-    if (conversion.unsupportedSteps.length === 0) {
+    let fallbackReason: string | null = conversion.unsupportedSteps.length > 0
+      ? `${conversion.unsupportedSteps.join(', ')} has no pipeline step, so this asset uses the older transformer component.`
+      : null;
+    if (!fallbackReason) {
       setSaving(true);
       try {
         const updatedProject = await assetsApi.createPipelineAsset(projectId, {
@@ -1532,13 +1539,21 @@ export function DataPreviewModal({
         if (onHandoffToAutoML || onHandoffToJoin) setJustSavedAssetKey(createdAssetKey);
         else handleClose();
       } catch (err: any) {
-        notify.error(`Failed to create asset: ${err?.response?.data?.detail || err.message}`);
-      } finally {
-        setSaving(false);
+        const detail = err?.response?.data?.detail;
+        if (detail?.code === 'ops_not_in_library') {
+          fallbackReason = `${detail.message} Saved with the older transformer component for now.`;
+        } else {
+          notify.error(`Failed to create asset: ${detail?.message || detail || err.message}`);
+          setSaving(false);
+          return;
+        }
       }
-      return;
+      if (!fallbackReason) {
+        setSaving(false);
+        return;
+      }
     }
-    notify.info(`${conversion.unsupportedSteps.join(', ')} has no pipeline step, so this asset uses the older transformer component.`);
+    notify.info(fallbackReason!);
 
     setSaving(true);
     try {

@@ -2699,6 +2699,55 @@ class UpdatePipelineRecipeRequest(BaseModel):
     operations: list[dict]
 
 
+_LIBRARY_OPS_PROBE = r"""
+import glob, importlib, importlib.util, json, os, sys
+engine, root = sys.argv[1], sys.argv[2]
+try:
+    m = importlib.import_module(f"dagster_community_components.assets.transforms.{engine}_pipeline.component")
+except Exception:
+    hits = glob.glob(os.path.join(root, "src", "**", f"{engine}_pipeline", "component.py"), recursive=True)
+    if not hits:
+        print("null"); sys.exit(0)
+    spec = importlib.util.spec_from_file_location("_probe_component", hits[0])
+    m = importlib.util.module_from_spec(spec); spec.loader.exec_module(m)
+ops = getattr(m, "_VALID_OPS", None)
+print(json.dumps(sorted(ops) if ops else None))
+"""
+
+
+class OpsNotInLibrary(Exception):
+    def __init__(self, missing: list[str], engine: str):
+        self.missing, self.engine = missing, engine
+        names = ", ".join(f"`{m}`" for m in missing)
+        super().__init__(
+            f"This project's copy of Eric's component library has no {names} op in {engine}_pipeline yet. "
+            "Upgrade the component library for this project, then save again."
+        )
+
+
+def _check_ops_in_library(project, engine: str, operations: list) -> None:
+    """Raise OpsNotInLibrary if the project's installed {engine}_pipeline doesn't know an op being saved, so a save
+    can't leave a project that fails to load. Can't tell (probe failed, no op list) -> don't block."""
+    names = sorted({str(o.get("op", "")).lower() for o in operations if isinstance(o, dict) and o.get("op")})
+    if not names:
+        return
+    project_dir = project_service._get_project_dir(project)
+    try:
+        out = subprocess.run(
+            [str(project_service._get_project_python_path(project)), "-c", _LIBRARY_OPS_PROBE, engine, str(project_dir)],
+            cwd=str(project_dir), capture_output=True, text=True, timeout=60,
+        )
+        known = json.loads(out.stdout.strip().splitlines()[-1]) if out.stdout.strip() else None
+    except Exception as e:  # noqa: BLE001
+        print(f"[pipeline] library op check skipped: {e}")
+        return
+    if not known:
+        return
+    missing = [n for n in names if n not in set(known)]
+    if missing:
+        raise OpsNotInLibrary(missing, engine)
+
+
 def _pipeline_defs_yaml(project, component_id: str) -> Path:
     from ..services.pipeline_recipe_service import find_defs_yaml
 
@@ -2769,7 +2818,7 @@ async def update_pipeline_recipe(project_id: str, component_id: str, request: Up
     kept. The project's copy of the component's attributes follows, so a later save doesn't write the old steps back."""
     import yaml as _yaml
     from ..models.project import ProjectUpdate
-    from ..services.pipeline_recipe_service import write_recipe
+    from ..services.pipeline_recipe_service import write_recipe, engine_for_type
     from ..services.asset_introspection_service import asset_introspection_service
 
     project = project_service.get_project(project_id)
@@ -2778,6 +2827,11 @@ async def update_pipeline_recipe(project_id: str, component_id: str, request: Up
     path = _pipeline_defs_yaml(project, component_id)
     original = path.read_text(encoding="utf-8")
     parsed = _yaml.safe_load(original) or {}
+    try:
+        await asyncio.to_thread(_check_ops_in_library, project, engine_for_type(parsed.get("type")) or "pandas",
+                                request.operations)
+    except OpsNotInLibrary as e:
+        raise HTTPException(status_code=409, detail={"code": "ops_not_in_library", "missing": e.missing, "message": str(e)})
     try:
         updated = write_recipe(parsed, request.operations)
     except ValueError as e:
@@ -2831,6 +2885,10 @@ async def create_pipeline_asset(project_id: str, request: CreatePipelineRequest)
     deps = await asyncio.to_thread(ensure_dependencies, project_dir, {"polars_pipeline"})
     if deps.get("failed"):
         raise HTTPException(status_code=500, detail=f"Couldn't install polars_pipeline's packages: {deps['failed']}")
+    try:
+        await asyncio.to_thread(_check_ops_in_library, project, "polars", request.operations)
+    except OpsNotInLibrary as e:
+        raise HTTPException(status_code=409, detail={"code": "ops_not_in_library", "missing": e.missing, "message": str(e)})
 
     # Same group as the upstream, so the new asset lands next to it.
     group_name = None

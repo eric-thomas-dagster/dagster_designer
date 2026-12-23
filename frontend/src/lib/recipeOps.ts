@@ -13,8 +13,8 @@
  * dialects accept them; derived columns use python_expressions, written per engine (pandas: `df` / `pd`, polars:
  * `pl`), because the two SQL dialects differ too much for string, date and window functions.
  *
- * Steps with no pipeline op: a random sample and a fraction sample (neither library pipeline has a sample op).
- * `unsupportedSteps` lists them; the editor saves those recipes the old way (DataFrameTransformerComponent).
+ * Every recipe step has a pipeline op today. `unsupportedSteps` stays for any future step that doesn't; the editor saves
+ * such recipes the old way (DataFrameTransformerComponent).
  */
 
 export type PipelineEngine = 'pandas' | 'polars';
@@ -379,8 +379,10 @@ export function recipeToPipelineOps(s: RecipeState, engine: PipelineEngine = 'po
   if (s.orderedOutputColumns && s.orderedOutputColumns.length > 0) ops.push({ op: 'select', columns: [...s.orderedOutputColumns] });
   // 21. sample
   if (s.sampleConfig && (s.sampleConfig.n || s.sampleConfig.fraction)) {
-    if (s.sampleConfig.n && !s.sampleConfig.random) ops.push({ op: 'limit', n: s.sampleConfig.n });
-    else unsupportedSteps.push(s.sampleConfig.random ? 'Random sample' : 'Sample a fraction of rows');
+    const { n, fraction, random } = s.sampleConfig;
+    // A plain first-N stays `limit` (works with every library version); random or fraction is the `sample` op.
+    if (n && !random) ops.push({ op: 'limit', n });
+    else ops.push(n ? { op: 'sample', n, ...(random ? {} : { random: false }) } : { op: 'sample', fraction, ...(random ? {} : { random: false }) });
   }
   // 22. limit
   if (s.limitRows !== null && s.limitRows > 0) ops.push({ op: 'limit', n: s.limitRows });
@@ -391,7 +393,7 @@ export function recipeToPipelineOps(s: RecipeState, engine: PipelineEngine = 'po
 // ---------- existing ops: labels and editability ----------
 
 const COMMON_OPS = ['filter', 'with_columns', 'select', 'drop', 'rename', 'group_by', 'sort', 'head', 'tail', 'head_per_group',
-  'limit', 'unique', 'drop_nulls', 'fill_null', 'cast', 'sql', 'pivot', 'unpivot', 'rank', 'window_calculation'];
+  'limit', 'sample', 'unique', 'drop_nulls', 'fill_null', 'cast', 'sql', 'pivot', 'unpivot', 'rank', 'window_calculation'];
 /** Ops the editor can show a form for. Others (joins/unions/lookups across steps, route lanes, ops newer than this list)
  *  are shown read-only and saved back untouched. */
 export const EDITABLE_OPS: Record<PipelineEngine, Set<string>> = {
@@ -423,6 +425,10 @@ export function describeOp(op: PipelineOp): { label: string; detail?: string; ic
     case 'group_by': return { label: 'Group by', detail: `${list(op.group_by)} · ${Object.keys(op.aggregations || {}).length} agg(s)`, icon: 'group' };
     case 'sort': return { label: `Sort ${op.descending ? 'DESC' : 'ASC'}`, detail: list(op.by), icon: 'sort' };
     case 'head': case 'limit': return { label: 'Limit', detail: `${op.n} rows`, icon: 'play' };
+    case 'sample': return {
+      label: op.random === false ? 'Keep first rows' : 'Random sample',
+      detail: op.n != null ? `${op.n} rows` : `${Math.round(Number(op.fraction) * 100)}% of rows`, icon: 'play',
+    };
     case 'tail': return { label: 'Last rows', detail: `${op.n} rows`, icon: 'play' };
     case 'unique': return { label: 'Drop duplicates', detail: op.subset ? `by ${list(op.subset)}${op.keep ? ` (keep ${op.keep})` : ''}` : undefined, icon: 'wand' };
     case 'drop_nulls': return { label: 'Drop rows with blanks', detail: op.subset ? `in ${list(op.subset)}` : undefined, icon: 'wand' };
