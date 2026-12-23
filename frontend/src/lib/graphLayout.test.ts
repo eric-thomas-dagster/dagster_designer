@@ -117,3 +117,23 @@ describe('connections that skip a column', () => {
     expect(b.y + H <= lo - 30 || b.y >= hi + 30).toBe(true);
   });
 });
+
+describe('boxes in the same column', () => {
+  it('never overlap when their widths differ (a wider box beside the source is not on the line)', () => {
+    const boxes = [
+      { id: 'customers', width: 186, height: 84, group: 'combined' },
+      { id: 'orders', width: 220, height: 84, group: 'combined' },
+      { id: 'orders_with_customers', width: 220, height: 84, group: 'combined' },
+    ];
+    const pos = layoutLeftToRight(boxes, [
+      { source: 'customers', target: 'orders_with_customers' },
+      { source: 'orders', target: 'orders_with_customers' },
+    ]);
+    for (const a of boxes) for (const b of boxes) {
+      if (a.id >= b.id) continue;
+      const pa = pos.get(a.id)!, pb = pos.get(b.id)!;
+      const overlap = pa.x < pb.x + b.width && pa.x + a.width > pb.x && pa.y < pb.y + b.height && pa.y + a.height > pb.y;
+      expect(overlap, `${a.id} overlaps ${b.id}`).toBe(false);
+    }
+  });
+});

@@ -64,7 +64,9 @@ function clearSkippingLines(
       for (const i of items) {
         if (i.id === e.source || i.id === e.target) continue;
         const p = pos.get(i.id)!;
-        if (p.x + i.width <= x0 || p.x >= x1) continue;
+        // Only boxes in a column strictly between the two ends. A wider box in the source's own column pokes past
+        // the source's right edge, but the line doesn't cross it.
+        if (p.x <= s.x || p.x >= t.x || p.x + i.width <= x0 || p.x >= x1) continue;
         if (p.y + i.height <= lo || p.y >= hi) continue;
         const dy = hi - p.y;
         for (const j of items) {

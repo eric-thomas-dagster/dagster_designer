@@ -761,95 +761,14 @@ export function PropertyPanel({ nodeId, onConfigureComponent, onOpenFile, onNewP
           {/* Title row */}
           <div className="flex items-center gap-2 mb-3 min-w-0">
             {componentIconName && <ComponentIcon className="w-5 h-5 text-primary flex-shrink-0" />}
-            <h2 className="text-lg font-semibold text-gray-900 truncate">
-              {sourceComponent ? `${sourceComponent.label}${simple ? '' : ' Asset'}` : simple ? 'Details' : 'Asset Details'}
+            <h2 className="text-lg font-semibold text-gray-900 truncate" title={node.data.asset_key || node.id}>
+              {node.data.label || node.data.asset_key || node.id}
             </h2>
+            {!simple && <span className="text-xs text-gray-400 flex-shrink-0">asset</span>}
           </div>
           {/* Actions row */}
-          <div className="flex items-center justify-end gap-2 mb-2">
-            <div className="flex flex-wrap items-center justify-end gap-2">
-              {pipelineComponentId && (
-                <button
-                  onClick={() => openRecipeEditor(pipelineComponentId)}
-                  className="inline-flex items-center gap-1.5 px-3 py-1.5 text-sm font-medium text-gray-700 bg-white border border-gray-300 rounded-md hover:bg-gray-50"
-                  title="Open this asset's steps in the Transform editor, on its upstream data"
-                >
-                  <Wand2 className="w-4 h-4" />
-                  <span>Edit steps</span>
-                </button>
-              )}
-              {/* Prominent Add dropdown for attaching automation to this asset */}
-              {onNewPrimitiveForAsset && (
-                <DropdownMenu.Root>
-                  <DropdownMenu.Trigger asChild>
-                    <button className="inline-flex items-center gap-1.5 px-3 py-1.5 text-sm font-medium text-primary-foreground bg-primary rounded-md hover:bg-accent">
-                      <Plus className="w-4 h-4" />
-                      <span>Add</span>
-                      <ChevronDown className="w-3.5 h-3.5" />
-                    </button>
-                  </DropdownMenu.Trigger>
-                  <DropdownMenu.Portal>
-                    <DropdownMenu.Content
-                      className="min-w-[200px] bg-white rounded-md shadow-lg border border-gray-200 p-1 z-50"
-                      sideOffset={4}
-                      align="end"
-                    >
-                      <DropdownMenu.Label className="px-2.5 py-1 text-[10px] uppercase tracking-wider text-gray-400 font-semibold">
-                        New
-                      </DropdownMenu.Label>
-                      {([
-                        { category: 'schedule' as const, label: 'Schedule', Icon: Clock },
-                        { category: 'job' as const, label: 'Job', Icon: Play },
-                        { category: 'sensor' as const, label: 'Sensor', Icon: Radar },
-                        { category: 'asset_check' as const, label: 'Asset Check', Icon: CheckCircle },
-                        { category: 'freshness_policy' as const, label: 'Freshness Policy', Icon: Timer },
-                      ]).map(({ category, label, Icon }) => (
-                        <DropdownMenu.Item
-                          key={category}
-                          onSelect={() => onNewPrimitiveForAsset(category, node.data.asset_key || node.id)}
-                          className="flex items-center gap-2 px-2.5 py-1.5 text-sm text-gray-700 rounded hover:bg-gray-100 cursor-pointer outline-none"
-                        >
-                          <Icon className="w-3.5 h-3.5 text-gray-500" />
-                          <span>{label}</span>
-                        </DropdownMenu.Item>
-                      ))}
-                      {existingPrimitives && (
-                        (existingPrimitives.primitives.schedules?.length ?? 0) +
-                          (existingPrimitives.primitives.jobs?.length ?? 0) > 0
-                      ) && (
-                        <>
-                          <DropdownMenu.Separator className="h-px bg-gray-200 my-1" />
-                          <DropdownMenu.Label className="px-2.5 py-1 text-[10px] uppercase tracking-wider text-gray-400 font-semibold">
-                            Add to existing
-                          </DropdownMenu.Label>
-                          {(existingPrimitives.primitives.schedules || []).map((s) => (
-                            <DropdownMenu.Item
-                              key={`schedule-${s.name}`}
-                              onSelect={() => attachAssetToExisting('schedule', s.name, node.data.asset_key || node.id)}
-                              className="flex items-center gap-2 px-2.5 py-1.5 text-sm text-gray-700 rounded hover:bg-gray-100 cursor-pointer outline-none"
-                            >
-                              <Clock className="w-3.5 h-3.5 text-sky-500" />
-                              <span className="truncate">{s.name}</span>
-                              <span className="ml-auto text-[10px] text-gray-400">schedule</span>
-                            </DropdownMenu.Item>
-                          ))}
-                          {(existingPrimitives.primitives.jobs || []).map((j) => (
-                            <DropdownMenu.Item
-                              key={`job-${j.name}`}
-                              onSelect={() => attachAssetToExisting('job', j.name, node.data.asset_key || node.id)}
-                              className="flex items-center gap-2 px-2.5 py-1.5 text-sm text-gray-700 rounded hover:bg-gray-100 cursor-pointer outline-none"
-                            >
-                              <Play className="w-3.5 h-3.5 text-indigo-500" />
-                              <span className="truncate">{j.name}</span>
-                              <span className="ml-auto text-[10px] text-gray-400">job</span>
-                            </DropdownMenu.Item>
-                          ))}
-                        </>
-                      )}
-                    </DropdownMenu.Content>
-                  </DropdownMenu.Portal>
-                </DropdownMenu.Root>
-              )}
+          <div className="mb-2">
+            <div className="flex flex-wrap items-center gap-2">
               {/* Split button: the big part runs it (the obvious click used to only open a menu, so nothing ran);
                   the arrow holds Launchpad, View Data and the rest. Partitioned assets open the backfill picker. */}
               <DropdownMenu.Root open={showMaterializeMenu} onOpenChange={setShowMaterializeMenu}>
@@ -929,14 +848,91 @@ export function PropertyPanel({ nodeId, onConfigureComponent, onOpenFile, onNewP
                   </DropdownMenu.Content>
                 </DropdownMenu.Portal>
               </DropdownMenu.Root>
-              <button
-                onClick={handleSaveMetadata}
-                disabled={isSaving}
-                className="flex items-center space-x-1 px-3 py-1.5 text-sm bg-blue-600 text-white rounded-md hover:bg-blue-700 disabled:bg-gray-400 disabled:cursor-not-allowed"
-              >
-                <Save className="w-4 h-4" />
-                <span>{isSaving ? 'Saving...' : 'Save'}</span>
-              </button>
+              {pipelineComponentId && (
+                <button
+                  onClick={() => openRecipeEditor(pipelineComponentId)}
+                  className="inline-flex items-center gap-1.5 px-3 py-1.5 text-sm font-medium text-gray-700 bg-white border border-gray-300 rounded-md hover:bg-gray-50"
+                  title="Open this asset's steps in the Transform editor, on its upstream data"
+                >
+                  <Wand2 className="w-4 h-4" />
+                  <span>Edit steps</span>
+                </button>
+              )}
+              {/* Prominent Add dropdown for attaching automation to this asset */}
+              {onNewPrimitiveForAsset && (
+                <DropdownMenu.Root>
+                  <DropdownMenu.Trigger asChild>
+                    <button
+                      className="ml-auto inline-flex items-center gap-0.5 px-2 py-1.5 text-sm font-medium text-gray-700 bg-white border border-gray-300 rounded-md hover:bg-gray-50"
+                      title="Add a schedule, job, sensor, check or freshness policy for this asset"
+                      aria-label="Add a schedule, job, sensor, check or freshness policy"
+                    >
+                      <Plus className="w-4 h-4" />
+                      <ChevronDown className="w-3.5 h-3.5" />
+                    </button>
+                  </DropdownMenu.Trigger>
+                  <DropdownMenu.Portal>
+                    <DropdownMenu.Content
+                      className="min-w-[200px] bg-white rounded-md shadow-lg border border-gray-200 p-1 z-50"
+                      sideOffset={4}
+                      align="end"
+                    >
+                      <DropdownMenu.Label className="px-2.5 py-1 text-[10px] uppercase tracking-wider text-gray-400 font-semibold">
+                        New
+                      </DropdownMenu.Label>
+                      {([
+                        { category: 'schedule' as const, label: 'Schedule', Icon: Clock },
+                        { category: 'job' as const, label: 'Job', Icon: Play },
+                        { category: 'sensor' as const, label: 'Sensor', Icon: Radar },
+                        { category: 'asset_check' as const, label: 'Asset Check', Icon: CheckCircle },
+                        { category: 'freshness_policy' as const, label: 'Freshness Policy', Icon: Timer },
+                      ]).map(({ category, label, Icon }) => (
+                        <DropdownMenu.Item
+                          key={category}
+                          onSelect={() => onNewPrimitiveForAsset(category, node.data.asset_key || node.id)}
+                          className="flex items-center gap-2 px-2.5 py-1.5 text-sm text-gray-700 rounded hover:bg-gray-100 cursor-pointer outline-none"
+                        >
+                          <Icon className="w-3.5 h-3.5 text-gray-500" />
+                          <span>{label}</span>
+                        </DropdownMenu.Item>
+                      ))}
+                      {existingPrimitives && (
+                        (existingPrimitives.primitives.schedules?.length ?? 0) +
+                          (existingPrimitives.primitives.jobs?.length ?? 0) > 0
+                      ) && (
+                        <>
+                          <DropdownMenu.Separator className="h-px bg-gray-200 my-1" />
+                          <DropdownMenu.Label className="px-2.5 py-1 text-[10px] uppercase tracking-wider text-gray-400 font-semibold">
+                            Add to existing
+                          </DropdownMenu.Label>
+                          {(existingPrimitives.primitives.schedules || []).map((s) => (
+                            <DropdownMenu.Item
+                              key={`schedule-${s.name}`}
+                              onSelect={() => attachAssetToExisting('schedule', s.name, node.data.asset_key || node.id)}
+                              className="flex items-center gap-2 px-2.5 py-1.5 text-sm text-gray-700 rounded hover:bg-gray-100 cursor-pointer outline-none"
+                            >
+                              <Clock className="w-3.5 h-3.5 text-sky-500" />
+                              <span className="truncate">{s.name}</span>
+                              <span className="ml-auto text-[10px] text-gray-400">schedule</span>
+                            </DropdownMenu.Item>
+                          ))}
+                          {(existingPrimitives.primitives.jobs || []).map((j) => (
+                            <DropdownMenu.Item
+                              key={`job-${j.name}`}
+                              onSelect={() => attachAssetToExisting('job', j.name, node.data.asset_key || node.id)}
+                              className="flex items-center gap-2 px-2.5 py-1.5 text-sm text-gray-700 rounded hover:bg-gray-100 cursor-pointer outline-none"
+                            >
+                              <Play className="w-3.5 h-3.5 text-indigo-500" />
+                              <span className="truncate">{j.name}</span>
+                              <span className="ml-auto text-[10px] text-gray-400">job</span>
+                            </DropdownMenu.Item>
+                          ))}
+                        </>
+                      )}
+                    </DropdownMenu.Content>
+                  </DropdownMenu.Portal>
+                </DropdownMenu.Root>
+              )}
             </div>
           </div>
           {materializeResult && (
@@ -2126,6 +2122,29 @@ export function PropertyPanel({ nodeId, onConfigureComponent, onOpenFile, onNewP
             </div>
           )}
         </div>
+
+        {/* Save shows only once a field here has changed: a Save button sitting in the header all the time read as if
+            something needed saving, and crowded the actions that matter (Run, Edit steps). */}
+        {hasEdited && (
+          <div className="flex items-center gap-2 px-4 py-3 border-t border-gray-200 bg-amber-50">
+            <span className="text-xs text-amber-800 flex-1 whitespace-nowrap">Unsaved changes</span>
+            <button
+              onClick={() => setHasEdited(false)}
+              disabled={isSaving}
+              className="px-3 py-1.5 text-sm text-gray-700 bg-white border border-gray-300 rounded-md hover:bg-gray-50 disabled:opacity-50"
+            >
+              Discard
+            </button>
+            <button
+              onClick={handleSaveMetadata}
+              disabled={isSaving}
+              className="flex items-center gap-1 px-3 py-1.5 text-sm bg-blue-600 text-white rounded-md hover:bg-blue-700 disabled:bg-gray-400 disabled:cursor-not-allowed"
+            >
+              <Save className="w-4 h-4" />
+              <span>{isSaving ? 'Saving...' : 'Save changes'}</span>
+            </button>
+          </div>
+        )}
 
         {/* Launchpad for asset materialization */}
         {currentProject && (

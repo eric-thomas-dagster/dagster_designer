@@ -1584,6 +1584,22 @@ function GraphEditorInner({ onNodeSelect, onPrimitiveClick, onAddDataSource, onV
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [setNodes, getNodes]);
 
+  // In automatic layout, boxes must never overlap. The layout can run before boxes reach their final height (their
+  // tags and badges arrive a moment later), which left a starter's boxes stacked half on top of each other. When that
+  // happens after a resize, lay out again with the real sizes. Hand-arranged projects are left alone.
+  useEffect(() => {
+    if (!currentProject?.id || isManualLayout(currentProject.id) || collapseToGroups) return;
+    const t = setTimeout(() => {
+      const boxes = getNodes().filter((n) => n.data?.node_kind === 'asset' && !n.hidden && typeof n.width === 'number' && typeof n.height === 'number');
+      const hit = boxes.some((a, i) => boxes.slice(i + 1).some((b) =>
+        a.position.x < b.position.x + (b.width as number) && a.position.x + (a.width as number) > b.position.x &&
+        a.position.y < b.position.y + (b.height as number) && a.position.y + (a.height as number) > b.position.y));
+      if (hit) arrangeGroups();
+    }, 600);
+    return () => clearTimeout(t);
+  }, [nodes, currentProject?.id, collapseToGroups, getNodes, arrangeGroups]);
+
+
   // Auto-regenerate assets if project has components but no assets
   // Only triggers if dependencies are installed to avoid premature regeneration
   useEffect(() => {
@@ -3887,7 +3903,12 @@ function GroupOverlay({ nodes, setNodes, onCollapseGroup }: { nodes: Node[]; set
       {/* Clickable HTML header bars */}
       {groupBounds.map((bound) => {
         const isGroupSelected = groupsWithSelection.has(bound.groupName);
-        const handleHeight = 30;
+        // The outline scales with zoom, so the header must too: at a fixed 30px it grew past the 80 units of room
+        // the outline leaves on top when zoomed out (covering the boxes' own headers) and floated in a big gap when
+        // zoomed in. Capped so it doesn't get huge; the label hides once it would be too small to read.
+        const hs = Math.min(zoom, 1.2);
+        const handleHeight = Math.max(6, 30 * hs);
+        const showLabel = hs >= 0.45;
 
         // Convert flow coordinates to screen coordinates
         const screenX = bound.x * zoom + x;
@@ -3910,10 +3931,10 @@ function GroupOverlay({ nodes, setNodes, onCollapseGroup }: { nodes: Node[]; set
               display: 'flex',
               alignItems: 'center',
               justifyContent: 'space-between',
-              paddingLeft: '10px',
-              paddingRight: '4px',
+              paddingLeft: `${10 * hs}px`,
+              paddingRight: `${4 * hs}px`,
               color: 'white',
-              fontSize: '11px',
+              fontSize: `${11 * hs}px`,
               fontWeight: '600',
               letterSpacing: '0.02em',
               textTransform: 'uppercase',
@@ -3940,7 +3961,7 @@ function GroupOverlay({ nodes, setNodes, onCollapseGroup }: { nodes: Node[]; set
               e.stopPropagation();
             }}
           >
-            <div style={{ display: 'flex', alignItems: 'center', minWidth: 0, overflow: 'hidden' }}>
+            <div style={{ display: 'flex', alignItems: 'center', minWidth: 0, overflow: 'hidden', visibility: showLabel ? 'visible' : 'hidden' }}>
               <span className="truncate">{bound.groupName}</span>
               {bound.codeLocations.length > 0 && (
                 // Inline (not a second line) so the header bar's existing
@@ -3955,7 +3976,7 @@ function GroupOverlay({ nodes, setNodes, onCollapseGroup }: { nodes: Node[]; set
                 </span>
               )}
             </div>
-            {(
+            {showLabel && (
               <button
                 type="button"
                 onMouseDown={(e) => {
@@ -3977,15 +3998,15 @@ function GroupOverlay({ nodes, setNodes, onCollapseGroup }: { nodes: Node[]; set
                   display: 'flex',
                   alignItems: 'center',
                   justifyContent: 'center',
-                  width: '22px',
-                  height: '22px',
-                  marginLeft: '8px',
+                  width: `${22 * hs}px`,
+                  height: `${22 * hs}px`,
+                  marginLeft: `${8 * hs}px`,
                   borderRadius: '4px',
                   border: 'none',
                   background: 'rgba(255, 255, 255, 0.15)',
                   color: 'white',
                   cursor: 'pointer',
-                  fontSize: '14px',
+                  fontSize: `${14 * hs}px`,
                   lineHeight: 1,
                   textTransform: 'none',
                   letterSpacing: 'normal',
