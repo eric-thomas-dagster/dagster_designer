@@ -824,8 +824,9 @@ export const projectsApi = {
   updateDagsterPlusToken: async (
     projectId: string,
     token: string,
+    useAccount = false,
   ): Promise<{ id: string }> => {
-    const response = await api.put(`/projects/${projectId}/dagster-plus/token`, { token });
+    const response = await api.put(`/projects/${projectId}/dagster-plus/token`, { token, use_account: useAccount });
     return response.data as any;
   },
 
@@ -4122,6 +4123,12 @@ export const dagsterPlusAuthApi = {
   session: async (check = false): Promise<DagsterPlusSession> =>
     (await api.get('/dagster-plus/auth/session', { params: check ? { check: true } : {} })).data,
   logout: async (): Promise<DagsterPlusSession> => (await api.post('/dagster-plus/auth/logout')).data,
+  /** Whether `dg plus login` left a sign-in on this computer (never the token itself). */
+  cli: async (): Promise<{ available: boolean; organization?: string | null; region?: string | null }> =>
+    (await api.get('/dagster-plus/auth/cli')).data,
+  /** Adopt dg's sign-in. Returns the token once, only for the desktop keychain, like `finish`. */
+  useCli: async (persist: boolean): Promise<{ organization: string; region: string; token: string }> =>
+    (await api.post('/dagster-plus/auth/cli/use', { persist })).data,
 };
 
 export const appSettingsApi = {

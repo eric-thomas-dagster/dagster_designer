@@ -102,3 +102,19 @@ def test_sign_in_finish_session_and_sign_out(isolated_env):
     assert client.get("/api/v1/dagster-plus/auth/session").json()["signed_in"] is False
     assert FAKE_TOKEN not in isolated_env.read_text() and "acme" not in isolated_env.read_text()
     assert os.environ.get(dagster_plus_auth.TOKEN_ENV) is None
+
+
+def test_reuse_dg_sign_in(isolated_env, monkeypatch):
+    client = TestClient(app)
+    monkeypatch.setattr(dagster_plus_auth, "_cli_config", lambda: None)
+    assert client.get("/api/v1/dagster-plus/auth/cli").json() == {"available": False, "organization": None, "region": None}
+    assert client.post("/api/v1/dagster-plus/auth/cli/use", json={"persist": False}).status_code == 404
+
+    monkeypatch.setattr(dagster_plus_auth, "_cli_config", lambda: ("acme", "eu", "user:secret"))
+    status = client.get("/api/v1/dagster-plus/auth/cli").json()
+    assert status == {"available": True, "organization": "acme", "region": "eu"}
+    assert "secret" not in json.dumps(status)
+    r = client.post("/api/v1/dagster-plus/auth/cli/use", json={"persist": False}).json()
+    assert (r["organization"], r["region"], r["token"]) == ("acme", "eu", "user:secret")
+    s = client.get("/api/v1/dagster-plus/auth/session").json()
+    assert (s["signed_in"], s["organization"], s["region"]) == (True, "acme", "eu")

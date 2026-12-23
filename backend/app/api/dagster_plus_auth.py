@@ -158,3 +158,51 @@ async def logout() -> SessionResponse:
         os.environ.pop(name, None)
         _save(name, None)
     return SessionResponse(signed_in=False)
+
+
+# ---- Reuse the sign-in `dg plus login` (or `dagster-cloud config setup`) already saved on this computer ----
+
+class CliSignInResponse(BaseModel):
+    available: bool
+    organization: str | None = None
+    region: str | None = None
+
+
+def _cli_config():
+    """The Dagster+ sign-in dg / dagster-cloud saved (~/.dg.toml or ~/.dagster_cloud_cli/config), or None."""
+    try:
+        from dagster_shared.plus.config import DagsterPlusCliConfig
+        if not DagsterPlusCliConfig.exists():
+            return None
+        cfg = DagsterPlusCliConfig.get()
+    except Exception:
+        return None
+    if not (cfg.organization and cfg.user_token):
+        return None
+    region = "eu" if "eu.dagster.cloud" in (cfg.url or "") else "us"
+    return cfg.organization, region, cfg.user_token
+
+
+@router.get("/cli", response_model=CliSignInResponse)
+async def cli_sign_in() -> CliSignInResponse:
+    """Whether dg is signed in on this computer, and as which org. Never returns the token."""
+    found = _cli_config()
+    if not found:
+        return CliSignInResponse(available=False)
+    return CliSignInResponse(available=True, organization=found[0], region=found[1])
+
+
+@router.post("/cli/use", response_model=FinishResponse)
+async def use_cli_sign_in(request: FinishRequest) -> FinishResponse:
+    """Make dg's saved sign-in the signed-in account, exactly as finishing a browser sign-in does."""
+    found = _cli_config()
+    if not found:
+        raise HTTPException(status_code=404, detail="dg isn't signed in to Dagster+ on this computer. Run `dg plus login`, or sign in here.")
+    org, region, token = found
+    os.environ[TOKEN_ENV] = token
+    os.environ[ORG_ENV] = org
+    os.environ[REGION_ENV] = region
+    _save(ORG_ENV, org)
+    _save(REGION_ENV, region)
+    _save(TOKEN_ENV, token if request.persist else None)
+    return FinishResponse(organization=org, region=region, token=token)

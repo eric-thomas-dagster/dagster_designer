@@ -452,7 +452,9 @@ async def connect_dagster_plus(request: ConnectDagsterPlusRequest):
 
 
 class UpdateDagsterPlusTokenRequest(BaseModel):
-    token: str
+    token: str = ""
+    # Use the signed-in Dagster+ account ("Sign in to Dagster+") instead of a pasted token: the project then stores none.
+    use_account: bool = False
 
 
 @router.put("/{project_id}/dagster-plus/token", response_model=Project)
@@ -475,6 +477,11 @@ async def update_dagster_plus_token(project_id: str, request: UpdateDagsterPlusT
         raise HTTPException(status_code=400, detail="Not a Dagster+-connected project.")
 
     token = request.token.strip()
+    if request.use_account:
+        from ..services.dagster_plus_token import account_token_for
+        token = account_token_for(project.dagster_plus_org) or ""
+        if not token:
+            raise HTTPException(status_code=400, detail=f"Sign in to Dagster+ as {project.dagster_plus_org} first.")
     if not token:
         raise HTTPException(status_code=400, detail="Token cannot be empty.")
 
@@ -11251,7 +11258,8 @@ async def project_git_create_remote(project_id: str, request: GitCreateRemoteReq
 
 class PublishLocalServerlessRequest(BaseModel):
     organization: str
-    api_token: str
+    # Blank = the signed-in Dagster+ account's token, when it's for this organization.
+    api_token: str = ""
     deployment: str
     location_name: str | None = None
 
@@ -11270,11 +11278,17 @@ async def publish_local_project_serverless(project_id: str, request: PublishLoca
     /projects/{id}/designer-loc/publish-serverless), which only applies
     to Dagster+-connected projects. A local project has no stored
     org/token/deployment, so this takes them as input instead."""
+    api_token = request.api_token.strip()
+    if not api_token:
+        from ..services.dagster_plus_token import account_token_for
+        api_token = account_token_for(request.organization) or ""
+        if not api_token:
+            raise HTTPException(status_code=400, detail=f"Paste a Dagster+ API token, or sign in to Dagster+ as {request.organization.strip()}.")
     try:
         return await project_service.publish_local_project_serverless(
             project_id,
             request.organization.strip(),
-            request.api_token.strip(),
+            api_token,
             request.deployment.strip(),
             request.location_name.strip() if request.location_name else None,
         )
