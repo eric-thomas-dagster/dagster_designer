@@ -1,8 +1,8 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
-import { Cloud, Loader2, LogOut, CheckCircle2, ExternalLink } from 'lucide-react';
+import { Cloud, Loader2, LogOut, CheckCircle2, ExternalLink, Terminal } from 'lucide-react';
 import { dagsterPlusAuthApi, type DagsterPlusSession } from '@/services/api';
 import { isTauri, openExternalUrl, secretSet, secretDelete } from '@/services/tauri';
-import { signInWithBrowser, signOut, SignInCancelled, type SignInDeps } from '@/lib/dagsterPlusSignIn';
+import { signInWithBrowser, signInWithDgCli, signOut, SignInCancelled, type SignInDeps } from '@/lib/dagsterPlusSignIn';
 import { notify } from './Notifications';
 
 const CHANGED_EVENT = 'dagster-plus-session-changed';
@@ -46,6 +46,29 @@ export function DagsterPlusSignIn({ compact = false, onSignedIn }: { compact?: b
   const [url, setUrl] = useState<string | null>(null);
   const cancelled = useRef(false);
   useEffect(() => () => { cancelled.current = true; }, []);
+  // `dg plus login` already signed in on this computer? Offer it as a one-click sign-in.
+  const [dgCli, setDgCli] = useState<{ organization: string; region: string } | null>(null);
+  useEffect(() => {
+    if (session && !session.signed_in) {
+      dagsterPlusAuthApi.cli()
+        .then((c) => setDgCli(c.available && c.organization ? { organization: c.organization, region: c.region || 'us' } : null))
+        .catch(() => setDgCli(null));
+    }
+  }, [session?.signed_in]);
+
+  const useDg = async () => {
+    setBusy(true);
+    try {
+      const r = await signInWithDgCli({ useCli: dagsterPlusAuthApi.useCli, persist: dagsterPlusAuthApi.persist, secretSet });
+      notify.success(`Signed in to Dagster+ as ${r.organization}, using dg's sign-in${r.keychain ? ' — token saved in your keychain' : ''}.`);
+      announce();
+      onSignedIn?.({ organization: r.organization, region: r.region });
+    } catch (e: any) {
+      notify.error(e?.response?.data?.detail || e?.message || 'Sign-in failed.');
+    } finally {
+      setBusy(false);
+    }
+  };
 
   const start = async () => {
     cancelled.current = false;
@@ -130,6 +153,16 @@ export function DagsterPlusSignIn({ compact = false, onSignedIn }: { compact?: b
             </button>
           ))}
         </div>
+        {dgCli && !busy && (
+          <button
+            type="button"
+            onClick={useDg}
+            title="Use the account `dg plus login` signed in on this computer"
+            className="inline-flex items-center gap-1.5 px-3 py-1.5 text-sm text-gray-800 border border-gray-300 bg-white rounded hover:bg-gray-50"
+          >
+            <Terminal className="w-4 h-4" /> Use my dg sign-in: <span className="font-mono">{dgCli.organization}</span>
+          </button>
+        )}
       </div>
       {busy && url && (
         <p className="text-xs text-gray-500">

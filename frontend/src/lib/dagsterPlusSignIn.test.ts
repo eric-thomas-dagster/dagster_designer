@@ -61,3 +61,20 @@ describe('signOut', () => {
     expect(calls).toEqual([`delete:${DAGSTER_PLUS_TOKEN_ENV}`, 'logout']);
   });
 });
+
+describe('signInWithDgCli', () => {
+  it('adopts dg\'s sign-in, keychain first, .env only as a fallback', async () => {
+    const { signInWithDgCli } = await import('./dagsterPlusSignIn');
+    const calls: string[] = [];
+    const deps = {
+      useCli: async (persist: boolean) => { calls.push(`use:${persist}`); return { organization: 'acme', region: 'us', token: 'user:t' }; },
+      persist: async () => { calls.push('persist'); },
+      secretSet: async (name: string, value: string) => { calls.push(`secret:${name}:${value}`); return true; },
+    };
+    expect(await signInWithDgCli(deps)).toEqual({ organization: 'acme', region: 'us', keychain: true });
+    expect(calls).toEqual(['use:false', 'secret:DAGSTER_CLOUD_API_TOKEN:user:t']);
+    calls.length = 0;
+    expect((await signInWithDgCli({ ...deps, secretSet: async () => false })).keychain).toBe(false);
+    expect(calls).toEqual(['use:false', 'persist']);
+  });
+});

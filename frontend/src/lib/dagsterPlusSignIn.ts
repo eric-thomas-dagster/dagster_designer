@@ -70,6 +70,18 @@ export async function signInWithBrowser(
   return { organization: done.organization, region: done.region, keychain };
 }
 
+/** Adopt the sign-in `dg plus login` saved on this computer; the token goes to the keychain like a browser sign-in's. */
+export async function signInWithDgCli(deps: {
+  useCli: (persist: boolean) => Promise<{ organization: string; region: string; token: string }>;
+  persist: () => Promise<unknown>;
+  secretSet: (name: string, value: string) => Promise<boolean>;
+}): Promise<{ organization: string; region: string; keychain: boolean }> {
+  const done = await deps.useCli(false);
+  const keychain = await deps.secretSet(DAGSTER_PLUS_TOKEN_ENV, done.token).catch(() => false);
+  if (!keychain) await deps.persist();
+  return { organization: done.organization, region: done.region, keychain };
+}
+
 export async function signOut(deps: { logout: () => Promise<unknown>; secretDelete: (name: string) => Promise<void> }): Promise<void> {
   await deps.secretDelete(DAGSTER_PLUS_TOKEN_ENV);
   await deps.logout();

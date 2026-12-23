@@ -10,6 +10,7 @@ import {
   type DesignerLocStatus,
 } from '@/services/api';
 import { notify } from './Notifications';
+import { DagsterPlusSignIn, useDagsterPlusSession } from './DagsterPlusSignIn';
 
 /**
  * SandboxStatusPill — a small header indicator for the Designer-managed
@@ -86,6 +87,22 @@ export function SandboxStatusPill({ projectId, isDagsterPlus, status, onPromoted
   const [tokenOpen, setTokenOpen] = useState(false);
   const [tokenInput, setTokenInput] = useState('');
   const [savingToken, setSavingToken] = useState(false);
+
+  const { session: dplusSession } = useDagsterPlusSession();
+  // Switch the project to the signed-in Dagster+ account: it then keeps no token of its own.
+  const handleUseSignIn = async () => {
+    if (!projectId) return;
+    setSavingToken(true);
+    try {
+      await projectsApi.updateDagsterPlusToken(projectId, '', true);
+      notify.success(`Using your Dagster+ sign-in (${dplusSession?.organization}).`);
+      setTokenOpen(false);
+    } catch (e: any) {
+      notify.error(`Couldn't switch to your sign-in: ${e?.response?.data?.detail || e?.message || String(e)}`);
+    } finally {
+      setSavingToken(false);
+    }
+  };
 
   const handleSaveToken = async () => {
     if (!projectId || !tokenInput.trim()) return;
@@ -220,9 +237,21 @@ export function SandboxStatusPill({ projectId, isDagsterPlus, status, onPromoted
               <div className="mt-2 space-y-2">
                 <p className="text-gray-500">
                   Needed for "Publish to Dagster+" (Serverless) and for GraphQL calls against
-                  this org. Set once at connect time, with no way back in if it's missing or
-                  goes stale -- paste a fresh one here.
+                  this org. If it's missing or stale, use your Dagster+ sign-in, or paste a fresh token.
                 </p>
+                {dplusSession?.signed_in ? (
+                  <button
+                    onClick={handleUseSignIn}
+                    disabled={savingToken}
+                    className="w-full flex items-center justify-center gap-1.5 px-2 py-1 text-[11px] font-medium rounded border border-gray-300 bg-white text-gray-800 hover:bg-gray-50 disabled:opacity-50"
+                  >
+                    {savingToken ? <Loader2 className="w-3 h-3 animate-spin" /> : <CheckCircle2 className="w-3 h-3 text-emerald-600" />}
+                    Use my Dagster+ sign-in ({dplusSession.organization})
+                  </button>
+                ) : (
+                  <DagsterPlusSignIn compact />
+                )}
+                <p className="text-[10px] text-gray-400 text-center">or paste a token</p>
                 <input
                   type="password"
                   value={tokenInput}

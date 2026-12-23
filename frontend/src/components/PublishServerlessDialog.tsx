@@ -1,8 +1,9 @@
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import * as Dialog from '@radix-ui/react-dialog';
 import { X, Rocket, Loader2 } from 'lucide-react';
 import { projectsApi } from '@/services/api';
 import { notify, confirmDialog } from './Notifications';
+import { DagsterPlusSignIn, useDagsterPlusSession } from './DagsterPlusSignIn';
 
 /**
  * Publish a plain LOCAL project straight to a Dagster+ Serverless
@@ -28,7 +29,15 @@ export function PublishServerlessDialog({ open, onOpenChange, projectId, project
   const [locationName, setLocationName] = useState('');
   const [publishing, setPublishing] = useState(false);
 
-  const canSubmit = organization.trim() && apiToken.trim() && deployment.trim() && !publishing;
+  // Signed in to Dagster+ as this org? Then the token can stay blank: the backend uses the signed-in account's.
+  const { session } = useDagsterPlusSession();
+  useEffect(() => {
+    if (open && session?.signed_in && session.organization && !organization.trim()) setOrganization(session.organization);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [open, session?.signed_in, session?.organization]);
+  const usingSignIn = !apiToken.trim() && !!session?.signed_in
+    && (session.organization || '').toLowerCase() === organization.trim().toLowerCase();
+  const canSubmit = organization.trim() && (apiToken.trim() || usingSignIn) && deployment.trim() && !publishing;
 
   const handlePublish = async () => {
     if (!canSubmit) return;
@@ -102,10 +111,17 @@ export function PublishServerlessDialog({ open, onOpenChange, projectId, project
                 type="password"
                 value={apiToken}
                 onChange={(e) => setApiToken(e.target.value)}
-                placeholder="dagster_cloud_api_token..."
+                placeholder={usingSignIn ? `using your Dagster+ sign-in (${session?.organization})` : 'dagster_cloud_api_token...'}
                 className="w-full px-2 py-1.5 text-sm font-mono border border-gray-300 rounded focus:outline-none focus:ring-2 focus:ring-blue-500"
               />
-              <p className="text-[10px] text-gray-500 mt-0.5">From Dagster+ org settings → Tokens. Not saved anywhere.</p>
+              {session?.signed_in ? (
+                <p className="text-[10px] text-gray-500 mt-0.5">Leave blank to use your Dagster+ sign-in; paste a token only for another org.</p>
+              ) : (
+                <div className="mt-1 space-y-1">
+                  <DagsterPlusSignIn compact />
+                  <p className="text-[10px] text-gray-500">Or paste one from Dagster+ org settings → Tokens. Not saved anywhere.</p>
+                </div>
+              )}
             </div>
             <div>
               <label className="text-[10px] uppercase tracking-wider text-gray-500 mb-1 block">Location name (optional)</label>
