@@ -63,6 +63,8 @@ interface ConfirmRequest {
   message: string;
   title: string;
   destructive: boolean;
+  confirmLabel?: string;
+  cancelLabel?: string;
   resolve: (ok: boolean) => void;
 }
 
@@ -305,7 +307,7 @@ function ToastItem({ t, onDismiss }: { t: Toast; onDismiss: () => void }) {
 
 export function confirmDialog(
   message: string,
-  opts: { title?: string; destructive?: boolean } = {}
+  opts: { title?: string; destructive?: boolean; confirmLabel?: string; cancelLabel?: string } = {}
 ): Promise<boolean> {
   return new Promise((resolve) => {
     if (activeConfirm) {
@@ -316,6 +318,8 @@ export function confirmDialog(
       message,
       title: opts.title ?? 'Confirm',
       destructive: opts.destructive ?? false,
+      confirmLabel: opts.confirmLabel,
+      cancelLabel: opts.cancelLabel,
       resolve,
     };
     emitConfirm();
@@ -389,8 +393,11 @@ export function NotificationHost() {
       <RunResultHost />
 
       {confirm && (
+        // pointer-events-auto + data-confirm-dialog: a confirm can open over a Radix modal, which sets
+        // pointer-events:none on <body> and treats clicks outside its content as "close" (see DataPreviewModal).
         <div
-          className="fixed inset-0 bg-black/40 z-[110] flex items-center justify-center p-4"
+          data-confirm-dialog
+          className="fixed inset-0 bg-black/40 z-[110] flex items-center justify-center p-4 pointer-events-auto"
           onClick={() => respond(false)}
         >
           <div
@@ -406,7 +413,7 @@ export function NotificationHost() {
                 onClick={() => respond(false)}
                 className="px-4 py-2 text-sm font-medium text-gray-700 hover:bg-gray-100 rounded-md"
               >
-                Cancel
+                {confirm.cancelLabel ?? 'Cancel'}
               </button>
               <button
                 onClick={() => respond(true)}
@@ -416,7 +423,7 @@ export function NotificationHost() {
                     : 'bg-blue-600 hover:bg-blue-700'
                 }`}
               >
-                {confirm.destructive ? 'Delete' : 'Confirm'}
+                {confirm.confirmLabel ?? (confirm.destructive ? 'Delete' : 'Confirm')}
               </button>
             </div>
           </div>
