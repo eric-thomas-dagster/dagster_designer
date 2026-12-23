@@ -745,7 +745,7 @@ export function PropertyPanel({ nodeId, onConfigureComponent, onOpenFile, onNewP
       }
     };
 
-    // A pandas_pipeline / polars_pipeline behind this asset: its steps open in the Transform editor. Library
+    // A pandas_pipeline / polars_pipeline / warehouse_pipeline behind this asset: its steps open in the Transform editor. Library
     // components often have no source_component on the node, so fall back to the component naming this asset.
     const assetKeyForPipeline = node.data.asset_key || node.id;
     const pipelineComponentId = (sourceComponent && isPipelineComponentType(sourceComponent.component_type))

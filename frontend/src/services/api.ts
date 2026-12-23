@@ -2847,9 +2847,13 @@ export interface MediaProbeResult {
 export interface PipelineRecipe {
   component_id: string;
   component_type: string | null;
-  engine: 'pandas' | 'polars' | null;
+  engine: 'pandas' | 'polars' | 'warehouse' | null;
   asset_name: string | null;
   upstream_asset_key: string | null;
+  /** warehouse_pipeline only: the table it reads, its SQL dialect and connection env var. */
+  upstream_table?: string | null;
+  dialect?: string | null;
+  database_url_env_var?: string | null;
   operations: Array<{ op: string; [field: string]: any }>;
   shape: 'flat' | 'steps' | null;
   editable: boolean;
@@ -2971,13 +2975,23 @@ export const assetsApi = {
   /** Save a Transform-editor recipe as a new polars_pipeline asset (`upstream_asset_key` + `operations`). */
   createPipelineAsset: async (
     projectId: string,
-    request: { sourceAssetKey: string; newAssetName: string; operations: Array<Record<string, any>> },
+    request: { sourceAssetKey: string; newAssetName: string; operations: Array<Record<string, any>>; engine?: 'polars' | 'warehouse' },
   ): Promise<Project> => {
     const response = await api.post<Project>(`/assets/${projectId}/create-pipeline`, request, { timeout: 15 * 60 * 1000 });
     return response.data;
   },
 
-  /** A pandas_pipeline / polars_pipeline component's steps, for "Edit steps". */
+  /** Whether an upstream asset lives in a warehouse, and the table / SQL dialect / connection env var a new
+   *  warehouse_pipeline on it would use. `supported` false (with `reason`) keeps the SqlTransformer path. */
+  getWarehouseTarget: async (projectId: string, assetKey: string): Promise<{
+    warehouse: boolean; table: string | null; dialect: string | null; database_url_env_var: string | null;
+    supported: boolean; reason: string | null;
+  }> => {
+    const response = await api.get(`/assets/${projectId}/warehouse-target`, { params: { asset_key: assetKey } });
+    return response.data;
+  },
+
+  /** A pandas_pipeline / polars_pipeline / warehouse_pipeline component's steps, for "Edit steps". */
   getPipelineRecipe: async (projectId: string, componentId: string): Promise<PipelineRecipe> => {
     const response = await api.get<PipelineRecipe>(`/assets/${projectId}/pipeline-recipe/${encodeURIComponent(componentId)}`);
     return response.data;
@@ -2992,7 +3006,7 @@ export const assetsApi = {
   /** The upstream asset's preview with pipeline ops applied by the library's own code (in the project's Python). */
   previewPipelineOps: async (
     projectId: string,
-    request: { upstreamAssetKey: string; engine: 'pandas' | 'polars'; operations: Array<Record<string, any>>; sampleLimit?: number },
+    request: { upstreamAssetKey: string; engine: 'pandas' | 'polars' | 'warehouse'; operations: Array<Record<string, any>>; sampleLimit?: number; componentId?: string },
   ): Promise<AssetDataPreview & { failed_step?: number | null }> => {
     const response = await api.post<AssetDataPreview & { failed_step?: number | null }>(
       `/assets/${projectId}/pipeline-preview`, request, { timeout: 3 * 60 * 1000 },

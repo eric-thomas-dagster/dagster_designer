@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { describeOp, isEditableOp, recipeToPipelineOps, type RecipeState } from './recipeOps';
+import { describeOp, isEditableOp, recipeToPipelineOps, recipeToWarehouseOps, type RecipeState } from './recipeOps';
 
 const empty: RecipeState = {
   filters: [], dropDuplicates: false, dropNA: false, fillNAValue: '', groupByColumns: [], aggregations: {},
@@ -85,5 +85,94 @@ describe('existing ops', () => {
     expect(isEditableOp({ op: 'join', right: { ref: 'a' } }, 'polars')).toBe(false);
     expect(isEditableOp({ op: 'coalesce', columns: ['a'] }, 'pandas')).toBe(false);
     expect(isEditableOp({ op: 'drop_nulls' }, 'pandas')).toBe(true);
+  });
+});
+
+describe('recipeToWarehouseOps', () => {
+  const cols = ['name', 'city', 'amount'];
+
+  it('writes library SQL ops for the dialect, in preview order', () => {
+    const { operations, unsupportedSteps } = recipeToWarehouseOps({
+      ...empty, allColumns: cols, selectedColumns: cols,
+      filters: [{ column: 'city', operator: 'equals', value: "O'Hare" }, { column: 'amount', operator: 'greater_than', value: '10' }],
+      dropDuplicates: true, sortColumns: ['amount'], sortAscending: false, limitRows: 5,
+    }, 'duckdb');
+    expect(unsupportedSteps).toEqual([]);
+    expect(operations).toEqual([
+      { op: 'filter', predicate: `LOWER(CAST("city" AS VARCHAR)) = 'o''hare'` },
+      { op: 'filter', predicate: `TRY_CAST("amount" AS DOUBLE) > 10` },
+      { op: 'distinct' },
+      { op: 'sort', by: ['amount'], descending: true },
+      { op: 'limit', n: 5 },
+    ]);
+  });
+
+  it('quotes and casts per dialect', () => {
+    const f = (d: Parameters<typeof recipeToWarehouseOps>[1]) =>
+      recipeToWarehouseOps({ ...empty, filters: [{ column: 'amount', operator: 'greater_than', value: '1' }] }, d).operations[0].predicate;
+    expect(f('postgres')).toBe(`CAST("amount" AS DOUBLE PRECISION) > 1`);
+    expect(f('snowflake')).toBe(`TRY_TO_DOUBLE(TO_VARCHAR("amount")) > 1`);
+    expect(f('bigquery')).toBe('SAFE_CAST(`amount` AS FLOAT64) > 1');
+    expect(f('mssql')).toBe('TRY_CAST([amount] AS FLOAT) > 1');
+  });
+
+  it('renames and in-place changes become one projection; new columns use with_columns', () => {
+    const { operations, unsupportedSteps } = recipeToWarehouseOps({
+      ...empty, allColumns: cols, selectedColumns: cols,
+      columnRenames: { name: 'full_name' },
+      stringOperations: [{ column: 'city', operation: 'upper' }],
+      calculatedColumns: { double_amount: 'amount * 2' },
+    }, 'duckdb');
+    expect(unsupportedSteps).toEqual([]);
+    expect(operations).toEqual([
+      { op: 'sql', sql: `SELECT "name" AS "full_name", "city", "amount" FROM <<self>>` },
+      { op: 'sql', sql: `SELECT "full_name", UPPER(CAST("city" AS VARCHAR)) AS "city", "amount" FROM <<self>>` },
+      { op: 'with_columns', expressions: { double_amount: 'amount * 2' } },
+    ]);
+  });
+
+  it('group by uses {out: {col, agg}}; drop and keep columns become select', () => {
+    expect(recipeToWarehouseOps({ ...empty, groupByColumns: ['city'], aggregations: { amount: 'sum' } }, 'postgres').operations)
+      .toEqual([{ op: 'group_by', group_by: ['city'], aggregations: { amount: { col: 'amount', agg: 'sum' } } }]);
+    expect(recipeToWarehouseOps({ ...empty, allColumns: cols, selectedColumns: cols, columnsToDrop: ['city'] }, 'postgres').operations)
+      .toEqual([{ op: 'select', columns: ['name', 'amount'] }]);
+    expect(recipeToWarehouseOps({ ...empty, columnsToDrop: ['city'] }, 'snowflake').operations).toEqual([{ op: 'drop', columns: ['city'] }]);
+  });
+
+  it('ranks with the library rank op', () => {
+    const { operations } = recipeToWarehouseOps({ ...empty, allColumns: cols, selectedColumns: cols,
+      windowOps: [{ kind: 'dense_rank', orderBy: 'amount', partitionBy: 'city', orderAsc: false, into: 'rk' }] }, 'duckdb');
+    expect(operations).toEqual([{ op: 'rank', order_by: ['amount'], method: 'dense_rank', ascending: false, output_column: 'rk', group_by: ['city'] }]);
+  });
+
+  it('lists steps SQL cannot express portably', () => {
+    const r = recipeToWarehouseOps({
+      ...empty, allColumns: cols, selectedColumns: cols, fillNAValue: '0',
+      fillDirectionOps: [{ column: 'city', direction: 'ffill', partitionBy: '', orderBy: 'amount' }],
+      pivotConfig: { index: 'name', columns: 'city', values: 'amount', aggfunc: 'sum' },
+      aggregations: { amount: 'first' }, sampleConfig: { n: 3, fraction: null, random: true },
+    }, 'duckdb');
+    expect(r.unsupportedSteps).toEqual(['Fill blanks', 'First / last value of a group', 'Fill down / up', 'Pivot', 'Random sample']);
+    // Without known columns an in-place change can't be projected.
+    expect(recipeToWarehouseOps({ ...empty, columnRenames: { a: 'b' } }, 'duckdb').unsupportedSteps).toEqual(['Rename columns']);
+    expect(recipeToWarehouseOps({ ...empty, stringOperations: [{ column: 'a', operation: 'title' }] }, 'duckdb').unsupportedSteps).toEqual(['Title Case']);
+  });
+
+  it('covers every step type for duckdb', () => {
+    const { operations, unsupportedSteps } = recipeToWarehouseOps(everyStep, 'duckdb');
+    // fill blanks, a regex replace, fill down and Title Case (DuckDB has no INITCAP) have no portable SQL.
+    expect(unsupportedSteps).toEqual(['Fill blanks', 'Replace with a pattern', 'Fill down / up', 'Title Case']);
+    expect(operations.every((o) => typeof o.op === 'string')).toBe(true);
+    expect(operations[operations.length - 1]).toEqual({ op: 'limit', n: 50 });
+  });
+});
+
+describe('warehouse ops', () => {
+  it('labels and editability', () => {
+    expect(isEditableOp({ op: 'top_n', sort_by: 'x', n: 3 }, 'warehouse')).toBe(true);
+    expect(isEditableOp({ op: 'join', right: 't', how: 'left' }, 'warehouse')).toBe(false);
+    expect(isEditableOp({ op: 'unique' }, 'warehouse')).toBe(false);
+    expect(describeOp({ op: 'top_n', sort_by: 'revenue', n: 5 })).toMatchObject({ label: 'Top 5', detail: 'by revenue' });
+    expect(describeOp({ op: 'lookup', right: 'dim.customers' })).toMatchObject({ label: 'Look up', detail: 'in dim.customers' });
   });
 });

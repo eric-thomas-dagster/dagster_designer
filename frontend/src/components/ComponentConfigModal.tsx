@@ -2701,7 +2701,7 @@ export function ComponentConfigModal({
             </div>
           )}
 
-          {/* pandas_pipeline / polars_pipeline: their steps open in the Transform editor */}
+          {/* pandas_pipeline / polars_pipeline / warehouse_pipeline: their steps open in the Transform editor */}
           {component?.id && isPipelineComponentType(type) && (
             <div className="bg-blue-50 border border-blue-200 rounded-lg p-3 flex items-center justify-between gap-3">
               <p className="text-sm text-blue-900">
