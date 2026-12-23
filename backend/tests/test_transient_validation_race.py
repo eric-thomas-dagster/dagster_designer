@@ -7,6 +7,7 @@ import json
 import subprocess
 from types import SimpleNamespace
 
+from app.core.uv_binary import venv_bin_path
 import pytest
 from fastapi.testclient import TestClient
 
@@ -50,8 +51,9 @@ def runner(tmp_path, monkeypatch):
     """run(procs) drives the shared introspection runner with scripted fake processes (the last
     one repeats); run.calls records how many times `dg list defs` was started."""
     project_dir = tmp_path / "p"
-    (project_dir / ".venv/bin").mkdir(parents=True)
-    (project_dir / ".venv/bin/dg").write_text("")
+    dg = venv_bin_path(project_dir / ".venv", "dg")
+    dg.parent.mkdir(parents=True)
+    dg.write_text("", encoding="utf-8")
     monkeypatch.setattr(ais, "TRANSIENT_RETRY_DELAYS", (0.0, 0.0, 0.0))
     project = SimpleNamespace(id="rt", dagster_package_subdir=None)
 
@@ -96,8 +98,9 @@ def test_a_persistent_race_gives_up_after_the_bounded_retries(runner):
 @pytest.fixture()
 def validate(tmp_path, monkeypatch):
     proj = tmp_path / "v"
-    (proj / ".venv/bin").mkdir(parents=True)
-    (proj / ".venv/bin/dg").write_text("")
+    dg = venv_bin_path(proj / ".venv", "dg")
+    dg.parent.mkdir(parents=True)
+    dg.write_text("", encoding="utf-8")
     monkeypatch.setattr(projects_api.project_service, "get_project", lambda pid: SimpleNamespace(id=pid, is_dagster_plus=False))
     monkeypatch.setattr(projects_api.project_service, "_get_project_dir", lambda p: proj)
     monkeypatch.setattr(ais, "TRANSIENT_RETRY_DELAYS", (0.0, 0.0, 0.0))

@@ -1,4 +1,5 @@
 import { useState, useEffect } from 'react';
+import { usePrepareCheck } from '@/hooks/usePrepareCheck';
 import { useQuery } from '@tanstack/react-query';
 import { X, Save, Download, CheckCircle, XCircle, Loader, Plus, Sparkles, Image as ImageIcon } from 'lucide-react';
 import { useComponent } from '@/hooks/useComponentRegistry';
@@ -160,6 +161,7 @@ export function ComponentConfigModal({
   const isNew = !component;
   const type = component?.component_type || componentType || '';
   const { currentProject, loadProject, assetGenerationStatus } = useProjectStore();
+  usePrepareCheck(currentProject?.id);
   const { data: fetchedSchema } = useComponent(type, currentProject?.id);
   // "Edit steps" shows only when the Transform editor can open one of this pipeline's steps.
   const pipelineEditable = usePipelineEditable(currentProject?.id,
