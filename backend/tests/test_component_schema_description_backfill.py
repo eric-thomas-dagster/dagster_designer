@@ -20,6 +20,7 @@ from unittest.mock import patch
 
 import pytest
 
+from app.core.uv_binary import venv_bin_path
 from app.api import components as components_module
 from app.api.components import _find_installed_schema_json, _get_component_schema_via_dg
 from app.models.project import Project
@@ -40,8 +41,9 @@ def clear_dg_schema_cache():
 def _make_project(tmp_path, directory_name="project_test_demo", root_module=None):
     project_dir = tmp_path / directory_name
     project_dir.mkdir(parents=True)
-    (project_dir / ".venv" / "bin").mkdir(parents=True)
-    (project_dir / ".venv" / "bin" / "dg").write_text("#!/bin/sh\n")
+    dg = venv_bin_path(project_dir / ".venv", "dg")  # Scripts/dg.exe on Windows
+    dg.parent.mkdir(parents=True)
+    dg.write_text("#!/bin/sh\n")
 
     if root_module:
         (project_dir / "pyproject.toml").write_text(

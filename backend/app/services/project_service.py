@@ -1054,6 +1054,9 @@ class ProjectService:
                 shutil.rmtree(project_dir)
                 print(f"✅ Project directory deleted")
 
+        from . import preview_store
+        preview_store.forget_project(project_id)
+
         # Delete project JSON file
         project_file.unlink()
         print(f"✅ Project metadata deleted")

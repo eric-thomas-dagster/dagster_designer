@@ -1,0 +1,36 @@
+// What to call a run. Dagster names every "run these assets" run `__ASSET_JOB`, which says nothing, so name those by
+// what they made.
+import { resultName } from './runResult';
+
+export interface NamedRun {
+  job_name?: string | null;
+  pipeline_name?: string | null;
+  /** The first few assets the run was asked to make, and how many in all (local projects). */
+  assets?: string[] | null;
+  asset_count?: number | null;
+}
+
+export function isGeneratedJobName(name: string | null | undefined): boolean {
+  return /^__/.test(name ?? '');
+}
+
+export function runName(run: NamedRun): string {
+  const job = run.job_name || run.pipeline_name || '';
+  if (job && !isGeneratedJobName(job)) return job;
+  const keys = run.assets ?? [];
+  const total = Math.max(run.asset_count ?? 0, keys.length);
+  if (total === 0) return job ? 'Selected steps' : 'Run';
+  const names = keys.map(resultName);
+  if (total === 1) return names[0];
+  if (total === 2 && names.length === 2) return `${names[0]} and ${names[1]}`;
+  return `${names[0]} and ${(total - 1).toLocaleString()} more`;
+}
+
+const STATUS_WORDS: Record<string, string> = {
+  SUCCESS: 'Worked', FAILURE: 'Failed', STARTED: 'Running', QUEUED: 'Waiting', STARTING: 'Starting', CANCELED: 'Canceled',
+};
+
+/** Plain word for a run status, for the filter buttons and badges in Simple mode. */
+export function statusWord(status: string, simple: boolean): string {
+  return (simple && STATUS_WORDS[status.toUpperCase()]) || status.toLowerCase();
+}

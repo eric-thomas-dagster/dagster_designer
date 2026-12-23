@@ -21,6 +21,7 @@ import {
 import { primitivesApi, pipelinesApi, assetsApi, type PrimitiveCategory, type PrimitiveItem } from '@/services/api';
 import type { ComponentInstance } from '@/types';
 import { useProjectStore } from '@/hooks/useProject';
+import { useSimpleMode } from '@/hooks/useSimpleMode';
 import { CommunityAvailableSection } from './CommunityAvailableSection';
 import { InsightMetricCard } from './InsightMetricCard';
 import { Loader2 } from 'lucide-react';
@@ -67,6 +68,10 @@ export function PrimitivesManager({
   const isDark = useIsDarkMode();
   const { currentProject } = useProjectStore();
   const [activeTab, setActiveTab] = useState<PrimitiveCategory>('schedule');
+  const { simple } = useSimpleMode();
+  const newWord = simple
+    ? { schedule: 'schedule', job: 'group of steps', sensor: 'trigger', asset_check: 'check', freshness_policy: 'late-data rule' }[activeTab]
+    : activeTab.replace(/_/g, ' ');
   const [selectedPrimitive, setSelectedPrimitive] = useState<PrimitiveItem | null>(null);
   const [detailsOpen, setDetailsOpen] = useState(false);
   const [showLaunchpad, setShowLaunchpad] = useState(false);
@@ -567,10 +572,10 @@ export function PrimitivesManager({
           <Tabs.List className="flex">
           {([
             { value: 'schedule', label: 'Schedules', Icon: Clock },
-            { value: 'job', label: 'Jobs', Icon: Play },
-            { value: 'sensor', label: 'Sensors', Icon: Radar },
-            { value: 'asset_check', label: 'Asset Checks', Icon: CheckCircle },
-            { value: 'freshness_policy', label: 'Freshness Policies', Icon: Timer },
+            { value: 'job', label: simple ? 'Groups of steps' : 'Jobs', Icon: Play },
+            { value: 'sensor', label: simple ? 'Triggers' : 'Sensors', Icon: Radar },
+            { value: 'asset_check', label: simple ? 'Checks' : 'Asset Checks', Icon: CheckCircle },
+            { value: 'freshness_policy', label: simple ? 'Late-data rules' : 'Freshness Policies', Icon: Timer },
           ] as const).map(({ value, label, Icon }) => {
             const count = getMergedPrimitives(value as PrimitiveCategory).length;
             return (
@@ -623,10 +628,10 @@ export function PrimitivesManager({
               <button
                 onClick={() => onNewPrimitive?.(activeTab)}
                 className="flex items-center gap-1.5 px-3 py-1.5 text-sm font-medium text-primary-foreground bg-primary rounded-md hover:bg-accent transition-colors"
-                title={`Create a new ${activeTab.replace(/_/g, ' ')}`}
+                title={`Create a new ${newWord}`}
               >
                 <span className="text-base leading-none">+</span>
-                <span>New {activeTab.replace(/_/g, ' ')}</span>
+                <span>New {newWord}</span>
               </button>
             )}
             <button

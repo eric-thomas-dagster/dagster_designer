@@ -2409,6 +2409,9 @@ export interface Run {
   steps_succeeded: number | null;
   steps_failed: number | null;
   materializations: number | null;
+  /** The first few assets the run was asked to make, and how many in all (local projects). */
+  assets?: string[];
+  asset_count?: number;
 }
 
 export interface RunsListResponse {
@@ -2450,6 +2453,8 @@ export interface RunDetail {
   steps_failed: number | null;
   source: 'cloud' | 'local';
   external_url: string | null;
+  assets?: string[];
+  asset_count?: number;
 }
 
 // Dagster+ Custom Metrics + threshold alerts.
@@ -2832,6 +2837,8 @@ export interface AssetDataPreview {
   column_count: number | null;
   error: string | null;
   sample_limit: number | null;
+  /** Only on a saved copy (see previewSaved): when these rows were read. */
+  saved_at?: string | null;
 }
 
 export interface MediaProbeResult {
@@ -2945,6 +2952,15 @@ export const assetsApi = {
       { params },
     );
     return response.data;
+  },
+
+  /** The rows shown last time for this asset, at once and without running anything; null when there are none. */
+  previewSaved: async (projectId: string, assetKey: string, sampleLimit: number): Promise<AssetDataPreview | null> => {
+    const { data } = await api.get<AssetDataPreview>(
+      `/assets/${projectId}/${encodeURIComponent(assetKey)}/preview`,
+      { params: { sample_limit: String(sampleLimit), saved: 'true' } },
+    );
+    return data.success ? data : null;
   },
 
   /** List up to `limit` files matching a raw fsspec path/glob directly --

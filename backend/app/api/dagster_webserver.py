@@ -369,6 +369,26 @@ def _is_dev_server_child_cmdline(cmdline_str: str) -> bool:
     return any(marker in cmdline_str for marker in _DEV_SERVER_CHILD_MARKERS)
 
 
+def stop_dev_server_family(project_path: Path) -> list[int]:
+    """Stop the whole dev server of one project; the pids that were stopped.
+
+    A `dg dev` is a family: launcher, webserver, daemon and code servers. Ending only the process found listening (often a
+    code server) stopped nothing: `dg dev` started another one, and Dagster went on with its old .env."""
+    target = str(project_path.resolve()).rstrip("\\/").lower()
+    procs = []
+    for pid, _port, cwd in find_all_designer_dev_servers():
+        if cwd.rstrip("\\/").lower() != target:
+            continue
+        try:
+            proc = psutil.Process(pid)
+            proc.kill()
+            procs.append(proc)
+        except (psutil.NoSuchProcess, psutil.AccessDenied):
+            continue
+    gone, _alive = psutil.wait_procs(procs, timeout=5)
+    return [p.pid for p in gone]
+
+
 def kill_all_designer_dev_servers() -> list[dict]:
     """Kill every dev server find_all_designer_dev_servers() finds and clear
     the in-memory port/pid caches. Best-effort: a process that's already
@@ -744,6 +764,12 @@ async def stop_dagster_ui(project_id: str):
     if not project_path.exists():
         raise HTTPException(status_code=404, detail=f"Project directory not found")
 
+    stopped = await asyncio.to_thread(stop_dev_server_family, project_path)
+    if stopped:
+        _project_ports.pop(project_id, None)
+        return {"message": "Dagster UI stopped successfully", "pid": stopped[0]}
+
+    # Not one of ours (started by hand, say): end the process that answers.
     is_running, pid, port_found = await asyncio.to_thread(check_dagster_webserver, project_path=project_path)
 
     if not is_running or pid is None:

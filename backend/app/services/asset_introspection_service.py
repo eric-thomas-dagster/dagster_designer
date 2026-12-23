@@ -955,7 +955,9 @@ class AssetIntrospectionService:
                 # Try to determine source component
                 source_component = None
                 kinds = asset.get("kinds", [])
-                asset_source = asset.get("source", "")
+                # On Windows dg reports "src\\proj\\defs\\x\\defs.yaml:1". Everything below (and the UI) matches "/defs/", so
+                # with backslashes no step was ever linked to the component that made it.
+                asset_source = (asset.get("source") or "").replace("\\", "/")
 
                 import sys
                 _vprint(f"[Asset Introspection] Processing asset: {asset_key}, kinds: {kinds}, source: {asset_source}", flush=True)
@@ -968,7 +970,7 @@ class AssetIntrospectionService:
                     # Search for Python files in defs/ directory
                     python_file = self._find_python_asset_file(project_dir, asset_key)
                     if python_file:
-                        asset_source = str(python_file.relative_to(project_dir))
+                        asset_source = python_file.relative_to(project_dir).as_posix()
                         _vprint(f"[Asset Introspection] Found Python asset file: {asset_source}", flush=True)
 
                 for comp_id, comp in component_map.items():

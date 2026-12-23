@@ -2,7 +2,7 @@ import { useEffect, useRef } from 'react';
 import { runsApi } from '@/services/api';
 import { sendNativeNotification } from '@/services/tauri';
 import { notify } from '@/components/Notifications';
-import { getNotifyOnRunCompletion } from '@/lib/runNotificationsPref';
+import { shouldNotify } from '@/lib/runNotificationsPref';
 import { describeFinishedRun, detectFinishedRuns } from '@/lib/runTransitions';
 import { useProjectStore } from './useProject';
 
@@ -42,7 +42,7 @@ export function useRunNotifications() {
           if (finished.status === 'SUCCESS') notify.success(`${text} succeeded`);
           else if (finished.status === 'FAILURE') notify.error(`${text} failed`);
           else notify.warning(`${text} was canceled`);
-          if (getNotifyOnRunCompletion()) sendNativeNotification(title, body);
+          if (shouldNotify(finished.status)) sendNativeNotification(title, body);
         }
       } catch {
         // Background watcher: a failed poll just tries again next time.

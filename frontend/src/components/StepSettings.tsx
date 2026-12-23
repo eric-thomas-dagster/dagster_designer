@@ -1,0 +1,93 @@
+import { Suspense, useEffect, useMemo, useState } from 'react';
+import { Loader2, Settings } from 'lucide-react';
+import type { ComponentInstance } from '@/types';
+import { essentialSettings, settingsToSave } from '@/lib/stepSettings';
+import { InlineAttributesForm } from './InlineAttributesForm';
+import { pickSpecializedSidebar } from './SpecializedSidebar';
+
+interface StepSettingsProps {
+  component: ComponentInstance;
+  schema: { properties?: Record<string, any>; required?: string[] } | undefined;
+  /** The step's settings can't be read as a form; "All settings" then opens its file, when there is one. */
+  unreadable?: boolean;
+  canOpenAll?: boolean;
+  onOpenAll: () => void;
+  /** Saves and checks the project still loads; undoes the change and says so if it doesn't. */
+  onSave: (component: ComponentInstance) => Promise<void>;
+  knownSchemas?: Record<string, { columns: string[]; dtypes: Record<string, string> }>;
+  availableAssets?: string[];
+}
+
+/** What this step reads or does, right where you click it: its main settings, with the full form one click away. */
+export function StepSettings({
+  component, schema, unreadable, canOpenAll = true, onOpenAll, onSave, knownSchemas, availableAssets,
+}: StepSettingsProps) {
+  const saved = useMemo(() => component.attributes || {}, [component.attributes]);
+  const [values, setValues] = useState<Record<string, any>>(saved);
+  const [saving, setSaving] = useState(false);
+  const dirty = JSON.stringify(settingsToSave(values, saved)) !== JSON.stringify(saved);
+
+  useEffect(() => { setValues(saved); }, [component.id, saved]);
+
+  // Joins, filters and the like have an editor made for them.
+  const Specialized = unreadable ? null : pickSpecializedSidebar(component.component_type);
+  const change = (name: string, val: any) => setValues((prev) => ({ ...prev, [name]: val }));
+  const fields = useMemo(() => essentialSettings(schema?.properties, schema?.required, saved), [schema, saved]);
+  const save = async () => {
+    setSaving(true);
+    try {
+      await onSave({ ...component, attributes: settingsToSave(values, saved) });
+    } finally {
+      setSaving(false);
+    }
+  };
+
+  return (
+    <section aria-label="Step settings">
+      <div className="mb-2 flex items-center justify-between gap-2">
+        <h3 className="text-sm font-medium text-gray-700">Settings</h3>
+        <button
+          onClick={onOpenAll}
+          disabled={!canOpenAll}
+          className="inline-flex items-center gap-1 rounded-md border border-gray-300 bg-white px-2 py-1 text-xs font-medium text-gray-700 hover:bg-gray-50 disabled:opacity-50"
+        >
+          <Settings className="h-3.5 w-3.5" /> {unreadable ? 'Open its file' : 'All settings'}
+        </button>
+      </div>
+      {(Specialized || (fields.length > 0 && schema?.properties)) && (
+        <fieldset disabled={saving} className="rounded-md border border-gray-200 p-3">
+          {Specialized ? (
+            <Suspense fallback={<div className="text-xs text-gray-500">Loading…</div>}>
+              <Specialized attributes={values} onChange={change} onOpenAdvanced={onOpenAll} componentType={component.component_type} />
+            </Suspense>
+          ) : <InlineAttributesForm
+            properties={schema!.properties!}
+            required={schema!.required}
+            values={values}
+            onChange={change}
+            knownSchemas={knownSchemas}
+            availableAssets={availableAssets}
+            onlyFields={fields}
+            friendly
+          />}
+          {dirty && (
+            <div className="mt-3 flex items-center gap-2">
+              <button
+                onClick={save}
+                className="inline-flex items-center gap-1.5 rounded bg-primary px-3 py-1 text-xs font-medium text-primary-foreground hover:bg-accent disabled:opacity-60"
+              >
+                {saving && <Loader2 className="h-3 w-3 animate-spin" />}
+                {saving ? 'Saving and checking…' : 'Save'}
+              </button>
+              {!saving && (
+                <button onClick={() => setValues(saved)} className="rounded px-2 py-1 text-xs text-gray-600 hover:bg-gray-100">
+                  Cancel
+                </button>
+              )}
+            </div>
+          )}
+        </fieldset>
+      )}
+    </section>
+  );
+}

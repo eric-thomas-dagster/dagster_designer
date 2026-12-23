@@ -252,6 +252,13 @@ async def _introspect_component_class(project, component_type: str, env: dict, w
     return info if isinstance(info, dict) and info.get("success") and "fields" in info else None
 
 
+def _stored_schema_path(project, component_type: str):
+    from ..services import component_schema_store
+    from ..services.project_service import project_service
+
+    return component_schema_store.path_for(project_service._get_project_dir(project), component_type)
+
+
 async def _get_component_schema_via_dg(project, component_type: str) -> "ComponentSchema | None":
     """Resolve a component's schema by asking the project's OWN `dg` CLI,
     instead of guessing from a checked-in schema.json (may not exist) or
@@ -298,6 +305,9 @@ async def _get_component_schema_via_dg(project, component_type: str) -> "Compone
         # defs lock (see this function's call site), so a synchronous
         # subprocess.run here would block every OTHER request waiting on
         # that same lock, not just this one.
+        #
+        # The class is read at the same time (used further down): each one spends most of its time importing dagster.
+        introspected = asyncio.ensure_future(_introspect_component_class(project, component_type, env, work_dir))
         result = await asyncio.to_thread(
             subprocess.run,
             [str(dg_path.resolve()), "utils", "inspect-component", component_type, "--defs-yaml-json-schema"],
@@ -340,7 +350,7 @@ async def _get_component_schema_via_dg(project, component_type: str) -> "Compone
 
         # The component class itself is the first source for what `dg` leaves out (descriptions of defaulted fields, UI hints,
         # class-level metadata); schema.json below only fills what is still missing.
-        _apply_introspected_fields(schema_out, await _introspect_component_class(project, component_type, env, work_dir))
+        _apply_introspected_fields(schema_out, await introspected)
 
         # Backfill from the component's own installed schema.json, when one
         # exists: descriptions `dg` dropped (see _find_installed_schema_json
@@ -370,6 +380,8 @@ async def _get_component_schema_via_dg(project, component_type: str) -> "Compone
             schema=schema_out,
         )
         _dg_component_schema_cache[cache_key] = (now, component)
+        from ..services import component_schema_store
+        await asyncio.to_thread(component_schema_store.save, _stored_schema_path(project, component_type), component)
         return component
     except (json.JSONDecodeError, AttributeError):
         _dg_component_schema_cache[cache_key] = (now, None)
@@ -551,6 +563,13 @@ async def get_component(component_type: str, project_id: str | None = None):
             # instead of surfacing the real schema. Confirmed live: an
             # endpoint that returned the right data seconds later on a
             # standalone call returned nothing during a real project open.
+            #
+            # A schema stored from before needs neither the lock nor a process.
+            from ..services import component_schema_store
+            stored = await asyncio.to_thread(
+                lambda: component_schema_store.load(_stored_schema_path(project, component_type)))
+            if stored:
+                return stored
             from ..services.asset_introspection_service import get_project_defs_lock
             async with get_project_defs_lock(project.id):
                 dg_schema = await _get_component_schema_via_dg(project, component_type)

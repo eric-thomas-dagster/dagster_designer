@@ -14,6 +14,7 @@ from fastapi import APIRouter, HTTPException
 from pydantic import BaseModel
 from typing import Any, Optional
 
+from ..services import preview_store
 from ..services.project_service import project_service
 from ..core.uv_binary import find_uv_binary, env_with_bundled_uv_on_path, project_subprocess_env
 from ..services.dagster_plus_client import query as dagster_plus_query, ASSET_MATERIALIZATIONS_QUERY, DagsterPlusError
@@ -1007,6 +1008,8 @@ class AssetDataResponse(BaseModel):
     column_count: int | None = None
     error: str | None = None
     sample_limit: int | None = None
+    # Set only on a saved copy (saved=true): when these rows were read.
+    saved_at: str | None = None
 
 
 _LOCAL_IMAGE_EXTENSIONS = {".png", ".jpg", ".jpeg", ".gif", ".webp", ".bmp", ".tiff", ".tif"}
@@ -1167,6 +1170,7 @@ async def preview_asset_data(
     asset_key: str,
     no_cache: bool = False,
     sample_limit: int = 100,
+    saved: bool = False,
 ):
     """
     Execute an asset function and return its dataframe data for preview.
@@ -1179,6 +1183,9 @@ async def preview_asset_data(
         no_cache: If true, skip the TTL cache and force a fresh preview.
         sample_limit: Max rows to return. Default 100 (fast). Profile mode
             can bump this to 1000+ for better distribution accuracy.
+        saved: If true, only return the rows saved last time (with
+            `saved_at`), without running anything. success=False when
+            there are none.
 
     Returns:
         Asset data in JSON format suitable for table display
@@ -1191,6 +1198,11 @@ async def preview_asset_data(
     # are separate cache entries. Otherwise a 100-row preview would mask
     # the 1000-row Profile request.
     cache_key = (project_id, asset_key, sample_limit)
+    if saved:
+        copy = await asyncio.to_thread(preview_store.load, project_id, asset_key, sample_limit)
+        if not copy:
+            return AssetDataResponse(success=False)
+        return AssetDataResponse(**{k: v for k, v in copy.items() if k in AssetDataResponse.model_fields})
     if not no_cache:
         cached = _PREVIEW_CACHE.get(cache_key)
         if cached and (time.time() - cached[0]) < _PREVIEW_TTL_SECONDS:
@@ -1226,6 +1238,7 @@ async def preview_asset_data(
                         err = f"{asset_key} hasn't been materialized yet (its table {_t['table']} doesn't exist). Run it first. ({err})"
                     return AssetDataResponse(success=False, error=err)
                 _PREVIEW_CACHE[cache_key] = (time.time(), out)
+                await asyncio.to_thread(preview_store.save, project_id, asset_key, sample_limit, out)
                 return AssetDataResponse(**{k: v for k, v in out.items() if k in AssetDataResponse.model_fields})
     except HTTPException:
         raise
@@ -1324,6 +1337,7 @@ async def preview_asset_data(
             )
 
         if result.returncode != 0:
+            preview_store.forget(project_id, asset_key, sample_limit)
             # Try to parse error from output
             try:
                 # Get the last line which should be JSON
@@ -1348,6 +1362,7 @@ async def preview_asset_data(
         # materialized yet" and should re-check on next click.
         if output_data.get('success'):
             _PREVIEW_CACHE[cache_key] = (time.time(), output_data)
+            await asyncio.to_thread(preview_store.save, project_id, asset_key, sample_limit, output_data)
             # Log a preview event so the Ingestions tab has row-count data
             # to trend on. `row_count` is the TRUE total (from COUNT(*) on
             # warehouse-sourced previews, len(df) on in-memory). Bytes are

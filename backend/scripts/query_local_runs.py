@@ -189,6 +189,13 @@ def mode_reconcile_runs(instance, args: dict) -> dict:
     return {"reconciled": reconcile_dead_runs(instance, dry_run=bool(args.get("dry_run")))}
 
 
+def _run_assets(run) -> dict:
+    """The assets a run was asked to make, so the UI can name it ("__ASSET_JOB" says nothing). A run of everything can
+    hold thousands, so only the first few are sent, with the full count."""
+    keys = sorted("/".join(k.path) for k in (run.asset_selection or []))
+    return {"assets": keys[:5], "asset_count": len(keys)}
+
+
 def mode_list_runs(instance, args: dict) -> dict:
     reconcile_dead_runs(instance)
     from datetime import datetime, timezone
@@ -240,6 +247,7 @@ def mode_list_runs(instance, args: dict) -> dict:
             "steps_succeeded": getattr(stats, "steps_succeeded", None),
             "steps_failed": getattr(stats, "steps_failed", None),
             "materializations": getattr(stats, "materializations", None),
+            **_run_assets(run),
         })
     next_cursor = runs[-1]["run_id"] if runs else None
     return {"runs": runs, "next_cursor": next_cursor}
@@ -398,6 +406,7 @@ def mode_run_detail(instance, args: dict) -> dict:
     return {
         "run_id": run.run_id,
         "job_name": run.job_name,
+        **_run_assets(run),
         "status": run.status.value if hasattr(run.status, "value") else str(run.status),
         "start_time": getattr(stats, "start_time", None),
         "end_time": getattr(stats, "end_time", None),

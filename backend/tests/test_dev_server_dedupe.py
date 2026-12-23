@@ -22,3 +22,19 @@ def test_existing_dev_server_reports_listening_port_and_ignores_other_projects(m
 
 def test_port_accepting_false_for_closed_port():
     assert d._port_accepting(1) is False
+
+
+def test_stopping_ends_the_whole_family_of_that_project_only(monkeypatch, tmp_path):
+    a, b = tmp_path / "a", tmp_path / "b"
+    a.mkdir(); b.mkdir()
+    killed = []
+
+    class Proc:
+        def __init__(self, pid): self.pid = pid
+        def kill(self): killed.append(self.pid)
+
+    monkeypatch.setattr(d, "find_all_designer_dev_servers", lambda: [(1, 0, str(a)), (2, 3000, str(a)), (3, 3001, str(b))])
+    monkeypatch.setattr(d.psutil, "Process", Proc)
+    monkeypatch.setattr(d.psutil, "wait_procs", lambda procs, timeout: (procs, []))
+    assert d.stop_dev_server_family(a) == [1, 2]
+    assert killed == [1, 2]

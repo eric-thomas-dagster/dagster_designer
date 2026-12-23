@@ -9,6 +9,8 @@ import { useProjectStore } from '@/hooks/useProject';
 import { alertsApi, type AlertPolicy, type AlertPolicyType, type AlertsFile, type CloudAlertsFile, type CloudAlertPolicy } from '@/services/api';
 import { notify, confirmDialog } from './Notifications';
 import { Notice } from './Notice';
+import { LocalAlerts } from './LocalAlerts';
+import { useSimpleMode } from '@/hooks/useSimpleMode';
 
 /**
  * Alert Policies surface -- lists local policies (parsed from the
@@ -19,6 +21,7 @@ import { Notice } from './Notice';
  * and destructively replaces the org's policy set on push.
  */
 export function AlertsPanel() {
+  const { advanced } = useSimpleMode();
   const { currentProject } = useProjectStore();
   const [state, setState] = useState<AlertsFile | CloudAlertsFile | null>(null);
   const [loading, setLoading] = useState(true);
@@ -346,6 +349,16 @@ export function AlertsPanel() {
   // above, so state here is always the local, write-capable shape.
   const localState = state as AlertsFile | null;
 
+  // Policies only run on Dagster+. Someone working on their own computer gets the alerts that do work here; the policy
+  // editor stays for people who already keep policies in this project, or who turned on the advanced tabs.
+  if (!advanced && !localState?.policies?.length) {
+    return (
+      <div className="h-full overflow-y-auto bg-gray-50 p-6">
+        <LocalAlerts />
+      </div>
+    );
+  }
+
   return (
     <div className="h-full flex flex-col overflow-hidden">
       {/* Slim ribbon -- matches the Automation tab: no big page title
@@ -382,10 +395,10 @@ export function AlertsPanel() {
           Notice below renders on the same background as the "start dg
           dev" one there instead of looking like a different shade. */}
       <div className="flex-1 overflow-y-auto p-6 bg-gray-50">
-        {/* OSS disclaimer */}
+        <div className="mb-6"><LocalAlerts /></div>
         <Notice icon={Info} className="mb-3">
-          <strong>Alerts are only enforced on Dagster+ deployments.</strong> You can still author policies here for version control,
-          but OSS Dagster ignores them at runtime.
+          <strong>The policies below only run on Dagster+.</strong> Keep them here and use Sync to send them there. On this computer,
+          use the alerts above.
         </Notice>
 
         {loading && <div className="text-center py-12 text-gray-500"><Loader2 className="w-6 h-6 animate-spin mx-auto mb-2" />Loading alerts…</div>}

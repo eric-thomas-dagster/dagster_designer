@@ -1,5 +1,7 @@
 import { X } from 'lucide-react';
 import { PathFieldWrapper } from './PathField';
+import { humanize } from '@/lib/planSummary';
+import { firstSentence } from '@/lib/stepSettings';
 
 interface InlineAttributesFormProps {
   /** JSON-Schema `properties` object from the component's schema. */
@@ -20,6 +22,10 @@ interface InlineAttributesFormProps {
   /** Field names to hide (usually because there's a dedicated UI for
    *  them elsewhere — upstream_asset_keys, sql_template, deps). */
   hideFields?: string[];
+  /** Show just these fields. */
+  onlyFields?: string[];
+  /** Plain labels ("File path") and one-sentence help instead of the raw field name and full description. */
+  friendly?: boolean;
 }
 
 /**
@@ -41,6 +47,8 @@ export function InlineAttributesForm({
   knownSchemas = {},
   availableAssets = [],
   hideFields,
+  onlyFields,
+  friendly,
 }: InlineAttributesFormProps) {
   const hiddenSet = new Set([
     // Always-hidden in the inline form because they need the modal's
@@ -57,7 +65,7 @@ export function InlineAttributesForm({
 
   const requiredSet = new Set(required ?? []);
 
-  const entries = Object.entries(properties).filter(([name]) => !hiddenSet.has(name));
+  const entries = Object.entries(properties).filter(([name]) => !hiddenSet.has(name) && (!onlyFields || onlyFields.includes(name)));
   if (entries.length === 0) return null;
 
   const upstreamColumns = (): string[] => {
@@ -79,12 +87,12 @@ export function InlineAttributesForm({
       {entries.map(([fieldName, fieldSchema]) => (
         <div key={fieldName}>
           <label className="block text-xs font-medium text-gray-700 mb-1">
-            {fieldName}
+            {friendly ? fieldSchema.title || humanize(fieldName) : fieldName}
             {requiredSet.has(fieldName) && <span className="text-red-500 ml-0.5">*</span>}
           </label>
           {renderField(fieldName, fieldSchema, values[fieldName], onChange, upstreamColumns(), availableAssets)}
           {fieldSchema.description && (
-            <p className="text-[11px] text-gray-500 mt-0.5">{fieldSchema.description}</p>
+            <p className="text-[11px] text-gray-500 mt-0.5">{friendly ? firstSentence(fieldSchema.description) : fieldSchema.description}</p>
           )}
         </div>
       ))}

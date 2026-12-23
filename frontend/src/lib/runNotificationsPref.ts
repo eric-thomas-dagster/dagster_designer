@@ -1,24 +1,29 @@
 const KEY = 'dagsterDesigner.notifyOnRunCompletion';
 
-/** Whether a run finishing (success/failure/canceled) should also pop a
- *  native OS notification, on top of the in-app toast (which always
- *  fires regardless -- this only gates the native one). Defaults to true,
- *  matching the behavior before this was a preference. Plain functions
- *  rather than a hook so useRunNotifications' non-component poll loop can
- *  read the current value at each check without a stale closure. */
-export function getNotifyOnRunCompletion(): boolean {
+/** Which finished runs also pop a native OS notification, on top of the in-app toast (which always shows). */
+export type RunNotifications = 'all' | 'failures' | 'off';
+
+/** Defaults to 'all'. 'true'/'false' is what earlier versions saved. Plain functions rather than a hook so
+ *  useRunNotifications' poll loop can read the current value at each check without a stale closure. */
+export function getRunNotifications(): RunNotifications {
   try {
     const raw = localStorage.getItem(KEY);
-    return raw === null ? true : raw === 'true';
+    if (raw === 'false' || raw === 'off') return 'off';
+    return raw === 'failures' ? 'failures' : 'all';
   } catch {
-    return true;
+    return 'all';
   }
 }
 
-export function setNotifyOnRunCompletion(value: boolean): void {
+export function setRunNotifications(value: RunNotifications): void {
   try {
-    localStorage.setItem(KEY, String(value));
+    localStorage.setItem(KEY, value);
   } catch {
-    // Toggle still works for the rest of this session either way.
+    // Still applies for the rest of this session either way.
   }
+}
+
+/** Whether a run that ended this way should pop a notification. */
+export function shouldNotify(status: string, pref: RunNotifications = getRunNotifications()): boolean {
+  return pref === 'all' || (pref === 'failures' && status.toUpperCase() === 'FAILURE');
 }
