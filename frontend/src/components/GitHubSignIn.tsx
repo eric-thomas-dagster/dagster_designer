@@ -53,6 +53,7 @@ export function GitHubSignIn({ onChange, renderPasteField, compact }: Props) {
       if (!alive.current) return;
       try {
         const r = await promotionApi.githubDevicePoll(flowId);
+        if (!alive.current || timer.current === null) return;
         if (r.status === 'pending') return poll(flowId, r.interval ?? interval);
         if (r.status === 'done') return finish();
         setFlow(null); setBusy(null); setError(r.message || 'Sign-in did not finish.');
@@ -83,6 +84,13 @@ export function GitHubSignIn({ onChange, renderPasteField, compact }: Props) {
     setBusy('cli'); setError(null);
     try { await promotionApi.githubUseCli(); await finish(); }
     catch (e: any) { setBusy(null); setError(e?.response?.data?.detail || e?.message || String(e)); }
+  };
+
+  // Stop waiting (e.g. the browser that opened wasn't signed in to GitHub). The code just expires on GitHub's side.
+  const cancel = () => {
+    if (timer.current) window.clearTimeout(timer.current);
+    timer.current = null;
+    setFlow(null); setBusy(null); setError(null);
   };
 
   const signOut = async () => {
@@ -124,7 +132,13 @@ export function GitHubSignIn({ onChange, renderPasteField, compact }: Props) {
             </button>
             <a href={flow.uri} target="_blank" rel="noreferrer" className="text-xs text-primary underline">Open GitHub again</a>
           </div>
-          <p className="mt-2 text-xs text-gray-600 flex items-center gap-1.5"><Loader2 className="w-3 h-3 animate-spin" /> Waiting for GitHub…</p>
+          <p className="mt-2 text-xs text-gray-600">
+            Not signed in to GitHub in that browser? Open <a href={flow.uri} target="_blank" rel="noreferrer" className="text-primary underline">github.com/login/device</a> in any browser where you are, and enter the same code.
+          </p>
+          <div className="mt-2 flex items-center justify-between">
+            <span className="text-xs text-gray-600 flex items-center gap-1.5"><Loader2 className="w-3 h-3 animate-spin" /> Waiting for GitHub…</span>
+            <button type="button" onClick={cancel} className="px-2 py-1 text-xs text-gray-700 border border-gray-300 rounded hover:bg-white">Cancel</button>
+          </div>
         </div>
       ) : (
         <div className={`flex flex-wrap items-center gap-2 ${compact ? '' : 'py-0.5'}`}>
