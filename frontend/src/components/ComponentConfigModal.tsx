@@ -27,6 +27,7 @@ import { GENERIC_FIELD_GROUPS, classifyGenericField, prettifyFieldName, type Gen
 import { dbg } from '@/lib/debug';
 import { installViaCli } from '../lib/installViaCli';
 import { isPipelineComponentType, openRecipeEditor } from '@/lib/recipeEditor';
+import { usePipelineEditable } from '@/lib/usePipelineEditable';
 
 // `x-dagster-io` type fields (inputs.type, outputs.type, accepts[]) are
 // freeform strings community component authors write by hand, not a
@@ -160,6 +161,9 @@ export function ComponentConfigModal({
   const type = component?.component_type || componentType || '';
   const { currentProject, loadProject, assetGenerationStatus } = useProjectStore();
   const { data: fetchedSchema } = useComponent(type, currentProject?.id);
+  // "Edit steps" shows only when the Transform editor can open one of this pipeline's steps.
+  const pipelineEditable = usePipelineEditable(currentProject?.id,
+    component?.id && isPipelineComponentType(type) ? component.id : undefined, component?.attributes);
   // An override with no actual field definitions (e.g. AddComponentModal
   // couldn't resolve a live schema right after installing a community
   // component) shouldn't win over a real one this hook fetches — that's
@@ -2702,7 +2706,7 @@ export function ComponentConfigModal({
           )}
 
           {/* pandas_pipeline / polars_pipeline / warehouse_pipeline: their steps open in the Transform editor */}
-          {component?.id && isPipelineComponentType(type) && (
+          {component?.id && pipelineEditable && (
             <div className="bg-blue-50 border border-blue-200 rounded-lg p-3 flex items-center justify-between gap-3">
               <p className="text-sm text-blue-900">
                 Edit these steps in the Transform editor, with a live preview of the data at every step.

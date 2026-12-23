@@ -22,6 +22,7 @@ import { GitCommitDialog } from './GitCommitDialog';
 import { ColumnLineageOverlay } from './ColumnLineageOverlay';
 import { dbg } from '@/lib/debug';
 import { isPipelineComponentType, openRecipeEditor } from '@/lib/recipeEditor';
+import { usePipelineEditable } from '@/lib/usePipelineEditable';
 
 // Icon mapping for component icons
 const iconMap: Record<string, any> = {
@@ -506,6 +507,18 @@ export function PropertyPanel({ nodeId, onConfigureComponent, onOpenFile, onNewP
     }
   }, [isAssetNode, currentProject?.id, nodeId, node]);
 
+  // A pandas_pipeline / polars_pipeline / warehouse_pipeline behind this asset: its steps open in the Transform editor. Library
+  // components often have no source_component on the node, so fall back to the component naming this asset. The
+  // button shows only when the editor can open one of its steps.
+  const assetKeyForPipeline = node ? (node.data.asset_key || node.id) : undefined;
+  const pipelineComponent = !isAssetNode || !node ? undefined
+    : (sourceComponent && isPipelineComponentType(sourceComponent.component_type))
+      ? sourceComponent
+      : currentProject?.components.find((c) => isPipelineComponentType(c.component_type)
+          && (c.attributes?.asset_name === assetKeyForPipeline || c.id === assetKeyForPipeline));
+  const pipelineEditable = usePipelineEditable(currentProject?.id, pipelineComponent?.id, pipelineComponent?.attributes);
+  const pipelineComponentId = pipelineEditable ? pipelineComponent?.id : undefined;
+
   if (!node) {
     return null;
   }
@@ -744,14 +757,6 @@ export function PropertyPanel({ nodeId, onConfigureComponent, onOpenFile, onNewP
         setIsMaterializing(false);
       }
     };
-
-    // A pandas_pipeline / polars_pipeline / warehouse_pipeline behind this asset: its steps open in the Transform editor. Library
-    // components often have no source_component on the node, so fall back to the component naming this asset.
-    const assetKeyForPipeline = node.data.asset_key || node.id;
-    const pipelineComponentId = (sourceComponent && isPipelineComponentType(sourceComponent.component_type))
-      ? sourceComponent.id
-      : currentProject?.components.find((c) => isPipelineComponentType(c.component_type)
-          && (c.attributes?.asset_name === assetKeyForPipeline || c.id === assetKeyForPipeline))?.id;
 
     // Get component icon from node data
     const componentIconName = node.data.component_icon;

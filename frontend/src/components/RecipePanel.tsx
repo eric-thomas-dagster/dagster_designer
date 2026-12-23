@@ -63,6 +63,9 @@ export function RecipePanel({ steps, onClearAll, previewAtStep = null, onSelectS
           aria-label="Show recipe"
         >
           <PanelRight className="w-4 h-4" />
+          <span className="text-xs font-medium tracking-wide [writing-mode:vertical-rl]">
+            Recipe{steps.length > 0 ? ` (${steps.length})` : ''}
+          </span>
         </button>
       </div>
     );

@@ -4,18 +4,22 @@ pandas_pipeline / polars_pipeline / warehouse_pipeline component from Eric's com
 The editor used to save a Designer-only DataFrameTransformerComponent (~33 flat fields applied in a fixed order) that
 could never be reopened. A recipe is now the same thing the AI planners and the starter projects already produce: an
 ordered list of ops such as `{op: filter, predicate: ...}` or `{op: sort, by: [...]}`. This module only knows the
-YAML shapes; the endpoints live in api/assets.py.
+YAML shapes; the endpoints live in api/assets.py and the preview runs in scripts/preview_pipeline_ops.py.
 
-Shapes a recipe can be edited in (one upstream, one chain of ops):
-  * flat:  `upstream_asset_key: x` + `operations: [...]`
-  * flat with `source: {kind: upstream, upstream_asset_key: x}` + `operations: [...]`
-  * steps: exactly one step whose `source` is `{kind: upstream, upstream_asset_key: x}`
-Anything else (several steps, a file/url source, joins across steps) is reported as not editable, with the reason.
+The editor edits one step's ops at a time. A pipeline is a list of steps (the flat shape is one step), each with a
+`source` and `operations`, run in order the way the library runs them:
+  * flat:  `upstream_asset_key: x` or `source: {...}` + `operations: [...]`
+  * steps: `steps: [{id, source, operations}, ...]`; a step's source can be another asset (`kind: upstream`), a file
+    or URL (`kind: file|url`), rows in the YAML (`kind: inline`, polars) or an earlier step (`kind: ref`).
+A step can be edited when the preview can build its input: every source it depends on (itself, the steps it refers
+to, and the steps its join/union ops pull in) is one of those kinds. Sources that need credentials or a database
+(`sql`, `jdbc`, `encrypted_file`) can't be previewed, so steps that depend on them are reported with the reason.
 
 warehouse_pipeline (SQL ops run in the warehouse) reads a table instead of an asset, so its upstream is
 `source: {upstream_table: t}` / `{kind: table, table: t}` (flat, or the one step of a one-sink steps/sinks shape), and
 the asset it waits on is its single `deps` entry. Its ops are the SQL vocabulary (filter, select, group_by, sort,
 dedup, top_n, rank, sql, ...); see services/warehouse_recipe_service.py for where its table and connection come from.
+It opens as a single step.
 """
 from __future__ import annotations
 
@@ -31,6 +35,15 @@ WAREHOUSE_PIPELINE_TYPE = "dagster_community_components.WarehousePipelineCompone
 # (`<module>.components.polars_pipeline.PolarsPipelineComponent`).
 _ENGINES = {"PandasPipelineComponent": "pandas", "PolarsPipelineComponent": "polars",
             "WarehousePipelineComponent": "warehouse"}
+
+# Source kinds the preview can load, per engine (the library's own readers do the loading).
+_PREVIEWABLE_SOURCES = {
+    "pandas": {"upstream", "upstream_asset", "file", "url", "ref"},
+    "polars": {"upstream", "upstream_asset", "file", "url", "inline", "ref"},
+}
+# Ops that read another step's output name it as `{ref: <step id>}` in one of these fields (join/lookup: right,
+# union: other). A `sql` op can query any earlier step by name, so it depends on all of them.
+_STEP_REF_FIELDS = ("right", "other")
 
 
 def engine_for_type(component_type: str | None) -> str | None:
@@ -89,15 +102,131 @@ def _read_warehouse(attrs: dict, out: dict) -> dict:
         out["reason"] = ("This warehouse pipeline starts from inline SQL rather than a table, so there's no table to "
                          "open the editor on. Edit its steps in its settings or YAML.")
         return out
-    out["editable"] = True
+    # One step, so the step-aware callers (picker, write_recipe) treat it like any other pipeline.
+    label = f"table {table}"
+    out.update(editable=True, step_index=0, source_kind="table", source_label=label, steps=[{
+        "index": 0, "id": (steps[0].get("id") if steps else None) or "_default", "source_kind": "table",
+        "source_label": label, "upstream_asset_key": out["upstream_asset_key"], "op_count": len(ops or []),
+        "editable": True, "reason": None,
+    }])
     return out
 
 
-def read_recipe(parsed: dict) -> dict:
-    """What the editor needs to open a pipeline component: engine, upstream, ops and where they live.
+def pipeline_steps(attrs: dict) -> tuple[str, list[dict]]:
+    """('flat' | 'steps', steps) the way the library normalizes them: the flat shape is one step with id `_default`.
+    Steps are returned as written (copies of the dicts are not made), each with at least `source` and `operations`."""
+    steps = attrs.get("steps")
+    if steps:
+        return "steps", [s if isinstance(s, dict) else {} for s in (steps if isinstance(steps, list) else [])]
+    upstream = attrs.get("upstream_asset_key")
+    if isinstance(upstream, list):
+        upstream = upstream[0] if len(upstream) == 1 else None
+    if upstream:
+        source: Any = {"kind": "upstream", "upstream_asset_key": upstream}
+    else:
+        source = attrs.get("source") or {}
+    return "flat", [{"id": "_default", "source": source, "operations": attrs.get("operations") or []}]
 
-    Returns {engine, upstream_asset_key, operations, shape, editable, reason}. `operations` is always the list as
-    written (unknown ops included) so nothing is lost on a round trip."""
+
+def step_refs(step: dict, earlier_ids: list[str]) -> set[str]:
+    """Ids of earlier steps this step reads: its `kind: ref` source plus any join/union/lookup op naming a step
+    (a `sql` op: every earlier step). `<step>.<lane>` refs (route lanes) count as `<step>`."""
+    refs: set[str] = set()
+    src = step.get("source") or {}
+    if isinstance(src, dict) and src.get("kind") == "ref" and src.get("ref"):
+        refs.add(str(src["ref"]).split(".", 1)[0])
+    for op in step.get("operations") or []:
+        if not isinstance(op, dict):
+            continue
+        if str(op.get("op", "")).lower() == "sql":
+            refs.update(earlier_ids)
+        for field in _STEP_REF_FIELDS:
+            spec = op.get(field)
+            name = spec.get("ref") if isinstance(spec, dict) else None
+            if isinstance(name, str) and name:
+                refs.add(name.split(".", 1)[0])
+    return refs
+
+
+def steps_needed(steps: list[dict], index: int) -> list[int]:
+    """Indexes of the earlier steps that step `index` depends on, directly or through other steps, in run order."""
+    ids = [str(s.get("id") or f"step_{i + 1}") for i, s in enumerate(steps)]
+    needed: set[int] = set()
+    todo = [index]
+    while todo:
+        i = todo.pop()
+        for ref in step_refs(steps[i], ids[:i]):
+            j = ids.index(ref) if ref in ids[:i] else None
+            if j is not None and j not in needed:
+                needed.add(j)
+                todo.append(j)
+    return sorted(needed)
+
+
+def _source_label(source: Any) -> str:
+    if not isinstance(source, dict):
+        return "no source"
+    kind = source.get("kind", "upstream")
+    if kind in ("upstream", "upstream_asset"):
+        return f"asset {source.get('upstream_asset_key') or '?'}"
+    if kind == "ref":
+        return f"step {source.get('ref') or '?'}"
+    if kind == "file":
+        return f"file {Path(str(source.get('path') or '?')).name}"
+    if kind == "url":
+        url = str(source.get("url") or "?")
+        return f"URL {url.rstrip('/').rsplit('/', 1)[-1] or url}"
+    return f"{kind} source"
+
+
+def describe_steps(engine: str, steps: list[dict]) -> list[dict]:
+    """One entry per step for the editor's step picker: id, what it reads, op count, whether it can be edited."""
+    ids = [str(s.get("id") or f"step_{i + 1}") for i, s in enumerate(steps)]
+    out: list[dict] = []
+    ok_so_far: dict[str, bool] = {}
+    why_so_far: dict[str, str] = {}
+    for i, step in enumerate(steps):
+        sid = ids[i]
+        source = step.get("source") or {}
+        kind = source.get("kind", "upstream") if isinstance(source, dict) else None
+        reason = None
+        if kind not in _PREVIEWABLE_SOURCES[engine]:
+            reason = (f"Step {sid} reads a {kind or 'missing'} source, which needs a connection or a key the editor "
+                      "can't use for a preview. Edit it in its settings or YAML.")
+        elif kind in ("upstream", "upstream_asset") and not _upstream_of(source):
+            reason = f"Step {sid} reads an upstream asset but doesn't name it."
+        else:
+            for ref in sorted(step_refs(step, ids[:i])):
+                if ref not in ok_so_far:
+                    reason = f"Step {sid} reads step {ref}, which doesn't come before it."
+                    break
+                if not ok_so_far[ref]:
+                    reason = why_so_far[ref]
+                    break
+        ok_so_far[sid] = reason is None
+        if reason:
+            why_so_far[sid] = reason
+        out.append({
+            "index": i,
+            "id": sid,
+            "source_kind": kind,
+            "source_label": _source_label(source),
+            "upstream_asset_key": _upstream_of(source),
+            "op_count": len(step.get("operations") or []),
+            "editable": reason is None,
+            "reason": reason,
+        })
+    return out
+
+
+def read_recipe(parsed: dict, step: int | None = None) -> dict:
+    """What the editor needs to open a pipeline component: engine, its steps, and the ops of one step.
+
+    `step` picks the step (0-based); by default the last step that can be edited. Returns {engine, shape, steps,
+    step_index, step_id, source_kind, source_label, upstream_asset_key, operations, editable, reason}. `editable` is
+    True when at least one step can be edited (the "Edit steps" button shows); the chosen step's own state is in
+    `steps[step_index]`. `operations` is always the list as written (unknown ops included), so nothing is lost on a
+    round trip."""
     component_type = parsed.get("type")
     engine = engine_for_type(component_type)
     attrs = parsed.get("attributes") or {}
@@ -108,6 +237,11 @@ def read_recipe(parsed: dict) -> dict:
         "upstream_asset_key": None,
         "operations": [],
         "shape": None,
+        "steps": [],
+        "step_index": None,
+        "step_id": None,
+        "source_kind": None,
+        "source_label": None,
         "editable": False,
         "reason": None,
     }
@@ -120,40 +254,45 @@ def read_recipe(parsed: dict) -> dict:
     if engine == "warehouse":
         return _read_warehouse(attrs, out)
 
-    steps = attrs.get("steps")
-    if steps:
-        if not isinstance(steps, list) or len(steps) != 1 or not isinstance(steps[0], dict):
-            out["reason"] = (f"This pipeline has {len(steps) if isinstance(steps, list) else 'several'} steps; the editor "
-                             "opens pipelines with one chain of steps on one upstream asset. Edit it in its settings or YAML.")
-            return out
-        step = steps[0]
-        upstream = _upstream_of(step.get("source"))
-        out.update(shape="steps", operations=list(step.get("operations") or []), upstream_asset_key=upstream)
-    else:
-        upstream = attrs.get("upstream_asset_key")
-        if isinstance(upstream, list):
-            upstream = upstream[0] if len(upstream) == 1 else None
-        if not upstream:
-            upstream = _upstream_of(attrs.get("source"))
-        out.update(shape="flat", operations=list(attrs.get("operations") or []), upstream_asset_key=upstream or None)
-
-    if not out["upstream_asset_key"]:
-        out["reason"] = ("This pipeline reads a file, URL or table directly rather than another asset, so there's no "
-                         "upstream data to open the editor on. Edit its steps in its settings or YAML.")
+    shape, steps = pipeline_steps(attrs)
+    if not steps:
+        out["reason"] = "This pipeline has no steps."
         return out
-    out["editable"] = True
+    described = describe_steps(engine, steps)
+    out.update(shape=shape, steps=described)
+    editable = [d for d in described if d["editable"]]
+    if not editable:
+        out["reason"] = described[-1]["reason"] or next(d["reason"] for d in described if d["reason"])
+        return out
+    if step is None:
+        chosen = editable[-1]
+    elif 0 <= step < len(described):
+        chosen = described[step]
+    else:
+        raise ValueError(f"This pipeline has {len(described)} step(s); there's no step {step + 1}.")
+    out.update(
+        editable=True,
+        step_index=chosen["index"],
+        step_id=chosen["id"] if shape == "steps" else None,
+        source_kind=chosen["source_kind"],
+        source_label=chosen["source_label"],
+        upstream_asset_key=chosen["upstream_asset_key"],
+        operations=list(steps[chosen["index"]].get("operations") or []),
+        reason=chosen["reason"],
+    )
     return out
 
 
-def write_recipe(parsed: dict, operations: list[dict]) -> dict:
-    """A copy of `parsed` with its ops replaced where read_recipe found them. Everything else is kept as is."""
-    info = read_recipe(parsed)
-    if not info["editable"]:
+def write_recipe(parsed: dict, operations: list[dict], step: int | None = None) -> dict:
+    """A copy of `parsed` with one step's ops replaced (by default the step read_recipe opens). Everything else is
+    kept as is."""
+    info = read_recipe(parsed, step)
+    if not info["editable"] or not info["steps"][info["step_index"]]["editable"]:
         raise ValueError(info["reason"] or "This component's steps can't be edited here.")
     new = copy.deepcopy(parsed)
     attrs = new["attributes"]
     if info["shape"] == "steps":
-        attrs["steps"][0]["operations"] = list(operations)
+        attrs["steps"][info["step_index"]]["operations"] = list(operations)
     else:
         attrs["operations"] = list(operations)
     return new

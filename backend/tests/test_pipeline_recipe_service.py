@@ -5,6 +5,7 @@ from app.services.pipeline_recipe_service import (
     engine_for_type,
     new_polars_pipeline_attributes,
     read_recipe,
+    steps_needed,
     write_recipe,
 )
 
@@ -63,16 +64,83 @@ def test_flat_shapes():
     assert read_recipe(via_source)["editable"]
 
 
+PANDAS = "dagster_community_components.PandasPipelineComponent"
+POLARS = "dagster_community_components.PolarsPipelineComponent"
+
+# The "Clean up a spreadsheet" starter's first asset: reads a CSV from a URL itself, no upstream asset.
+CONTACTS_RAW = {"type": PANDAS, "attributes": {
+    "asset_name": "contacts_raw", "source": {"kind": "url", "url": "https://e/messy_contacts.csv", "format": "csv"},
+    "operations": [], "include_preview_metadata": True}}
+
+MULTI = {"type": POLARS, "attributes": {"asset_name": "enriched", "steps": [
+    {"id": "orders", "source": {"kind": "upstream", "upstream_asset_key": "raw_orders"},
+     "operations": [{"op": "filter", "predicate": "amount > 0"}]},
+    {"id": "customers", "source": {"kind": "file", "path": "data/customers.csv"}, "operations": []},
+    {"id": "joined", "source": {"kind": "ref", "ref": "orders"},
+     "operations": [{"op": "join", "right": {"ref": "customers"}, "on": ["customer_id"]}]},
+    {"id": "secret", "source": {"kind": "sql", "query": "select 1"}, "operations": []},
+    {"id": "after_secret", "source": {"kind": "ref", "ref": "secret"}, "operations": [{"op": "limit", "n": 3}]},
+]}}
+
+
+def test_file_and_url_sources_are_editable():
+    info = read_recipe(CONTACTS_RAW)
+    assert info["editable"] and info["shape"] == "flat" and info["step_index"] == 0
+    assert info["source_kind"] == "url" and info["upstream_asset_key"] is None
+    assert info["source_label"] == "URL messy_contacts.csv"
+    new = write_recipe(CONTACTS_RAW, [{"op": "drop_nulls"}])
+    assert new["attributes"]["operations"] == [{"op": "drop_nulls"}]
+    assert new["attributes"]["source"] == CONTACTS_RAW["attributes"]["source"]
+
+
+def test_multi_step_lists_steps_and_defaults_to_last_editable():
+    info = read_recipe(MULTI)
+    assert [s["id"] for s in info["steps"]] == ["orders", "customers", "joined", "secret", "after_secret"]
+    assert [s["editable"] for s in info["steps"]] == [True, True, True, False, False]
+    assert "sql" in info["steps"][3]["reason"]
+    assert info["steps"][4]["reason"] == info["steps"][3]["reason"]  # blocked by the step it reads
+    assert info["editable"] and info["step_index"] == 2 and info["step_id"] == "joined"
+    assert info["operations"][0]["op"] == "join"
+
+
+def test_multi_step_pick_and_write_one_step():
+    info = read_recipe(MULTI, step=1)
+    assert info["step_id"] == "customers" and info["source_kind"] == "file" and info["operations"] == []
+    new = write_recipe(MULTI, [{"op": "unique"}], step=1)
+    assert new["attributes"]["steps"][1]["operations"] == [{"op": "unique"}]
+    assert new["attributes"]["steps"][0] == MULTI["attributes"]["steps"][0]
+    assert MULTI["attributes"]["steps"][1]["operations"] == []
+    with pytest.raises(ValueError):
+        write_recipe(MULTI, [], step=3)
+    with pytest.raises(ValueError):
+        read_recipe(MULTI, step=9)
+
+
+def test_steps_needed_follows_refs_and_joins():
+    steps = MULTI["attributes"]["steps"]
+    assert steps_needed(steps, 2) == [0, 1]
+    assert steps_needed(steps, 1) == []
+    sql_step = {"id": "q", "source": {"kind": "ref", "ref": "orders"}, "operations": [{"op": "sql", "sql": "select 1"}]}
+    assert steps_needed(steps[:3] + [sql_step], 3) == [0, 1, 2]
+
+
 @pytest.mark.parametrize("attrs", [
-    {"asset_name": "x", "source": {"kind": "url", "url": "https://e/x.csv"}, "operations": []},
-    {"asset_name": "x", "steps": [{"id": "a", "source": {"kind": "upstream", "upstream_asset_key": "r"}},
+    {"asset_name": "x", "source": {"kind": "sql", "query": "select 1"}, "operations": []},
+    {"asset_name": "x", "source": {"kind": "encrypted_file", "path": "a.csv.enc"}, "operations": []},
+    {"asset_name": "x", "steps": [{"id": "a", "source": {"kind": "jdbc"}},
                                   {"id": "b", "source": {"kind": "ref", "ref": "a"}}]},
 ])
 def test_not_editable_shapes_say_why(attrs):
-    info = read_recipe({"type": "dagster_community_components.PandasPipelineComponent", "attributes": attrs})
+    info = read_recipe({"type": PANDAS, "attributes": attrs})
     assert not info["editable"] and info["reason"]
     with pytest.raises(ValueError):
-        write_recipe({"type": "dagster_community_components.PandasPipelineComponent", "attributes": attrs}, [])
+        write_recipe({"type": PANDAS, "attributes": attrs}, [])
+
+
+def test_inline_source_only_for_polars():
+    attrs = {"asset_name": "x", "source": {"kind": "inline", "rows": [{"a": 1}]}, "operations": []}
+    assert read_recipe({"type": POLARS, "attributes": attrs})["editable"]
+    assert not read_recipe({"type": PANDAS, "attributes": attrs})["editable"]
 
 
 def test_new_polars_attributes():
