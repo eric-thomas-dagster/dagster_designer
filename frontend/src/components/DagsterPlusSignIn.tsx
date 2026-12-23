@@ -39,9 +39,15 @@ function announce() {
  * "Sign in to Dagster+" -- opens the system browser and waits for Dagster+ to hand back the org and a user token.
  * Shows who is signed in, with Sign out. `compact` is the one-line version for dialogs.
  */
-export function DagsterPlusSignIn({ compact = false, onSignedIn }: { compact?: boolean; onSignedIn?: (s: { organization: string; region: string }) => void }) {
+export function DagsterPlusSignIn({ compact = false, onSignedIn, region: regionProp }: {
+  compact?: boolean;
+  onSignedIn?: (s: { organization: string; region: string }) => void;
+  /** Pass the region the surrounding form already asks for: the sign-in then uses it and shows no region toggle of its own. */
+  region?: 'us' | 'eu';
+}) {
   const { session } = useDagsterPlusSession(!compact);
-  const [region, setRegion] = useState<'us' | 'eu'>('us');
+  const [ownRegion, setRegion] = useState<'us' | 'eu'>('us');
+  const region = regionProp ?? ownRegion;
   const [busy, setBusy] = useState(false);
   const [url, setUrl] = useState<string | null>(null);
   const cancelled = useRef(false);
@@ -140,7 +146,7 @@ export function DagsterPlusSignIn({ compact = false, onSignedIn }: { compact?: b
           {busy ? <Loader2 className="w-4 h-4 animate-spin" /> : <Cloud className="w-4 h-4" />}
           {busy ? 'Waiting for the browser… (Cancel)' : 'Sign in to Dagster+'}
         </button>
-        <div className="inline-flex rounded border border-gray-300 overflow-hidden text-xs" title="Where your org is hosted (…eu.dagster.cloud → EU)">
+        {regionProp === undefined && <div className="inline-flex rounded border border-gray-300 overflow-hidden text-xs" title="Where your org is hosted (…eu.dagster.cloud → EU)">
           {(['us', 'eu'] as const).map((r) => (
             <button
               key={r}
@@ -152,7 +158,7 @@ export function DagsterPlusSignIn({ compact = false, onSignedIn }: { compact?: b
               {r.toUpperCase()}
             </button>
           ))}
-        </div>
+        </div>}
         {dgCli && !busy && (
           <button
             type="button"

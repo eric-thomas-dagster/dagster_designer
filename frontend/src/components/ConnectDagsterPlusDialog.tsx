@@ -151,7 +151,25 @@ deployment: deployment.trim(),
           </div>
 
           <div className="p-5 overflow-y-auto flex-1 space-y-4">
-            <DagsterPlusSignIn compact onSignedIn={adoptSession} />
+            <div className="flex items-center gap-3">
+              <span className="text-[10px] uppercase tracking-wider text-gray-500">Region</span>
+              <div className="inline-flex rounded border border-gray-300 overflow-hidden text-xs">
+                {(['us', 'eu'] as const).map((r) => (
+                  <button
+                    key={r}
+                    type="button"
+                    onClick={() => setRegion(r)}
+                    className={`px-3 py-1 font-medium transition-colors ${
+                      region === r ? 'bg-blue-600 text-white' : 'bg-white text-gray-600 hover:bg-gray-50'
+                    }`}
+                  >
+                    {r.toUpperCase()}
+                  </button>
+                ))}
+              </div>
+              <span className="text-[10px] text-gray-500">Where your org is hosted (…eu.dagster.cloud → EU). Used for sign-in and the token.</span>
+            </div>
+            <DagsterPlusSignIn compact region={region} onSignedIn={adoptSession} />
             <div className="grid grid-cols-2 gap-3">
               <div className="col-span-2">
                 <label className="text-[10px] uppercase tracking-wider text-gray-500 mb-1 block">Display name</label>
@@ -167,24 +185,6 @@ deployment: deployment.trim(),
                   value={org} onChange={(e) => setOrg(e.target.value)}
                   placeholder="acme (or acme.dagster.plus)"
                   className="w-full px-3 py-2 text-sm font-mono border border-gray-300 rounded focus:outline-none focus:ring-2 focus:ring-blue-500" />
-              </div>
-              <div>
-                <label className="text-[10px] uppercase tracking-wider text-gray-500 mb-1 block">Region</label>
-                <div className="inline-flex rounded border border-gray-300 overflow-hidden w-full">
-                  {(['us', 'eu'] as const).map((r) => (
-                    <button
-                      key={r}
-                      type="button"
-                      onClick={() => setRegion(r)}
-                      className={`flex-1 px-3 py-2 text-sm font-medium transition-colors ${
-                        region === r ? 'bg-blue-600 text-white' : 'bg-white text-gray-600 hover:bg-gray-50'
-                      }`}
-                    >
-                      {r.toUpperCase()}
-                    </button>
-                  ))}
-                </div>
-                <p className="text-[10px] text-gray-500 mt-0.5">Where your org is hosted -- check your Dagster+ URL (…eu.dagster.cloud → EU).</p>
               </div>
               <div>
                 <label className="text-[10px] uppercase tracking-wider text-gray-500 mb-1 block">Deployment (optional)</label>
