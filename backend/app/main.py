@@ -153,6 +153,14 @@ async def _ignore_stray_console_events():
 
 
 @app.on_event("startup")
+async def _warm_catalog():
+    # The Add data catalog is a 3 MB GitHub download (~9s cold); start it now, not on the first click.
+    import asyncio
+    from .api.templates_registry import warm_manifest_cache
+    asyncio.create_task(warm_manifest_cache())
+
+
+@app.on_event("startup")
 async def _startup_telemetry():
     # Starts the same upload thread dagster-daemon uses, so queued
     # telemetry (ours + any dg dev subprocess's, sharing ~/.dagster/logs/)
@@ -187,6 +195,12 @@ async def _startup_telemetry():
 @app.on_event("shutdown")
 async def _shutdown_telemetry():
     telemetry_uploader.stop()
+
+
+@app.on_event("shutdown")
+async def _stop_run_query_workers():
+    from .services import local_runs_worker
+    local_runs_worker.stop_all()
 
 
 @app.get("/")
