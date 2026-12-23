@@ -122,8 +122,8 @@ def get_github_token() -> str:
 
 
 # Client ID of Designer's own GitHub App, used by "Sign in with GitHub". Public (it's in every sign-in URL);
-# empty until the app is registered. DAGSTER_DESIGNER_GITHUB_CLIENT_ID or the saved setting override it.
-BUILTIN_GITHUB_CLIENT_ID = ""
+# DAGSTER_DESIGNER_GITHUB_CLIENT_ID or the saved "Sign-in app" setting override it.
+BUILTIN_GITHUB_CLIENT_ID = "Iv23liiwzdNlBf1NiN1m"
 
 
 def github_client_id() -> str:
