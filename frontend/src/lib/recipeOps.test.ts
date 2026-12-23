@@ -56,9 +56,12 @@ describe('recipeToPipelineOps', () => {
     expect(operations).toEqual([{ op: 'group_by', group_by: ['city'], aggregations: { amount: { col: 'amount', agg: 'sum' } } }]);
   });
 
-  it('lists steps with no pipeline op', () => {
+  it('random and fraction samples become the sample op', () => {
     const r = recipeToPipelineOps({ ...empty, sampleConfig: { n: null, fraction: 0.1, random: true } });
-    expect(r.unsupportedSteps).toEqual(['Random sample']);
+    expect(r.unsupportedSteps).toEqual([]);
+    expect(r.operations).toEqual([{ op: 'sample', fraction: 0.1 }]);
+    expect(recipeToPipelineOps({ ...empty, sampleConfig: { n: 7, fraction: null, random: true } }).operations).toEqual([{ op: 'sample', n: 7 }]);
+    expect(recipeToPipelineOps({ ...empty, sampleConfig: { n: null, fraction: 0.5, random: false } }).operations).toEqual([{ op: 'sample', fraction: 0.5, random: false }]);
     expect(recipeToPipelineOps({ ...empty, sampleConfig: { n: 5, fraction: null, random: false } }).operations).toEqual([{ op: 'limit', n: 5 }]);
   });
 
