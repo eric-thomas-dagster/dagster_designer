@@ -539,6 +539,24 @@ def _try_metadata_table_preview(result, row_limit: int = 100):
     return None
 
 
+def polars_result_for_preview(result, sample_limit):
+    """A polars DataFrame / LazyFrame as (pandas head, full row count, polars dtype names); anything else unchanged
+    as (result, None, None). Built from a dict, so pyarrow isn't needed."""
+    if result is None or not (type(result).__module__ or '').startswith('polars'):
+        return result, None, None
+    try:
+        import pandas as pd
+    except ImportError:
+        return result, None, None
+    if type(result).__name__ == 'LazyFrame':
+        result = result.collect()
+    if type(result).__name__ != 'DataFrame':
+        return result, None, None
+    dtypes = {name: str(dtype) for name, dtype in result.schema.items()}
+    head = result.head(sample_limit)
+    return pd.DataFrame(head.to_dict(as_series=False), columns=head.columns), result.height, dtypes
+
+
 def create_mock_context(asset_key=None):
     """Create a mock context for asset execution.
 
@@ -1182,6 +1200,10 @@ def main():
                     sys.exit(0)
                 result = None  # fall through to the None branch's fallback chain below
 
+            # A polars pipeline returns a polars DataFrame (or LazyFrame); show it like a pandas one instead of
+            # failing with "Asset returned DataFrame, expected DataFrame". Built from a dict, so pyarrow isn't needed.
+            result, polars_rows, polars_dtypes = polars_result_for_preview(result, sample_limit)
+
             # Convert result to JSON-serializable format
             if result is not None:
                 # pandas isn't a hard dependency of every project this script runs
@@ -1196,8 +1218,8 @@ def main():
 
                 if result_is_dataframe:
                     columns = result.columns.tolist()
-                    dtypes = {col: str(dtype) for col, dtype in result.dtypes.items()}
-                    full_row_count = len(result)
+                    dtypes = polars_dtypes or {col: str(dtype) for col, dtype in result.dtypes.items()}
+                    full_row_count = polars_rows if polars_rows is not None else len(result)
                     # Cap rows sent to the client at sample_limit — Profile mode
                     # can request more; regular preview stays at 100 for speed.
                     display_df = result.head(sample_limit).copy()
@@ -1215,7 +1237,7 @@ def main():
                         "dtypes": dtypes,
                         "row_count": full_row_count,
                         "column_count": len(columns),
-                        "shape": list(result.shape),
+                        "shape": [full_row_count, len(columns)],
                         "sample_limit": sample_limit if len(data) < full_row_count else None,
                     }, default=str))
                 else:

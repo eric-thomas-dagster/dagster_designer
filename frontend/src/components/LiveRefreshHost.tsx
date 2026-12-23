@@ -18,6 +18,8 @@ import { notify } from './Notifications';
 /** Quiet period after the last change before refreshing, so a burst of edits (an agent writing several files, a checkout)
  *  becomes one refresh. The backend already debounces each batch; this joins batches. */
 const SETTLE_MS = 1500;
+/** How long the canvas may stay unsaved before a change on disk is reported as held back (see apply()). */
+const UNSAVED_WARN_AFTER_MS = 60_000;
 
 /**
  * Live refresh: when files in the open project change outside Designer (Claude Code, an editor, `git pull`), refresh the
@@ -73,9 +75,11 @@ export function LiveRefreshHost() {
       if (graphDirty()) {
         // 'graph' is dirty only while the canvas auto-save (1.5s debounce) is pending -- a layout pass or any edit
         // starts it. Wait it out and retry, instead of warning about "unsaved changes" the user never made and then
-        // never applying what changed on disk. Warn only when it stays unsaved (e.g. the save keeps failing).
+        // never applying what changed on disk. Warn only when it stays unsaved (e.g. the save keeps failing). 60s,
+        // not 10s: while a run or an asset rebuild keeps the backend busy, an ordinary auto-save can take longer than
+        // 10s, and the warning then fired at people who had changed nothing.
         if (dirtySince === null) dirtySince = Date.now();
-        if (Date.now() - dirtySince < 10_000) return schedule();
+        if (Date.now() - dirtySince < UNSAVED_WARN_AFTER_MS) return schedule();
         held = mergeChanges(held, pending);
         pending = [];
         if (!warnedAboutHeld) {
