@@ -145,7 +145,8 @@ def _find_available_port() -> int:
     for port in range(PORT_START, PORT_END + 1):
         try:
             with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as s:
-                s.bind(("", port))
+                # The address dg dev binds. On Windows a wildcard bind succeeds even while 127.0.0.1:<port> is taken.
+                s.bind(("127.0.0.1", port))
                 return port
         except OSError:
             continue
@@ -230,20 +231,27 @@ def _start_process(state: DesignerLocState) -> None:
     state.pid = proc.pid
     state.port = port
 
-    # Read the log in the background and treat the webserver accepting connections as "ready". A cold first boot on
-    # Windows spends close to a minute just starting the daemons, so the old 60s wait on the "Serving" line timed out
-    # on sandboxes that were about to come up.
+    # Read the log in the background and wait for THIS process to say it is serving -- an open port alone could be a
+    # leftover sandbox. A cold first boot on Windows spends close to a minute just starting the daemons, so the wait is
+    # long; a port clash fails straight away.
+    start_marker = f"dg dev --port {port}"  # logged just above; the log is trimmed, so find lines after it, not by index
     _drain_stdout_in_background(state)
     started = time.time()
     while time.time() - started < READY_TIMEOUT_S:
         if proc.poll() is not None:
             raise RuntimeError(f"dg dev exited early (code {proc.returncode})")
-        try:
-            with socket.create_connection(("127.0.0.1", port), timeout=0.5):
-                state.status = "ready"
-                return
-        except OSError:
-            time.sleep(0.5)
+        marks = [i for i, line in enumerate(state.log) if line == start_marker]
+        new_lines = state.log[marks[-1] + 1:] if marks else state.log
+        if any("error while attempting to bind" in line for line in new_lines):
+            raise RuntimeError(f"Port {port} is already in use by another process")
+        if any("Serving dagster-webserver" in line for line in new_lines):
+            try:
+                with socket.create_connection(("127.0.0.1", port), timeout=2):
+                    state.status = "ready"
+                    return
+            except OSError:
+                pass
+        time.sleep(0.5)
     raise RuntimeError(f"dg dev did not start serving within {READY_TIMEOUT_S}s")
 
 
