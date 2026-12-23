@@ -8,7 +8,8 @@ CATALOG = {"components": [
     {"id": "dataframe_from_csv", "component_type": "dagster_community_components.DataframeFromCsvComponent"},
     {"id": "polars_pipeline", "component_type": "dagster_community_components.PolarsPipelineComponent"},
 ]}
-EXISTING = [{"name": "sales_2024", "component_type": "dataframe_from_csv", "component_id": "comp-1"}]
+# As the frontend sends it when the graph node has no component info: component_id is the asset name.
+EXISTING = [{"name": "sales_2024", "component_type": None, "component_id": "sales_2024"}]
 
 
 def _pick(**kw):
@@ -21,7 +22,10 @@ def _run(picks, monkeypatch, components=()):
     async def manifest():
         return CATALOG
     monkeypatch.setattr(fixes, "fetch_manifest", manifest)
-    monkeypatch.setattr(fixes, "_component_names", lambda pid: set(components))
+    comps = [SimpleNamespace(id="comp-1", component_type="dagster_community_components.DataframeFromCsvComponent",
+                             attributes={"asset_name": "sales_2024"})]
+    comps += [SimpleNamespace(id=c, component_type="cron_schedule", attributes={}) for c in components]
+    monkeypatch.setattr(fixes, "_components", lambda pid: comps)
     plan = SimpleNamespace(picks=picks)
     asyncio.run(fixes.fix_picks(plan, EXISTING, "p"))
     return plan.picks
