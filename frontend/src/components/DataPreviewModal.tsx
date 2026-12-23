@@ -4,7 +4,8 @@ import * as DropdownMenu from '@radix-ui/react-dropdown-menu';
 import { X, AlertCircle, Table as TableIcon, Wand2, Save, Filter, Columns3, Trash2, Eye, EyeOff, ChevronDown, ChevronRight, SortAsc, SortDesc, Sigma, Group, Calculator, ArrowDownUp, RotateCw, Play, Loader2, Plus, Package, BarChart3, Combine, PanelLeft, PanelLeftClose } from 'lucide-react';
 import { ColumnProfilePanel } from './ColumnProfilePanel';
 import { assetsApi, projectsApi, partitionsApi, type AssetDataPreview } from '@/services/api';
-import { notify } from './Notifications';
+import { notify, confirmDialog } from './Notifications';
+import { useLibraryVersion, useUpgradeLibrary } from '@/lib/libraryVersion';
 import { CommunityTransformPicker } from './CommunityTransformPicker';
 import { ColumnProfileStrip } from './ColumnProfileStrip';
 import { MultiColumnSelect } from './MultiColumnSelect';
@@ -100,6 +101,9 @@ export function DataPreviewModal({
   const [error, setError] = useState<string | null>(null);
   const [mode, setMode] = useState<'view' | 'transform' | 'profile'>(initialMode);
   const [saving, setSaving] = useState(false);
+  // The project's copy of Eric's component library: a save can need a newer one (see offerLibraryUpgrade).
+  const { data: libraryStatus } = useLibraryVersion(projectId);
+  const upgradeLibrary = useUpgradeLibrary(projectId);
   // Set right after a successful create/update, to show the "what's
   // next" handoff prompt instead of closing immediately.
   const [justSavedAssetKey, setJustSavedAssetKey] = useState<string | null>(null);
@@ -1493,6 +1497,31 @@ export function DataPreviewModal({
     orderedOutputColumns: columnOrder.length > 0 && previewAtStep === null ? (transformedData?.columns ?? null) : null,
   }, engine);
 
+  /**
+   * A save answered 409 ops_not_in_library: the project's copy of Eric's component library is too old for a step (e.g.
+   * `sample`). Offer to upgrade it (the same upgrade as the sidebar's "Upgrade") so the caller can save again.
+   * True = upgraded; false = the user said no or the upgrade failed (already told).
+   */
+  const offerLibraryUpgrade = async (detail: { missing?: string[] }, declineNote: string): Promise<boolean> => {
+    const steps = (detail.missing || []).map((m) => `"${m}"`).join(', ') || 'one of these';
+    const have = libraryStatus?.installed ? ` (v${libraryStatus.installed})` : '';
+    const to = libraryStatus?.latest ? `v${libraryStatus.latest}` : 'the latest release';
+    const ok = await confirmDialog(
+      `This project's copy of Eric's component library${have} doesn't have the ${steps} step yet.\n\n` +
+      `Upgrade the library to ${to} and save? Your other components keep working.\n\n${declineNote}`,
+      { title: 'Library upgrade needed', confirmLabel: 'Upgrade the library and save', cancelLabel: 'Not now' },
+    );
+    if (!ok) return false;
+    try {
+      const r = await upgradeLibrary.mutateAsync();
+      notify.success(`Component library upgraded to v${r.installed ?? r.latest}.`);
+      return true;
+    } catch (e) {
+      notify.error(`Upgrade failed: ${(e as Error).message}`);
+      return false;
+    }
+  };
+
   const handleSaveAsNewAsset = async () => {
     if (existingPipeline) {
       const { operations, unsupportedSteps } = newStepOps(existingPipeline.engine);
@@ -1502,17 +1531,29 @@ export function DataPreviewModal({
       }
       setSaving(true);
       try {
-        const updatedProject = await assetsApi.updatePipelineRecipe(projectId, existingPipeline.componentId, [...baseOps, ...operations]);
-        if (onTransformerCreated && updatedProject) onTransformerCreated(updatedProject);
-        notify.success(`Saved the steps of ${existingPipeline.componentId}. Run it to see the result.`);
-        handleClose();
-      } catch (err: any) {
-        const detail = err?.response?.data?.detail;
-        notify.error(`Couldn't save the steps: ${detail?.message || detail || err.message}`);
+        // At most one upgrade-and-retry: if the upgraded library still lacks the op, say so.
+        for (let attempt = 0; ; attempt++) {
+          try {
+            const updatedProject = await assetsApi.updatePipelineRecipe(projectId, existingPipeline.componentId, [...baseOps, ...operations]);
+            if (onTransformerCreated && updatedProject) onTransformerCreated(updatedProject);
+            notify.success(`Saved the steps of ${existingPipeline.componentId}. Run it to see the result.`);
+            handleClose();
+            return;
+          } catch (err: any) {
+            const detail = err?.response?.data?.detail;
+            if (attempt === 0 && detail?.code === 'ops_not_in_library'
+                && await offerLibraryUpgrade(detail, 'Not now keeps the editor open; your steps aren\'t saved.')) {
+              continue;
+            }
+            if (detail?.code !== 'ops_not_in_library' || attempt > 0) {
+              notify.error(`Couldn't save the steps: ${detail?.message || detail || err.message}`);
+            }
+            return;
+          }
+        }
       } finally {
         setSaving(false);
       }
-      return;
     }
 
     if (!newAssetName.trim()) {
@@ -1529,23 +1570,31 @@ export function DataPreviewModal({
       : null;
     if (!fallbackReason) {
       setSaving(true);
-      try {
-        const updatedProject = await assetsApi.createPipelineAsset(projectId, {
-          sourceAssetKey: assetKey, newAssetName: newAssetName.trim(), operations: conversion.operations,
-        });
-        if (onTransformerCreated && updatedProject) onTransformerCreated(updatedProject);
-        notify.success(`Created ${newAssetName.trim()}`);
-        const createdAssetKey = newAssetName.trim().replace(/-/g, '_').replace(/ /g, '_').toLowerCase();
-        if (onHandoffToAutoML || onHandoffToJoin) setJustSavedAssetKey(createdAssetKey);
-        else handleClose();
-      } catch (err: any) {
-        const detail = err?.response?.data?.detail;
-        if (detail?.code === 'ops_not_in_library') {
+      for (let attempt = 0; ; attempt++) {
+        try {
+          const updatedProject = await assetsApi.createPipelineAsset(projectId, {
+            sourceAssetKey: assetKey, newAssetName: newAssetName.trim(), operations: conversion.operations,
+          });
+          if (onTransformerCreated && updatedProject) onTransformerCreated(updatedProject);
+          notify.success(`Created ${newAssetName.trim()}`);
+          const createdAssetKey = newAssetName.trim().replace(/-/g, '_').replace(/ /g, '_').toLowerCase();
+          if (onHandoffToAutoML || onHandoffToJoin) setJustSavedAssetKey(createdAssetKey);
+          else handleClose();
+          break;
+        } catch (err: any) {
+          const detail = err?.response?.data?.detail;
+          if (detail?.code !== 'ops_not_in_library') {
+            notify.error(`Failed to create asset: ${detail?.message || detail || err.message}`);
+            setSaving(false);
+            return;
+          }
+          // Offer the upgrade once; saying no (or a failed upgrade, or an upgrade that still lacks the op) saves
+          // with the older transformer component instead.
+          if (attempt === 0 && await offerLibraryUpgrade(detail, 'Not now saves this asset with the older transformer component instead.')) {
+            continue;
+          }
           fallbackReason = `${detail.message} Saved with the older transformer component for now.`;
-        } else {
-          notify.error(`Failed to create asset: ${detail?.message || detail || err.message}`);
-          setSaving(false);
-          return;
+          break;
         }
       }
       if (!fallbackReason) {
@@ -1895,18 +1944,19 @@ export function DataPreviewModal({
           // Whitelist column-picker portals: they render outside Dialog.Content
           // (in document.body) so we can escape overflow + transform ancestors,
           // but Radix's focus-trap / auto-close would otherwise treat clicks
-          // and focus in the picker as "outside" the dialog.
+          // and focus in the picker as "outside" the dialog. Same for confirmDialog
+          // (e.g. "Upgrade the library and save").
           onInteractOutside={(e) => {
             const t = e.target as HTMLElement | null;
-            if (t?.closest?.('[data-column-picker-dropdown]')) e.preventDefault();
+            if (t?.closest?.('[data-column-picker-dropdown], [data-confirm-dialog]')) e.preventDefault();
           }}
           onFocusOutside={(e) => {
             const t = e.target as HTMLElement | null;
-            if (t?.closest?.('[data-column-picker-dropdown]')) e.preventDefault();
+            if (t?.closest?.('[data-column-picker-dropdown], [data-confirm-dialog]')) e.preventDefault();
           }}
           onPointerDownOutside={(e) => {
             const t = e.target as HTMLElement | null;
-            if (t?.closest?.('[data-column-picker-dropdown]')) e.preventDefault();
+            if (t?.closest?.('[data-column-picker-dropdown], [data-confirm-dialog]')) e.preventDefault();
           }}
         >
           {/* Header */}
