@@ -87,6 +87,10 @@ interface TransformConfig {
   windowOps: Array<{kind: string; orderBy: string; partitionBy: string; orderAsc: boolean; into: string}> | null;
 }
 
+/** Elements outside the dialog whose clicks and focus must not close it: column-picker portals, confirm dialogs, and
+ *  the app's notices / status bar. */
+const KEEP_OPEN_TARGETS = '[data-column-picker-dropdown], [data-confirm-dialog], [data-notice]';
+
 export function DataPreviewModal({
   isOpen,
   onClose,
@@ -2036,6 +2040,34 @@ export function DataPreviewModal({
     return [...savedSteps, ...newSteps];
   }, [baseOps, pipelineEngine, filters, dropDuplicates, dropNA, fillNAValue, groupByColumns, aggregations, sortColumns, sortAscending, columnRenames, replaceOps, splitOps, caseWhenOps, concatOps, dateExtractOps, substringOps, numericOps, countMatchOps, windowOps, stringOperations, calculatedColumns, columnsToDrop, pivotConfig, unpivotConfig, sampleConfig, limitRows, binOps, dedupeSubset, cumsumOps, fillDirectionOps, orderedSteps, selectedColumns, data]);
 
+  // ---- Closing: never throw away steps without asking ----
+  /** Steps added or changed in this session and not saved yet. */
+  const unsavedStepCount = () => {
+    const added = recipeSteps.filter((st) => !st.saved).length;
+    const draftSteps = orderedSteps.filter((st) => !isComplete(st)).length; // started but not filled in yet
+    const savedChanged = JSON.stringify(baseOps) !== JSON.stringify(existingPipeline?.operations ?? []) ? 1 : 0;
+    return added + draftSteps + savedChanged;
+  };
+  const closingRef = React.useRef(false);
+  /** The editor's ×, Escape and a click outside all come here; a save closes through handleClose directly. */
+  const requestClose = async () => {
+    if (closingRef.current) return;
+    const n = unsavedStepCount();
+    if (n > 0) {
+      closingRef.current = true;
+      try {
+        const discard = await confirmDialog(
+          `You have ${n} step${n === 1 ? '' : 's'} that ${n === 1 ? "hasn't" : "haven't"} been saved. Close the editor and lose ${n === 1 ? 'it' : 'them'}?`,
+          { title: 'Discard unsaved steps?', destructive: true, confirmLabel: 'Discard and close', cancelLabel: 'Keep editing' },
+        );
+        if (!discard) return;
+      } finally {
+        closingRef.current = false;
+      }
+    }
+    handleClose();
+  };
+
   // ---- Sidebar layout: only the sections in use (or just opened) are shown; "Add a step" opens the rest. ----
   const sectionsInUse = useMemo(
     () => new Set(recipeSteps.map((st) => sectionForStep(st.id)).filter((x): x is string => !!x)),
@@ -2108,7 +2140,7 @@ export function DataPreviewModal({
   };
 
   return (
-    <Dialog.Root open={isOpen} onOpenChange={handleClose}>
+    <Dialog.Root open={isOpen} onOpenChange={(open) => { if (!open) void requestClose(); }}>
       <Dialog.Portal>
         <Dialog.Overlay className="fixed inset-0 bg-black/50 z-50" />
         <Dialog.Content
@@ -2117,18 +2149,19 @@ export function DataPreviewModal({
           // (in document.body) so we can escape overflow + transform ancestors,
           // but Radix's focus-trap / auto-close would otherwise treat clicks
           // and focus in the picker as "outside" the dialog. Same for confirmDialog
-          // (e.g. "Upgrade the library and save").
+          // (e.g. "Upgrade the library and save"), and for the app's notices and status bar: dismissing a toast
+          // must not close the editor.
           onInteractOutside={(e) => {
             const t = e.target as HTMLElement | null;
-            if (t?.closest?.('[data-column-picker-dropdown], [data-confirm-dialog]')) e.preventDefault();
+            if (t?.closest?.(KEEP_OPEN_TARGETS)) e.preventDefault();
           }}
           onFocusOutside={(e) => {
             const t = e.target as HTMLElement | null;
-            if (t?.closest?.('[data-column-picker-dropdown], [data-confirm-dialog]')) e.preventDefault();
+            if (t?.closest?.(KEEP_OPEN_TARGETS)) e.preventDefault();
           }}
           onPointerDownOutside={(e) => {
             const t = e.target as HTMLElement | null;
-            if (t?.closest?.('[data-column-picker-dropdown], [data-confirm-dialog]')) e.preventDefault();
+            if (t?.closest?.(KEEP_OPEN_TARGETS)) e.preventDefault();
           }}
         >
           {/* Header */}
