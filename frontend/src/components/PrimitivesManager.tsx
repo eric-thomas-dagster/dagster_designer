@@ -41,7 +41,7 @@ function isComponentDefsFile(file: string): boolean {
 interface PrimitivesManagerProps {
   onNewPrimitive?: (category: string) => void;
   onOpenFile?: (filePath: string) => void;
-  openPrimitive?: { category: string; name: string } | null;
+  openPrimitive?: { category: string; name: string; assetKey?: string } | null;
   onOpenPrimitiveConsumed?: () => void;
   /** Jump to a specific asset's detail page (e.g. clicking a target asset
    *  chip on a cloud sensor/job's detail view). */
@@ -82,6 +82,8 @@ export function PrimitivesManager({
   // projects only ever have a single code location, so the picker stays
   // hidden there.
   const [codeLocationFilter, setCodeLocationFilter] = useState<string>('');
+  // Set when a box's check badge opened this tab: show only that asset's checks until cleared.
+  const [assetFilter, setAssetFilter] = useState<string>('');
   const [groupByLocationPref, setGroupByLocationPref] = useGroupByCodeLocation();
   const queryClient = useQueryClient();
 
@@ -113,10 +115,10 @@ export function PrimitivesManager({
 
   // Fetch primitive details
   const { data: primitiveDetails, error: primitiveDetailsError, isLoading: primitiveDetailsLoading } = useQuery({
-    queryKey: ['primitive-details', currentProject?.id, activeTab, selectedPrimitive?.name],
+    queryKey: ['primitive-details', currentProject?.id, activeTab, selectedPrimitive?.name, (selectedPrimitive as any)?.asset],
     queryFn: () =>
       currentProject && selectedPrimitive
-        ? primitivesApi.getDetails(currentProject.id, activeTab, selectedPrimitive.name)
+        ? primitivesApi.getDetails(currentProject.id, activeTab, selectedPrimitive.name, activeTab === 'asset_check' ? (selectedPrimitive as any).asset : undefined)
         : Promise.reject('No selection'),
     enabled: !!currentProject && !!selectedPrimitive && detailsOpen,
     retry: false,
@@ -302,7 +304,8 @@ export function PrimitivesManager({
   };
 
   const getMergedPrimitives = (category: PrimitiveCategory): Array<PrimitiveItem & { isManaged: boolean }> => {
-    const items = getRawMergedPrimitives(category);
+    let items = getRawMergedPrimitives(category);
+    if (assetFilter && category === 'asset_check') items = items.filter((p) => (p as any).asset === assetFilter);
     if (!codeLocationFilter) return items;
     return items.filter((p) => primitiveCodeLocation(p) === codeLocationFilter);
   };
@@ -321,15 +324,24 @@ export function PrimitivesManager({
   // and open the details modal for that primitive.
   useEffect(() => {
     if (!openPrimitive || !currentProject) return;
-    const { category, name } = openPrimitive;
+    // Wait for the list: opening before it loads found nothing and showed "Couldn't find ..." for a check that exists.
+    if (!allPrimitives) return;
+    const { category, name, assetKey } = openPrimitive;
     const validCategories: PrimitiveCategory[] = ['schedule', 'job', 'sensor', 'asset_check', 'freshness_policy'];
     if (!validCategories.includes(category as PrimitiveCategory)) {
       onOpenPrimitiveConsumed?.();
       return;
     }
     setActiveTab(category as PrimitiveCategory);
-    const items = getMergedPrimitives(category as PrimitiveCategory);
-    const match = items.find((p) => p.name === name);
+    if (category === 'asset_check') setAssetFilter(assetKey || '');
+    const items = getRawMergedPrimitives(category as PrimitiveCategory);
+    const forAsset = assetKey ? items.filter((p) => (p as any).asset === assetKey) : items;
+    // Several checks on this asset: the filtered list is the answer. One: open it.
+    if (category === 'asset_check' && assetKey && forAsset.length > 1) {
+      onOpenPrimitiveConsumed?.();
+      return;
+    }
+    const match = forAsset.find((p) => p.name === name) ?? items.find((p) => p.name === name);
     if (match) {
       setSelectedPrimitive(match);
       setDetailsOpen(true);
@@ -337,7 +349,7 @@ export function PrimitivesManager({
       notify.info(`Couldn't find ${category} "${name}" — it may not be discovered yet. Try refreshing.`);
     }
     onOpenPrimitiveConsumed?.();
-  }, [openPrimitive?.category, openPrimitive?.name, currentProject?.id]);
+  }, [openPrimitive?.category, openPrimitive?.name, openPrimitive?.assetKey, currentProject?.id, !!allPrimitives]);
 
   const renderPrimitivesList = (primitives: Array<PrimitiveItem & { isManaged: boolean }>, category: PrimitiveCategory) => {
     const isCloud = !!(currentProject as any)?.is_dagster_plus;
@@ -577,6 +589,20 @@ export function PrimitivesManager({
           })}
         </Tabs.List>
           <div className="flex items-center gap-2 pr-3">
+            {assetFilter && activeTab === 'asset_check' && (
+              <span className="inline-flex items-center gap-1 rounded-full border border-indigo-200 bg-indigo-50 px-2.5 py-1 text-xs text-indigo-800">
+                Checks on <code className="font-mono">{assetFilter}</code>
+                <button
+                  type="button"
+                  onClick={() => setAssetFilter('')}
+                  aria-label="Show checks on every asset"
+                  title="Show checks on every asset"
+                  className="ml-0.5 rounded-full px-1 text-indigo-500 hover:bg-indigo-100 hover:text-indigo-800"
+                >
+                  ×
+                </button>
+              </span>
+            )}
             {isCloudProject && codeLocationOptions.length > 1 && (
               <select
                 value={codeLocationFilter}

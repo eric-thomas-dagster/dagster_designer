@@ -541,7 +541,7 @@ function App() {
     if (assetKey) setTemplateBuilderAssetKey(assetKey);
     setTemplateBuilderTab(category);
   };
-  const [primitiveToOpen, setPrimitiveToOpen] = useState<{ category: string; name: string } | null>(null);
+  const [primitiveToOpen, setPrimitiveToOpen] = useState<{ category: string; name: string; assetKey?: string } | null>(null);
   const [addComponentOpen, setAddComponentOpen] = useState(false);
   const [quickScheduleOpen, setQuickScheduleOpen] = useState(false);
   const [sandboxAssetKeys, setSandboxAssetKeys] = useState<string[]>([]);
@@ -2247,7 +2247,7 @@ function App() {
                 onOpenAssetDetail={setDetailNodeId}
                 onDropComponent={handleAddComponentType}
                 ribbonHost={assetsRibbonHost}
-                onPrimitiveClick={async (category, name) => {
+                onPrimitiveClick={async (category, name, assetKey) => {
                   // For asset checks — many are dbt-derived and don't live in
                   // our managed primitives list. Route via the backend search
                   // endpoint which knows how to resolve them to schema.yml,
@@ -2272,7 +2272,8 @@ function App() {
                     // Fallback: still try Automation tab in case it's a managed check.
                   }
                   setActiveMainTab('primitives');
-                  setPrimitiveToOpen({ category, name });
+                  // The asset matters for checks: many assets share a check name like column_schema_change.
+                  setPrimitiveToOpen({ category, name, assetKey });
                 }}
               />
             </main>
