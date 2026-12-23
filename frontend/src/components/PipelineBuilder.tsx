@@ -1876,7 +1876,7 @@ export function PipelineBuilder() {
                   <option value="python">Python Asset</option>
                   <option value="rest_api">REST API Fetcher</option>
                   <option value="database_query">Database Query</option>
-                  <option value="dataframe_transformer">DataFrame Transformer</option>
+                  <option value="dataframe_transformer">Transform Table</option>
                   <option value="file_transformer">File Transformer</option>
                 </select>
                 <p className="text-xs text-gray-500 mt-1">

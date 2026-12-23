@@ -324,7 +324,7 @@ export function AddDataDialog({ open, onOpenChange, onSourcePicked, onCloudSourc
 
   const grouped = useMemo(() => {
     const buckets = new Map<string, Group & { items: ManifestComponent[] }>();
-    // While searching, best matches first: "csv" should put DataFrame from CSV ahead of things that only mention CSV.
+    // While searching, best matches first: "csv" should put CSV File ahead of things that only mention CSV.
     const ranked = q ? [...filtered].sort((x, y) => searchScore(y, q) - searchScore(x, q)) : filtered;
     for (const c of ranked) {
       const g = classify(c);
