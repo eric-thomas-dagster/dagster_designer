@@ -520,6 +520,7 @@ class ProjectService:
             # No git repo - scaffold empty project
             print(f"🏗️  Scaffolding project structure with create-dagster...")
             self._scaffold_project_with_create_dagster(project)
+            self._add_library_to_new_project(project)
             self._save_project(project)
 
         # Skip dependency installation during creation - will be done asynchronously
@@ -1802,6 +1803,23 @@ class ProjectService:
             print(f"⚠️  Error bootstrapping .env from {example_path.name}: {e}")
         return activated
 
+    # Nearly every first step in a blank project (CSV File, Excel, a database, the recipe editor's pipelines) is one of
+    # Eric's component library's components. Listing the library before the background `uv sync` installs it with
+    # everything else; otherwise the first "Add data" pick installs it separately, which measured ~4 minutes on top
+    # of the ~2 minute project setup (download, a second resolve, and a full copy plus bytecode compile).
+    NEW_PROJECT_PACKAGES = ["dagster-community-components", "pandas"]
+
+    def _add_library_to_new_project(self, project: Project) -> None:
+        try:
+            from .starter_templates_service import add_packages
+            pyproject = self._get_project_dir(project) / "pyproject.toml"
+            if pyproject.exists():
+                added = add_packages(pyproject, self.NEW_PROJECT_PACKAGES)
+                if added:
+                    print(f"📦 Added {', '.join(added)} to the new project's dependencies (installed by the first sync)")
+        except Exception as e:  # never block project creation on this
+            print(f"⚠️  Could not add the component library to the new project: {e}")
+
     def _scaffold_project_with_create_dagster(self, project: Project):
         """Scaffold project using create-dagster command."""
         # Sanitize project name for Python module (must start with letter/underscore)
@@ -2332,8 +2350,7 @@ class ProjectService:
 
             # Use subprocess.Popen for real-time output streaming
             import time
-            import os
-            import threading
+            import threading  # os is the module-level import: a local `import os` here made the icacls step fail
             start_time = time.time()
 
             # Add UV_NO_WORKSPACE to prevent scanning sibling projects
@@ -2433,7 +2450,6 @@ class ProjectService:
                 log(f"ℹ️  Installing from subdirectory: {project.dagster_package_subdir}/")
 
             # Use subprocess.Popen for real-time output streaming
-            import os
             import time
             start_time = time.time()
             # Use UV directly (not uvx) for much faster performance. Set
