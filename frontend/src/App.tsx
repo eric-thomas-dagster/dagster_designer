@@ -301,7 +301,7 @@ function StatusStrip(props: StatusStripProps) {
   };
 
   return (
-    <div className="flex-shrink-0 border-t border-gray-200 bg-white px-4 py-1.5 flex items-center gap-2 overflow-x-auto">
+    <div data-notice className="flex-shrink-0 border-t border-gray-200 bg-white px-4 py-1.5 flex items-center gap-2 overflow-x-auto">
       {items.map((item) => {
         const s = kindStyles[item.kind];
         const Icon = s.icon;
@@ -1812,7 +1812,7 @@ function App() {
                   {(() => {
                     const tabLabel = visibleNavItems.find((n) => n.value === activeMainTab)?.label ?? navItems.find((n) => n.value === activeMainTab)?.label ?? activeMainTab;
                     // The graph is where the word asset first shows up, so it gets the plain-words explanation.
-                    return activeMainTab === 'assets' ? <Term name="asset" side="bottom">{tabLabel}</Term> : tabLabel;
+                    return activeMainTab === 'assets' ? <Term name="asset" side="bottom" className="whitespace-nowrap">{tabLabel}</Term> : <span className="whitespace-nowrap">{tabLabel}</span>;
                   })()}
                 </span>
                 {!(currentProject as any)?.is_dagster_plus && (

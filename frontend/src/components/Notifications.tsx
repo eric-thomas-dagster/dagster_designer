@@ -383,7 +383,7 @@ export function NotificationHost() {
 
   return (
     <>
-      <div className="fixed bottom-6 right-6 z-[100] flex flex-col gap-2 pointer-events-none">
+      <div data-notice className="fixed bottom-6 right-6 z-[100] flex flex-col gap-2 pointer-events-none">
         {items.map((t) => (
           <ToastItem key={t.id} t={t} onDismiss={() => dismiss(t.id)} />
         ))}

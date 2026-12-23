@@ -139,6 +139,7 @@ export function DagsterCloudChip({ projectId }: DagsterCloudChipProps) {
     <>
       <button
         onClick={() => openEditor()}
+        aria-label={label}
         disabled={isLoading}
         className="flex items-center gap-1.5 px-2.5 py-1 text-xs rounded-md border border-gray-200 bg-white text-gray-700 hover:border-primary/40 hover:bg-primary/5 disabled:opacity-50 whitespace-nowrap"
         title={
@@ -148,7 +149,7 @@ export function DagsterCloudChip({ projectId }: DagsterCloudChipProps) {
         }
       >
         {config?.exists ? <MapPin className="w-3.5 h-3.5 text-primary" /> : <Cloud className="w-3.5 h-3.5 text-gray-400" />}
-        <span>{label}</span>
+        <span className="hidden xl:inline">{label}</span>
       </button>
 
       {modalOpen && (
