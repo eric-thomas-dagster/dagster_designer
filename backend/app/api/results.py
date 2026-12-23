@@ -59,12 +59,35 @@ class ResultTable(BaseModel):
     error: str | None = None
 
 
+class LastRun(BaseModel):
+    ts: str
+    status: str
+    rows: int | None = None
+    duration_ms: int | None = None
+    metadata: list[dict[str, Any]] = []
+
+
 class AssetResultResponse(BaseModel):
     asset_key: str
     files: list[OutputFile]
     # Rows read from the first readable output file; null when the asset writes no
     # file (the frontend then falls back to the regular preview endpoint).
     table: ResultTable | None = None
+    # This asset's latest run through Designer (from the project's run history): when, whether it worked, and the
+    # metadata it reported. For a step that makes no table -- sends a message, calls an API, returns nothing --
+    # this is the whole result.
+    last_run: LastRun | None = None
+
+
+def latest_run(project_dir: Path, asset_key: str) -> LastRun | None:
+    from ..services.ingestion_history import read_events
+    for ev in reversed(read_events(project_dir)):
+        if ev.get("type") == "materialize" and ev.get("asset_key") == asset_key and ev.get("ts"):
+            return LastRun(
+                ts=ev["ts"], status=ev.get("status") or "success", rows=ev.get("rows"),
+                duration_ms=ev.get("duration_ms"), metadata=ev.get("metadata") or [],
+            )
+    return None
 
 
 class OpenRequest(BaseModel):
@@ -216,7 +239,7 @@ async def asset_result(project_id: str, asset_key: str, limit: int = 50):
             import asyncio
             table = await asyncio.to_thread(read_table, p, limit)
             break
-    return AssetResultResponse(asset_key=asset_key, files=files, table=table)
+    return AssetResultResponse(asset_key=asset_key, files=files, table=table, last_run=latest_run(project_dir, asset_key))
 
 
 @router.post("/{project_id}/open")

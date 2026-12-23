@@ -89,7 +89,7 @@ def record_event(
             event["run_id"] = run_id
         if metadata:
             event["metadata"] = metadata
-        with open(path, "a") as f:
+        with open(path, "a", encoding="utf-8") as f:
             f.write(json.dumps(event) + "\n")
     except Exception as e:
         # Deliberately swallow — logging must never break the caller.
@@ -103,7 +103,7 @@ def read_events(project_dir: Path, limit: int = 1000) -> list[dict[str, Any]]:
     if not path.exists():
         return []
     try:
-        with open(path, "r") as f:
+        with open(path, "r", encoding="utf-8", errors="replace") as f:
             lines = f.readlines()
     except Exception:
         return []
@@ -111,7 +111,7 @@ def read_events(project_dir: Path, limit: int = 1000) -> list[dict[str, Any]]:
     # to trim it so it doesn't grow unbounded across sessions.
     if len(lines) > _MAX_EVENTS_PER_PROJECT:
         try:
-            with open(path, "w") as f:
+            with open(path, "w", encoding="utf-8") as f:
                 f.writelines(lines[-_MAX_EVENTS_PER_PROJECT:])
         except Exception:
             pass

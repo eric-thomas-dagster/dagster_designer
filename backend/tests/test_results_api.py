@@ -69,3 +69,23 @@ def test_open_refuses_paths_that_are_not_declared_outputs(monkeypatch, tmp_path)
     with pytest.raises(HTTPException) as e:
         asyncio.run(results.open_output("p", results.OpenRequest(asset_key="rev", path=str(tmp_path / "secret.txt"))))
     assert e.value.status_code == 400
+
+
+def test_a_step_with_no_table_still_reports_its_latest_run_and_metadata(monkeypatch, tmp_path):
+    """A step that sends a message or calls an API makes no rows; its result is that it ran, plus what it reported."""
+    from app.services.ingestion_history import record_event
+    _write_defs(tmp_path, "n", "type: x.SlackMessageComponent\nattributes:\n  asset_name: notify\n")
+    record_event(tmp_path, event_type="materialize", asset_key="notify", status="failure")
+    record_event(tmp_path, event_type="materialize", asset_key="other", status="success")
+    record_event(tmp_path, event_type="materialize", asset_key="notify", status="success", duration_ms=1200,
+                 metadata=[{"label": "channel", "description": None, "type": "text", "value": "#sales — ✓"}])
+    monkeypatch.setattr(results, "_project_and_dir", lambda pid: _project(tmp_path))
+    r = asyncio.run(results.asset_result("p", "notify"))
+    assert r.table is None and r.files == []
+    assert r.last_run is not None and r.last_run.status == "success" and r.last_run.duration_ms == 1200
+    assert r.last_run.metadata[0]["value"] == "#sales — ✓"
+
+
+def test_never_run_asset_has_no_last_run(monkeypatch, tmp_path):
+    monkeypatch.setattr(results, "_project_and_dir", lambda pid: _project(tmp_path))
+    assert asyncio.run(results.asset_result("p", "nothing")).last_run is None

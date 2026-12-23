@@ -1,5 +1,6 @@
 import { useEffect, useState } from 'react';
-import { X, FileText, FolderOpen, ExternalLink, Copy, Check, Loader2, ChevronRight, ChevronDown, AlertTriangle, Table2 } from 'lucide-react';
+import { X, FileText, FolderOpen, ExternalLink, Copy, Check, Loader2, ChevronRight, ChevronDown, AlertTriangle, Table2, CheckCircle2 } from 'lucide-react';
+import { MetadataEntryList } from './MetadataEntryList';
 import { useProjectStore } from '@/hooks/useProject';
 import { assetsApi, resultsApi, type AssetDataPreview, type AssetResult, type ResultOutputFile } from '@/services/api';
 import { isTauri, openFilePath, revealInFileManager } from '@/services/tauri';
@@ -135,7 +136,12 @@ function AssetResultView({ projectId, assetKey }: { projectId: string; assetKey:
 
   const files = result?.files || [];
   const shown = rows ? rows.rows.slice(0, SHOW_ROWS) : [];
-  const friendly = problem ? friendlyError(problem) : null;
+  // A step that makes no table and writes no file (sends a message, calls an API, returns nothing) has no rows to
+  // show. If its last run worked, that's not a problem: say it ran, and show what it reported.
+  const lastRun = result?.last_run ?? null;
+  const ranWithoutTable = !rows && files.length === 0 && lastRun?.status === 'success';
+  const reported = (lastRun?.metadata || []).filter((m) => !(m.type === 'other' && m.value == null));
+  const friendly = problem && !ranWithoutTable ? friendlyError(problem) : null;
 
   return (
     <div className="space-y-4">
@@ -189,6 +195,30 @@ function AssetResultView({ projectId, assetKey }: { projectId: string; assetKey:
             </table>
           </div>
         </div>
+      )}
+
+      {!loading && ranWithoutTable && lastRun && (
+        <div className="p-3 rounded-md border border-emerald-200 bg-emerald-50 text-sm text-emerald-900 flex gap-2">
+          <CheckCircle2 className="w-4 h-4 flex-shrink-0 mt-0.5 text-emerald-600" />
+          <div className="min-w-0 flex-1">
+            <div className="font-medium">
+              This step ran successfully {new Date(lastRun.ts).toLocaleString()}
+              {lastRun.duration_ms != null ? ` (took ${(lastRun.duration_ms / 1000).toFixed(1)}s)` : ''}.
+            </div>
+            <div className="mt-0.5 text-emerald-800">
+              It doesn’t make a table, so there are no rows to show.
+              {reported.length > 0 ? ' Here’s what it reported:' : ' It didn’t report any details.'}
+            </div>
+            {reported.length > 0 && <div className="mt-2 bg-white rounded border border-emerald-100 p-2"><MetadataEntryList entries={reported} /></div>}
+          </div>
+        </div>
+      )}
+
+      {!loading && rows && reported.length > 0 && (
+        <details className="text-sm">
+          <summary className="cursor-pointer text-xs font-medium text-gray-600 hover:text-gray-900">What the last run reported</summary>
+          <div className="mt-2"><MetadataEntryList entries={reported} /></div>
+        </details>
       )}
 
       {!loading && friendly && (

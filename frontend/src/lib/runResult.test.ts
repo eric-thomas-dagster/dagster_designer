@@ -1,8 +1,8 @@
 import { describe, expect, it } from 'vitest';
 import {
   cellText, closeRunResult, currentRunResult, fileKindLabel, fileNameOf, folderOf, formatBytes, formatCount,
-  openRunResult, resultName, seeResultAction, subscribeRunResult,
-} from './runResult';
+  openRunResult, resultName, seeResultAction, subscribeRunResult, assetsToRunForResult,
+}  from './runResult';
 
 describe('runResult', () => {
   it('opens with de-duplicated keys and notifies listeners', () => {
@@ -73,5 +73,21 @@ describe('producedAssetKeys', () => {
     };
     expect(producedAssetKeys(project)).toEqual(['revenue_by_region', 'sales']);
     expect(producedAssetKeys(null)).toEqual([]);
+  });
+});
+
+
+describe('assetsToRunForResult', () => {
+  const edges = [{ source: 'raw', target: 'clean' }, { source: 'clean', target: 'summary' }];
+  const box = (id: string, succeeded: boolean) => ({ id, assetKey: id, succeeded });
+  it('runs only the asset when its upstream already ran', () => {
+    expect(assetsToRunForResult('summary', [box('raw', true), box('clean', true), box('summary', false)], edges)).toEqual(['summary']);
+  });
+  it('runs upstream that never ran, upstream first, and stops at upstream that did', () => {
+    expect(assetsToRunForResult('summary', [box('raw', true), box('clean', false), box('summary', false)], edges)).toEqual(['clean', 'summary']);
+    expect(assetsToRunForResult('summary', [box('raw', false), box('clean', false), box('summary', false)], edges)).toEqual(['raw', 'clean', 'summary']);
+  });
+  it('re-runs the asset itself even if it succeeded before', () => {
+    expect(assetsToRunForResult('clean', [box('raw', true), box('clean', true)], edges)).toEqual(['clean']);
   });
 });

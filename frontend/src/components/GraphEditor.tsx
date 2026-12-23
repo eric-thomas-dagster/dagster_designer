@@ -46,7 +46,8 @@ import { DagsterAIBar } from './DagsterAIBar';
 import { AddDataDialog } from './AddDataDialog';
 import type { IngestionPrefill } from '../lib/ingestionWizardFlow';
 import { notify, confirmDialog } from './Notifications';
-import { seeResultAction } from '@/lib/runResult';
+import { seeResultAction, openRunResult, assetsToRunForResult } from '@/lib/runResult';
+import { classifyStatus } from '@/lib/status';
 import { materializeFailure } from '@/lib/materializeError';
 import { LazyCatalog } from './LazyCatalog';
 import { AutoCoverageModal } from './AssetDetailPage';
@@ -931,6 +932,52 @@ function GraphEditorInner({ onNodeSelect, onPrimitiveClick, onAddDataSource, onV
     [currentProject, loadProject],
   );
 
+  // "Run to see the result" on an asset that hasn't run yet. Runs it plus only the upstream that has no result yet
+  // (upstream that already ran is reused, not re-run), then opens what it made.
+  const handleRunForResult = useCallback(
+    async (assetKey: string) => {
+      if (!currentProject) return;
+      const all = getNodes().filter((n) => n.data?.node_kind === 'asset');
+      const target = all.find((n) => n.id === assetKey || n.data?.asset_key === assetKey);
+      if (!target) return;
+      const keys = assetsToRunForResult(
+        target.id,
+        all.map((n) => ({ id: n.id, assetKey: n.data?.asset_key || n.id, succeeded: classifyStatus(n.data?.last_run_status) === 'success' })),
+        edges.map((e) => ({ source: e.source, target: e.target })),
+      );
+      try {
+        const info = await partitionsApi.getPartitionInfo(currentProject.id, assetKey);
+        if (info.is_partitioned) {
+          notify.info(`${assetKey} is partitioned -- pick a partition to run.`);
+          setLaunchpadAssetKey(assetKey);
+          setShowLaunchpad(true);
+          return;
+        }
+      } catch {
+        // fall through; materialize reports any real problem
+      }
+      const mark = (on: boolean) => setNodes((nds) => nds.map((n) =>
+        n.id === target.id ? { ...n, data: { ...n.data, isRunningForResult: on } } : n));
+      mark(true);
+      if (keys.length > 1) notify.info(`Running ${keys.length - 1} step${keys.length > 2 ? 's' : ''} before ${assetKey} first, since ${keys.length > 2 ? "they haven't" : "it hasn't"} run yet.`);
+      try {
+        const result = await projectsApi.materialize(currentProject.id, keys);
+        if (result.success) {
+          await loadProject(currentProject.id);
+          openRunResult([assetKey]);
+        } else {
+          const { excerpt, details } = materializeFailure(result);
+          notify.problem(excerpt, { title: `Running ${assetKey} failed`, details });
+        }
+      } catch (e) {
+        notify.problem(e, { title: `Running ${assetKey} failed` });
+      } finally {
+        mark(false);
+      }
+    },
+    [currentProject, getNodes, edges, loadProject, setNodes],
+  );
+
   // Handlers for asset context menu
   const handleMaterializeAsset = useCallback(async (assetKey: string) => {
     if (!currentProject) return;
@@ -1372,6 +1419,7 @@ function GraphEditorInner({ onNodeSelect, onPrimitiveClick, onAddDataSource, onV
               onOpenLaunchpad: handleOpenLaunchpad,
               onPrimitiveClick,
               onRunToHere: handleRunToHere,
+              onRunForResult: handleRunForResult,
             } : {}),
             is_dagster_plus: (currentProject as any).is_dagster_plus,
           },
@@ -1669,7 +1717,7 @@ function GraphEditorInner({ onNodeSelect, onPrimitiveClick, onAddDataSource, onV
                 node_kind: node.node_kind,
                 source_component: node.source_component,
                 ...ioMetadata,
-                ...(node.node_kind === 'asset' ? { onPrimitiveClick, onRunToHere: handleRunToHere } : {}),
+                ...(node.node_kind === 'asset' ? { onPrimitiveClick, onRunToHere: handleRunToHere, onRunForResult: handleRunForResult } : {}),
               },
             };
           });

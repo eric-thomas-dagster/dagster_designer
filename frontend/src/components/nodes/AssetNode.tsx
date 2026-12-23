@@ -307,6 +307,23 @@ export const AssetNode = memo(({ data, selected, id }: NodeProps) => {
           </button>
         )}
 
+        {/* Not run yet: one click runs it (plus only the upstream that has no result yet) and opens what it made. */}
+        {!isPipelineBuilder && data.onRunForResult && classifyStatus(data.last_run_status) !== 'success' && (
+          <button
+            type="button"
+            disabled={!!data.isRunningForResult}
+            onClick={(e) => {
+              e.stopPropagation();
+              data.onRunForResult(data.asset_key || data.label);
+            }}
+            className="nodrag w-full inline-flex items-center justify-center gap-1 px-1.5 py-0.5 rounded text-[10px] font-medium text-gray-600 bg-gray-50 border border-gray-200 hover:bg-gray-100 disabled:opacity-60"
+            title="Run this step (and any step before it that hasn't run yet), then show what it made"
+          >
+            <Eye className="w-2.5 h-2.5" />
+            {data.isRunningForResult ? 'Running…' : 'Run to see the result'}
+          </button>
+        )}
+
         {/* Metadata badges (facets) */}
         <div className="flex flex-wrap gap-1 pt-0.5">
           {isIncomplete && (

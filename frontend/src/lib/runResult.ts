@@ -41,7 +41,7 @@ export const ASSETS_RAN_EVENT = 'designer:assets-ran';
 
 export function seeResultAction(assetKeys: string[]): { label: string; onClick: () => void } {
   // Every "Done: ... ran successfully" toast builds its button here, so this is also where the success is announced.
-  window.dispatchEvent(new CustomEvent(ASSETS_RAN_EVENT, { detail: { assetKeys } }));
+  if (typeof window !== 'undefined') window.dispatchEvent(new CustomEvent(ASSETS_RAN_EVENT, { detail: { assetKeys } }));
   return { label: 'See the result', onClick: () => openRunResult(assetKeys) };
 }
 
@@ -111,4 +111,32 @@ export function producedAssetKeys(project: GraphLike | null | undefined): string
   const feeds = new Set((project?.graph?.edges || []).map((e) => e.source));
   const key = (n: { id: string; data?: any }) => n.data?.asset_key || n.id;
   return [...nodes.filter((n) => !feeds.has(n.id)), ...nodes.filter((n) => feeds.has(n.id))].map(key);
+}
+
+/**
+ * What to run so an asset's result can be seen: the asset itself, plus each upstream asset that has no successful
+ * run yet (and, through those, their own upstream that hasn't either). Upstream that already ran successfully is
+ * reused, not re-run, so this doesn't redo work blindly. Returns asset keys, upstream first.
+ */
+export function assetsToRunForResult(
+  target: string,
+  boxes: { id: string; assetKey: string; succeeded: boolean }[],
+  edges: { source: string; target: string }[],
+): string[] {
+  const byId = new Map(boxes.map((b) => [b.id, b]));
+  const ups = new Map<string, string[]>();
+  for (const e of edges) (ups.get(e.target) ?? ups.set(e.target, []).get(e.target)!).push(e.source);
+  const order: string[] = [];
+  const seen = new Set<string>();
+  const visit = (id: string, isTarget: boolean) => {
+    if (seen.has(id)) return;
+    seen.add(id);
+    const b = byId.get(id);
+    if (!b) return;
+    if (!isTarget && b.succeeded) return; // already has a result to read from
+    for (const u of ups.get(id) ?? []) visit(u, false);
+    order.push(b.assetKey);
+  };
+  visit(target, true);
+  return order;
 }
