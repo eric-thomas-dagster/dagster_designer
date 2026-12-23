@@ -136,7 +136,8 @@ export function IngestionWizard({ componentType, onClose, onSave, onUseFullForm,
         id: `comp-${Date.now()}`,
         component_type: componentType,
         type: componentType,
-        label: loaded?.name ?? state.assetName,
+        // The name it was picked by ("CSV File"), so the side panel and the "Added …" message don't show a class name.
+        label: pickedName ?? loaded?.name ?? state.assetName,
         description: typeof attributes.description === 'string' ? attributes.description : undefined,
         attributes,
         is_asset_factory: false,
@@ -188,7 +189,7 @@ export function IngestionWizard({ componentType, onClose, onSave, onUseFullForm,
           <p className="mt-1.5 pl-6 text-xs text-blue-800">Check each value below. Credentials are never filled in; you'll choose a variable for them.</p>
         </div>
       )}
-      <FieldShell label="Asset name" required description="What this data is called in the catalog and in downstream code. Lowercase letters, digits and underscores.">
+      <FieldShell label="Name" required description="What to call this data. You'll see it on the canvas and use it in later steps. Lowercase letters, numbers and underscores.">
         <input
           className={inputClass}
           value={state.assetName}
@@ -347,24 +348,32 @@ export function IngestionWizard({ componentType, onClose, onSave, onUseFullForm,
   const reviewStep = (
     <div className="space-y-5">
       <dl className="divide-y divide-gray-100 rounded-md border border-gray-200 text-sm">
-        <Row label="Source">{loaded?.name?.replace(/Component$/, '') ?? componentType}</Row>
-        <Row label="Asset"><code>{state.assetName}</code></Row>
+        <Row label="Source">{pickedName ?? loaded?.name?.replace(/Component$/, '').replace(/([a-z0-9])([A-Z])/g, '$1 $2') ?? componentType}</Row>
+        <Row label="Name"><code>{state.assetName}</code></Row>
+        {/* What was filled in on the first step (the file, the query, the URL...) -- the thing worth confirming. */}
+        {groups.connect
+          .filter((n) => state.values[n] !== undefined && state.values[n] !== '' && state.values[n] !== null && typeof state.values[n] !== 'object')
+          .slice(0, 6)
+          .map((n) => (
+            <Row key={n} label={labelFor(n, props[n])}>
+              <span className="break-all">{isSecretValueField(n, props[n]) ? '••••••' : String(state.values[n])}</span>
+            </Row>
+          ))}
         {hasDestination && <Row label="Destination">{state.destination.kind ? destLabel(state.destination.kind) : 'Kept in memory'}{state.destination.datasetName ? ` · ${state.destination.datasetName}` : ''}</Row>}
         {hasPartitions && <Row label="Partitions">{PARTITION_KINDS.find((k) => k.value === p.type)?.label ?? 'None'}{p.start ? ` from ${p.start}` : ''}</Row>}
       </dl>
 
-      <div>
-        <h4 className="mb-2 text-sm font-semibold text-gray-900">Environment variables</h4>
-        {envNames.length === 0 ? (
-          <p className="text-sm text-gray-500">This ingestion doesn't reference any environment variables.</p>
-        ) : (
+      {/* Only when there's something to check: "doesn't reference any environment variables" was noise for a CSV. */}
+      {envNames.length > 0 && (
+        <div>
+          <h4 className="mb-2 text-sm font-semibold text-gray-900">Secrets and settings it needs</h4>
           <ul className="space-y-2">
             {envNames.map((n) => (
               <EnvStatus key={n} name={n} defined={!!envVars?.some((v) => v.key === n)} projectId={projectId} canCreate={!isCloud} />
             ))}
           </ul>
-        )}
-      </div>
+        </div>
+      )}
 
       {groups.assetDetails.length > 0 && (
         <Collapsible open={showAdvanced} onToggle={() => setShowAdvanced((v) => !v)} label="Asset details and advanced settings">
@@ -392,7 +401,7 @@ export function IngestionWizard({ componentType, onClose, onSave, onUseFullForm,
       failed={isError || !loaded}
       problem={problem}
       saving={saving}
-      finishLabel="Add ingestion"
+      finishLabel="Add to project"
       onFinish={save}
       onClose={onClose}
       onUseFullForm={() => onUseFullForm(componentType)}

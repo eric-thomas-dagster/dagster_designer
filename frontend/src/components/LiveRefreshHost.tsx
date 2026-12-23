@@ -48,6 +48,7 @@ export function LiveRefreshHost() {
     let held: FileChange[] = []; // waiting for unsaved canvas edits to be saved or discarded
     let warnedAboutHeld = false;
     let running = false;
+    let dirtySince: number | null = null;
 
     const graphDirty = () => useUnsavedChangesStore.getState().dirtyKeys.has('graph');
     const stillCurrent = () => !closed && useProjectStore.getState().currentProject?.id === projectId;
@@ -68,8 +69,13 @@ export function LiveRefreshHost() {
     async function apply() {
       if (!stillCurrent()) return;
       if (running) return schedule();
-      if (pending.length === 0) return;
+      if (pending.length === 0 && held.length === 0) return;
       if (graphDirty()) {
+        // 'graph' is dirty only while the canvas auto-save (1.5s debounce) is pending -- a layout pass or any edit
+        // starts it. Wait it out and retry, instead of warning about "unsaved changes" the user never made and then
+        // never applying what changed on disk. Warn only when it stays unsaved (e.g. the save keeps failing).
+        if (dirtySince === null) dirtySince = Date.now();
+        if (Date.now() - dirtySince < 10_000) return schedule();
         held = mergeChanges(held, pending);
         pending = [];
         if (!warnedAboutHeld) {
@@ -80,8 +86,11 @@ export function LiveRefreshHost() {
             { durationMs: 15_000, action: { label: 'Use disk version', onClick: takeDiskVersion } },
           );
         }
-        return;
+        // Keep checking: once the canvas is saved, apply what was held.
+        return schedule();
       }
+      dirtySince = null;
+      if (held.length > 0) { pending = mergeChanges(held, pending); held = []; warnedAboutHeld = false; }
       const batch = pending;
       pending = [];
       running = true;

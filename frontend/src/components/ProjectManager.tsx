@@ -158,6 +158,8 @@ export function ProjectManager() {
         handleTrySample(detail.id);
       } else if (detail.action === 'open') {
         setShowProjectsDialog(true);
+      } else if (detail.action === 'continue') {
+        loadProject(detail.id).catch((err) => notify.problem(err, { title: 'Could not open the project' }));
       }
     };
     window.addEventListener('designer:welcome', onWelcome);
