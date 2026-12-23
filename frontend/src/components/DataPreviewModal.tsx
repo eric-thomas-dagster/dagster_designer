@@ -17,6 +17,7 @@ import { computeColumnSuggestions, computeSelectionSuggestions, type TransformSu
 import { dbg } from '@/lib/debug';
 import { describeOp, isEditableOp, recipeToPipelineOps, recipeToWarehouseOps, type PipelineEngine, type PipelineOp, type WarehouseDialect } from '@/lib/recipeOps';
 import { PipelineOpEditor } from './PipelineOpEditor';
+import { openRecipeEditor, type ExistingPipeline } from '@/lib/recipeEditor';
 
 interface DataPreviewModalProps {
   isOpen: boolean;
@@ -28,9 +29,10 @@ interface DataPreviewModalProps {
   hasTransformerComponent?: boolean;
   existingComponentAttributes?: Record<string, any>;
   existingComponentId?: string; // ID of component being edited (if editing)
-  /** "Edit steps" on a pandas_pipeline / polars_pipeline: the editor opens on its upstream (`assetKey`) with these ops
-   *  as saved recipe steps, and saving writes the ops back into that component's defs.yaml. */
-  existingPipeline?: { componentId: string; engine: PipelineEngine; operations: PipelineOp[]; dialect?: WarehouseDialect | null };
+  /** "Edit steps" on a pandas_pipeline / polars_pipeline: the editor opens on one step's input (previewed by the
+   *  backend from the step's own source or earlier steps) with its ops as saved recipe steps, and saving writes the
+   *  ops back into that step of the component's defs.yaml. */
+  existingPipeline?: ExistingPipeline;
   /** Optional initial mode. AssetIOPanel's "Transform" button opens the modal
       pre-flipped to transform mode instead of view. */
   initialMode?: 'view' | 'transform' | 'profile';
@@ -312,8 +314,8 @@ export function DataPreviewModal({
     let cancelled = false;
     setBaseStepData(null);
     assetsApi.previewPipelineOps(projectId, {
-      upstreamAssetKey: assetKey, engine: existingPipeline.engine, operations: baseOps.slice(0, baseStepView + 1), sampleLimit: 500,
-      componentId: existingPipeline.componentId,
+      componentId: existingPipeline.componentId, stepIndex: existingPipeline.stepIndex,
+      engine: existingPipeline.engine, operations: baseOps.slice(0, baseStepView + 1), sampleLimit: 500,
     }).then((r) => { if (!cancelled) setBaseStepData(r); })
       .catch((e) => { if (!cancelled) setBaseStepData({ success: false, error: e?.message || String(e) } as AssetDataPreview); });
     return () => { cancelled = true; };
@@ -456,8 +458,23 @@ export function DataPreviewModal({
   const [runningToHere, setRunningToHere] = useState(false);
   const [showCommunityPicker, setShowCommunityPicker] = useState(false);
   const [showJoinBuilder, setShowJoinBuilder] = useState(false);
-  const [opsSidebarCollapsed, setOpsSidebarCollapsed] = useState(false);
-  const [recipePanelCollapsed, setRecipePanelCollapsed] = useState(false);
+  // On a narrow window the controls (320px) and recipe (288px) leave the data no room: they start collapsed to
+  // labeled rails there, and fold away again when the window shrinks past these widths. A click opens either.
+  const NARROW_FOR_CONTROLS = 1100;
+  const NARROW_FOR_RECIPE = 1350;
+  const [opsSidebarCollapsed, setOpsSidebarCollapsed] = useState(() => typeof window !== 'undefined' && window.innerWidth < NARROW_FOR_CONTROLS);
+  const [recipePanelCollapsed, setRecipePanelCollapsed] = useState(() => typeof window !== 'undefined' && window.innerWidth < NARROW_FOR_RECIPE);
+  React.useEffect(() => {
+    let last = window.innerWidth;
+    const onResize = () => {
+      const w = window.innerWidth;
+      if (w < NARROW_FOR_CONTROLS && last >= NARROW_FOR_CONTROLS) setOpsSidebarCollapsed(true);
+      if (w < NARROW_FOR_RECIPE && last >= NARROW_FOR_RECIPE) setRecipePanelCollapsed(true);
+      last = w;
+    };
+    window.addEventListener('resize', onResize);
+    return () => window.removeEventListener('resize', onResize);
+  }, []);
 
   const loadData = async (opts?: { sampleLimit?: number; noCache?: boolean; operations?: PipelineOp[] }) => {
     setLoading(true);
@@ -466,7 +483,7 @@ export function DataPreviewModal({
     try {
       const result = existingPipeline
         ? await assetsApi.previewPipelineOps(projectId, {
-            upstreamAssetKey: assetKey, engine: existingPipeline.engine, componentId: existingPipeline.componentId,
+            componentId: existingPipeline.componentId, stepIndex: existingPipeline.stepIndex, engine: existingPipeline.engine,
             operations: opts?.operations ?? baseOps, sampleLimit: opts?.sampleLimit ?? Math.max(sampleLimit, 500),
           })
         : await assetsApi.previewData(projectId, assetKey, {
@@ -1541,7 +1558,7 @@ export function DataPreviewModal({
         // At most one upgrade-and-retry: if the upgraded library still lacks the op, say so.
         for (let attempt = 0; ; attempt++) {
           try {
-            const updatedProject = await assetsApi.updatePipelineRecipe(projectId, existingPipeline.componentId, [...baseOps, ...operations]);
+            const updatedProject = await assetsApi.updatePipelineRecipe(projectId, existingPipeline.componentId, [...baseOps, ...operations], existingPipeline.stepIndex);
             if (onTransformerCreated && updatedProject) onTransformerCreated(updatedProject);
             notify.success(`Saved the steps of ${existingPipeline.componentId}. Run it to see the result.`);
             handleClose();
@@ -1961,7 +1978,7 @@ export function DataPreviewModal({
       <Dialog.Portal>
         <Dialog.Overlay className="fixed inset-0 bg-black/50 z-50" />
         <Dialog.Content
-          className="fixed top-1/2 left-1/2 -translate-x-1/2 -translate-y-1/2 bg-white rounded-lg shadow-xl z-50 w-[95vw] h-[90vh] flex flex-col"
+          className="fixed top-1/2 left-1/2 -translate-x-1/2 -translate-y-1/2 bg-white rounded-lg shadow-xl z-50 w-[95vw] h-[90vh] max-md:w-screen max-md:h-[100dvh] max-md:rounded-none flex flex-col"
           // Whitelist column-picker portals: they render outside Dialog.Content
           // (in document.body) so we can escape overflow + transform ancestors,
           // but Radix's focus-trap / auto-close would otherwise treat clicks
@@ -1988,6 +2005,33 @@ export function DataPreviewModal({
                 <Dialog.Title className="text-lg font-semibold text-gray-900">
                   {existingPipeline ? `Edit steps: ${existingPipeline.componentId}` : `${mode === 'view' ? 'Data Preview' : 'Transform Data'}: ${assetName}`}
                 </Dialog.Title>
+                {existingPipeline && (
+                  <div className="text-sm text-gray-600 mt-0.5 flex items-center gap-2 flex-wrap">
+                    {existingPipeline.steps.length > 1 && (
+                      <label className="inline-flex items-center gap-1.5">
+                        <span>Step</span>
+                        <select
+                          aria-label="Step to edit"
+                          value={existingPipeline.stepIndex}
+                          onChange={(e) => {
+                            const next = Number(e.target.value);
+                            const unsaved = recipeSteps.filter((st) => !st.saved).length;
+                            if (unsaved > 0 && !window.confirm(`Switch steps? The ${unsaved} step(s) you added here aren't saved yet.`)) return;
+                            openRecipeEditor(existingPipeline.componentId, next);
+                          }}
+                          className="border border-gray-300 rounded px-1.5 py-0.5 text-sm bg-white"
+                        >
+                          {existingPipeline.steps.map((st) => (
+                            <option key={st.index} value={st.index} disabled={!st.editable} title={st.reason || undefined}>
+                              {st.index + 1}. {st.id} ({st.op_count} op{st.op_count === 1 ? '' : 's'}){st.editable ? '' : ' (can\'t be edited here)'}
+                            </option>
+                          ))}
+                        </select>
+                      </label>
+                    )}
+                    <span>Starts from {existingPipeline.sourceLabel}</span>
+                  </div>
+                )}
                 {displayData && displayData.success && (
                   <div className="text-sm text-gray-500 mt-1">
                     {displayData.row_count?.toLocaleString()} rows × {displayData.column_count} columns
@@ -2065,16 +2109,17 @@ export function DataPreviewModal({
                   aria-label="Show transform controls"
                 >
                   <PanelLeft className="w-4 h-4" />
+                  <span className="text-xs font-medium tracking-wide [writing-mode:vertical-rl] rotate-180">Transforms</span>
                 </button>
               ) : (
               <div className="flex-1 overflow-y-auto p-4 bg-gray-50 flex flex-col">
                 <button
                   onClick={() => setOpsSidebarCollapsed(true)}
                   className="self-end -mt-1 mb-2 p-0.5 text-gray-400 hover:text-gray-700 hover:bg-gray-200 rounded transition-colors"
-                  title="Collapse sidebar"
-                  aria-label="Collapse sidebar"
+                  title="Hide transform controls (more room for the data)"
+                  aria-label="Hide transform controls"
                 >
-                  <PanelLeftClose className="w-3.5 h-3.5" />
+                  <PanelLeftClose className="w-4 h-4" />
                 </button>
                 {/* Escape hatch to the community catalog: 124+ transformation
                     components that go beyond the built-in visual ops. Installs

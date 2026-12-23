@@ -12,7 +12,7 @@ from datetime import datetime, timezone
 from pathlib import Path
 from fastapi import APIRouter, HTTPException
 from pydantic import BaseModel
-from typing import Any
+from typing import Any, Optional
 
 from ..services.project_service import project_service
 from ..core.uv_binary import find_uv_binary, env_with_bundled_uv_on_path, project_subprocess_env
@@ -2723,12 +2723,14 @@ async def get_asset_partitions(project_id: str, asset_key: str, limit: int = 500
 # ---------------------------------------------------------------------------
 
 class PipelineOpsPreviewRequest(BaseModel):
-    upstreamAssetKey: str
+    # Either an upstream asset to apply `operations` to, or one step of a pipeline component (its input is built
+    # the way a run builds it: its own file/URL source, an upstream asset, or the earlier steps it reads).
+    upstreamAssetKey: Optional[str] = None
+    componentId: Optional[str] = None
+    stepIndex: Optional[int] = None
     engine: str = "pandas"
     operations: list[dict] = []
     sampleLimit: int = 500
-    # engine 'warehouse': the warehouse_pipeline whose table / dialect / connection the ops run against.
-    componentId: str | None = None
 
 
 class CreatePipelineRequest(BaseModel):
@@ -2741,6 +2743,7 @@ class CreatePipelineRequest(BaseModel):
 
 class UpdatePipelineRecipeRequest(BaseModel):
     operations: list[dict]
+    stepIndex: Optional[int] = None
 
 
 _LIBRARY_OPS_PROBE = r"""
@@ -2857,11 +2860,72 @@ async def get_warehouse_target(project_id: str, asset_key: str):
     }
 
 
+async def _run_pipeline_ops_script(project, payload: dict) -> dict:
+    project_dir = project_service._get_project_dir(project)
+    try:
+        result = await asyncio.to_thread(
+            subprocess.run,
+            [str(project_service._get_project_python_path(project)), "-m", "scripts.preview_pipeline_ops"],
+            input=json.dumps(payload, default=str), cwd=Path.cwd(), env=project_subprocess_env(project_dir, fast_load=True),
+            capture_output=True, text=True, timeout=60, **isolated_console_kwargs(),
+        )
+    except subprocess.TimeoutExpired:
+        return {"success": False, "error": "Previewing the steps took longer than 60 seconds."}
+    try:
+        last = (result.stdout or "").strip().splitlines()[-1:] or [""]
+        out = json.loads(last[0] or "{}")
+    except json.JSONDecodeError:
+        return {"success": False, "error": f"Couldn't preview the steps: {(result.stderr or result.stdout or '')[-400:]}"}
+    if not out.get("success"):
+        return {"success": False, "error": out.get("error") or "Couldn't preview the steps.", "failed_step": out.get("failed_step")}
+    return out
+
+
+async def _preview_pipeline_step(project_id: str, project, request: PipelineOpsPreviewRequest):
+    """One step of a pipeline component, previewed the way a run computes it: the earlier steps it reads run in
+    full, then its own source is loaded and `operations` applied."""
+    import yaml as _yaml
+    from ..services.pipeline_recipe_service import describe_steps, engine_for_type, pipeline_steps, steps_needed
+
+    path = _pipeline_defs_yaml(project, request.componentId)
+    parsed = _yaml.safe_load(path.read_text(encoding="utf-8")) or {}
+    engine = engine_for_type(parsed.get("type"))
+    if engine is None:
+        return {"success": False, "error": f"{request.componentId} isn't a pandas or polars pipeline."}
+    _, steps = pipeline_steps(parsed.get("attributes") or {})
+    index = request.stepIndex if request.stepIndex is not None else len(steps) - 1
+    if not 0 <= index < len(steps):
+        return {"success": False, "error": f"{request.componentId} has no step {index + 1}."}
+    described = describe_steps(engine, steps)[index]
+    if not described["editable"]:
+        return {"success": False, "error": described["reason"]}
+    run = steps_needed(steps, index)
+    sample_limit = max(1, min(request.sampleLimit, 5000))
+    upstreams: dict[str, dict] = {}
+    for i in [*run, index]:
+        src = steps[i].get("source") or {}
+        key = src.get("upstream_asset_key") if src.get("kind", "upstream") in ("upstream", "upstream_asset") else None
+        if key and key not in upstreams:
+            up = await preview_asset_data(project_id, key, sample_limit=sample_limit)
+            if not up.success:
+                return up
+            upstreams[key] = {"rows": up.data or [], "columns": up.columns or [], "dtypes": up.dtypes or {}}
+    return await _run_pipeline_ops_script(project, {
+        "engine": engine,
+        "operations": request.operations,
+        "sample_limit": request.sampleLimit,
+        "project_dir": str(project_service._get_project_dir(project)),
+        "pipeline": {"steps": steps, "target": index, "run": run, "upstreams": upstreams, "source_row_cap": 5000},
+    })
+
+
 @router.post("/{project_id}/pipeline-preview")
 async def preview_pipeline_operations(project_id: str, request: PipelineOpsPreviewRequest):
-    """Preview an upstream asset with pipeline ops applied, run by the library component's own code in the project's
-    Python. The Transform editor uses it for a pipeline component's existing steps (its own new steps it previews in
-    the browser, on top of this)."""
+    """Preview pipeline ops, run by the library component's own code in the project's Python: on an upstream asset
+    (`upstreamAssetKey`), or on one step of a pipeline component (`componentId` + `stepIndex`), whose input can be its
+    own file or URL, an upstream asset, or earlier steps. The Transform editor uses it for a pipeline component's
+    existing steps (its own new steps it previews in the browser, on top of this). A warehouse_pipeline's ops run in
+    its warehouse instead."""
     if request.engine == "warehouse":
         import yaml as _yaml
         project = project_service.get_project(project_id)
@@ -2878,41 +2942,31 @@ async def preview_pipeline_operations(project_id: str, request: PipelineOpsPrevi
         return await _run_warehouse_preview(project, parsed.get("attributes") or {}, {"upstream_table": info["upstream_table"]},
                                             info.get("dialect") or "", request.operations, request.sampleLimit)
 
+    if request.componentId:
+        project = project_service.get_project(project_id)
+        if not project:
+            raise HTTPException(status_code=404, detail="Project not found")
+        return await _preview_pipeline_step(project_id, project, request)
+    if not request.upstreamAssetKey:
+        raise HTTPException(status_code=400, detail="Give an upstream asset or a pipeline component to preview.")
     upstream = await preview_asset_data(project_id, request.upstreamAssetKey, sample_limit=max(1, min(request.sampleLimit, 5000)))
     if not upstream.success or not request.operations:
         return upstream
     project = project_service.get_project(project_id)
-    project_dir = project_service._get_project_dir(project)
-    payload = json.dumps({
+    return await _run_pipeline_ops_script(project, {
         "engine": "polars" if request.engine == "polars" else "pandas",
         "rows": upstream.data or [],
         "columns": upstream.columns or [],
         "dtypes": upstream.dtypes or {},
         "operations": request.operations,
         "sample_limit": request.sampleLimit,
-    }, default=str)
-    try:
-        result = await asyncio.to_thread(
-            subprocess.run,
-            [str(project_service._get_project_python_path(project)), "-m", "scripts.preview_pipeline_ops"],
-            input=payload, cwd=Path.cwd(), env=project_subprocess_env(project_dir, fast_load=True),
-            capture_output=True, text=True, timeout=60, **isolated_console_kwargs(),
-        )
-    except subprocess.TimeoutExpired:
-        return {"success": False, "error": "Previewing the steps took longer than 60 seconds."}
-    try:
-        last = (result.stdout or "").strip().splitlines()[-1:] or [""]
-        out = json.loads(last[0] or "{}")
-    except json.JSONDecodeError:
-        return {"success": False, "error": f"Couldn't preview the steps: {(result.stderr or result.stdout or '')[-400:]}"}
-    if not out.get("success"):
-        return {"success": False, "error": out.get("error") or "Couldn't preview the steps.", "failed_step": out.get("failed_step")}
-    return out
+    })
 
 
 @router.get("/{project_id}/pipeline-recipe/{component_id}")
-async def get_pipeline_recipe(project_id: str, component_id: str):
-    """A pandas_pipeline / polars_pipeline component's steps, for the Transform editor's "Edit steps"."""
+async def get_pipeline_recipe(project_id: str, component_id: str, step: Optional[int] = None):
+    """A pandas_pipeline / polars_pipeline / warehouse_pipeline component's steps, for the Transform editor's "Edit steps": every step
+    (for the step picker, with whether it can be edited) and the ops of one (`step`, by default the last editable)."""
     import yaml as _yaml
     from ..services.pipeline_recipe_service import read_recipe
 
@@ -2924,7 +2978,10 @@ async def get_pipeline_recipe(project_id: str, component_id: str):
         parsed = _yaml.safe_load(path.read_text(encoding="utf-8")) or {}
     except Exception as e:
         raise HTTPException(status_code=500, detail=f"Couldn't read {path.name}: {e}")
-    return {"component_id": component_id, **read_recipe(parsed)}
+    try:
+        return {"component_id": component_id, **read_recipe(parsed, step)}
+    except ValueError as e:
+        raise HTTPException(status_code=400, detail=str(e))
 
 
 @router.put("/{project_id}/pipeline-recipe/{component_id}")
@@ -2948,7 +3005,7 @@ async def update_pipeline_recipe(project_id: str, component_id: str, request: Up
     except OpsNotInLibrary as e:
         raise HTTPException(status_code=409, detail={"code": "ops_not_in_library", "missing": e.missing, "message": str(e)})
     try:
-        updated = write_recipe(parsed, request.operations)
+        updated = write_recipe(parsed, request.operations, request.stepIndex)
     except ValueError as e:
         raise HTTPException(status_code=400, detail=str(e))
     path.write_text(_yaml.safe_dump(updated, sort_keys=False, allow_unicode=True, width=120), encoding="utf-8")
@@ -2959,7 +3016,7 @@ async def update_pipeline_recipe(project_id: str, component_id: str, request: Up
             # description), and those must survive the regeneration below.
             try:
                 comp.attributes = write_recipe({"type": comp.component_type, "attributes": comp.attributes or {}},
-                                               request.operations)["attributes"]
+                                               request.operations, request.stepIndex)["attributes"]
             except ValueError:
                 comp.attributes = {**(comp.attributes or {}), **(updated.get("attributes") or {})}
             break

@@ -1,19 +1,31 @@
 """Apply pandas_pipeline / polars_pipeline operations to a preview sample, in the project's own Python.
 
-Used by the Transform editor to preview a pipeline component's existing steps: the backend first previews the
-upstream asset (scripts/preview_asset.py), then pipes those rows here with the ops. The ops run through the library
+Used by the Transform editor to preview a pipeline component's existing steps. The ops run through the library
 component's own `_apply_op`, so what you see is what a run does -- including ops the editor has no form for.
 
-Input (stdin, JSON): {engine: "pandas"|"polars", rows: [...], columns: [...], dtypes: {...}, operations: [...],
-                      sample_limit: int}
+Two inputs:
+  * one upstream asset: the backend previews it (scripts/preview_asset.py) and pipes the rows here with the ops:
+    {engine, rows, columns, dtypes, operations, sample_limit}
+  * one step of a pipeline: {engine, operations, sample_limit, project_dir,
+                             pipeline: {steps: [{id, source, operations}], target: int, run: [int, ...],
+                                        upstreams: {asset_key: {rows, columns, dtypes}}, source_row_cap: int}}
+    The steps in `run` (earlier steps the target reads) run in full first, then the target step's source is loaded
+    and `operations` (the target's ops, or the first few of them) applied. Sources load through the library's own
+    readers: `file`/`url` (`_read_file_source`), `inline` (polars), `ref` (an earlier step), `upstream` (the rows
+    the backend sent). Each loaded source is cut to `source_row_cap` rows so a big file still previews quickly.
 Output (stdout, last line, JSON): the same shape preview_asset.py prints ({success, data, columns, dtypes, ...}), plus
-`failed_step` (0-based) when an op raises.
+`failed_step` (0-based, in `operations`) when one of the target's ops raises.
 """
 from __future__ import annotations
 
 import json
+import os
 import sys
 import traceback
+
+
+class EarlierStepFailed(Exception):
+    pass
 
 
 def _frame(payload):
@@ -60,16 +72,115 @@ def _polars_out(df, sample_limit):
     }
 
 
+def _run_pipeline(engine, payload, sample_limit):
+    """The target step's output (pandas DataFrame or polars DataFrame), running the earlier steps it needs first.
+    Raises EarlierStepFailed for an error before the target's own ops; _StepError for one of them."""
+    spec = payload["pipeline"]
+    steps = spec.get("steps") or []
+    target = int(spec.get("target") or 0)
+    cap = int(spec.get("source_row_cap") or 5000)
+    upstreams = spec.get("upstreams") or {}
+    if payload.get("project_dir"):
+        os.chdir(payload["project_dir"])  # relative file paths resolve the way a run in the project resolves them
+
+    if engine == "polars":
+        import polars as pl
+        from dagster_community_components.assets.transforms.polars_pipeline import component as lib
+
+        def load(src):
+            kind = src.get("kind", "upstream")
+            if kind in ("upstream", "upstream_asset"):
+                return pl.from_pandas(_frame(upstreams.get(src.get("upstream_asset_key")) or {})).lazy()
+            if kind in ("file", "url"):
+                return lib._read_file_source(pl, src, None, {}).head(cap).collect().lazy()
+            if kind == "inline":
+                return lib._read_inline_source(pl, src).head(cap)
+            raise ValueError(f"a {kind} source can't be previewed")
+
+        def apply(frame, op, outputs):
+            out = lib._apply_op(pl, frame, op, outputs)
+            if isinstance(out, dict):
+                raise ValueError("A `route` op splits the data into lanes; the preview can't show lanes.")
+            return out.collect().lazy()  # collect per op so an error names the step that raised
+    else:
+        from dagster_community_components.assets.transforms.pandas_pipeline import component as lib
+
+        def load(src):
+            kind = src.get("kind", "upstream")
+            if kind in ("upstream", "upstream_asset"):
+                return _frame(upstreams.get(src.get("upstream_asset_key")) or {})
+            if kind in ("file", "url"):
+                return lib._read_file_source(src, None, {}).head(cap)
+            raise ValueError(f"a {kind} source can't be previewed")
+
+        def apply(frame, op, outputs):
+            return lib._apply_op(frame, op, outputs)
+
+    outputs = {}
+
+    def source_of(step):
+        src = step.get("source") or {}
+        if src.get("kind") == "ref":
+            ref = src.get("ref") or ""
+            if ref not in outputs:
+                raise ValueError(f"it reads step {ref!r}, which hasn't run")
+            return outputs[ref]
+        return load(src)
+
+    for i in spec.get("run") or []:
+        step = steps[i]
+        sid = step.get("id") or f"step_{i + 1}"
+        try:
+            frame = source_of(step)
+            for op in step.get("operations") or []:
+                frame = apply(frame, op, outputs)
+        except ModuleNotFoundError:
+            raise
+        except Exception as e:  # noqa: BLE001
+            raise EarlierStepFailed(f"Step {sid}, which this step reads, failed: {e}") from e
+        outputs[sid] = frame
+
+    step = steps[target]
+    sid = step.get("id") or f"step_{target + 1}"
+    try:
+        frame = source_of(step)
+    except ModuleNotFoundError:
+        raise
+    except Exception as e:  # noqa: BLE001
+        raise EarlierStepFailed(f"Couldn't read the data step {sid} starts from: {e}") from e
+    ops = payload.get("operations") or []
+    for n, op in enumerate(ops):
+        try:
+            frame = apply(frame, op, outputs)
+        except Exception as e:  # noqa: BLE001
+            raise _StepError(n, e) from e
+    return frame.collect() if engine == "polars" else frame
+
+
+class _StepError(Exception):
+    def __init__(self, step, error):
+        super().__init__(str(error))
+        self.step = step
+        self.error = error
+
+
 def main() -> None:
     payload = json.loads(sys.stdin.read() or "{}")
     engine = payload.get("engine") or "pandas"
     ops = payload.get("operations") or []
     sample_limit = int(payload.get("sample_limit") or 100)
-    df = _frame(payload)
+    df = _frame(payload) if not payload.get("pipeline") else None
 
     step = -1
     try:
-        if engine == "polars":
+        if payload.get("pipeline"):
+            try:
+                result = _run_pipeline(engine, payload, sample_limit)
+            except _StepError as e:
+                step = e.step
+                raise e.error
+            out = _polars_out(result, sample_limit) if engine == "polars" else _pandas_out(result, sample_limit)
+        elif engine == "polars":
             import polars as pl
             from dagster_community_components.assets.transforms.polars_pipeline.component import _apply_op
 
@@ -90,6 +201,10 @@ def main() -> None:
     except ModuleNotFoundError as e:
         print(json.dumps({"success": False, "error": f"Can't preview these steps: {e}. Run the asset once so its "
                                                      "packages get installed, then reopen the editor."}))
+        return
+    except EarlierStepFailed as e:
+        print(json.dumps({"success": False, "failed_step": None, "error": str(e),
+                          "traceback": traceback.format_exc()[-2000:]}, default=str))
         return
     except Exception as e:  # noqa: BLE001
         label = ops[step].get("op") if 0 <= step < len(ops) and isinstance(ops[step], dict) else "?"

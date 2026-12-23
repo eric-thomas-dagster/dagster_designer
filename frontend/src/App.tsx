@@ -58,8 +58,8 @@ import { hasUnsavedChanges } from './hooks/useUnsavedChanges';
 import { Network, FileCode, Zap, Package, ExternalLink, Settings, SlidersHorizontal, Workflow, ChevronDown, Skull, AlertTriangle, X, Loader2, CheckCircle, XCircle, PanelLeftClose, PanelLeft, Clock, Play, Radar, Timer, Download, Database, ShieldCheck, Cloud, Bell, BarChart3, Sparkles, Send } from 'lucide-react';
 import { projectsApi as _projectsApi } from './services/api';
 import { dagsterUIApi, projectsApi, filesApi, primitivesApi, dagsterPlusOrgBaseUrl, assetsApi } from './services/api';
-import { subscribeRecipeEditor } from './lib/recipeEditor';
-import type { PipelineEngine, PipelineOp, WarehouseDialect } from './lib/recipeOps';
+import { subscribeRecipeEditor, type ExistingPipeline } from './lib/recipeEditor';
+import type { WarehouseDialect } from './lib/recipeOps';
 import type { ComponentInstance } from './types';
 import { API_BASE } from '@/services/api';
 import { dbg } from '@/lib/debug';
@@ -581,29 +581,39 @@ function App() {
   const [dataPreviewAssetName, setDataPreviewAssetName] = useState<string>('');
   const [dataPreviewComponentAttributes, setDataPreviewComponentAttributes] = useState<Record<string, any> | undefined>(undefined);
   const [dataPreviewComponentId, setDataPreviewComponentId] = useState<string | undefined>(undefined);
-  // "Edit steps" on a pandas_pipeline / polars_pipeline: the editor opens on its upstream with its ops as steps.
-  const [dataPreviewPipeline, setDataPreviewPipeline] = useState<{ componentId: string; engine: PipelineEngine; operations: PipelineOp[]; dialect?: WarehouseDialect | null } | undefined>(undefined);
-  useEffect(() => subscribeRecipeEditor(async (componentId) => {
+  // "Edit steps" on a pandas_pipeline / polars_pipeline / warehouse_pipeline: the editor opens on one step's input (an upstream asset, its
+  // own file or URL, or the earlier steps it reads) with that step's ops as saved steps.
+  const [dataPreviewPipeline, setDataPreviewPipeline] = useState<ExistingPipeline | undefined>(undefined);
+  useEffect(() => subscribeRecipeEditor(async (componentId, step) => {
     const project = useProjectStore.getState().currentProject;
     if (!project) return;
     try {
-      const recipe = await assetsApi.getPipelineRecipe(project.id, componentId);
-      // A warehouse_pipeline reads a table; with no single upstream asset in `deps` the table names the data.
-      const upstreamKey = recipe.upstream_asset_key || recipe.upstream_table;
-      if (!recipe.editable || !recipe.engine || !upstreamKey) {
+      const recipe = await assetsApi.getPipelineRecipe(project.id, componentId, step);
+      const chosen = recipe.step_index !== null ? recipe.steps[recipe.step_index] : undefined;
+      if (!recipe.editable || !recipe.engine || !chosen) {
         notify.info(recipe.reason || "This component's steps can't be opened in the editor.");
         return;
       }
-      const upstreamNode = project.graph.nodes.find((n) => n.data?.asset_key === upstreamKey || n.id === upstreamKey);
+      if (!chosen.editable) {
+        notify.info(chosen.reason || `Step ${chosen.id} can't be opened in the editor.`);
+        return;
+      }
+      // A warehouse_pipeline reads a table; with no single upstream asset in `deps` the table names the data.
+      const upstreamKey = recipe.upstream_asset_key || recipe.upstream_table || null;
+      const upstreamNode = upstreamKey
+        ? project.graph.nodes.find((n) => n.data?.asset_key === upstreamKey || n.id === upstreamKey)
+        : undefined;
       setEditingComponent(null);
       setAddingComponentType(null);
-      setDataPreviewAssetKey(upstreamKey);
-      setDataPreviewAssetName(upstreamNode?.data?.label || upstreamKey);
+      // The asset the input comes from, when there is one ("Run to here" materializes it); else the pipeline itself.
+      setDataPreviewAssetKey(upstreamKey || recipe.asset_name || componentId);
+      setDataPreviewAssetName(upstreamNode?.data?.label || upstreamKey || recipe.source_label || componentId);
       setDataPreviewComponentAttributes(undefined);
       setDataPreviewComponentId(undefined);
       setDataPreviewPipeline({
         componentId, engine: recipe.engine, operations: recipe.operations,
         dialect: (recipe.dialect === 'postgresql' ? 'postgres' : recipe.dialect) as WarehouseDialect | null,
+        stepIndex: chosen.index, steps: recipe.shape === 'steps' ? recipe.steps : [], sourceLabel: chosen.source_label,
       });
       setShowDataPreview(true);
     } catch (e: any) {
@@ -2985,6 +2995,8 @@ function App() {
       {/* Data Preview Modal (Visual Editor) */}
       {showDataPreview && currentProject && (
         <DataPreviewModal
+          // Switching the step being edited opens a fresh editor on that step's input.
+          key={dataPreviewPipeline ? `${dataPreviewPipeline.componentId}:${dataPreviewPipeline.stepIndex}` : 'preview'}
           isOpen={showDataPreview}
           onClose={() => setShowDataPreview(false)}
           projectId={currentProject.id}

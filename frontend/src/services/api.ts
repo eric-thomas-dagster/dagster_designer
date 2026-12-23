@@ -2844,18 +2844,39 @@ export interface MediaProbeResult {
   error: string | null;
 }
 
+/** One step of a pipeline component, for the editor's step picker. */
+export interface PipelineRecipeStep {
+  index: number;
+  id: string;
+  source_kind: string | null;
+  /** What the step starts from, in words: "asset orders", "URL contacts.csv", "step clean". */
+  source_label: string;
+  upstream_asset_key: string | null;
+  op_count: number;
+  editable: boolean;
+  reason: string | null;
+}
+
 export interface PipelineRecipe {
   component_id: string;
   component_type: string | null;
   engine: 'pandas' | 'polars' | 'warehouse' | null;
   asset_name: string | null;
+  /** The chosen step's upstream asset, when it reads one (null for a file/URL source or an earlier step). */
   upstream_asset_key: string | null;
   /** warehouse_pipeline only: the table it reads, its SQL dialect and connection env var. */
   upstream_table?: string | null;
   dialect?: string | null;
   database_url_env_var?: string | null;
+  /** The chosen step's ops, as written. */
   operations: Array<{ op: string; [field: string]: any }>;
   shape: 'flat' | 'steps' | null;
+  steps: PipelineRecipeStep[];
+  step_index: number | null;
+  step_id: string | null;
+  source_kind: string | null;
+  source_label: string | null;
+  /** At least one step can be edited (the "Edit steps" button shows). */
   editable: boolean;
   reason: string | null;
 }
@@ -2992,21 +3013,26 @@ export const assetsApi = {
   },
 
   /** A pandas_pipeline / polars_pipeline / warehouse_pipeline component's steps, for "Edit steps". */
-  getPipelineRecipe: async (projectId: string, componentId: string): Promise<PipelineRecipe> => {
-    const response = await api.get<PipelineRecipe>(`/assets/${projectId}/pipeline-recipe/${encodeURIComponent(componentId)}`);
+  getPipelineRecipe: async (projectId: string, componentId: string, step?: number): Promise<PipelineRecipe> => {
+    const response = await api.get<PipelineRecipe>(`/assets/${projectId}/pipeline-recipe/${encodeURIComponent(componentId)}`,
+      step === undefined ? undefined : { params: { step: String(step) } });
     return response.data;
   },
 
   /** Save edited steps into the component's own defs.yaml, in place. */
-  updatePipelineRecipe: async (projectId: string, componentId: string, operations: Array<Record<string, any>>): Promise<Project> => {
-    const response = await api.put<Project>(`/assets/${projectId}/pipeline-recipe/${encodeURIComponent(componentId)}`, { operations });
+  updatePipelineRecipe: async (projectId: string, componentId: string, operations: Array<Record<string, any>>, stepIndex?: number): Promise<Project> => {
+    const response = await api.put<Project>(`/assets/${projectId}/pipeline-recipe/${encodeURIComponent(componentId)}`, { operations, stepIndex });
     return response.data;
   },
 
-  /** The upstream asset's preview with pipeline ops applied by the library's own code (in the project's Python). */
+  /** Pipeline ops applied by the library's own code (in the project's Python): on an upstream asset, or on one step
+   *  of a pipeline component (componentId + stepIndex), whose input is built the way a run builds it. */
   previewPipelineOps: async (
     projectId: string,
-    request: { upstreamAssetKey: string; engine: 'pandas' | 'polars' | 'warehouse'; operations: Array<Record<string, any>>; sampleLimit?: number; componentId?: string },
+    request: {
+      upstreamAssetKey?: string; componentId?: string; stepIndex?: number;
+      engine: 'pandas' | 'polars' | 'warehouse'; operations: Array<Record<string, any>>; sampleLimit?: number;
+    },
   ): Promise<AssetDataPreview & { failed_step?: number | null }> => {
     const response = await api.post<AssetDataPreview & { failed_step?: number | null }>(
       `/assets/${projectId}/pipeline-preview`, request, { timeout: 3 * 60 * 1000 },
