@@ -3,7 +3,7 @@ import { useQuery } from '@tanstack/react-query';
 import { X, Wand2, Maximize2, ChevronRight, Table as TableIcon, Play, Loader2, AlertCircle, BarChart3 } from 'lucide-react';
 import { assetsApi, projectsApi, partitionsApi, type AssetDataPreview } from '@/services/api';
 import { notify } from './Notifications';
-import { ColumnProfileStrip } from './ColumnProfileStrip';
+import { ColumnHeaderSummary, ColumnProfileStrip, ColumnStatsToggle, useColumnStatsExpanded } from './ColumnProfileStrip';
 import { ColumnProfilePanel } from './ColumnProfilePanel';
 import { extractMaterializeErrorMessage } from '@/lib/materializeError';
 import { ASSETS_RAN_EVENT } from '@/lib/runResult';
@@ -137,7 +137,7 @@ export function AssetIOPanel({
               title="Rows and columns"
             >
               <TableIcon className="w-3 h-3" />
-              Table
+              <span className="hidden xl:inline">Table</span>
             </button>
             <button
               onClick={() => setActiveView('profile')}
@@ -147,7 +147,7 @@ export function AssetIOPanel({
               title="Column-by-column distribution profile"
             >
               <BarChart3 className="w-3 h-3" />
-              Profile
+              <span className="hidden xl:inline">Profile</span>
             </button>
           </div>
 
@@ -183,7 +183,8 @@ export function AssetIOPanel({
             title="Open the full preview modal (more rows, full detail)"
           >
             <Maximize2 className="w-3.5 h-3.5" />
-            Preview more
+            {/* Icon only on small windows, where the graph pane is narrow */}
+            <span className="hidden xl:inline">Preview more</span>
           </button>
           <button
             onClick={onClose}
@@ -246,6 +247,7 @@ function PreviewTable({
   onOpenLaunchpad: (assetKey: string) => void;
 }) {
   const [running, setRunning] = useState(false);
+  const [statsExpanded, setStatsExpanded] = useColumnStatsExpanded();
   const [materializeError, setMaterializeError] = useState<string | null>(null);
 
   // Set just before a refetch that must skip the backend's preview cache (after a run, the cached answer is stale).
@@ -410,6 +412,7 @@ function PreviewTable({
             <span className="font-mono truncate">{(data as any).source}</span>
           </>
         )}
+        <span className="ml-auto flex-shrink-0"><ColumnStatsToggle expanded={statsExpanded} onChange={setStatsExpanded} /></span>
       </div>
       <table className="min-w-full text-xs border border-gray-200">
         <thead className="bg-gray-50 sticky top-0">
@@ -421,19 +424,21 @@ function PreviewTable({
               >
                 <div className="flex flex-col">
                   <span>{c}</span>
-                  {data.dtypes?.[c] && (
+                  {statsExpanded && data.dtypes?.[c] && (
                     <span className="text-[9px] text-gray-400 font-normal">
                       {data.dtypes[c]}
                     </span>
                   )}
-                  {data.data && (
+                  {data.data && (statsExpanded ? (
                     <ColumnProfileStrip
                       rows={data.data}
                       column={c}
                       dtype={data.dtypes?.[c]}
                       compact
                     />
-                  )}
+                  ) : (
+                    <ColumnHeaderSummary rows={data.data} column={c} dtype={data.dtypes?.[c]} />
+                  ))}
                 </div>
               </th>
             ))}

@@ -67,6 +67,18 @@ export function DagsterAIBar() {
   const queryClient = useQueryClient();
   const [task, setTask] = useState('');
   const [thinking, setThinking] = useState(false);
+  // In a narrow graph pane (side panels open on a small window) the full bar and its setup card get squeezed into a
+  // one-word-per-line column: show an "Ask AI" pill there instead, which opens the bar centred over the window.
+  const rootRef = useRef<HTMLDivElement | null>(null);
+  const [narrow, setNarrow] = useState(false);
+  const [openWhenNarrow, setOpenWhenNarrow] = useState(false);
+  useEffect(() => {
+    const host = rootRef.current?.parentElement;
+    if (!host || typeof ResizeObserver === 'undefined') return;
+    const ro = new ResizeObserver(() => setNarrow(host.clientWidth < 520));
+    ro.observe(host);
+    return () => ro.disconnect();
+  }, []);
   // Claude Code narrates what it's doing; shown in place of the prompt while it works.
   const [progress, setProgress] = useState<string | null>(null);
   // A failed run stays on screen (a toast vanishes before you can read it, which looked like the AI just quitting).
@@ -339,7 +351,34 @@ export function DagsterAIBar() {
   };
 
   return (
-    <div className="absolute bottom-4 left-1/2 -translate-x-1/2 z-30 w-full max-w-3xl px-4 pointer-events-none">
+    <div
+      ref={rootRef}
+      className={!narrow
+        ? 'absolute bottom-4 left-1/2 -translate-x-1/2 z-30 w-full max-w-3xl px-4 pointer-events-none'
+        : openWhenNarrow || thinking || plan
+          ? 'fixed bottom-6 left-1/2 -translate-x-1/2 z-[60] w-[min(48rem,92vw)] px-4 pointer-events-none'
+          : 'absolute bottom-4 right-4 z-30 pointer-events-none'}
+    >
+      {narrow && !(openWhenNarrow || thinking || plan) ? (
+        <button
+          onClick={() => setOpenWhenNarrow(true)}
+          className="pointer-events-auto inline-flex items-center gap-1.5 px-3 py-2 rounded-full bg-white border border-gray-200 shadow-lg text-sm font-medium text-gray-800 hover:border-primary/40"
+        >
+          <Sparkles className="w-4 h-4 text-primary" /> Ask AI
+        </button>
+      ) : (
+      <>
+      {narrow && (
+        <div className="flex justify-end mb-1">
+          <button
+            onClick={() => setOpenWhenNarrow(false)}
+            className="pointer-events-auto p-1 rounded-full bg-white border border-gray-200 shadow text-gray-500 hover:text-gray-800"
+            aria-label="Hide the AI bar"
+          >
+            <X className="w-3.5 h-3.5" />
+          </button>
+        </div>
+      )}
       {plan && (
         <div className="mb-2 bg-white border border-gray-200 rounded-lg shadow-xl overflow-hidden pointer-events-auto">
           <div className="px-4 py-2.5 border-b border-gray-100 bg-gray-50 flex items-center justify-between">
@@ -641,6 +680,8 @@ ANTHROPIC_API_KEY=sk-ant-...`}
           </div>
         </div>,
         document.body,
+      )}
+      </>
       )}
     </div>
   );

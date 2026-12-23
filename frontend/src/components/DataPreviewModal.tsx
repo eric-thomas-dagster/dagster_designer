@@ -7,7 +7,7 @@ import { assetsApi, projectsApi, partitionsApi, type AssetDataPreview } from '@/
 import { notify, confirmDialog } from './Notifications';
 import { useLibraryVersion, useUpgradeLibrary } from '@/lib/libraryVersion';
 import { CommunityTransformPicker } from './CommunityTransformPicker';
-import { ColumnHeaderSummary, ColumnProfileStrip, computeProfile } from './ColumnProfileStrip';
+import { ColumnHeaderSummary, ColumnProfileStrip, ColumnStatsToggle, computeProfile, useColumnStatsExpanded } from './ColumnProfileStrip';
 import { AddStepPicker } from './AddStepPicker';
 import { SuggestedNext } from './SuggestedNext';
 import { RECIPE_CATALOG, type CatalogEntry } from '@/lib/recipeCatalog';
@@ -142,6 +142,7 @@ export function DataPreviewModal({
   const [columnRenames, setColumnRenames] = useState<Record<string, string>>({});
   const [columnsToDrop, setColumnsToDrop] = useState<Set<string>>(new Set());
   const [openColumnMenu, setOpenColumnMenu] = useState<string | null>(null);
+  const [statsExpanded, setStatsExpanded] = useColumnStatsExpanded();
   const [columnOrder, setColumnOrder] = useState<string[]>([]);
 
   // New advanced features
@@ -4300,6 +4301,10 @@ export function DataPreviewModal({
               )}
 
               {mode !== 'profile' && displayData && displayData.success && displayData.data && displayData.columns && (
+                <>
+                <div className="flex justify-end mb-1">
+                  <ColumnStatsToggle expanded={statsExpanded} onChange={setStatsExpanded} />
+                </div>
                 <div className="border border-gray-200 rounded-lg overflow-hidden">
                   <div className="overflow-x-auto">
                     <table className="min-w-full divide-y divide-gray-200">
@@ -4313,13 +4318,25 @@ export function DataPreviewModal({
                               <div className="flex items-start justify-between group">
                                 <div className="flex flex-col flex-1 min-w-[6rem]">
                                   <span className="truncate">{col}</span>
-                                  {displayData.data && (
+                                  {/* Collapsed: fill bar + "text · 2 blank"; expanded: the full profile */}
+                                  {statsExpanded && displayData.dtypes && displayData.dtypes[col] && (
+                                    <span className="text-[10px] text-gray-500 font-normal mt-0.5">
+                                      {displayData.dtypes[col]}
+                                    </span>
+                                  )}
+                                  {displayData.data && (statsExpanded ? (
+                                    <ColumnProfileStrip
+                                      rows={displayData.data}
+                                      column={col}
+                                      dtype={displayData.dtypes?.[col]}
+                                    />
+                                  ) : (
                                     <ColumnHeaderSummary
                                       rows={displayData.data}
                                       column={col}
                                       dtype={displayData.dtypes?.[col]}
                                     />
-                                  )}
+                                  ))}
                                 </div>
                                 {mode === 'transform' && (
                                   <DropdownMenu.Root open={openColumnMenu === col} onOpenChange={(open) => setOpenColumnMenu(open ? col : null)}>
@@ -4608,6 +4625,7 @@ export function DataPreviewModal({
                     </table>
                   </div>
                 </div>
+                </>
               )}
             </div>
             {editingBaseOp !== null && baseOps[editingBaseOp] && (
