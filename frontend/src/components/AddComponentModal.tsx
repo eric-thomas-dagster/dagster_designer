@@ -49,6 +49,20 @@ export interface ConfigureAuthoringPayload {
   availableSensors: string[];
 }
 
+/** "CronSchedule" → "Cron Schedule"; names that already have spaces are left alone. */
+function spaceOutName(name: string): string {
+  return /\s/.test(name) ? name : name.replace(/([a-z0-9])([A-Z])/g, '$1 $2');
+}
+
+/** Words in a component's name that mark it as being that kind of thing (not just bundling one). */
+const PRIMARY_KEYWORD: Partial<Record<Produces, string>> = {
+  schedule: 'schedule',
+  sensor: 'sensor',
+  asset_check: 'check',
+  resource: 'resource',
+  io_manager: 'io_manager',
+};
+
 interface AddComponentModalProps {
   open: boolean;
   onOpenChange: (open: boolean) => void;
@@ -128,8 +142,8 @@ export function AddComponentModal({
   // Orientation banner — collapsed state persists across opens so a
   // user who's read it once doesn't get re-explained every time.
   const [bannerOpen, setBannerOpen] = useState<boolean>(() => {
-    try { return localStorage.getItem('addComponentBanner.collapsed') !== '1'; }
-    catch { return true; }
+    try { return localStorage.getItem('addComponentBanner.collapsed') === '0'; }
+    catch { return false; }
   });
   const toggleBanner = () => {
     setBannerOpen((prev) => {
@@ -329,6 +343,22 @@ export function AddComponentModal({
     return out;
   }, [types, typeSearch, producesFilter]);
 
+  // "+ Add → Schedule" should offer schedules, not the 65 jobs that happen to ship one. With a single kind picked and no
+  // search, components named for that kind are the main list and the rest sit behind "Show N more".
+  const [showIncidental, setShowIncidental] = useState(false);
+  useEffect(() => { setShowIncidental(false); }, [open, producesFilter]);
+  const { primaryTypes, incidentalTypes } = useMemo(() => {
+    const kinds = Array.from(producesFilter);
+    const keyword = kinds.length === 1 ? PRIMARY_KEYWORD[kinds[0]] : undefined;
+    if (!keyword || typeSearch.trim()) return { primaryTypes: filteredTypes, incidentalTypes: [] as UnifiedTypeRow[] };
+    const isPrimary = (t: UnifiedTypeRow) => t.fullName.toLowerCase().includes(keyword) || t.displayName.toLowerCase().includes(keyword);
+    const primary = filteredTypes.filter(isPrimary);
+    // Nothing named for the kind: just show everything rather than an empty list.
+    if (primary.length === 0) return { primaryTypes: filteredTypes, incidentalTypes: [] as UnifiedTypeRow[] };
+    return { primaryTypes: primary, incidentalTypes: filteredTypes.filter((t) => !isPrimary(t)) };
+  }, [filteredTypes, producesFilter, typeSearch]);
+  const visibleTypes = showIncidental ? [...primaryTypes, ...incidentalTypes] : primaryTypes;
+
   // Counts per primitive so filter chips can show "Schedules (40)" etc.
   const producesCounts = useMemo(() => {
     const c: Record<string, number> = {};
@@ -453,7 +483,7 @@ export function AddComponentModal({
     <Dialog.Root open={open} onOpenChange={onOpenChange}>
       <Dialog.Portal>
         <Dialog.Overlay className="fixed inset-0 z-40 bg-black/40" />
-        <Dialog.Content className="fixed left-1/2 top-[6vh] z-50 w-[860px] max-w-[95vw] -translate-x-1/2 rounded-lg bg-white shadow-2xl border border-gray-200 flex flex-col h-[88vh]">
+        <Dialog.Content className="fixed left-1/2 top-[6vh] z-50 w-[860px] max-w-[95vw] -translate-x-1/2 rounded-lg bg-white shadow-2xl border border-gray-200 flex flex-col max-h-[88vh]">
           <div className="flex items-center justify-between border-b border-gray-200 px-5 py-3 flex-shrink-0">
             <Dialog.Title className="text-base font-semibold text-gray-900">Add component</Dialog.Title>
             <Dialog.Close className="rounded p-1 text-gray-500 hover:bg-gray-100">
@@ -480,7 +510,7 @@ export function AddComponentModal({
               >
                 {bannerOpen ? <ChevronDown className="w-3.5 h-3.5 text-sky-600" /> : <ChevronRight className="w-3.5 h-3.5 text-sky-600" />}
                 <Info className="w-3.5 h-3.5 text-sky-600" />
-                <span className="flex-1">How authoring routes — {bannerOpen ? 'click to hide' : 'click to show details'}</span>
+                <span className="flex-1">How authoring works: nothing here touches prod</span>
               </button>
               {bannerOpen && (
                 <div className="px-3 pb-2.5 pl-9 text-[11.5px] leading-snug space-y-1">
@@ -528,12 +558,7 @@ export function AddComponentModal({
                     </optgroup>
                   )}
                 </select>
-                <p className="mt-1 text-[11px] text-gray-500">
-                  Authoring always runs in a sandbox — never against the deployment directly, and
-                  never with prod credentials. Deployments marked <em>sandbox only</em> just don't
-                  expose customer types you can extend; you can still install from Eric's component
-                  library into your sandbox.
-                </p>
+                <p className="mt-1 text-[11px] text-gray-500">Edits go to a sandbox, never to the deployment itself.</p>
               </div>
             )}
 
@@ -561,8 +586,7 @@ export function AddComponentModal({
                   </select>
                   {locations.filter((l) => l.source === 'dagster_plus').length === 0 && (
                     <p className="mt-1 text-[11px] text-gray-500">
-                      No customer code locations in this deployment expose <code>isAppManaged</code> types.
-                      Only branch deployments (or locs configured with the component library installer) support authoring today.
+                      None of this deployment's code locations accept new components, so they go in your Designer sandbox.
                     </p>
                   )}
                 </>
@@ -664,7 +688,7 @@ export function AddComponentModal({
                 </div>
               ) : (
                 <div>
-                  {filteredTypes.map((t) => {
+                  {visibleTypes.map((t) => {
                     const isSelected = componentType === t.fullName;
                     return (
                       <button
@@ -675,7 +699,7 @@ export function AddComponentModal({
                         className={`w-full text-left px-3 py-2 text-xs hover:bg-gray-50 ${isSelected ? 'bg-indigo-50' : ''}`}
                       >
                         <div className="flex items-center justify-between gap-3">
-                          <span className="font-medium text-gray-900">{t.displayName}</span>
+                          <span className="font-medium text-gray-900">{spaceOutName(t.displayName)}</span>
                           <span className="flex items-center gap-1 flex-shrink-0 flex-wrap justify-end">
                             {(t.produces ?? []).map((p) => (
                               <span key={p} className={`text-[10px] px-1.5 py-0.5 rounded border ${producesTone(p)}`}>
@@ -714,6 +738,17 @@ export function AddComponentModal({
                       </button>
                     );
                   })}
+                  {incidentalTypes.length > 0 && (
+                    <button
+                      type="button"
+                      onClick={() => setShowIncidental((v) => !v)}
+                      className="w-full text-left px-3 py-2 text-xs text-indigo-700 hover:bg-indigo-50"
+                    >
+                      {showIncidental
+                        ? 'Show fewer'
+                        : `Show ${incidentalTypes.length} more that include a ${producesLabel(Array.from(producesFilter)[0]).toLowerCase()}`}
+                    </button>
+                  )}
                 </div>
               )}
               </div>
