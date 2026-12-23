@@ -85,6 +85,10 @@ def merge_plan_attributes(component_id: str, attributes: dict, allowed_keys: "se
             print(f"[CLI Install] Aliased attribute '{k}' → '{aliased}' for {component_id}")
             continue
         dropped.append(k)
+    # File steps default to "no such file: carry on with an empty table", so a mistyped path gave a green run with no rows.
+    # The add-a-step form makes the same choice (ComponentConfigModal.tsx).
+    if "fail" in ((schema_props.get("on_missing_file") or {}).get("enum") or []):
+        merged.setdefault("on_missing_file", "fail")
     return merged, dropped
 
 

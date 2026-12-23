@@ -90,6 +90,16 @@ class ProjectsMigrateRequest(BaseModel):
 
 async def _install_dependencies_and_generate_assets(project: Project):
     """Install dependencies and then generate assets automatically."""
+    # Designer's own work, but not a request, so the file watcher would take what it writes for someone else's edits.
+    from ..services import project_watcher
+    project_watcher.mark_busy([project.id])
+    try:
+        await _install_and_generate(project)
+    finally:
+        project_watcher.mark_done([project.id])
+
+
+async def _install_and_generate(project: Project):
     # Install dependencies first
     await project_service.install_dependencies_async(project)
 
@@ -119,7 +129,7 @@ async def create_project(project_create: ProjectCreate, background_tasks: Backgr
     NOTE: Project is returned immediately! Dependency installation and asset generation
     happen in the background. Use the /dependency-status endpoint to check progress.
     """
-    project = project_service.create_project(project_create)
+    project = await asyncio.to_thread(project_service.create_project, project_create)  # ~10s: keep answering meanwhile
 
     # Return project immediately - dependencies will be installed and assets generated in background
     print(f"✅ Project created: {project.name}. Starting background dependency installation and asset generation...")
@@ -137,7 +147,7 @@ async def create_sample_project(background_tasks: BackgroundTasks):
     from ..services import sample_project_service as sample
 
     name = sample.unique_name([p.name for p in project_service.list_projects()])
-    project = project_service.create_project(ProjectCreate(name=name, description=sample.SAMPLE_DESCRIPTION))
+    project = await asyncio.to_thread(project_service.create_project, ProjectCreate(name=name, description=sample.SAMPLE_DESCRIPTION))
     defs_dir = project_service._get_project_dir(project) / "src" / project_service.get_project_root_module(project) / "defs"
     sample.add_sample_files(defs_dir)
     background_tasks.add_task(_install_dependencies_and_generate_assets, project)
@@ -169,7 +179,7 @@ async def create_starter_project(starter_id: str, body: StarterCreate, backgroun
     if not starter:
         raise HTTPException(status_code=404, detail=f"Unknown starter '{starter_id}'")
     name = sample.unique_name([p.name for p in project_service.list_projects()], base=starter["project_name"])
-    project = project_service.create_project(ProjectCreate(name=name, description=starter["description"]))
+    project = await asyncio.to_thread(project_service.create_project, ProjectCreate(name=name, description=starter["description"]))
     project_dir = project_service._get_project_dir(project)
     starters.add_packages(project_dir / "pyproject.toml")
     defs_dir = project_dir / "src" / project_service.get_project_root_module(project) / "defs"
@@ -177,6 +187,10 @@ async def create_starter_project(starter_id: str, body: StarterCreate, backgroun
     # Register the files just written as the project's components. Without this the starter's steps reached the
     # canvas (from Dagster's own definitions) but Designer listed "No components added yet" and couldn't edit them.
     project = project_service.discover_components_for_project(project.id) or project
+    # Its steps are known already: show them now instead of an empty canvas until everything is installed. The real
+    # definitions replace these at the end of the background install.
+    project.graph.nodes, project.graph.edges = starters.steps_preview(project.components)
+    project_service._save_project(project)
     background_tasks.add_task(_install_dependencies_and_generate_assets, project)
     return project
 
@@ -2156,7 +2170,12 @@ async def update_project(project_id: str, project_update: ProjectUpdate):
 @router.delete("/{project_id}", status_code=204)
 async def delete_project(project_id: str):
     """Delete a project."""
-    success = project_service.delete_project(project_id)
+    from .dagster_webserver import stop_dagster_ui
+    try:
+        await stop_dagster_ui(project_id)  # a running Dagster holds the project's files open
+    except HTTPException:
+        pass  # it isn't running
+    success = await asyncio.to_thread(project_service.delete_project, project_id)
 
     if not success:
         raise HTTPException(status_code=404, detail="Project not found")
@@ -4588,6 +4607,24 @@ async def get_partitions_summary(project_id: str):
 _partition_summary_cache: dict[str, tuple[float, dict]] = {}
 
 
+def _mentions_partitions(project_dir: Path) -> bool:
+    """Whether any of the project's own code or settings contain the word "partition". Designer's bundled component classes
+    (in every project) do, but only matter through a step's settings, which are read here too."""
+    import os
+    skip = {".venv", "venv", ".git", "node_modules", "__pycache__", ".designer_dagster_home", "dagster_designer_components"}
+    for folder, dirs, files in os.walk(project_dir):
+        dirs[:] = [d for d in dirs if d not in skip]
+        for name in files:
+            if not name.endswith((".py", ".yaml", ".yml", ".sql", ".toml", ".json", ".ipynb")):
+                continue
+            try:
+                if b"partition" in Path(folder, name).read_bytes().lower():
+                    return True
+            except OSError:
+                return True
+    return False
+
+
 @router.get("/{project_id}/assets/{asset_key:path}/partitions", response_model=PartitionInfoResponse)
 async def get_asset_partitions(project_id: str, asset_key: str):
     """Get partition definition for an asset.
@@ -4629,6 +4666,9 @@ async def get_asset_partitions(project_id: str, asset_key: str):
     # saves a full project load per asset).
     summary = _partition_summary_cache.get(project_id)
     if summary and (_time.time() - summary[0]) < _PARTITION_INFO_CACHE_TTL_SECONDS and asset_key not in summary[1]:
+        return PartitionInfoResponse(asset_key=asset_key, is_partitioned=False, partitions_def=None)
+    # Every run asks this first, and the real answer needs a whole project load. Most projects never mention partitions.
+    if not await asyncio.to_thread(_mentions_partitions, project_dir):
         return PartitionInfoResponse(asset_key=asset_key, is_partitioned=False, partitions_def=None)
 
     # Get the project module name

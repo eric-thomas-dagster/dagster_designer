@@ -154,7 +154,8 @@ export const useProjectStore = create<ProjectStore>((set, get) => ({
       _lazyBaseline.clear();
       set({ currentProject: null, isLoading: true, error: null, lazySlices: {} });
     } else if (!opts?.silent) {
-      set({ isLoading: true, error: null });
+      // Refreshing the project that's already open happens behind the scenes: `isLoading` puts a box over the whole app.
+      set({ error: null });
     }
     try {
       // Local projects load without the live-status lookups (they were the slow part of every load) and get
@@ -538,7 +539,7 @@ export const useProjectStore = create<ProjectStore>((set, get) => ({
     const { currentProject } = get();
     if (!currentProject) return;
 
-    set({ isLoading: true, error: null });
+    set({ error: null });
     try {
       await projectsApi.update(currentProject.id, {
         graph: currentProject.graph,

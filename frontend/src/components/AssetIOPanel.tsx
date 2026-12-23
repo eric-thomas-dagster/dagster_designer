@@ -6,6 +6,7 @@ import { notify } from './Notifications';
 import { ColumnHeaderSummary, ColumnProfileStrip, ColumnStatsToggle, useColumnStatsExpanded } from './ColumnProfileStrip';
 import { ColumnProfilePanel } from './ColumnProfilePanel';
 import { extractMaterializeErrorMessage } from '@/lib/materializeError';
+import { startRun } from '@/lib/runningAssets';
 import { ASSETS_RAN_EVENT, fileNameOf, openRunResult } from '@/lib/runResult';
 import { friendlyError } from '@/lib/friendlyError';
 import { useSimpleMode } from '@/hooks/useSimpleMode';
@@ -314,14 +315,16 @@ function PreviewTable({
   }, [data, error]);
 
   const handleRun = async () => {
-    if (await partitionsApi.isPartitioned(projectId, assetKey)) {
-      notify.info(`${assetKey} is partitioned -- pick a partition to run.`);
-      onOpenLaunchpad(assetKey);
-      return;
-    }
+    const finished = startRun(projectId, assetKey);
+    if (!finished) return;
     setRunning(true);
     setMaterializeError(null);
     try {
+      if (await partitionsApi.isPartitioned(projectId, assetKey)) {
+        notify.info(`${assetKey} is partitioned -- pick a partition to run.`);
+        onOpenLaunchpad(assetKey);
+        return;
+      }
       const r = await projectsApi.materialize(projectId, [`+${assetKey}`]);
       if (!r.success) {
         const message = extractMaterializeErrorMessage(r.stdout, r.stderr);
@@ -337,6 +340,7 @@ function PreviewTable({
       setMaterializeError(msg);
       notify.error(`${assetKey} didn’t run: ${msg}`);
     } finally {
+      finished();
       setRunning(false);
     }
   };

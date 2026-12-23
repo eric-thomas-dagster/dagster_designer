@@ -185,8 +185,8 @@ function StatusStrip(props: StatusStripProps) {
     items.push({
       key: 'dep-install',
       kind: 'progress',
-      label: 'Installing dependencies',
-      detail: 'Usually seconds; up to a couple minutes if the uv cache is cold',
+      label: 'Installing what this project needs',
+      detail: 'Only the first time; it can take a few minutes',
       actionLabel: props.dependencyInstallOutput ? 'Details' : undefined,
       onAction: props.dependencyInstallOutput ? props.onViewDependencyDetails : undefined,
       dismissable: false,
@@ -195,7 +195,7 @@ function StatusStrip(props: StatusStripProps) {
     items.push({
       key: 'dep-install',
       kind: 'success',
-      label: 'Dependencies installed',
+      label: 'Everything is installed',
       actionLabel: props.dependencyInstallOutput ? 'Details' : undefined,
       onAction: props.dependencyInstallOutput ? props.onViewDependencyDetails : undefined,
       onDismiss: props.onDismissDependency,
@@ -205,7 +205,7 @@ function StatusStrip(props: StatusStripProps) {
     items.push({
       key: 'dep-install',
       kind: 'error',
-      label: 'Dependency install failed',
+      label: 'Installing what this project needs failed',
       ...friendlyDetail(props.dependencyInstallError),
       actionLabel: props.dependencyInstallOutput ? 'Details' : undefined,
       onAction: props.dependencyInstallOutput ? props.onViewDependencyDetails : undefined,
@@ -218,15 +218,15 @@ function StatusStrip(props: StatusStripProps) {
     items.push({
       key: 'asset-gen',
       kind: 'progress',
-      label: 'Generating assets',
-      detail: 'Usually 10–60s; larger projects can take a few minutes',
+      label: 'Reading your steps',
+      detail: 'Usually under a minute; larger projects can take a few',
       dismissable: false,
     });
   } else if (props.assetGenerationStatus === 'success') {
     items.push({
       key: 'asset-gen',
       kind: 'success',
-      label: 'Assets generated',
+      label: 'Your steps are ready',
       onDismiss: props.onDismissAssetGen,
       dismissable: true,
     });
@@ -234,7 +234,7 @@ function StatusStrip(props: StatusStripProps) {
     items.push({
       key: 'asset-gen',
       kind: 'error',
-      label: 'Asset generation failed',
+      label: 'Reading your steps failed',
       ...friendlyDetail(props.assetGenerationError),
       onDismiss: props.onDismissAssetGen,
       dismissable: true,
@@ -708,8 +708,9 @@ function App() {
   const sandboxLoadingLabel = !loadingCloudLabel && sandboxProvisioning
     ? `Local sandbox: ${sandboxPillLabel(sandboxStatus!.status)}…`
     : null;
-  const overlayLabel = loadingCloudLabel ?? sandboxLoadingLabel;
-  const overlayTitle = loadingCloudLabel ? 'Loading project' : 'Setting up Dagster+ sandbox';
+  // With no project on screen the page itself already says "Loading project".
+  const overlayLabel = (currentProject ? loadingCloudLabel : null) ?? sandboxLoadingLabel;
+  const overlayTitle = loadingCloudLabel ? 'One moment' : 'Setting up Dagster+ sandbox';
   const queryClient = useQueryClient();
 
   // Clear the selection whenever the currently-selected node vanishes from
@@ -2493,8 +2494,8 @@ function App() {
             {isProjectLoading ? (
               <>
                 <div className="inline-block w-10 h-10 border-4 border-gray-200 border-t-indigo-500 rounded-full animate-spin mb-4" />
-                <p className="text-lg font-medium text-gray-700">Loading project…</p>
-                <p className="text-sm mt-1 text-gray-400">{loadingCloudLabel ? `Talking to ${loadingCloudLabel}` : 'Fetching assets and lineage.'}</p>
+                <p className="text-lg font-medium text-gray-700">Getting your project ready…</p>
+                <p className="text-sm mt-1 text-gray-400">This can take a few seconds.</p>
               </>
             ) : (
               <WelcomeScreen />

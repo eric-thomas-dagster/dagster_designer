@@ -46,6 +46,7 @@ import { DagsterAIBar } from './DagsterAIBar';
 import { AddDataDialog } from './AddDataDialog';
 import type { IngestionPrefill } from '../lib/ingestionWizardFlow';
 import { notify, confirmDialog } from './Notifications';
+import { startRun } from '@/lib/runningAssets';
 import { announceRan, seeResultAction, openRunResult, assetsToRunForResult, setResultViewer } from '@/lib/runResult';
 import { classifyStatus } from '@/lib/status';
 import { materializeFailure } from '@/lib/materializeError';
@@ -672,7 +673,7 @@ function GraphEditorInner({ onNodeSelect, onPrimitiveClick, onAddDataSource, onV
         const targetNodes = getNodes();
         dbg('[GraphEditor] calling fitView with', targetNodes.length, 'nodes, sample dims:',
           targetNodes.slice(0, 3).map((n) => ({ id: n.id, width: n.width, height: n.height, position: n.position })));
-        fitView({ padding: 0.2, duration: 300, nodes: targetNodes });
+        fitView({ padding: 0.2, duration: 300, maxZoom: 1, nodes: targetNodes });
       });
     });
     return () => {
@@ -804,7 +805,7 @@ function GraphEditorInner({ onNodeSelect, onPrimitiveClick, onAddDataSource, onV
     if (!hasNodes) return;
     let raf2 = 0;
     const raf1 = requestAnimationFrame(() => {
-      raf2 = requestAnimationFrame(() => fitView({ padding: 0.2, duration: 300 }));
+      raf2 = requestAnimationFrame(() => fitView({ padding: 0.2, duration: 300, maxZoom: 1 }));
     });
     return () => {
       cancelAnimationFrame(raf1);
@@ -870,9 +871,22 @@ function GraphEditorInner({ onNodeSelect, onPrimitiveClick, onAddDataSource, onV
     if (!stillExists) setIoPanelAssetKey(null);
   }, [currentProject, ioPanelAssetKey]);
 
+  /** Claim the asset for a run at the click, so its box says so at once and a second click does nothing. */
+  const beginRun = useCallback((assetKey: string) => {
+    if (!currentProject) return null;
+    const { dependencyInstallStatus, assetGenerationStatus } = useProjectStore.getState();
+    if (dependencyInstallStatus === 'installing' || assetGenerationStatus === 'generating') {
+      notify.info('Your project is still being set up. You can run it as soon as that finishes.');
+      return null;
+    }
+    return startRun(currentProject.id, assetKey);
+  }, [currentProject]);
+
   const handleRunToHere = useCallback(
     async (assetKey: string) => {
       if (!currentProject) return;
+      const finished = beginRun(assetKey);
+      if (!finished) return;
 
       // A partitioned asset can't be materialized without picking a
       // partition -- `dg launch` (what materialize ultimately shells out
@@ -889,6 +903,7 @@ function GraphEditorInner({ onNodeSelect, onPrimitiveClick, onAddDataSource, onV
         const info = await partitionsApi.getPartitionInfo(currentProject.id, assetKey);
         if (info.is_partitioned) {
           notify.info(`${assetKey} is partitioned -- pick a partition to run.`);
+          finished();
           setLaunchpadAssetKey(assetKey);
           setShowLaunchpad(true);
           return;
@@ -898,14 +913,6 @@ function GraphEditorInner({ onNodeSelect, onPrimitiveClick, onAddDataSource, onV
         // fall through and let materialize itself surface any real error.
       }
 
-      // Flip the running flag on just this node so its Play button spins.
-      setNodes((nds) =>
-        nds.map((n) =>
-          n.id === assetKey || n.data?.asset_key === assetKey
-            ? { ...n, data: { ...n.data, isRunningToHere: true } }
-            : n,
-        ),
-      );
       try {
         // `+asset_key` in dg's selection syntax = "this asset and everything upstream."
         const result = await projectsApi.materialize(currentProject.id, [`+${assetKey}`]);
@@ -920,16 +927,10 @@ function GraphEditorInner({ onNodeSelect, onPrimitiveClick, onAddDataSource, onV
       } catch (e) {
         notify.problem(e, { title: `Materializing ${assetKey} failed` });
       } finally {
-        setNodes((nds) =>
-          nds.map((n) =>
-            n.id === assetKey || n.data?.asset_key === assetKey
-              ? { ...n, data: { ...n.data, isRunningToHere: false } }
-              : n,
-          ),
-        );
+        finished();
       }
     },
-    [currentProject, loadProject],
+    [currentProject, loadProject, beginRun],
   );
 
   // "See the result" (on a box, in a toast) shows here in the bottom panel, not in a pop-up over it.
@@ -957,6 +958,8 @@ function GraphEditorInner({ onNodeSelect, onPrimitiveClick, onAddDataSource, onV
       const all = getNodes().filter((n) => n.data?.node_kind === 'asset');
       const target = all.find((n) => n.id === assetKey || n.data?.asset_key === assetKey);
       if (!target) return;
+      const finished = beginRun(assetKey);
+      if (!finished) return;
       const keys = assetsToRunForResult(
         target.id,
         all.map((n) => ({ id: n.id, assetKey: n.data?.asset_key || n.id, succeeded: classifyStatus(n.data?.last_run_status) === 'success' })),
@@ -966,6 +969,7 @@ function GraphEditorInner({ onNodeSelect, onPrimitiveClick, onAddDataSource, onV
         const info = await partitionsApi.getPartitionInfo(currentProject.id, assetKey);
         if (info.is_partitioned) {
           notify.info(`${assetKey} is partitioned -- pick a partition to run.`);
+          finished();
           setLaunchpadAssetKey(assetKey);
           setShowLaunchpad(true);
           return;
@@ -973,9 +977,6 @@ function GraphEditorInner({ onNodeSelect, onPrimitiveClick, onAddDataSource, onV
       } catch {
         // fall through; materialize reports any real problem
       }
-      const mark = (on: boolean) => setNodes((nds) => nds.map((n) =>
-        n.id === target.id ? { ...n, data: { ...n.data, isRunningForResult: on } } : n));
-      mark(true);
       if (keys.length > 1) notify.info(`Running ${keys.length - 1} step${keys.length > 2 ? 's' : ''} before ${assetKey} first, since ${keys.length > 2 ? "they haven't" : "it hasn't"} run yet.`);
       try {
         const result = await projectsApi.materialize(currentProject.id, keys);
@@ -990,15 +991,17 @@ function GraphEditorInner({ onNodeSelect, onPrimitiveClick, onAddDataSource, onV
       } catch (e) {
         notify.problem(e, { title: `Running ${assetKey} failed` });
       } finally {
-        mark(false);
+        finished();
       }
     },
-    [currentProject, getNodes, edges, loadProject, setNodes],
+    [currentProject, getNodes, edges, loadProject, beginRun],
   );
 
   // Handlers for asset context menu
   const handleMaterializeAsset = useCallback(async (assetKey: string) => {
     if (!currentProject) return;
+    const finished = beginRun(assetKey);
+    if (!finished) return;
     // Same partition check as handleRunToHere just above -- this is a
     // separate quick-materialize entry point (the node's own context menu),
     // not routed through it, so it had the identical gap: no way to supply
@@ -1007,6 +1010,7 @@ function GraphEditorInner({ onNodeSelect, onPrimitiveClick, onAddDataSource, onV
       const info = await partitionsApi.getPartitionInfo(currentProject.id, assetKey);
       if (info.is_partitioned) {
         notify.info(`${assetKey} is partitioned -- pick a partition to run.`);
+        finished();
         setLaunchpadAssetKey(assetKey);
         setShowLaunchpad(true);
         return;
@@ -1032,8 +1036,10 @@ function GraphEditorInner({ onNodeSelect, onPrimitiveClick, onAddDataSource, onV
     } catch (error) {
       console.error('Materialize failed:', error);
       notify.problem(error, { title: `Materializing ${assetKey} failed` });
+    } finally {
+      finished();
     }
-  }, [currentProject, loadProject]);
+  }, [currentProject, loadProject, beginRun]);
 
   const handleOpenLaunchpad = useCallback((assetKey: string) => {
     setLaunchpadAssetKey(assetKey);
@@ -3620,6 +3626,7 @@ function GraphEditorInner({ onNodeSelect, onPrimitiveClick, onAddDataSource, onV
         isValidConnection={isValidConnection}
         connectionMode={ConnectionMode.Loose}
         fitView
+        fitViewOptions={{ maxZoom: 1 }}
         defaultEdgeOptions={{
           type: 'default',
         }}
@@ -3667,7 +3674,7 @@ function GraphEditorInner({ onNodeSelect, onPrimitiveClick, onAddDataSource, onV
         <Background variant={BackgroundVariant.Dots} gap={16} size={1} />
         <Controls />
         {/* The minimap covers half of a narrow graph pane; only shown on wide windows. Top right: the AI bar is at the bottom. */}
-        <MiniMap position="top-right" className="!hidden xl:!block" />
+        {nodes.length > 0 && <MiniMap position="top-right" className="!hidden xl:!block" />}
       </ReactFlow>
       {/* Docked at the bottom of the graph pane (above the I/O panel when
           it's open) so the AI bar never covers input/output previews.

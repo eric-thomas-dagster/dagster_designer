@@ -2,7 +2,8 @@ import { memo } from 'react';
 import { Handle, Position, NodeProps } from 'reactflow';
 import { Layers, Database, Users, CheckCircle, X, Wand2, Search, Package, AlertTriangle, Zap, Clock, Play, Radar, Loader2, Eye } from 'lucide-react';
 import { classifyStatus } from '@/lib/status';
-import { openRunResult } from '@/lib/runResult';
+import { useIsRunning } from '@/lib/runningAssets';
+import { useProjectStore } from '@/hooks/useProject';
 
 // Icon mapping for component icons
 const componentIconMap: Record<string, any> = {
@@ -133,6 +134,7 @@ export const AssetNode = memo(({ data, selected, id }: NodeProps) => {
     }
   }
   const isIncomplete = incompleteFields.length > 0;
+  const running = useIsRunning(useProjectStore((s) => s.currentProject?.id), data.asset_key || data.label || id);
 
   // Detect if we're in pipeline builder mode (vertical layout with delete button)
   const isPipelineBuilder = !!data.onDelete;
@@ -146,18 +148,6 @@ export const AssetNode = memo(({ data, selected, id }: NodeProps) => {
   const outputType = data.io_output_type;
   const inputType = data.io_input_type;
   const inputRequired = data.io_input_required;
-
-  // Debug logging
-  if (data.asset_key === 'synth_synth') {
-    console.log('[AssetNode] synth_synth data:', {
-      io_output_type: data.io_output_type,
-      io_input_type: data.io_input_type,
-      io_input_required: data.io_input_required,
-      outputType,
-      inputType,
-      inputRequired
-    });
-  }
 
   // Truncate description to 60 characters for display
   const truncatedDescription = hasDescription
@@ -257,12 +247,12 @@ export const AssetNode = memo(({ data, selected, id }: NodeProps) => {
                 e.stopPropagation();
                 data.onRunToHere(data.asset_key || data.label);
               }}
-              disabled={data.isRunningToHere}
+              disabled={running}
               className="flex-shrink-0 opacity-0 group-hover/header:opacity-100 focus:opacity-100 data-[running=true]:opacity-100 w-5 h-5 rounded flex items-center justify-center bg-white/20 hover:bg-white/30 disabled:cursor-wait transition-opacity"
-              data-running={data.isRunningToHere ? 'true' : 'false'}
+              data-running={running ? 'true' : 'false'}
               title="Run this step and every step before it, then show what it made"
             >
-              {data.isRunningToHere ? (
+              {running ? (
                 <Loader2 className="w-3 h-3 text-white animate-spin" />
               ) : (
                 <Play className="w-3 h-3 text-white fill-white" />
@@ -291,27 +281,11 @@ export const AssetNode = memo(({ data, selected, id }: NodeProps) => {
           </div>
         )}
 
-        {/* "See the result" once this asset's last run succeeded: its rows, row count and any file it wrote. */}
-        {!isPipelineBuilder && classifyStatus(data.last_run_status) === 'success' && (
-          <button
-            type="button"
-            onClick={(e) => {
-              e.stopPropagation();
-              openRunResult([data.asset_key || data.label]);
-            }}
-            className="nodrag w-full inline-flex items-center justify-center gap-1 px-1.5 py-0.5 rounded text-[10px] font-medium text-emerald-700 bg-emerald-50 border border-emerald-200 hover:bg-emerald-100"
-            title="See what this step made"
-          >
-            <Eye className="w-2.5 h-2.5" />
-            See the result
-          </button>
-        )}
-
         {/* Not run yet: one click runs it (plus only the upstream that has no result yet) and opens what it made. */}
-        {!isPipelineBuilder && data.onRunForResult && classifyStatus(data.last_run_status) !== 'success' && (
+        {!isPipelineBuilder && data.onRunForResult && (running || classifyStatus(data.last_run_status) !== 'success') && (
           <button
             type="button"
-            disabled={!!data.isRunningForResult}
+            disabled={running}
             onClick={(e) => {
               e.stopPropagation();
               data.onRunForResult(data.asset_key || data.label);
@@ -320,7 +294,7 @@ export const AssetNode = memo(({ data, selected, id }: NodeProps) => {
             title="Run this step (and any step before it that hasn't run yet), then show what it made"
           >
             <Eye className="w-2.5 h-2.5" />
-            {data.isRunningForResult ? 'Running…' : 'Run to see the result'}
+            {running ? 'Running…' : 'Run to see the result'}
           </button>
         )}
 

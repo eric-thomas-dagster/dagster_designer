@@ -49,6 +49,33 @@ _dependency_locks: Dict[str, asyncio.Lock] = {}
 _project_json_cache: dict[str, tuple[float, dict]] = {}
 
 
+def _delete_folder(folder: Path) -> None:
+    """Delete a folder and everything in it. git marks its object files read-only, and Windows refuses to delete those, so
+    clear the flag and try again; a file a just-stopped process still holds gets a few seconds to be let go."""
+    import shutil
+    import stat
+    import time
+
+    def retry(func, path, exc):
+        if isinstance(exc, FileNotFoundError):
+            return
+        if not isinstance(exc, PermissionError):
+            raise exc
+        os.chmod(path, stat.S_IWRITE | stat.S_IREAD | stat.S_IEXEC)
+        for wait in (0, 0.5, 1, 2):
+            time.sleep(wait)
+            try:
+                return func(path)
+            except PermissionError as e:
+                exc = e
+        raise exc
+
+    if sys.version_info >= (3, 12):
+        shutil.rmtree(folder, onexc=retry)
+    else:
+        shutil.rmtree(folder, onerror=lambda func, path, info: retry(func, path, info[1]))
+
+
 # Type prefix of components from Eric's component library.
 LIBRARY_COMPONENT_PREFIX = "dagster_community_components."
 
@@ -1053,7 +1080,7 @@ class ProjectService:
                 local_runs_worker.stop_for(project_dir / ".designer_dagster_home")
                 from . import warm_defs
                 warm_defs.stop(project_dir)
-                shutil.rmtree(project_dir)
+                _delete_folder(project_dir)
                 print(f"✅ Project directory deleted")
 
         from . import preview_store
@@ -1094,7 +1121,7 @@ class ProjectService:
 
             if action == "delete":
                 if project_dir.exists():
-                    shutil.rmtree(project_dir)
+                    _delete_folder(project_dir)
                 if project_file.exists():
                     project_file.unlink()
                 deleted += 1
@@ -1115,7 +1142,7 @@ class ProjectService:
                 # over to the new location.
                 stale_venv = project_dir / ".venv"
                 if stale_venv.exists():
-                    shutil.rmtree(stale_venv)
+                    _delete_folder(stale_venv)
                 shutil.move(str(project_dir), str(dest_dir))
             if project_file.exists():
                 shutil.move(str(project_file), str(dest_file))

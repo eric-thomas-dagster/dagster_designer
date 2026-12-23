@@ -1,0 +1,21 @@
+"""A file step added by the AI bar or a wizard fails on a missing file, unless it was asked to carry on without one."""
+from app.api.templates_registry import merge_plan_attributes
+
+PROPS = {"file_path": {"type": "string"}, "on_missing_file": {"type": "string", "enum": ["empty", "fail"], "default": "empty"}}
+
+
+def _merge(attrs, props=PROPS):
+    return merge_plan_attributes("dataframe_from_csv", attrs, set(props) or None, props)[0]
+
+
+def test_file_steps_fail_on_a_missing_file():
+    assert _merge({"file_path": "x.csv"}) == {"file_path": "x.csv", "on_missing_file": "fail"}
+
+
+def test_an_explicit_choice_is_kept():
+    assert _merge({"file_path": "x.csv", "on_missing_file": "empty"})["on_missing_file"] == "empty"
+
+
+def test_steps_without_the_setting_are_untouched():
+    assert _merge({"file_path": "x.csv"}, {"file_path": {"type": "string"}}) == {"file_path": "x.csv"}
+    assert _merge({"file_path": "x.csv"}, {}) == {"file_path": "x.csv"}
