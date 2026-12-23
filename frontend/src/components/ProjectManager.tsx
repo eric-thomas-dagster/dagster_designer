@@ -51,6 +51,8 @@ export function ProjectManager() {
     createSampleProject,
     importProject,
     saveProject,
+    isLoading: projectsLoading,
+    error: projectsError,
   } = useProjectStore();
 
   const [showNewDialog, setShowNewDialog] = useState(false);
@@ -121,6 +123,12 @@ export function ProjectManager() {
   useEffect(() => {
     loadProjects();
   }, [loadProjects]);
+
+  // Refresh the list each time Open Project opens: the first load can happen before the backend is up (the desktop app
+  // shows its window first), and that left the dialog saying "No projects yet" to someone with dozens of projects.
+  useEffect(() => {
+    if (showProjectsDialog) loadProjects();
+  }, [showProjectsDialog, loadProjects]);
 
   // On the desktop app the backend starts asynchronously -- the window
   // appears before uv/Python is ready, so the initial loadProjects() above
@@ -1298,7 +1306,22 @@ export function ProjectManager() {
             )}
 
             <div className="space-y-2 max-h-96 overflow-y-auto">
-              {projects.length === 0 && (
+              {projects.length === 0 && projectsLoading && (
+                <p className="text-center text-gray-500 py-8">Loading your projects…</p>
+              )}
+              {projects.length === 0 && !projectsLoading && projectsError && (
+                <div className="text-center py-8">
+                  <p className="text-gray-700">Couldn't load your projects yet.</p>
+                  <p className="mt-1 text-xs text-gray-500">Designer may still be starting up.</p>
+                  <button
+                    onClick={() => loadProjects()}
+                    className="mt-3 px-4 py-2 text-sm font-medium border border-gray-300 rounded-md hover:bg-gray-50"
+                  >
+                    Try again
+                  </button>
+                </div>
+              )}
+              {projects.length === 0 && !projectsLoading && !projectsError && (
                 <div className="text-center py-8">
                   <p className="text-gray-500">No projects yet</p>
                   <button

@@ -6,6 +6,8 @@ import {
   Users, Megaphone, LifeBuoy, Wallet, Share2, Briefcase, Radio, Activity, Shield,
 } from 'lucide-react';
 import { useProjectStore } from '@/hooks/useProject';
+import { useSimpleMode } from '@/hooks/useSimpleMode';
+import { rememberDisplayName } from '@/lib/componentDisplayNames';
 import { notify } from './Notifications';
 import { API_BASE, designerLocApi, authoredApi, projectsApi, ingestionAssistantApi, SANDBOX_LOCATION_NAME } from '@/services/api';
 import type { IngestionPrefill } from '../lib/ingestionWizardFlow';
@@ -154,6 +156,10 @@ export function searchScore(c: ManifestComponent, q: string): number {
 }
 
 export function AddDataDialog({ open, onOpenChange, onSourcePicked, onCloudSourcePicked, initialQuery }: AddDataDialogProps) {
+  // The install-mode footer is a power-user choice: shown only with advanced features on (always outside Simple mode).
+  const { advanced } = useSimpleMode();
+  // The picked card's name, handed to the setup form so its title matches what the person clicked.
+  const pickedNameRef = useRef<string | null>(null);
   const [query, setQuery] = useState('');
   useEffect(() => {
     if (open && initialQuery !== undefined) setQuery(initialQuery);
@@ -267,6 +273,7 @@ export function AddDataDialog({ open, onOpenChange, onSourcePicked, onCloudSourc
       }
       const prefill = prefillRef.current;
       prefillRef.current = null;
+      rememberDisplayName(data.component_type, pickedNameRef.current);
       onSourcePicked(data.component_type, prefill ?? undefined);
       onOpenChange(false);
     },
@@ -436,7 +443,7 @@ export function AddDataDialog({ open, onOpenChange, onSourcePicked, onCloudSourc
                         <button
                           key={comp.id}
                           disabled={install.isPending}
-                          onClick={() => install.mutate(comp.id)}
+                          onClick={() => { pickedNameRef.current = comp.name; install.mutate(comp.id); }}
                           className="text-left p-3 border border-gray-200 rounded-lg hover:border-blue-300 hover:shadow-sm bg-white flex items-start gap-3 disabled:opacity-60 disabled:cursor-progress group"
                         >
                           <div className="w-8 h-8 rounded bg-blue-50 border border-blue-100 flex items-center justify-center flex-shrink-0">
@@ -480,9 +487,9 @@ export function AddDataDialog({ open, onOpenChange, onSourcePicked, onCloudSourc
               projects -- they route installs through the sandbox entirely
               (see onCloudSourcePicked above), which doesn't go through
               install-via-cli at all. */}
-          {!isCloud && currentProject && (
+          {!isCloud && currentProject && advanced && (
             <div className="px-6 py-2.5 border-t border-gray-100 flex items-center justify-between gap-3 bg-gray-50">
-              <label className="text-xs text-gray-500 flex-shrink-0">Install components as</label>
+              <label className="text-xs text-gray-500 flex-shrink-0" title="Advanced. Leave as is unless you want to edit a step's code yourself.">How steps are added to the project</label>
               <select
                 value={currentProject.component_install_mode || 'as_package'}
                 onChange={async (e) => {
@@ -491,9 +498,9 @@ export function AddDataDialog({ open, onOpenChange, onSourcePicked, onCloudSourc
                 }}
                 className="text-xs px-2 py-1 border border-gray-300 rounded bg-white"
               >
-                <option value="as_package">Package reference (fast, not vendored)</option>
-                <option value="vendored_latest">Vendored source, always latest</option>
-                <option value="vendored_pinned">Vendored source, pinned once installed</option>
+                <option value="as_package">Use the library (fastest, recommended)</option>
+                <option value="vendored_latest">Copy the code in, keep it up to date</option>
+                <option value="vendored_pinned">Copy the code in, never change it</option>
               </select>
             </div>
           )}

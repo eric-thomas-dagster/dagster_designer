@@ -3,6 +3,8 @@ import yaml from 'js-yaml';
 import { AlertTriangle, Check, Sparkles } from 'lucide-react';
 import { useComponent } from '@/hooks/useComponentRegistry';
 import { useProjectStore } from '@/hooks/useProject';
+import { useSimpleMode } from '@/hooks/useSimpleMode';
+import { assetNameFromPath, displayNameFor } from '@/lib/componentDisplayNames';
 import type { ComponentInstance } from '@/types';
 import { CreateEnvVarForm, EnvVarPicker, useProjectEnvVars } from './ingestion-wizard/EnvVarPicker';
 import { FieldShell, SchemaField } from './ingestion-wizard/SchemaField';
@@ -43,14 +45,19 @@ export function IngestionWizard({ componentType, onClose, onSave, onUseFullForm,
   const groups = useMemo(() => groupFields(schema), [schema]);
   const sourceName = componentType.slice(componentType.lastIndexOf('.') + 1).replace(/Component$/, '').replace(/([a-z0-9])([A-Z])/g, '$1_$2').toLowerCase();
 
+  const { advanced } = useSimpleMode();
   const hasDestination = !!props.destination;
-  const hasPartitions = !!props.partition_type;
+  // Partitions are a power-user idea; in Simple mode the step is skipped (no partitions) unless Advanced is on.
+  const hasPartitions = !!props.partition_type && advanced;
   const steps: StepId[] = ['connect', ...(hasDestination ? ['destination' as const] : []), ...(hasPartitions ? ['partitions' as const] : []), 'review'];
 
   const [stepIndex, setStepIndex] = useState(0);
   const [saving, setSaving] = useState(false);
+  // The name the person picked this source by ("CSV File"), when Add data recorded one.
+  const pickedName = displayNameFor(componentType);
+  const friendlyDefault = pickedName ? sanitizeAssetName(pickedName.toLowerCase().replace(/[^a-z0-9]+/g, '_')) : '';
   const [state, setState] = useState<WizardState>(() => ({
-    assetName: defaultAssetName(componentType),
+    assetName: friendlyDefault || defaultAssetName(componentType),
     values: {},
     destination: { kind: '', credentialMode: 'env', envName: '', fieldValues: {}, datasetName: '', bucketUrl: '', athenaQueryResultBucket: '', persistOnly: false },
     partitions: NO_PARTITIONS,
@@ -59,7 +66,13 @@ export function IngestionWizard({ componentType, onClose, onSave, onUseFullForm,
   const [showAdvanced, setShowAdvanced] = useState(false);
   const [showYaml, setShowYaml] = useState(false);
 
-  const setValue = (name: string, value: unknown) => setState((s) => ({ ...s, values: { ...s.values, [name]: value } }));
+  // Picking a file names the data after it ("sales.csv" -> "sales") while the name is still the generated default.
+  const setValue = (name: string, value: unknown) =>
+    setState((s) => {
+      const fromFile = /(^|_)(file_)?path$/.test(name) ? assetNameFromPath(value) : '';
+      const untouched = s.assetName === defaultAssetName(componentType) || s.assetName === friendlyDefault;
+      return { ...s, values: { ...s.values, [name]: value }, ...(fromFile && untouched ? { assetName: fromFile } : {}) };
+    });
   const setDest = (patch: Partial<WizardState['destination']>) => setState((s) => ({ ...s, destination: { ...s.destination, ...patch } }));
 
   // Credentials the source needs start on the recommended choice, a variable with a suggested name.
@@ -369,7 +382,7 @@ export function IngestionWizard({ componentType, onClose, onSave, onUseFullForm,
 
   return (
     <WizardShell
-      title={`Add ${loaded?.name?.replace(/Component$/, '').replace(/([a-z0-9])([A-Z])/g, '$1 $2') ?? 'ingestion'}`}
+      title={`Add ${pickedName ?? loaded?.name?.replace(/Component$/, '').replace(/([a-z0-9])([A-Z])/g, '$1 $2') ?? 'ingestion'}`}
       description={typeof loaded?.description === 'string' && loaded.description !== 'None' ? loaded.description.split('\n')[0] : 'Set up where the data comes from and where it goes.'}
       steps={steps.map((id) => STEP_LABEL[id])}
       stepIndex={stepIndex}
