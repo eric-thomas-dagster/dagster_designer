@@ -74,7 +74,7 @@ export function VideoMetadataConfigStep({
 
       await loadProject(currentProject.id);
       try {
-        await projectsApi.regenerateAssets(currentProject.id, true);
+        await projectsApi.regenerateAssets(currentProject.id);
       } catch (e) {
         console.error('[VideoMetadataConfigStep] Failed to regenerate lineage:', e);
       }

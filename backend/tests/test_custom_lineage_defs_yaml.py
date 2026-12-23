@@ -501,3 +501,27 @@ def test_empty_rule_with_no_attributes_is_skipped(service, tmp_path):
     service._write_post_processing_defs_yaml(project)
 
     assert not (defs_dir / "defs.yaml").exists()
+
+
+def test_drawn_lineage_keeps_the_assets_own_inputs(service, tmp_path):
+    """post_processing replaces deps, so an entry with only the drawn source dropped the asset's real input and
+    Dagster refused to load the project ("Attempted to remove argument-backed dependency")."""
+    from app.models.graph import GraphEdge
+
+    project, defs_dir = _make_project(
+        tmp_path,
+        custom_lineage=[CustomLineageEdge(source="sales_raw", target="sales_summary")],
+        known_asset_keys={"sales_raw", "sales_clean", "sales_summary"},
+    )
+    project.graph.edges = [
+        GraphEdge(id="e1", source="sales_raw", target="sales_clean"),
+        GraphEdge(id="e2", source="sales_clean", target="sales_summary"),
+        # A drawn edge from an earlier write shows up in the graph too; it must not count as an own input.
+        GraphEdge(id="e3", source="sales_raw", target="sales_summary", is_custom=True),
+    ]
+    service._write_post_processing_defs_yaml(project)
+
+    content = yaml.safe_load((defs_dir / "defs.yaml").read_text(encoding="utf-8"))
+    assert content["post_processing"]["assets"] == [
+        {"target": "key:sales_summary", "attributes": {"deps": ["sales_clean", "sales_raw"]}}
+    ]

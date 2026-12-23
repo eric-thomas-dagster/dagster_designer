@@ -107,7 +107,7 @@ export function AudioDiarizedConfigStep({
 
       await loadProject(currentProject.id);
       try {
-        await projectsApi.regenerateAssets(currentProject.id, true);
+        await projectsApi.regenerateAssets(currentProject.id);
       } catch (e) {
         console.error('[AudioDiarizedConfigStep] Failed to regenerate lineage:', e);
       }

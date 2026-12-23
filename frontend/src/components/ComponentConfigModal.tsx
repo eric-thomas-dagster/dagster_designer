@@ -1001,7 +1001,7 @@ export function ComponentConfigModal({
         // Automatically regenerate lineage so the new asset appears immediately
         try {
           const { projectsApi } = await import('@/services/api');
-          await projectsApi.regenerateAssets(currentProject.id, true);
+          await projectsApi.regenerateAssets(currentProject.id);
           dbg('[ComponentConfigModal] Lineage regenerated successfully');
         } catch (error) {
           console.error('[ComponentConfigModal] Failed to regenerate lineage:', error);

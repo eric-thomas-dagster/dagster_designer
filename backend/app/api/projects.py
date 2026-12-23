@@ -2521,7 +2521,7 @@ def _upstream_field_for(project_dir, component, n_keys: int):
 
 
 @router.post("/{project_id}/regenerate-assets", response_model=Project)
-async def regenerate_assets(project_id: str, recalculate_layout: bool = True):
+async def regenerate_assets(project_id: str, recalculate_layout: bool = False):
     """Regenerate assets for a project by running dg list defs.
 
     This introspects the Dagster components and updates the project graph
@@ -2529,7 +2529,7 @@ async def regenerate_assets(project_id: str, recalculate_layout: bool = True):
 
     Args:
         project_id: The project ID
-        recalculate_layout: If True, recalculates all node positions instead of preserving existing ones (default: True for proper left-to-right layout)
+        recalculate_layout: If True, recalculates all node positions instead of preserving existing ones. Default False: the canvas lays boxes out itself and keeps the user's arrangement; new boxes are placed there.
     """
     import sys
     print(f"\n[regenerate_assets] ====== START ======", flush=True)
@@ -3611,8 +3611,12 @@ async def add_custom_lineage(project_id: str, request: CustomLineageRequest):
                     if existing_str:
                         existing_keys = [k.strip() for k in existing_str.split(",")]
 
-                # Add the new source key if not already present
-                if request.source not in existing_keys:
+                # Add the new source key if not already present -- but only into a field the component's schema
+                # accepts. A polars_pipeline (and most library components) has no `upstream_asset_keys`; writing it
+                # made Dagster refuse to load the whole project. Those get the lineage from the post_processing block
+                # written below, which works for any component.
+                field = _upstream_field_for(project_service._get_project_dir(project), target_component, len(existing_keys) + 1)
+                if request.source not in existing_keys and field == "upstream_asset_keys":
                     existing_keys.append(request.source)
                     # Update the component's attributes
                     if not target_component.attributes:
@@ -3620,6 +3624,8 @@ async def add_custom_lineage(project_id: str, request: CustomLineageRequest):
                     target_component.attributes["upstream_asset_keys"] = ", ".join(existing_keys)
                     updated_components = project.components
                     print(f"[Custom Lineage] Updated upstream_asset_keys for '{target_component.label}': {existing_keys}", flush=True)
+                elif field != "upstream_asset_keys":
+                    print(f"[Custom Lineage] '{target_component.label}' has no upstream field to write; post_processing carries the lineage", flush=True)
 
             # Update project with both lineage and possibly updated components
             update_data = ProjectUpdate(custom_lineage=updated_lineage)
@@ -3654,7 +3660,7 @@ async def add_custom_lineage(project_id: str, request: CustomLineageRequest):
 
                     if yaml_path:
                         import yaml
-                        with open(yaml_path, 'r') as f:
+                        with open(yaml_path, 'r', encoding='utf-8') as f:
                             yaml_data = yaml.safe_load(f)
 
                         if 'attributes' not in yaml_data:
@@ -3667,12 +3673,15 @@ async def add_custom_lineage(project_id: str, request: CustomLineageRequest):
                             if existing_str:
                                 existing_keys = [k.strip() for k in existing_str.split(",")]
 
-                        # Add new source key if not already present
-                        if request.source not in existing_keys:
+                        # Add new source key if not already present, and only where the schema allows it (see above).
+                        from types import SimpleNamespace
+                        yaml_component = SimpleNamespace(attributes=yaml_data['attributes'], component_type=yaml_data.get('type') or '')
+                        yaml_field = _upstream_field_for(project_dir, yaml_component, len(existing_keys) + 1)
+                        if request.source not in existing_keys and yaml_field == "upstream_asset_keys":
                             existing_keys.append(request.source)
                             yaml_data['attributes']['upstream_asset_keys'] = ", ".join(existing_keys)
 
-                            with open(yaml_path, 'w') as f:
+                            with open(yaml_path, 'w', encoding='utf-8') as f:
                                 yaml.dump(yaml_data, f, default_flow_style=False, sort_keys=False)
 
                             print(f"[Custom Lineage] Updated YAML for '{request.target}' with upstream_asset_keys: {existing_keys}", flush=True)
