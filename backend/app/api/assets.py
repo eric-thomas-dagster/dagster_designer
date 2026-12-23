@@ -1646,7 +1646,7 @@ async def create_sql_source_transformer(project_id: str, request: CreateSqlSourc
 
     asset_introspection_service.clear_cache(project.id)
     try:
-        asset_nodes, asset_edges = await asset_introspection_service.get_assets_for_project_async(project, recalculate_layout=True)
+        asset_nodes, asset_edges = await asset_introspection_service.get_assets_for_project_async(project, recalculate_layout=False)
         transformer_node = next((n for n in asset_nodes if n.id == component_id or n.data.get('asset_key') == component_id), None)
         if transformer_node:
             non_asset_nodes = [n for n in project.graph.nodes if n.node_kind != "asset"]
@@ -2088,7 +2088,7 @@ async def create_transformer_asset(project_id: str, request: CreateTransformerRe
     asset_introspection_service.clear_cache(project.id)
 
     try:
-        asset_nodes, asset_edges = await asset_introspection_service.get_assets_for_project_async(project, recalculate_layout=True)
+        asset_nodes, asset_edges = await asset_introspection_service.get_assets_for_project_async(project, recalculate_layout=False)
 
         # Find the new transformer asset node
         transformer_node = None
@@ -2335,7 +2335,7 @@ async def create_join_asset(project_id: str, request: CreateJoinRequest):
     asset_introspection_service.clear_cache(project.id)
 
     try:
-        asset_nodes, asset_edges = await asset_introspection_service.get_assets_for_project_async(project, recalculate_layout=True)
+        asset_nodes, asset_edges = await asset_introspection_service.get_assets_for_project_async(project, recalculate_layout=False)
 
         join_node = None
         for node in asset_nodes:
@@ -3127,7 +3127,7 @@ async def create_pipeline_asset(project_id: str, request: CreatePipelineRequest)
 
     asset_introspection_service.clear_cache(project.id)
     try:
-        asset_nodes, asset_edges = await asset_introspection_service.get_assets_for_project_async(project, recalculate_layout=True)
+        asset_nodes, asset_edges = await asset_introspection_service.get_assets_for_project_async(project, recalculate_layout=False)
         if any(n.id == component_id or n.data.get('asset_key') == component_id for n in asset_nodes):
             project.graph.nodes = [n for n in project.graph.nodes if n.node_kind != "asset"] + asset_nodes
             project.graph.edges = list({e.id: e for e in asset_edges}.values())

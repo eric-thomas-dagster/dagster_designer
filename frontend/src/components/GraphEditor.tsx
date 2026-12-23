@@ -1,7 +1,7 @@
 import React, { memo, useCallback, useEffect, useRef, useState } from 'react';
 import { useSimpleMode } from '@/hooks/useSimpleMode';
 import { EmptyProjectGuide } from './EmptyProjectGuide';
-import { layoutLeftToRight } from '@/lib/graphLayout';
+import { layoutLeftToRight, placeNewBoxes, nearestClearSpot } from '@/lib/graphLayout';
 import { isManualLayout, markManualLayout } from '@/lib/manualLayout';
 import { ioIncompatibility } from '@/lib/ioCompat';
 import { createPortal } from 'react-dom';
@@ -499,6 +499,8 @@ interface GraphEditorProps {
    *  panel instead of only above the graph pane. That keeps the ribbon
    *  layout stable when the property panel opens on the right. */
   ribbonHost?: HTMLElement | null;
+  /** A palette entry was dropped on the canvas: open its setup, same as clicking it in the palette. */
+  onDropComponent?: (componentType: string) => void;
 }
 
 // O(1) node lookup for edge routing. A WeakMap keyed by the node array builds the index once per array;
@@ -513,7 +515,7 @@ function nodeById<T extends { id: string }>(nodes: T[], id: string): T | undefin
   return idx.get(id);
 }
 
-function GraphEditorInner({ onNodeSelect, onPrimitiveClick, onAddDataSource, onViewModeChange, onOpenAssetDetail, ribbonHost }: GraphEditorProps) {
+function GraphEditorInner({ onNodeSelect, onPrimitiveClick, onAddDataSource, onViewModeChange, onOpenAssetDetail, onDropComponent, ribbonHost }: GraphEditorProps) {
   const { advanced: advancedView } = useSimpleMode();
   const [addDataOpen, setAddDataOpen] = useState(false);
   const [addDataQuery, setAddDataQuery] = useState<string | undefined>(undefined);
@@ -569,7 +571,7 @@ function GraphEditorInner({ onNodeSelect, onPrimitiveClick, onAddDataSource, onV
     setCatalogSortColumn(next.column);
     setCatalogSortDirection(next.direction);
   };
-  const { screenToFlowPosition, getNodes, fitView } = useReactFlow();
+  const { getNodes, fitView } = useReactFlow();
   // Prod / preview toggle for cloud projects. When true, drafts render
   // as "would-be-promoted" instead of "pending" — so leadership can
   // see the graph state that a PR merge would produce, without any
@@ -1194,6 +1196,9 @@ function GraphEditorInner({ onNodeSelect, onPrimitiveClick, onAddDataSource, onV
   // Track if we should auto-arrange groups after load
   const shouldAutoArrange = useRef(false);
   const lastArrangeKey = useRef<string | null>(null);
+  /** The project whose boxes are on screen, so a reload of the same project keeps their positions. */
+  const lastLoadedProjectId = useRef<string | null>(null);
+  const fitAfterLoad = useRef(false);
   // Set right before this component's own save effect calls updateGraph(),
   // and consumed here. Without this, ANY updateGraph() call -- even one
   // that only wrote freshly-measured node dimensions, not a real content
@@ -1280,7 +1285,11 @@ function GraphEditorInner({ onNodeSelect, onPrimitiveClick, onAddDataSource, onV
       // Lay the canvas out left to right whenever a project opens or its set of assets changes, unless the user has
       // dragged boxes into place in it. Keyed on the asset ids so the auto-save round trip (which re-fires this
       // effect with the same assets) doesn't re-arrange again and again.
-      const arrangeKey = `${currentProject.id}|${assetNodes.map((n: GraphNode) => n.id).sort().join(',')}`;
+      // Lineage is part of the key: adding or removing a connection changes what belongs left of what.
+      const edgeKey = (currentProject.graph.edges || []).map((e: GraphEdge) => `${e.source}>${e.target}`)
+        .concat(((currentProject.custom_lineage || []) as { source: string; target: string }[]).map((cl) => `${cl.source.replace(/\//g, '_')}>${cl.target.replace(/\//g, '_')}`))
+        .sort().join(',');
+      const arrangeKey = `${currentProject.id}|${assetNodes.map((n: GraphNode) => n.id).sort().join(',')}|${edgeKey}`;
       if (!willBeGrouped && assetNodes.length > 0 && !isManualLayout(currentProject.id) && lastArrangeKey.current !== arrangeKey) {
         lastArrangeKey.current = arrangeKey;
         shouldAutoArrange.current = true;
@@ -1472,6 +1481,39 @@ function GraphEditorInner({ onNodeSelect, onPrimitiveClick, onAddDataSource, onV
         })));
       }
 
+      // Same project as on screen: boxes already there stay where they are. The server recomputes every position on
+      // most refreshes (adding a connection, adding an asset), which made boxes jump and threw away a hand-made
+      // arrangement. New boxes go next to their upstream instead of wherever the server's naive layers put them.
+      // Automatic layout, when it is on and something structural changed, still re-arranges everything just after.
+      if (lastLoadedProjectId.current === currentProject.id) {
+        const onScreen = new Map(
+          getNodes().filter((n) => !String(n.id).startsWith('__group__::')).map((n) => [n.id, n] as const),
+        );
+        if (onScreen.size > 0) {
+          const fresh = flowNodes.filter((n) => !onScreen.has(n.id));
+          for (const n of flowNodes) {
+            const prev = onScreen.get(n.id);
+            if (prev) n.position = prev.position;
+          }
+          if (fresh.length > 0) {
+            const placed = placeNewBoxes(
+              Array.from(onScreen.values())
+                .filter((n) => flowNodeById.has(n.id))
+                .map((n) => ({ id: n.id, x: n.position.x, y: n.position.y, width: n.width ?? undefined, height: n.height ?? undefined })),
+              fresh.map((n) => ({ id: n.id })),
+              flowEdges.map((e) => ({ source: e.source, target: e.target })),
+            );
+            for (const n of fresh) {
+              const p = placed.get(n.id);
+              if (p) n.position = p;
+            }
+            // A new box can land outside the visible area; bring everything into view once it is drawn.
+            fitAfterLoad.current = true;
+          }
+        }
+      }
+      lastLoadedProjectId.current = currentProject.id;
+
       setNodes(flowNodes);
       setEdges(flowEdges);
     }
@@ -1480,6 +1522,11 @@ function GraphEditorInner({ onNodeSelect, onPrimitiveClick, onAddDataSource, onV
     const timer = setTimeout(() => {
       dbg('[GraphEditor] Initial load complete');
       isInitialLoad.current = false;
+
+      if (fitAfterLoad.current && !shouldAutoArrange.current) {
+        fitAfterLoad.current = false;
+        requestAnimationFrame(() => requestAnimationFrame(() => fitView({ padding: 0.15, duration: 300, maxZoom: 1 })));
+      }
 
       // Auto-arrange groups if flag is set (e.g., after regeneration)
       if (shouldAutoArrange.current) {
@@ -1499,6 +1546,25 @@ function GraphEditorInner({ onNodeSelect, onPrimitiveClick, onAddDataSource, onV
 
   // Left-to-right layout with each group kept together -- see lib/graphLayout.ts. Used by the Arrange button and,
   // on load, for any project whose boxes the user hasn't dragged into place themselves.
+  // A box dropped on top of another slides to the nearest clear spot, so a drag can't leave boxes stacked unreadably.
+  const dragStartPos = useRef<{ x: number; y: number } | null>(null);
+  const onNodeDragStart = useCallback((_e: unknown, node: Node) => {
+    dragStartPos.current = { ...node.position };
+  }, []);
+  const onNodeDragStop = useCallback((_e: unknown, node: Node) => {
+    // ReactFlow reports a plain click on a box as a drag that ended where it began. Only a real move means the user
+    // is arranging boxes by hand (which turns automatic layout off for the project).
+    const start = dragStartPos.current;
+    dragStartPos.current = null;
+    if (start && Math.abs(start.x - node.position.x) < 2 && Math.abs(start.y - node.position.y) < 2) return;
+    markManualLayout(currentProject?.id, true);
+    if (String(node.id).startsWith('__group__::')) return;
+    const box = (n: Node) => ({ id: n.id, x: n.position.x, y: n.position.y, width: n.width ?? undefined, height: n.height ?? undefined });
+    const others = getNodes().filter((n) => n.id !== node.id && !String(n.id).startsWith('__group__::') && !n.hidden);
+    const spot = nearestClearSpot(box(node), others.map(box));
+    if (spot) setNodes((nds) => nds.map((n) => (n.id === node.id ? { ...n, position: spot } : n)));
+  }, [currentProject?.id, getNodes, setNodes]);
+
   const arrangeGroups = useCallback(() => {
     const currentNodes = getNodes().filter((n) => n.data?.node_kind === 'asset');
     if (currentNodes.length === 0) return;
@@ -1960,7 +2026,7 @@ function GraphEditorInner({ onNodeSelect, onPrimitiveClick, onAddDataSource, onV
           dbg('[GraphEditor] Custom lineage saved, triggering background regeneration with layout recalculation');
 
           // Trigger asset regeneration in background to confirm and recalculate layout
-          const response = await fetch(`${API_BASE}/projects/${currentProject.id}/regenerate-assets?recalculate_layout=true`, {
+          const response = await fetch(`${API_BASE}/projects/${currentProject.id}/regenerate-assets`, {
             method: 'POST',
           });
 
@@ -2055,7 +2121,9 @@ function GraphEditorInner({ onNodeSelect, onPrimitiveClick, onAddDataSource, onV
             };
           });
 
-          setNodes(flowNodes);
+          // Nodes are rebuilt by the load effect from setCurrentProject below, which keeps every box where it is on
+          // screen; setting them here from the server's positions first made the boxes jump.
+          void flowNodes;
           setEdges(flowEdges);
 
           // Update the project state with the regenerated project (including custom_lineage)
@@ -2073,10 +2141,27 @@ function GraphEditorInner({ onNodeSelect, onPrimitiveClick, onAddDataSource, onV
             return;
           }
 
+          // Say which kind of connection this became: the target takes the source's data as its input (its schema has
+          // an upstream field), or it reads its own data and now just runs after the source.
+          const targetComp = (updatedProject.components || []).find((c: any) => c.id === targetAssetKey || c.label === targetAssetKey);
+          const ups = String(targetComp?.attributes?.upstream_asset_keys ?? targetComp?.attributes?.upstream_asset_key ?? '');
+          const takesData = ups.split(',').map((k: string) => k.trim()).includes(String(sourceAssetKey));
+          notify.success(
+            takesData
+              ? `${targetAssetKey} now reads ${sourceAssetKey}'s data as its input.`
+              : `${targetAssetKey} now runs after ${sourceAssetKey}. Order only: it gets its data elsewhere, so it doesn't take ${sourceAssetKey}'s output as input.`,
+          );
+
           dbg('[GraphEditor] Custom lineage applied successfully');
         } catch (error) {
           console.error('[GraphEditor] Failed to add custom lineage:', error);
-          notify.error('Failed to add custom lineage. See console for details.');
+          // Undo it: the connection may already be saved (and written into the project) even though the reload
+          // failed, which left a broken project with the line still drawn.
+          try { await projectsApi.removeCustomLineage(projectBeforeConnect.id, sourceAssetKey, targetAssetKey); } catch { /* not saved */ }
+          setNodes(nodesBeforeConnect);
+          setEdges(edgesBeforeConnect);
+          setCurrentProject(projectBeforeConnect);
+          notify.problem(error, { title: `Couldn't connect ${sourceAssetKey} to ${targetAssetKey}, so it was undone` });
         }
         return;
       }
@@ -2254,71 +2339,21 @@ function GraphEditorInner({ onNodeSelect, onPrimitiveClick, onAddDataSource, onV
     event.dataTransfer.dropEffect = 'move';
   }, []);
 
+  // Dropping a palette entry on the canvas does what clicking it does: opens the component's setup, which adds it
+  // to the project. It used to draw a box that was never saved, then a refresh made it vanish.
   const onDrop = useCallback(
     (event: React.DragEvent) => {
-      dbg('[GraphEditor] Drop event triggered');
       event.preventDefault();
-
       const componentData = event.dataTransfer.getData('application/reactflow');
-      if (!componentData) {
-        dbg('[GraphEditor] No component data found');
-        return;
-      }
-
-      const component = JSON.parse(componentData);
-      dbg('[GraphEditor] Dropping component:', component);
-
-      // Convert screen coordinates to flow coordinates
-      const position = screenToFlowPosition({
-        x: event.clientX,
-        y: event.clientY,
-      });
-      dbg('[GraphEditor] Position:', position);
-
-      const newNode: Node = {
-        id: `${component.type}-${Date.now()}`,
-        type: 'component',
-        position,
-        data: {
-          label: component.name,
-          componentType: component.type, // PropertyPanel expects camelCase
-          component_type: component.type, // Keep for consistency
-          deps: [], // Initialize empty deps array for edge connections
-          attributes: {},
-          icon: component.icon,
-          category: component.category,
-        },
-      };
-
-      dbg('[GraphEditor] Adding new node:', newNode.id);
-      setNodes((nds) => [...nds, newNode]);
-
-      // Trigger layout recalculation after adding a new asset
-      if (currentProject) {
-        dbg('[GraphEditor] Triggering layout recalculation after adding component');
-        fetch(`${API_BASE}/projects/${currentProject.id}/regenerate-assets?recalculate_layout=true`, {
-          method: 'POST',
-        }).then(async (response) => {
-          if (response.ok) {
-            const updatedProject = await response.json();
-            // Update the graph with regenerated layout
-            if (updatedProject.graph && updatedProject.graph.nodes) {
-              const flowNodes: Node[] = updatedProject.graph.nodes.map((node: any) => ({
-                id: node.id,
-                type: node.node_kind === 'asset' ? 'asset' : 'component',
-                position: node.position,
-                data: node.data,
-              }));
-              setNodes(flowNodes);
-              setEdges(updatedProject.graph.edges);
-            }
-          }
-        }).catch((error) => {
-          console.error('[GraphEditor] Failed to recalculate layout:', error);
-        });
+      if (!componentData) return;
+      try {
+        const component = JSON.parse(componentData);
+        if (component?.type) onDropComponent?.(String(component.type));
+      } catch {
+        /* not a palette entry */
       }
     },
-    [setNodes, screenToFlowPosition, currentProject, setEdges]
+    [onDropComponent],
   );
 
   if (!currentProject) {
@@ -3491,7 +3526,8 @@ function GraphEditorInner({ onNodeSelect, onPrimitiveClick, onAddDataSource, onV
         onNodeMouseEnter={(_, node) => setHoveredNodeId(node.id)}
         onNodeMouseLeave={() => setHoveredNodeId(null)}
         // Dragging a box means the user is arranging this project by hand: stop re-arranging it on load.
-        onNodeDragStop={() => markManualLayout(currentProject?.id, true)}
+        onNodeDragStart={onNodeDragStart}
+        onNodeDragStop={onNodeDragStop}
         onPaneClick={onPaneClick}
         onSelectionChange={onSelectionChange}
         onDrop={onDrop}

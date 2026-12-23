@@ -1373,6 +1373,23 @@ class ProjectService:
         for source, target in applicable_edges:
             target_to_attributes.setdefault(target, {}).setdefault("deps", []).append(source)
 
+        # post_processing REPLACES an asset's deps (Dagster merges only metadata and tags), so an entry listing just the
+        # added sources dropped the asset's own inputs -- and Dagster refuses to drop an input the asset's function
+        # reads ("Attempted to remove argument-backed dependency"), which broke loading the whole project. Keep the
+        # asset's own deps (graph edges that aren't drawn lineage) ahead of the added ones.
+        key_of = {node.id: node.data.get("asset_key", node.id) for node in project.graph.nodes}
+        drawn = set(unique_edges)
+        for target, attrs in target_to_attributes.items():
+            if "deps" not in attrs:
+                continue
+            own = []
+            for e in project.graph.edges:
+                src, tgt = key_of.get(e.source, e.source), key_of.get(e.target, e.target)
+                if tgt != target or getattr(e, "is_custom", False) or (src, tgt) in drawn or src in own:
+                    continue
+                own.append(src)
+            attrs["deps"] = own + [d for d in attrs["deps"] if d not in own]
+
         override_count = 0
         for asset_key, overrides in (project.asset_field_overrides or {}).items():
             if not _is_known(asset_key):

@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { layoutLeftToRight, DEFAULT_NODE_W, DEFAULT_NODE_H } from './graphLayout';
+import { layoutLeftToRight, placeNewBoxes, nearestClearSpot, DEFAULT_NODE_W, DEFAULT_NODE_H } from './graphLayout';
 
 // A shop: raw files -> staging -> marts -> reports, across four groups, plus an ungrouped box.
 const nodes = [
@@ -55,5 +55,65 @@ describe('layoutLeftToRight', () => {
 
   it('is deterministic', () => {
     expect(Array.from(layoutLeftToRight(nodes, edges))).toEqual(Array.from(pos));
+  });
+});
+
+describe('placeNewBoxes', () => {
+  const W = 280, H = 120;
+  it('puts a new downstream box right of its upstream, level with it', () => {
+    const pos = placeNewBoxes([{ id: 'a', x: 100, y: 260, width: W, height: H }], [{ id: 'b', width: W, height: H }], [{ source: 'a', target: 'b' }]);
+    expect(pos.get('b')).toEqual({ x: 100 + W + 90, y: 260 });
+  });
+  it('moves down instead of covering a box already there', () => {
+    const pos = placeNewBoxes(
+      [{ id: 'a', x: 0, y: 0, width: W, height: H }, { id: 'c', x: W + 90, y: 0, width: W, height: H }],
+      [{ id: 'b', width: W, height: H }],
+      [{ source: 'a', target: 'b' }],
+    );
+    expect(pos.get('b')!.x).toBe(W + 90);
+    expect(pos.get('b')!.y).toBeGreaterThanOrEqual(H + 30);
+  });
+  it('lines up a chain of new boxes left to right', () => {
+    const pos = placeNewBoxes(
+      [{ id: 'a', x: 0, y: 0, width: W, height: H }],
+      [{ id: 'c', width: W, height: H }, { id: 'b', width: W, height: H }],
+      [{ source: 'a', target: 'b' }, { source: 'b', target: 'c' }],
+    );
+    expect(pos.get('b')!.x).toBeLessThan(pos.get('c')!.x);
+    expect(pos.get('b')!.y).toBe(0);
+    expect(pos.get('c')!.y).toBe(0);
+  });
+  it('puts an unconnected box under everything', () => {
+    const pos = placeNewBoxes([{ id: 'a', x: 50, y: 0, width: W, height: H }], [{ id: 'z' }], []);
+    expect(pos.get('z')).toEqual({ x: 50, y: H + 90 });
+  });
+});
+
+describe('nearestClearSpot', () => {
+  it('leaves a box that covers nothing alone', () => {
+    expect(nearestClearSpot({ id: 'a', x: 0, y: 0 }, [{ id: 'b', x: 1000, y: 0 }])).toBeNull();
+  });
+  it('slides a box dropped on another to a spot that covers nothing', () => {
+    const p = nearestClearSpot({ id: 'a', x: 10, y: 10, width: 280, height: 120 }, [{ id: 'b', x: 0, y: 0, width: 280, height: 120 }]);
+    expect(p).not.toBeNull();
+    const clearY = p!.y >= 120 + 24 || p!.y + 120 + 24 <= 0;
+    const clearX = p!.x >= 280 + 24 || p!.x + 280 + 24 <= 0;
+    expect(clearX || clearY).toBe(true);
+  });
+});
+
+describe('connections that skip a column', () => {
+  it('keep the box they pass clear of the line', () => {
+    const H = 120;
+    const pos = layoutLeftToRight(
+      ['a', 'b', 'c'].map((id) => ({ id, width: 280, height: H })),
+      [{ source: 'a', target: 'b' }, { source: 'b', target: 'c' }, { source: 'a', target: 'c' }],
+    );
+    // The a -> c curve runs between the centres of a and c; b must sit fully above or below that band.
+    const lineY = [pos.get('a')!.y + H / 2, pos.get('c')!.y + H / 2];
+    const lo = Math.min(...lineY), hi = Math.max(...lineY);
+    const b = pos.get('b')!;
+    // ...with room to spare, so the line doesn't graze its header.
+    expect(b.y + H <= lo - 30 || b.y >= hi + 30).toBe(true);
   });
 });

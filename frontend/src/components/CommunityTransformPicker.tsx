@@ -105,7 +105,7 @@ export function CommunityTransformPicker({
       // The install only writes the component's files; the graph's nodes come from Dagster's definitions, so without
       // this the new asset never appears on the lineage until something else happens to regenerate.
       try {
-        await projectsApi.regenerateAssets(projectId, true);
+        await projectsApi.regenerateAssets(projectId);
       } catch (e) {
         notify.error(`Installed, but the graph couldn't refresh: ${e instanceof Error ? e.message : String(e)}`);
       }

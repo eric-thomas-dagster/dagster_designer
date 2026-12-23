@@ -172,7 +172,7 @@ export function ClassifierConfigStep({
 
       await loadProject(currentProject.id);
       try {
-        await projectsApi.regenerateAssets(currentProject.id, true);
+        await projectsApi.regenerateAssets(currentProject.id);
       } catch (e) {
         console.error('[ClassifierConfigStep] Failed to regenerate lineage:', e);
       }

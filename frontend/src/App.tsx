@@ -2245,6 +2245,7 @@ function App() {
                 onAddDataSource={setIngestionWizardType}
                 onViewModeChange={setAssetsViewMode}
                 onOpenAssetDetail={setDetailNodeId}
+                onDropComponent={handleAddComponentType}
                 ribbonHost={assetsRibbonHost}
                 onPrimitiveClick={async (category, name) => {
                   // For asset checks — many are dbt-derived and don't live in

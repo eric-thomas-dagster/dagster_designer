@@ -601,7 +601,7 @@ export function ProjectManager() {
 
     try {
       // Regenerate with layout recalculation to keep the graph beautiful
-      await projectsApi.regenerateAssets(currentProject.id, true);
+      await projectsApi.regenerateAssets(currentProject.id);
 
       // Update status to success immediately after API call completes
       useProjectStore.setState({ assetGenerationStatus: 'success', assetGenerationError: null });

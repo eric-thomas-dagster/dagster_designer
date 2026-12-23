@@ -88,7 +88,7 @@ export function AudioTranscriberConfigStep({
 
       await loadProject(currentProject.id);
       try {
-        await projectsApi.regenerateAssets(currentProject.id, true);
+        await projectsApi.regenerateAssets(currentProject.id);
       } catch (e) {
         console.error('[AudioTranscriberConfigStep] Failed to regenerate lineage:', e);
       }

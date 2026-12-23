@@ -89,7 +89,7 @@ export function RagQueryConfigStep({
       if (!res.ok) throw new Error(body.detail || 'Failed to configure component');
       await loadProject(currentProject.id);
       try {
-        await projectsApi.regenerateAssets(currentProject.id, true);
+        await projectsApi.regenerateAssets(currentProject.id);
       } catch (e) {
         console.error('[RagQueryConfigStep] Failed to regenerate lineage:', e);
       }
