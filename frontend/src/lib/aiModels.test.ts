@@ -29,6 +29,10 @@ describe('availableModels', () => {
 
 describe('localModelOption', () => {
   it('is absent without a local server', () => expect(localModelOption(none)).toBeNull());
+  it('is called by its own name when it is Mistral or NVIDIA', () => {
+    const at = (local_base_url: string) => localModelOption({ ...none, local_available: true, local_model: 'm', local_base_url })?.label;
+    expect([at('https://api.mistral.ai/v1'), at('https://integrate.api.nvidia.com/v1'), at('http://localhost:11434/v1')]).toEqual(['Mistral: m', 'NVIDIA: m', 'Local: m']);
+  });
   it('uses the settings default when no model is named', () => {
     expect(localModelOption({ ...none, local_available: true })).toEqual({ value: 'local:', label: 'Local model (set a default in Settings)' });
   });

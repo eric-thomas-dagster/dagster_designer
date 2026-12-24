@@ -152,3 +152,12 @@ def test_a_connection_that_doesnt_say_its_name_uses_its_components_own(monkeypat
     p = SimpleNamespace(components=[mine, post])
     asyncio.run(connections.learn_default_keys(p))
     assert [(c["connection"], c["used_by"]) for c in connections.in_project(p)] == [("slack_resource", ["post"])]
+
+
+@pytest.mark.parametrize("kind, key, host, first", [("mistral_models", "MISTRAL_API_KEY", "api.mistral.ai", "mistral/m1"),
+                                                    ("nvidia_models", "NVIDIA_NIM_API_KEY", "integrate.api.nvidia.com", "nvidia_nim/m1")])
+def test_mistral_and_nvidia_models_are_named_the_way_steps_need_them(project, monkeypatch, tmp_path, kind, key, host, first):
+    (tmp_path / ".env").write_text(f"{key}=k1\n", encoding="utf-8")
+    seen = answers(monkeypatch, lambda r: {"data": [{"id": "m1"}]})
+    assert first in json.dumps(look(project, kind))
+    assert seen[0].url.host == host and seen[0].headers["authorization"] == "Bearer k1"

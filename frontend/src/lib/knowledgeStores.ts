@@ -36,8 +36,11 @@ export function choicesIn(components: Components, kinds: Kind[]): Choice[] {
 /** What a new knowledge base or graph uses unless the person picks something else. */
 export const defaultChoice = (choices: Choice[]): Choice | undefined => choices.find((c) => c.dedicated);
 
-/** The model as litellm wants it: the provider in front, which OpenAI's names don't need. */
-export const modelName = (provider: string, model: string) => (!model || provider === 'openai' || model.includes('/') ? model : `${provider}/${model}`);
+/** The model as litellm wants it: the provider in front, which OpenAI's names don't need. NVIDIA's own names have a slash too ("meta/llama-3.1-70b-instruct"). */
+export const modelName = (provider: string, model: string) => {
+  const complete = provider === 'nvidia_nim' ? model.startsWith('nvidia_nim/') : model.includes('/');
+  return !model || provider === 'openai' || complete ? model : `${provider}/${model}`;
+};
 
 /** A name each store accepts: Pinecone takes only lowercase letters, digits and hyphens, 45 at most. */
 export const nameInStore = (provider: string, name: string) =>

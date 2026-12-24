@@ -132,7 +132,7 @@ export function ConnectionForm({ projectId, componentId, title, step, service, o
                   {more && <div className="mt-3 space-y-4">{rare.map(show)}</div>}
                 </div>
               )}
-              <p className="text-xs text-gray-500">{data.sign_in ? 'The sign-in is kept on this computer, outside the project. It works for runs here, but not for a project published to Dagster+.' : "Keys are kept in this project's .env file on your computer."}</p>
+              <p className="text-xs text-gray-500">{data.sign_in ? 'The sign-in is kept on this computer, outside the project. It works for runs here. To publish the project to Dagster+, choose “Use it on Dagster+” next to it in Connections.' : "Keys are kept in this project's .env file on your computer."}</p>
             </>
           )}
           {unreleased && <p role="status" className="text-sm text-amber-700">This connection is new and comes with the next update of the component library, so it can't be added yet.</p>}

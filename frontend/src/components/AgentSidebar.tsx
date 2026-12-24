@@ -3,6 +3,7 @@ import Editor from '@monaco-editor/react';
 import { Bot, Plus, X, Server, Sparkles } from 'lucide-react';
 import { useIsDarkMode } from '@/hooks/useIsDarkMode';
 import { isAgent } from '@/lib/agentLookups';
+import { ANSWER_PROVIDERS } from '@/lib/ragQuery';
 import { AgentLookups } from './AgentLookups';
 
 interface AgentSidebarProps {
@@ -45,7 +46,7 @@ const PROVIDERS: Provider[] = [
     match: (t) => /gemini|google/i.test(t),
     hasThinkingBudget: true,
   },
-  { id: 'litellm', label: 'LiteLLM', models: ['openai/gpt-4o-mini', 'anthropic/claude-haiku-4-5', 'gemini/gemini-2.5-flash'], match: (t) => /litellm/i.test(t) },
+  { id: 'litellm', label: 'LiteLLM', models: ['openai/gpt-4o-mini', 'anthropic/claude-haiku-4-5', 'gemini/gemini-2.5-flash', 'mistral/mistral-large-latest', 'mistral/mistral-small-latest', 'nvidia_nim/nvidia/nemotron-3.5-super-vl-120b-a12b', 'nvidia_nim/openai/gpt-oss-20b'], match: (t) => /litellm/i.test(t) },
   { id: 'openai', label: 'OpenAI', models: ['gpt-4o-mini', 'gpt-4o'], match: (t) => /openai/i.test(t) },
 ];
 const KEY_VARIABLES: Record<string, string> = { anthropic: 'ANTHROPIC_API_KEY', gemini: 'GOOGLE_API_KEY' };
@@ -139,7 +140,7 @@ export function AgentSidebar({ attributes, onChange, onOpenAdvanced, componentTy
           <input
             value={apiKeyEnvVar}
             onChange={(e) => onChange('api_key_env_var', e.target.value)}
-            placeholder={KEY_VARIABLES[provider.id] ?? 'OPENAI_API_KEY'}
+            placeholder={KEY_VARIABLES[provider.id] ?? ANSWER_PROVIDERS[model.split('/')[0]]?.apiKeyEnvVar ?? 'OPENAI_API_KEY'}
             className="w-full px-2 py-1.5 text-xs font-mono border border-gray-300 rounded focus:outline-none focus:ring-2 focus:ring-blue-500"
           />
         </div>

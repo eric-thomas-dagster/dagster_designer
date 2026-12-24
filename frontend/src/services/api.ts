@@ -4351,6 +4351,11 @@ export interface ToolServer {
   used_by: string[];
   /** Keys that are still empty. */
   missing: string[];
+  /** Whether a project published to Dagster+ can use its sign-in; null when it has no sign-in. */
+  on_dagster_plus: 'kept' | 'possible' | 'next_update' | null;
+  sign_in: { form: string; url: string | null } | null;
+  /** The step that renews its sign-in on Dagster+. */
+  renewer: string | null;
 }
 export interface OfferedServer { id: string; name: string; summary: string }
 export interface ServerTools {
@@ -4363,6 +4368,11 @@ export const agentToolsApi = {
   /** Starts the server and asks what it offers. */
   tools: async (projectId: string, step: string, fresh = false): Promise<ServerTools> =>
     (await api.get(`/connections/${projectId}/agent-tools/${encodeURIComponent(step)}/tools`, { params: { fresh }, timeout: 130_000 })).data,
+  deployments: async (projectId: string): Promise<{ organization: string | null; deployments: string[]; chosen: string | null }> =>
+    (await api.get(`/connections/${projectId}/deployments`)).data,
+  /** Keeps a finished sign-in in a Dagster+ deployment, and adds the job that renews it there. */
+  useOnDagsterPlus: async (projectId: string, step: string, signIn: string, deployment: string): Promise<{ deployment: string; renewed: string }> =>
+    (await api.post(`/connections/${projectId}/agent-tools/${encodeURIComponent(step)}/dagster-plus`, { sign_in: signIn, deployment }, { timeout: 600_000 })).data,
 };
 
 export interface SignInStatus { state: 'preparing' | 'waiting' | 'done' | 'error'; link: string | null; error: string | null; tools: string[] }
@@ -4371,7 +4381,8 @@ export interface StepForConnection { id: string; name: string; summary: string; 
 
 export const connectionsApi = {
   /** Opens the service's sign-in page in the browser; ask `signInStatus` how it went. */
-  signIn: async (projectId: string, form: string, url?: string): Promise<{ id: string }> => (await api.post(`/connections/${projectId}/sign-in`, { form, url })).data,
+  signIn: async (projectId: string, form: string, url?: string, forDagsterPlus = false): Promise<{ id: string }> =>
+    (await api.post(`/connections/${projectId}/sign-in`, { form, url, for_dagster_plus: forDagsterPlus })).data,
   signInStatus: async (id: string): Promise<SignInStatus> => (await api.get(`/connections/sign-in/${id}`)).data,
   cancelSignIn: async (id: string): Promise<void> => { await api.delete(`/connections/sign-in/${id}`); },
   steps: async (projectId: string, step: string): Promise<{ steps: StepForConnection[] }> => (await api.get(`/connections/${projectId}/${encodeURIComponent(step)}/steps`)).data,

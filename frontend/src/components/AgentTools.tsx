@@ -7,6 +7,7 @@ import { componentVersionNote, useLibraryVersion } from '@/lib/libraryVersion';
 import type { ComponentInstance, Project } from '@/types';
 import { ConnectionForm } from './ConnectionForm';
 import { confirmDialog, notify } from './Notifications';
+import { UseOnDagsterPlus } from './UseOnDagsterPlus';
 
 const words = (e: any, fallback: string) => e?.response?.data?.detail || e?.message || fallback;
 
@@ -113,6 +114,7 @@ export function AgentToolsSection({ project, onEdit }: { project: Project; onEdi
   const { data, isError, refetch } = useAgentTools(project);
   const [adding, setAdding] = useState(false);
   const [editing, setEditing] = useState<ToolServer | null>(null);
+  const [publishing, setPublishing] = useState<ToolServer | null>(null);
   const [open, setOpen] = useState<string | null>(null);
   const [removing, setRemoving] = useState<string | null>(null);
 
@@ -120,6 +122,7 @@ export function AgentToolsSection({ project, onEdit }: { project: Project; onEdi
     if (!(await confirmDialog(`Remove "${server.name}"? Its saved keys stay in the project.`, { confirmLabel: 'Remove', destructive: true }))) return;
     setRemoving(server.step);
     try {
+      if (server.renewer) await projectsApi.deleteComponentInstance(project.id, server.renewer);
       await projectsApi.deleteComponentInstance(project.id, server.step);
       await useProjectStore.getState().loadProject(project.id);
     } catch (e) {
@@ -151,6 +154,14 @@ export function AgentToolsSection({ project, onEdit }: { project: Project; onEdi
                 <div className="min-w-0 flex-1">
                   <div className="truncate text-sm text-gray-900">{s.service} <span className="text-gray-500">{s.name}</span></div>
                   <div className="text-xs text-gray-600">{s.used_by.length ? `Used by ${s.used_by.join(', ')}` : 'No agent uses it yet. Open an agent and tick it to use it.'}</div>
+                  {s.on_dagster_plus && (
+                    <div className="text-xs text-gray-600">
+                      {s.on_dagster_plus === 'kept' ? 'Has its own sign-in on Dagster+. ' : 'Signed in on this computer only. '}
+                      {s.on_dagster_plus === 'next_update'
+                        ? 'The next update of the component library lets a project on Dagster+ use it too.'
+                        : <button type="button" onClick={() => setPublishing(s)} className="text-primary underline">{s.on_dagster_plus === 'kept' ? 'Sign in again there' : 'Use it on Dagster+'}</button>}
+                    </div>
+                  )}
                 </div>
                 <button type="button" onClick={() => setOpen(open === s.step ? null : s.step)} aria-expanded={open === s.step} className="rounded-md border border-gray-300 px-2.5 py-1 text-xs text-gray-700 hover:bg-gray-50">
                   What it can do
@@ -171,6 +182,7 @@ export function AgentToolsSection({ project, onEdit }: { project: Project; onEdi
           ))}
         </ul>
       )}
+      {publishing?.sign_in && <UseOnDagsterPlus project={project} server={publishing} onClose={() => setPublishing(null)} />}
       {adding && data && <AddAgentTools project={project} offered={data.offered} onClose={() => setAdding(false)} onAdded={(name) => { setAdding(false); setOpen(null); notify.success(`${name} is ready. Tick it in the agents that may use it.`); }} />}
       {editing?.form && <ConnectionForm projectId={project.id} componentId={editing.form} title={`${editing.service}: ${editing.name}`} step={editing.step} onClose={() => setEditing(null)} onSaved={() => { setEditing(null); setOpen(null); }} />}
     </section>

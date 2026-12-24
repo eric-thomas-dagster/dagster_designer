@@ -9,6 +9,7 @@ import { GitHubSignIn } from './GitHubSignIn';
 import { PromotionSettingsModal } from './PromotionSettingsModal';
 import { ConnectAiSettings } from './ConnectAiSettings';
 import { ClaudeCodeSettings } from './ClaudeCodeSettings';
+import { HOSTED_MODELS } from '@/lib/aiModels';
 import { DetectedLocalModel } from './DetectedLocalModel';
 import { REPO_APP, REPO_DESKTOP } from './HelpHost';
 import { DagsterPlusSignIn } from './DagsterPlusSignIn';
@@ -146,6 +147,8 @@ function SettingsDialog({ onClose }: { onClose: () => void }) {
     setLocalPrefer(!!status.local_prefer);
   }, [status]);
 
+  const hasChanges = !!(openaiKey.trim() || anthropicKey.trim() || anthropicWorkspaceId.trim() || localKey.trim())
+    || localUrl.trim() !== (status?.local_base_url || '') || localModel.trim() !== (status?.local_model || '') || localPrefer !== !!status?.local_prefer;
   const detectLocalModels = async () => {
     setDetecting(true);
     setLocalNote(null);
@@ -314,7 +317,7 @@ function SettingsDialog({ onClose }: { onClose: () => void }) {
           <div className="border-t border-gray-200 pt-4 space-y-2">
             <div className="flex items-center justify-between">
               <label className="text-sm font-medium text-gray-700">
-                Local model <span className="text-gray-400 font-normal">(Ollama, LM Studio, vLLM…)</span>
+                Another model <span className="text-gray-400 font-normal">(Mistral, NVIDIA, or one on this computer: Ollama, LM Studio, vLLM…)</span>
               </label>
               {status?.local_available && (
                 <span className="inline-flex items-center gap-1 text-xs text-emerald-700">
@@ -323,6 +326,13 @@ function SettingsDialog({ onClose }: { onClose: () => void }) {
               )}
             </div>
             {!status?.local_available && <DetectedLocalModel />}
+            <div className="flex items-center gap-2 text-xs text-gray-600">
+              Fill in for
+              {HOSTED_MODELS.map((h) => (
+                <button key={h.label} type="button" disabled={saving} onClick={() => { setLocalUrl(h.url); setLocalModel(h.model); }}
+                  className="px-2 py-1 border border-gray-300 rounded-md hover:bg-gray-50 disabled:opacity-50">{h.label}</button>
+              ))}
+            </div>
             <div className="flex gap-2">
               <input
                 type="text"
@@ -357,16 +367,16 @@ function SettingsDialog({ onClose }: { onClose: () => void }) {
               type="password"
               value={localKey}
               onChange={(e) => setLocalKey(e.target.value)}
-              placeholder={status?.local_api_key_configured ? '••••••••  (enter a new key to replace)' : 'API key (optional — most local servers ignore it)'}
+              placeholder={status?.local_api_key_configured ? '••••••••  (enter a new key to replace)' : 'API key (needed for Mistral and NVIDIA, usually not on this computer)'}
               disabled={saving}
               className="w-full px-3 py-2 border border-gray-300 rounded-md focus:outline-none focus:ring-2 focus:ring-blue-500 disabled:opacity-50 text-sm"
             />
             <label className="flex items-start gap-2 text-xs text-gray-700">
               <input type="checkbox" checked={localPrefer} onChange={(e) => setLocalPrefer(e.target.checked)} className="mt-0.5" />
-              <span>Use the local model for Dagster AI chat even when a hosted key is also set</span>
+              <span>Use this model for Dagster AI chat even when a hosted key is also set</span>
             </label>
             <p className="text-xs text-gray-500">
-              It then shows up in the model picker as “Local: &lt;model&gt;”. The planner sends a long prompt and needs strictly valid JSON, so
+              It then shows up in the model picker by its name. The planner sends a long prompt and needs strictly valid JSON, so
               use a large model with a big context window (roughly 70B-class, 16k+ tokens). Smaller models work for chat and extraction but
               often fail at planning. In Ollama, raise the context size (<span className="font-mono">num_ctx</span>) — its default silently truncates.
               Document extraction uses its own <span className="font-mono">API base env var</span> field.
@@ -402,7 +412,7 @@ function SettingsDialog({ onClose }: { onClose: () => void }) {
           </button>
           {tab === 'ai' && <button
             onClick={save}
-            disabled={saving || (!openaiKey.trim() && !anthropicKey.trim() && !anthropicWorkspaceId.trim())}
+            disabled={saving || !hasChanges}
             className="px-4 py-2 text-sm bg-primary text-primary-foreground rounded-md hover:bg-accent disabled:opacity-50 disabled:cursor-not-allowed"
           >
             {saving ? 'Saving…' : 'Save'}
