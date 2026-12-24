@@ -613,6 +613,20 @@ def create_mock_context(asset_key=None):
     return SimpleMockContext()
 
 
+def _add_declared_inputs(asset_def, executed_results, kwargs):
+    """Hand a **kwargs asset its inputs under the names it declared them.
+
+    Community components declare `ins={"upstream": AssetIn(key=...)}` and read kwargs.get("upstream"), while results are
+    kept by asset key: without this the component never sees its upstream."""
+    try:
+        for in_name, in_key in asset_def.keys_by_input_name.items():
+            user_key = "/".join(in_key.path)
+            if in_name not in kwargs and user_key in executed_results:
+                kwargs[in_name] = executed_results[user_key]
+    except Exception:
+        pass
+
+
 def execute_asset_dependencies(defs, asset_key: str, executed_results: dict, visiting: set | None = None):
     """
     Recursively execute upstream dependencies of an asset AND the asset itself.
@@ -699,6 +713,7 @@ def execute_asset_dependencies(defs, asset_key: str, executed_results: dict, vis
                 for exec_key, exec_result in executed_results.items():
                     param_name = exec_key.replace('/', '_')
                     kwargs[param_name] = exec_result
+                _add_declared_inputs(target_asset_def, executed_results, kwargs)
             else:
                 # Same three-pass matching as the main branch — name match,
                 # slash-normalized name match, then positional fallback so
@@ -1037,16 +1052,7 @@ def main():
                     # Normalize key for use as Python identifier
                     param_name = exec_key.replace('/', '_')
                     kwargs[param_name] = exec_result
-                # Community components declare their input as `ins={"upstream": AssetIn(key=...)}` and read
-                # kwargs.get("upstream") from **kwargs -- the results above are keyed by asset key, so also hand each
-                # one over under its declared input name or the component never sees its upstream.
-                try:
-                    for in_name, in_key in asset_def.keys_by_input_name.items():
-                        user_key = "/".join(in_key.path)
-                        if in_name not in kwargs and user_key in executed_results:
-                            kwargs[in_name] = executed_results[user_key]
-                except Exception:
-                    pass
+                _add_declared_inputs(asset_def, executed_results, kwargs)
             else:
                 # Function has specific parameters — try three matching passes:
                 # 1. Name matches asset key exactly

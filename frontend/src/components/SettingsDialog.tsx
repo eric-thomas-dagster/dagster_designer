@@ -7,6 +7,7 @@ import { saveKeys, clearKey as clearKeyEverywhere, type KeyBody, type KeySaveDep
 import { useProjectStore } from '@/hooks/useProject';
 import { GitHubSignIn } from './GitHubSignIn';
 import { PromotionSettingsModal } from './PromotionSettingsModal';
+import { ConnectAiSettings } from './ConnectAiSettings';
 import { ClaudeCodeSettings } from './ClaudeCodeSettings';
 import { DetectedLocalModel } from './DetectedLocalModel';
 import { REPO_APP, REPO_DESKTOP } from './HelpHost';
@@ -41,11 +42,12 @@ function closeSettingsInternal() {
 
 // Fired after a successful key save so any open "needs an API key" banner
 // can refetch provider status without a full reload.
-type SettingsTab = 'ai' | 'dagster-plus' | 'projects' | 'performance' | 'github' | 'about';
+type SettingsTab = 'ai' | 'connect-ai' | 'dagster-plus' | 'projects' | 'performance' | 'github' | 'about';
 // Each section of settings gets its own tab, so the dialog stays one screen tall however many sections it grows.
 // Only the AI tab has a Save button (the others apply as you change them).
 const SETTINGS_TABS: Array<{ id: SettingsTab; label: string; desktopOnly?: boolean }> = [
   { id: 'ai', label: 'AI keys' },
+  { id: 'connect-ai', label: 'Connect your AI' },
   { id: 'dagster-plus', label: 'Dagster+' },
   { id: 'projects', label: 'Projects folder', desktopOnly: true },
   { id: 'performance', label: 'Performance' },
@@ -385,6 +387,7 @@ function SettingsDialog({ onClose }: { onClose: () => void }) {
         )}
         {tab === 'projects' && isTauri && <ProjectsFolderSection />}
         {tab === 'performance' && <FastLoadingSection />}
+        {tab === 'connect-ai' && <ConnectAiSettings />}
         {tab === 'github' && <GitHubSection />}
         {tab === 'about' && <AboutSection />}
         </div>

@@ -1,0 +1,929 @@
+"""What a connected AI (Claude Desktop, Claude Code, any MCP client) can do in Designer.
+
+The tools call the same functions the pages call, so an AI's change gets the same checks as a person's: a step that would
+stop the project loading is taken out again, and the reason goes back to the AI to fix. Two rules of their own:
+- Secret values never leave the machine. Names of the ones a project needs, and whether each is filled in, do.
+- Nothing waits longer than `WAIT_SECONDS`. A slower job keeps going and the AI asks about it with `check_job`, because
+  clients give up on a call after about a minute.
+"""
+
+import asyncio
+import csv
+import json
+import math
+import os
+import re
+import time
+import uuid
+from pathlib import Path
+from typing import Any, Awaitable
+
+from . import project_watcher, sample_data
+from .mcp_protocol import McpServer, Tool, ToolError
+from .project_service import project_service
+
+WAIT_SECONDS = 40
+_MAX_ERROR_CHARS = 6000
+
+INSTRUCTIONS = """Dagster Designer builds data pipelines from ready-made components. A project is a chain of steps; each step makes one or \
+more tables ("assets") that later steps read by name.
+
+Build first, ask later. Given a request, or notes from a call, build the whole thing without asking questions: pick sensible \
+defaults and list them at the end. Only a missing fact that changes the design is worth a question.
+
+1. list_projects, then use one or create_project.
+2. If the request is more than a simple read-clean-save chain, look for a tested example of the same shape with find_examples, \
+and read_guide('playbooks') for components that go together. An example shows defs.yaml files: its attributes are add_steps' settings.
+3. find_components for each step (read, clean, combine, save, schedule), then get_component for its exact settings. Never \
+guess a component or a setting. Prefer one component that covers several steps. When nothing fits, use python_asset with the \
+code inline, and say so.
+4. add_steps with all the steps in one call. They are checked together. If anything is wrong nothing is added and you are \
+told why: fix it and call add_steps again.
+5. run_project, then preview_data to look at the result. If a run fails, read the error, fix the step with update_step, and \
+run again. A step that needs an account the user hasn't connected can't run yet: use its demo_mode or dry_run setting if it \
+has one, or make_test_data in place of the source, and run the rest.
+6. Report in plain words: what was built, what you ran and what came out, the defaults you picked, and what the user still \
+has to fill in. Most users aren't data engineers.
+
+Never ask for a password or key: use the setting that takes an environment variable's name, and ask the user to fill it in \
+inside Designer. Never make up a value only the user knows (a channel id, an account address): write "__ASK_CHANNEL_ID__" \
+and list it. save_to_github and deploy_to_dagster_plus put things outside this computer, so use them only when the user \
+asked for that. The user sees your changes on Designer's canvas as you make them."""
+
+
+# --- Jobs that may take a while -------------------------------------------------------------------------------------------
+
+_jobs: dict[str, dict[str, Any]] = {}
+
+
+def _start(what: str, project_id: str | None, work: Awaitable[Any]) -> str:
+    async def run():
+        ids = [project_id.lower()] if project_id else []
+        project_watcher.mark_busy(ids)  # Designer's own writes, so the open page isn't told they came from outside
+        try:
+            return await work
+        finally:
+            project_watcher.mark_done(ids)
+            for pid in ids:
+                project_watcher.announce(pid)
+
+    for jid in [j for j, job in _jobs.items() if job["task"].done() and time.monotonic() - job["started"] > 3600]:
+        del _jobs[jid]
+    jid = uuid.uuid4().hex[:8]
+    _jobs[jid] = {"what": what, "project_id": project_id, "started": time.monotonic(), "task": asyncio.create_task(run())}
+    return jid
+
+
+async def _wait(jid: str) -> Any:
+    job = _jobs[jid]
+    await asyncio.wait({job["task"]}, timeout=WAIT_SECONDS)
+    if job["task"].done():
+        return job["task"].result()
+    from ..api.templates_registry import _install_progress
+    now = _install_progress.get(job["project_id"] or "")
+    return {
+        "status": "still working",
+        "job_id": jid,
+        "doing": job["what"] + (f": {now}" if now else ""),
+        "seconds_so_far": round(time.monotonic() - job["started"]),
+        "next": f"Call check_job with job_id '{jid}' to wait for the result. Don't start it again.",
+    }
+
+
+async def check_job(job_id: str) -> Any:
+    if job_id not in _jobs:
+        raise ToolError(f"There is no job '{job_id}'. Look at the project with get_project to see where things stand.")
+    return await _wait(job_id)
+
+
+# --- Finding things -------------------------------------------------------------------------------------------------------
+
+def _project(ref: str):
+    """A project by id or name."""
+    rows = project_service.list_projects_summary()
+    hits = [r for r in rows if _get(r, "id") == ref] or [r for r in rows if (_get(r, "name") or "").lower() == ref.strip().lower()]
+    if not hits:
+        names = ", ".join(sorted(_get(r, "name") or "" for r in rows)[:30])
+        raise ToolError(f"There is no project called '{ref}'. Projects: {names or 'none yet, use create_project'}.")
+    if len(hits) > 1:
+        raise ToolError(f"{len(hits)} projects are called '{ref}'. Use the id: {', '.join(_get(r, 'id') for r in hits)}.")
+    if _get(hits[0], "is_dagster_plus"):
+        raise ToolError(f"'{_get(hits[0], 'name')}' is a live view of a Dagster+ deployment, so its steps can't be changed here.")
+    project = project_service.get_project(_get(hits[0], "id"))
+    if project is None:
+        raise ToolError(f"The project '{ref}' couldn't be opened.")
+    return project
+
+
+def _get(row: Any, key: str) -> Any:
+    return row.get(key) if isinstance(row, dict) else getattr(row, key, None)
+
+
+async def _catalog() -> dict[str, dict[str, Any]]:
+    from .genie_service import _HIDDEN_COMPONENT_IDS, fetch_manifest
+    items = (await fetch_manifest()).get("components", [])
+    return {c["id"]: c for c in items if c.get("id") and c["id"] not in _HIDDEN_COMPONENT_IDS}
+
+
+_STOP = set("a an and any as at by do for from get in into is it make me my of on or our set step that the then this to up use want we with".split())
+
+
+def _words(text: str) -> list[str]:
+    found = re.findall(r"[a-z0-9]+", text.lower())
+    return [w[:-1] if len(w) > 3 and w.endswith("s") and not w.endswith("ss") else w for w in found if w not in _STOP]
+
+
+# What people say -> the word the library uses.
+_ALSO = {"total": "summarize", "sum": "summarize", "average": "summarize", "count": "summarize", "aggregate": "summarize", "group": "summarize",
+         "combine": "join", "merge": "join", "match": "join", "deduplicate": "unique", "dedupe": "unique", "duplicate": "unique",
+         "email": "smtp", "clean": "cleansing", "every": "schedule", "daily": "schedule", "spreadsheet": "excel"}
+
+
+def rank(components: list[dict[str, Any]], query: str) -> list[dict[str, Any]]:
+    """The components that match `query`, best first. A word few components mention counts for more than a common one."""
+    said = _words(query)
+    wanted = list(dict.fromkeys(said + [_ALSO[w] for w in said if w in _ALSO]))
+    texts = [
+        (set(_words(f"{c.get('id', '').replace('_', ' ')} {c.get('name', '')}")),
+         set(_words(" ".join([*(c.get("tags") or []), *(c.get("keywords") or []), c.get("vendor") or "", c.get("category") or ""]))),
+         set(_words(c.get("description") or "")))
+        for c in components
+    ]
+    rare = {w: math.log(1 + len(components) / (1 + sum(1 for t in texts if any(w in part for part in t)))) for w in wanted}
+    scored = []
+    for c, (name, tags, desc) in zip(components, texts):
+        score = sum(rare[w] * (4 if w in name else 2.5 if w in tags else 1 if w in desc else 0) for w in wanted)
+        if score:
+            scored.append((score - 0.15 * len(name), c))  # among equals, the plainer component
+    scored.sort(key=lambda x: (-x[0], x[1].get("id", "")))
+    return [c for _, c in scored]
+
+
+async def find_components(query: str, category: str | None = None, limit: int = 12) -> Any:
+    catalog = await _catalog()
+    pool = [c for c in catalog.values() if not category or c.get("category") == category]
+    if not pool:
+        raise ToolError(f"There is no category '{category}'. Categories: {', '.join(sorted({c.get('category') or '' for c in catalog.values()}))}.")
+    hits = rank(pool, query)
+    return {
+        "found": len(hits),
+        "components": [
+            {"component_id": c["id"], "name": c.get("name"), "category": c.get("category"), "what_it_does": c.get("description")}
+            for c in hits[: max(1, min(limit, 40))]
+        ],
+        "next": "Call get_component for the settings of the one you want." if hits else
+                "Nothing matched. Try fewer or different words, for example the service's name or a verb like 'filter'.",
+    }
+
+
+async def _component(component_id: str) -> tuple[dict[str, Any], dict[str, Any]]:
+    from .genie_service import _fetch_schema
+    catalog = await _catalog()
+    entry = catalog.get(component_id)
+    if entry is None:
+        near = [c["id"] for c in rank(list(catalog.values()), component_id.replace("_", " "))[:5]]
+        raise ToolError(f"There is no component '{component_id}'.{' Did you mean ' + ', '.join(near) + '?' if near else ''}")
+    schema = await _fetch_schema(entry.get("schema_url") or "") if entry.get("schema_url") else None
+    return entry, schema or {}
+
+
+# Nearly every component takes these. Listed by name only, or they'd be most of what the AI has to read.
+_COMMON = re.compile(r"^(owners|asset_tags|kinds|column_lineage|freshness_\w+|retry_policy_\w+|partition_\w+|dynamic_partition_name|"
+                     r"backfill_policy\w*|include_preview_metadata|preview_rows|deps)$")
+
+
+def _setting(name: str, spec: dict[str, Any]) -> dict[str, Any]:
+    out: dict[str, Any] = {"name": name, "type": spec.get("type"), "what": spec.get("description")}
+    if spec.get("enum"):
+        out["one_of"] = spec["enum"]
+    if spec.get("default") not in (None, "", [], {}):
+        out["default"] = spec["default"]
+    if spec.get("type") == "array" and isinstance(spec.get("items"), dict):
+        out["items"] = {k: v for k, v in spec["items"].items() if k in ("type", "properties", "required", "enum")}
+    if spec.get("type") == "object" and spec.get("properties"):
+        out["properties"] = spec["properties"]
+    return {k: v for k, v in out.items() if v is not None}
+
+
+async def get_component(component_id: str, everything: bool = False) -> Any:
+    entry, schema = await _component(component_id)
+    attrs = {k: v for k, v in (schema.get("attributes") or {}).items() if isinstance(v, dict)}
+    out = {
+        "component_id": component_id,
+        "name": entry.get("name"),
+        "category": entry.get("category"),
+        "what_it_does": entry.get("description"),
+        "required_settings": [_setting(k, v) for k, v in attrs.items() if v.get("required")],
+        "optional_settings": [_setting(k, v) for k, v in attrs.items() if not v.get("required") and (everything or not _COMMON.match(k))],
+        "also_takes": None if everything else ", ".join(k for k, v in attrs.items() if not v.get("required") and _COMMON.match(k)),
+        "notes": entry.get("agent_hints") or None,
+        "example": await _example(entry.get("example_url")),
+    }
+    if not attrs:
+        out["warning"] = "Its settings couldn't be read right now, so they won't be checked before the step is added."
+    return {k: v for k, v in out.items() if v}
+
+
+_examples: dict[str, str | None] = {}
+
+
+async def _example(url: str | None) -> str | None:
+    if not url:
+        return None
+    if url not in _examples:
+        import httpx
+        try:
+            async with httpx.AsyncClient() as client:
+                r = await client.get(url, timeout=8.0)
+            _examples[url] = r.text[:4000] if r.status_code == 200 else None
+        except httpx.HTTPError:
+            return None  # offline: the settings are enough to go on
+    return _examples[url]
+
+
+# --- Projects -------------------------------------------------------------------------------------------------------------
+
+async def list_projects() -> Any:
+    rows = await asyncio.to_thread(project_service.list_projects_summary)
+    rows = sorted(rows, key=lambda r: str(_get(r, "updated_at") or ""), reverse=True)
+    return {"projects": [
+        {k: v for k, v in {
+            "name": _get(r, "name"), "id": _get(r, "id"), "description": _get(r, "description"),
+            "last_changed": str(_get(r, "updated_at") or "")[:16],
+            "note": "Live view of Dagster+: can't be changed here" if _get(r, "is_dagster_plus") else None,
+        }.items() if v}
+        for r in rows
+    ]}
+
+
+async def create_project(name: str, description: str | None = None) -> Any:
+    from fastapi import BackgroundTasks
+    from ..api import projects as api
+    from ..models.project import ProjectCreate
+    name = name.strip()
+    if any((_get(r, "name") or "").lower() == name.lower() for r in project_service.list_projects_summary()):
+        raise ToolError(f"There is already a project called '{name}'. Use it, or pick another name.")
+
+    async def work():
+        after = BackgroundTasks()
+        project = await api.create_project(ProjectCreate(name=name, description=description), after)
+        # Installing its packages is the slow part; the endpoint leaves it to run after the answer is sent, so it is here too.
+        _keep(asyncio.create_task(after()))
+        while (state := project_service.get_dependency_status(project.id)["status"]) not in ("success", "error"):
+            await asyncio.sleep(0.5)
+        if state == "error":
+            raise ToolError(f"'{name}' was created, but setting it up failed: {_tail(project_service.get_dependency_status(project.id)['error'])}")
+        return {"created": name, "id": project.id, "next": "It is empty. Add steps with add_steps."}
+
+    return await _wait(_start(f"Setting up the project '{name}'", None, work()))
+
+
+_background: set[asyncio.Task] = set()
+
+
+def _keep(task: asyncio.Task) -> None:
+    _background.add(task)  # the event loop only holds tasks weakly
+    task.add_done_callback(_background.discard)
+
+
+_ENV_REF = re.compile(r"\{\{\s*env(?:\.([A-Za-z_]\w*)|\(\s*['\"]([A-Za-z_]\w*)['\"])|\$\{([A-Za-z_]\w*)\}")
+_ENV_SETTING = re.compile(r"_env(_vars?)?$")
+
+
+def env_names(settings: Any, key: str = "") -> set[str]:
+    """Names of the environment variables a step's settings point at."""
+    if isinstance(settings, dict):
+        return set().union(*(env_names(v, str(k)) for k, v in settings.items())) if settings else set()
+    if isinstance(settings, list):
+        return set().union(*(env_names(v, key) for v in settings)) if settings else set()
+    if not isinstance(settings, str):
+        return set()
+    if _ENV_SETTING.search(key) and re.fullmatch(r"[A-Za-z_]\w*", settings):
+        return {settings}
+    return {next(g for g in m.groups() if g) for m in _ENV_REF.finditer(settings)}
+
+
+def without_secrets(settings: Any, key: str = "") -> Any:
+    """The settings with anything that looks like a secret someone typed in directly blanked out."""
+    from ..api.env_vars import SENSITIVE_KEYWORDS
+    if isinstance(settings, dict):
+        return {k: without_secrets(v, str(k)) for k, v in settings.items()}
+    if isinstance(settings, list):
+        return [without_secrets(v, key) for v in settings]
+    if not isinstance(settings, str) or not settings:
+        return settings
+    parts = set(key.lower().split("_"))
+    # "key" alone is mostly a column or an asset (primary_key, upstream_asset_key), so it needs company to be a secret.
+    risky = parts & (set(SENSITIVE_KEYWORDS) - {"key", "private"}) or {"api", "key"} <= parts or {"private", "key"} <= parts or {"access", "key"} <= parts
+    if risky and not _ENV_SETTING.search(key) and not _ENV_REF.search(settings):
+        return "(hidden)"
+    return re.sub(r"(://[^:/@\s]+):[^@/\s]+@", r"\1:(hidden)@", settings)
+
+
+def _secrets(project) -> list[dict[str, Any]]:
+    from .warehouse_recipe_service import read_env_file
+    saved = read_env_file(project_service._get_project_dir(project))
+    names = sorted(set().union(*(env_names(c.attributes) for c in project.components)) if project.components else set())
+    return [{"name": n, "filled_in": bool(saved.get(n) or os.environ.get(n))} for n in names]
+
+
+def _assets(project) -> list[dict[str, Any]]:
+    nodes = [n for n in project.graph.nodes if n.node_kind == "asset"]
+    key = {n.id: (n.data or {}).get("asset_key") or n.id for n in nodes}
+    reads: dict[str, list[str]] = {}
+    for e in project.graph.edges:
+        if e.source in key and e.target in key:
+            reads.setdefault(e.target, []).append(key[e.source])
+    out = []
+    for n in nodes:
+        data = n.data or {}
+        row = {"asset": key[n.id], "step": data.get("component_id"), "reads_from": sorted(reads.get(n.id, []))}
+        if data.get("is_external"):
+            row["note"] = "Nothing in this project makes this one"
+        out.append({k: v for k, v in row.items() if v})
+    return out
+
+
+def describe(project) -> dict[str, Any]:
+    out: dict[str, Any] = {
+        "project": project.name,
+        "id": project.id,
+        "steps": [
+            {"step": c.id, "component": c.component_type.split(".")[-1], "settings": without_secrets(c.attributes)}
+            for c in project.components
+        ],
+        "assets": _assets(project),
+    }
+    secrets = _secrets(project)
+    if secrets:
+        out["environment_variables"] = secrets
+        if any(not s["filled_in"] for s in secrets):
+            out["ask_the_user"] = "Some environment variables are empty. Ask the user to fill them in inside Designer; don't ask for the values here."
+    return out
+
+
+async def get_project(project: str) -> Any:
+    return describe(_project(project))
+
+
+# --- Changing steps -------------------------------------------------------------------------------------------------------
+
+# Fields the schema files leave out because the component reads them under another name.
+_ALIASED = {"model", "schema", "workspace", "project", "exclude", "on_materialize"}
+_UPSTREAM = re.compile(r"(upstream|source|input|left|right).*assets?(_keys?)?$")
+
+
+def setting_problems(component_id: str, schema: dict[str, Any], settings: dict[str, Any], partial: bool = False) -> list[str]:
+    from .genie_service import _type_mismatches
+    attrs = schema.get("attributes") or {}
+    if not attrs:
+        return []
+    out = []
+    missing = [k for k, s in attrs.items() if isinstance(s, dict) and s.get("required") and s.get("default") is None
+               and settings.get(k) in (None, "") and (not partial or k in settings)]
+    if missing:
+        out.append(f"{component_id}: needs {', '.join(missing)}")
+    unknown = [k for k in settings if k not in attrs and k not in _ALIASED]
+    if unknown:
+        out.append(f"{component_id}: has no setting called {', '.join(unknown)}. It has: {', '.join(attrs)}")
+    # A template is text until Dagster fills it in, whatever the setting's type.
+    plain = {k: v for k, v in settings.items() if v is not None and not (isinstance(v, str) and "{{" in v)}
+    out += [f"{component_id}: {m}" for m in _type_mismatches(schema, plain)]
+    return out
+
+
+async def _reads_nothing(project, names: set[str]) -> list[str]:
+    """Steps just added that read an asset nobody makes: Dagster loads them happily and the run then fails."""
+    made = {a["asset"] for a in _assets(project) if "note" not in a}
+    out = []
+    for c in project.components:
+        if c.id not in names:
+            continue
+        for k, v in (c.attributes or {}).items():
+            if not _UPSTREAM.search(k):
+                continue
+            for ref in v if isinstance(v, list) else [v]:
+                if isinstance(ref, str) and ref and "{{" not in ref and ref not in made:
+                    out.append(f"{c.id} reads '{ref}', but no step makes it. Assets here: {', '.join(sorted(made)) or 'none'}")
+    return out
+
+
+async def add_steps(project: str, steps: list[dict[str, Any]]) -> Any:
+    from ..api.templates_registry import BatchInstallItem, BatchInstallRequest, install_components_batch
+    target = _project(project)
+    if not steps:
+        raise ToolError("Give at least one step.")
+    problems, items = [], []
+    taken = {c.id for c in target.components}
+    for i, step in enumerate(steps, 1):
+        if not isinstance(step, dict) or not isinstance(step.get("component_id"), str):
+            problems.append(f"step {i}: needs a component_id")
+            continue
+        settings = step.get("settings") or {}
+        if not isinstance(settings, dict):
+            problems.append(f"step {i}: settings must be an object")
+            continue
+        name = re.sub(r"\W+", "_", str(step.get("name") or settings.get("asset_name") or step["component_id"])).strip("_").lower()
+        if name in taken:
+            problems.append(f"step {i}: there is already a step called '{name}'. Change it with update_step, or use another name")
+            continue
+        taken.add(name)
+        try:
+            _entry, schema = await _component(step["component_id"])
+        except ToolError as e:
+            problems.append(f"step {i}: {e}")
+            continue
+        if "asset_name" in (schema.get("attributes") or {}) and not settings.get("asset_name"):
+            settings = {"asset_name": name, **settings}
+        problems += [f"step {i} ({name}): {p}" for p in setting_problems(step["component_id"], schema, settings)]
+        items.append(BatchInstallItem(component_id=step["component_id"], instance_name=name, attributes=settings))
+    if problems:
+        raise ToolError("Nothing was added. Fix these and call add_steps again with every step:\n- " + "\n- ".join(problems))
+
+    async def work():
+        r = await install_components_batch(BatchInstallRequest(project_id=target.id, items=items))
+        if not r.get("ok") or r.get("valid") is False:
+            why = r.get("validation_error") or r.get("error") or "unknown reason"
+            raise ToolError("Nothing was added: with these steps the project stops loading, so they were taken out again. "
+                            f"Fix this and call add_steps again:\n{_tail(why)}")
+        now = project_service.get_project(target.id) or target
+        added = {x["instance_name"] for x in r["results"] if x.get("ok")}
+        warnings = list(r.get("warnings") or [])
+        warnings += [f"{x['instance_name']}: the setting(s) {', '.join(x['dropped_attributes'])} weren't recognised and were left out"
+                     for x in r["results"] if x.get("dropped_attributes")]
+        warnings += [f"{x['component_id']} wasn't added: {_tail(x.get('error'))}" for x in r["results"] if not x.get("ok")]
+        warnings += await _reads_nothing(now, added)
+        if r.get("missing_system_deps"):
+            warnings.append(f"These programs need installing on this computer first: {', '.join(r['missing_system_deps'])}")
+        out = {"added": sorted(added), "checked": "The project loads" if r.get("valid") else "The check didn't finish; use check_project",
+               "assets": _assets(now), "warnings": warnings, "environment_variables": _secrets(now)}
+        return {k: v for k, v in out.items() if v}
+
+    return await _wait(_start(f"Adding {len(items)} step(s)", target.id, work()))
+
+
+def _step(project, step: str):
+    found = next((c for c in project.components if c.id == step or (c.attributes or {}).get("asset_name") == step), None)
+    if found is None:
+        raise ToolError(f"There is no step '{step}'. Steps: {', '.join(c.id for c in project.components) or 'none'}.")
+    return found
+
+
+async def update_step(project: str, step: str, settings: dict[str, Any]) -> Any:
+    from ..api.projects import refresh_project_assets
+    from ..api.templates_registry import UpdateComponentAttributesRequest, update_component_instance_attributes
+    target = _project(project)
+    found = _step(target, step)
+    if not settings:
+        raise ToolError("Give at least one setting to change.")
+    by_class = {(c.get("component_type") or "").split(".")[-1]: cid for cid, c in (await _catalog()).items()}
+    component_id = by_class.get(found.component_type.split(".")[-1])
+    if component_id:
+        _entry, schema = await _component(component_id)
+        problems = setting_problems(component_id, schema, settings, partial=True)
+        if problems:
+            raise ToolError("Nothing was changed.\n- " + "\n- ".join(problems))
+
+    async def work():
+        r = await update_component_instance_attributes(
+            found.id, UpdateComponentAttributesRequest(project_id=target.id, attributes=settings))
+        now = project_service.get_project(target.id) or target
+        await refresh_project_assets(now)
+        now = project_service.get_project(target.id) or now
+        out = {"changed": found.id, "settings_now": without_secrets(r["attributes"]),
+               "ignored": r.get("dropped_attributes"), "warnings": await _reads_nothing(now, {found.id})}
+        return {k: v for k, v in out.items() if v}
+
+    return await _wait(_start(f"Changing {found.id}", target.id, work()))
+
+
+async def remove_step(project: str, step: str) -> Any:
+    from ..api.projects import delete_component_instance
+    target = _project(project)
+    found = _step(target, step)
+
+    async def work():
+        await delete_component_instance(target.id, found.id, cascade=True, refresh=True)
+        now = project_service.get_project(target.id) or target
+        out = {"removed": found.id, "assets": _assets(now), "warnings": await _reads_nothing(now, {c.id for c in now.components})}
+        return {k: v for k, v in out.items() if v or k == "removed"}
+
+    return await _wait(_start(f"Removing {found.id}", target.id, work()))
+
+
+async def check_project(project: str) -> Any:
+    from ..api.projects import validate_project
+    target = _project(project)
+
+    async def work():
+        r = await validate_project(target.id)
+        if r.get("valid"):
+            warnings = await _reads_nothing(target, {c.id for c in target.components})
+            return {"ok": True, "message": "The project loads.", **({"warnings": warnings} if warnings else {})}
+        if r.get("valid") is None:
+            return {"ok": None, "message": r.get("message")}
+        details = r.get("details") if isinstance(r.get("details"), dict) else {}
+        return {"ok": False, "problem": r.get("error"), "steps_at_fault": r.get("failing_components"),
+                "details": _tail(details.get("validation_error"))}
+
+    return await _wait(_start("Checking the project", target.id, work()))
+
+
+# --- Running and looking --------------------------------------------------------------------------------------------------
+
+def _tail(text: Any, limit: int = _MAX_ERROR_CHARS) -> str:
+    text = str(text or "").strip()
+    return text if len(text) <= limit else "…" + text[-limit:]
+
+
+async def run_project(project: str, assets: list[str] | None = None) -> Any:
+    from ..api.projects import MaterializeRequest, materialize_assets
+    target = _project(project)
+    known = {a["asset"] for a in _assets(target)}
+    if not known:
+        raise ToolError("There is nothing to run yet. Add steps first.")
+    # A step's name is as good as its asset's.
+    by_step: dict[str, list[str]] = {}
+    for a in _assets(target):
+        by_step.setdefault(a.get("step") or a["asset"], []).append(a["asset"])
+    keys = [k for a in assets or [] for k in ([a] if a in known else by_step.get(a, [a]))]
+    unknown = [k for k in keys if k not in known]
+    if unknown:
+        raise ToolError(f"There is no asset called {', '.join(unknown)}. Assets: {', '.join(sorted(known))}.")
+
+    async def work():
+        r = await materialize_assets(target.id, MaterializeRequest(asset_keys=keys or None))
+        if r.success:
+            return {"ok": True, "message": r.message, "ran": keys or sorted(known), "next": "Use preview_data to look at the result."}
+        empty = [s["name"] for s in _secrets(target) if not s["filled_in"]]
+        out = {"ok": False, "message": r.message, "error": await _last_failure(target.id) or run_error(f"{r.stdout}\n{r.stderr}"),
+               "empty_environment_variables": empty}
+        return {k: v for k, v in out.items() if v or k == "ok"}
+
+    return await _wait(_start("Running " + (", ".join(keys) or "everything"), target.id, work()))
+
+
+def run_error(log: str) -> str:
+    """What went wrong, from a run that failed before it could keep a record: the messages, without the stack in between."""
+    lines = re.sub(r"\x1b\[[0-9;]*m", "", log).splitlines()
+    return _tail("\n".join(x for x in lines if x.strip() and not x.startswith("  ") and not x.startswith("Traceback"))[-4000:])
+
+
+async def _problems(project_id: str, run_id: str) -> list[dict[str, Any]]:
+    from ..api import runs as api
+    logs = await api.get_run_logs(project_id, run_id, None, 1000)
+    bad = [e for e in logs.events if (e.level or "") in ("ERROR", "CRITICAL", "WARNING") or e.outcome or "Failure" in e.type_name]
+    return [{"step": e.step_key, "message": _tail(e.message, 2000)} for e in bad[-15:]]
+
+
+async def _last_failure(project_id: str) -> list[dict[str, Any]] | None:
+    from ..api import runs as api
+    try:
+        last = (await api.query_runs(project_id, api.RunsQueryParams(limit=1))).runs
+        # Older than this run: this one never got as far as being recorded.
+        if last and last[0].status == "FAILURE" and time.time() - (last[0].end_time or 0) < 60:
+            return await _problems(project_id, last[0].run_id)
+    except Exception as e:  # noqa: BLE001 -- the command's own output still says something
+        print(f"[mcp] couldn't read the failed run: {e}", flush=True)
+    return None
+
+
+async def list_runs(project: str, run_id: str | None = None) -> Any:
+    from ..api import runs as api
+    target = _project(project)
+    if run_id is None:
+        r = await api.query_runs(target.id, api.RunsQueryParams(limit=10))
+        return {"runs": [
+            {k: v for k, v in {
+                "run_id": x.run_id, "status": x.status, "started": _when(x.start_time), "assets": getattr(x, "assets", None),
+            }.items() if v} for x in r.runs
+        ]}
+    detail = await api.get_run_detail(target.id, run_id)
+    return {
+        "run_id": run_id, "status": detail.status, "started": _when(detail.start_time), "ended": _when(detail.end_time),
+        "assets": detail.assets, "steps_succeeded": detail.steps_succeeded, "steps_failed": detail.steps_failed,
+        "problems": await _problems(target.id, run_id),
+    }
+
+
+def _when(seconds: float | None) -> str | None:
+    return time.strftime("%Y-%m-%d %H:%M:%S", time.localtime(seconds)) if seconds else None
+
+
+async def preview_data(project: str, asset: str, rows: int = 10) -> Any:
+    from ..api.assets import preview_asset_data
+    target = _project(project)
+    known = {a["asset"]: a for a in _assets(target)}
+    if asset not in known:
+        asset = next((k for k, a in known.items() if a.get("step") == asset), asset)
+    if asset not in known:
+        raise ToolError(f"There is no asset called '{asset}'. Assets: {', '.join(sorted(known)) or 'none'}.")
+
+    async def work():
+        # Read enough to count small tables properly, show only what was asked for.
+        r = await preview_asset_data(target.id, asset, sample_limit=1000)
+        if not r.success:
+            raise ToolError(f"'{asset}' can't be shown: {_tail(r.error) or 'it has no saved result yet. Run it first.'}")
+        shown = (r.data or [])[: max(1, min(rows, 100))]
+        return {
+            "asset": asset, "columns": r.dtypes or r.columns, "row_count": r.row_count,
+            "rows": [{k: v[:300] + "…" if isinstance(v, str) and len(v) > 300 else v for k, v in row.items()} for row in shown],
+        }
+
+    return await _wait(_start(f"Reading {asset}", target.id, work()))
+
+
+async def make_test_data(project: str, file_name: str, columns: list[dict[str, Any]], rows: int = 100, replace: bool = False) -> Any:
+    target = _project(project)
+    if not re.fullmatch(r"[\w][\w .-]{0,80}\.(csv|json)", file_name) or ".." in file_name:
+        raise ToolError("file_name must be a plain name ending in .csv or .json, for example orders.csv.")
+    try:
+        data = sample_data.make_rows(columns, rows)
+    except (ValueError, TypeError) as e:
+        raise ToolError(f"No file was written: {e}.") from e
+    folder = project_service._get_project_dir(target).resolve() / "data"
+    path = folder / file_name
+    if path.exists() and not replace:
+        raise ToolError(f"data/{file_name} already exists. Use another name, or pass replace: true if the user is happy to lose it.")
+    folder.mkdir(exist_ok=True)
+
+    def write():
+        if file_name.endswith(".csv"):
+            with path.open("w", encoding="utf-8", newline="") as f:
+                w = csv.DictWriter(f, fieldnames=[c["name"] for c in columns])
+                w.writeheader()
+                w.writerows(data)
+        else:
+            path.write_text(json.dumps(data, ensure_ascii=False, indent=1), encoding="utf-8")
+
+    await asyncio.to_thread(write)
+    return {
+        "file": f"data/{file_name}", "rows": len(data), "first_rows": data[:3],
+        "use_as_file_path": "{{ project_root }}/data/" + file_name,
+        "next": "Point a step at it by putting use_as_file_path in its file path setting, exactly as written.",
+    }
+
+
+# --- Know-how ---------------------------------------------------------------------------------------------------------
+
+_GUIDES = {
+    "playbooks": "which components go together for common builds (dashboards, chat bots, ingestion to a warehouse, approvals, AI)",
+    "design-rules": "choosing components, AI model names, storage, deploying to Dagster+",
+    "writing-yaml": "settings that take lists of steps or several shapes",
+    "pitfalls": "mistakes that stop a project loading or break a run",
+}
+_LIBRARY_DOCS = "https://raw.githubusercontent.com/eric-thomas-dagster/dagster-community-components-cli/main"
+_SKILL = "skills/dagster-community-components"
+_guides: dict[str, str] = {}
+
+
+def _sections(text: str) -> dict[str, str]:
+    parts = re.split(r"(?m)^##+ (.+)$", text)
+    return {parts[i].strip(): parts[i + 1].strip() for i in range(1, len(parts) - 1, 2) if parts[i + 1].strip()}
+
+
+async def _library_text(path: str) -> str | None:
+    """A page of the library's guidance or examples from GitHub, kept until Designer closes. None if there is no such page."""
+    if path not in _guides:
+        import httpx
+        try:
+            async with httpx.AsyncClient() as client:
+                r = await client.get(f"{_LIBRARY_DOCS}/{path}", timeout=10.0)
+            if r.status_code == 404:
+                return None
+            r.raise_for_status()
+        except httpx.HTTPError as e:
+            raise ToolError("That couldn't be fetched right now. Carry on with find_components and get_component.") from e
+        _guides[path] = r.text
+    return _guides[path]
+
+
+async def read_guide(guide: str, section: str | None = None) -> Any:
+    if guide not in _GUIDES:
+        raise ToolError(f"There is no guide '{guide}'. Guides: {', '.join(_GUIDES)}.")
+    text = await _library_text(f"{_SKILL}/reference/{guide}.md")
+    if text is None:
+        raise ToolError("That guide isn't there any more. Carry on with find_components and get_component.")
+    if section is None and len(text) <= 12_000:
+        return text
+    sections = _sections(text)
+    if section is None:
+        return {"guide": guide, "sections": list(sections), "next": "Call read_guide again with one of these as section."}
+    hit = next((k for k in sections if k.lower() == section.lower()), None) or next((k for k in sections if section.lower() in k.lower()), None)
+    if hit is None:
+        raise ToolError(f"There is no section '{section}'. Sections: {'; '.join(sections)}.")
+    return f"## {hit}\n\n{sections[hit]}"
+
+
+_EXAMPLE_ROW = re.compile(r"^\|\s*\*{0,2}\[(.+?)\]\((\w[\w./-]*?)(/README)?\.md\)\*{0,2}\s*\|(.*)$", re.M)
+
+
+def _examples(index: str) -> list[dict[str, Any]]:
+    found: dict[str, dict[str, Any]] = {}
+    for title, slug, folder, rest in _EXAMPLE_ROW.findall(index):
+        about = " · ".join(x.strip() for x in rest.split("|") if x.strip())
+        found.setdefault(slug, {"id": slug, "name": re.sub(r"[`*]", "", title), "description": about[:300], "path": f"{slug}{folder}.md"})
+    return list(found.values())
+
+
+async def find_examples(query: str) -> Any:
+    hits = rank(_examples(await _library_text("examples/README.md") or ""), query)[:8]
+    return {
+        "examples": [{"example": e["id"], "title": e["name"], "about": e["description"]} for e in hits],
+        "next": "Read one with get_example." if hits else "Nothing matched. Try fewer or different words, or carry on without.",
+    }
+
+
+async def get_example(example: str) -> Any:
+    entry = next((e for e in _examples(await _library_text("examples/README.md") or "") if e["id"] == example), None)
+    text = await _library_text(f"examples/{entry['path']}") if entry else None
+    if text is None:
+        raise ToolError(f"There is no example '{example}'. Use one from find_examples.")
+    return text[:16_000]
+
+
+# --- Putting it somewhere ---------------------------------------------------------------------------------------------
+
+async def save_to_github(project: str, message: str, repository: str | None = None, public: bool = False) -> Any:
+    from ..api import projects as api
+    from . import promotion_config
+    target = _project(project)
+    if not promotion_config.get_github_token():
+        raise ToolError("Designer isn't signed in to GitHub. Ask the user to sign in under Settings, GitHub, then try again.")
+
+    typed_in = [c.id for c in target.components if without_secrets(c.attributes) != c.attributes]
+    if typed_in:
+        raise ToolError(f"Nothing was sent: {', '.join(typed_in)} has a password or key typed straight into its settings, and it would go along. "
+                        "Point that setting at an environment variable first, and ask the user to fill it in inside Designer.")
+
+    async def work():
+        from git import Repo
+        from git.exc import InvalidGitRepositoryError
+        root = project_service._get_project_dir(target).resolve()
+        try:
+            repo = Repo(root)
+            has_remote = any(r.name == "origin" for r in repo.remotes)
+        except InvalidGitRepositoryError:
+            has_remote = False
+        made = None
+        if not has_remote:
+            name = re.sub(r"[^A-Za-z0-9._-]+", "-", repository or target.name).strip("-.").lower()
+            made = await api.project_git_create_remote(target.id, api.GitCreateRemoteRequest(repo_name=name, private=not public))
+            if not made.created:
+                # Its name is taken by something else of theirs. Pushing there could mix two projects up.
+                Repo(root).delete_remote("origin")
+                raise ToolError(f"There is already a repository called '{name}' on GitHub. Pass another name as repository.")
+        repo = Repo(root)
+        ignored = root / ".gitignore"
+        rules = ignored.read_text(encoding="utf-8").splitlines() if ignored.exists() else []
+        missing = [r for r in (".env", ".venv", ".designer_dagster_home") if not repo.ignored(str(root / r)) and r not in rules]
+        if missing:
+            ignored.write_text("\n".join([*rules, *missing]) + "\n", encoding="utf-8")
+        tracked = set(repo.git.ls_files().splitlines())
+        if ".env" in tracked:
+            raise ToolError("This project's .env file, which holds its secrets, is part of its history, so nothing was sent. "
+                            "The user needs to take it out of git first.")
+        repo.git.add(A=True)
+        if repo.is_dirty() or not repo.head.is_valid():
+            repo.index.commit(message)
+        branch = repo.active_branch.name
+        token = promotion_config.get_github_token()
+        origin = repo.remote("origin")
+        url = origin.url
+        in_url = url.startswith("https://github.com/")
+        try:
+            # The token goes in for the push only: left in the address it would sit in .git/config in the clear.
+            if in_url:
+                origin.set_url(url.replace("https://", f"https://x-access-token:{token}@", 1))
+            await asyncio.to_thread(lambda: origin.push(f"{branch}:{branch}", set_upstream=True).raise_if_error())
+        except Exception as e:
+            raise ToolError(f"GitHub didn't take it: {_tail(str(e).replace(token, '***'), 1500)}") from None
+        finally:
+            if in_url:
+                origin.set_url(url)
+        return {"saved": True, "repository": made.html_url if made else re.sub(r"\.git$", "", re.sub(r"//[^/@]+@", "//", url)),
+                "branch": branch, "new_repository": bool(made), "private": not public if made else None}
+
+    return await _wait(_start("Saving to GitHub", target.id, work()))
+
+
+async def deploy_to_dagster_plus(project: str, deployment: str = "prod", code_location: str | None = None, replace: bool = False) -> Any:
+    from ..api.dagster_plus_auth import signed_in_account
+    from .dagster_plus_client import REPOSITORIES_QUERY, DagsterPlusError, query
+    target = _project(project)
+    account = signed_in_account()
+    if not account:
+        raise ToolError("Designer isn't signed in to Dagster+. Ask the user to sign in under Settings, Dagster+, then try again.")
+    named = re.sub(r"[^A-Za-z0-9_-]+", "-", target.name).strip("-").lower()
+    location = code_location or named
+    token = account["token"]
+    try:
+        found = await query(account["organization"], deployment, token, REPOSITORIES_QUERY, region=account["region"])
+    except DagsterPlusError as e:
+        raise ToolError(f"Dagster+ didn't answer for the deployment '{deployment}': {str(e).replace(token, '***')}") from None
+    there = {(n.get("location") or {}).get("name") for n in ((found.get("repositoriesOrError") or {}).get("nodes") or [])}
+    if location in there and not replace:
+        raise ToolError(f"'{deployment}' already has a code location called '{location}'. If it is this same project, pass replace: true to "
+                        "update it. If not, pass another code_location.")
+
+    async def work():
+        try:
+            r = await project_service.publish_local_project_serverless(target.id, account["organization"], token, deployment, location)
+        except Exception as e:  # noqa: BLE001
+            raise ToolError(f"The deploy failed: {_tail(str(e).replace(token, '***'), 3000)}") from None
+        names = [s["name"] for s in _secrets(target)]
+        out = {"deployed": True, "organization": account["organization"], "deployment": deployment, "code_location": r["location_name"],
+               "set_in_dagster_plus": names or None,
+               "next": "These environment variables aren't sent along. The user has to add them in Dagster+." if names else None}
+        return {k: v for k, v in out.items() if v}
+
+    return await _wait(_start("Deploying to Dagster+", target.id, work()))
+
+
+# --- The list -------------------------------------------------------------------------------------------------------------
+
+_PROJECT = {"type": "string", "description": "The project's name or id"}
+_STEP = {"type": "string", "description": "The step's name, as get_project shows it"}
+
+TOOLS = [
+    Tool("list_projects", "List projects", "The user's projects, most recently changed first.", list_projects, read_only=True),
+    Tool("create_project", "Create a project", "Make a new, empty project and set it up. Takes about 15 to 60 seconds.", create_project,
+         {"name": {"type": "string", "description": "What to call it, in plain words"},
+          "description": {"type": "string", "description": "One line about what it is for"}}, ("name",)),
+    Tool("get_project", "Look at a project", "Its steps with their settings, the assets they make, what reads what, and which environment variables "
+         "are still empty.", get_project, {"project": _PROJECT}, ("project",), read_only=True),
+    Tool("find_components", "Find components", "Search the library of ready-made steps: read files, databases and apps; clean, join and total "
+         "data; use AI models; check data; save it; send messages; run on a schedule.", find_components,
+         {"query": {"type": "string", "description": "What the step should do, for example 'read csv file', 'salesforce', 'remove duplicates'"},
+          "category": {"type": "string", "description": "Only this category, for example source, ingestion, transformation, ai, sink, check, sensor, jobs"},
+          "limit": {"type": "integer", "description": "How many to return (default 12)"}}, ("query",), read_only=True),
+    Tool("get_component", "Read a component's settings", "The settings a component takes, which are required, notes and an example. Read this "
+         "before adding one.", get_component,
+         {"component_id": {"type": "string", "description": "From find_components"},
+          "everything": {"type": "boolean", "description": "Also describe the settings nearly all components share (partitions, retries, owners)"}}, ("component_id",), read_only=True),
+    Tool("add_steps", "Add steps", "Add one or more steps to a project, all in one go. They are checked together; if the project would stop "
+         "loading, nothing is added and you get the reason. A step reads another by that one's asset name.", add_steps,
+         {"project": _PROJECT, "steps": {"type": "array", "description": "The steps, in order", "items": {
+             "type": "object",
+             "properties": {
+                 "component_id": {"type": "string", "description": "From find_components"},
+                 "name": {"type": "string", "description": "A short name for the step and the table it makes, for example clean_orders"},
+                 "settings": {"type": "object", "description": "Settings by name, exactly as get_component lists them"}},
+             "required": ["component_id", "name", "settings"]}}}, ("project", "steps")),
+    Tool("update_step", "Change a step", "Change some of a step's settings; the rest stay. Put back if the project would stop loading.", update_step,
+         {"project": _PROJECT, "step": _STEP, "settings": {"type": "object", "description": "Only the settings to change"}},
+         ("project", "step", "settings"), destructive=True),
+    Tool("remove_step", "Remove a step", "Take a step out of a project. Schedules and checks that named it are tidied up too.", remove_step,
+         {"project": _PROJECT, "step": _STEP}, ("project", "step"), destructive=True),
+    Tool("check_project", "Check a project", "Whether the whole project loads, and what is wrong if not. add_steps and update_step already do "
+         "this.", check_project, {"project": _PROJECT}, ("project",), read_only=True),
+    Tool("run_project", "Run", "Run the whole project, or just some assets and anything they need that has never run. This does the real thing: "
+         "steps that write to a database or send messages will do so.", run_project,
+         {"project": _PROJECT, "assets": {"type": "array", "items": {"type": "string"}, "description": "Leave out to run everything"}},
+         ("project",), destructive=True),
+    Tool("list_runs", "Look at runs", "The last 10 runs, or one run with what went wrong in it.", list_runs,
+         {"project": _PROJECT, "run_id": {"type": "string", "description": "Show this run in detail"}}, ("project",), read_only=True),
+    Tool("preview_data", "Preview data", "The columns, row count and first rows of an asset.", preview_data,
+         {"project": _PROJECT, "asset": {"type": "string", "description": "The asset's name"},
+          "rows": {"type": "integer", "description": "How many rows to show (default 10, at most 100)"}}, ("project", "asset"), read_only=True),
+    Tool("make_test_data", "Make test data", "Write a file of made-up rows into the project's data folder, to try a pipeline without real "
+         "data. The same columns always give the same rows.", make_test_data,
+         {"project": _PROJECT, "file_name": {"type": "string", "description": "Ends in .csv or .json, for example orders.csv"},
+          "columns": {"type": "array", "description": "The columns, in order", "items": {
+              "type": "object",
+              "properties": {
+                  "name": {"type": "string"},
+                  "kind": {"type": "string", "enum": list(sample_data.KINDS)},
+                  "min": {"type": "number", "description": "For id, integer and number"},
+                  "max": {"type": "number", "description": "For integer and number"},
+                  "start": {"type": "string", "description": "First day, for date and datetime (YYYY-MM-DD)"},
+                  "end": {"type": "string", "description": "Last day, for date and datetime"},
+                  "values": {"type": "array", "description": "What a choice picks from"},
+                  "blank_percent": {"type": "number", "description": "How many of the values to leave empty, 0 to 100"}},
+              "required": ["name", "kind"]}},
+          "rows": {"type": "integer", "description": "How many rows (default 100, at most 10,000)"},
+          "replace": {"type": "boolean", "description": "Overwrite a file of that name"}}, ("project", "file_name", "columns")),
+    Tool("read_guide", "Read a guide", "How to build well with this library: " + "; ".join(f"{k}: {v}" for k, v in _GUIDES.items()) + ". A long "
+         "guide gives its list of sections first.", read_guide,
+         {"guide": {"type": "string", "enum": list(_GUIDES)}, "section": {"type": "string", "description": "Just this section"}}, ("guide",), read_only=True),
+    Tool("find_examples", "Find examples", "Search about 400 complete, tested example pipelines. Starting from one close to the request beats "
+         "starting from nothing.", find_examples,
+         {"query": {"type": "string", "description": "What the pipeline does, for example 'support tickets slack'"}}, ("query",), read_only=True),
+    Tool("get_example", "Read an example", "One example in full: its steps, setup and expected result.", get_example,
+         {"example": {"type": "string", "description": "From find_examples"}}, ("example",), read_only=True),
+    Tool("save_to_github", "Save to GitHub", "Commit the project and send it to GitHub, making a private repository the first time. Secrets stay "
+         "behind. Only when the user asked for it.", save_to_github,
+         {"project": _PROJECT, "message": {"type": "string", "description": "What changed, in one line"},
+          "repository": {"type": "string", "description": "Name for a new repository (default: the project's name)"},
+          "public": {"type": "boolean", "description": "Let anyone see a new repository. Only if the user said so"}},
+         ("project", "message"), destructive=True, open_world=True),
+    Tool("deploy_to_dagster_plus", "Deploy to Dagster+", "Put the project on Dagster+ Serverless, in the organization Designer is signed in to. "
+         "Only when the user asked for it. Steps that read files from this computer won't find them there.", deploy_to_dagster_plus,
+         {"project": _PROJECT, "deployment": {"type": "string", "description": "Which deployment (default prod)"},
+          "code_location": {"type": "string", "description": "What to call it there (default: the project's name)"},
+          "replace": {"type": "boolean", "description": "Update a code location of that name"}}, ("project",), destructive=True, open_world=True),
+    Tool("check_job", "Wait for a job", "Wait for something that was still working, and get its result.", check_job,
+         {"job_id": {"type": "string"}}, ("job_id",), read_only=True),
+]
+
+server = McpServer("dagster-designer", "Dagster Designer", "1.0.0", INSTRUCTIONS, TOOLS)
