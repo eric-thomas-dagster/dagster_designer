@@ -447,11 +447,12 @@ export function AiMlHub() {
           <ContextEngineeringConfigStep
             componentType={pendingConfig.componentType}
             initialAttributes={pendingConfig.initialAttributes || {}}
+            onBuildGraph={(key) => setPendingConfig({ componentType: FORM_CARDS.knowledge_graph, initialAttributes: { upstream_asset_key: key } })}
             onDone={() => setPendingConfig(null)}
             onClose={() => setPendingConfig(null)}
           />
         ) : extractComponentId(pendingConfig.componentType) === 'knowledge_graph_builder' ? (
-          <KnowledgeGraphConfigStep onDone={() => setPendingConfig(null)} onClose={() => setPendingConfig(null)} />
+          <KnowledgeGraphConfigStep initialSource={pendingConfig.initialAttributes?.upstream_asset_key} onDone={() => setPendingConfig(null)} onClose={() => setPendingConfig(null)} />
         ) : extractComponentId(pendingConfig.componentType) === 'rag_pipeline' ? (
           <RagQueryConfigStep
             onBuildKnowledgeBase={() => setPendingConfig({ componentType: FORM_CARDS.rag })}

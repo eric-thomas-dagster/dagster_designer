@@ -10,8 +10,9 @@ import { extractComponentId } from './componentId';
 export interface KnowledgeBaseRef {
   /** The context_engineering_pipeline asset that builds it (used for names and receipts' context_name). */
   assetName: string;
-  store: { kind: string; collectionName: string; path?: string; apiKeyEnvVar?: string };
-  embedding: { provider: string; model?: string; apiKeyEnvVar?: string };
+  /** `connection`: the saved connection it was written through; it has the address and login. */
+  store: { kind: string; collectionName: string; path?: string; apiKeyEnvVar?: string; connection?: string };
+  embedding: { provider: string; model?: string; apiKeyEnvVar?: string; connection?: string };
 }
 
 export interface KnowledgeBaseSource {
@@ -59,8 +60,10 @@ export function deriveKnowledgeBases(components: KnowledgeBaseSource[]): {
         collectionName: write.collection_name || `${assetName}_kb`,
         path: write.connection_string || undefined,
         apiKeyEnvVar: write.api_key_env_var || undefined,
+        ...(attrs.vector_store_resource_key ? { connection: attrs.vector_store_resource_key } : {}),
       },
-      embedding: { provider: embedProvider, model: embed.model || undefined, apiKeyEnvVar: embed.api_key_env_var || undefined },
+      embedding: { provider: embedProvider, model: embed.model || undefined, apiKeyEnvVar: embed.api_key_env_var || undefined,
+        ...(attrs.embedding_resource_key ? { connection: attrs.embedding_resource_key } : {}) },
     });
   }
   return { supported, unsupported };
@@ -83,7 +86,7 @@ export interface RagQueryForm {
   kb: KnowledgeBaseRef;
   topK: number;
   /** null = retrieval only (no answer generated). */
-  answer: { provider: string; model: string; apiKeyEnvVar: string; systemPrompt?: string } | null;
+  answer: { provider: string; model: string; apiKeyEnvVar: string; systemPrompt?: string; connection?: string } | null;
   receipts: { resourceKey: string } | null;
 }
 
@@ -97,9 +100,19 @@ export function buildRagQueryConfig(f: RagQueryForm): Record<string, any> {
   // input_type is a Voyage-only knob; sending it to other providers would be an unknown field.
   if (f.kb.embedding.provider !== 'voyage') delete embedding.input_type;
 
-  const retriever: Record<string, any> = { kind: f.kb.store.kind, collection_name: f.kb.store.collectionName, embedding };
-  if (f.kb.store.path) retriever.path = f.kb.store.path;
-  if (f.kb.store.apiKeyEnvVar) retriever.api_key_env_var = f.kb.store.apiKeyEnvVar;
+  const { kind, collectionName, path, apiKeyEnvVar, connection } = f.kb.store;
+  // Each store has its own word for where the passages are, and Postgres needs the columns they were written to.
+  const where = kind === 'pinecone' ? { index_name: collectionName }
+    : kind === 'pgvector' ? { table: collectionName, content_column: 'document', metadata_column: 'metadata' }
+      : { collection_name: collectionName };
+  const retriever: Record<string, any> = { kind, ...where, embedding };
+  if (!connection) {
+    if (kind === 'pgvector') retriever.connection_env_var = apiKeyEnvVar || 'DATABASE_URL';
+    else {
+      if (path && kind !== 'pinecone') retriever[kind === 'qdrant' ? 'url' : 'path'] = path;
+      if (apiKeyEnvVar) retriever.api_key_env_var = apiKeyEnvVar;
+    }
+  }
 
   const steps: Record<string, any>[] = [{ id: 'retrieved', op: 'retrieve', retriever: 'kb', top_k: Math.max(1, Math.round(f.topK)) }];
   const config: Record<string, any> = {
@@ -109,12 +122,15 @@ export function buildRagQueryConfig(f: RagQueryForm): Record<string, any> {
     upstream_asset_key: f.upstreamAssetKey,
     query_column: f.queryColumn,
     answer_column: f.answerColumn,
+    ...(connection ? { vector_store_resource_key: connection } : {}),
+    ...(f.kb.embedding.connection ? { embedding_resource_key: f.kb.embedding.connection } : {}),
+    ...(f.answer?.connection ? { llm_resource_key: f.answer.connection } : {}),
     retrievers: { kb: retriever },
     steps,
   };
   if (f.answer) {
     config.personas = {
-      answerer: { provider: f.answer.provider, model: f.answer.model, api_key_env_var: f.answer.apiKeyEnvVar, temperature: 0.0 },
+      answerer: { provider: f.answer.provider, model: f.answer.model, ...(f.answer.connection ? {} : { api_key_env_var: f.answer.apiKeyEnvVar }), temperature: 0.0 },
     };
     steps.push({
       id: 'answered',

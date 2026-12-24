@@ -1,10 +1,10 @@
 import { useMemo, useState } from 'react';
-import { ArrowLeft, BookOpen, FileSpreadsheet, FileText, FolderOpen, Github, Globe, HardDrive, Loader2, Table2, type LucideIcon } from 'lucide-react';
+import { ArrowLeft, BookOpen, FileSpreadsheet, FileText, FolderOpen, Github, Globe, HardDrive, Layers, Loader2, Table2, type LucideIcon } from 'lucide-react';
 import { useProjectStore } from '@/hooks/useProject';
 import { isDbtBackedType } from '@/lib/dbtUpstream';
 import { addStep, ADDING_HINT } from '@/lib/addStep';
 import { connectionsIn, fits } from '@/lib/connectionChoices';
-import { buildSource, DOCUMENT_SOURCES, initialValues, sourceProblem, visibleFields, type DocumentSource } from '@/lib/documentSources';
+import { buildSource, buildsFromText, DOCUMENT_SOURCES, initialValues, sourceProblem, takenNames, visibleFields, type DocumentSource } from '@/lib/documentSources';
 import { notify } from './Notifications';
 
 const INPUT = 'w-full mt-1 px-2.5 py-1.5 text-sm font-normal border border-gray-300 rounded-md bg-white focus:outline-none focus:ring-2 focus:ring-blue-500';
@@ -13,7 +13,11 @@ const ICONS: Record<string, LucideIcon> = {
 };
 
 /** "Where is your text?": a table the project already has, or a new source that's added on the spot. */
-export function DocumentSourcePicker({ onPick }: { onPick: (assetKey: string) => void }) {
+export function DocumentSourcePicker({ onPick, knowledgeBases }: {
+  onPick: (assetKey: string) => void;
+  /** Knowledge bases that can be read too, listed first. */
+  knowledgeBases?: string[];
+}) {
   const { currentProject, loadProject } = useProjectStore();
   const [adding, setAdding] = useState<DocumentSource | null>(null);
   const [values, setValues] = useState<Record<string, string>>({});
@@ -21,6 +25,8 @@ export function DocumentSourcePicker({ onPick }: { onPick: (assetKey: string) =>
 
   const tables = useMemo(() => (currentProject?.graph.nodes || [])
     .filter((n) => !isDbtBackedType((n.data as any)?.component_type) && String((n.data as any)?.io_output_type || '').toLowerCase().includes('dataframe'))
+    // What these return is passages and numbers, not the text to start from.
+    .filter((n) => !buildsFromText((n.data as any)?.component_type))
     .map((n) => ({ key: String((n.data as any)?.asset_key || n.id), description: String((n.data as any)?.description || '') })), [currentProject]);
 
   const problem = adding ? sourceProblem(adding, values) : null;
@@ -29,11 +35,7 @@ export function DocumentSourcePicker({ onPick }: { onPick: (assetKey: string) =>
     if (!currentProject || !adding || problem || saving) return;
     setSaving(true);
     try {
-      const taken = new Set([
-        ...currentProject.components.flatMap((c) => [c.id, String(c.attributes?.asset_name ?? '')]),
-        ...currentProject.graph.nodes.map((n) => String((n.data as any)?.asset_key || n.id)),
-      ]);
-      const config = buildSource(adding, values, taken);
+      const config = buildSource(adding, values, takenNames(currentProject));
       const saved = await addStep(currentProject.id, adding.componentId, config);
       if (!saved.assets_regenerated) {
         notify.error(`It wasn't added, because Dagster couldn't load it:\n\n${saved.regenerate_error || 'Unknown error'}`);
@@ -85,7 +87,18 @@ export function DocumentSourcePicker({ onPick }: { onPick: (assetKey: string) =>
 
   return (
     <div className="overflow-y-auto px-6 py-4 bg-gray-50 space-y-4">
-      <h3 className="text-sm font-semibold text-gray-900">Where is your text?</h3>
+      {!!knowledgeBases?.length && (
+        <div className="space-y-1.5">
+          <h3 className="text-sm font-semibold text-gray-900">Use a knowledge base you already have</h3>
+          {knowledgeBases.map((k) => (
+            <button key={k} onClick={() => onPick(k)} className="w-full flex items-start gap-2.5 px-3 py-2 text-left bg-white border border-gray-200 rounded-md hover:border-primary">
+              <Layers className="w-4 h-4 mt-0.5 text-primary flex-shrink-0" />
+              <span className="min-w-0"><span className="block text-sm font-medium text-gray-900 truncate">{k}</span><span className="block text-xs text-gray-500">Reads the same passages. Nothing is fetched again</span></span>
+            </button>
+          ))}
+        </div>
+      )}
+      <h3 className="text-sm font-semibold text-gray-900">{knowledgeBases?.length ? 'Or start from new text' : 'Where is your text?'}</h3>
       <div className="grid grid-cols-2 gap-2">
         {DOCUMENT_SOURCES.map((s) => {
           const Icon = ICONS[s.id] ?? FileText;

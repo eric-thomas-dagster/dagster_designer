@@ -7,9 +7,11 @@ import { extractComponentId } from '@/lib/componentId';
 import { TextSamplePreviewPanel } from './TextSamplePreviewPanel';
 import type { ComponentInstance } from '@/types';
 import { collectionFor } from '../lib/ragQuery';
-import { DOCUMENT_METADATA, KNOWLEDGE_GROUP, knownColumns } from '../lib/documentSources';
+import { DOCUMENT_METADATA, freeName, KNOWLEDGE_GROUP, knownColumns, takenNames } from '../lib/documentSources';
 import { DocumentSourcePicker } from './DocumentSourcePicker';
 import { addStep, ADDING_HINT } from '../lib/addStep';
+import { choicesIn, defaultChoice, nameInStore, VECTOR_STORES } from '../lib/knowledgeStores';
+import { StoreField } from './KnowledgeFields';
 import { keepOtherSettings, without } from '../lib/guidedEdit';
 
 /**
@@ -76,6 +78,7 @@ export function ContextEngineeringConfigStep({
   onDone,
   onClose,
   onReviewKnowledgeBase,
+  onBuildGraph,
 }: {
   componentType: string;
   component?: ComponentInstance | null;
@@ -83,6 +86,8 @@ export function ContextEngineeringConfigStep({
   onDone: () => void;
   onClose: () => void;
   onReviewKnowledgeBase?: (component: ComponentInstance) => void;
+  /** Offered on a new knowledge base: go on to a graph that reads the same passages. */
+  onBuildGraph?: (assetKey: string) => void;
 }) {
   const { currentProject, loadProject } = useProjectStore();
   const isEditing = !!component;
@@ -105,6 +110,7 @@ export function ContextEngineeringConfigStep({
     seedAttrs.asset_name || component?.label || (upstreamAssetKey ? `${upstreamAssetKey}_kb` : 'knowledge_base'),
   );
   const [assetNameTouched, setAssetNameTouched] = useState<boolean>(!!(seedAttrs.asset_name || component?.label));
+  const taken = useMemo(() => (currentProject ? takenNames(currentProject) : new Set<string>()), [currentProject]);
   const handleAssetNameChange = (v: string) => { setAssetNameTouched(true); setAssetName(v); };
 
   // Source: an existing asset (default, simple) vs. querying a warehouse
@@ -120,7 +126,7 @@ export function ContextEngineeringConfigStep({
     // "<source>_<suffix>" convention, but never clobber a name the user
     // already typed themselves.
     if (!assetNameTouched && sourceMode === 'asset' && upstreamAssetKey) {
-      setAssetName(`${upstreamAssetKey}_kb`);
+      setAssetName(freeName(`${upstreamAssetKey}_kb`, taken));
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [upstreamAssetKey, sourceMode]);
@@ -237,8 +243,19 @@ export function ContextEngineeringConfigStep({
   const [embedApiKeyEnvVar, setEmbedApiKeyEnvVar] = useState<string>(seedEmbed.api_key_env_var || '');
 
   // Stage 4: write_vector_store -- python mode only, no SQL equivalent.
-  const [storeProvider, setStoreProvider] = useState<string>(seedWrite.provider || 'chromadb');
-  const [connectionString, setConnectionString] = useState<string>(seedWrite.connection_string || '');
+  const vectorStores = useMemo(() => choicesIn(currentProject?.components || [], VECTOR_STORES), [currentProject]);
+  // A saved connection's name, '' for the project's own folder, or 'other' for a store filled in on this step.
+  const [keepIn, setKeepIn] = useState<string>(() => {
+    if (seedAttrs.vector_store_resource_key) return seedAttrs.vector_store_resource_key;
+    if (seedWrite.op) return (seedWrite.provider || 'chromadb') === 'chromadb' && !seedWrite.connection_string ? '' : 'other';
+    return defaultChoice(vectorStores)?.key ?? '';
+  });
+  const [ownProvider, setStoreProvider] = useState<string>(seedWrite.provider || 'chromadb');
+  const [andGraph, setAndGraph] = useState(false);
+  const connection = keepIn === 'other' ? '' : keepIn;
+  const storeProvider = connection ? vectorStores.find((c) => c.key === connection)?.provider ?? ownProvider : keepIn === 'other' ? ownProvider : 'chromadb';
+  const [ownAddress, setConnectionString] = useState<string>(seedWrite.connection_string || '');
+  const connectionString = keepIn === 'other' ? ownAddress : '';
   const [collectionName, setCollectionName] = useState<string>(seedWrite.collection_name || '');
   const [storeApiKeyEnvVar, setStoreApiKeyEnvVar] = useState<string>(seedWrite.api_key_env_var || '');
 
@@ -257,7 +274,7 @@ export function ContextEngineeringConfigStep({
   // write_vector_store step, not tracked as separate state anywhere.
   const knownKnowledgeBases = useMemo(() => {
     if (!currentProject) return [];
-    const seen = new Map<string, { key: string; label: string; provider: string; connectionString: string; collectionName: string; sourceCount: number }>();
+    const seen = new Map<string, { key: string; label: string; provider: string; connection: string; connectionString: string; collectionName: string; sourceCount: number }>();
     for (const c of currentProject.components) {
       if (component && c.id === component.id) continue;
       if (extractComponentId(c.component_type) !== 'context_engineering_pipeline') continue;
@@ -265,34 +282,37 @@ export function ContextEngineeringConfigStep({
       const write = steps.find((s) => s.op === 'write_vector_store');
       if (!write) continue;
       const provider = write.provider || 'chromadb';
-      const connStr = write.connection_string || VECTOR_STORE_PROVIDERS[provider]?.connectionPlaceholder || '';
+      const through = c.attributes?.vector_store_resource_key || '';
+      const connStr = through ? '' : write.connection_string || VECTOR_STORE_PROVIDERS[provider]?.connectionPlaceholder || '';
       const collName = write.collection_name || '';
       if (!collName) continue;
-      const key = `${provider}::${connStr}::${collName}`;
+      const key = `${provider}::${through}::${connStr}::${collName}`;
       const existing = seen.get(key);
       if (existing) {
         existing.sourceCount += 1;
       } else {
-        seen.set(key, { key, label: collName, provider, connectionString: connStr, collectionName: collName, sourceCount: 1 });
+        seen.set(key, { key, label: collName, provider, connection: through, connectionString: connStr, collectionName: collName, sourceCount: 1 });
       }
     }
     return Array.from(seen.values());
   }, [currentProject, component]);
 
   const matchedExistingKB = knownKnowledgeBases.find(
-    (kb) => kb.provider === storeProvider && kb.connectionString === (connectionString || VECTOR_STORE_PROVIDERS[storeProvider]?.connectionPlaceholder) && kb.collectionName === collectionName,
+    (kb) => kb.provider === storeProvider && kb.connection === connection && (!!connection || kb.connectionString === (connectionString || VECTOR_STORE_PROVIDERS[storeProvider]?.connectionPlaceholder)) && kb.collectionName === collectionName,
   );
   const [kbChoice, setKbChoice] = useState<'new' | string>(matchedExistingKB?.key || 'new');
   const joiningExistingKB = kbChoice !== 'new';
 
   const joinKnowledgeBase = (kb: (typeof knownKnowledgeBases)[number]) => {
     setKbChoice(kb.key);
+    setKeepIn(kb.connection || 'other');
     setStoreProvider(kb.provider);
     setConnectionString(kb.connectionString);
     setCollectionName(kb.collectionName);
   };
   const startNewKnowledgeBase = () => {
     setKbChoice('new');
+    setCollectionName('');
   };
 
   const [saving, setSaving] = useState(false);
@@ -306,7 +326,8 @@ export function ContextEngineeringConfigStep({
 
   const pushdown = sourceMode === 'warehouse' && runMode === 'sql';
 
-  const canSave = assetName.trim().length > 0
+  const nameTaken = !isEditing && !saving && taken.has(assetName.trim());
+  const canSave = assetName.trim().length > 0 && !nameTaken
     && (sourceMode === 'asset'
       ? !!upstreamAssetKey
       : sourceSql.trim().length > 0 && (warehouseAuthMode === 'resource' ? !!resourceKey : databaseUrlEnvVar.trim().length > 0))
@@ -345,8 +366,8 @@ export function ContextEngineeringConfigStep({
       if (!pushdown) {
         const writeStep: any = { id: 'indexed', ...without(seedWrite, ['connection_string', 'api_key_env_var']), op: 'write_vector_store', provider: storeProvider };
         if (connectionString.trim()) writeStep.connection_string = connectionString.trim();
-        writeStep.collection_name = collectionName.trim() || collectionFor(assetName);
-        if (VECTOR_STORE_PROVIDERS[storeProvider]?.needsApiKey && storeApiKeyEnvVar.trim()) writeStep.api_key_env_var = storeApiKeyEnvVar.trim();
+        writeStep.collection_name = collectionName.trim() || nameInStore(storeProvider, collectionFor(assetName));
+        if (keepIn === 'other' && VECTOR_STORE_PROVIDERS[storeProvider]?.needsApiKey && storeApiKeyEnvVar.trim()) writeStep.api_key_env_var = storeApiKeyEnvVar.trim();
         steps.push(writeStep);
       }
 
@@ -356,6 +377,7 @@ export function ContextEngineeringConfigStep({
         id_column: idColumn.trim(),
         text_column: textColumn.trim(),
         ...(isEditing ? {} : { group_name: KNOWLEDGE_GROUP }),
+        ...(connection && !pushdown ? { vector_store_resource_key: connection } : {}),
         steps,
       };
       if (sourceMode === 'asset') {
@@ -385,13 +407,15 @@ export function ContextEngineeringConfigStep({
 
       const body = await addStep(currentProject.id, componentId, keepOtherSettings(seedAttrs, config, [
         'upstream_asset_key', 'source', 'execution_mode', 'sql_dialect', 'output_table', 'metadata_columns', 'context_policy', 'receipts',
+        'vector_store_resource_key',
       ]), isEditing);
 
       await loadProject(currentProject.id);
       if (body.assets_regenerated) {
-        notify.success(isEditing ? `Updated "${assetName.trim()}".` : pushdown ? `Added "${assetName.trim()}" — running natively in the warehouse.` : `Added "${assetName.trim()}" — building a knowledge base in ${storeProvider}.`);
+        notify.success(isEditing ? `Updated "${assetName.trim()}".` : pushdown ? `Added "${assetName.trim()}" — running natively in the warehouse.` : `Added "${assetName.trim()}" — run it to build the knowledge base.`);
         if (body.dependency_warning) notify.problem(body.dependency_warning, { title: 'Added, but not ready to run' });
-        onDone();
+        if (andGraph && onBuildGraph) onBuildGraph(assetName.trim());
+        else onDone();
       } else {
         notify.error(`Saved, but Dagster couldn't load it:\n\n${body.regenerate_error || 'Unknown error'}`);
       }
@@ -586,6 +610,7 @@ export function ContextEngineeringConfigStep({
                 className="w-full px-2.5 py-1.5 text-sm border border-gray-300 rounded-md focus:outline-none focus:ring-2 focus:ring-blue-500 font-mono disabled:bg-gray-50 disabled:text-gray-400"
               />
               {isEditing && <p className="text-[10px] text-gray-400 mt-0.5">Can't be renamed after creation.</p>}
+              {nameTaken && <p className="text-[11px] text-red-600 mt-0.5">Another step has this name.</p>}
             </div>
 
             <div className="grid grid-cols-2 gap-3">
@@ -676,11 +701,23 @@ export function ContextEngineeringConfigStep({
               </div>
             )}
 
+            {!pushdown && (!joiningExistingKB || isEditing) && (
+              <StoreField label="Keep it in" value={keepIn} onChange={setKeepIn} choices={vectorStores} kinds={VECTOR_STORES}
+                local="A folder in this project (free)" other="Another database, filled in here" disabled={isEditing && !!matchedExistingKB}
+                help={keepIn === '' ? 'Fine to start with. To share it or deploy it, connect a vector database.' : undefined} />
+            )}
+            {!isEditing && !pushdown && onBuildGraph && (
+              <label className="flex items-start gap-2 text-xs text-gray-700">
+                <input type="checkbox" checked={andGraph} onChange={(e) => setAndGraph(e.target.checked)} className="mt-0.5" />
+                <span>Then build a knowledge graph from it too<span className="block text-[11px] text-gray-500">Finds the people, things and links in the same passages. You choose the AI model next.</span></span>
+              </label>
+            )}
+
             <details open={isEditing} className="border-t border-gray-100 pt-3 group">
               <summary className="cursor-pointer select-none text-xs font-medium text-gray-700 hover:text-gray-900">
                 More options
                 <span className="block text-[11px] font-normal text-gray-500 mt-0.5">
-                  {pushdown ? 'Everything runs inside your warehouse.' : `Search: ${EMBED_PROVIDERS[embedProvider]?.label || embedProvider}. Kept in: ${VECTOR_STORE_PROVIDERS[storeProvider]?.label || storeProvider}.`}
+                  {pushdown ? 'Everything runs inside your warehouse.' : `Search: ${EMBED_PROVIDERS[embedProvider]?.label || embedProvider}.`}
                 </span>
               </summary>
               <div className="space-y-4 pt-4">
@@ -842,10 +879,11 @@ export function ContextEngineeringConfigStep({
 
                 {joiningExistingKB && !isEditing ? (
                   <p className="text-xs text-gray-500">
-                    Joining <span className="font-mono text-gray-700">{collectionName}</span> ({VECTOR_STORE_PROVIDERS[storeProvider]?.label || storeProvider} @ <span className="font-mono">{connectionString}</span>) — provider, storage, and collection are locked to match the sources already in it.
+                    Joining <span className="font-mono text-gray-700">{collectionName}</span> in {connection || connectionString}, with the text already there.
                   </p>
                 ) : (
                   <div className="space-y-2.5">
+                    {keepIn === 'other' && (
                     <select
                       value={storeProvider}
                       onChange={(e) => { setStoreProvider(e.target.value); setConnectionString(''); }}
@@ -853,7 +891,9 @@ export function ContextEngineeringConfigStep({
                     >
                       {Object.entries(VECTOR_STORE_PROVIDERS).map(([id, p]) => (<option key={id} value={id}>{p.label}</option>))}
                     </select>
-                    <div className="grid grid-cols-2 gap-3">
+                    )}
+                    <div className={`grid ${keepIn === 'other' && storeProvider !== 'pinecone' ? 'grid-cols-2' : 'grid-cols-1'} gap-3`}>
+                      {keepIn === 'other' && storeProvider !== 'pinecone' && (
                       <div>
                         <label className="block text-xs font-medium text-gray-700 mb-1">{VECTOR_STORE_PROVIDERS[storeProvider]?.connectionLabel}</label>
                         <input
@@ -864,18 +904,19 @@ export function ContextEngineeringConfigStep({
                           className="w-full px-2.5 py-1.5 text-sm border border-gray-300 rounded-md focus:outline-none focus:ring-2 focus:ring-blue-500 font-mono"
                         />
                       </div>
+                      )}
                       <div>
-                        <label className="block text-xs font-medium text-gray-700 mb-1">Collection name</label>
+                        <label className="block text-xs font-medium text-gray-700 mb-1">Its name there</label>
                         <input
                           type="text"
                           value={collectionName}
                           onChange={(e) => setCollectionName(e.target.value)}
-                          placeholder={collectionFor(assetName || 'context')}
+                          placeholder={nameInStore(storeProvider, collectionFor(assetName || 'context'))}
                           className="w-full px-2.5 py-1.5 text-sm border border-gray-300 rounded-md focus:outline-none focus:ring-2 focus:ring-blue-500 font-mono"
                         />
                       </div>
                     </div>
-                    {VECTOR_STORE_PROVIDERS[storeProvider]?.needsApiKey && (
+                    {keepIn === 'other' && VECTOR_STORE_PROVIDERS[storeProvider]?.needsApiKey && (
                       <div>
                         <label className="block text-xs font-medium text-gray-700 mb-1">API key env var</label>
                         <input

@@ -2,11 +2,12 @@ import { useMemo, useState } from 'react';
 import { isDbtBackedType } from '@/lib/dbtUpstream';
 import { X, Loader2, Search } from 'lucide-react';
 import { useProjectStore } from '@/hooks/useProject';
-import { projectsApi } from '@/services/api';
 import { notify } from './Notifications';
 import { extractComponentId } from '@/lib/componentId';
-import { ANSWER_PROVIDERS, buildRagQueryConfig, deriveKnowledgeBases } from '@/lib/ragQuery';
+import { firstModel, modelIsReady, ModelFields, type ModelChoice } from './KnowledgeFields';
+import { buildRagQueryConfig, deriveKnowledgeBases } from '@/lib/ragQuery';
 import { addStep, ADDING_HINT } from '@/lib/addStep';
+import { buildsFromText, freeName, takenNames } from '@/lib/documentSources';
 import { RequiredResourcesBanner } from './RequiredResourcesBanner';
 
 /**
@@ -38,7 +39,7 @@ export function RagQueryConfigStep({
   const dataframeAssets = useMemo(() => {
     if (!currentProject) return [];
     return currentProject.graph.nodes
-      .filter((n) => !isDbtBackedType((n.data as any)?.component_type) && (n.type === 'asset' || (n.data as any)?.asset_key) && typeof (n.data as any)?.io_output_type === 'string' && (n.data as any).io_output_type.toLowerCase().includes('dataframe'))
+      .filter((n) => !isDbtBackedType((n.data as any)?.component_type) && !buildsFromText((n.data as any)?.component_type) && (n.type === 'asset' || (n.data as any)?.asset_key) && typeof (n.data as any)?.io_output_type === 'string' && (n.data as any).io_output_type.toLowerCase().includes('dataframe'))
       .map((n) => (n.data as any)?.asset_key || n.id) as string[];
   }, [currentProject]);
 
@@ -51,24 +52,18 @@ export function RagQueryConfigStep({
   const [answerColumn, setAnswerColumn] = useState<string>(seed.answer_column || 'answer');
   const [topK, setTopK] = useState<number>(5);
   const [generate, setGenerate] = useState(true);
-  const [provider, setProvider] = useState<string>('openai');
-  const [model, setModel] = useState<string>(ANSWER_PROVIDERS.openai.model);
-  const [apiKeyEnvVar, setApiKeyEnvVar] = useState<string>(ANSWER_PROVIDERS.openai.apiKeyEnvVar);
+  const [model, setModel] = useState<ModelChoice>(() => firstModel(currentProject?.components || []));
   const [receiptsOn, setReceiptsOn] = useState(false);
   const [receiptsKey, setReceiptsKey] = useState('context_receipts');
   const [saving, setSaving] = useState(false);
 
-  const effectiveName = assetNameTouched ? assetName : kb ? `${kb.assetName}_qa` : '';
+  const taken = useMemo(() => (currentProject ? takenNames(currentProject) : new Set<string>()), [currentProject]);
+  const effectiveName = assetNameTouched ? assetName : kb ? freeName(`${kb.assetName}_qa`, taken) : '';
+  const nameTaken = !saving && taken.has(effectiveName.trim());
   const storeInstalled = (currentProject?.components || []).some(
     (c) => (c.component_type || '').toLowerCase().includes('contextreceiptstore') && c.attributes?.resource_key === receiptsKey,
   );
-  const canSave = !!kb && !!upstreamAssetKey && !!effectiveName.trim() && !!queryColumn.trim() && (!generate || (!!model.trim() && !!apiKeyEnvVar.trim()));
-
-  const pickProvider = (p: string) => {
-    setProvider(p);
-    const d = ANSWER_PROVIDERS[p];
-    if (d) { setModel(d.model); setApiKeyEnvVar(d.apiKeyEnvVar); }
-  };
+  const canSave = !nameTaken && !!kb && !!upstreamAssetKey && !!effectiveName.trim() && !!queryColumn.trim() && (!generate || modelIsReady(model));
 
   const save = async () => {
     if (!currentProject || !kb || saving) return;
@@ -81,16 +76,11 @@ export function RagQueryConfigStep({
         answerColumn: answerColumn.trim() || 'answer',
         kb,
         topK,
-        answer: generate ? { provider, model: model.trim(), apiKeyEnvVar: apiKeyEnvVar.trim() } : null,
+        answer: generate ? { provider: model.provider, model: model.model.trim(), apiKeyEnvVar: model.apiKeyEnvVar.trim(), connection: model.connection || undefined } : null,
         receipts: receiptsOn ? { resourceKey: receiptsKey.trim() } : null,
       });
       const body = await addStep(currentProject.id, extractComponentId(componentType), config);
       await loadProject(currentProject.id);
-      try {
-        await projectsApi.regenerateAssets(currentProject.id);
-      } catch (e) {
-        console.error('[RagQueryConfigStep] Failed to regenerate lineage:', e);
-      }
       if (body.assets_regenerated) {
         notify.success(`Added "${effectiveName.trim()}" — answering from ${kb.assetName}.`);
         if (body.dependency_warning) notify.problem(body.dependency_warning, { title: 'Added, but not ready to run' });
@@ -163,6 +153,7 @@ export function RagQueryConfigStep({
             <div>
               <label className="block text-xs font-medium text-gray-700 mb-1">Asset name</label>
               <input value={effectiveName} onChange={(e) => { setAssetNameTouched(true); setAssetName(e.target.value); }} className={`${INPUT} font-mono`} />
+              {nameTaken && <p className="text-[11px] text-red-600 mt-0.5">Another step has this name.</p>}
             </div>
             <div>
               <label className="block text-xs font-medium text-gray-700 mb-1">Chunks to retrieve (top-k)</label>
@@ -176,22 +167,9 @@ export function RagQueryConfigStep({
               <span>Write an answer from the retrieved chunks<span className="block text-[10px] text-gray-400">Off = retrieval only: the output has the retrieved sources and no generated answer.</span></span>
             </label>
             {generate && (
-              <div className="grid grid-cols-3 gap-3">
+              <div className="space-y-3">
+                <ModelFields value={model} onChange={setModel} />
                 <div>
-                  <label className="block text-xs font-medium text-gray-700 mb-1">Provider</label>
-                  <select value={provider} onChange={(e) => pickProvider(e.target.value)} className={INPUT}>
-                    {Object.entries(ANSWER_PROVIDERS).map(([id, p]) => <option key={id} value={id}>{p.label}</option>)}
-                  </select>
-                </div>
-                <div>
-                  <label className="block text-xs font-medium text-gray-700 mb-1">Model</label>
-                  <input value={model} onChange={(e) => setModel(e.target.value)} className={`${INPUT} font-mono`} />
-                </div>
-                <div>
-                  <label className="block text-xs font-medium text-gray-700 mb-1">API key env var</label>
-                  <input value={apiKeyEnvVar} onChange={(e) => setApiKeyEnvVar(e.target.value)} className={`${INPUT} font-mono`} />
-                </div>
-                <div className="col-span-3">
                   <label className="block text-xs font-medium text-gray-700 mb-1">Answer column</label>
                   <input value={answerColumn} onChange={(e) => setAnswerColumn(e.target.value)} className={`${INPUT} font-mono`} />
                 </div>

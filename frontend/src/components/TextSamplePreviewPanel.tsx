@@ -3,7 +3,7 @@ import { useQuery } from '@tanstack/react-query';
 import { Loader2, AlertCircle, FileText } from 'lucide-react';
 import { useProjectStore } from '@/hooks/useProject';
 import { assetsApi } from '@/services/api';
-import { knownColumns } from '@/lib/documentSources';
+import { buildsFromText, knownColumns } from '@/lib/documentSources';
 
 /**
  * Text-row counterpart to DocumentPreviewPanel -- for classifiers reading
@@ -36,11 +36,12 @@ export function TextSamplePreviewPanel({
     return (comp?.attributes?.file_path as string | undefined) || (comp?.attributes?.path as string | undefined) || undefined;
   }, [upstreamAssetKey, currentProject]);
 
-  // Previewing runs the step. For a website or a repository that means reading all of it, while saving waits its turn: only
+  // Previewing runs the step. For a website, a repository or a knowledge base that means all of it, while saving waits its turn: only
   // show what an earlier run left.
   const readsElsewhere = useMemo(() => {
     const node = currentProject?.graph.nodes.find((n) => ((n.data as any)?.asset_key || n.id) === upstreamAssetKey);
-    return knownColumns((node?.data as any)?.component_type).length > 0;
+    const type = (node?.data as any)?.component_type;
+    return knownColumns(type).length > 0 || buildsFromText(type);
   }, [upstreamAssetKey, currentProject]);
 
   const rawQuery = useQuery({
