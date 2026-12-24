@@ -1,0 +1,136 @@
+import { useEffect, useState } from 'react';
+import { useQuery } from '@tanstack/react-query';
+import { ChevronRight, Loader2, X } from 'lucide-react';
+import { API_BASE, connectionsApi, type ConnectionField } from '@/services/api';
+import { useProjectStore } from '@/hooks/useProject';
+
+const words = (e: any, fallback: string) => e?.response?.data?.detail || e?.message || fallback;
+
+function Field({ field, value, onChange }: { field: ConnectionField; value: unknown; onChange: (v: unknown) => void }) {
+  const text = value === undefined || value === null ? '' : typeof value === 'object' ? JSON.stringify(value) : String(value);
+  const style = 'mt-1 w-full rounded-md border border-gray-300 px-3 py-1.5 text-sm text-gray-900';
+  const common = { value: text, onChange: (e: { target: { value: string } }) => onChange(e.target.value), className: style };
+  return (
+    <label className="block text-sm font-medium text-gray-800">
+      {field.label}
+      {field.required && <span className="text-red-600"> *</span>}
+      {field.type === 'boolean' ? (
+        <select {...common}><option value="">Default</option><option value="true">Yes</option><option value="false">No</option></select>
+      ) : field.options ? (
+        <select {...common}>{field.default == null && <option value="">Default</option>}{field.options.map((o) => <option key={String(o)} value={String(o)}>{String(o)}</option>)}</select>
+      ) : field.long || field.type === 'object' || field.type === 'array' ? (
+        <textarea {...common} rows={3} spellCheck={false} autoComplete="off" placeholder={field.saved ? 'Saved. Paste a new one to replace it.' : ''} />
+      ) : (
+        <input {...common} type={field.secret ? 'password' : 'text'} inputMode={field.type === 'integer' ? 'numeric' : undefined} autoComplete="off" placeholder={field.saved ? 'Saved. Type a new one to replace it.' : ''} />
+      )}
+      {field.help && <span className="mt-1 block text-xs font-normal text-gray-500">{field.help}</span>}
+    </label>
+  );
+}
+
+/** Set up a connection, or change one: paste the key, and Designer stores it and wires it up. */
+export function ConnectionForm({ projectId, componentId, title, step, onClose, onSaved }: {
+  projectId: string;
+  componentId: string;
+  title: string;
+  /** The connection being changed; leave out for a new one. */
+  step?: string;
+  onClose: () => void;
+  onSaved: (connection: string) => void;
+}) {
+  const { data, error, refetch } = useQuery({
+    queryKey: ['connection-form', projectId, componentId, step ?? null],
+    queryFn: () => connectionsApi.form(projectId, componentId, step),
+    staleTime: 0,
+    gcTime: 0,
+    refetchOnWindowFocus: false,
+  });
+  const [typed, setTyped] = useState<Record<string, unknown>>({});
+  const [more, setMore] = useState(false);
+  const [saving, setSaving] = useState(false);
+  const [problem, setProblem] = useState<string | null>(null);
+  // What the server is doing right now ("Installing slack-sdk"), so a slow first install doesn't look stuck.
+  const [doing, setDoing] = useState<string | null>(null);
+  useEffect(() => {
+    if (!saving || step) return;
+    setDoing(null);
+    const timer = setInterval(async () => {
+      try {
+        const r = await fetch(`${API_BASE}/templates/install-progress/${projectId}`);
+        if (r.ok) setDoing((await r.json()).message || null);
+      } catch { /* the save itself reports any problem */ }
+    }, 1000);
+    return () => clearInterval(timer);
+  }, [saving, step, projectId]);
+
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => { if (e.key === 'Escape' && !saving) onClose(); };
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  }, [saving, onClose]);
+
+  const save = async () => {
+    setSaving(true);
+    setProblem(null);
+    try {
+      const r = await connectionsApi.save(projectId, { component_id: componentId, step, values: { ...data?.values, ...typed } });
+      await useProjectStore.getState().loadProject(projectId);
+      onSaved(r.connection);
+    } catch (e) {
+      setProblem(words(e, 'It could not be saved.'));
+      setSaving(false);
+    }
+  };
+  const show = (f: ConnectionField) => (
+    <Field key={f.name} field={f} value={typed[f.name] ?? data?.values[f.name]} onChange={(v) => setTyped((t) => ({ ...t, [f.name]: v }))} />
+  );
+  const rare = data?.fields.filter((f) => f.more) ?? [];
+
+  return (
+    <div className="fixed inset-0 z-[60] flex items-center justify-center bg-black/50 p-4">
+      <form
+        role="dialog"
+        aria-modal="true"
+        aria-label={title}
+        onSubmit={(e) => { e.preventDefault(); e.stopPropagation(); if (data && !saving) save(); }}
+        className="flex max-h-[85vh] w-full max-w-md flex-col rounded-lg bg-white shadow-xl"
+      >
+        <div className="flex items-center justify-between border-b border-gray-200 px-5 py-3">
+          <h2 className="text-base font-semibold text-gray-900">{title}</h2>
+          <button type="button" onClick={onClose} disabled={saving} aria-label="Close" className="rounded p-1 text-gray-500 hover:bg-gray-100 disabled:opacity-50"><X className="h-4 w-4" /></button>
+        </div>
+        <div className="space-y-4 overflow-y-auto px-5 py-4">
+          {error ? (
+            <p className="text-sm text-gray-600">{words(error, "The form couldn't be loaded.")} <button type="button" onClick={() => refetch()} className="text-primary underline">Try again</button></p>
+          ) : !data ? (
+            <p className="flex items-center gap-2 text-sm text-gray-500"><Loader2 className="h-4 w-4 animate-spin" /> Loading…</p>
+          ) : (
+            <>
+              {data.fields.filter((f) => !f.more).map(show)}
+              {rare.length > 0 && (
+                <div>
+                  <button type="button" onClick={() => setMore((m) => !m)} aria-expanded={more} className="flex items-center gap-1 text-sm text-gray-600 hover:text-gray-900">
+                    <ChevronRight className={`h-4 w-4 transition-transform ${more ? 'rotate-90' : ''}`} /> More settings
+                  </button>
+                  {more && <div className="mt-3 space-y-4">{rare.map(show)}</div>}
+                </div>
+              )}
+              <p className="text-xs text-gray-500">Keys are kept in this project's .env file on your computer.</p>
+            </>
+          )}
+          {problem && <p role="alert" className="break-words text-sm text-red-700">{problem}</p>}
+        </div>
+        <div className="flex items-center justify-end gap-2 border-t border-gray-200 px-5 py-3">
+          {saving && !step && (
+            <p role="status" className="mr-auto min-w-0 text-xs text-gray-600">{doing || `Adding what ${title.replace(/^Connect /, '')} needs…`} The first time can take a minute.</p>
+          )}
+          <button type="button" onClick={onClose} disabled={saving} className="rounded-md px-3 py-1.5 text-sm text-gray-700 hover:bg-gray-100 disabled:opacity-50">Cancel</button>
+          <button type="submit" disabled={!data || saving} className="flex items-center gap-1.5 rounded-md bg-primary px-4 py-1.5 text-sm text-primary-foreground hover:opacity-90 disabled:opacity-50">
+            {saving && <Loader2 className="h-3.5 w-3.5 animate-spin" />}
+            {saving ? (step ? 'Saving…' : 'Setting it up…') : 'Save'}
+          </button>
+        </div>
+      </form>
+    </div>
+  );
+}

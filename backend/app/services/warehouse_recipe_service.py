@@ -17,6 +17,7 @@ resource, an unknown dbt adapter) keeps the old path: the editor saves a SqlTran
 from __future__ import annotations
 
 import os
+import re
 from pathlib import Path
 from typing import Any
 
@@ -67,23 +68,27 @@ def dialect_from_url(url: str | None) -> str | None:
 # .env
 # ---------------------------------------------------------------------------
 
+def parse_env(text: str) -> dict[str, str]:
+    """The variables in `.env` text, read the way Dagster itself reads the file."""
+    from io import StringIO
+    from dotenv import dotenv_values
+    return {k: v or "" for k, v in dotenv_values(stream=StringIO(text), interpolate=False).items()}
+
+
+def env_value(value: str) -> str:
+    """How to write a value in `.env` so it reads back the same."""
+    if not re.search(r"[\s#$&|;'\"\\]", value):
+        return value
+    if re.search(r"[\n\r]", value):
+        value = value.replace("\r\n", "\n").replace("\\", "\\\\").replace('"', '\\"').replace("\n", "\\n")
+        return f'"{value}"'
+    value = value.replace("\\", "\\\\").replace("'", "\\'")
+    return f"'{value}'"
+
+
 def read_env_file(project_dir: Path) -> dict[str, str]:
     env_path = project_dir / ".env"
-    out: dict[str, str] = {}
-    if not env_path.exists():
-        return out
-    for raw in env_path.read_text(encoding="utf-8", errors="replace").splitlines():
-        line = raw.strip()
-        if not line or line.startswith("#") or "=" not in line:
-            continue
-        if line.startswith("export "):
-            line = line[len("export "):]
-        k, v = line.split("=", 1)
-        v = v.strip()
-        if len(v) >= 2 and v[0] == v[-1] and v[0] in "'\"":
-            v = v[1:-1]
-        out[k.strip()] = v
-    return out
+    return parse_env(env_path.read_text(encoding="utf-8", errors="replace")) if env_path.exists() else {}
 
 
 def ensure_env_var(project_dir: Path, url: str, preferred: str = DEFAULT_ENV_VAR) -> str:
@@ -100,7 +105,7 @@ def ensure_env_var(project_dir: Path, url: str, preferred: str = DEFAULT_ENV_VAR
     env_path = project_dir / ".env"
     existing = env_path.read_text(encoding="utf-8") if env_path.exists() else ""
     sep = "" if not existing or existing.endswith("\n") else "\n"
-    env_path.write_text(f"{existing}{sep}{name}={url}\n", encoding="utf-8")
+    env_path.write_text(f"{existing}{sep}{name}={env_value(url)}\n", encoding="utf-8")
     return name
 
 

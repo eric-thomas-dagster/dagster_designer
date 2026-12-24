@@ -15,7 +15,7 @@ import httpx
 
 from ..core.uv_binary import project_subprocess_env
 from .project_service import project_service
-from .warehouse_recipe_service import read_env_file
+from .warehouse_recipe_service import env_value, read_env_file
 
 MAX_VALUES = 200
 _MAX_PAGES = 10
@@ -36,9 +36,35 @@ def is_connection(component: Any) -> bool:
     return _type(component).endswith("ResourceComponent")
 
 
+_default_keys: dict[str, str] = {}
+
+
 def key_of(component: Any) -> str:
-    """The name other steps use for this connection. The component's own default isn't in its settings, so fall back to the step's name."""
-    return str((component.attributes or {}).get("resource_key") or component.id)
+    """The name other steps use for this connection."""
+    return str((component.attributes or {}).get("resource_key") or _default_keys.get(_type(component)) or component.id)
+
+
+async def catalog_entry(component: Any) -> dict[str, Any] | None:
+    from .genie_service import fetch_manifest
+    kind = _type(component)
+    return next((c for c in (await fetch_manifest()).get("components", []) if (c.get("component_type") or "").split(".")[-1] == kind), None)
+
+
+async def learn_default_keys(project: Any) -> None:
+    """A connection that doesn't say its resource_key uses its component's own default. Find those out before anyone asks."""
+    from .genie_service import _fetch_schema
+    for c in project.components:
+        if not is_connection(c) or (c.attributes or {}).get("resource_key") or _type(c) in _default_keys:
+            continue
+        try:
+            entry = await catalog_entry(c)
+            schema = await _fetch_schema(entry["schema_url"]) if entry and entry.get("schema_url") else None
+            default = ((schema or {}).get("attributes") or {}).get("resource_key", {}).get("default")
+        except Exception as e:  # noqa: BLE001 -- offline: the step's own name is the next best guess
+            print(f"[connections] no default name for {_type(c)}: {e}", flush=True)
+            continue
+        if default:
+            _default_keys[_type(c)] = str(default)
 
 
 def _mentions(settings: Any, key: str, name: str = "") -> bool:
@@ -55,6 +81,33 @@ def in_project(project: Any) -> list[dict[str, Any]]:
          "used_by": [s.id for s in project.components if s.id != c.id and _mentions(s.attributes, key_of(c))]}
         for c in project.components if is_connection(c)
     ]
+
+
+def has_value(saved: dict[str, str], name: str) -> bool:
+    return bool(saved.get(name) or os.environ.get(name))
+
+
+def one_line(value: str) -> str:
+    """A pasted JSON key file on one line; anything else as it is."""
+    if "\n" in value and value.lstrip().startswith("{"):
+        try:
+            return json.dumps(json.loads(value))
+        except ValueError as e:
+            raise LookupProblem("That looks like a JSON key file, but part of it is missing or changed. Paste the whole file.") from e
+    return value
+
+
+def save_key(folder: Path, name: str, value: str) -> None:
+    """Set one variable in `.env`, leaving every other line as it is."""
+    if not re.fullmatch(r"[A-Za-z_]\w*", name):
+        raise LookupProblem(f"'{name}' isn't a usable name for a key.")
+    if not value:
+        raise LookupProblem("The key is empty.")
+    path = folder / ".env"
+    lines = path.read_text(encoding="utf-8", errors="replace").splitlines() if path.exists() else []
+    is_it = re.compile(rf"\s*(export\s+)?{name}\s*=")
+    kept = [x for x in lines if not is_it.match(x)]
+    path.write_text("\n".join([*kept, f"{name}={env_value(value)}"]) + "\n", encoding="utf-8")
 
 
 # --- Values from .env -----------------------------------------------------------------------------------------------------
@@ -110,6 +163,8 @@ async def _slack(http, token, method, params, field):
     for _ in range(_MAX_PAGES):
         d = await _get(http, "GET", f"https://slack.com/api/{method}", headers={"Authorization": f"Bearer {token}"},
                        params={**params, "limit": 200, **({"cursor": cursor} if cursor else {})})
+        if d.get("error") in ("invalid_auth", "not_authed", "account_inactive", "token_revoked", "token_expired"):
+            raise LookupProblem(f"Slack didn't accept this key ({d['error']}). Check that the whole token was pasted and is still active.")
         if not d.get("ok"):
             raise LookupProblem(f"Slack said no: {d.get('error')}" + (f" (the app needs the {d['needed']} permission)" if d.get("needed") else ""))
         out += d.get(field) or []
@@ -330,7 +385,14 @@ async def _ask_database(project: Any, folder: Path, request: dict[str, Any]) -> 
     return reply["rows"]
 
 
+def test_with(component: Any) -> str | None:
+    """What to look up to see whether a connection works, or None when this kind can't be tried."""
+    family = _family(component)
+    return "tables" if family in _DATABASES else next((k for k, s in SERVICES.items() if s.component == family), None)
+
+
 async def look_up(project: Any, what: str, connection: str | None = None, inside: str | None = None, search: str | None = None) -> dict[str, Any]:
+    await learn_default_keys(project)
     folder = project_service._get_project_dir(project)
     env = _Env(folder)
     try:

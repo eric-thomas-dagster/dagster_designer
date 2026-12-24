@@ -24,6 +24,10 @@ def project(monkeypatch, tmp_path):
             monkeypatch.delenv(name, raising=False)
     monkeypatch.setattr(connections.project_service, "_get_project_dir", lambda p: tmp_path)
     monkeypatch.setattr(connections.project_service, "_get_project_python_path", lambda p: sys.executable)
+
+    async def nothing_to_learn(p):
+        pass
+    monkeypatch.setattr(connections, "learn_default_keys", nothing_to_learn)  # it reads the component library
     return SimpleNamespace(id="p", components=[])
 
 
@@ -130,3 +134,21 @@ def test_a_postgres_connection_becomes_an_address_with_its_password_escaped(proj
     _, request = connections._database(project, connections._Env(tmp_path), None)
     assert json.loads(json.dumps(request)) == {"kind": "postgresql", "connect": {
         "username": "u", "password": "a@b/c", "host": "h", "database": "d", "query": {"sslmode": "require"}}}
+
+
+def test_a_connection_that_doesnt_say_its_name_uses_its_components_own(monkeypatch):
+    from app.services import genie_service
+
+    async def manifest():
+        return {"components": [{"component_type": "x.SlackResourceComponent", "schema_url": "u"}]}
+
+    async def schema(url):
+        return {"attributes": {"resource_key": {"default": "slack_resource"}}}
+    monkeypatch.setattr(genie_service, "fetch_manifest", manifest)
+    monkeypatch.setattr(genie_service, "_fetch_schema", schema)
+    monkeypatch.setattr(connections, "_default_keys", {})
+    mine = step("my_slack", "SlackResourceComponent")
+    post = step("post", "SlackPostComponent", resource_key="slack_resource")
+    p = SimpleNamespace(components=[mine, post])
+    asyncio.run(connections.learn_default_keys(p))
+    assert [(c["connection"], c["used_by"]) for c in connections.in_project(p)] == [("slack_resource", ["post"])]

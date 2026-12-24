@@ -260,6 +260,15 @@ const RULES: Rule[] = [
     }),
   },
   {
+    // What the browser says when Designer's own server, on this computer, doesn't answer. No network is involved.
+    kind: 'network',
+    test: /^(?:\w*Error:\s*)?(?:Network Error|Failed to fetch|NetworkError when attempting to fetch resource\.?|Load failed)$/i,
+    build: () => ({
+      summary: "Designer isn't responding.",
+      hint: 'It may be restarting. Wait a few seconds and try again. If it keeps happening, close Designer and open it again.',
+    }),
+  },
+  {
     kind: 'network',
     test: /Network Error|status code 50[234]|Failed to fetch|NetworkError|ECONNREFUSED|ECONNRESET|ENOTFOUND|getaddrinfo|Connection refused|Could not resolve host|Name or service not known|socket hang up|ERR_NETWORK|Max retries exceeded|SSL: CERTIFICATE_VERIFY_FAILED/i,
     build: () => ({

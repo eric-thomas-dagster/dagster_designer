@@ -1,0 +1,229 @@
+import { useState } from 'react';
+import { useQuery, useQueryClient } from '@tanstack/react-query';
+import { AlertCircle, CheckCircle2, Copy, Loader2, Pencil, Plug, Trash2 } from 'lucide-react';
+import { connectionsApi, projectsApi, type Connection } from '@/services/api';
+import { useProjectStore } from '@/hooks/useProject';
+import { connectionName } from '@/lib/connectionTypes';
+import type { ComponentInstance } from '@/types';
+import { ConnectionForm } from './ConnectionForm';
+import { ConnectionTypePicker } from './ConnectionTypePicker';
+import { confirmDialog, notify } from './Notifications';
+
+const words = (e: any, fallback: string) => e?.response?.data?.detail || e?.message || fallback;
+
+/** One saved account or database: whether its keys are filled in, whether it works, and who uses it. */
+function ConnectionCard({ projectId, connection, onEdit, onChanged }: {
+  projectId: string;
+  connection: Connection;
+  onEdit: () => void;
+  onChanged: () => void;
+}) {
+  const [values, setValues] = useState<Record<string, string>>({});
+  const [busy, setBusy] = useState<'test' | 'remove' | string | null>(null);
+  const [result, setResult] = useState<{ ok: boolean; message: string } | null>(null);
+  const missing = connection.keys.filter((k) => !k.filled_in);
+
+  const saveKey = async (name: string) => {
+    setBusy(name);
+    try {
+      await connectionsApi.saveKey(projectId, connection.step, name, values[name]);
+      setValues(({ [name]: _saved, ...rest }) => rest);
+      setResult(null);
+      onChanged();
+    } catch (e) {
+      notify.error(words(e, 'The key could not be saved.'));
+    } finally {
+      setBusy(null);
+    }
+  };
+  const test = async () => {
+    setBusy('test');
+    setResult(null);
+    try {
+      setResult(await connectionsApi.test(projectId, connection.step));
+    } catch (e) {
+      setResult({ ok: false, message: words(e, 'It could not be tried.') });
+    } finally {
+      setBusy(null);
+    }
+  };
+  const remove = async () => {
+    if (!(await confirmDialog(`Remove the ${connection.service} connection "${connection.connection}"? Its saved keys stay in the project.`, { confirmLabel: 'Remove', destructive: true }))) return;
+    setBusy('remove');
+    try {
+      await projectsApi.deleteComponentInstance(projectId, connection.step);
+      await useProjectStore.getState().loadProject(projectId);
+      onChanged();
+    } catch (e) {
+      notify.error(words(e, 'It could not be removed.'));
+    } finally {
+      setBusy(null);
+    }
+  };
+
+  return (
+    <li className="rounded-lg border border-gray-200 bg-white p-4">
+      <div className="flex items-start gap-3">
+        <Plug className="mt-0.5 h-4 w-4 shrink-0 text-primary" />
+        <div className="min-w-0 flex-1">
+          <div className="text-sm font-semibold text-gray-900">{connection.service}</div>
+          <div className="truncate text-xs text-gray-500">{connection.connection}</div>
+          <p className="mt-1 text-xs text-gray-600">
+            {connection.used_by.length ? `Used by ${connection.used_by.join(', ')}` : 'Not used by any step yet'}
+          </p>
+        </div>
+        <div className="flex shrink-0 items-center gap-1">
+          {connection.can_test && missing.length === 0 && (
+            <button type="button" onClick={test} disabled={!!busy} className="rounded-md border border-gray-300 px-2.5 py-1 text-xs text-gray-700 hover:bg-gray-50 disabled:opacity-50">
+              {busy === 'test' ? 'Testing…' : 'Test'}
+            </button>
+          )}
+          <button type="button" onClick={onEdit} aria-label={`Edit ${connection.connection}`} title="Edit" className="rounded p-1.5 text-gray-500 hover:bg-gray-100">
+            <Pencil className="h-3.5 w-3.5" />
+          </button>
+          {connection.used_by.length === 0 && (
+            <button type="button" onClick={remove} disabled={!!busy} aria-label={`Remove ${connection.connection}`} title="Remove" className="rounded p-1.5 text-gray-500 hover:bg-gray-100 disabled:opacity-50">
+              {busy === 'remove' ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <Trash2 className="h-3.5 w-3.5" />}
+            </button>
+          )}
+        </div>
+      </div>
+
+      {missing.map((k) => (
+        <form key={k.name} onSubmit={(e) => { e.preventDefault(); if (values[k.name]?.trim()) saveKey(k.name); }} className="mt-3 flex items-end gap-2">
+          <label className="min-w-0 flex-1 text-xs text-amber-700">
+            {k.name} is still empty
+            <input
+              type="password"
+              autoComplete="off"
+              value={values[k.name] ?? ''}
+              onChange={(e) => setValues((v) => ({ ...v, [k.name]: e.target.value }))}
+              className="mt-1 w-full rounded-md border border-gray-300 px-2.5 py-1.5 text-sm text-gray-900"
+            />
+          </label>
+          <button type="submit" disabled={!values[k.name]?.trim() || !!busy} className="rounded-md bg-primary px-3 py-1.5 text-sm text-primary-foreground hover:opacity-90 disabled:opacity-50">
+            {busy === k.name ? 'Saving…' : 'Save'}
+          </button>
+        </form>
+      ))}
+
+      {result && (
+        <p role="status" className={`mt-3 flex items-start gap-1.5 text-xs ${result.ok ? 'text-green-700' : 'text-red-700'}`}>
+          {result.ok ? <CheckCircle2 className="h-3.5 w-3.5 shrink-0" /> : <AlertCircle className="h-3.5 w-3.5 shrink-0" />}
+          <span className="min-w-0 break-words">{result.message}</span>
+        </p>
+      )}
+    </li>
+  );
+}
+
+/** Connections: set an account or database up once, then pick it in any step that needs it. */
+export function ConnectionsPanel({ onEdit }: {
+  /** Open the general settings form, for a connection written by hand. */
+  onEdit: (component: ComponentInstance) => void;
+}) {
+  const { currentProject, loadProject } = useProjectStore();
+  const queryClient = useQueryClient();
+  const [open, setOpen] = useState<{ componentId: string; title: string; step?: string } | null>(null);
+  const [copying, setCopying] = useState<string | null>(null);
+  const projectId = currentProject?.id ?? '';
+  const version = currentProject?.updated_at;
+
+  const { data, isLoading, isError, refetch } = useQuery({
+    queryKey: ['connections', projectId, version],
+    queryFn: () => connectionsApi.list(projectId),
+    enabled: !!projectId,
+    placeholderData: (previous) => previous,
+  });
+  const { data: elsewhere } = useQuery({
+    queryKey: ['connections-elsewhere', projectId, version],
+    queryFn: () => connectionsApi.elsewhere(projectId),
+    enabled: !!projectId,
+    placeholderData: (previous) => previous,
+  });
+  if (!currentProject) return null;
+
+  const copy = async (from: string, step: string) => {
+    setCopying(`${from}/${step}`);
+    try {
+      await connectionsApi.copy(projectId, from, step);
+      await loadProject(projectId);
+      await queryClient.invalidateQueries({ queryKey: ['connections', projectId] });
+      await queryClient.invalidateQueries({ queryKey: ['connections-elsewhere', projectId] });
+    } catch (e) {
+      notify.error(words(e, 'The connection could not be copied.'));
+    } finally {
+      setCopying(null);
+    }
+  };
+
+  return (
+    <div className="h-full overflow-y-auto">
+      <div className="mx-auto max-w-3xl space-y-8 p-6">
+        <section>
+          <h2 className="text-base font-semibold text-gray-900">Connections</h2>
+          <p className="mt-1 text-sm text-gray-600">Set up an account or database once, then pick it in any step that needs it.</p>
+          {isError ? (
+            <p className="mt-4 text-sm text-gray-600">
+              Your connections couldn't be loaded. <button type="button" onClick={() => refetch()} className="text-primary underline">Try again</button>
+            </p>
+          ) : isLoading ? (
+            <p className="mt-4 text-sm text-gray-500">Loading…</p>
+          ) : data?.connections.length ? (
+            <ul className="mt-4 space-y-3">
+              {data.connections.map((c) => (
+                <ConnectionCard
+                  key={c.step}
+                  projectId={projectId}
+                  connection={c}
+                  onChanged={() => refetch()}
+                  onEdit={() => {
+                    if (c.catalog_id) return setOpen({ componentId: c.catalog_id, title: `${c.service} connection`, step: c.step });
+                    const found = currentProject.components.find((x) => x.id === c.step); if (found) onEdit(found);
+                  }}
+                />
+              ))}
+            </ul>
+          ) : (
+            <p className="mt-4 rounded-lg border border-dashed border-gray-300 p-4 text-sm text-gray-500">No connections in this project yet. Add one below.</p>
+          )}
+        </section>
+
+        {!!elsewhere?.connections.length && (
+          <section>
+            <h3 className="text-sm font-semibold text-gray-900">From your other projects</h3>
+            <p className="mt-1 text-xs text-gray-500">Copies the connection and its saved keys into this project.</p>
+            <ul className="mt-3 divide-y divide-gray-100 rounded-lg border border-gray-200 bg-white">
+              {elsewhere.connections.map((c) => {
+                const id = `${c.project_id}/${c.step}`;
+                return (
+                  <li key={id} className="flex items-center gap-3 px-4 py-2.5">
+                    <span className="min-w-0 flex-1 truncate text-sm text-gray-900">
+                      {c.service} <span className="text-gray-500">{c.connection}, in {c.project}</span>
+                    </span>
+                    <button type="button" onClick={() => copy(c.project_id, c.step)} disabled={!!copying} className="flex shrink-0 items-center gap-1.5 rounded-md border border-gray-300 px-2.5 py-1 text-xs text-gray-700 hover:bg-gray-50 disabled:opacity-50">
+                      {copying === id ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <Copy className="h-3.5 w-3.5" />} Use here
+                    </button>
+                  </li>
+                );
+              })}
+            </ul>
+          </section>
+        )}
+
+        <section>
+          <h3 className="text-sm font-semibold text-gray-900">Add a connection</h3>
+          <div className="mt-3"><ConnectionTypePicker onPick={(c) => setOpen({ componentId: c.id, title: `Connect ${connectionName(c.name)}` })} /></div>
+        </section>
+      </div>
+      {open && (
+        <ConnectionForm
+          projectId={projectId}
+          {...open}
+          onClose={() => setOpen(null)}
+          onSaved={() => { setOpen(null); refetch(); }}
+        />
+      )}
+    </div>
+  );
+}

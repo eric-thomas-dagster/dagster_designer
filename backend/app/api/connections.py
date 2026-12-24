@@ -1,0 +1,234 @@
+"""The Connections page: a project's shared accounts and databases, whether each works, and copying one from another project."""
+import re
+from types import SimpleNamespace
+from typing import Any
+
+from fastapi import APIRouter, HTTPException
+from pydantic import BaseModel
+
+from ..services import connection_form, connections
+from ..services.mcp_tools import env_names
+from ..services.project_service import project_service
+from ..services.warehouse_recipe_service import read_env_file
+
+router = APIRouter(prefix="/connections", tags=["connections"])
+
+
+def _project(project_id: str):
+    project = project_service.get_project(project_id)
+    if project is None:
+        raise HTTPException(status_code=404, detail="That project isn't there any more.")
+    return project
+
+
+def _step(project, step: str):
+    found = next((c for c in project.components if c.id == step and connections.is_connection(c)), None)
+    if found is None:
+        raise HTTPException(status_code=404, detail="That connection isn't there any more.")
+    return found
+
+
+async def _describe(project) -> list[dict[str, Any]]:
+    await connections.learn_default_keys(project)
+    saved = read_env_file(project_service._get_project_dir(project))
+    by_step = {c.id: c for c in project.components}
+    out = []
+    for row in connections.in_project(project):
+        c = by_step[row["step"]]
+        out.append({
+            **row, "component_type": c.component_type, "service": connections._family(c),
+            "keys": [{"name": n, "filled_in": bool(connections.has_value(saved, n))} for n in sorted(env_names(c.attributes))],
+            "can_test": connections.test_with(c) is not None,
+            "catalog_id": (await connections.catalog_entry(c) or {}).get("id"),
+        })
+    return out
+
+
+@router.get("/{project_id}")
+async def list_connections(project_id: str) -> dict[str, Any]:
+    return {"connections": await _describe(_project(project_id))}
+
+
+class KeyRequest(BaseModel):
+    name: str
+    value: str
+
+
+@router.post("/{project_id}/{step}/key")
+async def save_key(project_id: str, step: str, request: KeyRequest) -> dict[str, Any]:
+    project = _project(project_id)
+    if request.name not in env_names(_step(project, step).attributes):
+        raise HTTPException(status_code=400, detail=f"This connection doesn't use a key called {request.name}.")
+    try:
+        connections.save_key(project_service._get_project_dir(project), request.name, connections.one_line(request.value.strip()))
+    except connections.LookupProblem as e:
+        raise HTTPException(status_code=400, detail=str(e)) from e
+    return {"saved": True}
+
+
+@router.post("/{project_id}/{step}/test")
+async def test_connection(project_id: str, step: str) -> dict[str, Any]:
+    project = _project(project_id)
+    what = connections.test_with(_step(project, step))
+    if what is None:
+        raise HTTPException(status_code=400, detail="This kind of connection can't be tried from here. Run a step that uses it.")
+    try:
+        found = await connections.look_up(project, what, connection=step)
+    except connections.LookupProblem as e:
+        return {"ok": False, "message": str(e)}
+    names = [str(v.get("name")) for v in found["values"][:3]]
+    return {"ok": True, "message": f"It works. Found {found['found']} {found['what']}" + (f", such as {', '.join(names)}." if names else ".")}
+
+
+@router.get("/{project_id}/elsewhere")
+async def in_other_projects(project_id: str) -> dict[str, Any]:
+    """Connections set up in the person's other projects that this one doesn't have."""
+    here = _project(project_id)
+    have = {(connections._type(c), connections.key_of(c)) for c in here.components if connections.is_connection(c)}
+    out = []
+    for row in project_service.list_projects_summary():
+        rid = row.get("id") if isinstance(row, dict) else row.id
+        cloud = row.get("is_dagster_plus") if isinstance(row, dict) else getattr(row, "is_dagster_plus", False)
+        if rid == project_id or cloud:
+            continue
+        other = project_service.get_project(rid)
+        for c in (other.components if other else []):
+            pair = (connections._type(c), connections.key_of(c))
+            if connections.is_connection(c) and pair not in have:
+                have.add(pair)
+                out.append({"project_id": rid, "project": other.name, "step": c.id, "connection": pair[1], "component_type": c.component_type,
+                            "service": connections._family(c)})
+    return {"connections": out}
+
+
+class CopyRequest(BaseModel):
+    from_project: str
+    step: str
+
+
+@router.post("/{project_id}/copy")
+async def copy_connection(project_id: str, request: CopyRequest) -> dict[str, Any]:
+    """Set up here a connection that works in another project, with its keys."""
+    from .templates_registry import BatchInstallItem, BatchInstallRequest, install_components_batch
+    here, there = _project(project_id), _project(request.from_project)
+    source = _step(there, request.step)
+    folder = project_service._get_project_dir(here)
+    theirs, ours = read_env_file(project_service._get_project_dir(there)), read_env_file(folder)
+    keys = {n: theirs[n] for n in env_names(source.attributes) if theirs.get(n)}
+    clash = [n for n, v in keys.items() if ours.get(n) and ours[n] != v]
+    if clash:
+        raise HTTPException(status_code=409, detail=f"This project already has a different value for {', '.join(clash)}, so nothing was copied. "
+                                                    "Add the connection here with a differently named key instead.")
+    entry = await connections.catalog_entry(source)
+    if entry is None:
+        raise HTTPException(status_code=400, detail="This connection was written by hand, so it can't be copied from here.")
+    taken = {c.id for c in here.components}
+    name = base = re.sub(r"\W+", "_", source.id)
+    i = 2
+    while name in taken:
+        name, i = f"{base}_{i}", i + 1
+    # Keys first: a connection that reads one while loading would fail the check without it.
+    for n, v in keys.items():
+        if not ours.get(n):
+            try:
+                connections.save_key(folder, n, v)
+            except connections.LookupProblem as e:
+                raise HTTPException(status_code=400, detail=str(e)) from e
+    r = await install_components_batch(BatchInstallRequest(project_id=here.id, items=[
+        BatchInstallItem(component_id=entry["id"], instance_name=name, attributes=dict(source.attributes or {}))]))
+    if not r.get("ok") or r.get("valid") is False:
+        raise HTTPException(status_code=400, detail="The connection couldn't be added: the project stops loading with it, so it was taken out again.")
+    return {"step": name}
+
+
+async def _schema(component_id: str) -> tuple[dict[str, Any], dict[str, Any]]:
+    from ..services.genie_service import _fetch_schema, fetch_manifest
+    entry = next((c for c in (await fetch_manifest()).get("components", []) if c["id"] == component_id and c.get("category") == "resource"), None)
+    schema = await _fetch_schema(entry["schema_url"]) if entry and entry.get("schema_url") else None
+    if entry is None or not schema:
+        raise HTTPException(status_code=404, detail="That connection's form couldn't be loaded. Check your internet connection and try again.")
+    return entry, schema
+
+
+@router.get("/{project_id}/form/{component_id}")
+async def connection_form_for(project_id: str, component_id: str, step: str | None = None) -> dict[str, Any]:
+    """The form for a new connection, or filled in with an existing one's settings. Never includes a secret."""
+    project = _project(project_id)
+    _entry, schema = await _schema(component_id)
+    await connections.learn_default_keys(project)
+    fields = connection_form.fields(schema)
+    now = dict(_step(project, step).attributes or {}) if step else {}
+    saved = read_env_file(project_service._get_project_dir(project))
+    values = {}
+    for f in fields:
+        if f["secret"]:
+            names = env_names({f["name"]: now.get(f["name"]) or (None if step else (schema["attributes"][f["name"]].get("default")))})
+            f["saved"] = bool(names) and all(connections.has_value(saved, n) for n in names)
+        elif now.get(f["name"]) is not None:
+            values[f["name"]] = now[f["name"]]
+        elif f["default"] is not None:
+            values[f["name"]] = f["default"]
+    if not step:
+        taken = {connections.key_of(c) for c in project.components if connections.is_connection(c)}
+        base, i = str(values.get("resource_key") or component_id), 2
+        while values.get("resource_key", base) in taken:
+            values["resource_key"], i = f"{base}_{i}", i + 1
+    return {"fields": fields, "values": values}
+
+
+class SaveRequest(BaseModel):
+    component_id: str
+    values: dict[str, Any]
+    step: str | None = None
+
+
+@router.post("/{project_id}/save")
+async def save_connection(project_id: str, request: SaveRequest) -> dict[str, Any]:
+    from .templates_registry import (BatchInstallItem, BatchInstallRequest, UpdateComponentAttributesRequest, install_components_batch,
+                                     update_component_instance_attributes)
+    project = _project(project_id)
+    _entry, schema = await _schema(request.component_id)
+    await connections.learn_default_keys(project)
+    folder = project_service._get_project_dir(project)
+    current = _step(project, request.step) if request.step else None
+    key = str(request.values.get("resource_key") or "").strip() or str(schema["attributes"].get("resource_key", {}).get("default") or request.component_id)
+    if not re.fullmatch(r"[A-Za-z_]\w*", key):
+        raise HTTPException(status_code=400, detail="The name can only have letters, numbers and underscores, and can't start with a number.")
+    if any(connections.is_connection(c) and connections.key_of(c) == key and c is not current for c in project.components):
+        raise HTTPException(status_code=409, detail=f"There is already a connection called {key}. Give this one another name.")
+    if current is not None and key != connections.key_of(current):
+        users = next(r["used_by"] for r in connections.in_project(project) if r["step"] == current.id)
+        if users:
+            raise HTTPException(status_code=409, detail=f"{', '.join(users)} use this connection by its name, so the name can't change.")
+    env_file = folder / ".env"
+    before = env_file.read_bytes() if env_file.exists() else None
+    service = connections._type(SimpleNamespace(component_type=_entry["component_type"])).removesuffix("Component").removesuffix("Resource")
+    service = re.sub(r"(?<=[a-z0-9])(?=[A-Z])", "_", service)
+    try:
+        settings = connection_form.settings_from(schema, service, {**request.values, "resource_key": key}, folder,
+                                                 dict(current.attributes or {}) if current else None)
+    except connections.LookupProblem as e:
+        raise HTTPException(status_code=400, detail=str(e)) from e
+    if current is not None:
+        await update_component_instance_attributes(current.id, UpdateComponentAttributesRequest(project_id=project.id, attributes=settings))
+        return {"step": current.id, "connection": key}
+    settings["resource_key"] = key
+    taken = {c.id for c in project.components}
+    name, i = key, 2
+    while name in taken:
+        name, i = f"{key}_{i}", i + 1
+    why = None
+    try:
+        r = await install_components_batch(BatchInstallRequest(project_id=project.id, items=[
+            BatchInstallItem(component_id=request.component_id, instance_name=name, attributes=settings)]))
+        if not r.get("ok") or r.get("valid") is False:
+            why = "The connection couldn't be added: the project stops loading with it, so it was taken out again."
+    except HTTPException as e:
+        why = str(e.detail)
+    if why:
+        if before is None:
+            env_file.unlink(missing_ok=True)
+        else:
+            env_file.write_bytes(before)
+        raise HTTPException(status_code=400, detail=why)
+    return {"step": name, "connection": key}

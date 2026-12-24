@@ -242,3 +242,17 @@ def test_dagster_plus_projects_have_no_folder(tmp_path):
     _meta(projects, "p3", "Cloud", "project_p3_cloud", is_dagster_plus=True)
     (projects / "project_p3_cloud" / "pyproject.toml").write_text("")
     assert resolve_folder(projects, str(projects / "project_p3_cloud"))["status"] == "importable"
+
+
+def test_an_installs_thousands_of_files_are_sorted_out_without_asking_the_disk(tmp_path, monkeypatch):
+    from pathlib import Path
+    from app.services.project_watcher import _Filter
+    root = tmp_path.resolve()
+    keep = _Filter(root)
+
+    def asked(self, *a, **k):
+        raise AssertionError("asked the disk")
+    monkeypatch.setattr(Path, "resolve", asked)
+    assert not keep(1, str(root / ".venv" / "Lib" / "site-packages" / "x.py"))
+    assert keep(1, str(root / "src" / "defs" / "a" / "defs.yaml"))
+    assert keep.relative_parts(str(root / "src" / "a.py")) == ("src", "a.py")

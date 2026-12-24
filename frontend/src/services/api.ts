@@ -4270,3 +4270,58 @@ export const mcpApi = {
   connection: async (): Promise<McpConnection> => (await api.get<McpConnection>('/mcp/connection')).data,
   connectClaudeDesktop: async (): Promise<{ message: string }> => (await api.post<{ message: string }>('/mcp/connect-claude-desktop')).data,
 };
+
+// ---- Connections (backend/app/api/connections.py) ----
+
+export interface Connection {
+  /** What steps put in resource_key to use it. */
+  connection: string;
+  step: string;
+  service: string;
+  component_type: string;
+  used_by: string[];
+  keys: { name: string; filled_in: boolean }[];
+  can_test: boolean;
+  /** Its component in the library; missing for one written by hand. */
+  catalog_id?: string | null;
+}
+
+export interface ConnectionField {
+  name: string;
+  label: string;
+  help: string;
+  type: string;
+  required: boolean;
+  secret: boolean;
+  long: boolean;
+  default: unknown;
+  options: unknown[] | null;
+  /** Rarely needed: shown under "More settings". */
+  more: boolean;
+  /** A secret that already has a value. The value itself is never sent here. */
+  saved?: boolean;
+}
+
+export interface ConnectionElsewhere {
+  project_id: string;
+  project: string;
+  step: string;
+  connection: string;
+  service: string;
+}
+
+export const connectionsApi = {
+  list: async (projectId: string): Promise<{ connections: Connection[] }> => (await api.get(`/connections/${projectId}`)).data,
+  elsewhere: async (projectId: string): Promise<{ connections: ConnectionElsewhere[] }> => (await api.get(`/connections/${projectId}/elsewhere`)).data,
+  saveKey: async (projectId: string, step: string, name: string, value: string): Promise<void> => {
+    await api.post(`/connections/${projectId}/${encodeURIComponent(step)}/key`, { name, value });
+  },
+  form: async (projectId: string, componentId: string, step?: string): Promise<{ fields: ConnectionField[]; values: Record<string, unknown> }> =>
+    (await api.get(`/connections/${projectId}/form/${componentId}`, { params: { step } })).data,
+  save: async (projectId: string, body: { component_id: string; step?: string; values: Record<string, unknown> }): Promise<{ step: string; connection: string }> =>
+    (await api.post(`/connections/${projectId}/save`, body, { timeout: 600_000 })).data,
+  test: async (projectId: string, step: string): Promise<{ ok: boolean; message: string }> =>
+    (await api.post(`/connections/${projectId}/${encodeURIComponent(step)}/test`, null, { timeout: 60_000 })).data,
+  copy: async (projectId: string, fromProject: string, step: string): Promise<{ step: string }> =>
+    (await api.post(`/connections/${projectId}/copy`, { from_project: fromProject, step }, { timeout: 600_000 })).data,
+};

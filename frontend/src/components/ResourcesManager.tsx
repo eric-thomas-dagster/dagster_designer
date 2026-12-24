@@ -1,10 +1,13 @@
 import { useState } from 'react';
 import { useQuery } from '@tanstack/react-query';
-import { Database, HardDrive, Key, Download, FileCode, RefreshCw } from 'lucide-react';
+import { Database, HardDrive, Key, Plug, Download, FileCode, RefreshCw } from 'lucide-react';
 import { CommunityAvailableSection } from './CommunityAvailableSection';
 import { useProjectStore } from '../hooks/useProject';
+import { ConnectionsPanel } from './ConnectionsPanel';
 import { EnvVarsManager } from './EnvVarsManager';
 import { API_BASE } from '@/services/api';
+import { useSimpleMode } from '@/hooks/useSimpleMode';
+import type { ComponentInstance } from '@/types';
 import { useGroupByCodeLocation } from '@/hooks/useGroupByCodeLocation';
 import { GroupByLocationToggle } from './GroupByLocationToggle';
 
@@ -38,7 +41,7 @@ interface ResourcesListResponse {
   needs_configuration?: NeedsConfigurationItem[];
 }
 
-type ResourceType = 'io_manager' | 'resource' | 'env_vars';
+type ResourceType = 'connections' | 'io_manager' | 'resource' | 'env_vars';
 
 interface ResourcesManagerProps {
   onOpenFile?: (filePath: string) => void;
@@ -48,6 +51,7 @@ interface ResourcesManagerProps {
    * flow ComponentPalette uses for asset components, so there's an actual
    * way to configure+create an instance instead of a dead end. */
   onComponentInstalled?: (componentType: string) => void;
+  onEditComponent?: (component: ComponentInstance) => void;
 }
 
 /**
@@ -60,10 +64,11 @@ interface ResourcesManagerProps {
  * already has the Code tab for that, so keeping a second, narrower way to
  * write Python here was redundant rather than a real alternative.
  */
-export function ResourcesManager({ onOpenFile, onComponentInstalled }: ResourcesManagerProps = {}) {
+export function ResourcesManager({ onOpenFile, onComponentInstalled, onEditComponent }: ResourcesManagerProps = {}) {
   const { currentProject } = useProjectStore();
   const isCloudProject = !!(currentProject as any)?.is_dagster_plus;
-  const [activeTab, setActiveTab] = useState<ResourceType>('io_manager');
+  const [activeTab, setActiveTab] = useState<ResourceType>(isCloudProject ? 'io_manager' : 'connections');
+  const { advanced } = useSimpleMode();
   const [resourceLocationFilter, setResourceLocationFilter] = useState<string>('all');
   const [groupByLocationPref, setGroupByLocationPref] = useGroupByCodeLocation();
 
@@ -89,10 +94,12 @@ export function ResourcesManager({ onOpenFile, onComponentInstalled }: Resources
       {/* Top-level tabs — no big page title; the app header breadcrumb covers that */}
       <div className="flex items-center border-b border-gray-200 bg-white">
         {([
-          { value: 'io_manager', label: 'IO Managers', Icon: HardDrive },
-          { value: 'resource', label: 'Resources', Icon: Database },
-          { value: 'env_vars', label: 'Environment Variables', Icon: Key },
-        ] as const).map(({ value, label, Icon }) => (
+          { value: 'connections', label: 'Connections', Icon: Plug, show: !isCloudProject },
+          // Resources written by hand in resources.py, and everything in a Dagster+ project, are only listed here.
+          { value: 'resource', label: 'Resources', Icon: Database, show: advanced },
+          { value: 'io_manager', label: 'IO Managers', Icon: HardDrive, show: advanced },
+          { value: 'env_vars', label: advanced ? 'Environment Variables' : 'Saved keys', Icon: Key, show: true },
+        ] as const).filter((x) => x.show).map(({ value, label, Icon }) => (
           <button
             key={value}
             onClick={() => setActiveTab(value)}
@@ -109,7 +116,7 @@ export function ResourcesManager({ onOpenFile, onComponentInstalled }: Resources
       </div>
 
       {/* Existing items — mirrors Automation's list style */}
-      {activeTab !== 'env_vars' && installed && (() => {
+      {activeTab !== 'env_vars' && activeTab !== 'connections' && installed && (() => {
         const items = activeTab === 'io_manager' ? installed.io_managers : installed.resources;
         const locationOptions = isCloudProject
           ? Array.from(new Set(items.map((i) => i.code_location).filter((l): l is string => !!l))).sort()
@@ -267,7 +274,9 @@ export function ResourcesManager({ onOpenFile, onComponentInstalled }: Resources
       )}
 
       {/* Main Content */}
-      {activeTab === 'env_vars' ? (
+      {activeTab === 'connections' ? (
+        <ConnectionsPanel onEdit={(c) => onEditComponent?.(c)} />
+      ) : activeTab === 'env_vars' ? (
         currentProject && <EnvVarsManager projectId={currentProject.id} />
       ) : isCloudProject ? (
         // Creating a resource/IO manager means writing Python source --
