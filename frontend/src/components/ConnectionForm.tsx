@@ -3,6 +3,7 @@ import { useQuery } from '@tanstack/react-query';
 import { ChevronRight, Loader2, X } from 'lucide-react';
 import { API_BASE, connectionsApi, type ConnectionField } from '@/services/api';
 import { useProjectStore } from '@/hooks/useProject';
+import { componentVersionNote, useLibraryVersion } from '@/lib/libraryVersion';
 
 const words = (e: any, fallback: string) => e?.response?.data?.detail || e?.message || fallback;
 
@@ -84,6 +85,9 @@ export function ConnectionForm({ projectId, componentId, title, step, onClose, o
   const show = (f: ConnectionField) => (
     <Field key={f.name} field={f} value={typed[f.name] ?? data?.values[f.name]} onChange={(v) => setTyped((t) => ({ ...t, [f.name]: v }))} />
   );
+  const { data: version } = useLibraryVersion(projectId);
+  // Listed already, but no release of the library has it: saving could only fail.
+  const unreleased = !step && componentVersionNote(version, componentId)?.kind === 'unreleased';
   const rare = data?.fields.filter((f) => f.more) ?? [];
 
   return (
@@ -92,7 +96,7 @@ export function ConnectionForm({ projectId, componentId, title, step, onClose, o
         role="dialog"
         aria-modal="true"
         aria-label={title}
-        onSubmit={(e) => { e.preventDefault(); e.stopPropagation(); if (data && !saving) save(); }}
+        onSubmit={(e) => { e.preventDefault(); e.stopPropagation(); if (data && !saving && !unreleased) save(); }}
         className="flex max-h-[85vh] w-full max-w-md flex-col rounded-lg bg-white shadow-xl"
       >
         <div className="flex items-center justify-between border-b border-gray-200 px-5 py-3">
@@ -118,6 +122,7 @@ export function ConnectionForm({ projectId, componentId, title, step, onClose, o
               <p className="text-xs text-gray-500">Keys are kept in this project's .env file on your computer.</p>
             </>
           )}
+          {unreleased && <p role="status" className="text-sm text-amber-700">This connection is new and comes with the next update of the component library, so it can't be added yet.</p>}
           {problem && <p role="alert" className="break-words text-sm text-red-700">{problem}</p>}
         </div>
         <div className="flex items-center justify-end gap-2 border-t border-gray-200 px-5 py-3">
@@ -125,7 +130,7 @@ export function ConnectionForm({ projectId, componentId, title, step, onClose, o
             <p role="status" className="mr-auto min-w-0 text-xs text-gray-600">{doing || `Adding what ${title.replace(/^Connect /, '')} needs…`} The first time can take a minute.</p>
           )}
           <button type="button" onClick={onClose} disabled={saving} className="rounded-md px-3 py-1.5 text-sm text-gray-700 hover:bg-gray-100 disabled:opacity-50">Cancel</button>
-          <button type="submit" disabled={!data || saving} className="flex items-center gap-1.5 rounded-md bg-primary px-4 py-1.5 text-sm text-primary-foreground hover:opacity-90 disabled:opacity-50">
+          <button type="submit" disabled={!data || saving || unreleased} className="flex items-center gap-1.5 rounded-md bg-primary px-4 py-1.5 text-sm text-primary-foreground hover:opacity-90 disabled:opacity-50">
             {saving && <Loader2 className="h-3.5 w-3.5 animate-spin" />}
             {saving ? (step ? 'Saving…' : 'Setting it up…') : 'Save'}
           </button>

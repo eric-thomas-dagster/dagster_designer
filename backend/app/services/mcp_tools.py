@@ -37,9 +37,11 @@ and read_guide('playbooks') for components that go together. An example shows de
 3. find_components for each step (read, clean, combine, save, schedule), then get_component for its exact settings. Never \
 guess a component or a setting. Prefer one component that covers several steps. When nothing fits, use python_asset with the \
 code inline, and say so.
-   For anything that needs an account, list_connections first and reuse what is there. When several steps use the same account, \
-add its connection component once (find_components: 'slack resource') and point each step at it with resource_key. Once a \
-connection's key is filled in, look_up_values gives the real channel, table or column to use.
+   For anything that needs an account, list_connections first and reuse what is there, or copy_connection from another of the \
+user's projects. Otherwise add a connection: get_component's connects_through names the components that fit a setting. Add it \
+once, in the same add_steps call if you like, and give its resource_key to every step that uses the account. Its keys are filled \
+in by the user on Designer's Connections page. Then test_connection says whether it works, and look_up_values gives the real \
+channel, table or column to use.
 4. add_steps with all the steps in one call. They are checked together. If anything is wrong nothing is added and you are \
 told why: fix it and call add_steps again.
 5. run_project, then preview_data to look at the result. If a run fails, read the error, fix the step with update_step, and \
@@ -49,7 +51,7 @@ has one, or make_test_data in place of the source, and run the rest.
 has to fill in. Most users aren't data engineers.
 
 Never ask for a password or key: use the setting that takes an environment variable's name, and ask the user to fill it in \
-inside Designer. Never make up a value only the user knows (a channel id, an account address): write "__ASK_CHANNEL_ID__" \
+on Designer's Connections page. Never make up a value only the user knows (a channel id, an account address): write "__ASK_CHANNEL_ID__" \
 and list it. save_to_github and deploy_to_dagster_plus put things outside this computer, so use them only when the user \
 asked for that. The user sees your changes on Designer's canvas as you make them."""
 
@@ -222,26 +224,31 @@ async def get_component(component_id: str, everything: bool = False) -> Any:
         "notes": entry.get("agent_hints") or None,
         "example": await _example(entry.get("example_url")),
     }
+    catalog = (await _catalog()).values()
+    for setting in [*out["required_settings"], *out["optional_settings"]]:
+        fits = [c["id"] for c in catalog if _fits(c.get("component_type"), _wanted(attrs[setting["name"]]))]
+        if fits:
+            setting["connects_through"] = fits
     if not attrs:
         out["warning"] = "Its settings couldn't be read right now, so they won't be checked before the step is added."
     return {k: v for k, v in out.items() if v}
 
 
-_examples: dict[str, str | None] = {}
+_example_files: dict[str, str | None] = {}
 
 
 async def _example(url: str | None) -> str | None:
     if not url:
         return None
-    if url not in _examples:
+    if url not in _example_files:
         import httpx
         try:
             async with httpx.AsyncClient() as client:
                 r = await client.get(url, timeout=8.0)
-            _examples[url] = r.text[:4000] if r.status_code == 200 else None
+            _example_files[url] = r.text[:4000] if r.status_code == 200 else None
         except httpx.HTTPError:
             return None  # offline: the settings are enough to go on
-    return _examples[url]
+    return _example_files[url]
 
 
 # --- Projects -------------------------------------------------------------------------------------------------------------
@@ -411,6 +418,71 @@ async def _reads_nothing(project, names: set[str]) -> list[str]:
     return out
 
 
+def _class(component_type: Any) -> str:
+    return str(component_type or "").split(".")[-1]
+
+
+def _wanted(spec: Any) -> list[str]:
+    """The kinds of connection a setting takes. Empty when it isn't about a connection, or the library doesn't say."""
+    kinds = spec.get("x-dagster-resource-type") if isinstance(spec, dict) else None
+    return [str(k) for k in kinds] if isinstance(kinds, list) else []
+
+
+_SHARED = re.compile(r"(Resource|Server|Gateway|Tools)Component$")
+
+
+def _is_shared(entry: dict[str, Any]) -> bool:
+    """Whether other steps use this one by its resource_key. Search servers and the like are, though they're filed under ai."""
+    return entry.get("category") == "resource" or bool(_SHARED.search(_class(entry.get("component_type"))))
+
+
+def _fits(component_type: Any, wanted: list[str]) -> bool:
+    return _class(component_type).removesuffix("Component").lower() in {w.lower() for w in wanted}
+
+
+async def _connections_here(project) -> dict[str, str]:
+    """Every connection in the project: the name steps use for it, and its class."""
+    shared = {_class(c.get("component_type")): cid for cid, c in (await _catalog()).items() if _is_shared(c)}
+    await connections.learn_default_keys(project)
+    out = {}
+    for c in project.components:
+        kind = _class(c.component_type)
+        if kind not in shared and not connections.is_connection(c):
+            continue
+        key = (c.attributes or {}).get("resource_key")
+        if not key and kind in shared and not connections.is_connection(c):
+            _entry, schema = await _component(shared[kind])
+            key = ((schema.get("attributes") or {}).get("resource_key") or {}).get("default")
+        out[str(key or connections.key_of(c))] = kind
+    return out
+
+
+def connection_problems(schema: dict[str, Any], settings: dict[str, Any], here: dict[str, str], is_connection: bool) -> tuple[list[str], list[str]]:
+    """What is wrong with the connections a step names: the wrong kind for certain, and ones we can't find (someone's own code may make them)."""
+    wrong, unknown = [], []
+    for name, value in settings.items():
+        if not name.endswith("resource_key") or (is_connection and name == "resource_key") or not isinstance(value, str) or not value or "{{" in value:
+            continue
+        wanted = _wanted((schema.get("attributes") or {}).get(name))
+        if value not in here:
+            unknown.append(f"{name} says '{value}', but no connection here has that name. Connections here: {', '.join(sorted(here)) or 'none'}")
+        elif wanted and not _fits(here[value], wanted):
+            wrong.append(f"{name} says '{value}', which is a {here[value].removesuffix('Component')}. It takes: {', '.join(wanted)}")
+    return wrong, unknown
+
+
+async def _unreleased(project) -> set[str]:
+    """Components the catalog lists that no published version of the library has yet."""
+    from .genie_service import fetch_manifest
+    from .library_versions import version_status
+    try:
+        status = await version_status(project_service._get_project_dir(project), (await fetch_manifest()).get("components", []))
+    except Exception as e:  # noqa: BLE001 -- best effort: adding it still gets checked
+        print(f"[mcp] couldn't check the library version: {e}", flush=True)
+        return set()
+    return set(status.get("unreleased") or [])
+
+
 async def add_steps(project: str, steps: list[dict[str, Any]]) -> Any:
     from ..api.templates_registry import BatchInstallItem, BatchInstallRequest, install_components_batch
     target = _project(project)
@@ -418,6 +490,7 @@ async def add_steps(project: str, steps: list[dict[str, Any]]) -> Any:
         raise ToolError("Give at least one step.")
     problems, items = [], []
     taken = {c.id for c in target.components}
+    here, too_new, chosen = await _connections_here(target), await _unreleased(target), []
     for i, step in enumerate(steps, 1):
         if not isinstance(step, dict) or not isinstance(step.get("component_id"), str):
             problems.append(f"step {i}: needs a component_id")
@@ -432,26 +505,41 @@ async def add_steps(project: str, steps: list[dict[str, Any]]) -> Any:
             continue
         taken.add(name)
         try:
-            _entry, schema = await _component(step["component_id"])
+            entry, schema = await _component(step["component_id"])
         except ToolError as e:
             problems.append(f"step {i}: {e}")
+            continue
+        if step["component_id"] in too_new:
+            problems.append(f"step {i}: {step['component_id']} is new and comes with the next update of the component library, so it can't be added yet")
             continue
         if "asset_name" in (schema.get("attributes") or {}) and not settings.get("asset_name"):
             settings = {"asset_name": name, **settings}
         problems += [f"step {i} ({name}): {p}" for p in setting_problems(step["component_id"], schema, settings)]
+        shared = _is_shared(entry)
+        if shared:
+            key = str(settings.get("resource_key") or ((schema.get("attributes") or {}).get("resource_key") or {}).get("default") or name)
+            if key in here:
+                problems.append(f"step {i} ({name}): there is already a connection called '{key}'. Use that one, or pass another resource_key")
+            here.setdefault(key, _class(entry.get("component_type")))
+        chosen.append((i, name, schema, settings, shared))
         items.append(BatchInstallItem(component_id=step["component_id"], instance_name=name, attributes=settings))
+    not_found = []
+    for i, name, schema, settings, shared in chosen:  # after the loop: a step may come before the connection it uses
+        wrong, unknown = connection_problems(schema, settings, here, shared)
+        problems += [f"step {i} ({name}): {p}" for p in wrong]
+        not_found += [f"{name}: {p}" for p in unknown]
     if problems:
-        raise ToolError("Nothing was added. Fix these and call add_steps again with every step:\n- " + "\n- ".join(problems))
+        raise ToolError("Nothing was added. Fix these and call add_steps again with every step:\n- " + "\n- ".join(problems + not_found))
 
     async def work():
         r = await install_components_batch(BatchInstallRequest(project_id=target.id, items=items))
         if not r.get("ok") or r.get("valid") is False:
             why = r.get("validation_error") or r.get("error") or "unknown reason"
             raise ToolError("Nothing was added: with these steps the project stops loading, so they were taken out again. "
-                            f"Fix this and call add_steps again:\n{_tail(why)}")
+                            "Fix this and call add_steps again:\n" + "\n".join([*not_found, _tail(why)]))
         now = project_service.get_project(target.id) or target
         added = {x["instance_name"] for x in r["results"] if x.get("ok")}
-        warnings = list(r.get("warnings") or [])
+        warnings = [*(r.get("warnings") or []), *not_found]
         warnings += [f"{x['instance_name']}: the setting(s) {', '.join(x['dropped_attributes'])} weren't recognised and were left out"
                      for x in r["results"] if x.get("dropped_attributes")]
         warnings += [f"{x['component_id']} wasn't added: {_tail(x.get('error'))}" for x in r["results"] if not x.get("ok")]
@@ -481,9 +569,11 @@ async def update_step(project: str, step: str, settings: dict[str, Any]) -> Any:
         raise ToolError("Give at least one setting to change.")
     by_class = {(c.get("component_type") or "").split(".")[-1]: cid for cid, c in (await _catalog()).items()}
     component_id = by_class.get(found.component_type.split(".")[-1])
+    not_found: list[str] = []
     if component_id:
-        _entry, schema = await _component(component_id)
-        problems = setting_problems(component_id, schema, settings, partial=True)
+        entry, schema = await _component(component_id)
+        wrong, not_found = connection_problems(schema, settings, await _connections_here(target), _is_shared(entry))
+        problems = setting_problems(component_id, schema, settings, partial=True) + wrong
         if problems:
             raise ToolError("Nothing was changed.\n- " + "\n- ".join(problems))
 
@@ -494,7 +584,7 @@ async def update_step(project: str, step: str, settings: dict[str, Any]) -> Any:
         await refresh_project_assets(now)
         now = project_service.get_project(target.id) or now
         out = {"changed": found.id, "settings_now": without_secrets(r["attributes"]),
-               "ignored": r.get("dropped_attributes"), "warnings": await _reads_nothing(now, {found.id})}
+               "ignored": r.get("dropped_attributes"), "warnings": not_found + await _reads_nothing(now, {found.id})}
         return {k: v for k, v in out.items() if v}
 
     return await _wait(_start(f"Changing {found.id}", target.id, work()))
@@ -748,17 +838,60 @@ async def get_example(example: str) -> Any:
 # --- Connections ----------------------------------------------------------------------------------------------------------
 
 async def list_connections(project: str) -> Any:
+    from ..api import connections as api
+    from .warehouse_recipe_service import read_env_file
+    target = _project(project)
+    found = [{k: v for k, v in {
+        "connection": row["connection"], "step": row["step"], "component_id": row["catalog_id"], "used_by": row["used_by"],
+        "still_to_fill_in": [k["name"] for k in row["keys"] if not k["filled_in"]], "can_test": row["can_test"],
+    }.items() if v not in (None, [])} for row in await api._describe(target)]
+    elsewhere = (await api.in_other_projects(target.id))["connections"]
+    out = {
+        "connections": found,
+        "in_other_projects": [{"connection": c["connection"], "service": c["service"], "from_project": c["project"]} for c in elsewhere][:40],
+        "saved_keys": sorted({*read_env_file(project_service._get_project_dir(target)), *(s["name"] for s in _secrets(target) if s["filled_in"])}),
+        "keys_still_empty": [s["name"] for s in _secrets(target) if not s["filled_in"]],
+        "next": "Point a step at a connection with its resource_key setting." if found else
+                "No shared connections yet. copy_connection takes one from in_other_projects; otherwise add one with add_steps.",
+    }
+    return {k: v for k, v in out.items() if v or k == "connections"}
+
+
+def _connection_step(project, connection: str) -> str:
+    ours = [c for c in project.components if connections.is_connection(c)]
+    found = next((c for c in ours if connection in (connections.key_of(c), c.id)), None)
+    if found is None:
+        raise ToolError(f"There is no connection '{connection}' in {project.name}. Connections: {', '.join(connections.key_of(c) for c in ours) or 'none'}.")
+    return found.id
+
+
+async def test_connection(project: str, connection: str) -> Any:
+    from ..api import connections as api
     target = _project(project)
     await connections.learn_default_keys(target)
-    filled = {s["name"]: s["filled_in"] for s in _secrets(target)}
-    found = connections.in_project(target)
-    by_step = {c.id: c for c in target.components}
-    for row in found:
-        row["still_to_fill_in"] = sorted(n for n in env_names(by_step[row["step"]].attributes) if not filled.get(n))
-    out: dict[str, Any] = {"connections": found, "keys_used_by_steps": _secrets(target)}
-    out["next"] = ("Point a step at one with its resource_key setting. look_up_values reads real names through it." if found else
-                   "No shared connections yet. If several steps use one account, add its connection component and point them at it with resource_key.")
-    return out
+    return await _wait(_start(f"Testing {connection}", target.id, api.test_connection(target.id, _connection_step(target, connection))))
+
+
+async def copy_connection(project: str, connection: str, from_project: str) -> Any:
+    from ..api import connections as api
+    target, source = _project(project), _project(from_project)
+    if target.id == source.id:
+        raise ToolError("That is the same project. Its connections can be used as they are.")
+    await connections.learn_default_keys(source)
+    step = _connection_step(source, connection)
+    found = _step(source, step)
+    key = connections.key_of(found)
+    if key in await _connections_here(target):
+        raise ToolError(f"{target.name} already has a connection called '{key}'. Use that one.")
+    entry = await connections.catalog_entry(found)
+    if entry and entry["id"] in await _unreleased(target):
+        raise ToolError(f"{entry['id']} comes with the next update of the component library, so it can't be added yet.")
+
+    async def work():
+        await api.copy_connection(target.id, api.CopyRequest(from_project=source.id, step=step))
+        return {"copied": key, "next": f"Point steps at it with resource_key '{key}'. Its keys came along."}
+
+    return await _wait(_start(f"Copying {key}", target.id, work()))
 
 
 async def look_up_values(project: str, what: str, connection: str | None = None, inside: str | None = None, search: str | None = None) -> Any:
@@ -912,8 +1045,16 @@ TOOLS = [
     Tool("preview_data", "Preview data", "The columns, row count and first rows of an asset.", preview_data,
          {"project": _PROJECT, "asset": {"type": "string", "description": "The asset's name"},
           "rows": {"type": "integer", "description": "How many rows to show (default 10, at most 100)"}}, ("project", "asset"), read_only=True),
-    Tool("list_connections", "List connections", "The accounts and databases this project is connected to, which steps use each, and which keys "
-         "are still empty. Look here before adding another.", list_connections, {"project": _PROJECT}, ("project",), read_only=True),
+    Tool("list_connections", "List connections", "The accounts and databases this project is connected to, which steps use each, which keys are "
+         "saved or still empty (names only), and connections in the user's other projects. Look here before adding another.", list_connections, {"project": _PROJECT}, ("project",), read_only=True),
+    Tool("test_connection", "Test a connection", "Sign in with a connection and see whether it works. Only for those list_connections marks "
+         "can_test.", test_connection,
+         {"project": _PROJECT, "connection": {"type": "string", "description": "From list_connections"}}, ("project", "connection"), read_only=True, open_world=True),
+    Tool("copy_connection", "Copy a connection", "Set up a connection the user already has in another project, with its keys. The keys stay on "
+         "this computer and aren't shown.", copy_connection,
+         {"project": {"type": "string", "description": "The project to add it to, by name or id"},
+          "connection": {"type": "string", "description": "From list_connections, under in_other_projects"},
+          "from_project": {"type": "string", "description": "The project that has it, by name or id"}}, ("project", "connection", "from_project")),
     Tool("look_up_values", "Look up real values", "The real names and ids behind a connection, for a step's settings: "
          + "; ".join(f"{k}: {v}" for k, v in connections.KINDS.items()) + ".", look_up_values,
          {"project": _PROJECT, "what": {"type": "string", "enum": list(connections.KINDS)},

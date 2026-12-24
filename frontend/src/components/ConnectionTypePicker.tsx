@@ -2,12 +2,15 @@ import { useState } from 'react';
 import { useQuery } from '@tanstack/react-query';
 import { Plus } from 'lucide-react';
 import { communityTemplatesApi } from '@/services/api';
+import { useProjectStore } from '@/hooks/useProject';
+import { componentVersionNote, useLibraryVersion } from '@/lib/libraryVersion';
 import { connectionName, pickConnectionTypes, type ConnectionType } from '@/lib/connectionTypes';
 
 /** Pick which app or database to connect: the popular ones first, all of them by search or "Show all". */
 export function ConnectionTypePicker({ onPick, only }: { onPick: (type: ConnectionType) => void; /** Offer just these. */ only?: string[] }) {
   const [search, setSearch] = useState('');
   const [all, setAll] = useState(false);
+  const { data: version } = useLibraryVersion(useProjectStore((s) => s.currentProject?.id));
   const { data: manifest } = useQuery({
     queryKey: ['community-templates-manifest'],
     queryFn: () => communityTemplatesApi.manifest(),
@@ -42,6 +45,7 @@ export function ConnectionTypePicker({ onPick, only }: { onPick: (type: Connecti
           >
             <Plus className="h-3.5 w-3.5 shrink-0 text-gray-400" />
             <span className="truncate">{connectionName(c.name)}</span>
+            {componentVersionNote(version, c.id)?.kind === 'unreleased' && <span className="ml-auto shrink-0 text-xs text-gray-500">Next update</span>}
           </button>
         ))}
       </div>
