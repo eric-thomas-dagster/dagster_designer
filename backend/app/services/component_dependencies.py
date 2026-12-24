@@ -9,6 +9,7 @@ projects that were installed before this existed.
 from __future__ import annotations
 
 import json
+import re
 import subprocess
 from pathlib import Path
 
@@ -51,8 +52,9 @@ def requirements_for_component(project_dir: Path, component_id: str) -> list[str
     candidates += list(project_dir.glob(f"src/*/components/{component_id}/requirements.txt"))
     candidates += list(project_dir.glob(f"*/components/{component_id}/requirements.txt"))
     for c in candidates:
-        lines = [l.strip() for l in c.read_text().splitlines()]
-        return [l for l in lines if l and not l.startswith("#")]
+        # "networkx>=2.8  # why" too: a line with its comment still on can't be read as a requirement, and was skipped.
+        lines = [re.sub(r"(^|\s)#.*$", "", l).strip() for l in c.read_text(encoding="utf-8").splitlines()]
+        return [l for l in lines if l]
     return []
 
 
@@ -75,6 +77,9 @@ _GRAPH_PACKAGES = {
     "postgres": ["psycopg[binary]>=3.1"], "neo4j": ["neo4j"], "memgraph": ["neo4j"], "arcadedb": ["neo4j"],
     "falkordb": ["falkordb"], "rdflib": ["rdflib"],
 }
+# In a component's requirements.txt, but only its default options use them, and they are big: installed once its settings
+# are known to need them (a form installs the step first, and sends the settings after).
+_ONLY_BY_DEFAULT = {"knowledge_search_server": {"sentence-transformers", "chromadb"}}
 
 
 def requirements_for_config(component_id: str, attributes: dict | None) -> list[str]:
@@ -117,6 +122,13 @@ def requirements_for_config(component_id: str, attributes: dict | None) -> list[
             embedding = r.get("embedding")
             if isinstance(embedding, dict):
                 out += _EMBEDDING_PACKAGES.get(embedding.get("provider") or "", [])
+    elif component_id == "knowledge_search_server":
+        out += _EMBEDDING_PACKAGES.get(attrs.get("embed_provider") or "sentence_transformers", [])
+        out += {**_STORE_PACKAGES, "faiss": ["faiss-cpu"]}.get(attrs.get("provider") or "chromadb", [])
+    elif component_id == "knowledge_graph_search_server":
+        out += _GRAPH_PACKAGES.get(attrs.get("provider") or "networkx", [])
+    elif component_id.endswith("_agent") and attrs.get("mcp_servers"):
+        out += ["mcp>=1.30,<3"]
     return list(dict.fromkeys(out))
 
 
@@ -188,7 +200,6 @@ def package_pin(project_dir: Path) -> str | None:
     """The version specifier the project's pyproject.toml puts on dagster-community-components (e.g. '==0.10.120',
     '<0.11'), or None if it's listed bare / not listed (the uv.lock then holds whatever was current when it was made,
     which isn't a choice anyone made)."""
-    import re
     try:
         text = (project_dir / "pyproject.toml").read_text()
     except OSError:
@@ -257,8 +268,9 @@ def ensure_dependencies(project_dir: Path, component_ids: set[str] | list[str],
     Returns {"checked": [...ids], "installed": [...requirements], "failed": "reason" | None}."""
     wanted: list[str] = []
     for cid in sorted(component_ids):
+        by_default = _ONLY_BY_DEFAULT.get(cid, set())
         for line in requirements_for_component(project_dir, cid):
-            if line not in wanted:
+            if line not in wanted and line not in by_default:
                 wanted.append(line)
     for cid, attributes in configs or []:
         wanted += [line for line in requirements_for_config(cid, attributes) if line not in wanted]

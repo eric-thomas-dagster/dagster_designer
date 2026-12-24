@@ -118,7 +118,7 @@ const MATCHERS: Array<{ test: (componentType: string) => boolean; Sidebar: Sideb
     test: (t) => {
       if (/catalog_agent/i.test(t)) return false;
       const id = /(?:^|\.)(?:[a-z_]+_)?agent(?:$|\.)/i.test(t);
-      const cls = /\.(?:Anthropic|Openai|OpenAI|Gemini|Groq)AgentComponent$/i.test(t);
+      const cls = /\.(?:Anthropic|Openai|OpenAI|Gemini|Groq|LiteLLM)AgentComponent$/i.test(t);
       return id || cls;
     },
     Sidebar: AgentSidebar,

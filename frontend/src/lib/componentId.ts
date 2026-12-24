@@ -14,7 +14,7 @@
 // OcrExtractorComponent`. Those used to pass through unchanged, so no guided screen ever recognised one.
 const PACKAGE = 'dagster_community_components.';
 // Class names whose words don't split where their id's do.
-const IRREGULAR: Record<string, string> = { AutoMLAsset: 'automl_asset', MLflowModelInference: 'mlflow_model_inference' };
+const IRREGULAR: Record<string, string> = { AutoMLAsset: 'automl_asset', MLflowModelInference: 'mlflow_model_inference', LiteLLMAgent: 'litellm_agent', OpenAIAgent: 'openai_agent' };
 
 export function extractComponentId(componentType: string): string {
   const parts = componentType.split('.');

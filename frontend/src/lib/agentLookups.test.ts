@@ -1,0 +1,87 @@
+import { afterEach, describe, expect, it, vi } from 'vitest';
+import { isAgent, isOlder, libraryProblem, lookupsIn, refreshTool, toolFor, toolSettings, usesTool, withLookup } from './agentLookups';
+import { normalizeServers } from '../components/AgentSidebar';
+
+const P = 'dagster_community_components.';
+const kb = (attributes: object = {}, write: object = {}) => ({
+  component_type: `${P}ContextEngineeringPipelineComponent`,
+  attributes: { asset_name: 'docs_kb', steps: [{ op: 'embed', model: 'm' }, { op: 'write_vector_store', provider: 'qdrant', collection_name: 'c', ...write }], ...attributes },
+});
+const graph = (attributes: object = {}, write: object = {}) => ({
+  component_type: `${P}KnowledgeGraphBuilderComponent`,
+  attributes: { asset_name: 'docs_graph', steps: [{ op: 'write_graph', graph_name: 'g', ...write }], ...attributes },
+});
+const tool = (settings: Record<string, any>, cls = 'KnowledgeSearchServer') => ({ component_type: `${P}${cls}Component`, attributes: settings });
+
+afterEach(() => vi.unstubAllGlobals());
+
+describe('what an agent can look things up in', () => {
+  it('knows the agents, however their class is spelled', () => {
+    for (const c of ['LiteLLMAgent', 'OpenAIAgent', 'AnthropicAgent', 'GeminiAgent']) expect(isAgent(`${P}${c}Component`)).toBe(true);
+    for (const c of ['CatalogAgent', 'RagPipeline']) expect(isAgent(`${P}${c}Component`)).toBe(false);
+  });
+
+  it('searches a knowledge base the way it was built', () => {
+    expect(lookupsIn([kb({ vector_store_resource_key: 'vectors', embedding_resource_key: 'ai' })])[0].settings).toEqual({
+      knowledge_base: 'docs_kb', provider: 'qdrant', collection_name: 'c', vector_store_resource_key: 'vectors',
+      embed_provider: 'sentence_transformers', embed_model: 'm', embedding_resource_key: 'ai',
+    });
+    expect(lookupsIn([kb({}, { provider: 'pgvector', api_key_env_var: 'PG' })])[0].settings).toMatchObject({ provider: 'pgvector', api_key_env_var: 'PG' });
+    expect(lookupsIn([kb({ execution_mode: 'sql' }), kb({ steps: [] }), kb({}, { provider: 'weaviate' })])).toEqual([]);
+  });
+
+  it('opens a graph where it was written', () => {
+    expect(lookupsIn([graph({}, { path: './g.json' })])[0].settings).toEqual({ provider: 'networkx', graph_name: 'g', path: './g.json' });
+    expect(lookupsIn([graph({ graph_resource_key: 'neo' }, { uri: 'old' })])[0].settings).toEqual({ graph_name: 'g', graph_resource_key: 'neo' });
+  });
+
+  it('gives each its own tool, with a short name, and finds it again', () => {
+    const long = 'a_very_long_name_for_a_knowledge_base_about_';
+    const [one, two] = lookupsIn([kb({ asset_name: `${long}cats` }), kb({ asset_name: `${long}dogs` })]);
+    const first = toolSettings([], one);
+    const second = toolSettings([tool(first)], two);
+    expect(first.mcp_server_resource_key).not.toBe(second.mcp_server_resource_key);
+    for (const t of [first, second]) expect(`${t.mcp_server_resource_key}__search_knowledge`.length).toBeLessThanOrEqual(64);
+    expect(first.inspection_asset_name).toBeNull();
+    expect(toolFor([tool(second), tool(first)], one)).toBe(first);
+    expect(toolSettings([tool(first)], one).mcp_server_resource_key).toBe(first.mcp_server_resource_key);
+  });
+
+  it('turns it on and off without touching the agent\'s other tools', () => {
+    const agent = { mcp_servers: [{ name: 'github', type: 'http' }], deps: ['orders'] };
+    const on = withLookup(agent, 't', 'docs_kb', true);
+    expect(on).toEqual({ mcp_servers: [{ name: 'github', type: 'http' }, { server_resource_key: 't' }], deps: ['orders', 'docs_kb'] });
+    expect([usesTool(on, 't'), usesTool(agent, 't'), usesTool(on, undefined)]).toEqual([true, false, false]);
+    expect(withLookup(on, 't', 'docs_kb', false)).toEqual(agent);
+    expect(withLookup(on, 't', 'docs_kb', true)).toEqual(on);
+  });
+
+  it('follows a knowledge base that was moved, and leaves one that was not alone', async () => {
+    const calls: any[] = [];
+    vi.stubGlobal('fetch', async (url: string, init: any) => { calls.push([url, JSON.parse(init.body)]); return { ok: true, status: 200, json: async () => ({ assets_regenerated: true }) }; });
+    const [before] = lookupsIn([kb()]);
+    const search = tool(toolSettings([], before));
+    await refreshTool('p', [kb(), search], 'docs_kb');
+    await refreshTool('p', [kb()], 'docs_kb');
+    expect(calls).toEqual([]);
+    await refreshTool('p', [kb({}, { collection_name: 'moved' }), search], 'docs_kb');
+    expect(calls).toHaveLength(1);
+    expect(calls[0][1].config).toMatchObject({ collection_name: 'moved', mcp_server_resource_key: 'docs_kb_lookup' });
+  });
+
+  it('asks for a newer library only when the project needs one', async () => {
+    expect([isOlder('0.10.289', '0.10.290'), isOlder('0.10.290', '0.10.290'), isOlder('0.11', '0.10.290'), isOlder('0.9.400', '0.10.290')]).toEqual([true, false, false, true]);
+    const library = (installed: string, latest: string) => vi.stubGlobal('fetch', async () => ({ ok: true, json: async () => ({ installed, latest }) }));
+    library('0.10.291', '0.10.291');
+    expect(await libraryProblem('p')).toBeNull();
+    library('0.10.200', '0.10.300');
+    expect((await libraryProblem('p'))?.canUpdate).toBe(true);
+    library('0.10.290', '0.10.290');
+    expect(await libraryProblem('p')).toMatchObject({ canUpdate: false, message: expect.stringContaining("isn't out yet") });
+  });
+
+  it('reads tool servers saved by the old form as what they meant', () => {
+    expect(normalizeServers([{ name: 'g', url: 'u', transport: 'http', auth_env_var: 'T' }, { url: 'https://x' }, { server_resource_key: 't' }])).toEqual([
+      { name: 'g', url: 'u', type: 'http', headers: { Authorization: 'Bearer ${T}' } }, { url: 'https://x', type: 'http' }, { server_resource_key: 't' }]);
+  });
+});

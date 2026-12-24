@@ -3107,9 +3107,11 @@ class ProjectService:
                 # description in the Dagster UI and catalog) whenever its schema declares it. Dropping it there
                 # lost every description set in Designer or by a starter. A warehouse_* component (e.g.
                 # warehouse_pipeline) reads a table rather than an asset, so its own `deps` is how it waits on the
-                # asset that writes it: that stays too when the schema declares it. Elsewhere `deps` is drawn
+                # asset that writes it: that stays too when the schema declares it. So does that of an agent with tools,
+                # which looks things up in a knowledge base through one of them. Elsewhere `deps` is drawn
                 # lineage, written to post_processing instead, and `label` is Designer's display name.
-                keep_deps = isinstance(filtered_attributes.get("deps"), list) and "Warehouse" in component_type
+                keep_deps = isinstance(filtered_attributes.get("deps"), list) and (
+                    "Warehouse" in component_type or bool(filtered_attributes.get("mcp_servers")))
                 if component_type.startswith(LIBRARY_COMPONENT_PREFIX) and (filtered_attributes.get("description") or keep_deps):
                     schema_props = _library_schema_props(project_dir, component_type) or {}
                     if filtered_attributes.get("description") and "description" in schema_props:

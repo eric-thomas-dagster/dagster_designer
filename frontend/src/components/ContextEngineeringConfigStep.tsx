@@ -7,6 +7,7 @@ import { extractComponentId } from '@/lib/componentId';
 import { TextSamplePreviewPanel } from './TextSamplePreviewPanel';
 import type { ComponentInstance } from '@/types';
 import { collectionFor } from '../lib/ragQuery';
+import { refreshTool } from '../lib/agentLookups';
 import { DOCUMENT_METADATA, freeName, KNOWLEDGE_GROUP, knownColumns, takenNames } from '../lib/documentSources';
 import { DocumentSourcePicker } from './DocumentSourcePicker';
 import { addStep, ADDING_HINT } from '../lib/addStep';
@@ -411,6 +412,11 @@ export function ContextEngineeringConfigStep({
       ]), isEditing);
 
       await loadProject(currentProject.id);
+      if (isEditing) {
+        // Agents that look things up in it have to look where it is kept now.
+        await refreshTool(currentProject.id, useProjectStore.getState().currentProject?.components ?? [], assetName.trim())
+          .catch((e) => notify.problem(String(e?.message ?? e), { title: "Saved, but agents can't look things up in it yet" }));
+      }
       if (body.assets_regenerated) {
         notify.success(isEditing ? `Updated "${assetName.trim()}".` : pushdown ? `Added "${assetName.trim()}" — running natively in the warehouse.` : `Added "${assetName.trim()}" — run it to build the knowledge base.`);
         if (body.dependency_warning) notify.problem(body.dependency_warning, { title: 'Added, but not ready to run' });

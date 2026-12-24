@@ -33,6 +33,8 @@ import { GENERIC_FIELD_GROUPS, classifyGenericField, prettifyFieldName, type Gen
 import { dbg } from '@/lib/debug';
 import { isPipelineComponentType, openRecipeEditor } from '@/lib/recipeEditor';
 import { usePipelineEditable } from '@/lib/usePipelineEditable';
+import { isAgent } from '@/lib/agentLookups';
+import { AgentLookups } from './AgentLookups';
 
 // `x-dagster-io` type fields (inputs.type, outputs.type, accepts[]) are
 // freeform strings community component authors write by hand, not a
@@ -2761,6 +2763,7 @@ export function ComponentConfigModal({
           {/* Dynamic fields from schema */}
           <div className="space-y-4">
             {!wizardActive && <h3 className="text-sm font-semibold text-gray-900">Configuration</h3>}
+            {mode === 'local' && isAgent(type) && <AgentLookups attributes={formData} onChange={(changed) => setFormData((prev) => ({ ...prev, ...changed }))} />}
 
             {/* Special handling for Enhanced Data Quality Checks */}
             {type.includes('EnhancedDataQualityChecks') ? (
