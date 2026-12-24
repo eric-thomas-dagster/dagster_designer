@@ -14,6 +14,8 @@ import type { ComponentInstance } from '@/types';
 import { RequiredResourcesBanner, type RequiredResource } from './RequiredResourcesBanner';
 import { DetectedLocalModel } from './DetectedLocalModel';
 import { PlanSteps } from './PlanSteps';
+import { AGENT_STARTERS, EMPTY_AGENT, type AgentStarter } from '@/lib/agentStarters';
+import { AgentStarterSetup } from './AgentStarterSetup';
 import { UseClaudeCodeButton } from './UseClaudeCodeButton';
 
 interface AgentPick extends GeniePickLike {
@@ -50,52 +52,8 @@ type Turn =
   | { role: 'user'; text: string }
   | { role: 'genie'; plan: AgentPlanResponse };
 
-// Real text, not just a <textarea placeholder> -- a placeholder attribute
-// isn't selectable/copyable in a browser and vanishes the instant the
-// user starts typing, so "I liked that example, let me use it" had no
-// path except retyping it by hand. A handful of these (not just one)
-// covers more of the 16-op surface (route/debate/synthesize) so the
-// blank-page problem doesn't just reproduce the same single shape every
-// time -- clicking one sets `task` to its text directly.
+// What to describe, for agents that need more than a ready-made one has. Clicking one fills in the text.
 const EXAMPLE_TASKS: { label: string; task: string }[] = [
-  {
-    // Plain analyst-voice phrasing, not schema-literal -- the earlier,
-    // equally-plain version of this exact example ("Triage incoming
-    // support tickets: classify by urgency...") was what first exposed a
-    // real planner bug: it got built as ONE agentic_pipeline chaining
-    // plain classify/llm_call steps against the whole ticket DataFrame at
-    // once, which always fails materialize (that component only ever
-    // emits one aggregate dict, never a per-row DataFrame the project's
-    // IO manager can store). That's now covered by a deterministic
-    // backstop (_per_row_partition_misuse in genie_service.py) plus
-    // stronger SYSTEM_PROMPT guidance, so the example text itself can go
-    // back to reading like a real request instead of leaking component
-    // internals (upstream_asset_key, response_column, ...) that have no
-    // business being in a "just describe it" example. Model choice
-    // (gpt-4o-mini) baked in to match every one of these examples' own
-    // validated reference run and skip the "which LLM" question --
-    // a real analyst describing this would already know what they want.
-    label: 'Triage support tickets',
-    task: 'We get a steady stream of customer support tickets and I want to automatically triage them: figure out how urgent each one is, draft a suggested reply the team can review, and flag anything that mentions a refund so a person double-checks it before it goes out. Use gpt-4o-mini for all of it.',
-  },
-  {
-    // Matches the officially-bundled document_summarization example --
-    // ran for real against a checkout-latency incident postmortem.
-    label: 'Summarize documents',
-    task: 'Summarize incoming documents (think incident postmortems, status reports, that kind of thing) into a short executive summary and extract key action items. Use gpt-4o-mini.',
-  },
-  {
-    // Matches the officially-bundled route_to_specialist example's real,
-    // validated roster + sample questions verbatim.
-    label: 'Route to a specialist',
-    task: 'We have three specialists -- billing (refunds, subscription charges, payment issues), technical (bugs, errors, API problems), and general (plans, pricing, anything that doesn\'t fit the other two) -- and I want incoming customer questions routed to whichever one actually fits, then have that specialist draft a response. Use gpt-4o-mini.',
-  },
-  {
-    // Matches the officially-bundled debate_best_answer example's real
-    // proposal verbatim.
-    label: 'Debate the best answer',
-    task: 'Have two agents debate this proposal: "our team should switch from a 2-week sprint cadence to continuous/weekly releases." One should argue for it, one against, then a separate arbitrator should weigh both sides and render a final verdict. Use gpt-4o-mini.',
-  },
   {
     // Matches the officially-bundled pipeline_incident_triage example
     // (tool_use_loop: one agent, three real tools, iterating freely
@@ -333,9 +291,12 @@ const MODEL_OPTIONS = [
 
 export function AgentPipelineBuilder({
   onClose,
+  onAdded,
   editingComponent,
 }: {
   onClose: () => void;
+  /** After something was added, to show it. */
+  onAdded?: () => void;
   editingComponent?: ComponentInstance | null;
 }) {
   const { currentProject } = useProjectStore();
@@ -361,6 +322,7 @@ export function AgentPipelineBuilder({
   );
   const [planning, setPlanning] = useState(false);
   const [applying, setApplying] = useState(false);
+  const [starter, setStarter] = useState<AgentStarter | null>(null);
 
   // Which LLM providers have an API key configured -- surfaced as an
   // actionable "add a key" banner up front (same pattern as DagsterAIBar),
@@ -572,6 +534,7 @@ export function AgentPipelineBuilder({
         notify.success(`Added ${installed} asset${installed === 1 ? '' : 's'} to the graph.`);
         if (warnings.length === 0) {
           onClose();
+          onAdded?.();
           return;
         }
       } else if (installed === 0) {
@@ -603,7 +566,7 @@ export function AgentPipelineBuilder({
           <div className="flex items-center gap-2">
             <Sparkles className="w-5 h-5 text-primary" />
             <h2 className="text-lg font-semibold">
-              {editingComponent ? `Edit "${seedPick!.asset_name}" with Dagster AI` : 'Build an agent or pipeline'}
+              {editingComponent ? `Edit "${seedPick!.asset_name}" with Dagster AI` : 'Build an agent'}
             </h2>
           </div>
           <button onClick={onClose} aria-label="Close">
@@ -622,14 +585,22 @@ export function AgentPipelineBuilder({
             />
           )}
 
-        {turns.length === 0 ? (
-          <div className="px-6 py-4 flex-1 space-y-4">
-            <p className="text-sm text-gray-500">
-              Describe what it should do — no need to pick a component first. This is scoped to
-              real agent frameworks and whole-pipeline components (LangGraph, MCP tool-use agents,
-              multi-step pipelines, ...), so it can pick the right one and draft the full config,
-              asking if it needs anything it can't figure out on its own.
-            </p>
+        {starter ? <AgentStarterSetup starter={starter} onBack={() => setStarter(null)} onDone={() => { onClose(); onAdded?.(); }} /> : turns.length === 0 ? (
+          <div className="px-6 py-4 flex-1 overflow-y-auto space-y-4">
+            <section aria-label="Ready-made agents">
+              <h3 className="text-sm font-semibold text-gray-900">Start from one of these</h3>
+              <p className="mt-0.5 text-xs text-gray-500">Each one works as it is, with sample text to try. You can change every step.</p>
+              <div className="mt-2 grid grid-cols-1 sm:grid-cols-2 gap-2">
+                {[...AGENT_STARTERS, EMPTY_AGENT].map((s) => (
+                  <button key={s.id} type="button" onClick={() => setStarter(s)} className="rounded-md border border-gray-200 px-3 py-2.5 text-left hover:border-primary hover:bg-primary/5">
+                    <span className="block text-sm font-medium text-gray-900">{s.title}</span>
+                    <span className="mt-0.5 block text-xs text-gray-500">{s.description}</span>
+                  </button>
+                ))}
+              </div>
+            </section>
+
+            <h3 className="pt-1 text-sm font-semibold text-gray-900">Or describe your own</h3>
 
             {providers && !providers.any_available && (
               <div className="flex items-start gap-3 px-4 py-3 border border-amber-200 bg-amber-50 rounded-md">
@@ -641,7 +612,7 @@ export function AgentPipelineBuilder({
                   <div className="text-xs text-gray-600 mb-2">
                     {providers.claude_code_installed
                       ? 'Claude Code is installed on this computer, so the planner can use it. No API key needed. Or add an OpenAI or Anthropic key instead.'
-                      : 'Add an OpenAI or Anthropic key to plan agents/pipelines — takes effect immediately, no restart needed.'}
+                      : 'Add an OpenAI or Anthropic key, and it can plan agents for you.'}
                   </div>
                   <div className="mb-2"><DetectedLocalModel /></div>
                   <div className="flex flex-wrap items-center gap-2">
@@ -658,16 +629,9 @@ export function AgentPipelineBuilder({
               </div>
             )}
 
-            {/* Confirmed live: users describe a pipeline assuming it'll
-                somehow handle the data question for them, then get stuck
-                being asked for a file path they don't have. Setting the
-                expectation up front, before they even start typing, beats
-                them discovering the constraint mid-conversation. */}
             <p className="text-xs text-gray-500">
-              The pipeline needs real data to run on: an existing asset in this
-              project, a file/database/API you can point to, or synthetic test
-              data Designer generates for you. You'll be asked which, if it
-              isn't obvious from your description.
+              Say what it should do and what it should read: a step in this project, a file, a database or a web page.
+              It asks if anything is missing.
             </p>
 
             <textarea
@@ -953,7 +917,7 @@ export function AgentPipelineBuilder({
           </>
         )}
 
-        <div className="flex justify-end gap-2 px-6 py-4 border-t border-gray-200">
+        {!starter && turns.length > 0 && <div className="flex justify-end gap-2 px-6 py-4 border-t border-gray-200">
           <button
             onClick={onClose}
             disabled={applying}
@@ -977,7 +941,7 @@ export function AgentPipelineBuilder({
               </>
             )}
           </button>
-        </div>
+        </div>}
       </div>
     </div>
   );

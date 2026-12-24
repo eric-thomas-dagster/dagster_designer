@@ -1,7 +1,7 @@
 /** The settings behind the guided "Build a knowledge graph" form (knowledge_graph_builder). */
 import { extractComponentId } from './componentId';
 import { KNOWLEDGE_GROUP } from './documentSources';
-import type { Choice } from './knowledgeStores';
+import { modelName, type Choice } from './knowledgeStores';
 
 export interface KnowledgeGraphForm {
   assetName: string;
@@ -38,8 +38,7 @@ export const graphFile = (assetName: string) => `./${assetName}.json`;
 
 export function buildKnowledgeGraphConfig(f: KnowledgeGraphForm): Record<string, any> {
   const entityTypes = f.entityTypes.split(',').map((s) => s.trim()).filter(Boolean);
-  // litellm reads the provider from the model's prefix; OpenAI's names need none.
-  const model = f.provider === 'openai' || f.model.includes('/') ? f.model : `${f.provider}/${f.model}`;
+  const model = modelName(f.provider, f.model);
   return {
     name: f.assetName,
     asset_name: f.assetName,

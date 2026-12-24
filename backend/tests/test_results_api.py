@@ -89,3 +89,32 @@ def test_a_step_with_no_table_still_reports_its_latest_run_and_metadata(monkeypa
 def test_never_run_asset_has_no_last_run(monkeypatch, tmp_path):
     monkeypatch.setattr(results, "_project_and_dir", lambda pid: _project(tmp_path))
     assert asyncio.run(results.asset_result("p", "nothing")).last_run is None
+
+
+def _store(tmp_path, key, value):
+    import pickle
+    p = tmp_path / ".designer_dagster_home" / "storage" / key
+    p.parent.mkdir(parents=True, exist_ok=True)
+    p.write_bytes(pickle.dumps(value))
+    return p
+
+
+def test_an_ai_steps_answer_comes_back_in_full(tmp_path):
+    _store(tmp_path, "inbox_replies", {"text": "x" * 9000, "op": "route"})
+    _store(tmp_path, "plain", "hello")
+    _store(tmp_path, "daily/2026-12-24", {"text": "today"})
+    assert results.saved_text(tmp_path, "inbox_replies") == "x" * 9000
+    assert results.saved_text(tmp_path, "plain") == "hello"
+    assert results.saved_text(tmp_path, "daily") == "today"
+
+
+def test_a_saved_value_that_could_run_code_is_refused(tmp_path):
+    class Bad:
+        def __reduce__(self):
+            return (print, ("ran",))
+
+    _store(tmp_path, "bad", {"text": Bad()})
+    (tmp_path / "secret").write_text("no", encoding="utf-8")
+    assert results.saved_text(tmp_path, "bad") is None
+    assert results.saved_text(tmp_path, "../../secret") is None
+    assert results.saved_text(tmp_path, "never_ran") is None

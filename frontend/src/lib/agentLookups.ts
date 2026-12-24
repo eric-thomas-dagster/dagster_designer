@@ -14,7 +14,8 @@ const AGENTS = ['anthropic_agent', 'gemini_agent', 'litellm_agent', 'openai_agen
 export const isAgent = (componentType?: string | null) => !!componentType && AGENTS.includes(extractComponentId(componentType));
 
 export interface Lookup {
-  kind: 'knowledge' | 'graph';
+  kind: 'knowledge' | 'graph' | 'runs';
+  /** The step it looks in; for `runs`, what it's called on screen. */
   assetName: string;
   /** The search tool's component, and its settings. */
   tool: string;
@@ -64,6 +65,9 @@ function graph(a: Attributes): Lookup | null {
   };
 }
 
+/** What ran, what failed and why. Every project has it. */
+export const RUNS: Lookup = { kind: 'runs', assetName: "This project's runs", tool: 'dagster_instance_tools', settings: {} };
+
 export function lookupsIn(components: Step[]): Lookup[] {
   return components.flatMap((c) => {
     const id = extractComponentId(c.component_type);
@@ -79,17 +83,18 @@ const suffix = '_lookup';
 /** The tool the project already has for it. The step it belongs to is kept in its description. */
 const madeFor = (lookup: Lookup) => `Lets agents look things up in ${lookup.assetName}.`;
 export const toolFor = (components: Step[], lookup: Lookup): Attributes | undefined =>
-  components.find((c) => extractComponentId(c.component_type) === lookup.tool && c.attributes?.mcp_server_resource_key && c.attributes.description === madeFor(lookup))?.attributes;
+  components.find((c) => extractComponentId(c.component_type) === lookup.tool && c.attributes?.mcp_server_resource_key && (lookup.kind === 'runs' || c.attributes.description === madeFor(lookup)))?.attributes;
 
 export function toolSettings(components: Step[], lookup: Lookup): Attributes & { mcp_server_resource_key: string } {
   const had = toolFor(components, lookup);
   let name = had?.mcp_server_resource_key as string | undefined;
   if (!name) {
     const taken = new Set(components.flatMap((c) => [c.attributes?.resource_key, c.attributes?.mcp_server_resource_key]));
-    const base = lookup.assetName.replace(/[^A-Za-z0-9_]/g, '_').slice(0, LONGEST - suffix.length);
+    const base = (lookup.kind === 'runs' ? 'runs' : lookup.assetName).replace(/[^A-Za-z0-9_]/g, '_').slice(0, LONGEST - suffix.length);
     name = `${base}${suffix}`;
     for (let i = 2; taken.has(name); i++) name = `${base}_${i}${suffix}`;
   }
+  if (lookup.kind === 'runs') return { name, resource_key: had?.resource_key ?? `${name}_search`, mcp_server_resource_key: name };
   return {
     name, resource_key: `${name}_search`, mcp_server_resource_key: name, ...lookup.settings,
     // The tool shows up as part of the agents that use it, not as a step of its own.
@@ -100,12 +105,11 @@ export function toolSettings(components: Step[], lookup: Lookup): Attributes & {
 const servers = (agent: Attributes): Attributes[] => (Array.isArray(agent.mcp_servers) ? agent.mcp_servers : []);
 export const usesTool = (agent: Attributes, tool?: string) => !!tool && servers(agent).some((s) => s?.server_resource_key === tool);
 
-/** The agent's settings that change when it may, or may no longer, look things up somewhere. It then also runs after that step. */
-export function withLookup(agent: Attributes, tool: string, assetName: string, on: boolean): Attributes {
-  const deps: string[] = Array.isArray(agent.deps) ? agent.deps : [];
+/** The agent's settings that change when it may, or may no longer, look things up somewhere. It only refers to that place:
+ *  it isn't fed by it, so there's no line on the canvas. */
+export function withLookup(agent: Attributes, tool: string, on: boolean): Attributes {
   const others = servers(agent).filter((s) => s?.server_resource_key !== tool);
-  const rest = deps.filter((d) => d !== assetName);
-  return { mcp_servers: on ? [...others, { server_resource_key: tool }] : others, deps: on ? [...rest, assetName] : rest };
+  return { mcp_servers: on ? [...others, { server_resource_key: tool }] : others };
 }
 
 /** The first version of the library whose search tools take a saved connection. */

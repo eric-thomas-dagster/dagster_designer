@@ -21,6 +21,7 @@ from __future__ import annotations
 
 import json
 import os
+import pickle
 import subprocess
 import sys
 from datetime import datetime, timezone
@@ -77,6 +78,35 @@ class AssetResultResponse(BaseModel):
     # metadata it reported. For a step that makes no table -- sends a message, calls an API, returns nothing --
     # this is the whole result.
     last_run: LastRun | None = None
+    # What an AI step wrote, in full. (Its run records only the first 2,000 characters.)
+    text: str | None = None
+
+
+class _PlainOnly(pickle.Unpickler):
+    """Reads text, numbers, lists and dicts. Anything else could run code, so it's refused."""
+
+    def find_class(self, module: str, name: str):
+        raise pickle.UnpicklingError(f"{module}.{name} is not plain data")
+
+
+def saved_text(project_dir: Path, asset_key: str) -> str | None:
+    """The text an AI step saved the last time it ran, or None when what it saved isn't text."""
+    storage = (project_dir / ".designer_dagster_home" / "storage").resolve()
+    p = (storage / asset_key).resolve()
+    if storage not in p.parents:
+        return None
+    try:
+        if p.is_dir():  # one file for each partition: the newest
+            p = max((f for f in p.iterdir() if f.is_file()), key=lambda f: f.stat().st_mtime, default=p)
+        if not p.is_file() or p.stat().st_size > 5_000_000:
+            return None
+        with p.open("rb") as f:
+            value = _PlainOnly(f).load()
+    except Exception:
+        return None
+    if isinstance(value, dict):
+        value = value.get("text")
+    return value if isinstance(value, str) else None
 
 
 def latest_run(project_dir: Path, asset_key: str) -> LastRun | None:
@@ -239,7 +269,8 @@ async def asset_result(project_id: str, asset_key: str, limit: int = 50):
             import asyncio
             table = await asyncio.to_thread(read_table, p, limit)
             break
-    return AssetResultResponse(asset_key=asset_key, files=files, table=table, last_run=latest_run(project_dir, asset_key))
+    return AssetResultResponse(asset_key=asset_key, files=files, table=table, last_run=latest_run(project_dir, asset_key),
+                               text=saved_text(project_dir, asset_key))
 
 
 @router.post("/{project_id}/open")

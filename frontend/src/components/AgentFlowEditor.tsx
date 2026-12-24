@@ -1,0 +1,315 @@
+import { useMemo, useRef, useState, type ReactNode } from 'react';
+import { ArrowDown, ChevronDown, ChevronRight, Plus, Trash2, X } from 'lucide-react';
+import { useProjectStore } from '@/hooks/useProject';
+import {
+  addFlowStep, changeFlowStep, DETAIL_TYPES, detailsOf, INPUT, modelOf, modelsIn, readable, readsFrom, removeFlowStep, renameFlowStep,
+  STEP_KINDS, stepLabel, stepsOf, toId, withDetails, withModel, type Step,
+} from '@/lib/agentFlow';
+import { AgentLookups } from './AgentLookups';
+import { ModelFields } from './KnowledgeFields';
+import { LocalFileNotice, PathBrowseButton } from './PathField';
+
+type Settings = Record<string, any>;
+const INPUT_CLASS = 'w-full px-2 py-1.5 text-sm font-normal border border-gray-300 rounded-md bg-white focus:outline-none focus:ring-2 focus:ring-blue-500';
+const HEADING = 'text-xs font-semibold text-gray-700';
+const LINK = 'inline-flex items-center gap-1 text-xs text-primary hover:underline';
+
+const INPUT_KINDS: Record<string, string> = {
+  literal: 'Text I type here', upstream_asset: 'A step in this project', file: 'A file', url: 'A web page',
+};
+
+/** An agent as a list of steps: what goes in, what each step does with it, and which model does the work. */
+export function AgentFlowEditor({ attributes, onChange }: { attributes: Settings; onChange: (next: Settings) => void }) {
+  const [open, setOpen] = useState<number | null>(null);
+  const [adding, setAdding] = useState(false);
+  const steps = stepsOf(attributes);
+  const add = (op: string) => { onChange(addFlowStep(attributes, op)); setAdding(false); setOpen(steps.length); };
+
+  return (
+    <div className="space-y-4">
+      <FlowInput attributes={attributes} onChange={onChange} />
+      <section aria-label="Steps">
+        <h4 className={`${HEADING} mb-1.5`}>What it does</h4>
+        <ol className="space-y-1">
+          {steps.map((step, i) => (
+            <li key={i}>
+              {i > 0 && <ArrowDown aria-hidden className="mx-auto mb-1 h-3.5 w-3.5 text-gray-300" />}
+              <div className="rounded-md border border-gray-200 bg-white">
+                <button type="button" onClick={() => setOpen(open === i ? null : i)} aria-expanded={open === i} className="flex w-full items-center gap-2 px-2.5 py-2 text-left hover:bg-gray-50">
+                  <span className="flex h-5 w-5 flex-shrink-0 items-center justify-center rounded-full bg-violet-100 text-[11px] font-semibold text-violet-700">{i + 1}</span>
+                  <span className="min-w-0 flex-1">
+                    <span className="block truncate text-sm font-medium text-gray-900">{readable(step.id)}</span>
+                    <span className="block text-xs text-gray-500">{stepLabel(step.op)}</span>
+                  </span>
+                  {open === i ? <ChevronDown className="h-4 w-4 text-gray-400" /> : <ChevronRight className="h-4 w-4 text-gray-400" />}
+                </button>
+                {open === i && (
+                  <div className="space-y-3 border-t border-gray-100 px-2.5 py-3">
+                    <StepFields attributes={attributes} step={step} index={i} onChange={onChange} />
+                    {steps.length > 1 && (
+                      <button type="button" onClick={() => { onChange(removeFlowStep(attributes, step.id)); setOpen(null); }} className="inline-flex items-center gap-1 text-xs text-red-600 hover:underline">
+                        <Trash2 className="h-3.5 w-3.5" /> Remove this step
+                      </button>
+                    )}
+                  </div>
+                )}
+              </div>
+            </li>
+          ))}
+        </ol>
+        {adding ? (
+          <div role="group" aria-label="Add a step" className="mt-2 rounded-md border border-gray-200">
+            <div className="flex items-center justify-between px-2.5 py-1.5">
+              <span className={HEADING}>What should it do next?</span>
+              <button type="button" onClick={() => setAdding(false)} aria-label="Close" className="text-gray-400 hover:text-gray-600"><X className="h-4 w-4" /></button>
+            </div>
+            {Object.entries(STEP_KINDS).map(([op, k]) => (
+              <button key={op} type="button" onClick={() => add(op)} className="block w-full border-t border-gray-100 px-2.5 py-1.5 text-left hover:bg-gray-50">
+                <span className="block text-sm text-gray-900">{k.label}</span>
+                <span className="block text-xs text-gray-500">{k.help}</span>
+              </button>
+            ))}
+          </div>
+        ) : (
+          <button type="button" onClick={() => setAdding(true)} className={`${LINK} mt-2`}><Plus className="h-3.5 w-3.5" /> Add a step</button>
+        )}
+      </section>
+      <FlowModel attributes={attributes} onChange={onChange} />
+    </div>
+  );
+}
+
+function FlowInput({ attributes, onChange }: { attributes: Settings; onChange: (next: Settings) => void }) {
+  const nodes = useProjectStore((s) => s.currentProject?.graph.nodes);
+  const source: Settings = attributes.source ?? {};
+  const kind = source.kind ?? 'literal';
+  const own = new Set(stepsOf(attributes).map((s) => `${attributes.asset_name_prefix}_${s.id}`));
+  const others = useMemo(() => (nodes ?? []).filter((n: any) => n.node_kind === 'asset' || n.type === 'asset').map((n) => String((n.data as any)?.asset_key || n.id)), [nodes]).filter((k) => !own.has(k));
+  const set = (next: Settings) => onChange({ ...attributes, source: next });
+  const start: Record<string, Settings> = { literal: { text: '' }, upstream_asset: { upstream_asset_key: others[0] ?? '' }, file: { path: '' }, url: { url: '' } };
+
+  return (
+    <section aria-label="What goes in">
+      <label className={HEADING}>What goes in
+        <select value={kind} onChange={(e) => set({ kind: e.target.value, ...start[e.target.value] })} className={`${INPUT_CLASS} mt-1`}>
+          {Object.entries(INPUT_KINDS).map(([id, label]) => <option key={id} value={id}>{label}</option>)}
+          {!INPUT_KINDS[kind] && <option value={kind}>{readable(kind)}</option>}
+        </select>
+      </label>
+      <div className="mt-1.5">
+        {kind === 'literal' && <textarea aria-label="Text that goes in" rows={4} value={source.text ?? ''} onChange={(e) => set({ ...source, kind, text: e.target.value })} placeholder="A question, a document, or one item per line" className={INPUT_CLASS} />}
+        {kind === 'upstream_asset' && (others.length === 0 && !source.upstream_asset_key
+          ? <p className="text-xs text-gray-500">This project has no other steps yet.</p>
+          : (
+            <select aria-label="Step to read" value={source.upstream_asset_key ?? ''} onChange={(e) => set({ ...source, upstream_asset_key: e.target.value })} className={INPUT_CLASS}>
+              {[...new Set([source.upstream_asset_key, ...others])].filter(Boolean).map((k) => <option key={k}>{k}</option>)}
+            </select>
+          ))}
+        {kind === 'file' && (
+          <>
+            <div className="flex gap-1.5">
+              <input aria-label="File to read" value={source.path ?? ''} onChange={(e) => set({ ...source, path: e.target.value })} placeholder="A text, Markdown or JSON file" className={INPUT_CLASS} />
+              <PathBrowseButton name="path" kind="file" onPicked={(path) => set({ ...source, path })} />
+            </div>
+            <LocalFileNotice value={source.path} />
+          </>
+        )}
+        {kind === 'url' && <input aria-label="Web address to read" value={source.url ?? ''} onChange={(e) => set({ ...source, url: e.target.value })} placeholder="https://…" className={INPUT_CLASS} />}
+        {!INPUT_KINDS[kind] && <Raw value={source} onChange={set} />}
+      </div>
+    </section>
+  );
+}
+
+function FlowModel({ attributes, onChange }: { attributes: Settings; onChange: (next: Settings) => void }) {
+  const models = modelsIn(attributes);
+  if (!models.length) return null;
+  return (
+    <section aria-label="AI model">
+      <h4 className={`${HEADING} mb-1.5`}>Who does the thinking</h4>
+      {models.length > 1 ? (
+        <p className="text-xs text-gray-600">
+          Its steps use different models: {models.join(', ')}.{' '}
+          <button type="button" onClick={() => onChange(withModel(attributes, modelOf(attributes)))} className="text-primary hover:underline">Use {models[0]} for all</button>
+        </p>
+      ) : <ModelFields value={modelOf(attributes)} onChange={(m) => onChange(withModel(attributes, m))} />}
+    </section>
+  );
+}
+
+function Field({ label, help, children }: { label: string; help?: string; children: ReactNode }) {
+  return (
+    <label className="block text-xs font-medium text-gray-700">{label}
+      <span className="mt-1 block">{children}</span>
+      {help && <span className="mt-0.5 block text-[11px] font-normal text-gray-500">{help}</span>}
+    </label>
+  );
+}
+
+const Instructions = ({ label = 'Instructions', value, onChange, rows = 4 }: { label?: string; value?: string; onChange: (v: string) => void; rows?: number }) => (
+  <Field label={label}><textarea rows={rows} value={value ?? ''} onChange={(e) => onChange(e.target.value)} className={INPUT_CLASS} /></Field>
+);
+
+/** A name that is only taken over when it's finished, because other settings point at it. */
+function NameInput({ value, onChange, label }: { value: string; onChange: (id: string) => void; label: string }) {
+  const [typed, setTyped] = useState<string | null>(null);
+  const done = () => { const id = toId(typed ?? ''); if (id && id !== value) onChange(id); setTyped(null); };
+  return (
+    <input aria-label={label} value={typed ?? (value ? readable(value) : '')} onChange={(e) => setTyped(e.target.value)} onBlur={done}
+      onKeyDown={(e) => { if (e.key === 'Enter') { e.preventDefault(); done(); } }} className={INPUT_CLASS} />
+  );
+}
+
+function StepFields({ attributes, step, index, onChange }: { attributes: Settings; step: Step; index: number; onChange: (next: Settings) => void }) {
+  // Setting up a place to look things up takes a while, and what was typed meanwhile has to stay.
+  const latest = useRef(attributes);
+  latest.current = attributes;
+  const set = (change: Settings) => onChange(changeFlowStep(latest.current, step.id, change));
+  const part = (key: string, change: Settings) => set({ [key]: { ...step[key], ...change } });
+  const earlier = [INPUT, ...stepsOf(attributes).slice(0, index).map((s) => s.id)];
+  const reads = readsFrom(step);
+  const nameOf = (id: string) => (id === INPUT ? 'What goes in' : readable(id));
+
+  return (
+    <>
+      <Field label="Name"><NameInput label="Name" value={step.id} onChange={(id) => onChange(renameFlowStep(attributes, step.id, id))} /></Field>
+
+      {step.inputs ? <p className="text-xs text-gray-600">Reads: {reads.map(nameOf).join(', ')}</p>
+        : step.op === 'synthesize' ? (
+          <fieldset>
+            <legend className="mb-1 text-xs font-medium text-gray-700">Combine</legend>
+            {earlier.map((id) => (
+              <label key={id} className="flex items-center gap-2 text-sm text-gray-800">
+                <input type="checkbox" checked={reads.includes(id)} onChange={(e) => set({ source: undefined, sources: earlier.filter((x) => (x === id ? e.target.checked : reads.includes(x))) })} />
+                {nameOf(id)}
+              </label>
+            ))}
+          </fieldset>
+        ) : earlier.length > 1 && (
+          <Field label="Reads">
+            <select value={reads[0]} onChange={(e) => set({ source: e.target.value })} className={INPUT_CLASS}>
+              {earlier.map((id) => <option key={id} value={id}>{nameOf(id)}</option>)}
+            </select>
+          </Field>
+        )}
+
+      {step.op === 'classify' && <Labels value={step.labels ?? []} onChange={(labels) => set({ labels })} />}
+      {step.op === 'extract' && <Details schema={step.output_schema} onChange={(output_schema) => set({ output_schema })} />}
+      {step.op === 'route' && <Specialists step={step} set={set} model={modelOf(attributes)} />}
+      {step.op === 'critique_loop' && (
+        <>
+          <Instructions label="Instructions for the writer" value={step.drafter?.system_prompt} onChange={(v) => part('drafter', { system_prompt: v })} />
+          <Instructions label="Instructions for the critic" value={step.critic?.system_prompt} onChange={(v) => part('critic', { system_prompt: v })} />
+          <Field label="Rounds of improvement"><input type="number" min={1} max={5} value={step.iterations ?? 2} onChange={(e) => set({ iterations: Math.min(5, Math.max(1, Math.round(Number(e.target.value)) || 1)) })} className={INPUT_CLASS} /></Field>
+        </>
+      )}
+      {step.op === 'debate' && (
+        <>
+          {(step.proposers ?? []).map((p: Settings, i: number) => (
+            <Instructions key={i} rows={3} label={`View ${i + 1}`} value={p.system_prompt} onChange={(v) => set({ proposers: step.proposers.map((x: Settings, j: number) => (j === i ? { ...x, system_prompt: v } : x)) })} />
+          ))}
+          <Instructions rows={3} label="The judge" value={step.arbitrator?.system_prompt} onChange={(v) => part('arbitrator', { system_prompt: v })} />
+        </>
+      )}
+      {step.op === 'tool_use_loop' && <AgentLookups attributes={step} onChange={set} />}
+      {/* The rest have one set of instructions, when they run a model at all. */}
+      {'model' in step && (
+        <Instructions label={['classify', 'extract'].includes(step.op) ? 'Instructions (optional)' : 'Instructions'} value={step.system_prompt} onChange={(v) => set({ system_prompt: v || undefined })} />
+      )}
+
+      <details className="text-xs">
+        <summary className="cursor-pointer select-none text-gray-500 hover:text-gray-700">Everything about this step</summary>
+        <Raw value={step} onChange={(next) => onChange(changeFlowStep({ ...attributes, steps: stepsOf(attributes).map((s) => (s.id === step.id ? ({ id: step.id, op: step.op } as Step) : s)) }, step.id, { ...next, id: step.id }))} />
+      </details>
+    </>
+  );
+}
+
+function Labels({ value, onChange }: { value: string[]; onChange: (v: string[]) => void }) {
+  const [text, setText] = useState(value.join(', '));
+  return (
+    <Field label="Categories" help="Separate them with commas.">
+      <input value={text} placeholder="urgent, normal, can wait" onChange={(e) => { setText(e.target.value); onChange([...new Set(e.target.value.split(',').map((s) => s.trim()).filter(Boolean))]); }} className={INPUT_CLASS} />
+    </Field>
+  );
+}
+
+function Details({ schema, onChange }: { schema?: Settings; onChange: (schema: Settings) => void }) {
+  const details = detailsOf(schema);
+  const set = (next: typeof details) => onChange(withDetails(schema, next));
+  const change = (i: number, c: Partial<(typeof details)[number]>) => set(details.map((d, j) => (j === i ? { ...d, ...c } : d)));
+  const add = () => { let n = 'detail'; for (let i = 2; details.some((d) => d.name === n); i++) n = `detail_${i}`; set([...details, { name: n, type: 'string', description: '', schema: {} }]); };
+  return (
+    <fieldset className="space-y-2">
+      <legend className="text-xs font-medium text-gray-700">Details to find</legend>
+      {details.map((d, i) => (
+        <div key={i} className="space-y-1 rounded border border-gray-200 bg-gray-50 p-2">
+          <div className="flex gap-1.5">
+            <NameInput label="Detail" value={d.name} onChange={(name) => { if (!details.some((x) => x.name === name)) change(i, { name }); }} />
+            <select aria-label={`Kind of ${readable(d.name)}`} value={d.type} onChange={(e) => change(i, { type: e.target.value })} className={`${INPUT_CLASS} !w-28`}>
+              {Object.entries(DETAIL_TYPES).map(([id, t]) => <option key={id} value={id}>{t.label}</option>)}
+              {!DETAIL_TYPES[d.type] && <option value={d.type}>{d.type}</option>}
+            </select>
+            <button type="button" onClick={() => set(details.filter((_, j) => j !== i))} aria-label={`Remove ${readable(d.name)}`} className="text-gray-400 hover:text-gray-600"><X className="h-4 w-4" /></button>
+          </div>
+          <input aria-label={`What ${readable(d.name)} is`} value={d.description} onChange={(e) => change(i, { description: e.target.value })} placeholder="What it is (optional)" className={INPUT_CLASS} />
+        </div>
+      ))}
+      <button type="button" onClick={add} className={LINK}><Plus className="h-3.5 w-3.5" /> Add a detail</button>
+    </fieldset>
+  );
+}
+
+function Specialists({ step, set, model }: { step: Step; set: (change: Settings) => void; model: ReturnType<typeof modelOf> }) {
+  const list: Settings[] = step.specialists ?? [];
+  const latest = useRef(list);
+  latest.current = list;
+  const change = (i: number, c: Settings) => set({
+    specialists: latest.current.map((s, j) => (j === i ? { ...s, ...c } : s)),
+    ...(c.name && step.fallback === list[i].name ? { fallback: c.name } : {}),
+  });
+  const add = () => set({ specialists: [...list, { name: '', description: '', model: model.model, ...(!model.connection && model.apiKeyEnvVar ? { api_key_env_var: model.apiKeyEnvVar } : {}), system_prompt: '' }] });
+  return (
+    <fieldset className="space-y-2">
+      <legend className="text-xs font-medium text-gray-700">Specialists</legend>
+      <label className="flex items-center gap-2 text-sm text-gray-800">
+        <input type="checkbox" checked={!!step.per_item} onChange={(e) => set({ per_item: e.target.checked || undefined, output_join: e.target.checked ? 'records' : undefined })} />
+        Handle each line or row on its own
+      </label>
+      {list.map((s, i) => (
+        <div key={i} className="space-y-1.5 rounded border border-gray-200 bg-gray-50 p-2">
+          <div className="flex gap-1.5">
+            <NameInput label={`Specialist ${i + 1}`} value={s.name ?? ''} onChange={(name) => { if (!list.some((x) => x.name === name)) change(i, { name }); }} />
+            <button type="button" onClick={() => set({ specialists: list.filter((_, j) => j !== i), ...(step.fallback === s.name ? { fallback: undefined } : {}) })} aria-label={`Remove specialist ${i + 1}`} className="text-gray-400 hover:text-gray-600"><X className="h-4 w-4" /></button>
+          </div>
+          <Field label="Handles"><input value={s.description ?? ''} onChange={(e) => change(i, { description: e.target.value })} placeholder="Refunds, invoices and charges" className={INPUT_CLASS} /></Field>
+          <Instructions rows={3} value={s.system_prompt} onChange={(v) => change(i, { system_prompt: v })} />
+          <details className="text-xs"><summary className="cursor-pointer select-none text-gray-500 hover:text-gray-700">Let it look things up</summary>
+            <div className="mt-1"><AgentLookups attributes={s} onChange={(c) => change(i, c)} /></div>
+          </details>
+        </div>
+      ))}
+      <button type="button" onClick={add} className={LINK}><Plus className="h-3.5 w-3.5" /> Add a specialist</button>
+    </fieldset>
+  );
+}
+
+/** The settings as they are written, for what has no field of its own. */
+function Raw({ value, onChange }: { value: Settings; onChange: (next: Settings) => void }) {
+  const [text, setText] = useState<string | null>(null);
+  const [bad, setBad] = useState(false);
+  const done = () => {
+    if (text === null) return;
+    try {
+      const next = JSON.parse(text);
+      if (!next || typeof next !== 'object' || Array.isArray(next)) throw new Error();
+      onChange(next); setText(null); setBad(false);
+    } catch { setBad(true); }
+  };
+  return (
+    <div className="mt-1.5">
+      <textarea aria-label="Settings as JSON" rows={8} spellCheck={false} value={text ?? JSON.stringify(value, null, 2)} onChange={(e) => setText(e.target.value)} onBlur={done} className={`${INPUT_CLASS} font-mono !text-xs`} />
+      {bad && <p role="alert" className="mt-1 text-xs text-red-700">This isn't valid JSON, so it isn't used yet.</p>}
+    </div>
+  );
+}

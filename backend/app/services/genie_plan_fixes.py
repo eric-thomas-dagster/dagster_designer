@@ -8,6 +8,7 @@ Found by stress-testing the AI bar with ~20 varied requests:
 - With no known columns the planner guessed them ("Date", "Revenue") for a file whose columns are order_date, units,
   unit_price. A local file source is cheap to peek at, so the planner gets its real header.
 """
+import re
 from pathlib import Path
 from typing import Any
 
@@ -25,6 +26,7 @@ async def fix_picks(plan: Any, existing_assets: list[dict[str, Any]], project_id
     try:
         await _fix_picks(plan, existing_assets, project_id)
         _pandas_for_dashboards(plan)
+        _runnable_agents(plan, _components(project_id))
         await _hold_back_incomplete(plan, project_id)
     except Exception as e:
         print(f"[genie] plan fix-ups skipped: {e}")
@@ -84,6 +86,77 @@ def _pandas_for_dashboards(plan: Any) -> None:
     for p in plan.picks:
         if (p.action or "add") == "add" and p.component_type == "polars_pipeline" and p.asset_name in fed:
             p.config = {**(p.config or {}), "output_type": "pandas"}
+
+
+# Which models a saved AI connection can run, by the start of the model's name; "" runs anything.
+_AI_CONNECTIONS = {
+    "LiteLLMResource": ("",), "OpenAIResource": ("openai/", "gpt-", "o1", "o3", "o4"),
+    "AnthropicResource": ("anthropic/", "claude"), "GeminiResource": ("gemini",),
+}
+
+
+def _runnable_agents(plan: Any, comps: list[Any]) -> None:
+    """An agentic_pipeline plan came back with its text under `value` (it reads `text`), an `{input}` nothing fills in, a
+    `{partition_key}` in a file name without partitions, and an API key although the project has an AI connection."""
+    from .genie_service import GenieClarifyingQuestion
+
+    for p in plan.picks:
+        if p.component_type != "agentic_pipeline" or not isinstance(p.config, dict):
+            continue
+        cfg = p.config = dict(p.config)
+        source = cfg.get("source")
+        if isinstance(source, dict) and source.get("kind", "literal") == "literal":
+            text = source.get("text") or source.get("value") or source.get("content") or ""
+            source = {"kind": "literal", "text": text if isinstance(text, str) else str(text)}
+            cfg["source"] = source
+            if not source["text"].replace("{input}", "").strip() and not plan.clarifying_question:
+                plan.clarifying_question = GenieClarifyingQuestion(
+                    question="What text should it work on first? Paste an example; you can change it later.", options=None)
+        outputs = cfg.get("outputs")
+        if isinstance(outputs, dict) and not cfg.get("partition_type") and not cfg.get("partition_dimensions"):
+            cfg["outputs"] = {k: [_without_partition(s) for s in v] if k in ("text_sinks", "json_sinks") and isinstance(v, list) else v
+                              for k, v in outputs.items()}
+        models = _values(cfg.get("steps"), "model") | _values(cfg.get("personas"), "model")
+        if not cfg.get("llm_resource_key") and models:
+            fits = [key for kind, key in _ai_connections(comps) if all(m.startswith(_AI_CONNECTIONS[kind]) for m in models)]
+            if len(fits) == 1:
+                cfg.update({k: _without_keys(cfg[k]) for k in ("steps", "personas") if cfg.get(k)})
+                cfg["llm_resource_key"] = fits[0]
+
+
+def _without_partition(sink: Any) -> Any:
+    if not isinstance(sink, dict) or not isinstance(sink.get("path"), str):
+        return sink
+    return {**sink, "path": re.sub(r"[_\-./]?\{partition_key\}(?=[./]|$)", "", sink["path"]).replace("{partition_key}", "latest")}
+
+
+def _ai_connections(comps: list[Any]) -> list[tuple[str, str]]:
+    found = []
+    for c in comps:
+        kind = str(getattr(c, "component_type", "")).rsplit(".", 1)[-1].removesuffix("Component")
+        key = (getattr(c, "attributes", None) or {}).get("resource_key")
+        if kind in _AI_CONNECTIONS and key:
+            found.append((kind, key))
+    return found
+
+
+def _values(node: Any, key: str) -> set[str]:
+    """Every text under `key`, at any depth."""
+    if isinstance(node, list):
+        return set().union(*(_values(n, key) for n in node))
+    if not isinstance(node, dict):
+        return set()
+    own = {node[key]} if isinstance(node.get(key), str) and node[key] else set()
+    return own.union(*(_values(v, key) for k, v in node.items() if k != "output_schema"))
+
+
+def _without_keys(node: Any) -> Any:
+    """Without the API key settings, which would be used instead of the connection."""
+    if isinstance(node, list):
+        return [_without_keys(n) for n in node]
+    if not isinstance(node, dict):
+        return node
+    return {k: v if k in ("output_schema", "attributes") else _without_keys(v) for k, v in node.items() if k not in ("api_key_env_var", "api_base_env_var")}
 
 
 # Filled in by the app when the plan is applied, so never "missing".

@@ -2328,7 +2328,7 @@ function App() {
               Extraction, ...). Self-contained: manages its own builder
               modals and ComponentConfigModal handoff. */}
           <Tabs.Content value="ai-ml" className="flex-1 overflow-hidden">
-            <AiMlHub />
+            <AiMlHub onAgentAdded={() => setActiveMainTab('assets')} />
           </Tabs.Content>
 
           {/* Activate Tab Content — mirror of Ingestions for reverse-ETL/

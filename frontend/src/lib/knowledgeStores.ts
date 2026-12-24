@@ -36,6 +36,9 @@ export function choicesIn(components: Components, kinds: Kind[]): Choice[] {
 /** What a new knowledge base or graph uses unless the person picks something else. */
 export const defaultChoice = (choices: Choice[]): Choice | undefined => choices.find((c) => c.dedicated);
 
+/** The model as litellm wants it: the provider in front, which OpenAI's names don't need. */
+export const modelName = (provider: string, model: string) => (!model || provider === 'openai' || model.includes('/') ? model : `${provider}/${model}`);
+
 /** A name each store accepts: Pinecone takes only lowercase letters, digits and hyphens, 45 at most. */
 export const nameInStore = (provider: string, name: string) =>
   (provider === 'pinecone' ? name.toLowerCase().replace(/[^a-z0-9]+/g, '-').slice(0, 45).replace(/^-|-$/g, '') : name);

@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { isAgent, isOlder, libraryProblem, lookupsIn, refreshTool, toolFor, toolSettings, usesTool, withLookup } from './agentLookups';
+import { isAgent, isOlder, libraryProblem, lookupsIn, refreshTool, RUNS, toolFor, toolSettings, usesTool, withLookup } from './agentLookups';
 import { normalizeServers } from '../components/AgentSidebar';
 
 const P = 'dagster_community_components.';
@@ -49,11 +49,18 @@ describe('what an agent can look things up in', () => {
 
   it('turns it on and off without touching the agent\'s other tools', () => {
     const agent = { mcp_servers: [{ name: 'github', type: 'http' }], deps: ['orders'] };
-    const on = withLookup(agent, 't', 'docs_kb', true);
-    expect(on).toEqual({ mcp_servers: [{ name: 'github', type: 'http' }, { server_resource_key: 't' }], deps: ['orders', 'docs_kb'] });
+    const on = withLookup(agent, 't', true);
+    expect(on).toEqual({ mcp_servers: [{ name: 'github', type: 'http' }, { server_resource_key: 't' }] });
     expect([usesTool(on, 't'), usesTool(agent, 't'), usesTool(on, undefined)]).toEqual([true, false, false]);
-    expect(withLookup(on, 't', 'docs_kb', false)).toEqual(agent);
-    expect(withLookup(on, 't', 'docs_kb', true)).toEqual(on);
+    expect(withLookup(on, 't', false)).toEqual({ mcp_servers: agent.mcp_servers });
+    expect(withLookup(on, 't', true)).toEqual(on);
+  });
+
+  it('can look at the runs of any project, with one tool for all agents', () => {
+    const settings = toolSettings([], RUNS);
+    expect(settings).toEqual({ name: 'runs_lookup', resource_key: 'runs_lookup_search', mcp_server_resource_key: 'runs_lookup' });
+    const mine = tool({ resource_key: 'x', mcp_server_resource_key: 'y' }, 'DagsterInstanceTools');
+    expect(toolSettings([mine], RUNS)).toMatchObject({ resource_key: 'x', mcp_server_resource_key: 'y' });
   });
 
   it('follows a knowledge base that was moved, and leaves one that was not alone', async () => {

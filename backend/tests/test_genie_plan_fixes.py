@@ -99,3 +99,40 @@ def test_a_pipeline_feeding_a_dashboard_hands_on_pandas(monkeypatch):
     picks = _run([_pick(asset_name="by_region"), _pick(asset_name="other"),
                   _pick(asset_name="dash", component_type="html_dashboard", upstream_asset_names=["by_region"])], monkeypatch)
     assert [p.config.get("output_type") for p in picks] == ["pandas", None, None]
+
+
+def _agent_plan(config, connections=()):
+    plan = SimpleNamespace(picks=[_pick(component_type="agentic_pipeline", config=config)], notes=[], clarifying_question=None)
+    fixes._runnable_agents(plan, [SimpleNamespace(component_type=f"dagster_community_components.{t}Component", attributes={"resource_key": k}) for t, k in connections])
+    return plan
+
+
+def _steps(model="gpt-4o-mini"):
+    return [{"id": "a", "op": "route", "router": {"model": model, "api_key_env_var": "K"}, "specialists": [{"name": "x", "model": model, "api_key_env_var": "K"}]}]
+
+
+def test_agent_text_is_under_the_name_the_step_reads():
+    plan = _agent_plan({"source": {"kind": "literal", "value": "Where is my order?"}, "steps": _steps()})
+    assert plan.picks[0].config["source"] == {"kind": "literal", "text": "Where is my order?"}
+    assert plan.clarifying_question is None
+
+
+def test_agent_with_nothing_to_read_asks_for_it():
+    assert "work on first" in _agent_plan({"source": {"kind": "literal", "value": "{input}"}, "steps": _steps()}).clarifying_question.question
+    assert _agent_plan({"source": {"kind": "file", "path": "a.md"}, "steps": _steps()}).clarifying_question is None
+
+
+def test_agent_files_have_no_partition_in_their_name_unless_it_is_partitioned():
+    config = {"source": {"kind": "file", "path": "a"}, "steps": _steps(), "outputs": {"assets": ["a"], "text_sinks": [
+        {"from": "a", "path": "out/reply_{partition_key}.md"}, {"from": "a", "path": "out/{partition_key}/reply.md"}]}}
+    assert [s["path"] for s in _agent_plan(config).picks[0].config["outputs"]["text_sinks"]] == ["out/reply.md", "out/reply.md"]
+    assert _agent_plan({**config, "partition_type": "daily"}).picks[0].config["outputs"] == config["outputs"]
+
+
+def test_agent_uses_the_connection_that_can_run_its_models():
+    source = {"kind": "file", "path": "a"}
+    used = _agent_plan({"source": source, "steps": _steps()}, [("AnthropicResource", "claude"), ("OpenAIResource", "gpt")]).picks[0].config
+    assert used["llm_resource_key"] == "gpt" and "api_key_env_var" not in str(used) and used["steps"][0]["router"] == {"model": "gpt-4o-mini"}
+    for connections in ([("AnthropicResource", "claude")], [], [("OpenAIResource", "gpt"), ("LiteLLMResource", "any")]):
+        kept = _agent_plan({"source": source, "steps": _steps()}, connections).picks[0].config
+        assert "llm_resource_key" not in kept and "api_key_env_var" in str(kept)

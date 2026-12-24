@@ -52,8 +52,8 @@ const FORM_CARDS: Record<string, string> = { rag: 'context_engineering_pipeline'
 const CARDS: HubCard[] = [
   {
     id: 'agents_pipelines',
-    label: 'Agents & Pipelines',
-    description: 'Describe what it should do in plain English — Dagster AI picks the right agent framework or whole-pipeline component and drafts the config.',
+    label: 'Agents',
+    description: 'Have AI answer questions, sort messages, write or summarize. Start from a ready-made agent and change its steps, or describe what you want.',
     icon: Sparkles,
     count: 16,
     status: 'ready',
@@ -141,7 +141,7 @@ const CARDS: HubCard[] = [
  * tab, one card per bin, each opening its own builder -- new bins get
  * added as cards here as they're built, not as new nav tabs.
  */
-export function AiMlHub() {
+export function AiMlHub({ onAgentAdded }: { onAgentAdded: () => void }) {
   const { currentProject, loadProject } = useProjectStore();
   const [openBuilder, setOpenBuilder] = useState<string | null>(null);
   const [pendingConfig, setPendingConfig] = useState<{ componentType: string; initialAttributes?: Record<string, any>; sourcePath?: string } | null>(null);
@@ -230,7 +230,7 @@ export function AiMlHub() {
       </div>
 
       {openBuilder === 'agents_pipelines' && (
-        <AgentPipelineBuilder onClose={() => setOpenBuilder(null)} />
+        <AgentPipelineBuilder onClose={() => setOpenBuilder(null)} onAdded={onAgentAdded} />
       )}
 
       {openBuilder === 'document_extraction' && (

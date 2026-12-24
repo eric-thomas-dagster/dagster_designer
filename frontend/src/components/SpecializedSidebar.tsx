@@ -12,6 +12,8 @@ const GeoBoundingBoxSidebar = lazy(() =>
 );
 import { LLMSidebar } from './LLMSidebar';
 import { AgentSidebar } from './AgentSidebar';
+import { AgentFlowSidebar } from './AgentFlowSidebar';
+import { isAgentFlow } from '@/lib/agentFlow';
 import { DocumentExtractorSidebar } from './DocumentExtractorSidebar';
 import { DbtProjectSidebar } from './DbtProjectSidebar';
 
@@ -85,6 +87,8 @@ function makeMatcher(kindPatterns: string[], classPatterns: string[]) {
 }
 
 const MATCHERS: Array<{ test: (componentType: string) => boolean; Sidebar: Sidebar }> = [
+  // An agent made of steps: its steps, one card each.
+  { test: isAgentFlow, Sidebar: AgentFlowSidebar },
   {
     // Geographic bounding box filter — gets a real map + draggable
     // rectangle instead of four raw number inputs. Only matches the
