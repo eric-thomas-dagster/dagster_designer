@@ -5,7 +5,7 @@ import { communityTemplatesApi } from '@/services/api';
 import { connectionName, pickConnectionTypes, type ConnectionType } from '@/lib/connectionTypes';
 
 /** Pick which app or database to connect: the popular ones first, all of them by search or "Show all". */
-export function ConnectionTypePicker({ onPick }: { onPick: (type: ConnectionType) => void }) {
+export function ConnectionTypePicker({ onPick, only }: { onPick: (type: ConnectionType) => void; /** Offer just these. */ only?: string[] }) {
   const [search, setSearch] = useState('');
   const [all, setAll] = useState(false);
   const { data: manifest } = useQuery({
@@ -13,8 +13,8 @@ export function ConnectionTypePicker({ onPick }: { onPick: (type: ConnectionType
     queryFn: () => communityTemplatesApi.manifest(),
     staleTime: 5 * 60 * 1000,
   });
-  const every = (manifest?.components ?? []).filter((c) => c.category === 'resource');
-  const types = pickConnectionTypes(every, search, all);
+  const every = (manifest?.components ?? []).filter((c) => c.category === 'resource' && (!only || only.includes(c.id)));
+  const types = pickConnectionTypes(every, search, all || !!only);
   return (
     <div>
       <input
@@ -25,7 +25,7 @@ export function ConnectionTypePicker({ onPick }: { onPick: (type: ConnectionType
         aria-label="Search apps and databases"
         className="w-full rounded-md border border-gray-300 px-3 py-2 text-sm"
       />
-      {!search.trim() && every.length > 0 && (
+      {!only && !search.trim() && every.length > 0 && (
         <div className="mt-3 flex items-center justify-between text-xs text-gray-500">
           <span>{all ? 'All apps and databases' : 'Popular'}</span>
           <button type="button" onClick={() => setAll((a) => !a)} className="text-primary hover:underline">{all ? 'Show popular' : `Show all ${every.length}`}</button>

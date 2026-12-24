@@ -1,0 +1,57 @@
+// Which of a project's connections a setting can use. The library says so on the setting itself (`x-dagster-resource-type`).
+import { connectionName, type ConnectionType } from './connectionTypes';
+import type { ProjectResource } from './ingestionWizardFlow';
+
+type Field = Record<string, unknown> | undefined;
+
+/** The connection classes a setting takes: undefined when it doesn't say, [] when no ready-made one fits. */
+export function wantedTypes(field: Field): string[] | undefined {
+  const t = field?.['x-dagster-resource-type'];
+  return Array.isArray(t) ? t.map(String) : undefined;
+}
+
+/** "dagster_community_components.SFTPResourceComponent" is an "SFTPResource", and not an "FTPResource". */
+export function isOfType(componentType: string, wanted: string): boolean {
+  const cls = componentType.slice(componentType.lastIndexOf('.') + 1).replace(/Component$/i, '');
+  return cls.toLowerCase() === wanted.toLowerCase();
+}
+
+export const fits = (r: { type: string }, wanted: string[]) => wanted.some((w) => isOfType(r.type, w));
+
+/** What a step that reads a table can connect through, for settings that only say "a warehouse". */
+export const DATABASES = [
+  'BigQueryResource', 'ClickHouseResource', 'DatabricksSqlResource', 'Db2Resource', 'DorisResource', 'DuckDBResource', 'MssqlResource',
+  'MySQLResource', 'OracleResource', 'PostgresResource', 'PrestoResource', 'RedshiftResource', 'SnowflakeResource', 'StarRocksResource',
+  'StarburstResource', 'TeradataResource', 'TimescaleDBResource', 'TrinoResource',
+];
+
+/** Every named connection in the project. Steps that only use one have a `resource_key` too, and aren't listed. */
+export function connectionsIn(
+  components: Array<{ component_type?: string; attributes?: Record<string, unknown> }>, wanted?: string[],
+): ProjectResource[] {
+  const out = new Map<string, ProjectResource>();
+  for (const c of components) {
+    const type = c.component_type ?? '';
+    const key = c.attributes?.resource_key;
+    if (typeof key !== 'string' || !key || out.has(key)) continue;
+    const cls = type.slice(type.lastIndexOf('.') + 1);
+    if (/resource|io.?manager/i.test(cls) || (wanted && fits({ type }, wanted))) out.set(key, { key, type });
+  }
+  return [...out.values()];
+}
+
+/** The library's entries for the wanted classes, i.e. what "set up a new one" should offer. */
+export function typesToSetUp(catalog: Array<ConnectionType & { component_type?: string }>, wanted: string[] | undefined) {
+  return wanted ? catalog.filter((c) => c.component_type && fits({ type: c.component_type }, wanted)) : catalog;
+}
+
+/** Shown under the setting, in place of the library's own text about resource keys. */
+export const CONNECTION_HELP = 'Set it up once and reuse it, or fill in the login just for this step.';
+
+/** "Slack connection" when only one kind fits, otherwise "Connection". */
+export function connectionLabel(field: Field, catalog: Array<ConnectionType & { component_type?: string }>): string | undefined {
+  const wanted = wantedTypes(field);
+  if (!wanted?.length) return undefined;
+  const types = typesToSetUp(catalog, wanted);
+  return types.length === 1 ? `${connectionName(types[0].name)} connection` : 'Connection';
+}

@@ -1,5 +1,9 @@
 import { useState } from 'react';
 import { EnvVarPicker } from './EnvVarPicker';
+import { CONNECTION_HELP, connectionLabel, wantedTypes } from '@/lib/connectionChoices';
+import { FieldHelp } from '../FieldHelp';
+import { optionLabel } from '@/lib/fieldHelp';
+import { ConnectionField, useConnectionCatalog } from '../ConnectionField';
 import { PathFieldWrapper } from '../PathField';
 import {
   compatibleResources, isResourceField, isSecretValue, newSecret, type ProjectResource, type SecretValue,
@@ -19,7 +23,7 @@ export function FieldShell({
         {required && <span className="ml-0.5 text-red-500">*</span>}
       </label>
       {children}
-      {description && <p className="mt-1 text-xs leading-snug text-gray-500">{description}</p>}
+      {description && <FieldHelp text={description} />}
     </div>
   );
 }
@@ -40,13 +44,21 @@ export function SchemaField({
   /** Resource components already in the project, for saved-connection fields. */
   resources?: ProjectResource[];
 }) {
-  const label = labelFor(name, field);
+  const catalog = useConnectionCatalog();
+  const label = (isResourceField(name, field) && connectionLabel(field, catalog)) || labelFor(name, field);
   const description = typeof field.description === 'string' ? field.description : undefined;
 
   if (isResourceField(name, field)) {
     const choices = compatibleResources(field, resources);
-    // A field that names its resource type is hidden when the project has none to pick from.
-    if (!choices.length && field['x-dagster-resource-type']) return null;
+    const wanted = wantedTypes(field);
+    if (wanted?.length === 0) return null; // only a resource written in Python fits
+    if (!choices.length && wanted) {
+      return (
+        <FieldShell label={label} required={required} description={CONNECTION_HELP}>
+          <ConnectionField value={typeof value === 'string' ? value : ''} onChange={(key) => onChange(key || undefined)} wanted={wanted} />
+        </FieldShell>
+      );
+    }
     if (!choices.length) {
       return (
         <FieldShell label={label} required={required} description={description}>
@@ -71,6 +83,7 @@ export function SchemaField({
             </button>
           ))}
         </div>
+        <div className="mt-1.5"><ConnectionField hideSelect value={current} onChange={(key) => onChange(key || undefined)} wanted={wanted} /></div>
       </FieldShell>
     );
   }
@@ -106,7 +119,7 @@ export function SchemaField({
                 onClick={() => onChange(o || undefined)}
                 className={`rounded-full border px-3.5 py-1.5 text-sm ${shown === o ? 'border-blue-500 bg-blue-50 font-medium text-blue-700' : 'border-gray-300 text-gray-700 hover:border-gray-400'}`}
               >
-                {o || 'None'}
+                {o ? optionLabel(name, o) : 'None'}
               </button>
             ))}
           </div>
@@ -117,7 +130,7 @@ export function SchemaField({
       <FieldShell label={label} required={required} description={description}>
         <select className={inputClass} value={shown} onChange={(e) => onChange(e.target.value || undefined)}>
           {(!required || shown === '') && <option value="">{required ? 'Choose…' : '—'}</option>}
-          {field.enum.map((o) => <option key={o} value={o}>{o}</option>)}
+          {field.enum.map((o) => <option key={o} value={o}>{optionLabel(name, o)}</option>)}
         </select>
       </FieldShell>
     );
