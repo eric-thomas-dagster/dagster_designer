@@ -1732,7 +1732,8 @@ async def _install_component_via_cli_locked(
         # Install the component's own requirements (package mode copies nothing, so they were never installed -- see
         # services/component_dependencies.py). Failures are reported on the response, not swallowed.
         from ..services.component_dependencies import ensure_dependencies
-        dep_result = await asyncio.to_thread(ensure_dependencies, project_dir, {component_id})
+        dep_result = await asyncio.to_thread(
+            ensure_dependencies, project_dir, {component_id}, [(component_id, request.attributes)] if request.attributes else None)
         if dep_result["installed"]:
             print(f"[CLI Install] Installed template requirements: {dep_result['installed']}")
         if dep_result["failed"]:

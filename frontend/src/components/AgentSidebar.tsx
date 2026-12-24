@@ -2,6 +2,8 @@ import { useMemo } from 'react';
 import Editor from '@monaco-editor/react';
 import { Bot, Plus, X, Server, Sparkles } from 'lucide-react';
 import { useIsDarkMode } from '@/hooks/useIsDarkMode';
+import { isAgent } from '@/lib/agentLookups';
+import { AgentLookups } from './AgentLookups';
 
 interface AgentSidebarProps {
   attributes: Record<string, any>;
@@ -43,7 +45,10 @@ const PROVIDERS: Provider[] = [
     match: (t) => /gemini|google/i.test(t),
     hasThinkingBudget: true,
   },
+  { id: 'litellm', label: 'LiteLLM', models: ['openai/gpt-4o-mini', 'anthropic/claude-haiku-4-5', 'gemini/gemini-2.5-flash'], match: (t) => /litellm/i.test(t) },
+  { id: 'openai', label: 'OpenAI', models: ['gpt-4o-mini', 'gpt-4o'], match: (t) => /openai/i.test(t) },
 ];
+const KEY_VARIABLES: Record<string, string> = { anthropic: 'ANTHROPIC_API_KEY', gemini: 'GOOGLE_API_KEY' };
 function detectProvider(t: string): Provider {
   return PROVIDERS.find((p) => p.match(t)) ?? PROVIDERS[0];
 }
@@ -51,25 +56,34 @@ function detectProvider(t: string): Provider {
 interface McpServer {
   name?: string;
   url?: string;
-  auth_env_var?: string;
-  transport?: string;
+  type?: string;
+  command?: string[];
+  headers?: Record<string, string>;
+  server_resource_key?: string;
 }
 
-// Best-effort normalization — the schema declares mcp_servers as array
-// but individual configs across templates use slightly different key
-// names. Keep any extra keys under `extras` so we round-trip cleanly.
-function normalizeServers(v: any): McpServer[] {
+// The key is written as "Bearer ${NAME}": the agent fills it in when it runs, so it's never in the file.
+const keyVariable = (s: McpServer) => /^Bearer \$\{(.*)\}$/.exec(s.headers?.Authorization ?? '')?.[1] ?? '';
+const withKey = (name: string, headers: Record<string, string> = {}) => {
+  const { Authorization: _old, ...others } = headers;
+  return name ? { ...others, Authorization: `Bearer \${${name}}` } : Object.keys(others).length ? others : undefined;
+};
+
+// This form used to write `transport` and `auth_env_var`, which no agent accepts; read those as what they meant.
+export function normalizeServers(v: any): McpServer[] {
   if (!Array.isArray(v)) return [];
-  return v.map((s) => (s && typeof s === 'object' ? { ...s } : {}));
+  return v.map((s) => {
+    if (!s || typeof s !== 'object') return {};
+    const { transport, auth_env_var: key, ...rest } = s;
+    const type = transport || rest.type || (/^https?:/.test(rest.url ?? '') ? 'http' : undefined);
+    return { ...rest, ...(type ? { type } : {}), ...(key ? { headers: withKey(key, rest.headers) } : {}) };
+  });
 }
 
 // Well-known MCP servers users commonly wire up. Presets speed up demos.
 const PRESETS: { label: string; server: McpServer }[] = [
-  { label: 'GitHub', server: { name: 'github', url: 'https://api.githubcopilot.com/mcp/', auth_env_var: 'GITHUB_TOKEN' } },
-  { label: 'Slack', server: { name: 'slack', url: 'https://slack.com/mcp', auth_env_var: 'SLACK_BOT_TOKEN' } },
-  { label: 'Filesystem', server: { name: 'fs', url: 'stdio://mcp-server-filesystem', transport: 'stdio' } },
-  { label: 'Postgres', server: { name: 'postgres', url: 'stdio://mcp-server-postgres', transport: 'stdio', auth_env_var: 'DATABASE_URL' } },
-  { label: 'Sentry', server: { name: 'sentry', url: 'https://sentry.io/api/0/mcp/', auth_env_var: 'SENTRY_AUTH_TOKEN' } },
+  { label: 'GitHub', server: { name: 'github', type: 'http', url: 'https://api.githubcopilot.com/mcp/', headers: withKey('GITHUB_TOKEN') } },
+  { label: 'Files in this project', server: { name: 'files', type: 'stdio', command: ['npx', '-y', '@modelcontextprotocol/server-filesystem', '.'] } },
 ];
 
 export function AgentSidebar({ attributes, onChange, onOpenAdvanced, componentType }: AgentSidebarProps) {
@@ -88,7 +102,7 @@ export function AgentSidebar({ attributes, onChange, onOpenAdvanced, componentTy
 
   const setServers = (next: McpServer[]) => onChange('mcp_servers', next);
   const addServer = (preset?: McpServer) =>
-    setServers([...servers, preset ?? { name: '', url: '', auth_env_var: '' }]);
+    setServers([...servers, preset ?? { name: '', type: 'http', url: '' }]);
   const removeServer = (i: number) => setServers(servers.filter((_, idx) => idx !== i));
   const updateServer = (i: number, patch: Partial<McpServer>) =>
     setServers(servers.map((s, idx) => (idx === i ? { ...s, ...patch } : s)));
@@ -101,7 +115,7 @@ export function AgentSidebar({ attributes, onChange, onOpenAdvanced, componentTy
           {provider.label} agent
         </h3>
         <p className="text-[11px] text-gray-500 mt-0.5">
-          Run a single-turn or looping LLM task with MCP tool access. The agent decides which tools to invoke, up to the iteration budget.
+          Give it a task. It decides what to look up and which tools to use, then answers.
         </p>
       </div>
 
@@ -125,7 +139,7 @@ export function AgentSidebar({ attributes, onChange, onOpenAdvanced, componentTy
           <input
             value={apiKeyEnvVar}
             onChange={(e) => onChange('api_key_env_var', e.target.value)}
-            placeholder={provider.id === 'anthropic' ? 'ANTHROPIC_API_KEY' : 'GOOGLE_API_KEY'}
+            placeholder={KEY_VARIABLES[provider.id] ?? 'OPENAI_API_KEY'}
             className="w-full px-2 py-1.5 text-xs font-mono border border-gray-300 rounded focus:outline-none focus:ring-2 focus:ring-blue-500"
           />
         </div>
@@ -178,17 +192,19 @@ export function AgentSidebar({ attributes, onChange, onOpenAdvanced, componentTy
           />
         </div>
         <p className="text-[10px] text-gray-500 mt-1">
-          What the agent should accomplish. It may call tools from the MCP servers below up to <strong>{maxIterations}</strong> times before settling on a final answer.
+          What the agent should accomplish. It may look things up and use tools up to <strong>{maxIterations}</strong> times before settling on a final answer.
         </p>
       </section>
+
+      {isAgent(componentType) && <AgentLookups attributes={attributes} onChange={(changed) => Object.entries(changed).forEach(([k, v]) => onChange(k, v))} />}
 
       {/* MCP servers — the differentiator vs LLMSidebar */}
       <section>
         <div className="flex items-center justify-between mb-2">
           <label className="text-xs font-semibold text-gray-700 uppercase tracking-wider">
-            MCP tool servers
+            Other tools (MCP servers)
           </label>
-          <span className="text-[10px] text-gray-400">{servers.length} attached</span>
+          <span className="text-[10px] text-gray-400">{servers.filter((s) => !s.server_resource_key).length} attached</span>
         </div>
 
         {/* Preset chips */}
@@ -207,13 +223,13 @@ export function AgentSidebar({ attributes, onChange, onOpenAdvanced, componentTy
         </div>
 
         <div className="space-y-2">
-          {servers.length === 0 && (
+          {servers.every((s) => s.server_resource_key) && (
             <div className="p-3 rounded border border-dashed border-gray-300 text-[11px] text-gray-500 text-center">
-              No MCP servers yet — pick a preset above or add a custom one below.<br />
-              The agent runs LLM-only if no tools are attached.
+              None yet — pick a preset above or add a custom one below.<br />
+              Without any, it only uses what you ticked above.
             </div>
           )}
-          {servers.map((s, i) => (
+          {servers.map((s, i) => !s.server_resource_key && (
             <div key={i} className="p-2 rounded border border-gray-200 bg-gray-50 space-y-1.5">
               <div className="flex items-center gap-2">
                 <Server className="w-3.5 h-3.5 text-gray-500" />
@@ -232,24 +248,24 @@ export function AgentSidebar({ attributes, onChange, onOpenAdvanced, componentTy
                 </button>
               </div>
               <input
-                value={s.url ?? ''}
-                onChange={(e) => updateServer(i, { url: e.target.value })}
-                placeholder="https://... or stdio://..."
+                value={s.type === 'http' || s.type === 'sse' ? s.url ?? '' : (s.command ?? []).join(' ')}
+                onChange={(e) => updateServer(i, s.type === 'http' || s.type === 'sse' ? { url: e.target.value } : { command: e.target.value.split(' ') })}
+                placeholder={s.type === 'http' || s.type === 'sse' ? 'https://...' : 'npx -y package-name'}
                 className="w-full px-2 py-1 text-xs font-mono border border-gray-300 rounded focus:outline-none focus:ring-2 focus:ring-blue-500"
               />
               <div className="grid grid-cols-2 gap-2">
                 <input
-                  value={s.auth_env_var ?? ''}
-                  onChange={(e) => updateServer(i, { auth_env_var: e.target.value })}
-                  placeholder="auth env var (optional)"
+                  value={keyVariable(s)}
+                  onChange={(e) => updateServer(i, { headers: withKey(e.target.value.trim(), s.headers) })}
+                  disabled={s.type !== 'http' && s.type !== 'sse'}
+                  placeholder="variable with its key"
                   className="w-full px-2 py-1 text-xs font-mono border border-gray-300 rounded focus:outline-none focus:ring-2 focus:ring-blue-500"
                 />
                 <select
-                  value={s.transport ?? ''}
-                  onChange={(e) => updateServer(i, { transport: e.target.value || undefined })}
+                  value={s.type ?? 'stdio'}
+                  onChange={(e) => updateServer(i, e.target.value === 'stdio' ? { type: 'stdio', url: undefined, headers: undefined } : { type: e.target.value, command: undefined })}
                   className="w-full px-2 py-1 text-xs border border-gray-300 rounded focus:outline-none focus:ring-2 focus:ring-blue-500 bg-white"
                 >
-                  <option value="">auto transport</option>
                   <option value="http">http</option>
                   <option value="sse">sse</option>
                   <option value="stdio">stdio</option>
@@ -263,7 +279,7 @@ export function AgentSidebar({ attributes, onChange, onOpenAdvanced, componentTy
           onClick={() => addServer()}
           className="mt-2 inline-flex items-center gap-1 px-2 py-1 text-xs text-primary hover:bg-primary/5 rounded"
         >
-          <Plus className="w-3 h-3" /> Add custom MCP server
+          <Plus className="w-3 h-3" /> Add another MCP server
         </button>
       </section>
 

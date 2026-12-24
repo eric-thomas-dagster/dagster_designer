@@ -131,3 +131,28 @@ def test_a_step_is_known_by_the_installed_library(tmp_path):
     assert type_for_component_id(p, "dataframe_transformer") == "dagster_community_components.DataFrameTransformerComponent"
     assert type_for_component_id(p, "not_there") is None
     assert type_for_component_id(tmp_path / "empty", "openai_agent") is None
+
+
+def test_a_requirement_with_a_note_behind_it_is_still_a_requirement(tmp_path):
+    p = _project(tmp_path)
+    f = p / ".venv/lib/python3.12/site-packages/dagster_community_components/assets/ai/openai_agent/requirements.txt"
+    f.write_text("networkx>=2.8  # for graphs, the default – always\n  # only a note\nx @ https://e.x/a#egg=x\n", encoding="utf-8")
+    assert cd.requirements_for_component(p, "openai_agent") == ["networkx>=2.8", "x @ https://e.x/a#egg=x"]
+
+
+def test_a_search_tool_needs_only_what_it_searches_with(tmp_path):
+    p = _project(tmp_path)
+    d = p / ".venv/lib/python3.12/site-packages/dagster_community_components/assets/ai/knowledge_search_server"
+    d.mkdir()
+    (d / "requirements.txt").write_text("sentence-transformers\nchromadb\nmcp\n", encoding="utf-8")
+    needs = lambda *configs: (cd.ensure_dependencies(p, {"knowledge_search_server"}, list(configs)), missing.call_args[0][1])[1]
+    with patch.object(cd, "missing_requirements", return_value=[]) as missing:
+        assert needs(("knowledge_search_server", {"provider": "qdrant", "embed_provider": "litellm"})) == ["mcp", "litellm", "qdrant-client"]
+        assert set(needs(("knowledge_search_server", {}))) == {"mcp", "sentence-transformers", "chromadb"}
+        assert needs() == ["mcp"]  # added before its settings are known: they come with the settings
+
+
+def test_an_agent_with_tools_can_reach_them():
+    assert cd.requirements_for_config("litellm_agent", {"mcp_servers": [{"server_resource_key": "docs"}]}) == ["mcp>=1.30,<3"]
+    assert cd.requirements_for_config("litellm_agent", {"mcp_servers": []}) == []
+    assert cd.requirements_for_config("knowledge_graph_search_server", {"provider": "neo4j"}) == ["neo4j"]

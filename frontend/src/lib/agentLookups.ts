@@ -1,0 +1,145 @@
+/**
+ * What an agent can look things up in: the project's knowledge bases and graphs. Each gets a small search tool of its own
+ * (knowledge_search_server / knowledge_graph_search_server), which any agent uses by name.
+ */
+import { API_BASE } from '../services/api';
+import { addStep } from './addStep';
+import { extractComponentId } from './componentId';
+import type { LibraryVersionStatus } from './libraryVersion';
+
+type Attributes = Record<string, any>;
+interface Step { component_type: string; attributes?: Attributes }
+
+const AGENTS = ['anthropic_agent', 'gemini_agent', 'litellm_agent', 'openai_agent', 'snowflake_cortex_agent', 'vercel_ai_gateway_agent'];
+export const isAgent = (componentType?: string | null) => !!componentType && AGENTS.includes(extractComponentId(componentType));
+
+export interface Lookup {
+  kind: 'knowledge' | 'graph';
+  assetName: string;
+  /** The search tool's component, and its settings. */
+  tool: string;
+  settings: Attributes;
+}
+
+// The tools can only search what they know how to open and embed for.
+const STORES = ['chromadb', 'qdrant', 'pinecone', 'pgvector', 'faiss', 'lancedb'];
+const EMBEDDINGS = ['sentence_transformers', 'openai', 'cohere', 'litellm', 'voyage'];
+const GRAPHS = ['networkx', 'postgres', 'neo4j', 'falkordb', 'memgraph', 'arcadedb'];
+
+/** Only the settings that are filled in. */
+const filled = (settings: Attributes) => Object.fromEntries(Object.entries(settings).filter(([, v]) => v !== undefined && v !== null && v !== ''));
+
+function knowledge(a: Attributes): Lookup | null {
+  const steps: Attributes[] = Array.isArray(a.steps) ? a.steps : [];
+  const write = steps.find((s) => s?.op === 'write_vector_store');
+  const embed = steps.find((s) => s?.op === 'embed') ?? {};
+  if (!a.asset_name || !write || a.execution_mode === 'sql') return null;
+  const provider = write.provider || 'chromadb';
+  const embedProvider = embed.provider || 'sentence_transformers';
+  if (!STORES.includes(provider) || !EMBEDDINGS.includes(embedProvider)) return null;
+  const connection = a.vector_store_resource_key;
+  return {
+    kind: 'knowledge', assetName: a.asset_name, tool: 'knowledge_search_server',
+    settings: filled({
+      knowledge_base: a.asset_name, provider, collection_name: write.collection_name || `${a.asset_name}_kb`,
+      ...(connection ? { vector_store_resource_key: connection } : { connection_string: write.connection_string, api_key_env_var: write.api_key_env_var }),
+      embed_provider: embedProvider, embed_model: embed.model, embed_api_key_env_var: embed.api_key_env_var, embedding_resource_key: a.embedding_resource_key,
+    }),
+  };
+}
+
+function graph(a: Attributes): Lookup | null {
+  const write = (Array.isArray(a.steps) ? a.steps : []).find((s: Attributes) => s?.op === 'write_graph');
+  if (!a.asset_name || !write || a.execution_mode === 'sql') return null;
+  const connection = a.graph_resource_key;
+  const provider = write.provider || (connection ? undefined : 'networkx');
+  if (provider && !GRAPHS.includes(provider)) return null;
+  const login = Object.fromEntries(['path', 'uri', 'username_env_var', 'password_env_var', 'host', 'port', 'url_env_var'].map((k) => [k, write[k]]));
+  return {
+    kind: 'graph', assetName: a.asset_name, tool: 'knowledge_graph_search_server',
+    settings: filled({
+      provider, graph_name: write.graph_name || 'knowledge_graph', database: write.database, table_prefix: write.table_prefix,
+      ...(connection ? { graph_resource_key: connection } : login),
+    }),
+  };
+}
+
+export function lookupsIn(components: Step[]): Lookup[] {
+  return components.flatMap((c) => {
+    const id = extractComponentId(c.component_type);
+    const found = id === 'context_engineering_pipeline' ? knowledge(c.attributes ?? {}) : id === 'knowledge_graph_builder' ? graph(c.attributes ?? {}) : null;
+    return found ? [found] : [];
+  });
+}
+
+/** The name agents use for a lookup's tool. Short, because it goes in front of every tool name and models allow 64 characters. */
+const LONGEST = 36;
+const suffix = '_lookup';
+
+/** The tool the project already has for it. The step it belongs to is kept in its description. */
+const madeFor = (lookup: Lookup) => `Lets agents look things up in ${lookup.assetName}.`;
+export const toolFor = (components: Step[], lookup: Lookup): Attributes | undefined =>
+  components.find((c) => extractComponentId(c.component_type) === lookup.tool && c.attributes?.mcp_server_resource_key && c.attributes.description === madeFor(lookup))?.attributes;
+
+export function toolSettings(components: Step[], lookup: Lookup): Attributes & { mcp_server_resource_key: string } {
+  const had = toolFor(components, lookup);
+  let name = had?.mcp_server_resource_key as string | undefined;
+  if (!name) {
+    const taken = new Set(components.flatMap((c) => [c.attributes?.resource_key, c.attributes?.mcp_server_resource_key]));
+    const base = lookup.assetName.replace(/[^A-Za-z0-9_]/g, '_').slice(0, LONGEST - suffix.length);
+    name = `${base}${suffix}`;
+    for (let i = 2; taken.has(name); i++) name = `${base}_${i}${suffix}`;
+  }
+  return {
+    name, resource_key: `${name}_search`, mcp_server_resource_key: name, ...lookup.settings,
+    // The tool shows up as part of the agents that use it, not as a step of its own.
+    inspection_asset_name: null, description: madeFor(lookup),
+  };
+}
+
+const servers = (agent: Attributes): Attributes[] => (Array.isArray(agent.mcp_servers) ? agent.mcp_servers : []);
+export const usesTool = (agent: Attributes, tool?: string) => !!tool && servers(agent).some((s) => s?.server_resource_key === tool);
+
+/** The agent's settings that change when it may, or may no longer, look things up somewhere. It then also runs after that step. */
+export function withLookup(agent: Attributes, tool: string, assetName: string, on: boolean): Attributes {
+  const deps: string[] = Array.isArray(agent.deps) ? agent.deps : [];
+  const others = servers(agent).filter((s) => s?.server_resource_key !== tool);
+  const rest = deps.filter((d) => d !== assetName);
+  return { mcp_servers: on ? [...others, { server_resource_key: tool }] : others, deps: on ? [...rest, assetName] : rest };
+}
+
+/** The first version of the library whose search tools take a saved connection. */
+export const NEEDS_LIBRARY = '0.10.291';
+
+export function isOlder(version: string, than: string): boolean {
+  const [a, b] = [version, than].map((v) => v.split('.').map((n) => parseInt(n, 10) || 0));
+  for (let i = 0; i < Math.max(a.length, b.length); i++) if ((a[i] ?? 0) !== (b[i] ?? 0)) return (a[i] ?? 0) < (b[i] ?? 0);
+  return false;
+}
+
+/** Null when the project's library is new enough. */
+export async function libraryProblem(projectId: string): Promise<{ message: string; canUpdate: boolean } | null> {
+  const status: LibraryVersionStatus | null = await fetch(`${API_BASE}/templates/library-version/${projectId}`).then((r) => (r.ok ? r.json() : null)).catch(() => null);
+  if (!status?.installed || !isOlder(status.installed, NEEDS_LIBRARY)) return null;
+  return status.latest && !isOlder(status.latest, NEEDS_LIBRARY)
+    ? { message: `This project has version ${status.installed} of Eric's component library, and this needs ${NEEDS_LIBRARY}.`, canUpdate: true }
+    : { message: `This needs version ${NEEDS_LIBRARY} of Eric's component library, which isn't out yet.`, canUpdate: false };
+}
+
+/** Sets up the search tool, or brings it up to date, and returns the name agents use for it. */
+export async function saveTool(projectId: string, components: Step[], lookup: Lookup): Promise<string> {
+  const settings = toolSettings(components, lookup);
+  const saved = await addStep(projectId, lookup.tool, settings, !!toolFor(components, lookup));
+  if (!saved.assets_regenerated) throw new Error(saved.regenerate_error || "Dagster couldn't load it.");
+  if (saved.dependency_warning) throw new Error(saved.dependency_warning);
+  return settings.mcp_server_resource_key;
+}
+
+/** After a knowledge base was changed: its search tool has to look in the same place, the same way. */
+export async function refreshTool(projectId: string, components: Step[], assetName: string): Promise<void> {
+  const lookup = lookupsIn(components).find((l) => l.assetName === assetName);
+  const had = lookup && toolFor(components, lookup);
+  if (!lookup || !had) return;
+  const now = toolSettings(components, lookup);
+  if (Object.entries(now).some(([k, v]) => k !== 'name' && v !== null && had[k] !== v)) await saveTool(projectId, components, lookup);
+}

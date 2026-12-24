@@ -25,7 +25,9 @@ export function StepSettings({
   component, schema, unreadable, canOpenAll = true, onOpenAll, onSave, knownSchemas, availableAssets,
 }: StepSettingsProps) {
   usePrepareCheck(useProjectStore((s) => s.currentProject?.id), component.id);
-  const saved = useMemo(() => component.attributes || {}, [component.attributes]);
+  // By content: the project is reloaded while someone is typing, and that must not undo what they typed.
+  const savedText = JSON.stringify(component.attributes || {});
+  const saved = useMemo<Record<string, any>>(() => JSON.parse(savedText), [savedText]);
   const [values, setValues] = useState<Record<string, any>>(saved);
   const [saving, setSaving] = useState(false);
   const dirty = JSON.stringify(settingsToSave(values, saved)) !== JSON.stringify(saved);

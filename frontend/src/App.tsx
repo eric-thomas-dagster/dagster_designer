@@ -1,3 +1,4 @@
+import { movesLines } from './lib/movesLines';
 import { useState, useEffect, useRef, useMemo, lazy, Suspense } from 'react';
 import * as Tabs from '@radix-ui/react-tabs';
 import * as DropdownMenu from '@radix-ui/react-dropdown-menu';
@@ -1307,6 +1308,16 @@ function App() {
     // Close modal
     setEditingComponent(null);
     setAddingComponentType(null);
+
+    // An edit that changes what a step makes or reads from moves the lines on the canvas. It's saved and checked by now,
+    // and reading the project again takes a while, so the form doesn't wait for it.
+    if (existingIndex >= 0 && !component.is_asset_factory && movesLines(previousComponents[existingIndex].attributes, component.attributes)) {
+      const id = currentProject.id;
+      void projectsApi.regenerateAssets(id, false)
+        // Someone may have opened another project by then.
+        .then(() => { if (useProjectStore.getState().currentProject?.id === id) return useProjectStore.getState().loadProject(id); })
+        .catch((error) => notify.problem(error, { title: 'Saved, but the canvas could not be updated' }));
+    }
 
     // A NEW component that isn't flagged as an asset factory (every component from Eric's component library) used to
     // close the form with no message and no refresh, so the canvas stayed empty until a reload. Re-read the assets now

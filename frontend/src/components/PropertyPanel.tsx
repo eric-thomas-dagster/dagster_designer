@@ -388,10 +388,12 @@ export function PropertyPanel({ nodeId, onConfigureComponent, onOpenFile, onNewP
   const [inlineDirty, setInlineDirty] = useState(false);
   const [savingInline, setSavingInline] = useState(false);
 
+  // By content: the project is reloaded while someone is typing, and that must not undo what they typed.
+  const savedAttrs = JSON.stringify(sourceComponent?.attributes || {});
   useEffect(() => {
-    setInlineAttrs(sourceComponent?.attributes || {});
+    setInlineAttrs(JSON.parse(savedAttrs));
     setInlineDirty(false);
-  }, [sourceComponent?.id, sourceComponent?.attributes]);
+  }, [sourceComponent?.id, savedAttrs]);
 
   // Cache of {asset_key: {columns, dtypes}} — powers column-picker
   // widgets in the inline form. Populated lazily on any successful

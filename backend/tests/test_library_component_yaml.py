@@ -124,3 +124,21 @@ def test_library_component_keeps_deps_its_schema_declares(service, tmp_path):
 
     written = yaml.safe_load((defs_dir / "top_customers" / "defs.yaml").read_text())
     assert written["attributes"] == {"asset_name": "top_customers", "deps": ["active_customers"]}
+
+
+def test_an_agent_with_tools_keeps_what_it_waits_for(service, tmp_path):
+    """It looks things up in a knowledge base through a tool, so `deps` is how it runs after that knowledge base."""
+    project_dir = tmp_path / "my_proj"
+    defs_dir = project_dir / "src" / "my_proj" / "defs"
+    defs_dir.mkdir(parents=True)
+    _install_fake_library(project_dir, {
+        "OpenAIAgentComponent": {"asset_name": {"type": "string"}, "deps": {"type": "array"}, "mcp_servers": {"type": "array"}},
+    })
+    tools = [{"server_resource_key": "docs_lookup"}]
+    agents = {"with_tools": {"mcp_servers": tools, "deps": ["docs"]}, "without": {"mcp_servers": [], "deps": ["docs"]}}
+    service._generate_component_yaml_files(Project(id="proj1", name="My Proj", directory_name="my_proj", components=[
+        ComponentInstance(id=k, component_type="dagster_community_components.OpenAIAgentComponent", label=k, attributes={"asset_name": k, **v})
+        for k, v in agents.items()]))
+    written = {k: yaml.safe_load((defs_dir / k / "defs.yaml").read_text(encoding="utf-8"))["attributes"] for k in agents}
+    assert written["with_tools"] == {"asset_name": "with_tools", "mcp_servers": tools, "deps": ["docs"]}
+    assert "deps" not in written["without"]
