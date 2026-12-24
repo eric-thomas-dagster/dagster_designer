@@ -233,3 +233,107 @@ def test_examples_are_found_by_what_they_do(monkeypatch):
     assert asyncio.run(mcp_tools.get_example("wine_ml")) == "the wine one"
     with pytest.raises(mcp_tools.ToolError, match="no example"):
         asyncio.run(mcp_tools.get_example("../secrets"))
+
+
+# --- Connections ------------------------------------------------------------------------------------------------------
+
+_KEY = {"type": "string"}
+_LIBRARY = {
+    "slack_resource": ("SlackResourceComponent", "resource", {"resource_key": {**_KEY, "default": "slack_resource"}, "token_env_var": _KEY}),
+    "sqs_resource": ("SQSResourceComponent", "resource", {"resource_key": _KEY}),
+    "knowledge_search_server": ("KnowledgeSearchServerComponent", "ai", {"resource_key": {**_KEY, "default": "knowledge_search"}}),
+    "slack_post": ("SlackPostComponent", "sink", {"asset_name": _KEY, "resource_key": {**_KEY, "x-dagster-resource-type": ["SlackResource"]}}),
+}
+
+
+@pytest.fixture
+def connected(monkeypatch, tmp_path):
+    from app.api import connections as api
+    from app.api import templates_registry
+    from app.services import connections
+
+    async def manifest():
+        return {"components": [{"id": i, "component_type": f"lib.{c}", "category": g, "schema_url": i} for i, (c, g, _a) in _LIBRARY.items()]}
+
+    async def schema(url):
+        return {"attributes": _LIBRARY[url][2]}
+
+    async def unreleased(project):
+        return {"sqs_resource"}
+
+    async def install(request):
+        installed.extend(request.items)
+        return {"ok": True, "valid": True, "results": [{"ok": True, "instance_name": i.instance_name} for i in request.items]}
+
+    installed = []
+    here, other = (SimpleNamespace(id=n, name=n, components=[], graph=SimpleNamespace(nodes=[], edges=[])) for n in ("here", "other"))
+    here.components = [SimpleNamespace(id="team", component_type="lib.SlackResourceComponent", attributes={"resource_key": "team_slack", "token_env_var": "T"}),
+                       SimpleNamespace(id="search", component_type="lib.KnowledgeSearchServerComponent", attributes={})]
+    other.components = [SimpleNamespace(id="ops", component_type="lib.SlackResourceComponent", attributes={"resource_key": "ops_slack", "token_env_var": "OPS"})]
+    both = {"here": here, "other": other}
+    for name in both:
+        (tmp_path / name).mkdir()
+    (tmp_path / "other/.env").write_text("OPS=xoxb-very-secret\n", encoding="utf-8")
+    monkeypatch.setattr("app.services.genie_service.fetch_manifest", manifest)
+    monkeypatch.setattr("app.services.genie_service._fetch_schema", schema)
+    monkeypatch.setattr(connections, "_default_keys", {})
+    monkeypatch.setattr(mcp_tools, "_unreleased", unreleased)
+    monkeypatch.setattr(templates_registry, "install_components_batch", install)
+    service = mcp_tools.project_service
+    monkeypatch.setattr(service, "get_project", lambda pid: both.get(pid))
+    monkeypatch.setattr(service, "list_projects_summary", lambda: [{"id": n, "name": n} for n in both])
+    monkeypatch.setattr(service, "_get_project_dir", lambda p: tmp_path / p.id)
+    monkeypatch.delenv("T", raising=False)
+    monkeypatch.delenv("OPS", raising=False)
+    assert api.project_service is service
+    return SimpleNamespace(installed=installed, folder=tmp_path)
+
+
+def _add(*steps):
+    return asyncio.run(mcp_tools.add_steps("here", [{"component_id": c, "name": n, "settings": s} for c, n, s in steps]))
+
+
+def test_a_setting_says_which_connections_it_takes(connected):
+    found = asyncio.run(mcp_tools.get_component("slack_post"))
+    by_name = {s["name"]: s for s in found["optional_settings"]}
+    assert by_name["resource_key"]["connects_through"] == ["slack_resource"] and "connects_through" not in by_name["asset_name"]
+
+
+def test_a_step_can_only_use_a_connection_that_fits(connected):
+    with pytest.raises(mcp_tools.ToolError, match="'knowledge_search', which is a KnowledgeSearchServer. It takes: SlackResource"):
+        _add(("slack_post", "post", {"resource_key": "knowledge_search"}))
+    with pytest.raises(mcp_tools.ToolError, match="already a connection called 'team_slack'"):
+        _add(("slack_resource", "again", {"resource_key": "team_slack"}))
+    with pytest.raises(mcp_tools.ToolError, match="next update"):
+        _add(("sqs_resource", "queue", {}))
+    assert not connected.installed
+    assert "warnings" not in _add(("slack_post", "post", {"resource_key": "team_slack"}))
+    # Added in the same call, after the step that uses it, and under the component's own name for it.
+    assert "warnings" not in _add(("slack_post", "post2", {"resource_key": "slack_resource"}), ("slack_resource", "slack", {}))
+    assert "no connection here has that name" in _add(("slack_post", "post3", {"resource_key": "nope"}))["warnings"][0]
+
+
+def test_connections_are_listed_without_their_keys(connected):
+    found = asyncio.run(mcp_tools.list_connections("here"))
+    assert found["connections"] == [{"connection": "team_slack", "step": "team", "component_id": "slack_resource", "still_to_fill_in": ["T"], "can_test": True}]
+    assert found["in_other_projects"] == [{"connection": "ops_slack", "service": "Slack", "from_project": "other"}]
+    assert "saved_keys" not in found and found["keys_still_empty"] == ["T"]
+
+
+def test_a_connection_is_copied_with_its_key_but_never_shows_it(connected):
+    out = asyncio.run(mcp_tools.copy_connection("here", "ops_slack", "other"))
+    assert out["copied"] == "ops_slack" and "very-secret" not in json.dumps(out)
+    assert [i.instance_name for i in connected.installed] == ["ops"]
+    assert "xoxb-very-secret" in (connected.folder / "here/.env").read_text(encoding="utf-8")
+    with pytest.raises(mcp_tools.ToolError, match="There is no connection 'nope' in other. Connections: ops_slack"):
+        asyncio.run(mcp_tools.copy_connection("here", "nope", "other"))
+
+
+def test_testing_an_empty_connection_says_what_is_missing(connected):
+    out = asyncio.run(mcp_tools.test_connection("here", "team_slack"))
+    assert out["ok"] is False and "T is still empty" in out["message"]
+
+
+def test_a_components_example_is_shown(monkeypatch):
+    monkeypatch.setitem(mcp_tools._example_files, "u", "type: x")
+    assert asyncio.run(mcp_tools._example("u")) == "type: x"

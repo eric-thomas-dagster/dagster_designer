@@ -244,7 +244,7 @@ async def save_connection(project_id: str, request: SaveRequest) -> dict[str, An
         if not r.get("ok") or r.get("valid") is False:
             why = "The connection couldn't be added: the project stops loading with it, so it was taken out again."
     except HTTPException as e:
-        why = str(e.detail)
+        why = str(e.detail.get("message") if isinstance(e.detail, dict) else e.detail)
     if why:
         if before is None:
             env_file.unlink(missing_ok=True)
