@@ -481,15 +481,27 @@ def mode_terminate(instance, args: dict) -> dict:
     run = instance.get_run_by_id(run_id)
     if run is None:
         return {"success": False, "message": "Run not found"}
+    record = instance.get_run_record_by_id(run_id)
+    run_started = record.start_time if record else None
     try:
         ok = instance.run_launcher.terminate(run_id)
     except Exception as e:
         return {"success": False, "message": str(e)}
     if not ok:
-        return {"success": False, "message": "Termination failed"}
+        # Dagster only stops runs its own server launched. One from `dg launch` says which process it is, so Designer can end it.
+        return {"success": False, "message": "Termination failed", "pid": _run_process_pid(instance, run_id),
+                "started_at": run_started}
     updated = instance.get_run_by_id(run_id)
     status = updated.status.value if updated and hasattr(updated.status, "value") else "CANCELING"
     return {"success": True, "status": status}
+
+
+def mode_mark_canceled(instance, args: dict) -> dict:
+    run = instance.get_run_by_id(args["run_id"])
+    if run is not None and not run.is_finished:
+        instance.report_run_canceled(run, message="Stopped from Designer.")
+    updated = instance.get_run_by_id(args["run_id"])
+    return {"success": updated is not None, "status": updated.status.value if updated else None}
 
 
 def mode_tag_keys(instance, args: dict) -> dict:
@@ -605,6 +617,7 @@ MODES = {
     "run_logs": mode_run_logs,
     "run_status": mode_run_status,
     "terminate": mode_terminate,
+    "mark_canceled": mode_mark_canceled,
     "tag_keys": mode_tag_keys,
     "tag_values": mode_tag_values,
     "job_names": mode_job_names,
