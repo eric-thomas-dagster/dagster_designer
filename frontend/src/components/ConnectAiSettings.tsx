@@ -1,0 +1,120 @@
+import { useEffect, useState } from 'react';
+import { Check, CheckCircle2, Copy } from 'lucide-react';
+import { mcpApi, type McpConnection } from '@/services/api';
+import { notify } from './Notifications';
+
+const EXAMPLES = [
+  'Build a project that reads orders.csv from my Downloads folder and totals sales by region every morning at 7.',
+  'Here are my notes from a customer call. Build a demo of what they asked for, with made-up data.',
+  'Why did my last run fail? Fix it.',
+];
+
+function CopyBlock({ text, label }: { text: string; label: string }) {
+  const [copied, setCopied] = useState(false);
+  const copy = async () => {
+    try {
+      await navigator.clipboard.writeText(text);
+      setCopied(true);
+      setTimeout(() => setCopied(false), 2000);
+    } catch {
+      notify.error('Could not copy. Select the text and copy it instead.');
+    }
+  };
+  return (
+    <div className="mt-2 flex items-start gap-2 rounded-md border border-gray-200 bg-gray-50 p-2">
+      <pre className="min-w-0 flex-1 select-all overflow-x-auto whitespace-pre-wrap break-all text-xs text-gray-800">{text}</pre>
+      <button type="button" onClick={copy} aria-label={label} title={label} className="shrink-0 rounded p-1 text-gray-500 hover:bg-gray-200 hover:text-gray-800">
+        {copied ? <Check className="h-4 w-4 text-green-600" /> : <Copy className="h-4 w-4" />}
+      </button>
+    </div>
+  );
+}
+
+/** Settings > Connect your AI: let Claude (or another AI app on this computer) build in Designer. */
+export function ConnectAiSettings() {
+  const [info, setInfo] = useState<McpConnection | null>(null);
+  const [failed, setFailed] = useState(false);
+  const [busy, setBusy] = useState(false);
+
+  useEffect(() => {
+    mcpApi.connection().then(setInfo).catch(() => setFailed(true));
+  }, []);
+
+  const connect = async () => {
+    setBusy(true);
+    try {
+      const { message } = await mcpApi.connectClaudeDesktop();
+      notify.success(message);
+      setInfo(await mcpApi.connection());
+    } catch (e: any) {
+      notify.error(e?.response?.data?.detail || 'Could not add Designer to Claude Desktop.');
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  if (failed) return <p className="text-sm text-gray-600">These details could not be loaded. Close settings and try again.</p>;
+  if (!info) return <p className="text-sm text-gray-500">Loading…</p>;
+
+  return (
+    <div className="space-y-5 text-sm text-gray-700">
+      <p>
+        Connect Claude, then tell it what you want. It finds the right components, builds the project here, runs it, and fixes what breaks.
+        You see each step appear on the canvas. Keep Designer open while it works.
+      </p>
+
+      <section className="rounded-lg border border-gray-200 p-4">
+        <h3 className="font-semibold text-gray-900">Claude Desktop</h3>
+        {info.claude_desktop_connected ? (
+          <p className="mt-1 flex items-center gap-1.5 text-green-700">
+            <CheckCircle2 className="h-4 w-4 shrink-0" /> Added. If you don't see it in Claude, quit Claude completely and open it again.
+          </p>
+        ) : info.claude_desktop_found ? (
+          <>
+            <p className="mt-1">Adds Designer to Claude's settings. Anything already there stays.</p>
+            <button
+              type="button"
+              onClick={connect}
+              disabled={busy}
+              className="mt-3 rounded-md bg-primary px-3 py-1.5 font-medium text-primary-foreground hover:opacity-90 disabled:opacity-50"
+            >
+              {busy ? 'Adding…' : 'Add to Claude Desktop'}
+            </button>
+          </>
+        ) : (
+          <p className="mt-1">Claude Desktop wasn't found on this computer. Install it from claude.ai/download, open it once, then come back.</p>
+        )}
+      </section>
+
+      <section className="rounded-lg border border-gray-200 p-4">
+        <h3 className="font-semibold text-gray-900">Claude Code</h3>
+        <p className="mt-1">Run this once in a terminal:</p>
+        <CopyBlock text={info.claude_code_command} label="Copy the command" />
+      </section>
+
+      <section>
+        <h3 className="font-semibold text-gray-900">Then try asking</h3>
+        <ul className="mt-1 list-disc space-y-1 pl-5">
+          {EXAMPLES.map((e) => <li key={e}>{e}</li>)}
+        </ul>
+      </section>
+
+      <details>
+        <summary className="cursor-pointer font-medium text-gray-900">Another AI app, and what it can do</summary>
+        <p className="mt-2">Any app on this computer that supports MCP can connect to this address:</p>
+        <CopyBlock text={info.address} label="Copy the address" />
+        <p className="mt-3">Apps that start a program instead take these settings:</p>
+        <CopyBlock text={info.claude_desktop_config} label="Copy the settings" />
+        <ul className="mt-3 space-y-1.5">
+          {info.tools.map((t) => (
+            <li key={t.title}><span className="font-medium text-gray-900">{t.title}.</span> {t.description}</li>
+          ))}
+        </ul>
+        <p className="mt-3">
+          The values of your passwords and keys are never shown to the AI, only their names. Your data rows are, when it previews a step.
+          ChatGPT and claude.ai in a browser can't reach your computer, so they can't connect here.
+        </p>
+      </details>
+    </div>
+  );
+}

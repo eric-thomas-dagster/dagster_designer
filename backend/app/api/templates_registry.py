@@ -2528,7 +2528,7 @@ async def update_component_instance_attributes(instance_id: str, request: Update
         raise HTTPException(status_code=404, detail=f"No component instance '{instance_id}' found under {project_dir}")
 
     try:
-        parsed = yaml.safe_load(defs_yaml_path.read_text()) or {}
+        parsed = yaml.safe_load(defs_yaml_path.read_text(encoding="utf-8")) or {}
     except Exception as e:
         raise HTTPException(status_code=500, detail=f"Failed to parse {defs_yaml_path}: {e}")
 
@@ -2593,11 +2593,11 @@ async def update_component_instance_attributes(instance_id: str, request: Update
     # filtering above doesn't catch) can break loading of the ENTIRE
     # project, not just this one component. Confirmed directly, more than
     # once, this session.
-    original_text = defs_yaml_path.read_text()
+    original_text = defs_yaml_path.read_text(encoding="utf-8")
 
     parsed["attributes"] = merged
     try:
-        defs_yaml_path.write_text(yaml.safe_dump(parsed, sort_keys=False))
+        defs_yaml_path.write_text(yaml.safe_dump(parsed, sort_keys=False, allow_unicode=True), encoding="utf-8")
     except Exception as e:
         raise HTTPException(status_code=500, detail=f"Failed to write {defs_yaml_path}: {e}")
 
@@ -2605,8 +2605,8 @@ async def update_component_instance_attributes(instance_id: str, request: Update
     # registers a ComponentInstance entry on create; if one exists for this
     # instance, its attributes are now stale unless updated too.
     components_list_warning: Optional[str] = None
+    from ..models.project import ProjectUpdate
     try:
-        from ..models.project import ProjectUpdate
         existing_component = next((c for c in project.components if c.id == instance_id), None)
         if existing_component is not None:
             updated_components = [
@@ -2676,7 +2676,13 @@ async def update_component_instance_attributes(instance_id: str, request: Update
     from ..services.asset_introspection_service import asset_introspection_service
     ok, error = await asset_introspection_service.validate_project_defs_async(project)
     if not ok:
-        defs_yaml_path.write_text(original_text)
+        defs_yaml_path.write_text(original_text, encoding="utf-8")
+        # `project` is the copy read before the change, so its list and names are the ones to go back to.
+        restored = project_service.update_project(request.project_id, ProjectUpdate(
+            components=project.components, custom_lineage=project.custom_lineage,
+            asset_field_overrides=project.asset_field_overrides))
+        if restored and existing_attrs.get("asset_name") != merged.get("asset_name"):
+            project_service._write_post_processing_defs_yaml(restored)
         raise HTTPException(
             status_code=400,
             detail=f"These changes broke the project's definitions (reverted automatically):\n\n{error}",

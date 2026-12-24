@@ -4254,3 +4254,19 @@ export const monitorSiteApi = {
   create: async (projectId: string, req: MonitorSiteRequest): Promise<{ components: Array<{ name: string; type: string }>; asset_keys: string[] }> =>
     (await api.post(`/monitor-site/${projectId}`, req, { timeout: 900_000 })).data,
 };
+
+// ---- Connect your AI (backend/app/api/mcp_server.py) ----
+
+export interface McpConnection {
+  address: string;
+  claude_code_command: string;
+  claude_desktop_config: string;
+  claude_desktop_found: boolean;
+  claude_desktop_connected: boolean;
+  tools: { title: string; description: string }[];
+}
+
+export const mcpApi = {
+  connection: async (): Promise<McpConnection> => (await api.get<McpConnection>('/mcp/connection')).data,
+  connectClaudeDesktop: async (): Promise<{ message: string }> => (await api.post<{ message: string }>('/mcp/connect-claude-desktop')).data,
+};

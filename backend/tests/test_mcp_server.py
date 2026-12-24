@@ -1,0 +1,235 @@
+"""The MCP endpoint: both protocol eras, who may connect, and what the tools let through."""
+import asyncio
+import json
+import subprocess
+import sys
+from types import SimpleNamespace
+
+import pytest
+from fastapi.testclient import TestClient
+
+from app.api import mcp_server
+from app.main import app
+from app.services import mcp_tools, project_watcher, sample_data
+from app.services.mcp_protocol import MODERN
+
+URL = "/api/v1/mcp"
+META = {"_meta": {"io.modelcontextprotocol/protocolVersion": MODERN}}
+
+
+@pytest.fixture
+def client():
+    return TestClient(app, base_url="http://127.0.0.1:8000")
+
+
+def rpc(client, method, params=None, headers=None, **extra):
+    return client.post(URL, json={"jsonrpc": "2.0", "id": 7, "method": method, "params": params or {}, **extra}, headers=headers or {})
+
+
+def modern(method, name=None):
+    return {"MCP-Protocol-Version": MODERN, "Mcp-Method": method, **({"Mcp-Name": name} if name else {})}
+
+
+def test_earlier_clients_start_with_initialize(client):
+    r = rpc(client, "initialize", {"protocolVersion": "2025-06-18", "capabilities": {}, "clientInfo": {"name": "t", "version": "1"}}).json()
+    assert r["id"] == 7 and r["result"]["protocolVersion"] == "2025-06-18"
+    assert client.post(URL, json={"jsonrpc": "2.0", "method": "notifications/initialized"}).status_code == 202
+    tools = rpc(client, "tools/list").json()["result"]["tools"]
+    assert {"add_steps", "run_project", "make_test_data"} <= {t["name"] for t in tools}
+    assert client.get(URL).status_code == 405
+
+
+def test_current_clients_need_no_handshake(client):
+    found = rpc(client, "server/discover", META, modern("server/discover")).json()["result"]
+    assert found["resultType"] == "complete" and MODERN in found["supportedVersions"] and found["ttlMs"] and found["cacheScope"]
+    listed = rpc(client, "tools/list", META, modern("tools/list")).json()["result"]
+    assert listed["resultType"] == "complete" and listed["tools"]
+
+
+@pytest.mark.parametrize("headers, version, status, code", [
+    ({}, MODERN, 400, -32020),
+    (modern("ping"), MODERN, 400, -32020),
+    ({"MCP-Protocol-Version": "1900-01-01"}, "1900-01-01", 400, -32022),
+])
+def test_current_clients_with_wrong_headers_are_refused(client, headers, version, status, code):
+    r = rpc(client, "tools/list", {"_meta": {"io.modelcontextprotocol/protocolVersion": version}}, headers)
+    assert r.status_code == status and r.json()["error"]["code"] == code
+
+
+def test_web_pages_cannot_connect(client):
+    assert rpc(client, "ping", headers={"Origin": "https://evil.example"}).status_code == 403
+    assert rpc(client, "ping", headers={"Host": "evil.example:8000"}).status_code == 403
+    assert client.post(URL + "/connect-claude-desktop", headers={"Origin": "https://evil.example"}).status_code == 403
+    assert rpc(client, "ping", headers={"Origin": "http://localhost:5173"}).status_code == 200
+
+
+def test_a_wrong_argument_comes_back_as_something_to_fix(client):
+    r = rpc(client, "tools/call", {"name": "get_component", "arguments": {"component": "x"}}).json()["result"]
+    assert r["isError"] and "'component_id' is required" in r["content"][0]["text"]
+
+
+def test_the_rarer_word_decides_the_search():
+    items = [{"id": "salesforce_ingestion", "name": "Salesforce Ingestion", "description": "Load data"},
+             {"id": "load_data", "name": "Load Data", "description": "Load data from anywhere"},
+             *({"id": f"load_{i}", "name": f"Load {i}", "description": "data"} for i in range(20))]
+    assert mcp_tools.rank(items, "load data from salesforce")[0]["id"] == "salesforce_ingestion"
+    assert mcp_tools.rank(items, "zzz") == []
+
+
+def test_secrets_stay_here_but_their_names_are_shown():
+    shown = mcp_tools.without_secrets({
+        "api_key": "abc", "password": "p", "api_key_env_var": "MY_KEY", "token": "{{ env.T }}", "primary_key": "order_id",
+        "upstream_asset_key": "orders", "url": "postgresql://bob:pw@h/db", "nested": {"client_secret": "s"}, "max_tokens": 5})
+    assert shown == {
+        "api_key": "(hidden)", "password": "(hidden)", "api_key_env_var": "MY_KEY", "token": "{{ env.T }}", "primary_key": "order_id",
+        "upstream_asset_key": "orders", "url": "postgresql://bob:(hidden)@h/db", "nested": {"client_secret": "(hidden)"}, "max_tokens": 5}
+    assert mcp_tools.env_names({"api_key_env_var": "A", "u": "{{ env.B }}/${C}", "v": ["{{ env('D') }}"]}) == {"A", "B", "C", "D"}
+
+
+def test_settings_are_checked_before_anything_is_touched():
+    schema = {"attributes": {"asset_name": {"type": "string", "required": True}, "nrows": {"type": "integer"}}}
+    bad = "\n".join(mcp_tools.setting_problems("c", schema, {"nrow": 1, "nrows": "x"}))
+    assert "needs asset_name" in bad and "no setting called nrow" in bad and "nrows" in bad
+    assert not mcp_tools.setting_problems("c", schema, {"asset_name": "a", "nrows": "{{ env.N }}"})
+    assert not mcp_tools.setting_problems("c", schema, {"nrows": 3}, partial=True)
+
+
+def test_a_slow_job_can_be_picked_up_again(monkeypatch):
+    monkeypatch.setattr(mcp_tools, "WAIT_SECONDS", 0.05)
+
+    async def go():
+        async def slow():
+            await asyncio.sleep(0.12)
+            return {"ok": True}
+        first = await mcp_tools._wait(mcp_tools._start("Running", "p1", slow()))
+        assert first["status"] == "still working" and not project_watcher.is_quiet("other") and project_watcher.is_quiet("p1")
+        while (r := await mcp_tools.check_job(first["job_id"])).get("status"):
+            pass
+        assert r == {"ok": True}
+    asyncio.run(go())
+
+
+def test_sample_rows_repeat_and_follow_the_request():
+    cols = [{"name": "id", "kind": "id"}, {"name": "status", "kind": "choice", "values": ["a", "b"]},
+            {"name": "day", "kind": "date", "start": "2025-03-01", "end": "2025-03-05"}, {"name": "note", "kind": "text", "blank_percent": 100}]
+    rows = sample_data.make_rows(cols, 50)
+    assert rows == sample_data.make_rows(cols, 50) and [r["id"] for r in rows] == list(range(1, 51))
+    assert {r["status"] for r in rows} == {"a", "b"} and all("2025-03-01" <= r["day"] <= "2025-03-05" and r["note"] is None for r in rows)
+    with pytest.raises(ValueError, match="list of values"):
+        sample_data.make_rows([{"name": "x", "kind": "choice"}], 5)
+
+
+def test_test_data_stays_in_the_project(monkeypatch, tmp_path):
+    monkeypatch.setattr(mcp_tools, "_project", lambda ref: SimpleNamespace(id="p"))
+    monkeypatch.setattr(mcp_tools.project_service, "_get_project_dir", lambda p: tmp_path)
+    cols = [{"name": "n", "kind": "name"}]
+    for bad in ("../x.csv", "a/b.csv", "x.py", "..csv"):
+        with pytest.raises(mcp_tools.ToolError):
+            asyncio.run(mcp_tools.make_test_data("p", bad, cols))
+    asyncio.run(mcp_tools.make_test_data("p", "x.csv", cols, 3))
+    assert len((tmp_path / "data/x.csv").read_text(encoding="utf-8").splitlines()) == 4
+    with pytest.raises(mcp_tools.ToolError, match="already exists"):
+        asyncio.run(mcp_tools.make_test_data("p", "x.csv", cols, 3))
+
+
+def test_connecting_claude_desktop_keeps_its_other_settings(client, monkeypatch, tmp_path):
+    monkeypatch.setattr(mcp_server, "claude_desktop_folders", lambda: [tmp_path])
+    monkeypatch.setattr(mcp_server.settings, "data_dir", tmp_path)
+    config = tmp_path / "claude_desktop_config.json"
+    config.write_text('{"theme": "dark", "mcpServers": {"other": {"command": "x"}}}', encoding="utf-8")
+    assert client.post(URL + "/connect-claude-desktop").status_code == 200
+    now = json.loads(config.read_text(encoding="utf-8"))
+    assert now["theme"] == "dark" and set(now["mcpServers"]) == {"other", "dagster-designer"}
+    assert client.get(URL + "/connection").json()["claude_desktop_connected"]
+    config.write_text("{ not json", encoding="utf-8")
+    assert client.post(URL + "/connect-claude-desktop").status_code == 409
+    assert config.read_text(encoding="utf-8") == "{ not json"
+
+
+def test_the_bridge_says_so_when_designer_is_closed():
+    from app.services import mcp_bridge
+    out = subprocess.run([sys.executable, mcp_bridge.__file__, "http://127.0.0.1:9/mcp"], input='{"jsonrpc":"2.0","id":3,"method":"ping"}\n',
+                         capture_output=True, text=True, encoding="utf-8", timeout=30).stdout
+    assert json.loads(out)["id"] == 3 and "isn't running" in out
+
+
+def _repo(tmp_path, monkeypatch, attributes=None):
+    from git import Repo
+
+    from app.services import promotion_config
+    root, remote = tmp_path / "p", tmp_path / "remote.git"
+    root.mkdir()
+    Repo.init(remote, bare=True)
+    repo = Repo.init(root)
+    with repo.config_writer() as cw:
+        cw.set_value("user", "name", "t")
+        cw.set_value("user", "email", "t@example.com")
+    repo.create_remote("origin", str(remote))
+    (root / ".gitignore").write_text(".venv\n", encoding="utf-8")
+    (root / ".env").write_text("KEY=secret\n", encoding="utf-8")
+    (root / "a.txt").write_text("hi", encoding="utf-8")
+    project = SimpleNamespace(id="p", name="My Demo", components=[SimpleNamespace(id="s", attributes=attributes or {})])
+    monkeypatch.setattr(mcp_tools, "_project", lambda ref: project)
+    monkeypatch.setattr(mcp_tools.project_service, "_get_project_dir", lambda p: root)
+    monkeypatch.setattr(promotion_config, "get_github_token", lambda: "tok")
+    return repo, Repo(remote)
+
+
+def test_saving_to_github_leaves_secrets_behind(monkeypatch, tmp_path):
+    repo, remote = _repo(tmp_path, monkeypatch)
+    out = asyncio.run(mcp_tools.save_to_github("p", "First version"))
+    sent = remote.git.ls_tree("-r", "--name-only", out["branch"]).splitlines()
+    assert "a.txt" in sent and ".env" not in sent
+    assert "tok" not in (tmp_path / "p/.git/config").read_text(encoding="utf-8").replace("token", "")
+
+
+def test_a_project_with_a_typed_in_key_is_not_sent(monkeypatch, tmp_path):
+    _repo(tmp_path, monkeypatch, {"api_key": "sk-1"})
+    with pytest.raises(mcp_tools.ToolError, match="typed straight into"):
+        asyncio.run(mcp_tools.save_to_github("p", "x"))
+
+
+def test_a_project_that_already_tracks_its_env_file_is_not_sent(monkeypatch, tmp_path):
+    repo, remote = _repo(tmp_path, monkeypatch)
+    repo.git.add(".env", force=True)
+    repo.index.commit("oops")
+    with pytest.raises(mcp_tools.ToolError, match="holds its secrets"):
+        asyncio.run(mcp_tools.save_to_github("p", "x"))
+    assert not remote.heads
+
+
+def test_deploying_never_replaces_something_by_surprise(monkeypatch):
+    from app.api import dagster_plus_auth
+    from app.services import dagster_plus_client
+    monkeypatch.setattr(mcp_tools, "_project", lambda ref: SimpleNamespace(id="p", name="My Demo", components=[]))
+    monkeypatch.setattr(dagster_plus_auth, "signed_in_account", lambda: {"organization": "o", "region": "us", "token": "tok"})
+
+    async def query(*a, **k):
+        return {"repositoriesOrError": {"nodes": [{"name": "r", "location": {"name": "my-demo"}}]}}
+    monkeypatch.setattr(dagster_plus_client, "query", query)
+    with pytest.raises(mcp_tools.ToolError, match="already has a code location called 'my-demo'"):
+        asyncio.run(mcp_tools.deploy_to_dagster_plus("p"))
+
+
+def test_a_long_guide_is_read_a_section_at_a_time(monkeypatch):
+    monkeypatch.setitem(mcp_tools._guides, f"{mcp_tools._SKILL}/reference/playbooks.md", "# T\n\n## One\nabc\n\n## Two things\n" + "x" * 13_000)
+    assert asyncio.run(mcp_tools.read_guide("playbooks"))["sections"] == ["One", "Two things"]
+    assert asyncio.run(mcp_tools.read_guide("playbooks", "one")) == "## One\n\nabc"
+
+
+def test_a_preview_hands_every_step_its_input():
+    from scripts.preview_asset import _add_declared_inputs
+    key = SimpleNamespace(path=["orders"])
+    kwargs = {}
+    _add_declared_inputs(SimpleNamespace(keys_by_input_name={"upstream": key}), {"orders": 1, "other": 2}, kwargs)
+    assert kwargs == {"upstream": 1}
+
+
+def test_examples_are_found_by_what_they_do(monkeypatch):
+    index = "| Demo | Why |\n|---|---|\n| **[Ticket bot](ticket_bot.md)** | Answers support tickets. | $0 |\n| [Wine](wine_ml/README.md) | Predicts wine quality |\n"
+    monkeypatch.setitem(mcp_tools._guides, "examples/README.md", index)
+    monkeypatch.setitem(mcp_tools._guides, "examples/wine_ml/README.md", "the wine one")
+    assert [e["example"] for e in asyncio.run(mcp_tools.find_examples("support tickets"))["examples"]] == ["ticket_bot"]
+    assert asyncio.run(mcp_tools.get_example("wine_ml")) == "the wine one"
+    with pytest.raises(mcp_tools.ToolError, match="no example"):
+        asyncio.run(mcp_tools.get_example("../secrets"))

@@ -11207,10 +11207,17 @@ async def project_git_commit_push(project_id: str, request: GitCommitPushRequest
         pr_url: str | None = None
         if request.push and repo.remotes:
             origin = repo.remote(name='origin')
-            if token and 'github.com' in origin.url and f"{token}@" not in origin.url:
-                origin.set_url(origin.url.replace('https://', f'https://{token}@'))
             push_branch = branch_name or repo.active_branch.name
-            origin.push(refspec=f'{push_branch}:{push_branch}', set_upstream=True)
+            plain_url = origin.url
+            # The token goes in for the push only: left in the address it would sit in .git/config in the clear.
+            with_token = token and plain_url.startswith('https://github.com/')
+            try:
+                if with_token:
+                    origin.set_url(plain_url.replace('https://', f'https://{token}@', 1))
+                origin.push(refspec=f'{push_branch}:{push_branch}', set_upstream=True).raise_if_error()
+            finally:
+                if with_token:
+                    origin.set_url(plain_url)
             pushed = True
 
             if request.open_pr:
@@ -11244,7 +11251,8 @@ async def project_git_commit_push(project_id: str, request: GitCommitPushRequest
             pr_url=pr_url,
         )
     except GitCommandError as e:
-        raise HTTPException(status_code=500, detail=f"git failed: {e}")
+        detail = str(e).replace(token, "***") if token else str(e)
+        raise HTTPException(status_code=500, detail=f"git failed: {detail}")
 
 
 class GitCreateRemoteRequest(BaseModel):

@@ -43,6 +43,10 @@ _UUID = re.compile(r"[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12
 
 _busy_count: dict[str, int] = {}
 _quiet_until: dict[str, float] = {}
+# Batches to hand to the pages watching a project (one list per open page): changes a connected AI made through Designer.
+_subscribers: dict[str, list[list[dict]]] = {}
+# In an announced batch: nothing to reload in Dagster (that is already done), just show the project as it is now.
+ANNOUNCED_PATH = ".designer/ai-change"
 
 
 def project_ids_in(url_path: str) -> set[str]:
@@ -64,6 +68,12 @@ def mark_done(project_ids: Iterable[str], now: float | None = None) -> None:
         else:
             _busy_count[pid] = left
         _quiet_until[pid] = now + QUIET_SECONDS
+
+
+def announce(project_id: str) -> None:
+    """Tell every page showing this project that something Designer itself did (not from that page) changed it."""
+    for pending in _subscribers.get(project_id.lower(), []):
+        pending[:] = [{"kind": "modified", "path": ANNOUNCED_PATH}]
 
 
 def is_quiet(project_id: str, now: float | None = None) -> bool:
@@ -140,28 +150,37 @@ async def watch_project(project_id: str, root: Path, is_disconnected) -> AsyncIt
 
     root = root.resolve()
     stop = asyncio.Event()
-    async for changes in awatch(
-        root,
-        watch_filter=_Filter(root),
-        debounce=DEBOUNCE_MS,
-        step=100,
-        stop_event=stop,
-        rust_timeout=5_000,
-        yield_on_timeout=True,
-        recursive=True,
-    ):
-        if await is_disconnected():
-            stop.set()
-            break
-        if not changes:
-            yield None
-            continue
-        if is_quiet(project_id):
-            continue  # Designer's own write
-        batch = describe(changes, root)
-        if batch:
-            _invalidate_caches(project_id, batch)
-            yield batch
+    announced: list[dict] = []
+    subscribers = _subscribers.setdefault(project_id.lower(), [])
+    subscribers.append(announced)
+    try:
+        async for changes in awatch(
+            root,
+            watch_filter=_Filter(root),
+            debounce=DEBOUNCE_MS,
+            step=100,
+            stop_event=stop,
+            rust_timeout=1_000,
+            yield_on_timeout=True,
+            recursive=True,
+        ):
+            if await is_disconnected():
+                stop.set()
+                break
+            if announced:
+                yield list(announced)
+                announced.clear()
+            if not changes:
+                yield None
+                continue
+            if is_quiet(project_id):
+                continue  # Designer's own write
+            batch = describe(changes, root)
+            if batch:
+                _invalidate_caches(project_id, batch)
+                yield batch
+    finally:
+        subscribers[:] = [s for s in subscribers if s is not announced]
 
 
 def _invalidate_caches(project_id: str, batch: list[dict]) -> None:
