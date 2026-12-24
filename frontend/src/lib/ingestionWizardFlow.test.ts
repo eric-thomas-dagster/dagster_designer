@@ -307,3 +307,30 @@ describe('applyPrefill', () => {
     expect(applyPrefill(schema, base, { attributes: { destination: 'oracle' } }).destination.kind).toBe('');
   });
 });
+
+describe('saving to files', () => {
+  const props = { destination: { type: 'string' }, bucket_url: { type: 'string' }, destination_file_format: { type: 'string' } };
+  const state = (fileType?: string): WizardState => ({
+    assetName: 'accounts', values: {}, partitions: NO_PARTITIONS,
+    destination: { kind: 'filesystem', credentialMode: 'env', envName: '', fieldValues: {}, datasetName: '', bucketUrl: ' C:/Reports ', fileType, athenaQueryResultBucket: '', persistOnly: false },
+  });
+
+  it('writes CSV unless told otherwise', () => {
+    expect(buildAttributes({ properties: props } as any, state())).toMatchObject({ destination: 'filesystem', bucket_url: 'C:/Reports', destination_file_format: 'csv' });
+    expect(buildAttributes({ properties: props } as any, state('jsonl')).destination_file_format).toBe('jsonl');
+  });
+
+  it('leaves the choice out for a library version without it', () => {
+    const { destination_file_format: _, ...older } = props;
+    expect(buildAttributes({ properties: older } as any, state())).not.toHaveProperty('destination_file_format');
+  });
+});
+
+it('asks for the username, not the saved connection, when either would do', () => {
+  const schema = { properties: {
+    username: { type: 'string', 'x-dagster-required-unless': ['resource_key'] },
+    resource_key: { type: 'string', 'x-dagster-required-unless': ['username'] },
+  } } as any;
+  expect(missingRequired(schema, {})).toEqual(['Username']);
+  expect(missingRequired(schema, { resource_key: 'sf' })).toEqual([]);
+});

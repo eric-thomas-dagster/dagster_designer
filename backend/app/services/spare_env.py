@@ -19,6 +19,7 @@ from ..core.uv_binary import find_uv_binary
 
 # Beside the projects, so moving it into one is a rename and not a copy.
 FOLDER = ".designer_spare_env"
+WAIT_BEFORE_FILLING = 120  # seconds after a project's own install
 _building = threading.Lock()
 
 
