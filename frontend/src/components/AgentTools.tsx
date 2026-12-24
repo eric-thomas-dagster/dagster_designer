@@ -1,0 +1,175 @@
+import { useState } from 'react';
+import { useQuery, useQueryClient } from '@tanstack/react-query';
+import { AlertCircle, Loader2, Pencil, Plus, Trash2, Wrench, X } from 'lucide-react';
+import { agentToolsApi, projectsApi, type OfferedServer, type ToolServer } from '@/services/api';
+import { useProjectStore } from '@/hooks/useProject';
+import { componentVersionNote, useLibraryVersion } from '@/lib/libraryVersion';
+import type { ComponentInstance, Project } from '@/types';
+import { ConnectionForm } from './ConnectionForm';
+import { confirmDialog, notify } from './Notifications';
+
+const words = (e: any, fallback: string) => e?.response?.data?.detail || e?.message || fallback;
+
+/** The MCP servers a project has registered, and the ones it could add. */
+export function useAgentTools(project: Project | null) {
+  return useQuery({
+    queryKey: ['agent-tools', project?.id, project?.updated_at],
+    queryFn: () => agentToolsApi.list(project!.id),
+    enabled: !!project,
+    staleTime: 60_000,
+    placeholderData: (previous) => previous,
+  });
+}
+
+const POPULAR = ['github_server', 'tavily_tool_server', 'playwright_mcp_server', 'supabase_mcp_server', 'sentry_mcp_server', 'atlassian_mcp_server', 'web_server', 'program_server'];
+
+/** Pick a server to register, then fill in its short form. */
+export function AddAgentTools({ project, offered, onClose, onAdded }: {
+  project: Project;
+  offered: OfferedServer[];
+  onClose: () => void;
+  onAdded: (name: string) => void;
+}) {
+  const [search, setSearch] = useState('');
+  const [picked, setPicked] = useState<OfferedServer | null>(null);
+  const { data: version } = useLibraryVersion(project.id);
+  const q = search.trim().toLowerCase();
+  const place = (o: OfferedServer) => (POPULAR.includes(o.id) ? POPULAR.indexOf(o.id) : POPULAR.length);
+  const shown = offered
+    .filter((o) => !q || `${o.name} ${o.summary}`.toLowerCase().includes(q))
+    .sort((a, b) => place(a) - place(b) || a.name.localeCompare(b.name));
+  if (picked) {
+    return <ConnectionForm projectId={project.id} componentId={picked.id} title={`Connect ${picked.name.replace(/^A(nother)? /, (m) => m.toLowerCase())}`} onClose={() => setPicked(null)} onSaved={onAdded} />;
+  }
+  return (
+    <div className="fixed inset-0 z-[60] flex items-center justify-center bg-black/50 p-4" onKeyDown={(e) => { if (e.key === 'Escape') { e.stopPropagation(); onClose(); } }}>
+      <div role="dialog" aria-modal="true" aria-label="Add tools for agents" className="flex max-h-[85vh] w-full max-w-2xl flex-col rounded-lg bg-white shadow-xl">
+        <div className="flex items-center justify-between border-b border-gray-200 px-5 py-3">
+          <h2 className="text-base font-semibold text-gray-900">Add tools for agents</h2>
+          <button type="button" onClick={onClose} aria-label="Close" className="rounded p-1 text-gray-500 hover:bg-gray-100"><X className="h-4 w-4" /></button>
+        </div>
+        <div className="overflow-y-auto px-5 py-4">
+          <input autoFocus type="search" value={search} onChange={(e) => setSearch(e.target.value)} placeholder="Search" aria-label="Search tools" className="w-full rounded-md border border-gray-300 px-3 py-2 text-sm" />
+          <div className="mt-3 grid gap-2 sm:grid-cols-2">
+            {shown.map((o) => (
+              <button key={o.id} type="button" onClick={() => setPicked(o)} className="rounded-lg border border-gray-200 px-3 py-2.5 text-left hover:border-primary/50 hover:bg-primary/5">
+                <span className="flex items-baseline gap-2 text-sm font-medium text-gray-900">
+                  {o.name}
+                  {componentVersionNote(version, o.id)?.kind === 'unreleased' && <span className="text-xs font-normal text-gray-500">Next update</span>}
+                </span>
+                <span className="mt-0.5 block text-xs text-gray-600">{o.summary}</span>
+              </button>
+            ))}
+          </div>
+          {shown.length === 0 && <p className="mt-3 text-sm text-gray-500">Nothing matches that. Any other MCP server can be added by its web address or command.</p>}
+        </div>
+      </div>
+    </div>
+  );
+}
+
+/** What a server offers, asked of the server itself. `render` draws the list. */
+export function ServerToolList({ projectId, server, children }: {
+  projectId: string;
+  server: ToolServer;
+  children?: (tools: NonNullable<Awaited<ReturnType<typeof agentToolsApi.tools>>['tools']>) => React.ReactNode;
+}) {
+  const client = useQueryClient();
+  const key = ['server-tools', projectId, server.step, server.missing.join()];
+  const { data, isFetching, error } = useQuery({
+    queryKey: key,
+    queryFn: () => agentToolsApi.tools(projectId, server.step),
+    staleTime: 10 * 60_000,
+    retry: false,
+    refetchOnWindowFocus: false,
+  });
+  const again = () => client.fetchQuery({ queryKey: key, queryFn: () => agentToolsApi.tools(projectId, server.step, true), staleTime: 0, retry: false }).catch(() => undefined);
+  const problem = data?.error ?? (error ? words(error, 'It could not be asked.') : null);
+  if (isFetching) return <p role="status" className="flex items-center gap-1.5 text-xs text-gray-500"><Loader2 className="h-3.5 w-3.5 animate-spin" /> Asking it what it can do. The first time can take a minute.</p>;
+  if (problem) {
+    return (
+      <p role="alert" className="flex items-start gap-1.5 text-xs text-red-700">
+        <AlertCircle className="h-3.5 w-3.5 shrink-0" />
+        <span className="min-w-0 break-words">{problem} <button type="button" onClick={again} className="underline">Try again</button></span>
+      </p>
+    );
+  }
+  const tools = data?.tools ?? [];
+  if (children) return <>{children(tools)}</>;
+  return (
+    <div className="text-xs text-gray-700">
+      <p className="text-green-700">It works. It offers {tools.length} {tools.length === 1 ? 'tool' : 'tools'}.</p>
+      <ul className="mt-2 max-h-56 space-y-1.5 overflow-y-auto">
+        {tools.map((t) => (
+          <li key={t.name}><span className="font-medium text-gray-900">{t.name}</span> <span className="text-gray-600">{t.description.split('\n')[0].slice(0, 160)}</span></li>
+        ))}
+      </ul>
+    </div>
+  );
+}
+
+/** The Connections page's list of what agents can use besides the project's own data. */
+export function AgentToolsSection({ project, onEdit }: { project: Project; onEdit: (component: ComponentInstance) => void }) {
+  const { data, isError, refetch } = useAgentTools(project);
+  const [adding, setAdding] = useState(false);
+  const [editing, setEditing] = useState<ToolServer | null>(null);
+  const [open, setOpen] = useState<string | null>(null);
+  const [removing, setRemoving] = useState<string | null>(null);
+
+  const remove = async (server: ToolServer) => {
+    if (!(await confirmDialog(`Remove "${server.name}"? Its saved keys stay in the project.`, { confirmLabel: 'Remove', destructive: true }))) return;
+    setRemoving(server.step);
+    try {
+      await projectsApi.deleteComponentInstance(project.id, server.step);
+      await useProjectStore.getState().loadProject(project.id);
+    } catch (e) {
+      notify.error(words(e, 'It could not be removed.'));
+    } finally {
+      setRemoving(null);
+    }
+  };
+
+  return (
+    <section>
+      <div className="flex items-center justify-between gap-3">
+        <h3 className="text-sm font-semibold text-gray-900">Tools for agents</h3>
+        <button type="button" disabled={!data} onClick={() => setAdding(true)} className="flex items-center gap-1 rounded-md border border-gray-300 px-2.5 py-1 text-xs text-gray-700 hover:bg-gray-50 disabled:opacity-50">
+          <Plus className="h-3.5 w-3.5" /> Add tools
+        </button>
+      </div>
+      <p className="mt-1 text-xs text-gray-500">MCP servers. Set one up once, then tick it in any agent that may use it.</p>
+      {isError && <p className="mt-3 text-sm text-gray-600">These couldn't be loaded. <button type="button" onClick={() => refetch()} className="text-primary underline">Try again</button></p>}
+      {!!data?.servers.length && (
+        <ul className="mt-3 divide-y divide-gray-100 rounded-lg border border-gray-200 bg-white">
+          {data.servers.map((s) => (
+            <li key={s.step} className="px-4 py-3">
+              <div className="flex items-center gap-3">
+                <Wrench className="h-4 w-4 shrink-0 text-primary" />
+                <div className="min-w-0 flex-1">
+                  <div className="truncate text-sm text-gray-900">{s.service} <span className="text-gray-500">{s.name}</span></div>
+                  <div className="text-xs text-gray-600">{s.used_by.length ? `Used by ${s.used_by.join(', ')}` : 'Not used by any agent yet'}</div>
+                </div>
+                <button type="button" onClick={() => setOpen(open === s.step ? null : s.step)} aria-expanded={open === s.step} className="rounded-md border border-gray-300 px-2.5 py-1 text-xs text-gray-700 hover:bg-gray-50">
+                  What it can do
+                </button>
+                <button
+                  type="button"
+                  onClick={() => { const c = project.components.find((x) => x.id === s.step); if (s.form) setEditing(s); else if (c) onEdit(c); }}
+                  aria-label={`Edit ${s.name}`} title="Edit" className="rounded p-1.5 text-gray-500 hover:bg-gray-100"
+                ><Pencil className="h-3.5 w-3.5" /></button>
+                {s.used_by.length === 0 && (
+                  <button type="button" disabled={!!removing} onClick={() => remove(s)} aria-label={`Remove ${s.name}`} title="Remove" className="rounded p-1.5 text-gray-500 hover:bg-gray-100 disabled:opacity-50">
+                    {removing === s.step ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <Trash2 className="h-3.5 w-3.5" />}
+                  </button>
+                )}
+              </div>
+              {open === s.step && <div className="mt-3 pl-7"><ServerToolList projectId={project.id} server={s} /></div>}
+            </li>
+          ))}
+        </ul>
+      )}
+      {adding && data && <AddAgentTools project={project} offered={data.offered} onClose={() => setAdding(false)} onAdded={(name) => { setAdding(false); setOpen(null); notify.success(`${name} is ready. Tick it in the agents that may use it.`); }} />}
+      {editing?.form && <ConnectionForm projectId={project.id} componentId={editing.form} title={`${editing.service}: ${editing.name}`} step={editing.step} onClose={() => setEditing(null)} onSaved={() => { setEditing(null); setOpen(null); }} />}
+    </section>
+  );
+}

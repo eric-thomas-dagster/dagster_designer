@@ -5,6 +5,7 @@ import { connectionsApi, projectsApi, type Connection } from '@/services/api';
 import { useProjectStore } from '@/hooks/useProject';
 import { connectTitle } from '@/lib/connectionTypes';
 import type { ComponentInstance } from '@/types';
+import { AgentToolsSection } from './AgentTools';
 import { ConnectionForm } from './ConnectionForm';
 import { ConnectionTypePicker } from './ConnectionTypePicker';
 import { confirmDialog, notify } from './Notifications';
@@ -124,7 +125,7 @@ export function ConnectionsPanel({ onEdit }: {
 }) {
   const { currentProject, loadProject } = useProjectStore();
   const queryClient = useQueryClient();
-  const [open, setOpen] = useState<{ componentId: string; title: string; step?: string } | null>(null);
+  const [open, setOpen] = useState<{ componentId: string; title: string; step?: string; service?: string } | null>(null);
   const [copying, setCopying] = useState<string | null>(null);
   const projectId = currentProject?.id ?? '';
   const version = currentProject?.updated_at;
@@ -213,8 +214,10 @@ export function ConnectionsPanel({ onEdit }: {
 
         <section>
           <h3 className="text-sm font-semibold text-gray-900">Add a connection</h3>
-          <div className="mt-3"><ConnectionTypePicker onPick={(c) => setOpen({ componentId: c.id, title: connectTitle(c.name) })} /></div>
+          <div className="mt-3"><ConnectionTypePicker onPick={(c) => setOpen({ componentId: c.id, title: connectTitle(c.name), service: c.service })} /></div>
         </section>
+
+        <AgentToolsSection project={currentProject} onEdit={onEdit} />
       </div>
       {open && (
         <ConnectionForm

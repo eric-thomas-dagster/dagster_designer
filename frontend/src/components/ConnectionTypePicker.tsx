@@ -1,22 +1,31 @@
 import { useState } from 'react';
 import { useQuery } from '@tanstack/react-query';
 import { Plus } from 'lucide-react';
-import { communityTemplatesApi } from '@/services/api';
+import { communityTemplatesApi, connectionsApi } from '@/services/api';
 import { useProjectStore } from '@/hooks/useProject';
 import { componentVersionNote, useLibraryVersion } from '@/lib/libraryVersion';
-import { connectionName, pickConnectionTypes, type ConnectionType } from '@/lib/connectionTypes';
+import { connectionName, pickConnectionTypes, withServices, type ConnectionType } from '@/lib/connectionTypes';
 
 /** Pick which app or database to connect: the popular ones first, all of them by search or "Show all". */
 export function ConnectionTypePicker({ onPick, only }: { onPick: (type: ConnectionType) => void; /** Offer just these. */ only?: string[] }) {
   const [search, setSearch] = useState('');
   const [all, setAll] = useState(false);
-  const { data: version } = useLibraryVersion(useProjectStore((s) => s.currentProject?.id));
+  const projectId = useProjectStore((s) => s.currentProject?.id);
+  const { data: version } = useLibraryVersion(projectId);
   const { data: manifest } = useQuery({
     queryKey: ['community-templates-manifest'],
     queryFn: () => communityTemplatesApi.manifest(),
     staleTime: 5 * 60 * 1000,
   });
-  const every = (manifest?.components ?? []).filter((c) => c.category === 'resource' && (!only || only.includes(c.id)));
+  // The services a general login can be for: its own form lists them.
+  const { data: general } = useQuery({
+    queryKey: ['general-login-services', projectId],
+    queryFn: () => connectionsApi.form(projectId!, 'service_login_resource'),
+    enabled: !!projectId && !only,
+    staleTime: 30 * 60 * 1000,
+  });
+  const services = (general?.fields.find((f) => f.name === 'service')?.options ?? []).map(String);
+  const every = withServices((manifest?.components ?? []).filter((c) => c.category === 'resource' && c.id !== 'mcp_server_resource' && (!only || only.includes(c.id))), only ? [] : services);
   const types = pickConnectionTypes(every, search, all || !!only);
   return (
     <div>
@@ -37,7 +46,7 @@ export function ConnectionTypePicker({ onPick, only }: { onPick: (type: Connecti
       <div className="mt-2 grid grid-cols-2 gap-2 sm:grid-cols-3">
         {types.map((c) => (
           <button
-            key={c.id}
+            key={`${c.id} ${c.service ?? ''}`}
             type="button"
             onClick={() => onPick(c)}
             title={c.description}

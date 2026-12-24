@@ -4,6 +4,8 @@ export interface ConnectionType {
   id: string;
   name: string;
   description?: string;
+  /** Which service a general login is for, when it is offered by the service's own name. */
+  service?: string;
 }
 
 /** Offered before anyone searches, in this order. */
@@ -21,6 +23,14 @@ export function connectionName(name: string): string {
   return name.replace(/\s*(API\s+)?Resource(\s+Component)?$/i, '').trim() || name;
 }
 
+/** The general login once per service it can be for, so that searching "PayPal" finds PayPal. */
+export function withServices(all: ConnectionType[], services: string[]): ConnectionType[] {
+  const general = all.find((c) => c.id === ANY_SERVICE);
+  if (!general) return all;
+  const named = new Set(all.map((c) => connectionName(c.name).toLowerCase()));
+  return [...all, ...services.filter((s) => !named.has(s.toLowerCase())).map((s) => ({ id: ANY_SERVICE, name: s, description: general.description, service: s }))];
+}
+
 export const connectTitle = (name: string) => `Connect ${connectionName(name).replace(/^Another/, 'another')}`;
 
 /** What to show for a search: names that start with it, then names containing it, then descriptions. When empty: the popular ones, or everything by name. */
@@ -35,6 +45,7 @@ export function pickConnectionTypes(all: ConnectionType[], search: string, every
     const name = connectionName(c.name).toLowerCase();
     if (name.startsWith(q)) return 0;
     if (name.includes(q)) return 1;
+    if (c.service) return 3;
     if (c.id === ANY_SERVICE) return 2.5;
     return (c.description ?? '').toLowerCase().includes(q) ? 2 : 3;
   };

@@ -127,7 +127,8 @@ def requirements_for_config(component_id: str, attributes: dict | None) -> list[
         out += {**_STORE_PACKAGES, "faiss": ["faiss-cpu"]}.get(attrs.get("provider") or "chromadb", [])
     elif component_id == "knowledge_graph_search_server":
         out += _GRAPH_PACKAGES.get(attrs.get("provider") or "networkx", [])
-    elif component_id.endswith("_agent") and attrs.get("mcp_servers"):
+    elif (component_id.endswith("_agent") and attrs.get("mcp_servers")) or component_id.endswith("_mcp_server") or component_id in (
+            "mcp_server_resource", "docker_mcp_gateway", "mcp_toolbox_server"):
         out += ["mcp>=1.30,<3"]
     return list(dict.fromkeys(out))
 
