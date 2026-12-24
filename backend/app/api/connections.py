@@ -35,7 +35,7 @@ async def _describe(project) -> list[dict[str, Any]]:
     for row in connections.in_project(project):
         c = by_step[row["step"]]
         out.append({
-            **row, "component_type": c.component_type, "service": connections._family(c),
+            **row, "component_type": c.component_type, "service": connections.title_of(c),
             "keys": [{"name": n, "filled_in": bool(connections.has_value(saved, n))} for n in sorted(env_names(c.attributes))],
             "can_test": connections.test_with(c) is not None,
             "catalog_id": (await connections.catalog_entry(c) or {}).get("id"),
@@ -118,7 +118,7 @@ async def in_other_projects(project_id: str) -> dict[str, Any]:
             if connections.is_connection(c) and pair not in have:
                 have.add(pair)
                 out.append({"project_id": rid, "project": other.name, "step": c.id, "connection": pair[1], "component_type": c.component_type,
-                            "service": connections._family(c)})
+                            "service": connections.title_of(c)})
     return {"connections": out}
 
 
@@ -171,8 +171,14 @@ async def _schema(component_id: str) -> tuple[dict[str, Any], dict[str, Any]]:
     return entry, schema
 
 
+def _name_for(service: str) -> str:
+    """'Display & Video 360' -> 'display_video_360'"""
+    name = re.sub(r"[^a-z0-9]+", "_", service.lower()).strip("_")
+    return f"_{name}" if name[:1].isdigit() else name
+
+
 @router.get("/{project_id}/form/{component_id}")
-async def connection_form_for(project_id: str, component_id: str, step: str | None = None) -> dict[str, Any]:
+async def connection_form_for(project_id: str, component_id: str, step: str | None = None, service: str | None = None) -> dict[str, Any]:
     """The form for a new connection, or filled in with an existing one's settings. Never includes a secret."""
     project = _project(project_id)
     _entry, schema = await _schema(component_id)
@@ -190,6 +196,9 @@ async def connection_form_for(project_id: str, component_id: str, step: str | No
         elif f["default"] is not None:
             values[f["name"]] = f["default"]
     if not step:
+        if service and "service" in schema["attributes"]:
+            values["service"] = service
+            values["resource_key"] = _name_for(service)
         taken = {connections.key_of(c) for c in project.components if connections.is_connection(c)}
         base, i = str(values.get("resource_key") or component_id), 2
         while values.get("resource_key", base) in taken:
@@ -213,6 +222,12 @@ async def save_connection(project_id: str, request: SaveRequest) -> dict[str, An
     folder = project_service._get_project_dir(project)
     current = _step(project, request.step) if request.step else None
     key = str(request.values.get("resource_key") or "").strip() or str(schema["attributes"].get("resource_key", {}).get("default") or request.component_id)
+    chosen = str(request.values.get("service") or "") if "service" in schema["attributes"] else ""
+    if chosen and current is None and re.fullmatch(r"service_login(_\d+)?", key):  # nobody named it: name it after the service
+        taken, base, i = {connections.key_of(c) for c in project.components if connections.is_connection(c)}, _name_for(chosen), 2
+        key = base
+        while key in taken:
+            key, i = f"{base}_{i}", i + 1
     if not re.fullmatch(r"[A-Za-z_]\w*", key):
         raise HTTPException(status_code=400, detail="The name can only have letters, numbers and underscores, and can't start with a number.")
     if any(connections.is_connection(c) and connections.key_of(c) == key and c is not current for c in project.components):
@@ -223,7 +238,7 @@ async def save_connection(project_id: str, request: SaveRequest) -> dict[str, An
             raise HTTPException(status_code=409, detail=f"{', '.join(users)} use this connection by its name, so the name can't change.")
     env_file = folder / ".env"
     before = env_file.read_bytes() if env_file.exists() else None
-    service = connection_form.service_words(_entry["component_type"])
+    service = chosen or connection_form.service_words(_entry["component_type"])
     try:
         settings = connection_form.settings_from(schema, service, {**request.values, "resource_key": key}, folder,
                                                  dict(current.attributes or {}) if current else None)

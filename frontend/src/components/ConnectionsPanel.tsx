@@ -3,7 +3,7 @@ import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { AlertCircle, CheckCircle2, Copy, Loader2, Pencil, Plug, Trash2 } from 'lucide-react';
 import { connectionsApi, projectsApi, type Connection } from '@/services/api';
 import { useProjectStore } from '@/hooks/useProject';
-import { connectionName } from '@/lib/connectionTypes';
+import { connectTitle } from '@/lib/connectionTypes';
 import type { ComponentInstance } from '@/types';
 import { ConnectionForm } from './ConnectionForm';
 import { ConnectionTypePicker } from './ConnectionTypePicker';
@@ -213,7 +213,7 @@ export function ConnectionsPanel({ onEdit }: {
 
         <section>
           <h3 className="text-sm font-semibold text-gray-900">Add a connection</h3>
-          <div className="mt-3"><ConnectionTypePicker onPick={(c) => setOpen({ componentId: c.id, title: `Connect ${connectionName(c.name)}` })} /></div>
+          <div className="mt-3"><ConnectionTypePicker onPick={(c) => setOpen({ componentId: c.id, title: connectTitle(c.name) })} /></div>
         </section>
       </div>
       {open && (

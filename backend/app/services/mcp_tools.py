@@ -229,6 +229,8 @@ async def get_component(component_id: str, everything: bool = False) -> Any:
         fits = [c["id"] for c in catalog if _fits(c.get("component_type"), _wanted(attrs[setting["name"]]))]
         if fits:
             setting["connects_through"] = fits
+            if service := _wanted_service(attrs[setting["name"]]):
+                setting["connects_to_service"] = service  # goes in the login's `service` setting
     if not attrs:
         out["warning"] = "Its settings couldn't be read right now, so they won't be checked before the step is added."
     return {k: v for k, v in out.items() if v}
@@ -428,6 +430,11 @@ def _wanted(spec: Any) -> list[str]:
     return [str(k) for k in kinds] if isinstance(kinds, list) else []
 
 
+def _wanted_service(spec: Any) -> str | None:
+    """Which service a general login has to be for, when a setting takes one."""
+    return spec.get("x-dagster-resource-service") if isinstance(spec, dict) else None
+
+
 _SHARED = re.compile(r"(Resource|Server|Gateway|Tools)Component$")
 
 
@@ -457,7 +464,13 @@ async def _connections_here(project) -> dict[str, str]:
     return out
 
 
-def connection_problems(schema: dict[str, Any], settings: dict[str, Any], here: dict[str, str], is_connection: bool) -> tuple[list[str], list[str]]:
+def _services_here(project) -> dict[str, str]:
+    """What the project's general logins are for, by the name steps use for them."""
+    return {connections.key_of(c): s for c in project.components if (s := connections.service_of(c))}
+
+
+def connection_problems(schema: dict[str, Any], settings: dict[str, Any], here: dict[str, str], is_connection: bool,
+                        services: dict[str, str] | None = None) -> tuple[list[str], list[str]]:
     """What is wrong with the connections a step names: the wrong kind for certain, and ones we can't find (someone's own code may make them)."""
     wrong, unknown = [], []
     for name, value in settings.items():
@@ -468,6 +481,8 @@ def connection_problems(schema: dict[str, Any], settings: dict[str, Any], here: 
             unknown.append(f"{name} says '{value}', but no connection here has that name. Connections here: {', '.join(sorted(here)) or 'none'}")
         elif wanted and not _fits(here[value], wanted):
             wrong.append(f"{name} says '{value}', which is a {here[value].removesuffix('Component')}. It takes: {', '.join(wanted)}")
+        elif (service := _wanted_service(schema["attributes"].get(name) if wanted else None)) and (services or {}).get(value, service) != service:
+            wrong.append(f"{name} says '{value}', which is a login for {(services or {})[value]}. It takes one for {service}")
     return wrong, unknown
 
 
@@ -491,6 +506,7 @@ async def add_steps(project: str, steps: list[dict[str, Any]]) -> Any:
     problems, items = [], []
     taken = {c.id for c in target.components}
     here, too_new, chosen = await _connections_here(target), await _unreleased(target), []
+    services = _services_here(target)
     for i, step in enumerate(steps, 1):
         if not isinstance(step, dict) or not isinstance(step.get("component_id"), str):
             problems.append(f"step {i}: needs a component_id")
@@ -521,11 +537,13 @@ async def add_steps(project: str, steps: list[dict[str, Any]]) -> Any:
             if key in here:
                 problems.append(f"step {i} ({name}): there is already a connection called '{key}'. Use that one, or pass another resource_key")
             here.setdefault(key, _class(entry.get("component_type")))
+            if entry.get("id") == "service_login_resource" and settings.get("service"):
+                services.setdefault(key, str(settings["service"]))
         chosen.append((i, name, schema, settings, shared))
         items.append(BatchInstallItem(component_id=step["component_id"], instance_name=name, attributes=settings))
     not_found = []
     for i, name, schema, settings, shared in chosen:  # after the loop: a step may come before the connection it uses
-        wrong, unknown = connection_problems(schema, settings, here, shared)
+        wrong, unknown = connection_problems(schema, settings, here, shared, services)
         problems += [f"step {i} ({name}): {p}" for p in wrong]
         not_found += [f"{name}: {p}" for p in unknown]
     if problems:
@@ -572,7 +590,7 @@ async def update_step(project: str, step: str, settings: dict[str, Any]) -> Any:
     not_found: list[str] = []
     if component_id:
         entry, schema = await _component(component_id)
-        wrong, not_found = connection_problems(schema, settings, await _connections_here(target), _is_shared(entry))
+        wrong, not_found = connection_problems(schema, settings, await _connections_here(target), _is_shared(entry), _services_here(target))
         problems = setting_problems(component_id, schema, settings, partial=True) + wrong
         if problems:
             raise ToolError("Nothing was changed.\n- " + "\n- ".join(problems))

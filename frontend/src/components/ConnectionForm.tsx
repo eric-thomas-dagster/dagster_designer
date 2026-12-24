@@ -3,6 +3,7 @@ import { useQuery } from '@tanstack/react-query';
 import { ChevronRight, Loader2, X } from 'lucide-react';
 import { API_BASE, connectionsApi, type ConnectionField } from '@/services/api';
 import { useProjectStore } from '@/hooks/useProject';
+import { isFieldVisible, labelFor } from '@/lib/fieldVisibility';
 import { componentVersionNote, useLibraryVersion } from '@/lib/libraryVersion';
 
 const words = (e: any, fallback: string) => e?.response?.data?.detail || e?.message || fallback;
@@ -18,7 +19,7 @@ function Field({ field, value, onChange }: { field: ConnectionField; value: unkn
       {field.type === 'boolean' ? (
         <select {...common}><option value="">Default</option><option value="true">Yes</option><option value="false">No</option></select>
       ) : field.options ? (
-        <select {...common}>{field.default == null && <option value="">Default</option>}{field.options.map((o) => <option key={String(o)} value={String(o)}>{String(o)}</option>)}</select>
+        <select {...common}>{field.default == null && <option value="">{field.required ? 'Choose…' : 'Default'}</option>}{field.options.map((o) => <option key={String(o)} value={String(o)}>{String(o)}</option>)}</select>
       ) : field.long || field.type === 'object' || field.type === 'array' ? (
         <textarea {...common} rows={3} spellCheck={false} autoComplete="off" placeholder={field.saved ? 'Saved. Paste a new one to replace it.' : ''} />
       ) : (
@@ -30,18 +31,20 @@ function Field({ field, value, onChange }: { field: ConnectionField; value: unkn
 }
 
 /** Set up a connection, or change one: paste the key, and Designer stores it and wires it up. */
-export function ConnectionForm({ projectId, componentId, title, step, onClose, onSaved }: {
+export function ConnectionForm({ projectId, componentId, title, step, service, onClose, onSaved }: {
   projectId: string;
   componentId: string;
   title: string;
   /** The connection being changed; leave out for a new one. */
   step?: string;
+  /** What a new general login is for, when the step already says. */
+  service?: string;
   onClose: () => void;
   onSaved: (connection: string) => void;
 }) {
   const { data, error, refetch } = useQuery({
-    queryKey: ['connection-form', projectId, componentId, step ?? null],
-    queryFn: () => connectionsApi.form(projectId, componentId, step),
+    queryKey: ['connection-form', projectId, componentId, step ?? null, service ?? null],
+    queryFn: () => connectionsApi.form(projectId, componentId, step, service),
     staleTime: 0,
     gcTime: 0,
     refetchOnWindowFocus: false,
@@ -82,13 +85,18 @@ export function ConnectionForm({ projectId, componentId, title, step, onClose, o
       setSaving(false);
     }
   };
+  const answers = { ...data?.values, ...typed };
+  // A general login asks for what its service needs, by the name that service has for it.
+  const asked = (data?.fields ?? [])
+    .filter((f) => !(service && f.name === 'service') && isFieldVisible({ 'x-dagster-visible-when': f.visible_when }, answers))
+    .map((f) => ({ ...f, label: labelFor({ 'x-dagster-label-by': f.label_by }, answers, f.label) }));
   const show = (f: ConnectionField) => (
     <Field key={f.name} field={f} value={typed[f.name] ?? data?.values[f.name]} onChange={(v) => setTyped((t) => ({ ...t, [f.name]: v }))} />
   );
   const { data: version } = useLibraryVersion(projectId);
   // Listed already, but no release of the library has it: saving could only fail.
   const unreleased = !step && componentVersionNote(version, componentId)?.kind === 'unreleased';
-  const rare = data?.fields.filter((f) => f.more) ?? [];
+  const rare = asked.filter((f) => f.more);
 
   return (
     <div className="fixed inset-0 z-[60] flex items-center justify-center bg-black/50 p-4">
@@ -110,7 +118,7 @@ export function ConnectionForm({ projectId, componentId, title, step, onClose, o
             <p className="flex items-center gap-2 text-sm text-gray-500"><Loader2 className="h-4 w-4 animate-spin" /> Loading…</p>
           ) : (
             <>
-              {data.fields.filter((f) => !f.more).map(show)}
+              {asked.filter((f) => !f.more).map(show)}
               {rare.length > 0 && (
                 <div>
                   <button type="button" onClick={() => setMore((m) => !m)} aria-expanded={more} className="flex items-center gap-1 text-sm text-gray-600 hover:text-gray-900">

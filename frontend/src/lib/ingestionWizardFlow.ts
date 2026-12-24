@@ -4,7 +4,7 @@
  * finally writes. No React here so it can be tested directly.
  */
 
-import { fits, wantedTypes } from './connectionChoices';
+import { fits, serviceOf, wantedService, wantedTypes } from './connectionChoices';
 import { DEFAULT_DESTINATION_RULE, DESTINATION_ENUM } from './ingestionDestinations';
 import { isFieldVisible, type VisibleWhenRule } from './fieldVisibility';
 
@@ -362,7 +362,7 @@ export function splitConnectFields(
 }
 
 // ── Saved connections (resources) ────────────────────────────────────────────────────────────────────────────
-export type ProjectResource = { key: string; type: string };
+export type ProjectResource = { key: string; type: string; service?: string };
 
 /** Resource components already in the project: any component that registers itself under a `resource_key`. */
 export function projectResources(components: Array<{ component_type?: string; type?: string; attributes?: Record<string, unknown> }>): ProjectResource[] {
@@ -374,7 +374,7 @@ export function projectResources(components: Array<{ component_type?: string; ty
     const cls = type.slice(type.lastIndexOf('.') + 1);
     if (typeof key !== 'string' || !key || seen.has(key) || !/resource|io.?manager/i.test(cls)) continue;
     seen.add(key);
-    out.push({ key, type });
+    out.push({ key, type, service: serviceOf(c.attributes) });
   }
   return out;
 }
@@ -382,7 +382,7 @@ export function projectResources(components: Array<{ component_type?: string; ty
 /** Resources a field can pick from: those of a declared type, or all. */
 export function compatibleResources(field: FieldSchema | undefined, resources: ProjectResource[]): ProjectResource[] {
   const wanted = wantedTypes(field);
-  return wanted ? resources.filter((r) => fits(r, wanted)) : resources;
+  return wanted ? resources.filter((r) => fits(r, wanted, wantedService(field))) : resources;
 }
 
 /** True for a field that references a saved connection rather than holding a value of its own. */

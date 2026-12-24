@@ -242,6 +242,9 @@ _LIBRARY = {
     "slack_resource": ("SlackResourceComponent", "resource", {"resource_key": {**_KEY, "default": "slack_resource"}, "token_env_var": _KEY}),
     "sqs_resource": ("SQSResourceComponent", "resource", {"resource_key": _KEY}),
     "knowledge_search_server": ("KnowledgeSearchServerComponent", "ai", {"resource_key": {**_KEY, "default": "knowledge_search"}}),
+    "service_login_resource": ("ServiceLoginResourceComponent", "resource", {"resource_key": _KEY, "service": _KEY}),
+    "zoom_calls": ("ZoomCallsComponent", "ingestion", {"asset_name": _KEY, "resource_key": {
+        **_KEY, "x-dagster-resource-type": ["ServiceLoginResource"], "x-dagster-resource-service": "Zoom"}}),
     "slack_post": ("SlackPostComponent", "sink", {"asset_name": _KEY, "resource_key": {**_KEY, "x-dagster-resource-type": ["SlackResource"]}}),
 }
 
@@ -311,6 +314,16 @@ def test_a_step_can_only_use_a_connection_that_fits(connected):
     # Added in the same call, after the step that uses it, and under the component's own name for it.
     assert "warnings" not in _add(("slack_post", "post2", {"resource_key": "slack_resource"}), ("slack_resource", "slack", {}))
     assert "no connection here has that name" in _add(("slack_post", "post3", {"resource_key": "nope"}))["warnings"][0]
+
+
+def test_a_general_login_only_fits_steps_for_its_service(connected):
+    found = asyncio.run(mcp_tools.get_component("zoom_calls"))
+    setting = next(s for s in found["optional_settings"] if s["name"] == "resource_key")
+    assert (setting["connects_through"], setting["connects_to_service"]) == (["service_login_resource"], "Zoom")
+    login = ("service_login_resource", "pay", {"resource_key": "pay", "service": "PayPal"})
+    with pytest.raises(mcp_tools.ToolError, match="'pay', which is a login for PayPal. It takes one for Zoom"):
+        _add(("zoom_calls", "calls", {"resource_key": "pay"}), login)
+    assert "warnings" not in _add(("zoom_calls", "calls", {"resource_key": "zoom"}), ("service_login_resource", "zoom", {"resource_key": "zoom", "service": "Zoom"}))
 
 
 def test_connections_are_listed_without_their_keys(connected):

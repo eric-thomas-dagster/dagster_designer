@@ -111,7 +111,7 @@ def _backfill_from_schema_json(properties: dict, json_attrs: dict) -> None:
             field_schema["x-dagster-group"] = json_field["x-dagster-group"]
         # Field rules (required-unless, conditional visibility, which resource types a saved-connection
         # field accepts) -- schema.json-only as well; the ingestion wizard enforces them.
-        for rule_key in ("x-dagster-required-unless", "x-dagster-visible-when", "x-dagster-resource-type", "x-dagster-label-by"):
+        for rule_key in ("x-dagster-required-unless", "x-dagster-visible-when", "x-dagster-resource-type", "x-dagster-resource-service", "x-dagster-label-by"):
             if rule_key not in field_schema and rule_key in json_field:
                 field_schema[rule_key] = json_field[rule_key]
         # schema.json's own per-field `required: true`, kept apart from the standard JSON-schema `required`

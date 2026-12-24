@@ -12,10 +12,16 @@ const POPULAR = [
   'openai_resource', 'anthropic_resource', 'salesforce_resource', 'hubspot_resource', 'github_resource', 'mysql_resource',
 ];
 
+/** The login for any service without a type of its own: always the last answer to a search. */
+const ANY_SERVICE = 'service_login_resource';
+
 /** "Slack Resource" -> "Slack": every one of them is a connection here, so the word says nothing. */
 export function connectionName(name: string): string {
+  if (name === 'Service Login') return 'Another service';
   return name.replace(/\s*(API\s+)?Resource(\s+Component)?$/i, '').trim() || name;
 }
+
+export const connectTitle = (name: string) => `Connect ${connectionName(name).replace(/^Another/, 'another')}`;
 
 /** What to show for a search: names that start with it, then names containing it, then descriptions. When empty: the popular ones, or everything by name. */
 export function pickConnectionTypes(all: ConnectionType[], search: string, everything = false): ConnectionType[] {
@@ -29,6 +35,7 @@ export function pickConnectionTypes(all: ConnectionType[], search: string, every
     const name = connectionName(c.name).toLowerCase();
     if (name.startsWith(q)) return 0;
     if (name.includes(q)) return 1;
+    if (c.id === ANY_SERVICE) return 2.5;
     return (c.description ?? '').toLowerCase().includes(q) ? 2 : 3;
   };
   return all

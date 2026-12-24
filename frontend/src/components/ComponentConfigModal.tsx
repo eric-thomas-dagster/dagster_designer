@@ -6,7 +6,7 @@ import { TranslationEditor } from './TranslationEditor';
 import { EnhancedDataQualityChecksBuilder } from './EnhancedDataQualityChecksBuilder';
 import { useProjectStore } from '@/hooks/useProject';
 import { keyHelp, keyLabel, savedTwinShown } from '@/lib/savedKeys';
-import { CONNECTION_HELP, connectionLabel, connectionsIn, DATABASES, wantedTypes } from '@/lib/connectionChoices';
+import { CONNECTION_HELP, connectionLabel, connectionsIn, DATABASES, wantedService, wantedTypes } from '@/lib/connectionChoices';
 import { FieldHelp } from './FieldHelp';
 import { optionLabel } from '@/lib/fieldHelp';
 import { ConnectionField, useConnectionCatalog } from './ConnectionField';
@@ -1732,7 +1732,7 @@ export function ComponentConfigModal({
     // ordering mistake the `source` field special case had.
     if (isResourceReferenceField(fieldName, fieldSchema) && fieldType !== 'object' && !isResourceComponentType) {
       return (
-        <ConnectionField value={value || ''} onChange={(key) => handleFieldChange(fieldName, key)} wanted={wantedTypes(fieldSchema)} />
+        <ConnectionField value={value || ''} onChange={(key) => handleFieldChange(fieldName, key)} wanted={wantedTypes(fieldSchema)} service={wantedService(fieldSchema)} />
       );
     }
 

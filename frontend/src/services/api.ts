@@ -4300,6 +4300,9 @@ export interface ConnectionField {
   more: boolean;
   /** A secret that already has a value. The value itself is never sent here. */
   saved?: boolean;
+  /** Only asked for certain answers to another field, and what to call it then. */
+  visible_when?: unknown;
+  label_by?: unknown;
 }
 
 export interface ConnectionElsewhere {
@@ -4320,8 +4323,8 @@ export const connectionsApi = {
   keys: async (projectId: string): Promise<{ keys: { name: string; filled_in: boolean }[] }> => (await api.get(`/connections/${projectId}/keys`)).data,
   keepKey: async (projectId: string, body: { component_type: string; field: string; value: string }): Promise<{ name: string }> =>
     (await api.post(`/connections/${projectId}/keys`, body)).data,
-  form: async (projectId: string, componentId: string, step?: string): Promise<{ fields: ConnectionField[]; values: Record<string, unknown> }> =>
-    (await api.get(`/connections/${projectId}/form/${componentId}`, { params: { step } })).data,
+  form: async (projectId: string, componentId: string, step?: string, service?: string): Promise<{ fields: ConnectionField[]; values: Record<string, unknown> }> =>
+    (await api.get(`/connections/${projectId}/form/${componentId}`, { params: { step, service } })).data,
   save: async (projectId: string, body: { component_id: string; step?: string; values: Record<string, unknown> }): Promise<{ step: string; connection: string }> =>
     (await api.post(`/connections/${projectId}/save`, body, { timeout: 600_000 })).data,
   test: async (projectId: string, step: string): Promise<{ ok: boolean; message: string }> =>
