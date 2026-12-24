@@ -1,0 +1,30 @@
+// Picking a saved key for a step's setting: the ones that look like this service's come first.
+
+const parts = (s: string) => s.replace(/([a-z0-9])([A-Z])/g, '$1_$2').toLowerCase().split(/[^a-z0-9]+/).filter(Boolean);
+const COMMON = new Set(['env', 'var', 'component', 'key', 'api', 'token', 'secret', 'id', 'ingestion', 'asset', 'sink', 'source', 'resource', 'password', 'url']);
+
+/** Saved key names, likeliest first: sharing the service's name counts most, then the setting's own words. */
+export function rankKeys(names: string[], componentType: string, field: string): string[] {
+  const service = new Set(parts(componentType.split('.').pop() ?? '').filter((p) => !COMMON.has(p)));
+  const setting = new Set(parts(field).filter((p) => p !== 'env' && p !== 'var'));
+  const score = (n: string) => parts(n).reduce((t, p) => t + (service.has(p) ? 10 : 0) + (setting.has(p) ? 1 : 0), 0);
+  return [...names].sort((a, b) => score(b) - score(a) || a.localeCompare(b));
+}
+
+/** "API Key Env Var" -> "API Key": the person deals with the key, Designer with the variable. */
+export function keyLabel(label: string): string {
+  return label.replace(/\s*\bEnv(ironment)?\s*Var(iable)?(\s+Name)?\b/i, '').trim() || label;
+}
+
+/** "Environment variable holding the Adyen API key" -> "Adyen API key". */
+export function keyHelp(help: string): string {
+  const text = help.replace(/^(name of )?(the |an? )?env(ironment)?[ -]?var(iable)?( name)?( that)?( holding| containing| contains| holds| with| for)?( the| an?)?\s+/i, '');
+  const plain = text.replace(/;?\s*read at run ?time\b/i, '').replace(/\s*(Alternative to|Mutually exclusive with) [^.]*(\.|$)/i, '').trim();
+  return plain.charAt(0).toUpperCase() + plain.slice(1);
+}
+
+/** Many steps take a key two ways: typed into the step's file (`api_key`), or saved (`api_key_env_var`). Two fields
+ * both called "Api Key" is a puzzle, so only the saved one is shown, unless the other is already in use. */
+export function savedTwinShown(name: string, value: unknown, properties: Record<string, unknown> | undefined): boolean {
+  return (value === undefined || value === null || value === '') && !!properties && `${name}_env_var` in properties;
+}

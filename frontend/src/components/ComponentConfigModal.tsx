@@ -6,6 +6,8 @@ import { TranslationEditor } from './TranslationEditor';
 import { EnhancedDataQualityChecksBuilder } from './EnhancedDataQualityChecksBuilder';
 import { useProjectStore } from '@/hooks/useProject';
 import { connectionName } from '@/lib/connectionTypes';
+import { keyHelp, keyLabel, savedTwinShown } from '@/lib/savedKeys';
+import { SavedKeyField } from './SavedKeyField';
 import { ConnectionForm } from './ConnectionForm';
 import { ConnectionTypePicker } from './ConnectionTypePicker';
 import { dbtAdaptersApi, projectsApi, type AdapterInfo , API_BASE } from '@/services/api';
@@ -1671,9 +1673,12 @@ export function ComponentConfigModal({
     // Credential fields. The catalog marks them with "ui:widget": "env_var" (the field holds the NAME of an
     // environment variable) or "password"/"secret" (a literal secret). Without this they were plain text inputs, so a
     // secret was shown in the clear and an env-var field didn't say it wants a name, not a value.
-    const credentialWidget = String(fieldSchema?.['ui:widget'] || '').toLowerCase();
+    const credentialWidget = String(fieldSchema?.['ui:widget'] || (/_env_var$/.test(fieldName) ? 'env_var' : '')).toLowerCase();
     if (fieldType !== 'object' && fieldType !== 'array' && (credentialWidget === 'env_var' || credentialWidget === 'password' || credentialWidget === 'secret')) {
       const str = typeof value === 'string' ? value : '';
+      if (credentialWidget === 'env_var' && mode === 'local' && currentProject && !(currentProject as any).is_dagster_plus) {
+        return <SavedKeyField projectId={currentProject.id} componentType={type} field={fieldName} value={str} onChange={(name) => handleFieldChange(fieldName, name)} />;
+      }
       if (credentialWidget === 'env_var') {
         // An env-var name looks like DATABASE_URL (or a Jinja/${} reference); anything else is probably a pasted secret.
         const looksLikeName = str === '' || /^[A-Za-z_][A-Za-z0-9_]*$/.test(str) || /^\s*(\{\{|\$\{)/.test(str);
@@ -2857,11 +2862,19 @@ export function ComponentConfigModal({
               // target for destination=filesystem, but just a staging area
               // for databricks/athena -- same field, different real meaning.
               const isFieldVisible = (fieldSchema: any): boolean => isFieldVisibleRule(fieldSchema, formData, properties);
+              // Shown as "choose or paste a key" (SavedKeyField), so its label and help shouldn't talk about variables.
+              const isKeyField = (fieldName: string, fieldSchema: any): boolean =>
+                mode === 'local' && !!currentProject && !(currentProject as any).is_dagster_plus
+                && String(fieldSchema?.['ui:widget'] || (/_env_var$/.test(fieldName) ? 'env_var' : '')) === 'env_var';
               const labelFor = (fieldName: string, fieldSchema: any): string =>
-                labelForRule(fieldSchema, formData, prettifyFieldName(fieldName));
+                isKeyField(fieldName, fieldSchema)
+                  ? keyLabel(labelForRule(fieldSchema, formData, prettifyFieldName(fieldName)))
+                  : labelForRule(fieldSchema, formData, prettifyFieldName(fieldName));
 
               const renderGenericFieldEntry = (fieldName: string, fieldSchema: any) => {
                 if (!isFieldVisible(fieldSchema)) return null;
+                const twin = properties?.[`${fieldName}_env_var`];
+                if (twin && isKeyField(`${fieldName}_env_var`, twin) && savedTwinShown(fieldName, formData[fieldName], properties)) return null;
                 if (fieldSchema['x-dagster-destination-fields']) {
                   return (
                     <div key={fieldName}>
@@ -2880,14 +2893,14 @@ export function ComponentConfigModal({
                 return (
                 <div key={fieldName}>
                   <label className="block text-sm font-medium text-gray-700 mb-1">
-                    {isUnifiedSource ? 'Data source' : isDestinationResourceKey ? 'Destination resource' : labelFor(fieldName, fieldSchema)}
+                    {isUnifiedSource ? 'Data source' : isDestinationResourceKey ? (fieldSchema.label === 'Connection' ? 'Connection' : 'Destination resource') : labelFor(fieldName, fieldSchema)}
                     {componentSchema.schema?.required?.includes(fieldName) && (
                       <span className="text-red-500 ml-1">*</span>
                     )}
                   </label>
                   {(isUnifiedSource || fieldSchema.description) && (
                     <p className="text-xs text-gray-500 mb-1">
-                      {isUnifiedSource ? 'Where this asset\'s data comes from -- pick exactly one.' : fieldSchema.description}
+                      {isUnifiedSource ? 'Where this asset\'s data comes from -- pick exactly one.' : isKeyField(fieldName, fieldSchema) ? keyHelp(fieldSchema.description) : fieldSchema.description}
                     </p>
                   )}
                   {renderField(fieldName, fieldSchema)}
