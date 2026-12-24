@@ -1,3 +1,4 @@
+import { KNOWLEDGE_GROUP } from './documentSources';
 import { extractComponentId } from './componentId';
 
 /**
@@ -65,6 +66,9 @@ export function deriveKnowledgeBases(components: KnowledgeBaseSource[]): {
   return { supported, unsupported };
 }
 
+/** Where a new knowledge base is stored: "docs_kb" for both "docs" and "docs_kb". */
+export const collectionFor = (assetName: string) => `${assetName.trim().replace(/_kb$/, '')}_kb`;
+
 export const ANSWER_PROVIDERS: Record<string, { label: string; model: string; apiKeyEnvVar: string }> = {
   openai: { label: 'OpenAI', model: 'gpt-4o-mini', apiKeyEnvVar: 'OPENAI_API_KEY' },
   anthropic: { label: 'Anthropic', model: 'claude-haiku-4-5-20251001', apiKeyEnvVar: 'ANTHROPIC_API_KEY' },
@@ -101,6 +105,7 @@ export function buildRagQueryConfig(f: RagQueryForm): Record<string, any> {
   const config: Record<string, any> = {
     name: f.assetName,
     asset_name: f.assetName,
+    group_name: KNOWLEDGE_GROUP,
     upstream_asset_key: f.upstreamAssetKey,
     query_column: f.queryColumn,
     answer_column: f.answerColumn,

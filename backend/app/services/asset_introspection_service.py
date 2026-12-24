@@ -276,12 +276,19 @@ _INSTALLED_SCHEMA_INDEX: dict[str, dict[str, Path]] = {}
 def find_installed_component_schema(project_dir: Path, component_type: str) -> Path | None:
     """schema.json of a community component that is installed as a package in the project's venv.
 
-    Looks the class name (`dagster_community_components.AutoFieldComponent` -> `AutoFieldComponent`) up in an index of
-    every schema.json under the package, built once per package location."""
+    The package's own class registry answers for nearly all of them. Otherwise the class name is looked up in an index
+    of every schema.json under the package, built once per package location."""
     if not component_type or "." not in component_type:
         return None
     package, class_name = component_type.split(".")[0], component_type.rsplit(".", 1)[1]
-    for site in sorted((project_dir / ".venv" / "lib").glob("python*/site-packages")):
+    if package == "dagster_community_components":
+        from .component_type_resolver import package_schema_path
+        found = package_schema_path(project_dir, component_type)
+        if found:
+            return found
+    venv = project_dir / ".venv"
+    # Windows venvs use Lib/site-packages, with no python version folder.
+    for site in [*sorted((venv / "lib").glob("python*/site-packages")), venv / "Lib" / "site-packages"]:
         pkg_dir = site / package
         if not pkg_dir.is_dir():
             continue
@@ -291,7 +298,7 @@ def find_installed_component_schema(project_dir: Path, component_type: str) -> P
             index = {}
             for schema in pkg_dir.rglob("schema.json"):
                 try:
-                    declared = json.loads(schema.read_text()).get("component_type", "")
+                    declared = json.loads(schema.read_text(encoding="utf-8")).get("component_type", "")
                 except Exception:
                     continue
                 if declared:
@@ -1212,7 +1219,7 @@ class AssetIntrospectionService:
                     if schema_file and schema_file.exists():
                         try:
                             import json
-                            with open(schema_file, 'r') as f:
+                            with open(schema_file, 'r', encoding='utf-8') as f:
                                 schema_data = json.load(f)
 
                             io_metadata = schema_data.get('x-dagster-io', {})

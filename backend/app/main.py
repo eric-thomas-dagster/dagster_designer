@@ -90,12 +90,21 @@ class _DesignerWritesMiddleware:
     async def __call__(self, scope, receive, send):
         if scope.get("type") != "http" or scope.get("method") in ("GET", "HEAD", "OPTIONS"):
             return await self.app(scope, receive, send)
-        ids = project_watcher.project_ids_in(scope.get("path", ""))
-        if not ids:
-            return await self.app(scope, receive, send)
+        path = scope.get("path", "")
+        ids = project_watcher.project_ids_in(path)
         project_watcher.mark_busy(ids)
+        in_body = not ids and "/templates/" in path
+
+        async def receive_and_note():
+            message = await receive()
+            if in_body and message.get("type") == "http.request":
+                found = project_watcher.project_ids_in_body(message.get("body") or b"") - ids
+                project_watcher.mark_busy(found)
+                ids.update(found)
+            return message
+
         try:
-            await self.app(scope, receive, send)
+            await self.app(scope, receive_and_note, send)
         finally:
             project_watcher.mark_done(ids)
 

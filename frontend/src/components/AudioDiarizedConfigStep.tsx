@@ -1,6 +1,7 @@
 import { useEffect, useState } from 'react';
 import { X, Loader2, Mic2, Sparkles, Lightbulb } from 'lucide-react';
 import { useProjectStore } from '@/hooks/useProject';
+import { keepOtherSettings } from '@/lib/guidedEdit';
 import { projectsApi, API_BASE } from '@/services/api';
 import { notify } from './Notifications';
 import { extractComponentId } from '@/lib/componentId';
@@ -100,7 +101,7 @@ export function AudioDiarizedConfigStep({
       const res = await fetch(`${API_BASE}/templates/configure/${componentId}`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ project_id: currentProject.id, config }),
+        body: JSON.stringify({ project_id: currentProject.id, config: keepOtherSettings(seedAttrs, config, ['credentials_path', 'language_codes', 'min_speaker_count', 'max_speaker_count', 'hf_token_env_var', 'whisper_model_size']) }),
       });
       const body = await res.json().catch(() => ({} as any));
       if (!res.ok) throw new Error(body.detail || 'Failed to configure component');

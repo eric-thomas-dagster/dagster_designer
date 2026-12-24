@@ -56,26 +56,96 @@ def requirements_for_component(project_dir: Path, component_id: str) -> list[str
     return []
 
 
+# Packages a component only needs for some of its options. Its requirements.txt has them as comments, so building a
+# knowledge base with the form's own defaults (local embeddings, ChromaDB) saved fine and then failed on its first run.
+_EMBEDDING_PACKAGES = {
+    "sentence_transformers": ["sentence-transformers"], "openai": ["openai"], "cohere": ["cohere"],
+    "litellm": ["litellm"], "voyage": ["voyageai>=0.3.0"],
+}
+_STORE_PACKAGES = {
+    "chromadb": ["chromadb"], "pinecone": ["pinecone"], "qdrant": ["qdrant-client"], "s3vectors": ["boto3"],
+    "lancedb": ["lancedb"], "pgvector": ["psycopg[binary]"],
+}
+# rag_pipeline reads some stores through other drivers than context_engineering_pipeline writes them with.
+_RETRIEVER_PACKAGES = {
+    **_STORE_PACKAGES, "pgvector": ["psycopg2-binary>=2.9.0"], "weaviate": ["weaviate-client>=4.0.0"],
+    "bigquery": ["google-cloud-bigquery", "google-auth"], "snowflake": ["snowflake-connector-python"],
+}
+_GRAPH_PACKAGES = {
+    "postgres": ["psycopg[binary]>=3.1"], "neo4j": ["neo4j"], "memgraph": ["neo4j"], "arcadedb": ["neo4j"],
+    "falkordb": ["falkordb"], "rdflib": ["rdflib"],
+}
+
+
+def requirements_for_config(component_id: str, attributes: dict | None) -> list[str]:
+    """What the options chosen in `attributes` need on top of the component's requirements.txt."""
+    attrs = attributes if isinstance(attributes, dict) else {}
+    if attrs.get("execution_mode") == "sql":  # runs inside the warehouse
+        return []
+    steps = [s for s in attrs.get("steps") or [] if isinstance(s, dict)] if isinstance(attrs.get("steps"), list) else []
+    out: list[str] = []
+
+    if component_id == "context_engineering_pipeline":
+        for s in steps:
+            op = s.get("op")
+            if op == "embed":
+                out += _EMBEDDING_PACKAGES.get(s.get("provider") or "sentence_transformers", [])
+            elif op == "write_vector_store":
+                out += _STORE_PACKAGES.get(s.get("provider") or "chromadb", [])
+            elif op == "classify":
+                out += {"zero_shot": ["transformers", "torch"], "llm": ["litellm"]}.get(s.get("mode") or "zero_shot", [])
+            elif op == "enrich" or (op == "chunk" and s.get("qa_source") == "llm"):
+                out += ["litellm"]
+    elif component_id == "knowledge_graph_builder":
+        for s in steps:
+            op = s.get("op")
+            if op == "extract":
+                out += {"llm": ["litellm"], "spacy": ["spacy"]}.get(s.get("method") or "llm", [])
+            elif op == "resolve":
+                if s.get("embedding_similarity_threshold") is not None:
+                    out += _EMBEDDING_PACKAGES.get(s.get("embed_provider") or "sentence_transformers", [])
+                if s.get("llm_adjudication"):
+                    out += ["litellm"]
+            elif op == "write_graph":
+                out += _GRAPH_PACKAGES.get(s.get("provider") or "networkx", [])
+    elif component_id == "rag_pipeline":
+        retrievers = attrs.get("retrievers")
+        for r in retrievers.values() if isinstance(retrievers, dict) else []:
+            if not isinstance(r, dict):
+                continue
+            out += _RETRIEVER_PACKAGES.get(r.get("kind") or "", [])
+            embedding = r.get("embedding")
+            if isinstance(embedding, dict):
+                out += _EMBEDDING_PACKAGES.get(embedding.get("provider") or "", [])
+    return list(dict.fromkeys(out))
+
+
 def used_component_ids(project_dir: Path) -> set[str]:
     """Community component ids used by this project's defs.yaml files (resolved through the package's registry)."""
+    return {cid for cid, _ in used_components(project_dir)}
+
+
+def used_components(project_dir: Path) -> list[tuple[str, dict]]:
+    """(component id, attributes) for each of the project's defs.yaml files that uses a community component."""
     import yaml
 
     reg = load_registry(project_dir)
     if not reg:
-        return set()
-    ids: set[str] = set()
+        return []
+    used: list[tuple[str, dict]] = []
     for f in project_dir.glob("src/*/defs/**/defs.yaml"):
         if ".local_defs_state" in f.parts:
             continue
         try:
-            t = (yaml.safe_load(f.read_text()) or {}).get("type")
+            doc = yaml.safe_load(f.read_text(encoding="utf-8")) or {}
+            t = doc.get("type")
         except Exception:
             continue
         if isinstance(t, str) and t.startswith(PREFIX):
             path = reg.get(t[len(PREFIX):])
             if path and len(path.split("/")) >= 2:
-                ids.add(path.split("/")[-2])
-    return ids
+                used.append((path.split("/")[-2], doc.get("attributes") or {}))
+    return used
 
 
 def missing_requirements(project_dir: Path, requirements: list[str]) -> list[str]:
@@ -180,14 +250,18 @@ def ensure_package_provides(project_dir: Path, component_id: str, *, install_mod
     return out
 
 
-def ensure_dependencies(project_dir: Path, component_ids: set[str] | list[str]) -> dict:
+def ensure_dependencies(project_dir: Path, component_ids: set[str] | list[str],
+                        configs: list[tuple[str, dict]] | None = None) -> dict:
     """Install whatever the given components need that the project's venv lacks. Never raises.
+    `configs` are (component id, attributes) pairs, for the packages only some options need.
     Returns {"checked": [...ids], "installed": [...requirements], "failed": "reason" | None}."""
     wanted: list[str] = []
     for cid in sorted(component_ids):
         for line in requirements_for_component(project_dir, cid):
             if line not in wanted:
                 wanted.append(line)
+    for cid, attributes in configs or []:
+        wanted += [line for line in requirements_for_config(cid, attributes) if line not in wanted]
     missing = missing_requirements(project_dir, wanted)
     if not missing:
         return {"checked": sorted(component_ids), "installed": [], "failed": None}

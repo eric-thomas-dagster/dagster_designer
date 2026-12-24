@@ -1,13 +1,16 @@
 import { useEffect, useMemo, useState } from 'react';
-import { isDbtBackedType } from '@/lib/dbtUpstream';
-import { X, Loader2, Plus, Sparkles, Layers, Database, FileSpreadsheet } from 'lucide-react';
+import { X, Loader2, Plus, Sparkles, Layers, Database, FileText } from 'lucide-react';
 import { useProjectStore } from '@/hooks/useProject';
-import { projectsApi, API_BASE } from '@/services/api';
+import { API_BASE } from '@/services/api';
 import { notify } from './Notifications';
 import { extractComponentId } from '@/lib/componentId';
 import { TextSamplePreviewPanel } from './TextSamplePreviewPanel';
 import type { ComponentInstance } from '@/types';
-import { installViaCli } from '../lib/installViaCli';
+import { collectionFor } from '../lib/ragQuery';
+import { DOCUMENT_METADATA, KNOWLEDGE_GROUP, knownColumns } from '../lib/documentSources';
+import { DocumentSourcePicker } from './DocumentSourcePicker';
+import { addStep, ADDING_HINT } from '../lib/addStep';
+import { keepOtherSettings, without } from '../lib/guidedEdit';
 
 /**
  * Bespoke config step for context_engineering_pipeline -- chunk, (optionally)
@@ -97,9 +100,6 @@ export function ContextEngineeringConfigStep({
   // ever reaching here, which hid the warehouse path entirely behind a
   // "pick a CSV first" gate with no way to skip it).
   const [upstreamAssetKey, setUpstreamAssetKey] = useState<string | undefined>(seedAttrs.upstream_asset_key);
-  const [showNewAssetForm, setShowNewAssetForm] = useState(false);
-  const [newAssetPath, setNewAssetPath] = useState('');
-  const [installingAsset, setInstallingAsset] = useState(false);
 
   const [assetName, setAssetName] = useState<string>(
     seedAttrs.asset_name || component?.label || (upstreamAssetKey ? `${upstreamAssetKey}_kb` : 'knowledge_base'),
@@ -125,59 +125,6 @@ export function ContextEngineeringConfigStep({
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [upstreamAssetKey, sourceMode]);
 
-  const existingAssetSources = useMemo(() => {
-    if (!currentProject) return [];
-    return currentProject.graph.nodes
-      .filter((n) => !isDbtBackedType((n.data as any)?.component_type) && (n.type === 'asset' || (n.data as any)?.asset_key) && typeof (n.data as any)?.io_output_type === 'string' && (n.data as any).io_output_type.toLowerCase().includes('dataframe'))
-      .map((n) => ({
-        assetKey: (n.data as any)?.asset_key || n.id,
-        label: (n.data as any)?.label || (n.data as any)?.asset_key || n.id,
-        componentType: (n.data as any)?.component_type as string | undefined,
-      }));
-  }, [currentProject]);
-
-  const connectNewAsset = async () => {
-    if (!currentProject || !newAssetPath.trim() || installingAsset) return;
-    setInstallingAsset(true);
-    try {
-      const cleaned = newAssetPath.trim().replace(/\/+$/, '');
-      const segments = cleaned.split(/[\\/]/).filter(Boolean);
-      let base = (segments[segments.length - 1] || 'data').replace(/\.[^./]+$/, '');
-      base = base.toLowerCase().replace(/[^a-z0-9]+/g, '_').replace(/^_+|_+$/g, '') || 'data';
-      if (!/^[a-z]/.test(base)) base = `source_${base}`;
-      const existingNames = new Set(currentProject.components.map((c) => (c.attributes?.asset_name as string) || c.id));
-      let derivedName = base;
-      let n = 2;
-      while (existingNames.has(derivedName)) { derivedName = `${base}_${n}`; n += 1; }
-
-      const installRes = await installViaCli('dataframe_from_csv', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ project_id: currentProject.id, config: {}, template_only: true }),
-      });
-      const installBody = await installRes.json().catch(() => ({} as any));
-      if (!installRes.ok) throw new Error(installBody.detail || 'Failed to add source');
-
-      const configRes = await fetch(`${API_BASE}/templates/configure/dataframe_from_csv`, {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ project_id: currentProject.id, config: { name: derivedName, asset_name: derivedName, file_path: newAssetPath.trim() } }),
-      });
-      const configBody = await configRes.json().catch(() => ({} as any));
-      if (!configRes.ok) throw new Error(configBody.detail || 'Failed to configure source');
-
-      notify.success(`Added "${derivedName}" as a source.`);
-      await loadProject(currentProject.id);
-      setUpstreamAssetKey(derivedName);
-      setShowNewAssetForm(false);
-      setNewAssetPath('');
-    } catch (e) {
-      const msg = e instanceof Error ? e.message : String(e);
-      notify.error(`Failed to add source: ${msg}`);
-    } finally {
-      setInstallingAsset(false);
-    }
-  };
   const [resources, setResources] = useState<{ name: string }[]>([]);
   const [resourcesLoading, setResourcesLoading] = useState(false);
   const [resourceKey, setResourceKey] = useState<string>(seedSource?.resource_key || '');
@@ -246,6 +193,17 @@ export function ContextEngineeringConfigStep({
     }
   };
   const [metadataColumns, setMetadataColumns] = useState<string>((seedAttrs.metadata_columns || []).join(', '));
+
+  const pickSource = (key: string) => {
+    // A website, repository or folder always returns the same columns, so they're known before it has ever run.
+    const node = useProjectStore.getState().currentProject?.graph.nodes.find((n) => ((n.data as any)?.asset_key || n.id) === key);
+    const known = knownColumns((node?.data as any)?.component_type);
+    setUpstreamAssetKey(key);
+    setAvailableColumns(known);
+    setIdColumn(known[0] ?? '');
+    setTextColumn(known[1] ?? '');
+    setMetadataColumns(known.length ? DOCUMENT_METADATA.join(', ') : '');
+  };
 
   // Governance + receipts (both optional). `receipts` reads retrieval receipts written by the context_receipt_store
   // RESOURCE (installed from the Resources tab) back into every rebuild; python mode names that resource by
@@ -363,10 +321,10 @@ export function ContextEngineeringConfigStep({
       const componentId = extractComponentId(componentType) || 'context_engineering_pipeline';
 
       const steps: any[] = [
-        { id: 'chunks', op: 'chunk', chunk_size: chunkSize, chunk_overlap: chunkOverlap, preserve_sentences: preserveSentences },
+        { id: 'chunks', ...seedChunk, op: 'chunk', chunk_size: chunkSize, chunk_overlap: chunkOverlap, preserve_sentences: preserveSentences },
       ];
       if (classifyEnabled) {
-        const classifyStep: any = { id: 'classified', op: 'classify', candidate_labels: candidateLabels };
+        const classifyStep: any = { id: 'classified', ...without(seedClassify || {}, ['mode', 'model', 'api_key_env_var']), op: 'classify', candidate_labels: candidateLabels };
         if (!pushdown) {
           classifyStep.mode = classifyMode;
           if (classifyMode === 'llm') {
@@ -376,7 +334,7 @@ export function ContextEngineeringConfigStep({
         }
         steps.push(classifyStep);
       }
-      const embedStep: any = { id: 'embedded', op: 'embed' };
+      const embedStep: any = { id: 'embedded', ...without(seedEmbed, ['provider', 'model', 'api_key_env_var']), op: 'embed' };
       if (!pushdown) {
         embedStep.provider = embedProvider;
         if (EMBED_PROVIDERS[embedProvider]?.needsApiKey && embedApiKeyEnvVar.trim()) embedStep.api_key_env_var = embedApiKeyEnvVar.trim();
@@ -385,9 +343,9 @@ export function ContextEngineeringConfigStep({
       steps.push(embedStep);
 
       if (!pushdown) {
-        const writeStep: any = { id: 'indexed', op: 'write_vector_store', provider: storeProvider };
+        const writeStep: any = { id: 'indexed', ...without(seedWrite, ['connection_string', 'api_key_env_var']), op: 'write_vector_store', provider: storeProvider };
         if (connectionString.trim()) writeStep.connection_string = connectionString.trim();
-        writeStep.collection_name = collectionName.trim() || `${assetName.trim()}_kb`;
+        writeStep.collection_name = collectionName.trim() || collectionFor(assetName);
         if (VECTOR_STORE_PROVIDERS[storeProvider]?.needsApiKey && storeApiKeyEnvVar.trim()) writeStep.api_key_env_var = storeApiKeyEnvVar.trim();
         steps.push(writeStep);
       }
@@ -397,6 +355,7 @@ export function ContextEngineeringConfigStep({
         asset_name: assetName.trim(),
         id_column: idColumn.trim(),
         text_column: textColumn.trim(),
+        ...(isEditing ? {} : { group_name: KNOWLEDGE_GROUP }),
         steps,
       };
       if (sourceMode === 'asset') {
@@ -424,23 +383,14 @@ export function ContextEngineeringConfigStep({
         };
       }
 
-      const res = await fetch(`${API_BASE}/templates/configure/${componentId}`, {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ project_id: currentProject.id, config }),
-      });
-      const body = await res.json().catch(() => ({} as any));
-      if (!res.ok) throw new Error(body.detail || 'Failed to configure component');
+      const body = await addStep(currentProject.id, componentId, keepOtherSettings(seedAttrs, config, [
+        'upstream_asset_key', 'source', 'execution_mode', 'sql_dialect', 'output_table', 'metadata_columns', 'context_policy', 'receipts',
+      ]), isEditing);
 
       await loadProject(currentProject.id);
-      try {
-        await projectsApi.regenerateAssets(currentProject.id);
-      } catch (e) {
-        console.error('[ContextEngineeringConfigStep] Failed to regenerate lineage:', e);
-      }
-
       if (body.assets_regenerated) {
         notify.success(isEditing ? `Updated "${assetName.trim()}".` : pushdown ? `Added "${assetName.trim()}" — running natively in the warehouse.` : `Added "${assetName.trim()}" — building a knowledge base in ${storeProvider}.`);
+        if (body.dependency_warning) notify.problem(body.dependency_warning, { title: 'Added, but not ready to run' });
         onDone();
       } else {
         notify.error(`Saved, but Dagster couldn't load it:\n\n${body.regenerate_error || 'Unknown error'}`);
@@ -458,7 +408,7 @@ export function ContextEngineeringConfigStep({
         <div className="flex items-center justify-between px-6 py-4 border-b border-gray-200">
           <div className="flex items-center gap-2">
             <Layers className="w-5 h-5 text-primary" />
-            <h2 className="text-lg font-semibold">{isEditing ? 'Edit knowledge base' : 'Configure knowledge base'}</h2>
+            <h2 className="text-lg font-semibold">{isEditing ? 'Edit knowledge base' : 'Build a knowledge base'}</h2>
           </div>
           <button onClick={onClose} aria-label="Close">
             <X className="w-5 h-5 text-gray-400 hover:text-gray-600" />
@@ -467,68 +417,9 @@ export function ContextEngineeringConfigStep({
 
         <div className="flex-1 overflow-hidden grid grid-cols-1 sm:grid-cols-[1fr_420px]">
           {sourceMode === 'asset' && !upstreamAssetKey ? (
-            <div className="overflow-y-auto px-6 py-4 space-y-3 bg-gray-50">
-              {existingAssetSources.length > 0 && (
-                <div className="space-y-1.5">
-                  <h3 className="text-xs font-semibold text-gray-500 uppercase tracking-wider">Existing sources</h3>
-                  {existingAssetSources.map((s) => (
-                    <button
-                      key={s.assetKey}
-                      onClick={() => setUpstreamAssetKey(s.assetKey)}
-                      className="w-full flex items-center justify-between px-3 py-2 text-left border border-gray-200 rounded-md hover:border-blue-300 hover:bg-blue-50/40 bg-white"
-                    >
-                      <div className="min-w-0 flex-1">
-                        <div className="text-sm font-medium text-gray-900 truncate">{s.label}</div>
-                        {s.componentType && <div className="text-xs text-gray-400 font-mono truncate" title={s.componentType}>{s.componentType}</div>}
-                      </div>
-                    </button>
-                  ))}
-                </div>
-              )}
-              <div className="space-y-1.5">
-                <h3 className="text-xs font-semibold text-gray-500 uppercase tracking-wider">Connect a new source</h3>
-                {!showNewAssetForm ? (
-                  <button
-                    onClick={() => setShowNewAssetForm(true)}
-                    className="w-full flex items-center gap-2 px-3 py-2.5 text-left bg-gradient-to-br from-violet-50 to-blue-50 border border-violet-200 rounded-md hover:border-violet-400"
-                  >
-                    <FileSpreadsheet className="w-4 h-4 text-violet-600 flex-shrink-0" />
-                    <div>
-                      <div className="text-sm font-medium text-gray-900">A CSV / data file</div>
-                      <div className="text-xs text-gray-500">Each ROW becomes one thing to chunk and index</div>
-                    </div>
-                  </button>
-                ) : (
-                  <div className="border border-gray-200 rounded-md p-3 space-y-2.5 bg-white">
-                    <div>
-                      <label className="block text-xs font-medium text-gray-700 mb-1">Path or URL to the CSV file</label>
-                      <input
-                        type="text"
-                        value={newAssetPath}
-                        onChange={(e) => setNewAssetPath(e.target.value)}
-                        placeholder="s3://my-bucket/support-tickets.csv"
-                        className="w-full px-2.5 py-1.5 text-sm border border-gray-300 rounded-md focus:outline-none focus:ring-2 focus:ring-blue-500 font-mono"
-                      />
-                    </div>
-                    <div className="flex justify-end gap-2 pt-1">
-                      <button onClick={() => { setShowNewAssetForm(false); setNewAssetPath(''); }} className="px-3 py-1.5 text-xs text-gray-600 hover:bg-gray-100 rounded-md">
-                        Cancel
-                      </button>
-                      <button
-                        onClick={connectNewAsset}
-                        disabled={installingAsset || !newAssetPath.trim()}
-                        className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium bg-primary text-primary-foreground rounded-md hover:bg-accent disabled:opacity-50"
-                      >
-                        {installingAsset ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <Plus className="w-3.5 h-3.5" />}
-                        Use this source
-                      </button>
-                    </div>
-                  </div>
-                )}
-              </div>
-            </div>
+            <DocumentSourcePicker onPick={pickSource} />
           ) : sourceMode === 'asset' ? (
-            <TextSamplePreviewPanel upstreamAssetKey={upstreamAssetKey} onColumnsChange={handleColumnsResolved} />
+            <TextSamplePreviewPanel upstreamAssetKey={upstreamAssetKey} column={textColumn} onColumnsChange={handleColumnsResolved} />
           ) : (
             <div className="overflow-y-auto px-6 py-4 space-y-3 bg-gray-50">
               <p className="text-[11px] font-medium text-gray-500">No live preview for a raw SQL source — double-check column names against your query.</p>
@@ -605,7 +496,7 @@ export function ContextEngineeringConfigStep({
           <div className="space-y-5 overflow-y-auto px-6 py-4">
             <div className="bg-blue-50 border border-blue-100 rounded-md p-3 text-xs text-blue-900 space-y-1">
               <p className="font-medium">How this works</p>
-              <p>Splits each row's text into chunks, optionally tags each chunk with a category (helps search rank relevance over boilerplate length), embeds every chunk, and writes it all into a searchable vector store — the knowledge base a RAG pipeline queries against.</p>
+              <p>Your text is split into short passages and stored so it can be searched by meaning. Then AI can answer questions from it, and say where each answer came from.</p>
             </div>
 
             <div>
@@ -616,14 +507,14 @@ export function ContextEngineeringConfigStep({
                   disabled={isEditing}
                   className={`flex-1 inline-flex items-center justify-center gap-1.5 px-2.5 py-1.5 text-xs rounded-md border disabled:opacity-50 disabled:cursor-not-allowed ${sourceMode === 'asset' ? 'bg-primary text-primary-foreground border-primary' : 'border-gray-300 text-gray-600 hover:bg-gray-50'}`}
                 >
-                  <FileSpreadsheet className="w-3.5 h-3.5" /> An asset in this project
+                  <FileText className="w-3.5 h-3.5" /> Documents or a table
                 </button>
                 <button
                   onClick={() => setSourceMode('warehouse')}
                   disabled={isEditing}
                   className={`flex-1 inline-flex items-center justify-center gap-1.5 px-2.5 py-1.5 text-xs rounded-md border disabled:opacity-50 disabled:cursor-not-allowed ${sourceMode === 'warehouse' ? 'bg-primary text-primary-foreground border-primary' : 'border-gray-300 text-gray-600 hover:bg-gray-50'}`}
                 >
-                  <Database className="w-3.5 h-3.5" /> Query a warehouse directly
+                  <Database className="w-3.5 h-3.5" /> A warehouse query
                 </button>
               </div>
               {isEditing && <p className="text-[10px] text-gray-400 mt-0.5">Source can't be changed after creation.</p>}
@@ -686,7 +577,7 @@ export function ContextEngineeringConfigStep({
             )}
 
             <div>
-              <label className="block text-xs font-medium text-gray-700 mb-1">Asset name</label>
+              <label className="block text-xs font-medium text-gray-700 mb-1">Name</label>
               <input
                 type="text"
                 value={assetName}
@@ -718,7 +609,7 @@ export function ContextEngineeringConfigStep({
                     className="w-full px-2.5 py-1.5 text-sm border border-gray-300 rounded-md focus:outline-none focus:ring-2 focus:ring-blue-500 font-mono"
                   />
                 )}
-                <p className="text-[10px] text-gray-400 mt-0.5">Threaded onto every chunk as a citation back to the source row.</p>
+                <p className="text-[10px] text-gray-400 mt-0.5">So an answer can point back to the row it came from.</p>
               </div>
               <div>
                 <label className="block text-xs font-medium text-gray-700 mb-1">Text column</label>
@@ -745,7 +636,7 @@ export function ContextEngineeringConfigStep({
 
             <div>
               <label className="block text-xs font-medium text-gray-700 mb-1">
-                Metadata columns <span className="text-gray-400 font-normal">(optional)</span>
+                Other columns to keep <span className="text-gray-400 font-normal">(optional)</span>
               </label>
               <input
                 type="text"
@@ -754,64 +645,50 @@ export function ContextEngineeringConfigStep({
                 placeholder="customer_id, created_at"
                 className="w-full px-2.5 py-1.5 text-sm border border-gray-300 rounded-md focus:outline-none focus:ring-2 focus:ring-blue-500 font-mono"
               />
-              <p className="text-[10px] text-gray-400 mt-0.5">Comma-separated. Carried onto every chunk for filtered search later.</p>
+              <p className="text-[10px] text-gray-400 mt-0.5">Separate with commas. Kept with the text, so a search can filter by them.</p>
             </div>
 
-            <div className="border-t border-gray-100 pt-4 space-y-3">
-              <h3 className="text-xs font-semibold text-gray-700 uppercase tracking-wider">Governance &amp; receipts <span className="text-gray-400 font-normal normal-case">(optional)</span></h3>
-              <div>
-                <label className="block text-xs font-medium text-gray-700 mb-1">Sensitivity</label>
-                <select
-                  value={sensitivity}
-                  onChange={(e) => setSensitivity(e.target.value)}
-                  className="w-full px-2.5 py-1.5 text-sm border border-gray-300 rounded-md focus:outline-none focus:ring-2 focus:ring-blue-500"
-                >
-                  <option value="">Not declared</option>
-                  <option value="public">public</option>
-                  <option value="internal">internal</option>
-                  <option value="confidential">confidential</option>
-                  <option value="restricted">restricted</option>
-                </select>
-                <p className="text-[10px] text-gray-400 mt-0.5">Recorded on the asset so a retrieval gateway can enforce it.</p>
-              </div>
-              <label className="flex items-start gap-2 text-xs text-gray-700">
-                <input type="checkbox" checked={receiptsOn} onChange={(e) => setReceiptsOn(e.target.checked)} className="mt-0.5" />
-                <span>
-                  Learn from retrieval receipts
-                  <span className="block text-[10px] text-gray-400">Each rebuild reads what was actually retrieved and how it turned out, and flags chunks users keep rating badly. Needs the Context Receipt Store resource (Resources tab) and a serving layer that records receipts, such as rag_pipeline.</span>
-                </span>
-              </label>
-              {receiptsOn && (
-                <div className="grid grid-cols-2 gap-3">
-                  <div>
-                    <label className="block text-xs font-medium text-gray-700 mb-1">{pushdown ? 'Receipts dataset' : 'Receipt store resource key'}</label>
-                    <input
-                      type="text"
-                      value={pushdown ? receiptsDataset : receiptsResourceKey}
-                      onChange={(e) => (pushdown ? setReceiptsDataset(e.target.value) : setReceiptsResourceKey(e.target.value))}
-                      placeholder={pushdown ? 'my-project.context_receipts' : 'context_receipts'}
-                      className="w-full px-2.5 py-1.5 text-sm border border-gray-300 rounded-md focus:outline-none focus:ring-2 focus:ring-blue-500 font-mono"
-                    />
-                  </div>
-                  <div>
-                    <label className="block text-xs font-medium text-gray-700 mb-1">Window (days)</label>
-                    <input
-                      type="number"
-                      min={1}
-                      value={receiptsWindowDays}
-                      onChange={(e) => setReceiptsWindowDays(Math.max(1, Number(e.target.value) || 1))}
-                      className="w-full px-2.5 py-1.5 text-sm border border-gray-300 rounded-md focus:outline-none focus:ring-2 focus:ring-blue-500 font-mono"
-                    />
-                  </div>
+            {!pushdown && knownKnowledgeBases.length > 0 && !isEditing && (
+              <div className="space-y-1.5">
+                <p className="text-[11px] text-gray-500">
+                  Add this text to a knowledge base you already have, or start a new one. Adding never replaces what's in it.
+                </p>
+                <div className="space-y-1">
+                  {knownKnowledgeBases.map((kb) => (
+                    <button
+                      key={kb.key}
+                      onClick={() => joinKnowledgeBase(kb)}
+                      className={`w-full flex items-center justify-between px-2.5 py-2 text-left border rounded-md text-xs ${kbChoice === kb.key ? 'border-primary bg-blue-50/60' : 'border-gray-200 hover:border-blue-300 hover:bg-blue-50/40'}`}
+                    >
+                      <div>
+                        <div className="font-medium text-gray-900">Add to "{kb.label}"</div>
+                        <div className="text-gray-400 font-mono">{VECTOR_STORE_PROVIDERS[kb.provider]?.label || kb.provider} — {kb.sourceCount} source{kb.sourceCount === 1 ? '' : 's'} already in it</div>
+                      </div>
+                    </button>
+                  ))}
+                  <button
+                    onClick={startNewKnowledgeBase}
+                    className={`w-full flex items-center px-2.5 py-2 text-left border rounded-md text-xs ${kbChoice === 'new' ? 'border-primary bg-blue-50/60' : 'border-gray-200 hover:border-blue-300 hover:bg-blue-50/40'}`}
+                  >
+                    <div className="font-medium text-gray-900">Start a new knowledge base</div>
+                  </button>
                 </div>
-              )}
-            </div>
+              </div>
+            )}
 
+            <details open={isEditing} className="border-t border-gray-100 pt-3 group">
+              <summary className="cursor-pointer select-none text-xs font-medium text-gray-700 hover:text-gray-900">
+                More options
+                <span className="block text-[11px] font-normal text-gray-500 mt-0.5">
+                  {pushdown ? 'Everything runs inside your warehouse.' : `Search: ${EMBED_PROVIDERS[embedProvider]?.label || embedProvider}. Kept in: ${VECTOR_STORE_PROVIDERS[storeProvider]?.label || storeProvider}.`}
+                </span>
+              </summary>
+              <div className="space-y-4 pt-4">
             <div className="border-t border-gray-100 pt-4">
-              <h3 className="text-xs font-semibold text-gray-700 uppercase tracking-wider mb-2">1. Chunking</h3>
+              <h3 className="text-xs font-semibold text-gray-700 uppercase tracking-wider mb-2">How the text is split</h3>
               <div className="grid grid-cols-2 gap-3">
                 <div>
-                  <label className="block text-xs font-medium text-gray-700 mb-1">Chunk size (characters)</label>
+                  <label className="block text-xs font-medium text-gray-700 mb-1">Passage length (characters)</label>
                   <input
                     type="number"
                     min={1}
@@ -821,7 +698,7 @@ export function ContextEngineeringConfigStep({
                   />
                 </div>
                 <div>
-                  <label className="block text-xs font-medium text-gray-700 mb-1">Overlap</label>
+                  <label className="block text-xs font-medium text-gray-700 mb-1">Shared with the next</label>
                   <input
                     type="number"
                     min={0}
@@ -834,7 +711,7 @@ export function ContextEngineeringConfigStep({
               {!pushdown && (
                 <label className="flex items-center gap-2 text-xs text-gray-700 mt-2">
                   <input type="checkbox" checked={preserveSentences} onChange={(e) => setPreserveSentences(e.target.checked)} />
-                  Snap chunk boundaries to nearby sentence ends
+                  Don't cut sentences in half
                 </label>
               )}
             </div>
@@ -842,7 +719,7 @@ export function ContextEngineeringConfigStep({
             <div className="border-t border-gray-100 pt-4">
               <label className="flex items-center gap-2 mb-2">
                 <input type="checkbox" checked={classifyEnabled} onChange={(e) => setClassifyEnabled(e.target.checked)} />
-                <h3 className="text-xs font-semibold text-gray-700 uppercase tracking-wider">2. Classify chunks (optional)</h3>
+                <h3 className="text-xs font-semibold text-gray-700 uppercase tracking-wider">Sort passages into categories</h3>
               </label>
               {classifyEnabled && (
                 <div className="space-y-2.5 pl-6">
@@ -920,7 +797,7 @@ export function ContextEngineeringConfigStep({
             </div>
 
             <div className="border-t border-gray-100 pt-4">
-              <h3 className="text-xs font-semibold text-gray-700 uppercase tracking-wider mb-2">3. Embed</h3>
+              <h3 className="text-xs font-semibold text-gray-700 uppercase tracking-wider mb-2">What makes it searchable</h3>
               <div className="space-y-2.5">
                 {!pushdown && (
                   <select
@@ -961,35 +838,7 @@ export function ContextEngineeringConfigStep({
 
             {!pushdown && (
               <div className="border-t border-gray-100 pt-4">
-                <h3 className="text-xs font-semibold text-gray-700 uppercase tracking-wider mb-2">4. Write to vector store</h3>
-
-                {knownKnowledgeBases.length > 0 && !isEditing && (
-                  <div className="mb-3 space-y-1.5">
-                    <p className="text-[11px] text-gray-500">
-                      The real value is combining sources — each one gets its own chunk/classify config above, but they can all land in the same searchable knowledge base (upsert, not overwrite — nothing here gets clobbered by adding another source).
-                    </p>
-                    <div className="space-y-1">
-                      {knownKnowledgeBases.map((kb) => (
-                        <button
-                          key={kb.key}
-                          onClick={() => joinKnowledgeBase(kb)}
-                          className={`w-full flex items-center justify-between px-2.5 py-2 text-left border rounded-md text-xs ${kbChoice === kb.key ? 'border-primary bg-blue-50/60' : 'border-gray-200 hover:border-blue-300 hover:bg-blue-50/40'}`}
-                        >
-                          <div>
-                            <div className="font-medium text-gray-900">Add to "{kb.label}"</div>
-                            <div className="text-gray-400 font-mono">{VECTOR_STORE_PROVIDERS[kb.provider]?.label || kb.provider} — {kb.sourceCount} source{kb.sourceCount === 1 ? '' : 's'} already in it</div>
-                          </div>
-                        </button>
-                      ))}
-                      <button
-                        onClick={startNewKnowledgeBase}
-                        className={`w-full flex items-center px-2.5 py-2 text-left border rounded-md text-xs ${kbChoice === 'new' ? 'border-primary bg-blue-50/60' : 'border-gray-200 hover:border-blue-300 hover:bg-blue-50/40'}`}
-                      >
-                        <div className="font-medium text-gray-900">Start a new knowledge base</div>
-                      </button>
-                    </div>
-                  </div>
-                )}
+                <h3 className="text-xs font-semibold text-gray-700 uppercase tracking-wider mb-2">Where it's kept</h3>
 
                 {joiningExistingKB && !isEditing ? (
                   <p className="text-xs text-gray-500">
@@ -1021,7 +870,7 @@ export function ContextEngineeringConfigStep({
                           type="text"
                           value={collectionName}
                           onChange={(e) => setCollectionName(e.target.value)}
-                          placeholder={`${assetName.trim() || 'context'}_kb`}
+                          placeholder={collectionFor(assetName || 'context')}
                           className="w-full px-2.5 py-1.5 text-sm border border-gray-300 rounded-md focus:outline-none focus:ring-2 focus:ring-blue-500 font-mono"
                         />
                       </div>
@@ -1042,9 +891,61 @@ export function ContextEngineeringConfigStep({
                 )}
               </div>
             )}
+            <div className="border-t border-gray-100 pt-4 space-y-3">
+              <h3 className="text-xs font-semibold text-gray-700 uppercase tracking-wider">Access and feedback</h3>
+              <div>
+                <label className="block text-xs font-medium text-gray-700 mb-1">Sensitivity</label>
+                <select
+                  value={sensitivity}
+                  onChange={(e) => setSensitivity(e.target.value)}
+                  className="w-full px-2.5 py-1.5 text-sm border border-gray-300 rounded-md focus:outline-none focus:ring-2 focus:ring-blue-500"
+                >
+                  <option value="">Not declared</option>
+                  <option value="public">public</option>
+                  <option value="internal">internal</option>
+                  <option value="confidential">confidential</option>
+                  <option value="restricted">restricted</option>
+                </select>
+                <p className="text-[10px] text-gray-400 mt-0.5">Recorded on the asset so a retrieval gateway can enforce it.</p>
+              </div>
+              <label className="flex items-start gap-2 text-xs text-gray-700">
+                <input type="checkbox" checked={receiptsOn} onChange={(e) => setReceiptsOn(e.target.checked)} className="mt-0.5" />
+                <span>
+                  Learn from how it gets used
+                  <span className="block text-[10px] text-gray-400">Each rebuild reads what was actually retrieved and how it turned out, and flags chunks users keep rating badly. Needs the Context Receipt Store resource (Resources tab) and a serving layer that records receipts, such as rag_pipeline.</span>
+                </span>
+              </label>
+              {receiptsOn && (
+                <div className="grid grid-cols-2 gap-3">
+                  <div>
+                    <label className="block text-xs font-medium text-gray-700 mb-1">{pushdown ? 'Receipts dataset' : 'Receipt store resource key'}</label>
+                    <input
+                      type="text"
+                      value={pushdown ? receiptsDataset : receiptsResourceKey}
+                      onChange={(e) => (pushdown ? setReceiptsDataset(e.target.value) : setReceiptsResourceKey(e.target.value))}
+                      placeholder={pushdown ? 'my-project.context_receipts' : 'context_receipts'}
+                      className="w-full px-2.5 py-1.5 text-sm border border-gray-300 rounded-md focus:outline-none focus:ring-2 focus:ring-blue-500 font-mono"
+                    />
+                  </div>
+                  <div>
+                    <label className="block text-xs font-medium text-gray-700 mb-1">Window (days)</label>
+                    <input
+                      type="number"
+                      min={1}
+                      value={receiptsWindowDays}
+                      onChange={(e) => setReceiptsWindowDays(Math.max(1, Number(e.target.value) || 1))}
+                      className="w-full px-2.5 py-1.5 text-sm border border-gray-300 rounded-md focus:outline-none focus:ring-2 focus:ring-blue-500 font-mono"
+                    />
+                  </div>
+                </div>
+              )}
+            </div>
+              </div>
+            </details>
+
             {pushdown && (
               <div className="border-t border-gray-100 pt-4">
-                <h3 className="text-xs font-semibold text-gray-700 uppercase tracking-wider mb-1">4. Query it back</h3>
+                <h3 className="text-xs font-semibold text-gray-700 uppercase tracking-wider mb-1">Ask it questions</h3>
                 <p className="text-xs text-gray-500">No separate vector store — the result lands in <span className="font-mono text-gray-700">{outputTable || 'your output table'}</span>. Point rag_pipeline's retrieve/hybrid_search ops at that table directly.</p>
               </div>
             )}
@@ -1060,6 +961,7 @@ export function ContextEngineeringConfigStep({
               <Layers className="w-3.5 h-3.5" /> Review chunks
             </button>
           )}
+          {saving && <span className="text-xs text-gray-500 mr-auto">{ADDING_HINT}</span>}
           <button onClick={onClose} className="px-3 py-1.5 text-sm text-gray-600 hover:bg-gray-100 rounded-md">
             Cancel
           </button>

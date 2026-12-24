@@ -1,8 +1,7 @@
 import { useMemo, useState } from 'react';
 import { useQuery } from '@tanstack/react-query';
-import { Sparkles, FileText, BrainCircuit, Search, ShieldCheck, Film, Mic, Loader2, Wand2, MessagesSquare } from 'lucide-react';
+import { Sparkles, FileText, BrainCircuit, Search, ShieldCheck, Film, Mic, Wand2, MessagesSquare, Share2 } from 'lucide-react';
 import { useProjectStore } from '@/hooks/useProject';
-import { notify } from './Notifications';
 import { AgentPipelineBuilder } from './AgentPipelineBuilder';
 import { DocumentExtractionWizard } from './DocumentExtractionWizard';
 import { DocumentExtractorConfigStep } from './DocumentExtractorConfigStep';
@@ -21,6 +20,7 @@ import { AutoMLConfigStep } from './AutoMLConfigStep';
 import { LlmJudgeConfigStep } from './LlmJudgeConfigStep';
 import { ContextEngineeringConfigStep } from './ContextEngineeringConfigStep';
 import { RagQueryConfigStep } from './RagQueryConfigStep';
+import { KnowledgeGraphConfigStep } from './KnowledgeGraphConfigStep';
 import { KnowledgeBaseHealth } from './KnowledgeBaseHealth';
 import { SqlTransformConfigStep } from './SqlTransformConfigStep';
 import { TransformSourcePicker } from './TransformSourcePicker';
@@ -29,7 +29,6 @@ import { DataPreviewModal } from './DataPreviewModal';
 import { ComponentConfigModal } from './ComponentConfigModal';
 import { extractComponentId } from '@/lib/componentId';
 import { API_BASE } from '@/services/api';
-import { installViaCli } from '../lib/installViaCli';
 
 interface HubCard {
   id: string;
@@ -46,8 +45,9 @@ interface HubCard {
 // history for how these were derived. Kept as a flat list here (not
 // re-fetched from the manifest) since it only drives card copy/counts,
 // not functional filtering.
-// Cards that install a component and open its bespoke step straight away, instead of a wizard.
-const RAG_CARD_COMPONENTS: Record<string, string> = { rag: 'context_engineering_pipeline', rag_query: 'rag_pipeline' };
+// Cards that open one component's guided form straight away, instead of a wizard. The form picks its own source and
+// installs the component when it's added, so opening it is instant.
+const FORM_CARDS: Record<string, string> = { rag: 'context_engineering_pipeline', rag_query: 'rag_pipeline', knowledge_graph: 'knowledge_graph_builder' };
 
 const CARDS: HubCard[] = [
   {
@@ -76,8 +76,8 @@ const CARDS: HubCard[] = [
   },
   {
     id: 'rag',
-    label: 'RAG & Vector Search',
-    description: 'Build a governed knowledge base — chunk, classify, embed, and index raw text. Combine as many sources as you want (support tickets, contracts, call transcripts, ...) into one searchable store.',
+    label: 'Build a Knowledge Base',
+    description: 'Make your text searchable by meaning, so AI can answer from it (RAG). Combine as many sources as you want: support tickets, contracts, call transcripts.',
     icon: Search,
     count: 11,
     status: 'ready',
@@ -87,6 +87,14 @@ const CARDS: HubCard[] = [
     label: 'Query a Knowledge Base',
     description: 'Answer questions from a knowledge base you built — pick it, point at the questions, choose a model. The retriever is matched to how the knowledge base was embedded.',
     icon: MessagesSquare,
+    count: 1,
+    status: 'ready',
+  },
+  {
+    id: 'knowledge_graph',
+    label: 'Build a Knowledge Graph',
+    description: 'Find the people, companies and things your text mentions and how they connect. Saves to a file, Neo4j, FalkorDB or Postgres.',
+    icon: Share2,
     count: 1,
     status: 'ready',
   },
@@ -137,7 +145,6 @@ export function AiMlHub() {
   const { currentProject, loadProject } = useProjectStore();
   const [openBuilder, setOpenBuilder] = useState<string | null>(null);
   const [pendingConfig, setPendingConfig] = useState<{ componentType: string; initialAttributes?: Record<string, any>; sourcePath?: string } | null>(null);
-  const [installingRag, setInstallingRag] = useState(false);
 
   // Live component counts for the scoped builders (the static numbers above are only the fallback while the manifest
   // can't be reached), so a card's count tracks the catalog instead of drifting.
@@ -168,34 +175,6 @@ export function AiMlHub() {
   // unpicked.
   const [joinPrefillLeftAssetKey, setJoinPrefillLeftAssetKey] = useState<string | undefined>(undefined);
 
-  // context_engineering_pipeline owns its OWN source picking (an asset in
-  // this project, or query a warehouse directly) -- routing it through
-  // SingleComponentWizard's step 1 would force a CSV/asset pick before
-  // ever reaching that screen, hiding the warehouse path behind a gate
-  // with no way to skip it. Install straight in, no source pre-picked.
-  const handleOpenRag = async (componentId: string) => {
-    if (!currentProject || installingRag) return;
-    setInstallingRag(true);
-    try {
-      const res = await installViaCli(componentId, {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ project_id: currentProject.id, config: {}, template_only: true }),
-      });
-      const body = await res.json().catch(() => ({} as any));
-      if (!res.ok) throw new Error(body.detail || 'Install failed');
-      // The CLI now reports `dagster_community_components.<Class>` (no `.components.<id>.` segment), which
-      // extractComponentId can't map back to an id -- the guided step never matched and the plain modal opened.
-      // The response also carries the short id, which is what the step routing and /templates/configure use.
-      setPendingConfig({ componentType: body.component_id || componentId, initialAttributes: {} });
-    } catch (e) {
-      const msg = e instanceof Error ? e.message : String(e);
-      notify.error(`Failed to open knowledge base builder: ${msg}`);
-    } finally {
-      setInstallingRag(false);
-    }
-  };
-
   if (!currentProject) {
     return (
       <div className="p-8 text-center text-sm text-gray-500">
@@ -221,8 +200,8 @@ export function AiMlHub() {
             return (
               <button
                 key={card.id}
-                onClick={() => !disabled && (RAG_CARD_COMPONENTS[card.id] ? handleOpenRag(RAG_CARD_COMPONENTS[card.id]) : setOpenBuilder(card.id))}
-                disabled={disabled || (!!RAG_CARD_COMPONENTS[card.id] && installingRag)}
+                onClick={() => !disabled && (FORM_CARDS[card.id] ? setPendingConfig({ componentType: FORM_CARDS[card.id] }) : setOpenBuilder(card.id))}
+                disabled={disabled}
                 className={`text-left p-4 rounded-lg border flex items-start gap-3 transition-all ${
                   disabled
                     ? 'bg-gray-100 border-gray-200 opacity-60 cursor-not-allowed'
@@ -230,11 +209,7 @@ export function AiMlHub() {
                 }`}
               >
                 <div className={`w-9 h-9 rounded-md flex items-center justify-center flex-shrink-0 ${disabled ? 'bg-gray-200' : 'bg-violet-50 border border-violet-100'}`}>
-                  {RAG_CARD_COMPONENTS[card.id] && installingRag ? (
-                    <Loader2 className="w-4.5 h-4.5 text-violet-600 animate-spin" />
-                  ) : (
-                    <Icon className={`w-4.5 h-4.5 ${disabled ? 'text-gray-400' : 'text-violet-600'}`} />
-                  )}
+                  <Icon className={`w-4.5 h-4.5 ${disabled ? 'text-gray-400' : 'text-violet-600'}`} />
                 </div>
                 <div className="min-w-0">
                   <div className="flex items-center gap-1.5">
@@ -475,8 +450,11 @@ export function AiMlHub() {
             onDone={() => setPendingConfig(null)}
             onClose={() => setPendingConfig(null)}
           />
-        ) : (extractComponentId(pendingConfig.componentType) === 'rag_pipeline' || /rag_?pipeline/i.test(pendingConfig.componentType)) ? (
+        ) : extractComponentId(pendingConfig.componentType) === 'knowledge_graph_builder' ? (
+          <KnowledgeGraphConfigStep onDone={() => setPendingConfig(null)} onClose={() => setPendingConfig(null)} />
+        ) : extractComponentId(pendingConfig.componentType) === 'rag_pipeline' ? (
           <RagQueryConfigStep
+            onBuildKnowledgeBase={() => setPendingConfig({ componentType: FORM_CARDS.rag })}
             componentType={pendingConfig.componentType}
             initialAttributes={pendingConfig.initialAttributes || {}}
             onDone={() => setPendingConfig(null)}

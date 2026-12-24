@@ -36,7 +36,7 @@ def load_registry(project_dir: Path) -> dict[str, str]:
     if hit and hit[0] == mtime:
         return hit[1]
     try:
-        m = re.search(r"_CLASS_PATHS[^=]*=\s*(\{.*?\n\})", f.read_text(), re.S)
+        m = re.search(r"_CLASS_PATHS[^=]*=\s*(\{.*?\n\})", f.read_text(encoding="utf-8"), re.S)
         data = ast.literal_eval(m.group(1)) if m else {}
         reg = {k: v for k, v in data.items() if isinstance(k, str) and isinstance(v, str)}
     except Exception:
@@ -65,11 +65,17 @@ def resolve_component_type(project_dir: Path, component_id: str, type_str: str) 
     return type_str
 
 
-def package_schema_json(project_dir: Path, component_type: str) -> dict | None:
-    """The `schema.json` a community component ships inside the project's installed dagster_community_components package
-    (`assets/<category>/<id>/schema.json`), or None. In package mode (the default) nothing is vendored into the project,
-    so this is the only place the catalog's labels, enums, destination lists and field rules live."""
-    import json
+def type_for_component_id(project_dir: Path, component_id: str) -> str | None:
+    """`dagster_community_components.<Class>` for a component id, if the project's installed package has it."""
+    classes = [cls for cls, path in load_registry(project_dir).items() if path.split("/")[-2:-1] == [component_id]]
+    if not classes:
+        return None
+    guess = "".join(w.title() for w in component_id.split("_")) + "Component"
+    return PREFIX + next((c for c in classes if c.lower() == guess.lower()), classes[0])
+
+
+def package_schema_path(project_dir: Path, component_type: str) -> Path | None:
+    """The `schema.json` file a community component ships inside the project's installed package, or None."""
     if not isinstance(component_type, str) or not component_type.startswith(PREFIX):
         return None
     registry_file = _registry_file(project_dir)
@@ -77,7 +83,39 @@ def package_schema_json(project_dir: Path, component_type: str) -> dict | None:
     if registry_file is None or not rel:
         return None
     schema_file = registry_file.parent / Path(rel).parent / "schema.json"
+    return schema_file if schema_file.exists() else None
+
+
+def fill_missing_io(project_dir: Path, nodes: list) -> None:
+    """Give saved asset nodes the input/output types their step's schema declares. Projects saved on Windows before the
+    schema could be found there have none, so nothing in them was offered as a table to read from."""
+    seen: dict[str, dict] = {}
+    for node in nodes:
+        data = node.data
+        component_type = data.get("component_type")
+        if not component_type or data.get("io_output_type") or data.get("io_input_type"):
+            continue
+        if component_type not in seen:
+            seen[component_type] = (package_schema_json(project_dir, component_type) or {}).get("x-dagster-io") or {}
+        inputs, outputs = seen[component_type].get("inputs") or {}, seen[component_type].get("outputs") or {}
+        if not inputs and not outputs:
+            continue
+        data.update({
+            "io_input_type": inputs.get("type"), "io_input_required": inputs.get("required", False),
+            "io_expected_columns": inputs.get("expected_columns"), "io_compatible_upstream": inputs.get("compatible_upstream"),
+            "io_output_type": outputs.get("type"), "io_output_columns": outputs.get("columns"),
+        })
+
+
+def package_schema_json(project_dir: Path, component_type: str) -> dict | None:
+    """The `schema.json` a community component ships inside the project's installed dagster_community_components package
+    (`assets/<category>/<id>/schema.json`), or None. In package mode (the default) nothing is vendored into the project,
+    so this is the only place the catalog's labels, enums, destination lists and field rules live."""
+    import json
+    schema_file = package_schema_path(project_dir, component_type)
+    if schema_file is None:
+        return None
     try:
-        return json.loads(schema_file.read_text())
+        return json.loads(schema_file.read_text(encoding="utf-8"))
     except (OSError, ValueError):
         return None
