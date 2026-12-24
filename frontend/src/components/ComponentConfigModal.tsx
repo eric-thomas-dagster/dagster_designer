@@ -1,3 +1,4 @@
+import { displayNameFor } from '@/lib/componentDisplayNames';
 import { useState, useEffect, useRef } from 'react';
 import { usePrepareCheck } from '@/hooks/usePrepareCheck';
 import { X, Save, Download, CheckCircle, XCircle, Loader, Plus, Sparkles, Image as ImageIcon } from 'lucide-react';
@@ -626,11 +627,11 @@ export function ComponentConfigModal({
       <div className="fixed inset-0 bg-black bg-opacity-50 flex items-center justify-center z-50">
         <div className="bg-white rounded-lg shadow-xl w-full max-w-sm p-6 flex flex-col items-center gap-3">
           <Loader className="w-6 h-6 text-blue-600 animate-spin" />
-          <p className="text-sm text-gray-700 text-center">Loading component schema…</p>
+          <p className="text-sm text-gray-700 text-center">Opening the form…</p>
           <p className="text-xs text-gray-400 text-center">
             {stillSettingUp
               ? 'This project is still finishing its initial asset setup -- that happens once per project and can take a little while on a fresh one.'
-              : 'First-time setup for a newly installed component can take a few moments.'}
+              : 'The first time can take a few seconds.'}
           </p>
           <button
             onClick={onClose}
@@ -2503,7 +2504,7 @@ export function ComponentConfigModal({
         {/* Header */}
         <div className="p-4 border-b border-gray-200 flex items-center justify-between gap-3">
           <h2 className="text-lg font-semibold text-gray-900 min-w-0 truncate">
-            {isNew ? 'Add' : 'Edit'} Component: {!isNew && label ? label : componentSchema.name}
+            {isNew ? `Add ${displayNameFor(componentSchema.type) ?? componentSchema.name}` : `Edit ${label || componentSchema.name}`}
           </h2>
           <div className="flex items-center gap-2 flex-shrink-0">
             {!isNew && !isDraftMode && component && onEditWithGenie && AGENTIC_PIPELINE_FAMILY.has(extractComponentId(component.component_type)) && (

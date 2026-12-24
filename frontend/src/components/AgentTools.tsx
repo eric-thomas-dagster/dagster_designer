@@ -21,7 +21,7 @@ export function useAgentTools(project: Project | null) {
   });
 }
 
-const POPULAR = ['github_server', 'tavily_tool_server', 'playwright_mcp_server', 'supabase_mcp_server', 'sentry_mcp_server', 'atlassian_mcp_server', 'web_server', 'program_server'];
+const POPULAR = ['github_server', 'tavily_tool_server', 'notion_sign_in', 'playwright_mcp_server', 'supabase_mcp_server', 'sentry_mcp_server', 'atlassian_mcp_server', 'other_sign_in', 'web_server', 'program_server'];
 
 /** Pick a server to register, then fill in its short form. */
 export function AddAgentTools({ project, offered, onClose, onAdded }: {
@@ -61,7 +61,7 @@ export function AddAgentTools({ project, offered, onClose, onAdded }: {
               </button>
             ))}
           </div>
-          {shown.length === 0 && <p className="mt-3 text-sm text-gray-500">Nothing matches that. Any other MCP server can be added by its web address or command.</p>}
+          {shown.length === 0 && <p className="mt-3 text-sm text-gray-500">Nothing matches that. Anything else with an MCP server can be added by its web address, sign-in page or command.</p>}
         </div>
       </div>
     </div>
@@ -137,7 +137,10 @@ export function AgentToolsSection({ project, onEdit }: { project: Project; onEdi
           <Plus className="h-3.5 w-3.5" /> Add tools
         </button>
       </div>
-      <p className="mt-1 text-xs text-gray-500">MCP servers. Set one up once, then tick it in any agent that may use it.</p>
+      <p className="mt-1 text-sm text-gray-600">An agent is a step where AI works out what to do. Tools let it do more than read your data, such as search the web or look at your GitHub issues.</p>
+      {data?.servers.length === 0 && (
+        <p className="mt-3 rounded-lg border border-dashed border-gray-300 p-4 text-sm text-gray-500">No tools in this project yet. Add one here, then open an agent and tick it under "What can it look things up in, or use?". You only need these if you use agents.</p>
+      )}
       {isError && <p className="mt-3 text-sm text-gray-600">These couldn't be loaded. <button type="button" onClick={() => refetch()} className="text-primary underline">Try again</button></p>}
       {!!data?.servers.length && (
         <ul className="mt-3 divide-y divide-gray-100 rounded-lg border border-gray-200 bg-white">
@@ -147,7 +150,7 @@ export function AgentToolsSection({ project, onEdit }: { project: Project; onEdi
                 <Wrench className="h-4 w-4 shrink-0 text-primary" />
                 <div className="min-w-0 flex-1">
                   <div className="truncate text-sm text-gray-900">{s.service} <span className="text-gray-500">{s.name}</span></div>
-                  <div className="text-xs text-gray-600">{s.used_by.length ? `Used by ${s.used_by.join(', ')}` : 'Not used by any agent yet'}</div>
+                  <div className="text-xs text-gray-600">{s.used_by.length ? `Used by ${s.used_by.join(', ')}` : 'No agent uses it yet. Open an agent and tick it to use it.'}</div>
                 </div>
                 <button type="button" onClick={() => setOpen(open === s.step ? null : s.step)} aria-expanded={open === s.step} className="rounded-md border border-gray-300 px-2.5 py-1 text-xs text-gray-700 hover:bg-gray-50">
                   What it can do

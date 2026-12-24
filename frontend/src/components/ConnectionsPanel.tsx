@@ -8,16 +8,18 @@ import type { ComponentInstance } from '@/types';
 import { AgentToolsSection } from './AgentTools';
 import { ConnectionForm } from './ConnectionForm';
 import { ConnectionTypePicker } from './ConnectionTypePicker';
+import { StepsForConnection } from './StepsForConnection';
 import { confirmDialog, notify } from './Notifications';
 
 const words = (e: any, fallback: string) => e?.response?.data?.detail || e?.message || fallback;
 
 /** One saved account or database: whether its keys are filled in, whether it works, and who uses it. */
-function ConnectionCard({ projectId, connection, onEdit, onChanged }: {
+function ConnectionCard({ projectId, connection, onEdit, onChanged, onUse }: {
   projectId: string;
   connection: Connection;
   onEdit: () => void;
   onChanged: () => void;
+  onUse?: () => void;
 }) {
   const [values, setValues] = useState<Record<string, string>>({});
   const [busy, setBusy] = useState<'test' | 'remove' | string | null>(null);
@@ -74,6 +76,9 @@ function ConnectionCard({ projectId, connection, onEdit, onChanged }: {
           </p>
         </div>
         <div className="flex shrink-0 items-center gap-1">
+          {onUse && (
+            <button type="button" onClick={onUse} className="rounded-md border border-gray-300 px-2.5 py-1 text-xs text-gray-700 hover:bg-gray-50">Use in a step</button>
+          )}
           {connection.can_test && missing.length === 0 && (
             <button type="button" onClick={test} disabled={!!busy} className="rounded-md border border-gray-300 px-2.5 py-1 text-xs text-gray-700 hover:bg-gray-50 disabled:opacity-50">
               {busy === 'test' ? 'Testing…' : 'Test'}
@@ -119,13 +124,16 @@ function ConnectionCard({ projectId, connection, onEdit, onChanged }: {
 }
 
 /** Connections: set an account or database up once, then pick it in any step that needs it. */
-export function ConnectionsPanel({ onEdit }: {
+export function ConnectionsPanel({ onEdit, onAddStep }: {
   /** Open the general settings form, for a connection written by hand. */
   onEdit: (component: ComponentInstance) => void;
+  /** Open the form of a new step, with the connection filled in. */
+  onAddStep?: (componentType: string, category: string, attributes: Record<string, unknown>) => void;
 }) {
   const { currentProject, loadProject } = useProjectStore();
   const queryClient = useQueryClient();
   const [open, setOpen] = useState<{ componentId: string; title: string; step?: string; service?: string } | null>(null);
+  const [using, setUsing] = useState<Connection | null>(null);
   const [copying, setCopying] = useState<string | null>(null);
   const projectId = currentProject?.id ?? '';
   const version = currentProject?.updated_at;
@@ -178,6 +186,7 @@ export function ConnectionsPanel({ onEdit }: {
                   projectId={projectId}
                   connection={c}
                   onChanged={() => refetch()}
+                  onUse={onAddStep && (() => setUsing(c))}
                   onEdit={() => {
                     if (c.catalog_id) return setOpen({ componentId: c.catalog_id, title: `${c.service} connection`, step: c.step });
                     const found = currentProject.components.find((x) => x.id === c.step); if (found) onEdit(found);
@@ -219,6 +228,9 @@ export function ConnectionsPanel({ onEdit }: {
 
         <AgentToolsSection project={currentProject} onEdit={onEdit} />
       </div>
+      {using && onAddStep && (
+        <StepsForConnection projectId={projectId} connection={using} onClose={() => setUsing(null)} onPicked={(...step) => { setUsing(null); onAddStep(...step); }} />
+      )}
       {open && (
         <ConnectionForm
           projectId={projectId}

@@ -8,6 +8,7 @@ import { GraphEditor } from './components/GraphEditor';
 import { Library } from './components/Library';
 import { ComponentPalette } from './components/ComponentPalette';
 import { ProjectComponentsList } from './components/ProjectComponentsList';
+import { useDeletedProject } from './hooks/useDeletedProject';
 import type { IngestionPrefill } from './lib/ingestionWizardFlow';
 import { isReplicationType } from './lib/replicationWizardFlow';
 import { ClassifierConfigStep, CLASSIFIER_TYPE_CONFIG } from './components/ClassifierConfigStep';
@@ -426,7 +427,12 @@ function App() {
   const [pendingJoinLeftAssetKey, setPendingJoinLeftAssetKey] = useState<string | null>(null);
   const [reviewJudgmentsTarget, setReviewJudgmentsTarget] = useState<ComponentInstance | null>(null);
   const [reviewKnowledgeBaseTarget, setReviewKnowledgeBaseTarget] = useState<ComponentInstance | null>(null);
-  const [addingComponentType, setAddingComponentType] = useState<string | null>(null);
+  const [addingComponentType, setAddingComponentTypeRaw] = useState<string | null>(null);
+  const [addingAttributes, setAddingAttributes] = useState<Record<string, any> | undefined>();
+  const setAddingComponentType = (type: string | null, attributes?: Record<string, any>) => {
+    setAddingAttributes(type ? attributes : undefined);
+    setAddingComponentTypeRaw(type);
+  };
   // A source just picked in "Add data": opens the guided ingestion wizard (which can hand off to the full form).
   const [ingestionWizardType, setIngestionWizardTypeRaw] = useState<string | null>(null);
   // Starting values from describe-to-fill, carried to the wizard that opens next.
@@ -714,6 +720,7 @@ function App() {
   const overlayLabel = (currentProject ? loadingCloudLabel : null) ?? sandboxLoadingLabel;
   const overlayTitle = loadingCloudLabel ? 'One moment' : 'Setting up Dagster+ sandbox';
   const queryClient = useQueryClient();
+  useDeletedProject();
 
   // Clear the selection whenever the currently-selected node vanishes from
   // the graph (typical after Delete Component Instance + project reload).
@@ -2496,7 +2503,8 @@ function App() {
           {/* Resources Tab Content */}
           <Tabs.Content value="resources" className="flex-1 overflow-hidden">
             <div className="h-full">
-              <ResourcesManager key={currentProject.id} onOpenFile={handleOpenFile} onComponentInstalled={handleAddComponentType} onEditComponent={setEditingComponent} />
+              <ResourcesManager key={currentProject.id} onOpenFile={handleOpenFile} onComponentInstalled={handleAddComponentType} onEditComponent={setEditingComponent}
+                onAddStep={(type, category, attributes) => (category === 'ingestion' ? setIngestionWizardType(type, { attributes }) : setAddingComponentType(type, attributes))} />
             </div>
           </Tabs.Content>
         </Tabs.Root>
@@ -2688,6 +2696,7 @@ function App() {
           key={`${editingComponent?.id ?? 'new'}:${editingFormVersion}`}
           component={editingComponent}
           componentType={addingComponentType || undefined}
+          initialAttributes={addingAttributes}
           onSave={handleSaveComponent}
           onClose={() => {
             setEditingComponent(null);
@@ -2719,8 +2728,9 @@ function App() {
               setIngestionWizardType(null);
             }}
             onUseFullForm={(type) => {
+              const kept = ingestionPrefill?.attributes;
               setIngestionWizardType(null);
-              setAddingComponentType(type);
+              setAddingComponentType(type, kept);
             }}
           />
         );
