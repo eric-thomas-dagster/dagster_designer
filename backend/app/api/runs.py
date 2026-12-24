@@ -17,6 +17,7 @@ from __future__ import annotations
 
 import asyncio
 import json
+import re
 from pathlib import Path
 from typing import Any
 
@@ -1380,6 +1381,28 @@ async def reexecute_run(project_id: str, run_id: str, request: ReexecuteRequest)
     raise HTTPException(status_code=502, detail=f"Unexpected response: {tn}")
 
 
+def _end_process(pid: int, run_started: float) -> bool:
+    """End a run's process and the ones it started. Only if that number still belongs to the Dagster process the run named: the
+    system gives numbers out again, and a later program can have it now."""
+    import psutil
+    try:
+        proc = psutil.Process(pid)
+        # `dg launch`, or `python -m dagster ...`
+        is_dagster = any(re.split(r"[\\/]", a)[-1].lower().removesuffix(".exe") in ("dg", "dagster") for a in proc.cmdline())
+        if proc.create_time() > run_started or not is_dagster:
+            return False
+        family = [*proc.children(recursive=True), proc]
+        for p in reversed(family):  # the parent first, so it can't start another step
+            try:
+                p.kill()
+            except psutil.NoSuchProcess:
+                pass
+        psutil.wait_procs(family, timeout=5)
+        return not proc.is_running()
+    except (psutil.NoSuchProcess, psutil.AccessDenied):
+        return False
+
+
 @router.post("/{project_id}/runs/{run_id}/terminate", response_model=RunActionResponse)
 async def terminate_run(project_id: str, run_id: str):
     """Terminate an in-flight run. Best-effort -- Dagster may take a
@@ -1399,6 +1422,9 @@ async def terminate_run(project_id: str, run_id: str):
         data = await _query_local(project, "terminate", {"run_id": run_id})
         if data.get("success"):
             return RunActionResponse(success=True, status=data.get("status"), detail="Termination requested.")
+        if data.get("pid") and data.get("started_at") and await asyncio.to_thread(_end_process, data["pid"], data["started_at"]):
+            data = await _query_local(project, "mark_canceled", {"run_id": run_id})
+            return RunActionResponse(success=True, status=data.get("status"), detail="The run was stopped.")
         raise HTTPException(status_code=400, detail=data.get("message") or "Termination failed")
 
     # ---- Cloud path (Dagster+) ---------------------------------------

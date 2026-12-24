@@ -15,10 +15,11 @@ import os
 import re
 import time
 import uuid
+from datetime import datetime
 from pathlib import Path
 from typing import Any, Awaitable
 
-from . import connections, project_watcher, sample_data
+from . import automations, connections, disk_sync, project_history, project_watcher, sample_data, test_run
 from .mcp_protocol import McpServer, Tool, ToolError
 from .project_service import project_service
 
@@ -44,9 +45,11 @@ in by the user on Designer's Connections page. Then test_connection says whether
 channel, table or column to use.
 4. add_steps with all the steps in one call. They are checked together. If anything is wrong nothing is added and you are \
 told why: fix it and call add_steps again.
-5. run_project, then preview_data to look at the result. If a run fails, read the error, fix the step with update_step, and \
-run again. A step that needs an account the user hasn't connected can't run yet: use its demo_mode or dry_run setting if it \
-has one, or make_test_data in place of the source, and run the rest.
+5. test_project first: it tries every step on sample rows without sending, saving or signing in to anything, so it works before \
+any account is connected. Fix what fails with update_step and test again. Then run_project does the real thing: run it only if \
+nothing in the project sends or writes to an outside service, or the user asked for a real run. preview_data shows the result.
+   A schedule starts switched off. turn_schedule switches it on, only when the user asked for it to run by itself.
+   If a change turns out wrong, undo_change puts the project back.
 6. Report in plain words: what was built, what you ran and what came out, the defaults you picked, and what the user still \
 has to fill in. Most users aren't data engineers.
 
@@ -59,6 +62,19 @@ asked for that. The user sees your changes on Designer's canvas as you make them
 # --- Jobs that may take a while -------------------------------------------------------------------------------------------
 
 _jobs: dict[str, dict[str, Any]] = {}
+
+
+async def _kept(project, what: str, work: Awaitable[Any]) -> Any:
+    """Do something to a project's steps, with a copy from before kept for undo_change."""
+    folder = project_service._get_project_dir(project)
+    change = await asyncio.to_thread(project_history.begin, project.id, folder, what)
+    worked = False
+    try:
+        result = await work
+        worked = True
+        return result
+    finally:
+        await asyncio.to_thread(project_history.finish, project.id, folder, change, worked)
 
 
 def _start(what: str, project_id: str | None, work: Awaitable[Any]) -> str:
@@ -498,6 +514,15 @@ async def _unreleased(project) -> set[str]:
     return set(status.get("unreleased") or [])
 
 
+def _empty_keys(project, steps: list[dict[str, Any]]) -> list[str]:
+    """Some steps read a key while the project loads, and then the error doesn't say that it is empty."""
+    from .warehouse_recipe_service import read_env_file
+    saved = read_env_file(project_service._get_project_dir(project))
+    empty = sorted(n for n in set().union(*(env_names(s.get("settings") or {}) for s in steps)) if not (saved.get(n) or os.environ.get(n)))
+    return [f"These keys are still empty, which may be the reason: {', '.join(empty)}. If so, leave out the step that needs one until the user has "
+            "filled it in on Designer's Connections page (add the connection on its own first), and use make_test_data in its place."] if empty else []
+
+
 async def add_steps(project: str, steps: list[dict[str, Any]]) -> Any:
     from ..api.templates_registry import BatchInstallItem, BatchInstallRequest, install_components_batch
     target = _project(project)
@@ -539,7 +564,7 @@ async def add_steps(project: str, steps: list[dict[str, Any]]) -> Any:
             here.setdefault(key, _class(entry.get("component_type")))
             if entry.get("id") == "service_login_resource" and settings.get("service"):
                 services.setdefault(key, str(settings["service"]))
-        chosen.append((i, name, schema, settings, shared))
+        chosen.append((i, name, schema, settings, shared or entry.get("category") == "io_manager"))  # its resource_key is its own name
         items.append(BatchInstallItem(component_id=step["component_id"], instance_name=name, attributes=settings))
     not_found = []
     for i, name, schema, settings, shared in chosen:  # after the loop: a step may come before the connection it uses
@@ -554,7 +579,7 @@ async def add_steps(project: str, steps: list[dict[str, Any]]) -> Any:
         if not r.get("ok") or r.get("valid") is False:
             why = r.get("validation_error") or r.get("error") or "unknown reason"
             raise ToolError("Nothing was added: with these steps the project stops loading, so they were taken out again. "
-                            "Fix this and call add_steps again:\n" + "\n".join([*not_found, _tail(why)]))
+                            "Fix this and call add_steps again:\n" + "\n".join([*not_found, *_empty_keys(target, steps), _tail(why)]))
         now = project_service.get_project(target.id) or target
         added = {x["instance_name"] for x in r["results"] if x.get("ok")}
         warnings = [*(r.get("warnings") or []), *not_found]
@@ -568,7 +593,7 @@ async def add_steps(project: str, steps: list[dict[str, Any]]) -> Any:
                "assets": _assets(now), "warnings": warnings, "environment_variables": _secrets(now)}
         return {k: v for k, v in out.items() if v}
 
-    return await _wait(_start(f"Adding {len(items)} step(s)", target.id, work()))
+    return await _wait(_start(f"Adding {len(items)} step(s)", target.id, _kept(target, "Added " + ", ".join(i.instance_name for i in items), work())))
 
 
 def _step(project, step: str):
@@ -605,7 +630,7 @@ async def update_step(project: str, step: str, settings: dict[str, Any]) -> Any:
                "ignored": r.get("dropped_attributes"), "warnings": not_found + await _reads_nothing(now, {found.id})}
         return {k: v for k, v in out.items() if v}
 
-    return await _wait(_start(f"Changing {found.id}", target.id, work()))
+    return await _wait(_start(f"Changing {found.id}", target.id, _kept(target, f"Changed {found.id}: " + ", ".join(settings), work())))
 
 
 async def remove_step(project: str, step: str) -> Any:
@@ -619,7 +644,56 @@ async def remove_step(project: str, step: str) -> Any:
         out = {"removed": found.id, "assets": _assets(now), "warnings": await _reads_nothing(now, {c.id for c in now.components})}
         return {k: v for k, v in out.items() if v or k == "removed"}
 
-    return await _wait(_start(f"Removing {found.id}", target.id, work()))
+    return await _wait(_start(f"Removing {found.id}", target.id, _kept(target, f"Removed {found.id}", work())))
+
+
+async def list_changes(project: str, change_id: str | None = None) -> Any:
+    target = _project(project)
+    if change_id is None:
+        found = project_history.changes(target.id)
+        return {"changes": [{"change_id": c["change_id"], "what": c["what"], "when": _when(datetime.fromisoformat(c["when"]).timestamp())} for c in found],
+                "note": "Newest first. Only changes made through this connection are listed; ones made in Designer itself aren't."}
+    try:
+        different = await asyncio.to_thread(project_history.differences, target.id, project_service._get_project_dir(target), change_id)
+    except LookupError as e:
+        raise ToolError(f"{e} Call list_changes without change_id to see them.") from e
+    return {"since_just_before_it": without_secrets(different) or "Nothing is different"}
+
+
+async def undo_change(project: str, change_id: str | None = None, include_other_changes: bool = False) -> Any:
+    from ..api.projects import refresh_project_assets
+    from .asset_introspection_service import invalidate_project_caches
+    target = _project(project)
+    folder = project_service._get_project_dir(target)
+    found = project_history.changes(target.id)
+    if not found:
+        raise ToolError("There is nothing to undo: no change was made to this project through this connection.")
+    chosen = next((c for c in found if c["change_id"] == change_id), None) if change_id else found[0]
+    if chosen is None:
+        raise ToolError(f"There is no change '{change_id}'. Call list_changes to see them.")
+    cid = chosen["change_id"]
+    if not include_other_changes and await asyncio.to_thread(project_history.changed_elsewhere, target.id, folder, cid):
+        raise ToolError("Nothing was undone: the project was also changed in Designer since then, and going back would lose that too. "
+                        "Show the user what list_changes says for this change_id, and pass include_other_changes: true if they agree.")
+    undone = [c["what"] for c in found if c["change_id"] >= cid]
+
+    async def work():
+        different = await asyncio.to_thread(project_history.differences, target.id, folder, cid)
+        await asyncio.to_thread(project_history.restore, target.id, folder, cid)
+        invalidate_project_caches(target.id)
+        paths = [{"path": f"src/x/defs/{s}/defs.yaml", "kind": "deleted"} for s in different.get("steps_added", [])]
+        paths += [{"path": f"src/x/defs/{s}/defs.yaml", "kind": "modified"} for s in [*different.get("steps_removed", []), *different.get("steps_changed", {})]]
+        now, _ = disk_sync.sync_components(project_service, target.id, paths)
+        out = {"undone": undone, "steps": [c.id for c in now.components], "next": "undo_change again puts this back."}
+        try:
+            await refresh_project_assets(now)
+        except RuntimeError as e:
+            out["warning"] = "The project was put back, but it doesn't load as it was then: " + _tail(e, 2000)
+        out["assets"] = _assets(project_service.get_project(target.id) or now)
+        return out
+
+    label = "Went back to before: " + undone[-1] if len(undone) > 1 else "Undid: " + undone[0]
+    return await _wait(_start("Undoing", target.id, _kept(target, label, work())))
 
 
 async def check_project(project: str) -> Any:
@@ -647,31 +721,200 @@ def _tail(text: Any, limit: int = _MAX_ERROR_CHARS) -> str:
     return text if len(text) <= limit else "…" + text[-limit:]
 
 
-async def run_project(project: str, assets: list[str] | None = None) -> Any:
-    from ..api.projects import MaterializeRequest, materialize_assets
-    target = _project(project)
-    known = {a["asset"] for a in _assets(target)}
-    if not known:
-        raise ToolError("There is nothing to run yet. Add steps first.")
-    # A step's name is as good as its asset's.
+def _named(every: list[dict[str, Any]], names: list[str] | None) -> list[str]:
+    """Assets by name. A step's name is as good as its asset's."""
+    known = {a["asset"] for a in every}
     by_step: dict[str, list[str]] = {}
-    for a in _assets(target):
+    for a in every:
         by_step.setdefault(a.get("step") or a["asset"], []).append(a["asset"])
-    keys = [k for a in assets or [] for k in ([a] if a in known else by_step.get(a, [a]))]
+    keys = [k for n in names or [] for k in ([n] if n in known else by_step.get(n, [n]))]
     unknown = [k for k in keys if k not in known]
     if unknown:
         raise ToolError(f"There is no asset called {', '.join(unknown)}. Assets: {', '.join(sorted(known))}.")
+    return keys
+
+
+async def run_project(project: str, assets: list[str] | None = None) -> Any:
+    from ..api.projects import MaterializeRequest, materialize_assets
+    target = _project(project)
+    every = _assets(target)
+    if not every:
+        raise ToolError("There is nothing to run yet. Add steps first.")
+    known = {a["asset"] for a in every}
+    keys = _named(every, assets)
 
     async def work():
         r = await materialize_assets(target.id, MaterializeRequest(asset_keys=keys or None))
         if r.success:
             return {"ok": True, "message": r.message, "ran": keys or sorted(known), "next": "Use preview_data to look at the result."}
+        if await _was_stopped(target.id):
+            return {"ok": False, "message": "The run was stopped before it finished."}
         empty = [s["name"] for s in _secrets(target) if not s["filled_in"]]
         out = {"ok": False, "message": r.message, "error": await _last_failure(target.id) or run_error(f"{r.stdout}\n{r.stderr}"),
                "empty_environment_variables": empty}
         return {k: v for k, v in out.items() if v or k == "ok"}
 
     return await _wait(_start("Running " + (", ".join(keys) or "everything"), target.id, work()))
+
+
+def _with_everything_before(assets: list[dict[str, Any]], keys: list[str]) -> set[str]:
+    reads = {a["asset"]: a.get("reads_from", []) for a in assets}
+    out, todo = set(), list(keys)
+    while todo:
+        key = todo.pop()
+        if key not in out:
+            out.add(key)
+            todo += reads.get(key, [])
+    return out
+
+
+def _sample(asset: str, given: Any) -> Any:
+    if isinstance(given, dict) and "columns" in given:
+        try:
+            return sample_data.make_rows(given["columns"], int(given.get("rows") or 20))
+        except (ValueError, TypeError) as e:
+            raise ToolError(f"The sample for {asset} can't be made: {e}.") from e
+    return given
+
+
+async def test_project(project: str, assets: list[str] | None = None, samples: dict[str, Any] | None = None) -> Any:
+    from .warehouse_recipe_service import read_env_file
+    target = _project(project)
+    every = _assets(target)
+    if not every:
+        raise ToolError("There is nothing to test yet. Add steps first.")
+    known = {a["asset"]: a for a in every}
+    keys = _named(every, assets)
+    only = _with_everything_before(every, keys) if keys else set(known)
+    given = {_named(every, [k])[0]: _sample(k, v) for k, v in (samples or {}).items()}
+
+    steps = {c.id: c for c in target.components}
+    by_class = {(c.get("component_type") or "").split(".")[-1]: cid for cid, c in (await _catalog()).items()}
+    reasons: dict[str, str | None] = {}
+    for step in {known[k].get("step") for k in only if k in known and not known[k].get("note")}:
+        c = steps.get(step)
+        if c is None:
+            reasons[step] = None  # the project's own code: it runs, behind the guard
+            continue
+        cid = by_class.get(c.component_type.split(".")[-1])
+        entry, schema = await _component(cid) if cid else (None, None)
+        reasons[step] = test_run.held_back(entry, schema or None, c.attributes or {})
+    instead = {k: "nothing in this project makes it" if known[k].get("note") else reasons[known[k].get("step")]
+               for k in only if known[k].get("note") or reasons[known[k].get("step")]}
+    instead.update({k: "you gave rows for it" for k in given if k in only})
+    readers = {k: sorted(a["asset"] for a in every if a["asset"] in only and a["asset"] not in instead and k in a.get("reads_from", [])) for k in instead}
+    rows = {k: v for k, v in given.items() if k in only}
+    saved = []
+    for k in instead:
+        if k not in rows and readers[k] and (copy := await asyncio.to_thread(test_run.saved_rows, target.id, k)):
+            rows[k] = copy
+            saved.append(k)
+
+    def ask(missing: dict[str, list[str]]) -> dict[str, Any]:
+        return {"ok": None, "message": "Nothing was tested yet: some steps stand for something outside, and the steps after them need rows to work on.",
+                "needs_samples": [{"asset": k, "why": instead.get(k), "step_settings": without_secrets(steps[known[k]["step"]].attributes)
+                                   if known[k].get("step") in steps else None, "read_by": v} for k, v in sorted(missing.items())],
+                "next": "Call test_project again with samples: for each of these, the columns that service really returns, as in make_test_data "
+                        "(or a short list of rows, or plain text for a step that returns text). Include the unusual cases the later steps should cope with."}
+
+    missing = {k: readers[k] for k in instead if readers[k] and k not in rows}
+    if missing:
+        return ask(missing)
+    if set(instead) >= only:
+        return {"ok": None, "message": "There is nothing to test: every step here works with something outside this project.", "held_back": instead}
+
+    folder = project_service._get_project_dir(target)
+    variables = {k: v for k, v in read_env_file(folder).items() if v}
+    hide = sorted(set().union(*(env_names(c.attributes) for c in target.components if reasons.get(c.id))))
+    plan = {"run": sorted(only - set(instead)), "only": sorted(only), "samples": rows, "hide_variables": hide,
+            "empty_variables": [s["name"] for s in _secrets(target) if not s["filled_in"]]}
+
+    async def work():
+        from .asset_introspection_service import get_project_defs_lock
+        async with get_project_defs_lock(target.id):
+            r = await test_run.run(str(project_service._get_project_python_path(target)), folder,
+                                   project_service.get_project_root_module(target), variables, plan)
+        if r.get("error"):
+            raise ToolError(r["error"] + ("\n" + run_error(r["log"]) if r.get("log") else ""))
+        done = r["assets"]
+        tried = {k: v for k, v in done.items() if v["result"] == "failed" and test_run.BLOCKED in v.get("error", "")}
+        out: dict[str, Any] = {"ok": r["ok"], "partition": r.get("partition"), "assets": {}, "checks": r["checks"]}
+        for k, v in done.items():
+            if v["result"] == "stand-in":
+                v = {**v, "result": "saved rows from its last run" if k in saved else "your sample rows" if k in given else "held back", "why": instead.get(k)}
+                if v["result"] == "held back":
+                    incoming = {u: done[u]["rows"] for u in known.get(k, {}).get("reads_from", []) if "rows" in done.get(u, {})}
+                    if incoming:
+                        v["would_have_received_rows"] = incoming
+            elif k in tried:
+                v = {"result": "held back", "why": v["error"].splitlines()[0]}
+            out["assets"][k] = {a: b for a, b in v.items() if b not in (None, "")}
+        problems = [{"check": c["check"], "error": c["error"]} for c in r["check_errors"] if test_run.BLOCKED not in c["error"]]
+        real = [k for k, v in done.items() if v["result"] == "failed" and k not in tried]
+        if real or problems:
+            out["ok"] = False
+        elif any(not c["passed"] for c in r["checks"]):
+            out["ok"], out["message"] = False, "Everything ran, but a check didn't pass."
+        elif tried:
+            after = [k for k, v in done.items() if v["result"] == "not reached"]
+            out["ok"] = None if after else True
+            if after:
+                out["next"] = f"{', '.join(tried)} tried to reach something outside, so the steps after it weren't reached. Give rows for it in samples and test again."
+        if problems:
+            out["check_errors"] = problems
+        out["note"] = "Steps that send, save or read elsewhere didn't run, and the others had no network, keys or real storage. Results aren't kept: preview_data shows real runs only."
+        return {k: v for k, v in out.items() if v not in (None, [], "") or k == "ok"}
+
+    return await _wait(_start("Testing " + (", ".join(keys) or "the project"), None, work()))
+
+
+async def stop_run(project: str, run_id: str) -> Any:
+    from ..api import runs as api
+    target = _project(project)
+    r = await api.terminate_run(target.id, run_id)
+    return {"run_id": run_id, "status": r.status, "message": r.detail}
+
+
+def _shown(a: dict[str, Any]) -> dict[str, Any]:
+    out = {k: v for k, v in a.items() if not k.startswith("_") and v is not None}
+    if "next" in out:
+        out["next"] = f"{_when(out['next'])} (this computer's time)"
+    if not a["on"]:
+        out.pop("next", None)
+    return out
+
+
+_ONLY_WHILE_OPEN = "On this computer they only go off while Dagster is running here. For round the clock, deploy the project to Dagster+."
+
+
+async def list_schedules(project: str) -> Any:
+    target = _project(project)
+
+    async def work():
+        try:
+            found = await automations.found(target)
+        except automations.Unavailable as e:
+            raise ToolError(str(e)) from e
+        return {"schedules": [_shown(a) for a in found], "note": _ONLY_WHILE_OPEN if found else "This project has no schedules or sensors."}
+
+    return await _wait(_start("Looking at schedules", None, work()))
+
+
+async def turn_schedule(project: str, name: str, on: bool) -> Any:
+    target = _project(project)
+
+    async def work():
+        try:
+            found = await automations.found(target)
+            one = next((a for a in found if a["name"] == name), None)
+            if one is None:
+                raise ToolError(f"There is no schedule or sensor called '{name}'. There are: {', '.join(a['name'] for a in found) or 'none'}.")
+            now = one["on"] if one["on"] == on else await automations.turn(target, one, on)
+        except automations.Unavailable as e:
+            raise ToolError(str(e)) from e
+        return {**_shown({**one, "on": now}), **({"note": _ONLY_WHILE_OPEN} if now else {})}
+
+    return await _wait(_start(f"Turning {name} {'on' if on else 'off'}", None, work()))
 
 
 def run_error(log: str) -> str:
@@ -685,6 +928,15 @@ async def _problems(project_id: str, run_id: str) -> list[dict[str, Any]]:
     logs = await api.get_run_logs(project_id, run_id, None, 1000)
     bad = [e for e in logs.events if (e.level or "") in ("ERROR", "CRITICAL", "WARNING") or e.outcome or "Failure" in e.type_name]
     return [{"step": e.step_key, "message": _tail(e.message, 2000)} for e in bad[-15:]]
+
+
+async def _was_stopped(project_id: str) -> bool:
+    from ..api import runs as api
+    try:
+        last = (await api.query_runs(project_id, api.RunsQueryParams(limit=1))).runs
+        return bool(last) and last[0].status == "CANCELED" and time.time() - (last[0].end_time or 0) < 60
+    except Exception:  # noqa: BLE001 -- then it is reported as a failure, with its output
+        return False
 
 
 async def _last_failure(project_id: str) -> list[dict[str, Any]] | None:
@@ -909,7 +1161,7 @@ async def copy_connection(project: str, connection: str, from_project: str) -> A
         await api.copy_connection(target.id, api.CopyRequest(from_project=source.id, step=step))
         return {"copied": key, "next": f"Point steps at it with resource_key '{key}'. Its keys came along."}
 
-    return await _wait(_start(f"Copying {key}", target.id, work()))
+    return await _wait(_start(f"Copying {key}", target.id, _kept(target, f"Copied the connection {key}", work())))
 
 
 async def look_up_values(project: str, what: str, connection: str | None = None, inside: str | None = None, search: str | None = None) -> Any:
@@ -1054,12 +1306,34 @@ TOOLS = [
          {"project": _PROJECT, "step": _STEP}, ("project", "step"), destructive=True),
     Tool("check_project", "Check a project", "Whether the whole project loads, and what is wrong if not. add_steps and update_step already do "
          "this.", check_project, {"project": _PROJECT}, ("project",), read_only=True),
+    Tool("list_changes", "List changes", "What was changed in a project through this connection, newest first. With change_id: what is different now "
+         "from just before that change.", list_changes,
+         {"project": _PROJECT, "change_id": {"type": "string", "description": "From this tool's list"}}, ("project",), read_only=True),
+    Tool("undo_change", "Undo a change", "Put a project's steps back as they were just before a change, which also undoes the ones after it. "
+         "Can itself be undone. Data and keys aren't touched.", undo_change,
+         {"project": _PROJECT, "change_id": {"type": "string", "description": "From list_changes. Leave out for the latest"},
+          "include_other_changes": {"type": "boolean", "description": "Also lose what was changed in Designer since. Only if the user agreed"}},
+         ("project",), destructive=True),
+    Tool("test_project", "Test safely", "Try a project on sample rows. Steps that only work on rows really run; steps that read from, write to or "
+         "message something outside get your sample rows, or their saved ones, instead. The others have no network, keys or real storage. If rows are needed "
+         "you are told for which steps.", test_project,
+         {"project": _PROJECT, "assets": {"type": "array", "items": {"type": "string"}, "description": "Test only these and what comes before them"},
+          "samples": {"type": "object", "description": "By asset name: {\"columns\": [...], \"rows\": 20} with columns as in make_test_data, or a list of "
+                      "rows, or text. Rows given here are used even for a step that could run"}}, ("project",), read_only=True),
     Tool("run_project", "Run", "Run the whole project, or just some assets and anything they need that has never run. This does the real thing: "
          "steps that write to a database or send messages will do so.", run_project,
          {"project": _PROJECT, "assets": {"type": "array", "items": {"type": "string"}, "description": "Leave out to run everything"}},
          ("project",), destructive=True),
     Tool("list_runs", "Look at runs", "The last 10 runs, or one run with what went wrong in it.", list_runs,
          {"project": _PROJECT, "run_id": {"type": "string", "description": "Show this run in detail"}}, ("project",), read_only=True),
+    Tool("stop_run", "Stop a run", "Stop a run that is still going.", stop_run,
+         {"project": _PROJECT, "run_id": {"type": "string", "description": "From list_runs"}}, ("project", "run_id"), destructive=True),
+    Tool("list_schedules", "List schedules", "The project's schedules and sensors, whether each is on, and when it next goes off. Starts Dagster on "
+         "this computer if it isn't running, so it can take a minute.", list_schedules, {"project": _PROJECT}, ("project",), read_only=True),
+    Tool("turn_schedule", "Turn a schedule on or off", "Switch a schedule or sensor on or off on this computer. On means the project runs by itself "
+         "and does the real thing, so only when the user asked for that.", turn_schedule,
+         {"project": _PROJECT, "name": {"type": "string", "description": "From list_schedules"}, "on": {"type": "boolean"}},
+         ("project", "name", "on"), destructive=True),
     Tool("preview_data", "Preview data", "The columns, row count and first rows of an asset.", preview_data,
          {"project": _PROJECT, "asset": {"type": "string", "description": "The asset's name"},
           "rows": {"type": "integer", "description": "How many rows to show (default 10, at most 100)"}}, ("project", "asset"), read_only=True),
@@ -1119,4 +1393,4 @@ TOOLS = [
          {"job_id": {"type": "string"}}, ("job_id",), read_only=True),
 ]
 
-server = McpServer("dagster-designer", "Dagster Designer", "1.0.0", INSTRUCTIONS, TOOLS)
+server = McpServer("dagster-designer", "Dagster Designer", "1.1.0", INSTRUCTIONS, TOOLS)
