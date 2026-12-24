@@ -101,6 +101,8 @@ async def _install_dependencies_and_generate_assets(project: Project):
         from ..services import spare_env
         project_dir = project_service._get_project_dir(project)
         await asyncio.to_thread(spare_env.precompile, project_dir)
+        # Whoever made this project is adding their first steps now; filling the spare would compete with that.
+        await asyncio.sleep(spare_env.WAIT_BEFORE_FILLING)
         await asyncio.to_thread(spare_env.prepare, project_service.projects_dir, project_dir)
 
 

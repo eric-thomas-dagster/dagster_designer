@@ -13,7 +13,7 @@ export const DESTINATION_LABELS: Record<string, string> = {
   "bigquery": "BigQuery",
   "postgres": "Postgres",
   "redshift": "Redshift",
-  "filesystem": "Cloud storage",
+  "filesystem": "Files in a folder",
   "duckdb": "DuckDB",
   "databricks": "Databricks",
   "athena": "Athena",
@@ -23,6 +23,12 @@ export const DESTINATION_LABELS: Record<string, string> = {
 };
 
 export const DESTINATION_ENUM: string[] = ["snowflake", "bigquery", "postgres", "redshift", "filesystem", "duckdb", "databricks", "athena", "clickhouse", "mssql", "motherduck"];
+
+/** File types offered for "Files in a folder". Parquet also works but needs an extra package, so it is left to the full form. */
+export const FILE_TYPES: { value: string; label: string }[] = [
+  { value: 'csv', label: 'CSV (opens in Excel)' },
+  { value: 'jsonl', label: 'JSON, one record per line' },
+];
 
 /** Destinations that need a bucket or path URL, and the one that also needs an Athena results location. */
 export const BUCKET_DESTINATIONS = new Set(["filesystem", "databricks", "athena"]);

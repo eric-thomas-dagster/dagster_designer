@@ -9,7 +9,8 @@ import type { ComponentInstance } from '@/types';
 import { CreateEnvVarForm, EnvVarPicker, useProjectEnvVars } from './ingestion-wizard/EnvVarPicker';
 import { FieldShell, SchemaField } from './ingestion-wizard/SchemaField';
 import { Collapsible, Row, WizardShell } from './ingestion-wizard/WizardShell';
-import { ATHENA_DESTINATIONS, BUCKET_DESTINATIONS, DEFAULT_DESTINATION_RULE, DESTINATION_ENUM, DESTINATION_LABELS } from '@/lib/ingestionDestinations';
+import { PathPickerButton } from './PathPickerButton';
+import { ATHENA_DESTINATIONS, FILE_TYPES, BUCKET_DESTINATIONS, DEFAULT_DESTINATION_RULE, DESTINATION_ENUM, DESTINATION_LABELS } from '@/lib/ingestionDestinations';
 import { FILE_SOURCES, componentIdFromType } from '@/lib/ingestionSources';
 import {
   PARTITION_KINDS, NO_PARTITIONS, applyPrefill, type IngestionPrefill, assembleDestinationUrl, buildAttributes, defaultAssetName, envVarCounterpart,
@@ -117,7 +118,7 @@ export function IngestionWizard({ componentType, onClose, onSave, onUseFullForm,
         if (destOption.credential_format === 'json_blob' && !d.fieldValues[d.kind]?.__json) return 'Paste the credentials.';
         if (missing.length && destOption.credential_format !== 'json_blob') return `Still needed: ${missing.join(', ')}`;
       }
-      if (BUCKET_DESTINATIONS.has(d.kind) && !d.bucketUrl.trim()) return 'Enter the storage location.';
+      if (BUCKET_DESTINATIONS.has(d.kind) && !d.bucketUrl.trim()) return d.kind === 'filesystem' ? 'Choose the folder to save the files in.' : 'Enter the storage location.';
     }
     if (id === 'partitions') return partitionProblem(state.partitions);
     if (id === 'review') {
@@ -176,7 +177,11 @@ export function IngestionWizard({ componentType, onClose, onSave, onUseFullForm,
     groups.connect.filter((n) => isResourceField(n, props[n]) && attributes[n]).flatMap((n) => fieldsReplacedBy(props, n)),
   );
   const shown = groups.connect.filter((n) => !(isSecretValueField(n, props[n]) && envVarCounterpart(n, props)) && !replaced.has(n));
-  const { primary: connectRequired, optional: connectOptional } = splitConnectFields(schema, attributes, shown);
+  const split = splitConnectFields(schema, attributes, shown);
+  // With no saved connection in the project there is nothing to choose, so that field isn't the first thing to ask.
+  const unused = (n: string) => !resources.length && isResourceField(n, props[n]) && !attributes[n] && !isRequired(schema, attributes, n);
+  const connectRequired = split.primary.filter((n) => !unused(n));
+  const connectOptional = [...split.primary.filter(unused), ...split.optional];
 
   const connectStep = (
     <div className="space-y-5">
@@ -215,7 +220,7 @@ export function IngestionWizard({ componentType, onClose, onSave, onUseFullForm,
     <div className="space-y-6">
       <div>
         <h4 className="text-sm font-semibold text-gray-900">Where should the data go?</h4>
-        <p className="mb-3 text-xs text-gray-500">Data is loaded with dlt, which supports all of these.</p>
+        <p className="mb-3 text-xs text-gray-500">Save it as files, load it into a database, or just hand it to the next step.</p>
         <div className="flex flex-wrap gap-2">
           {[{ value: '', label: 'Keep in memory' }, ...destinations.map((d) => ({ value: d, label: destLabel(d) }))].map((o) => (
             <button
@@ -238,11 +243,26 @@ export function IngestionWizard({ componentType, onClose, onSave, onUseFullForm,
       {dk && (
         <>
           <div className="space-y-4">
-            <h4 className="text-sm font-semibold text-gray-900">Where in {destLabel(dk)}</h4>
-            <FieldShell label="Dataset or schema name" description={`Defaults to the asset name${state.assetName ? ` (${state.assetName})` : ''}.`}>
+            <h4 className="text-sm font-semibold text-gray-900">{dk === 'filesystem' ? 'Where to save the files' : `Where in ${destLabel(dk)}`}</h4>
+            <FieldShell label={dk === 'filesystem' ? 'Subfolder' : 'Dataset or schema name'} description={`Defaults to the asset name${state.assetName ? ` (${state.assetName})` : ''}.`}>
               <input className={inputClass} value={state.destination.datasetName} placeholder={state.assetName} onChange={(e) => setDest({ datasetName: e.target.value })} />
             </FieldShell>
-            {BUCKET_DESTINATIONS.has(dk) && (
+            {dk === 'filesystem' && (
+              <FieldShell label="Folder" required description="A folder on this computer, or a cloud one (s3://…, gs://… or az://…). Each table gets its own folder inside it.">
+                <div className="flex items-center gap-2">
+                  <input className={inputClass} value={state.destination.bucketUrl} placeholder="C:/Reports or s3://my-bucket/reports" onChange={(e) => setDest({ bucketUrl: e.target.value })} />
+                  <PathPickerButton mode="directory" title="Folder to save the files in" onPicked={(p) => setDest({ bucketUrl: p })} />
+                </div>
+              </FieldShell>
+            )}
+            {dk === 'filesystem' && props.destination_file_format && (
+              <FieldShell label="File type">
+                <select className={inputClass} value={state.destination.fileType || 'csv'} onChange={(e) => setDest({ fileType: e.target.value })}>
+                  {FILE_TYPES.map((t) => <option key={t.value} value={t.value}>{t.label}</option>)}
+                </select>
+              </FieldShell>
+            )}
+            {BUCKET_DESTINATIONS.has(dk) && dk !== 'filesystem' && (
               <FieldShell label="Storage location" required description="s3://…, gs://…, az://… or a local path.">
                 <input className={inputClass} value={state.destination.bucketUrl} placeholder="s3://my-bucket/path" onChange={(e) => setDest({ bucketUrl: e.target.value })} />
               </FieldShell>
@@ -252,7 +272,7 @@ export function IngestionWizard({ componentType, onClose, onSave, onUseFullForm,
                 <input className={inputClass} value={state.destination.athenaQueryResultBucket} placeholder="s3://my-query-results/" onChange={(e) => setDest({ athenaQueryResultBucket: e.target.value })} />
               </FieldShell>
             )}
-            {props.persist_only && !fileSource && (
+            {props.persist_only && !fileSource && dk !== 'filesystem' && (
               <label className="flex items-start gap-2 text-sm">
                 <input type="checkbox" className="mt-0.5 h-4 w-4" checked={state.destination.persistOnly} onChange={(e) => setDest({ persistOnly: e.target.checked })} />
                 <span>
@@ -300,7 +320,7 @@ export function IngestionWizard({ componentType, onClose, onSave, onUseFullForm,
               </>
             ) : (
               <p className="rounded-md bg-gray-50 p-3 text-xs text-gray-600">
-                {destLabel(dk)} reads its credentials from environment variables when it runs, following dlt's standard names. Nothing to enter here.
+                {dk === 'filesystem' ? "A folder on this computer needs none. A cloud folder" : destLabel(dk)} reads its credentials from environment variables when it runs, following dlt's standard names. Nothing to enter here.
               </p>
             )}
           </div>

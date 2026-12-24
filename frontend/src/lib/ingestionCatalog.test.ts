@@ -16,4 +16,8 @@ describe('dropSuperseded', () => {
   it('leaves everything else alone', () => {
     expect(ids(dropSuperseded(mk('s3_list_keys_asset', 'gcs_ingestion')))).toEqual(['s3_list_keys_asset', 'gcs_ingestion']);
   });
+
+  it('hides the file-export version where the ingestion can save files too', () => {
+    expect(ids(dropSuperseded(mk('salesforce_ingestion', 'salesforce_to_file_asset', 'sql_to_file_asset')))).toEqual(['salesforce_ingestion', 'sql_to_file_asset']);
+  });
 });

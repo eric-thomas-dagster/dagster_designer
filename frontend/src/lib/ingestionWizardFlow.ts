@@ -56,7 +56,7 @@ const ASSET_DETAIL_FIELDS = new Set([
 ]);
 const DESTINATION_FIELDS = new Set([
   'destination', 'dataset_name', 'destination_credentials_url', 'destination_credentials_env_var', 'bucket_url',
-  'athena_query_result_bucket', 'persist_only',
+  'athena_query_result_bucket', 'persist_only', 'destination_file_format',
 ]);
 const isRetryField = (n: string) => /^retry_policy_/.test(n);
 const isPartitionField = (n: string) =>
@@ -212,6 +212,8 @@ export type WizardState = {
     fieldValues: Record<string, Record<string, string>>;
     datasetName: string;
     bucketUrl: string;
+    /** What to write when the destination is a folder; CSV unless chosen otherwise. */
+    fileType?: string;
     athenaQueryResultBucket: string;
     persistOnly: boolean;
   };
@@ -256,9 +258,13 @@ export function buildAttributes(schema: ComponentSchemaShape, state: WizardState
       if (url) attrs.destination_credentials_url = url;
     }
     if (d.datasetName) attrs.dataset_name = d.datasetName;
-    if (d.bucketUrl) attrs.bucket_url = d.bucketUrl;
+    if (d.bucketUrl) attrs.bucket_url = d.bucketUrl.trim();
+    // Older versions of the library don't have the choice; the files are then dlt's compressed JSON.
+    if (d.kind === 'filesystem' && props.destination_file_format) attrs.destination_file_format = d.fileType || 'csv';
     if (d.athenaQueryResultBucket) attrs.athena_query_result_bucket = d.athenaQueryResultBucket;
-    if (props.persist_only && d.persistOnly !== props.persist_only.default) attrs.persist_only = d.persistOnly;
+    // Files can't be read back as a table afterwards, so there is no choice to make.
+    const persistOnly = d.kind === 'filesystem' || d.persistOnly;
+    if (props.persist_only && persistOnly !== props.persist_only.default) attrs.persist_only = persistOnly;
   }
 
   const p = state.partitions;
@@ -314,6 +320,9 @@ export function isRequired(schema: ComponentSchemaShape, attrs: Record<string, u
   const props = schema.properties ?? {};
   if ((schema.required ?? []).includes(name) || rulesOf(props[name]).required === true || rulesOf(props[name])['x-dagster-schema-required'] === true) return true;
   const unless = rulesOf(props[name])['x-dagster-required-unless'];
+  // A saved connection OR a username and password: each says "required unless the other". Ask for the plain fields and
+  // leave the saved connection as the shortcut it is, rather than marking both.
+  if (unless && isResourceField(name, props[name]) && fieldsReplacedBy(props, name).some((k) => unless.includes(k))) return false;
   return !!unless && !unless.some((k) => hasValue(attrs[k]));
 }
 
@@ -397,7 +406,7 @@ export type IngestionPrefill = {
 
 const DESTINATION_KEYS = new Set([
   'destination', 'destination_credentials_url', 'destination_credentials_env_var', 'dataset_name', 'bucket_url',
-  'athena_query_result_bucket', 'persist_only',
+  'athena_query_result_bucket', 'persist_only', 'destination_file_format',
 ]);
 
 /** Apply a prefill on top of the wizard's blank state. Only fields the schema has are used; credentials are never filled. */
@@ -423,7 +432,7 @@ export function applyPrefill(schema: ComponentSchemaShape, base: WizardState, pr
     assetName: prefill.assetName ? sanitizeAssetName(prefill.assetName) || base.assetName : base.assetName,
     values,
     destination: kind
-      ? { ...base.destination, kind, datasetName: str('dataset_name'), bucketUrl: str('bucket_url'), athenaQueryResultBucket: str('athena_query_result_bucket') }
+      ? { ...base.destination, kind, datasetName: str('dataset_name'), bucketUrl: str('bucket_url'), fileType: str('destination_file_format') || undefined, athenaQueryResultBucket: str('athena_query_result_bucket') }
       : base.destination,
   };
 }
