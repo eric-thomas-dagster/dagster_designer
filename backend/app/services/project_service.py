@@ -1096,6 +1096,8 @@ class ProjectService:
                 # Its warm run-history worker holds runs.db open, which blocks deleting the folder on Windows.
                 from . import local_runs_worker
                 local_runs_worker.stop_for(project_dir / ".designer_dagster_home")
+                from . import knowledge_reader
+                knowledge_reader.stop_for(project_dir)
                 from . import warm_defs
                 warm_defs.stop(project_dir)
                 _delete_folder(project_dir)
