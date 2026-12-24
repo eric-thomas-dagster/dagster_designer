@@ -3,7 +3,7 @@ import { useQuery } from '@tanstack/react-query';
 import { Plus } from 'lucide-react';
 import { communityTemplatesApi } from '@/services/api';
 import { useProjectStore } from '@/hooks/useProject';
-import { connectionName } from '@/lib/connectionTypes';
+import { connectionName, connectTitle } from '@/lib/connectionTypes';
 import { connectionsIn, fits, typesToSetUp } from '@/lib/connectionChoices';
 import { ConnectionForm } from './ConnectionForm';
 import { ConnectionTypePicker } from './ConnectionTypePicker';
@@ -19,10 +19,12 @@ export function useConnectionCatalog() {
 }
 
 /** Pick one of the project's connections that fits this step, or set one up here. `wanted` undefined: the step doesn't say, so all of them. */
-export function ConnectionField({ value, onChange, wanted, hideSelect = false }: {
+export function ConnectionField({ value, onChange, wanted, service, hideSelect = false }: {
   value: string;
   onChange: (key: string) => void;
   wanted?: string[];
+  /** For a step that takes a general login: the service it has to be for. */
+  service?: string;
   /** Only the "set up" button, where the choices are shown another way. */
   hideSelect?: boolean;
 }) {
@@ -33,11 +35,11 @@ export function ConnectionField({ value, onChange, wanted, hideSelect = false }:
   const [justAdded, setJustAdded] = useState<string | null>(null);
 
   const all = connectionsIn((project?.components ?? []) as any[], wanted);
-  const fitting = wanted ? all.filter((c) => fits(c, wanted)) : all;
+  const fitting = wanted ? all.filter((c) => fits(c, wanted, service)) : all;
   const shown = everything ? all : fitting;
   const addable = typesToSetUp(catalog, wanted);
   const only = wanted && addable.length === 1 ? addable[0] : null;
-  const kind = only ? `${connectionName(only.name)} connection` : 'connection';
+  const kind = service ? `${service} connection` : only ? `${connectionName(only.name)} connection` : 'connection';
   const known = all.some((c) => c.key === value) || value === justAdded;
 
   return (
@@ -59,7 +61,7 @@ export function ConnectionField({ value, onChange, wanted, hideSelect = false }:
         {addable.length > 0 && (
           <button
             type="button"
-            onClick={() => setSettingUp(only ? { componentId: only.id, title: `Connect ${connectionName(only.name)}` } : 'choose')}
+            onClick={() => setSettingUp(only ? { componentId: only.id, title: `Connect ${service ?? connectionName(only.name)}` } : 'choose')}
             className="inline-flex items-center gap-1 text-xs text-blue-600 hover:text-blue-700"
           >
             <Plus className="w-3 h-3" />
@@ -80,7 +82,7 @@ export function ConnectionField({ value, onChange, wanted, hideSelect = false }:
             <div className="overflow-y-auto px-5 py-3">
               <ConnectionTypePicker
                 only={wanted ? addable.map((c) => c.id) : undefined}
-                onPick={(c) => setSettingUp({ componentId: c.id, title: `Connect ${connectionName(c.name)}` })}
+                onPick={(c) => setSettingUp({ componentId: c.id, title: connectTitle(c.name) })}
               />
             </div>
             <div className="flex justify-end border-t border-gray-200 px-5 py-3">
@@ -93,6 +95,7 @@ export function ConnectionField({ value, onChange, wanted, hideSelect = false }:
         <ConnectionForm
           projectId={project.id}
           {...settingUp}
+          service={service}
           onClose={() => setSettingUp(null)}
           onSaved={(key) => { setJustAdded(key); onChange(key); setSettingUp(null); }}
         />

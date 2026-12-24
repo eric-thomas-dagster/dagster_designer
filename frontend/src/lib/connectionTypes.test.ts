@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { connectionName, pickConnectionTypes } from './connectionTypes';
+import { connectionName, connectTitle, pickConnectionTypes } from './connectionTypes';
 
 const all = [
   { id: 'postgres_resource', name: 'PostgreSQL Resource', description: 'A database' },
@@ -21,5 +21,14 @@ describe('connection picker', () => {
   });
   it('puts names before descriptions', () => {
     expect(pickConnectionTypes(all, 'postgres').map((c) => c.id)).toEqual(['postgres_resource', 'cloud_postgres', 'supabase_resource']);
+  });
+});
+
+describe('a service without a type of its own', () => {
+  const catalog = [{ id: 'service_login_resource', name: 'Service Login' }, { id: 'slack_resource', name: 'Slack Resource' }];
+  it('is offered last for any search', () => {
+    expect(pickConnectionTypes(catalog, 'zoom').map((c) => c.id)).toEqual(['service_login_resource']);
+    expect(pickConnectionTypes(catalog, 'slack').map((c) => c.id)).toEqual(['slack_resource', 'service_login_resource']);
+    expect(connectTitle('Service Login')).toBe('Connect another service');
   });
 });

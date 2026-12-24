@@ -41,12 +41,18 @@ def _help(text: str) -> str:
     return text[:1].upper() + text[1:]
 
 
+def _shown(spec: dict[str, Any], values: dict[str, Any]) -> bool:
+    """Whether the settings chosen so far call for this one (the library's `x-dagster-visible-when`)."""
+    rules = spec.get("x-dagster-visible-when") or []
+    return all(values.get(r["field"]) in r["values"] for r in (rules if isinstance(rules, list) else [rules]))
+
+
 def fields(schema: dict[str, Any]) -> list[dict[str, Any]]:
     attributes = schema.get("attributes") or {}
     out = []
     for name, spec in attributes.items():
         secret, required, kind = is_secret(name), bool(spec.get("required")), str(spec.get("type") or "string")
-        if name.endswith("_env_var") and _plain(name) in attributes and not required:
+        if name.endswith("_env_var") and _plain(name) in attributes and not required and not spec.get("x-dagster-visible-when"):
             continue  # the same setting twice: typed in, or through a variable
         if kind in ("object", "array") and not required:
             continue
@@ -56,7 +62,8 @@ def fields(schema: dict[str, Any]) -> list[dict[str, Any]]:
             "help": "What steps call this connection." if name == "resource_key" else _help(str(spec.get("description") or "")),
             "type": kind, "required": required and name != "resource_key", "secret": secret, "long": secret and bool(_LONG.search(_plain(name))),
             "default": None if secret else spec.get("default"), "options": spec.get("enum") or None,
-            "more": name == "resource_key" or not (required or usual),
+            "more": name == "resource_key" or not (required or usual or spec.get("x-dagster-visible-when")),
+            "visible_when": spec.get("x-dagster-visible-when"), "label_by": spec.get("x-dagster-label-by"),
         })
     if all(f["more"] for f in out):
         for f in out:
@@ -118,7 +125,7 @@ def settings_from(schema: dict[str, Any], service: str, values: dict[str, Any], 
     """The component's settings for what was typed, with every secret saved in `.env`. `now`: the settings of one being changed."""
     attributes, saved, out, keys = schema.get("attributes") or {}, read_env_file(folder), {}, {}
     given = 0
-    known = fields(schema)
+    known = [f for f in fields(schema) if _shown(attributes[f["name"]], {**(now or {}), **values})]
     for f in known:
         name, value = f["name"], values.get(f["name"])
         empty = value is None or (isinstance(value, str) and not value.strip())

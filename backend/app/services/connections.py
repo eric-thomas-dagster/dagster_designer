@@ -278,6 +278,16 @@ _DATABASES = {"Postgres": "postgresql", "Redshift": "postgresql", "MySQL": "mysq
 KINDS = {**DATABASE, **{k: s.label for k, s in SERVICES.items()}}
 
 
+def service_of(component: Any) -> str | None:
+    """The service a general login (service_login_resource) is for. None for every other kind of connection."""
+    return str((component.attributes or {}).get("service") or "") or None if _type(component) == "ServiceLoginResourceComponent" else None
+
+
+def title_of(component: Any) -> str:
+    """Whose connection it is, for people to read."""
+    return service_of(component) or _family(component)
+
+
 def _family(component: Any) -> str:
     """SlackResourceComponent and SlackResourceResourceComponent are both Slack."""
     return re.sub(r"(Resource)*Component$", "", _type(component))

@@ -1,6 +1,6 @@
 import { useState } from 'react';
 import { EnvVarPicker } from './EnvVarPicker';
-import { CONNECTION_HELP, connectionLabel, wantedTypes } from '@/lib/connectionChoices';
+import { CONNECTION_HELP, connectionLabel, wantedService, wantedTypes } from '@/lib/connectionChoices';
 import { FieldHelp } from '../FieldHelp';
 import { optionLabel } from '@/lib/fieldHelp';
 import { ConnectionField, useConnectionCatalog } from '../ConnectionField';
@@ -55,7 +55,7 @@ export function SchemaField({
     if (!choices.length && wanted) {
       return (
         <FieldShell label={label} required={required} description={CONNECTION_HELP}>
-          <ConnectionField value={typeof value === 'string' ? value : ''} onChange={(key) => onChange(key || undefined)} wanted={wanted} />
+          <ConnectionField value={typeof value === 'string' ? value : ''} onChange={(key) => onChange(key || undefined)} wanted={wanted} service={wantedService(field)} />
         </FieldShell>
       );
     }
@@ -83,7 +83,7 @@ export function SchemaField({
             </button>
           ))}
         </div>
-        <div className="mt-1.5"><ConnectionField hideSelect value={current} onChange={(key) => onChange(key || undefined)} wanted={wanted} /></div>
+        <div className="mt-1.5"><ConnectionField hideSelect value={current} onChange={(key) => onChange(key || undefined)} wanted={wanted} service={wantedService(field)} /></div>
       </FieldShell>
     );
   }

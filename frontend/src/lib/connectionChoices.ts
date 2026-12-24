@@ -10,13 +10,23 @@ export function wantedTypes(field: Field): string[] | undefined {
   return Array.isArray(t) ? t.map(String) : undefined;
 }
 
+/** The service a general login (`service_login_resource`) must be for, when the setting takes one. */
+export function wantedService(field: Field): string | undefined {
+  const s = field?.['x-dagster-resource-service'];
+  return typeof s === 'string' ? s : undefined;
+}
+
+/** What a general login in the project is for. */
+export const serviceOf = (attributes?: Record<string, unknown>) => (typeof attributes?.service === 'string' ? attributes.service : undefined);
+
 /** "dagster_community_components.SFTPResourceComponent" is an "SFTPResource", and not an "FTPResource". */
 export function isOfType(componentType: string, wanted: string): boolean {
   const cls = componentType.slice(componentType.lastIndexOf('.') + 1).replace(/Component$/i, '');
   return cls.toLowerCase() === wanted.toLowerCase();
 }
 
-export const fits = (r: { type: string }, wanted: string[]) => wanted.some((w) => isOfType(r.type, w));
+export const fits = (r: { type: string; service?: string }, wanted: string[], service?: string) =>
+  wanted.some((w) => isOfType(r.type, w)) && (!service || r.service === service);
 
 /** What a step that reads a table can connect through, for settings that only say "a warehouse". */
 export const DATABASES = [
@@ -35,7 +45,7 @@ export function connectionsIn(
     const key = c.attributes?.resource_key;
     if (typeof key !== 'string' || !key || out.has(key)) continue;
     const cls = type.slice(type.lastIndexOf('.') + 1);
-    if (/resource|io.?manager/i.test(cls) || (wanted && fits({ type }, wanted))) out.set(key, { key, type });
+    if (/resource|io.?manager/i.test(cls) || (wanted && fits({ type }, wanted))) out.set(key, { key, type, service: serviceOf(c.attributes) });
   }
   return [...out.values()];
 }
@@ -52,6 +62,8 @@ export const CONNECTION_HELP = 'Set it up once and reuse it, or fill in the logi
 export function connectionLabel(field: Field, catalog: Array<ConnectionType & { component_type?: string }>): string | undefined {
   const wanted = wantedTypes(field);
   if (!wanted?.length) return undefined;
+  const service = wantedService(field);
+  if (service) return `${service} connection`;
   const types = typesToSetUp(catalog, wanted);
   return types.length === 1 ? `${connectionName(types[0].name)} connection` : 'Connection';
 }

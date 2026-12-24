@@ -81,3 +81,16 @@ def test_the_same_key_pasted_in_two_steps_is_kept_once(tmp_path):
     first = form.keep_secret(tmp_path, "x.AdyenIngestionComponent", "api_key_env_var", "k1")
     assert first == "ADYEN_API_KEY" == form.keep_secret(tmp_path, "x.AdyenSinkComponent", "api_key_env_var", " k1 ")
     assert saved(tmp_path) == {"ADYEN_API_KEY": "k1"}
+
+
+def test_a_general_login_keeps_only_what_its_service_needs(tmp_path):
+    def only(*services):
+        return {"type": "string", "x-dagster-visible-when": {"field": "service", "values": list(services)}}
+    schema = {"attributes": {
+        "resource_key": {"type": "string", "default": "service_login"}, "service": {"type": "string", "required": True, "enum": ["Zoom", "PayPal"]},
+        "base_url": only("Zoom"), "base_url_env_var": only("PayPal"), "secret_env_var": only("Zoom", "PayPal"), "client_id_env_var": only("PayPal")}}
+    shown = {f["name"]: f for f in form.fields(schema)}
+    assert shown["client_id_env_var"]["visible_when"]["values"] == ["PayPal"] and not shown["base_url"]["more"] and "base_url_env_var" in shown
+    typed = {"service": "Zoom", "secret_env_var": "s", "client_id_env_var": "left over from PayPal"}
+    assert form.settings_from(schema, "Zoom", typed, tmp_path) == {"service": "Zoom", "secret_env_var": "ZOOM_SECRET"}
+    assert saved(tmp_path) == {"ZOOM_SECRET": "s"}

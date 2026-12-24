@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { connectionLabel, connectionsIn, fits, isOfType, typesToSetUp, wantedTypes } from './connectionChoices';
+import { connectionLabel, connectionsIn, fits, isOfType, typesToSetUp, wantedService, wantedTypes } from './connectionChoices';
 
 const project = [
   { component_type: 'dagster_community_components.SlackResourceComponent', attributes: { resource_key: 'team_slack' } },
@@ -23,6 +23,15 @@ describe('which connections a step can use', () => {
   it('tells FTP from SFTP', () => {
     expect(isOfType('x.SFTPResourceComponent', 'FTPResource')).toBe(false);
     expect(isOfType('x.FTPResourceComponent', 'FTPResource')).toBe(true);
+  });
+  it('offers a Zoom step the Zoom login, not the PayPal one', () => {
+    const zoom = { 'x-dagster-resource-type': ['ServiceLoginResource'], 'x-dagster-resource-service': 'Zoom' };
+    const logins = ['Zoom', 'PayPal'].map((service) => ({
+      component_type: 'x.ServiceLoginResourceComponent', attributes: { resource_key: service.toLowerCase(), service },
+    }));
+    const wanted = wantedTypes(zoom)!;
+    expect(connectionsIn(logins, wanted).filter((c) => fits(c, wanted, wantedService(zoom))).map((c) => c.key)).toEqual(['zoom']);
+    expect(connectionLabel(zoom, catalog)).toBe('Zoom connection');
   });
   it('names the field and what to set up', () => {
     expect(connectionLabel(slack, catalog)).toBe('Slack connection');
