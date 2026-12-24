@@ -52,7 +52,7 @@ export function setSimpleMode(on: boolean, s: StorageLike | null = storage()): v
   notify();
 }
 
-/** Whether the advanced tabs (Code, Resources, dbt, Dagster+ deployment controls) show while in Simple mode. Off by default. */
+/** Whether the advanced tabs (Code, dbt, Dagster+ deployment controls) show while in Simple mode. Off by default. */
 export function getShowAdvanced(s: StorageLike | null = storage()): boolean {
   try {
     return s?.getItem(SHOW_ADVANCED_KEY) === '1';
@@ -212,9 +212,9 @@ export const NAV_META: Record<string, NavMeta> = {
     group: 'advanced',
   },
   resources: {
-    label: 'Resources',
-    description: 'Shared connections and settings, like database logins, that many steps reuse.',
-    group: 'advanced',
+    label: 'Connections',
+    description: 'Accounts and databases, like Slack or Snowflake: set each up once and use it in any step.',
+    group: 'sources',
   },
 };
 

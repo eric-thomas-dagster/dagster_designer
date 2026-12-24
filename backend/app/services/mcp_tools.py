@@ -749,6 +749,7 @@ async def get_example(example: str) -> Any:
 
 async def list_connections(project: str) -> Any:
     target = _project(project)
+    await connections.learn_default_keys(target)
     filled = {s["name"]: s["filled_in"] for s in _secrets(target)}
     found = connections.in_project(target)
     by_step = {c.id: c for c in target.components}

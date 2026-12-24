@@ -13,6 +13,7 @@ Two kinds of noise are kept out:
 from __future__ import annotations
 
 import asyncio
+import os
 import re
 import time
 from pathlib import Path
@@ -117,6 +118,11 @@ class _Filter:
         return self._dbt_cache[parts]
 
     def relative_parts(self, path: str) -> tuple[str, ...] | None:
+        # This runs on the server's own thread for every file an install writes (some 25,000), so asking the disk about
+        # each one froze every page for many seconds. The watched folder is already resolved: compare the text.
+        start = str(self.root) + os.sep
+        if os.path.normcase(path[:len(start)]) == os.path.normcase(start):
+            return tuple(p for p in path[len(start):].replace("\\", "/" if os.sep == "\\" else "\\").split("/") if p)
         try:
             return Path(path).resolve().relative_to(self.root).parts
         except (ValueError, OSError):

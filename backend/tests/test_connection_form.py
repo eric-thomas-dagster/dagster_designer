@@ -1,0 +1,71 @@
+"""The plain form for a connection: people paste a key, the settings get the name of the variable it's kept in."""
+import json
+
+import pytest
+from dotenv import dotenv_values
+
+from app.services import connection_form as form
+from app.services.connections import LookupProblem
+from app.services.warehouse_recipe_service import env_value, parse_env
+
+SLACK = {"attributes": {
+    "resource_key": {"type": "string", "default": "slack_resource"},
+    "token_env_var": {"type": "string", "label": "Token Env Var", "description": "Environment variable holding the Slack bot token. Omit if using webhook_url_env_var instead."},
+    "connection_uri_env_var": {"type": "string", "description": "Env var holding a JSON blob"},
+}}
+POSTGRES = {"attributes": {
+    "resource_key": {"type": "string", "default": "postgres_resource"},
+    "host": {"type": "string", "required": True}, "port": {"type": "integer", "default": 5432},
+    "password_env_var": {"type": "string", "required": True},
+}}
+
+
+def saved(folder):
+    return dict(dotenv_values(folder / ".env"))
+
+
+def test_the_form_has_no_talk_of_variables():
+    token, *rest = form.fields(SLACK)
+    assert (token["label"], token["help"], token["secret"], token["more"]) == ("Token", "Slack bot token. Omit if using webhook url instead.", True, False)
+    assert [f["name"] for f in rest] == ["resource_key", "connection_uri_env_var"] and all(f["more"] for f in rest)
+
+
+def test_a_pasted_key_goes_to_env_and_its_name_to_the_settings(tmp_path):
+    assert form.settings_from(SLACK, "Slack", {"token_env_var": " xoxb-1 "}, tmp_path) == {"token_env_var": "SLACK_TOKEN"}
+    assert saved(tmp_path) == {"SLACK_TOKEN": "xoxb-1"}
+    assert form.settings_from(SLACK, "Slack", {"token_env_var": "xoxb-2"}, tmp_path) == {"token_env_var": "SLACK_TOKEN_2"}
+    assert form.settings_from(SLACK, "Slack", {"token_env_var": "xoxb-1"}, tmp_path) == {"token_env_var": "SLACK_TOKEN"}
+
+
+def test_changing_one_keeps_what_wasnt_typed(tmp_path):
+    (tmp_path / ".env").write_text("PG=old\n", encoding="utf-8")
+    now = {"host": "a", "password_env_var": "PG"}
+    assert form.settings_from(POSTGRES, "Postgres", {"host": "b", "port": "5433"}, tmp_path, now) == {"host": "b", "port": 5433}
+    assert saved(tmp_path) == {"PG": "old"}
+    assert form.settings_from(POSTGRES, "Postgres", {"host": "b", "password_env_var": "new"}, tmp_path, now)["password_env_var"] == "PG"
+    assert saved(tmp_path) == {"PG": "new"}
+
+
+@pytest.mark.parametrize("schema,values,said", [
+    (SLACK, {}, "at least one"), (POSTGRES, {"host": "a"}, "Fill in Password"), (POSTGRES, {"host": "a", "port": "x", "password_env_var": "p"}, "a number")])
+def test_whats_missing_is_said_before_anything_is_saved(tmp_path, schema, values, said):
+    with pytest.raises(LookupProblem, match=said):
+        form.settings_from(schema, "X", values, tmp_path)
+    assert not (tmp_path / ".env").exists()
+
+
+def test_a_password_the_component_wants_typed_in_still_stays_out_of_the_settings(tmp_path):
+    schema = {"attributes": {"password": {"type": "string"}}}
+    assert form.settings_from(schema, "Trino", {"password": "pw"}, tmp_path) == {"password": "{{ env.TRINO_PASSWORD }}"}
+
+
+def test_a_pasted_google_key_file_reads_back_whole(tmp_path):
+    key = {"type": "service_account", "private_key": "-----BEGIN-----\nab'c\n-----END-----\n"}
+    schema = {"attributes": {"gcp_credentials_env_var": {"type": "string", "required": True}}}
+    name = form.settings_from(schema, "GoogleSheets", {"gcp_credentials_env_var": json.dumps(key, indent=2)}, tmp_path)["gcp_credentials_env_var"]
+    assert json.loads(saved(tmp_path)[name]) == key
+
+
+@pytest.mark.parametrize("value", ["plain", "a b", 'q"q', "it's", "C:\\new dir\\t", "l1\nl2", "a#b", "pa$$"])
+def test_env_values_read_back_the_same(value):
+    assert parse_env(f"X={env_value(value)}\n") == {"X": value}

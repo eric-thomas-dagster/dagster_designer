@@ -1,12 +1,14 @@
 import { useState, useEffect } from 'react';
 import { usePrepareCheck } from '@/hooks/usePrepareCheck';
-import { useQuery } from '@tanstack/react-query';
 import { X, Save, Download, CheckCircle, XCircle, Loader, Plus, Sparkles, Image as ImageIcon } from 'lucide-react';
 import { useComponent } from '@/hooks/useComponentRegistry';
 import { TranslationEditor } from './TranslationEditor';
 import { EnhancedDataQualityChecksBuilder } from './EnhancedDataQualityChecksBuilder';
 import { useProjectStore } from '@/hooks/useProject';
-import { dbtAdaptersApi, projectsApi, communityTemplatesApi, templatesApi, type AdapterInfo , API_BASE } from '@/services/api';
+import { connectionName } from '@/lib/connectionTypes';
+import { ConnectionForm } from './ConnectionForm';
+import { ConnectionTypePicker } from './ConnectionTypePicker';
+import { dbtAdaptersApi, projectsApi, type AdapterInfo , API_BASE } from '@/services/api';
 import { notify, confirmDialog } from './Notifications';
 import { downstreamAssetLabels, summarizeNames } from '@/lib/dependents';
 import type { ComponentInstance } from '@/types';
@@ -26,7 +28,6 @@ import { isReplicationSchema } from '@/lib/replicationWizard';
 import { isSaasIngestionSchema } from '@/lib/ingestionWizard';
 import { GENERIC_FIELD_GROUPS, classifyGenericField, prettifyFieldName, type GenericFieldGroupKey } from '@/lib/genericFields';
 import { dbg } from '@/lib/debug';
-import { installViaCli } from '../lib/installViaCli';
 import { isPipelineComponentType, openRecipeEditor } from '@/lib/recipeEditor';
 import { usePipelineEditable } from '@/lib/usePipelineEditable';
 
@@ -293,55 +294,7 @@ export function ComponentConfigModal({
   // holds the resolved component_type to point a nested
   // ComponentConfigModal at.
   const [creatingResourceCallback, setCreatingResourceCallback] = useState<((key: string) => void) | null>(null);
-  const [creatingResourceType, setCreatingResourceType] = useState<string | null>(null);
-  const [pickedResourceTemplateId, setPickedResourceTemplateId] = useState('');
-  const [resolvingResourceType, setResolvingResourceType] = useState(false);
-  // Community catalog's resource-category components (BrazeResourceComponent,
-  // KlaviyoResourceComponent, ...) -- NOT the built-in registry, which has
-  // no idea these exist. Powers the type picker shown after "+ Create new
-  // resource".
-  const { data: communityManifest } = useQuery({
-    queryKey: ['community-templates-manifest'],
-    queryFn: () => communityTemplatesApi.manifest(),
-    staleTime: 5 * 60 * 1000,
-  });
-  const resourceTemplates = (communityManifest?.components || []).filter(
-    (c) => c.category === 'resource'
-  );
-
-  // Resolves a catalog template id (e.g. "braze_resource") to the real,
-  // dg-registered component_type string a ComponentConfigModal needs.
-  // Reuses an already-installed instance's type if this project has one
-  // (avoids a redundant CLI reinstall); otherwise installs the template
-  // (attributes-free -- same "template only" install the Library palette
-  // and Add Data dialog use) and reads the type back from the response.
-  const resolveResourceComponentType = async (templateId: string) => {
-    if (!currentProject) return;
-    setResolvingResourceType(true);
-    try {
-      const installed = await templatesApi.getInstalled(currentProject.id);
-      const existing = installed.components.find((c) => c.id === templateId);
-      if (existing) {
-        setCreatingResourceType(existing.component_type);
-        return;
-      }
-      const response = await installViaCli(templateId, {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ project_id: currentProject.id, config: {}, template_only: true }),
-      });
-      if (!response.ok) {
-        const errorData = await response.json().catch(() => ({ detail: 'Unknown error' }));
-        throw new Error(errorData.detail || 'Failed to install resource component');
-      }
-      const result = await response.json();
-      setCreatingResourceType(result.component_type);
-    } catch (e: any) {
-      notify.error(`Failed to prepare resource type: ${e?.message || String(e)}`);
-    } finally {
-      setResolvingResourceType(false);
-    }
-  };
+  const [newConnection, setNewConnection] = useState<{ componentId: string; title: string } | null>(null);
 
   // Check if this is a DBT component (not DuckDB or other components containing "db")
   // Match patterns like "dbt_project", "DbtProject", "dagster_dbt.X", but not "duckdb_table_writer".
@@ -1781,7 +1734,7 @@ export function ComponentConfigModal({
             onChange={(e) => handleFieldChange(fieldName, e.target.value)}
             className="w-full px-3 py-1.5 text-sm border border-gray-300 rounded-md focus:outline-none focus:ring-2 focus:ring-blue-500"
           >
-            <option value="">Select a resource...</option>
+            <option value="">Select a connection...</option>
             {/* The current value might not be in availableResourceKeys (e.g.
                 its resource instance was deleted, or hasn't loaded into the
                 project yet) -- show it anyway so editing an existing
@@ -1795,16 +1748,16 @@ export function ComponentConfigModal({
           </select>
           {availableResourceKeys.length === 0 && (
             <p className="text-xs text-amber-600">
-              No resources configured in this project yet.
+              No connections in this project yet.
             </p>
           )}
           <button
             type="button"
-            onClick={() => { setCreatingResourceCallback(() => (key: string) => handleFieldChange(fieldName, key)); setCreatingResourceType(null); }}
+            onClick={() => { setCreatingResourceCallback(() => (key: string) => handleFieldChange(fieldName, key)); setNewConnection(null); }}
             className="inline-flex items-center gap-1 text-xs text-blue-600 hover:text-blue-700"
           >
             <Plus className="w-3 h-3" />
-            Create new resource
+            Set up a new connection
           </button>
         </div>
       );
@@ -2432,7 +2385,7 @@ export function ComponentConfigModal({
                     onChange={(e) => updateSource({ resource_key: e.target.value })}
                     className="w-full px-3 py-1.5 text-sm border border-gray-300 rounded-md focus:outline-none focus:ring-2 focus:ring-blue-500"
                   >
-                    <option value="">Select a resource...</option>
+                    <option value="">Select a connection...</option>
                     {sourceValue.resource_key && !availableResourceKeys.includes(sourceValue.resource_key) && (
                       <option value={sourceValue.resource_key}>{sourceValue.resource_key} (not found in project)</option>
                     )}
@@ -2442,16 +2395,16 @@ export function ComponentConfigModal({
                   </select>
                   {availableResourceKeys.length === 0 && (
                     <p className="text-xs text-amber-600">
-                      No resources configured in this project yet.
+                      No connections in this project yet.
                     </p>
                   )}
                   <button
                     type="button"
-                    onClick={() => { setCreatingResourceCallback(() => (key: string) => updateSource({ resource_key: key })); setCreatingResourceType(null); }}
+                    onClick={() => { setCreatingResourceCallback(() => (key: string) => updateSource({ resource_key: key })); setNewConnection(null); }}
                     className="inline-flex items-center gap-1 text-xs text-blue-600 hover:text-blue-700"
                   >
                     <Plus className="w-3 h-3" />
-                    Create new resource
+                    Set up a new connection
                   </button>
                 </div>
               ) : (
@@ -3205,62 +3158,27 @@ export function ComponentConfigModal({
     {/* "+ Create new resource" step 1: pick which resource type. Step 2
         (creatingResourceType set) hands off to a nested ComponentConfigModal
         below instead -- this panel disappears once that's showing. */}
-    {creatingResourceCallback && !creatingResourceType && (
-      <div className="fixed inset-0 bg-black bg-opacity-50 flex items-center justify-center z-[60]">
-        <div className="bg-white rounded-lg shadow-xl w-full max-w-md p-4 space-y-3">
-          <h3 className="text-sm font-semibold text-gray-900">Create a new resource</h3>
-          <p className="text-xs text-gray-500">
-            Which resource type? It'll be configured next, then its resource key fills in the field you started from.
-          </p>
-          <select
-            value={pickedResourceTemplateId}
-            onChange={(e) => setPickedResourceTemplateId(e.target.value)}
-            className="w-full px-3 py-1.5 text-sm border border-gray-300 rounded-md focus:outline-none focus:ring-2 focus:ring-blue-500"
-          >
-            <option value="" disabled>Select a resource type...</option>
-            {resourceTemplates.map((t) => (
-              <option key={t.id} value={t.id}>{t.name}</option>
-            ))}
-          </select>
-          {resourceTemplates.length === 0 && (
-            <p className="text-xs text-amber-600">No resource components found in the catalog.</p>
-          )}
-          <div className="flex justify-end gap-2 pt-1">
-            <button
-              type="button"
-              onClick={() => { setCreatingResourceCallback(null); setPickedResourceTemplateId(''); }}
-              className="px-3 py-1.5 text-sm text-gray-700 hover:bg-gray-100 rounded-md"
-            >
-              Cancel
-            </button>
-            <button
-              type="button"
-              disabled={resolvingResourceType || !pickedResourceTemplateId}
-              onClick={() => resolveResourceComponentType(pickedResourceTemplateId)}
-              className="flex items-center gap-1.5 px-3 py-1.5 text-sm bg-blue-600 text-white rounded-md hover:bg-blue-700 disabled:opacity-50"
-            >
-              {resolvingResourceType && <Loader className="w-3.5 h-3.5 animate-spin" />}
-              Continue
-            </button>
+    {creatingResourceCallback && currentProject && !newConnection && (
+      <div className="fixed inset-0 bg-black/50 flex items-center justify-center z-[60] p-4">
+        <div role="dialog" aria-modal="true" aria-label="Set up a new connection" className="flex max-h-[85vh] w-full max-w-xl flex-col rounded-lg bg-white shadow-xl">
+          <h3 className="px-5 pt-4 text-base font-semibold text-gray-900">Set up a new connection</h3>
+          <div className="overflow-y-auto px-5 py-3">
+            <ConnectionTypePicker onPick={(c) => setNewConnection({ componentId: c.id, title: `Connect ${connectionName(c.name)}` })} />
+          </div>
+          <div className="flex justify-end border-t border-gray-200 px-5 py-3">
+            <button type="button" onClick={() => setCreatingResourceCallback(null)} className="rounded-md px-3 py-1.5 text-sm text-gray-700 hover:bg-gray-100">Cancel</button>
           </div>
         </div>
       </div>
     )}
 
-    {creatingResourceCallback && creatingResourceType && (
-      <div className="fixed inset-0 z-[60]">
-        <ComponentConfigModal
-          component={null}
-          componentType={creatingResourceType}
-          mode="local"
-          onClose={() => { setCreatingResourceCallback(null); setCreatingResourceType(null); setPickedResourceTemplateId(''); }}
-          onSave={() => { /* community components never hit this branch -- see onInstanceCreated */ }}
-          onInstanceCreated={(instance) => {
-            const newResourceKey = instance.attributes?.resource_key;
-            if (newResourceKey) creatingResourceCallback(newResourceKey);
-          }}
-        />
-      </div>
+    {creatingResourceCallback && currentProject && newConnection && (
+      <ConnectionForm
+        projectId={currentProject.id}
+        {...newConnection}
+        onClose={() => { setCreatingResourceCallback(null); setNewConnection(null); }}
+        onSaved={(key) => { creatingResourceCallback(key); setCreatingResourceCallback(null); setNewConnection(null); }}
+      />
     )}
     </>
   );

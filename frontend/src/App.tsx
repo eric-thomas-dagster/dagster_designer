@@ -57,7 +57,7 @@ import { setActiveTabGlobal } from './services/activeTab';
 import { onMenuAction, onQuitRequested, onBackendReady, confirmQuit, openExternalUrl, getPlatform, isTauri } from './services/tauri';
 import { WindowsCaptionButtons } from './components/WindowsCaptionButtons';
 import { hasUnsavedChanges } from './hooks/useUnsavedChanges';
-import { Network, FileCode, Zap, Package, ExternalLink, Settings, SlidersHorizontal, Workflow, ChevronDown, Skull, AlertTriangle, X, Loader2, CheckCircle, XCircle, PanelLeftClose, PanelLeft, Clock, Play, Radar, Timer, Download, Database, ShieldCheck, Cloud, Bell, BarChart3, Sparkles, Send } from 'lucide-react';
+import { Network, Plug, FileCode, Zap, Package, ExternalLink, Settings, SlidersHorizontal, Workflow, ChevronDown, Skull, AlertTriangle, X, Loader2, CheckCircle, XCircle, PanelLeftClose, PanelLeft, Clock, Play, Radar, Timer, Download, Database, ShieldCheck, Cloud, Bell, BarChart3, Sparkles, Send } from 'lucide-react';
 import { projectsApi as _projectsApi } from './services/api';
 import { dagsterUIApi, projectsApi, filesApi, primitivesApi, dagsterPlusOrgBaseUrl, assetsApi } from './services/api';
 import { subscribeRecipeEditor, type ExistingPipeline } from './lib/recipeEditor';
@@ -1641,7 +1641,7 @@ function App() {
     // to edit -- deployment is read-only via GraphQL). Hide entirely
     // so users don't hit dead links.
     ...(isCloudProject ? [] : [{ value: 'code', label: 'Code', icon: FileCode, onHover: handleCodeTabHover }]),
-    { value: 'resources', label: 'Resources', icon: Settings },
+    { value: 'resources', label: 'Resources', icon: Plug },
   ];
   // Simple mode regroups and relabels these (plain headings, advanced tabs behind a switch); tab ids never change.
   const navGroups = buildNavGroups(navItems, { simple: simpleMode, showAdvanced });
@@ -2484,7 +2484,7 @@ function App() {
           {/* Resources Tab Content */}
           <Tabs.Content value="resources" className="flex-1 overflow-hidden">
             <div className="h-full">
-              <ResourcesManager onOpenFile={handleOpenFile} onComponentInstalled={handleAddComponentType} />
+              <ResourcesManager key={currentProject.id} onOpenFile={handleOpenFile} onComponentInstalled={handleAddComponentType} onEditComponent={setEditingComponent} />
             </div>
           </Tabs.Content>
         </Tabs.Root>
