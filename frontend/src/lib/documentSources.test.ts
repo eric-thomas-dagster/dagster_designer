@@ -1,8 +1,16 @@
 import { describe, it, expect } from 'vitest';
-import { DOCUMENT_SOURCES, buildSource, initialValues, knownColumns, parseRepo, sourceProblem, visibleFields } from './documentSources';
+import { DOCUMENT_SOURCES, buildSource, freeName, initialValues, knownColumns, parseRepo, sourceProblem, takenNames, visibleFields } from './documentSources';
 
 const src = (id: string) => DOCUMENT_SOURCES.find((s) => s.id === id)!;
 const make = (id: string, v: Record<string, string>, taken: string[] = []) => buildSource(src(id), { ...initialValues(src(id)), ...v }, new Set(taken));
+
+describe('names for new steps', () => {
+  const project = { components: [{ id: 'x1', attributes: { asset_name: 'docs_graph' } }], graph: { nodes: [{ id: 'n', data: { asset_key: 'docs_graph_2' } }] } };
+  it('never suggests one that would replace another step', () => {
+    expect(freeName('docs_graph', takenNames(project))).toBe('docs_graph_3');
+    expect(freeName('docs_kb', takenNames(project))).toBe('docs_kb');
+  });
+});
 
 describe('document sources', () => {
   it('crawls from a page, or reads a sitemap', () => {

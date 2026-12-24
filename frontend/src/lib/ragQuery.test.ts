@@ -85,6 +85,22 @@ describe('buildRagQueryConfig', () => {
     expect(c.receipts).toEqual({ resource_key: 'context_receipts', context_name: 'support_kb' });
   });
 
+  it('describes each store the way it was written', () => {
+    const at = (store: KnowledgeBaseRef['store']) => buildRagQueryConfig({ ...BASE, kb: { ...KB, store } });
+    expect(at({ kind: 'pinecone', collectionName: 'docs-kb' }).retrievers.kb).toMatchObject({ index_name: 'docs-kb' });
+    expect(at({ kind: 'qdrant', collectionName: 'docs', path: 'http://q:6333' }).retrievers.kb).toMatchObject({ collection_name: 'docs', url: 'http://q:6333' });
+    expect(at({ kind: 'pgvector', collectionName: 'docs' }).retrievers.kb)
+      .toMatchObject({ table: 'docs', content_column: 'document', metadata_column: 'metadata', connection_env_var: 'DATABASE_URL' });
+  });
+
+  it('searches through the connection the knowledge base was written with', () => {
+    const { supported } = deriveKnowledgeBases([kb({ vector_store_resource_key: 'q', steps: [{ op: 'embed' }, { op: 'write_vector_store', provider: 'qdrant', collection_name: 'docs' }] })]);
+    const c = buildRagQueryConfig({ ...BASE, kb: supported[0], answer: { provider: 'openai', model: 'm', apiKeyEnvVar: 'OPENAI_API_KEY', connection: 'ai' } });
+    expect(c).toMatchObject({ vector_store_resource_key: 'q', llm_resource_key: 'ai' });
+    expect(c.retrievers.kb).toEqual({ kind: 'qdrant', collection_name: 'docs', embedding: { provider: 'sentence_transformers' } });
+    expect(c.personas.answerer).not.toHaveProperty('api_key_env_var');
+  });
+
   it('keeps top_k at least 1', () => {
     expect(buildRagQueryConfig({ ...BASE, topK: 0 }).steps[0].top_k).toBe(1);
   });

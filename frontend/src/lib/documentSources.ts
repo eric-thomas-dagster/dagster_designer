@@ -162,9 +162,28 @@ export function buildSource(s: DocumentSource, values: Values, taken: Set<string
   const v = Object.fromEntries(Object.entries(values).map(([k, x]) => [k, x.trim()]));
   let base = s.nameFrom(v).toLowerCase().replace(/[^a-z0-9]+/g, '_').replace(/^_+|_+$/g, '') || 'documents';
   if (!/^[a-z]/.test(base)) base = `source_${base}`;
-  let name = base;
-  for (let n = 2; taken.has(name); n += 1) name = `${base}_${n}`;
+  const name = freeName(base, taken);
   return { name, asset_name: name, group_name: KNOWLEDGE_GROUP, ...s.build(v) };
+}
+
+const BUILDS_FROM_TEXT = ['context_engineering_pipeline', 'knowledge_graph_builder', 'rag_pipeline'];
+
+/** A knowledge base, a graph, or answers: what it returns is passages and links, not text to start from. */
+export const buildsFromText = (componentType?: string | null) => !!componentType && BUILDS_FROM_TEXT.includes(extractComponentId(componentType));
+
+/** Every name a new step can't have: it would replace the step that has it. */
+export function takenNames(project: { components: any[]; graph: { nodes: any[] } }): Set<string> {
+  return new Set([
+    ...project.components.flatMap((c) => [String(c.id), String(c.attributes?.asset_name ?? '')]),
+    ...project.graph.nodes.map((n) => String(n.data?.asset_key || n.id)),
+  ]);
+}
+
+/** The name, or the first of name_2, name_3 … that is free. */
+export function freeName(name: string, taken: Set<string>): string {
+  let free = name;
+  for (let i = 2; taken.has(free); i++) free = `${name}_${i}`;
+  return free;
 }
 
 /** The columns a step is known to return before it has ever run. */

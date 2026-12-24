@@ -1,23 +1,28 @@
-import { useMemo, useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import { X, Loader2, Share2 } from 'lucide-react';
 import { useProjectStore } from '@/hooks/useProject';
 import { notify } from './Notifications';
-import { ANSWER_PROVIDERS } from '@/lib/ragQuery';
-import { connectionsIn, fits } from '@/lib/connectionChoices';
+import { choicesIn, defaultChoice, GRAPH_STORES } from '@/lib/knowledgeStores';
 import { addStep, ADDING_HINT } from '@/lib/addStep';
-import { buildKnowledgeGraphConfig, graphFile, GRAPH_CONNECTION_TYPES } from '@/lib/knowledgeGraph';
-import { knownColumns } from '@/lib/documentSources';
+import { buildKnowledgeGraphConfig, graphFile, PASSAGE_COLUMN, passagesIn } from '@/lib/knowledgeGraph';
+import { freeName, knownColumns, takenNames } from '@/lib/documentSources';
 import { DocumentSourcePicker } from './DocumentSourcePicker';
+import { firstModel, modelIsReady, ModelFields, StoreField, type ModelChoice } from './KnowledgeFields';
 import { TextSamplePreviewPanel } from './TextSamplePreviewPanel';
 
 const INPUT = 'w-full px-2.5 py-1.5 text-sm border border-gray-300 rounded-md bg-white focus:outline-none focus:ring-2 focus:ring-blue-500';
 
 /** Guided settings for knowledge_graph_builder: which text, which model reads it, and where the graph goes. The rest
  *  (chunk sizes, merging similar names, schemas) keeps its defaults and stays in the step's own settings. */
-export function KnowledgeGraphConfigStep({ onDone, onClose }: { onDone: () => void; onClose: () => void }) {
+export function KnowledgeGraphConfigStep({ initialSource, onDone, onClose }: {
+  /** A table or knowledge base to start from. */
+  initialSource?: string;
+  onDone: () => void;
+  onClose: () => void;
+}) {
   const { currentProject, loadProject } = useProjectStore();
-  const databases = useMemo(
-    () => connectionsIn(currentProject?.components || [], GRAPH_CONNECTION_TYPES).filter((c) => fits(c, GRAPH_CONNECTION_TYPES)), [currentProject]);
+  const databases = useMemo(() => choicesIn(currentProject?.components || [], GRAPH_STORES), [currentProject]);
+  const knowledgeBases = useMemo(() => passagesIn(currentProject?.components || []), [currentProject]);
 
   const [source, setSource] = useState('');
   const [columns, setColumns] = useState<string[]>([]);
@@ -25,16 +30,19 @@ export function KnowledgeGraphConfigStep({ onDone, onClose }: { onDone: () => vo
   const [textColumn, setTextColumn] = useState('');
   const [typedName, setTypedName] = useState<string | null>(null);
   const [entityTypes, setEntityTypes] = useState('');
-  const [provider, setProvider] = useState('openai');
-  const [model, setModel] = useState(ANSWER_PROVIDERS.openai.model);
-  const [apiKeyEnvVar, setApiKeyEnvVar] = useState(ANSWER_PROVIDERS.openai.apiKeyEnvVar);
-  const [graphConnection, setGraphConnection] = useState('');
+  const [model, setModel] = useState<ModelChoice>(() => firstModel(currentProject?.components || []));
+  const [graphConnection, setGraphConnection] = useState(() => defaultChoice(databases)?.key ?? '');
   const [saving, setSaving] = useState(false);
 
-  const assetName = (typedName ?? (source ? `${source.split('/').pop()}_graph` : '')).trim();
-  const canSave = !!(source && assetName && idColumn.trim() && textColumn.trim() && model.trim() && apiKeyEnvVar.trim());
+  const knowledgeBase = knowledgeBases.find((k) => k.assetName === source);
+  const taken = useMemo(() => (currentProject ? takenNames(currentProject) : new Set<string>()), [currentProject]);
+  const assetName = (typedName ?? (source ? freeName(`${source.split('/').pop()!.replace(/_kb$/, '')}_graph`, taken) : '')).trim();
+  const nameProblem = !saving && taken.has(assetName) ? 'Another step has this name.' : null;
+  const canSave = !nameProblem && !!(source && assetName && idColumn.trim() && textColumn.trim() && modelIsReady(model));
 
   const pickSource = (key: string) => {
+    const base = passagesIn(useProjectStore.getState().currentProject?.components || []).find((k) => k.assetName === key);
+    if (base) { setSource(key); setColumns([]); setIdColumn(base.idColumn); setTextColumn(PASSAGE_COLUMN); return; }
     const node = useProjectStore.getState().currentProject?.graph.nodes.find((n) => ((n.data as any)?.asset_key || n.id) === key);
     const known = knownColumns((node?.data as any)?.component_type);
     setSource(key); setColumns(known); setIdColumn(known[0] ?? ''); setTextColumn(known[1] ?? '');
@@ -44,15 +52,17 @@ export function KnowledgeGraphConfigStep({ onDone, onClose }: { onDone: () => vo
     setIdColumn((c) => c || cols.find((x) => /^id$|_id$/i.test(x)) || cols[0]);
     setTextColumn((c) => c || cols.find((x) => /text|body|content|description|notes?$/i.test(x)) || cols[cols.length - 1]);
   };
-  const pickProvider = (p: string) => { setProvider(p); setModel(ANSWER_PROVIDERS[p].model); setApiKeyEnvVar(ANSWER_PROVIDERS[p].apiKeyEnvVar); };
+  // eslint-disable-next-line react-hooks/exhaustive-deps
+  useEffect(() => { if (initialSource) pickSource(initialSource); }, []);
 
   const save = async () => {
     if (!currentProject || !canSave || saving) return;
     setSaving(true);
     try {
       const body = await addStep(currentProject.id, 'knowledge_graph_builder', buildKnowledgeGraphConfig({
-        assetName, upstreamAssetKey: source, idColumn: idColumn.trim(), textColumn: textColumn.trim(), provider,
-        model: model.trim(), apiKeyEnvVar: apiKeyEnvVar.trim(), entityTypes, graphConnection,
+        assetName, upstreamAssetKey: source, idColumn: idColumn.trim(), textColumn: textColumn.trim(), provider: model.provider,
+        model: model.model.trim(), apiKeyEnvVar: model.apiKeyEnvVar.trim(), modelConnection: model.connection, entityTypes,
+        graphStore: databases.find((d) => d.key === graphConnection), fromKnowledgeBase: !!knowledgeBase,
       }));
       if (!body.assets_regenerated) {
         notify.error(`It wasn't added, because Dagster couldn't load it:\n\n${body.regenerate_error || 'Unknown error'}`);
@@ -89,12 +99,14 @@ export function KnowledgeGraphConfigStep({ onDone, onClose }: { onDone: () => vo
           <button onClick={onClose} aria-label="Close" className="p-1 text-gray-400 hover:text-gray-600"><X className="w-5 h-5" /></button>
         </div>
 
-        {!source ? <DocumentSourcePicker onPick={pickSource} /> : (
+        {!source ? <DocumentSourcePicker onPick={pickSource} knowledgeBases={knowledgeBases.map((k) => k.assetName)} /> : (
           <div className="flex-1 min-h-0 grid grid-cols-1 sm:grid-cols-2">
             <div className="overflow-y-auto px-6 py-4 space-y-4">
               <p className="text-sm text-gray-500">An AI model reads your text and records who and what it mentions, and how they’re connected.</p>
               <p className="text-xs text-gray-600">Reading from <span className="font-mono text-gray-900">{source}</span>. <button onClick={() => pickSource('')} className="text-primary hover:underline">Change</button></p>
-              {source && (
+              {knowledgeBase ? (
+                <p className="text-xs text-gray-600 rounded-md bg-blue-50 border border-blue-100 px-3 py-2">It reads the passages your knowledge base already made. Nothing is fetched or split again.</p>
+              ) : (
                 <div className="grid grid-cols-2 gap-3">
                   {column('Text column', textColumn, setTextColumn, 'What the model reads.')}
                   {column('ID column', idColumn, setIdColumn, 'Tells you which row a fact came from.')}
@@ -104,30 +116,12 @@ export function KnowledgeGraphConfigStep({ onDone, onClose }: { onDone: () => vo
                 <input value={entityTypes} onChange={(e) => setEntityTypes(e.target.value)} placeholder="person, company, product" className={`${INPUT} mt-1`} />
                 <span className="block text-[10px] font-normal text-gray-400 mt-0.5">Separate with commas. Leave empty to find anything.</span>
               </label>
-              <div className="grid grid-cols-3 gap-3">
-                <label className="block text-xs font-medium text-gray-700">AI provider
-                  <select value={provider} onChange={(e) => pickProvider(e.target.value)} className={`${INPUT} mt-1`}>
-                    {Object.entries(ANSWER_PROVIDERS).map(([id, p]) => <option key={id} value={id}>{p.label}</option>)}
-                  </select>
-                </label>
-                <label className="block text-xs font-medium text-gray-700">Model
-                  <input value={model} onChange={(e) => setModel(e.target.value)} className={`${INPUT} mt-1 font-mono`} />
-                </label>
-                <label className="block text-xs font-medium text-gray-700">API key variable
-                  <input value={apiKeyEnvVar} onChange={(e) => setApiKeyEnvVar(e.target.value)} className={`${INPUT} mt-1 font-mono`} />
-                </label>
-              </div>
-              <label className="block text-xs font-medium text-gray-700">Save the graph in
-                <select value={graphConnection} onChange={(e) => setGraphConnection(e.target.value)} className={`${INPUT} mt-1`}>
-                  <option value="">A file in this project</option>
-                  {databases.map((c) => <option key={c.key} value={c.key}>{c.key}</option>)}
-                </select>
-                <span className="block text-[10px] font-normal text-gray-400 mt-0.5">
-                  {graphConnection ? 'Uses this connection’s address and login.' : `${assetName ? graphFile(assetName) + '. ' : ''}For Neo4j, FalkorDB or Postgres, add it under Connections first.`}
-                </span>
-              </label>
+              <ModelFields value={model} onChange={setModel} />
+              <StoreField label="Keep it in" value={graphConnection} onChange={setGraphConnection} choices={databases} kinds={GRAPH_STORES}
+                local="A file in this project" help={graphConnection ? undefined : assetName && graphFile(assetName)} />
               <label className="block text-xs font-medium text-gray-700">Name
                 <input value={typedName ?? assetName} onChange={(e) => setTypedName(e.target.value)} className={`${INPUT} mt-1 font-mono`} />
+                {nameProblem && <span className="block text-[11px] font-normal text-red-600 mt-0.5">{nameProblem}</span>}
               </label>
             </div>
             <TextSamplePreviewPanel upstreamAssetKey={source || undefined} column={textColumn} onColumnsChange={onColumns} />
