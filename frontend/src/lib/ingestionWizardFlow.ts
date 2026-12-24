@@ -4,6 +4,7 @@
  * finally writes. No React here so it can be tested directly.
  */
 
+import { fits, wantedTypes } from './connectionChoices';
 import { DEFAULT_DESTINATION_RULE, DESTINATION_ENUM } from './ingestionDestinations';
 import { isFieldVisible, type VisibleWhenRule } from './fieldVisibility';
 
@@ -378,16 +379,15 @@ export function projectResources(components: Array<{ component_type?: string; ty
   return out;
 }
 
-/** Resources a field can pick from: those of a declared type (matched as a case-insensitive substring), or all. */
+/** Resources a field can pick from: those of a declared type, or all. */
 export function compatibleResources(field: FieldSchema | undefined, resources: ProjectResource[]): ProjectResource[] {
-  const wanted = (field?.['x-dagster-resource-type'] as string[] | undefined)?.map((t) => t.toLowerCase());
-  if (!wanted) return resources;
-  return resources.filter((r) => wanted.some((t) => r.type.toLowerCase().includes(t)));
+  const wanted = wantedTypes(field);
+  return wanted ? resources.filter((r) => fits(r, wanted)) : resources;
 }
 
 /** True for a field that references a saved connection rather than holding a value of its own. */
 export const isResourceField = (name: string, field?: FieldSchema) =>
-  name === 'resource_key' || field?.['ui:widget'] === 'resource-picker' || field?.['x-dagster-resource-type'] !== undefined;
+  field?.['ui:widget'] !== 'text' && (name === 'resource_key' || field?.['ui:widget'] === 'resource-picker' || field?.['x-dagster-resource-type'] !== undefined);
 
 /** Connection fields a chosen saved connection replaces (the ones that are required only when none is chosen). */
 export function fieldsReplacedBy(props: Record<string, FieldSchema>, resourceField: string): string[] {

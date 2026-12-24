@@ -1,15 +1,16 @@
-import { useState, useEffect } from 'react';
+import { useState, useEffect, useRef } from 'react';
 import { usePrepareCheck } from '@/hooks/usePrepareCheck';
 import { X, Save, Download, CheckCircle, XCircle, Loader, Plus, Sparkles, Image as ImageIcon } from 'lucide-react';
 import { useComponent } from '@/hooks/useComponentRegistry';
 import { TranslationEditor } from './TranslationEditor';
 import { EnhancedDataQualityChecksBuilder } from './EnhancedDataQualityChecksBuilder';
 import { useProjectStore } from '@/hooks/useProject';
-import { connectionName } from '@/lib/connectionTypes';
 import { keyHelp, keyLabel, savedTwinShown } from '@/lib/savedKeys';
+import { CONNECTION_HELP, connectionLabel, connectionsIn, DATABASES, wantedTypes } from '@/lib/connectionChoices';
+import { FieldHelp } from './FieldHelp';
+import { optionLabel } from '@/lib/fieldHelp';
+import { ConnectionField, useConnectionCatalog } from './ConnectionField';
 import { SavedKeyField } from './SavedKeyField';
-import { ConnectionForm } from './ConnectionForm';
-import { ConnectionTypePicker } from './ConnectionTypePicker';
 import { dbtAdaptersApi, projectsApi, type AdapterInfo , API_BASE } from '@/services/api';
 import { notify, confirmDialog } from './Notifications';
 import { downstreamAssetLabels, summarizeNames } from '@/lib/dependents';
@@ -75,6 +76,7 @@ const RESOURCE_REFERENCE_FIELD_PATTERN = /(^|_)resource_(key|name)$/;
 // never set.
 function isResourceReferenceField(fieldName: string, fieldSchema?: any): boolean {
   if (fieldSchema?.['ui:widget'] === 'resource-picker') return true;
+  if (fieldSchema?.['ui:widget'] === 'text') return false; // this component's own name, not a connection it uses
   return RESOURCE_REFERENCE_FIELD_PATTERN.test(fieldName);
 }
 
@@ -295,8 +297,6 @@ export function ComponentConfigModal({
   // Once the user's picked a type from the catalog, creatingResourceType
   // holds the resolved component_type to point a nested
   // ComponentConfigModal at.
-  const [creatingResourceCallback, setCreatingResourceCallback] = useState<((key: string) => void) | null>(null);
-  const [newConnection, setNewConnection] = useState<{ componentId: string; title: string } | null>(null);
 
   // Check if this is a DBT component (not DuckDB or other components containing "db")
   // Match patterns like "dbt_project", "DbtProject", "dagster_dbt.X", but not "duckdb_table_writer".
@@ -334,6 +334,7 @@ export function ComponentConfigModal({
   // their class names contain "resource" at all, so they fell through
   // this check and got the same "pick existing / create new" picker
   // treatment as a genuine reference field.
+  const connectionCatalog = useConnectionCatalog();
   const isResourceComponentType = /resource|io.?manager/i.test(type.split('.').pop() || '');
 
   // Assets for dependency + selection dropdowns. When authoring for a
@@ -422,16 +423,14 @@ export function ComponentConfigModal({
   // instances) -- offered as autocomplete suggestions for a sink's
   // resource_key, since that's a plain string with no structural link back
   // to the resource component that registers it.
-  const availableResourceKeys = Array.from(
-    new Set(
-      (currentProject?.components || [])
-        .map((c: any) => c.attributes?.resource_key)
-        .filter((k: any): k is string => typeof k === 'string' && k.length > 0)
-    )
-  );
+  const availableResourceKeys = connectionsIn((currentProject?.components || []) as any[]).map((c) => c.key);
 
+  // Fill the form once. The project reloads while the form is open (setting up a connection from it does that), and filling it
+  // again would throw away what has been typed or picked. Another component gets a new form (`key` in App).
+  const filled = useRef(false);
   useEffect(() => {
-    if (component) {
+    if (component && !filled.current) {
+      filled.current = true;
       const updatedFormData = { ...component.attributes };
 
       // Populate upstream_asset_keys from graph edges if not already set
@@ -1194,7 +1193,7 @@ export function ComponentConfigModal({
         <>
           <label className="block text-sm font-medium text-gray-700 mb-1">{fieldName}</label>
           {fieldSchema.description && (
-            <p className="text-xs text-gray-500 mb-1">{fieldSchema.description}</p>
+            <FieldHelp text={fieldSchema.description} />
           )}
           {renderField(fieldName, fieldSchema)}
         </>
@@ -1733,38 +1732,7 @@ export function ComponentConfigModal({
     // ordering mistake the `source` field special case had.
     if (isResourceReferenceField(fieldName, fieldSchema) && fieldType !== 'object' && !isResourceComponentType) {
       return (
-        <div className="space-y-1.5">
-          <select
-            value={value || ''}
-            onChange={(e) => handleFieldChange(fieldName, e.target.value)}
-            className="w-full px-3 py-1.5 text-sm border border-gray-300 rounded-md focus:outline-none focus:ring-2 focus:ring-blue-500"
-          >
-            <option value="">Select a connection...</option>
-            {/* The current value might not be in availableResourceKeys (e.g.
-                its resource instance was deleted, or hasn't loaded into the
-                project yet) -- show it anyway so editing an existing
-                instance never looks like its value silently vanished. */}
-            {value && !availableResourceKeys.includes(value) && (
-              <option value={value}>{value} (not found in project)</option>
-            )}
-            {availableResourceKeys.map((k) => (
-              <option key={k} value={k}>{k}</option>
-            ))}
-          </select>
-          {availableResourceKeys.length === 0 && (
-            <p className="text-xs text-amber-600">
-              No connections in this project yet.
-            </p>
-          )}
-          <button
-            type="button"
-            onClick={() => { setCreatingResourceCallback(() => (key: string) => handleFieldChange(fieldName, key)); setNewConnection(null); }}
-            className="inline-flex items-center gap-1 text-xs text-blue-600 hover:text-blue-700"
-          >
-            <Plus className="w-3 h-3" />
-            Set up a new connection
-          </button>
-        </div>
+        <ConnectionField value={value || ''} onChange={(key) => handleFieldChange(fieldName, key)} wanted={wantedTypes(fieldSchema)} />
       );
     }
 
@@ -1927,10 +1895,10 @@ export function ComponentConfigModal({
           onChange={(e) => handleFieldChange(fieldName, e.target.value)}
           className="w-full px-3 py-2 text-sm border border-gray-300 rounded-md focus:outline-none focus:ring-2 focus:ring-blue-500 bg-white"
         >
-          <option value="">Select {fieldName}...</option>
+          <option value="">{fieldSchema.default ? `${optionLabel(fieldName, String(fieldSchema.default))} (default)` : 'Choose…'}</option>
           {enumValues.map((option: string) => (
             <option key={option} value={option}>
-              {option}
+              {optionLabel(fieldName, option)}
             </option>
           ))}
         </select>
@@ -2384,33 +2352,8 @@ export function ComponentConfigModal({
               </div>
               {connectionMode === 'resource' ? (
                 <div className="space-y-1.5">
-                  <label className="block text-xs font-medium text-gray-600 mb-1">Warehouse resource</label>
-                  <select
-                    value={sourceValue.resource_key || ''}
-                    onChange={(e) => updateSource({ resource_key: e.target.value })}
-                    className="w-full px-3 py-1.5 text-sm border border-gray-300 rounded-md focus:outline-none focus:ring-2 focus:ring-blue-500"
-                  >
-                    <option value="">Select a connection...</option>
-                    {sourceValue.resource_key && !availableResourceKeys.includes(sourceValue.resource_key) && (
-                      <option value={sourceValue.resource_key}>{sourceValue.resource_key} (not found in project)</option>
-                    )}
-                    {availableResourceKeys.map((k) => (
-                      <option key={k} value={k}>{k}</option>
-                    ))}
-                  </select>
-                  {availableResourceKeys.length === 0 && (
-                    <p className="text-xs text-amber-600">
-                      No connections in this project yet.
-                    </p>
-                  )}
-                  <button
-                    type="button"
-                    onClick={() => { setCreatingResourceCallback(() => (key: string) => updateSource({ resource_key: key })); setNewConnection(null); }}
-                    className="inline-flex items-center gap-1 text-xs text-blue-600 hover:text-blue-700"
-                  >
-                    <Plus className="w-3 h-3" />
-                    Set up a new connection
-                  </button>
+                  <label className="block text-xs font-medium text-gray-600 mb-1">Connection</label>
+                  <ConnectionField value={sourceValue.resource_key || ''} onChange={(key) => updateSource({ resource_key: key })} wanted={DATABASES} />
                 </div>
               ) : (
                 <div>
@@ -2873,6 +2816,8 @@ export function ComponentConfigModal({
 
               const renderGenericFieldEntry = (fieldName: string, fieldSchema: any) => {
                 if (!isFieldVisible(fieldSchema)) return null;
+                // No ready-made connection fits this one: only a resource written in Python does.
+                if (wantedTypes(fieldSchema)?.length === 0 && !formData[fieldName]) return null;
                 const twin = properties?.[`${fieldName}_env_var`];
                 if (twin && isKeyField(`${fieldName}_env_var`, twin) && savedTwinShown(fieldName, formData[fieldName], properties)) return null;
                 if (fieldSchema['x-dagster-destination-fields']) {
@@ -2893,15 +2838,13 @@ export function ComponentConfigModal({
                 return (
                 <div key={fieldName}>
                   <label className="block text-sm font-medium text-gray-700 mb-1">
-                    {isUnifiedSource ? 'Data source' : isDestinationResourceKey ? (fieldSchema.label === 'Connection' ? 'Connection' : 'Destination resource') : labelFor(fieldName, fieldSchema)}
+                    {isUnifiedSource ? 'Data source' : isDestinationResourceKey ? (connectionLabel(fieldSchema, connectionCatalog) ?? (fieldSchema.label === 'Connection' ? 'Connection' : 'Destination resource')) : labelFor(fieldName, fieldSchema)}
                     {componentSchema.schema?.required?.includes(fieldName) && (
                       <span className="text-red-500 ml-1">*</span>
                     )}
                   </label>
                   {(isUnifiedSource || fieldSchema.description) && (
-                    <p className="text-xs text-gray-500 mb-1">
-                      {isUnifiedSource ? 'Where this asset\'s data comes from -- pick exactly one.' : isKeyField(fieldName, fieldSchema) ? keyHelp(fieldSchema.description) : fieldSchema.description}
-                    </p>
+                    <FieldHelp text={isUnifiedSource ? 'Where this asset\'s data comes from -- pick exactly one.' : isKeyField(fieldName, fieldSchema) ? keyHelp(fieldSchema.description) : isDestinationResourceKey && connectionLabel(fieldSchema, connectionCatalog) ? CONNECTION_HELP : fieldSchema.description} />
                   )}
                   {renderField(fieldName, fieldSchema)}
                 </div>
@@ -2935,6 +2878,10 @@ export function ComponentConfigModal({
                 if (groupKey) grouped[groupKey].push([fieldName, fieldSchema]);
                 else mainEntries.push([fieldName, fieldSchema]);
               }
+
+              // Choosing a connection saves filling in the rest, so it comes first.
+              const takesConnection = ([name, f]: [string, any]) => (wantedTypes(f)?.length && isResourceReferenceField(name, f) && !isResourceComponentType ? 0 : 1);
+              mainEntries.sort((a, b) => takesConnection(a) - takesConnection(b));
 
               if (wizardKind) {
                 const Wizard = wizardKind === 'dlt' ? DltRestWizardBody : wizardKind === 'replication' ? ReplicationWizardBody : IngestionWizardBody;
@@ -3168,31 +3115,6 @@ export function ComponentConfigModal({
       </div>
     </div>
 
-    {/* "+ Create new resource" step 1: pick which resource type. Step 2
-        (creatingResourceType set) hands off to a nested ComponentConfigModal
-        below instead -- this panel disappears once that's showing. */}
-    {creatingResourceCallback && currentProject && !newConnection && (
-      <div className="fixed inset-0 bg-black/50 flex items-center justify-center z-[60] p-4">
-        <div role="dialog" aria-modal="true" aria-label="Set up a new connection" className="flex max-h-[85vh] w-full max-w-xl flex-col rounded-lg bg-white shadow-xl">
-          <h3 className="px-5 pt-4 text-base font-semibold text-gray-900">Set up a new connection</h3>
-          <div className="overflow-y-auto px-5 py-3">
-            <ConnectionTypePicker onPick={(c) => setNewConnection({ componentId: c.id, title: `Connect ${connectionName(c.name)}` })} />
-          </div>
-          <div className="flex justify-end border-t border-gray-200 px-5 py-3">
-            <button type="button" onClick={() => setCreatingResourceCallback(null)} className="rounded-md px-3 py-1.5 text-sm text-gray-700 hover:bg-gray-100">Cancel</button>
-          </div>
-        </div>
-      </div>
-    )}
-
-    {creatingResourceCallback && currentProject && newConnection && (
-      <ConnectionForm
-        projectId={currentProject.id}
-        {...newConnection}
-        onClose={() => { setCreatingResourceCallback(null); setNewConnection(null); }}
-        onSaved={(key) => { creatingResourceCallback(key); setCreatingResourceCallback(null); setNewConnection(null); }}
-      />
-    )}
     </>
   );
 }

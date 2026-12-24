@@ -307,6 +307,7 @@ class ComponentTemplate(BaseModel):
     id: str
     name: str
     category: str
+    component_type: Optional[str] = None  # what defs.yaml says; tells a step's form which entry is its connection
     description: str
     version: str = "0.0.0"  # Manifest drifted — many entries no longer publish a version
     author: str = "community"

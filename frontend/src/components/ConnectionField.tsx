@@ -1,0 +1,102 @@
+import { useState } from 'react';
+import { useQuery } from '@tanstack/react-query';
+import { Plus } from 'lucide-react';
+import { communityTemplatesApi } from '@/services/api';
+import { useProjectStore } from '@/hooks/useProject';
+import { connectionName } from '@/lib/connectionTypes';
+import { connectionsIn, fits, typesToSetUp } from '@/lib/connectionChoices';
+import { ConnectionForm } from './ConnectionForm';
+import { ConnectionTypePicker } from './ConnectionTypePicker';
+
+/** Everything in the library that is a connection. */
+export function useConnectionCatalog() {
+  const { data } = useQuery({
+    queryKey: ['community-templates-manifest'],
+    queryFn: () => communityTemplatesApi.manifest(),
+    staleTime: 5 * 60 * 1000,
+  });
+  return (data?.components ?? []) as Array<{ id: string; name: string; description?: string; category?: string; component_type?: string }>;
+}
+
+/** Pick one of the project's connections that fits this step, or set one up here. `wanted` undefined: the step doesn't say, so all of them. */
+export function ConnectionField({ value, onChange, wanted, hideSelect = false }: {
+  value: string;
+  onChange: (key: string) => void;
+  wanted?: string[];
+  /** Only the "set up" button, where the choices are shown another way. */
+  hideSelect?: boolean;
+}) {
+  const project = useProjectStore((s) => s.currentProject);
+  const catalog = useConnectionCatalog().filter((c) => c.category === 'resource');
+  const [everything, setEverything] = useState(false);
+  const [settingUp, setSettingUp] = useState<{ componentId: string; title: string } | 'choose' | null>(null);
+  const [justAdded, setJustAdded] = useState<string | null>(null);
+
+  const all = connectionsIn((project?.components ?? []) as any[], wanted);
+  const fitting = wanted ? all.filter((c) => fits(c, wanted)) : all;
+  const shown = everything ? all : fitting;
+  const addable = typesToSetUp(catalog, wanted);
+  const only = wanted && addable.length === 1 ? addable[0] : null;
+  const kind = only ? `${connectionName(only.name)} connection` : 'connection';
+  const known = all.some((c) => c.key === value) || value === justAdded;
+
+  return (
+    <div className="space-y-1.5">
+      {!hideSelect && (shown.length > 0 || value) && (
+        <select
+          value={value}
+          onChange={(e) => onChange(e.target.value)}
+          aria-label={kind}
+          className="w-full px-3 py-1.5 text-sm border border-gray-300 rounded-md focus:outline-none focus:ring-2 focus:ring-blue-500"
+        >
+          <option value="">{`Choose a ${kind}…`}</option>
+          {value && !shown.some((c) => c.key === value) && <option value={value}>{known ? value : `${value} (not found in project)`}</option>}
+          {shown.map((c) => <option key={c.key} value={c.key}>{c.key}</option>)}
+        </select>
+      )}
+      {!hideSelect && shown.length === 0 && !value && <p className="text-xs text-gray-500">{`No ${kind} in this project yet.`}</p>}
+      <div className="flex flex-wrap gap-x-4 gap-y-1">
+        {addable.length > 0 && (
+          <button
+            type="button"
+            onClick={() => setSettingUp(only ? { componentId: only.id, title: `Connect ${connectionName(only.name)}` } : 'choose')}
+            className="inline-flex items-center gap-1 text-xs text-blue-600 hover:text-blue-700"
+          >
+            <Plus className="w-3 h-3" />
+            {`Set up a new ${kind}`}
+          </button>
+        )}
+        {!hideSelect && wanted && all.length > fitting.length && (
+          <button type="button" onClick={() => setEverything((e) => !e)} className="text-xs text-gray-500 hover:text-gray-700">
+            {everything ? 'Show only the ones that fit' : 'Show all connections'}
+          </button>
+        )}
+      </div>
+
+      {settingUp === 'choose' && (
+        <div className="fixed inset-0 bg-black/50 flex items-center justify-center z-[60] p-4">
+          <div role="dialog" aria-modal="true" aria-label="Set up a new connection" className="flex max-h-[85vh] w-full max-w-xl flex-col rounded-lg bg-white shadow-xl">
+            <h3 className="px-5 pt-4 text-base font-semibold text-gray-900">Set up a new connection</h3>
+            <div className="overflow-y-auto px-5 py-3">
+              <ConnectionTypePicker
+                only={wanted ? addable.map((c) => c.id) : undefined}
+                onPick={(c) => setSettingUp({ componentId: c.id, title: `Connect ${connectionName(c.name)}` })}
+              />
+            </div>
+            <div className="flex justify-end border-t border-gray-200 px-5 py-3">
+              <button type="button" onClick={() => setSettingUp(null)} className="rounded-md px-3 py-1.5 text-sm text-gray-700 hover:bg-gray-100">Cancel</button>
+            </div>
+          </div>
+        </div>
+      )}
+      {settingUp && settingUp !== 'choose' && project && (
+        <ConnectionForm
+          projectId={project.id}
+          {...settingUp}
+          onClose={() => setSettingUp(null)}
+          onSaved={(key) => { setJustAdded(key); onChange(key); setSettingUp(null); }}
+        />
+      )}
+    </div>
+  );
+}
