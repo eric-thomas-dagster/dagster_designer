@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { useQuery } from '@tanstack/react-query';
-import { X, FileText, CheckCircle2, Wand2, Maximize2, ChevronRight, Table as TableIcon, Play, Loader2, AlertCircle, BarChart3 } from 'lucide-react';
+import { X, FileText, CheckCircle2, Wand2, Maximize2, ChevronRight, Table as TableIcon, Play, Loader2, AlertCircle, BarChart3, Waypoints } from 'lucide-react';
 import { assetsApi, projectsApi, partitionsApi, resultsApi, type AssetDataPreview } from '@/services/api';
 import { notify } from './Notifications';
 import { ColumnHeaderSummary, ColumnProfileStrip, ColumnStatsToggle, useColumnStatsExpanded } from './ColumnProfileStrip';
@@ -10,6 +10,9 @@ import { startRun } from '@/lib/runningAssets';
 import { ASSETS_RAN_EVENT, fileNameOf, openRunResult } from '@/lib/runResult';
 import { friendlyError } from '@/lib/friendlyError';
 import { useSimpleMode } from '@/hooks/useSimpleMode';
+import { useProjectStore } from '@/hooks/useProject';
+import { drawsAGraph, pictureFrom } from '@/lib/graphPicture';
+import { GraphPictureView } from './GraphPictureView';
 
 interface AssetIOPanelProps {
   projectId: string;
@@ -45,6 +48,9 @@ export function AssetIOPanel({
   const [activeSide, setActiveSide] = useState<'input' | 'output'>('output');
   const [activeInput, setActiveInput] = useState<string | null>(null);
   const [activeView, setActiveView] = useState<'table' | 'profile'>('table');
+  // A knowledge graph opens as a picture; its rows are one click away.
+  const [asPicture, setAsPicture] = useState(true);
+  const nodes = useProjectStore((s) => s.currentProject?.graph.nodes);
   const [sampleLimit, setSampleLimit] = useState<number>(100);
   const [height, setHeight] = useState<number>(280);
   const dragRef = useRef<{ startY: number; startH: number } | null>(null);
@@ -79,6 +85,8 @@ export function AssetIOPanel({
 
   const currentAssetKey =
     activeSide === 'output' ? selectedAssetKey : activeInput ?? selectedAssetKey;
+  const isGraph = !!nodes?.some((n) => ((n.data as any)?.asset_key || n.id) === currentAssetKey && drawsAGraph((n.data as any)?.component_type));
+  const showPicture = isGraph && asPicture;
 
   return (
     <div
@@ -132,10 +140,20 @@ export function AssetIOPanel({
         <div className="flex items-center gap-1 flex-shrink-0">
           {/* Table / Profile view toggle — shares one preview fetch. */}
           <div className="flex items-center gap-0.5 bg-gray-100 rounded p-0.5 mr-1">
+            {isGraph && (
+              <button
+                onClick={() => setAsPicture(true)}
+                className={`flex items-center gap-1 px-2 py-0.5 text-[11px] rounded ${showPicture ? 'bg-white text-gray-900 shadow-sm' : 'text-gray-600'}`}
+                title="What was found and how it's linked"
+              >
+                <Waypoints className="w-3 h-3" />
+                <span className="hidden xl:inline">Picture</span>
+              </button>
+            )}
             <button
-              onClick={() => setActiveView('table')}
+              onClick={() => { setAsPicture(false); setActiveView('table'); }}
               className={`flex items-center gap-1 px-2 py-0.5 text-[11px] rounded ${
-                activeView === 'table' ? 'bg-white text-gray-900 shadow-sm' : 'text-gray-600'
+                activeView === 'table' && !showPicture ? 'bg-white text-gray-900 shadow-sm' : 'text-gray-600'
               }`}
               title="Rows and columns"
             >
@@ -143,9 +161,9 @@ export function AssetIOPanel({
               <span className="hidden xl:inline">Table</span>
             </button>
             <button
-              onClick={() => setActiveView('profile')}
+              onClick={() => { setAsPicture(false); setActiveView('profile'); }}
               className={`flex items-center gap-1 px-2 py-0.5 text-[11px] rounded ${
-                activeView === 'profile' ? 'bg-white text-gray-900 shadow-sm' : 'text-gray-600'
+                activeView === 'profile' && !showPicture ? 'bg-white text-gray-900 shadow-sm' : 'text-gray-600'
               }`}
               title="What is in each column"
             >
@@ -223,7 +241,7 @@ export function AssetIOPanel({
         <PreviewTable
           projectId={projectId}
           assetKey={currentAssetKey}
-          view={activeView}
+          view={showPicture ? 'picture' : activeView}
           sampleLimit={sampleLimit}
           onOpenLaunchpad={onOpenLaunchpad}
         />
@@ -245,7 +263,7 @@ function PreviewTable({
 }: {
   projectId: string;
   assetKey: string;
-  view: 'table' | 'profile';
+  view: 'table' | 'profile' | 'picture';
   sampleLimit: number;
   onOpenLaunchpad: (assetKey: string) => void;
 }) {
@@ -268,12 +286,14 @@ function PreviewTable({
     // caching too aggressively on the client — 30s is enough to smooth
     // rapid selection changes without going stale.
     staleTime: 30_000,
+    // The picture comes from the last build; reading the rows would be a second, slower look at the same thing.
+    enabled: view !== 'picture',
   });
   // The rows shown last time come back at once; the read above replaces them when it finishes.
   const { data: saved, isLoading: savedLoading } = useQuery({
     queryKey: ['asset-preview-saved', projectId, assetKey, sampleLimit],
     queryFn: () => assetsApi.previewSaved(projectId, assetKey, sampleLimit).catch(() => null),
-    enabled: !live,
+    enabled: !live && view !== 'picture',
     staleTime: 0,
     gcTime: 0,
   });
@@ -283,6 +303,18 @@ function PreviewTable({
   const { data: result, refetch: refetchResult } = useQuery({
     queryKey: ['asset-result-info', projectId, assetKey],
     queryFn: () => resultsApi.asset(projectId, assetKey, 1).catch(() => null),
+    staleTime: 10_000,
+  });
+  const { data: picture, isLoading: pictureLoading, refetch: refetchPicture } = useQuery({
+    queryKey: ['graph-picture', projectId, assetKey],
+    queryFn: async () => {
+      // Dagster knows the newest build, wherever it was started. When it isn't running, use the last one started here.
+      const { events } = await assetsApi.getAssetEvents(projectId, assetKey, 1).catch(() => ({ events: [] }));
+      const recorded = events.find((e) => e.kind === 'materialization')?.metadata
+        ?? (await resultsApi.asset(projectId, assetKey, 1).catch(() => null))?.last_run?.metadata;
+      return pictureFrom(recorded);
+    },
+    enabled: view === 'picture',
     staleTime: 10_000,
   });
   const files = (result?.files ?? []).filter((f) => f.exists);
@@ -295,13 +327,14 @@ function PreviewTable({
       if (keys.length === 0 || keys.includes(assetKey)) {
         setMaterializeError(null);
         skipServerCache.current = true;
-        void refetch();
+        if (view !== 'picture') void refetch();
         void refetchResult();
+        if (view === 'picture') void refetchPicture();
       }
     };
     window.addEventListener(ASSETS_RAN_EVENT, onRan);
     return () => window.removeEventListener(ASSETS_RAN_EVENT, onRan);
-  }, [assetKey, refetch, refetchResult]);
+  }, [assetKey, view, refetch, refetchResult, refetchPicture]);
 
   const isNotMaterialized = useMemo(() => {
     const msg = data?.error || (error instanceof Error ? error.message : '');
@@ -334,7 +367,7 @@ function PreviewTable({
       }
       notify.success(`${assetKey} ran.`);
       skipServerCache.current = true;
-      await refetch();
+      await (view === 'picture' ? refetchPicture() : refetch());
     } catch (e) {
       const msg = e instanceof Error ? e.message : String(e);
       setMaterializeError(msg);
@@ -345,21 +378,27 @@ function PreviewTable({
     }
   };
 
-  if (isLoading) {
+  if (view === 'picture' && picture && picture.nodes.length > 0) return <GraphPictureView picture={picture} title={assetKey} />;
+
+  if (isLoading || (view === 'picture' && pictureLoading)) {
     return (
       <div className="flex items-center justify-center py-8 text-gray-500 text-xs gap-2">
         <Loader2 className="w-4 h-4 animate-spin" />
-        Getting the rows…
+        {view === 'picture' ? 'Getting the picture…' : 'Getting the rows…'}
       </div>
     );
   }
 
-  if (isNotMaterialized || (data && !data.success && data.error)) {
-    if (isNotMaterialized && files.length === 0) {
+  if (view === 'picture' && picture) {
+    return <div className="py-8 text-center text-xs text-gray-600">The last run found nothing to draw. Try a stronger model, or leave “What to look for” empty.</div>;
+  }
+
+  if (view === 'picture' || isNotMaterialized || (data && !data.success && data.error)) {
+    if (view === 'picture' || (isNotMaterialized && files.length === 0)) {
       return (
         <div className="flex flex-col items-center justify-center py-6 px-4 text-center text-xs gap-2">
           <TableIcon className="w-6 h-6 text-gray-300" />
-          <div className="text-gray-600">{simple ? 'Nothing to show yet. Run this step to see its data.' : "No data yet — asset hasn't been materialized."}</div>
+          <div className="text-gray-600">{view === 'picture' ? 'No picture yet. Run this step to see what it finds.' : simple ? 'Nothing to show yet. Run this step to see its data.' : "No data yet — asset hasn't been materialized."}</div>
           <button
             onClick={handleRun}
             disabled={running}
