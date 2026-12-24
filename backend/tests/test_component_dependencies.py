@@ -86,3 +86,48 @@ def test_requirements_found_for_checks_and_sensors_that_do_not_live_under_assets
         (d / "requirements.txt").write_text(reqs)
     assert cd.requirements_for_component(p, "pandera_asset_check") == ["dagster-pandera>=0.1"]
     assert cd.requirements_for_component(p, "s3_sensor") == ["boto3"]
+
+
+def test_options_that_need_a_package_name_it():
+    need = cd.requirements_for_config
+    kb = lambda *steps, **kw: need("context_engineering_pipeline", {"steps": list(steps), **kw})  # noqa: E731
+    # what the "Build a Knowledge Base" form sends by default
+    assert kb({"op": "chunk"}, {"op": "embed"}, {"op": "write_vector_store"}) == ["sentence-transformers", "chromadb"]
+    assert kb({"op": "embed", "provider": "openai"}, {"op": "write_vector_store", "provider": "qdrant"}) == ["openai", "qdrant-client"]
+    assert kb({"op": "classify", "mode": "llm"}) == ["litellm"]
+    assert kb({"op": "embed"}, execution_mode="sql") == []
+
+    graph = [{"op": "chunk"}, {"op": "extract", "method": "llm"}, {"op": "resolve"}, {"op": "write_graph", "provider": "networkx"}]
+    assert need("knowledge_graph_builder", {"steps": graph}) == ["litellm"]
+    assert need("knowledge_graph_builder", {"steps": [{"op": "write_graph", "provider": "memgraph"}]}) == ["neo4j"]
+
+    ask = {"retrievers": {"kb": {"kind": "chromadb", "embedding": {"provider": "sentence_transformers"}}}}
+    assert need("rag_pipeline", ask) == ["chromadb", "sentence-transformers"]
+
+
+def test_options_are_read_safely():
+    for attrs in (None, {}, {"steps": "{{ env.X }}"}, {"steps": ["x"]}, {"retrievers": []}, {"retrievers": {"kb": None}}):
+        for cid in ("context_engineering_pipeline", "knowledge_graph_builder", "rag_pipeline", "other"):
+            assert cd.requirements_for_config(cid, attrs) == []
+
+
+def test_packages_for_the_chosen_options_are_installed_too(tmp_path):
+    p = _project(tmp_path)
+    with patch.object(cd, "missing_requirements", lambda proj, reqs: reqs), \
+         patch.object(cd, "install_requirements", lambda proj, reqs, timeout=900: (True, "")):
+        out = cd.ensure_dependencies(p, {"openai_agent"}, [("knowledge_graph_builder", {"steps": [{"op": "extract"}]})])
+    assert out["installed"] == ["openai>=1.0", "litellm"]
+
+
+def test_used_components_come_with_their_settings(tmp_path):
+    p = _project(tmp_path)
+    _use(p, "a", "OpenAIAgentComponent")
+    assert cd.used_components(p) == [("openai_agent", {"asset_name": "a"})]
+
+
+def test_a_step_is_known_by_the_installed_library(tmp_path):
+    from app.services.component_type_resolver import type_for_component_id
+    p = _project(tmp_path)
+    assert type_for_component_id(p, "dataframe_transformer") == "dagster_community_components.DataFrameTransformerComponent"
+    assert type_for_component_id(p, "not_there") is None
+    assert type_for_component_id(tmp_path / "empty", "openai_agent") is None

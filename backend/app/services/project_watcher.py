@@ -55,6 +55,14 @@ def project_ids_in(url_path: str) -> set[str]:
     return {m.lower() for m in _UUID.findall(url_path)}
 
 
+_BODY_ID = re.compile(rb'"project_id"\s*:\s*"([0-9a-fA-F-]{36})"')
+
+
+def project_ids_in_body(body: bytes) -> set[str]:
+    """Project ids a JSON request names in its body (adding or changing a step does, instead of in the address)."""
+    return {m.decode().lower() for m in _BODY_ID.findall(body)}
+
+
 def mark_busy(project_ids: Iterable[str]) -> None:
     for pid in project_ids:
         _busy_count[pid] = _busy_count.get(pid, 0) + 1

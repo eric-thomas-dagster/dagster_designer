@@ -18,6 +18,7 @@ const ModelEvaluationPanel = lazy(() =>
   import('./components/ModelEvaluationPanel').then((m) => ({ default: m.ModelEvaluationPanel }))
 );
 import { extractComponentId } from '@/lib/componentId';
+import { fitsKnowledgeBaseForm } from '@/lib/guidedEdit';
 import { PropertyPanel } from './components/PropertyPanel';
 import { ProjectManager } from './components/ProjectManager';
 import { WelcomeScreen } from './components/WelcomeScreen';
@@ -2660,7 +2661,7 @@ function App() {
             setReviewJudgmentsTarget(c);
           }}
         />
-      ) : editingComponent && currentProject && extractComponentId(editingComponent.component_type) === 'context_engineering_pipeline' ? (
+      ) : editingComponent && currentProject && extractComponentId(editingComponent.component_type) === 'context_engineering_pipeline' && fitsKnowledgeBaseForm(editingComponent.attributes) ? (
         <ContextEngineeringConfigStep
           componentType={editingComponent.component_type}
           component={editingComponent}

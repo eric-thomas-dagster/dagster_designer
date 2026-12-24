@@ -953,13 +953,13 @@ _dep_jobs: dict[str, dict] = {}
 
 
 async def _run_ensure_dependencies(project_id: str, project_dir: Path) -> None:
-    from ..services.component_dependencies import ensure_dependencies, used_component_ids
+    from ..services.component_dependencies import ensure_dependencies, used_components
     from .templates_registry import _install_lock_for
     job = _dep_jobs[project_id]
     try:
-        ids = await asyncio.to_thread(used_component_ids, project_dir)
+        used = await asyncio.to_thread(used_components, project_dir)
         async with _install_lock_for(project_id):  # same lock installs hold: both rewrite pyproject.toml / the venv
-            job["result"] = await asyncio.to_thread(ensure_dependencies, project_dir, ids)
+            job["result"] = await asyncio.to_thread(ensure_dependencies, project_dir, {cid for cid, _ in used}, used)
     except Exception as e:  # never leave a job 'running' forever
         job["result"] = {"checked": [], "installed": [], "failed": f"{type(e).__name__}: {str(e)[:200]}"}
     finally:
@@ -1069,7 +1069,13 @@ async def get_project(project_id: str, live: bool = True, lazy: bool = False):
             # but tell the frontend WHY so a stale/empty graph isn't silent.
             print(f"[dagster+] hydrate failed for {project.id}: {e}", flush=True)
             project.dagster_plus_last_error = str(e)
-    elif live:
+    else:
+        try:
+            from ..services.component_type_resolver import fill_missing_io
+            await asyncio.to_thread(fill_missing_io, project_service._get_project_dir(project), project.graph.nodes)
+        except Exception as e:
+            print(f"[local] couldn't fill in step types for {project.id}: {e}", flush=True)
+    if live and not project.is_dagster_plus:
         try:
             await _merge_local_asset_status(project)
         except Exception as e:

@@ -58,7 +58,7 @@ def project(tmp_path, monkeypatch):
     import app.services.component_dependencies as CD
     monkeypatch.setattr(CD, "ensure_package_provides", lambda *a, **k: {"upgraded": False, "blocked": None, "failed": None})
     monkeypatch.setattr(CD, "package_provides", lambda *a, **k: True)
-    monkeypatch.setattr(CD, "ensure_dependencies", lambda d, ids: {"checked": sorted(ids), "installed": [], "failed": None})
+    monkeypatch.setattr(CD, "ensure_dependencies", lambda d, ids, configs=None: {"checked": sorted(ids), "installed": [], "failed": None})
     import app.services.component_type_resolver as CTR
     monkeypatch.setattr(CTR, "resolve_component_type", lambda d, cid, t: t)
     monkeypatch.setattr(T, "find_uv_binary", lambda name: name)

@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from 'react';
 import { X, Loader2, FileText, Plus, Sparkles, Image as ImageIcon, Crosshair } from 'lucide-react';
 import { useProjectStore } from '@/hooks/useProject';
+import { keepOtherSettings } from '@/lib/guidedEdit';
 import { projectsApi, API_BASE } from '@/services/api';
 import { notify } from './Notifications';
 import { DocumentPreviewPanel } from './DocumentPreviewPanel';
@@ -219,7 +220,7 @@ export function DocumentExtractorConfigStep({
       const res = await fetch(`${API_BASE}/templates/configure/${componentId}`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ project_id: currentProject.id, config }),
+        body: JSON.stringify({ project_id: currentProject.id, config: keepOtherSettings(seedAttrs, config, ['api_base_env_var', 'upstream_asset_key', 'input_column', 'input_type', 'path', 'output_fields', 'field_regions', 'post_process', 'post_process_dir', 'validation']) }),
       });
       const body = await res.json().catch(() => ({} as any));
       if (!res.ok) throw new Error(body.detail || 'Failed to configure component');

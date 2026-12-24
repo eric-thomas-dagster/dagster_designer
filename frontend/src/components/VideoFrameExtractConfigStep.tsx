@@ -1,6 +1,7 @@
 import { useEffect, useState } from 'react';
 import { X, Loader2, Image as ImageIcon, Sparkles, Lightbulb } from 'lucide-react';
 import { useProjectStore } from '@/hooks/useProject';
+import { keepOtherSettings } from '@/lib/guidedEdit';
 import { projectsApi, API_BASE } from '@/services/api';
 import { notify } from './Notifications';
 import { extractComponentId } from '@/lib/componentId';
@@ -92,7 +93,7 @@ export function VideoFrameExtractConfigStep({
       const res = await fetch(`${API_BASE}/templates/configure/${componentId}`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ project_id: currentProject.id, config }),
+        body: JSON.stringify({ project_id: currentProject.id, config: keepOtherSettings(seedAttrs, config, ['every_seconds', 'every_n_frames', 'fixed_count']) }),
       });
       const body = await res.json().catch(() => ({} as any));
       if (!res.ok) throw new Error(body.detail || 'Failed to configure component');

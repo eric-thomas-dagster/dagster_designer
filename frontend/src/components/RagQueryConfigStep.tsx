@@ -2,10 +2,11 @@ import { useMemo, useState } from 'react';
 import { isDbtBackedType } from '@/lib/dbtUpstream';
 import { X, Loader2, Search } from 'lucide-react';
 import { useProjectStore } from '@/hooks/useProject';
-import { projectsApi, API_BASE } from '@/services/api';
+import { projectsApi } from '@/services/api';
 import { notify } from './Notifications';
 import { extractComponentId } from '@/lib/componentId';
 import { ANSWER_PROVIDERS, buildRagQueryConfig, deriveKnowledgeBases } from '@/lib/ragQuery';
+import { addStep, ADDING_HINT } from '@/lib/addStep';
 import { RequiredResourcesBanner } from './RequiredResourcesBanner';
 
 /**
@@ -22,11 +23,14 @@ export function RagQueryConfigStep({
   initialAttributes,
   onDone,
   onClose,
+  onBuildKnowledgeBase,
 }: {
   componentType: string;
   initialAttributes?: Record<string, any>;
   onDone: () => void;
   onClose: () => void;
+  /** Offered when the project has no knowledge base to ask yet. */
+  onBuildKnowledgeBase: () => void;
 }) {
   const { currentProject, loadProject } = useProjectStore();
   const seed = initialAttributes || {};
@@ -80,13 +84,7 @@ export function RagQueryConfigStep({
         answer: generate ? { provider, model: model.trim(), apiKeyEnvVar: apiKeyEnvVar.trim() } : null,
         receipts: receiptsOn ? { resourceKey: receiptsKey.trim() } : null,
       });
-      const res = await fetch(`${API_BASE}/templates/configure/${extractComponentId(componentType)}`, {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ project_id: currentProject.id, config }),
-      });
-      const body = await res.json().catch(() => ({} as any));
-      if (!res.ok) throw new Error(body.detail || 'Failed to configure component');
+      const body = await addStep(currentProject.id, extractComponentId(componentType), config);
       await loadProject(currentProject.id);
       try {
         await projectsApi.regenerateAssets(currentProject.id);
@@ -95,6 +93,7 @@ export function RagQueryConfigStep({
       }
       if (body.assets_regenerated) {
         notify.success(`Added "${effectiveName.trim()}" — answering from ${kb.assetName}.`);
+        if (body.dependency_warning) notify.problem(body.dependency_warning, { title: 'Added, but not ready to run' });
         onDone();
       } else {
         notify.error(`Saved, but Dagster couldn't load it:\n\n${body.regenerate_error || 'Unknown error'}`);
@@ -117,18 +116,26 @@ export function RagQueryConfigStep({
           <button onClick={onClose} className="p-1 text-gray-400 hover:text-gray-600"><X className="w-5 h-5" /></button>
         </div>
 
+        {supported.length === 0 ? (
+          <div className="px-6 py-8 text-center space-y-3">
+            <p className="text-sm text-gray-900 font-medium">{unsupported.length ? "This can't query your knowledge base" : 'This project has no knowledge base yet'}</p>
+            <p className="text-sm text-gray-500 max-w-md mx-auto">
+              {unsupported.length
+                ? unsupported.map((u) => `${u.assetName}: ${u.reason}`).join('. ') + '.'
+                : 'Build one from your text first: tickets, documents, notes. Then come back here to ask it questions.'}
+            </p>
+            <div className="flex justify-center gap-2 pt-1">
+              <button onClick={onClose} className="px-3 py-1.5 text-sm text-gray-600 hover:text-gray-800">Cancel</button>
+              <button onClick={onBuildKnowledgeBase} className="px-3 py-1.5 text-sm rounded-md bg-primary text-white">Build a knowledge base</button>
+            </div>
+          </div>
+        ) : (<>
         <div className="flex-1 overflow-y-auto px-6 py-4 space-y-4">
           <div>
             <label className="block text-xs font-medium text-gray-700 mb-1">Knowledge base</label>
-            {supported.length === 0 ? (
-              <p className="text-xs text-amber-700 bg-amber-50 rounded px-2.5 py-2">
-                No queryable knowledge base in this project yet. Build one first with “Build a knowledge base”.
-              </p>
-            ) : (
-              <select value={kbName} onChange={(e) => setKbName(e.target.value)} className={INPUT}>
-                {supported.map((k) => <option key={k.assetName} value={k.assetName}>{k.assetName} ({k.store.kind}: {k.store.collectionName})</option>)}
-              </select>
-            )}
+            <select value={kbName} onChange={(e) => setKbName(e.target.value)} className={INPUT}>
+              {supported.map((k) => <option key={k.assetName} value={k.assetName}>{k.assetName} ({k.store.kind}: {k.store.collectionName})</option>)}
+            </select>
             {kb && (
               <p className="text-[10px] text-gray-400 mt-0.5">
                 Retrieval embeds each question with <span className="font-mono">{kb.embedding.provider}{kb.embedding.model ? ` / ${kb.embedding.model}` : ''}</span> — the same model the knowledge base was built with.
@@ -213,14 +220,15 @@ export function RagQueryConfigStep({
         </div>
 
         <div className="px-6 py-3 border-t border-gray-200 flex items-center justify-between">
-          <span className="text-[10px] text-gray-400">Reranking, hybrid search and partitioning: edit the component's raw config after adding.</span>
+          <span className={saving ? 'text-xs text-gray-500' : 'text-[10px] text-gray-400'}>{saving ? ADDING_HINT : "Reranking, hybrid search and partitioning: edit the component's raw config after adding."}</span>
           <div className="flex gap-2">
             <button onClick={onClose} className="px-3 py-1.5 text-sm text-gray-600 hover:text-gray-800">Cancel</button>
             <button onClick={save} disabled={!canSave || saving} className="px-3 py-1.5 text-sm rounded-md bg-primary text-white disabled:opacity-50 inline-flex items-center gap-1.5">
-              {saving && <Loader2 className="w-3.5 h-3.5 animate-spin" />}Add
+              {saving && <Loader2 className="w-3.5 h-3.5 animate-spin" />}{saving ? 'Adding…' : 'Add'}
             </button>
           </div>
         </div>
+        </>)}
       </div>
     </div>
   );

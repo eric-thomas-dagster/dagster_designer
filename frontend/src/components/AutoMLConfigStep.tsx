@@ -1,6 +1,7 @@
 import { useEffect, useState } from 'react';
 import { X, Loader2, Sparkles, BarChart3, Gauge, Database } from 'lucide-react';
 import { useProjectStore } from '@/hooks/useProject';
+import { keepOtherSettings } from '@/lib/guidedEdit';
 import { projectsApi, API_BASE } from '@/services/api';
 import { notify } from './Notifications';
 import { extractComponentId } from '@/lib/componentId';
@@ -124,7 +125,7 @@ export function AutoMLConfigStep({
       const res = await fetch(`${API_BASE}/templates/configure/${componentId}`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ project_id: currentProject.id, config }),
+        body: JSON.stringify({ project_id: currentProject.id, config: keepOtherSettings(seedAttrs, config, ['upstream_asset_key', 'source', 'feature_columns']) }),
       });
       const body = await res.json().catch(() => ({} as any));
       if (!res.ok) throw new Error(body.detail || 'Failed to configure component');

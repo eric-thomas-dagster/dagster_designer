@@ -633,7 +633,11 @@ async def configure_component(
             from ..services.component_type_resolver import resolve_component_type
             component_type = resolve_component_type(project_dir, component_id, component_type)
         else:
-            raise HTTPException(status_code=404, detail="Component manifest not found")
+            # Package mode, step not used yet: nothing on disk names it, but the installed library does.
+            from ..services.component_type_resolver import type_for_component_id
+            component_type = await asyncio.to_thread(type_for_component_id, project_dir, component_id)
+            if not component_type:
+                raise HTTPException(status_code=404, detail=f"'{component_id}' isn't installed in this project")
 
         if not component_type:
             raise HTTPException(status_code=500, detail="Component type not found in manifest")
@@ -797,12 +801,15 @@ async def configure_component(
             }
 
         # The component must be runnable, not just loadable: make sure its Python dependencies are installed.
+        dependency_warning: Optional[str] = None
         try:
             from ..services.component_dependencies import ensure_dependencies as _ensure_cfg_deps
             async with _install_lock_for(request.project_id):
-                _cfg_deps = await asyncio.to_thread(_ensure_cfg_deps, project_dir, {component_id})
+                _cfg_deps = await asyncio.to_thread(
+                    _ensure_cfg_deps, project_dir, {component_id}, [(component_id, validated_attributes)])
             if _cfg_deps["failed"]:
                 print(f"[Configure] Warning: could not install dependencies for {component_id}: {_cfg_deps['failed']}", flush=True)
+                dependency_warning = f"Couldn't install the packages it needs, so it won't run yet: {_cfg_deps['failed']}"
         except Exception as _dep_err:
             print(f"[Configure] Warning: dependency check failed for {component_id}: {_dep_err}", flush=True)
 
@@ -867,6 +874,7 @@ async def configure_component(
             "yaml_file": str(yaml_file.relative_to(project_dir)),
             "assets_regenerated": assets_regenerated,
             "components_list_warning": components_list_warning,
+            "dependency_warning": dependency_warning,
         }
         if regenerate_error:
             response["regenerate_error"] = regenerate_error
@@ -1548,7 +1556,10 @@ async def _install_component_via_cli_locked(
                         return resolve_component_type(project_dir, component_id, t)
                 except Exception:
                     continue
-            return None
+            # Not used yet, but the installed library has it. With no instance to create, the CLI would only write a
+            # stub that's deleted again (20 seconds, on every first pick); its packages are installed below.
+            from ..services.component_type_resolver import type_for_component_id
+            return await asyncio.to_thread(type_for_component_id, project_dir, component_id)
         existing_dirs = (
             list(project_dir.glob(f"src/*/components/{component_id}"))
             + list(project_dir.glob(f"*/components/{component_id}"))
@@ -2346,7 +2357,8 @@ async def _install_batch_locked(request: BatchInstallRequest):
                 # Dependencies, once for the whole plan (a check only, when the batch CLI already installed them).
                 ids = {p["component_id"] for p in written}
                 if ids:
-                    dep_result = await asyncio.to_thread(ensure_dependencies, project_dir, ids)
+                    dep_result = await asyncio.to_thread(
+                        ensure_dependencies, project_dir, ids, [(p["component_id"], p["attributes"] or {}) for p in written])
                     if dep_result.get("failed"):
                         warnings.append(f"couldn't install the packages the new components need ({dep_result['failed']})")
                 _lap("dependencies")

@@ -1,6 +1,7 @@
 import { useState } from 'react';
 import { X, Loader2, BrainCircuit, Plus, Sparkles, Image as ImageIcon } from 'lucide-react';
 import { useProjectStore } from '@/hooks/useProject';
+import { keepOtherSettings } from '@/lib/guidedEdit';
 import { projectsApi, API_BASE } from '@/services/api';
 import { notify } from './Notifications';
 import { extractComponentId } from '@/lib/componentId';
@@ -165,7 +166,7 @@ export function ClassifierConfigStep({
       const res = await fetch(`${API_BASE}/templates/configure/${componentId}`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ project_id: currentProject.id, config }),
+        body: JSON.stringify({ project_id: currentProject.id, config: keepOtherSettings(seedAttrs, config, ['provider', 'api_key', cfg.labelField, cfg.modelFieldKey]) }),
       });
       const body = await res.json().catch(() => ({} as any));
       if (!res.ok) throw new Error(body.detail || 'Failed to configure component');

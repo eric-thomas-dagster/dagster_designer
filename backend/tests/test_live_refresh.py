@@ -2,6 +2,7 @@
 
 import asyncio
 import json
+import time
 from pathlib import Path
 
 import pytest
@@ -256,3 +257,26 @@ def test_an_installs_thousands_of_files_are_sorted_out_without_asking_the_disk(t
     assert not keep(1, str(root / ".venv" / "Lib" / "site-packages" / "x.py"))
     assert keep(1, str(root / "src" / "defs" / "a" / "defs.yaml"))
     assert keep.relative_parts(str(root / "src" / "a.py")) == ("src", "a.py")
+
+
+def test_adding_a_step_counts_as_designers_own_change():
+    """Those requests name the project in their body, so each one was reported as a change made outside Designer."""
+    from app.main import _DesignerWritesMiddleware
+    pid = "0f0e0d0c-1111-4222-8333-444455556666"
+    seen = {}
+
+    async def handler(scope, receive, send):
+        await receive()
+        seen["during"] = project_watcher.is_quiet(pid)
+
+    async def receive():
+        return {"type": "http.request", "body": json.dumps({"config": {}, "project_id": pid}).encode(), "more_body": False}
+
+    def call(path):
+        asyncio.run(_DesignerWritesMiddleware(handler)({"type": "http", "method": "POST", "path": path}, receive, None))
+
+    call("/api/v1/genie/plan")  # an AI chat can run for minutes: changes made meanwhile are still worth showing
+    assert seen["during"] is False
+    call("/api/v1/templates/configure/rag_pipeline")
+    assert seen["during"] is True
+    assert project_watcher.is_quiet(pid, now=time.monotonic() + 60) is False
