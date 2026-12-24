@@ -11,7 +11,9 @@ import { ASSETS_RAN_EVENT, fileNameOf, openRunResult } from '@/lib/runResult';
 import { friendlyError } from '@/lib/friendlyError';
 import { useSimpleMode } from '@/hooks/useSimpleMode';
 import { useProjectStore } from '@/hooks/useProject';
+import { isAgentFlow } from '@/lib/agentFlow';
 import { drawsAGraph, pictureFrom } from '@/lib/graphPicture';
+import { AgentAnswerView } from './AgentAnswerView';
 import { GraphPictureView } from './GraphPictureView';
 import { isKnowledgeBase } from '@/lib/knowledgePreview';
 import { KnowledgeBaseView } from './KnowledgeBaseView';
@@ -87,7 +89,7 @@ export function AssetIOPanel({
     activeSide === 'output' ? selectedAssetKey : activeInput ?? selectedAssetKey;
   // A graph is a picture and a knowledge base something to ask. Their rows would mean running the step again, AI calls and all.
   const componentType = (nodes?.find((n) => ((n.data as any)?.asset_key || n.id) === currentAssetKey)?.data as any)?.component_type;
-  const ownView = drawsAGraph(componentType) ? 'picture' : isKnowledgeBase(componentType) ? 'knowledge' : null;
+  const ownView = drawsAGraph(componentType) ? 'picture' : isKnowledgeBase(componentType) ? 'knowledge' : isAgentFlow(componentType) ? 'answer' : null;
 
   return (
     <div
@@ -256,12 +258,12 @@ function PreviewTable({
 }: {
   projectId: string;
   assetKey: string;
-  view: 'table' | 'profile' | 'picture' | 'knowledge';
+  view: 'table' | 'profile' | 'picture' | 'knowledge' | 'answer';
   sampleLimit: number;
   onOpenLaunchpad: (assetKey: string) => void;
 }) {
   // Drawn from its own data, so the rows aren't read for it.
-  const ownView = view === 'picture' || view === 'knowledge';
+  const ownView = view === 'picture' || view === 'knowledge' || view === 'answer';
   const [running, setRunning] = useState(false);
   const [statsExpanded, setStatsExpanded] = useColumnStatsExpanded();
   const [materializeError, setMaterializeError] = useState<string | null>(null);
@@ -378,7 +380,7 @@ function PreviewTable({
   const runPrompt = (
     <div className="flex flex-col items-center justify-center py-6 px-4 text-center text-xs gap-2">
         <TableIcon className="w-6 h-6 text-gray-300" />
-        <div className="text-gray-600">{view === 'picture' ? 'No picture yet. Run this step to see what it finds.' : view === 'knowledge' ? 'Not built yet. Run this step to fill it.' : simple ? 'Nothing to show yet. Run this step to see its data.' : "No data yet — asset hasn't been materialized."}</div>
+        <div className="text-gray-600">{view === 'picture' ? 'No picture yet. Run this step to see what it finds.' : view === 'knowledge' ? 'Not built yet. Run this step to fill it.' : view === 'answer' ? 'No answer yet. Run this step to see what it says.' : simple ? 'Nothing to show yet. Run this step to see its data.' : "No data yet — asset hasn't been materialized."}</div>
         <button
           onClick={handleRun}
           disabled={running}
@@ -415,6 +417,7 @@ function PreviewTable({
   );
 
   if (view === 'knowledge') return <KnowledgeBaseView projectId={projectId} assetKey={assetKey} empty={runPrompt} />;
+  if (view === 'answer') return <AgentAnswerView projectId={projectId} assetKey={assetKey} empty={runPrompt} />;
   if (view === 'picture' && picture && picture.nodes.length > 0) return <GraphPictureView picture={picture} title={assetKey} />;
 
   if (isLoading || (view === 'picture' && pictureLoading)) {

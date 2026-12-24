@@ -2933,6 +2933,8 @@ export interface AssetResult {
   } | null;
   /** The asset's latest run through Designer, with the metadata it reported. For a step that makes no table, this is the result. */
   last_run?: { ts: string; status: string; rows: number | null; duration_ms: number | null; metadata: MetadataEntry[] } | null;
+  /** What an AI step wrote, in full. */
+  text?: string | null;
 }
 
 /** "See the result" after a run (backend/app/api/results.py). */

@@ -35,6 +35,8 @@ import { isPipelineComponentType, openRecipeEditor } from '@/lib/recipeEditor';
 import { usePipelineEditable } from '@/lib/usePipelineEditable';
 import { isAgent } from '@/lib/agentLookups';
 import { AgentLookups } from './AgentLookups';
+import { AgentFlowEditor } from './AgentFlowEditor';
+import { isAgentFlow } from '@/lib/agentFlow';
 
 // `x-dagster-io` type fields (inputs.type, outputs.type, accepts[]) are
 // freeform strings community component authors write by hand, not a
@@ -2763,6 +2765,9 @@ export function ComponentConfigModal({
           {/* Dynamic fields from schema */}
           <div className="space-y-4">
             {!wizardActive && <h3 className="text-sm font-semibold text-gray-900">Configuration</h3>}
+            {mode === 'local' && isAgentFlow(type) && (
+              <AgentFlowEditor attributes={formData} onChange={setFormData} />
+            )}
             {mode === 'local' && isAgent(type) && <AgentLookups attributes={formData} onChange={(changed) => setFormData((prev) => ({ ...prev, ...changed }))} />}
 
             {/* Special handling for Enhanced Data Quality Checks */}
@@ -2800,6 +2805,8 @@ export function ComponentConfigModal({
               );
               const hasUnifiedSourcePicker = !!properties.source && !!properties.upstream_asset_key;
               if (hasUnifiedSourcePicker) claimedFieldNames.add('upstream_asset_key');
+              // The step editor above has these.
+              if (mode === 'local' && isAgentFlow(type)) ['steps', 'source', 'llm_resource_key'].forEach((f) => claimedFieldNames.add(f));
 
               // Thin local bindings over the extracted, unit-tested rules in
               // @/lib/fieldVisibility -- not specific to bucket_url, any

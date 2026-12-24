@@ -1,0 +1,82 @@
+import { useMemo, useState } from 'react';
+import { ArrowLeft, Check, Loader2 } from 'lucide-react';
+import { useProjectStore } from '@/hooks/useProject';
+import { ADDING_HINT, addStep } from '@/lib/addStep';
+import { flowProblem, stepsOf, toId } from '@/lib/agentFlow';
+import { libraryProblem, RUNS, saveTool, toolFor, toolSettings, usesTool } from '@/lib/agentLookups';
+import { startFrom, type AgentStarter } from '@/lib/agentStarters';
+import { freeName, takenNames } from '@/lib/documentSources';
+import { friendlyError } from '@/lib/friendlyError';
+import { AgentFlowEditor } from './AgentFlowEditor';
+import { firstModel } from './KnowledgeFields';
+import { notify } from './Notifications';
+
+/** A ready-made agent, open for changes before it's added. */
+export function AgentStarterSetup({ starter, onBack, onDone }: { starter: AgentStarter; onBack: () => void; onDone: () => void }) {
+  const { currentProject, loadProject } = useProjectStore();
+  const components = currentProject?.components ?? [];
+  const taken = useMemo(() => {
+    const names = currentProject ? takenNames(currentProject) : new Set<string>();
+    currentProject?.components.forEach((c) => { if (c.attributes?.asset_name_prefix) names.add(String(c.attributes.asset_name_prefix)); });
+    return names;
+  }, [currentProject]);
+  const [name, setName] = useState(() => freeName(starter.name, taken));
+  const [settings, setSettings] = useState<Record<string, any>>(() => {
+    const start = startFrom(starter, firstModel(components));
+    if (!starter.runs) return start;
+    const runs = { server_resource_key: toolSettings(components, RUNS).mcp_server_resource_key };
+    return { ...start, steps: stepsOf(start).map((s) => (s.op === 'tool_use_loop' ? { ...s, mcp_servers: [runs] } : s)) };
+  });
+  const [saving, setSaving] = useState(false);
+
+  const id = toId(name);
+  const outputs = stepsOf(settings).map((s) => `${id}_${s.id}`);
+  const problem = !id ? 'Give it a name.' : !saving && (taken.has(id) || outputs.some((o) => taken.has(o))) ? 'Something in this project has this name already.' : flowProblem(settings);
+
+  const add = async () => {
+    if (!currentProject || problem || saving) return;
+    setSaving(true);
+    try {
+      const runs = toolSettings(components, RUNS).mcp_server_resource_key;
+      const looksAtRuns = stepsOf(settings).some((s) => [s, ...(s.specialists ?? [])].some((c) => usesTool(c, runs)));
+      if (looksAtRuns && !toolFor(components, RUNS)) {
+        const old = await libraryProblem(currentProject.id);
+        if (old) throw new Error(old.message);
+        await saveTool(currentProject.id, components, RUNS);
+      }
+      const saved = await addStep(currentProject.id, 'agentic_pipeline', { name: id, asset_name_prefix: id, ...settings });
+      if (!saved.assets_regenerated) throw new Error(saved.regenerate_error || "Dagster couldn't load it.");
+      await loadProject(currentProject.id);
+      if (saved.dependency_warning) notify.problem(saved.dependency_warning, { title: 'Added, but not ready to run' });
+      else notify.success(`Added "${id}". Run it to see what it says.`);
+      onDone();
+    } catch (e: any) {
+      const f = friendlyError(e?.message ?? String(e));
+      notify.error(`It wasn't added. ${[f.summary, f.hint].filter(Boolean).join(' ')}`);
+    } finally {
+      setSaving(false);
+    }
+  };
+
+  return (
+    <>
+      <fieldset disabled={saving} className="min-h-0 min-w-0 flex-1 space-y-4 overflow-y-auto px-6 py-4">
+        <button type="button" onClick={onBack} className="inline-flex items-center gap-1 text-xs text-gray-600 hover:text-gray-900"><ArrowLeft className="h-3.5 w-3.5" /> All agents</button>
+        <div>
+          <h3 className="text-sm font-semibold text-gray-900">{starter.title}</h3>
+          <p className="text-sm text-gray-500">{starter.description}</p>
+        </div>
+        <label className="block text-xs font-semibold text-gray-700">Name
+          <input value={name} onChange={(e) => setName(e.target.value)} className="mt-1 w-full rounded-md border border-gray-300 px-2 py-1.5 text-sm font-normal focus:outline-none focus:ring-2 focus:ring-blue-500" />
+        </label>
+        <AgentFlowEditor attributes={{ asset_name_prefix: id, ...settings }} onChange={({ asset_name_prefix: _own, ...next }) => setSettings(next)} />
+      </fieldset>
+      <div className="flex items-center justify-end gap-3 border-t border-gray-200 px-6 py-4">
+        <span role="status" className="mr-auto text-xs text-gray-500">{saving ? ADDING_HINT : problem}</span>
+        <button type="button" onClick={add} disabled={!!problem || saving} className="inline-flex items-center gap-1.5 rounded-md bg-primary px-4 py-2 text-sm text-primary-foreground hover:bg-accent disabled:cursor-not-allowed disabled:opacity-50">
+          {saving ? <><Loader2 className="h-4 w-4 animate-spin" /> Adding…</> : <><Check className="h-4 w-4" /> Add</>}
+        </button>
+      </div>
+    </>
+  );
+}
