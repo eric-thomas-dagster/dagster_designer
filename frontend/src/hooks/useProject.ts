@@ -32,6 +32,9 @@ interface ProjectStore {
   /** `silent` = background refresh of the SAME project: don't raise isLoading (no spinner/placeholder flash). */
   loadProject: (id: string, opts?: { silent?: boolean }) => Promise<void>;
   loadProjects: () => Promise<void>;
+  /** Refreshes the list of projects, and closes the open one when it was deleted somewhere else (another window, the
+   *  file explorer). Returns the name of the project it closed. */
+  closeIfDeleted: () => Promise<string | null>;
   createProject: (name: string, description?: string, gitRepo?: string, gitBranch?: string) => Promise<Project>;
   /** The offline sample, or with `starterId` one of the welcome screen's ready-made outcome projects. */
   createSampleProject: (starterId?: string) => Promise<Project>;
@@ -220,6 +223,7 @@ export const useProjectStore = create<ProjectStore>((set, get) => ({
       }
     } catch (error) {
       set({ error: 'Failed to load project', isLoading: false });
+      void get().closeIfDeleted();
     }
   },
 
@@ -273,6 +277,25 @@ export const useProjectStore = create<ProjectStore>((set, get) => ({
       set(quiet ? { projects: data.projects } : { projects: data.projects, isLoading: false });
     } catch (error) {
       set(quiet ? {} : { error: 'Failed to load projects', isLoading: false });
+    }
+  },
+
+  closeIfDeleted: async () => {
+    const open = get().currentProject;
+    try {
+      const { projects } = await projectsApi.list();
+      set({ projects });
+      if (!open || projects.some((p) => p.id === open.id)) return null;
+    } catch {
+      return null; // can't tell: leave it open
+    }
+    try {
+      await projectsApi.get(open.id, { live: false, lazy: true });
+      return null;
+    } catch (e: any) {
+      if (e?.response?.status !== 404 || get().currentProject?.id !== open.id) return null;
+      set({ currentProject: null, lazySlices: {}, error: null, isLoading: false });
+      return open.name;
     }
   },
 

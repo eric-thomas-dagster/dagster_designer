@@ -14,7 +14,7 @@ from pathlib import Path
 from typing import Any
 
 from ..core.uv_binary import project_subprocess_env
-from . import connection_form, connections
+from . import connection_form, connections, library_versions, server_sign_in
 from .connections import LookupProblem
 from .warehouse_recipe_service import read_env_file
 
@@ -26,8 +26,8 @@ OWN_LOOKUPS = {"knowledge_search_server", "hybrid_knowledge_search_server", "kno
                "dagster_instance_tools"}
 # These only answer inside a chat thread that is being replied to.
 _CHAT_ONLY = {"slack_chat_tools", "teams_chat_tools"}
-# These need a sign-in in the browser that Designer can't start, and Kubernetes' program no longer takes the switches the library gives it.
-_NOT_YET = {"notion_mcp_server", "hosted_mcp_server", "kubernetes_mcp_server"}
+# Earlier versions of the library can't start this one's current program.
+SINCE = {"kubernetes_mcp_server": "0.10.292"}
 
 _NAME = {"name": "resource_key", "label": "Name", "help": "What agents call it.", "type": "string", "required": False, "secret": False, "long": False,
          "default": None, "options": None, "more": True, "visible_when": None, "label_by": None}
@@ -54,7 +54,14 @@ FORMS: dict[str, dict[str, Any]] = {
     "github_server": {"name": "GitHub", "summary": "Read and change repositories, issues and pull requests.", "url": "https://api.githubcopilot.com/mcp/", "fields": [
         _field("key", "GitHub token", "Make one on GitHub, under Settings, Developer settings. It can do whatever the token may do.", required=True, secret=True),
         _NAME, _NOTES]},
+    # These take a login in the browser instead of a key.
+    "notion_sign_in": {"name": "Notion", "summary": "Search and read your Notion pages. You sign in once in your browser.", "component": "notion_mcp_server",
+                       "sign_in": "https://mcp.notion.com/mcp", "fields": [_NAME, _NOTES]},
+    "other_sign_in": {"name": "Another service you sign in to", "summary": "Linear, Asana and other services whose MCP server opens a sign-in page instead of asking for a key.",
+                      "component": "hosted_mcp_server", "sign_in": "", "fields": [
+        _CALLED, _field("url", "Web address", "The service's help pages have it, such as https://mcp.linear.app/mcp.", required=True), _NOTES]},
 }
+_SIGN_INS = {f["component"]: i for i, f in FORMS.items() if "sign_in" in f}
 
 
 def family(component_type: str | None) -> str:
@@ -84,15 +91,21 @@ def is_server(component: Any, types: set[str]) -> bool:
     return bool((component.attributes or {}).get(SELF)) or family(component.component_type) in types
 
 
-async def offered() -> list[dict[str, Any]]:
+def signs_in(component_id: str) -> bool:
+    return component_id in _SIGN_INS
+
+
+async def offered(folder: Path | None = None) -> list[dict[str, Any]]:
     """What can be added: the short forms, then every server the library has."""
     from .genie_service import fetch_manifest
     types, index = await asyncio.gather(server_types(), _library("field_index.json"))
     names_itself = {i for i, fields in ((index or {}).get("components") or {}).items() if SELF in fields}
+    have = library_versions.installed_version(folder) if folder else None
+    too_old = {i for i, since in SINCE.items() if library_versions.is_newer(since, have or (await library_versions.pypi_info() or {}).get("latest"))}
     out = [{"id": i, "name": f["name"], "summary": f["summary"]} for i, f in FORMS.items()]
     for c in (await fetch_manifest()).get("components", []):
         cid = c["id"]
-        if cid == GENERAL or cid in OWN_LOOKUPS | _CHAT_ONLY | _NOT_YET:
+        if cid == GENERAL or cid in OWN_LOOKUPS | _CHAT_ONLY | too_old or cid in _SIGN_INS:
             continue
         if family(c.get("component_type")) in types or (cid in names_itself and c.get("produces") == ["resource"]):
             name = re.sub(r"\s+((MCP|Tool)\s+)?(Server|Tools)$", "", c.get("name") or cid)
@@ -109,8 +122,10 @@ async def in_project(project: Any) -> list[dict[str, Any]]:
         entry, key = await connections.catalog_entry(c) or {}, key_of(c)
         if entry.get("id") in OWN_LOOKUPS:
             continue
-        form = form_of(c) if entry.get("id") == GENERAL else entry.get("id")
-        out.append({"step": c.id, "name": key, "service": titles.get(form) if form not in ("web_server", "program_server") else "MCP server", "form": form,
+        form = form_of(c) if entry.get("id") == GENERAL else _SIGN_INS.get(entry.get("id"), entry.get("id"))
+        if form == "other_sign_in" and (c.attributes or {}).get("token_store") == "state":
+            form = None  # its login is kept by Dagster, not here
+        out.append({"step": c.id, "name": key, "service": titles.get(form, "MCP server") if form not in ("web_server", "program_server", "other_sign_in") else "MCP server", "form": form,
                     "used_by": [s.id for s in project.components if s.id != c.id and connections._mentions(s.attributes, key)]})
     return out
 
@@ -136,6 +151,8 @@ def _variable_in(value: Any) -> str | None:
 def values_of(form: str, a: dict[str, Any], saved: dict[str, str]) -> tuple[dict[str, Any], bool]:
     """(what to show in the form, whether its key is saved)"""
     out = {"resource_key": a.get("resource_key"), "instructions": a.get("instructions")}
+    if "sign_in" in FORMS[form]:
+        return {k: v for k, v in {**out, "url": a.get("url")}.items() if v}, False
     if form == "program_server":
         key = next(iter((a.get("env") or {}).items()), None)
         out.update(command=subprocess.list2cmdline(a.get("command") or []), key_name=key[0] if key else None)
@@ -145,6 +162,27 @@ def values_of(form: str, a: dict[str, Any], saved: dict[str, str]) -> tuple[dict
         out.update(url=a.get("url"), header=header[0] if header else "Authorization", transport=a.get("type") or "http")
         name = header[1] if header else None
     return {k: v for k, v in out.items() if v}, bool(name and connections.has_value(saved, name))
+
+
+def signed_in_settings(form: str, values: dict[str, Any], key: str, job_id: str | None, now: dict[str, Any] | None = None) -> dict[str, Any]:
+    """Settings for a server with a login: where the login is, and which tools may be used at all (every one it has now)."""
+    now, fixed = now or {}, FORMS[form]["sign_in"]
+    url = fixed or str(values.get("url") or "").strip()
+    if not re.match(r"https?://[^\s/]+", url):
+        raise LookupProblem("The web address has to start with https:// or http://.")
+    out = {k: v for k, v in now.items() if k != "instructions"} | {"resource_key": key}
+    if str(values.get("instructions") or "").strip():
+        out["instructions"] = str(values["instructions"]).strip()
+    job = server_sign_in.finished(job_id, url) if job_id else None
+    if job is None and (not now.get("oauth_dir") or (not fixed and url != now.get("url"))):
+        raise LookupProblem("Sign in first.")
+    if not fixed:
+        out["url"] = url
+    if job:
+        out["oauth_dir"] = server_sign_in.folder_of(job["id"])
+        if not fixed:
+            out["allow"] = job["tools"]
+    return out
 
 
 def _split(command: str) -> list[str]:

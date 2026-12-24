@@ -52,6 +52,7 @@ interface ResourcesManagerProps {
    * way to configure+create an instance instead of a dead end. */
   onComponentInstalled?: (componentType: string) => void;
   onEditComponent?: (component: ComponentInstance) => void;
+  onAddStep?: (componentType: string, category: string, attributes: Record<string, unknown>) => void;
 }
 
 /**
@@ -64,7 +65,7 @@ interface ResourcesManagerProps {
  * already has the Code tab for that, so keeping a second, narrower way to
  * write Python here was redundant rather than a real alternative.
  */
-export function ResourcesManager({ onOpenFile, onComponentInstalled, onEditComponent }: ResourcesManagerProps = {}) {
+export function ResourcesManager({ onOpenFile, onComponentInstalled, onEditComponent, onAddStep }: ResourcesManagerProps = {}) {
   const { currentProject } = useProjectStore();
   const isCloudProject = !!(currentProject as any)?.is_dagster_plus;
   const [activeTab, setActiveTab] = useState<ResourceType>(isCloudProject ? 'io_manager' : 'connections');
@@ -275,7 +276,7 @@ export function ResourcesManager({ onOpenFile, onComponentInstalled, onEditCompo
 
       {/* Main Content */}
       {activeTab === 'connections' ? (
-        <ConnectionsPanel onEdit={(c) => onEditComponent?.(c)} />
+        <ConnectionsPanel onEdit={(c) => onEditComponent?.(c)} onAddStep={onAddStep} />
       ) : activeTab === 'env_vars' ? (
         currentProject && <EnvVarsManager projectId={currentProject.id} />
       ) : isCloudProject ? (

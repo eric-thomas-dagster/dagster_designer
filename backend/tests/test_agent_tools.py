@@ -117,3 +117,55 @@ def test_the_lister_explains_what_went_wrong():
     assert "in time" in lister.reason(TimeoutError())
     assert lister.turned_away({"type": "stdio"}) is False
     assert json.dumps(lister.reason(ValueError("x"))) == '"ValueError: x"'
+
+
+def test_a_server_with_a_login_needs_one_that_worked_for_its_address(monkeypatch):
+    from app.services import server_sign_in
+    url = "https://mcp.linear.app/mcp"
+    monkeypatch.setattr(server_sign_in, "_jobs", {"j1": {"id": "j1", "url": url, "state": "done", "tools": ["find", "make"]}})
+    with pytest.raises(LookupProblem, match="Sign in first"):
+        agent_tools.signed_in_settings("other_sign_in", {"url": url}, "linear", None)
+    with pytest.raises(LookupProblem, match="Sign in first"):
+        agent_tools.signed_in_settings("other_sign_in", {"url": "https://other.example/mcp"}, "linear", "j1")
+    made = agent_tools.signed_in_settings("other_sign_in", {"url": url}, "linear", "j1")
+    assert made == {"resource_key": "linear", "url": url, "oauth_dir": "~/.dagster-designer/sign-ins/j1", "allow": ["find", "make"]}
+    assert agent_tools.signed_in_settings("other_sign_in", {"url": url, "instructions": "Be brief"}, "linear", None, made) == made | {"instructions": "Be brief"}
+    with pytest.raises(LookupProblem, match="Sign in first"):
+        agent_tools.signed_in_settings("other_sign_in", {"url": "https://other.example/mcp"}, "linear", None, made)
+
+
+def _sign_in(tmp_path, monkeypatch, script, prepare=lambda: None):
+    import time
+    from app.services import server_sign_in
+    (tmp_path / "s.py").write_text(script, encoding="utf-8")
+    monkeypatch.setattr(server_sign_in, "SCRIPT", tmp_path / "s.py")
+    job = server_sign_in.start(sys.executable, tmp_path, "https://x.example/mcp", prepare)
+    for _ in range(200):
+        now = server_sign_in.status(job)
+        if now["state"] in ("done", "error"):
+            return now
+        time.sleep(0.05)
+    raise AssertionError(now)
+
+
+def test_a_sign_in_reports_its_page_and_how_it_went(tmp_path, monkeypatch):
+    said = "print('@@LINK \"https://x.example/authorize\"', flush=True)\n"
+    now = _sign_in(tmp_path, monkeypatch, said + "print('@@DONE {\"tools\": [\"find\"]}', flush=True)")
+    assert now == {"state": "done", "link": "https://x.example/authorize", "error": None, "tools": ["find"]}
+    assert _sign_in(tmp_path, monkeypatch, "print('@@DONE {\"error\": \"No.\"}', flush=True)")["error"] == "No."
+    assert "stopped" in _sign_in(tmp_path, monkeypatch, "pass")["error"]
+    assert _sign_in(tmp_path, monkeypatch, "pass", lambda: "No internet.")["error"] == "No internet."
+
+
+def test_the_steps_that_can_use_a_connection(monkeypatch):
+    from app.services import connections, genie_service
+
+    async def index(url, client=None):
+        login = {"field": "resource_key", "types": ["ServiceLoginResource"]}
+        return {"connections": {"mcp_tool_call": [login | {"service": "PayPal"}],
+                                "checkpoint": [{"field": "slack", "types": ["SlackResource"]}], "slack_resource": [{"field": "x", "types": ["SlackResource"]}]}}
+    monkeypatch.setattr(genie_service, "_fetch_schema", index)
+    ids = lambda c: [(s["id"], s["field"]) for s in asyncio.run(connections.steps_for(c))]  # noqa: E731
+    assert ids(step("p", "ServiceLoginResourceComponent", service="PayPal")) == [("mcp_tool_call", "resource_key")]
+    assert ids(step("p", "ServiceLoginResourceComponent", service="Stripe")) == []
+    assert ids(step("s", "SlackResourceComponent")) == [("checkpoint", "slack")]

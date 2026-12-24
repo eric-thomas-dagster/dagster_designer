@@ -5,7 +5,7 @@ from typing import Any
 from fastapi import APIRouter, HTTPException
 from pydantic import BaseModel
 
-from ..services import agent_tools, connection_form, connections
+from ..services import agent_tools, component_dependencies, connection_form, connections, server_sign_in
 from ..services.mcp_tools import env_names
 from ..services.project_service import project_service
 from ..services.warehouse_recipe_service import read_env_file
@@ -119,9 +119,53 @@ async def list_agent_tools(project_id: str) -> dict[str, Any]:
     await connections.learn_default_keys(project)
     saved = read_env_file(project_service._get_project_dir(project))
     by_step = {c.id: c for c in project.components}
-    return {"offered": await agent_tools.offered(),
+    return {"offered": await agent_tools.offered(project_service._get_project_dir(project)),
             "servers": [{**row, "missing": [n for n in sorted(env_names(by_step[row["step"]].attributes)) if not connections.has_value(saved, n)]}
                         for row in await agent_tools.in_project(project)]}
+
+
+class SignInRequest(BaseModel):
+    form: str
+    url: str | None = None
+
+
+@router.post("/{project_id}/sign-in")
+async def start_sign_in(project_id: str, request: SignInRequest) -> dict[str, str]:
+    """Opens the service's sign-in page in the browser. Ask `/sign-in/{id}` how it went."""
+    project = _project(project_id)
+    form = agent_tools.FORMS.get(request.form) or {}
+    url = form.get("sign_in") or (request.url or "").strip()
+    if "sign_in" not in form or not re.match(r"https?://[^\s/]+", url):
+        raise HTTPException(status_code=400, detail="The web address has to start with https:// or http://.")
+    folder = project_service._get_project_dir(project)
+
+    def prepare() -> str | None:
+        library = component_dependencies.ensure_package_provides(folder, form["component"])
+        if library["blocked"] or library["failed"]:
+            return library["blocked"] or f"The component library couldn't be updated: {library['failed']}"
+        failed = component_dependencies.ensure_dependencies(folder, [form["component"]], [(form["component"], {})])["failed"]
+        return f"What the sign-in needs couldn't be installed: {failed}" if failed else None
+    return {"id": server_sign_in.start(project_service._get_project_python_path(project), folder, url, prepare)}
+
+
+@router.get("/sign-in/{job_id}")
+async def sign_in_status(job_id: str) -> dict[str, Any]:
+    found = server_sign_in.status(job_id)
+    if found is None:
+        raise HTTPException(status_code=404, detail="That sign-in isn't running any more. Start it again.")
+    return found
+
+
+@router.delete("/sign-in/{job_id}")
+async def cancel_sign_in(job_id: str) -> dict[str, bool]:
+    server_sign_in.cancel(job_id)
+    return {"ok": True}
+
+
+@router.get("/{project_id}/{step}/steps")
+async def steps_for_connection(project_id: str, step: str) -> dict[str, Any]:
+    """The steps that can use this connection."""
+    return {"steps": await connections.steps_for(_step(_project(project_id), step))}
 
 
 @router.get("/{project_id}/agent-tools/{step}/tools")
@@ -197,7 +241,7 @@ async def copy_connection(project_id: str, request: CopyRequest) -> dict[str, An
 async def _schema(component_id: str) -> tuple[dict[str, Any], dict[str, Any]]:
     from ..services.genie_service import _fetch_schema, fetch_manifest
     offered = {o["id"] for o in await agent_tools.offered()}
-    entry = next((c for c in (await fetch_manifest()).get("components", []) if c["id"] == component_id and (c.get("category") == "resource" or component_id in offered)), None)
+    entry = next((c for c in (await fetch_manifest()).get("components", []) if c["id"] == component_id and (c.get("category") == "resource" or component_id in offered or agent_tools.signs_in(component_id) or component_id in agent_tools.SINCE)), None)
     schema = await _fetch_schema(entry["schema_url"]) if entry and entry.get("schema_url") else None
     if entry is None or not schema:
         raise HTTPException(status_code=404, detail="That connection's form couldn't be loaded. Check your internet connection and try again.")
@@ -229,10 +273,12 @@ async def connection_form_for(project_id: str, component_id: str, step: str | No
         if step:
             values, has_key = agent_tools.values_of(component_id, (await _server(project, step)).attributes or {}, saved)
         else:
-            values, has_key = {"resource_key": _free("github", taken)} if component_id == "github_server" else {}, False
+            values, has_key = {"resource_key": _free("github", taken)} if component_id == "github_server" else {"resource_key": _free("notion", taken)} if component_id == "notion_sign_in" else {}, False
         for f in fields:
             f["saved"] = f["secret"] and has_key
-        return {"fields": fields, "values": {**{f["name"]: f["default"] for f in fields if f["default"]}, **values}}
+        about = agent_tools.FORMS[component_id]
+        extra = {"sign_in": {"done": bool(step)}} if "sign_in" in about else {}
+        return {**extra, "fields": fields, "values": {**{f["name"]: f["default"] for f in fields if f["default"]}, **values}}
     _entry, schema = await _schema(component_id)
     names_itself = agent_tools.SELF in schema["attributes"]
     schema = agent_tools.form_schema(schema)
@@ -266,6 +312,7 @@ class SaveRequest(BaseModel):
     component_id: str
     values: dict[str, Any]
     step: str | None = None
+    sign_in: str | None = None  # the sign-in that was just finished
 
 
 @router.post("/{project_id}/save")
@@ -274,14 +321,14 @@ async def save_connection(project_id: str, request: SaveRequest) -> dict[str, An
                                      update_component_instance_attributes)
     project = _project(project_id)
     form = request.component_id if request.component_id in agent_tools.FORMS else None
-    component_id = agent_tools.GENERAL if form else request.component_id
+    component_id = agent_tools.FORMS[form].get("component", agent_tools.GENERAL) if form else request.component_id
     _entry, schema = await _schema(component_id)
     await connections.learn_default_keys(project)
     folder = project_service._get_project_dir(project)
     server = bool(form) or agent_tools.SELF in schema["attributes"] or _entry.get("category") != "resource"
     current = (await _server(project, request.step) if server else _step(project, request.step)) if request.step else None
     key = str(request.values.get("resource_key") or "").strip() or str(schema["attributes"].get("resource_key", {}).get("default") or request.component_id)
-    if form in ("web_server", "program_server") and not str(request.values.get("resource_key") or "").strip():
+    if form in ("web_server", "program_server", "other_sign_in") and not str(request.values.get("resource_key") or "").strip():
         raise HTTPException(status_code=400, detail="Fill in Name.")
     chosen = str(request.values.get("service") or "") if "service" in schema["attributes"] else ""
     if chosen and current is None and re.fullmatch(r"service_login(_\d+)?", key):  # nobody named it: name it after the service
@@ -305,7 +352,9 @@ async def save_connection(project_id: str, request: SaveRequest) -> dict[str, An
     service = chosen or connection_form.service_words(_entry["component_type"])
     try:
         now = dict(current.attributes or {}) if current else None
-        if form:
+        if form and "sign_in" in agent_tools.FORMS[form]:
+            settings = agent_tools.signed_in_settings(form, request.values, key, request.sign_in, now)
+        elif form:
             settings = agent_tools.settings_from(form, request.values, key, folder, now)
         elif server:
             settings = agent_tools.library_settings(schema, service, request.values, key, folder, now)

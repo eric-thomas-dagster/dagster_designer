@@ -83,6 +83,22 @@ def in_project(project: Any) -> list[dict[str, Any]]:
     ]
 
 
+async def steps_for(component: Any) -> list[dict[str, Any]]:
+    """The library's steps that accept this connection, and in which setting."""
+    from .genie_service import MANIFEST_URL, _fetch_schema, fetch_manifest
+    index = await _fetch_schema(MANIFEST_URL.rsplit("/", 1)[0] + "/field_index.json") or {}
+    kind, service = _type(component).split(".")[-1].removesuffix("Component"), (component.attributes or {}).get("service")
+    out = []
+    for c in (await fetch_manifest()).get("components", []):
+        if c.get("category") == "resource" or c.get("produces") == ["resource"]:
+            continue
+        for takes in (index.get("connections") or {}).get(c["id"], []):
+            if kind in takes["types"] and (kind != "ServiceLoginResource" or takes.get("service") == service):
+                out.append({"id": c["id"], "name": c.get("name") or c["id"], "summary": c.get("summary") or c.get("description") or "", "category": c.get("category"), "field": takes["field"]})
+                break
+    return out
+
+
 def has_value(saved: dict[str, str], name: str) -> bool:
     return bool(saved.get(name) or os.environ.get(name))
 
