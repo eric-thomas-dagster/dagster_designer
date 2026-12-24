@@ -198,8 +198,8 @@ export function AgentSidebar({ attributes, onChange, onOpenAdvanced, componentTy
 
       {isAgent(componentType) && <AgentLookups attributes={attributes} onChange={(changed) => Object.entries(changed).forEach(([k, v]) => onChange(k, v))} />}
 
-      {/* MCP servers — the differentiator vs LLMSidebar */}
-      <section>
+      {/* Servers written into this agent alone. New ones are registered above, where every agent can use them. */}
+      {(!isAgent(componentType) || servers.some((s) => !s.server_resource_key)) && <section>
         <div className="flex items-center justify-between mb-2">
           <label className="text-xs font-semibold text-gray-700 uppercase tracking-wider">
             Other tools (MCP servers)
@@ -281,7 +281,7 @@ export function AgentSidebar({ attributes, onChange, onOpenAdvanced, componentTy
         >
           <Plus className="w-3 h-3" /> Add another MCP server
         </button>
-      </section>
+      </section>}
 
       {/* Iteration + sampling knobs */}
       <section className="space-y-2">

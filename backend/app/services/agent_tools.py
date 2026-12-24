@@ -1,0 +1,249 @@
+"""MCP servers a project has registered, for its agents to use.
+
+Which components are servers comes from the library itself: the types that `mcp_tool_call`'s server setting accepts
+(`x-dagster-resource-type`), and any component that registers itself under `mcp_server_resource_key`. The general one takes
+any server; three short forms here cover it, so nobody has to know what a transport or a header is.
+"""
+import asyncio
+import json
+import re
+import shlex
+import subprocess
+import time
+from pathlib import Path
+from typing import Any
+
+from ..core.uv_binary import project_subprocess_env
+from . import connection_form, connections
+from .connections import LookupProblem
+from .warehouse_recipe_service import read_env_file
+
+GENERAL = "mcp_server_resource"
+SELF = "mcp_server_resource_key"
+SCRIPT = Path(__file__).resolve().parents[2] / "scripts" / "list_agent_tools.py"
+# Designer sets these up itself, from the knowledge base, graph or project they belong to.
+OWN_LOOKUPS = {"knowledge_search_server", "hybrid_knowledge_search_server", "knowledge_graph_search_server", "knowledge_graph_capture_server",
+               "dagster_instance_tools"}
+# These only answer inside a chat thread that is being replied to.
+_CHAT_ONLY = {"slack_chat_tools", "teams_chat_tools"}
+# These need a sign-in in the browser that Designer can't start, and Kubernetes' program no longer takes the switches the library gives it.
+_NOT_YET = {"notion_mcp_server", "hosted_mcp_server", "kubernetes_mcp_server"}
+
+_NAME = {"name": "resource_key", "label": "Name", "help": "What agents call it.", "type": "string", "required": False, "secret": False, "long": False,
+         "default": None, "options": None, "more": True, "visible_when": None, "label_by": None}
+
+
+def _field(name: str, label: str, help: str = "", **more: Any) -> dict[str, Any]:
+    return {**_NAME, "name": name, "label": label, "help": help, "more": False, **more}
+
+
+_CALLED = {**_NAME, "required": True, "more": False, "help": "What agents call it, such as company_wiki."}
+_NOTES = _field("instructions", "Notes for agents", "Every agent that uses it follows these, such as “only read, never change anything”.", long=True, more=True)
+FORMS: dict[str, dict[str, Any]] = {
+    "web_server": {"name": "Another server on the web", "summary": "Any MCP server with a web address.", "fields": [
+        _CALLED,
+        _field("url", "Web address", "It usually ends in /mcp.", required=True),
+        _field("key", "Key", "Leave empty if it doesn't need one.", secret=True), _NOTES,
+        _field("header", "Header that carries the key", default="Authorization", more=True),
+        _field("transport", "How it talks", default="http", options=["http", "sse"], more=True)]},
+    "program_server": {"name": "A program on this computer", "summary": "Any MCP server that is started with a command.", "fields": [
+        _CALLED,
+        _field("command", "Command", "What you would type to start it, such as npx -y some-package.", required=True),
+        _field("key_name", "Name of the key it needs", "If it needs one, such as API_TOKEN. Its instructions say."),
+        _field("key", "Key", secret=True), _NOTES]},
+    "github_server": {"name": "GitHub", "summary": "Read and change repositories, issues and pull requests.", "url": "https://api.githubcopilot.com/mcp/", "fields": [
+        _field("key", "GitHub token", "Make one on GitHub, under Settings, Developer settings. It can do whatever the token may do.", required=True, secret=True),
+        _NAME, _NOTES]},
+}
+
+
+def family(component_type: str | None) -> str:
+    """'x.SentryMcpServerComponent' -> 'SentryMcpServer', the way `x-dagster-resource-type` writes it."""
+    return (component_type or "").split(".")[-1].removesuffix("Component")
+
+
+def key_of(component: Any) -> str:
+    return str((component.attributes or {}).get(SELF) or connections.key_of(component))
+
+
+async def _library(file: str) -> Any:
+    from .genie_service import MANIFEST_URL, _fetch_schema
+    return await _fetch_schema(MANIFEST_URL.rsplit("/", 1)[0] + "/" + file)
+
+
+async def server_types() -> set[str]:
+    """What the library says can be named as an agent's server."""
+    from .genie_service import _fetch_schema, fetch_manifest
+    entry = next((c for c in (await fetch_manifest()).get("components", []) if c["id"] == "mcp_tool_call"), None)
+    schema = await _fetch_schema(entry["schema_url"]) if entry and entry.get("schema_url") else None
+    listed = (((schema or {}).get("attributes") or {}).get("server_resource_key") or {}).get("x-dagster-resource-type") or []
+    return {"MCPServerResource", *listed}
+
+
+def is_server(component: Any, types: set[str]) -> bool:
+    return bool((component.attributes or {}).get(SELF)) or family(component.component_type) in types
+
+
+async def offered() -> list[dict[str, Any]]:
+    """What can be added: the short forms, then every server the library has."""
+    from .genie_service import fetch_manifest
+    types, index = await asyncio.gather(server_types(), _library("field_index.json"))
+    names_itself = {i for i, fields in ((index or {}).get("components") or {}).items() if SELF in fields}
+    out = [{"id": i, "name": f["name"], "summary": f["summary"]} for i, f in FORMS.items()]
+    for c in (await fetch_manifest()).get("components", []):
+        cid = c["id"]
+        if cid == GENERAL or cid in OWN_LOOKUPS | _CHAT_ONLY | _NOT_YET:
+            continue
+        if family(c.get("component_type")) in types or (cid in names_itself and c.get("produces") == ["resource"]):
+            name = re.sub(r"\s+((MCP|Tool)\s+)?(Server|Tools)$", "", c.get("name") or cid)
+            out.append({"id": cid, "name": name, "summary": c.get("summary") or c.get("description") or ""})
+    return out
+
+
+async def in_project(project: Any) -> list[dict[str, Any]]:
+    types, titles = await server_types(), {o["id"]: o["name"] for o in await offered()}
+    out = []
+    for c in project.components:
+        if not is_server(c, types):
+            continue
+        entry, key = await connections.catalog_entry(c) or {}, key_of(c)
+        if entry.get("id") in OWN_LOOKUPS:
+            continue
+        form = form_of(c) if entry.get("id") == GENERAL else entry.get("id")
+        out.append({"step": c.id, "name": key, "service": titles.get(form) if form not in ("web_server", "program_server") else "MCP server", "form": form,
+                    "used_by": [s.id for s in project.components if s.id != c.id and connections._mentions(s.attributes, key)]})
+    return out
+
+
+# --- The short forms for the general server --------------------------------------------------------------------------------
+
+def form_of(component: Any) -> str:
+    a = component.attributes or {}
+    if a.get("url") == FORMS["github_server"]["url"]:
+        return "github_server"
+    return "web_server" if a.get("url") else "program_server"
+
+
+def _header(a: dict[str, Any]) -> tuple[str, str] | None:
+    return next(iter((a.get("headers_env") or {}).items()), None)
+
+
+def _variable_in(value: Any) -> str | None:
+    found = re.search(r"env(?:\.|\(\s*['\"])(\w+)", str(value))
+    return found[1] if found else None
+
+
+def values_of(form: str, a: dict[str, Any], saved: dict[str, str]) -> tuple[dict[str, Any], bool]:
+    """(what to show in the form, whether its key is saved)"""
+    out = {"resource_key": a.get("resource_key"), "instructions": a.get("instructions")}
+    if form == "program_server":
+        key = next(iter((a.get("env") or {}).items()), None)
+        out.update(command=subprocess.list2cmdline(a.get("command") or []), key_name=key[0] if key else None)
+        name = _variable_in(key[1]) if key else None
+    else:
+        header = _header(a)
+        out.update(url=a.get("url"), header=header[0] if header else "Authorization", transport=a.get("type") or "http")
+        name = header[1] if header else None
+    return {k: v for k, v in out.items() if v}, bool(name and connections.has_value(saved, name))
+
+
+def _split(command: str) -> list[str]:
+    try:  # not posix: Windows paths have backslashes
+        return [p[1:-1] if len(p) > 1 and p[0] == p[-1] and p[0] in "\"'" else p for p in shlex.split(command, posix=False)]
+    except ValueError as e:
+        raise LookupProblem("The command has a quote that is never closed.") from e
+
+
+def settings_from(form: str, values: dict[str, Any], key: str, folder: Path, now: dict[str, Any] | None = None) -> dict[str, Any]:
+    """The general server's settings for what was typed. The key goes into `.env`, and only its name into the settings."""
+    typed = {k: v.strip() if isinstance(v, str) else v for k, v in values.items()}
+    secret = connections.one_line(str(typed.get("key") or ""))
+    out = {k: v for k, v in (now or {}).items() if k not in ("instructions", "command", "url", "type", "env" if form == "program_server" else "headers_env")}
+    out.update(resource_key=key, name=(now or {}).get("name") or key)
+    if typed.get("instructions"):
+        out["instructions"] = typed["instructions"]
+    if form == "program_server":
+        command = _split(typed.get("command") or "")
+        if not command:
+            raise LookupProblem("Fill in Command.")
+        out.update(type="stdio", command=command)
+        name, had = typed.get("key_name") or "", (now or {}).get("env") or {}
+        if name and not re.fullmatch(r"[A-Za-z_]\w*", name):
+            raise LookupProblem("The key's name can only have letters, numbers and underscores.")
+        if secret and not name:
+            raise LookupProblem("Say what the key is called. The server's instructions have the name.")
+        if name and not secret and name not in had:
+            raise LookupProblem("Fill in the key.")
+        env = {k: v for k, v in had.items() if k == name or len(had) > 1}
+        if secret:
+            env[name] = "{{ env." + _keep(folder, name, secret, _variable_in(had.get(name))) + " }}"
+        if env:
+            out["env"] = env
+        return out
+    url = FORMS[form].get("url") or typed.get("url") or ""
+    if not re.match(r"https?://[^\s/]+", url):
+        raise LookupProblem("The web address has to start with https:// or http://.")
+    out.update(type=typed.get("transport") or "http", url=url)
+    old, header = _header(now or {}), typed.get("header") or "Authorization"
+    if secret:
+        if header.lower() == "authorization" and " " not in secret:
+            secret = f"Bearer {secret}"
+        out["headers_env"] = {header: _keep(folder, f"{key}_key".upper(), secret, old[1] if old else None)}
+    elif old:
+        out["headers_env"] = {header: old[1]}
+    elif form == "github_server":
+        raise LookupProblem("Fill in GitHub token.")
+    return out
+
+
+def _keep(folder: Path, wanted: str, value: str, old: str | None) -> str:
+    saved, name, i = read_env_file(folder), old or wanted, 2
+    while not old and saved.get(name) not in (None, "", value):
+        name, i = f"{wanted}_{i}", i + 1
+    connections.save_key(folder, name, value)
+    return name
+
+
+def form_schema(schema: dict[str, Any]) -> dict[str, Any]:
+    """A library server's schema with one name to fill in: `library_settings` sets the other."""
+    return {**schema, "attributes": {k: v for k, v in schema["attributes"].items() if k != SELF}}
+
+
+def library_settings(schema: dict[str, Any], service: str, values: dict[str, Any], key: str, folder: Path, now: dict[str, Any] | None) -> dict[str, Any]:
+    names_itself = SELF in schema["attributes"]
+    own = str((now or {}).get("resource_key") or f"{key}_tools") if names_itself else key
+    settings = connection_form.settings_from(form_schema(schema), service, {**values, "resource_key": own}, folder, now)
+    return {**settings, "resource_key": own, **({SELF: key} if names_itself else {})}
+
+
+# --- What it offers --------------------------------------------------------------------------------------------------------
+
+_KEEP_SECONDS = 900.0
+_known: dict[tuple[str, str], tuple[float, str, dict[str, Any]]] = {}
+
+
+def _ask(python: Path, folder: Path, request: dict[str, Any]) -> dict[str, Any]:
+    try:
+        done = subprocess.run([str(python), str(SCRIPT)], cwd=str(folder), env={**project_subprocess_env(folder), **read_env_file(folder)},
+                              input=json.dumps(request), capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=120,
+                              creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
+    except subprocess.TimeoutExpired:
+        return {"error": "It didn't answer in time."}
+    line = next((x for x in reversed(done.stdout.splitlines()) if x.startswith("@@TOOLS ")), None)
+    return json.loads(line[8:]) if line else {"error": (done.stderr.strip().splitlines() or ["It couldn't be started."])[-1][:500]}
+
+
+async def tools_of(project: Any, component: Any, python: Path, folder: Path, fresh: bool = False) -> dict[str, Any]:
+    """{name, tools} or {error}. Kept for a while, because starting a server takes seconds."""
+    request = {"type": component.component_type, "attributes": dict(component.attributes or {}), "key": key_of(component)}
+    saved = read_env_file(folder)
+    now = json.dumps([request, hash(tuple(sorted(saved.items())))], sort_keys=True, default=str)
+    had = _known.get((project.id, component.id))
+    if had and not fresh and had[1] == now and time.monotonic() - had[0] < _KEEP_SECONDS:
+        return had[2]
+    answer = await asyncio.to_thread(_ask, python, folder, request)
+    if "tools" in answer:
+        _known[(project.id, component.id)] = (time.monotonic(), now, answer)
+    return answer
+
+

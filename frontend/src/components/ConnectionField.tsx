@@ -31,7 +31,7 @@ export function ConnectionField({ value, onChange, wanted, service, hideSelect =
   const project = useProjectStore((s) => s.currentProject);
   const catalog = useConnectionCatalog().filter((c) => c.category === 'resource');
   const [everything, setEverything] = useState(false);
-  const [settingUp, setSettingUp] = useState<{ componentId: string; title: string } | 'choose' | null>(null);
+  const [settingUp, setSettingUp] = useState<{ componentId: string; title: string; service?: string } | 'choose' | null>(null);
   const [justAdded, setJustAdded] = useState<string | null>(null);
 
   const all = connectionsIn((project?.components ?? []) as any[], wanted);
@@ -82,7 +82,7 @@ export function ConnectionField({ value, onChange, wanted, service, hideSelect =
             <div className="overflow-y-auto px-5 py-3">
               <ConnectionTypePicker
                 only={wanted ? addable.map((c) => c.id) : undefined}
-                onPick={(c) => setSettingUp({ componentId: c.id, title: connectTitle(c.name) })}
+                onPick={(c) => setSettingUp({ componentId: c.id, title: connectTitle(c.name), service: c.service })}
               />
             </div>
             <div className="flex justify-end border-t border-gray-200 px-5 py-3">
@@ -95,7 +95,7 @@ export function ConnectionField({ value, onChange, wanted, service, hideSelect =
         <ConnectionForm
           projectId={project.id}
           {...settingUp}
-          service={service}
+          service={service ?? settingUp.service}
           onClose={() => setSettingUp(null)}
           onSaved={(key) => { setJustAdded(key); onChange(key); setSettingUp(null); }}
         />

@@ -4340,6 +4340,31 @@ export interface ConnectionElsewhere {
   service: string;
 }
 
+/** An MCP server the project has registered: tools its agents may use. */
+export interface ToolServer {
+  step: string;
+  /** What agents call it. */
+  name: string;
+  service: string;
+  /** The form to change it with; null when it was written by hand. */
+  form: string | null;
+  used_by: string[];
+  /** Keys that are still empty. */
+  missing: string[];
+}
+export interface OfferedServer { id: string; name: string; summary: string }
+export interface ServerTools {
+  name?: string;
+  tools?: { name: string; description: string; read_only: boolean | null }[];
+  error?: string;
+}
+export const agentToolsApi = {
+  list: async (projectId: string): Promise<{ servers: ToolServer[]; offered: OfferedServer[] }> => (await api.get(`/connections/${projectId}/agent-tools`)).data,
+  /** Starts the server and asks what it offers. */
+  tools: async (projectId: string, step: string, fresh = false): Promise<ServerTools> =>
+    (await api.get(`/connections/${projectId}/agent-tools/${encodeURIComponent(step)}/tools`, { params: { fresh }, timeout: 130_000 })).data,
+};
+
 export const connectionsApi = {
   list: async (projectId: string): Promise<{ connections: Connection[] }> => (await api.get(`/connections/${projectId}`)).data,
   elsewhere: async (projectId: string): Promise<{ connections: ConnectionElsewhere[] }> => (await api.get(`/connections/${projectId}/elsewhere`)).data,

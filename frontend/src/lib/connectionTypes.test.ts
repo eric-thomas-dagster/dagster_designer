@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { connectionName, connectTitle, pickConnectionTypes } from './connectionTypes';
+import { connectionName, connectTitle, pickConnectionTypes, withServices } from './connectionTypes';
 
 const all = [
   { id: 'postgres_resource', name: 'PostgreSQL Resource', description: 'A database' },
@@ -30,5 +30,11 @@ describe('a service without a type of its own', () => {
     expect(pickConnectionTypes(catalog, 'zoom').map((c) => c.id)).toEqual(['service_login_resource']);
     expect(pickConnectionTypes(catalog, 'slack').map((c) => c.id)).toEqual(['slack_resource', 'service_login_resource']);
     expect(connectTitle('Service Login')).toBe('Connect another service');
+  });
+  it('is found by its own name, unless it has a type of its own', () => {
+    const all = withServices(catalog, ['PayPal', 'Slack', 'Zoom']);
+    expect(pickConnectionTypes(all, 'paypal').map((c) => [c.name, c.service])).toEqual([['PayPal', 'PayPal'], ['Service Login', undefined]]);
+    expect(pickConnectionTypes(all, 'slack').map((c) => c.id)).toEqual(['slack_resource', 'service_login_resource']);
+    expect(withServices([catalog[1]], ['PayPal'])).toEqual([catalog[1]]);
   });
 });

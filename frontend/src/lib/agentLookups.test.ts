@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { isAgent, isOlder, libraryProblem, lookupsIn, refreshTool, RUNS, toolFor, toolSettings, usesTool, withLookup } from './agentLookups';
+import { isAgent, isOlder, libraryProblem, lookupsIn, refreshTool, RUNS, toolFor, toolSettings, usesTool, withLookup, limitOf, prefixOf, withLimit } from './agentLookups';
 import { normalizeServers } from '../components/AgentSidebar';
 
 const P = 'dagster_community_components.';
@@ -90,5 +90,29 @@ describe('what an agent can look things up in', () => {
   it('reads tool servers saved by the old form as what they meant', () => {
     expect(normalizeServers([{ name: 'g', url: 'u', transport: 'http', auth_env_var: 'T' }, { url: 'https://x' }, { server_resource_key: 't' }])).toEqual([
       { name: 'g', url: 'u', type: 'http', headers: { Authorization: 'Bearer ${T}' } }, { url: 'https://x', type: 'http' }, { server_resource_key: 't' }]);
+  });
+});
+
+describe('which tools an agent may use', () => {
+  const wiki = { component_type: 'dagster_community_components.MCPServerResourceComponent', attributes: { resource_key: 'wiki', name: 'company wiki' } };
+  const agent = { mcp_servers: [{ server_resource_key: 'wiki' }, { server_resource_key: 'docs_lookup' }, { name: 'files' }] };
+
+  it('knows the name a server puts in front of its tools', () => {
+    expect(agent.mcp_servers.map((s) => prefixOf([wiki], s))).toEqual(['company wiki', 'docs_lookup', 'files']);
+  });
+
+  it('keeps the other servers usable when one is limited, and drops the list when none is', () => {
+    const limited: Record<string, any> = { ...agent, ...withLimit([wiki], agent, 'company wiki', ['read']) };
+    expect(limited.allowed_tools).toEqual(['docs_lookup__*', 'files__*', 'company wiki__read']);
+    expect(limitOf(limited, 'company wiki')).toEqual(['read']);
+    expect(limitOf(limited, 'files')).toBeNull();
+    expect(withLimit([wiki], limited, 'company wiki', null)).toEqual({ allowed_tools: null });
+  });
+
+  it('lets a server that is ticked later in, and forgets one that is unticked', () => {
+    const limited: Record<string, any> = { ...agent, ...withLimit([wiki], agent, 'company wiki', ['read']) };
+    expect(withLookup(limited, 'github', true).allowed_tools).toContain('github__*');
+    expect(withLookup(limited, 'wiki', false, 'company wiki').allowed_tools).toBeNull();
+    expect(withLookup(agent, 'github', true)).not.toHaveProperty('allowed_tools');
   });
 });

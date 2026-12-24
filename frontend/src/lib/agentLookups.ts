@@ -107,9 +107,38 @@ export const usesTool = (agent: Attributes, tool?: string) => !!tool && servers(
 
 /** The agent's settings that change when it may, or may no longer, look things up somewhere. It only refers to that place:
  *  it isn't fed by it, so there's no line on the canvas. */
-export function withLookup(agent: Attributes, tool: string, on: boolean): Attributes {
+export function withLookup(agent: Attributes, tool: string, on: boolean, prefix = tool): Attributes {
   const others = servers(agent).filter((s) => s?.server_resource_key !== tool);
-  return { mcp_servers: on ? [...others, { server_resource_key: tool }] : others };
+  // Where only some tools are allowed, a server that isn't on that list could do nothing.
+  const allowed = allowList(agent).filter((p) => !p.startsWith(`${prefix}__`));
+  return {
+    mcp_servers: on ? [...others, { server_resource_key: tool }] : others,
+    ...(allowList(agent).length ? { allowed_tools: tidy(on ? [...allowed, `${prefix}__*`] : allowed) } : {}),
+  };
+}
+
+const allowList = (agent: Attributes): string[] => (Array.isArray(agent.allowed_tools) ? agent.allowed_tools : []);
+/** No list at all means every tool. */
+const tidy = (allowed: string[]) => (allowed.every((p) => /^[^*]+__\*$/.test(p)) ? null : allowed);
+
+/** What goes in front of a server's tools in an agent's list of allowed ones: the server's own name. */
+export function prefixOf(components: Step[], server: Attributes): string {
+  const key = server.server_resource_key;
+  if (!key) return server.name ?? '';
+  const general = components.find((c) => extractComponentId(c.component_type) === 'mcp_server_resource' && c.attributes?.resource_key === key);
+  return general?.attributes?.name || key;
+}
+
+/** The only tools of this server the agent may use, or null when it may use them all. */
+export function limitOf(agent: Attributes, prefix: string): string[] | null {
+  const own = allowList(agent).filter((p) => p.startsWith(`${prefix}__`)).map((p) => p.slice(prefix.length + 2));
+  return allowList(agent).length === 0 || own.includes('*') ? null : own;
+}
+
+export function withLimit(components: Step[], agent: Attributes, prefix: string, tools: string[] | null): Attributes {
+  const before = allowList(agent).length ? allowList(agent) : servers(agent).map((s) => `${prefixOf(components, s)}__*`);
+  const others = before.filter((p) => !p.startsWith(`${prefix}__`));
+  return { allowed_tools: tidy([...others, ...(tools ?? ['*']).map((t) => `${prefix}__${t}`)]) };
 }
 
 /** The first version of the library whose search tools take a saved connection. */

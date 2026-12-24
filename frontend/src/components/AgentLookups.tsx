@@ -1,10 +1,12 @@
 import { useState } from 'react';
-import { Loader2 } from 'lucide-react';
+import { Loader2, Plus } from 'lucide-react';
 import { useProjectStore } from '@/hooks/useProject';
 import { ADDING_HINT } from '@/lib/addStep';
-import { libraryProblem, lookupsIn, RUNS, saveTool, toolFor, toolSettings, usesTool, withLookup, type Lookup } from '@/lib/agentLookups';
+import { libraryProblem, limitOf, lookupsIn, prefixOf, RUNS, saveTool, toolFor, toolSettings, usesTool, withLimit, withLookup, type Lookup } from '@/lib/agentLookups';
 import { friendlyError } from '@/lib/friendlyError';
 import { useUpgradeLibrary } from '@/lib/libraryVersion';
+import type { ToolServer } from '@/services/api';
+import { AddAgentTools, ServerToolList, useAgentTools } from './AgentTools';
 import { confirmDialog } from './Notifications';
 
 /** The knowledge bases and graphs an agent may look things up in. Ticking one sets up its search tool. */
@@ -17,6 +19,8 @@ export function AgentLookups({ attributes, onChange }: {
   const update = useUpgradeLibrary(project?.id);
   const [busy, setBusy] = useState<string | null>(null);
   const [problem, setProblem] = useState<string | null>(null);
+  const [adding, setAdding] = useState(false);
+  const { data: registered } = useAgentTools(project);
   if (!project) return null;
   const lookups = [...lookupsIn(project.components), RUNS];
 
@@ -45,7 +49,7 @@ export function AgentLookups({ attributes, onChange }: {
 
   return (
     <fieldset disabled={!!busy}>
-      <legend className="text-sm font-medium text-gray-700 mb-1">What can it look things up in?</legend>
+      <legend className="text-sm font-medium text-gray-700 mb-1">What can it look things up in, or use?</legend>
       <div className="space-y-1">
           {lookups.map((l) => (
             <label key={`${l.kind}:${l.assetName}`} className="flex items-center gap-2 text-sm text-gray-800">
@@ -56,10 +60,83 @@ export function AgentLookups({ attributes, onChange }: {
               <span className="text-xs text-gray-500">{{ graph: 'Knowledge graph', knowledge: 'Knowledge base', runs: 'What ran, what failed' }[l.kind]}</span>
             </label>
           ))}
+        {registered?.servers.map((s) => {
+          const prefix = prefixOf(project.components, { server_resource_key: s.name });
+          const on = usesTool(attributes, s.name);
+          return (
+            <div key={s.step}>
+              <label className="flex items-center gap-2 text-sm text-gray-800">
+                <input type="checkbox" checked={on} onChange={(e) => onChange(withLookup(attributes, s.name, e.target.checked, prefix))} />
+                <span className="flex-1 truncate" title={s.name}>{s.name}</span>
+                <span className="text-xs text-gray-500">{s.service}</span>
+              </label>
+              {on && <Limit projectId={project.id} server={s} chosen={limitOf(attributes, prefix)} onChange={(tools) => onChange(withLimit(project.components, attributes, prefix, tools))} />}
+            </div>
+          );
+        })}
       </div>
+      {registered && (
+        <button type="button" onClick={() => setAdding(true)} className="mt-1.5 inline-flex items-center gap-1 text-xs text-primary hover:underline">
+          <Plus className="h-3 w-3" /> Add other tools
+        </button>
+      )}
+      {adding && registered && (
+        <AddAgentTools project={project} offered={registered.offered} onClose={() => setAdding(false)} onAdded={(name) => { setAdding(false); onChange(withLookup(attributes, name, true)); }} />
+      )}
       {lookups.length === 1 && <p className="mt-1 text-xs text-gray-500">Knowledge bases and graphs you make under AI &amp; ML show up here too.</p>}
       {busy && <p className="mt-1 text-xs text-gray-500">{ADDING_HINT}</p>}
       {problem && <p role="alert" className="mt-1 text-xs text-red-700 whitespace-pre-wrap break-words">{problem}</p>}
     </fieldset>
+  );
+}
+
+/** Which of a server's tools the agent may use: all of them, or only the ticked ones. */
+function Limit({ projectId, server, chosen, onChange }: {
+  projectId: string;
+  server: ToolServer;
+  /** Null when it may use them all. */
+  chosen: string[] | null;
+  onChange: (tools: string[] | null) => void;
+}) {
+  const [open, setOpen] = useState(false);
+  return (
+    <div className="ml-6 mb-1 text-xs text-gray-600">
+      It may use {chosen ? `${chosen.length} of its tools` : 'all of its tools'}.{' '}
+      <button type="button" onClick={() => setOpen((o) => !o)} aria-expanded={open} className="text-primary hover:underline">{open ? 'Done' : 'Choose'}</button>
+      {open && (
+        <div className="mt-1.5 rounded border border-gray-200 p-2">
+          <ServerToolList projectId={projectId} server={server}>
+            {(tools) => {
+              const all = tools.map((t) => t.name);
+              const reading = tools.filter((t) => t.read_only).map((t) => t.name);
+              const now = chosen ?? all;
+              const set = (next: string[]) => onChange(next.length === all.length ? null : next);
+              return (
+                <>
+                  <div className="mb-1.5 flex gap-3">
+                    <button type="button" onClick={() => onChange(null)} className="text-primary hover:underline">All</button>
+                    {reading.length > 0 && reading.length < all.length && <button type="button" onClick={() => set(reading)} className="text-primary hover:underline">Only the ones that just read</button>}
+                  </div>
+                  <ul className="max-h-56 space-y-1 overflow-y-auto">
+                    {tools.map((t) => {
+                      const on = now.includes(t.name);
+                      return (
+                        <li key={t.name}>
+                          <label className="flex items-start gap-2" title={t.description}>
+                            {/* With none left, untick the server itself. */}
+                            <input type="checkbox" className="mt-0.5" checked={on} disabled={on && now.length === 1} onChange={(e) => set(e.target.checked ? [...now, t.name] : now.filter((n) => n !== t.name))} />
+                            <span className="min-w-0"><span className="text-gray-900">{t.name}</span> {t.description.split('\n')[0].slice(0, 90)}</span>
+                          </label>
+                        </li>
+                      );
+                    })}
+                  </ul>
+                </>
+              );
+            }}
+          </ServerToolList>
+        </div>
+      )}
+    </div>
   );
 }

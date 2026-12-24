@@ -5,7 +5,7 @@ from typing import Any
 from fastapi import APIRouter, HTTPException
 from pydantic import BaseModel
 
-from ..services import connection_form, connections
+from ..services import agent_tools, connection_form, connections
 from ..services.mcp_tools import env_names
 from ..services.project_service import project_service
 from ..services.warehouse_recipe_service import read_env_file
@@ -27,13 +27,24 @@ def _step(project, step: str):
     return found
 
 
+async def _server(project, step: str):
+    types = await agent_tools.server_types()
+    found = next((c for c in project.components if c.id == step and agent_tools.is_server(c, types)), None)
+    if found is None:
+        raise HTTPException(status_code=404, detail="That server isn't there any more.")
+    return found
+
+
 async def _describe(project) -> list[dict[str, Any]]:
     await connections.learn_default_keys(project)
     saved = read_env_file(project_service._get_project_dir(project))
     by_step = {c.id: c for c in project.components}
     out = []
+    servers = await agent_tools.server_types()
     for row in connections.in_project(project):
         c = by_step[row["step"]]
+        if agent_tools.is_server(c, servers):
+            continue  # listed with the tools for agents
         out.append({
             **row, "component_type": c.component_type, "service": connections.title_of(c),
             "keys": [{"name": n, "filled_in": bool(connections.has_value(saved, n))} for n in sorted(env_names(c.attributes))],
@@ -101,6 +112,27 @@ async def test_connection(project_id: str, step: str) -> dict[str, Any]:
     return {"ok": True, "message": f"It works. Found {found['found']} {found['what']}" + (f", such as {', '.join(names)}." if names else ".")}
 
 
+@router.get("/{project_id}/agent-tools")
+async def list_agent_tools(project_id: str) -> dict[str, Any]:
+    """The MCP servers this project has registered, and the ones it could add."""
+    project = _project(project_id)
+    await connections.learn_default_keys(project)
+    saved = read_env_file(project_service._get_project_dir(project))
+    by_step = {c.id: c for c in project.components}
+    return {"offered": await agent_tools.offered(),
+            "servers": [{**row, "missing": [n for n in sorted(env_names(by_step[row["step"]].attributes)) if not connections.has_value(saved, n)]}
+                        for row in await agent_tools.in_project(project)]}
+
+
+@router.get("/{project_id}/agent-tools/{step}/tools")
+async def server_tools(project_id: str, step: str, fresh: bool = False) -> dict[str, Any]:
+    """Starts the server and says what it offers: {name, tools} or {error}."""
+    project = _project(project_id)
+    await connections.learn_default_keys(project)
+    return await agent_tools.tools_of(project, await _server(project, step), project_service._get_project_python_path(project),
+                                      project_service._get_project_dir(project), fresh)
+
+
 @router.get("/{project_id}/elsewhere")
 async def in_other_projects(project_id: str) -> dict[str, Any]:
     """Connections set up in the person's other projects that this one doesn't have."""
@@ -164,7 +196,8 @@ async def copy_connection(project_id: str, request: CopyRequest) -> dict[str, An
 
 async def _schema(component_id: str) -> tuple[dict[str, Any], dict[str, Any]]:
     from ..services.genie_service import _fetch_schema, fetch_manifest
-    entry = next((c for c in (await fetch_manifest()).get("components", []) if c["id"] == component_id and c.get("category") == "resource"), None)
+    offered = {o["id"] for o in await agent_tools.offered()}
+    entry = next((c for c in (await fetch_manifest()).get("components", []) if c["id"] == component_id and (c.get("category") == "resource" or component_id in offered)), None)
     schema = await _fetch_schema(entry["schema_url"]) if entry and entry.get("schema_url") else None
     if entry is None or not schema:
         raise HTTPException(status_code=404, detail="That connection's form couldn't be loaded. Check your internet connection and try again.")
@@ -177,15 +210,39 @@ def _name_for(service: str) -> str:
     return f"_{name}" if name[:1].isdigit() else name
 
 
+def _free(base: str, taken: set[str]) -> str:
+    name, i = base, 2
+    while name in taken:
+        name, i = f"{base}_{i}", i + 1
+    return name
+
+
 @router.get("/{project_id}/form/{component_id}")
 async def connection_form_for(project_id: str, component_id: str, step: str | None = None, service: str | None = None) -> dict[str, Any]:
     """The form for a new connection, or filled in with an existing one's settings. Never includes a secret."""
     project = _project(project_id)
-    _entry, schema = await _schema(component_id)
     await connections.learn_default_keys(project)
-    fields = connection_form.fields(schema)
-    now = dict(_step(project, step).attributes or {}) if step else {}
     saved = read_env_file(project_service._get_project_dir(project))
+    taken = {agent_tools.key_of(c) for c in project.components if (c.attributes or {}).get(agent_tools.SELF) or connections.key_of(c) != c.id}
+    if component_id in agent_tools.FORMS:
+        fields = [dict(f) for f in agent_tools.FORMS[component_id]["fields"]]
+        if step:
+            values, has_key = agent_tools.values_of(component_id, (await _server(project, step)).attributes or {}, saved)
+        else:
+            values, has_key = {"resource_key": _free("github", taken)} if component_id == "github_server" else {}, False
+        for f in fields:
+            f["saved"] = f["secret"] and has_key
+        return {"fields": fields, "values": {**{f["name"]: f["default"] for f in fields if f["default"]}, **values}}
+    _entry, schema = await _schema(component_id)
+    names_itself = agent_tools.SELF in schema["attributes"]
+    schema = agent_tools.form_schema(schema)
+    fields = connection_form.fields(schema)
+    if names_itself or _entry.get("category") != "resource":  # tools for agents work as they come: ask only for what they can't do without
+        choose = sum(f["secret"] for f in fields) > 1  # with several keys, a choice says which ones are needed
+        for f in fields:
+            f["more"] = f["more"] or not (f["required"] or f["secret"] or (choose and f["options"]))
+    current = (await _server(project, step) if names_itself or _entry.get("category") != "resource" else _step(project, step)) if step else None
+    now = dict(current.attributes or {}) if current else {}
     values = {}
     for f in fields:
         if f["secret"]:
@@ -199,10 +256,9 @@ async def connection_form_for(project_id: str, component_id: str, step: str | No
         if service and "service" in schema["attributes"]:
             values["service"] = service
             values["resource_key"] = _name_for(service)
-        taken = {connections.key_of(c) for c in project.components if connections.is_connection(c)}
-        base, i = str(values.get("resource_key") or component_id), 2
-        while values.get("resource_key", base) in taken:
-            values["resource_key"], i = f"{base}_{i}", i + 1
+        values["resource_key"] = _free(str(values.get("resource_key") or component_id), taken)
+    elif names_itself:
+        values["resource_key"] = agent_tools.key_of(current)
     return {"fields": fields, "values": values}
 
 
@@ -217,11 +273,16 @@ async def save_connection(project_id: str, request: SaveRequest) -> dict[str, An
     from .templates_registry import (BatchInstallItem, BatchInstallRequest, UpdateComponentAttributesRequest, install_components_batch,
                                      update_component_instance_attributes)
     project = _project(project_id)
-    _entry, schema = await _schema(request.component_id)
+    form = request.component_id if request.component_id in agent_tools.FORMS else None
+    component_id = agent_tools.GENERAL if form else request.component_id
+    _entry, schema = await _schema(component_id)
     await connections.learn_default_keys(project)
     folder = project_service._get_project_dir(project)
-    current = _step(project, request.step) if request.step else None
+    server = bool(form) or agent_tools.SELF in schema["attributes"] or _entry.get("category") != "resource"
+    current = (await _server(project, request.step) if server else _step(project, request.step)) if request.step else None
     key = str(request.values.get("resource_key") or "").strip() or str(schema["attributes"].get("resource_key", {}).get("default") or request.component_id)
+    if form in ("web_server", "program_server") and not str(request.values.get("resource_key") or "").strip():
+        raise HTTPException(status_code=400, detail="Fill in Name.")
     chosen = str(request.values.get("service") or "") if "service" in schema["attributes"] else ""
     if chosen and current is None and re.fullmatch(r"service_login(_\d+)?", key):  # nobody named it: name it after the service
         taken, base, i = {connections.key_of(c) for c in project.components if connections.is_connection(c)}, _name_for(chosen), 2
@@ -230,24 +291,34 @@ async def save_connection(project_id: str, request: SaveRequest) -> dict[str, An
             key, i = f"{base}_{i}", i + 1
     if not re.fullmatch(r"[A-Za-z_]\w*", key):
         raise HTTPException(status_code=400, detail="The name can only have letters, numbers and underscores, and can't start with a number.")
-    if any(connections.is_connection(c) and connections.key_of(c) == key and c is not current for c in project.components):
+    names = {connections.key_of(c) for c in project.components if c is not current and connections.key_of(c) != c.id}
+    names |= {agent_tools.key_of(c) for c in project.components if c is not current and (connections.is_connection(c) or (c.attributes or {}).get(agent_tools.SELF))}
+    if key in names:
         raise HTTPException(status_code=409, detail=f"There is already a connection called {key}. Give this one another name.")
-    if current is not None and key != connections.key_of(current):
-        users = next(r["used_by"] for r in connections.in_project(project) if r["step"] == current.id)
+    if current is not None and key != agent_tools.key_of(current):
+        rows = await agent_tools.in_project(project) if server else connections.in_project(project)
+        users = next((r["used_by"] for r in rows if r["step"] == current.id), [])
         if users:
             raise HTTPException(status_code=409, detail=f"{', '.join(users)} use this connection by its name, so the name can't change.")
     env_file = folder / ".env"
     before = env_file.read_bytes() if env_file.exists() else None
     service = chosen or connection_form.service_words(_entry["component_type"])
     try:
-        settings = connection_form.settings_from(schema, service, {**request.values, "resource_key": key}, folder,
-                                                 dict(current.attributes or {}) if current else None)
+        now = dict(current.attributes or {}) if current else None
+        if form:
+            settings = agent_tools.settings_from(form, request.values, key, folder, now)
+        elif server:
+            settings = agent_tools.library_settings(schema, service, request.values, key, folder, now)
+        else:
+            settings = connection_form.settings_from(schema, service, {**request.values, "resource_key": key}, folder, now)
     except connections.LookupProblem as e:
         raise HTTPException(status_code=400, detail=str(e)) from e
     if current is not None:
         await update_component_instance_attributes(current.id, UpdateComponentAttributesRequest(project_id=project.id, attributes=settings))
         return {"step": current.id, "connection": key}
-    settings["resource_key"] = key
+    settings.setdefault("resource_key", key)
+    if not server:
+        settings["resource_key"] = key
     taken = {c.id for c in project.components}
     name, i = key, 2
     while name in taken:
@@ -255,7 +326,7 @@ async def save_connection(project_id: str, request: SaveRequest) -> dict[str, An
     why = None
     try:
         r = await install_components_batch(BatchInstallRequest(project_id=project.id, items=[
-            BatchInstallItem(component_id=request.component_id, instance_name=name, attributes=settings)]))
+            BatchInstallItem(component_id=component_id, instance_name=name, attributes=settings)]))
         if not r.get("ok") or r.get("valid") is False:
             why = "The connection couldn't be added: the project stops loading with it, so it was taken out again."
     except HTTPException as e:
