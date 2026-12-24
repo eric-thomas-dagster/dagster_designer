@@ -82,6 +82,25 @@ def _typed(field: dict[str, Any], value: Any) -> Any:
     return value
 
 
+_KIND = re.compile(r"(Component|Ingestion|Asset|Sink|Source|Reader|Writer|Sensor|Check|Job|Resource|Trigger|Workspace|Agent|Query|To)$")
+
+
+def service_words(component_type: str) -> str:
+    """'x.AdyenIngestionComponent' -> 'Adyen': who a key belongs to, for naming its variable."""
+    name = full = component_type.split(".")[-1].removesuffix("Component")
+    while (shorter := _KIND.sub("", name)) and shorter != name:
+        name = shorter
+    return re.sub(r"(?<=[a-z0-9])(?=[A-Z])", "_", name or full)
+
+
+def keep_secret(folder: Path, component_type: str, field: str, value: str) -> str:
+    """Save a pasted key and give back the name of the variable it's in (an existing one if it's already saved)."""
+    value = connections.one_line(value.strip())
+    variable = _variable(field, service_words(component_type), None, value, read_env_file(folder))
+    connections.save_key(folder, variable, value)
+    return variable
+
+
 def _variable(name: str, service: str, default: str | None, value: str, saved: dict[str, str]) -> str:
     """The variable to keep a new secret in: one that already holds it, else a readable name nobody uses."""
     same = next((k for k, v in saved.items() if v == value), None)

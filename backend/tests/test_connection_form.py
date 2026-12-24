@@ -69,3 +69,15 @@ def test_a_pasted_google_key_file_reads_back_whole(tmp_path):
 @pytest.mark.parametrize("value", ["plain", "a b", 'q"q', "it's", "C:\\new dir\\t", "l1\nl2", "a#b", "pa$$"])
 def test_env_values_read_back_the_same(value):
     assert parse_env(f"X={env_value(value)}\n") == {"X": value}
+
+
+@pytest.mark.parametrize("kind,service", [("x.AdyenIngestionComponent", "Adyen"), ("x.GoogleSheetsResourceComponent", "Google_Sheets"),
+                                          ("x.SnowflakeQueryAssetComponent", "Snowflake"), ("AgentComponent", "Agent")])
+def test_who_a_key_belongs_to(kind, service):
+    assert form.service_words(kind) == service
+
+
+def test_the_same_key_pasted_in_two_steps_is_kept_once(tmp_path):
+    first = form.keep_secret(tmp_path, "x.AdyenIngestionComponent", "api_key_env_var", "k1")
+    assert first == "ADYEN_API_KEY" == form.keep_secret(tmp_path, "x.AdyenSinkComponent", "api_key_env_var", " k1 ")
+    assert saved(tmp_path) == {"ADYEN_API_KEY": "k1"}

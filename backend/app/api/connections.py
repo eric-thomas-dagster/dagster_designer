@@ -1,6 +1,5 @@
 """The Connections page: a project's shared accounts and databases, whether each works, and copying one from another project."""
 import re
-from types import SimpleNamespace
 from typing import Any
 
 from fastapi import APIRouter, HTTPException
@@ -47,6 +46,28 @@ async def _describe(project) -> list[dict[str, Any]]:
 @router.get("/{project_id}")
 async def list_connections(project_id: str) -> dict[str, Any]:
     return {"connections": await _describe(_project(project_id))}
+
+
+@router.get("/{project_id}/keys")
+async def saved_keys(project_id: str) -> dict[str, Any]:
+    """The names of the project's saved keys, never their values."""
+    saved = read_env_file(project_service._get_project_dir(_project(project_id)))
+    return {"keys": [{"name": n, "filled_in": connections.has_value(saved, n)} for n in sorted(saved)]}
+
+
+class NewKeyRequest(BaseModel):
+    component_type: str
+    field: str
+    value: str
+
+
+@router.post("/{project_id}/keys")
+async def keep_key(project_id: str, request: NewKeyRequest) -> dict[str, Any]:
+    try:
+        return {"name": connection_form.keep_secret(project_service._get_project_dir(_project(project_id)), request.component_type,
+                                                    request.field, request.value)}
+    except connections.LookupProblem as e:
+        raise HTTPException(status_code=400, detail=str(e)) from e
 
 
 class KeyRequest(BaseModel):
@@ -202,8 +223,7 @@ async def save_connection(project_id: str, request: SaveRequest) -> dict[str, An
             raise HTTPException(status_code=409, detail=f"{', '.join(users)} use this connection by its name, so the name can't change.")
     env_file = folder / ".env"
     before = env_file.read_bytes() if env_file.exists() else None
-    service = connections._type(SimpleNamespace(component_type=_entry["component_type"])).removesuffix("Component").removesuffix("Resource")
-    service = re.sub(r"(?<=[a-z0-9])(?=[A-Z])", "_", service)
+    service = connection_form.service_words(_entry["component_type"])
     try:
         settings = connection_form.settings_from(schema, service, {**request.values, "resource_key": key}, folder,
                                                  dict(current.attributes or {}) if current else None)

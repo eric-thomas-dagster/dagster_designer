@@ -4316,6 +4316,10 @@ export const connectionsApi = {
   saveKey: async (projectId: string, step: string, name: string, value: string): Promise<void> => {
     await api.post(`/connections/${projectId}/${encodeURIComponent(step)}/key`, { name, value });
   },
+  /** Names of the saved keys; their values never come here. */
+  keys: async (projectId: string): Promise<{ keys: { name: string; filled_in: boolean }[] }> => (await api.get(`/connections/${projectId}/keys`)).data,
+  keepKey: async (projectId: string, body: { component_type: string; field: string; value: string }): Promise<{ name: string }> =>
+    (await api.post(`/connections/${projectId}/keys`, body)).data,
   form: async (projectId: string, componentId: string, step?: string): Promise<{ fields: ConnectionField[]; values: Record<string, unknown> }> =>
     (await api.get(`/connections/${projectId}/form/${componentId}`, { params: { step } })).data,
   save: async (projectId: string, body: { component_id: string; step?: string; values: Record<string, unknown> }): Promise<{ step: string; connection: string }> =>
