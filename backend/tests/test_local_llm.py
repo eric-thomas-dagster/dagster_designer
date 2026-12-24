@@ -168,7 +168,7 @@ def test_an_unreachable_local_server_is_a_clear_error(monkeypatch):
         async with _chat_client(handler) as client:
             await g._post_chat_completions(client, target, {"messages": []})
 
-    with pytest.raises(g.GenieError, match="local model server"):
+    with pytest.raises(g.GenieError, match="the model server at"):
         asyncio.run(go())
 
 

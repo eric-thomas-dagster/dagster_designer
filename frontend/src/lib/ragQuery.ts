@@ -76,6 +76,8 @@ export const ANSWER_PROVIDERS: Record<string, { label: string; model: string; ap
   openai: { label: 'OpenAI', model: 'gpt-4o-mini', apiKeyEnvVar: 'OPENAI_API_KEY' },
   anthropic: { label: 'Anthropic', model: 'claude-haiku-4-5-20251001', apiKeyEnvVar: 'ANTHROPIC_API_KEY' },
   gemini: { label: 'Google Gemini', model: 'gemini/gemini-2.5-flash', apiKeyEnvVar: 'GEMINI_API_KEY' },
+  mistral: { label: 'Mistral', model: 'mistral/mistral-small-latest', apiKeyEnvVar: 'MISTRAL_API_KEY' },
+  nvidia_nim: { label: 'NVIDIA', model: 'nvidia_nim/nvidia/nemotron-3.5-super-vl-120b-a12b', apiKeyEnvVar: 'NVIDIA_NIM_API_KEY' },
 };
 
 export interface RagQueryForm {

@@ -1,11 +1,12 @@
 """The Connections page: a project's shared accounts and databases, whether each works, and copying one from another project."""
+import asyncio
 import re
 from typing import Any
 
 from fastapi import APIRouter, HTTPException
 from pydantic import BaseModel
 
-from ..services import agent_tools, component_dependencies, connection_form, connections, server_sign_in
+from ..services import agent_tools, cloud_sign_in, component_dependencies, connection_form, connections, library_versions, server_sign_in
 from ..services.mcp_tools import env_names
 from ..services.project_service import project_service
 from ..services.warehouse_recipe_service import read_env_file
@@ -121,12 +122,13 @@ async def list_agent_tools(project_id: str) -> dict[str, Any]:
     by_step = {c.id: c for c in project.components}
     return {"offered": await agent_tools.offered(project_service._get_project_dir(project)),
             "servers": [{**row, "missing": [n for n in sorted(env_names(by_step[row["step"]].attributes)) if not connections.has_value(saved, n)]}
-                        for row in await agent_tools.in_project(project)]}
+                        for row in await agent_tools.in_project(project, project_service._get_project_dir(project))]}
 
 
 class SignInRequest(BaseModel):
     form: str
     url: str | None = None
+    for_dagster_plus: bool = False
 
 
 @router.post("/{project_id}/sign-in")
@@ -138,8 +140,12 @@ async def start_sign_in(project_id: str, request: SignInRequest) -> dict[str, st
     if "sign_in" not in form or not re.match(r"https?://[^\s/]+", url):
         raise HTTPException(status_code=400, detail="The web address has to start with https:// or http://.")
     folder = project_service._get_project_dir(project)
+    latest = (await library_versions.pypi_info() or {}).get("latest") if request.for_dagster_plus else None
 
     def prepare() -> str | None:
+        why = cloud_sign_in.prepare(folder, latest) if request.for_dagster_plus else None
+        if why:
+            return why
         library = component_dependencies.ensure_package_provides(folder, form["component"])
         if library["blocked"] or library["failed"]:
             return library["blocked"] or f"The component library couldn't be updated: {library['failed']}"
@@ -160,6 +166,67 @@ async def sign_in_status(job_id: str) -> dict[str, Any]:
 async def cancel_sign_in(job_id: str) -> dict[str, bool]:
     server_sign_in.cancel(job_id)
     return {"ok": True}
+
+
+@router.get("/{project_id}/deployments")
+async def deployments(project_id: str) -> dict[str, Any]:
+    """The Dagster+ deployments this project could be published to: {organization, deployments, chosen}."""
+    from ..services.dagster_plus_client import DEPLOYMENTS_QUERY, DagsterPlusError, query
+    project = _project(project_id)
+    account = cloud_sign_in.account(project)
+    if account is None:
+        return {"organization": None, "deployments": [], "chosen": None}
+    try:
+        data = await query(account["organization"], "", account["token"], DEPLOYMENTS_QUERY, region=account["region"])
+    except DagsterPlusError as e:
+        raise HTTPException(status_code=502, detail=str(e).replace(account["token"], "***")) from e
+    names = [d["deploymentName"] for d in data.get("fullDeployments") or [] if d.get("deploymentName")]
+    wanted = project.dagster_plus_deployment
+    return {"organization": account["organization"], "deployments": names, "chosen": wanted if wanted in names else next(iter(names), None)}
+
+
+class KeepRequest(BaseModel):
+    sign_in: str  # a finished sign-in that is only for Dagster+
+    deployment: str
+
+
+@router.post("/{project_id}/agent-tools/{step}/dagster-plus")
+async def use_on_dagster_plus(project_id: str, step: str, request: KeepRequest) -> dict[str, str]:
+    """Stores a sign-in in a Dagster+ deployment, has the server read it there, and adds the job that renews it."""
+    from .templates_registry import (BatchInstallItem, BatchInstallRequest, UpdateComponentAttributesRequest, install_components_batch,
+                                     update_component_instance_attributes)
+    project = _project(project_id)
+    server = await _server(project, step)
+    form = await agent_tools.sign_in_form(server)
+    if form is None:
+        raise HTTPException(status_code=400, detail="This one doesn't use a sign-in.")
+    job = server_sign_in.finished(request.sign_in, form["sign_in"] or str((server.attributes or {}).get("url") or ""))
+    account = cloud_sign_in.account(project)
+    if job is None or account is None:
+        raise HTTPException(status_code=400, detail="Sign in first." if account else "Sign in to Dagster+ first.")
+    folder, name = project_service._get_project_dir(project), agent_tools.key_of(server)
+    key = (server.attributes or {}).get("state_key") or f"{project.directory_name}_{name}_sign_in"
+    try:
+        cron, words = await asyncio.to_thread(cloud_sign_in.keep, project_service._get_project_python_path(project), folder, job, account, request.deployment, key)
+    except connections.LookupProblem as e:
+        raise HTTPException(status_code=400, detail=str(e)) from e
+    renewer = cloud_sign_in.renewer_of(project, key)
+    if renewer:
+        await update_component_instance_attributes(renewer.id, UpdateComponentAttributesRequest(project_id=project.id, attributes={**renewer.attributes, "cron_schedule": cron}))
+    else:
+        taken, wanted, i = {c.id for c in project.components}, f"renew_{name}_sign_in", 2
+        made = wanted
+        while made in taken:
+            made, i = f"{wanted}_{i}", i + 1
+        r = await install_components_batch(BatchInstallRequest(project_id=project.id, items=[BatchInstallItem(
+            component_id=cloud_sign_in.RENEWER, instance_name=made,
+            attributes={"job_name": made, "state_key": key, "cron_schedule": cron, "only_in_dagster_plus": True,
+                        "description": f"Renews the sign-in {name} uses on Dagster+, so it keeps working."})]))
+        if not r.get("ok") or r.get("valid") is False:
+            raise HTTPException(status_code=400, detail="The sign-in was saved to Dagster+, but the job that renews it couldn't be added to this project.")
+    if (server.attributes or {}).get("state_key") != key:
+        await update_component_instance_attributes(server.id, UpdateComponentAttributesRequest(project_id=project.id, attributes={**(server.attributes or {}), "state_key": key}))
+    return {"deployment": request.deployment, "renewed": words}
 
 
 @router.get("/{project_id}/{step}/steps")

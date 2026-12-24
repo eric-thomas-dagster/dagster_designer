@@ -5,13 +5,15 @@ import { connectionsApi, type SignInStatus } from '@/services/api';
 const words = (e: any, fallback: string) => e?.response?.data?.detail || e?.message || fallback;
 
 /** Signs in to a service in the browser, for servers that take a login instead of a key. */
-export function SignIn({ projectId, form, url, before, onChange }: {
+export function SignIn({ projectId, form, url, before, forDagsterPlus, onChange }: {
   projectId: string;
   form: string;
   /** The server's address, when the person fills it in. */
   url?: string;
   /** There is a sign-in from earlier. */
   before: boolean;
+  /** The sign-in will be kept on Dagster+, not on this computer. */
+  forDagsterPlus?: boolean;
   /** The finished sign-in, or null while there is none. */
   onChange: (id: string | null) => void;
 }) {
@@ -48,7 +50,7 @@ export function SignIn({ projectId, form, url, before, onChange }: {
     setStatus(null);
     onChange(null);
     try {
-      setId((await connectionsApi.signIn(projectId, form, url)).id);
+      setId((await connectionsApi.signIn(projectId, form, url, forDagsterPlus)).id);
     } catch (e) {
       setProblem(words(e, 'The sign-in could not be started.'));
     }

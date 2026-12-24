@@ -78,7 +78,7 @@ def resolve_chat_target(model: str) -> ChatTarget:
         key = os.getenv("LOCAL_LLM_API_KEY", "").strip()
         if key:
             headers["Authorization"] = f"Bearer {key}"
-        return ChatTarget(f"{base}/chat/completions", headers, name, "Your local model", True)
+        return ChatTarget(f"{base}/chat/completions", headers, name, "The model in Settings", True)
     key = os.getenv("OPENAI_API_KEY")
     if not key:
         raise EndpointNotConfigured("OPENAI_API_KEY is not set on the backend. Set it in Settings -> AI Providers, then try again.")
@@ -93,8 +93,8 @@ def json_mode_rejected(status_code: int, body: str) -> bool:
 
 def unreachable_message(target: ChatTarget, error: Exception) -> str:
     return (
-        f"Couldn't reach your local model server at {target.url.rsplit('/chat/completions', 1)[0]} ({type(error).__name__}). "
-        "Is Ollama / LM Studio running, and is the URL right in Settings -> AI Providers?"
+        f"Couldn't reach the model server at {target.url.rsplit('/chat/completions', 1)[0]} ({type(error).__name__}). "
+        "If it's on this computer, is it running? Is the address right in Settings -> AI Providers?"
     )
 
 

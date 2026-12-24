@@ -55,6 +55,10 @@ describe('changing steps', () => {
     expect(a.outputs.assets).toHaveLength(3);
     expect(modelsIn(a)).toEqual(['gpt-4o-mini']);
     expect(modelOf(a).apiKeyEnvVar).toBe('OPENAI_API_KEY');
+    // NVIDIA's own model names have a slash in them, which is not the provider.
+    const nvidia = withModel(a, { connection: '', provider: 'nvidia_nim', model: 'meta/llama-3.1-70b-instruct', apiKeyEnvVar: 'NVIDIA_NIM_API_KEY' });
+    expect(modelOf(nvidia)).toMatchObject({ provider: 'nvidia_nim', model: 'nvidia_nim/meta/llama-3.1-70b-instruct', apiKeyEnvVar: 'NVIDIA_NIM_API_KEY' });
+    expect(withModel(nvidia, modelOf(nvidia))).toEqual(nvidia);
   });
 
   const wired = {

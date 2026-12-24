@@ -10,6 +10,7 @@ export interface ProviderFlags {
   anthropic_available: boolean;
   local_available?: boolean;
   local_model?: string;
+  local_base_url?: string | null;
   /** The person's own Claude Code install: found on this machine, and switched on in Settings. */
   claude_code_installed?: boolean;
   claude_code_enabled?: boolean;
@@ -17,12 +18,19 @@ export interface ProviderFlags {
   claude_code_signed_in?: boolean | null;
 }
 
+/** Hosted models that speak the same language as a local server, so its settings reach them too. */
+export const HOSTED_MODELS = [
+  { label: 'Mistral', url: 'https://api.mistral.ai/v1', model: 'mistral-large-latest' },
+  { label: 'NVIDIA', url: 'https://integrate.api.nvidia.com/v1', model: 'nvidia/nemotron-3.5-super-vl-120b-a12b' },
+];
+
 /** The picker entry for the user's local server. The backend reads the `local:` prefix; an empty name means "the default
  * model from Settings". */
 export function localModelOption(p: ProviderFlags): ModelOption | null {
   if (!p.local_available) return null;
   const name = (p.local_model || '').trim();
-  return { value: `local:${name}`, label: name ? `Local: ${name}` : 'Local model (set a default in Settings)' };
+  const where = HOSTED_MODELS.find((h) => p.local_base_url?.startsWith(new URL(h.url).origin))?.label ?? 'Local';
+  return { value: `local:${name}`, label: name ? `${where}: ${name}` : 'Local model (set a default in Settings)' };
 }
 
 /** Hosted models whose provider has a key, then the local model last -- so a hosted default stays first, and a local-only

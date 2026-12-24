@@ -193,6 +193,8 @@ async def local_models(base_url: str | None = None) -> LocalModelsResponse:
             r = await client.get(f"{base}/models", headers=headers)
     except httpx.HTTPError as e:
         return LocalModelsResponse(error=f"Couldn't reach {base} ({type(e).__name__}). Is the server running?")
+    if r.status_code in (401, 403):
+        return LocalModelsResponse(error="This one needs an API key. Fill it in below, save, then look again.")
     if r.status_code != 200:
         return LocalModelsResponse(error=f"{base}/models answered {r.status_code}.")
     try:

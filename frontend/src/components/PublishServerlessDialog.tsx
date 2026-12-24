@@ -1,7 +1,8 @@
 import { useEffect, useState } from 'react';
 import * as Dialog from '@radix-ui/react-dialog';
 import { X, Rocket, Loader2 } from 'lucide-react';
-import { projectsApi } from '@/services/api';
+import { useQuery } from '@tanstack/react-query';
+import { agentToolsApi, projectsApi } from '@/services/api';
 import { notify, confirmDialog } from './Notifications';
 import { DagsterPlusSignIn, useDagsterPlusSession } from './DagsterPlusSignIn';
 
@@ -31,6 +32,9 @@ export function PublishServerlessDialog({ open, onOpenChange, projectId, project
 
   // Signed in to Dagster+ as this org? Then the token can stay blank: the backend uses the signed-in account's.
   const { session } = useDagsterPlusSession();
+  // Sign-ins that are only on this computer don't go along.
+  const { data: tools } = useQuery({ queryKey: ['agent-tools', projectId, 'publish'], queryFn: () => agentToolsApi.list(projectId), enabled: open });
+  const staysHere = (tools?.servers ?? []).filter((s) => s.on_dagster_plus && s.on_dagster_plus !== 'kept').map((s) => s.name);
   useEffect(() => {
     if (open && session?.signed_in && session.organization && !organization.trim()) setOrganization(session.organization);
     // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -85,6 +89,11 @@ export function PublishServerlessDialog({ open, onOpenChange, projectId, project
               Skips git entirely — no commit, no PR, no review. Discouraged for anything but a demo you're going to throw away.
               Nothing here is saved; you'll enter this again next time.
             </p>
+            {staysHere.length > 0 && (
+              <p className="rounded border border-gray-200 bg-gray-50 p-2 text-xs text-gray-700">
+                Agents can't use {staysHere.join(', ')} once published: signed in on this computer only. To change that, open Connections and choose “Use it on Dagster+”.
+              </p>
+            )}
             <div>
               <label className="text-[10px] uppercase tracking-wider text-gray-500 mb-1 block">Organization</label>
               <input

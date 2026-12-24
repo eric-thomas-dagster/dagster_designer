@@ -14,7 +14,7 @@ from pathlib import Path
 from typing import Any
 
 from ..core.uv_binary import project_subprocess_env
-from . import connection_form, connections, library_versions, server_sign_in
+from . import cloud_sign_in, connection_form, connections, library_versions, server_sign_in
 from .connections import LookupProblem
 from .warehouse_recipe_service import read_env_file
 
@@ -95,6 +95,11 @@ def signs_in(component_id: str) -> bool:
     return component_id in _SIGN_INS
 
 
+async def sign_in_form(component: Any) -> dict[str, Any] | None:
+    """The short form of a server that uses a sign-in."""
+    return FORMS.get(_SIGN_INS.get((await connections.catalog_entry(component) or {}).get("id")))
+
+
 async def offered(folder: Path | None = None) -> list[dict[str, Any]]:
     """What can be added: the short forms, then every server the library has."""
     from .genie_service import fetch_manifest
@@ -113,8 +118,9 @@ async def offered(folder: Path | None = None) -> list[dict[str, Any]]:
     return out
 
 
-async def in_project(project: Any) -> list[dict[str, Any]]:
+async def in_project(project: Any, folder: Path | None = None) -> list[dict[str, Any]]:
     types, titles = await server_types(), {o["id"]: o["name"] for o in await offered()}
+    latest = (await library_versions.pypi_info() or {}).get("latest")
     out = []
     for c in project.components:
         if not is_server(c, types):
@@ -126,6 +132,10 @@ async def in_project(project: Any) -> list[dict[str, Any]]:
         if form == "other_sign_in" and (c.attributes or {}).get("token_store") == "state":
             form = None  # its login is kept by Dagster, not here
         out.append({"step": c.id, "name": key, "service": titles.get(form, "MCP server") if form not in ("web_server", "program_server", "other_sign_in") else "MCP server", "form": form,
+                    # whether a project published to Dagster+ can use it; None when it has a key, which is published like any other
+                    "on_dagster_plus": cloud_sign_in.state_of(c.attributes or {}, folder, latest) if entry.get("id") in _SIGN_INS else None,
+                    "sign_in": {"form": _SIGN_INS[entry["id"]], "url": (c.attributes or {}).get("url")} if entry.get("id") in _SIGN_INS else None,
+                    "renewer": getattr(cloud_sign_in.renewer_of(project, (c.attributes or {}).get("state_key")), "id", None),
                     "used_by": [s.id for s in project.components if s.id != c.id and connections._mentions(s.attributes, key)]})
     return out
 

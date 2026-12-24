@@ -37,6 +37,20 @@ interface Provider {
 
 const PROVIDERS: Provider[] = [
   {
+    id: 'litellm',
+    label: 'LiteLLM',
+    models: ['gpt-4o-mini', 'claude-haiku-4-5', 'gemini/gemini-2.5-flash', 'mistral/mistral-large-latest', 'mistral/mistral-small-latest', 'nvidia_nim/nvidia/nemotron-3.5-super-vl-120b-a12b', 'nvidia_nim/openai/gpt-oss-20b'],
+    match: (t) => /litellm/i.test(t),
+    docsUrl: 'https://docs.litellm.ai/docs/providers',
+  },
+  {
+    id: 'mistral',
+    label: 'Mistral',
+    models: ['mistral-large-latest', 'mistral-medium-latest', 'mistral-small-latest', 'ministral-8b-latest'],
+    match: (t) => /mistral/i.test(t),
+    docsUrl: 'https://docs.mistral.ai/getting-started/models/models_overview/',
+  },
+  {
     id: 'anthropic',
     label: 'Anthropic',
     models: [
