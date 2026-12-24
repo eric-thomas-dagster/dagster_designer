@@ -2936,6 +2936,31 @@ export interface AssetResult {
 }
 
 /** "See the result" after a run (backend/app/api/results.py). */
+export interface KnowledgePassage {
+  id: string;
+  text: string;
+  source: string;
+  title: string;
+  url: string | null;
+  /** Its place on the map, 0 to 1, and the ids of the passages most like it. */
+  x?: number;
+  y?: number;
+  similar?: string[];
+  /** How close it is to the question, up to 1. */
+  score?: number;
+}
+export interface KnowledgeAnswer {
+  status: 'ok' | 'empty' | 'busy' | 'unsupported' | 'error';
+  error?: string;
+  passages?: KnowledgePassage[];
+  total?: number;
+}
+export const knowledgeApi = {
+  /** Reads a knowledge base's own store: what's in it, or the passages closest to a question. */
+  read: async (projectId: string, assetKey: string, op: 'passages' | 'search' | 'warm', query = ''): Promise<KnowledgeAnswer> =>
+    (await api.post<KnowledgeAnswer>(`/projects/${projectId}/knowledge-base/read`, { asset_key: assetKey, op, query }, { timeout: 200_000 })).data,
+};
+
 export const resultsApi = {
   asset: async (projectId: string, assetKey: string, limit = 50): Promise<AssetResult> =>
     (await api.get<AssetResult>(`/results/${projectId}/asset`, { params: { asset_key: assetKey, limit: String(limit) } })).data,

@@ -23,6 +23,8 @@ class WorkerError(RuntimeError):
 
 
 class _Worker:
+    request_timeout: float | None = None  # None = REQUEST_TIMEOUT
+
     def __init__(self, python: Path, dagster_home: Path, cwd: Path):
         self.python, self.dagster_home, self.cwd = python, dagster_home, cwd
         self.proc: subprocess.Popen | None = None
@@ -87,7 +89,7 @@ class _Worker:
             except OSError as e:
                 self.stop()
                 raise WorkerError(f"query worker is gone: {e}")
-            out = self._read(REQUEST_TIMEOUT)
+            out = self._read(self.request_timeout or REQUEST_TIMEOUT)
             self.last_used = time.monotonic()
             return out
 

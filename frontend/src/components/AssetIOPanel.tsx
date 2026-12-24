@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { useQuery } from '@tanstack/react-query';
-import { X, FileText, CheckCircle2, Wand2, Maximize2, ChevronRight, Table as TableIcon, Play, Loader2, AlertCircle, BarChart3, Waypoints } from 'lucide-react';
+import { X, FileText, CheckCircle2, Wand2, Maximize2, ChevronRight, Table as TableIcon, Play, Loader2, AlertCircle, BarChart3 } from 'lucide-react';
 import { assetsApi, projectsApi, partitionsApi, resultsApi, type AssetDataPreview } from '@/services/api';
 import { notify } from './Notifications';
 import { ColumnHeaderSummary, ColumnProfileStrip, ColumnStatsToggle, useColumnStatsExpanded } from './ColumnProfileStrip';
@@ -13,6 +13,8 @@ import { useSimpleMode } from '@/hooks/useSimpleMode';
 import { useProjectStore } from '@/hooks/useProject';
 import { drawsAGraph, pictureFrom } from '@/lib/graphPicture';
 import { GraphPictureView } from './GraphPictureView';
+import { isKnowledgeBase } from '@/lib/knowledgePreview';
+import { KnowledgeBaseView } from './KnowledgeBaseView';
 
 interface AssetIOPanelProps {
   projectId: string;
@@ -48,8 +50,6 @@ export function AssetIOPanel({
   const [activeSide, setActiveSide] = useState<'input' | 'output'>('output');
   const [activeInput, setActiveInput] = useState<string | null>(null);
   const [activeView, setActiveView] = useState<'table' | 'profile'>('table');
-  // A knowledge graph opens as a picture; its rows are one click away.
-  const [asPicture, setAsPicture] = useState(true);
   const nodes = useProjectStore((s) => s.currentProject?.graph.nodes);
   const [sampleLimit, setSampleLimit] = useState<number>(100);
   const [height, setHeight] = useState<number>(280);
@@ -85,8 +85,9 @@ export function AssetIOPanel({
 
   const currentAssetKey =
     activeSide === 'output' ? selectedAssetKey : activeInput ?? selectedAssetKey;
-  const isGraph = !!nodes?.some((n) => ((n.data as any)?.asset_key || n.id) === currentAssetKey && drawsAGraph((n.data as any)?.component_type));
-  const showPicture = isGraph && asPicture;
+  // A graph is a picture and a knowledge base something to ask. Their rows would mean running the step again, AI calls and all.
+  const componentType = (nodes?.find((n) => ((n.data as any)?.asset_key || n.id) === currentAssetKey)?.data as any)?.component_type;
+  const ownView = drawsAGraph(componentType) ? 'picture' : isKnowledgeBase(componentType) ? 'knowledge' : null;
 
   return (
     <div
@@ -138,22 +139,13 @@ export function AssetIOPanel({
         </div>
 
         <div className="flex items-center gap-1 flex-shrink-0">
+          {!ownView && (<>
           {/* Table / Profile view toggle — shares one preview fetch. */}
           <div className="flex items-center gap-0.5 bg-gray-100 rounded p-0.5 mr-1">
-            {isGraph && (
-              <button
-                onClick={() => setAsPicture(true)}
-                className={`flex items-center gap-1 px-2 py-0.5 text-[11px] rounded ${showPicture ? 'bg-white text-gray-900 shadow-sm' : 'text-gray-600'}`}
-                title="What was found and how it's linked"
-              >
-                <Waypoints className="w-3 h-3" />
-                <span className="hidden xl:inline">Picture</span>
-              </button>
-            )}
             <button
-              onClick={() => { setAsPicture(false); setActiveView('table'); }}
+              onClick={() => setActiveView('table')}
               className={`flex items-center gap-1 px-2 py-0.5 text-[11px] rounded ${
-                activeView === 'table' && !showPicture ? 'bg-white text-gray-900 shadow-sm' : 'text-gray-600'
+                activeView === 'table' ? 'bg-white text-gray-900 shadow-sm' : 'text-gray-600'
               }`}
               title="Rows and columns"
             >
@@ -161,9 +153,9 @@ export function AssetIOPanel({
               <span className="hidden xl:inline">Table</span>
             </button>
             <button
-              onClick={() => { setAsPicture(false); setActiveView('profile'); }}
+              onClick={() => setActiveView('profile')}
               className={`flex items-center gap-1 px-2 py-0.5 text-[11px] rounded ${
-                activeView === 'profile' && !showPicture ? 'bg-white text-gray-900 shadow-sm' : 'text-gray-600'
+                activeView === 'profile' ? 'bg-white text-gray-900 shadow-sm' : 'text-gray-600'
               }`}
               title="What is in each column"
             >
@@ -207,6 +199,7 @@ export function AssetIOPanel({
             {/* Icon only on small windows, where the graph pane is narrow */}
             <span className="hidden xl:inline">Preview more</span>
           </button>
+          </>)}
           <button
             onClick={onClose}
             className="p-1 text-gray-400 hover:text-gray-600 rounded"
@@ -241,7 +234,7 @@ export function AssetIOPanel({
         <PreviewTable
           projectId={projectId}
           assetKey={currentAssetKey}
-          view={showPicture ? 'picture' : activeView}
+          view={ownView ?? activeView}
           sampleLimit={sampleLimit}
           onOpenLaunchpad={onOpenLaunchpad}
         />
@@ -263,10 +256,12 @@ function PreviewTable({
 }: {
   projectId: string;
   assetKey: string;
-  view: 'table' | 'profile' | 'picture';
+  view: 'table' | 'profile' | 'picture' | 'knowledge';
   sampleLimit: number;
   onOpenLaunchpad: (assetKey: string) => void;
 }) {
+  // Drawn from its own data, so the rows aren't read for it.
+  const ownView = view === 'picture' || view === 'knowledge';
   const [running, setRunning] = useState(false);
   const [statsExpanded, setStatsExpanded] = useColumnStatsExpanded();
   const [materializeError, setMaterializeError] = useState<string | null>(null);
@@ -287,13 +282,13 @@ function PreviewTable({
     // rapid selection changes without going stale.
     staleTime: 30_000,
     // The picture comes from the last build; reading the rows would be a second, slower look at the same thing.
-    enabled: view !== 'picture',
+    enabled: !ownView,
   });
   // The rows shown last time come back at once; the read above replaces them when it finishes.
   const { data: saved, isLoading: savedLoading } = useQuery({
     queryKey: ['asset-preview-saved', projectId, assetKey, sampleLimit],
     queryFn: () => assetsApi.previewSaved(projectId, assetKey, sampleLimit).catch(() => null),
-    enabled: !live && view !== 'picture',
+    enabled: !live && !ownView,
     staleTime: 0,
     gcTime: 0,
   });
@@ -327,14 +322,14 @@ function PreviewTable({
       if (keys.length === 0 || keys.includes(assetKey)) {
         setMaterializeError(null);
         skipServerCache.current = true;
-        if (view !== 'picture') void refetch();
+        if (!ownView) void refetch();
         void refetchResult();
         if (view === 'picture') void refetchPicture();
       }
     };
     window.addEventListener(ASSETS_RAN_EVENT, onRan);
     return () => window.removeEventListener(ASSETS_RAN_EVENT, onRan);
-  }, [assetKey, view, refetch, refetchResult, refetchPicture]);
+  }, [assetKey, view, ownView, refetch, refetchResult, refetchPicture]);
 
   const isNotMaterialized = useMemo(() => {
     const msg = data?.error || (error instanceof Error ? error.message : '');
@@ -367,7 +362,9 @@ function PreviewTable({
       }
       notify.success(`${assetKey} ran.`);
       skipServerCache.current = true;
-      await (view === 'picture' ? refetchPicture() : refetch());
+      if (view === 'picture') await refetchPicture();
+      else if (view === 'table' || view === 'profile') await refetch();
+      else window.dispatchEvent(new CustomEvent(ASSETS_RAN_EVENT, { detail: { assetKeys: [assetKey] } }));
     } catch (e) {
       const msg = e instanceof Error ? e.message : String(e);
       setMaterializeError(msg);
@@ -378,6 +375,46 @@ function PreviewTable({
     }
   };
 
+  const runPrompt = (
+    <div className="flex flex-col items-center justify-center py-6 px-4 text-center text-xs gap-2">
+        <TableIcon className="w-6 h-6 text-gray-300" />
+        <div className="text-gray-600">{view === 'picture' ? 'No picture yet. Run this step to see what it finds.' : view === 'knowledge' ? 'Not built yet. Run this step to fill it.' : simple ? 'Nothing to show yet. Run this step to see its data.' : "No data yet — asset hasn't been materialized."}</div>
+        <button
+          onClick={handleRun}
+          disabled={running}
+          className="mt-1 inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium bg-primary text-primary-foreground rounded hover:bg-accent disabled:opacity-60"
+        >
+          {running ? (
+            <>
+              <Loader2 className="w-3.5 h-3.5 animate-spin" />
+              Running…
+            </>
+          ) : (
+            <>
+              <Play className="w-3.5 h-3.5 fill-current" />
+              {simple ? 'Run this step' : 'Run to here'}
+            </>
+          )}
+        </button>
+        {materializeError && (
+          <div className="mt-3 w-full max-w-2xl text-left bg-red-50 border border-red-200 rounded p-2.5">
+            <div className="flex items-start gap-2">
+              <AlertCircle className="w-3.5 h-3.5 text-red-600 flex-shrink-0 mt-0.5" />
+              <div className="flex-1 min-w-0">
+                <div className="text-[11px] font-semibold text-red-900 mb-1">
+                  The last run failed
+                </div>
+                <pre className="text-[10px] text-red-700 whitespace-pre-wrap font-mono overflow-x-auto">
+                  {materializeError}
+                </pre>
+              </div>
+            </div>
+          </div>
+        )}
+      </div>
+  );
+
+  if (view === 'knowledge') return <KnowledgeBaseView projectId={projectId} assetKey={assetKey} empty={runPrompt} />;
   if (view === 'picture' && picture && picture.nodes.length > 0) return <GraphPictureView picture={picture} title={assetKey} />;
 
   if (isLoading || (view === 'picture' && pictureLoading)) {
@@ -396,42 +433,7 @@ function PreviewTable({
   if (view === 'picture' || isNotMaterialized || (data && !data.success && data.error)) {
     if (view === 'picture' || (isNotMaterialized && files.length === 0)) {
       return (
-        <div className="flex flex-col items-center justify-center py-6 px-4 text-center text-xs gap-2">
-          <TableIcon className="w-6 h-6 text-gray-300" />
-          <div className="text-gray-600">{view === 'picture' ? 'No picture yet. Run this step to see what it finds.' : simple ? 'Nothing to show yet. Run this step to see its data.' : "No data yet — asset hasn't been materialized."}</div>
-          <button
-            onClick={handleRun}
-            disabled={running}
-            className="mt-1 inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium bg-primary text-primary-foreground rounded hover:bg-accent disabled:opacity-60"
-          >
-            {running ? (
-              <>
-                <Loader2 className="w-3.5 h-3.5 animate-spin" />
-                Running…
-              </>
-            ) : (
-              <>
-                <Play className="w-3.5 h-3.5 fill-current" />
-                {simple ? 'Run this step' : 'Run to here'}
-              </>
-            )}
-          </button>
-          {materializeError && (
-            <div className="mt-3 w-full max-w-2xl text-left bg-red-50 border border-red-200 rounded p-2.5">
-              <div className="flex items-start gap-2">
-                <AlertCircle className="w-3.5 h-3.5 text-red-600 flex-shrink-0 mt-0.5" />
-                <div className="flex-1 min-w-0">
-                  <div className="text-[11px] font-semibold text-red-900 mb-1">
-                    The last run failed
-                  </div>
-                  <pre className="text-[10px] text-red-700 whitespace-pre-wrap font-mono overflow-x-auto">
-                    {materializeError}
-                  </pre>
-                </div>
-              </div>
-            </div>
-          )}
-        </div>
+        runPrompt
       );
     }
     if (files.length > 0 || result?.last_run?.status === 'success') {

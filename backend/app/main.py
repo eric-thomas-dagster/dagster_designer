@@ -212,6 +212,8 @@ async def _shutdown_telemetry():
 async def _stop_run_query_workers():
     from .services import local_runs_worker
     local_runs_worker.stop_all()
+    from .services import knowledge_reader
+    knowledge_reader.stop_all()
     from .services import warm_defs
     warm_defs.stop()
 

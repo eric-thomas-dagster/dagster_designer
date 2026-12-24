@@ -106,11 +106,11 @@ export function placeNodes(nodes: PictureNode[], links: PictureLink[]): Map<stri
 }
 
 /** The places in pixels, moved apart until dots don't touch (or there's no room left), and kept inside the drawing. */
-export function fitPlaces(places: Map<string, Place>, width: number, height: number): Map<string, Place> {
+export function fitPlaces(places: Map<string, Place>, width: number, height: number, most = 44): Map<string, Place> {
   const side = 50, top = 18, bottom = 30;
   const w = Math.max(width - side * 2, 0), h = Math.max(height - top - bottom, 0);
   const at = [...places].map(([id, p]) => ({ id, x: side + p.x * w, y: top + p.y * h }));
-  const gap = Math.min(44, 0.75 * Math.sqrt((w * h) / Math.max(at.length, 1)));
+  const gap = Math.min(most, 0.75 * Math.sqrt((w * h) / Math.max(at.length, 1)));
   for (let pass = 0; pass < 60; pass++) {
     let moved = false;
     for (let i = 0; i < at.length; i++) {
