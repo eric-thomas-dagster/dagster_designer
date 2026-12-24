@@ -1,0 +1,132 @@
+"""A project's shared connections, and looking up real names through them."""
+import asyncio
+import importlib.util
+import json
+import sqlite3
+import subprocess
+import sys
+from types import SimpleNamespace
+
+import httpx
+import pytest
+
+from app.services import connections
+
+
+def step(sid, kind, **attributes):
+    return SimpleNamespace(id=sid, component_type=f"dagster_community_components.{kind}", attributes=attributes)
+
+
+@pytest.fixture
+def project(monkeypatch, tmp_path):
+    for s in connections.SERVICES.values():
+        for name in s.env:
+            monkeypatch.delenv(name, raising=False)
+    monkeypatch.setattr(connections.project_service, "_get_project_dir", lambda p: tmp_path)
+    monkeypatch.setattr(connections.project_service, "_get_project_python_path", lambda p: sys.executable)
+    return SimpleNamespace(id="p", components=[])
+
+
+def answers(monkeypatch, reply):
+    seen = []
+
+    def handler(request):
+        seen.append(request)
+        return httpx.Response(200, json=reply(request))
+    real = httpx.AsyncClient
+    monkeypatch.setattr(connections.httpx, "AsyncClient", lambda **kw: real(transport=httpx.MockTransport(handler)))
+    return seen
+
+
+def look(project, *a, **k):
+    return asyncio.run(connections.look_up(project, *a, **k))
+
+
+def test_a_connection_knows_which_steps_use_it(project):
+    project.components = [step("slack", "SlackResourceComponent", resource_key="team_slack"),
+                          step("post", "SlackPost", resource_key="team_slack"), step("other", "Summarize", asset_name="team_slack")]
+    assert connections.in_project(project) == [
+        {"connection": "team_slack", "step": "slack", "component": "SlackResourceComponent", "used_by": ["post"]}]
+
+
+def test_slack_channels_come_from_the_connections_own_key(project, monkeypatch, tmp_path):
+    (tmp_path / ".env").write_text("MY_SLACK=xoxb-real\nSLACK_BOT_TOKEN=xoxb-other\n", encoding="utf-8")
+    project.components = [step("slack", "SlackResourceComponent", resource_key="team_slack", token_env_var="MY_SLACK")]
+
+    def reply(request):
+        if "private_channel" in request.url.params["types"]:
+            return {"ok": False, "error": "missing_scope", "needed": "groups:read"}
+        if request.url.params.get("cursor") == "2":
+            return {"ok": True, "channels": [{"id": "C2", "name": "sales-emea", "is_member": True}]}
+        return {"ok": True, "channels": [{"id": "C1", "name": "general"}], "response_metadata": {"next_cursor": "2"}}
+    seen = answers(monkeypatch, reply)
+    out = look(project, "slack_channels", search="#sales")
+    assert out["values"] == [{"id": "C2", "name": "#sales-emea", "app_is_a_member": True}] and out["connection"] == "team_slack"
+    assert {r.headers["authorization"] for r in seen} == {"Bearer xoxb-real"}
+
+
+def test_an_empty_key_is_asked_for_not_guessed(project, tmp_path):
+    with pytest.raises(connections.LookupProblem, match="no Slack connection yet"):
+        look(project, "slack_channels")
+    project.components = [step("slack", "SlackResourceComponent", token_env_var="MY_SLACK")]
+    with pytest.raises(connections.LookupProblem, match="MY_SLACK is still empty"):
+        look(project, "slack_channels")
+
+
+def test_the_right_kind_of_connection_is_needed(project):
+    project.components = [step("slack", "SlackResourceComponent"), step("a", "PostgresResourceComponent"), step("b", "DuckDBResourceComponent")]
+    with pytest.raises(connections.LookupProblem, match="is a Slack connection"):
+        look(project, "tables", "slack")
+    with pytest.raises(connections.LookupProblem, match="one of: a, b"):
+        look(project, "tables")
+
+
+def test_a_key_is_never_sent_to_another_address(project, monkeypatch, tmp_path):
+    (tmp_path / ".env").write_text("GITHUB_TOKEN=ghp_real\n", encoding="utf-8")
+    seen = answers(monkeypatch, lambda r: [])
+    for base in ("https://evil.example", "https://api.github.com.evil.example"):
+        project.components = [step("gh", "GithubResourceComponent", api_base_url=base)]
+        with pytest.raises(connections.LookupProblem, match="Only the public service"):
+            look(project, "github_repositories")
+    assert not seen
+
+
+def test_secrets_stay_out_of_errors(project, tmp_path):
+    (tmp_path / ".env").write_text("DB=postgresql://me:p%40ss-word@nowhere.invalid/x\nPLAIN=hunter2secret\n", encoding="utf-8")
+    env = connections._Env(tmp_path)
+    env.need("PLAIN")
+    assert "hunter2" not in env.hide("login failed for hunter2secret")
+    assert env.hide("postgresql://me:p%40ss@h/x") == "postgresql://me:(hidden)@h/x"
+    with pytest.raises(connections.LookupProblem) as e:
+        look(project, "tables", "DB")
+    assert "ss-word" not in str(e.value)
+
+
+def test_a_sqlite_database(project, tmp_path):
+    with sqlite3.connect(tmp_path / "shop.db") as con:
+        con.execute("CREATE TABLE orders (id INTEGER, region TEXT)")
+    project.components = [step("db", "SQLUrlResourceComponent", connection_url="sqlite:///{{ project_root }}/shop.db")]
+    assert look(project, "tables")["values"] == [{"name": "orders"}]
+    assert look(project, "columns", inside="orders")["values"] == [{"name": "id", "type": "INTEGER"}, {"name": "region", "type": "TEXT"}]
+    project.components[0].attributes["connection_url"] = "sqlite:///missing.db"
+    with pytest.raises(connections.LookupProblem, match="no database file"):
+        look(project, "tables")
+    assert not (tmp_path / "missing.db").exists()
+
+
+@pytest.mark.skipif(importlib.util.find_spec("duckdb") is None, reason="duckdb isn't installed here")
+def test_a_duckdb_database(project, tmp_path):
+    subprocess.run([sys.executable, "-c", "import duckdb;c=duckdb.connect('w.duckdb');c.execute('create schema s');"
+                    "c.execute('create table s.sales(amount double)');c.execute('create table t(a int)')"], cwd=tmp_path, check=True)
+    project.components = [step("db", "DuckDBResourceComponent", database="w.duckdb")]
+    assert look(project, "tables")["values"] == [{"name": "t", "schema": "main"}, {"name": "sales", "schema": "s"}]
+    assert look(project, "tables", inside="s")["values"] == [{"name": "sales", "schema": "s"}]
+    assert look(project, "columns", inside="s.sales")["values"] == [{"name": "amount", "type": "DOUBLE"}]
+
+
+def test_a_postgres_connection_becomes_an_address_with_its_password_escaped(project, tmp_path):
+    (tmp_path / ".env").write_text("PG=a@b/c\n", encoding="utf-8")
+    project.components = [step("pg", "PostgresResourceComponent", host="h", database="d", username="u", password_env_var="PG", sslmode="require")]
+    _, request = connections._database(project, connections._Env(tmp_path), None)
+    assert json.loads(json.dumps(request)) == {"kind": "postgresql", "connect": {
+        "username": "u", "password": "a@b/c", "host": "h", "database": "d", "query": {"sslmode": "require"}}}

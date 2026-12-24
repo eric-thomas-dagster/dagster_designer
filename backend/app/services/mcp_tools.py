@@ -18,7 +18,7 @@ import uuid
 from pathlib import Path
 from typing import Any, Awaitable
 
-from . import project_watcher, sample_data
+from . import connections, project_watcher, sample_data
 from .mcp_protocol import McpServer, Tool, ToolError
 from .project_service import project_service
 
@@ -37,6 +37,9 @@ and read_guide('playbooks') for components that go together. An example shows de
 3. find_components for each step (read, clean, combine, save, schedule), then get_component for its exact settings. Never \
 guess a component or a setting. Prefer one component that covers several steps. When nothing fits, use python_asset with the \
 code inline, and say so.
+   For anything that needs an account, list_connections first and reuse what is there. When several steps use the same account, \
+add its connection component once (find_components: 'slack resource') and point each step at it with resource_key. Once a \
+connection's key is filled in, look_up_values gives the real channel, table or column to use.
 4. add_steps with all the steps in one call. They are checked together. If anything is wrong nothing is added and you are \
 told why: fix it and call add_steps again.
 5. run_project, then preview_data to look at the result. If a run fails, read the error, fix the step with update_step, and \
@@ -742,6 +745,28 @@ async def get_example(example: str) -> Any:
     return text[:16_000]
 
 
+# --- Connections ----------------------------------------------------------------------------------------------------------
+
+async def list_connections(project: str) -> Any:
+    target = _project(project)
+    filled = {s["name"]: s["filled_in"] for s in _secrets(target)}
+    found = connections.in_project(target)
+    by_step = {c.id: c for c in target.components}
+    for row in found:
+        row["still_to_fill_in"] = sorted(n for n in env_names(by_step[row["step"]].attributes) if not filled.get(n))
+    out: dict[str, Any] = {"connections": found, "keys_used_by_steps": _secrets(target)}
+    out["next"] = ("Point a step at one with its resource_key setting. look_up_values reads real names through it." if found else
+                   "No shared connections yet. If several steps use one account, add its connection component and point them at it with resource_key.")
+    return out
+
+
+async def look_up_values(project: str, what: str, connection: str | None = None, inside: str | None = None, search: str | None = None) -> Any:
+    try:
+        return await connections.look_up(_project(project), what, connection, inside, search)
+    except connections.LookupProblem as e:
+        raise ToolError(str(e)) from e
+
+
 # --- Putting it somewhere ---------------------------------------------------------------------------------------------
 
 async def save_to_github(project: str, message: str, repository: str | None = None, public: bool = False) -> Any:
@@ -886,6 +911,14 @@ TOOLS = [
     Tool("preview_data", "Preview data", "The columns, row count and first rows of an asset.", preview_data,
          {"project": _PROJECT, "asset": {"type": "string", "description": "The asset's name"},
           "rows": {"type": "integer", "description": "How many rows to show (default 10, at most 100)"}}, ("project", "asset"), read_only=True),
+    Tool("list_connections", "List connections", "The accounts and databases this project is connected to, which steps use each, and which keys "
+         "are still empty. Look here before adding another.", list_connections, {"project": _PROJECT}, ("project",), read_only=True),
+    Tool("look_up_values", "Look up real values", "The real names and ids behind a connection, for a step's settings: "
+         + "; ".join(f"{k}: {v}" for k, v in connections.KINDS.items()) + ".", look_up_values,
+         {"project": _PROJECT, "what": {"type": "string", "enum": list(connections.KINDS)},
+          "connection": {"type": "string", "description": "From list_connections, or an environment variable's name. Leave out if there is only one that fits"},
+          "inside": {"type": "string", "description": "columns: the table. tables: only this schema. airtable_tables: the base's id"},
+          "search": {"type": "string", "description": "Only names containing this"}}, ("project", "what"), read_only=True, open_world=True),
     Tool("make_test_data", "Make test data", "Write a file of made-up rows into the project's data folder, to try a pipeline without real "
          "data. The same columns always give the same rows.", make_test_data,
          {"project": _PROJECT, "file_name": {"type": "string", "description": "Ends in .csv or .json, for example orders.csv"},
