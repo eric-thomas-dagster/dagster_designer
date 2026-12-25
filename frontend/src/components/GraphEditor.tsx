@@ -1655,7 +1655,7 @@ function GraphEditorInner({ onNodeSelect, onPrimitiveClick, onAddDataSource, onV
     if (currentNodes.length === 0) return;
     const { edges: canUse, room } = usesForLayout(
       useProjectStore.getState().currentProject?.components ?? [],
-      currentNodes.map((n) => ({ id: n.id, assetKey: String(n.data?.asset_key || n.id), componentId: n.data?.component_id })),
+      currentNodes.map((n) => ({ id: n.id, assetKey: String(n.data?.asset_key || n.id), componentId: n.data?.component_id, width: n.width ?? undefined })),
       showConnectionsRef.current,
     );
     const pos = layoutLeftToRight(

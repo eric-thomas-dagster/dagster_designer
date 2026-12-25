@@ -17,15 +17,19 @@ export interface Use {
   names: string[]; kind: Kind;
   /** The connections it uses in turn, and those they use. */
   through: string[];
-  label: string; width: number;
+  label: string;
+  /** Within the row. */
+  x: number; width: number;
 }
 
-/** What one step uses: tags under it, side by side, as one above the other they read as a chain. */
+/** What one step uses: a row of tags under it, each on its own line from the step. One level, as a tag under another reads as depending on it. */
 export interface UseList {
   id: string;
   /** The step it belongs to. */
   on: string;
   uses: Use[]; x: number; y: number; width: number; height: number;
+  /** Where in the row the lines start: the middle of the step. */
+  from: number;
 }
 
 export interface MapUses {
@@ -36,26 +40,16 @@ export interface MapUses {
   hasConnections: boolean;
 }
 
-/** Between a step and its tags. */
-const DROP = 6;
+/** How long the lines from a step down to its tags are. */
+const DROP = 22;
 export const TAG = 20;
-export const GAP = 4;
-/** The most rows that fit between the last step of a group and the group's frame. */
-const MOST = 2;
-/** Kept clear under the tags, before the next step. */
-const CLEAR = 16;
+const GAP = 4;
+/** How far a row may stick out on either side of its step: less than the group's frame does. */
+const SIDE = 58;
+/** A tag is still readable at this width. */
+const SHORT = 60;
 /** A tag's icon and edges, and about what a letter takes. */
 const tagWidth = (label: string) => Math.ceil(36 + label.length * 6.8);
-
-/** How many rows tags of these widths fill. */
-function rowsOf(widths: number[], room: number): number {
-  let [rows, x] = [1, 0];
-  for (const w of widths) {
-    if (x && x + w > room) { rows += 1; x = 0; }
-    x += w + GAP;
-  }
-  return rows;
-}
 
 /** The saved connections these settings name. The servers of an agent count as its tools instead. */
 export function connectionsUsed(settings: unknown, known: Set<string>, setting = ''): string[] {
@@ -117,30 +111,46 @@ export function mapUses(components: ComponentInstance[], boxes: MapBox[], showCo
   };
   for (const [box, uses] of under) {
     const bottom = box.y + box.height;
-    const next = Math.min(...boxes.filter((b) => b.y >= bottom && b.x < box.x + box.width && b.x + b.width > box.x).map((b) => b.y));
-    const rows = Math.max(1, Math.min(MOST, Math.floor((next - bottom - DROP - CLEAR + GAP) / (TAG + GAP))));
-    const all = uses.map((u): Use => {
+    const others = boxes.filter((b) => b !== box);
+    const below = Math.min(...others.filter((b) => b.y >= bottom && b.x < box.x + box.width && b.x + b.width > box.x).map((b) => b.y - bottom));
+    const drop = Math.max(4, Math.min(DROP, below - TAG - 6));
+    // Steps on either side may have a row of their own, so each gets half of what's between them.
+    const beside = Math.min(...others.filter((b) => b.y < bottom + drop + TAG && b.y + b.height + drop + TAG > bottom)
+      .map((b) => Math.max(b.x - (box.x + box.width), box.x - (b.x + b.width))).filter((gap) => gap >= 0));
+    const room = box.width + 2 * Math.max(0, Math.min(SIDE, beside / 2 - 4));
+    const all = uses.map((u): Omit<Use, 'x'> => {
       const label = [u.name, ...through(u.name)].join(' › ');
-      return { names: [u.name], kind: u.kind, through: through(u.name), label, width: Math.min(box.width, tagWidth(label)) };
+      return { names: [u.name], kind: u.kind, through: through(u.name), label, width: Math.min(room, tagWidth(label)) };
     });
     // What doesn't fit shares one last tag.
-    const showing = (count: number): Use[] => {
+    const showing = (count: number) => {
       const left = all.slice(count);
       return !left.length ? all : [...all.slice(0, count), {
         names: left.flatMap((u) => u.names), kind: left[0].kind, through: [...new Set(left.flatMap((u) => u.through))], label: `${left.length} more`, width: tagWidth(`${left.length} more`),
       }];
     };
+    const widthOf = (tags: { width: number }[]) => tags.reduce((sum, u) => sum + u.width + GAP, -GAP);
+    // Rather than hide just one name, shorten the longest.
+    const over = widthOf(all) - room;
+    const longest = all.reduce((a, b) => (b.width > a.width ? b : a));
+    if (over > 0 && longest.width - over >= SHORT && widthOf(showing(all.length - 1)) <= room) longest.width -= over;
     let count = all.length;
-    while (count > 0 && rowsOf(showing(count).map((u) => u.width), box.width) > rows) count -= 1;
-    const shown = showing(count);
-    const height = rowsOf(shown.map((u) => u.width), box.width) * (TAG + GAP) - GAP;
-    out.lists.push({ id: `uses:${box.id}`, on: box.id, uses: shown, x: box.x, y: bottom + DROP, width: box.width, height });
+    while (count > 0 && widthOf(showing(count)) > room) count -= 1;
+    let x = 0;
+    const row = showing(count).map((u): Use => { const at = x; x += u.width + GAP; return { ...u, x: at }; });
+    const width = widthOf(row);
+    out.lists.push({ id: `uses:${box.id}`, on: box.id, uses: row, x: box.x + (box.width - width) / 2, y: bottom, width, height: drop + TAG, from: width / 2 });
   }
   return out;
 }
 
-/** What arranging the map needs: what belongs left of an agent although it isn't a dependency, and the room tags take between one step and the next below it. */
-export function usesForLayout(components: ComponentInstance[], steps: Pick<MapBox, 'id' | 'assetKey' | 'componentId'>[], showConnections: boolean) {
-  const { lines, lists } = mapUses(components, steps.map((s, i) => ({ ...s, x: i * 1000, y: 0, width: 200, height: 100 })), showConnections);
-  return { edges: lines.map((l) => ({ source: l.from, target: l.to })), room: Math.max(0, ...lists.map((l) => l.height + DROP)) };
+/** What arranging the map needs: what belongs left of an agent although it isn't a dependency, and the room rows of tags take under a step and between columns. */
+export function usesForLayout(components: ComponentInstance[], steps: (Pick<MapBox, 'id' | 'assetKey' | 'componentId'> & { width?: number })[], showConnections: boolean) {
+  const boxes = steps.map((s, i) => ({ ...s, x: i * 2000, y: 0, width: s.width || 200, height: 100 }));
+  const { lines, lists } = mapUses(components, boxes, showConnections);
+  const widthOf = new Map(boxes.map((b) => [b.id, b.width]));
+  return {
+    edges: lines.map((l) => ({ source: l.from, target: l.to })),
+    room: { below: lists.length ? DROP + TAG : 0, between: Math.max(0, ...lists.map((l) => l.width - widthOf.get(l.on)! + 24)) },
+  };
 }
