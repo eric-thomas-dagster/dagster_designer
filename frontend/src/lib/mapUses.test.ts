@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest';
-import { connectionsUsed, mapUses, usedThrough } from './mapUses';
+import { layoutLeftToRight } from './graphLayout';
+import { connectionsUsed, mapUses, usedThrough, usesForLayout } from './mapUses';
 
 const P = 'dagster_community_components.';
 const box = (id: string, x = 0, y = 0) => ({ id, assetKey: id, x, y, width: 200, height: 100 });
@@ -9,36 +10,40 @@ const flow = { id: 'f', label: 'f', is_asset_factory: false, component_type: `${
 const single = { id: 's', label: 's', is_asset_factory: false, component_type: `${P}LiteLLMAgentComponent`, attributes: { asset_name: 'helper', mcp_servers: uses('github', 'notion') } };
 
 describe('what the steps on the map use', () => {
-  it('puts what an agent can use right under it, a knowledge base on the map too', () => {
-    const { tags } = mapUses([kb, flow], [box('docs_kb'), box('help_answer', 300), box('help_email', 600, 50)], false);
-    expect(tags.filter((t) => t.kind === 'agent').map((t) => [t.id, t.names])).toEqual([['uses:docs_kb:0', ['help_answer']]]);
-    expect(tags.filter((t) => t.kind !== 'agent')).toEqual([
-      { id: 'uses:help_answer:0', names: ['docs_kb'], kind: 'tool', through: [], more: 0, x: 300, y: 103, width: 200 },
-      { id: 'uses:help_answer:1', names: ['github'], kind: 'tool', through: [], more: 0, x: 300, y: 127, width: 200 },
-    ]);
+  it('joins an agent to a knowledge base on the map, and lists its other tools right under it', () => {
+    const { lines, lists } = mapUses([kb, flow], [box('docs_kb'), box('help_answer', 300), box('help_email', 600, 50)], false);
+    expect(lines).toEqual([{ id: 'uses:docs_kb>help_answer', from: 'docs_kb', to: 'help_answer' }]);
+    expect(lists).toEqual([{ id: 'uses:help_answer', on: 'help_answer', uses: [{ names: ['github'], kind: 'tool', through: [] }], x: 300, y: 103, width: 200, height: 20 }]);
   });
-  it('gives each step its own tag for the same tool', () => {
-    const { tags } = mapUses([flow, single], [box('help_answer'), box('helper', 300)], false);
-    expect(tags.filter((t) => t.names[0] === 'github').map((t) => t.id)).toEqual(['uses:help_answer:1', 'uses:helper:0']);
+  it('gives each step its own list, with the same tool in both', () => {
+    const { lists } = mapUses([flow, single], [box('help_answer'), box('helper', 300)], false);
+    expect(lists.map((l) => [l.on, l.uses.map((u) => u.names[0])])).toEqual([['help_answer', ['docs_kb_lookup', 'github']], ['helper', ['github', 'notion']]]);
   });
   it('leaves out agents that are not on the map', () => {
-    expect(mapUses([kb, flow, single], [box('docs_kb')], true)).toEqual({ tags: [], hasConnections: false });
+    expect(mapUses([kb, flow, single], [box('docs_kb')], true)).toEqual({ lists: [], lines: [], hasConnections: false });
   });
   it('shows which steps use a connection, for any step, only when asked', () => {
     const slack = { id: 'slack', label: 'slack', is_asset_factory: false, component_type: `${P}SlackResourceComponent`, attributes: { resource_key: 'team_slack' } };
     const post = { id: 'post', label: 'post', is_asset_factory: false, component_type: `${P}SlackMessageComponent`, attributes: { asset_name: 'post', slack_resource_key: 'team_slack', note: 'team_slack' } };
     const boxes = [{ ...box('post'), componentId: 'post' }, { ...box('post_log', 300), componentId: 'post' }, { ...box('other', 600), componentId: 'other' }];
-    expect(mapUses([slack, post], boxes, false)).toEqual({ tags: [], hasConnections: true });
-    const { tags } = mapUses([slack, post], boxes, true);
-    expect(tags.map((t) => [t.names, t.kind])).toEqual([[['team_slack'], 'connection'], [['team_slack'], 'connection']]);
-    expect(tags.map((t) => t.x)).toEqual([0, 300]);
+    expect(mapUses([slack, post], boxes, false)).toEqual({ lists: [], lines: [], hasConnections: true });
+    const { lists } = mapUses([slack, post], boxes, true);
+    expect(lists.map((l) => [l.on, l.uses.map((u) => [u.names, u.kind])])).toEqual([['post', [[['team_slack'], 'connection']]], ['post_log', [[['team_slack'], 'connection']]]]);
   });
-  it('never covers the step below: what does not fit becomes one tag', () => {
-    const many = { ...single, attributes: { asset_name: 'helper', mcp_servers: uses('a', 'b', 'c', 'd', 'e', 'f') } };
-    const tight = mapUses([many], [box('helper'), box('next', 0, 145)], false).tags;
-    expect(tight.map((t) => t.names)).toEqual([['a'], ['b', 'c', 'd', 'e', 'f']]);
-    expect(tight.every((t) => t.y + 21 < 145)).toBe(true);
-    expect(mapUses([many], [box('helper')], false).tags).toHaveLength(4);
+  it('never covers the step below: what does not fit shares the last row', () => {
+    const many = { ...single, attributes: { asset_name: 'helper', mcp_servers: uses('a', 'b', 'c', 'd', 'e') } };
+    const tight = mapUses([many], [box('helper'), box('next', 0, 155)], false).lists[0];
+    expect(tight.uses.map((u) => u.names)).toEqual([['a'], ['b', 'c', 'd', 'e']]);
+    expect(tight.y + tight.height).toBeLessThan(155);
+    expect(mapUses([many], [box('helper')], false).lists[0].uses.map((u) => u.names)).toEqual([['a'], ['b'], ['c', 'd', 'e']]);
+  });
+  it('has the map arranged with a knowledge base left of its agent, and room for lists', () => {
+    const steps = ['docs_kb', 'help_answer', 'help_email'].map((id) => ({ id, assetKey: id }));
+    const { edges, room } = usesForLayout([kb, flow], steps, false);
+    expect(room).toBe(23);
+    const at = layoutLeftToRight(steps.map((s) => ({ id: s.id, group: 'help' })), [{ source: 'help_answer', target: 'help_email' }, ...edges]);
+    const [a, b, c] = steps.map((s) => at.get(s.id)!);
+    expect(a.x < b.x && b.x < c.x && a.y === b.y).toBe(true);
   });
   it('follows what a connection or tool uses in turn, and stops when it comes round again', () => {
     const c = (type: string, attributes: Record<string, any>) => ({ id: attributes.resource_key, label: '', is_asset_factory: false, component_type: `${P}${type}`, attributes });
