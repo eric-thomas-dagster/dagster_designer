@@ -1,9 +1,11 @@
 import { useEffect, useState } from 'react';
 import { useQuery } from '@tanstack/react-query';
-import { ChevronRight, Loader2, X } from 'lucide-react';
+import { ChevronRight, ExternalLink, Loader2, X } from 'lucide-react';
 import { API_BASE, connectionsApi, type ConnectionField } from '@/services/api';
 import { useProjectStore } from '@/hooks/useProject';
 import { isFieldVisible, labelFor } from '@/lib/fieldVisibility';
+import { openExternalUrl } from '@/services/tauri';
+import { notify } from './Notifications';
 import { SignIn } from './SignIn';
 import { componentVersionNote, useLibraryVersion } from '@/lib/libraryVersion';
 
@@ -54,11 +56,14 @@ export function ConnectionForm({ projectId, componentId, title, step, service, o
   const [more, setMore] = useState(false);
   const [signedIn, setSignedIn] = useState<string | null>(null);
   const [saving, setSaving] = useState(false);
+  const [checking, setChecking] = useState(false);
+  /** Saved from here, but it didn't work: saving again changes that one. */
+  const [made, setMade] = useState<{ step: string; connection: string } | null>(null);
   const [problem, setProblem] = useState<string | null>(null);
   // What the server is doing right now ("Installing slack-sdk"), so a slow first install doesn't look stuck.
   const [doing, setDoing] = useState<string | null>(null);
   useEffect(() => {
-    if (!saving || step) return;
+    if (!saving || checking || made || step) return;
     setDoing(null);
     const timer = setInterval(async () => {
       try {
@@ -67,7 +72,7 @@ export function ConnectionForm({ projectId, componentId, title, step, service, o
       } catch { /* the save itself reports any problem */ }
     }, 1000);
     return () => clearInterval(timer);
-  }, [saving, step, projectId]);
+  }, [saving, checking, made, step, projectId]);
 
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => { if (e.key === 'Escape' && !saving) onClose(); };
@@ -79,8 +84,21 @@ export function ConnectionForm({ projectId, componentId, title, step, service, o
     setSaving(true);
     setProblem(null);
     try {
-      const r = await connectionsApi.save(projectId, { component_id: componentId, step, values: { ...data?.values, ...typed }, sign_in: signedIn ?? undefined });
+      const r = await connectionsApi.save(projectId, { component_id: componentId, step: made?.step ?? step, values: { ...data?.values, ...typed }, sign_in: signedIn ?? undefined });
       await useProjectStore.getState().loadProject(projectId);
+      if (r.can_test) {
+        setChecking(true);
+        // Not being able to ask isn't the same as a wrong key.
+        const tried = await connectionsApi.test(projectId, r.step).catch(() => null);
+        setChecking(false);
+        if (tried && !tried.ok) {
+          setMade({ step: r.step, connection: r.connection });
+          setProblem(`It's saved, but it doesn't work yet. ${tried.message}`);
+          setSaving(false);
+          return;
+        }
+        if (tried) notify.success(`${title.replace(/^Connect /, '')}: ${tried.message}`);
+      }
       onSaved(r.connection);
     } catch (e) {
       setProblem(words(e, 'It could not be saved.'));
@@ -122,6 +140,16 @@ export function ConnectionForm({ projectId, componentId, title, step, service, o
             <p className="flex items-center gap-2 text-sm text-gray-500"><Loader2 className="h-4 w-4 animate-spin" /> Loading…</p>
           ) : (
             <>
+              {data.key_help && !step && (
+                <div className="rounded-md border border-violet-200 bg-violet-50 px-3 py-2.5">
+                  <button type="button" onClick={() => openExternalUrl(data.key_help!.url)} className="inline-flex items-center gap-1.5 text-sm font-medium text-violet-800 hover:underline">
+                    {data.key_help.label} <ExternalLink className="h-3.5 w-3.5" />
+                  </button>
+                  <ol className={`mt-1 space-y-0.5 pl-4 text-xs text-gray-700 ${data.key_help.steps.length > 1 ? 'list-decimal' : 'list-none !pl-0'}`}>
+                    {data.key_help.steps.map((s) => <li key={s}>{s}</li>)}
+                  </ol>
+                </div>
+              )}
               {asked.filter((f) => !f.more).map(show)}
               {data.sign_in && <SignIn key={url} projectId={projectId} form={componentId} url={'url' in answers || asked.some((f) => f.name === 'url') ? url : undefined} before={!needsSignIn && !signedIn} onChange={setSignedIn} />}
               {rare.length > 0 && (
@@ -138,14 +166,16 @@ export function ConnectionForm({ projectId, componentId, title, step, service, o
           {unreleased && <p role="status" className="text-sm text-amber-700">This connection is new and comes with the next update of the component library, so it can't be added yet.</p>}
           {problem && <p role="alert" className="break-words text-sm text-red-700">{problem}</p>}
         </div>
-        <div className="flex items-center justify-end gap-2 border-t border-gray-200 px-5 py-3">
-          {saving && !step && (
-            <p role="status" className="mr-auto min-w-0 text-xs text-gray-600">{doing || `Adding what ${title.replace(/^Connect /, '')} needs…`} The first time can take a minute.</p>
-          )}
-          <button type="button" onClick={onClose} disabled={saving} className="rounded-md px-3 py-1.5 text-sm text-gray-700 hover:bg-gray-100 disabled:opacity-50">Cancel</button>
+        {saving && (checking || !(step || made)) && (
+          <p role="status" className="border-t border-gray-200 px-5 pt-3 text-xs text-gray-600">
+            {checking ? 'Checking that it works…' : `${doing || `Adding what ${title.replace(/^Connect /, '')} needs…`} The first time can take a minute.`}
+          </p>
+        )}
+        <div className={`flex items-center justify-end gap-2 px-5 py-3 ${saving && (checking || !(step || made)) ? '' : 'border-t border-gray-200'}`}>
+          <button type="button" onClick={() => (made ? onSaved(made.connection) : onClose())} disabled={saving} className="rounded-md px-3 py-1.5 text-sm text-gray-700 hover:bg-gray-100 disabled:opacity-50">{made ? 'Keep it anyway' : 'Cancel'}</button>
           <button type="submit" disabled={!data || saving || unreleased || needsSignIn} className="flex items-center gap-1.5 rounded-md bg-primary px-4 py-1.5 text-sm text-primary-foreground hover:opacity-90 disabled:opacity-50">
             {saving && <Loader2 className="h-3.5 w-3.5 animate-spin" />}
-            {saving ? (step ? 'Saving…' : 'Setting it up…') : 'Save'}
+            {saving ? (checking ? 'Checking…' : 'Saving…') : made ? 'Try again' : 'Save'}
           </button>
         </div>
       </form>

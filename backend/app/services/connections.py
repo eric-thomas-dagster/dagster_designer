@@ -429,6 +429,17 @@ def test_with(component: Any) -> str | None:
     return "tables" if family in _DATABASES else next((k for k, s in SERVICES.items() if s.component == family), None)
 
 
+def ready_to_test(component: Any, settings: dict[str, Any], folder: Path) -> bool:
+    """Whether it can be tried now: a kind that can be, with its key filled in. Slack with only a webhook has none."""
+    what = test_with(component)
+    if what is None:
+        return False
+    if what in DATABASE:
+        return True
+    name = settings.get("token_env_var") or settings.get("api_key_env_var") or SERVICES[what].env[0]
+    return bool(has_value(read_env_file(folder), str(name)))
+
+
 async def look_up(project: Any, what: str, connection: str | None = None, inside: str | None = None, search: str | None = None) -> dict[str, Any]:
     await learn_default_keys(project)
     folder = project_service._get_project_dir(project)

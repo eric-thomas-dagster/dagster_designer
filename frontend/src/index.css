@@ -70,6 +70,13 @@
   }
 }
 
+/* The main button of a dialog says a word or two: it never breaks over two lines, however long the text beside it. */
+@layer components {
+  button.bg-primary {
+    @apply whitespace-nowrap flex-shrink-0;
+  }
+}
+
 @layer base {
   * {
     @apply border-border;

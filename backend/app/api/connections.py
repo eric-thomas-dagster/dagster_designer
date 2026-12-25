@@ -6,7 +6,7 @@ from typing import Any
 from fastapi import APIRouter, HTTPException
 from pydantic import BaseModel
 
-from ..services import agent_tools, cloud_sign_in, component_dependencies, connection_form, connections, library_versions, server_sign_in
+from ..services import agent_tools, cloud_sign_in, component_dependencies, connection_form, connections, key_help, library_versions, server_sign_in
 from ..services.mcp_tools import env_names
 from ..services.project_service import project_service
 from ..services.warehouse_recipe_service import read_env_file
@@ -80,6 +80,19 @@ async def keep_key(project_id: str, request: NewKeyRequest) -> dict[str, Any]:
                                                     request.field, request.value)}
     except connections.LookupProblem as e:
         raise HTTPException(status_code=400, detail=str(e)) from e
+
+
+@router.get("/{project_id}/values")
+async def values_to_pick(project_id: str, what: str, connection: str, inside: str | None = None, search: str | None = None) -> dict[str, Any]:
+    """The real names and ids behind a connection, so nobody has to type a channel's id: {values, found}, or {error}."""
+    project = _project(project_id)
+    if what not in connections.KINDS:
+        raise HTTPException(status_code=400, detail=f"There is no list of {what}.")
+    try:
+        found = await connections.look_up(project, what, connection=connection, inside=inside, search=search)
+    except connections.LookupProblem as e:
+        return {"values": [], "found": 0, "error": str(e)}
+    return {"values": found["values"], "found": found["found"]}
 
 
 class KeyRequest(BaseModel):
@@ -372,7 +385,7 @@ async def connection_form_for(project_id: str, component_id: str, step: str | No
         values["resource_key"] = _free(str(values.get("resource_key") or component_id), taken)
     elif names_itself:
         values["resource_key"] = agent_tools.key_of(current)
-    return {"fields": fields, "values": values}
+    return {"fields": fields, "values": values, "key_help": key_help.where(component_id)}
 
 
 class SaveRequest(BaseModel):
@@ -431,7 +444,7 @@ async def save_connection(project_id: str, request: SaveRequest) -> dict[str, An
         raise HTTPException(status_code=400, detail=str(e)) from e
     if current is not None:
         await update_component_instance_attributes(current.id, UpdateComponentAttributesRequest(project_id=project.id, attributes=settings))
-        return {"step": current.id, "connection": key}
+        return {"step": current.id, "connection": key, "can_test": not server and connections.ready_to_test(current, settings, folder)}
     settings.setdefault("resource_key", key)
     if not server:
         settings["resource_key"] = key
@@ -453,4 +466,5 @@ async def save_connection(project_id: str, request: SaveRequest) -> dict[str, An
         else:
             env_file.write_bytes(before)
         raise HTTPException(status_code=400, detail=why)
-    return {"step": name, "connection": key}
+    made = next((c for c in _project(project_id).components if c.id == name), None)
+    return {"step": name, "connection": key, "can_test": not server and made is not None and connections.ready_to_test(made, settings, folder)}

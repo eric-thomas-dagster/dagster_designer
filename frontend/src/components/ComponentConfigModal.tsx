@@ -11,6 +11,9 @@ import { CONNECTION_HELP, connectionLabel, connectionsIn, DATABASES, wantedServi
 import { FieldHelp } from './FieldHelp';
 import { optionLabel } from '@/lib/fieldHelp';
 import { ConnectionField, useConnectionCatalog } from './ConnectionField';
+import { LookupPicker } from './LookupPicker';
+import { lookupFor } from '@/lib/serviceLookups';
+import { channelsFrom } from '@/lib/agentSlack';
 import { SavedKeyField } from './SavedKeyField';
 import { dbtAdaptersApi, projectsApi, type AdapterInfo , API_BASE } from '@/services/api';
 import { notify, confirmDialog } from './Notifications';
@@ -1766,6 +1769,17 @@ export function ComponentConfigModal({
     if (isResourceReferenceField(fieldName, fieldSchema) && fieldType !== 'object' && !isResourceComponentType) {
       return (
         <ConnectionField value={value || ''} onChange={(key) => handleFieldChange(fieldName, key)} wanted={wantedTypes(fieldSchema)} service={wantedService(fieldSchema)} />
+      );
+    }
+
+    // With a connection chosen, its channels, databases or repositories can be picked by name.
+    const lookup = isResourceComponentType ? null : lookupFor(fieldName, componentSchema?.schema?.properties, formData);
+    if (lookup && currentProject && (value == null || typeof value === 'string' || (lookup.many && Array.isArray(value)))) {
+      const picked = (Array.isArray(value) ? value : [value]).filter((v) => typeof v === 'string' && v);
+      return (
+        <LookupPicker key={`${lookup.connection}/${lookup.inside ?? ''}`} projectId={currentProject.id} lookup={lookup} label={fieldName} value={picked}
+          read={lookup.what === 'slack_channels' && lookup.keep === 'id' ? channelsFrom : undefined}
+          onChange={(next) => handleFieldChange(fieldName, lookup.many ? next : next[0] ?? '')} />
       );
     }
 
