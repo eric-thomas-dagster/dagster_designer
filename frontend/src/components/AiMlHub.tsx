@@ -2,7 +2,6 @@ import { useMemo, useState } from 'react';
 import { useQuery } from '@tanstack/react-query';
 import { Sparkles, FileText, BrainCircuit, Search, ShieldCheck, Film, Mic, Wand2, MessagesSquare, Share2 } from 'lucide-react';
 import { useProjectStore } from '@/hooks/useProject';
-import { AgentPipelineBuilder } from './AgentPipelineBuilder';
 import { DocumentExtractionWizard } from './DocumentExtractionWizard';
 import { DocumentExtractorConfigStep } from './DocumentExtractorConfigStep';
 import { OcrExtractorConfigStep } from './OcrExtractorConfigStep';
@@ -141,7 +140,7 @@ const CARDS: HubCard[] = [
  * tab, one card per bin, each opening its own builder -- new bins get
  * added as cards here as they're built, not as new nav tabs.
  */
-export function AiMlHub({ onAgentAdded }: { onAgentAdded: () => void }) {
+export function AiMlHub({ onOpenAgents }: { onOpenAgents: () => void }) {
   const { currentProject, loadProject } = useProjectStore();
   const [openBuilder, setOpenBuilder] = useState<string | null>(null);
   const [pendingConfig, setPendingConfig] = useState<{ componentType: string; initialAttributes?: Record<string, any>; sourcePath?: string } | null>(null);
@@ -200,7 +199,7 @@ export function AiMlHub({ onAgentAdded }: { onAgentAdded: () => void }) {
             return (
               <button
                 key={card.id}
-                onClick={() => !disabled && (FORM_CARDS[card.id] ? setPendingConfig({ componentType: FORM_CARDS[card.id] }) : setOpenBuilder(card.id))}
+                onClick={() => !disabled && (card.id === 'agents_pipelines' ? onOpenAgents() : FORM_CARDS[card.id] ? setPendingConfig({ componentType: FORM_CARDS[card.id] }) : setOpenBuilder(card.id))}
                 disabled={disabled}
                 className={`text-left p-4 rounded-lg border flex items-start gap-3 transition-all ${
                   disabled
@@ -228,10 +227,6 @@ export function AiMlHub({ onAgentAdded }: { onAgentAdded: () => void }) {
 
         {hasKnowledgeBase && currentProject && <KnowledgeBaseHealth projectId={currentProject.id} />}
       </div>
-
-      {openBuilder === 'agents_pipelines' && (
-        <AgentPipelineBuilder onClose={() => setOpenBuilder(null)} onAdded={onAgentAdded} />
-      )}
 
       {openBuilder === 'document_extraction' && (
         <DocumentExtractionWizard

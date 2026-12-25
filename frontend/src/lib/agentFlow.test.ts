@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { addFlowStep, detailsOf, flowPicture, flowProblem, INPUT, modelOf, modelsIn, moveFlowStep, readsFrom, removeFlowStep, renameFlowStep, STEP_KINDS, stepsOf, toId, withDetails, withModel } from './agentFlow';
-import { AGENT_STARTERS, EMPTY_AGENT, startFrom } from './agentStarters';
+import { AGENT_STARTERS, EMPTY_AGENT, isOneAgent, ONE_AGENT, startFrom } from './agentStarters';
 import { movesLines } from './movesLines';
 
 const openai = { connection: '', provider: 'openai', model: 'gpt-4o-mini', apiKeyEnvVar: 'OPENAI_API_KEY' };
@@ -122,6 +122,13 @@ describe('changing steps', () => {
   it('puts a new step between two others', () => {
     expect(wires(addFlowStep(chain, 'llm_call', 1))).toBe('a<source answer<a b<answer c<b');
     expect(wires(addFlowStep(chain, 'llm_call', 0))).toBe('answer<source a<answer b<a c<b');
+  });
+
+  it('knows one agent from a pipeline of steps', () => {
+    expect([ONE_AGENT, EMPTY_AGENT, ...AGENT_STARTERS].filter(isOneAgent).map((s) => s.id)).toEqual(['one', 'documents', 'health']);
+    expect(flowProblem({ ...ONE_AGENT.settings, source: { kind: 'literal', text: 'Hi' } })).toBe('Tick at least one place where "Answer" can look things up.');
+    const ready = { ...ONE_AGENT.settings, source: { kind: 'literal', text: 'Hi' }, steps: [{ ...ONE_AGENT.settings.steps[0], mcp_servers: [{ server_resource_key: 'x' }] }] };
+    expect(flowProblem(ready)).toBe('Say what "Answer" should do, in its instructions.');
   });
 
   it('asks what a new step should do', () => {

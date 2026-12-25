@@ -155,6 +155,11 @@ export const NAV_META: Record<string, NavMeta> = {
     description: 'Bring data in from apps, databases, files and APIs.',
     group: 'sources',
   },
+  agents: {
+    label: 'Agents',
+    description: 'AI that works something out by itself, or an agentic pipeline: AI steps in the order you choose.',
+    group: 'steps',
+  },
   'ai-ml': {
     label: 'AI & ML',
     description: 'Steps that use AI or machine learning: extract from documents, classify, transcribe, predict.',

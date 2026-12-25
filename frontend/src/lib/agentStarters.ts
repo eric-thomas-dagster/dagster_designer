@@ -114,9 +114,20 @@ export const AGENT_STARTERS: AgentStarter[] = [
   },
 ];
 
+/** One agent that works it out by itself: a goal, and what it can look things up in. */
+export const ONE_AGENT: AgentStarter = {
+  id: 'one', title: 'One agent', name: 'my_agent',
+  description: 'Give it a goal and the things it can use. It decides what to do and in what order.',
+  settings: flow(text(''), [{ id: 'answer', op: 'tool_use_loop', ...M, source: 'source', mcp_servers: [], system_prompt: '' }]),
+};
+
+/** Whether it's one agent deciding for itself, and not steps in a set order. */
+export const isOneAgent = (s: AgentStarter): boolean => s.settings.steps.length === 1 && s.settings.steps[0].op === 'tool_use_loop';
+
 /** Starting from nothing: one step that answers. */
 export const EMPTY_AGENT: AgentStarter = {
-  id: 'empty', title: 'Start empty', name: 'my_agent', description: 'One step to begin with. Add the others yourself.',
+  id: 'empty', title: 'A pipeline of steps', name: 'my_pipeline',
+  description: 'You choose the steps and their order, so it works the same way every time.',
   settings: addFlowStep({ source: text(''), outputs: { assets: [] } }, 'llm_call'),
 };
 

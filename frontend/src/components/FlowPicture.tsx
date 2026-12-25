@@ -1,26 +1,41 @@
+import { Wrench } from 'lucide-react';
+import { useProjectStore } from '@/hooks/useProject';
 import { flowPicture, INPUT, readable, type Step } from '@/lib/agentFlow';
+import { callsOf } from '@/lib/agentLookups';
 
-const W = 116;
+const W = 124;
 const H = 38;
-const COLUMN = W + 30;
-const ROW = H + 10;
+const COLUMN = W + 40;
+const GAP = 10;
+const CALL = 24;
 
-/** The steps from left to right, with a line from each to whatever reads it. Click one to open it. */
+/**
+ * The steps from left to right, with a line from each to whatever reads it. Click one to open it.
+ * What a step may call hangs under it on a dotted line: it's used when needed, and nothing flows from it.
+ */
 export function FlowPicture({ steps, open, onOpen }: { steps: Step[]; open: number | null; onOpen: (index: number) => void }) {
-  const placed = flowPicture(steps);
-  const at = new Map([[INPUT, { x: 0, y: 0 }], ...placed.map((p) => [p.id, { x: p.column * COLUMN, y: p.row * ROW }] as const)]);
-  const width = Math.max(...[...at.values()].map((p) => p.x)) + W;
-  const height = Math.max(...[...at.values()].map((p) => p.y)) + H;
+  const components = useProjectStore((s) => s.currentProject?.components);
+  const used: number[] = [H + GAP];
+  const placed = flowPicture(steps).map((p, i) => {
+    const calls = callsOf(components ?? [], steps[i]);
+    const y = used[p.column] ?? 0;
+    used[p.column] = y + H + GAP + calls.length * CALL;
+    return { ...p, calls, x: p.column * COLUMN, y };
+  });
+  const at = new Map([[INPUT, { x: 0, y: 0 }], ...placed.map((p) => [p.id, p] as const)] as [string, { x: number; y: number }][]);
+  const width = Math.max(...[...at.values()].map((p) => p.x)) + W + 18;
+  const height = Math.max(...used.filter(Boolean)) - GAP;
   const box = 'absolute flex items-center rounded-md border px-2 text-left text-xs leading-tight';
+  const anyCalls = placed.some((p) => p.calls.length > 0);
   return (
-    <div className="mb-3 overflow-x-auto rounded-md border border-gray-200 bg-gray-50 p-3" role="group" aria-label="How the steps fit together">
+    <div className="overflow-x-auto rounded-md border border-gray-200 bg-gray-50 p-3" role="group" aria-label="How the steps fit together">
       <div className="relative" style={{ width, height }}>
         <svg width={width} height={height} aria-hidden className="absolute inset-0 text-gray-400">
           {placed.flatMap((p) => p.reads.map((from) => {
-            const [a, b] = [at.get(from)!, at.get(p.id)!];
-            const [x1, y1, x2, y2] = [a.x + W, a.y + H / 2, b.x - 4, b.y + H / 2];
+            const a = at.get(from)!;
+            const [x1, y1, x2, y2] = [a.x + W, a.y + H / 2, p.x - 4, p.y + H / 2];
             // A line that skips a column turns in the last gap, so it doesn't look like it comes from a step in between.
-            const turn = b.x - 15;
+            const turn = p.x - 15;
             return (
               <g key={`${from}>${p.id}`} fill="none" stroke="currentColor" strokeWidth={1.5}>
                 <path d={`M${x1},${y1} H${turn - 6} C${turn},${y1} ${turn},${y2} ${turn + 6},${y2} H${x2}`} />
@@ -28,15 +43,24 @@ export function FlowPicture({ steps, open, onOpen }: { steps: Step[]; open: numb
               </g>
             );
           }))}
+          {placed.filter((p) => p.calls.length > 0).map((p) => (
+            <path key={p.id} fill="none" className="text-violet-400" stroke="currentColor" strokeWidth={1.5} strokeDasharray="2 3"
+              d={p.calls.map((_, i) => `M${p.x + 8},${p.y + H} V${p.y + H + i * CALL + CALL / 2 + 2} H${p.x + 18}`).join(' ')} />
+          ))}
         </svg>
         <div className={`${box} border-gray-300 bg-gray-100 text-gray-600`} style={{ left: 0, top: 0, width: W, height: H }}>What goes in</div>
         {placed.map((p, i) => (
-          <button key={p.id} type="button" onClick={() => onOpen(i)} title={readable(p.id)} style={{ left: at.get(p.id)!.x, top: at.get(p.id)!.y, width: W, height: H }}
+          <button key={p.id} type="button" onClick={() => onOpen(i)} title={readable(p.id)} style={{ left: p.x, top: p.y, width: W, height: H }}
             className={`${box} bg-white text-gray-900 hover:border-violet-400 ${open === i ? 'border-violet-500 ring-1 ring-violet-500' : 'border-gray-300'}`}>
             <span className="line-clamp-2 break-words">{readable(p.id)}</span>
           </button>
         ))}
+        {placed.flatMap((p) => p.calls.map((name, i) => (
+          <span key={`${p.id}:${name}`} title={`${readable(p.id)} can use ${name}`} style={{ left: p.x + 18, top: p.y + H + i * CALL + 4, width: W, height: CALL - 4 }}
+            className="absolute flex items-center gap-1 rounded-full bg-violet-50 px-1.5 text-[11px] text-violet-800"><Wrench className="h-3 w-3 flex-shrink-0" aria-hidden /><span className="truncate">{name}</span></span>
+        )))}
       </div>
+      {anyCalls && <p className="mt-2 text-[11px] text-gray-500">Dotted: used when it needs to. These don't show up as lines on the map, because nothing flows from them.</p>}
     </div>
   );
 }
