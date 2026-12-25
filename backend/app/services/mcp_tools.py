@@ -226,8 +226,33 @@ def _setting(name: str, spec: dict[str, Any]) -> dict[str, Any]:
     return {k: v for k, v in out.items() if v is not None}
 
 
-async def get_component(component_id: str, everything: bool = False) -> Any:
+def _kinds(schema: Any) -> dict[str, dict[str, Any]]:
+    """The settings of each kind of step inside a component like agentic_pipeline, by the kind's name."""
+    options = (schema.get("oneOf") if isinstance(schema, dict) else None) or []
+    found = {}
+    for o in options:
+        op = ((o.get("properties") or {}).get("op") or {}) if isinstance(o, dict) else {}
+        if name := op.get("const") or next(iter(op.get("enum") or []), None):
+            found[name] = o
+    return found
+
+
+async def get_component(component_id: str, everything: bool = False, kind: str | None = None) -> Any:
     entry, schema = await _component(component_id)
+    notes = entry.get("agent_hints") or None
+    if isinstance(notes, dict):
+        kinds = {k: v for value in notes.values() for k, v in _kinds(value).items()}
+        if kind:
+            if kind not in kinds:
+                raise ToolError(f"'{component_id}' has no kind '{kind}'.{' It has ' + ', '.join(kinds) + '.' if kinds else ''}")
+            return {"component_id": component_id, "kind": kind, "settings": kinds[kind]}
+        if kinds:
+            # In full they are most of a very long answer, and a pipeline uses three or four of them.
+            notes = {k: v for k, v in notes.items() if not _kinds(v)}
+            needs = {k: [r for r in v.get("required") or [] if r not in ("id", "op", "api_key_env_var")] for k, v in kinds.items()}
+            notes["kinds_of_step"] = {k: "needs " + ", ".join(v) if v else "" for k, v in needs.items()}
+            notes["about_kinds_of_step"] = ("Call get_component again with `kind` for all the settings of one. A step needs an api_key_env_var of its own "
+                                            "only when the component's llm_resource_key isn't set.")
     attrs = {k: v for k, v in (schema.get("attributes") or {}).items() if isinstance(v, dict)}
     out = {
         "component_id": component_id,
@@ -237,7 +262,7 @@ async def get_component(component_id: str, everything: bool = False) -> Any:
         "required_settings": [_setting(k, v) for k, v in attrs.items() if v.get("required")],
         "optional_settings": [_setting(k, v) for k, v in attrs.items() if not v.get("required") and (everything or not _COMMON.match(k))],
         "also_takes": None if everything else ", ".join(k for k, v in attrs.items() if not v.get("required") and _COMMON.match(k)),
-        "notes": entry.get("agent_hints") or None,
+        "notes": notes,
         "example": await _example(entry.get("example_url")),
     }
     catalog = (await _catalog()).values()
@@ -1289,7 +1314,8 @@ TOOLS = [
     Tool("get_component", "Read a component's settings", "The settings a component takes, which are required, notes and an example. Read this "
          "before adding one.", get_component,
          {"component_id": {"type": "string", "description": "From find_components"},
-          "everything": {"type": "boolean", "description": "Also describe the settings nearly all components share (partitions, retries, owners)"}}, ("component_id",), read_only=True),
+          "everything": {"type": "boolean", "description": "Also describe the settings nearly all components share (partitions, retries, owners)"},
+          "kind": {"type": "string", "description": "For a component with several kinds of step, such as agentic_pipeline: only the settings of this kind"}}, ("component_id",), read_only=True),
     Tool("add_steps", "Add steps", "Add one or more steps to a project, all in one go. They are checked together; if the project would stop "
          "loading, nothing is added and you get the reason. A step reads another by that one's asset name.", add_steps,
          {"project": _PROJECT, "steps": {"type": "array", "description": "The steps, in order", "items": {

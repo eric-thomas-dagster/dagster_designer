@@ -33,6 +33,17 @@ export const AGENT_STARTERS: AgentStarter[] = [
     }]),
   },
   {
+    id: 'slack', title: 'Answer questions in Slack', name: 'slack_helper', runs: true,
+    description: 'Mention it in a channel and it looks up the answer, then replies under your message.',
+    settings: {
+      ...flow({ kind: 'slack', channels: [], listens: 'mention' }, [{
+        id: 'answer', op: 'tool_use_loop', ...M, source: 'source', mcp_servers: [],
+        system_prompt: 'This is a Slack conversation, oldest message first. Answer the last question somebody asked you. Look things up first, more than once if you need to, and answer only from what you find. If it is not there, say so. Keep it short: a few sentences or a short list.',
+      }]),
+      slack_reply: { step: 'answer' },
+    },
+  },
+  {
     id: 'inbox', title: 'Sort and answer messages', name: 'inbox',
     description: 'Sends each message to the right specialist for a draft reply, then sums up the day.',
     settings: flow(text('My parcel was due on Monday and the tracking page has not changed since.\nI was charged twice for my October subscription.\nThe export button does nothing when I click it.'), [

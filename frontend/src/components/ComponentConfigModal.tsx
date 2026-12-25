@@ -38,6 +38,8 @@ import { isAgent } from '@/lib/agentLookups';
 import { AgentLookups } from './AgentLookups';
 import { AgentFlowEditor } from './AgentFlowEditor';
 import { isAgentFlow } from '@/lib/agentFlow';
+import { openSlack, slackProblem, touchesSlack } from '@/lib/agentSlack';
+import { useSaveSlackAgent } from './AgentSlack';
 
 // `x-dagster-io` type fields (inputs.type, outputs.type, accepts[]) are
 // freeform strings community component authors write by hand, not a
@@ -168,6 +170,8 @@ export function ComponentConfigModal({
   onReviewExtractions,
   onInstanceCreated,
 }: ComponentConfigModalProps) {
+  const saveSlackAgent = useSaveSlackAgent();
+  const [saving, setSaving] = useState(false);
   const isNew = !component;
   const type = component?.component_type || componentType || '';
   const { currentProject, loadProject, assetGenerationStatus } = useProjectStore();
@@ -891,7 +895,31 @@ export function ComponentConfigModal({
     // What gets saved: the form minus values of fields their
     // x-dagster-visible-when rule hides (e.g. s3 settings after switching
     // target to netlify), which a component's validator may reject.
-    const savedData = pruneHiddenFields(componentSchema.schema?.properties, formData);
+    const { slack_reply: slackReply, ...savedData } = pruneHiddenFields(componentSchema.schema?.properties, formData);
+
+    // An agent and what connects it to Slack are saved together.
+    if (isAgentFlow(type) && currentProject && !isDraftMode) {
+      const view = openSlack(currentProject.components, { ...savedData, ...(slackReply !== undefined ? { slack_reply: slackReply } : {}) });
+      const before = isNew ? undefined : currentProject.components.find((c) => c.id === component?.id)?.attributes;
+      if (touchesSlack(currentProject.components, view, before)) {
+        const problem = slackProblem(view);
+        if (problem) return void notify.error(problem);
+        try {
+          await applyLineageDepsChanges();
+          await applyCommonFieldsChanges();
+          const id = before ? component!.id : String(view.asset_name_prefix || label);
+          const done = await saveSlackAgent(id, view, before);
+          if (!done) return;
+          await loadProject(currentProject.id);
+          notify.success(`Saved ${id}.`);
+          onInstanceCreated?.({ component_type: type, attributes: savedData });
+          onClose();
+        } catch (e: any) {
+          notify.error(`Not saved: ${e?.message ?? e}`);
+        }
+        return;
+      }
+    }
 
     // Independent of the component's own attributes -- apply regardless
     // of which save path below runs.
@@ -3115,11 +3143,12 @@ export function ComponentConfigModal({
             Cancel
           </button>
           <button
-            onClick={handleSave}
-            className="flex items-center space-x-1 px-4 py-2 text-sm bg-blue-600 text-white rounded-md hover:bg-blue-700"
+            onClick={async () => { setSaving(true); try { await handleSave(); } finally { setSaving(false); } }}
+            disabled={saving}
+            className="flex items-center space-x-1 px-4 py-2 text-sm bg-blue-600 text-white rounded-md hover:bg-blue-700 disabled:opacity-60"
           >
             <Save className="w-4 h-4" />
-            <span>{isDraftMode ? 'Save' : 'Save Component'}</span>
+            <span>{saving ? 'Saving…' : 'Save'}</span>
           </button>
         </div>
         )}

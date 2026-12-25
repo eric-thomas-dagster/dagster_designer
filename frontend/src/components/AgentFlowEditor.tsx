@@ -6,7 +6,9 @@ import {
   settleBranches, stepAdvice, STEP_KINDS, stepLabel, stepsOf, toId, withDetails, withModel, type Step,
 } from '@/lib/agentFlow';
 import { AgentCanvas } from './AgentCanvas';
+import { openSlack, settleReply } from '@/lib/agentSlack';
 import { AgentLookups } from './AgentLookups';
+import { FlowOutput, SlackInFields, useSlackConnection, withSource } from './AgentSlack';
 import { FlowPicture } from './FlowPicture';
 import { ModelFields } from './KnowledgeFields';
 import { LocalFileNotice, PathBrowseButton } from './PathField';
@@ -22,11 +24,11 @@ const listOf = (names: string[]) => (names.length < 2 ? names.join('') : `${name
 const waits = (s: Step) => { const way = branchFor(s); return way ? `, only for "${readable(way.branch)}"` : ''; };
 
 const INPUT_KINDS: Record<string, string> = {
-  upstream_asset: 'From this project', literal: 'My own text', file: 'A file', url: 'A web page',
+  upstream_asset: 'From this project', literal: 'My own text', slack: 'A Slack message', file: 'A file', url: 'A web page',
 };
 
 /** An agent as a list of steps: what goes in, what each step does with it, and which model does the work. */
-export function AgentFlowEditor({ attributes, onChange: changed, startOnCanvas = false, canvasAction }: {
+export function AgentFlowEditor({ attributes: given, onChange: changed, startOnCanvas = false, canvasAction }: {
   attributes: Settings;
   onChange: (next: Settings) => void;
   /** Opens as a drawing instead of this form. Both change the same settings. */
@@ -34,7 +36,9 @@ export function AgentFlowEditor({ attributes, onChange: changed, startOnCanvas =
   /** What finishes the job from the canvas, where that isn't going back to the form. */
   canvasAction?: ReactNode;
 }) {
-  const onChange = (next: Settings) => changed(settleBranches(next, attributes));
+  const components = useProjectStore((s) => s.currentProject?.components);
+  const attributes = useMemo(() => openSlack(components ?? [], given), [components, given]);
+  const onChange = (next: Settings) => changed(settleReply(settleBranches(next, attributes), attributes));
   const [canvas, setCanvas] = useState(startOnCanvas);
   // With one step there is nothing to choose between, so it starts open.
   const [open, setOpen] = useState<number | null>(() => (stepsOf(attributes).length === 1 ? 0 : null));
@@ -83,7 +87,7 @@ export function AgentFlowEditor({ attributes, onChange: changed, startOnCanvas =
           <h4 className={HEADING}>What it does</h4>
           <button type="button" onClick={() => setCanvas(true)} className="inline-flex items-center gap-1.5 rounded-md border border-gray-300 bg-white px-2.5 py-1 text-xs text-gray-700 hover:border-violet-400"><Workflow className="h-3.5 w-3.5 text-violet-600" /> Open the canvas</button>
         </div>
-        {steps.length > 0 && <div className="mb-3"><FlowPicture steps={steps} open={open} onOpen={(i) => setOpen(open === i ? null : i)} /></div>}
+        {steps.length > 0 && <div className="mb-3"><FlowPicture attributes={attributes} open={open} onOpen={(i) => setOpen(open === i ? null : i)} /></div>}
         <ol>
           {steps.map((step, i) => (
             <li key={i} data-flow-step={i}>
@@ -129,6 +133,7 @@ export function AgentFlowEditor({ attributes, onChange: changed, startOnCanvas =
           <button type="button" onClick={() => setAdding(steps.length)} className={`${LINK} mt-2`}><Plus className="h-3.5 w-3.5" /> Add a step</button>
         )}
       </section>
+      <FlowOutput attributes={attributes} onChange={onChange} />
       <FlowModel attributes={attributes} onChange={onChange} />
     </div>
   );
@@ -160,8 +165,9 @@ export function FlowInput({ attributes, onChange }: { attributes: Settings; onCh
   // What was filled in for each kind, so trying another one doesn't lose it.
   const kept = useRef<Record<string, Settings>>({});
   kept.current[kind] = source;
-  const set = (next: Settings) => onChange({ ...attributes, source: next });
-  const start: Record<string, Settings> = { literal: { text: '' }, upstream_asset: { upstream_asset_key: others[0] ?? '' }, file: { path: '' }, url: { url: '' } };
+  const slack = useSlackConnection();
+  const set = (next: Settings) => onChange(withSource(attributes, next, slack));
+  const start: Record<string, Settings> = { literal: { text: '' }, upstream_asset: { upstream_asset_key: others[0] ?? '' }, file: { path: '' }, url: { url: '' }, slack: { connection: slack, channels: [], listens: 'mention' } };
 
   return (
     <section aria-label="What goes in">
@@ -191,6 +197,7 @@ export function FlowInput({ attributes, onChange }: { attributes: Settings; onCh
           </>
         )}
         {kind === 'url' && <input aria-label="Web address to read" value={source.url ?? ''} onChange={(e) => set({ ...source, url: e.target.value })} placeholder="https://…" className={INPUT_CLASS} />}
+        {kind === 'slack' && <SlackInFields value={source as any} onChange={set} />}
         {!INPUT_KINDS[kind] && <Raw value={source} onChange={set} />}
       </div>
     </section>

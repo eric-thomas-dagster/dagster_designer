@@ -5,15 +5,17 @@ import {
   type Edge, type EdgeProps, type Node, type NodeChange, type NodeProps,
 } from 'reactflow';
 import 'reactflow/dist/style.css';
-import { AlertCircle, Database, LayoutGrid, Loader2, LogIn, Plus, Trash2, Undo2, Wrench, X } from 'lucide-react';
+import { AlertCircle, Database, LayoutGrid, Loader2, LogIn, MessageSquare, Plus, Trash2, Undo2, Wrench, X } from 'lucide-react';
 import { useProjectStore } from '@/hooks/useProject';
 import { addSpecialist, canUseTools, giveSpecialist, giveTool, insertStep, isSaved, joinSteps, partSteps, saveResult, takeTool, toolsOn, topToBottom, drawnLast, type StepTool } from '@/lib/agentCanvas';
 import { branchesOf, flowProblem, INPUT, linesOf, readable, readsFrom, removeFlowStep, settleBranches, stepAdvice, STEP_KINDS, stepLabel, stepsOf, type Step } from '@/lib/agentFlow';
 import { lookupsIn, prefixOf, RUNS, type Lookup } from '@/lib/agentLookups';
+import { fromSlack, readsSlack, replyWith, settleReply, slackProblem, withoutReply } from '@/lib/agentSlack';
 import { layoutLeftToRight, nearestClearSpot } from '@/lib/graphLayout';
 import { TAG, tagWidth } from '@/lib/mapUses';
 import { FlowInput, FlowModel, StepFields } from './AgentFlowEditor';
 import { useLookupTool } from './AgentLookups';
+import { SlackReplyFields, useSlackConnection, withReply, withSource } from './AgentSlack';
 import { AddAgentTools, useAgentTools } from './AgentTools';
 
 type Settings = Record<string, any>;
@@ -34,11 +36,15 @@ const GAP = 4;
 const VIOLET = '#7c3aed';
 
 const INPUT_WORDS: Record<string, (s: Settings) => string> = {
+  slack: (s) => (s.channels?.length ? `${s.listens === 'all' ? 'Every message' : 'Whoever mentions it'} in ${s.channels.join(', ')}` : 'Which channel?'),
   literal: (s) => String(s.text ?? ''), upstream_asset: (s) => s.upstream_asset_key, file: (s) => s.path, url: (s) => s.url,
 };
 
+/** The box where the answer goes to Slack. Not a step: no step can be called this. */
+const REPLY = 'slack:reply';
+
 /** Something from the list on the left. */
-type Piece = { kind: 'step'; op: string } | { kind: 'lookup'; lookup: Lookup } | { kind: 'tool'; name: string };
+type Piece = { kind: 'step'; op: string } | { kind: 'slack'; way: 'in' | 'out'; name: string } | { kind: 'lookup'; lookup: Lookup } | { kind: 'tool'; name: string };
 const pieceName = (p: Piece) => (p.kind === 'step' ? STEP_KINDS[p.op].label : p.kind === 'lookup' ? p.lookup.assetName : p.name);
 /** Where it would go: onto a step, between two, or in the open, reading the nearest step to its left. */
 type Target = { step: string; branch?: string } | { from: string; to: string; branch?: string } | { near: string; at: Spot };
@@ -55,7 +61,7 @@ export function AgentCanvas(props: { attributes: Settings; onChange: (next: Sett
   );
 }
 
-const nodeTypes = { goesIn: InputBox, step: StepBox };
+const nodeTypes = { goesIn: InputBox, step: StepBox, goesOut: ReplyBox };
 const edgeTypes = { line: Line };
 
 function Canvas({ attributes, onChange, onClose, action }: { attributes: Settings; onChange: (next: Settings) => void; onClose: () => void; action?: ReactNode }) {
@@ -64,6 +70,7 @@ function Canvas({ attributes, onChange, onClose, action }: { attributes: Setting
   const { data: registered } = useAgentTools(project);
   const { busy, problem: toolProblem, setProblem: setToolProblem, setUp } = useLookupTool();
   const flow = useReactFlow();
+  const slack = useSlackConnection();
   const steps = stepsOf(attributes);
   /** A step, INPUT, or a line as "from>to". */
   const [picked, setPicked] = useState<string | null>(null);
@@ -81,7 +88,7 @@ function Canvas({ attributes, onChange, onClose, action }: { attributes: Setting
   latest.current = attributes;
   const past = useRef<{ settings: Settings; at: number }[]>([]);
   const change = (wanted: Settings) => {
-    const next = settleBranches(wanted, latest.current);
+    const next = settleReply(settleBranches(wanted, latest.current), latest.current);
     const [was, now] = [stepsOf(latest.current), stepsOf(next)];
     // Typing counts as one change until there's a pause.
     const last = past.current[past.current.length - 1];
@@ -109,14 +116,16 @@ function Canvas({ attributes, onChange, onClose, action }: { attributes: Setting
 
   // ── Where everything is ──
   const tools = useMemo(() => new Map(stepsOf(attributes).map((s) => [s.id, toolsOn(components, s)])), [attributes, components]);
-  const lines = linesOf(steps);
-  const shape = JSON.stringify([steps.map((s) => [s.id, heightOf(s)]), lines.map((l) => [l.id, l.branch]), [...tools.values()].map((t) => t.map((x) => x.name))]);
+  const posted: string | undefined = attributes.slack_reply ? attributes.slack_reply.step : undefined;
+  const boxes = [INPUT, ...steps.map((s) => s.id), ...(posted !== undefined ? [REPLY] : [])];
+  const lines = [...linesOf(steps), ...(steps.some((s) => s.id === posted) ? [{ id: `${posted}>${REPLY}`, from: posted!, to: REPLY, branch: undefined }] : [])];
+  const shape = JSON.stringify([posted, steps.map((s) => [s.id, heightOf(s)]), lines.map((l) => [l.id, l.branch]), [...tools.values()].map((t) => t.map((x) => x.name))]);
   const spots = useMemo(() => {
-    const ids = [INPUT, ...steps.map((s) => s.id)];
+    const ids = boxes;
     const widest = Math.max(0, ...[...tools.values()].map((t) => rowWidth(t)));
     const more = new Map(steps.map((s) => [s.id, heightOf(s) - H]));
     // As much room above a tall box as its list takes below: that keeps the top parts, which the lines go to, level.
-    const order = topToBottom(steps, rowsOf);
+    const order = [...topToBottom(steps, rowsOf), ...(posted !== undefined ? [REPLY] : [])];
     const tidy = layoutLeftToRight(order.map((id) => ({ id, width: W, height: H + 2 * (more.get(id) ?? 0), group: 'agent' })), drawnLast(lines, order), {
       below: widest ? DROP + TAG : 0, between: widest ? widest - W + 24 : 0,
     }, COLUMNS);
@@ -144,6 +153,20 @@ function Canvas({ attributes, onChange, onClose, action }: { attributes: Setting
   // ── Adding ──
   const add = (piece: Piece, target: Target | null) => {
     if (busy) return;
+    if (piece.kind === 'slack') {
+      if (piece.way === 'in') { change(withSource(latest.current, { kind: 'slack', connection: slack, channels: [], listens: 'mention' }, slack)); setPicked(INPUT); return; }
+      const step = (target && 'step' in target ? steps.find((s) => s.id === target.step) : target && 'near' in target ? steps.find((s) => s.id === target.near) : undefined) ?? steps[steps.length - 1];
+      change(withReply(latest.current, step.id, slack));
+      setPicked(REPLY);
+      return;
+    }
+    if (piece.kind === 'step' && target && 'to' in target && target.to === REPLY) {
+      const { settings, id } = insertStep(latest.current, piece.op, target.from);
+      change(replyWith(settings, id));
+      setPicked(id);
+      setWho(undefined);
+      return;
+    }
     if (piece.kind === 'step') {
       const from = !target ? steps[steps.length - 1]?.id ?? INPUT : 'step' in target ? target.step : 'near' in target ? target.near : target.from;
       const { settings, id } = insertStep(latest.current, piece.op, from, target && 'to' in target ? target.to : undefined, target && 'branch' in target ? target.branch : undefined);
@@ -174,7 +197,7 @@ function Canvas({ attributes, onChange, onClose, action }: { attributes: Setting
   const pickedTarget = (): Target | null => {
     if (!picked) return null;
     const line = lines.find((l) => l.id === picked);
-    return line ? { from: line.from, to: line.to, branch: line.branch } : { step: picked, branch: who };
+    return line ? { from: line.from, to: line.to, branch: line.branch } : picked === REPLY ? null : { step: picked, branch: who };
   };
 
   const targetAt = (piece: Piece, x: number, y: number): Target | null => {
@@ -182,11 +205,11 @@ function Canvas({ attributes, onChange, onClose, action }: { attributes: Setting
     if (!under?.closest('[data-agent-canvas]')) return null;
     const step = under.closest('[data-canvas-step]')?.getAttribute('data-canvas-step');
     if (step) return { step, branch: under.closest('[data-canvas-way]')?.getAttribute('data-canvas-way') ?? undefined };
-    if (piece.kind !== 'step') return null;
+    if (piece.kind !== 'step' && piece.kind !== 'slack') return null;
     const line = lines.find((l) => `rf__edge-${l.id}` === under.closest('.react-flow__edge')?.getAttribute('data-testid'));
     if (line) return { from: line.from, to: line.to, branch: line.branch };
     const at = flow.screenToFlowPosition({ x, y });
-    const left = [...spots].filter(([, s]) => s.x + W / 2 < at.x).map(([id, s]) => ({ id, far: Math.hypot(at.x - s.x - W, at.y - s.y - H / 2) }));
+    const left = [...spots].filter(([id, s]) => id !== REPLY && s.x + W / 2 < at.x).map(([id, s]) => ({ id, far: Math.hypot(at.x - s.x - W, at.y - s.y - H / 2) }));
     return { near: left.sort((a, b) => a.far - b.far)[0]?.id ?? INPUT, at };
   };
   // Followed by hand: the desktop app takes the browser's own dragging for files dropped on it.
@@ -218,7 +241,8 @@ function Canvas({ attributes, onChange, onClose, action }: { attributes: Setting
 
   // ── Taking away ──
   const removeStep = (id: string) => { if (steps.length > 1) { change(removeFlowStep(latest.current, id)); setPicked(null); } else setNote('An agent needs at least one step.'); };
-  const cut = (from: string, to: string) => { const next = partSteps(latest.current, from, to); if (next) { change(next); setPicked(null); } };
+  const noReply = () => { change(withoutReply(latest.current)); setPicked(null); };
+  const cut = (from: string, to: string) => { if (to === REPLY) return noReply(); const next = partSteps(latest.current, from, to); if (next) { change(next); setPicked(null); } };
   const keys = (e: globalThis.KeyboardEvent) => {
     const at = e.target as HTMLElement;
     // Not while typing, nor behind a dialog this canvas opened.
@@ -230,7 +254,7 @@ function Canvas({ attributes, onChange, onClose, action }: { attributes: Setting
     if (e.key === 'Escape') setPicked(null);
     if ((e.key === 'Delete' || e.key === 'Backspace') && picked) {
       const line = lines.find((l) => l.id === picked);
-      if (line) cut(line.from, line.to); else if (picked !== INPUT) removeStep(picked);
+      if (line) cut(line.from, line.to); else if (picked === REPLY) noReply(); else if (picked !== INPUT) removeStep(picked);
     }
   };
   const keysNow = useRef(keys);
@@ -246,12 +270,12 @@ function Canvas({ attributes, onChange, onClose, action }: { attributes: Setting
   const over = drag?.target;
   const lit = over ? ('step' in over ? over.step : 'near' in over ? over.near : null) : null;
   const litWay = over && 'step' in over ? over.branch : undefined;
-  const refused = !!drag && drag.piece.kind !== 'step' && !!over && 'step' in over && !litWay && !steps.some((s) => s.id === over.step && canUseTools(s));
-  const nodes: Node[] = [INPUT, ...steps.map((s) => s.id)].map((id) => {
+  const refused = !!drag && (drag.piece.kind === 'lookup' || drag.piece.kind === 'tool') && !!over && 'step' in over && !litWay && !steps.some((s) => s.id === over.step && canUseTools(s));
+  const nodes: Node[] = boxes.map((id) => {
     const step = steps.find((s) => s.id === id);
     const source = attributes.source ?? {};
     return {
-      id, position: spots.get(id) ?? { x: 0, y: 0 }, type: step ? 'step' : 'goesIn', deletable: false, ...sizes[id],
+      id, position: spots.get(id) ?? { x: 0, y: 0 }, type: step ? 'step' : id === REPLY ? 'goesOut' : 'goesIn', deletable: false, ...sizes[id],
       data: {
         picked: picked === id, lit: lit === id && (refused ? 'no' : 'yes'),
         ...(step ? {
@@ -259,13 +283,14 @@ function Canvas({ attributes, onChange, onClose, action }: { attributes: Setting
           onWay: setWho, onAdd: () => { change(addSpecialist(latest.current, id)); setPicked(id); },
  saved: isSaved(attributes, id) ? `${attributes.asset_name_prefix || 'agent'}_${id}` : null,
           onTake: (t: StepTool) => change(takeTool(latest.current, id, t.tool!, prefixOf(components, { server_resource_key: t.tool }))),
-        } : { text: INPUT_WORDS[source.kind ?? 'literal']?.(source) || (INPUT_WORDS[source.kind ?? 'literal'] ? 'Nothing yet' : readable(source.kind)) }),
+        } : id === REPLY ? { inThread: fromSlack(attributes), text: fromSlack(attributes) ? 'Under the message that asked' : attributes.slack_reply?.channel || 'Which channel?' }
+          : { slack: fromSlack(attributes), text: INPUT_WORDS[source.kind ?? 'literal']?.(source) || (INPUT_WORDS[source.kind ?? 'literal'] ? 'Nothing yet' : readable(source.kind)) }),
       },
     };
   });
   const edges: Edge[] = lines.map((l) => ({
     id: l.id, source: l.from, target: l.to, sourceHandle: l.branch !== undefined && branchesOf(steps.find((s) => s.id === l.from)).includes(l.branch) ? outlet(l.branch) : null, type: 'line', deletable: false, interactionWidth: 36, selected: picked === l.id,
-    data: { lit: !!over && 'to' in over && over.from === l.from && over.to === l.to, onCut: picked === l.id && partSteps(attributes, l.from, l.to) ? () => cut(l.from, l.to) : undefined },
+    data: { lit: !!over && 'to' in over && over.from === l.from && over.to === l.to, onCut: picked === l.id && (l.to === REPLY || partSteps(attributes, l.from, l.to)) ? () => cut(l.from, l.to) : undefined },
   }));
   const onNodesChange = (changes: NodeChange[]) => {
     const measured = changes.filter((c): c is NodeChange & { type: 'dimensions'; id: string; dimensions: { width: number; height: number } } => c.type === 'dimensions' && !!c.dimensions);
@@ -275,7 +300,7 @@ function Canvas({ attributes, onChange, onClose, action }: { attributes: Setting
   };
 
   const step = steps.find((s) => s.id === picked);
-  const problem = flowProblem(attributes);
+  const problem = flowProblem(attributes) ?? slackProblem(attributes);
   const lookups = [...lookupsIn(components), RUNS];
   const said = note ?? toolProblem;
 
@@ -296,9 +321,16 @@ function Canvas({ attributes, onChange, onClose, action }: { attributes: Setting
           <div className="mb-4 space-y-1.5">
             {Object.entries(STEP_KINDS).map(([op, k]) => <button key={op} type="button" title={k.help} {...button({ kind: 'step', op })} className={PIECE}>{k.label}</button>)}
           </div>
+          <h3 className={LIST}>Slack</h3>
+          <div className="mb-4 space-y-1.5">
+            {([...(fromSlack(attributes) ? [] : [{ kind: 'slack', way: 'in', name: 'Start from a Slack message' }]), ...(posted !== undefined ? [] : [{ kind: 'slack', way: 'out', name: fromSlack(attributes) ? 'Reply in Slack' : 'Post the answer in Slack' }])] as (Piece & { kind: 'slack' })[]).map((piece) => (
+              <button key={piece.way} type="button" {...button(piece)} className={`${PIECE} flex items-center gap-1.5 !border-emerald-300 bg-emerald-50 text-emerald-900`}><MessageSquare className="h-3.5 w-3.5 flex-shrink-0" aria-hidden />{piece.name}</button>
+            ))}
+            {fromSlack(attributes) && posted !== undefined && <p className="text-xs text-gray-500">It starts from Slack, and answers there.</p>}
+          </div>
           <h3 className={LIST}>Things a step can use</h3>
           <div className="space-y-1.5">
-            {[...lookups.map((lookup): Piece => ({ kind: 'lookup', lookup })), ...(registered?.servers ?? []).map((s): Piece => ({ kind: 'tool', name: s.name }))].map((piece) => (
+            {[...lookups.map((lookup): Piece => ({ kind: 'lookup', lookup })), ...(registered?.servers ?? []).filter((s) => !readsSlack(components, s.name)).map((s): Piece => ({ kind: 'tool', name: s.name }))].map((piece) => (
               <button key={`${piece.kind}:${pieceName(piece)}`} type="button" title="Drop it onto a step" {...button(piece)} className={`${PIECE} flex items-center gap-1.5 !border-violet-300 bg-violet-50 text-violet-900`}>
                 {busy === pieceName(piece) ? <Loader2 className="h-3.5 w-3.5 flex-shrink-0 animate-spin" /> : <Wrench className="h-3.5 w-3.5 flex-shrink-0" aria-hidden />}<span className="truncate">{pieceName(piece)}</span>
               </button>
@@ -313,6 +345,7 @@ function Canvas({ attributes, onChange, onClose, action }: { attributes: Setting
             onNodeClick={(e, n) => { setPicked(n.id); setWho((e.target as Element).closest('[data-canvas-way]')?.getAttribute('data-canvas-way') ?? undefined); }} onEdgeClick={(_, e) => setPicked(e.id)} onPaneClick={() => setPicked(null)}
             onConnect={(c) => {
               if (!c.source || !c.target) return;
+              if (c.target === REPLY) return c.source === INPUT ? setNote('A step has to answer first.') : change(replyWith(latest.current, c.source));
               const next = joinSteps(latest.current, c.source, c.target, c.sourceHandle?.startsWith(outlet('')) ? c.sourceHandle.slice(outlet('').length) : undefined);
               if (typeof next === 'string') setNote(next); else change(next);
             }}
@@ -337,6 +370,12 @@ function Canvas({ attributes, onChange, onClose, action }: { attributes: Setting
                 <span>Save its result in the project<span className="block text-xs text-gray-500">So you can see it on the map and use it elsewhere. At least one step has to.</span></span>
               </label>
               {steps.length > 1 && <button type="button" onClick={() => removeStep(step.id)} className="inline-flex items-center gap-1 text-xs text-red-600 hover:underline"><Trash2 className="h-3.5 w-3.5" /> Remove this step</button>}
+            </div>
+          ) : picked === REPLY && posted !== undefined ? (
+            <div className="space-y-3">
+              <b className="block text-sm font-semibold text-gray-900">{fromSlack(attributes) ? 'Reply in Slack' : 'Post in Slack'}</b>
+              <SlackReplyFields attributes={attributes} onChange={change} />
+              <button type="button" onClick={noReply} className="inline-flex items-center gap-1 text-xs text-red-600 hover:underline"><Trash2 className="h-3.5 w-3.5" /> Don't post it in Slack</button>
             </div>
           ) : (
             <>
@@ -364,10 +403,20 @@ const PIECE = 'block w-full cursor-grab touch-none rounded-md border border-gray
 const DOT: CSSProperties = { top: H / 2, width: 12, height: 12, background: '#fff', border: `2px solid ${VIOLET}` };
 const ring = (picked: boolean, lit: 'yes' | 'no' | false) => (lit === 'no' ? 'border-red-400 ring-2 ring-red-300' : lit ? 'border-violet-500 ring-2 ring-violet-400' : picked ? 'border-violet-500 ring-1 ring-violet-500' : 'border-gray-300');
 
-function InputBox({ data }: NodeProps<{ text: string; picked: boolean; lit: 'yes' | 'no' | false }>) {
+function ReplyBox({ data }: NodeProps<{ text: string; inThread: boolean; picked: boolean; lit: 'yes' | 'no' | false }>) {
   return (
-    <div data-canvas-step={INPUT} style={{ width: W, height: H }} className={`relative cursor-pointer rounded-lg border bg-gray-100 px-3 py-2 ${ring(data.picked, data.lit)}`}>
-      <span className="flex items-center gap-1.5 text-sm font-medium text-gray-900"><LogIn className="h-3.5 w-3.5 text-gray-500" aria-hidden /> What goes in</span>
+    <div style={{ width: W, height: H }} className={`relative cursor-pointer rounded-lg border bg-emerald-50 px-3 py-2 ${ring(data.picked, data.lit)}`}>
+      <Handle type="target" position={Position.Left} style={DOT} />
+      <span className="flex items-center gap-1.5 text-sm font-medium text-gray-900"><MessageSquare className="h-3.5 w-3.5 text-emerald-600" aria-hidden /> {data.inThread ? 'Reply in Slack' : 'Post in Slack'}</span>
+      <span className="mt-0.5 line-clamp-2 break-words text-xs leading-tight text-gray-500">{data.text}</span>
+    </div>
+  );
+}
+
+function InputBox({ data }: NodeProps<{ text: string; slack: boolean; picked: boolean; lit: 'yes' | 'no' | false }>) {
+  return (
+    <div data-canvas-step={INPUT} style={{ width: W, height: H }} className={`relative cursor-pointer rounded-lg border ${data.slack ? 'bg-emerald-50' : 'bg-gray-100'} px-3 py-2 ${ring(data.picked, data.lit)}`}>
+      <span className="flex items-center gap-1.5 text-sm font-medium text-gray-900">{data.slack ? <><MessageSquare className="h-3.5 w-3.5 text-emerald-600" aria-hidden /> A Slack message</> : <><LogIn className="h-3.5 w-3.5 text-gray-500" aria-hidden /> What goes in</>}</span>
       <span className="mt-0.5 line-clamp-2 break-words text-xs leading-tight text-gray-500">{data.text}</span>
       <Handle type="source" position={Position.Right} style={DOT} />
     </div>

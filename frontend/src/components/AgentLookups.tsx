@@ -6,6 +6,7 @@ import { libraryProblem, limitOf, lookupsIn, prefixOf, RUNS, saveTool, toolFor, 
 import { friendlyError } from '@/lib/friendlyError';
 import { useUpgradeLibrary } from '@/lib/libraryVersion';
 import type { ToolServer } from '@/services/api';
+import { readsSlack } from '@/lib/agentSlack';
 import { AddAgentTools, ServerToolList, useAgentTools } from './AgentTools';
 import { confirmDialog } from './Notifications';
 
@@ -73,7 +74,7 @@ export function AgentLookups({ attributes, onChange }: {
               <span className="text-xs text-gray-500">{{ graph: 'Knowledge graph', knowledge: 'Knowledge base', runs: 'What ran, what failed' }[l.kind]}</span>
             </label>
           ))}
-        {registered?.servers.map((s) => {
+        {registered?.servers.filter((s) => !readsSlack(project.components, s.name)).map((s) => {
           const prefix = prefixOf(project.components, { server_resource_key: s.name });
           const on = usesTool(attributes, s.name);
           return (

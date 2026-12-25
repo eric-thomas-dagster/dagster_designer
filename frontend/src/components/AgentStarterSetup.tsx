@@ -4,10 +4,12 @@ import { useProjectStore } from '@/hooks/useProject';
 import { ADDING_HINT, addStep } from '@/lib/addStep';
 import { flowProblem, stepsOf, toId } from '@/lib/agentFlow';
 import { libraryProblem, RUNS, saveTool, toolFor, toolSettings, usesTool } from '@/lib/agentLookups';
+import { slackProblem, usesSlack } from '@/lib/agentSlack';
 import { startFrom, type AgentStarter } from '@/lib/agentStarters';
 import { freeName, takenNames } from '@/lib/documentSources';
 import { friendlyError } from '@/lib/friendlyError';
 import { AgentFlowEditor } from './AgentFlowEditor';
+import { useSaveSlackAgent, useSlackConnection } from './AgentSlack';
 import { firstModel } from './KnowledgeFields';
 import { notify } from './Notifications';
 
@@ -20,9 +22,12 @@ export function AgentStarterSetup({ starter, onBack, onDone, onCanvas = false }:
     currentProject?.components.forEach((c) => { if (c.attributes?.asset_name_prefix) names.add(String(c.attributes.asset_name_prefix)); });
     return names;
   }, [currentProject]);
+  const slack = useSlackConnection();
+  const saveSlackAgent = useSaveSlackAgent();
   const [name, setName] = useState(() => freeName(starter.name, taken));
   const [settings, setSettings] = useState<Record<string, any>>(() => {
     const start = startFrom(starter, firstModel(components));
+    if (start.source?.kind === 'slack') start.source = { ...start.source, connection: slack };
     if (!starter.runs) return start;
     const runs = { server_resource_key: toolSettings(components, RUNS).mcp_server_resource_key };
     return { ...start, steps: stepsOf(start).map((s) => (s.op === 'tool_use_loop' ? { ...s, mcp_servers: [runs] } : s)) };
@@ -31,7 +36,7 @@ export function AgentStarterSetup({ starter, onBack, onDone, onCanvas = false }:
 
   const id = toId(name);
   const outputs = stepsOf(settings).map((s) => `${id}_${s.id}`);
-  const problem = !id ? 'Give it a name.' : !saving && (taken.has(id) || outputs.some((o) => taken.has(o))) ? 'Something in this project has this name already.' : flowProblem(settings);
+  const problem = !id ? 'Give it a name.' : !saving && (taken.has(id) || outputs.some((o) => taken.has(o))) ? 'Something in this project has this name already.' : flowProblem(settings) ?? slackProblem(settings);
 
   const add = async () => {
     if (!currentProject || problem || saving) return;
@@ -44,11 +49,14 @@ export function AgentStarterSetup({ starter, onBack, onDone, onCanvas = false }:
         if (old) throw new Error(old.message);
         await saveTool(currentProject.id, components, RUNS);
       }
-      const saved = await addStep(currentProject.id, 'agentic_pipeline', { name: id, asset_name_prefix: id, ...settings });
+      const { slack_reply: _none, ...plain } = settings;
+      const saved = usesSlack(settings) ? await saveSlackAgent(id, { asset_name_prefix: id, ...settings })
+        : await addStep(currentProject.id, 'agentic_pipeline', { name: id, asset_name_prefix: id, ...plain });
+      if (!saved) return;
       if (!saved.assets_regenerated) throw new Error(saved.regenerate_error || "Dagster couldn't load it.");
       await loadProject(currentProject.id);
       if (saved.dependency_warning) notify.problem(saved.dependency_warning, { title: 'Added, but not ready to run' });
-      else notify.success(`Added "${id}". Run it to see what it says.`);
+      else notify.success(settings.source?.kind === 'slack' ? `Added "${id}". While Dagster is running, it answers in Slack within a minute.` : `Added "${id}". Run it to see what it says.`);
       onDone();
     } catch (e: any) {
       const f = friendlyError(e?.message ?? String(e));

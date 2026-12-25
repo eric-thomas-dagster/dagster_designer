@@ -302,6 +302,24 @@ def test_a_setting_says_which_connections_it_takes(connected):
     assert by_name["resource_key"]["connects_through"] == ["slack_resource"] and "connects_through" not in by_name["asset_name"]
 
 
+def test_the_kinds_of_step_in_a_component_are_described_one_at_a_time(monkeypatch):
+    kinds = [{"required": ["id", "op", "model", "api_key_env_var", "labels"], "properties": {"op": {"const": "classify"}, "labels": {"description": "long " * 500}}},
+             {"required": ["id", "op"], "properties": {"op": {"const": "plan"}}}]
+
+    async def component(_id):
+        return {"name": "Agent", "agent_hints": {"when_to_use": "often", "steps_schemas": {"oneOf": kinds}}}, {"attributes": {"steps": {"type": "array"}}}
+
+    async def catalog():
+        return {}
+    monkeypatch.setattr(mcp_tools, "_component", component)
+    monkeypatch.setattr(mcp_tools, "_catalog", catalog)
+    notes = asyncio.run(mcp_tools.get_component("agent"))["notes"]
+    assert notes["kinds_of_step"] == {"classify": "needs model, labels", "plan": ""} and notes["when_to_use"] == "often" and "long" not in str(notes)
+    assert asyncio.run(mcp_tools.get_component("agent", kind="classify"))["settings"] == kinds[0]
+    with pytest.raises(mcp_tools.ToolError, match="It has classify, plan"):
+        asyncio.run(mcp_tools.get_component("agent", kind="nope"))
+
+
 def test_a_step_can_only_use_a_connection_that_fits(connected):
     with pytest.raises(mcp_tools.ToolError, match="'knowledge_search', which is a KnowledgeSearchServer. It takes: SlackResource"):
         _add(("slack_post", "post", {"resource_key": "knowledge_search"}))

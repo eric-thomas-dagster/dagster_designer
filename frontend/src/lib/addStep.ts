@@ -22,10 +22,11 @@ async function post(url: string, send: () => Promise<Response>): Promise<any> {
   return body;
 }
 
-export async function addStep(projectId: string, componentId: string, config: Record<string, any>, isEditing = false): Promise<SavedStep> {
+/** `refresh: false` only writes it, for steps that are saved together: the last one loads the project, which checks them all. */
+export async function addStep(projectId: string, componentId: string, config: Record<string, any>, isEditing = false, { refresh = true } = {}): Promise<SavedStep> {
   const init = (body: object): RequestInit => ({
     method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ project_id: projectId, ...body }),
   });
   if (!isEditing) await post('install', () => installViaCli(componentId, init({ config: {}, template_only: true })));
-  return post('configure', () => fetch(`${API_BASE}/templates/configure/${componentId}`, init({ config })));
+  return post('configure', () => fetch(`${API_BASE}/templates/configure/${componentId}`, init({ config, ...(refresh ? {} : { refresh }) })));
 }

@@ -37,7 +37,7 @@ export function AgentsPage({ onEdit, onShowOnMap }: { onEdit: (component: Compon
                       <button type="button" onClick={onShowOnMap} className="inline-flex items-center gap-1.5 rounded-md border border-gray-300 px-2.5 py-1 text-xs text-gray-700 hover:bg-gray-50"><Workflow className="h-3.5 w-3.5" /> Show on the map</button>
                       <button type="button" onClick={() => onEdit(agent)} aria-label={`Edit ${name}`} className="inline-flex items-center gap-1.5 rounded-md border border-gray-300 px-2.5 py-1 text-xs text-gray-700 hover:bg-gray-50"><Pencil className="h-3.5 w-3.5" /> Edit</button>
                     </div>
-                    <FlowPicture steps={stepsOf(agent.attributes ?? {})} open={null} onOpen={() => onEdit(agent)} />
+                    <FlowPicture attributes={agent.attributes ?? {}} open={null} onOpen={() => onEdit(agent)} />
                   </li>
                 );
               })}

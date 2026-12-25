@@ -2397,6 +2397,15 @@ async def delete_component_instance(project_id: str, component_id: str, cascade:
         # nodes get rebuilt from introspection below, but `components` is
         # a top-level JSON list that isn't touched by introspection, so
         # stale entries accumulate here otherwise.
+        deleted = next((c for c in (project.components or []) if c.id == component_id), None)
+        if deleted:
+            from ..services.agent_slack import pieces_of
+            with_it = pieces_of(project.components, deleted)
+            for piece in with_it:
+                piece_dir = await asyncio.to_thread(find_defs_dir, project_dir, piece)
+                if piece_dir:
+                    shutil.rmtree(piece_dir)
+            project.components = [c for c in project.components if c.id not in with_it]
         project.components = [c for c in (project.components or []) if c.id != component_id]
         if cascade_summary:
             gone = set(cascade_summary["removed"])

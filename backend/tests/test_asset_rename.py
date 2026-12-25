@@ -67,7 +67,7 @@ def test_configure_rename_moves_the_instance_and_updates_downstream(monkeypatch,
     monkeypatch.setattr(AssetIntrospectionService, "clear_cache", lambda self, pid: None)
 
     def configure(**cfg):
-        req = SimpleNamespace(project_id="p", config=cfg)
+        req = SimpleNamespace(project_id="p", config=cfg, refresh=True)
         return asyncio.run(T.configure_component("widget", req))
 
     # a failing rename is undone completely
