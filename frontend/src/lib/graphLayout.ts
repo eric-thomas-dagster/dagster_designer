@@ -55,11 +55,11 @@ function heightsBetween(x0: number, y0: number, x1: number, y1: number, left: nu
 
 /**
  * A connection that skips a column (a -> c beside a -> b -> c) is drawn as one curve straight across that column, and
- * dagre happily leaves b sitting on it, so the line runs across b's header. Move any box in such a line's path down
- * until it clears the line, together with the boxes below it in its column so nothing ends up overlapping.
+ * dagre happily leaves b sitting on it, so the line runs across b's header. Move a box in such a line's path above or
+ * below it, together with the boxes on that side in its column so nothing ends up overlapping.
  *
- * Moving a box makes its own lines steeper, which can put more boxes in the way. So nothing moves past `STRETCH` times
- * the height it had: a line behind a box is better than boxes nobody can find.
+ * Moving a box makes its own lines steeper and can put it, or others, in the way of the next line. So a move only
+ * stays when the picture as a whole gets better: a line behind a box is better than boxes far apart.
  */
 function clearSkippingLines(
   pos: Map<string, { x: number; y: number }>,
@@ -67,36 +67,51 @@ function clearSkippingLines(
   edges: LayoutEdge[],
 ): void {
   const MARGIN = 36;
-  const STRETCH = 1.6;
+  const COVERED = 600; // One box on a line is as bad as this many pixels of climbing.
   const dims = new Map(items.map((i) => [i.id, i]));
-  const bottom = () => Math.max(...items.map((i) => pos.get(i.id)!.y + i.height));
-  const top = Math.min(...items.map((i) => pos.get(i.id)!.y));
-  const limit = top + Math.max((bottom() - top) * STRETCH, bottom() - top + 240);
-  for (let pass = 0; pass < 3; pass++) {
-    let moved = false;
-    for (const e of edges) {
-      const s = pos.get(e.source), t = pos.get(e.target);
-      const sd = dims.get(e.source), td = dims.get(e.target);
-      if (!s || !t || !sd || !td) continue;
-      const x0 = s.x + sd.width, x1 = t.x;
-      if (x1 <= x0) continue;
-      for (const i of items) {
-        if (i.id === e.source || i.id === e.target) continue;
-        const p = pos.get(i.id)!;
-        // Only boxes in a column strictly between the two ends. A wider box in the source's own column pokes past
-        // the source's right edge, but the line doesn't cross it.
-        if (p.x <= s.x || p.x >= t.x || p.x + i.width <= x0 || p.x >= x1) continue;
-        const line = heightsBetween(x0, s.y + sd.height / 2, x1, t.y + td.height / 2, p.x, p.x + i.width);
-        const lo = line[0] - MARGIN, hi = line[1] + MARGIN;
-        if (p.y + i.height <= lo || p.y >= hi) continue;
-        const dy = hi - p.y;
-        const down = items.filter((j) => j.id !== e.source && j.id !== e.target && pos.get(j.id)!.x === p.x && pos.get(j.id)!.y >= p.y);
-        if (down.some((j) => pos.get(j.id)!.y + dy + j.height > limit)) continue;
-        for (const j of down) pos.set(j.id, { x: p.x, y: pos.get(j.id)!.y + dy });
-        moved = true;
+  const lines = edges.filter((e) => pos.has(e.source) && pos.has(e.target) && pos.get(e.target)!.x > pos.get(e.source)!.x + dims.get(e.source)!.width);
+  const ends = (e: LayoutEdge) => {
+    const [s, t, sd, td] = [pos.get(e.source)!, pos.get(e.target)!, dims.get(e.source)!, dims.get(e.target)!];
+    return { left: s.x, x0: s.x + sd.width, y0: s.y + sd.height / 2, x1: t.x, y1: t.y + td.height / 2 };
+  };
+  // Only boxes in a column strictly between the two ends. A wider box in the source's own column pokes past the
+  // source's right edge, but the line doesn't cross it. (Moves are up and down, so this never changes.)
+  const between = new Map(lines.map((e) => {
+    const { left, x0, x1 } = ends(e);
+    return [e, items.filter((i) => { const { x } = pos.get(i.id)!; return i.id !== e.source && i.id !== e.target && x > left && x < x1 && x + i.width > x0; })];
+  }));
+  const onLine = (e: LayoutEdge, i: { id: string; width: number; height: number }): [number, number] | null => {
+    const [{ x0, y0, x1, y1 }, p] = [ends(e), pos.get(i.id)!];
+    const [lo, hi] = heightsBetween(x0, y0, x1, y1, p.x, p.x + i.width);
+    return p.y + i.height > lo - MARGIN && p.y < hi + MARGIN ? [lo - MARGIN, hi + MARGIN] : null;
+  };
+  const cost = () => lines.reduce((sum, e) => {
+    const { y0, y1 } = ends(e);
+    return sum + Math.abs(y1 - y0) + COVERED * between.get(e)!.filter((i) => onLine(e, i)).length;
+  }, 0);
+
+  let tries = Math.max(20, Math.min(400, Math.floor(400_000 / Math.max(1, lines.length * items.length))));
+  let now = cost();
+  for (let better = true; better && tries > 0;) {
+    better = false;
+    for (const e of lines) for (const i of between.get(e)!) {
+      const hit = onLine(e, i);
+      if (!hit || tries <= 0) continue;
+      const p = pos.get(i.id)!;
+      const before = new Map(pos);
+      let best: Map<string, { x: number; y: number }> | null = null;
+      for (const dy of [hit[1] - p.y, hit[0] - p.y - i.height]) {
+        for (const j of items) {
+          const q = before.get(j.id)!;
+          if (q.x === p.x && (dy > 0 ? q.y >= p.y : q.y <= p.y)) pos.set(j.id, { x: q.x, y: q.y + dy });
+        }
+        const then = cost();
+        tries--;
+        if (then < now) { now = then; best = new Map(pos); }
+        for (const [id, at] of before) pos.set(id, at);
       }
+      if (best) { for (const [id, at] of best) pos.set(id, at); better = true; }
     }
-    if (!moved) break;
   }
 }
 
