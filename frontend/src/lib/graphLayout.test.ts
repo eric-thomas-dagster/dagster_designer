@@ -137,3 +137,23 @@ describe('boxes in the same column', () => {
     }
   });
 });
+
+describe('many connections that skip columns', () => {
+  // An agent that Claude built: 11 boxes, most of them read by two or three later ones.
+  const edges = [
+    'in>profile', 'in>category', 'in>escalation', 'category>broken', 'category>refund', 'category>question', 'profile>reply', 'category>reply', 'broken>reply', 'refund>reply', 'question>reply',
+    'reply>reviewed', 'escalation>heads_up', 'profile>heads_up', 'category>heads_up', 'reviewed>heads_up', 'profile>decision', 'category>decision', 'escalation>decision', 'broken>decision', 'refund>decision', 'question>decision',
+  ].map((e) => ({ source: e.split('>')[0], target: e.split('>')[1] }));
+  const tall: Record<string, number> = { category: 218, escalation: 170, broken: 314 };
+  const nodes = [...new Set(edges.flatMap((e) => [e.source, e.target]))].map((id) => ({ id, width: 190, height: tall[id] ?? 74, group: 'agent' }));
+
+  it('never pull the boxes far apart', () => {
+    const at = layoutLeftToRight(nodes, edges, undefined, 56);
+    const height = Math.max(...nodes.map((n) => at.get(n.id)!.y + n.height)) - Math.min(...nodes.map((n) => at.get(n.id)!.y));
+    expect(height).toBeLessThan(2 * nodes.reduce((sum, n) => sum + n.height, 0));
+    for (const a of nodes) for (const b of nodes) {
+      const [p, q] = [at.get(a.id)!, at.get(b.id)!];
+      if (a.id < b.id && p.x === q.x) expect(p.y + a.height <= q.y || q.y + b.height <= p.y, `${a.id} covers ${b.id}`).toBe(true);
+    }
+  });
+});
