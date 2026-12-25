@@ -1263,6 +1263,7 @@ async def preview_asset_data(
         env["PYTHONPATH"] = f"{project_src_dir}{os.pathsep}{env['PYTHONPATH']}"
     else:
         env["PYTHONPATH"] = str(project_src_dir)
+    env["DESIGNER_SAVED_RESULTS"] = str(project_dir.absolute() / ".designer_dagster_home" / "storage")
 
     # Get the project's Python executable
     project_python = project_service._get_project_python_path(project)

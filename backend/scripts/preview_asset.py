@@ -4,6 +4,8 @@ Runs in the project's Python environment to access custom components.
 """
 import sys
 import json
+import os
+import pickle
 import time
 import traceback
 import warnings
@@ -627,6 +629,47 @@ def _add_declared_inputs(asset_def, executed_results, kwargs):
         pass
 
 
+class NeedsRun(Exception):
+    """An AI step nobody has run yet: its answer costs money and time, so a preview never asks for one."""
+
+
+def is_ai_step(asset_def, key) -> bool:
+    tags = (getattr(asset_def, "tags_by_key", None) or {}).get(key) or {}
+    return any(f"dagster/kind/{kind}" in tags for kind in ("llm", "agent", "ai"))
+
+
+def saved_result(key):
+    """What the step's last run saved in the project's own storage."""
+    folder = os.environ.get("DESIGNER_SAVED_RESULTS")
+    at = Path(folder, *key.path) if folder else None
+    if at and at.is_dir():  # one file per partition: the newest
+        at = max((f for f in at.rglob("*") if f.is_file()), key=lambda f: f.stat().st_mtime, default=None)
+    if not at or not at.is_file():
+        raise NeedsRun(f"Run {key.to_user_string()} to see its answer. It asks an AI model, so it only runs when you say so.")
+    with at.open("rb") as f:
+        return pickle.load(f)
+
+
+def as_table(value, limit: int) -> dict:
+    """An AI step's answer as rows: a table stays one, a written answer is one row with its text."""
+    if hasattr(value, "to_json") and hasattr(value, "columns"):
+        dtypes, total = {str(c): str(t) for c, t in value.dtypes.items()}, len(value)
+        rows = json.loads(value.head(limit).to_json(orient="records", date_format="iso"))
+    else:
+        found = value.get("text") if isinstance(value, dict) and value.get("text") else value
+        if isinstance(found, str) and found.lstrip()[:1] in ("{", "["):
+            try:
+                found = json.loads(found)
+            except ValueError:
+                pass
+        rows = [r if isinstance(r, dict) else {"answer": r} for r in (found if isinstance(found, list) else [found])]
+        total, dtypes = len(rows), {str(c): "str" for r in rows for c in r}
+        rows = rows[:limit]
+    columns = list(dtypes)
+    return {"success": True, "data": rows, "columns": columns, "dtypes": dtypes, "row_count": total, "column_count": len(columns),
+            "shape": [total, len(columns)], "sample_limit": limit if len(rows) < total else None}
+
+
 def execute_asset_dependencies(defs, asset_key: str, executed_results: dict, visiting: set | None = None):
     """
     Recursively execute upstream dependencies of an asset AND the asset itself.
@@ -662,6 +705,12 @@ def execute_asset_dependencies(defs, asset_key: str, executed_results: dict, vis
             break
 
     if not target_asset_def:
+        visiting.discard(asset_key)
+        return executed_results
+
+    this_key = next(k for k in target_asset_def.keys if asset_key in (k.to_user_string(), k.to_user_string().replace('/', '_')))
+    if is_ai_step(target_asset_def, this_key):
+        executed_results[asset_key] = saved_result(this_key)
         visiting.discard(asset_key)
         return executed_results
 
@@ -874,6 +923,10 @@ def main():
                 "error": f"Asset '{asset_key}' not found"
             }))
             sys.exit(1)
+
+        if is_ai_step(asset_def, found_asset):
+            print(json.dumps(as_table(saved_result(found_asset), sample_limit), default=str))
+            sys.exit(0)
 
         # If the target lives inside a multi-key AssetsDefinition (e.g. dbt
         # assets, factory-generated groups), we can't reconstruct a compute
@@ -1299,6 +1352,9 @@ def main():
                 "error": "Asset definition has no executable function"
             }))
 
+    except NeedsRun as e:
+        print(json.dumps({"success": False, "error": str(e)}))
+        sys.exit(1)
     except Exception as e:
         print(json.dumps({
             "success": False,

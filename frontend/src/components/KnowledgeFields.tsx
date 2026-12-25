@@ -42,10 +42,17 @@ export interface ModelChoice { connection: string; provider: string; model: stri
 const withProvider = (provider: string, connection = ''): ModelChoice => ({ connection, provider, ...pick(provider) });
 const pick = (provider: string) => ({ model: ANSWER_PROVIDERS[provider].model, apiKeyEnvVar: ANSWER_PROVIDERS[provider].apiKeyEnvVar });
 
+/** Whose models a connection opens. One that takes any provider still has a key of one of them: ANTHROPIC_API_KEY is Claude's. */
+export function providerOf(components: Parameters<typeof choicesIn>[0], c: Choice | undefined): string | undefined {
+  if (!c || c.provider) return c?.provider;
+  const key = String(components.find((x) => x.attributes?.resource_key === c.key)?.attributes?.api_key_env_var ?? '');
+  return Object.keys(ANSWER_PROVIDERS).find((p) => ANSWER_PROVIDERS[p].apiKeyEnvVar === key);
+}
+
 /** The project's AI connection when it has one, so nothing needs filling in. */
 export function firstModel(components: Parameters<typeof choicesIn>[0]): ModelChoice {
   const c = defaultChoice(choicesIn(components, AI_MODELS));
-  return withProvider(c?.provider || 'openai', c?.key);
+  return withProvider(providerOf(components, c) || 'openai', c?.key);
 }
 
 export const modelIsReady = (m: ModelChoice) => !!m.model.trim() && (!!m.connection || !!m.apiKeyEnvVar.trim());
@@ -56,8 +63,9 @@ export function ModelFields({ value, onChange }: { value: ModelChoice; onChange:
   const choices = useMemo(() => choicesIn(components || [], AI_MODELS), [components]);
   const chosen = choices.find((c) => c.key === value.connection);
   const pickConnection = (key: string) => {
-    const c = choicesIn(useProjectStore.getState().currentProject?.components || [], AI_MODELS).find((x) => x.key === key);
-    onChange(!c?.provider || c.provider === value.provider ? { ...value, connection: key } : withProvider(c.provider, key));
+    const now = useProjectStore.getState().currentProject?.components || [];
+    const provider = providerOf(now, choicesIn(now, AI_MODELS).find((x) => x.key === key));
+    onChange(!provider || provider === value.provider ? { ...value, connection: key } : withProvider(provider, key));
   };
   return (
     <div className="space-y-3">
