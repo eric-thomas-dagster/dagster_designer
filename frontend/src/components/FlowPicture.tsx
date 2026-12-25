@@ -60,7 +60,7 @@ export function FlowPicture({ steps, open, onOpen }: { steps: Step[]; open: numb
             className="absolute flex items-center gap-1 rounded-full bg-violet-50 px-1.5 text-[11px] text-violet-800"><Wrench className="h-3 w-3 flex-shrink-0" aria-hidden /><span className="truncate">{name}</span></span>
         )))}
       </div>
-      {anyCalls && <p className="mt-2 text-[11px] text-gray-500">Dotted: used when it needs to. These don't show up as lines on the map, because nothing flows from them.</p>}
+      {anyCalls && <p className="mt-2 text-[11px] text-gray-500">Dotted: it can use this when it needs to.</p>}
     </div>
   );
 }
