@@ -89,16 +89,17 @@ export function readsFrom(s: Step): string[] {
 
 const freeId = (base: string, taken: string[]) => { let id = base; for (let i = 2; taken.includes(id); i++) id = `${base}_${i}`; return id; };
 
-/** A new step at the end, reading the step before it, on the model the others use. */
-export function addFlowStep(a: Settings, op: string): Settings {
+/** A new step, at the end unless `at` says where, reading the step before it, on the model the others use. */
+export function addFlowStep(a: Settings, op: string, at = stepsOf(a).length): Settings {
   const steps = stepsOf(a);
+  const earlier = steps.slice(0, at);
   const id = freeId(STEP_KINDS[op].id, [...steps.map((s) => s.id), INPUT]);
-  const before = steps[steps.length - 1]?.id ?? INPUT;
+  const before = earlier[earlier.length - 1]?.id ?? INPUT;
   const use = steps.length ? modelOf(a) : null;
   const llm = { model: use?.model ?? '', ...(use && !use.connection && use.apiKeyEnvVar ? { api_key_env_var: use.apiKeyEnvVar } : {}) };
   const step: Step = {
     id, op, description: STEP_KINDS[op].help,
-    ...(op === 'synthesize' ? { sources: steps.length ? steps.slice(-2).map((s) => s.id) : [INPUT] } : { source: before }),
+    ...(op === 'synthesize' ? { sources: earlier.length ? earlier.slice(-2).map((s) => s.id) : [INPUT] } : { source: before }),
     ...({
       llm_call: { ...llm, system_prompt: '' },
       synthesize: { ...llm, system_prompt: '' },
@@ -114,23 +115,30 @@ export function addFlowStep(a: Settings, op: string): Settings {
       },
     } as Record<string, Settings>)[op],
   };
-  return { ...a, steps: [...steps, step], outputs: { ...a.outputs, assets: [...(a.outputs?.assets ?? []), id] } };
+  // The step that comes next reads this one, if it read the one before.
+  const later = steps.slice(at).map((s, i) => (i === 0 && readsFrom(s).includes(before) ? pointed(explicit(s), before, [id], true) : s));
+  return { ...a, steps: [...earlier, step, ...later], outputs: { ...a.outputs, assets: [...(a.outputs?.assets ?? []), id] } };
 }
 
-/** Points everything that read `from` at `to`, in the steps and in what the agent saves. */
-function repoint(a: Settings, from: string, to: string[]): Settings {
+/** With what it reads written down, for a step that reads what goes in by saying nothing. */
+const explicit = (s: Step): Step => (typeof s.source === 'string' || Array.isArray(s.sources) || s.inputs ? s : { ...s, source: INPUT });
+
+/** One step, reading `to` where it read `from`. `data`: only what it works on, not what it is checked against. */
+function pointed(s: Step, from: string, to: string[], data = false): Step {
   const one = (id: unknown) => (id === from ? to[0] : id);
   const many = (ids: unknown[]) => [...new Set(ids.flatMap((id) => (id === from ? to : [id])))];
-  const steps = stepsOf(a).map((s) => ({
+  return {
     ...s,
     ...(s.source !== undefined ? { source: one(s.source) } : {}),
     ...(Array.isArray(s.sources) ? { sources: many(s.sources) } : {}),
-    ...(s.evidence_source !== undefined ? { evidence_source: Array.isArray(s.evidence_source) ? many(s.evidence_source) : one(s.evidence_source) } : {}),
-    ...(s.when?.source ? { when: { ...s.when, source: one(s.when.source) } } : {}),
     ...(s.inputs ? { inputs: Object.fromEntries(Object.entries(s.inputs as Settings).map(([k, p]) => [k, p?.from === from ? { ...p, from: to[0] } : p])) } : {}),
-  }));
-  return { ...a, steps };
+    ...(!data && s.evidence_source !== undefined ? { evidence_source: Array.isArray(s.evidence_source) ? many(s.evidence_source) : one(s.evidence_source) } : {}),
+    ...(!data && s.when?.source ? { when: { ...s.when, source: one(s.when.source) } } : {}),
+  };
 }
+
+/** Points everything that read `from` at `to`, in the steps. */
+const repoint = (a: Settings, from: string, to: string[]): Settings => ({ ...a, steps: stepsOf(a).map((s) => pointed(s, from, to)) });
 const sinks = (a: Settings, change: (list: Settings[]) => Settings[]): Settings =>
   Object.fromEntries(['text_sinks', 'json_sinks'].filter((k) => Array.isArray(a.outputs?.[k])).map((k) => [k, change(a.outputs[k])]));
 
@@ -158,6 +166,51 @@ export function removeFlowStep(a: Settings, id: string): Settings {
     // Something has to come out of it, or it can't load.
     outputs: { ...a.outputs, assets: shown.length ? shown : steps.slice(-1).map((s) => s.id), ...sinks(a, (list) => list.filter((k) => k.from !== id)) },
   };
+}
+
+const refsOf = (s: Step): string[] => [...readsFrom(s), ...(s.when?.source ? [s.when.source] : []), ...[s.evidence_source ?? []].flat()];
+const readsOnlyEarlier = (steps: Step[]) => steps.every((s, i) => refsOf(s).every((id) => !steps.slice(i).some((x) => x.id === id)));
+
+/**
+ * The step in another place in the order. When everything can still read what it read, only the order changes. Otherwise the step
+ * is taken out, which closes the gap, and put in again: it reads the step before it, and the next one reads it instead of that.
+ */
+export function moveFlowStep(a: Settings, from: number, to: number): Settings {
+  const steps = stepsOf(a);
+  const moved = steps[from];
+  if (!moved || !steps[to] || from === to) return a;
+  const without = (list: Step[]) => list.filter((s) => s.id !== moved.id);
+  const placed = [...without(steps).slice(0, to), moved, ...without(steps).slice(to)];
+  if (readsOnlyEarlier(placed)) return { ...a, steps: placed };
+
+  const rest = without(stepsOf(repoint(a, moved.id, readsFrom(moved))));
+  const [earlier, later] = [rest.slice(0, to), rest.slice(to)];
+  const before = earlier[to - 1];
+  const beforeId = before?.id ?? INPUT;
+  const gone = refsOf(moved).filter((id) => later.some((s) => s.id === id));
+  let step = gone.reduce((s, id) => pointed(s, id, [beforeId]), explicit(moved));
+  if (typeof step.source === 'string') step = { ...step, source: beforeId };
+  if (Array.isArray(step.sources)) {
+    // What the step before it already took in reaches this one through that step.
+    const through = before ? readsFrom(before) : [];
+    step = { ...step, sources: [...new Set([...step.sources.filter((id: string) => !through.includes(id)), beforeId])] };
+  }
+  const next = later.map((s, i) => (i === 0 && readsFrom(s).includes(beforeId) ? pointed(explicit(s), beforeId, [moved.id], true) : s));
+  return { ...a, steps: [...earlier, step, ...next] };
+}
+
+/** Where each step goes in a left-to-right picture: a column after everything it reads. */
+export function flowPicture(steps: Step[]): { id: string; column: number; row: number; reads: string[] }[] {
+  const column: Record<string, number> = { [INPUT]: 0 };
+  const used: number[] = [1];
+  return steps.map((s) => {
+    const reads = readsFrom(s).filter((id) => id in column);
+    const c = 1 + Math.max(0, ...reads.map((id) => column[id]));
+    column[s.id] = c;
+    const row = used[c] ?? 0;
+    used[c] = row + 1;
+    return { id: s.id, column: c, row, reads };
+  });
 }
 
 export const changeFlowStep = (a: Settings, id: string, change: Settings): Settings =>
@@ -212,6 +265,8 @@ export function flowProblem(a: Settings): string | null {
       if (names.length < 2) return `Add at least two specialists to "${name}".`;
       if (names.some((n: string) => !n) || new Set(names).size < names.length) return `Give each specialist in "${name}" its own name.`;
     }
+    const told = step.op === 'critique_loop' ? step.drafter?.system_prompt : ['llm_call', 'synthesize', 'map'].includes(step.op) ? step.system_prompt || step.prompt_template : 'nothing to say';
+    if (!String(told ?? '').trim()) return `Say what "${name}" should do, in its instructions.`;
     if (step.op === 'synthesize' && !step.inputs && !(step.sources ?? []).length) return `Tick what "${name}" should combine.`;
   }
   const models = modelsIn(a);

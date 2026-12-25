@@ -1,11 +1,12 @@
-import { useMemo, useRef, useState, type ReactNode } from 'react';
-import { ArrowDown, ChevronDown, ChevronRight, Plus, Trash2, X } from 'lucide-react';
+import { useMemo, useRef, useState, type PointerEvent, type ReactNode } from 'react';
+import { ArrowDown, ArrowUp, ChevronDown, ChevronRight, Plus, Trash2, X } from 'lucide-react';
 import { useProjectStore } from '@/hooks/useProject';
 import {
-  addFlowStep, changeFlowStep, DETAIL_TYPES, detailsOf, INPUT, modelOf, modelsIn, readable, readsFrom, removeFlowStep, renameFlowStep,
+  addFlowStep, changeFlowStep, DETAIL_TYPES, detailsOf, INPUT, modelOf, modelsIn, moveFlowStep, readable, readsFrom, removeFlowStep, renameFlowStep,
   STEP_KINDS, stepLabel, stepsOf, toId, withDetails, withModel, type Step,
 } from '@/lib/agentFlow';
 import { AgentLookups } from './AgentLookups';
+import { FlowPicture } from './FlowPicture';
 import { ModelFields } from './KnowledgeFields';
 import { LocalFileNotice, PathBrowseButton } from './PathField';
 
@@ -14,6 +15,9 @@ const INPUT_CLASS = 'w-full px-2 py-1.5 text-sm font-normal border border-gray-3
 const HEADING = 'text-xs font-semibold text-gray-700';
 const LINK = 'inline-flex items-center gap-1 text-xs text-primary hover:underline';
 
+const MOVE = 'rounded p-1 text-gray-400 hover:bg-gray-200 hover:text-gray-700 disabled:opacity-30 disabled:hover:bg-transparent';
+const listOf = (names: string[]) => (names.length < 2 ? names.join('') : `${names.slice(0, -1).join(', ')} and ${names[names.length - 1]}`);
+
 const INPUT_KINDS: Record<string, string> = {
   literal: 'Text I type here', upstream_asset: 'A step in this project', file: 'A file', url: 'A web page',
 };
@@ -21,28 +25,75 @@ const INPUT_KINDS: Record<string, string> = {
 /** An agent as a list of steps: what goes in, what each step does with it, and which model does the work. */
 export function AgentFlowEditor({ attributes, onChange }: { attributes: Settings; onChange: (next: Settings) => void }) {
   const [open, setOpen] = useState<number | null>(null);
-  const [adding, setAdding] = useState(false);
+  const [adding, setAdding] = useState<number | null>(null);
+  const [dragged, setDragged] = useState<number | null>(null);
+  const [over, setOver] = useState<number | null>(null);
+  const justDragged = useRef(false);
   const steps = stepsOf(attributes);
-  const add = (op: string) => { onChange(addFlowStep(attributes, op)); setAdding(false); setOpen(steps.length); };
+  const add = (op: string, at: number) => { onChange(addFlowStep(attributes, op, at)); setAdding(null); setOpen(at); };
+  const move = (from: number, to: number) => {
+    if (from === to) return;
+    onChange(moveFlowStep(attributes, from, to));
+    setAdding(null);
+    setOpen((o) => (o === null ? null : o === from ? to : from < o && o <= to ? o - 1 : to <= o && o < from ? o + 1 : o));
+  };
+
+  // Followed by hand: the desktop app takes the browser's own dragging for files dropped on it.
+  const startDrag = (down: PointerEvent, from: number) => {
+    justDragged.current = false;
+    if (steps.length < 2 || down.button !== 0 || down.pointerType === 'touch') return;
+    let to: number | null = null;
+    const follow = (e: globalThis.PointerEvent) => {
+      if (!justDragged.current && Math.abs(e.clientY - down.clientY) < 6) return;
+      justDragged.current = true;
+      e.preventDefault();
+      const row = document.elementFromPoint(e.clientX, e.clientY)?.closest('[data-flow-step]');
+      to = row ? Number(row.getAttribute('data-flow-step')) : null;
+      setDragged(from);
+      setOver(to);
+    };
+    const end = (e: globalThis.PointerEvent) => {
+      for (const [name, fn] of [['pointermove', follow], ['pointerup', end], ['pointercancel', end]] as const) window.removeEventListener(name, fn);
+      setDragged(null);
+      setOver(null);
+      if (e.type === 'pointerup' && to !== null) move(from, to);
+    };
+    for (const [name, fn] of [['pointermove', follow], ['pointerup', end], ['pointercancel', end]] as const) window.addEventListener(name, fn);
+  };
 
   return (
-    <div className="space-y-4">
+    <div className={`space-y-4 ${dragged !== null ? 'cursor-grabbing select-none' : ''}`}>
       <FlowInput attributes={attributes} onChange={onChange} />
       <section aria-label="Steps">
         <h4 className={`${HEADING} mb-1.5`}>What it does</h4>
-        <ol className="space-y-1">
+        {steps.length > 1 && <FlowPicture steps={steps} open={open} onOpen={(i) => setOpen(open === i ? null : i)} />}
+        <ol>
           {steps.map((step, i) => (
-            <li key={i}>
-              {i > 0 && <ArrowDown aria-hidden className="mx-auto mb-1 h-3.5 w-3.5 text-gray-300" />}
-              <div className="rounded-md border border-gray-200 bg-white">
-                <button type="button" onClick={() => setOpen(open === i ? null : i)} aria-expanded={open === i} className="flex w-full items-center gap-2 px-2.5 py-2 text-left hover:bg-gray-50">
+            <li key={i} data-flow-step={i}>
+              {adding === i ? <StepKinds onPick={(op) => add(op, i)} onClose={() => setAdding(null)} /> : (
+                <div className="group flex h-6 items-center justify-center">
+                  <button type="button" onClick={() => setAdding(i)} aria-label={`Add a step before ${readable(step.id)}`} title="Add a step here"
+                    className="flex h-5 w-5 items-center justify-center rounded-full border border-gray-200 bg-white text-gray-400 hover:border-violet-400 hover:text-violet-600"><Plus className="h-3 w-3" /></button>
+                </div>
+              )}
+              <div className={`rounded-md border bg-white ${dragged !== null && dragged !== i && over === i ? 'border-violet-500 ring-1 ring-violet-500' : 'border-gray-200'} ${dragged === i ? 'opacity-50' : ''}`}>
+                <div onPointerDown={(e) => startDrag(e, i)} onClickCapture={(e) => { if (justDragged.current) { e.stopPropagation(); e.preventDefault(); } }}
+                  className="flex items-center rounded-md hover:bg-gray-50">
+                <button type="button" onClick={() => setOpen(open === i ? null : i)} aria-expanded={open === i} className="flex min-w-0 flex-1 items-center gap-2 px-2.5 py-2 text-left">
                   <span className="flex h-5 w-5 flex-shrink-0 items-center justify-center rounded-full bg-violet-100 text-[11px] font-semibold text-violet-700">{i + 1}</span>
                   <span className="min-w-0 flex-1">
                     <span className="block truncate text-sm font-medium text-gray-900">{readable(step.id)}</span>
-                    <span className="block text-xs text-gray-500">{stepLabel(step.op)}</span>
+                    <span className="block text-xs text-gray-500">{stepLabel(step.op)}. Reads {listOf(readsFrom(step).map((id) => (id === INPUT ? 'what goes in' : readable(id))))}.</span>
                   </span>
-                  {open === i ? <ChevronDown className="h-4 w-4 text-gray-400" /> : <ChevronRight className="h-4 w-4 text-gray-400" />}
+                  {open === i ? <ChevronDown className="h-4 w-4 flex-shrink-0 text-gray-400" /> : <ChevronRight className="h-4 w-4 flex-shrink-0 text-gray-400" />}
                 </button>
+                {steps.length > 1 && (
+                  <span className="flex flex-shrink-0 pr-1.5">
+                    <button type="button" disabled={i === 0} onClick={() => move(i, i - 1)} aria-label={`Move ${readable(step.id)} up`} title="Move up" className={MOVE}><ArrowUp className="h-3.5 w-3.5" /></button>
+                    <button type="button" disabled={i === steps.length - 1} onClick={() => move(i, i + 1)} aria-label={`Move ${readable(step.id)} down`} title="Move down" className={MOVE}><ArrowDown className="h-3.5 w-3.5" /></button>
+                  </span>
+                )}
+                </div>
                 {open === i && (
                   <div className="space-y-3 border-t border-gray-100 px-2.5 py-3">
                     <StepFields attributes={attributes} step={step} index={i} onChange={onChange} />
@@ -57,24 +108,28 @@ export function AgentFlowEditor({ attributes, onChange }: { attributes: Settings
             </li>
           ))}
         </ol>
-        {adding ? (
-          <div role="group" aria-label="Add a step" className="mt-2 rounded-md border border-gray-200">
-            <div className="flex items-center justify-between px-2.5 py-1.5">
-              <span className={HEADING}>What should it do next?</span>
-              <button type="button" onClick={() => setAdding(false)} aria-label="Close" className="text-gray-400 hover:text-gray-600"><X className="h-4 w-4" /></button>
-            </div>
-            {Object.entries(STEP_KINDS).map(([op, k]) => (
-              <button key={op} type="button" onClick={() => add(op)} className="block w-full border-t border-gray-100 px-2.5 py-1.5 text-left hover:bg-gray-50">
-                <span className="block text-sm text-gray-900">{k.label}</span>
-                <span className="block text-xs text-gray-500">{k.help}</span>
-              </button>
-            ))}
-          </div>
-        ) : (
-          <button type="button" onClick={() => setAdding(true)} className={`${LINK} mt-2`}><Plus className="h-3.5 w-3.5" /> Add a step</button>
+        {adding === steps.length ? <StepKinds onPick={(op) => add(op, steps.length)} onClose={() => setAdding(null)} /> : (
+          <button type="button" onClick={() => setAdding(steps.length)} className={`${LINK} mt-2`}><Plus className="h-3.5 w-3.5" /> Add a step</button>
         )}
       </section>
       <FlowModel attributes={attributes} onChange={onChange} />
+    </div>
+  );
+}
+
+function StepKinds({ onPick, onClose }: { onPick: (op: string) => void; onClose: () => void }) {
+  return (
+    <div role="group" aria-label="Add a step" className="my-2 rounded-md border border-violet-300 bg-white">
+      <div className="flex items-center justify-between px-2.5 py-1.5">
+        <span className={HEADING}>What should it do here?</span>
+        <button type="button" onClick={onClose} aria-label="Close" className="text-gray-400 hover:text-gray-600"><X className="h-4 w-4" /></button>
+      </div>
+      {Object.entries(STEP_KINDS).map(([op, k]) => (
+        <button key={op} type="button" onClick={() => onPick(op)} className="block w-full border-t border-gray-100 px-2.5 py-1.5 text-left hover:bg-gray-50">
+          <span className="block text-sm text-gray-900">{k.label}</span>
+          <span className="block text-xs text-gray-500">{k.help}</span>
+        </button>
+      ))}
     </div>
   );
 }

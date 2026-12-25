@@ -60,16 +60,16 @@ const CARDS: HubCard[] = [
   },
   {
     id: 'document_extraction',
-    label: 'Document Extraction',
-    description: 'OCR, invoices, receipts, contracts, resumes, and more — point at a source, then attach the extraction rules.',
+    label: 'Read documents',
+    description: 'Pull the details you need out of invoices, receipts, contracts, resumes and scans.',
     icon: FileText,
     count: 24,
     status: 'ready',
   },
   {
     id: 'classic_ml',
-    label: 'Classic ML / Inference',
-    description: 'Classify, score, or train — the wizard asks if you have labeled data first, then picks between AutoML, judging with an LLM, or scoring an existing model. BigQuery ML still falls back to the raw form.',
+    label: 'Sort, score or predict',
+    description: 'Put rows into categories, score them, or learn from examples you already have. It asks what you have and suggests a way.',
     icon: BrainCircuit,
     count: 15,
     status: 'ready',
@@ -84,8 +84,8 @@ const CARDS: HubCard[] = [
   },
   {
     id: 'rag_query',
-    label: 'Query a Knowledge Base',
-    description: 'Answer questions from a knowledge base you built — pick it, point at the questions, choose a model. The retriever is matched to how the knowledge base was embedded.',
+    label: 'Ask a Knowledge Base',
+    description: 'Answer a list of questions from a knowledge base you built. Pick it, point at the questions and choose a model.',
     icon: MessagesSquare,
     count: 1,
     status: 'ready',
@@ -101,15 +101,15 @@ const CARDS: HubCard[] = [
   {
     id: 'video_scene',
     label: 'Video',
-    description: 'Scene understanding, frame extraction, audio extraction, or metadata — point at a folder of videos, pick what you need.',
+    description: 'Point at a folder of videos and get descriptions of the scenes, still pictures, the sound or the file details.',
     icon: Film,
     count: 10,
     status: 'ready',
   },
   {
     id: 'hitl',
-    label: 'HITL / Governance',
-    description: 'Human approval gates, audit trails, remediation workflows.',
+    label: 'Human approval',
+    description: 'Wait for a person to say yes, and keep a record of who approved what.',
     icon: ShieldCheck,
     count: 8,
     status: 'soon',
@@ -117,15 +117,15 @@ const CARDS: HubCard[] = [
   {
     id: 'audio',
     label: 'Audio & Speech',
-    description: 'Transcription — with or without speaker labels, local or cloud — point at a folder of audio files, pick what you need.',
+    description: 'Turn recordings into text, with or without who is speaking. Point at a folder of audio files.',
     icon: Mic,
     count: 3,
     status: 'ready',
   },
   {
     id: 'sql_transform',
-    label: 'Transform / Clean Data',
-    description: "Filter, dedupe, group-by, clean up strings — in-warehouse SQL, no data movement. Pick an asset already in this project, or connect a resource or connection string first. Joining in a second asset lives here too, once you're in the builder.",
+    label: 'Clean up or combine data',
+    description: 'Filter, remove duplicates, add things up, tidy text or join two tables. The work happens inside your database.',
     icon: Wand2,
     count: 1,
     status: 'ready',
@@ -189,7 +189,7 @@ export function AiMlHub({ onAgentAdded }: { onAgentAdded: () => void }) {
         <div>
           <h2 className="text-lg font-semibold text-gray-900">AI &amp; ML</h2>
           <p className="text-sm text-gray-500 mt-1">
-            Curated, guided builders for the AI/ML catalog and for cleaning up data before it gets there — describe or configure what you need instead of hunting through a component list.
+            Pick what you want AI to do. Each one asks a few questions and adds the steps for you.
           </p>
         </div>
 
