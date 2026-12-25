@@ -13,7 +13,7 @@ describe('what the steps on the map use', () => {
   it('joins an agent to a knowledge base on the map, and lists its other tools right under it', () => {
     const { lines, lists } = mapUses([kb, flow], [box('docs_kb'), box('help_answer', 300), box('help_email', 600, 50)], false);
     expect(lines).toEqual([{ id: 'uses:docs_kb>help_answer', from: 'docs_kb', to: 'help_answer' }]);
-    expect(lists).toEqual([{ id: 'uses:help_answer', on: 'help_answer', uses: [{ names: ['github'], kind: 'tool', through: [], label: 'github', width: 77 }], x: 300, y: 106, width: 200, height: 20 }]);
+    expect(lists).toEqual([{ id: 'uses:help_answer', on: 'help_answer', uses: [{ names: ['github'], kind: 'tool', through: [], label: 'github', x: 0, width: 77 }], x: 361.5, y: 100, width: 77, height: 42, from: 38.5 }]);
   });
   it('gives each step its own list, with the same tool in both', () => {
     const { lists } = mapUses([flow, single], [box('help_answer'), box('helper', 300)], false);
@@ -30,17 +30,25 @@ describe('what the steps on the map use', () => {
     const { lists } = mapUses([slack, post], boxes, true);
     expect(lists.map((l) => [l.on, l.uses.map((u) => [u.names, u.kind])])).toEqual([['post', [[['team_slack'], 'connection']]], ['post_log', [[['team_slack'], 'connection']]]]);
   });
-  it('puts tags side by side and never covers the step below: what does not fit shares the last tag', () => {
+  it('keeps tags on one level, clear of each other and of other steps: what does not fit shares the last tag', () => {
     const many = { ...single, attributes: { asset_name: 'helper', mcp_servers: uses('one_tool', 'two_tool', 'three_tool', 'four_tool', 'five_tool') } };
-    const tight = mapUses([many], [box('helper'), box('next', 0, 145)], false).lists[0];
+    const wide = mapUses([many], [box('helper')], false).lists[0];
+    expect(wide.uses.map((u) => u.label)).toEqual(['one_tool', 'two_tool', '3 more']);
+    wide.uses.slice(1).forEach((u, i) => expect(u.x).toBeGreaterThan(wide.uses[i].x + wide.uses[i].width));
+    expect(wide.x).toBeGreaterThanOrEqual(-58);
+    const three = { ...single, attributes: { asset_name: 'helper', mcp_servers: uses('one_tool', 'two_tool', 'a_much_longer_tool') } };
+    const squeezed = mapUses([three], [box('helper')], false).lists[0];
+    expect(squeezed.uses.map((u) => u.label)).toEqual(['one_tool', 'two_tool', 'a_much_longer_tool']);
+    expect(squeezed.width).toBeLessThanOrEqual(316);
+    const tight = mapUses([many], [box('helper'), box('next', 0, 130), box('beside', 220)], false).lists[0];
     expect(tight.uses.map((u) => u.label)).toEqual(['one_tool', '4 more']);
-    expect(tight.y + tight.height).toBeLessThan(145);
-    expect(mapUses([many], [box('helper')], false).lists[0]).toMatchObject({ height: 44, uses: [{ label: 'one_tool' }, { label: 'two_tool' }, { label: 'three_tool' }, { label: '2 more' }] });
+    expect(tight.y + tight.height).toBeLessThan(130);
+    expect(tight.x + tight.width).toBeLessThan(210);
   });
   it('has the map arranged with a knowledge base left of its agent, and room for lists', () => {
     const steps = ['docs_kb', 'help_answer', 'help_email'].map((id) => ({ id, assetKey: id }));
     const { edges, room } = usesForLayout([kb, flow], steps, false);
-    expect(room).toBe(26);
+    expect(room).toEqual({ below: 42, between: 0 });
     const at = layoutLeftToRight(steps.map((s) => ({ id: s.id, group: 'help' })), [{ source: 'help_answer', target: 'help_email' }, ...edges]);
     const [a, b, c] = steps.map((s) => at.get(s.id)!);
     expect(a.x < b.x && b.x < c.x && a.y === b.y).toBe(true);
