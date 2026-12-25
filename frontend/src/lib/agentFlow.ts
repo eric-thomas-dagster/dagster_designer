@@ -160,7 +160,7 @@ export function removeFlowStep(a: Settings, id: string): Settings {
   if (!gone) return a;
   const next = repoint(a, id, readsFrom(gone));
   // What waited for it now waits for what it waited for.
-  const waited = new Set(stepsOf(a).filter((s) => s.when?.source === id && (branchFor(s) || follows(s))).map((s) => s.id));
+  const waited = new Set(stepsOf(a).filter((s) => s.when?.source === id && (branchFor(s, stepsOf(a)) || follows(s))).map((s) => s.id));
   const steps: Step[] = next.steps.filter((s: Step) => s.id !== id).map((s: Step) => {
     if (!waited.has(s.id)) return s;
     const { when: _when, ...rest } = s;
@@ -216,10 +216,12 @@ export function branchesOf(s: Step | undefined): string[] {
 }
 const PICKED: Record<string, string> = { route: 'selected_specialist', classify: 'label' };
 
-/** The way on this step waits for: it only runs when `from` picked `branch`. */
-export function branchFor(s: Step): { from: string; branch: string } | null {
+/** The way on this step waits for: it only runs when `from` picked `branch`. A category's whole answer is the category, so AI and people leave out `field: label`; `steps` tells. */
+export function branchFor(s: Step, steps: Step[] = []): { from: string; branch: string } | null {
   const w = s.when;
-  return w && !w.not && w.equals != null && w.source && Object.values(PICKED).includes(w.field) ? { from: w.source, branch: String(w.equals) } : null;
+  if (!w || w.not || w.equals == null || !w.source) return null;
+  const picked = Object.values(PICKED).includes(w.field) || ((w.field == null || w.field === 'text') && steps.find((x) => x.id === w.source)?.op === 'classify');
+  return picked ? { from: w.source, branch: String(w.equals) } : null;
 }
 /** It reads a step that may have been left out, and is left out with it. */
 const follows = (s: Step) => s.when?.field === 'skipped' && s.when.falsy === true;
@@ -229,7 +231,7 @@ export function reading(s: Step, from: string, branch: string | undefined, steps
   const picker = branch === undefined ? undefined : steps.find((x) => x.id === from);
   const { source: _source, sources: _sources, when, ...rest } = s;
   const id = picker && picker.op !== 'route' ? readsFrom(picker)[0] : from;
-  const own = when && !branchFor(s) && !follows(s) ? { when } : {};
+  const own = when && !branchFor(s, steps) && !follows(s) ? { when } : {};
   return {
     ...rest, ...(s.op === 'synthesize' || Array.isArray(s.sources) ? { sources: [id] } : { source: id }), ...own,
     ...(picker ? { when: { source: from, field: PICKED[picker.op], equals: branch, on_skip: 'empty' } } : {}),
@@ -240,7 +242,7 @@ export interface FlowLine { id: string; from: string; to: string; branch?: strin
 /** What leads to what, the way it's drawn. */
 export function linesOf(steps: Step[]): FlowLine[] {
   return steps.flatMap((s) => {
-    const way = branchFor(s);
+    const way = branchFor(s, steps);
     const picker = way && steps.find((x) => x.id === way.from);
     const passed = picker ? [picker.id, ...readsFrom(picker)] : [];
     const from = readsFrom(s).filter((id) => !passed.includes(id) && (id === INPUT || steps.some((x) => x.id === id)));
@@ -255,7 +257,7 @@ export function settleBranches(a: Settings, before: Settings = a): Settings {
   const next: Step[] = [];
   for (const s of steps) {
     let step = s;
-    const way = branchFor(s);
+    const way = branchFor(s, steps.some((x) => x.id === s.when?.source) ? steps : stepsOf(before));
     if (way) {
       const [picker, old] = [steps.find((x) => x.id === way.from), was.get(way.from)];
       if (!picker || !PICKED[picker.op]) { const { when: _when, ...rest } = s; step = rest as Step; }
@@ -355,7 +357,7 @@ export function flowProblem(a: Settings): string | null {
       const idle = step.specialists.find((x: Settings) => !String(x.description ?? '').trim() && !String(x.system_prompt ?? '').trim());
       if (idle) return `Say what "${readable(idle.name)}" handles.`;
     }
-    const way = branchFor(step);
+    const way = branchFor(step, steps);
     const picker = way && steps.find((x) => x.id === way.from);
     if (picker && PICKED[picker.op] && !branchesOf(picker).includes(way.branch)) return `"${name}" waits for "${readable(way.branch)}", which "${readable(picker.id)}" doesn't have. Join it to another output.`;
     const told = step.op === 'critique_loop' ? step.drafter?.system_prompt : ['llm_call', 'synthesize', 'map', 'tool_use_loop'].includes(step.op) ? step.system_prompt || step.prompt_template : 'nothing to say';

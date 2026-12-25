@@ -121,6 +121,20 @@ describe('one step with several ways on', () => {
     expect(joinSteps(refunds, 'answer_2', 'handled')).toMatch(/circle/);
   });
 
+  it('draws the ways on of an agent that AI wrote without `field`, and keeps them', () => {
+    const guard = (equals: string, source = 'kind') => ({ source, equals, on_skip: 'empty' });
+    const short: Settings = { steps: [
+      { id: 'kind', op: 'classify', source: 'source', model: 'm', labels: ['broken', 'refund'] },
+      { id: 'fix', op: 'route', source: 'source', when: guard('broken'), router: { model: 'm' }, specialists: [{ name: 'app' }, { name: 'api' }] },
+      { id: 'decide', op: 'debate', source: 'source', when: guard('refund') },
+      { id: 'yes', op: 'llm_call', source: 'decide', model: 'm', when: guard('yes', 'decide') },
+    ] };
+    expect(lines(short)).toEqual(['source>kind', 'kind:broken>fix', 'kind:refund>decide', 'decide>yes']);
+    expect(settleBranches(short)).toBe(short);
+    const named = settleBranches(changeFlowStep(short, 'kind', { labels: ['outage', 'refund'] }), short);
+    expect(lines(named)).toContain('kind:outage>fix');
+  });
+
   it('keeps up with other names, and says when a way on is gone', () => {
     const named = settleBranches(changeFlowStep(urgent, 'category', { labels: ['now', 'normal'] }), urgent);
     expect(branchFor(step(named, 'answer_2'))!.branch).toBe('now');
