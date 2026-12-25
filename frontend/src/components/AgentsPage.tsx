@@ -12,7 +12,7 @@ const CARD = 'rounded-lg border border-gray-200 bg-white p-4 text-left hover:bor
 /** The agents in this project, each with a picture of its steps, and the ready-made ones to start from. */
 export function AgentsPage({ onEdit, onShowOnMap }: { onEdit: (component: ComponentInstance) => void; onShowOnMap: () => void }) {
   const { currentProject } = useProjectStore();
-  const [starting, setStarting] = useState<AgentStarter | 'describe' | null>(null);
+  const [starting, setStarting] = useState<AgentStarter | 'describe' | 'canvas' | null>(null);
   if (!currentProject) return <div className="p-8 text-center text-sm text-gray-500">Open a project to build an agent.</div>;
 
   const agents = currentProject.components.filter((c) => isAgentFlow(c.component_type));
@@ -47,13 +47,17 @@ export function AgentsPage({ onEdit, onShowOnMap }: { onEdit: (component: Compon
 
         <section aria-label="Start a new one">
           <h3 className="mb-2 text-sm font-semibold text-gray-900">Start a new one</h3>
-          <div className="grid grid-cols-1 gap-3 sm:grid-cols-3">
+          <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 xl:grid-cols-4">
             {([[ONE_AGENT, Bot], [EMPTY_AGENT, ListOrdered]] as const).map(([s, Icon]) => (
               <button key={s.id} type="button" onClick={() => setStarting(s)} className={CARD}>
                 <span className="flex items-center gap-1.5 text-sm font-medium text-gray-900"><Icon className="h-4 w-4 text-violet-600" /> {s.title}</span>
                 <span className="mt-0.5 block text-xs text-gray-500">{s.description}</span>
               </button>
             ))}
+            <button type="button" onClick={() => setStarting('canvas')} className={CARD}>
+              <span className="flex items-center gap-1.5 text-sm font-medium text-gray-900"><Workflow className="h-4 w-4 text-violet-600" /> Draw it</span>
+              <span className="mt-0.5 block text-xs text-gray-500">Drag steps onto a canvas, join them, and drop on the things they can use.</span>
+            </button>
             <button type="button" onClick={() => setStarting('describe')} className={CARD}>
               <span className="flex items-center gap-1.5 text-sm font-medium text-gray-900"><Sparkles className="h-4 w-4 text-violet-600" /> Describe it</span>
               <span className="mt-0.5 block text-xs text-gray-500">Say what it should do in your own words, and AI sets it up.</span>
@@ -76,7 +80,7 @@ export function AgentsPage({ onEdit, onShowOnMap }: { onEdit: (component: Compon
         </section>
       </div>
 
-      {starting && <AgentPipelineBuilder startWith={starting === 'describe' ? null : starting} onClose={() => setStarting(null)} onAdded={onShowOnMap} />}
+      {starting && <AgentPipelineBuilder startWith={starting === 'describe' ? null : starting === 'canvas' ? EMPTY_AGENT : starting} onCanvas={starting === 'canvas'} onClose={() => setStarting(null)} onAdded={onShowOnMap} />}
     </div>
   );
 }

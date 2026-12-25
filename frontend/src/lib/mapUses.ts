@@ -49,7 +49,7 @@ const SIDE = 58;
 /** A tag is still readable at this width. */
 const SHORT = 60;
 /** A tag's icon and edges, and about what a letter takes. */
-const tagWidth = (label: string) => Math.ceil(36 + label.length * 6.8);
+export const tagWidth = (label: string) => Math.ceil(36 + label.length * 6.8);
 
 /** The saved connections these settings name. The servers of an agent count as its tools instead. */
 export function connectionsUsed(settings: unknown, known: Set<string>, setting = ''): string[] {

@@ -121,10 +121,10 @@ export function addFlowStep(a: Settings, op: string, at = stepsOf(a).length): Se
 }
 
 /** With what it reads written down, for a step that reads what goes in by saying nothing. */
-const explicit = (s: Step): Step => (typeof s.source === 'string' || Array.isArray(s.sources) || s.inputs ? s : { ...s, source: INPUT });
+export const explicit = (s: Step): Step => (typeof s.source === 'string' || Array.isArray(s.sources) || s.inputs ? s : { ...s, source: INPUT });
 
 /** One step, reading `to` where it read `from`. `data`: only what it works on, not what it is checked against. */
-function pointed(s: Step, from: string, to: string[], data = false): Step {
+export function pointed(s: Step, from: string, to: string[], data = false): Step {
   const one = (id: unknown) => (id === from ? to[0] : id);
   const many = (ids: unknown[]) => [...new Set(ids.flatMap((id) => (id === from ? to : [id])))];
   return {
@@ -159,7 +159,13 @@ export function removeFlowStep(a: Settings, id: string): Settings {
   const gone = stepsOf(a).find((s) => s.id === id);
   if (!gone) return a;
   const next = repoint(a, id, readsFrom(gone));
-  const steps: Step[] = next.steps.filter((s: Step) => s.id !== id);
+  // What waited for it now waits for what it waited for.
+  const waited = new Set(stepsOf(a).filter((s) => s.when?.source === id && (branchFor(s) || follows(s))).map((s) => s.id));
+  const steps: Step[] = next.steps.filter((s: Step) => s.id !== id).map((s: Step) => {
+    if (!waited.has(s.id)) return s;
+    const { when: _when, ...rest } = s;
+    return gone.when ? { ...rest, when: gone.when } : rest;
+  });
   const shown = (a.outputs?.assets ?? []).filter((x: string) => x !== id);
   return {
     ...next, steps,
@@ -168,7 +174,8 @@ export function removeFlowStep(a: Settings, id: string): Settings {
   };
 }
 
-const refsOf = (s: Step): string[] => [...readsFrom(s), ...(s.when?.source ? [s.when.source] : []), ...[s.evidence_source ?? []].flat()];
+/** Every step this one needs before it can run. */
+export const refsOf = (s: Step): string[] => [...readsFrom(s), ...(s.when?.source ? [s.when.source] : []), ...[s.evidence_source ?? []].flat()];
 const readsOnlyEarlier = (steps: Step[]) => steps.every((s, i) => refsOf(s).every((id) => !steps.slice(i).some((x) => x.id === id)));
 
 /**
@@ -199,12 +206,93 @@ export function moveFlowStep(a: Settings, from: number, to: number): Settings {
   return { ...a, steps: [...earlier, step, ...next] };
 }
 
+// ── One step, several ways on ─────────────────────────────────────
+
+/** What a step picks between, each with its own way on. None when it works through a list: every item may go another way. */
+export function branchesOf(s: Step | undefined): string[] {
+  if (s?.op === 'route' && !s.per_item) return (Array.isArray(s.specialists) ? s.specialists : []).map((x: Settings) => String(x?.name ?? '')).filter(Boolean);
+  if (s?.op === 'classify') return (Array.isArray(s.labels) ? s.labels : []).map(String);
+  return [];
+}
+const PICKED: Record<string, string> = { route: 'selected_specialist', classify: 'label' };
+
+/** The way on this step waits for: it only runs when `from` picked `branch`. */
+export function branchFor(s: Step): { from: string; branch: string } | null {
+  const w = s.when;
+  return w && !w.not && w.equals != null && w.source && Object.values(PICKED).includes(w.field) ? { from: w.source, branch: String(w.equals) } : null;
+}
+/** It reads a step that may have been left out, and is left out with it. */
+const follows = (s: Step) => s.when?.field === 'skipped' && s.when.falsy === true;
+
+/** The step reading one other: all of it, or only when that one picked `branch`. After sorting into a category, it gets what was sorted, not just the category. */
+export function reading(s: Step, from: string, branch: string | undefined, steps: Step[]): Step {
+  const picker = branch === undefined ? undefined : steps.find((x) => x.id === from);
+  const { source: _source, sources: _sources, when, ...rest } = s;
+  const id = picker && picker.op !== 'route' ? readsFrom(picker)[0] : from;
+  const own = when && !branchFor(s) && !follows(s) ? { when } : {};
+  return {
+    ...rest, ...(s.op === 'synthesize' || Array.isArray(s.sources) ? { sources: [id] } : { source: id }), ...own,
+    ...(picker ? { when: { source: from, field: PICKED[picker.op], equals: branch, on_skip: 'empty' } } : {}),
+  } as Step;
+}
+
+export interface FlowLine { id: string; from: string; to: string; branch?: string }
+/** What leads to what, the way it's drawn. */
+export function linesOf(steps: Step[]): FlowLine[] {
+  return steps.flatMap((s) => {
+    const way = branchFor(s);
+    const picker = way && steps.find((x) => x.id === way.from);
+    const passed = picker ? [picker.id, ...readsFrom(picker)] : [];
+    const from = readsFrom(s).filter((id) => !passed.includes(id) && (id === INPUT || steps.some((x) => x.id === id)));
+    return [...(picker ? [{ from: picker.id, branch: way.branch }] : []), ...from.map((id) => ({ from: id }))].map((l) => ({ id: `${l.from}>${s.id}`, to: s.id, ...l }));
+  });
+}
+
+/** After a change (`before` is how it was): ways on keep their steps when they get another name, and what follows a step that's left out is left out too. */
+export function settleBranches(a: Settings, before: Settings = a): Settings {
+  const was = new Map(stepsOf(before).map((s) => [s.id, s]));
+  const steps = stepsOf(a);
+  const next: Step[] = [];
+  for (const s of steps) {
+    let step = s;
+    const way = branchFor(s);
+    if (way) {
+      const [picker, old] = [steps.find((x) => x.id === way.from), was.get(way.from)];
+      if (!picker || !PICKED[picker.op]) { const { when: _when, ...rest } = s; step = rest as Step; }
+      else if (old && picker !== old) {
+        const [then, now] = [branchesOf(old), branchesOf(picker)];
+        const changed = now.filter((n, i) => n !== then[i]);
+        if (then.length === now.length && changed.length === 1 && !now.includes(way.branch) && then.includes(way.branch)) step = { ...step, when: { ...step.when, equals: changed[0] } };
+        // It gets what the other one sorts, also when that has changed.
+        if (picker.op !== 'route' && typeof s.source === 'string' && s.source === readsFrom(old)[0]) step = { ...step, source: readsFrom(picker)[0] };
+      }
+    } else if (!s.when || follows(s)) {
+      const reads = readsFrom(s);
+      const from = reads.length === 1 ? steps.find((x) => x.id === reads[0]) : undefined;
+      const leftOut = !!from && (next.find((x) => x.id === from.id) ?? from).when?.on_skip === 'empty';
+      if (leftOut && s.when?.source !== from.id) step = { ...s, when: { source: from.id, field: 'skipped', falsy: true, on_skip: 'empty' } };
+      if (!leftOut && s.when) { const { when: _when, ...rest } = s; step = rest as Step; }
+    }
+    next.push(step);
+  }
+  return next.every((s, i) => s === steps[i]) ? a : { ...a, steps: next };
+}
+
+/** Something that will run, but probably not do what was meant. */
+export function stepAdvice(s: Step, steps: Step[]): string | null {
+  const reads = readsFrom(s);
+  if (s.op === 'synthesize' && reads.length < 2) return 'It has only one thing to combine. Let another step lead to it too.';
+  if (s.op === 'map' && reads.some((id) => steps.find((x) => x.id === id)?.op === 'classify')) return 'It works through a list, but gets a single category.';
+  return null;
+}
+
 /** Where each step goes in a left-to-right picture: a column after everything it reads. */
 export function flowPicture(steps: Step[]): { id: string; column: number; row: number; reads: string[] }[] {
   const column: Record<string, number> = { [INPUT]: 0 };
   const used: number[] = [1];
+  const lines = linesOf(steps);
   return steps.map((s) => {
-    const reads = readsFrom(s).filter((id) => id in column);
+    const reads = lines.filter((l) => l.to === s.id && l.from in column).map((l) => l.from);
     const c = 1 + Math.max(0, ...reads.map((id) => column[id]));
     column[s.id] = c;
     const row = used[c] ?? 0;
@@ -264,7 +352,12 @@ export function flowProblem(a: Settings): string | null {
       const names = (step.specialists ?? []).map((x: Settings) => x.name);
       if (names.length < 2) return `Add at least two specialists to "${name}".`;
       if (names.some((n: string) => !n) || new Set(names).size < names.length) return `Give each specialist in "${name}" its own name.`;
+      const idle = step.specialists.find((x: Settings) => !String(x.description ?? '').trim() && !String(x.system_prompt ?? '').trim());
+      if (idle) return `Say what "${readable(idle.name)}" handles.`;
     }
+    const way = branchFor(step);
+    const picker = way && steps.find((x) => x.id === way.from);
+    if (picker && PICKED[picker.op] && !branchesOf(picker).includes(way.branch)) return `"${name}" waits for "${readable(way.branch)}", which "${readable(picker.id)}" doesn't have. Join it to another output.`;
     const told = step.op === 'critique_loop' ? step.drafter?.system_prompt : ['llm_call', 'synthesize', 'map', 'tool_use_loop'].includes(step.op) ? step.system_prompt || step.prompt_template : 'nothing to say';
     if (!String(told ?? '').trim()) return `Say what "${name}" should do, in its instructions.`;
     if (step.op === 'synthesize' && !step.inputs && !(step.sources ?? []).length) return `Tick what "${name}" should combine.`;

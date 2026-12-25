@@ -294,6 +294,7 @@ export function AgentPipelineBuilder({
   onAdded,
   editingComponent,
   startWith,
+  onCanvas,
 }: {
   onClose: () => void;
   /** After something was added, to show it. */
@@ -301,6 +302,8 @@ export function AgentPipelineBuilder({
   editingComponent?: ComponentInstance | null;
   /** Opened from a page that lists the ready-made agents: this one, or null to describe one. */
   startWith?: AgentStarter | null;
+  /** Draw it instead of filling in the form. */
+  onCanvas?: boolean;
 }) {
   const { currentProject } = useProjectStore();
   const queryClient = useQueryClient();
@@ -588,7 +591,7 @@ export function AgentPipelineBuilder({
             />
           )}
 
-        {starter ? <AgentStarterSetup starter={starter} onBack={startWith ? onClose : () => setStarter(null)} onDone={() => { onClose(); onAdded?.(); }} /> : turns.length === 0 ? (
+        {starter ? <AgentStarterSetup starter={starter} onCanvas={onCanvas} onBack={startWith ? onClose : () => setStarter(null)} onDone={() => { onClose(); onAdded?.(); }} /> : turns.length === 0 ? (
           <div className="px-6 py-4 flex-1 overflow-y-auto space-y-4">
             {startWith === undefined && <section aria-label="Ready-made agents">
               <h3 className="text-sm font-semibold text-gray-900">Start from one of these</h3>
