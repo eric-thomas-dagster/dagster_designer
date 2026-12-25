@@ -1017,9 +1017,10 @@ async def preview_data(project: str, asset: str, rows: int = 10) -> Any:
         if not r.success:
             raise ToolError(f"'{asset}' can't be shown: {_tail(r.error) or 'it has no saved result yet. Run it first.'}")
         shown = (r.data or [])[: max(1, min(rows, 100))]
+        most = max(300, 8000 // max(1, len(shown)))  # an agent's answer is one long text, and has to be read whole
         return {
             "asset": asset, "columns": r.dtypes or r.columns, "row_count": r.row_count,
-            "rows": [{k: v[:300] + "…" if isinstance(v, str) and len(v) > 300 else v for k, v in row.items()} for row in shown],
+            "rows": [{k: v[:most] + "…" if isinstance(v, str) and len(v) > most else v for k, v in row.items()} for row in shown],
         }
 
     return await _wait(_start(f"Reading {asset}", target.id, work()))
