@@ -1,20 +1,26 @@
-import { Wrench } from 'lucide-react';
+import { MessageSquare, Wrench } from 'lucide-react';
 import { useProjectStore } from '@/hooks/useProject';
-import { flowPicture, INPUT, readable, type Step } from '@/lib/agentFlow';
+import { flowPicture, INPUT, readable, stepsOf } from '@/lib/agentFlow';
 import { callsOf } from '@/lib/agentLookups';
+import { fromSlack, openSlack } from '@/lib/agentSlack';
 
 const W = 124;
 const H = 38;
 const COLUMN = W + 40;
 const GAP = 10;
 const CALL = 24;
+const SLACK = 'gap-1 border-emerald-300 bg-emerald-50 text-emerald-900';
+const ICON = <MessageSquare className="h-3 w-3 flex-shrink-0" aria-hidden />;
 
 /**
  * The steps from left to right, with a line from each to whatever reads it. Click one to open it.
  * What a step may call hangs under it on a dotted line: it's used when needed, and nothing flows from it.
  */
-export function FlowPicture({ steps, open, onOpen }: { steps: Step[]; open: number | null; onOpen: (index: number) => void }) {
+export function FlowPicture({ attributes, open, onOpen }: { attributes: Record<string, any>; open: number | null; onOpen: (index: number) => void }) {
   const components = useProjectStore((s) => s.currentProject?.components);
+  const agent = openSlack(components ?? [], attributes);
+  const steps = stepsOf(agent);
+  const slackIn = fromSlack(agent);
   const used: number[] = [H + GAP];
   const placed = flowPicture(steps).map((p, i) => {
     const calls = callsOf(components ?? [], steps[i]);
@@ -23,7 +29,10 @@ export function FlowPicture({ steps, open, onOpen }: { steps: Step[]; open: numb
     return { ...p, calls, x: p.column * COLUMN, y };
   });
   const at = new Map([[INPUT, { x: 0, y: 0 }], ...placed.map((p) => [p.id, p] as const)] as [string, { x: number; y: number }][]);
-  const width = Math.max(...[...at.values()].map((p) => p.x)) + W + 18;
+  const answers = placed.find((p) => p.id === agent.slack_reply?.step);
+  // In a column of its own, level with the step it posts.
+  const reply = answers ? { x: Math.max(...placed.map((p) => p.x)) + COLUMN, y: answers.y } : null;
+  const width = Math.max(...[...at.values()].map((p) => p.x), reply?.x ?? 0) + W + 18;
   const height = Math.max(...used.filter(Boolean)) - GAP;
   const box = 'absolute flex items-center rounded-md border px-2 text-left text-xs leading-tight';
   const anyCalls = placed.some((p) => p.calls.length > 0);
@@ -43,12 +52,16 @@ export function FlowPicture({ steps, open, onOpen }: { steps: Step[]; open: numb
               </g>
             );
           }))}
+          {answers && reply && (
+            <path fill="none" stroke="currentColor" strokeWidth={1.5} d={`M${answers.x + W},${reply.y + H / 2} H${reply.x - 4} m-4,-4 l4,4 l-4,4`} />
+          )}
           {placed.filter((p) => p.calls.length > 0).map((p) => (
             <path key={p.id} fill="none" className="text-violet-400" stroke="currentColor" strokeWidth={1.5} strokeDasharray="2 3"
               d={p.calls.map((_, i) => `M${p.x + 8},${p.y + H} V${p.y + H + i * CALL + CALL / 2 + 2} H${p.x + 18}`).join(' ')} />
           ))}
         </svg>
-        <div className={`${box} border-gray-300 bg-gray-100 text-gray-600`} style={{ left: 0, top: 0, width: W, height: H }}>What goes in</div>
+        <div className={`${box} ${slackIn ? SLACK : 'border-gray-300 bg-gray-100 text-gray-600'}`} style={{ left: 0, top: 0, width: W, height: H }}>{slackIn ? <>{ICON} A Slack message</> : 'What goes in'}</div>
+        {reply && <div className={`${box} ${SLACK}`} style={{ left: reply.x, top: reply.y, width: W, height: H }}>{ICON} {slackIn ? 'Reply in Slack' : 'Post in Slack'}</div>}
         {placed.map((p, i) => (
           <button key={p.id} type="button" onClick={() => onOpen(i)} title={readable(p.id)} style={{ left: p.x, top: p.y, width: W, height: H }}
             className={`${box} bg-white text-gray-900 hover:border-violet-400 ${open === i ? 'border-violet-500 ring-1 ring-violet-500' : 'border-gray-300'}`}>

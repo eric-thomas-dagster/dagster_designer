@@ -1,9 +1,14 @@
 import { Suspense, useEffect, useMemo, useState } from 'react';
 import { Loader2, Settings } from 'lucide-react';
 import type { ComponentInstance } from '@/types';
+import { isAgentFlow } from '@/lib/agentFlow';
+import { openSlack, slackProblem, touchesSlack } from '@/lib/agentSlack';
+import { friendlyError } from '@/lib/friendlyError';
 import { usePrepareCheck } from '@/hooks/usePrepareCheck';
 import { useProjectStore } from '@/hooks/useProject';
 import { essentialSettings, settingsToSave } from '@/lib/stepSettings';
+import { useSaveSlackAgent } from './AgentSlack';
+import { notify } from './Notifications';
 import { InlineAttributesForm } from './InlineAttributesForm';
 import { pickSpecializedSidebar } from './SpecializedSidebar';
 
@@ -30,6 +35,7 @@ export function StepSettings({
   const saved = useMemo<Record<string, any>>(() => JSON.parse(savedText), [savedText]);
   const [values, setValues] = useState<Record<string, any>>(saved);
   const [saving, setSaving] = useState(false);
+  const saveSlackAgent = useSaveSlackAgent();
   const dirty = JSON.stringify(settingsToSave(values, saved)) !== JSON.stringify(saved);
 
   useEffect(() => { setValues(saved); }, [component.id, saved]);
@@ -41,7 +47,19 @@ export function StepSettings({
   const save = async () => {
     setSaving(true);
     try {
-      await onSave({ ...component, attributes: settingsToSave(values, saved) });
+      const { currentProject, loadProject } = useProjectStore.getState();
+      const { slack_reply: _none, ...plain } = settingsToSave(values, saved);
+      const view = isAgentFlow(component.component_type) && currentProject ? openSlack(currentProject.components, values) : null;
+      if (!view || !currentProject || !touchesSlack(currentProject.components, view, saved)) return await onSave({ ...component, attributes: plain });
+      const problem = slackProblem(view);
+      if (problem) return notify.error(problem);
+      const done = await saveSlackAgent(component.id, view, saved);
+      if (!done) return;
+      await loadProject(currentProject.id);
+      notify.success(`Saved ${component.label || component.id}.`);
+    } catch (e: any) {
+      const f = friendlyError(e?.message ?? String(e));
+      notify.error([f.summary, f.hint].filter(Boolean).join(' '));
     } finally {
       setSaving(false);
     }

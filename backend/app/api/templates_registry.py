@@ -375,6 +375,9 @@ class InstallComponentRequest(BaseModel):
     # otherwise drops None so the component's default applies). Only honoured for fields whose schema type allows
     # null, e.g. the monitor sites' `expected_band: null` = no band, where leaving it out would mean the default band.
     keep_null: List[str] = []
+    # False only writes the settings, for a caller saving several components that belong together: the last one loads the
+    # project, which checks them all.
+    refresh: bool = True
 
 
 def validate_component_config(component_dir: Path, attributes: dict, keep_null=()) -> tuple[dict, list[str]]:
@@ -746,15 +749,16 @@ async def configure_component(
             asset_introspection_service.clear_cache(project.id)
             print(f"[Configure] Cleared asset cache for project {project.id}")
 
-            print(f"[Configure] Auto-regenerating assets for project {project.id}...")
-            asset_nodes, asset_edges = await asset_introspection_service.get_assets_for_project_async(project)
+            if request.refresh:
+                print(f"[Configure] Auto-regenerating assets for project {project.id}...")
+                asset_nodes, asset_edges = await asset_introspection_service.get_assets_for_project_async(project)
 
-            # Update project graph with new assets
-            project.graph.nodes = asset_nodes
-            project.graph.edges = asset_edges
+                # Update project graph with new assets
+                project.graph.nodes = asset_nodes
+                project.graph.edges = asset_edges
 
-            assets_regenerated = True
-            print(f"[Configure] Successfully regenerated {len(asset_nodes)} assets")
+                assets_regenerated = True
+                print(f"[Configure] Successfully regenerated {len(asset_nodes)} assets")
         except Exception as e:
             regenerate_error = str(e)
             print(f"[Configure] Warning: Failed to auto-regenerate assets: {e}")

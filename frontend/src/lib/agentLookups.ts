@@ -158,12 +158,12 @@ export function isOlder(version: string, than: string): boolean {
 }
 
 /** Null when the project's library is new enough. */
-export async function libraryProblem(projectId: string): Promise<{ message: string; canUpdate: boolean } | null> {
+export async function libraryProblem(projectId: string, needs = NEEDS_LIBRARY): Promise<{ message: string; canUpdate: boolean } | null> {
   const status: LibraryVersionStatus | null = await fetch(`${API_BASE}/templates/library-version/${projectId}`).then((r) => (r.ok ? r.json() : null)).catch(() => null);
-  if (!status?.installed || !isOlder(status.installed, NEEDS_LIBRARY)) return null;
-  return status.latest && !isOlder(status.latest, NEEDS_LIBRARY)
-    ? { message: `This project has version ${status.installed} of Eric's component library, and this needs ${NEEDS_LIBRARY}.`, canUpdate: true }
-    : { message: `This needs version ${NEEDS_LIBRARY} of Eric's component library, which isn't out yet.`, canUpdate: false };
+  if (!status?.installed || !isOlder(status.installed, needs)) return null;
+  return status.latest && !isOlder(status.latest, needs)
+    ? { message: `This project has version ${status.installed} of Eric's component library, and this needs ${needs}.`, canUpdate: true }
+    : { message: `This needs version ${needs} of Eric's component library, which isn't out yet.`, canUpdate: false };
 }
 
 /** Sets up the search tool, or brings it up to date, and returns the name agents use for it. */

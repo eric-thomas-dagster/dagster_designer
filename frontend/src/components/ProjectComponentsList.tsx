@@ -116,6 +116,8 @@ export function ProjectComponentsList({ onEditComponent, onDeleteComponent, onOp
     return '📦';
   };
 
+  const tablesOf = (id: string) => currentProject.graph.nodes.filter((n) => n.source_component === id && n.node_kind === 'asset').length;
+
   return (
     <div className="space-y-2">
       {bookkeptComponents.map((component) => (
@@ -137,7 +139,7 @@ export function ProjectComponentsList({ onEditComponent, onDeleteComponent, onOp
                 </div>
               </div>
 
-              {component.is_asset_factory && (
+              {(simple ? tablesOf(component.id) > 1 : component.is_asset_factory) && (
                 <div className="mt-2 text-xs text-purple-600 bg-purple-50 px-2 py-1 rounded inline-block">
                   {simple ? 'Makes several tables' : 'Asset Factory'}
                 </div>
