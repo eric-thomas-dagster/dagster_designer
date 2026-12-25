@@ -1662,10 +1662,11 @@ function GraphEditorInner({ onNodeSelect, onPrimitiveClick, onAddDataSource, onV
       currentNodes.map((n) => ({
         id: n.id,
         width: typeof n.width === 'number' ? n.width : undefined,
-        height: typeof n.height === 'number' ? n.height + room : undefined,
+        height: typeof n.height === 'number' ? n.height : undefined,
         group: (n.data?.group_name as string) || null,
       })),
       [...edgesRef.current.map((e) => ({ source: e.source, target: e.target })), ...canUse],
+      room,
     );
     setNodes((nds) => nds.map((n) => (pos.has(n.id) ? { ...n, position: pos.get(n.id)! } : n)));
     // Fit after the move lands (two frames: commit, then ReactFlow's measurement pass).

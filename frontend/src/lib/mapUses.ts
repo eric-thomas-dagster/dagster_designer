@@ -17,9 +17,10 @@ export interface Use {
   names: string[]; kind: Kind;
   /** The connections it uses in turn, and those they use. */
   through: string[];
+  label: string; width: number;
 }
 
-/** What one step uses, as a list attached under it: one list, so its rows don't read as a chain. */
+/** What one step uses: tags under it, side by side, as one above the other they read as a chain. */
 export interface UseList {
   id: string;
   /** The step it belongs to. */
@@ -35,13 +36,26 @@ export interface MapUses {
   hasConnections: boolean;
 }
 
-/** Between a step and its list: hardly anything, so it's clear whose it is. */
-const DROP = 3;
-export const ROW = 18;
-/** The most that fit between the last step of a group and the group's frame. The rest share the last row. */
-const MOST = 3;
-/** Kept clear under a list, before the next step. */
+/** Between a step and its tags. */
+const DROP = 6;
+export const TAG = 20;
+export const GAP = 4;
+/** The most rows that fit between the last step of a group and the group's frame. */
+const MOST = 2;
+/** Kept clear under the tags, before the next step. */
 const CLEAR = 16;
+/** A tag's icon and edges, and about what a letter takes. */
+const tagWidth = (label: string) => Math.ceil(36 + label.length * 6.8);
+
+/** How many rows tags of these widths fill. */
+function rowsOf(widths: number[], room: number): number {
+  let [rows, x] = [1, 0];
+  for (const w of widths) {
+    if (x && x + w > room) { rows += 1; x = 0; }
+    x += w + GAP;
+  }
+  return rows;
+}
 
 /** The saved connections these settings name. The servers of an agent count as its tools instead. */
 export function connectionsUsed(settings: unknown, known: Set<string>, setting = ''): string[] {
@@ -104,18 +118,28 @@ export function mapUses(components: ComponentInstance[], boxes: MapBox[], showCo
   for (const [box, uses] of under) {
     const bottom = box.y + box.height;
     const next = Math.min(...boxes.filter((b) => b.y >= bottom && b.x < box.x + box.width && b.x + b.width > box.x).map((b) => b.y));
-    const rows = Math.max(1, Math.min(MOST, Math.floor((next - bottom - DROP - CLEAR) / ROW)));
-    const shown = uses.length > rows ? rows - 1 : uses.length;
-    const list: Use[] = uses.slice(0, shown).map((u) => ({ names: [u.name], kind: u.kind, through: through(u.name) }));
-    const left = uses.slice(shown);
-    if (left.length) list.push({ names: left.map((u) => u.name), kind: left[0].kind, through: [...new Set(left.flatMap((u) => through(u.name)))] });
-    out.lists.push({ id: `uses:${box.id}`, on: box.id, uses: list, x: box.x, y: bottom + DROP, width: box.width, height: list.length * ROW + 2 });
+    const rows = Math.max(1, Math.min(MOST, Math.floor((next - bottom - DROP - CLEAR + GAP) / (TAG + GAP))));
+    const all = uses.map((u): Use => {
+      const label = [u.name, ...through(u.name)].join(' › ');
+      return { names: [u.name], kind: u.kind, through: through(u.name), label, width: Math.min(box.width, tagWidth(label)) };
+    });
+    // What doesn't fit shares one last tag.
+    const showing = (count: number): Use[] => {
+      const left = all.slice(count);
+      return !left.length ? all : [...all.slice(0, count), {
+        names: left.flatMap((u) => u.names), kind: left[0].kind, through: [...new Set(left.flatMap((u) => u.through))], label: `${left.length} more`, width: tagWidth(`${left.length} more`),
+      }];
+    };
+    let count = all.length;
+    while (count > 0 && rowsOf(showing(count).map((u) => u.width), box.width) > rows) count -= 1;
+    const shown = showing(count);
+    const height = rowsOf(shown.map((u) => u.width), box.width) * (TAG + GAP) - GAP;
+    out.lists.push({ id: `uses:${box.id}`, on: box.id, uses: shown, x: box.x, y: bottom + DROP, width: box.width, height });
   }
   return out;
 }
 
-/** What arranging the map needs: what belongs left of an agent although it isn't a dependency, and the room to keep under steps for the
- * longest list. The same under each, so that steps in a row stay level and the lines between them straight. */
+/** What arranging the map needs: what belongs left of an agent although it isn't a dependency, and the room tags take between one step and the next below it. */
 export function usesForLayout(components: ComponentInstance[], steps: Pick<MapBox, 'id' | 'assetKey' | 'componentId'>[], showConnections: boolean) {
   const { lines, lists } = mapUses(components, steps.map((s, i) => ({ ...s, x: i * 1000, y: 0, width: 200, height: 100 })), showConnections);
   return { edges: lines.map((l) => ({ source: l.from, target: l.to })), room: Math.max(0, ...lists.map((l) => l.height + DROP)) };
