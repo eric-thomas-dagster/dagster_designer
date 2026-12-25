@@ -30,11 +30,14 @@ import ReactFlow, {
   BaseEdge,
   EdgeLabelRenderer,
   ConnectionMode,
+  Panel,
 } from 'reactflow';
 import 'reactflow/dist/style.css';
 import { ComponentNode } from './nodes/ComponentNode';
 import { AssetNode, type AssetLens, ASSET_LENS_OPTIONS } from './nodes/AssetNode';
 import { DraftNode } from './DraftNode';
+import { MapUseTag } from './MapUseTag';
+import { mapUses } from '@/lib/mapUses';
 import { useDrafts } from '@/hooks/useDrafts';
 import { usePreviews } from '@/hooks/usePreviews';
 import { Launchpad } from './Launchpad';
@@ -60,7 +63,7 @@ type CatalogSortColumn = 'asset_key' | 'group' | 'type' | 'deps' | 'downstream' 
 import { useProjectStore } from '@/hooks/useProject';
 import { useIsDarkMode } from '@/hooks/useIsDarkMode';
 import { projectsApi, componentsApi, partitionsApi, API_BASE } from '@/services/api';
-import { Play, Plus, Layers, CheckCircle, Group, Ungroup } from 'lucide-react';
+import { Play, Plug, Plus, Wrench, Layers, CheckCircle, Group, Ungroup } from 'lucide-react';
 import type { GraphNode, GraphEdge, ComponentSchema, LazyGraphInfo } from '@/types';
 import { dbg } from '@/lib/debug';
 import { takePendingAddData } from './WelcomeScreen';
@@ -152,6 +155,7 @@ const nodeTypes: NodeTypes = {
   // Draft components pending PR promotion — rendered as amber dashed
   // cards to signal "not in prod yet."
   draft: DraftNode,
+  mapUse: MapUseTag,
 };
 
 // Custom edge component that shows delete button when clicked for custom edges
@@ -778,7 +782,11 @@ function GraphEditorInner({ onNodeSelect, onPrimitiveClick, onAddDataSource, onV
   // the raw state setter is what actually stops it, independent of
   // (and in addition to) every render/memoization fix elsewhere in
   // this file.
+  // The tags `mapUses` draws aren't in `nodes`, so their measured sizes are kept here: without one, a box stays hidden.
+  const [tagSizes, setTagSizes] = useState<Record<string, { width: number; height: number }>>({});
   const onNodesChange = useCallback((changes: any[]) => {
+    const measured = changes.filter((c) => c.type === 'dimensions' && c.dimensions && typeof c.id === 'string' && c.id.startsWith('uses:'));
+    if (measured.length) setTagSizes((sizes) => ({ ...sizes, ...Object.fromEntries(measured.map((c) => [c.id, c.dimensions])) }));
     const real = changes.filter((c) => !(typeof c.id === 'string' && c.id.startsWith('__group__::')));
     // A `type: 'position'` change with `dragging: false` is ReactFlow's own
     // signal that a user drag gesture just ended on this node (position
@@ -3062,6 +3070,27 @@ function GraphEditorInner({ onNodeSelect, onPrimitiveClick, onAddDataSource, onV
     });
   }, [displayEdges, hoverLineage]);
 
+  // What steps use besides data (an agent's tools, any step's connections), drawn over the map. Kept out of `nodes` and `edges`: those are saved, and hold real dependencies.
+  const [showConnections, setShowConnections] = useState(() => localStorage.getItem('designer:map-connections') === '1');
+  const [hoveredUse, setHoveredUse] = useState<string | null>(null);
+  const used = React.useMemo(() => {
+    const boxes = baseDisplayNodes.filter((n) => !n.data?.isGroup).map((n) => ({
+      id: n.id, assetKey: String(n.data?.asset_key || n.id), componentId: n.data?.component_id, x: n.position.x, y: n.position.y, width: n.width ?? 240, height: n.height ?? 160,
+    }));
+    return mapUses(currentProject?.components ?? [], boxes, showConnections);
+  }, [baseDisplayNodes, currentProject?.components, showConnections]);
+  const uses = React.useMemo(() => {
+    const { tags, hasConnections } = used;
+    const over = hoveredNodeId && baseDisplayNodes.find((n) => n.id === hoveredNodeId);
+    const pointed = hoveredUse ?? (over ? String(over.data?.asset_key || over.id) : null);
+    const still = { draggable: false, selectable: false, connectable: false, deletable: false, focusable: false };
+    return {
+      hasConnections,
+      hasTools: tags.some((tag) => tag.kind === 'tool'),
+      nodes: tags.map((tag): Node => ({ id: tag.id, type: 'mapUse', position: { x: tag.x, y: tag.y }, data: { ...tag, lit: !!pointed && [...tag.names, ...tag.through].includes(pointed) }, ...tagSizes[tag.id], ...still })),
+    };
+  }, [used, hoveredUse, hoveredNodeId, baseDisplayNodes, tagSizes]);
+
   return (
     <div ref={canvasRef} className="w-full h-full flex flex-col">
       {/* Slim header row -- filters on the left, actions on the right.
@@ -3607,14 +3636,14 @@ function GraphEditorInner({ onNodeSelect, onPrimitiveClick, onAddDataSource, onV
         onAddData={() => { setAddDataQuery(undefined); setAddDataOpen(true); }}
       />
       <ReactFlow
-        nodes={styledDisplayNodes}
+        nodes={uses.nodes.length ? [...(hoveredUse ? styledDisplayNodes.map((n) => (String(n.data?.asset_key || n.id) === hoveredUse ? { ...n, style: { ...n.style, borderRadius: 8, boxShadow: '0 0 0 3px #7c3aed' } } : n)) : styledDisplayNodes), ...uses.nodes] : styledDisplayNodes}
         edges={styledDisplayEdges}
         onNodesChange={onNodesChange}
         onEdgesChange={onEdgesChange}
         onConnect={onConnect}
-        onNodeClick={onNodeClick}
-        onNodeMouseEnter={(_, node) => setHoveredNodeId(node.id)}
-        onNodeMouseLeave={() => setHoveredNodeId(null)}
+        onNodeClick={(e, node) => { if (node.type !== 'mapUse') onNodeClick(e, node); }}
+        onNodeMouseEnter={(_, node) => (node.type === 'mapUse' ? setHoveredUse(node.data.more || node.data.names.length > 1 ? null : node.data.names[0]) : setHoveredNodeId(node.id))}
+        onNodeMouseLeave={() => { setHoveredNodeId(null); setHoveredUse(null); }}
         // Dragging a box means the user is arranging this project by hand: stop re-arranging it on load.
         onNodeDragStart={onNodeDragStart}
         onNodeDragStop={onNodeDragStop}
@@ -3673,7 +3702,18 @@ function GraphEditorInner({ onNodeSelect, onPrimitiveClick, onAddDataSource, onV
           />
         )}
         <Background variant={BackgroundVariant.Dots} gap={16} size={1} />
-        <Controls />
+        <Controls fitViewOptions={{ padding: 0.2, maxZoom: 1 }} />
+        {(uses.hasTools || uses.hasConnections) && (
+          <Panel position="top-left" className="flex items-center gap-3 rounded-md border border-gray-200 bg-white/90 px-2 py-1 text-xs text-gray-600">
+            {uses.hasTools && <span className="flex items-center gap-1.5"><Wrench className="h-3.5 w-3.5 text-violet-700" aria-hidden /> An agent can use it</span>}
+            {uses.hasConnections && (
+              <label className="flex cursor-pointer items-center gap-1.5" title="Which saved accounts and databases (resources) each step uses">
+                <input type="checkbox" checked={showConnections} onChange={(e) => { setShowConnections(e.target.checked); localStorage.setItem('designer:map-connections', e.target.checked ? '1' : '0'); }} />
+                <Plug className="h-3.5 w-3.5 text-teal-700" aria-hidden /> Show connections
+              </label>
+            )}
+          </Panel>
+        )}
         {/* The minimap covers half of a narrow graph pane; only shown on wide windows. Top right: the AI bar is at the bottom. */}
         {nodes.length > 0 && <MiniMap position="top-right" className="!hidden xl:!block" />}
       </ReactFlow>
