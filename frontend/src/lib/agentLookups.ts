@@ -103,6 +103,13 @@ export function toolSettings(components: Step[], lookup: Lookup): Attributes & {
 }
 
 const servers = (agent: Attributes): Attributes[] => (Array.isArray(agent.mcp_servers) ? agent.mcp_servers : []);
+/** What a step may call while it works, by the names people know. It isn't fed by them, so the lineage graph doesn't show them. */
+export function callsOf(components: Step[], step: Attributes): string[] {
+  const made = new Map([...lookupsIn(components), RUNS].map((l) => [toolSettings(components, l).mcp_server_resource_key, l.assetName]));
+  const all = [step, ...(Array.isArray(step.specialists) ? step.specialists : [])].flatMap(servers);
+  return [...new Set(all.map((s) => made.get(s?.server_resource_key) ?? s?.server_resource_key ?? s?.name ?? s?.command ?? s?.url).filter(Boolean).map(String))];
+}
+
 export const usesTool = (agent: Attributes, tool?: string) => !!tool && servers(agent).some((s) => s?.server_resource_key === tool);
 
 /** The agent's settings that change when it may, or may no longer, look things up somewhere. It only refers to that place:

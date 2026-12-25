@@ -60,7 +60,7 @@ import { setActiveTabGlobal } from './services/activeTab';
 import { onMenuAction, onQuitRequested, onBackendReady, confirmQuit, openExternalUrl, getPlatform, isTauri } from './services/tauri';
 import { WindowsCaptionButtons } from './components/WindowsCaptionButtons';
 import { hasUnsavedChanges } from './hooks/useUnsavedChanges';
-import { Network, Plug, FileCode, Zap, Package, ExternalLink, Settings, SlidersHorizontal, Workflow, ChevronDown, Skull, AlertTriangle, X, Loader2, CheckCircle, XCircle, PanelLeftClose, PanelLeft, Clock, Play, Radar, Timer, Download, Database, ShieldCheck, Cloud, Bell, BarChart3, Sparkles, Send } from 'lucide-react';
+import { Bot, Network, Plug, FileCode, Zap, Package, ExternalLink, Settings, SlidersHorizontal, Workflow, ChevronDown, Skull, AlertTriangle, X, Loader2, CheckCircle, XCircle, PanelLeftClose, PanelLeft, Clock, Play, Radar, Timer, Download, Database, ShieldCheck, Cloud, Bell, BarChart3, Sparkles, Send } from 'lucide-react';
 import { projectsApi as _projectsApi } from './services/api';
 import { dagsterUIApi, projectsApi, filesApi, primitivesApi, dagsterPlusOrgBaseUrl, assetsApi } from './services/api';
 import { subscribeRecipeEditor, type ExistingPipeline } from './lib/recipeEditor';
@@ -95,6 +95,7 @@ const MlflowInferenceConfigStep = lazyComponent(() => import('./components/Mlflo
 const AutoMLConfigStep = lazyComponent(() => import('./components/AutoMLConfigStep'), 'AutoMLConfigStep');
 const LlmJudgeConfigStep = lazyComponent(() => import('./components/LlmJudgeConfigStep'), 'LlmJudgeConfigStep');
 const ContextEngineeringConfigStep = lazyComponent(() => import('./components/ContextEngineeringConfigStep'), 'ContextEngineeringConfigStep');
+const AgentsPage = lazyComponent(() => import('./components/AgentsPage'), 'AgentsPage');
 const AiMlHub = lazyComponent(() => import('./components/AiMlHub'), 'AiMlHub');
 const ActivatePanel = lazyComponent(() => import('./components/ActivatePanel'), 'ActivatePanel');
 const TemplateBuilder = lazyComponent(() => import('./components/TemplateBuilder'), 'TemplateBuilder');
@@ -346,7 +347,7 @@ function StatusStrip(props: StatusStripProps) {
 }
 
 // Left-to-right order of the nav rail, for Cmd/Ctrl+Alt+Arrow section cycling. Tabs a project doesn't show are skipped.
-const SECTION_ORDER = ['assets', 'ingestions', 'dbt', 'monitors', 'alerts', 'runs', 'pipelines', 'primitives', 'library', 'code', 'resources'] as const;
+const SECTION_ORDER = ['assets', 'ingestions', 'agents', 'ai-ml', 'activate', 'dbt', 'monitors', 'alerts', 'runs', 'pipelines', 'primitives', 'library', 'code', 'resources'] as const;
 
 // A dismissed "Project validation failed" notice stays dismissed, across reloads, until the project's error changes.
 const validationDismissKey = (projectId: string) => `validationDismissed.${projectId}`;
@@ -1640,6 +1641,7 @@ function App() {
   const navItems = [
     { value: 'assets', label: 'Assets', icon: Network },
     { value: 'ingestions', label: 'Ingestions', icon: Download },
+    { value: 'agents', label: 'Agents', icon: Bot },
     { value: 'ai-ml', label: 'AI & ML', icon: Sparkles },
     { value: 'activate', label: 'Activate', icon: Send },
     { value: 'dbt', label: 'dbt', icon: Database },
@@ -2335,7 +2337,11 @@ function App() {
               Extraction, ...). Self-contained: manages its own builder
               modals and ComponentConfigModal handoff. */}
           <Tabs.Content value="ai-ml" className="flex-1 overflow-hidden">
-            <AiMlHub onAgentAdded={() => setActiveMainTab('assets')} />
+            <AiMlHub onOpenAgents={() => setActiveMainTab('agents')} />
+          </Tabs.Content>
+
+          <Tabs.Content value="agents" className="flex-1 overflow-hidden">
+            <AgentsPage onEdit={setEditingComponent} onShowOnMap={() => setActiveMainTab('assets')} />
           </Tabs.Content>
 
           {/* Activate Tab Content — mirror of Ingestions for reverse-ETL/

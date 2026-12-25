@@ -265,7 +265,7 @@ export function flowProblem(a: Settings): string | null {
       if (names.length < 2) return `Add at least two specialists to "${name}".`;
       if (names.some((n: string) => !n) || new Set(names).size < names.length) return `Give each specialist in "${name}" its own name.`;
     }
-    const told = step.op === 'critique_loop' ? step.drafter?.system_prompt : ['llm_call', 'synthesize', 'map'].includes(step.op) ? step.system_prompt || step.prompt_template : 'nothing to say';
+    const told = step.op === 'critique_loop' ? step.drafter?.system_prompt : ['llm_call', 'synthesize', 'map', 'tool_use_loop'].includes(step.op) ? step.system_prompt || step.prompt_template : 'nothing to say';
     if (!String(told ?? '').trim()) return `Say what "${name}" should do, in its instructions.`;
     if (step.op === 'synthesize' && !step.inputs && !(step.sources ?? []).length) return `Tick what "${name}" should combine.`;
   }

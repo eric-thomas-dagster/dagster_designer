@@ -67,7 +67,7 @@ describe('plainLabel', () => {
 });
 
 const ITEMS = [
-  'assets', 'ingestions', 'ai-ml', 'activate', 'dbt', 'monitors', 'alerts', 'runs', 'pipelines', 'primitives', 'library', 'code', 'resources',
+  'assets', 'ingestions', 'agents', 'ai-ml', 'activate', 'dbt', 'monitors', 'alerts', 'runs', 'pipelines', 'primitives', 'library', 'code', 'resources',
 ].map((value) => ({ value, label: value }));
 
 describe('buildNavGroups', () => {
@@ -86,6 +86,7 @@ describe('buildNavGroups', () => {
     for (const hidden of ['code', 'dbt']) expect(values).not.toContain(hidden);
     const byGroup = Object.fromEntries(groups.map((g) => [g.id, g.items.map((i) => i.value)]));
     expect(byGroup.sources).toEqual(['ingestions', 'resources']);
+    expect(byGroup.steps).toEqual(['agents', 'ai-ml', 'library']);
     expect(byGroup.outputs).toEqual(['activate']);
     expect(byGroup.schedule).toEqual(['pipelines', 'primitives']);
     expect(byGroup.checks).toEqual(['alerts']);

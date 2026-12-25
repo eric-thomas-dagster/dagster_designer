@@ -19,12 +19,13 @@ const MOVE = 'rounded p-1 text-gray-400 hover:bg-gray-200 hover:text-gray-700 di
 const listOf = (names: string[]) => (names.length < 2 ? names.join('') : `${names.slice(0, -1).join(', ')} and ${names[names.length - 1]}`);
 
 const INPUT_KINDS: Record<string, string> = {
-  literal: 'Text I type here', upstream_asset: 'A step in this project', file: 'A file', url: 'A web page',
+  upstream_asset: 'From this project', literal: 'My own text', file: 'A file', url: 'A web page',
 };
 
 /** An agent as a list of steps: what goes in, what each step does with it, and which model does the work. */
 export function AgentFlowEditor({ attributes, onChange }: { attributes: Settings; onChange: (next: Settings) => void }) {
-  const [open, setOpen] = useState<number | null>(null);
+  // With one step there is nothing to choose between, so it starts open.
+  const [open, setOpen] = useState<number | null>(() => (stepsOf(attributes).length === 1 ? 0 : null));
   const [adding, setAdding] = useState<number | null>(null);
   const [dragged, setDragged] = useState<number | null>(null);
   const [over, setOver] = useState<number | null>(null);
@@ -66,7 +67,7 @@ export function AgentFlowEditor({ attributes, onChange }: { attributes: Settings
       <FlowInput attributes={attributes} onChange={onChange} />
       <section aria-label="Steps">
         <h4 className={`${HEADING} mb-1.5`}>What it does</h4>
-        {steps.length > 1 && <FlowPicture steps={steps} open={open} onOpen={(i) => setOpen(open === i ? null : i)} />}
+        {steps.length > 0 && <div className="mb-3"><FlowPicture steps={steps} open={open} onOpen={(i) => setOpen(open === i ? null : i)} /></div>}
         <ol>
           {steps.map((step, i) => (
             <li key={i} data-flow-step={i}>
@@ -140,23 +141,27 @@ function FlowInput({ attributes, onChange }: { attributes: Settings; onChange: (
   const kind = source.kind ?? 'literal';
   const own = new Set(stepsOf(attributes).map((s) => `${attributes.asset_name_prefix}_${s.id}`));
   const others = useMemo(() => (nodes ?? []).filter((n: any) => n.node_kind === 'asset' || n.type === 'asset').map((n) => String((n.data as any)?.asset_key || n.id)), [nodes]).filter((k) => !own.has(k));
+  // What was filled in for each kind, so trying another one doesn't lose it.
+  const kept = useRef<Record<string, Settings>>({});
+  kept.current[kind] = source;
   const set = (next: Settings) => onChange({ ...attributes, source: next });
   const start: Record<string, Settings> = { literal: { text: '' }, upstream_asset: { upstream_asset_key: others[0] ?? '' }, file: { path: '' }, url: { url: '' } };
 
   return (
     <section aria-label="What goes in">
-      <label className={HEADING}>What goes in
-        <select value={kind} onChange={(e) => set({ kind: e.target.value, ...start[e.target.value] })} className={`${INPUT_CLASS} mt-1`}>
-          {Object.entries(INPUT_KINDS).map(([id, label]) => <option key={id} value={id}>{label}</option>)}
-          {!INPUT_KINDS[kind] && <option value={kind}>{readable(kind)}</option>}
-        </select>
-      </label>
+      <h4 className={HEADING}>What goes in</h4>
+      <div role="group" aria-label="Where it comes from" className="mt-1 flex flex-wrap gap-1.5">
+        {Object.entries({ ...INPUT_KINDS, ...(INPUT_KINDS[kind] ? {} : { [kind]: readable(kind) }) } as Record<string, string>).map(([id, label]) => (
+          <button key={id} type="button" aria-pressed={kind === id} onClick={() => { if (id !== kind) set({ kind: id, ...(kept.current[id] ?? start[id]) }); }}
+            className={`rounded-md border px-2.5 py-1 text-xs ${kind === id ? 'border-violet-500 bg-violet-50 font-medium text-violet-800' : 'border-gray-300 bg-white text-gray-700 hover:border-violet-300'}`}>{label}</button>
+        ))}
+      </div>
       <div className="mt-1.5">
         {kind === 'literal' && <textarea aria-label="Text that goes in" rows={4} value={source.text ?? ''} onChange={(e) => set({ ...source, kind, text: e.target.value })} placeholder="A question, a document, or one item per line" className={INPUT_CLASS} />}
         {kind === 'upstream_asset' && (others.length === 0 && !source.upstream_asset_key
-          ? <p className="text-xs text-gray-500">This project has no other steps yet.</p>
+          ? <p className="text-xs text-gray-500">This project has no tables or files yet. Add some data first, or pick another kind.</p>
           : (
-            <select aria-label="Step to read" value={source.upstream_asset_key ?? ''} onChange={(e) => set({ ...source, upstream_asset_key: e.target.value })} className={INPUT_CLASS}>
+            <select aria-label="Table or file to read" value={source.upstream_asset_key ?? ''} onChange={(e) => set({ ...source, upstream_asset_key: e.target.value })} className={INPUT_CLASS}>
               {[...new Set([source.upstream_asset_key, ...others])].filter(Boolean).map((k) => <option key={k}>{k}</option>)}
             </select>
           ))}

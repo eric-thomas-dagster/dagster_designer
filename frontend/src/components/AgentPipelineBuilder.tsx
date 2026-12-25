@@ -14,7 +14,7 @@ import type { ComponentInstance } from '@/types';
 import { RequiredResourcesBanner, type RequiredResource } from './RequiredResourcesBanner';
 import { DetectedLocalModel } from './DetectedLocalModel';
 import { PlanSteps } from './PlanSteps';
-import { AGENT_STARTERS, EMPTY_AGENT, type AgentStarter } from '@/lib/agentStarters';
+import { AGENT_STARTERS, EMPTY_AGENT, ONE_AGENT, type AgentStarter } from '@/lib/agentStarters';
 import { AgentStarterSetup } from './AgentStarterSetup';
 import { UseClaudeCodeButton } from './UseClaudeCodeButton';
 
@@ -293,11 +293,14 @@ export function AgentPipelineBuilder({
   onClose,
   onAdded,
   editingComponent,
+  startWith,
 }: {
   onClose: () => void;
   /** After something was added, to show it. */
   onAdded?: () => void;
   editingComponent?: ComponentInstance | null;
+  /** Opened from a page that lists the ready-made agents: this one, or null to describe one. */
+  startWith?: AgentStarter | null;
 }) {
   const { currentProject } = useProjectStore();
   const queryClient = useQueryClient();
@@ -322,7 +325,7 @@ export function AgentPipelineBuilder({
   );
   const [planning, setPlanning] = useState(false);
   const [applying, setApplying] = useState(false);
-  const [starter, setStarter] = useState<AgentStarter | null>(null);
+  const [starter, setStarter] = useState<AgentStarter | null>(startWith ?? null);
 
   // Which LLM providers have an API key configured -- surfaced as an
   // actionable "add a key" banner up front (same pattern as DagsterAIBar),
@@ -585,22 +588,22 @@ export function AgentPipelineBuilder({
             />
           )}
 
-        {starter ? <AgentStarterSetup starter={starter} onBack={() => setStarter(null)} onDone={() => { onClose(); onAdded?.(); }} /> : turns.length === 0 ? (
+        {starter ? <AgentStarterSetup starter={starter} onBack={startWith ? onClose : () => setStarter(null)} onDone={() => { onClose(); onAdded?.(); }} /> : turns.length === 0 ? (
           <div className="px-6 py-4 flex-1 overflow-y-auto space-y-4">
-            <section aria-label="Ready-made agents">
+            {startWith === undefined && <section aria-label="Ready-made agents">
               <h3 className="text-sm font-semibold text-gray-900">Start from one of these</h3>
-              <p className="mt-0.5 text-xs text-gray-500">Each one works as it is, with sample text to try. You can change every step.</p>
+              <p className="mt-0.5 text-xs text-gray-500">Pick one to see its steps. You can add, change and reorder them, and choose what goes in, before you add it.</p>
               <div className="mt-2 grid grid-cols-1 sm:grid-cols-2 gap-2">
-                {[...AGENT_STARTERS, EMPTY_AGENT].map((s) => (
+                {[ONE_AGENT, EMPTY_AGENT, ...AGENT_STARTERS].map((s) => (
                   <button key={s.id} type="button" onClick={() => setStarter(s)} className="rounded-md border border-gray-200 px-3 py-2.5 text-left hover:border-primary hover:bg-primary/5">
                     <span className="block text-sm font-medium text-gray-900">{s.title}</span>
                     <span className="mt-0.5 block text-xs text-gray-500">{s.description}</span>
                   </button>
                 ))}
               </div>
-            </section>
+            </section>}
 
-            <h3 className="pt-1 text-sm font-semibold text-gray-900">Or describe your own</h3>
+            <h3 className="pt-1 text-sm font-semibold text-gray-900">{startWith === undefined ? 'Or describe your own' : 'Describe your own'}</h3>
 
             {providers && !providers.any_available && (
               <div className="flex items-start gap-3 px-4 py-3 border border-amber-200 bg-amber-50 rounded-md">

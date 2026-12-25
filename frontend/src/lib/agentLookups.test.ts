@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { isAgent, isOlder, libraryProblem, lookupsIn, refreshTool, RUNS, toolFor, toolSettings, usesTool, withLookup, limitOf, prefixOf, withLimit } from './agentLookups';
+import { callsOf, isAgent, isOlder, libraryProblem, lookupsIn, refreshTool, RUNS, toolFor, toolSettings, usesTool, withLookup, limitOf, prefixOf, withLimit } from './agentLookups';
 import { normalizeServers } from '../components/AgentSidebar';
 
 const P = 'dagster_community_components.';
@@ -90,6 +90,17 @@ describe('what an agent can look things up in', () => {
   it('reads tool servers saved by the old form as what they meant', () => {
     expect(normalizeServers([{ name: 'g', url: 'u', transport: 'http', auth_env_var: 'T' }, { url: 'https://x' }, { server_resource_key: 't' }])).toEqual([
       { name: 'g', url: 'u', type: 'http', headers: { Authorization: 'Bearer ${T}' } }, { url: 'https://x', type: 'http' }, { server_resource_key: 't' }]);
+  });
+});
+
+describe('what a step may call', () => {
+  it('names each thing once, its specialists\' too, the way the screen does', () => {
+    const components = [kb()];
+    const docs = toolSettings(components, lookupsIn(components)[0]).mcp_server_resource_key;
+    const runs = toolSettings(components, RUNS).mcp_server_resource_key;
+    const step = { mcp_servers: [{ server_resource_key: docs }, { server_resource_key: 'github' }], specialists: [{ mcp_servers: [{ server_resource_key: runs }, { server_resource_key: docs }] }] };
+    expect(callsOf(components, step)).toEqual(['docs_kb', 'github', "This project's runs"]);
+    expect(callsOf(components, {})).toEqual([]);
   });
 });
 
