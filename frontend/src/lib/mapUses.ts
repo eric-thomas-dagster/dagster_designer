@@ -10,30 +10,38 @@ import type { ComponentInstance } from '@/types';
 
 export interface MapBox { id: string; assetKey: string; componentId?: string; x: number; y: number; width: number; height: number }
 
-/** `agent`: the other way round, on a knowledge base or graph: the agents that can use it. */
-type Kind = 'tool' | 'connection' | 'agent';
+type Kind = 'tool' | 'connection';
 
-/** One thing a step uses, attached to that step. The same thing under another step is another tag. */
-export interface UseTag {
-  id: string; names: string[]; kind: Kind;
+/** One thing a step uses, or in `names` all that didn't fit. */
+export interface Use {
+  names: string[]; kind: Kind;
   /** The connections it uses in turn, and those they use. */
   through: string[];
-  more: number; x: number; y: number; width: number;
+}
+
+/** What one step uses, as a list attached under it: one list, so its rows don't read as a chain. */
+export interface UseList {
+  id: string;
+  /** The step it belongs to. */
+  on: string;
+  uses: Use[]; x: number; y: number; width: number; height: number;
 }
 
 export interface MapUses {
-  tags: UseTag[];
+  lists: UseList[];
+  /** From a knowledge base or graph that has its own box on the map to the agent that can use it. */
+  lines: { id: string; from: string; to: string }[];
   /** Whether any step on the map uses a connection, shown or not. */
   hasConnections: boolean;
 }
 
-/** Between a step and its tags: hardly anything, so it's clear whose they are. */
+/** Between a step and its list: hardly anything, so it's clear whose it is. */
 const DROP = 3;
-const ROW = 24;
-/** Kept clear under the tags, before the next step. */
+export const ROW = 18;
+/** The most that fit between the last step of a group and the group's frame. The rest share the last row. */
+const MOST = 3;
+/** Kept clear under a list, before the next step. */
 const CLEAR = 16;
-/** Room under the last step of a group, before its frame. */
-const FRAME = 68;
 
 /** The saved connections these settings name. The servers of an agent count as its tools instead. */
 export function connectionsUsed(settings: unknown, known: Set<string>, setting = ''): string[] {
@@ -58,13 +66,12 @@ export function usedThrough(components: ComponentInstance[], name: string, known
 }
 
 export function mapUses(components: ComponentInstance[], boxes: MapBox[], showConnections: boolean): MapUses {
-  const out: MapUses = { tags: [], hasConnections: false };
+  const out: MapUses = { lists: [], lines: [], hasConnections: false };
   const boxOf = new Map(boxes.map((b) => [b.assetKey, b]));
   const byComponent = new Map<string, MapBox[]>();
   boxes.forEach((b) => { if (b.componentId) byComponent.set(b.componentId, [...(byComponent.get(b.componentId) ?? []), b]); });
   const known = new Set(connectionsIn(components).map((c) => c.key));
 
-  const usedBy = new Map<MapBox, string[]>();
   const under = new Map<MapBox, { name: string; kind: Kind }[]>();
   const use = (box: MapBox, name: string, kind: Kind) => {
     under.set(box, [...(under.get(box) ?? []), { name, kind }]);
@@ -76,9 +83,9 @@ export function mapUses(components: ComponentInstance[], boxes: MapBox[], showCo
     for (const agent of agents) {
       const box = boxOf.get(agent.key);
       if (box) callsOf(components, agent.settings).forEach((name) => {
-        use(box, name, 'tool');
         const there = boxOf.get(name);
-        if (there) usedBy.set(there, [...(usedBy.get(there) ?? []), agent.key]);
+        if (there) out.lines.push({ id: `uses:${there.id}>${box.id}`, from: there.id, to: box.id });
+        else use(box, name, 'tool');
       });
     }
     const own = byComponent.get(c.id) ?? [];
@@ -88,7 +95,6 @@ export function mapUses(components: ComponentInstance[], boxes: MapBox[], showCo
     if (showConnections) used.forEach((name) => own.forEach((box) => use(box, name, 'connection')));
   }
 
-  usedBy.forEach((_, box) => { if (!under.has(box)) under.set(box, []); });
   const chains = new Map<string, string[]>();
   const through = (name: string) => {
     if (!showConnections) return [];
@@ -96,23 +102,21 @@ export function mapUses(components: ComponentInstance[], boxes: MapBox[], showCo
     return chains.get(name)!;
   };
   for (const [box, uses] of under) {
-    // As many rows as fit above the next step: one to a row, or two when there are more. The last tag stands for any that are left.
     const bottom = box.y + box.height;
-    const next = Math.min(bottom + FRAME, ...boxes.filter((b) => b.y >= bottom && b.x < box.x + box.width && b.x + b.width > box.x).map((b) => b.y));
-    const rows = Math.max(1, Math.floor((next - bottom - DROP - CLEAR) / ROW));
-    const agents = usedBy.get(box) ?? [];
-    const perRow = uses.length + (agents.length ? 1 : 0) <= rows ? 1 : 2;
-    const room = rows * perRow - (agents.length ? 1 : 0);
-    const shown = uses.length > room ? room - 1 : uses.length;
-    const tags: Pick<UseTag, 'names' | 'kind' | 'more' | 'through'>[] = uses.slice(0, shown).map((u) => ({ names: [u.name], kind: u.kind, more: 0, through: through(u.name) }));
+    const next = Math.min(...boxes.filter((b) => b.y >= bottom && b.x < box.x + box.width && b.x + b.width > box.x).map((b) => b.y));
+    const rows = Math.max(1, Math.min(MOST, Math.floor((next - bottom - DROP - CLEAR) / ROW)));
+    const shown = uses.length > rows ? rows - 1 : uses.length;
+    const list: Use[] = uses.slice(0, shown).map((u) => ({ names: [u.name], kind: u.kind, through: through(u.name) }));
     const left = uses.slice(shown);
-    if (left.length) tags.push({ names: left.map((u) => u.name), kind: left[0].kind, more: left.length, through: [...new Set(left.flatMap((u) => through(u.name)))] });
-    if (agents.length) tags.push({ names: agents, kind: 'agent', more: 0, through: [] });
-    tags.forEach((tag, i) => {
-      const alone = perRow === 1 || (i === tags.length - 1 && i % 2 === 0);
-      const width = alone ? box.width : (box.width - 6) / 2;
-      out.tags.push({ id: `uses:${box.id}:${i}`, ...tag, x: box.x + (i % perRow) * (width + 6), y: bottom + DROP + Math.floor(i / perRow) * ROW, width });
-    });
+    if (left.length) list.push({ names: left.map((u) => u.name), kind: left[0].kind, through: [...new Set(left.flatMap((u) => through(u.name)))] });
+    out.lists.push({ id: `uses:${box.id}`, on: box.id, uses: list, x: box.x, y: bottom + DROP, width: box.width, height: list.length * ROW + 2 });
   }
   return out;
+}
+
+/** What arranging the map needs: what belongs left of an agent although it isn't a dependency, and the room to keep under steps for the
+ * longest list. The same under each, so that steps in a row stay level and the lines between them straight. */
+export function usesForLayout(components: ComponentInstance[], steps: Pick<MapBox, 'id' | 'assetKey' | 'componentId'>[], showConnections: boolean) {
+  const { lines, lists } = mapUses(components, steps.map((s, i) => ({ ...s, x: i * 1000, y: 0, width: 200, height: 100 })), showConnections);
+  return { edges: lines.map((l) => ({ source: l.from, target: l.to })), room: Math.max(0, ...lists.map((l) => l.height + DROP)) };
 }

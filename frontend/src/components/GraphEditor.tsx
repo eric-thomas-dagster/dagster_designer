@@ -36,8 +36,8 @@ import 'reactflow/dist/style.css';
 import { ComponentNode } from './nodes/ComponentNode';
 import { AssetNode, type AssetLens, ASSET_LENS_OPTIONS } from './nodes/AssetNode';
 import { DraftNode } from './DraftNode';
-import { MapUseTag } from './MapUseTag';
-import { mapUses } from '@/lib/mapUses';
+import { MapUseLine, MapUseList } from './MapUses';
+import { mapUses, usesForLayout } from '@/lib/mapUses';
 import { useDrafts } from '@/hooks/useDrafts';
 import { usePreviews } from '@/hooks/usePreviews';
 import { Launchpad } from './Launchpad';
@@ -155,7 +155,7 @@ const nodeTypes: NodeTypes = {
   // Draft components pending PR promotion — rendered as amber dashed
   // cards to signal "not in prod yet."
   draft: DraftNode,
-  mapUse: MapUseTag,
+  mapUse: MapUseList,
 };
 
 // Custom edge component that shows delete button when clicked for custom edges
@@ -359,6 +359,7 @@ function CustomEdge({ id, source, target, sourceX, sourceY, targetX, targetY, so
 
 const edgeTypes: EdgeTypes = {
   custom: CustomEdge,
+  mapUse: MapUseLine,
 };
 
 // Cache for component schemas
@@ -782,11 +783,14 @@ function GraphEditorInner({ onNodeSelect, onPrimitiveClick, onAddDataSource, onV
   // the raw state setter is what actually stops it, independent of
   // (and in addition to) every render/memoization fix elsewhere in
   // this file.
-  // The tags `mapUses` draws aren't in `nodes`, so their measured sizes are kept here: without one, a box stays hidden.
-  const [tagSizes, setTagSizes] = useState<Record<string, { width: number; height: number }>>({});
+  const [showConnections, setShowConnections] = useState(() => localStorage.getItem('designer:map-connections') === '1');
+  const showConnectionsRef = useRef(showConnections);
+  showConnectionsRef.current = showConnections;
+  // The lists `mapUses` draws aren't in `nodes`, so their measured sizes are kept here: without one, a box stays hidden.
+  const [listSizes, setListSizes] = useState<Record<string, { width: number; height: number }>>({});
   const onNodesChange = useCallback((changes: any[]) => {
     const measured = changes.filter((c) => c.type === 'dimensions' && c.dimensions && typeof c.id === 'string' && c.id.startsWith('uses:'));
-    if (measured.length) setTagSizes((sizes) => ({ ...sizes, ...Object.fromEntries(measured.map((c) => [c.id, c.dimensions])) }));
+    if (measured.length) setListSizes((sizes) => ({ ...sizes, ...Object.fromEntries(measured.map((c) => [c.id, c.dimensions])) }));
     const real = changes.filter((c) => !(typeof c.id === 'string' && c.id.startsWith('__group__::')));
     // A `type: 'position'` change with `dragging: false` is ReactFlow's own
     // signal that a user drag gesture just ended on this node (position
@@ -1367,6 +1371,7 @@ function GraphEditorInner({ onNodeSelect, onPrimitiveClick, onAddDataSource, onV
       // Lineage is part of the key: adding or removing a connection changes what belongs left of what.
       const edgeKey = (currentProject.graph.edges || []).map((e: GraphEdge) => `${e.source}>${e.target}`)
         .concat(((currentProject.custom_lineage || []) as { source: string; target: string }[]).map((cl) => `${cl.source.replace(/\//g, '_')}>${cl.target.replace(/\//g, '_')}`))
+        .concat(usesForLayout(currentProject.components, assetNodes.map((n: GraphNode) => ({ id: n.id, assetKey: String(n.data?.asset_key || n.id) })), false).edges.map((e) => `${e.source}~${e.target}`))
         .sort().join(',');
       const arrangeKey = `${currentProject.id}|${assetNodes.map((n: GraphNode) => n.id).sort().join(',')}|${edgeKey}`;
       if (!willBeGrouped && assetNodes.length > 0 && !isManualLayout(currentProject.id) && lastArrangeKey.current !== arrangeKey) {
@@ -1648,14 +1653,19 @@ function GraphEditorInner({ onNodeSelect, onPrimitiveClick, onAddDataSource, onV
   const arrangeGroups = useCallback(() => {
     const currentNodes = getNodes().filter((n) => n.data?.node_kind === 'asset');
     if (currentNodes.length === 0) return;
+    const { edges: canUse, room } = usesForLayout(
+      useProjectStore.getState().currentProject?.components ?? [],
+      currentNodes.map((n) => ({ id: n.id, assetKey: String(n.data?.asset_key || n.id), componentId: n.data?.component_id })),
+      showConnectionsRef.current,
+    );
     const pos = layoutLeftToRight(
       currentNodes.map((n) => ({
         id: n.id,
         width: typeof n.width === 'number' ? n.width : undefined,
-        height: typeof n.height === 'number' ? n.height : undefined,
+        height: typeof n.height === 'number' ? n.height + room : undefined,
         group: (n.data?.group_name as string) || null,
       })),
-      edgesRef.current.map((e) => ({ source: e.source, target: e.target })),
+      [...edgesRef.current.map((e) => ({ source: e.source, target: e.target })), ...canUse],
     );
     setNodes((nds) => nds.map((n) => (pos.has(n.id) ? { ...n, position: pos.get(n.id)! } : n)));
     // Fit after the move lands (two frames: commit, then ReactFlow's measurement pass).
@@ -1663,6 +1673,14 @@ function GraphEditorInner({ onNodeSelect, onPrimitiveClick, onAddDataSource, onV
     // No `edges` dependency on purpose -- reads edgesRef.current so it's never stale inside a setTimeout.
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [setNodes, getNodes]);
+
+  // Showing or hiding connections changes how much room steps need.
+  const arrangedFor = useRef(showConnections);
+  useEffect(() => {
+    if (arrangedFor.current === showConnections) return;
+    arrangedFor.current = showConnections;
+    if (currentProject?.id && !isManualLayout(currentProject.id) && !collapseToGroups) arrangeGroups();
+  }, [showConnections, currentProject?.id, collapseToGroups, arrangeGroups]);
 
   // In automatic layout, boxes must never overlap. The layout can run before boxes reach their final height (their
   // tags and badges arrive a moment later), which left a starter's boxes stacked half on top of each other. When that
@@ -3036,17 +3054,30 @@ function GraphEditorInner({ onNodeSelect, onPrimitiveClick, onAddDataSource, onV
     return { nodeIds, edgeIds };
   }, [hoveredNodeId, displayEdges]);
 
+  // What steps use besides data (an agent's tools, any step's connections), drawn over the map. Kept out of `nodes` and `edges`: those are saved, and hold real dependencies.
+  const [hoveredUse, setHoveredUse] = useState<string | null>(null);
+  const used = React.useMemo(() => {
+    const boxes = baseDisplayNodes.filter((n) => !n.data?.isGroup).map((n) => ({
+      id: n.id, assetKey: String(n.data?.asset_key || n.id), componentId: n.data?.component_id, x: n.position.x, y: n.position.y, width: n.width ?? 240, height: n.height ?? 160,
+    }));
+    return mapUses(currentProject?.components ?? [], boxes, showConnections);
+  }, [baseDisplayNodes, currentProject?.components, showConnections]);
+  /** What stays bright while pointing at a step: its lineage, and what it's joined to by a dotted line. */
+  const bright = React.useMemo(() => hoverLineage && new Set([
+    ...hoverLineage.nodeIds, ...used.lines.filter((l) => l.from === hoveredNodeId || l.to === hoveredNodeId).flatMap((l) => [l.from, l.to]),
+  ]), [hoverLineage, used, hoveredNodeId]);
+
   const styledDisplayNodes = React.useMemo(() => {
-    if (!hoverLineage) return displayNodes;
+    if (!bright) return displayNodes;
     return displayNodes.map((n) => ({
       ...n,
       style: {
         ...n.style,
-        opacity: hoverLineage.nodeIds.has(n.id) ? 1 : 0.25,
+        opacity: bright.has(n.id) ? 1 : 0.25,
         transition: 'opacity 150ms ease',
       },
     }));
-  }, [displayNodes, hoverLineage]);
+  }, [displayNodes, bright]);
 
   const styledDisplayEdges = React.useMemo(() => {
     if (!hoverLineage) return displayEdges;
@@ -3070,26 +3101,24 @@ function GraphEditorInner({ onNodeSelect, onPrimitiveClick, onAddDataSource, onV
     });
   }, [displayEdges, hoverLineage]);
 
-  // What steps use besides data (an agent's tools, any step's connections), drawn over the map. Kept out of `nodes` and `edges`: those are saved, and hold real dependencies.
-  const [showConnections, setShowConnections] = useState(() => localStorage.getItem('designer:map-connections') === '1');
-  const [hoveredUse, setHoveredUse] = useState<string | null>(null);
-  const used = React.useMemo(() => {
-    const boxes = baseDisplayNodes.filter((n) => !n.data?.isGroup).map((n) => ({
-      id: n.id, assetKey: String(n.data?.asset_key || n.id), componentId: n.data?.component_id, x: n.position.x, y: n.position.y, width: n.width ?? 240, height: n.height ?? 160,
-    }));
-    return mapUses(currentProject?.components ?? [], boxes, showConnections);
-  }, [baseDisplayNodes, currentProject?.components, showConnections]);
   const uses = React.useMemo(() => {
-    const { tags, hasConnections } = used;
+    const { lists, lines, hasConnections } = used;
     const over = hoveredNodeId && baseDisplayNodes.find((n) => n.id === hoveredNodeId);
     const pointed = hoveredUse ?? (over ? String(over.data?.asset_key || over.id) : null);
     const still = { draggable: false, selectable: false, connectable: false, deletable: false, focusable: false };
     return {
       hasConnections,
-      hasTools: tags.some((tag) => tag.kind === 'tool'),
-      nodes: tags.map((tag): Node => ({ id: tag.id, type: 'mapUse', position: { x: tag.x, y: tag.y }, data: { ...tag, lit: !!pointed && [...tag.names, ...tag.through].includes(pointed) }, ...tagSizes[tag.id], ...still })),
+      hasTools: lines.length > 0 || lists.some((l) => l.uses.some((u) => u.kind === 'tool')),
+      edges: lines.map((line): Edge => ({
+        id: line.id, source: line.from, target: line.to, sourceHandle: 'right', targetHandle: 'left', type: 'mapUse', deletable: false, focusable: false,
+        style: !hoveredNodeId ? {} : hoveredNodeId === line.from || hoveredNodeId === line.to ? { strokeWidth: 3 } : { opacity: 0.15 },
+      })),
+      nodes: lists.map((list): Node => ({
+        id: list.id, type: 'mapUse', position: { x: list.x, y: list.y }, data: { ...list, pointed, onPoint: setHoveredUse }, ...listSizes[list.id], ...still,
+        style: { opacity: !bright || bright.has(list.on) ? 1 : 0.25 },
+      })),
     };
-  }, [used, hoveredUse, hoveredNodeId, baseDisplayNodes, tagSizes]);
+  }, [used, bright, hoveredUse, hoveredNodeId, baseDisplayNodes, listSizes]);
 
   return (
     <div ref={canvasRef} className="w-full h-full flex flex-col">
@@ -3636,14 +3665,14 @@ function GraphEditorInner({ onNodeSelect, onPrimitiveClick, onAddDataSource, onV
         onAddData={() => { setAddDataQuery(undefined); setAddDataOpen(true); }}
       />
       <ReactFlow
-        nodes={uses.nodes.length ? [...(hoveredUse ? styledDisplayNodes.map((n) => (String(n.data?.asset_key || n.id) === hoveredUse ? { ...n, style: { ...n.style, borderRadius: 8, boxShadow: '0 0 0 3px #7c3aed' } } : n)) : styledDisplayNodes), ...uses.nodes] : styledDisplayNodes}
-        edges={styledDisplayEdges}
+        nodes={uses.nodes.length ? [...styledDisplayNodes, ...uses.nodes] : styledDisplayNodes}
+        edges={uses.edges.length ? [...styledDisplayEdges, ...uses.edges] : styledDisplayEdges}
         onNodesChange={onNodesChange}
         onEdgesChange={onEdgesChange}
         onConnect={onConnect}
         onNodeClick={(e, node) => { if (node.type !== 'mapUse') onNodeClick(e, node); }}
-        onNodeMouseEnter={(_, node) => (node.type === 'mapUse' ? setHoveredUse(node.data.more || node.data.names.length > 1 ? null : node.data.names[0]) : setHoveredNodeId(node.id))}
-        onNodeMouseLeave={() => { setHoveredNodeId(null); setHoveredUse(null); }}
+        onNodeMouseEnter={(_, node) => { if (node.type !== 'mapUse') setHoveredNodeId(node.id); }}
+        onNodeMouseLeave={() => setHoveredNodeId(null)}
         // Dragging a box means the user is arranging this project by hand: stop re-arranging it on load.
         onNodeDragStart={onNodeDragStart}
         onNodeDragStop={onNodeDragStop}
@@ -3705,7 +3734,7 @@ function GraphEditorInner({ onNodeSelect, onPrimitiveClick, onAddDataSource, onV
         <Controls fitViewOptions={{ padding: 0.2, maxZoom: 1 }} />
         {(uses.hasTools || uses.hasConnections) && (
           <Panel position="top-left" className="flex items-center gap-3 rounded-md border border-gray-200 bg-white/90 px-2 py-1 text-xs text-gray-600">
-            {uses.hasTools && <span className="flex items-center gap-1.5"><Wrench className="h-3.5 w-3.5 text-violet-700" aria-hidden /> An agent can use it</span>}
+            {uses.hasTools && <span className="flex items-center gap-1.5"><svg width="24" height="4" aria-hidden><line x1="2" y1="2" x2="22" y2="2" stroke="#7c3aed" strokeWidth="2.5" strokeDasharray="1 6" strokeLinecap="round" /></svg><Wrench className="h-3.5 w-3.5 text-violet-700" aria-hidden /> An agent can use it</span>}
             {uses.hasConnections && (
               <label className="flex cursor-pointer items-center gap-1.5" title="Which saved accounts and databases (resources) each step uses">
                 <input type="checkbox" checked={showConnections} onChange={(e) => { setShowConnections(e.target.checked); localStorage.setItem('designer:map-connections', e.target.checked ? '1' : '0'); }} />
