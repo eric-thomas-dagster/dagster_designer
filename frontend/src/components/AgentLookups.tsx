@@ -9,25 +9,19 @@ import type { ToolServer } from '@/services/api';
 import { AddAgentTools, ServerToolList, useAgentTools } from './AgentTools';
 import { confirmDialog } from './Notifications';
 
-/** The knowledge bases and graphs an agent may look things up in. Ticking one sets up its search tool. */
-export function AgentLookups({ attributes, onChange }: {
-  attributes: Record<string, any>;
-  onChange: (changed: Record<string, any>) => void;
-}) {
+/** Sets up the search tool of a knowledge base or graph the first time an agent uses it, asking first when the project's library has to be updated. */
+export function useLookupTool() {
   const project = useProjectStore((s) => s.currentProject);
   const loadProject = useProjectStore((s) => s.loadProject);
   const update = useUpgradeLibrary(project?.id);
   const [busy, setBusy] = useState<string | null>(null);
   const [problem, setProblem] = useState<string | null>(null);
-  const [adding, setAdding] = useState(false);
-  const { data: registered } = useAgentTools(project);
-  if (!project) return null;
-  const lookups = [...lookupsIn(project.components), RUNS];
 
-  const toggle = async (lookup: Lookup, on: boolean) => {
-    const name = toolSettings(project.components, lookup).mcp_server_resource_key;
+  /** Calls `use` with the tool's name once it's there. */
+  const setUp = async (lookup: Lookup, use: (tool: string) => void) => {
+    if (!project) return;
     setProblem(null);
-    if (!on || toolFor(project.components, lookup)) return onChange(withLookup(attributes, name, on));
+    if (toolFor(project.components, lookup)) return use(toolSettings(project.components, lookup).mcp_server_resource_key);
     setBusy(lookup.assetName);
     try {
       const old = await libraryProblem(project.id);
@@ -36,8 +30,7 @@ export function AgentLookups({ attributes, onChange }: {
         if (!(await confirmDialog(`${old.message}\n\nUpdate it now? Your other steps keep working.`, { title: 'Library update needed' }))) return;
         await update.mutateAsync();
       }
-      const tool = await saveTool(project.id, project.components, lookup);
-      onChange(withLookup(attributes, tool, true));
+      use(await saveTool(project.id, project.components, lookup));
       await loadProject(project.id);
     } catch (e: any) {
       const f = friendlyError(e?.message ?? String(e));
@@ -45,6 +38,26 @@ export function AgentLookups({ attributes, onChange }: {
     } finally {
       setBusy(null);
     }
+  };
+  return { busy, problem, setProblem, setUp };
+}
+
+/** The knowledge bases and graphs an agent may look things up in. Ticking one sets up its search tool. */
+export function AgentLookups({ attributes, onChange }: {
+  attributes: Record<string, any>;
+  onChange: (changed: Record<string, any>) => void;
+}) {
+  const project = useProjectStore((s) => s.currentProject);
+  const { busy, problem, setProblem, setUp } = useLookupTool();
+  const [adding, setAdding] = useState(false);
+  const { data: registered } = useAgentTools(project);
+  if (!project) return null;
+  const lookups = [...lookupsIn(project.components), RUNS];
+
+  const toggle = (lookup: Lookup, on: boolean) => {
+    if (on) return void setUp(lookup, (tool) => onChange(withLookup(attributes, tool, true)));
+    setProblem(null);
+    onChange(withLookup(attributes, toolSettings(project.components, lookup).mcp_server_resource_key, false));
   };
 
   return (
@@ -54,7 +67,7 @@ export function AgentLookups({ attributes, onChange }: {
           {lookups.map((l) => (
             <label key={`${l.kind}:${l.assetName}`} className="flex items-center gap-2 text-sm text-gray-800">
               {busy === l.assetName ? <Loader2 className="w-3.5 h-3.5 animate-spin text-gray-400" /> : (
-                <input type="checkbox" checked={usesTool(attributes, toolSettings(project.components, l).mcp_server_resource_key)} onChange={(e) => void toggle(l, e.target.checked)} />
+                <input type="checkbox" checked={usesTool(attributes, toolSettings(project.components, l).mcp_server_resource_key)} onChange={(e) => toggle(l, e.target.checked)} />
               )}
               <span className="flex-1 truncate" title={l.assetName}>{l.assetName}</span>
               <span className="text-xs text-gray-500">{{ graph: 'Knowledge graph', knowledge: 'Knowledge base', runs: 'What ran, what failed' }[l.kind]}</span>

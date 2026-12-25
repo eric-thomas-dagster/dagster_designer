@@ -12,7 +12,7 @@ import { firstModel } from './KnowledgeFields';
 import { notify } from './Notifications';
 
 /** A ready-made agent, open for changes before it's added. */
-export function AgentStarterSetup({ starter, onBack, onDone }: { starter: AgentStarter; onBack: () => void; onDone: () => void }) {
+export function AgentStarterSetup({ starter, onBack, onDone, onCanvas = false }: { starter: AgentStarter; onBack: () => void; onDone: () => void; /** Opens as a drawing. */ onCanvas?: boolean }) {
   const { currentProject, loadProject } = useProjectStore();
   const components = currentProject?.components ?? [];
   const taken = useMemo(() => {
@@ -58,6 +58,11 @@ export function AgentStarterSetup({ starter, onBack, onDone }: { starter: AgentS
     }
   };
 
+  const addButton = (
+    <button type="button" onClick={add} disabled={!!problem || saving} title={problem ?? undefined} className="inline-flex flex-shrink-0 items-center gap-1.5 rounded-md bg-primary px-4 py-2 text-sm text-primary-foreground hover:bg-accent disabled:cursor-not-allowed disabled:opacity-50">
+      {saving ? <><Loader2 className="h-4 w-4 animate-spin" /> Adding…</> : <><Check className="h-4 w-4" /> Add</>}
+    </button>
+  );
   return (
     <>
       <fieldset disabled={saving} className="min-h-0 min-w-0 flex-1 space-y-4 overflow-y-auto px-6 py-4">
@@ -69,13 +74,17 @@ export function AgentStarterSetup({ starter, onBack, onDone }: { starter: AgentS
         <label className="block text-xs font-semibold text-gray-700">Name
           <input value={name} onChange={(e) => setName(e.target.value)} className="mt-1 w-full rounded-md border border-gray-300 px-2 py-1.5 text-sm font-normal focus:outline-none focus:ring-2 focus:ring-blue-500" />
         </label>
-        <AgentFlowEditor attributes={{ asset_name_prefix: id, ...settings }} onChange={({ asset_name_prefix: _own, ...next }) => setSettings(next)} />
+        <AgentFlowEditor attributes={{ asset_name_prefix: id, ...settings }} onChange={({ asset_name_prefix: _own, ...next }) => setSettings(next)} startOnCanvas={onCanvas}
+          canvasAction={(
+            <>
+              <input aria-label="Name" value={name} disabled={saving} onChange={(e) => setName(e.target.value)} className="w-40 rounded-md border border-gray-300 px-2 py-1.5 text-xs focus:outline-none focus:ring-2 focus:ring-blue-500" />
+              {addButton}
+            </>
+          )} />
       </fieldset>
       <div className="flex items-center justify-end gap-3 border-t border-gray-200 px-6 py-4">
         <span role="status" className="mr-auto text-xs text-gray-500">{saving ? ADDING_HINT : problem}</span>
-        <button type="button" onClick={add} disabled={!!problem || saving} className="inline-flex items-center gap-1.5 rounded-md bg-primary px-4 py-2 text-sm text-primary-foreground hover:bg-accent disabled:cursor-not-allowed disabled:opacity-50">
-          {saving ? <><Loader2 className="h-4 w-4 animate-spin" /> Adding…</> : <><Check className="h-4 w-4" /> Add</>}
-        </button>
+        {addButton}
       </div>
     </>
   );

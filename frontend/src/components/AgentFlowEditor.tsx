@@ -1,10 +1,11 @@
-import { useMemo, useRef, useState, type PointerEvent, type ReactNode } from 'react';
-import { ArrowDown, ArrowUp, ChevronDown, ChevronRight, Plus, Trash2, X } from 'lucide-react';
+import { useEffect, useMemo, useRef, useState, type PointerEvent, type ReactNode } from 'react';
+import { ArrowDown, ArrowUp, ChevronDown, ChevronRight, Plus, Trash2, Workflow, X } from 'lucide-react';
 import { useProjectStore } from '@/hooks/useProject';
 import {
-  addFlowStep, changeFlowStep, DETAIL_TYPES, detailsOf, INPUT, modelOf, modelsIn, moveFlowStep, readable, readsFrom, removeFlowStep, renameFlowStep,
-  STEP_KINDS, stepLabel, stepsOf, toId, withDetails, withModel, type Step,
+  addFlowStep, branchesOf, branchFor, changeFlowStep, DETAIL_TYPES, detailsOf, INPUT, modelOf, modelsIn, moveFlowStep, readable, reading, readsFrom, removeFlowStep, renameFlowStep,
+  settleBranches, stepAdvice, STEP_KINDS, stepLabel, stepsOf, toId, withDetails, withModel, type Step,
 } from '@/lib/agentFlow';
+import { AgentCanvas } from './AgentCanvas';
 import { AgentLookups } from './AgentLookups';
 import { FlowPicture } from './FlowPicture';
 import { ModelFields } from './KnowledgeFields';
@@ -18,12 +19,23 @@ const LINK = 'inline-flex items-center gap-1 text-xs text-primary hover:underlin
 const MOVE = 'rounded p-1 text-gray-400 hover:bg-gray-200 hover:text-gray-700 disabled:opacity-30 disabled:hover:bg-transparent';
 const listOf = (names: string[]) => (names.length < 2 ? names.join('') : `${names.slice(0, -1).join(', ')} and ${names[names.length - 1]}`);
 
+const waits = (s: Step) => { const way = branchFor(s); return way ? `, only for "${readable(way.branch)}"` : ''; };
+
 const INPUT_KINDS: Record<string, string> = {
   upstream_asset: 'From this project', literal: 'My own text', file: 'A file', url: 'A web page',
 };
 
 /** An agent as a list of steps: what goes in, what each step does with it, and which model does the work. */
-export function AgentFlowEditor({ attributes, onChange }: { attributes: Settings; onChange: (next: Settings) => void }) {
+export function AgentFlowEditor({ attributes, onChange: changed, startOnCanvas = false, canvasAction }: {
+  attributes: Settings;
+  onChange: (next: Settings) => void;
+  /** Opens as a drawing instead of this form. Both change the same settings. */
+  startOnCanvas?: boolean;
+  /** What finishes the job from the canvas, where that isn't going back to the form. */
+  canvasAction?: ReactNode;
+}) {
+  const onChange = (next: Settings) => changed(settleBranches(next, attributes));
+  const [canvas, setCanvas] = useState(startOnCanvas);
   // With one step there is nothing to choose between, so it starts open.
   const [open, setOpen] = useState<number | null>(() => (stepsOf(attributes).length === 1 ? 0 : null));
   const [adding, setAdding] = useState<number | null>(null);
@@ -64,9 +76,13 @@ export function AgentFlowEditor({ attributes, onChange }: { attributes: Settings
 
   return (
     <div className={`space-y-4 ${dragged !== null ? 'cursor-grabbing select-none' : ''}`}>
+      {canvas && <AgentCanvas attributes={attributes} onChange={onChange} onClose={() => { setCanvas(false); setOpen(null); }} action={canvasAction} />}
       <FlowInput attributes={attributes} onChange={onChange} />
       <section aria-label="Steps">
-        <h4 className={`${HEADING} mb-1.5`}>What it does</h4>
+        <div className="mb-1.5 flex items-center justify-between">
+          <h4 className={HEADING}>What it does</h4>
+          <button type="button" onClick={() => setCanvas(true)} className="inline-flex items-center gap-1.5 rounded-md border border-gray-300 bg-white px-2.5 py-1 text-xs text-gray-700 hover:border-violet-400"><Workflow className="h-3.5 w-3.5 text-violet-600" /> Open the canvas</button>
+        </div>
         {steps.length > 0 && <div className="mb-3"><FlowPicture steps={steps} open={open} onOpen={(i) => setOpen(open === i ? null : i)} /></div>}
         <ol>
           {steps.map((step, i) => (
@@ -84,7 +100,7 @@ export function AgentFlowEditor({ attributes, onChange }: { attributes: Settings
                   <span className="flex h-5 w-5 flex-shrink-0 items-center justify-center rounded-full bg-violet-100 text-[11px] font-semibold text-violet-700">{i + 1}</span>
                   <span className="min-w-0 flex-1">
                     <span className="block truncate text-sm font-medium text-gray-900">{readable(step.id)}</span>
-                    <span className="block text-xs text-gray-500">{stepLabel(step.op)}. Reads {listOf(readsFrom(step).map((id) => (id === INPUT ? 'what goes in' : readable(id))))}.</span>
+                    <span className="block text-xs text-gray-500">{stepLabel(step.op)}. Reads {listOf(readsFrom(step).map((id) => (id === INPUT ? 'what goes in' : readable(id))))}{waits(step)}.</span>
                   </span>
                   {open === i ? <ChevronDown className="h-4 w-4 flex-shrink-0 text-gray-400" /> : <ChevronRight className="h-4 w-4 flex-shrink-0 text-gray-400" />}
                 </button>
@@ -135,7 +151,7 @@ function StepKinds({ onPick, onClose }: { onPick: (op: string) => void; onClose:
   );
 }
 
-function FlowInput({ attributes, onChange }: { attributes: Settings; onChange: (next: Settings) => void }) {
+export function FlowInput({ attributes, onChange }: { attributes: Settings; onChange: (next: Settings) => void }) {
   const nodes = useProjectStore((s) => s.currentProject?.graph.nodes);
   const source: Settings = attributes.source ?? {};
   const kind = source.kind ?? 'literal';
@@ -181,7 +197,7 @@ function FlowInput({ attributes, onChange }: { attributes: Settings; onChange: (
   );
 }
 
-function FlowModel({ attributes, onChange }: { attributes: Settings; onChange: (next: Settings) => void }) {
+export function FlowModel({ attributes, onChange }: { attributes: Settings; onChange: (next: Settings) => void }) {
   const models = modelsIn(attributes);
   if (!models.length) return null;
   return (
@@ -220,7 +236,7 @@ function NameInput({ value, onChange, label }: { value: string; onChange: (id: s
   );
 }
 
-function StepFields({ attributes, step, index, onChange }: { attributes: Settings; step: Step; index: number; onChange: (next: Settings) => void }) {
+export function StepFields({ attributes, step, index, onChange, specialist }: { attributes: Settings; step: Step; index: number; onChange: (next: Settings) => void; /** The one to show. */ specialist?: string }) {
   // Setting up a place to look things up takes a while, and what was typed meanwhile has to stay.
   const latest = useRef(attributes);
   latest.current = attributes;
@@ -228,6 +244,8 @@ function StepFields({ attributes, step, index, onChange }: { attributes: Setting
   const part = (key: string, change: Settings) => set({ [key]: { ...step[key], ...change } });
   const earlier = [INPUT, ...stepsOf(attributes).slice(0, index).map((s) => s.id)];
   const reads = readsFrom(step);
+  const way = branchFor(step);
+  const advice = stepAdvice(step, stepsOf(attributes));
   const nameOf = (id: string) => (id === INPUT ? 'What goes in' : readable(id));
 
   return (
@@ -247,15 +265,23 @@ function StepFields({ attributes, step, index, onChange }: { attributes: Setting
           </fieldset>
         ) : earlier.length > 1 && (
           <Field label="Reads">
-            <select value={reads[0]} onChange={(e) => set({ source: e.target.value })} className={INPUT_CLASS}>
-              {earlier.map((id) => <option key={id} value={id}>{nameOf(id)}</option>)}
+            <select value={way ? `${way.from}\n${way.branch}` : reads[0]} className={INPUT_CLASS} onChange={(e) => {
+              const [from, branch] = e.target.value.split('\n');
+              onChange({ ...latest.current, steps: stepsOf(latest.current).map((s, _i, all) => (s.id === step.id ? reading(s, from, branch, all) : s)) });
+            }}>
+              {earlier.flatMap((id) => [
+                <option key={id} value={id}>{nameOf(id)}</option>,
+                ...branchesOf(stepsOf(attributes).find((s) => s.id === id)).map((b) => <option key={`${id}\n${b}`} value={`${id}\n${b}`}>{nameOf(id)}, only for "{readable(b)}"</option>),
+              ])}
+              {way && !branchesOf(stepsOf(attributes).find((s) => s.id === way.from)).includes(way.branch) && <option value={`${way.from}\n${way.branch}`}>"{readable(way.branch)}", which is gone</option>}
             </select>
           </Field>
         )}
 
+      {advice && <p className="text-xs text-amber-700">{advice}</p>}
       {step.op === 'classify' && <Labels value={step.labels ?? []} onChange={(labels) => set({ labels })} />}
       {step.op === 'extract' && <Details schema={step.output_schema} onChange={(output_schema) => set({ output_schema })} />}
-      {step.op === 'route' && <Specialists step={step} set={set} model={modelOf(attributes)} />}
+      {step.op === 'route' && <Specialists step={step} set={set} model={modelOf(attributes)} shown={specialist} />}
       {step.op === 'critique_loop' && (
         <>
           <Instructions label="Instructions for the writer" value={step.drafter?.system_prompt} onChange={(v) => part('drafter', { system_prompt: v })} />
@@ -320,7 +346,9 @@ function Details({ schema, onChange }: { schema?: Settings; onChange: (schema: S
   );
 }
 
-function Specialists({ step, set, model }: { step: Step; set: (change: Settings) => void; model: ReturnType<typeof modelOf> }) {
+function Specialists({ step, set, model, shown }: { step: Step; set: (change: Settings) => void; model: ReturnType<typeof modelOf>; shown?: string }) {
+  const show = useRef<HTMLDivElement>(null);
+  useEffect(() => { if (shown) show.current?.scrollIntoView({ block: 'nearest' }); }, [shown]);
   const list: Settings[] = step.specialists ?? [];
   const latest = useRef(list);
   latest.current = list;
@@ -337,7 +365,7 @@ function Specialists({ step, set, model }: { step: Step; set: (change: Settings)
         Handle each line or row on its own
       </label>
       {list.map((s, i) => (
-        <div key={i} className="space-y-1.5 rounded border border-gray-200 bg-gray-50 p-2">
+        <div key={i} ref={shown && s.name === shown ? show : undefined} className={`space-y-1.5 rounded border bg-gray-50 p-2 ${shown && s.name === shown ? 'border-violet-500 ring-1 ring-violet-500' : 'border-gray-200'}`}>
           <div className="flex gap-1.5">
             <NameInput label={`Specialist ${i + 1}`} value={s.name ?? ''} onChange={(name) => { if (!list.some((x) => x.name === name)) change(i, { name }); }} />
             <button type="button" onClick={() => set({ specialists: list.filter((_, j) => j !== i), ...(step.fallback === s.name ? { fallback: undefined } : {}) })} aria-label={`Remove specialist ${i + 1}`} className="text-gray-400 hover:text-gray-600"><X className="h-4 w-4" /></button>

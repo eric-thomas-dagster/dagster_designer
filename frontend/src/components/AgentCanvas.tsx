@@ -1,0 +1,449 @@
+import { useEffect, useMemo, useRef, useState, type CSSProperties, type PointerEvent, type ReactNode } from 'react';
+import { createPortal } from 'react-dom';
+import {
+  Background, BaseEdge, Controls, EdgeLabelRenderer, getBezierPath, Handle, Position, ReactFlow, ReactFlowProvider, useReactFlow, useUpdateNodeInternals,
+  type Edge, type EdgeProps, type Node, type NodeChange, type NodeProps,
+} from 'reactflow';
+import 'reactflow/dist/style.css';
+import { AlertCircle, Database, LayoutGrid, Loader2, LogIn, Plus, Trash2, Undo2, Wrench, X } from 'lucide-react';
+import { useProjectStore } from '@/hooks/useProject';
+import { addSpecialist, canUseTools, giveSpecialist, giveTool, insertStep, isSaved, joinSteps, partSteps, saveResult, takeTool, toolsOn, topToBottom, drawnLast, type StepTool } from '@/lib/agentCanvas';
+import { branchesOf, flowProblem, INPUT, linesOf, readable, readsFrom, removeFlowStep, settleBranches, stepAdvice, STEP_KINDS, stepLabel, stepsOf, type Step } from '@/lib/agentFlow';
+import { lookupsIn, prefixOf, RUNS, type Lookup } from '@/lib/agentLookups';
+import { layoutLeftToRight, nearestClearSpot } from '@/lib/graphLayout';
+import { TAG, tagWidth } from '@/lib/mapUses';
+import { FlowInput, FlowModel, StepFields } from './AgentFlowEditor';
+import { useLookupTool } from './AgentLookups';
+import { AddAgentTools, useAgentTools } from './AgentTools';
+
+type Settings = Record<string, any>;
+interface Spot { x: number; y: number }
+
+const W = 190;
+const COLUMNS = 56;
+const H = 74;
+/** Each way on, listed under the step. */
+const ROW = 24;
+/** What a step lists to choose between, with its own details for each. */
+const rowsOf = (s: Step): string[] => (s.op === 'route' ? (s.specialists ?? []).map((x: Settings) => String(x.name ?? '')) : branchesOf(s));
+const heightOf = (s?: Step) => H + (s ? ROW * (rowsOf(s).length + (s.op === 'route' ? 1 : 0)) : 0);
+const outlet = (branch: string) => `only:${branch}`;
+/** The lines from a step down to what it can use, and the space between those. */
+const DROP = 22;
+const GAP = 4;
+const VIOLET = '#7c3aed';
+
+const INPUT_WORDS: Record<string, (s: Settings) => string> = {
+  literal: (s) => String(s.text ?? ''), upstream_asset: (s) => s.upstream_asset_key, file: (s) => s.path, url: (s) => s.url,
+};
+
+/** Something from the list on the left. */
+type Piece = { kind: 'step'; op: string } | { kind: 'lookup'; lookup: Lookup } | { kind: 'tool'; name: string };
+const pieceName = (p: Piece) => (p.kind === 'step' ? STEP_KINDS[p.op].label : p.kind === 'lookup' ? p.lookup.assetName : p.name);
+/** Where it would go: onto a step, between two, or in the open, reading the nearest step to its left. */
+type Target = { step: string; branch?: string } | { from: string; to: string; branch?: string } | { near: string; at: Spot };
+
+/** An agent as a drawing, on the whole screen. Steps are dragged in and joined, and what they can use is dropped onto them. It changes the same settings as the form. */
+export function AgentCanvas(props: { attributes: Settings; onChange: (next: Settings) => void; onClose: () => void; action?: ReactNode }) {
+  // In the page's body, so a dialog around it can't clip it. Its clicks and keys are its own.
+  const own = (e: { stopPropagation: () => void }) => e.stopPropagation();
+  return createPortal(
+    <div role="dialog" aria-modal="true" aria-label="Agent canvas" className="fixed inset-0 z-[55] flex flex-col bg-white" onClick={own} onKeyDown={own} onMouseDown={own} onPointerDown={own}>
+      <ReactFlowProvider><Canvas {...props} /></ReactFlowProvider>
+    </div>,
+    document.body,
+  );
+}
+
+const nodeTypes = { goesIn: InputBox, step: StepBox };
+const edgeTypes = { line: Line };
+
+function Canvas({ attributes, onChange, onClose, action }: { attributes: Settings; onChange: (next: Settings) => void; onClose: () => void; action?: ReactNode }) {
+  const project = useProjectStore((s) => s.currentProject);
+  const components = useMemo(() => project?.components ?? [], [project?.components]);
+  const { data: registered } = useAgentTools(project);
+  const { busy, problem: toolProblem, setProblem: setToolProblem, setUp } = useLookupTool();
+  const flow = useReactFlow();
+  const steps = stepsOf(attributes);
+  /** A step, INPUT, or a line as "from>to". */
+  const [picked, setPicked] = useState<string | null>(null);
+  /** The specialist picked in that step. */
+  const [who, setWho] = useState<string>();
+  const [note, setNote] = useState<string | null>(null);
+  const [adding, setAdding] = useState(false);
+  const [drag, setDrag] = useState<{ piece: Piece; x: number; y: number; target: Target | null } | null>(null);
+  /** Null while the canvas keeps itself tidy; where everything is, once a box was moved by hand. */
+  const [hand, setHand] = useState<Record<string, Spot> | null>(null);
+  const [sizes, setSizes] = useState<Record<string, { width: number; height: number }>>({});
+
+  // Setting up a tool takes a while, and what was changed meanwhile has to stay.
+  const latest = useRef(attributes);
+  latest.current = attributes;
+  const past = useRef<{ settings: Settings; at: number }[]>([]);
+  const change = (wanted: Settings) => {
+    const next = settleBranches(wanted, latest.current);
+    const [was, now] = [stepsOf(latest.current), stepsOf(next)];
+    // Typing counts as one change until there's a pause.
+    const last = past.current[past.current.length - 1];
+    const typing = was.length === now.length && was.every((s, i) => s.id === now[i].id && s.op === now[i].op && String(readsFrom(s)) === String(readsFrom(now[i])));
+    if (typing && last && Date.now() - last.at < 1000) last.at = Date.now();
+    else past.current.push({ settings: latest.current, at: typing ? Date.now() : 0 });
+    // A new name keeps its place.
+    const renamed = was.length === now.length ? was.findIndex((s, i) => s.id !== now[i].id && !now.some((n) => n.id === s.id)) : -1;
+    if (renamed >= 0) {
+      const [from, to] = [was[renamed].id, now[renamed].id];
+      setHand((h) => (h?.[from] ? { ...h, [to]: h[from] } : h));
+      setPicked((p) => (p === from ? to : p));
+    }
+    setNote(null);
+    latest.current = next;
+    onChange(next);
+  };
+  const undo = () => {
+    const last = past.current.pop();
+    if (!last) return;
+    setNote(null);
+    latest.current = last.settings;
+    onChange(last.settings);
+  };
+
+  // ── Where everything is ──
+  const tools = useMemo(() => new Map(stepsOf(attributes).map((s) => [s.id, toolsOn(components, s)])), [attributes, components]);
+  const lines = linesOf(steps);
+  const shape = JSON.stringify([steps.map((s) => [s.id, heightOf(s)]), lines.map((l) => [l.id, l.branch]), [...tools.values()].map((t) => t.map((x) => x.name))]);
+  const spots = useMemo(() => {
+    const ids = [INPUT, ...steps.map((s) => s.id)];
+    const widest = Math.max(0, ...[...tools.values()].map((t) => rowWidth(t)));
+    const more = new Map(steps.map((s) => [s.id, heightOf(s) - H]));
+    // As much room above a tall box as its list takes below: that keeps the top parts, which the lines go to, level.
+    const order = topToBottom(steps, rowsOf);
+    const tidy = layoutLeftToRight(order.map((id) => ({ id, width: W, height: H + 2 * (more.get(id) ?? 0), group: 'agent' })), drawnLast(lines, order), {
+      below: widest ? DROP + TAG : 0, between: widest ? widest - W + 24 : 0,
+    }, COLUMNS);
+    for (const [id, at] of tidy) tidy.set(id, { x: at.x, y: at.y + (more.get(id) ?? 0) });
+    if (!hand) return tidy;
+    const placed = new Map<string, Spot>();
+    for (const id of ids) {
+      const box = (at: Spot, name: string) => ({ id: name, x: at.x, y: at.y, width: W, height: H + (more.get(name) ?? 0) + (tools.get(name)?.length ? DROP + TAG : 0) });
+      const before = placed.get(lines.find((l) => l.to === id)?.from ?? '');
+      const at = hand[id] ?? (before ? { x: before.x + W + COLUMNS, y: before.y } : tidy.get(id)!);
+      placed.set(id, hand[id] ? at : nearestClearSpot(box(at, id), [...placed].map(([k, v]) => box(v, k))) ?? at);
+    }
+    return placed;
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [shape, hand]);
+
+  const fit = () => flow.fitView({ padding: 0.1, duration: 250, maxZoom: 1 });
+  useEffect(() => {
+    if (hand) return;
+    const t = setTimeout(fit, 60);
+    return () => clearTimeout(t);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [shape, hand === null]);
+
+  // ── Adding ──
+  const add = (piece: Piece, target: Target | null) => {
+    if (busy) return;
+    if (piece.kind === 'step') {
+      const from = !target ? steps[steps.length - 1]?.id ?? INPUT : 'step' in target ? target.step : 'near' in target ? target.near : target.from;
+      const { settings, id } = insertStep(latest.current, piece.op, from, target && 'to' in target ? target.to : undefined, target && 'branch' in target ? target.branch : undefined);
+      if (hand && target && 'near' in target) setHand({ ...hand, [id]: { x: target.at.x - W / 2, y: target.at.y - H / 2 } });
+      change(settings);
+      setPicked(id);
+      setWho(undefined);
+      return;
+    }
+    const step = target && 'step' in target ? steps.find((s) => s.id === target.step) : undefined;
+    if (!step) return setNote(`Drop "${pieceName(piece)}" onto the step that should use it, or pick that step first and then click.`);
+    const specialist = target && 'step' in target && step.op === 'route' ? target.branch : undefined;
+    if (specialist) {
+      setPicked(step.id);
+      setWho(specialist);
+      if (piece.kind === 'tool') return change(giveSpecialist(latest.current, step.id, specialist, piece.name, prefixOf(components, { server_resource_key: piece.name })));
+      return void setUp(piece.lookup, (tool) => change(giveSpecialist(latest.current, step.id, specialist, tool)));
+    }
+    if (!canUseTools(step)) {
+      return setNote(step.op === 'route' ? 'Each specialist has its own. Drop it onto one of them.'
+        : `"${readable(step.id)}" can't use tools. Put a "${STEP_KINDS.tool_use_loop.label}" step in front of it.`);
+    }
+    setPicked(step.id);
+    if (piece.kind === 'tool') return change(giveTool(latest.current, step.id, piece.name, prefixOf(components, { server_resource_key: piece.name })));
+    void setUp(piece.lookup, (tool) => change(giveTool(latest.current, step.id, tool)));
+  };
+  /** What a click on the list goes with: what's picked on the canvas. */
+  const pickedTarget = (): Target | null => {
+    if (!picked) return null;
+    const line = lines.find((l) => l.id === picked);
+    return line ? { from: line.from, to: line.to, branch: line.branch } : { step: picked, branch: who };
+  };
+
+  const targetAt = (piece: Piece, x: number, y: number): Target | null => {
+    const under = document.elementFromPoint(x, y);
+    if (!under?.closest('[data-agent-canvas]')) return null;
+    const step = under.closest('[data-canvas-step]')?.getAttribute('data-canvas-step');
+    if (step) return { step, branch: under.closest('[data-canvas-way]')?.getAttribute('data-canvas-way') ?? undefined };
+    if (piece.kind !== 'step') return null;
+    const line = lines.find((l) => `rf__edge-${l.id}` === under.closest('.react-flow__edge')?.getAttribute('data-testid'));
+    if (line) return { from: line.from, to: line.to, branch: line.branch };
+    const at = flow.screenToFlowPosition({ x, y });
+    const left = [...spots].filter(([, s]) => s.x + W / 2 < at.x).map(([id, s]) => ({ id, far: Math.hypot(at.x - s.x - W, at.y - s.y - H / 2) }));
+    return { near: left.sort((a, b) => a.far - b.far)[0]?.id ?? INPUT, at };
+  };
+  // Followed by hand: the desktop app takes the browser's own dragging for files dropped on it.
+  const moved = useRef(false);
+  const startDrag = (down: PointerEvent, piece: Piece) => {
+    moved.current = false;
+    if (down.button !== 0) return;
+    const follow = (e: globalThis.PointerEvent) => {
+      if (!moved.current && Math.hypot(e.clientX - down.clientX, e.clientY - down.clientY) < 6) return;
+      moved.current = true;
+      e.preventDefault();
+      setDrag({ piece, x: e.clientX, y: e.clientY, target: targetAt(piece, e.clientX, e.clientY) });
+    };
+    const events = ['pointermove', 'pointerup', 'pointercancel'] as const;
+    const end = (e: globalThis.PointerEvent) => {
+      events.forEach((name) => window.removeEventListener(name, name === 'pointermove' ? follow : end));
+      setDrag(null);
+      if (e.type !== 'pointerup' || !moved.current) return;
+      const onCanvas = !!document.elementFromPoint(e.clientX, e.clientY)?.closest('[data-agent-canvas]');
+      if (onCanvas) add(piece, targetAt(piece, e.clientX, e.clientY));
+    };
+    events.forEach((name) => window.addEventListener(name, name === 'pointermove' ? follow : end));
+  };
+  const button = (piece: Piece) => ({
+    disabled: !!busy, onPointerDown: (e: PointerEvent) => startDrag(e, piece),
+    // The click that ends a drag isn't one.
+    onClick: () => { if (moved.current) moved.current = false; else add(piece, pickedTarget()); },
+  });
+
+  // ── Taking away ──
+  const removeStep = (id: string) => { if (steps.length > 1) { change(removeFlowStep(latest.current, id)); setPicked(null); } else setNote('An agent needs at least one step.'); };
+  const cut = (from: string, to: string) => { const next = partSteps(latest.current, from, to); if (next) { change(next); setPicked(null); } };
+  const keys = (e: globalThis.KeyboardEvent) => {
+    const at = e.target as HTMLElement;
+    // Not while typing, nor behind a dialog this canvas opened.
+    const over = [...document.querySelectorAll('.fixed.inset-0')].pop();
+    if (over?.getAttribute('aria-label') !== 'Agent canvas' || at.closest('input, textarea, select, [contenteditable]')) return;
+    // A dialog behind the canvas closes on Escape too.
+    if (e.key === 'Escape') e.stopPropagation();
+    if ((e.ctrlKey || e.metaKey) && !e.shiftKey && e.key.toLowerCase() === 'z') { e.preventDefault(); undo(); return; }
+    if (e.key === 'Escape') setPicked(null);
+    if ((e.key === 'Delete' || e.key === 'Backspace') && picked) {
+      const line = lines.find((l) => l.id === picked);
+      if (line) cut(line.from, line.to); else if (picked !== INPUT) removeStep(picked);
+    }
+  };
+  const keysNow = useRef(keys);
+  keysNow.current = keys;
+  useEffect(() => {
+    const listen = (e: globalThis.KeyboardEvent) => keysNow.current(e);
+    // On the way down: the canvas keeps its keys from the page around it on the way up.
+    window.addEventListener('keydown', listen, true);
+    return () => window.removeEventListener('keydown', listen, true);
+  }, []);
+
+  // ── Drawing ──
+  const over = drag?.target;
+  const lit = over ? ('step' in over ? over.step : 'near' in over ? over.near : null) : null;
+  const litWay = over && 'step' in over ? over.branch : undefined;
+  const refused = !!drag && drag.piece.kind !== 'step' && !!over && 'step' in over && !litWay && !steps.some((s) => s.id === over.step && canUseTools(s));
+  const nodes: Node[] = [INPUT, ...steps.map((s) => s.id)].map((id) => {
+    const step = steps.find((s) => s.id === id);
+    const source = attributes.source ?? {};
+    return {
+      id, position: spots.get(id) ?? { x: 0, y: 0 }, type: step ? 'step' : 'goesIn', deletable: false, ...sizes[id],
+      data: {
+        picked: picked === id, lit: lit === id && (refused ? 'no' : 'yes'),
+        ...(step ? {
+          step, tools: tools.get(id) ?? [], advice: stepAdvice(step, steps), way: lit === id ? litWay : picked === id ? who : undefined,
+          onWay: setWho, onAdd: () => { change(addSpecialist(latest.current, id)); setPicked(id); },
+ saved: isSaved(attributes, id) ? `${attributes.asset_name_prefix || 'agent'}_${id}` : null,
+          onTake: (t: StepTool) => change(takeTool(latest.current, id, t.tool!, prefixOf(components, { server_resource_key: t.tool }))),
+        } : { text: INPUT_WORDS[source.kind ?? 'literal']?.(source) || (INPUT_WORDS[source.kind ?? 'literal'] ? 'Nothing yet' : readable(source.kind)) }),
+      },
+    };
+  });
+  const edges: Edge[] = lines.map((l) => ({
+    id: l.id, source: l.from, target: l.to, sourceHandle: l.branch !== undefined && branchesOf(steps.find((s) => s.id === l.from)).includes(l.branch) ? outlet(l.branch) : null, type: 'line', deletable: false, interactionWidth: 36, selected: picked === l.id,
+    data: { lit: !!over && 'to' in over && over.from === l.from && over.to === l.to, onCut: picked === l.id && partSteps(attributes, l.from, l.to) ? () => cut(l.from, l.to) : undefined },
+  }));
+  const onNodesChange = (changes: NodeChange[]) => {
+    const measured = changes.filter((c): c is NodeChange & { type: 'dimensions'; id: string; dimensions: { width: number; height: number } } => c.type === 'dimensions' && !!c.dimensions);
+    if (measured.length) setSizes((s) => ({ ...s, ...Object.fromEntries(measured.map((c) => [c.id, { width: c.dimensions.width, height: c.dimensions.height }])) }));
+    const went = changes.filter((c): c is NodeChange & { type: 'position'; id: string; position: Spot } => c.type === 'position' && !!c.position && !!c.dragging);
+    if (went.length) setHand((h) => ({ ...(h ?? Object.fromEntries(spots)), ...Object.fromEntries(went.map((c) => [c.id, c.position])) }));
+  };
+
+  const step = steps.find((s) => s.id === picked);
+  const problem = flowProblem(attributes);
+  const lookups = [...lookupsIn(components), RUNS];
+  const said = note ?? toolProblem;
+
+  return (
+    <>
+      <header className="flex items-center gap-2 border-b border-gray-200 px-4 py-2.5">
+        <h2 className="mr-2 text-sm font-semibold text-gray-900">{readable(String(attributes.asset_name_prefix || 'New agent'))}</h2>
+        <button type="button" onClick={undo} disabled={!past.current.length} className={HEAD}><Undo2 className="h-3.5 w-3.5" /> Undo</button>
+        <button type="button" onClick={() => { setHand(null); fit(); }} className={HEAD}><LayoutGrid className="h-3.5 w-3.5" /> Tidy up</button>
+        <span role="status" className="ml-auto truncate text-xs text-gray-500">{busy ? `Setting up "${busy}"…` : problem ? `Still to do: ${problem}` : 'Ready to run'}</span>
+        <button type="button" onClick={onClose} className={HEAD}>{action ? 'Use the form' : 'Done'}</button>
+        {action}
+      </header>
+      <div className={`flex min-h-0 flex-1 ${drag ? 'cursor-grabbing select-none' : ''}`}>
+        <aside aria-label="What you can add" className="w-60 flex-shrink-0 overflow-y-auto border-r border-gray-200 p-3">
+          <p className="mb-3 text-xs text-gray-500">Drag one onto the canvas. Or click it, to add it after the step or line you picked.</p>
+          <h3 className={LIST}>Steps</h3>
+          <div className="mb-4 space-y-1.5">
+            {Object.entries(STEP_KINDS).map(([op, k]) => <button key={op} type="button" title={k.help} {...button({ kind: 'step', op })} className={PIECE}>{k.label}</button>)}
+          </div>
+          <h3 className={LIST}>Things a step can use</h3>
+          <div className="space-y-1.5">
+            {[...lookups.map((lookup): Piece => ({ kind: 'lookup', lookup })), ...(registered?.servers ?? []).map((s): Piece => ({ kind: 'tool', name: s.name }))].map((piece) => (
+              <button key={`${piece.kind}:${pieceName(piece)}`} type="button" title="Drop it onto a step" {...button(piece)} className={`${PIECE} flex items-center gap-1.5 !border-violet-300 bg-violet-50 text-violet-900`}>
+                {busy === pieceName(piece) ? <Loader2 className="h-3.5 w-3.5 flex-shrink-0 animate-spin" /> : <Wrench className="h-3.5 w-3.5 flex-shrink-0" aria-hidden />}<span className="truncate">{pieceName(piece)}</span>
+              </button>
+            ))}
+          </div>
+          {registered && <button type="button" onClick={() => setAdding(true)} className="mt-2 inline-flex items-center gap-1 text-xs text-primary hover:underline"><Plus className="h-3 w-3" /> Add other tools</button>}
+        </aside>
+
+        <div data-agent-canvas className="relative min-w-0 flex-1 bg-gray-50">
+          <ReactFlow
+            nodes={nodes} edges={edges} nodeTypes={nodeTypes} edgeTypes={edgeTypes} onNodesChange={onNodesChange} deleteKeyCode={null} fitView fitViewOptions={{ padding: 0.1, maxZoom: 1 }} minZoom={0.3} maxZoom={1.5}
+            onNodeClick={(e, n) => { setPicked(n.id); setWho((e.target as Element).closest('[data-canvas-way]')?.getAttribute('data-canvas-way') ?? undefined); }} onEdgeClick={(_, e) => setPicked(e.id)} onPaneClick={() => setPicked(null)}
+            onConnect={(c) => {
+              if (!c.source || !c.target) return;
+              const next = joinSteps(latest.current, c.source, c.target, c.sourceHandle?.startsWith(outlet('')) ? c.sourceHandle.slice(outlet('').length) : undefined);
+              if (typeof next === 'string') setNote(next); else change(next);
+            }}
+            connectionRadius={70} connectionLineStyle={{ stroke: VIOLET, strokeWidth: 2 }}
+          >
+            <Background gap={20} /><Controls showInteractive={false} fitViewOptions={{ padding: 0.1, maxZoom: 1 }} />
+          </ReactFlow>
+          {said && (
+            <p role="alert" className="absolute bottom-4 left-1/2 flex max-w-lg -translate-x-1/2 items-start gap-2 rounded-md border border-amber-300 bg-amber-50 px-3 py-2 text-xs text-amber-900 shadow">
+              {said}<button type="button" aria-label="Close" onClick={() => { setNote(null); setToolProblem(null); }}><X className="h-3.5 w-3.5" /></button>
+            </p>
+          )}
+        </div>
+
+        <aside aria-label="Settings" className="w-80 flex-shrink-0 space-y-4 overflow-y-auto border-l border-gray-200 p-4">
+          {step ? (
+            <div key={step.id} className="space-y-3">
+              <p className="text-xs text-gray-500"><b className="block text-sm font-semibold text-gray-900">{stepLabel(step.op)}</b>{STEP_KINDS[step.op]?.help}</p>
+              <StepFields attributes={attributes} step={step} index={steps.indexOf(step)} onChange={change} specialist={who} />
+              <label className="flex items-start gap-2 text-sm text-gray-800">
+                <input type="checkbox" className="mt-1" checked={isSaved(attributes, step.id)} disabled={isSaved(attributes, step.id) && (attributes.outputs?.assets ?? []).length === 1} onChange={(e) => change(saveResult(latest.current, step.id, e.target.checked))} />
+                <span>Save its result in the project<span className="block text-xs text-gray-500">So you can see it on the map and use it elsewhere. At least one step has to.</span></span>
+              </label>
+              {steps.length > 1 && <button type="button" onClick={() => removeStep(step.id)} className="inline-flex items-center gap-1 text-xs text-red-600 hover:underline"><Trash2 className="h-3.5 w-3.5" /> Remove this step</button>}
+            </div>
+          ) : (
+            <>
+              <FlowInput attributes={attributes} onChange={change} />
+              <FlowModel attributes={attributes} onChange={change} />
+              <p className="text-xs text-gray-500">Pick a step to say what it should do. Drag from the dot on its right to another step to pass its result on.</p>
+            </>
+          )}
+        </aside>
+      </div>
+      {drag && (
+        <div style={{ left: drag.x + 10, top: drag.y + 10 }} className="pointer-events-none fixed z-[56] rounded-md border border-violet-500 bg-white px-2.5 py-1.5 text-xs font-medium text-gray-900 shadow-lg">{pieceName(drag.piece)}</div>
+      )}
+      {adding && registered && project && (
+        <AddAgentTools project={project} offered={registered.offered} onClose={() => setAdding(false)}
+          onAdded={(name) => { setAdding(false); if (step && canUseTools(step)) change(giveTool(latest.current, step.id, name)); }} />
+      )}
+    </>
+  );
+}
+
+const HEAD = 'inline-flex flex-shrink-0 items-center gap-1.5 rounded-md border border-gray-300 bg-white px-2.5 py-1.5 text-xs text-gray-700 hover:bg-gray-50 disabled:opacity-40';
+const LIST = 'mb-1.5 text-xs font-semibold text-gray-700';
+const PIECE = 'block w-full cursor-grab touch-none rounded-md border border-gray-300 bg-white px-2.5 py-1.5 text-left text-xs text-gray-900 hover:border-violet-400 disabled:cursor-default disabled:opacity-60';
+const DOT: CSSProperties = { top: H / 2, width: 12, height: 12, background: '#fff', border: `2px solid ${VIOLET}` };
+const ring = (picked: boolean, lit: 'yes' | 'no' | false) => (lit === 'no' ? 'border-red-400 ring-2 ring-red-300' : lit ? 'border-violet-500 ring-2 ring-violet-400' : picked ? 'border-violet-500 ring-1 ring-violet-500' : 'border-gray-300');
+
+function InputBox({ data }: NodeProps<{ text: string; picked: boolean; lit: 'yes' | 'no' | false }>) {
+  return (
+    <div data-canvas-step={INPUT} style={{ width: W, height: H }} className={`relative cursor-pointer rounded-lg border bg-gray-100 px-3 py-2 ${ring(data.picked, data.lit)}`}>
+      <span className="flex items-center gap-1.5 text-sm font-medium text-gray-900"><LogIn className="h-3.5 w-3.5 text-gray-500" aria-hidden /> What goes in</span>
+      <span className="mt-0.5 line-clamp-2 break-words text-xs leading-tight text-gray-500">{data.text}</span>
+      <Handle type="source" position={Position.Right} style={DOT} />
+    </div>
+  );
+}
+
+const labelWidth = (t: StepTool) => Math.min(180, tagWidth(t.name) + (t.tool ? 16 : 0));
+const rowWidth = (tools: StepTool[]) => tools.reduce((sum, t) => sum + labelWidth(t) + GAP, tools.length ? -GAP : 0);
+
+interface StepData {
+  step: Step; picked: boolean; tools: StepTool[]; saved: string | null; lit: 'yes' | 'no' | false; advice: string | null;
+  /** The way on that's picked, or being dropped on. */
+  way?: string;
+  onTake: (t: StepTool) => void; onAdd: () => void; onWay: (name: string) => void;
+}
+
+function StepBox({ id, data }: NodeProps<StepData>) {
+  const { step, tools, saved } = data;
+  const rows = rowsOf(step);
+  const ways = branchesOf(step);
+  const height = heightOf(step);
+  // The dots of the ways on move and get other names without the box changing size.
+  const moved = useUpdateNodeInternals();
+  const dots = ways.join('\n');
+  useEffect(() => moved(id), [id, dots, moved]);
+  const total = rowWidth(tools);
+  let x = (W - total) / 2;
+  const row = tools.map((t) => { const at = x; const width = labelWidth(t); x += width + GAP; return { t, x: at, width }; });
+  return (
+    <div data-canvas-step={step.id} style={{ width: W, height }} className={`relative cursor-pointer rounded-lg border bg-white px-3 py-2 ${ring(data.picked, data.lit)}`}>
+      <Handle type="target" position={Position.Left} style={DOT} />
+      <span className="block truncate text-sm font-medium text-gray-900" title={readable(step.id)}>{data.advice && <span title={data.advice}><AlertCircle className="mr-1 inline h-3.5 w-3.5 text-amber-600" aria-label={data.advice} /></span>}{readable(step.id)}</span>
+      <span className="block truncate text-xs text-gray-500">{stepLabel(step.op)}</span>
+      {saved && <span title={`Saved in the project as ${saved}`} className="mt-0.5 flex items-center gap-1 text-[11px] text-emerald-700"><Database className="h-3 w-3 flex-shrink-0" aria-hidden /><span className="truncate">Saved in the project</span></span>}
+      <Handle type="source" position={Position.Right} style={DOT} title={ways.length ? 'Whatever was picked' : undefined} />
+      {rows.map((name, i) => (
+        <div key={i} data-canvas-way={name || undefined} style={{ top: H - 1 + i * ROW, height: ROW }}
+          className={`absolute inset-x-0 flex items-center gap-1 border-t border-gray-200 pl-3 pr-4 text-xs text-gray-700 ${name && data.way === name ? 'bg-violet-50 font-medium text-violet-900' : ''}`}>
+          <span className="truncate">{name ? readable(name) : 'No name yet'}</span>
+          {step.op === 'route' && step.specialists[i]?.mcp_servers?.length > 0 && <Wrench className="h-3 w-3 flex-shrink-0 text-violet-600" aria-label="Can use tools" />}
+          {ways.includes(name) && <Handle id={outlet(name)} type="source" position={Position.Right} title={`Only for "${readable(name)}"`} style={{ ...DOT, top: ROW / 2 }} />}
+        </div>
+      ))}
+      {step.op === 'route' && (
+        <button type="button" onClick={(e) => { e.stopPropagation(); data.onAdd(); }} style={{ top: H - 1 + rows.length * ROW, height: ROW }}
+          className="nodrag absolute inset-x-0 flex items-center gap-1 border-t border-gray-200 pl-3 text-xs text-primary hover:underline"><Plus className="h-3 w-3" /> Add a specialist</button>
+      )}
+      <svg width={W} height={DROP} className="pointer-events-none absolute left-0 overflow-visible" style={{ top: height - 1 }} aria-hidden>
+        {row.map(({ t, x: at, width }) => {
+          const to = at + width / 2;
+          return <path key={t.name} d={`M${W / 2},0 C${W / 2},${DROP * 0.7} ${to},${DROP * 0.3} ${to},${DROP}`} fill="none" stroke={VIOLET} strokeWidth={1.75} strokeDasharray="1 5" strokeLinecap="round" />;
+        })}
+      </svg>
+      {row.map(({ t, x: at, width }) => (
+        <span key={t.name} title={`${readable(step.id)} can use ${t.name}`} style={{ left: at, top: height - 1 + DROP, width, height: TAG }}
+          className="absolute flex items-center justify-center gap-1 rounded-full border border-violet-400 bg-violet-50 px-2 text-[11px] text-violet-800">
+          <Wrench className="h-3 w-3 flex-shrink-0" aria-hidden /><span className="truncate">{t.name}</span>
+          {t.tool && <button type="button" aria-label={`Stop ${readable(step.id)} using ${t.name}`} onClick={(e) => { e.stopPropagation(); data.onTake(t); }} className="nodrag flex-shrink-0 text-violet-400 hover:text-violet-900"><X className="h-3 w-3" /></button>}
+        </span>
+      ))}
+    </div>
+  );
+}
+
+function Line({ id, sourceX, sourceY, targetX, targetY, sourcePosition, targetPosition, selected, interactionWidth, data }: EdgeProps<{ lit: boolean; onCut?: () => void }>) {
+  const [path, x, y] = getBezierPath({ sourceX, sourceY, sourcePosition, targetX, targetY, targetPosition });
+  const on = selected || data?.lit;
+  return (
+    <>
+      <BaseEdge id={id} path={path} interactionWidth={interactionWidth} style={{ stroke: on ? VIOLET : '#9ca3af', strokeWidth: data?.lit ? 4 : 2 }} />
+      {data?.onCut && (
+        <EdgeLabelRenderer>
+          <button type="button" aria-label="Remove this line" title="Remove this line" onClick={data.onCut} style={{ transform: `translate(-50%, -50%) translate(${x}px,${y}px)`, pointerEvents: 'all' }}
+            className="nodrag nopan absolute flex h-5 w-5 items-center justify-center rounded-full border border-violet-500 bg-white text-violet-700 hover:bg-violet-50"><X className="h-3 w-3" /></button>
+        </EdgeLabelRenderer>
+      )}
+    </>
+  );
+}
