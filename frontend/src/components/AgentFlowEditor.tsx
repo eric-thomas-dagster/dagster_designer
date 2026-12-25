@@ -21,7 +21,7 @@ const LINK = 'inline-flex items-center gap-1 text-xs text-primary hover:underlin
 const MOVE = 'rounded p-1 text-gray-400 hover:bg-gray-200 hover:text-gray-700 disabled:opacity-30 disabled:hover:bg-transparent';
 const listOf = (names: string[]) => (names.length < 2 ? names.join('') : `${names.slice(0, -1).join(', ')} and ${names[names.length - 1]}`);
 
-const waits = (s: Step) => { const way = branchFor(s); return way ? `, only for "${readable(way.branch)}"` : ''; };
+const waits = (s: Step, steps: Step[]) => { const way = branchFor(s, steps); return way ? `, only for "${readable(way.branch)}"` : ''; };
 
 const INPUT_KINDS: Record<string, string> = {
   upstream_asset: 'From this project', literal: 'My own text', slack: 'A Slack message', file: 'A file', url: 'A web page',
@@ -104,7 +104,7 @@ export function AgentFlowEditor({ attributes: given, onChange: changed, startOnC
                   <span className="flex h-5 w-5 flex-shrink-0 items-center justify-center rounded-full bg-violet-100 text-[11px] font-semibold text-violet-700">{i + 1}</span>
                   <span className="min-w-0 flex-1">
                     <span className="block truncate text-sm font-medium text-gray-900">{readable(step.id)}</span>
-                    <span className="block text-xs text-gray-500">{stepLabel(step.op)}. Reads {listOf(readsFrom(step).map((id) => (id === INPUT ? 'what goes in' : readable(id))))}{waits(step)}.</span>
+                    <span className="block text-xs text-gray-500">{stepLabel(step.op)}. Reads {listOf(readsFrom(step).map((id) => (id === INPUT ? 'what goes in' : readable(id))))}{waits(step, steps)}.</span>
                   </span>
                   {open === i ? <ChevronDown className="h-4 w-4 flex-shrink-0 text-gray-400" /> : <ChevronRight className="h-4 w-4 flex-shrink-0 text-gray-400" />}
                 </button>
@@ -251,7 +251,7 @@ export function StepFields({ attributes, step, index, onChange, specialist }: { 
   const part = (key: string, change: Settings) => set({ [key]: { ...step[key], ...change } });
   const earlier = [INPUT, ...stepsOf(attributes).slice(0, index).map((s) => s.id)];
   const reads = readsFrom(step);
-  const way = branchFor(step);
+  const way = branchFor(step, stepsOf(attributes));
   const advice = stepAdvice(step, stepsOf(attributes));
   const nameOf = (id: string) => (id === INPUT ? 'What goes in' : readable(id));
 
