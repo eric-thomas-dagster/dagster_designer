@@ -20,6 +20,7 @@ from pathlib import Path
 from typing import Any, Awaitable
 
 from . import automations, connections, disk_sync, project_history, project_watcher, sample_data, test_run
+from .local_time import time_zone
 from .mcp_protocol import McpServer, Tool, ToolError
 from .project_service import project_service
 
@@ -48,6 +49,7 @@ told why: fix it and call add_steps again.
 5. test_project first: it tries every step on sample rows without sending, saving or signing in to anything, so it works before \
 any account is connected. Fix what fails with update_step and test again. Then run_project does the real thing: run it only if \
 nothing in the project sends or writes to an outside service, or the user asked for a real run. preview_data shows the result.
+   A time the user names ("7 in the morning") is their local time, never UTC: list_projects says which time zone that is.
    A schedule starts switched off. turn_schedule switches it on, only when the user asked for it to run by itself.
    If a change turns out wrong, undo_change puts the project back.
 6. Report in plain words: what was built, what you ran and what came out, the defaults you picked, and what the user still \
@@ -299,7 +301,9 @@ async def _example(url: str | None) -> str | None:
 async def list_projects() -> Any:
     rows = await asyncio.to_thread(project_service.list_projects_summary)
     rows = sorted(rows, key=lambda r: str(_get(r, "updated_at") or ""), reverse=True)
-    return {"projects": [
+    zone = time_zone()
+    return {"schedules": f"A time the user names is in {zone}, their time zone: put that in the schedule's time zone setting." if zone else
+            "Dagster runs schedules in UTC unless a time zone is set, so ask the user for theirs.", "projects": [
         {k: v for k, v in {
             "name": _get(r, "name"), "id": _get(r, "id"), "description": _get(r, "description"),
             "last_changed": str(_get(r, "updated_at") or "")[:16],
