@@ -125,8 +125,8 @@ function dagreLR(
   return { pos, width: maxX - minX, height: maxY - minY };
 }
 
-/** Top-left positions (ReactFlow's convention) for every node given. */
-export function layoutLeftToRight(nodes: LayoutNode[], edges: LayoutEdge[]): Map<string, { x: number; y: number }> {
+/** Top-left positions (ReactFlow's convention) for every node given. `room`: extra space to keep between a box and the next one below it. */
+export function layoutLeftToRight(nodes: LayoutNode[], edges: LayoutEdge[], room = 0): Map<string, { x: number; y: number }> {
   const out = new Map<string, { x: number; y: number }>();
   if (nodes.length === 0) return out;
 
@@ -145,7 +145,7 @@ export function layoutLeftToRight(nodes: LayoutNode[], edges: LayoutEdge[]): Map
   for (const [b, ns] of members) {
     const padded = b.startsWith('group::');
     const own = edges.filter((e) => blockOf.get(e.source) === b && blockOf.get(e.target) === b);
-    inner.set(b, { ...dagreLR(ns.map((n) => ({ id: n.id, ...size(n) })), own, 40, 90), padded });
+    inner.set(b, { ...dagreLR(ns.map((n) => ({ id: n.id, ...size(n) })), own, 40 + room, 90), padded });
   }
 
   // 2) The blocks themselves, sized with the outline's padding (and a little air) around grouped ones.
