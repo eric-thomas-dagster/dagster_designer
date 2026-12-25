@@ -4313,6 +4313,11 @@ export interface Connection {
   catalog_id?: string | null;
 }
 
+/** One thing found in a connected account. */
+export interface LookupValue { id?: string; name: string; private?: boolean; app_is_a_member?: boolean }
+/** Where a service's key comes from. */
+export interface KeyHelp { url: string; label: string; steps: string[] }
+
 export interface ConnectionField {
   name: string;
   label: string;
@@ -4395,10 +4400,13 @@ export const connectionsApi = {
   keys: async (projectId: string): Promise<{ keys: { name: string; filled_in: boolean }[] }> => (await api.get(`/connections/${projectId}/keys`)).data,
   keepKey: async (projectId: string, body: { component_type: string; field: string; value: string }): Promise<{ name: string }> =>
     (await api.post(`/connections/${projectId}/keys`, body)).data,
-  form: async (projectId: string, componentId: string, step?: string, service?: string): Promise<{ fields: ConnectionField[]; values: Record<string, unknown>; sign_in?: { done: boolean } }> =>
+  form: async (projectId: string, componentId: string, step?: string, service?: string): Promise<{ fields: ConnectionField[]; values: Record<string, unknown>; sign_in?: { done: boolean }; key_help?: KeyHelp | null }> =>
     (await api.get(`/connections/${projectId}/form/${componentId}`, { params: { step, service } })).data,
-  save: async (projectId: string, body: { component_id: string; step?: string; values: Record<string, unknown>; sign_in?: string }): Promise<{ step: string; connection: string }> =>
+  save: async (projectId: string, body: { component_id: string; step?: string; values: Record<string, unknown>; sign_in?: string }): Promise<{ step: string; connection: string; can_test?: boolean }> =>
     (await api.post(`/connections/${projectId}/save`, body, { timeout: 600_000 })).data,
+  /** What's really in the connected account: Slack channels, Notion databases… */
+  values: async (projectId: string, params: { what: string; connection: string; inside?: string; search?: string }): Promise<{ values: LookupValue[]; found: number; error?: string }> =>
+    (await api.get(`/connections/${projectId}/values`, { params, timeout: 60_000 })).data,
   test: async (projectId: string, step: string): Promise<{ ok: boolean; message: string }> =>
     (await api.post(`/connections/${projectId}/${encodeURIComponent(step)}/test`, null, { timeout: 60_000 })).data,
   copy: async (projectId: string, fromProject: string, step: string): Promise<{ step: string }> =>

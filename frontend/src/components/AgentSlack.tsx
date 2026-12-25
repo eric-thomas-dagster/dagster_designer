@@ -1,4 +1,3 @@
-import { useState } from 'react';
 import { useProjectStore } from '@/hooks/useProject';
 import { readable, stepsOf } from '@/lib/agentFlow';
 import { libraryProblem } from '@/lib/agentLookups';
@@ -7,6 +6,7 @@ import type { SavedStep } from '@/lib/addStep';
 import { connectionsIn } from '@/lib/connectionChoices';
 import { useUpgradeLibrary } from '@/lib/libraryVersion';
 import { ConnectionField } from './ConnectionField';
+import { LookupPicker } from './LookupPicker';
 import { confirmDialog } from './Notifications';
 
 type Settings = Record<string, any>;
@@ -22,16 +22,20 @@ export function useSlackConnection(): string {
   return all.length === 1 ? all[0].key : '';
 }
 
+const channelLookup = (connection: string, keep: 'id' | 'name', many: boolean) => ({ what: 'slack_channels', noun: 'channel', connection, keep, many });
+
 /** Which Slack messages start the agent. */
 export function SlackInFields({ value, onChange }: { value: SlackIn; onChange: (next: SlackIn) => void }) {
-  const [text, setText] = useState((value.channels ?? []).join(', '));
+  const projectId = useProjectStore((s) => s.currentProject?.id ?? '');
   return (
     <div className="space-y-2.5">
       <div><span className={LABEL}>Slack connection</span><div className="mt-1"><ConnectionField value={value.connection ?? ''} wanted={SLACK} onChange={(connection) => onChange({ ...value, connection })} /></div></div>
-      <label className={LABEL}>Channel
-        <input value={text} onChange={(e) => { setText(e.target.value); onChange({ ...value, channels: channelsFrom(e.target.value) }); }} placeholder="C0123ABCDEF" className={INPUT_CLASS} />
-        <span className={HELP}>Its ID or its link: in Slack, right-click the channel, then Copy link. Separate several with commas. Invite your bot to it.</span>
-      </label>
+      {value.connection && (
+        <div><span className={LABEL}>Channels</span>
+          <LookupPicker projectId={projectId} lookup={channelLookup(value.connection, 'id', true)} label="Channels" value={value.channels ?? []} read={channelsFrom} onChange={(channels) => onChange({ ...value, channels })} />
+          <span className={HELP}>For a direct message, paste its link: right-click it in Slack, then Copy link.</span>
+        </div>
+      )}
       <label className={LABEL}>It answers
         <select value={value.listens ?? 'mention'} onChange={(e) => onChange({ ...value, listens: e.target.value as SlackIn['listens'] })} className={INPUT_CLASS}>
           <option value="mention">When somebody mentions it</option>
@@ -45,6 +49,7 @@ export function SlackInFields({ value, onChange }: { value: SlackIn; onChange: (
 
 /** Which step's result is posted, and where. */
 export function SlackReplyFields({ attributes, onChange }: { attributes: Settings; onChange: (next: Settings) => void }) {
+  const projectId = useProjectStore((s) => s.currentProject?.id ?? '');
   const reply = (attributes.slack_reply || { step: '' }) as SlackReply;
   const change = (more: Partial<SlackReply>) => onChange({ ...attributes, slack_reply: { ...reply, ...more } });
   const steps = stepsOf(attributes);
@@ -59,10 +64,12 @@ export function SlackReplyFields({ attributes, onChange }: { attributes: Setting
       {fromSlack(attributes) ? <p className="text-xs text-gray-500">Under the message that asked. If something goes wrong, it says so there.</p> : (
         <>
           <div><span className={LABEL}>Slack connection</span><div className="mt-1"><ConnectionField value={reply.connection ?? ''} wanted={SLACK} onChange={(connection) => change({ connection })} /></div></div>
-          <label className={LABEL}>Channel
-            <input value={reply.channel ?? ''} onChange={(e) => change({ channel: e.target.value })} placeholder="#reports" className={INPUT_CLASS} />
-            <span className={HELP}>Your bot has to be in it. It posts there every time the agent runs.</span>
-          </label>
+          {reply.connection && (
+            <div><span className={LABEL}>Channel</span>
+              <LookupPicker projectId={projectId} lookup={channelLookup(reply.connection, 'name', false)} label="Channel" value={reply.channel ? [reply.channel] : []} onChange={([channel = '']) => change({ channel })} />
+              <span className={HELP}>It posts there every time the agent runs.</span>
+            </div>
+          )}
         </>
       )}
     </div>
