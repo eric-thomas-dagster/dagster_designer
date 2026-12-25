@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { addFlowStep, detailsOf, flowProblem, INPUT, modelOf, modelsIn, readsFrom, removeFlowStep, renameFlowStep, STEP_KINDS, stepsOf, toId, withDetails, withModel } from './agentFlow';
+import { addFlowStep, detailsOf, flowPicture, flowProblem, INPUT, modelOf, modelsIn, moveFlowStep, readsFrom, removeFlowStep, renameFlowStep, STEP_KINDS, stepsOf, toId, withDetails, withModel } from './agentFlow';
 import { AGENT_STARTERS, EMPTY_AGENT, startFrom } from './agentStarters';
 import { movesLines } from './movesLines';
 
@@ -87,6 +87,51 @@ describe('changing steps', () => {
     expect(a.outputs).toEqual({ assets: ['c'], text_sinks: [] });
     expect(removeFlowStep({ ...wired, outputs: { assets: ['a'] } }, 'a').outputs.assets).toEqual(['d']);
     expect(readsFrom(removeFlowStep(wired, 'a').steps[0])).toEqual([INPUT]);
+  });
+
+  const chain = { steps: [{ id: 'a', op: 'llm_call' }, { id: 'b', op: 'llm_call', source: 'a' }, { id: 'c', op: 'llm_call', source: 'b' }] };
+  const wires = (a: any) => stepsOf(a).map((s) => `${s.id}<${readsFrom(s).join('+')}`).join(' ');
+
+  it('moves a step and keeps the chain a chain', () => {
+    expect(wires(moveFlowStep(chain, 2, 1))).toBe('a<source c<a b<c');
+    expect(wires(moveFlowStep(chain, 0, 1))).toBe('b<source a<b c<a');
+    expect(wires(moveFlowStep(chain, 0, 2))).toBe('b<source c<b a<c');
+    expect(wires(moveFlowStep(chain, 2, 0))).toBe('c<source a<c b<a');
+    expect(moveFlowStep(chain, 0, 3)).toBe(chain);
+  });
+
+  it('leaves what steps read alone when only the order changes', () => {
+    const a = { steps: [{ id: 'a', op: 'llm_call' }, { id: 'b', op: 'llm_call', source: 'a' }, { id: 'c', op: 'llm_call', source: 'a' }] };
+    expect(wires(moveFlowStep(a, 2, 1))).toBe('a<source c<a b<a');
+  });
+
+  it('leaves other branches alone when a step moves into one', () => {
+    const a = { steps: [{ id: 'draft', op: 'llm_call' }, { id: 'message', op: 'llm_call', source: 'draft' }, { id: 'posts', op: 'llm_call', source: 'message' }, { id: 'email', op: 'llm_call', source: 'message' }] };
+    expect(wires(moveFlowStep(a, 0, 2))).toBe('message<source posts<message draft<posts email<message');
+  });
+
+  it('never lets a step read a later one, wherever it is moved', () => {
+    const flows = [wired, ...AGENT_STARTERS.map((s) => s.settings)];
+    for (const f of flows) for (let i = 0; i < f.steps.length; i++) for (let j = 0; j < f.steps.length; j++) {
+      const steps = stepsOf(moveFlowStep(f, i, j));
+      expect(steps.map((s) => s.id).sort()).toEqual(stepsOf(f).map((s) => s.id).sort());
+      steps.forEach((s, n) => expect([INPUT, ...steps.slice(0, n).map((x) => x.id)]).toEqual(expect.arrayContaining([...readsFrom(s), ...(s.when?.source ? [s.when.source] : [])])));
+    }
+  });
+
+  it('puts a new step between two others', () => {
+    expect(wires(addFlowStep(chain, 'llm_call', 1))).toBe('a<source answer<a b<answer c<b');
+    expect(wires(addFlowStep(chain, 'llm_call', 0))).toBe('answer<source a<answer b<a c<b');
+  });
+
+  it('asks what a new step should do', () => {
+    const a = addFlowStep(startFrom(starter('summary'), openai), 'critique_loop');
+    expect(flowProblem(a)).toBe('Say what "Draft" should do, in its instructions.');
+    expect(flowProblem({ ...a, steps: a.steps.map((s: any) => (s.id === 'draft' ? { ...s, drafter: { ...s.drafter, system_prompt: 'Write it' } } : s)) })).toBeNull();
+  });
+
+  it('draws a step after everything it reads', () => {
+    expect(flowPicture(stepsOf(wired)).map((p) => [p.id, p.column, p.row])).toEqual([['a', 1, 0], ['b', 2, 0], ['c', 3, 0], ['d', 3, 1]]);
   });
 
   it('draws the canvas again only when the steps or what they read change', () => {
