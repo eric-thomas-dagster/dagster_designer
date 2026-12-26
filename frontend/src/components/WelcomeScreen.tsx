@@ -1,6 +1,6 @@
 import { useEffect, useState } from 'react';
 import { aiApi } from '@/services/api';
-import { Wand2, Loader2, FileSpreadsheet, Plug, ShoppingBag, FolderOpen, Network, TrendingUp, Sparkles, CalendarClock, Combine, Cloud, History } from 'lucide-react';
+import { FilePlus, Wand2, Loader2, FileSpreadsheet, Plug, ShoppingBag, FolderOpen, Network, TrendingUp, Sparkles, CalendarClock, Combine, Cloud, History } from 'lucide-react';
 import { useProjectStore } from '@/hooks/useProject';
 import { lastProject } from '@/lib/lastProject';
 
@@ -115,11 +115,18 @@ export function WelcomeScreen() {
           ))}
         </div>
       </div>
-      <div className="mt-6 text-center">
+      <div className="mt-6 flex flex-wrap justify-center gap-3">
+        <button
+          type="button"
+          onClick={() => startWelcomeAction({ action: 'new' })}
+          className="inline-flex items-center gap-1.5 rounded-lg border border-gray-200 bg-white px-3 py-2 text-sm text-gray-700 hover:border-indigo-300 hover:text-gray-900"
+        >
+          <FilePlus className="h-4 w-4" /> Start with a blank project
+        </button>
         <button
           type="button"
           onClick={() => startWelcomeAction({ action: 'open' })}
-          className="inline-flex items-center gap-1.5 text-sm text-gray-600 hover:text-gray-900 hover:underline"
+          className="inline-flex items-center gap-1.5 rounded-lg border border-gray-200 bg-white px-3 py-2 text-sm text-gray-700 hover:border-indigo-300 hover:text-gray-900"
         >
           <FolderOpen className="h-4 w-4" /> Open an existing project
         </button>
@@ -151,13 +158,16 @@ const ASK_EXAMPLES = [
   'Remove duplicate rows from a contacts file and fix the capitals',
 ];
 
+const AI_READY = 'designer:ai-ready';
+
 function AskBox() {
-  const [available, setAvailable] = useState<boolean | null>(null);
+  // Starts from last time's answer: a box that turns up late pushes the cards down under the pointer.
+  const [available, setAvailable] = useState(() => localStorage.getItem(AI_READY) === '1');
   const [text, setText] = useState('');
   const [starting, setStarting] = useState(false);
   useEffect(() => {
     let alive = true;
-    aiApi.providers().then((p) => { if (alive) setAvailable(!!p.any_available); }).catch(() => { if (alive) setAvailable(false); });
+    aiApi.providers().then((p) => { localStorage.setItem(AI_READY, p.any_available ? '1' : '0'); if (alive) setAvailable(!!p.any_available); }).catch(() => { if (alive) setAvailable(false); });
     return () => { alive = false; };
   }, []);
   if (!available) return null;

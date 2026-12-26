@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { layoutLeftToRight } from './graphLayout';
-import { connectionsUsed, mapUses, usedThrough, usesForLayout } from './mapUses';
+import { connectionsUsed, definedBy, mapUses, usedThrough, usesForLayout } from './mapUses';
 
 const P = 'dagster_community_components.';
 const box = (id: string, x = 0, y = 0) => ({ id, assetKey: id, x, y, width: 200, height: 100 });
@@ -18,6 +18,16 @@ describe('what the steps on the map use', () => {
   it('gives each step its own list, with the same tool in both', () => {
     const { lists } = mapUses([flow, single], [box('help_answer'), box('helper', 300)], false);
     expect(lists.map((l) => [l.on, l.uses.map((u) => u.names[0])])).toEqual([['help_answer', ['docs_kb_lookup', 'github']], ['helper', ['github', 'notion']]]);
+  });
+  it('finds what holds the settings of a tag, and not a step that only uses it', () => {
+    const post = { id: 'post', label: 'post', is_asset_factory: false, component_type: `${P}SlackMessageComponent`, attributes: { asset_name: 'post', resource_key: 'team_slack' } };
+    const slack = { id: 'slack', label: 'slack', is_asset_factory: false, component_type: `${P}SlackResourceComponent`, attributes: { resource_key: 'team_slack' } };
+    const tool = { id: 'gh', label: 'gh', is_asset_factory: false, component_type: `${P}HostedMcpServerComponent`, attributes: { mcp_server_resource_key: 'github' } };
+    expect(['team_slack', 'github', 'docs_kb', 'gone'].map((n) => definedBy([post, slack, tool, kb], n)?.id)).toEqual(['slack', 'gh', 'kb', undefined]);
+  });
+  it('shows what a step on Dagster+ says it uses', () => {
+    const { lists, hasConnections } = mapUses([], [{ ...box('answer'), resources: ['slack', 'docs'] }, { ...box('plain', 300), resources: [] }], true);
+    expect([hasConnections, lists.map((l) => [l.on, l.uses.map((u) => u.names[0])])]).toEqual([true, [['answer', ['slack', 'docs']]]]);
   });
   it('leaves out agents that are not on the map', () => {
     expect(mapUses([kb, flow, single], [box('docs_kb')], true)).toEqual({ lists: [], lines: [], hasConnections: false });

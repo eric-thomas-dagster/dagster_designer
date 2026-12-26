@@ -8,7 +8,8 @@ import { callsOf, isAgent, lookupsIn, toolFor } from './agentLookups';
 import { connectionsIn } from './connectionChoices';
 import type { ComponentInstance } from '@/types';
 
-export interface MapBox { id: string; assetKey: string; componentId?: string; x: number; y: number; width: number; height: number }
+/** `resources`: what a step on Dagster+ says it uses, as its settings aren't known here. */
+export interface MapBox { id: string; assetKey: string; componentId?: string; resources?: string[]; x: number; y: number; width: number; height: number }
 
 type Kind = 'tool' | 'connection';
 
@@ -58,6 +59,11 @@ export function connectionsUsed(settings: unknown, known: Set<string>, setting =
   return typeof settings === 'string' && known.has(settings) && setting.includes('resource') && !setting.includes('server_resource') ? [settings] : [];
 }
 
+/** What holds the settings of something on a tag: a connection, an agent's tool, or a knowledge base or graph. */
+export const definedBy = (components: ComponentInstance[], name: string): ComponentInstance | undefined =>
+  components.find((c) => (c.attributes?.resource_key === name && /resource|io.?manager|server/i.test(c.component_type)) || c.attributes?.mcp_server_resource_key === name)
+  ?? components.find((c) => c.attributes?.asset_name === name);
+
 /** The connections a tool or connection uses itself, and so on down. One that leads back to itself is listed once. */
 export function usedThrough(components: ComponentInstance[], name: string, known: Set<string>): string[] {
   const lookup = lookupsIn(components).find((l) => l.assetName === name);
@@ -103,6 +109,12 @@ export function mapUses(components: ComponentInstance[], boxes: MapBox[], showCo
     if (showConnections) used.forEach((name) => own.forEach((box) => use(box, name, 'connection')));
   }
 
+  for (const box of boxes) {
+    if (!box.resources?.length) continue;
+    out.hasConnections = true;
+    if (showConnections) box.resources.forEach((name) => use(box, name, 'connection'));
+  }
+
   const chains = new Map<string, string[]>();
   const through = (name: string) => {
     if (!showConnections) return [];
@@ -145,7 +157,7 @@ export function mapUses(components: ComponentInstance[], boxes: MapBox[], showCo
 }
 
 /** What arranging the map needs: what belongs left of an agent although it isn't a dependency, and the room rows of tags take under a step and between columns. */
-export function usesForLayout(components: ComponentInstance[], steps: (Pick<MapBox, 'id' | 'assetKey' | 'componentId'> & { width?: number })[], showConnections: boolean) {
+export function usesForLayout(components: ComponentInstance[], steps: (Pick<MapBox, 'id' | 'assetKey' | 'componentId' | 'resources'> & { width?: number })[], showConnections: boolean) {
   const boxes = steps.map((s, i) => ({ ...s, x: i * 2000, y: 0, width: s.width || 200, height: 100 }));
   const { lines, lists } = mapUses(components, boxes, showConnections);
   const widthOf = new Map(boxes.map((b) => [b.id, b.width]));

@@ -115,7 +115,6 @@ export function AssetLensLegend({ lens }: { lens: AssetLens }) {
 
 export const AssetNode = memo(({ data, selected, id }: NodeProps) => {
   // Dagster uses a purple/blue color scheme for assets
-  const hasGroup = data.group_name;
   const hasOwners = data.owners && data.owners.length > 0;
   const hasDescription = data.description && data.description.length > 0;
   const hasChecks = data.checks && data.checks.length > 0;
@@ -309,31 +308,7 @@ export const AssetNode = memo(({ data, selected, id }: NodeProps) => {
               <span>Needs config</span>
             </div>
           )}
-          {/* Group badge - only show if not "default", UNLESS it's also the
-              "collapse this group" control (data.onCollapseGroup set by the
-              GraphEditor's per-group expand logic): suppressing a
-              "default"-named badge is fine when it's just informational
-              noise, but not when it's the only way to re-collapse an
-              expanded "default" group -- confirmed live, a real imported
-              project's group literally named "default" left no visible way
-              to collapse it back to a card once expanded. */}
-          {hasGroup && (data.group_name !== 'default' || data.onCollapseGroup) && (
-            <button
-              type="button"
-              onClick={(e) => {
-                if (!data.onCollapseGroup) return;
-                e.stopPropagation();
-                data.onCollapseGroup();
-              }}
-              className={`inline-flex items-center gap-0.5 px-1.5 py-0.5 rounded text-[10px] font-medium bg-blue-100 text-blue-700 border border-blue-300 ${data.onCollapseGroup ? 'cursor-pointer hover:bg-blue-200' : ''}`}
-              title={data.onCollapseGroup ? `Collapse ${data.group_name} back to a group card` : `Group: ${data.group_name}`}
-            >
-              <Database className="w-2.5 h-2.5" />
-              <span className="truncate max-w-[80px]">{data.group_name}</span>
-              {data.onCollapseGroup && <span className="ml-0.5 text-blue-500">×</span>}
-            </button>
-          )}
-
+          {/* No badge for the group: the frame around it has its name, and the button that folds it up. */}
           {/* Owners badge */}
           {hasOwners && (
             <div
@@ -345,11 +320,13 @@ export const AssetNode = memo(({ data, selected, id }: NodeProps) => {
             </div>
           )}
 
-          {/* Source component badge with icon. Not for a generated id (comp-1797985057736): it says nothing. */}
-          {data.source_component && !/^(community_)?comp-\d+$/.test(data.source_component) && (() => {
+          {/* Source component badge with icon. Not for a generated id (comp-1797985057736), or for where the project comes from: they say nothing. */}
+          {data.source_component && !/^((community_)?comp-\d+|dagster_plus)$/.test(data.source_component) && (() => {
             const componentIconName = data.component_icon;
             const ComponentIcon = componentIconName ? componentIconMap[componentIconName] || Package : Package;
             const componentName = data.source_component.replace('community_', '').replace(/_/g, ' ');
+            // Named after the step itself: the title says it already.
+            if (String(data.asset_key || data.label || '').split('/').pop()?.replace(/_/g, ' ') === componentName) return null;
 
             return (
               <div

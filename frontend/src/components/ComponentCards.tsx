@@ -1,6 +1,6 @@
-import { useEffect, useMemo, useState } from 'react';
+import { useEffect, useMemo, useState, type ReactNode } from 'react';
 import { Bot, ChartColumn, DatabaseZap, Loader2, Package, Plug, Search, Send, ShieldCheck, Users, Wand2, X, Zap, type LucideIcon } from 'lucide-react';
-import { findComponents, groupOf, groupsOf, OWN, plainDescription, type Pickable } from '@/lib/componentGroups';
+import { findComponents, groupOf, groupsOf, isCommon, OWN, plainDescription, type Pickable } from '@/lib/componentGroups';
 import { ComponentIcon } from './ComponentIcon';
 
 export interface PickableCard extends Pickable { id: string; icon?: string | null }
@@ -19,15 +19,17 @@ const LOOKS: Record<string, [LucideIcon, string]> = {
   'Connections and storage': [Plug, 'bg-slate-100 text-slate-600'],
 };
 
+export function GroupIcon({ group, children }: { group: string; children?: ReactNode }) {
+  const [Icon, colors] = LOOKS[group] ?? [Package, 'bg-gray-50 text-gray-600'];
+  return <span className={`flex h-8 w-8 flex-shrink-0 items-center justify-center rounded-md ${colors}`}>{children ?? <Icon className="h-4 w-4" aria-hidden />}</span>;
+}
+
 /** The logo of the app it works with, otherwise the picture of its kind, which needs no internet. */
 export function CardIcon({ card, busy }: { card: PickableCard; busy?: boolean }) {
-  const [Icon, colors] = LOOKS[groupOf(card)] ?? [Package, 'bg-gray-50 text-gray-600'];
   return (
-    <span className={`flex h-8 w-8 flex-shrink-0 items-center justify-center rounded-md ${colors}`}>
-      {busy ? <Loader2 className="h-4 w-4 animate-spin" />
-        : /^(si|favicon):/.test(card.icon ?? '') ? <ComponentIcon icon={card.icon} title={card.name} size={18} />
-        : <Icon className="h-4 w-4" aria-hidden />}
-    </span>
+    <GroupIcon group={groupOf(card)}>
+      {busy ? <Loader2 className="h-4 w-4 animate-spin" /> : /^(si|favicon):/.test(card.icon ?? '') ? <ComponentIcon icon={card.icon} title={card.name} size={18} /> : undefined}
+    </GroupIcon>
   );
 }
 
@@ -43,11 +45,15 @@ export function ComponentCards<T extends PickableCard>({ all, only, onClearOnly,
   const [query, setQuery] = useState('');
   const [group, setGroup] = useState<string | null>(null);
   const [shown, setShown] = useState(PAGE);
+  const [whole, setWhole] = useState(false);
   const found = useMemo(() => findComponents(all, query), [all, query]);
   const groups = useMemo(() => groupsOf(found), [found]);
   const here = group && groups.some((g) => g.title === group) ? group : null;
-  const cards = useMemo(() => (here ? found.filter((c) => groupOf(c) === here) : found), [found, here]);
-  useEffect(() => setShown(PAGE), [query, here, all]);
+  const every = useMemo(() => (here ? found.filter((c) => groupOf(c) === here) : found), [found, here]);
+  // The common ones on their own until they search or ask for all. Neither fits a list that was narrowed down already.
+  const few = useMemo(() => every.filter(isCommon), [every]);
+  const cards = whole || query.trim() || only || !few.length ? every : few;
+  useEffect(() => { setShown(PAGE); setWhole(false); }, [query, here, all]);
   const tab = (on: boolean) => `flex w-full items-center justify-between gap-2 rounded-md px-2.5 py-1.5 text-left text-xs ${on ? 'bg-primary/10 font-medium text-primary' : 'text-gray-700 hover:bg-gray-100'}`;
 
   return (
@@ -87,6 +93,9 @@ export function ComponentCards<T extends PickableCard>({ all, only, onClearOnly,
           </div>
           {cards.length > shown && (
             <button type="button" onClick={() => setShown((n) => n + PAGE)} className="mt-3 w-full rounded-md border border-gray-200 py-2 text-xs text-gray-700 hover:bg-gray-50">Show more</button>
+          )}
+          {cards.length < every.length && cards.length <= shown && (
+            <button type="button" onClick={() => setWhole(true)} className="mt-3 w-full rounded-md border border-gray-200 py-2 text-xs text-gray-700 hover:bg-gray-50">These are the common ones. Show all {every.length.toLocaleString()}</button>
           )}
         </div>
       </div>

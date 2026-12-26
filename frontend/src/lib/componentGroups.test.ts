@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { findComponents, groupsOf, plainDescription, plainName } from './componentGroups';
+import { commonFirst, findComponents, groupsOf, isCommon, plainDescription, plainName } from './componentGroups';
 
 const slack = { name: 'Slack Message', category: 'sink', description: 'Post to a channel.' };
 const csv = { name: 'CSV File', category: 'ingestion', description: 'Read a file. It may come from slack.' };
@@ -12,6 +12,13 @@ describe('the add screen', () => {
     expect(plainName('Synthetic Data Generator')).toBe('Synthetic Data Generator');
     expect(plainDescription('Whole `agentic` pipeline in one file. And more.')).toBe('Whole agentic pipeline in one file.');
     expect(plainDescription('SyntheticPdfGeneratorComponent — generate sample PDFs for testing.')).toBe('Generate sample PDFs for testing.');
+  });
+  it('puts common ones first, and still finds the rare ones', () => {
+    const rare = { id: 'hl7_v2_parser', name: 'HL7 v2 Parser', description: 'Read hospital messages.' };
+    const usual = { id: 'filter', name: 'Filter', description: 'Keep some rows.' };
+    expect(commonFirst([rare, usual, mine]).map((c) => c.name)).toEqual(['Payroll', 'Filter', 'HL7 v2 Parser']);
+    expect([rare, usual, mine].filter(isCommon).map((c) => c.name)).toEqual(['Filter', 'Payroll']);
+    expect(findComponents([usual, rare], 'hl7')).toEqual([rare]);
   });
   it('groups by what it is for, the team’s own first', () => {
     expect(groupsOf([slack, csv, mine, { name: 'x', category: 'odd' }]).map((g) => g.title)).toEqual(['Made by your team', 'Bring in data', 'Send data out', 'More']);
