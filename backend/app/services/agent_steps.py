@@ -88,16 +88,28 @@ def decide(project: Any, folder: Path, component: str, step_id: str, key: str, f
 AGENT_TAG = "dagster-community/agentic-pipeline"
 
 
-def deployed_agents(nodes: list[dict[str, Any]]) -> list[dict[str, Any]]:
+def is_agent(node: dict[str, Any]) -> bool:
+    """A step of an agentic workflow, or one agent that decides for itself (which only has the kind)."""
+    return any(t.get("key") == AGENT_TAG for t in node.get("tags") or []) or "agent" in (node.get("kinds") or [])
+
+
+def deployed_agents(nodes: list[dict[str, Any]], resources: dict[str, Any] | None = None) -> list[dict[str, Any]]:
     """The agents behind the assets of a Dagster+ deployment. Library 0.10.297 and later describe the whole agent on its assets
-    (`agent_outline`); before that each asset only tells its own step and what that reads, so steps that save nothing are missing."""
+    (`agent_outline`); before that each asset only tells its own step and what that reads, so steps that save nothing are missing.
+    `resources`: the deployment's answer to RESOURCES_QUERY, to also say what each agent `uses`."""
+    from . import live_resources
+    used, callable_, reach = live_resources.used_by_asset(nodes, resources or {}), live_resources.tools(resources or {}), live_resources.reaches(resources or {})
     found: dict[tuple[str, str], dict[str, Any]] = {}
-    for node in nodes:
+    for node in filter(is_agent, nodes):
         name = next((t["value"] for t in node.get("tags") or [] if t.get("key") == AGENT_TAG), None)
+        location = ((node.get("repository") or {}).get("location") or {}).get("name") or ""
         if not name:
+            path = (node.get("assetKey") or {}).get("path") or [""]
+            key = "/".join(path)
+            step = {"id": path[-1], "op": "tool_use_loop", "sources": ["source"], "mcp_servers": [{"name": n} for n in used.get(key, []) if n in callable_]}
+            found[(location, key)] = {"name": path[-1], "code_location": location, "assets": [key], "steps": [step], "complete": True}
             continue
         says = {e.get("label"): e.get("text") or e.get("jsonString") for e in node.get("metadataEntries") or [] if e}
-        location = ((node.get("repository") or {}).get("location") or {}).get("name") or ""
         name = says.get("pipeline") or name
         agent = found.setdefault((location, name), {"name": name, "code_location": location, "assets": [], "steps": [], "complete": False})
         agent["assets"].append("/".join((node.get("assetKey") or {}).get("path") or []))
@@ -113,24 +125,32 @@ def deployed_agents(nodes: list[dict[str, Any]]) -> list[dict[str, Any]]:
     for agent in found.values():
         if not agent["complete"]:
             agent["steps"] = _in_order(agent["steps"])
+        shown = {s.get("name") for step in agent["steps"] for owner in [step, *(step.get("specialists") or [])] for s in owner.get("mcp_servers") or []}
+        rest = sorted({n for a in agent["assets"] for n in used.get(a, [])} - shown)
+        agent["uses"] = [" › ".join([n, *reach.get(n, [])]) for n in rest]
     return sorted(found.values(), key=lambda a: (a["name"], a["code_location"]))
 
 
 def last_run(nodes: list[dict[str, Any]]) -> dict[str, Any] | None:
     """What each step of a deployed agent did the last time it ran, in the same shape as a try. A step that last ran in an older run
     is left out: it says nothing about this one."""
-    made = [m for n in nodes for m in (n.get("assetMaterializations") or [])[:1]]
+    made = [(n, m) for n in nodes for m in (n.get("assetMaterializations") or [])[:1]]
     if not made:
         return None
-    newest = max(made, key=lambda m: float(m["timestamp"]))
+    newest = max((m for _, m in made), key=lambda m: float(m["timestamp"]))
     steps: dict[str, dict[str, Any]] = {}
-    for m in made:
+    for n, m in made:
         says = {e["label"]: next((e[k] for k in ("text", "mdStr", "jsonString", "intValue", "floatValue", "boolValue") if e.get(k) is not None), None)
                 for e in m.get("metadataEntries") or []}
         step = next((k[:-len("__op")] for k in says if k.endswith("__op")), None)
-        if not step or m["runId"] != newest["runId"]:
+        if m["runId"] != newest["runId"]:
             continue
-        said = {k[len(step) + 2:]: v for k, v in says.items() if k.startswith(step + "__")}
+        if step:
+            said = {k[len(step) + 2:]: v for k, v in says.items() if k.startswith(step + "__")}
+        elif says.get("final_answer"):  # one agent that decides for itself
+            step, said = (n.get("assetKey") or {}).get("path", [""])[-1], {**says, "text": says["final_answer"]}
+        else:
+            continue
         if said.get("skipped"):
             steps[step] = {"state": "skipped"}
             continue

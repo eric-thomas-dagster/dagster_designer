@@ -72,6 +72,7 @@ async def stop_try(job_id: str) -> dict[str, Any]:
 @router.get("/{project_id}/deployed")
 async def deployed(project_id: str) -> dict[str, Any]:
     """The agents in a Dagster+ deployment, with enough of their steps to draw them."""
+    from ..services import live_resources
     from ..services.dagster_plus_client import AGENT_TAGS_QUERY, AGENTS_QUERY, DagsterPlusError, query
     from ..services.dagster_plus_token import project_token
     project = project_service.get_project(project_id)
@@ -79,12 +80,17 @@ async def deployed(project_id: str) -> dict[str, Any]:
         raise HTTPException(status_code=404, detail="Not a Dagster+ project.")
     where = (project.dagster_plus_org or "", project.dagster_plus_deployment or "", project_token(project))
     try:
-        found = (await query(*where, AGENT_TAGS_QUERY, region=project.dagster_plus_region)).get("assetNodes") or []
-        keys = [{"path": n["assetKey"]["path"]} for n in found if any(t["key"] == agent_steps.AGENT_TAG for t in n.get("tags") or [])]
+        found, resources = await asyncio.gather(
+            query(*where, AGENT_TAGS_QUERY, region=project.dagster_plus_region),
+            query(*where, live_resources.RESOURCES_QUERY, region=project.dagster_plus_region), return_exceptions=True)
+        if isinstance(found, BaseException):
+            raise found
+        keys = [{"path": n["assetKey"]["path"]} for n in found.get("assetNodes") or [] if agent_steps.is_agent(n)]
         data = await query(*where, AGENTS_QUERY, {"keys": keys}, region=project.dagster_plus_region) if keys else {}
     except DagsterPlusError as e:
         raise HTTPException(status_code=502, detail=str(e))
-    return {"agents": agent_steps.deployed_agents(data.get("assetNodes") or [])}
+    # Without the resources an agent is drawn all the same, only without what it uses.
+    return {"agents": agent_steps.deployed_agents(data.get("assetNodes") or [], None if isinstance(resources, BaseException) else resources)}
 
 
 @router.get("/{project_id}/deployed/last-run")

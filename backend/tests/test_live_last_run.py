@@ -1,5 +1,5 @@
 """What a deployed agent's steps did the last time it ran, read from what they reported to Dagster+."""
-from app.services.agent_steps import last_run
+from app.services.agent_steps import AGENT_TAG, deployed_agents, last_run
 
 
 def _step(name, run="new", at=2000, **says):
@@ -20,3 +20,21 @@ def test_each_step_of_the_last_run():
 
 def test_one_that_never_ran():
     assert last_run([{"assetMaterializations": []}]) is None
+
+
+def test_one_agent_that_decides_for_itself():
+    node = {"assetKey": {"path": ["bot", "answer"]}, "assetMaterializations": [{"timestamp": "1000", "runId": "r", "metadataEntries": [
+        {"label": "final_answer", "mdStr": "Yes"}, {"label": "tool_calls", "jsonString": '[{"tool": "search"}]'}]}]}
+    assert last_run([node])["steps"] == {"answer": {"state": "done", "text": "Yes", "cut": False, "cost": None, "seconds": None, "tools": ["search"], "picked": None}}
+
+
+def test_a_live_agent_says_what_it_uses():
+    where = {"repository": {"location": {"name": "bot"}}}
+    single = {**where, "assetKey": {"path": ["answer"]}, "kinds": ["agent"], "requiredResources": [{"resourceKey": "docs_mcp"}, {"resourceKey": "login"}]}
+    step = {**where, "assetKey": {"path": ["care_sort"]}, "tags": [{"key": AGENT_TAG, "value": "care"}], "requiredResources": [{"resourceKey": "login"}],
+            "metadataEntries": [{"label": "step", "text": "sort"}, {"label": "op", "text": "classify"}]}
+    resources = {"repositoriesOrError": {"nodes": [{"allTopLevelResourceDetails": [
+        {"name": "docs_mcp", "resourceType": "x._McpServerShapeResource"}, {"name": "login", "resourceType": "x.LiteLLMResource"}]}]}}
+    answer, care = deployed_agents([single, step], resources)
+    assert answer["steps"][0]["mcp_servers"] == [{"name": "docs_mcp"}] and answer["uses"] == ["login"] and answer["complete"]
+    assert care["name"] == "care" and care["uses"] == ["login"]
