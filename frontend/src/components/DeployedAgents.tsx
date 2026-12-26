@@ -20,7 +20,7 @@ export function DeployedAgents({ projectId, onShowOnMap }: { projectId: string; 
       <div className="space-y-4 px-8 py-6">
         <div>
           <h2 className="text-lg font-semibold text-gray-900">Agents</h2>
-          <p className="mt-1 text-sm text-gray-500">The agents running in this Dagster+ deployment, and how each one works. To change one, open its project on this computer and publish it again.</p>
+          <p className="mt-1 text-sm text-gray-500">The agents running in this Dagster+ deployment. Each box below is one agent, separate from the others.</p>
         </div>
         {isLoading && <p className="flex items-center gap-2 text-sm text-gray-500"><Loader2 className="h-4 w-4 animate-spin" /> Asking Dagster+…</p>}
         {error && <p role="alert" className="text-sm text-red-700">{friendlyError((error as Error).message).summary} <button type="button" onClick={() => void refetch()} className="text-primary underline">Try again</button></p>}
@@ -29,7 +29,10 @@ export function DeployedAgents({ projectId, onShowOnMap }: { projectId: string; 
           {agents.map((a) => (
             <li key={`${a.code_location}/${a.name}`} className="rounded-lg border border-gray-200 bg-white p-4">
               <div className="mb-3 flex items-center gap-2">
-                <span className="min-w-0 flex-1 truncate text-sm font-medium text-gray-900">{readable(a.name)} <span className="font-normal text-gray-500">in {a.code_location}</span></span>
+                <div className="min-w-0 flex-1">
+                  <h3 className="truncate text-sm font-medium text-gray-900">{readable(a.name)}</h3>
+                  <p className="truncate text-xs text-gray-500">Agent with {a.steps.length} step{a.steps.length === 1 ? '' : 's'}, in {a.code_location}</p>
+                </div>
                 <button type="button" onClick={onShowOnMap} className="inline-flex items-center gap-1.5 rounded-md border border-gray-300 px-2.5 py-1 text-xs text-gray-700 hover:bg-gray-50"><Workflow className="h-3.5 w-3.5" /> Show on the map</button>
               </div>
               <Drawing agent={a} />

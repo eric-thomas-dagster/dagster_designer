@@ -3321,14 +3321,15 @@ function App() {
                     component_type: draftAuthoring.componentType,
                     attributes: yamlStr,
                   });
-                  notify.success('Draft created');
+                  notify.success('Saved as a draft. Open a pull request to try it on Dagster+.');
                   refreshDrafts();
                   setDraftsPanelOpen(true);
                   // Fire-and-forget pre-warm: if the target is a long-lived
                   // deployment, backend starts BD creation in the background
                   // so a later Cloud click completes in ~1s. Branch targets
                   // no-op server-side (fast path applies state directly).
-                  if (draftAuthoring.deployment) {
+                  // A library component is tried out on its pull request's own branch deployment instead.
+                  if (draftAuthoring.deployment && !draftAuthoring.componentType.startsWith('dagster_community_components.')) {
                     previewApi.prewarmRemote(
                       currentProject.id,
                       draftAuthoring.deployment,

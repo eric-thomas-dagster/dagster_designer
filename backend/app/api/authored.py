@@ -16,8 +16,10 @@ import time
 
 from fastapi import APIRouter, HTTPException, Query
 
-from ..services import designer_loc_service
+from ..services import designer_loc_service, plus_change
 from ..services.dagster_plus_client import DagsterPlusError, query as dagster_plus_query
+from ..services.mcp_protocol import ToolError
+from ..services.mcp_tools import _component
 from ..services.project_service import project_service
 from ..services.dagster_plus_token import project_token as project_dagster_plus_token
 
@@ -211,9 +213,6 @@ def _require_project(project_id: str):
 # Refresh every 60s so the picker sees fresh state without hammering
 # Dagster+ on every modal open. Keyed by project too because different
 # projects may use different orgs/tokens.
-_SUPPORT_CACHE: dict[tuple[str, str], tuple[bool, float]] = {}
-_SUPPORT_CACHE_TTL_S = 60.0
-_SUPPORT_PROBE_CONCURRENCY = 8  # semaphore limit — safe for Dagster+
 
 
 @router.get("/deployments")
@@ -267,97 +266,25 @@ async def deployments(project_id: str):
     return {"deployments": out}
 
 
-@router.get("/deployment-support")
-async def deployment_support(project_id: str):
-    """For each deployment the token can reach, probe whether ANY of
-    its code locations exposes an `isAppManaged: true` component type.
-    Enables the modal to grey out deployments where authoring isn't
-    possible today.
-
-    Cached per (project, deployment) for 60s so repeat modal opens
-    don't re-probe. Concurrency-limited so we don't fan out 250+
-    parallel GraphQL calls at Dagster+."""
-    project = _require_project(project_id)
-    if not project.is_dagster_plus:
-        return {"support": {}}
-
-    # Enumerate deployments once.
+@router.get("/library-type/{component_id}")
+async def library_type(project_id: str, component_id: str):
+    """The form of a library component, from the library itself: nothing has to be installed to fill it in."""
+    _require_project(project_id)
     try:
-        data = await dagster_plus_query(
-            project.dagster_plus_org or "",
-            project.dagster_plus_deployment or "",
-            project_dagster_plus_token(project),
-            DEPLOYMENTS_LIST_QUERY,
-        )
-    except DagsterPlusError as e:
-        raise HTTPException(status_code=502, detail=str(e))
-
-    names: list[str] = []
-    for d in data.get("fullDeployments") or []:
-        n = d.get("deploymentName")
-        if n:
-            names.append(n)
-    for node in ((data.get("branchDeployments") or {}).get("nodes") or []):
-        n = node.get("deploymentName")
-        if n:
-            names.append(n)
-
-    sem = asyncio.Semaphore(_SUPPORT_PROBE_CONCURRENCY)
-    now = time.time()
-
-    async def probe(name: str) -> tuple[str, bool]:
-        cached = _SUPPORT_CACHE.get((project_id, name))
-        if cached and (now - cached[1]) < _SUPPORT_CACHE_TTL_S:
-            return name, cached[0]
-        async with sem:
-            supports = await _deployment_supports_authoring(project, name)
-        _SUPPORT_CACHE[(project_id, name)] = (supports, time.time())
-        return name, supports
-
-    results = await asyncio.gather(*[probe(n) for n in names])
-    return {"support": dict(results)}
-
-
-async def _deployment_supports_authoring(project, deployment_name: str) -> bool:
-    """True if ANY location in the deployment exposes an app-managed type.
-    Fan-outs the location probe in parallel and short-circuits — the
-    first True result wins."""
-    try:
-        data = await dagster_plus_query(
-            project.dagster_plus_org or "",
-            deployment_name,
-            project_dagster_plus_token(project),
-            CODE_LOCATIONS_QUERY,
-        )
-    except DagsterPlusError:
-        return False
-    ws = data.get("workspaceOrError") or {}
-    loc_names = [e.get("name") for e in (ws.get("locationEntries") or []) if e.get("name")]
-    if not loc_names:
-        return False
-
-    # asyncio.wait FIRST_COMPLETED gives us early exit on the first
-    # True result — no need to wait for slow deployments to fully
-    # respond once we know the answer.
-    tasks = [
-        asyncio.create_task(_location_has_app_managed_types(project, ln, deployment_name))
-        for ln in loc_names
-    ]
-    supports = False
-    try:
-        while tasks:
-            done, pending = await asyncio.wait(tasks, return_when=asyncio.FIRST_COMPLETED)
-            for t in done:
-                if t.result():
-                    supports = True
-                    break
-            if supports:
-                break
-            tasks = list(pending)
-    finally:
-        for t in tasks:
-            t.cancel()
-    return supports
+        entry, schema = await _component(component_id)
+    except ToolError as e:
+        raise HTTPException(status_code=404, detail=str(e))
+    fields = {name: dict(about) for name, about in (schema.get("attributes") or {}).items() if isinstance(about, dict)}
+    required = []
+    for name, about in fields.items():
+        if about.pop("required", None) is True:
+            about["x-dagster-schema-required"] = True
+            if not {"x-dagster-visible-when", "x-dagster-required-unless"} & about.keys():
+                required.append(name)
+    return {
+        "type": f"dagster_community_components.{str(entry.get('component_type') or schema.get('component_type') or '').split('.')[-1]}",
+        "schema": {"type": "object", "properties": fields, "required": required},
+    }
 
 
 @router.get("/locations")
@@ -366,8 +293,8 @@ async def locations(
     deployment: str | None = Query(None, description="Which Dagster+ deployment to enumerate; defaults to the project's configured deployment"),
     include_unsupported: bool = Query(False),
 ):
-    """Locations available for authoring — Dagster+ locs that expose at
-    least one `isAppManaged: true` component type, plus the sandbox.
+    """Locations available for authoring — Dagster+ locs whose code is on GitHub (changed there, through a pull request) or that
+    expose at least one `isAppManaged: true` component type, plus the sandbox.
 
     Most long-lived deployments don't have app-managed types registered
     (that's an opt-in the code location has to configure). Filtering
@@ -383,20 +310,14 @@ async def locations(
 
     if project.is_dagster_plus:
         try:
-            data = await dagster_plus_query(
-                project.dagster_plus_org or "",
-                dep,
-                project_dagster_plus_token(project),
-                CODE_LOCATIONS_QUERY,
-            )
-            ws = data.get("workspaceOrError") or {}
-            raw_names = [e.get("name") for e in (ws.get("locationEntries") or []) if e.get("name")]
+            here = await plus_change.locations(project, dep)
+            raw_names = list(here)
 
-            # Probe each location in parallel for app-managed types.
-            supported_flags = await asyncio.gather(
-                *[_location_has_app_managed_types(project, n, dep) for n in raw_names],
-                return_exceptions=False,
-            )
+            # Only the ones without a repository depend on having types of their own to edit. Asking takes seconds each.
+            async def supports(name: str) -> bool:
+                return bool(here[name]["repository"]) or await _location_has_app_managed_types(project, name, dep)
+
+            supported_flags = await asyncio.gather(*[supports(n) for n in raw_names])
             for name, is_supported in zip(raw_names, supported_flags):
                 if is_supported or include_unsupported:
                     entries.append({
@@ -404,6 +325,7 @@ async def locations(
                         "deployment": dep,
                         "source": "dagster_plus",
                         "authoring_supported": bool(is_supported),
+                        "repository": here[name]["repository"],
                     })
         except DagsterPlusError as e:
             entries.append({

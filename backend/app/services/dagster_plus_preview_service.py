@@ -1167,7 +1167,7 @@ async def clear_preview_state_for_draft(
     base_deployment: str,
     location_name: str,
     component_id: str,
-) -> dict:
+) -> dict | None:
     """Remove a draft's `setAppManagedComponent` entry from Dagster+ after
     it's been promoted to a PR.
 
@@ -1178,11 +1178,9 @@ async def clear_preview_state_for_draft(
     reload — a state-vs-code conflict that shows up as a duplicate-
     definition load error.
 
-    Resolves the actual BD name from the remote-preview registry (fast
-    path applies state to the target BD directly; slow path applies it
-    to a Designer-forked BD). If neither is present the write may have
-    landed on the base deployment itself; try that too so we don't
-    leave orphans anywhere.
+    Only where a preview of this location was made (the registry says on
+    which deployment). Without one there is nothing of ours to delete, and
+    a component of the same id on the deployment itself is somebody else's.
 
     Best-effort — a failed delete doesn't fail the promote. Returns a
     small status dict for logging."""
@@ -1193,7 +1191,9 @@ async def clear_preview_state_for_draft(
     # path or Designer's forked BD via slow path).
     key = (project.id, base_deployment, location_name)
     state = _remote_previews.get(key)
-    target_deployment = (state or {}).get("bd_name") or base_deployment
+    target_deployment = (state or {}).get("bd_name")
+    if not target_deployment:
+        return None
 
     try:
         data = await dp_query(

@@ -15,6 +15,7 @@ that has app-managed component types available today.
 """
 from __future__ import annotations
 
+import re
 import shutil
 import time
 import uuid
@@ -29,7 +30,7 @@ from ..services.project_service import project_service
 from .drafts_service import Draft, update_draft
 from . import promotion_config
 from . import dagster_plus_preview_service
-from . import community_installer_service
+from . import plus_change
 
 
 GITHUB_API = "https://api.github.com"
@@ -106,6 +107,7 @@ async def _resolve_target_git_branch(
     token: str,
     deployment_name: str | None,
     default_branch: str,
+    region: str | None = None,
 ) -> str:
     """Which git branch should we PR into?
 
@@ -129,7 +131,7 @@ async def _resolve_target_git_branch(
     }
     """
     try:
-        data = await dp_query(dagster_plus_org, deployment_name, token, q)
+        data = await dp_query(dagster_plus_org, deployment_name, token, q, region=region)
     except DagsterPlusError:
         print(f"[promote] Could not resolve git branch for {deployment_name!r}, using {default_branch!r}")
         return default_branch
@@ -204,233 +206,91 @@ async def promote_draft(project_id: str, draft: Draft, dagster_plus_org: str, to
 
     Returns `{ pr_url, branch, files_written, base_branch }`.
     """
-    mapping = promotion_config.find_mapping(dagster_plus_org, draft.location_name)
-    if mapping is None:
-        raise RuntimeError(
-            f"No promotion target configured for ({dagster_plus_org}, {draft.location_name}). "
-            "Open the Drafts drawer settings to add a repo mapping."
-        )
-
-    owner_repo: str = mapping.owner_repo
-    base_branch: str = await _resolve_target_git_branch(
-        dagster_plus_org, token, draft.deployment_name, mapping.default_branch,
-    )
-    defs_subdir: str = mapping.defs_subdir
-
-    repo = _ensure_clone(owner_repo, base_branch)
-    repo_root = Path(repo.working_dir)
-
-    # Branch name: short + unique. Matches Dagster+ Branch Deployment
-    # naming conventions (dashes, no slashes forbidden but discouraged).
-    ts = time.strftime("%Y%m%d-%H%M%S")
-    short = uuid.uuid4().hex[:6]
-    branch_name = f"designer/promote-{_sanitize_folder(draft.component_id)}-{ts}-{short}"
-    repo.git.checkout("-b", branch_name)
-
-    # Write the draft's YAML to <defs_subdir>/<slug>/defs.yaml. Two
-    # transforms before writing:
-    #   1. `type:` — rewrite whatever form the draft stored it in to the
-    #      form that's actually importable in the TARGET repo. Two
-    #      mutually-exclusive cases:
-    #        a. Community-catalog component (matched below): the draft's
-    #           type is either a sandbox-local module path
-    #           (`ds_<id>.components.foo.component.FooComponent`) or
-    #           already-canonical — neither is guaranteed importable in
-    #           the target, so it's rewritten to the catalog's own
-    #           canonical form (`dagster_component_templates.FooComponent`),
-    #           which the community_component_installer (bootstrapped
-    #           below) knows how to load.
-    #        b. Customer's own component: rewrite the state-registry form
-    #           (e.g. `hooli_data_eng.hooli_data_eng.components.X`) to the
-    #           actual Python import path (`hooli_data_eng.components.X`)
-    #           via cloud introspection, same as before.
-    #   2. `asset_selection:` — rewrite comma-joined lists to the DSL
-    #      `or`-joined form. `AssetSelection.from_string` treats `,` as
-    #      a hard parse error, so old drafts stored under `, ` need
-    #      fixing on the way out.
     import yaml as _yaml
+
     project = project_service.get_project(project_id)
-    yaml_body = draft.attributes
-    rewrote_type: str | None = None
-
-    matched_catalog_id: str | None = None
-    try:
-        from . import genie_service as _genie
-        _manifest = await _genie.fetch_manifest()
-        _catalog_ids = {c.get("id") for c in (_manifest.get("components") or []) if c.get("id")}
-        matched_catalog_id = community_installer_service.match_catalog_id(draft.component_type, _catalog_ids)
-        if matched_catalog_id == "community_component_installer":
-            matched_catalog_id = None  # don't self-reference the installer
-    except Exception as e:
-        print(f"[promote] catalog lookup errored (non-fatal): {e}")
-
-    if matched_catalog_id:
-        correct_type = await community_installer_service.resolve_catalog_component_type(matched_catalog_id)
-    elif project and draft.deployment_name:
-        try:
-            correct_type = await dagster_plus_preview_service.resolve_defs_yaml_type(
-                project=project,
-                base_deployment=draft.deployment_name,
-                location_name=draft.location_name,
-                state_component_type=draft.component_type,
-            )
-        except Exception as e:
-            print(f"[promote] type resolution errored (non-fatal): {e}")
-            correct_type = None
-    else:
-        correct_type = None
-
-    if correct_type and correct_type != draft.component_type:
-        yaml_body = community_installer_service.rewrite_defs_yaml_type(yaml_body, correct_type)
-        rewrote_type = correct_type
-
-    # Normalize `asset_selection`: comma-joined → ` or `-joined.
-    # Parse+re-dump so we don't have to reason about the raw text.
-    try:
-        doc = _yaml.safe_load(yaml_body) or {}
-        if isinstance(doc, dict) and isinstance(doc.get("attributes"), dict):
-            doc["attributes"] = dagster_plus_preview_service._normalize_asset_selection(doc["attributes"])
-            yaml_body = _yaml.safe_dump(doc, sort_keys=False, default_flow_style=False)
-    except Exception as e:
-        print(f"[promote] asset_selection normalization errored (non-fatal): {e}")
-
-    slug = _sanitize_folder(draft.component_id)
-    target_dir = repo_root / defs_subdir / slug
-    target_dir.mkdir(parents=True, exist_ok=True)
-    defs_yaml_path = target_dir / "defs.yaml"
-    defs_yaml_path.write_text(yaml_body)
-
-    files_written = [str(defs_yaml_path.relative_to(repo_root))]
-
-    # Community-component bootstrap: if the promoted draft references a
-    # community-catalog component (matched above, while resolving the
-    # type), ensure the target repo has the `community_component_installer`
-    # set up + register the promoted component in its `components:` list.
-    # Once the PR merges the deployment's refresh-state will download the
-    # community component source automatically — no manual pip install
-    # or code copy needed.
-    installer_extra_files: list[str] = []
-    if matched_catalog_id:
-        try:
-            installer_extra_files = community_installer_service.ensure_community_installer(
-                repo_root=repo_root,
-                defs_subdir=defs_subdir,
-                catalog_id=matched_catalog_id,
-            )
-        except Exception as e:
-            print(f"[promote] community installer bootstrap errored (non-fatal): {e}")
-
-    files_written.extend(installer_extra_files)
-
-    # Commit + push. Configure a local user identity per commit so we
-    # don't rely on the runner's global git config being set.
-    with repo.config_writer() as cfg:
-        cfg.set_value("user", "name", "Dagster Designer")
-        cfg.set_value("user", "email", "designer@dagsterlabs.com")
-    repo.index.add(files_written)
-    repo.index.commit(
-        f"Add {draft.component_id} ({draft.component_type})\n\n"
-        f"Authored via Dagster Designer as a draft against "
-        f"{draft.deployment_name or 'default'}/{draft.location_name}."
+    home = await plus_change.home_of(project, draft.location_name, draft.deployment_name)
+    base_branch = await _resolve_target_git_branch(
+        dagster_plus_org, token, draft.deployment_name, home.default_branch, project.dagster_plus_region,
     )
-    repo.remotes.origin.push(branch_name)
+    doc = _yaml.safe_load(draft.attributes) or {}
+    if not isinstance(doc, dict):
+        raise RuntimeError("This draft's settings can't be read. Open it and save it again.")
+    attributes = dagster_plus_preview_service._normalize_asset_selection(doc.get("attributes") or {})
+    component = await _library_component(draft.component_type)
+    rewrote_type: str | None = None
+    async with plus_change.GitHub(home.owner_repo) as gh:
+        folder = f"{home.defs_subdir}/{_free_folder(draft, attributes, home.defs_subdir, await gh.files(base_branch))}"
+        if component:
+            files = await plus_change.files_for_steps(gh, home, base_branch, {folder.rsplit("/", 1)[-1]: (component, attributes)})
+        else:
+            # The customer's own component: Dagster+ knows it by another name than the one Python imports.
+            kind = draft.component_type
+            if draft.deployment_name:
+                try:
+                    kind = await dagster_plus_preview_service.resolve_defs_yaml_type(
+                        project=project, base_deployment=draft.deployment_name, location_name=draft.location_name,
+                        state_component_type=draft.component_type,
+                    ) or kind
+                except Exception as e:
+                    print(f"[promote] type resolution errored (non-fatal): {e}")
+            rewrote_type = kind if kind != draft.component_type else None
+            files = {f"{folder}/defs.yaml": _yaml.safe_dump({**doc, "type": kind, "attributes": attributes}, sort_keys=False, allow_unicode=True)}
+        sent = await plus_change.send(home, files, f"Add {folder.rsplit('/', 1)[-1]}", _pr_body(draft, list(files)), gh=gh, base=base_branch)
 
-    # Pre-PR environment check (design doc §7): look up the promoted
-    # component in the manifest, extract its `consumes: ["resource:X"]`
-    # entries, and check whether the target deployment actually has
-    # those resources configured. Non-blocking — a mismatch surfaces
-    # as a warning in the response so the frontend can nudge the user
-    # BEFORE the PR merges and blows up on first load.
-    project_obj = project_service.get_project(project_id)
     resource_check: Optional[dict] = None
-    if project_obj and draft.deployment_name:
+    if draft.deployment_name:
         try:
             from . import genie_service as _genie
-            manifest = await _genie.fetch_manifest()
-            entry = next(
-                (c for c in (manifest.get("components") or [])
-                 if c.get("component_type") == draft.component_type
-                 or c.get("id") == draft.component_type.rsplit(".", 1)[-1]),
-                None,
-            )
-            required = []
-            if entry:
-                for c in (entry.get("consumes") or []):
-                    # consumes entries look like "resource:snowflake" —
-                    # split off the "resource:" prefix.
-                    if isinstance(c, str) and c.startswith("resource:"):
-                        required.append(c.split(":", 1)[1])
+            entry = next((c for c in ((await _genie.fetch_manifest()).get("components") or []) if c.get("id") == component), None) if component else None
+            required = [c.split(":", 1)[1] for c in (entry or {}).get("consumes") or [] if isinstance(c, str) and c.startswith("resource:")]
             if required:
                 resource_check = await dagster_plus_preview_service.check_resources_for_promote(
-                    project=project_obj,
-                    base_deployment=draft.deployment_name,
-                    location_name=draft.location_name,
-                    required_services=required,
+                    project=project, base_deployment=draft.deployment_name, location_name=draft.location_name, required_services=required,
                 )
         except Exception as e:
             print(f"[promote] resource pre-check errored (non-fatal): {e}")
 
-    # Open the PR.
-    title = f"[Designer] Add {draft.component_id}"
-    body = _pr_body(draft, files_written)
-    pr_url = await _open_pr(owner_repo, branch_name, base_branch, title, body)
-
-    # Once the PR is open, the preview state is redundant AND dangerous:
-    #   - Redundant: the PR-triggered branch deployment (Dagster+ auto-
-    #     creates one on push) will materialize the component from git.
-    #   - Dangerous: if we leave the state entry, the location has two
-    #     copies of the same component_id at load time — a state-vs-code
-    #     conflict that surfaces as a duplicate-definition load error.
-    # Best-effort delete + refresh; the promote itself doesn't fail if
-    # this call errors.
-    project = project_service.get_project(project_id)
+    # A preview put the draft in a deployment's own state. The pull request's code would then define it twice.
     cleared_state: Optional[dict] = None
-    if project and draft.deployment_name:
+    if draft.deployment_name:
         try:
             cleared_state = await dagster_plus_preview_service.clear_preview_state_for_draft(
-                project=project,
-                base_deployment=draft.deployment_name,
-                location_name=draft.location_name,
-                component_id=draft.component_id,
+                project=project, base_deployment=draft.deployment_name, location_name=draft.location_name, component_id=draft.component_id,
             )
         except Exception as e:
             print(f"[promote] state cleanup errored (non-fatal): {e}")
 
-    # Dagster+ CI names the new branch deployment after the git branch
-    # (typical convention — customers can override, but the default is
-    # a 1:1 mapping). Surface it so the UI can show "your merged change
-    # will appear in BD <name>".
-    expected_bd_name = branch_name
-
-    # Mark the draft as promoted so the UI can show a checkmark + PR link.
-    update_draft(project_id, draft.id, status="promoted", promoted_pr_url=pr_url)
-
+    update_draft(project_id, draft.id, status="promoted", promoted_pr_url=sent["pull_request"])
     return {
-        "pr_url": pr_url,
-        "branch": branch_name,
-        "files_written": files_written,
-        "owner_repo": owner_repo,
+        "pr_url": sent["pull_request"],
+        "branch": sent["branch"],
+        "files_written": list(files),
+        "owner_repo": home.owner_repo,
         "base_branch": base_branch,
-        "expected_bd_name": expected_bd_name,
         "cleared_state": cleared_state,
-        # When the state-registry component-type differs from the
-        # Python import path (Dagster+ prepends the entry-point package
-        # name for state), we rewrite the `type:` field before writing
-        # to git. Surface it so the UI can note "rewrote type X → Y".
         "rewrote_type": {"from": draft.component_type, "to": rewrote_type} if rewrote_type else None,
-        # Pre-promote environment check (design doc §7). `None` when the
-        # component declared no `consumes` in the manifest OR when the
-        # introspection call failed. Otherwise shaped like
-        # {"checked": bool, "matches": [...], "missing": [...]}.
         "resource_check": resource_check,
-        # Community-component installer bootstrap. Non-empty when the
-        # promoted draft's component was recognized as a community-
-        # catalog entry AND we wrote / updated the installer's defs.yaml
-        # to include it. Empty when the component isn't in the catalog
-        # (nothing to bootstrap) or when bootstrap errored (surfaced as
-        # a log warning).
-        "installer_files": installer_extra_files,
     }
+
+
+async def _library_component(component_type: str) -> str | None:
+    """The library component a draft uses, by whichever name: its id, a sandbox's copy of it, or its class in the library."""
+    from . import genie_service
+    catalog = {c["id"]: c for c in (await genie_service.fetch_manifest()).get("components") or [] if c.get("id")}
+    parts = component_type.split(".")
+    found = next((p for p in parts if p in catalog), None)
+    if found is None and parts[0] in ("dagster_community_components", "dagster_component_templates"):
+        found = next((i for i, c in catalog.items() if str(c.get("component_type") or "").split(".")[-1] == parts[-1]), None)
+    return None if found == "community_component_installer" else found
+
+
+def _free_folder(draft: Draft, attributes: dict, defs_subdir: str, paths: list[str]) -> str:
+    """A folder of its own, named after what the step makes. Never one that is there already: that would replace somebody's step."""
+    name = str(attributes.get("asset_name") or attributes.get("resource_key") or "")
+    first = _sanitize_folder(re.sub(r"[^A-Za-z0-9_]+", "_", name) or draft.component_id)
+    taken = {p[len(defs_subdir) + 1:].split("/")[0] for p in paths if p.startswith(f"{defs_subdir}/")}
+    return next(n for n in (first, *(f"{first}_{i}" for i in range(2, 1000))) if n not in taken)
 
 
 def _pr_body(draft: Draft, files: list[str]) -> str:
@@ -448,17 +308,3 @@ def _pr_body(draft: Draft, files: list[str]) -> str:
         f"_Draft authored in [Dagster Designer](https://github.com/dagster-io/dagster) — "
         f"reviewed and shipped through your normal PR workflow._\n"
     )
-
-
-def promote_available(dagster_plus_org: str, location_name: str) -> Optional[dict]:
-    """Introspect the mapping so the frontend can label the Promote
-    button (e.g. gray it out when no mapping exists)."""
-    m = promotion_config.find_mapping(dagster_plus_org, location_name)
-    if not m:
-        return None
-    return {
-        "owner_repo": m.owner_repo,
-        "default_branch": m.default_branch,
-        "defs_subdir": m.defs_subdir,
-        "has_token": bool(promotion_config.get_github_token()),
-    }
