@@ -433,6 +433,8 @@ def describe(project) -> dict[str, Any]:
     out: dict[str, Any] = {
         "project": project.name,
         "id": project.id,
+        # Paths in the settings start here. Without it, Claude pointed people at files in the folder it was started in.
+        "folder": project_service._get_project_dir(project).as_posix(),
         "steps": [
             {"step": c.id, "component": c.component_type.split(".")[-1], "settings": without_secrets(c.attributes)}
             for c in project.components
@@ -824,7 +826,8 @@ async def run_project(project: str, assets: list[str] | None = None) -> Any:
     async def work():
         r = await materialize_assets(target.id, MaterializeRequest(asset_keys=keys or None))
         if r.success:
-            return {"ok": True, "message": r.message, "ran": keys or sorted(known), "next": "Use preview_data to look at the result."}
+            return {"ok": True, "message": r.message, "ran": keys or sorted(known), "folder": project_service._get_project_dir(target).as_posix(),
+                    "next": "Use preview_data to look at the result. Files the steps wrote are in the folder above, unless their settings say a full path."}
         if await _was_stopped(target.id):
             return {"ok": False, "message": "The run was stopped before it finished."}
         empty = [s["name"] for s in _secrets(target) if not s["filled_in"]]
