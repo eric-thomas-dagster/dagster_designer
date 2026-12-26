@@ -20,7 +20,7 @@ def test_the_project_gets_what_dagster_plus_needs_once(tmp_path):
     gp.prepare_pyproject(tmp_path, "my-demo")
     gp.prepare_pyproject(tmp_path, "my-demo")
     now = tomllib.loads(path.read_text(encoding="utf-8"))
-    assert now["project"]["dependencies"] == ["dagster-cloud[serverless]", "dagster==1.13.35", "dagster-cloud-cli"]
+    assert now["project"]["dependencies"] == ["protobuf<7", "dagster-cloud[serverless]", "dagster==1.13.35", "dagster-cloud-cli"]
     assert now["tool"]["dg"]["project"] == {"code_location_name": "my-demo", "root_module": "demo"}
 
 
@@ -158,3 +158,18 @@ def test_deployed_agents_are_drawn_from_what_dagster_plus_says():
     assert len(new) == 1 and new[0]["complete"] and [s["id"] for s in new[0]["steps"]] == ["hidden", "a"] and new[0]["assets"] == ["triage_a", "triage_b"]
     old = agent_steps.deployed_agents([_node("t_b", {"step": "b", "op": "decide", "reads": "a,gone"}), _node("t_a", {"step": "a", "op": "llm_call", "reads": "source"})])[0]
     assert not old["complete"] and [(s["id"], s["sources"]) for s in old["steps"]] == [("a", ["source"]), ("b", ["a", "source"])]
+
+
+def test_only_the_assets_of_agents_are_looked_up(monkeypatch):
+    from app.api import agents
+    asked = []
+
+    async def query(org, deployment, token, q, variables=None, region=None):
+        asked.append(variables)
+        nodes = [{"assetKey": {"path": ["plain"]}, "tags": [{"key": "x"}]}, _node("triage_a", {"step": "a", "reads": "source"})]
+        return {"assetNodes": nodes if q == dagster_plus_client.AGENT_TAGS_QUERY else nodes[1:]}
+    monkeypatch.setattr(dagster_plus_client, "query", query)
+    monkeypatch.setattr(agents.project_service, "get_project", lambda pid: SimpleNamespace(
+        is_dagster_plus=True, dagster_plus_org="o", dagster_plus_deployment="d", dagster_plus_region="us", dagster_plus_token="t"))
+    assert [a["name"] for a in asyncio.run(agents.deployed("p"))["agents"]] == ["triage"]
+    assert asked == [None, {"keys": [{"path": ["triage_a"]}]}]

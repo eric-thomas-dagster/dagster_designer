@@ -85,12 +85,15 @@ def decide(project: Any, folder: Path, component: str, step_id: str, key: str, f
         "approved_at": datetime.now(timezone.utc).isoformat()}, indent=2), encoding="utf-8")
 
 
+AGENT_TAG = "dagster-community/agentic-pipeline"
+
+
 def deployed_agents(nodes: list[dict[str, Any]]) -> list[dict[str, Any]]:
     """The agents behind the assets of a Dagster+ deployment. Library 0.10.297 and later describe the whole agent on its assets
     (`agent_outline`); before that each asset only tells its own step and what that reads, so steps that save nothing are missing."""
     found: dict[tuple[str, str], dict[str, Any]] = {}
     for node in nodes:
-        name = next((t["value"] for t in node.get("tags") or [] if t.get("key") == "dagster-community/agentic-pipeline"), None)
+        name = next((t["value"] for t in node.get("tags") or [] if t.get("key") == AGENT_TAG), None)
         if not name:
             continue
         says = {e.get("label"): e.get("text") or e.get("jsonString") for e in node.get("metadataEntries") or [] if e}

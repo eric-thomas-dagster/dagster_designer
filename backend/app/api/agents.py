@@ -72,14 +72,16 @@ async def stop_try(job_id: str) -> dict[str, Any]:
 @router.get("/{project_id}/deployed")
 async def deployed(project_id: str) -> dict[str, Any]:
     """The agents in a Dagster+ deployment, with enough of their steps to draw them."""
-    from ..services.dagster_plus_client import AGENTS_QUERY, DagsterPlusError, query
+    from ..services.dagster_plus_client import AGENT_TAGS_QUERY, AGENTS_QUERY, DagsterPlusError, query
     from ..services.dagster_plus_token import project_token
     project = project_service.get_project(project_id)
     if not project or not project.is_dagster_plus:
         raise HTTPException(status_code=404, detail="Not a Dagster+ project.")
+    where = (project.dagster_plus_org or "", project.dagster_plus_deployment or "", project_token(project))
     try:
-        data = await query(project.dagster_plus_org or "", project.dagster_plus_deployment or "", project_token(project), AGENTS_QUERY,
-                           region=project.dagster_plus_region)
+        found = (await query(*where, AGENT_TAGS_QUERY, region=project.dagster_plus_region)).get("assetNodes") or []
+        keys = [{"path": n["assetKey"]["path"]} for n in found if any(t["key"] == agent_steps.AGENT_TAG for t in n.get("tags") or [])]
+        data = await query(*where, AGENTS_QUERY, {"keys": keys}, region=project.dagster_plus_region) if keys else {}
     except DagsterPlusError as e:
         raise HTTPException(status_code=502, detail=str(e))
     return {"agents": agent_steps.deployed_agents(data.get("assetNodes") or [])}
