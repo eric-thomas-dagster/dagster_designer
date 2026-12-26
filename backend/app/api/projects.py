@@ -11381,10 +11381,16 @@ async def publish_through_github(project_id: str, request: PublishThroughGitHubR
 
 
 @router.get('/{project_id}/publish-github/progress')
-async def publish_progress(project_id: str, repository: str, commit: str):
+async def publish_progress(project_id: str, repository: str, commit: str, organization: str = "", region: str = "us", deployment: str = "",
+                           code_location: str = ""):
     from ..services import github_publish
+    from ..services.dagster_plus_token import account_token_for
     try:
-        return await github_publish.progress(repository, commit)
+        now = await github_publish.progress(repository, commit)
+        token = account_token_for(organization) if now["state"] == "failed" and organization and deployment else None
+        if token:
+            now.update(await github_publish.on_dagster_plus(organization, "eu" if region == "eu" else "us", token, deployment, code_location, commit))
+        return now
     except github_publish.PublishError as e:
         raise HTTPException(status_code=400, detail=str(e))
 

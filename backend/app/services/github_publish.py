@@ -173,7 +173,42 @@ async def publish(target: Any, org: str, region: str, token: str, deployment: st
 
         sent = await mcp_tools.send_to_github(target, "Publish to Dagster+", before=before, undo=[WORKFLOW, Path("pyproject.toml")])
     return {"repository": sent["repository"], "commit": sent["commit"], "code_location": location, "deployment": deployment, "organization": org,
-            "keys": keys}
+            "region": region, "keys": keys}
+
+
+_LOCATIONS = """
+query DagsterPlusLocationErrors {
+  workspaceOrError {
+    ... on Workspace { locationEntries { name displayMetadata { key value } locationOrLoadError { __typename ... on PythonError { message } } } }
+  }
+}
+"""
+
+
+def _short(message: str) -> str:
+    """What stopped it, out of a long report: the last error in the program's own output, or else the first line."""
+    lines = [re.sub(r"^\d{4}-\d\d-\d\dT[\d:.]+Z ?", "", x).rstrip() for x in message.partition("\nWarning events:")[0].splitlines()]
+    errors = [x for x in lines if re.match(r"[\w.]*(Error|Exception)\b", x)]
+    return (errors[-1] if errors else next((x for x in lines if x), ""))[:600]
+
+
+async def on_dagster_plus(org: str, region: str, token: str, deployment: str, location: str, commit: str) -> dict[str, Any]:
+    """What Dagster+ says about a commit whose deploy failed on GitHub. A failed build never gets there. One that did can be running
+    after all: GitHub gives up when it hears about a problem, which may be the last one of the version before."""
+    from .dagster_plus_client import DagsterPlusError, query
+    try:
+        data = await query(org, deployment, token, _LOCATIONS, region=region)
+    except DagsterPlusError:
+        return {}
+    for entry in (data.get("workspaceOrError") or {}).get("locationEntries") or []:
+        meta = {m["key"]: m["value"] for m in entry.get("displayMetadata") or []}
+        problem = entry.get("locationOrLoadError") or {}
+        if entry["name"] == location and meta.get("commit_hash") == commit:
+            if problem.get("__typename") == "RepositoryLocation":
+                return {"state": "done"}
+            if problem.get("__typename") == "PythonError":
+                return {"reason": _short(problem.get("message") or "")}
+    return {}
 
 
 async def progress(repository: str, commit: str) -> dict[str, Any]:

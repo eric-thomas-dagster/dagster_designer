@@ -173,3 +173,23 @@ def test_only_the_assets_of_agents_are_looked_up(monkeypatch):
         is_dagster_plus=True, dagster_plus_org="o", dagster_plus_deployment="d", dagster_plus_region="us", dagster_plus_token="t"))
     assert [a["name"] for a in asyncio.run(agents.deployed("p"))["agents"]] == ["triage"]
     assert asked == [None, {"keys": [{"path": ["triage_a"]}]}]
+
+
+def test_a_failed_deploy_says_what_dagster_plus_says(monkeypatch):
+    message = ("Exception: Timed out after waiting 615s for server x:4000.\n\nCode server failed to start.\n\nLast 25 log lines for 'dagster':\n"
+               "2026-12-26T04:21:42.111013586Z     raise VersionError(msg)\n"
+               "2026-12-26T04:21:42.111056850Z google.protobuf.runtime_version.VersionError: Detected incompatible versions\n\n"
+               "Warning events:\nBackOff\n\nMost recent connection error: dagster.X: no\nSome.OtherError: later")
+
+    now = {"__typename": "PythonError", "message": message}
+
+    async def query(*a, **k):
+        return {"workspaceOrError": {"locationEntries": [{"name": "x", "displayMetadata": [{"key": "commit_hash", "value": "abc"}],
+                                                          "locationOrLoadError": now}]}}
+    monkeypatch.setattr(dagster_plus_client, "query", query)
+    ask = lambda location, commit: asyncio.run(gp.on_dagster_plus("o", "us", "t", "d", location, commit))
+    assert ask("x", "abc") == {"reason": "google.protobuf.runtime_version.VersionError: Detected incompatible versions"}
+    assert ask("x", "older") == ask("y", "abc") == {}
+    now["__typename"] = "RepositoryLocation"
+    assert ask("x", "abc") == {"state": "done"}
+    assert gp._short("Something is off\nmore") == "Something is off"

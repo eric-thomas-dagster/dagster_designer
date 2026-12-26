@@ -44,7 +44,8 @@ export function PublishServerlessDialog({ open, onOpenChange, projectId, project
   const empty = (keys?.keys ?? []).filter((k) => !k.filled_in).map((k) => k.name);
   const { data: progress } = useQuery({
     queryKey: ['publish-progress', projectId, sent?.commit], queryFn: () => projectsApi.publishProgress(projectId, sent!), enabled: open && !!sent,
-    refetchInterval: (q) => (['done', 'failed'].includes(q.state.data?.state ?? '') ? false : 6000),
+    // A failed one can still come up on Dagster+ a little later.
+    refetchInterval: (q) => (q.state.data?.state === 'done' ? false : q.state.data?.state === 'failed' ? 20000 : 6000),
   });
   useEffect(() => {
     if (open && session?.signed_in && session.organization && !organization.trim()) setOrganization(session.organization);
@@ -101,9 +102,10 @@ export function PublishServerlessDialog({ open, onOpenChange, projectId, project
                 <li className="flex items-center gap-2"><Check className="h-4 w-4 text-emerald-600" /> <a href={sent.repository} target="_blank" rel="noreferrer" className="text-primary hover:underline">Saved to GitHub</a></li>
                 <li role="status" className="flex items-center gap-2">
                   {state === 'done' ? <Check className="h-4 w-4 text-emerald-600" /> : state === 'failed' ? <X className="h-4 w-4 text-red-600" /> : <Loader2 className="h-4 w-4 animate-spin text-violet-600" />}
-                  {state === 'done' ? `Running on Dagster+ as "${sent.code_location}", in ${sent.deployment}` : state === 'failed' ? 'The deploy failed on GitHub' : 'GitHub is building it and sending it to Dagster+. This can take a few minutes.'}
+                  {state === 'done' ? `Running on Dagster+ as "${sent.code_location}", in ${sent.deployment}` : state === 'failed' ? progress?.reason ? "Dagster+ couldn't start it" : 'The deploy failed on GitHub' : 'GitHub is building it and sending it to Dagster+. This can take a few minutes.'}
                 </li>
               </ul>
+              {state === 'failed' && progress?.reason && <p className="whitespace-pre-wrap break-words rounded-md border border-red-200 bg-red-50 p-3 text-xs text-red-800">{progress.reason}</p>}
               {progress && <a href={progress.url} target="_blank" rel="noreferrer" className="inline-flex items-center gap-1 text-xs text-primary hover:underline"><ExternalLink className="h-3 w-3" /> {state === 'failed' ? 'See what went wrong' : 'Watch it on GitHub'}</a>}
               <KeysReport keys={sent.keys} />
               <p className="text-xs text-gray-500">From now on, every save to GitHub updates it. You can close this window: GitHub carries on. Turn on its schedules and triggers in Dagster+.</p>
