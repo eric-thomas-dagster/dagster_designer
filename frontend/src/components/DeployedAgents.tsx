@@ -16,7 +16,7 @@ export function DeployedAgents({ projectId, onShowOnMap }: { projectId: string; 
   const { data, isLoading, error, refetch } = useQuery({ queryKey: ['deployed-agents', projectId], queryFn: () => agentsApi.deployed(projectId), staleTime: 60_000 });
   const agents = data?.agents ?? [];
   return (
-    <div className="h-full overflow-y-auto bg-gray-50">
+    <div className="h-full overflow-y-auto bg-gray-50 [scrollbar-gutter:stable]">
       <div className="space-y-4 px-8 py-6">
         <div>
           <h2 className="text-lg font-semibold text-gray-900">Agents</h2>
