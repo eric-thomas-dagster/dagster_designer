@@ -349,9 +349,16 @@ query DagsterPlusAssets {
 """
 
 # Asked for when the Agents page opens, so that the map isn't slower for it.
+# First which assets belong to agents, then only those: everything about every asset takes twice as long.
+AGENT_TAGS_QUERY = """
+query DagsterPlusAgentTags {
+  assetNodes { assetKey { path } tags { key } }
+}
+"""
+
 AGENTS_QUERY = """
-query DagsterPlusAgents {
-  assetNodes {
+query DagsterPlusAgents($keys: [AssetKeyInput!]) {
+  assetNodes(assetKeys: $keys) {
     assetKey { path }
     repository { location { name } }
     tags { key value }

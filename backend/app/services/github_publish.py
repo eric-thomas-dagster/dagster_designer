@@ -42,7 +42,10 @@ def can_deploy_from_here() -> bool:
 
 def prepare_pyproject(root: Path, location: str | None = None) -> None:
     """Dagster+ needs `dagster-cloud` in the project; new projects don't have it. Without the extra, results saved on
-    Serverless would quietly go to a disk that doesn't last."""
+    Serverless would quietly go to a disk that doesn't last.
+
+    Serverless also puts its own protobuf 6 in front of the project's. Without the cap, a newer grpcio-health-checking is
+    installed that refuses to start with it, and the deploy only fails after ten minutes of waiting."""
     path = root / "pyproject.toml"
     text = path.read_text(encoding="utf-8")
     project = tomllib.loads(text)
@@ -51,6 +54,8 @@ def prepare_pyproject(root: Path, location: str | None = None) -> None:
         text, n = re.subn(r"(?m)^(dependencies\s*=\s*\[)", r'\1 "dagster-cloud[serverless]",', text, count=1)
         if not n:
             raise PublishError("This project's pyproject.toml has no list of dependencies to add dagster-cloud to.")
+    if not any(re.match(r"protobuf\b(?![-_])", d.strip(), re.I) for d in needs):
+        text = re.sub(r"(?m)^(dependencies\s*=\s*\[)", r'\1 "protobuf<7",', text, count=1)
     if location and ((project.get("tool") or {}).get("dg") or {}).get("project", {}).get("code_location_name") != location:
         text = re.sub(r"(?m)^code_location_name\s*=.*\n", "", text)
         text = re.sub(r"(?m)^(\[tool\.dg\.project\][ \t]*\r?\n)", lambda m: f'{m[1]}code_location_name = "{location}"\n', text, count=1)
