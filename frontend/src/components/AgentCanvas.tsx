@@ -379,7 +379,8 @@ function Canvas({ attributes, onChange, onClose, action, trying }: { trying: Try
   const last = useLastRun(project?.id, attributes, !(project as { is_dagster_plus?: boolean } | null)?.is_dagster_plus && components.some((c) => c.attributes?.asset_name_prefix === attributes.asset_name_prefix && !!attributes.asset_name_prefix));
   const tried = !!trying.result && Object.keys(trying.result.steps).length > 0;
   const answers = (tried ? trying.result!.steps : last?.steps) ?? {};
-  const previews = !!picked && picked !== closed && (tried || !!last) && (picked === INPUT || steps.some((s) => s.id === picked));
+  // A step that was only just put there has said nothing yet: an empty panel would only cover the picture.
+  const previews = !!picked && picked !== closed && (tried || !!last) && (picked === INPUT || steps.some((s) => s.id === picked && (tried || !!answers[s.id] || !isSaved(attributes, s.id))));
   // The panel takes part of the canvas. In a big agent the step it's about comes close enough to read, and closing it shows everything again.
   useEffect(() => {
     const t = setTimeout(() => {
@@ -389,7 +390,7 @@ function Canvas({ attributes, onChange, onClose, action, trying }: { trying: Try
     }, 60);
     return () => clearTimeout(t);
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [previews, testing, trying.busy]);
+  }, [previews, testing, trying.busy, steps.length]);
   // A try that is done shows what came out of it: its last answer.
   const finished = testing && !trying.busy && trying.result?.state === 'done' ? trying.result : null;
   useEffect(() => {
