@@ -384,3 +384,10 @@ def test_testing_an_empty_connection_says_what_is_missing(connected):
 def test_a_components_example_is_shown(monkeypatch):
     monkeypatch.setitem(mcp_tools._example_files, "u", "type: x")
     assert asyncio.run(mcp_tools._example("u")) == "type: x"
+
+
+def test_claude_is_told_where_the_project_is(connected, monkeypatch, tmp_path):
+    monkeypatch.setattr(mcp_tools.project_service, "_get_project_dir", lambda p: tmp_path / p.id)
+    here = mcp_tools.project_service.get_project("here")
+    here.graph = SimpleNamespace(nodes=[], edges=[])
+    assert mcp_tools.describe(here)["folder"] == (tmp_path / here.id).as_posix()
