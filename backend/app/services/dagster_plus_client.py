@@ -603,6 +603,7 @@ query DagsterRuns($limit: Int!, $cursor: String, $filter: RunsFilter) {
         startTime
         endTime
         pipelineName
+        tags { key value }
         stats {
           ... on RunStatsSnapshot {
             stepsSucceeded

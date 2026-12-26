@@ -8,6 +8,17 @@ export interface NamedRun {
   /** The first few assets the run was asked to make, and how many in all (local projects). */
   assets?: string[] | null;
   asset_count?: number | null;
+  /** The part it was for: a day, usually. */
+  partition?: string | null;
+}
+
+/** What a run was for, in words: "Dec 23" for a day, and anything else as it is. */
+export function runFor(partition: string | null | undefined): string {
+  return (partition ?? '').replace(/\b(\d{4})-(\d\d)-(\d\d)\b(?![-:T])/g, (all, y, m, d) => {
+    const day = new Date(+y, +m - 1, +d);
+    if (day.getMonth() !== +m - 1) return all;
+    return day.toLocaleDateString('en-US', { month: 'short', day: 'numeric', ...(+y !== new Date().getFullYear() && { year: 'numeric' }) });
+  });
 }
 
 export function isGeneratedJobName(name: string | null | undefined): boolean {

@@ -193,7 +193,10 @@ def _run_assets(run) -> dict:
     """The assets a run was asked to make, so the UI can name it ("__ASSET_JOB" says nothing). A run of everything can
     hold thousands, so only the first few are sent, with the full count."""
     keys = sorted("/".join(k.path) for k in (run.asset_selection or []))
-    return {"assets": keys[:5], "asset_count": len(keys)}
+    tags = getattr(run, "tags", None) or {}
+    start, end = tags.get("dagster/asset_partition_range_start"), tags.get("dagster/asset_partition_range_end")
+    return {"assets": keys[:5], "asset_count": len(keys),
+            "partition": tags.get("dagster/partition") or (f"{start} to {end}" if start and end else None)}
 
 
 def mode_list_runs(instance, args: dict) -> dict:

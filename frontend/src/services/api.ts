@@ -2439,6 +2439,7 @@ export const alertsApi = {
 // -------- Runs (local dagster dev + Dagster+ GraphQL) -----------------
 export interface Run {
   run_id: string;
+  partition?: string | null; // the day (or other part) it was for
   job_name: string | null;
   pipeline_name: string | null;
   status: string;
@@ -2477,6 +2478,7 @@ export interface StepEdge {
 }
 export interface RunDetail {
   run_id: string;
+  partition?: string | null; // the day (or other part) it was for
   job_name: string | null;
   pipeline_name: string | null;
   status: string;
