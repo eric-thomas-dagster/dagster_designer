@@ -53,3 +53,20 @@ def test_polars_results_preview_like_pandas():
         assert dtypes == {"id": "Int64", "region": "String"}
     plain = pd.DataFrame({"a": [1]})
     assert mod.polars_result_for_preview(plain, 5) == (plain, None, None)
+
+
+def test_a_preview_looks_for_files_where_a_run_does(tmp_path, monkeypatch, capsys):
+    import os
+    import sys
+
+    monkeypatch.chdir(tmp_path)  # Puts the test's own folder back afterwards.
+    project = tmp_path / "shop"
+    (project / ".venv" / "bin").mkdir(parents=True)
+    monkeypatch.setattr(sys, "executable", str(project / ".venv" / "bin" / "python"))
+    monkeypatch.setattr(sys, "argv", ["preview_asset", "no_such_project", "orders"])
+    try:
+        _mod().main()
+    except SystemExit:
+        pass
+    capsys.readouterr()
+    assert Path(os.getcwd()).resolve() == project.resolve()

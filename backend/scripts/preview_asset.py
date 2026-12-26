@@ -845,6 +845,11 @@ def main():
         }))
         sys.exit(1)
 
+    # A run starts in the project's folder, so "data/orders.csv" is found there. A preview has to look in the same place.
+    project_dir = _project_dir_from_venv()
+    if project_dir:
+        os.chdir(project_dir)
+
     project_module = sys.argv[1]
     asset_key = sys.argv[2]
     # Optional sample_limit — how many rows to return. Default 100 keeps
