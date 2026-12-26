@@ -14,9 +14,10 @@ import { askWhatGoesIn, madeBy } from './AgentRun';
 import { notify } from './Notifications';
 import { DeployedAgents } from './DeployedAgents';
 import { AgentPipelineBuilder } from './AgentPipelineBuilder';
-import { AgentDrawing } from './AgentCanvas';
+import { AgentLook, useLastRun } from './AgentLook';
 
 const NOTHING = {};
+function Look({ projectId, attributes }: { projectId: string; attributes: Record<string, any> }) { return <AgentLook attributes={attributes} last={useLastRun(projectId, attributes)} />; }
 const CARD = 'rounded-lg border border-gray-200 bg-white p-4 text-left hover:border-violet-300 hover:shadow-sm';
 
 /** The agents in this project, each with a picture of its steps, and the ready-made ones to start from. */
@@ -40,6 +41,7 @@ export function AgentsPage({ onEdit, onShowOnMap }: { onEdit: (component: Compon
       const r = await projectsApi.materialize(currentProject.id, keys, undefined, tags);
       if (!r.success) throw new Error(r.message || r.stderr);
       const [asked] = await Promise.all([agentsApi.approvals(currentProject.id).catch(() => null), loadProject(currentProject.id, { silent: true })]);
+      void refresh.invalidateQueries({ queryKey: ['agent-last-run', currentProject.id] });
       if (asked) refresh.setQueryData(['agent-approvals', currentProject.id], asked);
       if (asked?.approvals.some((a) => a.component === agent.id)) notify.info(`"${name}" is waiting for your yes or no, at the top of the Agents page.`);
       else notify.success(`"${name}" is done.`, { action: { label: 'See the answer', onClick: onShowOnMap } });
@@ -81,7 +83,7 @@ export function AgentsPage({ onEdit, onShowOnMap }: { onEdit: (component: Compon
                       <button type="button" onClick={onShowOnMap} className="inline-flex items-center gap-1.5 rounded-md border border-gray-300 px-2.5 py-1 text-xs text-gray-700 hover:bg-gray-50"><Workflow className="h-3.5 w-3.5" /> Show on the map</button>
                       <button type="button" onClick={() => onEdit(agent)} aria-label={`Edit ${name}`} className="inline-flex items-center gap-1.5 rounded-md border border-gray-300 px-2.5 py-1 text-xs text-gray-700 hover:bg-gray-50"><Pencil className="h-3.5 w-3.5" /> Edit</button>
                     </div>
-                    <AgentDrawing attributes={agent.attributes ?? NOTHING} onOpen={() => onEdit(agent)} />
+                    <Look projectId={currentProject.id} attributes={agent.attributes ?? NOTHING} />
                   </li>
                 );
               })}

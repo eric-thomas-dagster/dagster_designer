@@ -14,7 +14,7 @@ export function TryMark({ state }: { state: State }) {
 }
 
 /** Runs the agent as it is on screen, and shows what every step answers. */
-export function AgentTryPanel({ attributes, trying, onPick }: { attributes: Record<string, any>; trying: Trying; /** A step's name was clicked. */ onPick?: (step: string) => void }) {
+export function AgentTryPanel({ attributes, trying, onPick, brief }: { attributes: Record<string, any>; trying: Trying; /** A step's name was clicked. */ onPick?: (step: string) => void; /** The answers are shown somewhere else. */ brief?: boolean }) {
   const [text, setText] = useState('');
   const steps = stepsOf(attributes);
   const { result, busy, problem } = trying;
@@ -40,7 +40,7 @@ export function AgentTryPanel({ attributes, trying, onPick }: { attributes: Reco
             : result?.state === 'stopped' ? 'Stopped.' : 'It really asks the AI and uses its tools, but saves nothing in the project and posts no answer.'}
       </p>
       {problem && !busy && <p role="alert" className="break-words rounded-md border border-red-200 bg-red-50 px-2.5 py-1.5 text-xs text-red-800">{problem}</p>}
-      <AgentAnswers ids={shown.map((s) => s.id)} answers={result?.steps ?? {}} onPick={onPick} last={last} />
+      {!brief && <AgentAnswers ids={shown.map((s) => s.id)} answers={result?.steps ?? {}} onPick={onPick} last={last} />}
     </section>
   );
 }

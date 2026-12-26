@@ -94,18 +94,39 @@ async def deployed(project_id: str) -> dict[str, Any]:
 
 
 @router.get("/{project_id}/deployed/last-run")
-async def deployed_last_run(project_id: str, asset: list[str] = Query(...)) -> dict[str, Any]:
+async def deployed_last_run(project_id: str, asset: list[str] = Query(...), input_tag: str = "agentic/input") -> dict[str, Any]:
     """What the steps of one deployed agent did the last time it ran. `asset`: the assets it saves."""
-    from ..services import plus_change, plus_live
+    from ..services import plus_change
     from ..services.dagster_plus_client import DagsterPlusError
     project = project_service.get_project(project_id)
     if not project or not project.is_dagster_plus:
         raise HTTPException(status_code=404, detail="Not a Dagster+ project.")
     try:
-        found = await plus_change._ask(project, plus_live._RESULT, None, {"keys": [{"path": a.split("/")} for a in asset]})
+        return {"last": await agent_steps.read_last_run(lambda gql, values: plus_change._ask(project, gql, None, values), asset, input_tag)}
     except DagsterPlusError as e:
         raise HTTPException(status_code=502, detail=str(e))
-    return {"last": agent_steps.last_run(found.get("assetNodes") or [])}
+
+
+@router.get("/{project_id}/last-run")
+async def last_run(project_id: str, agent: str, asset: list[str] = Query(...), input_tag: str = "agentic/input") -> dict[str, Any]:
+    """The same for an agent on this computer. `agent`: its name, which its assets start with."""
+    from .projects import _run_dagster_graphql
+    from .results import saved_text
+    project, folder = _project(project_id)
+    ready = True
+
+    async def ask(gql: str, values: dict[str, Any]) -> dict[str, Any] | None:
+        nonlocal ready
+        said = await _run_dagster_graphql(project, gql, values)
+        ready = ready and said is not None
+        return said
+    last = await agent_steps.read_last_run(ask, asset, input_tag)
+    # Dagster keeps the start of a long answer; the file has all of it.
+    for name, step in ((last or {}).get("steps") or {}).items():
+        text = saved_text(folder, f"{agent}_{name}") if step["state"] == "done" else None
+        if text and len(text) > len(step["text"]):
+            step.update(text=text[:20_000], cut=len(text) > 20_000)
+    return {"last": last, "ready": ready}  # not ready: Dagster is still starting for this project
 
 
 @router.get("/{project_id}/approvals")

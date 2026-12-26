@@ -4419,8 +4419,8 @@ export interface AgentTry {
 /** An agent in a Dagster+ deployment. Not `complete`: steps that save nothing are missing. */
 export interface DeployedAgent { name: string; code_location: string; assets: string[]; steps: Record<string, any>[]; source?: Record<string, any>; complete: boolean; /** The connections it uses besides the tools on its steps. */ uses?: string[] }
 
-/** What a deployed agent's steps did the last time it ran. `at`: seconds. */
-export interface AgentLastRun { at: number; run_id: string; steps: AgentTry['steps'] }
+/** What an agent's steps did the last time it ran. `at`: seconds. `input`: what was typed in for it. */
+export interface AgentLastRun { at: number; run_id: string; steps: AgentTry['steps']; input?: string | null }
 
 export interface GitHubPublish { repository: string; commit: string; code_location: string; deployment: string; organization: string; region?: string; keys: SentKeys }
 
@@ -4428,6 +4428,8 @@ export const agentsApi = {
   deployed: async (projectId: string): Promise<{ agents: DeployedAgent[] }> => (await api.get(`/agents/${projectId}/deployed`)).data,
   deployedLastRun: async (projectId: string, assets: string[]): Promise<AgentLastRun | null> =>
     (await api.get(`/agents/${projectId}/deployed/last-run?${new URLSearchParams(assets.map((a) => ['asset', a]))}`)).data.last,
+  lastRun: async (projectId: string, agent: string, assets: string[], inputTag?: string): Promise<{ last: AgentLastRun | null; ready: boolean }> =>
+    (await api.get(`/agents/${projectId}/last-run?${new URLSearchParams([['agent', agent], ...(inputTag ? [['input_tag', inputTag]] : []), ...assets.map((a) => ['asset', a])])}`)).data,
   tryStart: async (projectId: string, attributes: Record<string, any>, text: string): Promise<string> => (await api.post(`/agents/${projectId}/try`, { attributes, text })).data.id,
   tryStatus: async (id: string): Promise<AgentTry> => (await api.get(`/agents/try/${id}`)).data,
   tryStop: async (id: string): Promise<void> => { await api.delete(`/agents/try/${id}`); },

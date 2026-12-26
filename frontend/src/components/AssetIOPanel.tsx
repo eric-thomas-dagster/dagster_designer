@@ -9,6 +9,7 @@ import { extractMaterializeErrorMessage } from '@/lib/materializeError';
 import { startRun } from '@/lib/runningAssets';
 import { ASSETS_RAN_EVENT, fileNameOf, openRunResult } from '@/lib/runResult';
 import { friendlyError } from '@/lib/friendlyError';
+import { useDockHeight } from '@/hooks/useDockHeight';
 import { useSimpleMode } from '@/hooks/useSimpleMode';
 import { useProjectStore } from '@/hooks/useProject';
 import { isAgentFlow } from '@/lib/agentFlow';
@@ -54,34 +55,13 @@ export function AssetIOPanel({
   const [activeView, setActiveView] = useState<'table' | 'profile'>('table');
   const nodes = useProjectStore((s) => s.currentProject?.graph.nodes);
   const [sampleLimit, setSampleLimit] = useState<number>(100);
-  const [height, setHeight] = useState<number>(280);
-  const dragRef = useRef<{ startY: number; startH: number } | null>(null);
+  const { height, onMouseDown } = useDockHeight();
 
   // When selection changes, default to Output tab and reset input focus.
   useEffect(() => {
     setActiveSide('output');
     setActiveInput(upstreamKeys[0] ?? null);
   }, [selectedAssetKey, upstreamKeys.join('|')]);
-
-  // Vertical resize — mouse move → adjust height.
-  useEffect(() => {
-    function onMove(e: MouseEvent) {
-      if (!dragRef.current) return;
-      const dy = dragRef.current.startY - e.clientY;
-      const next = Math.max(160, Math.min(600, dragRef.current.startH + dy));
-      setHeight(next);
-    }
-    function onUp() {
-      dragRef.current = null;
-      document.body.style.userSelect = '';
-    }
-    window.addEventListener('mousemove', onMove);
-    window.addEventListener('mouseup', onUp);
-    return () => {
-      window.removeEventListener('mousemove', onMove);
-      window.removeEventListener('mouseup', onUp);
-    };
-  }, []);
 
   if (!selectedAssetKey) return null;
 
@@ -98,10 +78,7 @@ export function AssetIOPanel({
     >
       {/* Drag handle to resize */}
       <div
-        onMouseDown={(e) => {
-          dragRef.current = { startY: e.clientY, startH: height };
-          document.body.style.userSelect = 'none';
-        }}
+        onMouseDown={onMouseDown}
         className="h-1 cursor-row-resize bg-gray-100 hover:bg-primary/40 transition-colors"
       />
 

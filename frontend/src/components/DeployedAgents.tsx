@@ -4,7 +4,7 @@ import { Loader2, Plug, Workflow } from 'lucide-react';
 import { friendlyError } from '@/lib/friendlyError';
 import { readable } from '@/lib/agentFlow';
 import { agentsApi, type DeployedAgent } from '@/services/api';
-import { AgentDrawing } from './AgentCanvas';
+import { AgentLook } from './AgentLook';
 import { AgentAnswers } from './AgentTry';
 
 /** The agent's picture, with what each step did the last time it ran. */
@@ -18,7 +18,7 @@ function Drawing({ agent, projectId }: { agent: DeployedAgent; projectId: string
   const cost = ran.reduce((sum, id) => sum + (last!.steps[id].cost ?? 0), 0);
   return (
     <>
-      <AgentDrawing attributes={attributes} tried={last?.steps} />
+      <AgentLook attributes={attributes} last={last ?? null} />
       {last && ran.length > 0 && (
         <details className="mt-2">
           <summary className="cursor-pointer text-xs text-gray-600 hover:text-gray-900">
