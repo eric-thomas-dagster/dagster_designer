@@ -1,0 +1,183 @@
+"""Publish a project to Dagster+ Serverless through GitHub: save it to a repository whose workflow builds and deploys it.
+
+Dagster's own "deploy from this computer" command refuses to run on Windows, and packages for Linux are best built on
+Linux anyway. The workflow is the one `dg plus deploy configure` writes, so it stays what Dagster supports.
+"""
+import asyncio
+import base64
+import os
+import re
+import subprocess
+import tomllib
+from pathlib import Path
+from typing import Any, Awaitable, Callable
+
+import httpx
+
+from ..core.console_isolation import isolated_console_kwargs
+from ..core.uv_binary import project_subprocess_env, venv_bin_path
+
+SECRET = "DAGSTER_CLOUD_API_TOKEN"
+WORKFLOW = Path(".github/workflows/dagster-plus-deploy.yml")
+_GITHUB = "https://api.github.com"
+_NOT_ALLOWED = ("This GitHub sign-in may not set up automatic deploys (it needs to change workflows and repository secrets). "
+                "In Settings, GitHub, choose “Use my GitHub CLI sign-in”, or paste a token with the repo and workflow scopes.")
+
+CREATE_TOKEN = """
+mutation CreateAgentToken($description: String) { createAgentToken(description: $description) { ... on DagsterCloudAgentToken { token } } }
+"""
+
+
+class PublishError(RuntimeError):
+    """Says what went wrong in words for the person who clicked Publish."""
+
+
+class LocationTaken(PublishError):
+    """Another project may be behind that name."""
+
+
+def can_deploy_from_here() -> bool:
+    return os.name != "nt"
+
+
+def prepare_pyproject(root: Path, location: str | None = None) -> None:
+    """Dagster+ needs `dagster-cloud` in the project; new projects don't have it. Without the extra, results saved on
+    Serverless would quietly go to a disk that doesn't last."""
+    path = root / "pyproject.toml"
+    text = path.read_text(encoding="utf-8")
+    project = tomllib.loads(text)
+    needs = (project.get("project") or {}).get("dependencies") or []
+    if not any(re.match(r"dagster[-_]cloud\b(?![-_])", d.strip(), re.I) for d in needs):
+        text, n = re.subn(r"(?m)^(dependencies\s*=\s*\[)", r'\1 "dagster-cloud[serverless]",', text, count=1)
+        if not n:
+            raise PublishError("This project's pyproject.toml has no list of dependencies to add dagster-cloud to.")
+    if location and ((project.get("tool") or {}).get("dg") or {}).get("project", {}).get("code_location_name") != location:
+        text = re.sub(r"(?m)^code_location_name\s*=.*\n", "", text)
+        text = re.sub(r"(?m)^(\[tool\.dg\.project\][ \t]*\r?\n)", lambda m: f'{m[1]}code_location_name = "{location}"\n', text, count=1)
+    tomllib.loads(text)
+    path.write_text(text, encoding="utf-8")
+
+
+def write_workflow(root: Path, org: str, region: str, deployment: str, branch: str) -> None:
+    """Dagster's own workflow, unless the project has one for this deployment already (somebody may have changed it)."""
+    path = root / WORKFLOW
+    if path.exists():
+        now = path.read_text(encoding="utf-8")
+        if f'DAGSTER_CLOUD_ORGANIZATION: "{org}"' in now and f'deployment: "{deployment}"' in now:
+            return
+    dg = venv_bin_path(root / ".venv", "dg")
+    if not dg.exists():
+        raise PublishError("This project isn't set up yet. Open it and let it finish, then publish again.")
+    from .serverless_publish_service import detect_python_version
+    python = detect_python_version(root)
+    cmd = [str(dg), "plus", "deploy", "configure", "serverless", "--git-provider", "github", "--organization", org, "--deployment", deployment,
+           "--python-version", python, "--git-root", str(root), "--pex-deploy", "--yes"]
+    if region == "eu":
+        cmd += ["--url", f"https://{org}.eu.dagster.cloud"]
+    done = subprocess.run(cmd, cwd=root, capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=120,
+                          stdin=subprocess.DEVNULL, env=project_subprocess_env(root), **isolated_console_kwargs())
+    if done.returncode or not path.exists():
+        raise PublishError("Setting up the automatic deploy failed: " + "\n".join((done.stderr or done.stdout or "").splitlines()[-6:]))
+    text = path.read_text(encoding="utf-8")
+    # The command writes its own idea of a Python version, whatever it's told.
+    text = re.sub(r'PYTHON_VERSION: ".*?"', f'PYTHON_VERSION: "{python}"', text, count=1)
+    if branch not in ("main", "master"):
+        text = text.replace('- "main"', f'- "{branch}"', 1)
+    path.write_text(text, encoding="utf-8")
+
+
+def _headers(token: str) -> dict[str, str]:
+    return {"Authorization": f"Bearer {token}", "Accept": "application/vnd.github+json", "X-GitHub-Api-Version": "2022-11-28"}
+
+
+async def check_sign_in(http: httpx.AsyncClient, token: str) -> None:
+    """Fail before anything is made, where GitHub tells what a sign-in may do. A fine-grained token doesn't tell."""
+    r = await http.get(f"{_GITHUB}/user", headers=_headers(token))
+    if r.status_code == 401:
+        raise PublishError("GitHub doesn't accept this sign-in any more. Sign in again under Settings, GitHub.")
+    scopes = {s.strip() for s in (r.headers.get("X-OAuth-Scopes") or "").split(",") if s.strip()}
+    if scopes and not {"repo", "workflow"} <= scopes:
+        raise PublishError(_NOT_ALLOWED)
+    if token.startswith("ghu_"):
+        found = await http.get(f"{_GITHUB}/user/installations", headers=_headers(token))
+        given = [i.get("permissions") or {} for i in (found.json().get("installations") or [])] if found.status_code == 200 else []
+        if not any(p.get("workflows") == "write" and p.get("secrets") == "write" for p in given):
+            raise PublishError(_NOT_ALLOWED)
+
+
+async def _give_secret(http: httpx.AsyncClient, token: str, repo: str, make: Callable[[], Awaitable[str]]) -> None:
+    """The token the workflow deploys with, once per repository. GitHub only takes it encrypted with the repository's key."""
+    base = f"{_GITHUB}/repos/{repo}/actions/secrets"
+    if (await http.get(f"{base}/{SECRET}", headers=_headers(token))).status_code == 200:
+        return
+    key = await http.get(f"{base}/public-key", headers=_headers(token))
+    if key.status_code != 200:
+        raise PublishError(_NOT_ALLOWED)
+    from nacl.public import PublicKey, SealedBox
+    sealed = SealedBox(PublicKey(base64.b64decode(key.json()["key"]))).encrypt((await make()).encode("utf-8"))
+    r = await http.put(f"{base}/{SECRET}", headers=_headers(token), json={"encrypted_value": base64.b64encode(sealed).decode("ascii"), "key_id": key.json()["key_id"]})
+    if r.status_code not in (201, 204):
+        raise PublishError(_NOT_ALLOWED if r.status_code in (403, 404) else f"GitHub didn't take the Dagster+ token (it answered {r.status_code}).")
+
+
+def _repo_of(url: str) -> str | None:
+    m = re.search(r"github\.com[/:]([^/]+/[^/]+?)(?:\.git)?/?$", url)
+    return m[1] if m else None
+
+
+async def publish(target: Any, org: str, region: str, token: str, deployment: str, location: str, *, replace: bool = False) -> dict[str, Any]:
+    from . import mcp_tools, promotion_config
+    from .dagster_plus_client import REPOSITORIES_QUERY, DagsterPlusError, query
+
+    root = mcp_tools.project_service._get_project_dir(target).resolve()
+    github = promotion_config.get_github_token()
+    if not github:
+        raise PublishError("Sign in to GitHub first.")
+    if not re.fullmatch(r"[A-Za-z0-9_-]+", location):
+        raise PublishError("The name on Dagster+ can only have letters, digits, - and _.")
+    try:
+        found = await query(org, deployment, token, REPOSITORIES_QUERY, region=region)
+    except DagsterPlusError as e:
+        raise PublishError(f"Dagster+ didn't answer for the deployment '{deployment}': {str(e).replace(token, '***')}") from None
+    there = {(n.get("location") or {}).get("name") for n in ((found.get("repositoriesOrError") or {}).get("nodes") or [])}
+    if location in there and not replace and not (root / WORKFLOW).exists():
+        raise LocationTaken(f"'{deployment}' already has a code location called '{location}'. Publishing replaces it.")
+
+    async def deploy_token() -> str:
+        """One of its own, so that the workflow doesn't act as a person. Only an admin may make one; anybody else's own is used."""
+        try:
+            made = await query(org, deployment, token, CREATE_TOKEN, {"description": f"GitHub deploys of {target.name} (Dagster Designer)"}, region=region)
+            return (made.get("createAgentToken") or {}).get("token") or token
+        except DagsterPlusError:
+            return token
+
+    async with httpx.AsyncClient(timeout=30) as http:
+        await check_sign_in(http, github)
+
+        async def before(repo: Any) -> None:
+            name = _repo_of(repo.remote("origin").url)
+            if not name:
+                raise PublishError("This project is saved somewhere other than GitHub, so GitHub can't deploy it.")
+            await _give_secret(http, github, name, deploy_token)
+            prepare_pyproject(root, location)
+            await asyncio.to_thread(write_workflow, root, org, region, deployment, repo.active_branch.name)
+
+        sent = await mcp_tools.send_to_github(target, "Publish to Dagster+", before=before, undo=[WORKFLOW, Path("pyproject.toml")])
+    return {"repository": sent["repository"], "commit": sent["commit"], "code_location": location, "deployment": deployment, "organization": org,
+            "set_in_dagster_plus": [s["name"] for s in mcp_tools._secrets(target)]}
+
+
+async def progress(repository: str, commit: str) -> dict[str, Any]:
+    """How the deploy of one commit is going: waiting, running, done or failed, and where to look."""
+    from . import promotion_config
+    repo = _repo_of(repository)
+    if not repo or not re.fullmatch(r"[0-9a-f]{40}", commit):
+        raise PublishError("There is no such deploy.")
+    async with httpx.AsyncClient(timeout=20) as http:
+        r = await http.get(f"{_GITHUB}/repos/{repo}/actions/runs", params={"head_sha": commit}, headers=_headers(promotion_config.get_github_token()))
+    runs = [x for x in (r.json().get("workflow_runs") or []) if str(x.get("path", "")).startswith(WORKFLOW.as_posix())] if r.status_code == 200 else []
+    if not runs:
+        return {"state": "waiting", "url": f"https://github.com/{repo}/actions"}
+    run = runs[0]
+    state = "running" if run["status"] != "completed" else "done" if run["conclusion"] == "success" else "failed"
+    return {"state": state, "url": run["html_url"]}

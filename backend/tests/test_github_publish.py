@@ -1,0 +1,150 @@
+import asyncio
+import base64
+import json
+import tomllib
+from pathlib import Path
+from types import SimpleNamespace
+
+import httpx
+import pytest
+from git import Repo
+
+from app.services import agent_steps, dagster_plus_client, github_publish as gp, mcp_tools, promotion_config, serverless_publish_service
+
+PYPROJECT = '[project]\nname = "demo"\ndependencies = [ "dagster==1.13.35", "dagster-cloud-cli",]\n\n[tool.dg.project]\nroot_module = "demo"\n'
+
+
+def test_the_project_gets_what_dagster_plus_needs_once(tmp_path):
+    path = tmp_path / "pyproject.toml"
+    path.write_text(PYPROJECT, encoding="utf-8")
+    gp.prepare_pyproject(tmp_path, "my-demo")
+    gp.prepare_pyproject(tmp_path, "my-demo")
+    now = tomllib.loads(path.read_text(encoding="utf-8"))
+    assert now["project"]["dependencies"] == ["dagster-cloud[serverless]", "dagster==1.13.35", "dagster-cloud-cli"]
+    assert now["tool"]["dg"]["project"] == {"code_location_name": "my-demo", "root_module": "demo"}
+
+
+def test_publishing_straight_from_windows_says_what_to_do(monkeypatch, tmp_path):
+    monkeypatch.setattr(gp, "can_deploy_from_here", lambda: False)
+    with pytest.raises(RuntimeError, match="through GitHub"):
+        serverless_publish_service.run_serverless_deploy(tmp_path, "m", "o", "t", "prod", "x")
+
+
+@pytest.fixture
+def world(monkeypatch, tmp_path):
+    """A project, a GitHub that only answers what a real one would, and a Dagster+ that makes tokens."""
+    from nacl.public import PrivateKey, SealedBox
+    root, remote = tmp_path / "p", tmp_path / "remote.git"
+    root.mkdir()
+    Repo.init(remote, bare=True)
+    repo = Repo.init(root, initial_branch="main")
+    with repo.config_writer() as cw:
+        cw.set_value("user", "name", "t")
+        cw.set_value("user", "email", "t@example.com")
+    repo.create_remote("origin", str(remote))
+    (root / "pyproject.toml").write_text(PYPROJECT, encoding="utf-8")
+    (root / ".env").write_text("KEY=hidden\n", encoding="utf-8")
+    (root / "pyproject.toml").touch()
+    repo.index.add(["pyproject.toml"])
+    repo.index.commit("first")
+    key = PrivateKey.generate()
+    w = SimpleNamespace(root=root, repo=repo, remote=Repo(remote), scopes="repo, workflow", secret=None, there=[], admin=True, asked=[])
+
+    def github(request: httpx.Request) -> httpx.Response:
+        w.asked.append((request.method, request.url.path))
+        path = request.url.path
+        if path == "/user":
+            return httpx.Response(200, json={"login": "me"}, headers={"X-OAuth-Scopes": w.scopes})
+        if path.endswith("/public-key"):
+            return httpx.Response(200, json={"key": base64.b64encode(bytes(key.public_key)).decode(), "key_id": "1"})
+        if path.endswith(gp.SECRET):
+            if request.method == "GET":
+                return httpx.Response(200 if w.secret else 404, json={})
+            w.secret = SealedBox(key).decrypt(base64.b64decode(json.loads(request.content)["encrypted_value"])).decode()
+            return httpx.Response(201)
+        return httpx.Response(404)
+
+    real = httpx.AsyncClient
+    monkeypatch.setattr(gp.httpx, "AsyncClient", lambda **k: real(transport=httpx.MockTransport(github)))
+    monkeypatch.setattr(gp, "_repo_of", lambda url: "me/demo")
+    monkeypatch.setattr(promotion_config, "get_github_token", lambda: "gho_x")
+    monkeypatch.setattr(mcp_tools.project_service, "_get_project_dir", lambda p: root)
+
+    async def query(org, deployment, token, q, variables=None, region=None, **k):
+        if q == gp.CREATE_TOKEN:
+            if not w.admin:
+                raise dagster_plus_client.DagsterPlusError("no")
+            return {"createAgentToken": {"token": "made-for-ci"}}
+        return {"repositoriesOrError": {"nodes": [{"location": {"name": n}} for n in w.there]}}
+    monkeypatch.setattr(dagster_plus_client, "query", query)
+
+    def configure(cmd, cwd, **k):
+        out = Path(cwd) / gp.WORKFLOW
+        out.parent.mkdir(parents=True, exist_ok=True)
+        out.write_text('on:\n  push:\n    branches:\n      - "main"\nenv:\n  DAGSTER_CLOUD_ORGANIZATION: "acme"\n  PYTHON_VERSION: "3.11"\n  deployment: "prod"\n', encoding="utf-8")
+        return SimpleNamespace(returncode=0, stdout="", stderr="")
+    monkeypatch.setattr(gp.subprocess, "run", configure)
+    dg = tmp_path / "dg"
+    dg.touch()
+    monkeypatch.setattr(gp, "venv_bin_path", lambda *a: dg)
+    w.publish = lambda **k: asyncio.run(gp.publish(SimpleNamespace(id="p", name="My Demo", components=[]), "acme", "us", "mine", "prod", "my-demo", **k))
+    return w
+
+
+def test_publishing_sends_the_workflow_and_a_token_of_its_own(world):
+    out = world.publish()
+    sent = world.remote.git.ls_tree("-r", "--name-only", "main").splitlines()
+    assert gp.WORKFLOW.as_posix() in sent and ".env" not in sent
+    assert "dagster-cloud[serverless]" in world.remote.git.show("main:pyproject.toml")
+    assert 'PYTHON_VERSION: "3.12"' in world.remote.git.show(f"main:{gp.WORKFLOW.as_posix()}")
+    assert world.secret == "made-for-ci" and out["commit"] == world.remote.commit("main").hexsha
+    # Later: the same secret, and no question about the name, which is this project's own by now.
+    world.secret, world.there = "kept", ["my-demo"]
+    (world.root / "new.txt").write_text("x", encoding="utf-8")
+    world.publish()
+    assert world.secret == "kept" and "new.txt" in world.remote.git.ls_tree("-r", "--name-only", "main")
+
+
+def test_somebody_who_may_not_make_tokens_uses_their_own(world):
+    world.admin = False
+    world.publish()
+    assert world.secret == "mine"
+
+
+def test_a_name_in_use_is_not_replaced_unasked(world):
+    world.there = ["my-demo"]
+    with pytest.raises(gp.LocationTaken):
+        world.publish()
+    assert not world.remote.heads
+    world.publish(replace=True)
+    assert world.remote.heads
+
+
+def test_a_sign_in_that_may_not_add_workflows_is_told_first(world):
+    world.scopes = "repo"
+    with pytest.raises(gp.PublishError, match="GitHub CLI"):
+        world.publish()
+    assert not world.secret and not (world.root / gp.WORKFLOW).exists()
+
+
+def test_when_github_refuses_the_project_is_as_it_was(world):
+    first = world.repo.head.commit.hexsha
+    world.repo.remote("origin").set_url(str(world.root / "nowhere"))
+    with pytest.raises(mcp_tools.ToolError, match="didn't take it"):
+        world.publish()
+    assert world.repo.head.commit.hexsha == first and not (world.root / gp.WORKFLOW).exists()
+    assert (world.root / "pyproject.toml").read_text(encoding="utf-8") == PYPROJECT
+
+
+def _node(key, meta, name="triage"):
+    return {"assetKey": {"path": [key]}, "repository": {"location": {"name": "loc"}}, "tags": [{"key": "dagster-community/agentic-pipeline", "value": name}],
+            "metadataEntries": [{"label": k, "text": v} if isinstance(v, str) else {"label": k, "jsonString": json.dumps(v)} for k, v in meta.items()]}
+
+
+def test_deployed_agents_are_drawn_from_what_dagster_plus_says():
+    outline = {"version": 1, "source": {"kind": "literal"}, "steps": [{"id": "hidden", "op": "llm_call"}, {"id": "a", "op": "llm_call", "source": "hidden"}]}
+    new = agent_steps.deployed_agents([{"assetKey": {"path": ["plain"]}, "tags": []}, _node("triage_a", {"pipeline": "triage", "step": "a", "agent_outline": outline}),
+                                       _node("triage_b", {"pipeline": "triage", "step": "b", "op": "llm_call", "reads": "a"})])
+    assert len(new) == 1 and new[0]["complete"] and [s["id"] for s in new[0]["steps"]] == ["hidden", "a"] and new[0]["assets"] == ["triage_a", "triage_b"]
+    old = agent_steps.deployed_agents([_node("t_b", {"step": "b", "op": "decide", "reads": "a,gone"}), _node("t_a", {"step": "a", "op": "llm_call", "reads": "source"})])[0]
+    assert not old["complete"] and [(s["id"], s["sources"]) for s in old["steps"]] == [("a", ["source"]), ("b", ["a", "source"])]

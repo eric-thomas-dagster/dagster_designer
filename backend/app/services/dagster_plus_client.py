@@ -348,6 +348,23 @@ query DagsterPlusAssets {
 }
 """
 
+# Asked for when the Agents page opens, so that the map isn't slower for it.
+AGENTS_QUERY = """
+query DagsterPlusAgents {
+  assetNodes {
+    assetKey { path }
+    repository { location { name } }
+    tags { key value }
+    metadataEntries {
+      label
+      ... on TextMetadataEntry { text }
+      ... on JsonMetadataEntry { jsonString }
+    }
+  }
+}
+"""
+
+
 ASSET_CHECKS_QUERY = """
 query DagsterPlusAssetChecks {
   assetChecksOrError {

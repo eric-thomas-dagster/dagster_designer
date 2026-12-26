@@ -1375,6 +1375,15 @@ export const projectsApi = {
     return response.data as any;
   },
 
+  /** Whether this computer can publish by itself, and whether GitHub deploys this project already. */
+  publishWays: async (projectId: string): Promise<{ directly: boolean; set_up: boolean }> => (await api.get(`/projects/${projectId}/publish-github`)).data,
+  /** Save it to GitHub, which deploys it now and at every later save. */
+  publishThroughGitHub: async (
+    projectId: string, body: { organization: string; region: string; api_token: string; deployment: string; location_name: string; replace?: boolean },
+  ): Promise<GitHubPublish> => (await api.post(`/projects/${projectId}/publish-github`, body, { timeout: 300_000 })).data,
+  publishProgress: async (projectId: string, p: GitHubPublish): Promise<{ state: 'waiting' | 'running' | 'done' | 'failed'; url: string }> =>
+    (await api.get(`/projects/${projectId}/publish-github/progress`, { params: { repository: p.repository, commit: p.commit } })).data,
+
   exportYAML: async (projectId: string) => {
     const response = await api.get<{ yaml_content: string; filename: string }>(
       `/projects/${projectId}/export-yaml`
@@ -4383,7 +4392,13 @@ export interface AgentTry {
   error: string | null;
   steps: Record<string, { state: 'running' | 'done' | 'skipped' | 'failed'; text?: string; cut?: boolean; tools?: string[]; cost?: number | null; seconds?: number; note?: string | null; picked?: string | null; error?: string | null }>;
 }
+/** An agent in a Dagster+ deployment. Not `complete`: steps that save nothing are missing. */
+export interface DeployedAgent { name: string; code_location: string; assets: string[]; steps: Record<string, any>[]; source?: Record<string, any>; complete: boolean }
+
+export interface GitHubPublish { repository: string; commit: string; code_location: string; deployment: string; organization: string; set_in_dagster_plus: string[] }
+
 export const agentsApi = {
+  deployed: async (projectId: string): Promise<{ agents: DeployedAgent[] }> => (await api.get(`/agents/${projectId}/deployed`)).data,
   tryStart: async (projectId: string, attributes: Record<string, any>, text: string): Promise<string> => (await api.post(`/agents/${projectId}/try`, { attributes, text })).data.id,
   tryStatus: async (id: string): Promise<AgentTry> => (await api.get(`/agents/try/${id}`)).data,
   tryStop: async (id: string): Promise<void> => { await api.delete(`/agents/try/${id}`); },

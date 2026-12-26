@@ -54,6 +54,10 @@ def run_serverless_deploy(
     `--build-method local` skips Docker entirely, which is the whole
     point of this path. Caller must run this off the event loop —
     packaging + upload can take tens of seconds."""
+    from .github_publish import can_deploy_from_here, prepare_pyproject
+    if not can_deploy_from_here():
+        raise RuntimeError("Dagster's tool for publishing straight from a computer doesn't run on Windows. Publish through GitHub instead.")
+    prepare_pyproject(project_dir)
     python_version = detect_python_version(project_dir)
     cmd = [
         "uvx", "--from", "dagster-cloud-cli", "dagster-cloud",

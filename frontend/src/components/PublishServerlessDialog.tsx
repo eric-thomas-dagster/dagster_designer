@@ -1,21 +1,12 @@
 import { useEffect, useState } from 'react';
 import * as Dialog from '@radix-ui/react-dialog';
-import { X, Rocket, Loader2 } from 'lucide-react';
+import { Check, ExternalLink, Loader2, Rocket, X } from 'lucide-react';
 import { useQuery } from '@tanstack/react-query';
-import { agentToolsApi, projectsApi } from '@/services/api';
+import { agentToolsApi, projectsApi, type GitHubPublish } from '@/services/api';
 import { notify, confirmDialog } from './Notifications';
 import { DagsterPlusSignIn, useDagsterPlusSession } from './DagsterPlusSignIn';
+import { GitHubSignIn } from './GitHubSignIn';
 
-/**
- * Publish a plain LOCAL project straight to a Dagster+ Serverless
- * deployment, skipping git entirely. The Dagster+-connected version of
- * this (SandboxStatusPill's "Publish sandbox directly to Serverless")
- * already knows the org/token/deployment from the project record; a
- * local project has none of that, so this collects it inline instead —
- * one-shot, not persisted (this dialog forgets it as soon as it closes;
- * the *stored* GitHub PAT elsewhere in Settings is a different token
- * for a different purpose, this one's the Dagster+ API token).
- */
 interface PublishServerlessDialogProps {
   open: boolean;
   onOpenChange: (open: boolean) => void;
@@ -23,139 +14,134 @@ interface PublishServerlessDialogProps {
   projectName: string;
 }
 
+const LABEL = 'mb-1 block text-xs font-medium text-gray-700';
+const FIELD = 'w-full rounded border border-gray-300 px-2 py-1.5 text-sm focus:outline-none focus:ring-2 focus:ring-violet-500';
+
+/**
+ * Publish a project on this computer to Dagster+ Serverless. Through GitHub, which builds and deploys it now and at every
+ * later save; or, where Dagster's own tool runs (not on Windows), straight from here. Nothing typed here is kept.
+ */
 export function PublishServerlessDialog({ open, onOpenChange, projectId, projectName }: PublishServerlessDialogProps) {
   const [organization, setOrganization] = useState('');
   const [apiToken, setApiToken] = useState('');
-  const [deployment, setDeployment] = useState('');
-  const [locationName, setLocationName] = useState('');
+  const [deployment, setDeployment] = useState('prod');
+  const [name, setName] = useState('');
+  const [way, setWay] = useState<'github' | 'here'>('github');
+  const [github, setGithub] = useState(false);
   const [publishing, setPublishing] = useState(false);
+  const [sent, setSent] = useState<GitHubPublish | null>(null);
 
-  // Signed in to Dagster+ as this org? Then the token can stay blank: the backend uses the signed-in account's.
+  const suggested = projectName.replace(/[^A-Za-z0-9_-]+/g, '-').replace(/^-+|-+$/g, '').toLowerCase();
   const { session } = useDagsterPlusSession();
+  const { data: ways } = useQuery({ queryKey: ['publish-ways', projectId], queryFn: () => projectsApi.publishWays(projectId), enabled: open });
   // Sign-ins that are only on this computer don't go along.
   const { data: tools } = useQuery({ queryKey: ['agent-tools', projectId, 'publish'], queryFn: () => agentToolsApi.list(projectId), enabled: open });
   const staysHere = (tools?.servers ?? []).filter((s) => s.on_dagster_plus && s.on_dagster_plus !== 'kept').map((s) => s.name);
+  const { data: progress } = useQuery({
+    queryKey: ['publish-progress', projectId, sent?.commit], queryFn: () => projectsApi.publishProgress(projectId, sent!), enabled: open && !!sent,
+    refetchInterval: (q) => (['done', 'failed'].includes(q.state.data?.state ?? '') ? false : 6000),
+  });
   useEffect(() => {
     if (open && session?.signed_in && session.organization && !organization.trim()) setOrganization(session.organization);
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [open, session?.signed_in, session?.organization]);
-  const usingSignIn = !apiToken.trim() && !!session?.signed_in
-    && (session.organization || '').toLowerCase() === organization.trim().toLowerCase();
-  const canSubmit = organization.trim() && (apiToken.trim() || usingSignIn) && deployment.trim() && !publishing;
+  useEffect(() => { if (!open) { setSent(null); setApiToken(''); } }, [open]);
 
-  const handlePublish = async () => {
-    if (!canSubmit) return;
-    const ok = await confirmDialog(
-      'Pushes this project straight to a Serverless deployment — no commit, no PR, no review, no CI. Anyone else on this deployment will see it immediately.',
-      { title: 'Publish directly to Serverless?', destructive: true },
-    );
-    if (!ok) return;
+  const usingSignIn = !apiToken.trim() && !!session?.signed_in && (session.organization || '').toLowerCase() === organization.trim().toLowerCase();
+  const ready = !!organization.trim() && (!!apiToken.trim() || usingSignIn) && !!deployment.trim() && (way === 'here' || github) && !publishing;
+
+  const publish = async () => {
     setPublishing(true);
+    const to = { organization: organization.trim(), api_token: apiToken.trim(), deployment: deployment.trim(), location_name: name.trim() || suggested };
     try {
-      const r = await projectsApi.publishServerless(projectId, {
-        organization: organization.trim(),
-        api_token: apiToken.trim(),
-        deployment: deployment.trim(),
-        location_name: locationName.trim() || undefined,
-      });
-      notify.success(`Published to Serverless location "${r.location_name}" on ${r.deployment}.`);
-      onOpenChange(false);
+      if (way === 'here') {
+        const r = await projectsApi.publishServerless(projectId, to);
+        notify.success(`"${r.location_name}" is on Dagster+, in ${r.deployment}.`);
+        onOpenChange(false);
+        return;
+      }
+      const go = (replace: boolean) => projectsApi.publishThroughGitHub(projectId, { ...to, region: session?.region || 'us', replace });
+      try {
+        setSent(await go(false));
+      } catch (e: any) {
+        if (e?.response?.status !== 409) throw e;
+        if (await confirmDialog(`${e.response.data.detail} Is that this same project?`, { title: 'That name is in use', confirmLabel: 'Replace it', destructive: true })) setSent(await go(true));
+      }
     } catch (e: any) {
-      notify.problem(e, { title: 'Publish failed' });
+      notify.problem(e, { title: "It wasn't published" });
     } finally {
       setPublishing(false);
     }
   };
 
+  const state = progress?.state ?? 'waiting';
   return (
     <Dialog.Root open={open} onOpenChange={onOpenChange}>
       <Dialog.Portal>
-        <Dialog.Overlay className="fixed inset-0 bg-black/50 z-50" />
-        <Dialog.Content className="fixed top-1/2 left-1/2 -translate-x-1/2 -translate-y-1/2 bg-white rounded-lg shadow-xl z-50 w-[480px] max-w-[95vw] flex flex-col">
-          <div className="flex items-center justify-between px-6 py-4 border-b border-gray-200">
-            <Dialog.Title className="text-lg font-semibold text-gray-900 flex items-center gap-2">
-              <Rocket className="w-5 h-5 text-amber-600" />
-              Publish to Dagster+
-            </Dialog.Title>
-            <Dialog.Close asChild>
-              <button className="p-2 hover:bg-gray-100 rounded-lg" aria-label="Close">
-                <X className="w-5 h-5 text-gray-500" />
-              </button>
-            </Dialog.Close>
+        <Dialog.Overlay className="fixed inset-0 z-50 bg-black/50" />
+        <Dialog.Content aria-describedby={undefined} className="fixed left-1/2 top-1/2 z-50 flex max-h-[90vh] w-[500px] max-w-[95vw] -translate-x-1/2 -translate-y-1/2 flex-col rounded-lg bg-white shadow-xl">
+          <div className="flex items-center justify-between border-b border-gray-200 px-6 py-4">
+            <Dialog.Title className="flex items-center gap-2 text-lg font-semibold text-gray-900"><Rocket className="h-5 w-5 text-violet-600" /> Publish to Dagster+</Dialog.Title>
+            <Dialog.Close asChild><button className="rounded-lg p-2 hover:bg-gray-100" aria-label="Close"><X className="h-5 w-5 text-gray-500" /></button></Dialog.Close>
           </div>
 
-          <div className="p-6 space-y-3">
-            <p className="text-xs text-amber-700 bg-amber-50 border border-amber-200 rounded p-2">
-              Skips git entirely — no commit, no PR, no review. Discouraged for anything but a demo you're going to throw away.
-              Nothing here is saved; you'll enter this again next time.
-            </p>
-            {staysHere.length > 0 && (
-              <p className="rounded border border-gray-200 bg-gray-50 p-2 text-xs text-gray-700">
-                Agents can't use {staysHere.join(', ')} once published: signed in on this computer only. To change that, open Connections and choose “Use it on Dagster+”.
-              </p>
-            )}
-            <div>
-              <label className="text-[10px] uppercase tracking-wider text-gray-500 mb-1 block">Organization</label>
-              <input
-                type="text"
-                value={organization}
-                onChange={(e) => setOrganization(e.target.value)}
-                placeholder="your-org"
-                className="w-full px-2 py-1.5 text-sm border border-gray-300 rounded focus:outline-none focus:ring-2 focus:ring-blue-500"
-              />
-            </div>
-            <div>
-              <label className="text-[10px] uppercase tracking-wider text-gray-500 mb-1 block">Deployment</label>
-              <input
-                type="text"
-                value={deployment}
-                onChange={(e) => setDeployment(e.target.value)}
-                placeholder="prod"
-                className="w-full px-2 py-1.5 text-sm border border-gray-300 rounded focus:outline-none focus:ring-2 focus:ring-blue-500"
-              />
-            </div>
-            <div>
-              <label className="text-[10px] uppercase tracking-wider text-gray-500 mb-1 block">Dagster+ API token</label>
-              <input
-                type="password"
-                value={apiToken}
-                onChange={(e) => setApiToken(e.target.value)}
-                placeholder={usingSignIn ? `using your Dagster+ sign-in (${session?.organization})` : 'dagster_cloud_api_token...'}
-                className="w-full px-2 py-1.5 text-sm font-mono border border-gray-300 rounded focus:outline-none focus:ring-2 focus:ring-blue-500"
-              />
-              {session?.signed_in ? (
-                <p className="text-[10px] text-gray-500 mt-0.5">Leave blank to use your Dagster+ sign-in; paste a token only for another org.</p>
-              ) : (
-                <div className="mt-1 space-y-1">
-                  <DagsterPlusSignIn compact />
-                  <p className="text-[10px] text-gray-500">Or paste one from Dagster+ org settings → Tokens. Not saved anywhere.</p>
-                </div>
+          {sent ? (
+            <div className="space-y-4 overflow-y-auto p-6 text-sm text-gray-800">
+              <ul className="space-y-2">
+                <li className="flex items-center gap-2"><Check className="h-4 w-4 text-emerald-600" /> <a href={sent.repository} target="_blank" rel="noreferrer" className="text-primary hover:underline">Saved to GitHub</a></li>
+                <li role="status" className="flex items-center gap-2">
+                  {state === 'done' ? <Check className="h-4 w-4 text-emerald-600" /> : state === 'failed' ? <X className="h-4 w-4 text-red-600" /> : <Loader2 className="h-4 w-4 animate-spin text-violet-600" />}
+                  {state === 'done' ? `Running on Dagster+ as "${sent.code_location}", in ${sent.deployment}` : state === 'failed' ? 'The deploy failed on GitHub' : 'GitHub is building it and sending it to Dagster+. This can take a few minutes.'}
+                </li>
+              </ul>
+              {progress && <a href={progress.url} target="_blank" rel="noreferrer" className="inline-flex items-center gap-1 text-xs text-primary hover:underline"><ExternalLink className="h-3 w-3" /> {state === 'failed' ? 'See what went wrong' : 'Watch it on GitHub'}</a>}
+              {sent.set_in_dagster_plus.length > 0 && (
+                <p className="rounded border border-amber-200 bg-amber-50 p-3 text-xs text-amber-900">Your keys stay on this computer. Add them in Dagster+, under Deployment, Environment variables: <b>{sent.set_in_dagster_plus.join(', ')}</b></p>
               )}
+              <p className="text-xs text-gray-500">From now on, every save to GitHub updates it. You can close this window: GitHub carries on. Turn on its schedules and triggers in Dagster+.</p>
             </div>
-            <div>
-              <label className="text-[10px] uppercase tracking-wider text-gray-500 mb-1 block">Location name (optional)</label>
-              <input
-                type="text"
-                value={locationName}
-                onChange={(e) => setLocationName(e.target.value)}
-                placeholder={`designer-${projectName.toLowerCase().replace(/\s+/g, '-')}`}
-                className="w-full px-2 py-1.5 text-sm font-mono border border-gray-300 rounded focus:outline-none focus:ring-2 focus:ring-blue-500"
-              />
+          ) : (
+            <div className="space-y-4 overflow-y-auto p-6">
+              {ways?.directly ? (
+                <div role="radiogroup" aria-label="How to publish" className="space-y-1.5 text-sm text-gray-800">
+                  <label className="flex items-start gap-2"><input type="radio" className="mt-1" checked={way === 'github'} onChange={() => setWay('github')} /><span>Through GitHub<span className="block text-xs text-gray-500">Saves it in a private repository, which updates Dagster+ at every save.</span></span></label>
+                  <label className="flex items-start gap-2"><input type="radio" className="mt-1" checked={way === 'here'} onChange={() => setWay('here')} /><span>Straight from this computer<span className="block text-xs text-gray-500">No copy and no history. Good for a quick try.</span></span></label>
+                </div>
+              ) : (
+                <p className="text-sm text-gray-700">{ways?.set_up ? 'Your project is saved to GitHub, which updates it on Dagster+.' : 'Your project is saved in a private GitHub repository, which puts it on Dagster+ now and updates it at every save.'}</p>
+              )}
+              {way === 'github' && (
+                <div><span className={LABEL}>GitHub</span><GitHubSignIn compact onStatus={(s) => setGithub(s.signed_in)} /></div>
+              )}
+              <div>
+                <span className={LABEL}>Dagster+</span>
+                {session?.signed_in
+                  ? <p className="text-sm text-gray-800">Signed in to {session.organization}</p>
+                  : <DagsterPlusSignIn compact />}
+              </div>
+              <div className="grid grid-cols-2 gap-3">
+                <label><span className={LABEL}>Deployment</span><input className={FIELD} value={deployment} onChange={(e) => setDeployment(e.target.value)} /></label>
+                <label><span className={LABEL}>Name on Dagster+</span><input className={FIELD} value={name} onChange={(e) => setName(e.target.value)} placeholder={suggested} /></label>
+              </div>
+              <details className="text-xs text-gray-600">
+                <summary className="cursor-pointer">Use another organization</summary>
+                <div className="mt-2 grid grid-cols-2 gap-3">
+                  <label><span className={LABEL}>Organization</span><input className={FIELD} value={organization} onChange={(e) => setOrganization(e.target.value)} placeholder="your-org" /></label>
+                  <label><span className={LABEL}>Its API token</span><input type="password" className={FIELD} value={apiToken} onChange={(e) => setApiToken(e.target.value)} placeholder="Not kept" /></label>
+                </div>
+              </details>
+              {way === 'github' && !ways?.set_up && <p className="text-xs text-gray-500">This also gives the repository a Dagster+ token, kept as a GitHub secret, so that it may deploy. Your own keys and passwords aren't sent.</p>}
+              {staysHere.length > 0 && <p className="rounded border border-gray-200 bg-gray-50 p-2 text-xs text-gray-700">Agents can't use {staysHere.join(', ')} once published: signed in on this computer only. To change that, open Connections and choose “Use it on Dagster+”.</p>}
             </div>
-          </div>
+          )}
 
-          <div className="border-t border-gray-200 px-6 py-3 flex items-center justify-end gap-2 flex-shrink-0">
-            <button onClick={() => onOpenChange(false)} className="px-3 py-1.5 text-sm text-gray-700 hover:bg-gray-100 rounded">
-              Cancel
-            </button>
-            <button
-              onClick={handlePublish}
-              disabled={!canSubmit}
-              className="px-4 py-1.5 text-sm font-medium bg-amber-600 text-white rounded hover:bg-amber-700 disabled:opacity-50 disabled:cursor-not-allowed inline-flex items-center gap-1.5"
-            >
-              {publishing ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <Rocket className="w-3.5 h-3.5" />}
-              {publishing ? 'Publishing…' : 'Publish now'}
-            </button>
+          <div className="flex flex-shrink-0 items-center justify-end gap-2 border-t border-gray-200 px-6 py-3">
+            <button onClick={() => onOpenChange(false)} className="rounded px-3 py-1.5 text-sm text-gray-700 hover:bg-gray-100">{sent ? 'Close' : 'Cancel'}</button>
+            {!sent && (
+              <button onClick={() => void publish()} disabled={!ready} className="inline-flex items-center gap-1.5 whitespace-nowrap rounded bg-violet-600 px-4 py-1.5 text-sm font-medium text-white hover:bg-violet-700 disabled:cursor-not-allowed disabled:opacity-50">
+                {publishing ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <Rocket className="h-3.5 w-3.5" />}{publishing ? 'Publishing…' : 'Publish'}
+              </button>
+            )}
           </div>
         </Dialog.Content>
       </Dialog.Portal>

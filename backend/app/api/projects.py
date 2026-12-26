@@ -11337,6 +11337,57 @@ async def project_git_create_remote(project_id: str, request: GitCreateRemoteReq
     )
 
 
+class PublishThroughGitHubRequest(BaseModel):
+    organization: str
+    region: str = "us"
+    # Blank = the signed-in Dagster+ account's token, when it's for this organization.
+    api_token: str = ""
+    deployment: str
+    location_name: str
+    replace: bool = False
+
+
+@router.get('/{project_id}/publish-github')
+async def publish_ways(project_id: str):
+    """How this project can go to Dagster+ from here, and whether GitHub deploys it already."""
+    from ..services import github_publish
+    project = project_service.get_project(project_id)
+    if not project:
+        raise HTTPException(status_code=404, detail="Project not found")
+    root = project_service._get_project_dir(project)
+    return {"directly": github_publish.can_deploy_from_here(), "set_up": (root / github_publish.WORKFLOW).exists()}
+
+
+@router.post('/{project_id}/publish-github')
+async def publish_through_github(project_id: str, request: PublishThroughGitHubRequest):
+    """Save the project to GitHub with a workflow that deploys it to Dagster+ Serverless, now and at every later save."""
+    from ..services import github_publish, mcp_tools
+    from ..services.dagster_plus_token import account_token_for
+    project = project_service.get_project(project_id)
+    if not project:
+        raise HTTPException(status_code=404, detail="Project not found")
+    org = request.organization.strip()
+    token = request.api_token.strip() or account_token_for(org)
+    if not token:
+        raise HTTPException(status_code=400, detail=f"Paste a Dagster+ API token, or sign in to Dagster+ as {org}.")
+    try:
+        return await github_publish.publish(project, org, "eu" if request.region == "eu" else "us", token, request.deployment.strip(),
+                                            request.location_name.strip(), replace=request.replace)
+    except github_publish.LocationTaken as e:
+        raise HTTPException(status_code=409, detail=str(e))
+    except (github_publish.PublishError, mcp_tools.ToolError) as e:
+        raise HTTPException(status_code=400, detail=str(e))
+
+
+@router.get('/{project_id}/publish-github/progress')
+async def publish_progress(project_id: str, repository: str, commit: str):
+    from ..services import github_publish
+    try:
+        return await github_publish.progress(repository, commit)
+    except github_publish.PublishError as e:
+        raise HTTPException(status_code=400, detail=str(e))
+
+
 class PublishLocalServerlessRequest(BaseModel):
     organization: str
     # Blank = the signed-in Dagster+ account's token, when it's for this organization.

@@ -12,6 +12,7 @@ import type { ComponentInstance } from '@/types';
 import { AgentApprovals } from './AgentApprovals';
 import { askWhatGoesIn, madeBy } from './AgentRun';
 import { notify } from './Notifications';
+import { DeployedAgents } from './DeployedAgents';
 import { AgentPipelineBuilder } from './AgentPipelineBuilder';
 import { FlowPicture } from './FlowPicture';
 
@@ -24,6 +25,7 @@ export function AgentsPage({ onEdit, onShowOnMap }: { onEdit: (component: Compon
   const refresh = useQueryClient();
   const [running, setRunning] = useState<string | null>(null);
   if (!currentProject) return <div className="p-8 text-center text-sm text-gray-500">Open a project to build an agent.</div>;
+  if ((currentProject as { is_dagster_plus?: boolean }).is_dagster_plus) return <DeployedAgents projectId={currentProject.id} onShowOnMap={onShowOnMap} />;
 
   const agents = currentProject.components.filter((c) => isAgentFlow(c.component_type));
   /** One that answers in a chat has nothing to answer without a message there. */

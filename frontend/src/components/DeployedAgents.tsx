@@ -1,0 +1,37 @@
+import { useQuery } from '@tanstack/react-query';
+import { Loader2, Workflow } from 'lucide-react';
+import { friendlyError } from '@/lib/friendlyError';
+import { readable } from '@/lib/agentFlow';
+import { agentsApi } from '@/services/api';
+import { FlowPicture } from './FlowPicture';
+
+/** The agents that run in a Dagster+ deployment, drawn from what their assets say about them. */
+export function DeployedAgents({ projectId, onShowOnMap }: { projectId: string; onShowOnMap: () => void }) {
+  const { data, isLoading, error, refetch } = useQuery({ queryKey: ['deployed-agents', projectId], queryFn: () => agentsApi.deployed(projectId), staleTime: 60_000 });
+  const agents = data?.agents ?? [];
+  return (
+    <div className="h-full overflow-y-auto bg-gray-50">
+      <div className="space-y-4 px-8 py-6">
+        <div>
+          <h2 className="text-lg font-semibold text-gray-900">Agents</h2>
+          <p className="mt-1 text-sm text-gray-500">The agents running in this Dagster+ deployment, and how each one works. To change one, open its project on this computer and publish it again.</p>
+        </div>
+        {isLoading && <p className="flex items-center gap-2 text-sm text-gray-500"><Loader2 className="h-4 w-4 animate-spin" /> Asking Dagster+…</p>}
+        {error && <p role="alert" className="text-sm text-red-700">{friendlyError((error as Error).message).summary} <button type="button" onClick={() => void refetch()} className="text-primary underline">Try again</button></p>}
+        {data && !agents.length && <p className="rounded-lg border border-gray-200 bg-white p-4 text-sm text-gray-600">There are no agents in this deployment yet. Build one in a project on this computer, then choose “Publish to Dagster+”.</p>}
+        <ul className="space-y-3">
+          {agents.map((a) => (
+            <li key={`${a.code_location}/${a.name}`} className="rounded-lg border border-gray-200 bg-white p-4">
+              <div className="mb-3 flex items-center gap-2">
+                <span className="min-w-0 flex-1 truncate text-sm font-medium text-gray-900">{readable(a.name)} <span className="font-normal text-gray-500">in {a.code_location}</span></span>
+                <button type="button" onClick={onShowOnMap} className="inline-flex items-center gap-1.5 rounded-md border border-gray-300 px-2.5 py-1 text-xs text-gray-700 hover:bg-gray-50"><Workflow className="h-3.5 w-3.5" /> Show on the map</button>
+              </div>
+              <FlowPicture attributes={{ asset_name_prefix: a.name, source: a.source ?? {}, steps: a.steps }} open={null} />
+              {!a.complete && <p className="mt-2 text-xs text-gray-500">Only the steps that save a result are shown. Upgrade its component library and publish it again to see every step, choice and tool.</p>}
+            </li>
+          ))}
+        </ul>
+      </div>
+    </div>
+  );
+}

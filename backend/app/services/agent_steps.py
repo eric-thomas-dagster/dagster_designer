@@ -83,3 +83,44 @@ def decide(project: Any, folder: Path, component: str, step_id: str, key: str, f
     (kept / f"{key}.json").write_text(json.dumps({
         **ready, "approved": approved, "approver": "Dagster Designer", "reason": reason, "fingerprint": fingerprint,
         "approved_at": datetime.now(timezone.utc).isoformat()}, indent=2), encoding="utf-8")
+
+
+def deployed_agents(nodes: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    """The agents behind the assets of a Dagster+ deployment. Library 0.10.297 and later describe the whole agent on its assets
+    (`agent_outline`); before that each asset only tells its own step and what that reads, so steps that save nothing are missing."""
+    found: dict[tuple[str, str], dict[str, Any]] = {}
+    for node in nodes:
+        name = next((t["value"] for t in node.get("tags") or [] if t.get("key") == "dagster-community/agentic-pipeline"), None)
+        if not name:
+            continue
+        says = {e.get("label"): e.get("text") or e.get("jsonString") for e in node.get("metadataEntries") or [] if e}
+        location = ((node.get("repository") or {}).get("location") or {}).get("name") or ""
+        name = says.get("pipeline") or name
+        agent = found.setdefault((location, name), {"name": name, "code_location": location, "assets": [], "steps": [], "complete": False})
+        agent["assets"].append("/".join((node.get("assetKey") or {}).get("path") or []))
+        try:
+            outline = json.loads(says.get("agent_outline") or "null")
+        except ValueError:
+            outline = None
+        if isinstance(outline, dict) and isinstance(outline.get("steps"), list):
+            agent.update(steps=outline["steps"], source=outline.get("source") or {}, complete=True)
+        elif not agent["complete"] and says.get("step"):
+            reads = [r for r in (says.get("reads") or "").split(",") if r]
+            agent["steps"].append({"id": says["step"], "op": says.get("op") or "", "sources": reads or ["source"]})
+    for agent in found.values():
+        if not agent["complete"]:
+            agent["steps"] = _in_order(agent["steps"])
+    return sorted(found.values(), key=lambda a: (a["name"], a["code_location"]))
+
+
+def _in_order(steps: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    """Each step after the ones it reads: the picture is drawn in that order. One that reads an unsaved step reads what went in."""
+    left = {s["id"]: s for s in steps}
+    for s in steps:
+        s["sources"] = [r if r in left else "source" for r in s["sources"]]
+    out: list[dict[str, Any]] = []
+    while left:
+        ready = [s for s in left.values() if not any(r in left for r in s["sources"])] or list(left.values())
+        for s in ready:
+            out.append(left.pop(s["id"]))
+    return out
