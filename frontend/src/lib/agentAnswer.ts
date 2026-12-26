@@ -16,13 +16,18 @@ export type AgentAnswer =
   | { kind: 'items'; items: HandledItem[] };
 
 const isRecord = (v: unknown): v is Record<string, unknown> => !!v && typeof v === 'object' && !Array.isArray(v);
+/** A record in a line: what it is, then the rest of it by name. */
+const inLine = (r: Record<string, unknown>): string =>
+  Object.entries(r).map(([k, v]) => [k, plain(v)]).filter(([, v]) => v).map(([k, v], i) => (i === 0 ? v : `${readable(k)}: ${v}`)).join(' · ');
 const plain = (v: unknown): string =>
-  v === null || v === undefined ? '' : Array.isArray(v) ? v.map(plain).join(', ') : typeof v === 'object' ? JSON.stringify(v) : typeof v === 'boolean' ? (v ? 'Yes' : 'No') : String(v);
+  v === null || v === undefined ? '' : Array.isArray(v) ? v.map(plain).join(v.some(isRecord) ? '; ' : ', ') : isRecord(v) ? inLine(v) : typeof v === 'boolean' ? (v ? 'Yes' : 'No') : String(v);
+/** A list of records has a line for each. */
+const lines = (v: unknown): string => (Array.isArray(v) && v.length > 0 && v.every(isRecord) ? v.map((r) => `• ${inLine(r)}`).join('\n') : plain(v));
 /** How the step got there, not what it says. */
 const WORKINGS = ['text', 'selected_specialist', 'router_reasoning', 'routing_source', 'extracted', 'is_error', 'error', 'tool_args_resolved', 'item'];
 
 function details(record: Record<string, unknown>): AgentAnswer {
-  return { kind: 'details', details: Object.entries(record).map(([name, value]) => ({ name: readable(name), value: plain(value) })) };
+  return { kind: 'details', details: Object.entries(record).map(([name, value]) => ({ name: readable(name), value: lines(value) })) };
 }
 
 function item(row: Record<string, unknown>): HandledItem {

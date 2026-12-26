@@ -15,6 +15,17 @@ describe('readAnswer', () => {
     });
   });
 
+  it('writes a list of records in words, a line for each', () => {
+    const a = readAnswer(JSON.stringify({ overall: 'Mostly fine', problems: [
+      { title: 'Zips break', products: ['Backpack'], review_count: 4, quotes: [{ review_id: '5170', quote: 'It came apart' }, { review_id: '5169', quote: 'It split' }] },
+      { title: 'Runs small', products: [], review_count: 1 },
+    ] }));
+    expect(a).toEqual({ kind: 'details', details: [
+      { name: 'Overall', value: 'Mostly fine' },
+      { name: 'Problems', value: '• Zips break · Products: Backpack · Review count: 4 · Quotes: 5170 · Quote: It came apart; 5169 · Quote: It split\n• Runs small · Review count: 1' },
+    ] });
+  });
+
   it('pairs each item with what was said about it and by whom', () => {
     const a = readAnswer(JSON.stringify([
       { item: 'Charged twice', selected_specialist: 'billing', router_reasoning: 'x', routing_source: 'y', text: 'We will check.' },
