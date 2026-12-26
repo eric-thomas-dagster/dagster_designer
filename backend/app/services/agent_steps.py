@@ -116,6 +116,38 @@ def deployed_agents(nodes: list[dict[str, Any]]) -> list[dict[str, Any]]:
     return sorted(found.values(), key=lambda a: (a["name"], a["code_location"]))
 
 
+def last_run(nodes: list[dict[str, Any]]) -> dict[str, Any] | None:
+    """What each step of a deployed agent did the last time it ran, in the same shape as a try. A step that last ran in an older run
+    is left out: it says nothing about this one."""
+    made = [m for n in nodes for m in (n.get("assetMaterializations") or [])[:1]]
+    if not made:
+        return None
+    newest = max(made, key=lambda m: float(m["timestamp"]))
+    steps: dict[str, dict[str, Any]] = {}
+    for m in made:
+        says = {e["label"]: next((e[k] for k in ("text", "mdStr", "jsonString", "intValue", "floatValue", "boolValue") if e.get(k) is not None), None)
+                for e in m.get("metadataEntries") or []}
+        step = next((k[:-len("__op")] for k in says if k.endswith("__op")), None)
+        if not step or m["runId"] != newest["runId"]:
+            continue
+        said = {k[len(step) + 2:]: v for k, v in says.items() if k.startswith(step + "__")}
+        if said.get("skipped"):
+            steps[step] = {"state": "skipped"}
+            continue
+        try:
+            calls = json.loads(said.get("tool_calls") or "[]")
+        except (TypeError, ValueError):
+            calls = []
+        text, took = str(said.get("text") or ""), said.get("latency_ms")
+        steps[step] = {
+            "state": "done", "text": text[:4000], "cut": len(text) > 4000, "cost": said.get("cost_usd"),
+            "seconds": round(took / 1000, 1) if isinstance(took, (int, float)) else None,
+            "tools": [str(c.get("tool") or c.get("name")) for c in (calls if isinstance(calls, list) else []) if isinstance(c, dict) and (c.get("tool") or c.get("name"))],
+            "picked": next((str(said[k]) for k in ("outcome", "selected_specialist", "label") if said.get(k)), None),
+        }
+    return {"at": float(newest["timestamp"]) / 1000, "run_id": newest["runId"], "steps": steps} if steps else None
+
+
 def _in_order(steps: list[dict[str, Any]]) -> list[dict[str, Any]]:
     """Each step after the ones it reads: the picture is drawn in that order. One that reads an unsaved step reads what went in."""
     left = {s["id"]: s for s in steps}

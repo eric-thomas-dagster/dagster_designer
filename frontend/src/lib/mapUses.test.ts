@@ -55,6 +55,15 @@ describe('what the steps on the map use', () => {
     expect(tight.y + tight.height).toBeLessThan(130);
     expect(tight.x + tight.width).toBeLessThan(210);
   });
+  it('shows what the resources of a live step use in turn, and names those that share the last tag', () => {
+    const live = { ...box('answer'), resources: ['docs_search', 'expert', 'github_search', 'slack_chat_tools'], reaches: { docs_search: ['docs_kb'], github_search: ['github_kb'] } };
+    const { uses: tags } = mapUses([], [live], true).lists[0];
+    expect(tags[0].label).toBe('docs_search › docs_kb');
+    expect(tags[tags.length - 1].label).toBe('3 more');
+    const narrow = mapUses([], [{ ...live, width: 90 }, { ...box('beside', 110), y: 60 }], true).lists[0].uses;
+    expect(narrow.map((t) => t.label)).toEqual(['4 resources']);
+    expect(tags[tags.length - 1].rest).toEqual(['expert', 'github_search › github_kb', 'slack_chat_tools']);
+  });
   it('has the map arranged with a knowledge base left of its agent, and room for lists', () => {
     const steps = ['docs_kb', 'help_answer', 'help_email'].map((id) => ({ id, assetKey: id }));
     const { edges, room } = usesForLayout([kb, flow], steps, false);

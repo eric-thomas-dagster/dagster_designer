@@ -1668,7 +1668,7 @@ function GraphEditorInner({ onNodeSelect, onPrimitiveClick, onAddDataSource, onV
     if (currentNodes.length === 0) return;
     const { edges: canUse, room } = usesForLayout(
       useProjectStore.getState().currentProject?.components ?? [],
-      currentNodes.map((n) => ({ id: n.id, assetKey: String(n.data?.asset_key || n.id), componentId: n.data?.component_id, resources: n.data?.resources, width: n.width ?? undefined })),
+      currentNodes.map((n) => ({ id: n.id, assetKey: String(n.data?.asset_key || n.id), componentId: n.data?.component_id, resources: n.data?.resources, reaches: n.data?.resource_reaches, width: n.width ?? undefined })),
       showConnectionsRef.current,
     );
     const pos = layoutLeftToRight(
@@ -3096,7 +3096,7 @@ function GraphEditorInner({ onNodeSelect, onPrimitiveClick, onAddDataSource, onV
   const editUse = (component?: ComponentInstance) => { if (component) onEditComponent?.(component); };
   const used = React.useMemo(() => {
     const boxes = baseDisplayNodes.filter((n) => !n.data?.isGroup).map((n) => ({
-      id: n.id, assetKey: String(n.data?.asset_key || n.id), componentId: n.data?.component_id, resources: n.data?.resources, x: n.position.x, y: n.position.y, width: n.width ?? 240, height: n.height ?? 160,
+      id: n.id, assetKey: String(n.data?.asset_key || n.id), componentId: n.data?.component_id, resources: n.data?.resources, reaches: n.data?.resource_reaches, x: n.position.x, y: n.position.y, width: n.width ?? 240, height: n.height ?? 160,
     }));
     return mapUses(currentProject?.components ?? [], boxes, showConnections);
   }, [baseDisplayNodes, currentProject?.components, showConnections]);
@@ -3153,7 +3153,7 @@ function GraphEditorInner({ onNodeSelect, onPrimitiveClick, onAddDataSource, onV
         style: !hoveredNodeId ? {} : hoveredNodeId === line.from || hoveredNodeId === line.to ? { strokeWidth: 3 } : { opacity: 0.15 },
       })),
       nodes: lists.map((list): Node => ({
-        id: list.id, type: 'mapUse', position: { x: list.x, y: list.y }, data: { ...list, pointed, onPoint: setHoveredUse, onPick: onEditComponent && !readOnlyMode ? setPickedUse : undefined }, ...drawnSizes[list.id], ...still,
+        id: list.id, type: 'mapUse', position: { x: list.x, y: list.y }, data: { ...list, pointed, onPoint: setHoveredUse, onPick: onEditComponent && !readOnlyMode ? setPickedUse : undefined, onRest: setPickedUse }, ...drawnSizes[list.id], ...still,
         style: { opacity: !bright || bright.has(list.on) ? 1 : 0.25 },
       })),
     };
@@ -3793,7 +3793,7 @@ function GraphEditorInner({ onNodeSelect, onPrimitiveClick, onAddDataSource, onV
       {pickedUse && currentProject && (
         <MapUseMenu picked={pickedUse} onClose={closeUse} canEdit={(name) => !!definedBy(currentProject.components, name)}
           onEdit={(name) => editUse(definedBy(currentProject.components, name))}
-          onChoose={() => {
+          onChoose={!onEditComponent || readOnlyMode ? undefined : () => {
             editUse(currentProject.components.find((c) => c.id === baseDisplayNodes.find((n) => n.id === pickedUse.on)?.data?.component_id));
             if (pickedUse.use.kind === 'connection') showPicker(pickedUse.use.names);
           }} />
