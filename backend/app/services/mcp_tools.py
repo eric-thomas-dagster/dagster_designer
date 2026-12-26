@@ -57,8 +57,8 @@ event, set its source to {"kind": "literal", "text": "{input}"} and give the eve
 results as asset_keys, with event_payload_target ["tag"].
    A time the user names ("7 in the morning") is their local time, never UTC: list_projects says which time zone that is.
    Something the user does or asks for every day or week (a report, a summary, a check of what came in) is worth splitting by date: \
-partition_type and partition_start on its steps, {partition_key} where the date goes, and the schedule with the same partition \
-settings. Then every day keeps its own result, run_project can fill in days gone by, and one bad day can be done again.
+partition_type, partition_start and partition_timezone (theirs) on its steps, {partition_key} where the date goes, and exactly the \
+same three on the schedule: a different time zone on one of them stops the project loading. Then every day keeps its own result, run_project can fill in days gone by, and one bad day can be done again.
    A schedule starts switched off. turn_schedule switches it on, only when the user asked for it to run by itself.
    If a change turns out wrong, undo_change puts the project back.
    A project that is live on Dagster+ is read with get_project (its code_locations) and list_runs, and changed with suggest_change: a pull \
@@ -432,6 +432,23 @@ def _assets(project) -> list[dict[str, Any]]:
     return out
 
 
+def _data_files(folder: Path) -> list[str]:
+    """What is in the project's data folder, with the columns of the first CSV in each part of it."""
+    out, seen = [], set()
+    files = sorted(f for f in (folder / "data").glob("**/*") if f.is_file() and f.name != "ingestion_events.jsonl" and not any(p.startswith(".") for p in f.relative_to(folder).parts))
+    for f in files[:60]:
+        line = f.relative_to(folder).as_posix()
+        if f.suffix.lower() == ".csv" and f.parent not in seen:
+            seen.add(f.parent)
+            try:
+                with f.open(encoding="utf-8-sig") as h:
+                    line += " (columns: " + h.readline(500).strip() + ")"
+            except (OSError, UnicodeError):
+                pass
+        out.append(line)
+    return out + ([f"and {len(files) - 60} more"] if len(files) > 60 else [])
+
+
 def describe(project) -> dict[str, Any]:
     out: dict[str, Any] = {
         "project": project.name,
@@ -444,6 +461,8 @@ def describe(project) -> dict[str, Any]:
         ],
         "assets": _assets(project),
     }
+    if files := _data_files(project_service._get_project_dir(project)):
+        out["files"] = files
     secrets = _secrets(project)
     if secrets:
         out["environment_variables"] = secrets
@@ -656,7 +675,7 @@ async def add_steps(project: str, steps: list[dict[str, Any]]) -> Any:
         if not r.get("ok") or r.get("valid") is False:
             why = r.get("validation_error") or r.get("error") or "unknown reason"
             raise ToolError("Nothing was added: with these steps the project stops loading, so they were taken out again. "
-                            "Fix this and call add_steps again:\n" + "\n".join([*not_found, *_empty_keys(target, steps), _tail(why)]))
+                            "Fix this and call add_steps again:\n" + "\n".join([*not_found, *_empty_keys(target, steps), _why_not(why)]))
         now = project_service.get_project(target.id) or target
         added = {x["instance_name"] for x in r["results"] if x.get("ok")}
         warnings = [*(r.get("warnings") or []), *not_found]
@@ -798,6 +817,13 @@ async def check_project(project: str) -> Any:
 
 
 # --- Running and looking --------------------------------------------------------------------------------------------------
+
+def _why_not(text: Any) -> str:
+    """The messages of an error first, the one that started it on top; then the end of the whole text."""
+    text = str(text or "").strip()
+    said = list(dict.fromkeys(m.strip()[:600] for m in re.findall(r"^[\w.]*(?:Error|Exception)\w*: .+$", text, re.M)))
+    return _tail("\n".join(said) + "\n\n" + _tail(text, 1500)) if said else _tail(text)
+
 
 def _tail(text: Any, limit: int = _MAX_ERROR_CHARS) -> str:
     text = str(text or "").strip()

@@ -386,6 +386,21 @@ def test_a_components_example_is_shown(monkeypatch):
     assert asyncio.run(mcp_tools._example("u")) == "type: x"
 
 
+def test_the_reason_a_project_stops_loading_comes_first():
+    trace = "\n".join(f'  File "x{i}.py", line {i}' for i in range(900))
+    said = mcp_tools._why_not(f"{trace}\ndagster.CheckError: Selected assets must have the same partitions definitions\n\nThe above\n{trace}\nInvalidError: Failed to resolve job")
+    assert said.splitlines()[:2] == ["dagster.CheckError: Selected assets must have the same partitions definitions", "InvalidError: Failed to resolve job"]
+    assert len(said) < 3000 and mcp_tools._why_not("no names here") == "no names here"
+
+
+def test_the_files_in_the_data_folder_are_listed(tmp_path):
+    (tmp_path / "data" / "reviews").mkdir(parents=True)
+    for day in ("2026-01-01", "2026-01-02"):
+        (tmp_path / "data" / "reviews" / f"{day}.csv").write_text("stars,review\n5,Fine\n", encoding="utf-8")
+    assert mcp_tools._data_files(tmp_path) == ["data/reviews/2026-01-01.csv (columns: stars,review)", "data/reviews/2026-01-02.csv"]
+    assert mcp_tools._data_files(tmp_path / "none") == []
+
+
 def test_claude_is_told_where_the_project_is(connected, monkeypatch, tmp_path):
     monkeypatch.setattr(mcp_tools.project_service, "_get_project_dir", lambda p: tmp_path / p.id)
     here = mcp_tools.project_service.get_project("here")
