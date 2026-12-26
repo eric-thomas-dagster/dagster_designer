@@ -5,9 +5,9 @@ import {
   type Edge, type EdgeProps, type Node, type NodeChange, type NodeProps,
 } from 'reactflow';
 import 'reactflow/dist/style.css';
-import { AlertCircle, Database, LayoutGrid, Loader2, LogIn, MessageSquare, Play, Plus, Repeat, Trash2, Undo2, Wrench, X, Zap } from 'lucide-react';
+import { AlertCircle, Database, LayoutGrid, Loader2, LogIn, MessageSquare, Play, Plug, Plus, Repeat, Trash2, Undo2, Wrench, X, Zap } from 'lucide-react';
 import { useProjectStore } from '@/hooks/useProject';
-import { addSpecialist, canUseTools, giveSpecialist, giveTool, insertStep, isSaved, joinSteps, partSteps, saveResult, takeTool, toolsOn, topToBottom, drawnLast, type StepTool } from '@/lib/agentCanvas';
+import { addSpecialist, canUseTools, giveSpecialist, giveTool, insertStep, isSaved, joinSteps, partSteps, saveResult, takeTool, topToBottom, usesOn, drawnLast, type StepTool } from '@/lib/agentCanvas';
 import { branchesOf, branchName, flowProblem, INPUT, linesOf, mainLines, readable, readsFrom, removeFlowStep, settleBranches, stepAdvice, loopOf, STEP_KINDS, stepLabel, stepsOf, type Step } from '@/lib/agentFlow';
 import { lookupsIn, prefixOf, RUNS } from '@/lib/agentLookups';
 import { EVENTS, eventOf, fromTeams } from '@/lib/agentTriggers';
@@ -43,6 +43,8 @@ const outlet = (branch: string) => `only:${branch}`;
 const DROP = 22;
 const GAP = 4;
 const VIOLET = '#7c3aed';
+/** Connections, as on the map. */
+const TEAL = '#0d9488';
 
 const INPUT_WORDS: Record<string, (s: Settings) => string> = {
   asked: () => 'Typed in when it’s run',
@@ -104,7 +106,7 @@ export function AgentDrawing({ attributes: saved, picked, onPick, tried }: { att
     const attributes = openSlack(components ?? [], saved);
     const steps = stepsOf(attributes);
     const posted: string | undefined = attributes.slack_reply?.step;
-    const tools = new Map(steps.map((s) => [s.id, toolsOn(components ?? [], s)]));
+    const tools = new Map(steps.map((s) => [s.id, usesOn(components ?? [], attributes, s)]));
     const all = linesIn(steps, posted);
     const main = mainLines(all);
     const spots = tidySpots(steps, tools, posted, true, main);
@@ -213,7 +215,7 @@ function Canvas({ attributes, onChange, onClose, action, trying }: { trying: Try
   };
 
   // ── Where everything is ──
-  const tools = useMemo(() => new Map(stepsOf(attributes).map((s) => [s.id, toolsOn(components, s)])), [attributes, components]);
+  const tools = useMemo(() => new Map(stepsOf(attributes).map((s) => [s.id, usesOn(components, attributes, s)])), [attributes, components]);
   const posted: string | undefined = attributes.slack_reply ? attributes.slack_reply.step : undefined;
   const boxes = [INPUT, ...steps.map((s) => s.id), ...(posted !== undefined ? [REPLY] : [])];
   const lines = linesIn(steps, posted);
@@ -605,13 +607,13 @@ function StepBox({ id, data }: NodeProps<StepData>) {
       <svg width={W} height={DROP} className="pointer-events-none absolute left-0 overflow-visible" style={{ top: height - 1 }} aria-hidden>
         {row.map(({ t, x: at, width }) => {
           const to = at + width / 2;
-          return <path key={t.name} d={`M${W / 2},0 C${W / 2},${DROP * 0.7} ${to},${DROP * 0.3} ${to},${DROP}`} fill="none" stroke={VIOLET} strokeWidth={1.75} strokeDasharray="1 5" strokeLinecap="round" />;
+          return <path key={t.name} d={`M${W / 2},0 C${W / 2},${DROP * 0.7} ${to},${DROP * 0.3} ${to},${DROP}`} fill="none" stroke={t.connection ? TEAL : VIOLET} strokeWidth={t.connection ? 1.25 : 1.75} strokeDasharray={t.connection ? undefined : '1 5'} strokeLinecap="round" />;
         })}
       </svg>
       {row.map(({ t, x: at, width }) => (
-        <span key={t.name} title={`${readable(step.id)} can use ${t.name}`} style={{ left: at, top: height - 1 + DROP, width, height: TAG }}
-          className="absolute flex items-center justify-center gap-1 rounded-full border border-violet-400 bg-violet-50 px-2 text-[11px] text-violet-800">
-          <Wrench className="h-3 w-3 flex-shrink-0" aria-hidden /><span className="truncate">{t.name}</span>
+        <span key={t.name} title={`${readable(step.id)} ${t.connection ? 'connects with' : 'can use'} ${t.name}`} style={{ left: at, top: height - 1 + DROP, width, height: TAG }}
+          className={`absolute flex items-center justify-center gap-1 rounded-full border px-2 text-[11px] ${t.connection ? 'border-teal-400 bg-teal-50 text-teal-800' : 'border-violet-400 bg-violet-50 text-violet-800'}`}>
+          {t.connection ? <Plug className="h-3 w-3 flex-shrink-0" aria-hidden /> : <Wrench className="h-3 w-3 flex-shrink-0" aria-hidden />}<span className="truncate">{t.name}</span>
           {t.tool && !data.looking && <button type="button" aria-label={`Stop ${readable(step.id)} using ${t.name}`} onClick={(e) => { e.stopPropagation(); data.onTake(t); }} className="nodrag flex-shrink-0 text-violet-400 hover:text-violet-900"><X className="h-3 w-3" /></button>}
         </span>
       ))}

@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { layoutLeftToRight } from './graphLayout';
-import { drawnLast, giveSpecialist, giveTool, inOrder, insertStep, isSaved, joinSteps, partSteps, saveResult, takeTool, toolsOn, topToBottom } from './agentCanvas';
+import { drawnLast, giveSpecialist, giveTool, inOrder, insertStep, isSaved, joinSteps, partSteps, saveResult, takeTool, toolsOn, topToBottom, usesOn } from './agentCanvas';
 import { branchFor, changeFlowStep, flowProblem, INPUT, linesOf, readsFrom, removeFlowStep, renameFlowStep, settleBranches, stepAdvice, stepsOf } from './agentFlow';
 import { AGENT_STARTERS, EMPTY_AGENT } from './agentStarters';
 
@@ -68,6 +68,21 @@ describe('an agent on its canvas', () => {
     expect(toolsOn([], step)).toEqual([{ name: 'github', tool: 'github' }]);
     expect(toolsOn([], stepsOf(takeTool(given, 'answer', 'github'))[0])).toEqual([]);
     expect(toolsOn([], { id: 'r', op: 'route', specialists: [{ mcp_servers: [{ server_resource_key: 'github' }] }] })).toEqual([{ name: 'github' }]);
+  });
+
+  it('says what each step signs in with, next to its tools', () => {
+    const at = (component_type: string, attributes: Settings) => ({ id: attributes.resource_key, component_type, attributes }) as any;
+    const project = [at('x.LiteLLMResourceComponent', { resource_key: 'company_ai' }), at('x.SnowflakeResourceComponent', { resource_key: 'warehouse' }),
+      at('x.MCPServerResourceComponent', { resource_key: 'github', login_resource_key: 'warehouse' })];
+    const a = { llm_resource_key: 'company_ai' };
+    const uses = (s: Settings) => usesOn(project, a, { id: 's', ...s } as any).map((u) => (u.connection ? `connection ${u.name}` : u.name));
+    expect(uses({ op: 'llm_call', model: 'm' })).toEqual(['connection company_ai']);
+    expect(uses({ op: 'llm_call', model: 'm', api_key_env_var: 'MY_KEY' })).toEqual([]);
+    expect(uses({ op: 'filter' })).toEqual([]);
+    expect(uses({ op: 'route', specialists: [{ name: 'a', model: 'm' }] })).toEqual(['connection company_ai']);
+    expect(uses({ op: 'component', attributes: { warehouse_resource_key: 'warehouse' } })).toEqual(['connection warehouse']);
+    expect(uses({ op: 'tool_use_loop', model: 'm', mcp_servers: [{ server_resource_key: 'github' }] })).toEqual(['github › warehouse', 'connection company_ai']);
+    expect(usesOn(project, {}, { id: 's', op: 'llm_call', model: 'm' } as any)).toEqual([]);
   });
 });
 
