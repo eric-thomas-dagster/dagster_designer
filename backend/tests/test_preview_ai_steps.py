@@ -46,6 +46,20 @@ def test_the_newest_partition_is_shown(tmp_path, monkeypatch):
     assert pa.saved_result(Key("ops", "note")) == "2026-01-02"
 
 
+def test_one_day_of_a_step_split_by_date(tmp_path, monkeypatch):
+    """Running it for no date gives nothing, so what it saved is shown."""
+    monkeypatch.setenv("DESIGNER_SAVED_RESULTS", str(tmp_path))
+    rows, plain = Key("rows"), _step(Key("rows"), "pandas")
+    plain.partitions_def = "daily"
+    assert not pa.has_saved_partitions(plain, rows)
+    (tmp_path / "rows").mkdir()
+    (tmp_path / "rows" / "2026-01-01").write_bytes(pickle.dumps("the first"))
+    assert pa.execute_asset_dependencies(SimpleNamespace(assets=[plain]), "rows", {}) == {"rows": "the first"}
+    monkeypatch.setenv("DESIGNER_PREVIEW_PARTITION", "2026-01-02")
+    with pytest.raises(pa.NeedsRun, match="nothing saved for 2026-01-02"):
+        pa.saved_result(rows)
+
+
 def test_answers_become_rows():
     assert pa.as_table({"text": "Hello", "cost_usd": 1}, 5)["data"] == [{"answer": "Hello"}]
     many = pa.as_table({"text": '[{"a": 1}, {"a": 2, "b": 3}]'}, 1)
