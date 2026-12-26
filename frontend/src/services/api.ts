@@ -3677,19 +3677,21 @@ export const draftsApi = {
     location_name?: string;
     has_token?: boolean;
     suggested_repo?: string | null;
+    /** Why the repository or its folder couldn't be found by itself. */
+    why_not?: string | null;
   }> => {
     const r = await api.get(`/projects/${projectId}/drafts/${draftId}/promote-info`);
     return r.data as any;
   },
+  /** How a draft's pull request is doing, up to its branch deployment. */
+  progress: async (projectId: string, draftId: string): Promise<DraftProgress> =>
+    (await api.get(`/projects/${projectId}/drafts/${draftId}/progress`)).data,
   promote: async (projectId: string, draftId: string): Promise<{
     pr_url: string;
     branch: string;
     files_written: string[];
     owner_repo: string;
     base_branch: string;
-    /** Predicted BD name Dagster+ CI will create off the PR branch —
-     *  matches `branch` under the default 1:1 branch→BD convention. */
-    expected_bd_name?: string;
     /** Result of the post-promote `deleteAppManagedComponent` call.
      *  `{cleared: true, deployment}` on success, `{cleared: false, reason, deployment}`
      *  on failure, `null` if the draft had no active preview state. */
@@ -3712,11 +3714,6 @@ export const draftsApi = {
       matches?: Array<{ service: string; matched_by: string }>;
       missing?: Array<{ service: string; reason: string }>;
     } | null;
-    /** Repo-relative paths for files the community_component_installer
-     *  bootstrap added or updated on this PR. Empty when the promoted
-     *  component wasn't recognized as a community-catalog entry (nothing
-     *  to bootstrap). */
-    installer_files?: string[];
   }> => {
     const r = await api.post(`/projects/${projectId}/drafts/${draftId}/promote`, null, {
       timeout: 120_000,   // clone + push can take a bit on cold cache
@@ -3731,11 +3728,19 @@ export const draftsApi = {
 // sandbox sentinel `__sandbox__`.
 export const SANDBOX_LOCATION_NAME = '__sandbox__';
 
+export interface DraftProgress {
+  state: 'waiting' | 'building' | 'ready' | 'failed' | 'merged' | 'closed';
+  open?: string;
+  reason?: string;
+  details?: string;
+}
+
 export interface AuthoredLocation {
   name: string;
   source: 'dagster_plus' | 'sandbox';
   deployment?: string | null;      // which Dagster+ deployment (long-lived or branch); null for sandbox
   authoring_supported?: boolean;   // false for cloud locs with no isAppManaged types
+  repository?: string | null;      // owner/name on GitHub: changes go there as a pull request
   error?: string;
 }
 
@@ -4025,12 +4030,9 @@ export const authoredApi = {
   // Probe every deployment for authoring support (any loc with isAppManaged=true).
   // Slow first call (fans out 100+ GraphQL requests, concurrency-limited server-side),
   // subsequent calls hit the 60s cache. Returns { deploymentName -> bool }.
-  deploymentSupport: async (projectId: string): Promise<{ support: Record<string, boolean> }> => {
-    const r = await api.get(`/projects/${projectId}/authored/deployment-support`, {
-      timeout: 60_000,
-    });
-    return r.data as { support: Record<string, boolean> };
-  },
+  /** A library component's type and form, straight from the library (nothing installed). */
+  libraryType: async (projectId: string, componentId: string): Promise<{ type: string; schema: any }> =>
+    (await api.get(`/projects/${projectId}/authored/library-type/${encodeURIComponent(componentId)}`)).data,
   locations: async (projectId: string, deployment?: string): Promise<{ locations: AuthoredLocation[] }> => {
     const params = deployment ? { deployment } : {};
     const r = await api.get(`/projects/${projectId}/authored/locations`, { params });

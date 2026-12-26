@@ -19,7 +19,7 @@ from datetime import datetime
 from pathlib import Path
 from typing import Any, Awaitable, Iterable
 
-from . import automations, connections, disk_sync, project_history, project_watcher, sample_data, test_run
+from . import automations, connections, disk_sync, plus_live, project_history, project_watcher, sample_data, test_run
 from .local_time import time_zone
 from .mcp_protocol import McpServer, Tool, ToolError
 from .project_service import project_service
@@ -58,6 +58,8 @@ results as asset_keys, with event_payload_target ["tag"].
    A time the user names ("7 in the morning") is their local time, never UTC: list_projects says which time zone that is.
    A schedule starts switched off. turn_schedule switches it on, only when the user asked for it to run by itself.
    If a change turns out wrong, undo_change puts the project back.
+   A project that is live on Dagster+ is read with get_project (its code_locations) and list_runs, and changed with suggest_change: a pull \
+request, tried out as a branch deployment, which check_change waits for. The live one only changes when the user merges it.
 6. Report in plain words: what was built, what you ran and what came out, the defaults you picked, and what the user still \
 has to fill in. Most users aren't data engineers.
 
@@ -143,8 +145,8 @@ async def check_job(job_id: str) -> Any:
 
 # --- Finding things -------------------------------------------------------------------------------------------------------
 
-def _project(ref: str):
-    """A project by id or name."""
+def _project(ref: str, live: bool | None = False):
+    """A project by id or name. live: False for one on this computer, True for a view of Dagster+, None for either."""
     rows = project_service.list_projects_summary()
     hits = [r for r in rows if _get(r, "id") == ref] or [r for r in rows if (_get(r, "name") or "").lower() == ref.strip().lower()]
     if not hits:
@@ -152,8 +154,12 @@ def _project(ref: str):
         raise ToolError(f"There is no project called '{ref}'. Projects: {names or 'none yet, use create_project'}.")
     if len(hits) > 1:
         raise ToolError(f"{len(hits)} projects are called '{ref}'. Use the id: {', '.join(_get(r, 'id') for r in hits)}.")
-    if _get(hits[0], "is_dagster_plus"):
-        raise ToolError(f"'{_get(hits[0], 'name')}' is a live view of a Dagster+ deployment, so its steps can't be changed here.")
+    on_plus, name = bool(_get(hits[0], "is_dagster_plus")), _get(hits[0], "name")
+    if on_plus and live is False:
+        raise ToolError(f"'{name}' is live on Dagster+, so this tool can't be used on it. Look at it with get_project and list_runs, change its steps "
+                        "with suggest_change.")
+    if live and not on_plus:
+        raise ToolError(f"'{name}' is on this computer, not on Dagster+. Change it with add_steps, update_step and remove_step.")
     project = project_service.get_project(_get(hits[0], "id"))
     if project is None:
         raise ToolError(f"The project '{ref}' couldn't be opened.")
@@ -329,7 +335,7 @@ async def list_projects() -> Any:
         {k: v for k, v in {
             "name": _get(r, "name"), "id": _get(r, "id"), "description": _get(r, "description"),
             "last_changed": str(_get(r, "updated_at") or "")[:16],
-            "note": "Live view of Dagster+: can't be changed here" if _get(r, "is_dagster_plus") else None,
+            "note": "Live on Dagster+. Change it with suggest_change" if _get(r, "is_dagster_plus") else None,
         }.items() if v}
         for r in rows
     ]}
@@ -441,8 +447,9 @@ def describe(project) -> dict[str, Any]:
     return out
 
 
-async def get_project(project: str) -> Any:
-    return describe(_project(project))
+async def get_project(project: str, code_location: str | None = None) -> Any:
+    target = _project(project, live=None)
+    return await plus_live.describe(target, code_location) if target.is_dagster_plus else describe(target)
 
 
 # --- Changing steps -------------------------------------------------------------------------------------------------------
@@ -1046,7 +1053,7 @@ async def _last_failure(project_id: str) -> list[dict[str, Any]] | None:
 
 async def list_runs(project: str, run_id: str | None = None) -> Any:
     from ..api import runs as api
-    target = _project(project)
+    target = _project(project, live=None)
     if run_id is None:
         r = await api.query_runs(target.id, api.RunsQueryParams(limit=10))
         return {"runs": [
@@ -1068,7 +1075,9 @@ def _when(seconds: float | None) -> str | None:
 
 async def preview_data(project: str, asset: str, rows: int = 10) -> Any:
     from ..api.assets import preview_asset_data
-    target = _project(project)
+    target = _project(project, live=None)
+    if target.is_dagster_plus:
+        return await plus_live.result(target, asset, rows)
     known = {a["asset"]: a for a in _assets(target)}
     if asset not in known:
         asset = next((k for k, a in known.items() if a.get("step") == asset), asset)
@@ -1418,6 +1427,16 @@ async def deploy_to_dagster_plus(project: str, deployment: str = "prod", code_lo
     return await _wait(_start("Deploying to Dagster+", target.id, work() if can_deploy_from_here() else through_github()))
 
 
+async def suggest_change(project: str, code_location: str, add: list[dict[str, Any]] | None = None, update: list[dict[str, Any]] | None = None,
+                         remove: list[str] | None = None, why: str = "", pull_request: int | None = None) -> Any:
+    return await plus_live.suggest(_project(project, live=True), code_location, add or [], update or [], remove or [], why, pull_request)
+
+
+async def check_change(project: str, code_location: str, pull_request: int) -> Any:
+    target = _project(project, live=True)
+    return await _wait(_start(f"Building the branch deployment of pull request {pull_request}", target.id, plus_live.check(target, code_location, pull_request)))
+
+
 # --- The list -------------------------------------------------------------------------------------------------------------
 
 _PROJECT = {"type": "string", "description": "The project's name or id"}
@@ -1429,7 +1448,8 @@ TOOLS = [
          {"name": {"type": "string", "description": "What to call it, in plain words"},
           "description": {"type": "string", "description": "One line about what it is for"}}, ("name",)),
     Tool("get_project", "Look at a project", "Its steps with their settings, the assets they make, what reads what, and which environment variables "
-         "are still empty.", get_project, {"project": _PROJECT}, ("project",), read_only=True),
+         "are still empty. For a project that is live on Dagster+: its code locations, or one of them in full.", get_project,
+         {"project": _PROJECT, "code_location": {"type": "string", "description": "Only for a project that is live on Dagster+"}}, ("project",), read_only=True),
     Tool("find_components", "Find components", "Search the library of ready-made steps: read files, databases and apps; clean, join and total "
          "data; use AI models; check data; save it; send messages; run on a schedule.", find_components,
          {"query": {"type": "string", "description": "What the step should do, for example 'read csv file', 'salesforce', 'remove duplicates'"},
@@ -1489,7 +1509,7 @@ TOOLS = [
          "and does the real thing, so only when the user asked for that.", turn_schedule,
          {"project": _PROJECT, "name": {"type": "string", "description": "From list_schedules"}, "on": {"type": "boolean"}},
          ("project", "name", "on"), destructive=True),
-    Tool("preview_data", "Preview data", "The columns, row count and first rows of an asset.", preview_data,
+    Tool("preview_data", "Preview data", "The columns, row count and first rows of an asset. For one that is live on Dagster+: what its last run there left, such as an agent step's answer and why.", preview_data,
          {"project": _PROJECT, "asset": {"type": "string", "description": "The asset's name"},
           "rows": {"type": "integer", "description": "How many rows to show (default 10, at most 100)"}}, ("project", "asset"), read_only=True),
     Tool("list_connections", "List connections", "The accounts and databases this project is connected to, which steps use each, which keys are "
@@ -1546,6 +1566,22 @@ TOOLS = [
           "replace": {"type": "boolean", "description": "Update a code location of that name"},
           "send_keys": {"type": "boolean", "description": "Also put the project's keys and passwords in Dagster+. You never see them. Only if the user said so"}},
          ("project",), destructive=True, open_world=True),
+    Tool("suggest_change", "Change what is live on Dagster+", "Add, change or remove steps of a code location in a project that is live on Dagster+. "
+         "Opens a pull request on its GitHub repository; the live one stays as it is until the user merges that. Then call check_change. To fix a "
+         "change that failed, call this again with its pull_request number.", suggest_change,
+         {"project": _PROJECT, "code_location": {"type": "string", "description": "Which one, as get_project shows it"},
+          "add": {"type": "array", "description": "New steps, as in add_steps", "items": {"type": "object", "properties": {
+              "component_id": {"type": "string"}, "name": {"type": "string"}, "settings": {"type": "object"}}, "required": ["component_id", "settings"]}},
+          "update": {"type": "array", "description": "Steps to change. Only the settings given change", "items": {"type": "object", "properties": {
+              "step": {"type": "string"}, "settings": {"type": "object"}}, "required": ["step", "settings"]}},
+          "remove": {"type": "array", "items": {"type": "string"}, "description": "Steps to take out"},
+          "why": {"type": "string", "description": "What this is for, in a sentence or two, for whoever reviews it"},
+          "pull_request": {"type": "integer", "description": "Add to this open pull request instead of starting one"}},
+         ("project", "code_location"), open_world=True),
+    Tool("check_change", "Check a suggested change", "Wait for a pull request's branch deployment (a full copy of the code location with the change in "
+         "it, to try on Dagster+): whether it runs, what is wrong if not, and where to open it. Takes 5 to 10 minutes.", check_change,
+         {"project": _PROJECT, "code_location": {"type": "string"}, "pull_request": {"type": "integer"}},
+         ("project", "code_location", "pull_request"), read_only=True, open_world=True),
     Tool("check_job", "Wait for a job", "Wait for something that was still working, and get its result.", check_job,
          {"job_id": {"type": "string"}}, ("job_id",), read_only=True),
 ]

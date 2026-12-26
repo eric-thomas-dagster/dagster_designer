@@ -12,7 +12,8 @@ from ..services import dagster_plus_preview_service
 from ..services import drafts_service
 from ..services import preview_git_service
 from ..services import preview_runtime_service
-from ..services import promotion_config
+from ..services import plus_change
+from ..services.dagster_plus_client import DagsterPlusError
 from ..services.project_service import project_service
 
 
@@ -64,15 +65,10 @@ async def prepare(project_id: str, body: PreparePreviewBody):
     M6.2's sandbox launcher can boot `dagster dev` on it next."""
     project = _require_dagster_plus(project_id)
 
-    mapping = promotion_config.find_mapping(project.dagster_plus_org or "", body.location_name)
-    if mapping is None:
-        raise HTTPException(
-            status_code=400,
-            detail=(
-                f"No repo mapping for ({project.dagster_plus_org}, {body.location_name}). "
-                "Configure it in the Drafts drawer settings."
-            ),
-        )
+    try:
+        mapping = await plus_change.home_of(project, body.location_name, body.deployment_name)
+    except (plus_change.ChangeError, DagsterPlusError) as e:
+        raise HTTPException(status_code=400, detail=str(e))
 
     # Filter to drafts targeting THIS deployment+location. Other drafts
     # exist but aren't relevant to this preview.
@@ -110,9 +106,10 @@ async def teardown(project_id: str, deployment_name: str, location: str):
     """Remove the worktree for a preview session. Frees disk and
     forces a clean slate on the next `prepare`."""
     project = _require_dagster_plus(project_id)
-    mapping = promotion_config.find_mapping(project.dagster_plus_org or "", location)
-    if mapping is None:
-        raise HTTPException(status_code=400, detail="No repo mapping configured.")
+    try:
+        mapping = await plus_change.home_of(project, location, deployment_name)
+    except (plus_change.ChangeError, DagsterPlusError) as e:
+        raise HTTPException(status_code=400, detail=str(e))
     # Also stop any running preview subprocess for this session.
     preview_runtime_service.stop_preview(project_id, deployment_name)
     preview_git_service.remove_worktree(

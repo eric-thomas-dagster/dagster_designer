@@ -1,10 +1,12 @@
 import { useEffect, useState } from 'react';
 import * as Dialog from '@radix-ui/react-dialog';
+import { useQuery } from '@tanstack/react-query';
 import { X, FileEdit, Trash2, Loader2, Layers, ExternalLink, GitPullRequest, Settings, Play, Cloud, RefreshCw, Radio, Square } from 'lucide-react';
 import { draftsApi, previewApi, promotionApi, SANDBOX_LOCATION_NAME, type Draft } from '@/services/api';
 import { notify } from './Notifications';
 import { PromotionSettingsModal } from './PromotionSettingsModal';
 import { PromoteTargetDialog } from './PromoteTargetDialog';
+import { plainName } from '@/lib/componentGroups';
 import { usePreviews } from '@/hooks/usePreviews';
 import { useRemotePreviews } from '@/hooks/useRemotePreviews';
 
@@ -24,6 +26,28 @@ interface DraftsPanelProps {
   /** Fired when the drawer mutates the drafts list (delete, promote).
    *  Lets the App header bump its badge count without polling. */
   onDraftsChanged?: () => void;
+}
+
+/** Whether the pull request's own copy on Dagster+ is ready to try. Asks again while it is being built. */
+function BranchCopy({ projectId, draftId, pullRequest }: { projectId: string; draftId: string; pullRequest: string }) {
+  const { data, error } = useQuery({
+    queryKey: ['draft-progress', projectId, draftId, pullRequest],
+    queryFn: () => draftsApi.progress(projectId, draftId),
+    refetchInterval: (q) => (['waiting', 'building'].includes(q.state.data?.state ?? '') ? 15_000 : false),
+  });
+  if (error) return <p className="mt-2 text-xs text-gray-500">Could not ask Dagster+ how this is going: {(error as Error).message}</p>;
+  if (!data || data.state === 'merged' || data.state === 'closed') return null;
+  const link = 'underline text-primary';
+  if (data.state === 'ready') return <p className="mt-2 text-xs text-emerald-800">It runs. <a className={link} href={data.open} target="_blank" rel="noreferrer">Try it on Dagster+</a>, then merge the pull request to make it live.</p>;
+  if (data.state === 'failed') {
+    return (
+      <div className="mt-2 text-xs text-red-700">
+        <p>It doesn't run yet, so don't merge it. {data.details && <a className={link} href={data.details} target="_blank" rel="noreferrer">See what happened</a>}</p>
+        {data.reason && <p className="mt-1 max-h-24 overflow-auto whitespace-pre-wrap break-words text-gray-700">{data.reason}</p>}
+      </div>
+    );
+  }
+  return <p className="mt-2 flex items-center gap-1.5 text-xs text-gray-600"><Loader2 className="h-3 w-3 animate-spin" /> {data.state === 'waiting' ? 'Waiting for GitHub to start…' : 'Building a copy on Dagster+ to try it in…'}</p>;
 }
 
 export function DraftsPanel({ open, onOpenChange, projectId, refreshKey, onDraftsChanged }: DraftsPanelProps) {
@@ -119,11 +143,7 @@ export function DraftsPanel({ open, onOpenChange, projectId, refreshKey, onDraft
       setDrafts((d) => d.map((x) => (
         x.id === draftId ? { ...x, status: 'promoted', promoted_pr_url: r.pr_url } : x
       )));
-      // Show a compound message: PR link + expected BD + state cleanup status.
-      const bits = [`PR opened at ${r.pr_url}`];
-      if (r.expected_bd_name) {
-        bits.push(`Dagster+ will create branch deployment "${r.expected_bd_name}" once the PR is pushed — that's where your merged component will run.`);
-      }
+      const bits = ['Pull request opened. Dagster+ is building a copy to try your change in, often in 5 to 10 minutes the first time.'];
       if (r.cleared_state?.cleared) {
         bits.push(`Preview state cleared from ${r.cleared_state.deployment} — the PR branch is now the single source of truth.`);
       } else if (r.cleared_state && !r.cleared_state.cleared) {
@@ -142,15 +162,6 @@ export function DraftsPanel({ open, onOpenChange, projectId, refreshKey, onDraft
           `The PR will still open, but the location may fail to load until the required resource(s) are configured on the deployment.`,
         );
       }
-      // Community-component installer bootstrap. Only visible when the
-      // promoted component was in the catalog and we added/updated the
-      // installer's defs.yaml. Signals to the user that CI on the PR
-      // will download the component's source at refresh-state time.
-      if ((r.installer_files?.length ?? 0) > 0) {
-        bits.push(
-          `Component library installer updated (${r.installer_files!.length} file). On merge + refresh-state, the deployment will download the component's source automatically.`,
-        );
-      }
       notify.success(bits.join(' · '));
       window.open(r.pr_url, '_blank');
       // Kick a live-state refresh so the button flips to "Open PR" (or
@@ -163,10 +174,10 @@ export function DraftsPanel({ open, onOpenChange, projectId, refreshKey, onDraft
       // a missing GitHub token — cheaper than making the user hunt for
       // the gear icon.
       if (/GitHub token/i.test(detail) || /no token/i.test(detail)) {
-        notify.error('Promote needs a GitHub PAT to open the PR. Opening GitHub integration…');
+        notify.error('Opening a pull request needs a GitHub token. Add it here first.');
         setSettingsOpen(true);
       } else {
-        notify.error(`Promote failed: ${detail}`);
+        notify.error(`Could not open the pull request: ${detail}`);
       }
     } finally {
       setPromotingId(null);
@@ -329,7 +340,7 @@ export function DraftsPanel({ open, onOpenChange, projectId, refreshKey, onDraft
             </div>
           </div>
           <Dialog.Description className="px-5 py-2 text-xs text-gray-500 border-b border-gray-100">
-            Component instances authored in Designer, pending PR promotion. Nothing here has hit the target code location.
+            What you have added but isn't live yet. Each one goes live when its pull request is merged.
           </Dialog.Description>
           {remotePreviews.length > 0 && (
             <div className="px-4 py-2 border-b border-gray-100 bg-sky-50/60">
@@ -386,29 +397,30 @@ export function DraftsPanel({ open, onOpenChange, projectId, refreshKey, onDraft
             ) : drafts.length === 0 ? (
               <div className="p-6 text-sm text-gray-500">
                 <FileEdit className="w-6 h-6 mb-2 opacity-40" />
-                No drafts yet. Use <span className="font-medium">+ Add component</span> in the header to author one.
+                Nothing waiting. Use <span className="font-medium">+ Add</span> at the top to add something.
               </div>
             ) : (
               <ul className="divide-y divide-gray-100">
                 {drafts.map((d) => {
                   const expanded = expandedId === d.id;
+                  // Dagster+ can only preview a location's own editable components. A library one is tried on its pull request.
+                  const fromLibrary = d.component_type.startsWith('dagster_community_components.');
+                  const kind = plainName(d.component_type);
+                  const title = /^\s*(?:asset_name|asset_key|name):\s*["']?([^"'\n]+)/m.exec(d.attributes)?.[1].trim() || kind;
                   const locLabel = d.location_name === SANDBOX_LOCATION_NAME ? 'Sandbox' : d.location_name;
                   return (
                     <li key={d.id} className="px-4 py-3 hover:bg-gray-50">
-                      <div className="flex items-start justify-between gap-3">
-                        <div className="min-w-0 flex-1">
-                          <div className="text-sm font-medium text-gray-900 truncate">{d.component_id}</div>
-                          <div className="text-[11px] text-gray-500 truncate">{d.component_type}</div>
-                          <div className="mt-1 flex items-center gap-2 text-[11px]">
-                            <span className="inline-flex items-center px-1.5 py-0.5 rounded bg-indigo-50 text-indigo-700 border border-indigo-200">
-                              {locLabel}
-                            </span>
+                      <div className="space-y-2">
+                        <div className="min-w-0">
+                          <div className="text-sm font-medium text-gray-900 truncate">{title}</div>
+                          <div className="mt-0.5 flex flex-wrap items-center gap-x-2 text-xs text-gray-600">
+                            <span title={d.component_type}>{title === kind ? 'New' : kind}, in {locLabel}</span>
                             {d.status === 'promoted' && d.promoted_pr_url && (() => {
                               const st = prStatuses[d.id]?.state;
                               const label = st === 'merged' ? 'Merged'
-                                : st === 'closed' ? 'PR closed'
-                                : st === 'deleted' ? 'PR deleted'
-                                : 'Promoted';
+                                : st === 'closed' ? 'Pull request closed'
+                                : st === 'deleted' ? 'Pull request deleted'
+                                : 'Pull request';
                               const tone = st === 'merged' ? 'text-emerald-700'
                                 : st === 'closed' || st === 'deleted' ? 'text-red-700'
                                 : 'text-emerald-700';
@@ -426,8 +438,8 @@ export function DraftsPanel({ open, onOpenChange, projectId, refreshKey, onDraft
                             })()}
                           </div>
                         </div>
-                        <div className="flex items-center gap-1">
-                          {(() => {
+                        <div className="flex flex-wrap items-center gap-1.5">
+                          {!fromLibrary && (() => {
                             const preview = previewForDraft(d.deployment_name, d.location_name);
                             const key = `${d.deployment_name}::${d.location_name}`;
                             const booting = bootingKey === key;
@@ -450,18 +462,18 @@ export function DraftsPanel({ open, onOpenChange, projectId, refreshKey, onDraft
                                 onClick={() => handlePreview(d)}
                                 disabled={!!inFlight || !d.deployment_name}
                                 className="inline-flex items-center gap-1 text-[11px] px-2 py-1 rounded bg-amber-500 text-white hover:bg-amber-600 disabled:opacity-60 disabled:cursor-not-allowed"
-                                title="Boot a laptop `dagster dev` against a cloned worktree of the target repo"
+                                title="Try it on this computer, with a copy of the project's code"
                               >
                                 {inFlight ? (
                                   <Loader2 className="w-3 h-3 animate-spin" />
                                 ) : (
                                   <Play className="w-3 h-3" />
                                 )}
-                                {inFlight ? (preview?.status ?? '…') : 'Local'}
+                                {inFlight ? (preview?.status ?? '…') : 'Try on this computer'}
                               </button>
                             );
                           })()}
-                          {(() => {
+                          {!fromLibrary && (() => {
                             const key = `${d.deployment_name}::${d.location_name}`;
                             const booting = bootingRemoteKey === key;
                             const syncing = syncingKey === key;
@@ -498,14 +510,14 @@ export function DraftsPanel({ open, onOpenChange, projectId, refreshKey, onDraft
                                 onClick={() => handleRemotePreview(d)}
                                 disabled={booting || !d.deployment_name}
                                 className="inline-flex items-center gap-1 text-[11px] px-2 py-1 rounded bg-sky-600 text-white hover:bg-sky-700 disabled:opacity-60 disabled:cursor-not-allowed"
-                                title="Provision a Dagster+ preview (reuses base image, applies drafts via state)"
+                                title="Try it on Dagster+, in a copy of the project"
                               >
                                 {booting ? (
                                   <Loader2 className="w-3 h-3 animate-spin" />
                                 ) : (
                                   <Cloud className="w-3 h-3" />
                                 )}
-                                {booting ? 'Booting…' : 'Cloud'}
+                                {booting ? 'Starting…' : 'Try on Dagster+'}
                               </button>
                             );
                           })()}
@@ -525,7 +537,7 @@ export function DraftsPanel({ open, onOpenChange, projectId, refreshKey, onDraft
                                   className="inline-flex items-center gap-1 text-[11px] px-2 py-1 rounded bg-emerald-50 border border-emerald-200 text-emerald-800 hover:bg-emerald-100"
                                   title={prStatuses[d.id]?.message}
                                 >
-                                  Open PR <ExternalLink className="w-3 h-3" />
+                                  Open pull request <ExternalLink className="w-3 h-3" />
                                 </a>
                               );
                             }
@@ -555,7 +567,7 @@ export function DraftsPanel({ open, onOpenChange, projectId, refreshKey, onDraft
                                   ) : (
                                     <GitPullRequest className="w-3 h-3" />
                                   )}
-                                  {promotingId === d.id ? 'Promoting…' : 'Re-promote'}
+                                  {promotingId === d.id ? 'Opening…' : 'Open a new one'}
                                 </button>
                               );
                             }
@@ -570,7 +582,7 @@ export function DraftsPanel({ open, onOpenChange, projectId, refreshKey, onDraft
                                   rel="noreferrer"
                                   className="inline-flex items-center gap-1 text-[11px] px-2 py-1 rounded bg-emerald-50 border border-emerald-200 text-emerald-800 hover:bg-emerald-100"
                                 >
-                                  Open PR <ExternalLink className="w-3 h-3" />
+                                  Open pull request <ExternalLink className="w-3 h-3" />
                                 </a>
                               );
                             }
@@ -579,14 +591,14 @@ export function DraftsPanel({ open, onOpenChange, projectId, refreshKey, onDraft
                                 onClick={() => handlePromote(d.id)}
                                 disabled={promotingId === d.id}
                                 className="inline-flex items-center gap-1 text-[11px] px-2 py-1 rounded bg-indigo-600 text-white hover:bg-indigo-700 disabled:opacity-60 disabled:cursor-not-allowed"
-                                title="Open a PR against the target repo"
+                                title="Suggest this change on GitHub, with a copy on Dagster+ to try it in"
                               >
                                 {promotingId === d.id ? (
                                   <Loader2 className="w-3 h-3 animate-spin" />
                                 ) : (
                                   <GitPullRequest className="w-3 h-3" />
                                 )}
-                                {promotingId === d.id ? 'Promoting…' : 'Promote'}
+                                {promotingId === d.id ? 'Opening…' : 'Open pull request'}
                               </button>
                             );
                           })()}
@@ -594,7 +606,7 @@ export function DraftsPanel({ open, onOpenChange, projectId, refreshKey, onDraft
                             onClick={() => setExpandedId(expanded ? null : d.id)}
                             className="text-[11px] px-2 py-1 rounded hover:bg-gray-200 text-gray-600"
                           >
-                            {expanded ? 'Hide YAML' : 'View YAML'}
+                            {expanded ? 'Hide settings' : 'See settings'}
                           </button>
                           <button
                             onClick={() => handleDelete(d.id)}
@@ -605,6 +617,9 @@ export function DraftsPanel({ open, onOpenChange, projectId, refreshKey, onDraft
                           </button>
                         </div>
                       </div>
+                      {d.status === 'promoted' && d.promoted_pr_url && prStatuses[d.id]?.state !== 'closed' && prStatuses[d.id]?.state !== 'deleted' && (
+                        <BranchCopy projectId={projectId} draftId={d.id} pullRequest={d.promoted_pr_url} />
+                      )}
                       {expanded && (
                         <pre className="mt-2 max-h-72 overflow-auto bg-gray-50 border border-gray-200 rounded p-2 text-[11px] leading-snug font-mono whitespace-pre-wrap">
                           {d.attributes}

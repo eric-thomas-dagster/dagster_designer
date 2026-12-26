@@ -25,7 +25,6 @@ from typing import Literal
 import httpx
 import psutil
 
-from . import promotion_config
 from . import drafts_service
 from . import preview_git_service
 from . import community_installer_service
@@ -260,12 +259,8 @@ async def boot_preview(
     if not project.is_dagster_plus:
         raise RuntimeError("Preview is only meaningful for Dagster+ projects.")
 
-    mapping = promotion_config.find_mapping(project.dagster_plus_org or "", location_name)
-    if mapping is None:
-        raise RuntimeError(
-            f"No repo mapping for ({project.dagster_plus_org}, {location_name}). "
-            "Configure it in the Drafts drawer settings."
-        )
+    from .plus_change import home_of
+    mapping = await home_of(project, location_name, deployment_name)
 
     key = _key(project_id, deployment_name)
     lock = _locks.setdefault(key, asyncio.Lock())

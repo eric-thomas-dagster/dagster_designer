@@ -116,6 +116,8 @@ export interface PipelineGraph {
 export interface Project {
   id: string;
   name: string;
+  is_dagster_plus?: boolean;
+  dagster_plus_deployment?: string | null;
   description?: string;
   graph: PipelineGraph;
   components: ComponentInstance[];

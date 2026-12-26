@@ -1,0 +1,264 @@
+"""Changing a code location that is live on Dagster+: a pull request on the repository it was deployed from.
+
+Dagster+ says which repository and commit a code location came from, so nobody has to look that up. GitHub then builds the
+pull request as a branch deployment, a full copy to try, and the live one only changes when the pull request is merged.
+Everything goes through GitHub's API: no clone, and no sign-in left behind in one.
+"""
+import asyncio
+import base64
+import logging
+import re
+import time
+import tomllib
+import uuid
+from pathlib import PurePosixPath
+from typing import Any
+
+import httpx
+import yaml
+
+from . import promotion_config
+from .github_publish import _GITHUB, _LOCATIONS, _headers, _short
+from .promotion_config import RepoMapping
+
+logger = logging.getLogger(__name__)
+
+LIBRARY = "dagster-community-components"
+_LIBRARY_MODULE = "dagster_community_components"
+_BRANCHES = """
+query DesignerBranchDeployments {
+  branchDeployments(limit: 40) { nodes { deploymentName branchDeploymentGitMetadata { branchName pullRequestUrl } } }
+}
+"""
+
+
+class ChangeError(RuntimeError):
+    """Said to the user as it is."""
+
+
+async def _ask(project: Any, gql: str, deployment: str | None = None, variables: dict[str, Any] | None = None) -> dict[str, Any]:
+    from .dagster_plus_client import query
+    from .dagster_plus_token import project_token
+    return await query(project.dagster_plus_org or "", deployment or project.dagster_plus_deployment or "", project_token(project), gql, variables,
+                       region=project.dagster_plus_region)
+
+
+def github_repo(url: str | None) -> str | None:
+    m = re.match(r"https://github\.com/([^/\s]+/[^/\s]+?)(?:\.git)?(?:/|$)", url or "")
+    return m[1] if m else None
+
+
+async def locations(project: Any, deployment: str | None = None) -> dict[str, dict[str, Any]]:
+    """Each code location with its repository (None when it isn't on GitHub), its Python module and what is wrong with it, if anything."""
+    data = await _ask(project, _LOCATIONS, deployment)
+    out = {}
+    for e in (data.get("workspaceOrError") or {}).get("locationEntries") or []:
+        meta = {m["key"]: m["value"] for m in e.get("displayMetadata") or []}
+        now = e.get("locationOrLoadError") or {}
+        out[e["name"]] = {"repository": github_repo(meta.get("url")), "module": (meta.get("module_name") or meta.get("package_name") or "").split(".")[0],
+                          "commit": meta.get("commit_hash"), "loaded": now.get("__typename") == "RepositoryLocation",
+                          "problem": _short(now.get("message") or "") if now.get("__typename") == "PythonError" else None}
+    return out
+
+
+class GitHub:
+    """The few calls a change needs, on one repository."""
+
+    def __init__(self, repo: str):
+        self.repo, self.token = repo, promotion_config.get_github_token()
+        if not self.token:
+            raise ChangeError("Sign in to GitHub first (Settings, GitHub), so the change can be sent as a pull request.")
+        self.http = httpx.AsyncClient(timeout=30, headers=_headers(self.token))
+
+    async def __aenter__(self):
+        return self
+
+    async def __aexit__(self, *_):
+        await self.http.aclose()
+
+    async def call(self, method: str, path: str, **kw: Any) -> Any:
+        try:
+            r = await self.http.request(method, f"{_GITHUB}/repos/{self.repo}{path}", **kw)
+        except httpx.HTTPError as e:
+            raise ChangeError(f"GitHub couldn't be reached: {type(e).__name__}.") from None
+        if r.status_code == 404 and method == "GET":
+            return None
+        if r.status_code in (401, 403, 404):
+            raise ChangeError(f"Your GitHub sign-in may not change {self.repo}. Sign in with an account that can (Settings, GitHub).")
+        if r.status_code >= 300:
+            raise ChangeError(f"GitHub didn't take the change (it answered {r.status_code}): {(r.json() or {}).get('message', '')[:300]}")
+        return r.json() if r.content else {}
+
+    async def files(self, ref: str) -> list[str]:
+        tree = await self.call("GET", f"/git/trees/{ref}", params={"recursive": "1"})
+        return [t["path"] for t in (tree or {}).get("tree") or [] if t["type"] == "blob"]
+
+    async def read(self, path: str, ref: str) -> str | None:
+        found = await self.call("GET", f"/contents/{path}", params={"ref": ref})
+        return base64.b64decode(found["content"]).decode("utf-8") if isinstance(found, dict) and found.get("content") is not None else None
+
+    async def commit(self, branch: str, start: str | None, files: dict[str, str | None], message: str) -> str:
+        """One commit on `branch`, made from `start` when it doesn't exist yet. None takes a file away."""
+        head = await self.call("GET", f"/git/ref/heads/{start or branch}")
+        if head is None:
+            raise ChangeError(f"{self.repo} has no branch '{start or branch}'.")
+        parent = head["object"]["sha"]
+        tree = await self.call("POST", "/git/trees", json={"base_tree": (await self.call("GET", f"/git/commits/{parent}"))["tree"]["sha"], "tree": [
+            {"path": p, "mode": "100644", "type": "blob", **({"sha": None} if text is None else {"content": text})} for p, text in files.items()]})
+        made = await self.call("POST", "/git/commits", json={"message": message, "tree": tree["sha"], "parents": [parent]})
+        if start:
+            await self.call("POST", "/git/refs", json={"ref": f"refs/heads/{branch}", "sha": made["sha"]})
+        else:
+            await self.call("PATCH", f"/git/refs/heads/{branch}", json={"sha": made["sha"]})
+        return made["sha"]
+
+
+def defs_folder(paths: list[str], module: str) -> str | None:
+    """Where a code location's steps are: the defs folder inside its Python package."""
+    folders = {str(PurePosixPath(*parts[: i + 1])) for parts in (PurePosixPath(p).parts for p in paths) for i, x in enumerate(parts[:-1])
+               if x == "defs" and i and (not module or parts[i - 1] == module)}
+    return min(folders, key=lambda f: (f.count("/"), f)) if folders else None
+
+
+async def home_of(project: Any, location: str, deployment: str | None = None) -> RepoMapping:
+    """The repository, branch and folder a code location's steps live in: as the user set it, or else as Dagster+ and GitHub tell."""
+    saved = promotion_config.find_mapping(project.dagster_plus_org or "", location)
+    if saved:
+        return saved
+    here = await locations(project, deployment)
+    if location not in here:
+        raise ChangeError(f"There is no code location called '{location}'. There are: {', '.join(sorted(here)) or 'none'}.")
+    about = here[location]
+    if not about["repository"]:
+        raise ChangeError(f"Dagster+ doesn't say which GitHub repository '{location}' comes from, so it can't be changed from here.")
+    async with GitHub(about["repository"]) as gh:
+        info = await gh.call("GET", "")
+        if info is None:
+            raise ChangeError(f"'{location}' comes from {about['repository']}, which your GitHub sign-in can't open.")
+        folder = defs_folder(await gh.files(info["default_branch"]), about["module"])
+    if not folder:
+        raise ChangeError(f"{about['repository']} has no defs folder for '{location}', so its steps are written in Python and can't be changed from here.")
+    return RepoMapping(org=project.dagster_plus_org or "", location=location, owner_repo=about["repository"], default_branch=info["default_branch"], defs_subdir=folder)
+
+
+def _base(requirement: str) -> str:
+    return re.split(r"[\s\[<>=!~;@]", requirement.strip(), maxsplit=1)[0].lower().replace("_", "-")
+
+
+def with_requirements(pyproject: str, wanted: list[str]) -> str:
+    """The same file with what is missing from its dependencies added."""
+    have = {_base(d) for d in (tomllib.loads(pyproject).get("project") or {}).get("dependencies") or []}
+    new = [w for w in dict.fromkeys(wanted) if _base(w) not in have]
+    if not new:
+        return pyproject
+    out, done = re.subn(r"(?m)^(dependencies\s*=\s*\[)", lambda m: m[1] + "".join(f'\n    "{w}",' for w in new), pyproject, count=1)
+    if not done:
+        raise ChangeError("This project's pyproject.toml has no list of dependencies to add to.")
+    tomllib.loads(out)
+    return out
+
+
+async def files_for_steps(gh: GitHub, home: RepoMapping, ref: str, steps: dict[str, tuple[str, dict[str, Any]]]) -> dict[str, str]:
+    """The files that add or change steps ({folder: (component id, settings)}). A library step needs the library, and what it runs on, in
+    the project's dependencies; a project that has the library's installer lists it there instead."""
+    from . import genie_service
+    catalog = {c["id"]: c for c in (await genie_service.fetch_manifest()).get("components") or [] if c.get("id")}
+    paths = set(await gh.files(ref))
+    files: dict[str, str] = {}
+    installer = f"{home.defs_subdir}/community_component_installer/defs.yaml"
+    listed = (yaml.safe_load(await gh.read(installer, ref) or "") or {}) if installer in paths else None
+    needs: list[str] = []
+    for name, (component, settings) in steps.items():
+        entry = catalog[component]
+        kind = f"{_LIBRARY_MODULE}.{str(entry.get('component_type') or '').split('.')[-1]}"
+        files[f"{home.defs_subdir}/{name}/defs.yaml"] = yaml.safe_dump({"type": kind, "attributes": settings}, sort_keys=False, allow_unicode=True, width=120)
+        needs += (entry.get("agent_hints") or {}).get("requires_pip") or []
+        if listed is not None:
+            names = listed.setdefault("attributes", {}).setdefault("components", [])
+            if component not in names:
+                names.append(component)
+                files[installer] = yaml.safe_dump(listed, sort_keys=False, allow_unicode=True)
+    if listed is None and steps:
+        folder = PurePosixPath(home.defs_subdir)
+        toml = next((t for t in (str(p / "pyproject.toml") for p in folder.parents) if t in paths), None)
+        if toml is None:
+            raise ChangeError(f"{home.owner_repo} has no pyproject.toml above {home.defs_subdir}, so the component library can't be added to it.")
+        before = await gh.read(toml, ref) or ""
+        after = with_requirements(before, [LIBRARY, *needs])
+        if after != before:
+            files[toml] = after
+    return files
+
+
+async def send(home: RepoMapping, files: dict[str, str | None], title: str, body: str, *, gh: GitHub, base: str | None = None,
+               number: int | None = None) -> dict[str, Any]:
+    """Open a pull request with these files, or add them to the open one with this number."""
+    if not files:
+        raise ChangeError("There is nothing to change.")
+    if number:
+        pull = await gh.call("GET", f"/pulls/{number}")
+        if pull is None or pull["state"] != "open" or (pull["head"].get("repo") or {}).get("full_name", "").lower() != gh.repo.lower():
+            raise ChangeError(f"Pull request {number} of {gh.repo} isn't open any more. Leave it out to start a new one.")
+        commit = await gh.commit(pull["head"]["ref"], None, files, title)
+        return {"pull_request": pull["html_url"], "number": number, "branch": pull["head"]["ref"], "commit": commit}
+    base = base or home.default_branch
+    branch = f"designer/{re.sub(r'[^a-z0-9]+', '-', title.lower()).strip('-')[:40]}-{time.strftime('%Y%m%d')}-{uuid.uuid4().hex[:6]}"
+    commit = await gh.commit(branch, base, files, title)
+    pull = await gh.call("POST", "/pulls", json={"title": title, "body": body, "head": branch, "base": base})
+    return {"pull_request": pull["html_url"], "number": pull["number"], "branch": branch, "commit": commit}
+
+
+_next_wake: dict[tuple[str, str], float] = {}
+
+
+async def _wake(project: Any, deployment: str, location: str, commit: str) -> None:
+    """Start the server of a copy that Dagster+ left without one. It can stay "loading" for good until somebody opens it or
+    reloads it. One that is starting is left alone, and so is one that was only just sent."""
+    key, now = (deployment, commit), time.monotonic()
+    if now < _next_wake.setdefault(key, now + 45):
+        return
+    _next_wake[key] = now + 300
+    try:
+        agents = (await _ask(project, "{ agents { codeServerStates { locationName status } } }", deployment)).get("agents") or []
+        if not any(s["locationName"] == location for a in agents for s in a.get("codeServerStates") or []):
+            await _ask(project, "mutation DesignerWake($name: String!) { reloadRepositoryLocation(repositoryLocationName: $name) { __typename } }",
+                       deployment, {"name": location})
+    except Exception as e:  # The sign-in may not be allowed to. It can still start by itself.
+        logger.info("Could not wake %s in %s: %s", location, deployment, e)
+
+
+async def progress(project: Any, location: str, repo: str, number: int) -> dict[str, Any]:
+    """How a pull request is doing. state: waiting, building, ready, failed, merged or closed."""
+    async with GitHub(repo) as gh:
+        pull = await gh.call("GET", f"/pulls/{number}")
+        if pull is None:
+            raise ChangeError(f"{repo} has no pull request {number}.")
+        out = {"pull_request": pull["html_url"], "branch": pull["head"]["ref"]}
+        if pull["state"] != "open":
+            return {**out, "state": "merged" if pull.get("merged_at") else "closed"}
+        commit = pull["head"]["sha"]
+        runs = (await gh.call("GET", "/actions/runs", params={"head_sha": commit, "event": "pull_request"}) or {}).get("workflow_runs") or []
+    nodes = ((await _ask(project, _BRANCHES)).get("branchDeployments") or {}).get("nodes") or []
+    name = next((n["deploymentName"] for n in nodes if (n.get("branchDeploymentGitMetadata") or {}).get("pullRequestUrl") == pull["html_url"]), None)
+    now = (await locations(project, name)).get(location) if name else None
+    if now and now["commit"] == commit:
+        # What Dagster+ says counts, as with publishing: GitHub can call a deploy failed that is running after all.
+        where = f"https://{project.dagster_plus_org}{'.eu' if project.dagster_plus_region == 'eu' else ''}.dagster.plus/{name}/locations/{location}"
+        if now["loaded"]:
+            return {**out, "state": "ready", "deployment": name, "open": where}
+        if now["problem"]:
+            return {**out, "state": "failed", "deployment": name, "reason": now["problem"], "details": where}
+        await _wake(project, name, location, commit)
+    if not runs:
+        return {**out, "state": "waiting"}
+    bad = next((r for r in runs if r["status"] == "completed" and r["conclusion"] not in ("success", "skipped", "neutral")), None)
+    return {**out, "state": "failed" if bad else "building", "details": (bad or runs[0])["html_url"]}
+
+
+async def follow(project: Any, location: str, repo: str, number: int, minutes: int = 15) -> dict[str, Any]:
+    until = time.monotonic() + minutes * 60
+    while True:
+        now = await progress(project, location, repo, number)
+        if now["state"] not in ("waiting", "building") or time.monotonic() > until:
+            return now
+        await asyncio.sleep(10)

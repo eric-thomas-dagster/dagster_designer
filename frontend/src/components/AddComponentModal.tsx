@@ -1,7 +1,10 @@
 import { useEffect, useMemo, useState } from 'react';
 import * as Dialog from '@radix-ui/react-dialog';
-import { X, Loader2, AlertTriangle, Sparkles, ShieldAlert, Info, ChevronDown, ChevronRight, CheckCircle2 } from 'lucide-react';
+import { X, Loader2, AlertTriangle, Sparkles, ShieldAlert, Info, ChevronDown, ChevronRight } from 'lucide-react';
 import yaml from 'js-yaml';
+import { useProjectStore } from '@/hooks/useProject';
+import { plainName } from '@/lib/componentGroups';
+import { ComponentCards } from './ComponentCards';
 import {
   authoredApi,
   communityTemplatesApi,
@@ -49,11 +52,6 @@ export interface ConfigureAuthoringPayload {
   availableSensors: string[];
 }
 
-/** "CronSchedule" → "Cron Schedule"; names that already have spaces are left alone. */
-function spaceOutName(name: string): string {
-  return /\s/.test(name) ? name : name.replace(/([a-z0-9])([A-Z])/g, '$1 $2');
-}
-
 /** Words in a component's name that mark it as being that kind of thing (not just bundling one). */
 const PRIMARY_KEYWORD: Partial<Record<Produces, string>> = {
   schedule: 'schedule',
@@ -61,6 +59,11 @@ const PRIMARY_KEYWORD: Partial<Record<Produces, string>> = {
   asset_check: 'check',
   resource: 'resource',
   io_manager: 'io_manager',
+};
+
+const KINDS: Record<Produces, string> = {
+  asset: 'tables and files', multi_asset: 'tables and files', asset_check: 'checks', job: 'jobs', schedule: 'schedules', sensor: 'sensors',
+  resource: 'connections', io_manager: 'storage', partitions_def: 'partitions', other: 'other',
 };
 
 interface AddComponentModalProps {
@@ -83,6 +86,8 @@ interface UnifiedTypeRow {
   example: string | null;
   dataSchema: any | null;
   category?: string;
+  icon?: string | null;
+  tags?: string[];
   isAppManaged?: boolean;
   /** For community-manifest templates: the manifest id (e.g. `airtable_ingestion`).
    *  Presence of this field means "install via CLI on Continue." */
@@ -121,6 +126,14 @@ function inferProduces(dataSchema: any): Produces[] {
   return out;
 }
 
+/** A library component as a row. Its form is read when it is picked. */
+function libraryRow(t: CommunityTemplate): UnifiedTypeRow {
+  return {
+    fullName: t.id, displayName: t.name, namespace: 'community', description: t.description || null, example: null, dataSchema: null,
+    category: t.category, icon: t.icon, tags: t.tags, communityId: t.id, produces: t.produces,
+  };
+}
+
 export function AddComponentModal({
   open,
   onOpenChange,
@@ -130,9 +143,10 @@ export function AddComponentModal({
 }: AddComponentModalProps) {
   const [deployments, setDeployments] = useState<AuthoredDeployment[]>([]);
   const [loadingDeployments, setLoadingDeployments] = useState(false);
-  const [deployment, setDeployment] = useState<string>('');
-  const [supportMap, setSupportMap] = useState<Record<string, boolean | undefined>>({});
-  const [probingSupport, setProbingSupport] = useState(false);
+  // Starts on the deployment the project shows.
+  const own = useProjectStore((s) => s.currentProject?.dagster_plus_deployment) ?? '';
+  const [deployment, setDeployment] = useState<string>(own);
+  useEffect(() => { if (open) setDeployment(own); }, [open, own]);
 
   const [locations, setLocations] = useState<AuthoredLocation[]>([]);
   const [loadingLocations, setLoadingLocations] = useState(false);
@@ -156,15 +170,7 @@ export function AddComponentModal({
   const [types, setTypes] = useState<UnifiedTypeRow[]>([]);
   const [loadingTypes, setLoadingTypes] = useState(false);
   const [typesError, setTypesError] = useState<string | null>(null);
-  const [componentType, setComponentType] = useState<string>('');
-  const [typeSearch, setTypeSearch] = useState('');
   const [producesFilter, setProducesFilter] = useState<Set<Produces>>(new Set());
-
-  // Community-catalog IDs already installed on the current target location
-  // (via community_component_installer). Powers the "already installed ✓"
-  // marker in the type list. Empty when the target isn't a Dagster+ loc
-  // OR when the installer isn't set up there yet.
-  const [installedCatalogIds, setInstalledCatalogIds] = useState<Set<string>>(new Set());
 
   // Reset produces filter when the modal opens with a new preset.
   useEffect(() => {
@@ -172,6 +178,7 @@ export function AddComponentModal({
   }, [open, initialProducesFilter]);
 
   const isSandbox = location === SANDBOX_LOCATION_NAME;
+  const repository = locations.find((l) => l.name === location)?.repository ?? null;
 
   useEffect(() => {
     if (!open) return;
@@ -182,12 +189,7 @@ export function AddComponentModal({
         if (!alive) return;
         setDeployments(r.deployments);
         const first = r.deployments.find((d) => d.type === 'PRODUCTION') ?? r.deployments[0];
-        if (first) setDeployment(first.name);
-        setProbingSupport(true);
-        authoredApi.deploymentSupport(projectId)
-          .then((s) => { if (alive) setSupportMap(s.support); })
-          .catch(() => { /* leave map empty */ })
-          .finally(() => { if (alive) setProbingSupport(false); });
+        setDeployment((now) => (r.deployments.some((d) => d.name === now) ? now : first?.name ?? ''));
       })
       .catch(() => { /* sandbox-only path still fine */ })
       .finally(() => { if (alive) setLoadingDeployments(false); });
@@ -203,42 +205,22 @@ export function AddComponentModal({
       .then((r) => {
         if (!alive) return;
         setLocations(r.locations);
-        const preferred =
-          r.locations.find((l) => l.source === 'dagster_plus' && l.authoring_supported) ??
-          r.locations.find((l) => l.source === 'sandbox') ??
-          r.locations[0];
-        if (preferred) setLocation(preferred.name);
+        // Where it went last time. Otherwise only pick by ourselves when there is one place: a wrong guess ends in someone's repository.
+        const last = localStorage.getItem(`addComponent.location.${projectId}`);
+        const live = r.locations.filter((l) => l.source === 'dagster_plus');
+        const preferred = r.locations.find((l) => l.name === last) ?? (live.length > 1 ? undefined : live[0] ?? r.locations[0]);
+        setLocation(preferred?.name ?? '');
       })
       .catch((e) => { if (alive) setLocationsError(e?.message || String(e)); })
       .finally(() => { if (alive) setLoadingLocations(false); });
     return () => { alive = false; };
   }, [open, projectId, deployment]);
 
-  // Fetch already-installed community components from the target
-  // whenever the (deployment, location) pair changes. Best-effort — a
-  // failure leaves the set empty and the picker just doesn't mark
-  // anything as installed. Sandbox location skips entirely.
-  useEffect(() => {
-    if (!open || !location || location === SANDBOX_LOCATION_NAME || !deployment) {
-      setInstalledCatalogIds(new Set());
-      return;
-    }
-    let alive = true;
-    authoredApi.installedCommunityComponents(projectId, location, deployment)
-      .then((r) => {
-        if (!alive) return;
-        setInstalledCatalogIds(new Set(r.checked ? (r.installed ?? []) : []));
-      })
-      .catch(() => { if (alive) setInstalledCatalogIds(new Set()); });
-    return () => { alive = false; };
-  }, [open, projectId, location, deployment]);
-
   useEffect(() => {
     if (!open || !location) { setTypes([]); return; }
     let alive = true;
     setLoadingTypes(true);
     setTypesError(null);
-    setComponentType('');
 
     const load = async () => {
       try {
@@ -262,24 +244,21 @@ export function AddComponentModal({
             category: c.category,
             produces: inferProduces(c.schema),
           }));
-          const community: UnifiedTypeRow[] = (manifestRes.components || []).map((t: CommunityTemplate) => ({
-            fullName: t.id,
-            displayName: t.name,
-            namespace: 'community',
-            description: t.description || null,
-            example: null,
-            dataSchema: null,
-            category: t.category,
-            communityId: t.id,
-            // Manifest-declared produces is authoritative; nothing to infer
-            // yet since the schema is fetched post-install.
-            produces: t.produces,
-          }));
-          setTypes([...local, ...community]);
+          setTypes([...local, ...(manifestRes.components || []).map(libraryRow)]);
         } else {
-          const r = await authoredApi.componentTypes(projectId, location, deployment || undefined);
+          // Code that lives on GitHub can take any library component, through a pull request.
+          // The team's own ones take seconds to ask for, so the library doesn't wait for them.
+          const asked = authoredApi.componentTypes(projectId, location, deployment || undefined)
+            .catch((e) => { if (!repository) throw e; return { types: [] as ComponentTypeInfo[], error: undefined }; });
+          const library = repository ? await communityTemplatesApi.manifest() : { components: [] as CommunityTemplate[] };
           if (!alive) return;
-          if (r.error) setTypesError(r.error);
+          if (repository) {
+            setTypes((library.components || []).map(libraryRow));
+            setLoadingTypes(false);
+          }
+          const r = await asked;
+          if (!alive) return;
+          if (r.error && !repository) setTypesError(r.error);
           // Filter to `isAppManaged: true` — the other types Dagster+
           // returns are stateless built-ins (dagster.DefsFolderComponent,
           // dagster.DefinitionsComponent, etc.) that aren't backed by
@@ -292,7 +271,8 @@ export function AddComponentModal({
           // `hooli_data_eng.hooli_data_eng.components.X`). We keep the
           // shortest full-name, which is always the canonical form.
           const rows = (r.types || [])
-            .filter((t: ComponentTypeInfo) => t.isAppManaged)
+            // A location that has the library lists all of it: those rows come from the library itself, below.
+            .filter((t: ComponentTypeInfo) => t.isAppManaged && !(repository && t.namespace?.startsWith('dagster_community_components')))
             .map((t: ComponentTypeInfo): UnifiedTypeRow => {
               const dataSchema = t.formSchema?.dataSchema ?? t.schema ?? null;
               return {
@@ -313,7 +293,7 @@ export function AddComponentModal({
               byName.set(row.displayName, row);
             }
           }
-          setTypes(Array.from(byName.values()));
+          setTypes([...byName.values(), ...(library.components || []).map(libraryRow)]);
         }
       } catch (e: any) {
         if (alive) setTypesError(e?.response?.data?.detail || e?.message || String(e));
@@ -323,57 +303,36 @@ export function AddComponentModal({
     };
     load();
     return () => { alive = false; };
-  }, [open, projectId, location, deployment]);
+  }, [open, projectId, location, deployment, repository]);
 
-  const selectedType = useMemo(() => types.find((t) => t.fullName === componentType), [types, componentType]);
+  const cards = useMemo(() => {
+    const wanted = types.filter((t) => !producesFilter.size || (t.produces ?? []).some((k) => producesFilter.has(k)));
+    const all = wanted.map((t) => ({
+      id: t.fullName, name: plainName(t.displayName), description: t.description, category: t.category, icon: t.icon, tags: t.tags, own: !!t.isAppManaged, type: t,
+    }));
+    // "+ Add → Schedule" should start with schedules, not with the 65 jobs that happen to ship one.
+    const keyword = producesFilter.size === 1 ? PRIMARY_KEYWORD[Array.from(producesFilter)[0]] : undefined;
+    const named = (c: { id: string; name: string }) => (keyword && `${c.id} ${c.name}`.toLowerCase().includes(keyword) ? 0 : 1);
+    return keyword ? all.sort((a, b) => named(a) - named(b)) : all;
+  }, [types, producesFilter]);
 
-  const filteredTypes = useMemo(() => {
-    let out = types;
-    if (producesFilter.size > 0) {
-      out = out.filter((t) => (t.produces ?? []).some((p) => producesFilter.has(p)));
+  const [busyId, setBusyId] = useState<string | null>(null);
+  const [busyMessage, setBusyMessage] = useState<string | null>(null);
+  const pick = async ({ id, name, type: selectedType }: (typeof cards)[number]) => {
+    if (!location || busyId) return;
+    setBusyId(id);
+    setTypesError(null);
+    try {
+      await configure(selectedType, name);
+    } catch (e: any) {
+      setTypesError(`${name} can't be added right now. ${e?.response?.data?.detail || e?.message || String(e)}`);
+    } finally {
+      setBusyId(null);
+      setBusyMessage(null);
     }
-    if (typeSearch.trim()) {
-      const q = typeSearch.trim().toLowerCase();
-      out = out.filter((t) =>
-        t.fullName.toLowerCase().includes(q)
-        || t.displayName.toLowerCase().includes(q)
-        || (t.description ?? '').toLowerCase().includes(q)
-        || (t.category ?? '').toLowerCase().includes(q));
-    }
-    return out;
-  }, [types, typeSearch, producesFilter]);
+  };
 
-  // "+ Add → Schedule" should offer schedules, not the 65 jobs that happen to ship one. With a single kind picked and no
-  // search, components named for that kind are the main list and the rest sit behind "Show N more".
-  const [showIncidental, setShowIncidental] = useState(false);
-  useEffect(() => { setShowIncidental(false); }, [open, producesFilter]);
-  const { primaryTypes, incidentalTypes } = useMemo(() => {
-    const kinds = Array.from(producesFilter);
-    const keyword = kinds.length === 1 ? PRIMARY_KEYWORD[kinds[0]] : undefined;
-    if (!keyword || typeSearch.trim()) return { primaryTypes: filteredTypes, incidentalTypes: [] as UnifiedTypeRow[] };
-    const isPrimary = (t: UnifiedTypeRow) => t.fullName.toLowerCase().includes(keyword) || t.displayName.toLowerCase().includes(keyword);
-    const primary = filteredTypes.filter(isPrimary);
-    // Nothing named for the kind: just show everything rather than an empty list.
-    if (primary.length === 0) return { primaryTypes: filteredTypes, incidentalTypes: [] as UnifiedTypeRow[] };
-    return { primaryTypes: primary, incidentalTypes: filteredTypes.filter((t) => !isPrimary(t)) };
-  }, [filteredTypes, producesFilter, typeSearch]);
-  const visibleTypes = showIncidental ? [...primaryTypes, ...incidentalTypes] : primaryTypes;
-
-  // Counts per primitive so filter chips can show "Schedules (40)" etc.
-  const producesCounts = useMemo(() => {
-    const c: Record<string, number> = {};
-    for (const t of types) {
-      for (const p of t.produces ?? []) c[p] = (c[p] ?? 0) + 1;
-    }
-    return c;
-  }, [types]);
-
-  const canContinue = !!location && !!componentType;
-
-  const [continuing, setContinuing] = useState(false);
-  const [continuingMessage, setContinuingMessage] = useState<string | null>(null);
-  const handleContinue = async () => {
-    if (!canContinue || !selectedType) return;
+  const configure = async (selectedType: UnifiedTypeRow, name: string) => {
 
     let effectiveType = selectedType;
 
@@ -385,9 +344,8 @@ export function AddComponentModal({
     // Designer's own venv, so post-install we have to query
     // `componentTypesForLocationOrError` on the sandbox subprocess.
     if (isSandbox && selectedType.communityId) {
-      setContinuing(true);
-      setContinuingMessage(`Installing ${selectedType.displayName} into sandbox (fetches from GitHub, ~30s)…`);
-      try {
+      setBusyMessage(`Setting up ${name} on this computer. This takes about 30 seconds the first time.`);
+      {
         const r = await designerLocApi.installCommunityComponent(projectId, selectedType.communityId);
         const canonicalType = r.component_type;
         if (canonicalType) {
@@ -412,14 +370,12 @@ export function AddComponentModal({
             effectiveType = { ...selectedType, fullName: canonicalType };
           }
         }
-      } catch (e: any) {
-        setContinuing(false);
-        setContinuingMessage(null);
-        alert(`Install failed: ${e?.response?.data?.detail || e?.message || String(e)}`);
-        return;
       }
-      setContinuing(false);
-      setContinuingMessage(null);
+    }
+
+    if (!isSandbox && selectedType.communityId) {
+      const r = await authoredApi.libraryType(projectId, selectedType.communityId);
+      effectiveType = { ...selectedType, fullName: r.type, dataSchema: r.schema };
     }
 
     let initialAttributes: Record<string, any> = {};
@@ -434,7 +390,7 @@ export function AddComponentModal({
 
     const schema: ComponentSchema = {
       type: effectiveType.fullName,
-      name: effectiveType.displayName,
+      name,
       module: effectiveType.namespace ?? '',
       description: effectiveType.description ?? '',
       category: effectiveType.category ?? 'custom',
@@ -447,7 +403,6 @@ export function AddComponentModal({
     let availableSchedules: string[] = [];
     let availableSensors: string[] = [];
     if (!isSandbox) {
-      setContinuing(true);
       try {
         const [a, p] = await Promise.all([
           authoredApi.assets(projectId, deployment || undefined, location),
@@ -458,12 +413,12 @@ export function AddComponentModal({
         availableSchedules = p.schedules;
         availableSensors = p.sensors;
       } catch { /* leave empty on error */ }
-      setContinuing(false);
     }
 
+    localStorage.setItem(`addComponent.location.${projectId}`, location);
     onConfigure({
       componentType: effectiveType.fullName,
-      displayName: effectiveType.displayName,
+      displayName: name,
       schema,
       initialAttributes,
       location,
@@ -475,8 +430,6 @@ export function AddComponentModal({
       availableSensors,
     });
     onOpenChange(false);
-    setComponentType('');
-    setTypeSearch('');
   };
 
   return (
@@ -485,15 +438,14 @@ export function AddComponentModal({
         <Dialog.Overlay className="fixed inset-0 z-40 bg-black/40" />
         <Dialog.Content className="fixed left-1/2 top-[6vh] z-50 w-[860px] max-w-[95vw] -translate-x-1/2 rounded-lg bg-white shadow-2xl border border-gray-200 flex flex-col max-h-[88vh]">
           <div className="flex items-center justify-between border-b border-gray-200 px-5 py-3 flex-shrink-0">
-            <Dialog.Title className="text-base font-semibold text-gray-900">Add component</Dialog.Title>
+            <Dialog.Title className="text-base font-semibold text-gray-900">Add to this project</Dialog.Title>
             <Dialog.Close className="rounded p-1 text-gray-500 hover:bg-gray-100">
               <X className="w-4 h-4" />
             </Dialog.Close>
           </div>
           <div className="px-5 py-4 space-y-4 overflow-auto">
             <Dialog.Description className="text-xs text-gray-500">
-              Pick where to author and which component type. The next step opens the same
-              configuration form the local project editor uses.
+              Pick where it goes and what to add. You fill in its settings next.
             </Dialog.Description>
 
             {/* Orientation banner. Collapsible so a returning user gets it
@@ -510,20 +462,16 @@ export function AddComponentModal({
               >
                 {bannerOpen ? <ChevronDown className="w-3.5 h-3.5 text-sky-600" /> : <ChevronRight className="w-3.5 h-3.5 text-sky-600" />}
                 <Info className="w-3.5 h-3.5 text-sky-600" />
-                <span className="flex-1">How authoring works: nothing here touches prod</span>
+                <span className="flex-1">Nothing here changes what is live</span>
               </button>
               {bannerOpen && (
                 <div className="px-3 pb-2.5 pl-9 text-[11.5px] leading-snug space-y-1">
-                  <p><strong>Nothing you author here runs against prod.</strong> Designer routes every edit into a safe environment based on the target you pick:</p>
+                  <p>Where your change goes depends on the target you pick:</p>
                   <ul className="space-y-0.5 pl-3.5 list-disc marker:text-sky-400">
-                    <li><strong>Long-lived deployment</strong> with supported components → Designer forks a fresh <em>branch deployment</em> from it and applies your draft there. Never mutates the source deployment. First boot ~30–90s (image pull), then ~1s per apply.</li>
-                    <li><strong>Branch deployment</strong> with supported components → applies directly to that BD (~1s). Any user of the BD sees your in-flight state.</li>
-                    <li><strong>Designer sandbox</strong> → laptop-local <code className="text-[10px]">dg dev</code> with Designer's full catalog (~944 components from Eric's component library + built-ins). Writes real files you can commit. Always available regardless of what any deployment exposes.</li>
+                    <li><strong>A code location on GitHub</strong>: a pull request. Dagster+ builds a branch deployment from it, a separate copy to try your change in. Merging makes it live.</li>
+                    <li><strong>A code location with editable components of its own</strong>: you can also preview those on a branch deployment before there is a pull request.</li>
+                    <li><strong>Designer sandbox</strong>: only on this computer, as real files.</li>
                   </ul>
-                  <p className="text-sky-700/80">"Supported" = a code location that registers app-managed component types (<code className="text-[10px]">isAppManaged: true</code>) via <code className="text-[10px]">get_form_config()</code>. Nothing? Author in the sandbox and promote via PR.</p>
-                  <div className="mt-1.5 pt-1.5 border-t border-sky-200/70 text-sky-800">
-                    <p><strong>Durable landing is git-only — for any deployment.</strong> The state-apply above is a preview; the source of truth is your repo. When a draft is ready, promote it via the Drafts panel → Designer opens a PR against the git branch you pick (your team's branch for a BD, <code className="text-[10px]">main</code> for prod) → your normal review + CI + deploy pipeline is what actually lands the change. UI writes can never bypass this.</p>
-                  </div>
                 </div>
               )}
             </div>
@@ -533,11 +481,6 @@ export function AddComponentModal({
               <div>
                 <label className="block text-xs font-medium text-gray-700 mb-1 flex items-center gap-1.5">
                   Dagster+ deployment
-                  {probingSupport && (
-                    <span className="text-[10px] text-gray-500 font-normal inline-flex items-center gap-1">
-                      <Loader2 className="w-3 h-3 animate-spin" /> probing capability…
-                    </span>
-                  )}
                 </label>
                 <select
                   value={deployment}
@@ -547,23 +490,23 @@ export function AddComponentModal({
                 >
                   <optgroup label="Long-lived">
                     {deployments.filter((d) => d.type === 'PRODUCTION').map((d) => (
-                      <DeploymentOption key={d.id} d={d} support={supportMap[d.name]} probing={probingSupport} />
+                      <option key={d.id} value={d.name}>{d.display_name}</option>
                     ))}
                   </optgroup>
                   {deployments.some((d) => d.type === 'BRANCH') && (
                     <optgroup label="Branch deployments">
                       {deployments.filter((d) => d.type === 'BRANCH').map((d) => (
-                        <DeploymentOption key={d.id} d={d} support={supportMap[d.name]} probing={probingSupport} />
+                        <option key={d.id} value={d.name}>{d.display_name}</option>
                       ))}
                     </optgroup>
                   )}
                 </select>
-                <p className="mt-1 text-[11px] text-gray-500">Edits go to a sandbox, never to the deployment itself.</p>
+                <p className="mt-1 text-[11px] text-gray-500">Your change is tried out in a copy, never in the deployment itself.</p>
               </div>
             )}
 
             <div className="min-h-[80px]">
-              <label className="block text-xs font-medium text-gray-700 mb-1">Target location</label>
+              <label className="block text-xs font-medium text-gray-700 mb-1">Where it goes</label>
               {loadingLocations ? (
                 <div className="flex items-center gap-2 text-xs text-gray-500 h-[38px]"><Loader2 className="w-3 h-3 animate-spin" /> Loading locations…</div>
               ) : locationsError ? (
@@ -575,8 +518,10 @@ export function AddComponentModal({
                   <select
                     value={location}
                     onChange={(e) => setLocation(e.target.value)}
+                    aria-label="Where it goes"
                     className="w-full px-3 py-2 text-sm border border-gray-300 rounded-md focus:outline-none focus:ring-2 focus:ring-blue-500"
                   >
+                    {!location && <option value="">Choose…</option>}
                     {locations.map((l) => (
                       <option key={l.name} value={l.name}>
                         {l.name === SANDBOX_LOCATION_NAME ? 'Designer sandbox (laptop)' : l.name}
@@ -595,6 +540,11 @@ export function AddComponentModal({
                 <div className="mt-1 inline-flex items-center gap-1 text-[11px] text-emerald-800 bg-emerald-50 border border-emerald-200 px-2 py-0.5 rounded">
                   <Sparkles className="w-3 h-3" /> Full catalog available · installs on demand · saves as real files
                 </div>
+              ) : location && repository ? (
+                <p className="mt-1 text-[11px] text-gray-600 leading-snug">
+                  This becomes a pull request on <strong>{repository}</strong>. Dagster+ builds a separate copy with your change in it, so you can try it
+                  first. The live one changes only when the pull request is merged.
+                </p>
               ) : location && (() => {
                 const dep = deployments.find((d) => d.name === deployment);
                 const isBranch = dep?.type === 'BRANCH';
@@ -624,242 +574,21 @@ export function AddComponentModal({
             </div>
 
             <div>
-              <label className="block text-xs font-medium text-gray-700 mb-1">
-                Component type {types.length > 0 && <span className="text-gray-400">({types.length})</span>}
-              </label>
-              <input
-                value={typeSearch}
-                onChange={(e) => setTypeSearch(e.target.value)}
-                placeholder="Search by name, module, category…"
-                className="w-full px-3 py-2 text-sm border border-gray-300 rounded-md focus:outline-none focus:ring-2 focus:ring-blue-500 mb-1"
-              />
-              {/* Filter chips — click to toggle. Counts drive from the
-                  unfiltered `types` so users see how much each primitive
-                  narrows the list before they commit. */}
-              {Object.keys(producesCounts).length > 0 && (
-                <div className="flex flex-wrap items-center gap-1 mb-1">
-                  {(['schedule', 'job', 'asset', 'multi_asset', 'sensor', 'asset_check', 'resource', 'io_manager', 'partitions_def', 'other'] as Produces[])
-                    .filter((p) => (producesCounts[p] ?? 0) > 0)
-                    .map((p) => {
-                      const active = producesFilter.has(p);
-                      return (
-                        <button
-                          key={p}
-                          type="button"
-                          onClick={() => {
-                            const next = new Set(producesFilter);
-                            active ? next.delete(p) : next.add(p);
-                            setProducesFilter(next);
-                          }}
-                          className={`inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[11px] border ${
-                            active
-                              ? `${producesToneActive(p)}`
-                              : 'bg-white text-gray-700 border-gray-300 hover:bg-gray-50'
-                          }`}
-                        >
-                          {producesLabel(p)} <span className="text-[10px] opacity-70">{producesCounts[p]}</span>
-                        </button>
-                      );
-                    })}
-                  {producesFilter.size > 0 && (
-                    <button
-                      type="button"
-                      onClick={() => setProducesFilter(new Set())}
-                      className="text-[10px] text-gray-500 hover:text-gray-800 ml-1 underline"
-                    >
-                      clear
-                    </button>
-                  )}
-                </div>
-              )}
-              {/* Fixed-height container: keeps the modal from resizing as
-                  types load / error / populate. Inner state slots in with
-                  overflow-auto so the outer layout is stable. */}
-              <div className="h-72 overflow-auto border border-gray-200 rounded divide-y divide-gray-100">
+              <h3 className="mb-1 text-xs font-medium text-gray-700">What to add</h3>
               {loadingTypes ? (
-                <div className="flex items-center gap-2 text-xs text-gray-500 p-3"><Loader2 className="w-3 h-3 animate-spin" /> Loading types…</div>
-              ) : typesError ? (
-                <div className="flex items-center gap-2 text-xs text-red-700 p-3"><AlertTriangle className="w-3 h-3" /> {typesError}</div>
-              ) : types.length === 0 ? (
-                <div className="text-xs text-gray-500 p-3">
-                  {isSandbox
-                    ? 'Catalog is empty — check that Designer\'s component registry is populated.'
-                    : 'No component types registered in this location.'}
-                </div>
+                <p className="flex h-64 items-center justify-center gap-2 text-sm text-gray-500"><Loader2 className="h-4 w-4 animate-spin" /> Getting the list…</p>
+              ) : !types.length ? (
+                !typesError && <p className="py-8 text-center text-sm text-gray-500">{location ? 'Nothing can be added here.' : 'Pick where it goes first.'}</p>
               ) : (
-                <div>
-                  {visibleTypes.map((t) => {
-                    const isSelected = componentType === t.fullName;
-                    return (
-                      <button
-                        key={t.fullName}
-                        type="button"
-                        onClick={() => setComponentType(t.fullName)}
-                        onDoubleClick={handleContinue}
-                        className={`w-full text-left px-3 py-2 text-xs hover:bg-gray-50 ${isSelected ? 'bg-indigo-50' : ''}`}
-                      >
-                        <div className="flex items-center justify-between gap-3">
-                          <span className="font-medium text-gray-900">{spaceOutName(t.displayName)}</span>
-                          <span className="flex items-center gap-1 flex-shrink-0 flex-wrap justify-end">
-                            {(t.produces ?? []).map((p) => (
-                              <span key={p} className={`text-[10px] px-1.5 py-0.5 rounded border ${producesTone(p)}`}>
-                                {producesLabel(p)}
-                              </span>
-                            ))}
-                            {t.communityId && (
-                              <span className="text-[10px] px-1.5 py-0.5 rounded bg-purple-50 text-purple-700 border border-purple-200">
-                                library
-                              </span>
-                            )}
-                            {/* Green ✓ badge when this community component
-                                is already installed on the target
-                                location via community_component_installer.
-                                Signals "no source-copy needed at promote;
-                                just add a new instance." */}
-                            {t.communityId && installedCatalogIds.has(t.communityId) && (
-                              <span
-                                className="text-[10px] px-1.5 py-0.5 rounded bg-emerald-50 text-emerald-700 border border-emerald-200 inline-flex items-center gap-0.5"
-                                title="Already installed on this target — new instances will just add to the existing installer's list."
-                              >
-                                <CheckCircle2 className="w-3 h-3" /> installed
-                              </span>
-                            )}
-                            {t.category && (
-                              <span className="text-[10px] px-1.5 py-0.5 rounded bg-gray-100 text-gray-600 border border-gray-200">
-                                {t.category}
-                              </span>
-                            )}
-                          </span>
-                        </div>
-                        <div className="text-[10px] text-gray-500 mt-0.5 truncate">{t.fullName}</div>
-                        {t.description && (
-                          <div className="text-[11px] text-gray-600 mt-1 line-clamp-2">{truncateDescription(t.description)}</div>
-                        )}
-                      </button>
-                    );
-                  })}
-                  {incidentalTypes.length > 0 && (
-                    <button
-                      type="button"
-                      onClick={() => setShowIncidental((v) => !v)}
-                      className="w-full text-left px-3 py-2 text-xs text-indigo-700 hover:bg-indigo-50"
-                    >
-                      {showIncidental
-                        ? 'Show fewer'
-                        : `Show ${incidentalTypes.length} more that include a ${producesLabel(Array.from(producesFilter)[0]).toLowerCase()}`}
-                    </button>
-                  )}
-                </div>
+                <ComponentCards all={cards} busyId={busyId} onPick={(c) => void pick(c)}
+                  only={producesFilter.size ? Array.from(producesFilter).map((k) => KINDS[k]).join(', ') : null} onClearOnly={() => setProducesFilter(new Set())} />
               )}
-              </div>
+              {typesError && <p role="alert" className="mt-2 flex items-center gap-2 text-xs text-red-700"><AlertTriangle className="h-3 w-3" /> {typesError}</p>}
+              {busyMessage && <p className="mt-2 text-xs text-gray-600">{busyMessage}</p>}
             </div>
-          </div>
-          <div className="flex items-center justify-end gap-2 border-t border-gray-200 px-5 py-3 flex-shrink-0">
-            <button
-              onClick={() => onOpenChange(false)}
-              className="px-3 py-1.5 text-sm text-gray-700 hover:bg-gray-100 rounded"
-            >
-              Cancel
-            </button>
-            <button
-              disabled={!canContinue || continuing}
-              onClick={handleContinue}
-              className="inline-flex items-center gap-1.5 px-3 py-1.5 text-sm font-medium bg-primary text-primary-foreground rounded hover:bg-accent disabled:opacity-50 disabled:cursor-not-allowed"
-              title={continuingMessage ?? undefined}
-            >
-              {continuing && <Loader2 className="w-3.5 h-3.5 animate-spin" />}
-              {continuingMessage ? 'Installing…' : 'Continue →'}
-            </button>
           </div>
         </Dialog.Content>
       </Dialog.Portal>
     </Dialog.Root>
-  );
-}
-
-
-interface DeploymentOptionProps {
-  d: AuthoredDeployment;
-  support: boolean | undefined;
-  probing: boolean;
-}
-
-// Some component descriptions (esp. Dagster+ built-ins like
-// DefsFolderComponent) are full multi-paragraph docstrings dumped
-// as-is by introspection -- thousands of characters vs. the usual
-// couple hundred. `line-clamp-2` alone doesn't reliably cap the row's
-// rendered height for those outliers in every WebKit version, leaving
-// a patch of blank space below a handful of rows where the browser
-// reserves room for content it isn't actually painting. Hard-capping
-// the character count before it ever reaches the DOM sidesteps that
-// instead of depending on CSS clamping to behave the same everywhere.
-function truncateDescription(text: string, max = 180): string {
-  const oneLine = text.replace(/\s+/g, ' ').trim();
-  if (oneLine.length <= max) return oneLine;
-  return oneLine.slice(0, max).trimEnd() + '…';
-}
-
-function producesLabel(p: Produces): string {
-  const map: Record<Produces, string> = {
-    asset: 'asset',
-    multi_asset: 'multi-asset',
-    asset_check: 'check',
-    job: 'job',
-    schedule: 'schedule',
-    sensor: 'sensor',
-    resource: 'resource',
-    io_manager: 'io manager',
-    partitions_def: 'partitions',
-    other: 'other',
-  };
-  return map[p];
-}
-
-// Muted per-row chip (visible without being loud).
-function producesTone(p: Produces): string {
-  switch (p) {
-    case 'schedule': return 'bg-indigo-50 text-indigo-700 border-indigo-200';
-    case 'job':      return 'bg-sky-50 text-sky-700 border-sky-200';
-    case 'asset':
-    case 'multi_asset': return 'bg-emerald-50 text-emerald-700 border-emerald-200';
-    case 'asset_check': return 'bg-rose-50 text-rose-700 border-rose-200';
-    case 'sensor':   return 'bg-amber-50 text-amber-700 border-amber-200';
-    case 'resource':
-    case 'io_manager': return 'bg-purple-50 text-purple-700 border-purple-200';
-    default: return 'bg-gray-100 text-gray-600 border-gray-200';
-  }
-}
-
-// Slightly stronger tone for the filter chips when active.
-function producesToneActive(p: Produces): string {
-  switch (p) {
-    case 'schedule': return 'bg-indigo-600 text-white border-indigo-700';
-    case 'job':      return 'bg-sky-600 text-white border-sky-700';
-    case 'asset':
-    case 'multi_asset': return 'bg-emerald-600 text-white border-emerald-700';
-    case 'asset_check': return 'bg-rose-600 text-white border-rose-700';
-    case 'sensor':   return 'bg-amber-600 text-white border-amber-700';
-    case 'resource':
-    case 'io_manager': return 'bg-purple-600 text-white border-purple-700';
-    default: return 'bg-gray-700 text-white border-gray-800';
-  }
-}
-
-
-function DeploymentOption({ d, support, probing }: DeploymentOptionProps) {
-  // Every deployment is selectable — authoring never touches the
-  // running deployment directly, so "does this deployment have
-  // app-managed types?" isn't a shipping gate, it's just a hint
-  // about which type list we can populate. Deployments without
-  // customer-declared app-managed types get the sandbox catalog only.
-  const unsupported = support === false;
-  const label = d.display_name + (unsupported ? ' · sandbox only' : '');
-  const style: React.CSSProperties = unsupported
-    ? { color: '#6b7280' }
-    : support === undefined && probing
-      ? { fontStyle: 'italic' }
-      : {};
-  return (
-    <option value={d.name} style={style}>{label}</option>
   );
 }

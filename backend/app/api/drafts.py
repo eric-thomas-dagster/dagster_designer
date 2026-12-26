@@ -5,12 +5,16 @@ specific code location, held safely outside the target location's
 runtime state until the user promotes it via PR.
 """
 
+import re
+
 from fastapi import APIRouter, HTTPException
 from pydantic import BaseModel
 
 from ..services import drafts_service
 from ..services import promotion_service
+from ..services import plus_change
 from ..services import promotion_config
+from ..services.dagster_plus_client import DagsterPlusError
 from ..services.project_service import project_service
 from ..services.dagster_plus_token import project_token as project_dagster_plus_token
 
@@ -89,10 +93,15 @@ async def promote_info(project_id: str, draft_id: str):
     if draft is None:
         raise HTTPException(status_code=404, detail="Draft not found")
     org = project.dagster_plus_org or ""
-    info = promotion_service.promote_available(org, draft.location_name)
+    home, why_not = None, None
+    try:
+        home = await plus_change.home_of(project, draft.location_name, draft.deployment_name)
+    except (plus_change.ChangeError, DagsterPlusError) as e:
+        why_not = str(e)
     return {
-        "available": info is not None and info.get("has_token"),
-        "mapping": info,
+        "available": home is not None and bool(promotion_config.get_github_token()),
+        "mapping": home and {"owner_repo": home.owner_repo, "default_branch": home.default_branch, "defs_subdir": home.defs_subdir},
+        "why_not": why_not,
         # For the "where should this pull request go?" prompt when there's no mapping yet.
         "org": org,
         "location_name": draft.location_name,
@@ -101,6 +110,20 @@ async def promote_info(project_id: str, draft_id: str):
         "status": draft.status,
         "promoted_pr_url": draft.promoted_pr_url,
     }
+
+
+@router.get("/{draft_id}/progress")
+async def progress(project_id: str, draft_id: str):
+    """How the draft's pull request is doing, up to its branch deployment on Dagster+."""
+    project = _require_project(project_id)
+    draft = drafts_service.get_draft(project_id, draft_id)
+    pull = re.match(r"https://github\.com/([^/]+/[^/]+)/pull/(\d+)", (draft.promoted_pr_url if draft else None) or "")
+    if not pull:
+        raise HTTPException(status_code=404, detail="This draft has no pull request.")
+    try:
+        return await plus_change.progress(project, draft.location_name, pull[1], int(pull[2]))
+    except (plus_change.ChangeError, DagsterPlusError) as e:
+        raise HTTPException(status_code=502, detail=str(e))
 
 
 @router.post("/{draft_id}/promote")
@@ -118,6 +141,6 @@ async def promote_endpoint(project_id: str, draft_id: str):
     token = project_dagster_plus_token(project)
     try:
         result = await promotion_service.promote_draft(project_id, draft, org, token)
-    except RuntimeError as e:
+    except (RuntimeError, DagsterPlusError) as e:
         raise HTTPException(status_code=400, detail=str(e))
     return result
