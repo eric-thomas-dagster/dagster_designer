@@ -17,7 +17,7 @@ import time
 import uuid
 from datetime import datetime
 from pathlib import Path
-from typing import Any, Awaitable
+from typing import Any, Awaitable, Iterable
 
 from . import automations, connections, disk_sync, project_history, project_watcher, sample_data, test_run
 from .local_time import time_zone
@@ -648,10 +648,14 @@ async def add_steps(project: str, steps: list[dict[str, Any]]) -> Any:
         if r.get("missing_system_deps"):
             warnings.append(f"These programs need installing on this computer first: {', '.join(r['missing_system_deps'])}")
         out = {"added": sorted(added), "checked": "The project loads" if r.get("valid") else "The check didn't finish; use check_project",
-               "assets": _assets(now), "warnings": warnings, "environment_variables": _secrets(now)}
+               "assets": _assets(now), "warnings": warnings, "environment_variables": _secrets(now), "next": _try_next(agents)}
         return {k: v for k, v in out.items() if v}
 
     return await _wait(_start(f"Adding {len(items)} step(s)", target.id, _kept(target, "Added " + ", ".join(i.instance_name for i in items), _shown_live(target.id, agents, work()))))
+
+
+def _try_next(agents: Iterable[str]) -> str:
+    return " ".join(f"Call try_agent with step '{a}' and an example, before running the project: it shows what each step answers and saves nothing." for a in sorted(agents))
 
 
 def _step(project, step: str):
@@ -881,7 +885,9 @@ async def test_project(project: str, assets: list[str] | None = None, samples: d
     if missing:
         return ask(missing)
     if set(instead) >= only:
-        return {"ok": None, "message": "There is nothing to test: every step here works with something outside this project.", "held_back": instead}
+        agents = {known[k].get("step") for k in only} & {c.id for c in target.components if _class(c.component_type).startswith("AgenticPipeline")}
+        out = {"ok": None, "message": "There is nothing to test: every step here works with something outside this project.", "held_back": instead}
+        return {**out, "next": _try_next(agents)} if agents else out
 
     folder = project_service._get_project_dir(target)
     variables = {k: v for k, v in read_env_file(folder).items() if v}
