@@ -351,6 +351,22 @@ def test_connections_are_listed_without_their_keys(connected):
     assert "saved_keys" not in found and found["keys_still_empty"] == ["T"]
 
 
+def test_what_agents_can_look_things_up_with_is_listed(connected, monkeypatch):
+    here = mcp_tools.project_service.get_project("here")
+    here.components.append(SimpleNamespace(id="help", component_type="x.HelpSearchComponent", attributes={"resource_key": "help_search", "mcp_server_resource_key": "help_center"}))
+
+    async def types(): return {"MCPServerResource"}
+    async def tools_of(*a): return {"name": "help_center", "tools": [{"name": "search", "description": "Search the help pages"}]}
+    monkeypatch.setattr(mcp_tools.agent_tools, "server_types", types)
+    monkeypatch.setattr(mcp_tools.agent_tools, "tools_of", tools_of)
+    monkeypatch.setattr(mcp_tools.project_service, "_get_project_python_path", lambda p: None)
+    found = asyncio.run(mcp_tools.list_connections("here"))
+    assert found["tools_for_agents"] == [{"name": "help_center", "step": "help", "can": {"search": "Search the help pages"}}] and "mcp_servers" in found["how_agents_use_tools"]
+    names = asyncio.run(mcp_tools._connections_here(here))
+    assert mcp_tools.connection_problems({}, {"server_resource_key": "help_center"}, names, False) == ([], [])
+    assert mcp_tools.connection_problems({}, {"mcp_server_resource_key": "new_one"}, names, True) == ([], [])
+
+
 def test_a_connection_is_copied_with_its_key_but_never_shows_it(connected):
     out = asyncio.run(mcp_tools.copy_connection("here", "ops_slack", "other"))
     assert out["copied"] == "ops_slack" and "very-secret" not in json.dumps(out)
