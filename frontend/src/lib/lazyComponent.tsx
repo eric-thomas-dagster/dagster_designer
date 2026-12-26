@@ -6,7 +6,8 @@ import { lazy, Suspense, type ComponentType, type ReactNode } from 'react';
  *   const DbtPanel = lazyComponent(() => import('./components/DbtPanel'), 'DbtPanel');
  *
  * Each one carries its own Suspense boundary, so a screen loading its code never blanks the rest of the app (a single boundary
- * around everything would). The fallback is empty by default: the code is on local disk, so it's a flash, not a wait.
+ * around everything would). The fallback is empty by default: the code is on local disk, so it's a flash, not a wait. A whole
+ * tab is the exception (lazyPage): on a busy computer the flash can last seconds, and an empty page looks broken.
  * Props and types are the original component's.
  */
 export function lazyComponent<M extends Record<string, unknown>, K extends keyof M>(
@@ -22,4 +23,9 @@ export function lazyComponent<M extends Record<string, unknown>, K extends keyof
   );
   Wrapped.displayName = `Lazy(${String(name)})`;
   return Wrapped as unknown as M[K];
+}
+
+/** lazyComponent for a whole tab: says "Loading…" when the code takes longer than a blink. */
+export function lazyPage<M extends Record<string, unknown>, K extends keyof M>(load: () => Promise<M>, name: K): M[K] {
+  return lazyComponent(load, name, <p role="status" className="appear-late p-6 text-sm text-gray-500">Loading…</p>);
 }

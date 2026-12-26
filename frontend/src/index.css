@@ -424,3 +424,12 @@ html.tauri body {
 @media (prefers-reduced-motion: reduce) {
   [style*='agent-step-in'] { animation: none !important; }
 }
+
+/* A "Loading…" that only shows when the wait is long enough to notice. */
+@keyframes appear-late {
+  to { opacity: 1; }
+}
+.appear-late {
+  opacity: 0;
+  animation: appear-late 0.2s ease-out 0.4s forwards;
+}
