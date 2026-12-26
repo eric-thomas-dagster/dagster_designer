@@ -82,7 +82,13 @@ def mark_done(project_ids: Iterable[str], now: float | None = None) -> None:
 def announce(project_id: str) -> None:
     """Tell every page showing this project that something Designer itself did (not from that page) changed it."""
     for pending in _subscribers.get(project_id.lower(), []):
-        pending[:] = [{"kind": "modified", "path": ANNOUNCED_PATH}]
+        pending[:] = [c for c in pending if c["kind"] != "modified"] + [{"kind": "modified", "path": ANNOUNCED_PATH}]
+
+
+def show_agent(project_id: str, **what) -> None:
+    """Let every page showing this project follow a connected AI that is building or trying an agent."""
+    for pending in _subscribers.get(project_id.lower(), []):
+        pending.append({"kind": "agent", "path": ANNOUNCED_PATH, **what})
 
 
 def is_quiet(project_id: str, now: float | None = None) -> bool:

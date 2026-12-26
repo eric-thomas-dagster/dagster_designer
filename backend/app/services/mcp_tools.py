@@ -26,6 +26,7 @@ from .project_service import project_service
 
 WAIT_SECONDS = 40
 _MAX_ERROR_CHARS = 6000
+_TRIED_CHARS = 1500
 
 INSTRUCTIONS = """Dagster Designer builds data pipelines from ready-made components. A project is a chain of steps; each step makes one or \
 more tables ("assets") that later steps read by name.
@@ -49,6 +50,11 @@ told why: fix it and call add_steps again.
 5. test_project first: it tries every step on sample rows without sending, saving or signing in to anything, so it works before \
 any account is connected. Fix what fails with update_step and test again. Then run_project does the real thing: run it only if \
 nothing in the project sends or writes to an outside service, or the user asked for a real run. preview_data shows the result.
+   Judgement (answering, sorting, deciding, looking things up) is work for an agent: one agentic_pipeline step with short steps of its own \
+inside, not a chain of separate AI components. The user watches its picture being drawn. try_agent shows what each of its steps \
+answers to an example: try a typical one and an awkward one, and improve the instructions, before you report. To start an agent from an \
+event, set its source to {"kind": "literal", "text": "{input}"} and give the event's sensor (Zendesk, Jira) the agent's saved \
+results as asset_keys, with event_payload_target ["tag"].
    A time the user names ("7 in the morning") is their local time, never UTC: list_projects says which time zone that is.
    A schedule starts switched off. turn_schedule switches it on, only when the user asked for it to run by itself.
    If a change turns out wrong, undo_change puts the project back.
@@ -77,6 +83,22 @@ async def _kept(project, what: str, work: Awaitable[Any]) -> Any:
         return result
     finally:
         await asyncio.to_thread(project_history.finish, project.id, folder, change, worked)
+
+
+async def _shown_live(project_id: str, agents: dict[str, dict[str, Any]], work: Awaitable[Any]) -> Any:
+    """The open page draws these agents while they are checked and saved."""
+    def show(state: str) -> None:
+        for name, settings in agents.items():
+            project_watcher.show_agent(project_id, state=state, name=name, attributes=without_secrets(settings))
+
+    show("building")
+    try:
+        result = await work
+    except BaseException:
+        show("failed")
+        raise
+    show("added")
+    return result
 
 
 def _start(what: str, project_id: str | None, work: Awaitable[Any]) -> str:
@@ -446,6 +468,11 @@ def setting_problems(component_id: str, schema: dict[str, Any], settings: dict[s
     # A template is text until Dagster fills it in, whatever the setting's type.
     plain = {k: v for k, v in settings.items() if v is not None and not (isinstance(v, str) and "{{" in v)}
     out += [f"{component_id}: {m}" for m in _type_mismatches(schema, plain)]
+    if component_id == "agentic_pipeline":
+        # It would show the person what came in, not what they are meant to approve.
+        steps = settings.get("steps")
+        out += [f"{component_id}: approval step '{s.get('id')}' ignores inputs. Set source to the id of the step whose answer should be approved"
+                for s in (steps if isinstance(steps, list) else []) if isinstance(s, dict) and s.get("op") == "approve" and s.get("inputs") and not s.get("source")]
     return out
 
 
@@ -603,6 +630,8 @@ async def add_steps(project: str, steps: list[dict[str, Any]]) -> Any:
     if problems:
         raise ToolError("Nothing was added. Fix these and call add_steps again with every step:\n- " + "\n- ".join(problems + not_found))
 
+    agents = {item.instance_name: item.attributes for item in items if item.component_id == "agentic_pipeline"}
+
     async def work():
         r = await install_components_batch(BatchInstallRequest(project_id=target.id, items=items))
         if not r.get("ok") or r.get("valid") is False:
@@ -622,7 +651,7 @@ async def add_steps(project: str, steps: list[dict[str, Any]]) -> Any:
                "assets": _assets(now), "warnings": warnings, "environment_variables": _secrets(now)}
         return {k: v for k, v in out.items() if v}
 
-    return await _wait(_start(f"Adding {len(items)} step(s)", target.id, _kept(target, "Added " + ", ".join(i.instance_name for i in items), work())))
+    return await _wait(_start(f"Adding {len(items)} step(s)", target.id, _kept(target, "Added " + ", ".join(i.instance_name for i in items), _shown_live(target.id, agents, work()))))
 
 
 def _step(project, step: str):
@@ -659,7 +688,9 @@ async def update_step(project: str, step: str, settings: dict[str, Any]) -> Any:
                "ignored": r.get("dropped_attributes"), "warnings": not_found + await _reads_nothing(now, {found.id})}
         return {k: v for k, v in out.items() if v}
 
-    return await _wait(_start(f"Changing {found.id}", target.id, _kept(target, f"Changed {found.id}: " + ", ".join(settings), work())))
+    return await _wait(_start(f"Changing {found.id}", target.id, _kept(
+        target, f"Changed {found.id}: " + ", ".join(settings),
+        _shown_live(target.id, {found.id: {**(found.attributes or {}), **settings}} if component_id == "agentic_pipeline" else {}, work()))))
 
 
 async def remove_step(project: str, step: str) -> Any:
@@ -895,6 +926,33 @@ async def test_project(project: str, assets: list[str] | None = None, samples: d
         return {k: v for k, v in out.items() if v not in (None, [], "") or k == "ok"}
 
     return await _wait(_start("Testing " + (", ".join(keys) or "the project"), None, work()))
+
+
+async def try_agent(project: str, step: str, text: str = "") -> Any:
+    from ..api.agents import start_try
+    from . import agent_try
+    target = _project(project)
+    found = _step(target, step)
+    if not _class(found.component_type).startswith("AgenticPipeline"):
+        raise ToolError(f"'{found.id}' isn't an agent (agentic_pipeline). Use test_project for it.")
+    settings = found.attributes or {}
+
+    async def work():
+        try:
+            job = await start_try(target.id, settings, text)
+        except ValueError as e:
+            raise ToolError(f"{e} Pass text: an example of what it would get, in the words it would come in.") from e
+        project_watcher.show_agent(target.id, state="trying", name=found.id, attributes=without_secrets(settings), job=job)
+        while (now := agent_try.status(job)) and now["state"] in ("preparing", "running"):
+            await asyncio.sleep(0.5)
+        if now is None:
+            raise ToolError("Another try of an agent took its place.")
+        steps = {k: {a: b[:_TRIED_CHARS] if a == "text" else b for a, b in v.items() if b not in (None, "", [], False)} for k, v in now["steps"].items()}
+        return {"ok": now["state"] == "done", **({"error": now["error"]} if now["error"] else {}), "steps": steps,
+                "cost_usd": round(sum(v.get("cost") or 0 for v in now["steps"].values()), 6),
+                "note": "It really asked the AI and used the agent's tools. Nothing was saved in the project, and approvals were taken as given."}
+
+    return await _wait(_start(f"Trying {found.id}", None, work()))
 
 
 async def stop_run(project: str, run_id: str) -> Any:
@@ -1351,6 +1409,11 @@ TOOLS = [
          {"project": _PROJECT, "assets": {"type": "array", "items": {"type": "string"}, "description": "Test only these and what comes before them"},
           "samples": {"type": "object", "description": "By asset name: {\"columns\": [...], \"rows\": 20} with columns as in make_test_data, or a list of "
                       "rows, or text. Rows given here are used even for a step that could run"}}, ("project",), read_only=True),
+    Tool("try_agent", "Try an agent", "Run one agent (an agentic_pipeline step) on an example and see what each of its steps answered, which way it chose, "
+         "the tools it used and what it cost. It really asks the AI model and uses the agent's tools, but saves nothing in the project and posts "
+         "nothing. test_project can't do this.", try_agent,
+         {"project": _PROJECT, "step": _STEP, "text": {"type": "string", "description": "An example of what goes in, such as a customer's message. Leave out "
+                                                       "to use what the agent reads by itself"}}, ("project", "step"), destructive=True),
     Tool("run_project", "Run", "Run the whole project, or just some assets and anything they need that has never run. This does the real thing: "
          "steps that write to a database or send messages will do so.", run_project,
          {"project": _PROJECT, "assets": {"type": "array", "items": {"type": "string"}, "description": "Leave out to run everything"}},

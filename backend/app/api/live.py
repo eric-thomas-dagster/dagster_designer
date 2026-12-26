@@ -29,6 +29,7 @@ def _sse(event: str, data) -> str:
 @router.get("/{project_id}/watch")
 async def watch_project(project_id: str, request: Request):
     """Stream outside changes to the project's files. Events: `ready` once watching, `changes` ({"changes": [{kind, path}]}),
+    `agent` while a connected AI builds or tries one (project_watcher.show_agent),
     `unavailable` if the folder can't be watched; a comment line every few seconds keeps the connection alive."""
     project = project_service.get_project(project_id)
     if project is None:
@@ -43,7 +44,13 @@ async def watch_project(project_id: str, request: Request):
         yield _sse("ready", {"path": str(root)})
         try:
             async for batch in project_watcher.watch_project(project_id, root, request.is_disconnected):
-                yield ": keep-alive\n\n" if batch is None else _sse("changes", {"changes": batch})
+                if batch is None:
+                    yield ": keep-alive\n\n"
+                    continue
+                for seen in (c for c in batch if c["kind"] == "agent"):
+                    yield _sse("agent", {k: v for k, v in seen.items() if k not in ("kind", "path")})
+                if changes := [c for c in batch if c["kind"] != "agent"]:
+                    yield _sse("changes", {"changes": changes})
         except Exception as e:  # e.g. the OS ran out of watches; the page falls back to refreshing on focus
             yield _sse("unavailable", {"reason": str(e)})
 

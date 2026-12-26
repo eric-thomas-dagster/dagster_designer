@@ -1,7 +1,10 @@
+import { useState } from 'react';
+import { useQuery } from '@tanstack/react-query';
 import { useProjectStore } from '@/hooks/useProject';
 import { readable, stepsOf } from '@/lib/agentFlow';
 import { libraryProblem } from '@/lib/agentLookups';
 import { channelsFrom, fromSlack, replyWith, saveAgentWithSlack, slackLibrary, withoutReply, type SlackIn, type SlackReply } from '@/lib/agentSlack';
+import { EVENTS, fromTeams, teamsAnswer, type EventField, type EventIn } from '@/lib/agentTriggers';
 import type { SavedStep } from '@/lib/addStep';
 import { connectionsIn } from '@/lib/connectionChoices';
 import { useUpgradeLibrary } from '@/lib/libraryVersion';
@@ -47,6 +50,49 @@ export function SlackInFields({ value, onChange }: { value: SlackIn; onChange: (
   );
 }
 
+/** What the sensor for it needs to know. */
+export function EventFields({ value, attributes, onChange }: { value: EventIn; attributes: Settings; onChange: (next: EventIn & { answer?: string }) => void }) {
+  const projectId = useProjectStore((s) => s.currentProject?.id ?? '');
+  const kind = EVENTS[value.event];
+  const { data: old } = useQuery({ queryKey: ['library-problem', projectId, kind?.since], queryFn: () => libraryProblem(projectId, kind.since), enabled: !!projectId && !!kind, staleTime: 60_000 });
+  if (!kind) return null;
+  const settings = value.settings ?? {};
+  const set = (name: string, v: unknown) => onChange({ ...value, settings: { ...settings, [name]: v } });
+  const steps = stepsOf(attributes);
+  const field = (f: EventField) => {
+    const shown = f.list ? [settings[f.name] ?? []].flat().join(', ') : String(settings[f.name] ?? '');
+    return (
+      <div key={f.name}>
+        <span className={LABEL}>{f.label}{f.required ? '' : ' (optional)'}</span>
+        {f.lookup && settings.resource_key
+          ? <LookupPicker projectId={projectId} lookup={{ ...f.lookup, connection: settings.resource_key, keep: 'name', many: false }} label={f.label} value={shown ? [shown] : []} onChange={([v = '']) => set(f.name, v)} />
+          : <TypedField key={`${value.event}:${f.name}`} label={f.label} value={shown} placeholder={f.placeholder} onChange={(text) => set(f.name, f.list ? text.split(',').map((t) => t.trim()).filter(Boolean) : text)} />}
+        {f.help && <span className={HELP}>{f.help}</span>}
+      </div>
+    );
+  };
+  return (
+    <div className="space-y-2.5">
+      <p className="text-xs text-gray-500">Each one starts it. It reads {kind.gives}.</p>
+      {old && !old.canUpdate && <p className="rounded-md border border-amber-300 bg-amber-50 px-2 py-1.5 text-xs text-amber-900">{old.message}</p>}
+      {kind.connection && <div><span className={LABEL}>{kind.connection.label}</span><div className="mt-1"><ConnectionField value={settings.resource_key ?? ''} wanted={kind.connection.wanted} service={kind.connection.service} onChange={(key) => set('resource_key', key)} /></div></div>}
+      {kind.fields.map(field)}
+      {fromTeams(attributes) && steps.length > 1 && (
+        <label className={LABEL}>What it answers with
+          <select value={teamsAnswer(attributes, steps)} onChange={(e) => onChange({ ...value, answer: e.target.value })} className={INPUT_CLASS}>{steps.map((s) => <option key={s.id} value={s.id}>{readable(s.id)}</option>)}</select>
+        </label>
+      )}
+      {fromTeams(attributes) && <p className="text-xs text-gray-500">It answers when somebody mentions it, under their message.</p>}
+    </div>
+  );
+}
+
+/** Keeps what is typed as it is typed: a list is only split up in what is saved. */
+function TypedField({ label, value, placeholder, onChange }: { label: string; value: string; placeholder?: string; onChange: (text: string) => void }) {
+  const [text, setText] = useState(value);
+  return <input aria-label={label} value={text} placeholder={placeholder} onChange={(e) => { setText(e.target.value); onChange(e.target.value); }} className={INPUT_CLASS} />;
+}
+
 /** Which step's result is posted, and where. */
 export function SlackReplyFields({ attributes, onChange }: { attributes: Settings; onChange: (next: Settings) => void }) {
   const projectId = useProjectStore((s) => s.currentProject?.id ?? '');
@@ -80,7 +126,7 @@ export function SlackReplyFields({ attributes, onChange }: { attributes: Setting
 export function FlowOutput({ attributes, onChange }: { attributes: Settings; onChange: (next: Settings) => void }) {
   const connection = useSlackConnection();
   const steps = stepsOf(attributes);
-  if (!steps.length) return null;
+  if (!steps.length || fromTeams(attributes)) return null;
   const on = !!attributes.slack_reply;
   return (
     <section aria-label="Where the answer goes">
@@ -103,6 +149,8 @@ export function withSource(a: Settings, source: Settings, connection: string): S
   const steps = stepsOf(a);
   const next = { ...a, source };
   if (source.kind === 'slack') return a.slack_reply || !steps.length ? next : withReply(next, steps[steps.length - 1].id, connection);
+  // Teams answers where it was asked.
+  if (fromTeams(next)) return withoutReply(next);
   return fromSlack(a) && a.slack_reply && !a.slack_reply.channel ? withoutReply(next) : { slack_reply: false, ...next };
 }
 

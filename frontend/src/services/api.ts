@@ -4365,9 +4365,34 @@ export interface ToolServer {
 export interface OfferedServer { id: string; name: string; summary: string }
 export interface ServerTools {
   name?: string;
-  tools?: { name: string; description: string; read_only: boolean | null }[];
+  tools?: { name: string; description: string; read_only: boolean | null; /** JSON Schema of what it takes. */ inputs?: Record<string, any> }[];
   error?: string;
 }
+/** A setting of a library component used inside an agent. */
+export interface ComponentSetting {
+  name: string; label: string; help: string; type: string; required: boolean; options: string[] | null; default: unknown;
+  /** A list of plain words, such as column names. */
+  text_items: boolean;
+}
+/** What an agent stopped for, until a person answers. */
+export interface Approval { component: string; agent: string; step: string; key: string; asked_at: string | null; summary: string; preview: string; fingerprint: string; resumes: boolean }
+/** A try of an agent: what each step has come to so far. */
+export interface AgentTry {
+  id: string;
+  state: 'preparing' | 'running' | 'done' | 'failed' | 'stopped';
+  error: string | null;
+  steps: Record<string, { state: 'running' | 'done' | 'skipped' | 'failed'; text?: string; cut?: boolean; tools?: string[]; cost?: number | null; seconds?: number; note?: string | null; picked?: string | null; error?: string | null }>;
+}
+export const agentsApi = {
+  tryStart: async (projectId: string, attributes: Record<string, any>, text: string): Promise<string> => (await api.post(`/agents/${projectId}/try`, { attributes, text })).data.id,
+  tryStatus: async (id: string): Promise<AgentTry> => (await api.get(`/agents/try/${id}`)).data,
+  tryStop: async (id: string): Promise<void> => { await api.delete(`/agents/try/${id}`); },
+  componentForm: async (componentId: string): Promise<{ fields?: ComponentSetting[]; problem?: string }> => (await api.get(`/agents/component-form/${componentId}`)).data,
+  approvals: async (projectId: string): Promise<{ approvals: Approval[] }> => (await api.get(`/agents/${projectId}/approvals`)).data,
+  decide: async (projectId: string, a: Approval, approved: boolean, reason = ''): Promise<void> => {
+    await api.post(`/agents/${projectId}/approvals`, { component: a.component, step: a.step, key: a.key, fingerprint: a.fingerprint, approved, reason });
+  },
+};
 export const agentToolsApi = {
   list: async (projectId: string): Promise<{ servers: ToolServer[]; offered: OfferedServer[] }> => (await api.get(`/connections/${projectId}/agent-tools`)).data,
   /** Starts the server and asks what it offers. */

@@ -1,9 +1,17 @@
 import { useState } from 'react';
-import { Bot, ListOrdered, Pencil, Sparkles, Workflow } from 'lucide-react';
+import { useQueryClient } from '@tanstack/react-query';
+import { Bot, ListOrdered, Loader2, Pencil, Play, Sparkles, Workflow } from 'lucide-react';
 import { useProjectStore } from '@/hooks/useProject';
 import { isAgentFlow, readable, stepsOf } from '@/lib/agentFlow';
 import { AGENT_STARTERS, EMPTY_AGENT, isOneAgent, ONE_AGENT, type AgentStarter } from '@/lib/agentStarters';
+import { fromSlack, openSlack } from '@/lib/agentSlack';
+import { fromTeams } from '@/lib/agentTriggers';
+import { friendlyError } from '@/lib/friendlyError';
+import { agentsApi, projectsApi } from '@/services/api';
 import type { ComponentInstance } from '@/types';
+import { AgentApprovals } from './AgentApprovals';
+import { askWhatGoesIn, madeBy } from './AgentRun';
+import { notify } from './Notifications';
 import { AgentPipelineBuilder } from './AgentPipelineBuilder';
 import { FlowPicture } from './FlowPicture';
 
@@ -11,18 +19,50 @@ const CARD = 'rounded-lg border border-gray-200 bg-white p-4 text-left hover:bor
 
 /** The agents in this project, each with a picture of its steps, and the ready-made ones to start from. */
 export function AgentsPage({ onEdit, onShowOnMap }: { onEdit: (component: ComponentInstance) => void; onShowOnMap: () => void }) {
-  const { currentProject } = useProjectStore();
+  const { currentProject, loadProject } = useProjectStore();
   const [starting, setStarting] = useState<AgentStarter | 'describe' | 'canvas' | null>(null);
+  const refresh = useQueryClient();
+  const [running, setRunning] = useState<string | null>(null);
   if (!currentProject) return <div className="p-8 text-center text-sm text-gray-500">Open a project to build an agent.</div>;
 
   const agents = currentProject.components.filter((c) => isAgentFlow(c.component_type));
+  /** One that answers in a chat has nothing to answer without a message there. */
+  const listens = (agent: ComponentInstance) => { const view = openSlack(currentProject.components, agent.attributes ?? {}); return fromSlack(view) || fromTeams(view); };
+  const run = async (agent: ComponentInstance, name: string) => {
+    const keys = madeBy(agent.attributes ?? {});
+    const tags = await askWhatGoesIn(currentProject.components, keys);
+    if (tags === null) return;
+    setRunning(agent.id);
+    try {
+      const r = await projectsApi.materialize(currentProject.id, keys, undefined, tags);
+      if (!r.success) throw new Error(r.message || r.stderr);
+      const [asked] = await Promise.all([agentsApi.approvals(currentProject.id).catch(() => null), loadProject(currentProject.id, { silent: true })]);
+      if (asked) refresh.setQueryData(['agent-approvals', currentProject.id], asked);
+      if (asked?.approvals.some((a) => a.component === agent.id)) notify.info(`"${name}" is waiting for your yes or no, at the top of the Agents page.`);
+      else notify.success(`"${name}" is done.`, { action: { label: 'See the answer', onClick: onShowOnMap } });
+    } catch (e: any) {
+      const f = friendlyError(e?.message ?? String(e));
+      notify.error(`"${name}" didn't finish. ${[f.summary, f.hint].filter(Boolean).join(' ')}`);
+    } finally {
+      setRunning(null);
+    }
+  };
   return (
     <div className="h-full overflow-y-auto bg-gray-50">
       <div className="space-y-6 px-8 py-6">
         <div>
           <h2 className="text-lg font-semibold text-gray-900">Agents</h2>
           <p className="mt-1 text-sm text-gray-500">Let one agent work it out by itself, or set the steps and their order (an agentic pipeline). Either can read what's in this project, and every answer is saved.</p>
+          <details className="mt-2 max-w-3xl text-sm text-gray-600">
+            <summary className="cursor-pointer text-primary hover:underline">Why do agents have a picture here and boxes on the map too?</summary>
+            <div className="mt-2 grid gap-3 sm:grid-cols-2">
+              <p className="rounded-md border border-violet-200 bg-white p-3"><b className="block text-gray-900">Here: how the agent thinks</b>Its steps, the choices it can make, what it repeats, and the tools it may use. Which way it goes can be different each time.</p>
+              <p className="rounded-md border border-blue-200 bg-white p-3"><b className="block text-gray-900">On the map: what your project makes</b>The answers it saves, next to your tables and files. What is made from what is always the same, so Dagster can schedule it, check it and keep its history.</p>
+            </div>
+          </details>
         </div>
+
+        <AgentApprovals projectId={currentProject.id} />
 
         {agents.length > 0 && (
           <section aria-label="In this project">
@@ -34,6 +74,7 @@ export function AgentsPage({ onEdit, onShowOnMap }: { onEdit: (component: Compon
                   <li key={agent.id} className="rounded-lg border border-gray-200 bg-white p-4">
                     <div className="mb-3 flex items-center gap-2">
                       <span className="min-w-0 flex-1 truncate text-sm font-medium text-gray-900">{name}</span>
+                      {!listens(agent) && <button type="button" disabled={running !== null} onClick={() => void run(agent, name)} className="inline-flex items-center gap-1.5 whitespace-nowrap rounded-md border border-violet-300 bg-violet-50 px-2.5 py-1 text-xs text-violet-800 hover:bg-violet-100 disabled:opacity-50">{running === agent.id ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <Play className="h-3.5 w-3.5" />} Run</button>}
                       <button type="button" onClick={onShowOnMap} className="inline-flex items-center gap-1.5 rounded-md border border-gray-300 px-2.5 py-1 text-xs text-gray-700 hover:bg-gray-50"><Workflow className="h-3.5 w-3.5" /> Show on the map</button>
                       <button type="button" onClick={() => onEdit(agent)} aria-label={`Edit ${name}`} className="inline-flex items-center gap-1.5 rounded-md border border-gray-300 px-2.5 py-1 text-xs text-gray-700 hover:bg-gray-50"><Pencil className="h-3.5 w-3.5" /> Edit</button>
                     </div>

@@ -3407,35 +3407,9 @@ async def materialize_assets(project_id: str, request: MaterializeRequest):
             config_file.close()
             cmd.extend(["--config", config_file_path])
 
-        # Add tags if provided
+        # dg launch has no option for tags, so a small script around it adds them.
         if request.tags:
-            # `json` is already imported at module level -- a redundant
-            # local `import json` used to live here, which made Python
-            # treat `json` as local to this WHOLE function (import
-            # anywhere in a function body does that, regardless of which
-            # branch runs). Any materialize call that didn't set tags took
-            # a path that still unconditionally called json.loads() later
-            # (extracting run metadata) and crashed with "cannot access
-            # local variable 'json'" -- confirmed live, silently breaking
-            # both metadata and run_id extraction for the common case.
-            # Tags are passed as part of run config in Dagster
-            # We'll need to merge them into the config
-            tags_config = {"tags": request.tags}
-            if config_file_path:
-                # Merge tags into existing config
-                with open(config_file_path, 'r') as f:
-                    existing_config = yaml.safe_load(f) or {}
-                existing_config.update(tags_config)
-                with open(config_file_path, 'w') as f:
-                    yaml.dump(existing_config, f)
-            else:
-                # Create config file just for tags
-                import tempfile
-                config_file = tempfile.NamedTemporaryFile(mode='w', suffix='.yaml', delete=False, dir=str(project_path))
-                config_file_path = config_file.name
-                yaml.dump(tags_config, config_file)
-                config_file.close()
-                cmd.extend(["--config", config_file_path])
+            cmd[:1] = [str(venv_python.absolute()), str(Path(__file__).parents[2] / "scripts" / "launch_with_tags.py")]
 
         print(f"[materialize] Running command: {' '.join(cmd)}")
         print(f"[materialize] Working directory: {project_path}")
@@ -3444,6 +3418,8 @@ async def materialize_assets(project_id: str, request: MaterializeRequest):
         from ..core.uv_binary import project_subprocess_env
         project_path_abs = project_path.absolute()
         env = project_subprocess_env(project_path_abs, fast_load=True)
+        if request.tags:
+            env["DESIGNER_RUN_TAGS"] = json.dumps(request.tags)
 
         # Pin a persistent, project-scoped Dagster instance directory so
         # run/event history survives past this one subprocess. Without

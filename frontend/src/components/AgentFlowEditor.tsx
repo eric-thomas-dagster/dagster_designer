@@ -2,29 +2,32 @@ import { useEffect, useMemo, useRef, useState, type PointerEvent, type ReactNode
 import { ArrowDown, ArrowUp, ChevronDown, ChevronRight, Plus, Trash2, Workflow, X } from 'lucide-react';
 import { useProjectStore } from '@/hooks/useProject';
 import {
-  addFlowStep, branchesOf, branchFor, changeFlowStep, DETAIL_TYPES, detailsOf, INPUT, modelOf, modelsIn, moveFlowStep, readable, reading, readsFrom, removeFlowStep, renameFlowStep,
-  settleBranches, stepAdvice, STEP_KINDS, stepLabel, stepsOf, toId, withDetails, withModel, type Step,
+  addFlowStep, branchesOf, branchName, branchFor, changeFlowStep, DETAIL_TYPES, detailsOf, goalOf, INPUT, modelOf, modelsIn, moveFlowStep, readable, reading, readsFrom, removeFlowStep, renameFlowStep,
+  settleBranches, stepAdvice, STEP_GROUPS, STEP_KINDS, stepLabel, stepsOf, withDetails, withGoal, withModel, type Step,
 } from '@/lib/agentFlow';
 import { AgentCanvas } from './AgentCanvas';
 import { openSlack, settleReply } from '@/lib/agentSlack';
 import { AgentLookups } from './AgentLookups';
-import { FlowOutput, SlackInFields, useSlackConnection, withSource } from './AgentSlack';
+import { EVENTS, eventOf } from '@/lib/agentTriggers';
+import { connectionsIn, fits } from '@/lib/connectionChoices';
+import { EventFields, FlowOutput, SlackInFields, useSlackConnection, withSource } from './AgentSlack';
+import { Field, HEADING, INPUT_CLASS, Instructions, LINK, NameInput, Raw } from './AgentFields';
+import { ApprovalFields, ComponentFields, OutcomeFields, PythonFields, RuleFields, TimesField, ToolFields } from './AgentStepFields';
 import { FlowPicture } from './FlowPicture';
+import { AgentTryPanel } from './AgentTry';
+import { useAgentTry } from '@/lib/agentTry';
 import { ModelFields } from './KnowledgeFields';
 import { LocalFileNotice, PathBrowseButton } from './PathField';
 
 type Settings = Record<string, any>;
-const INPUT_CLASS = 'w-full px-2 py-1.5 text-sm font-normal border border-gray-300 rounded-md bg-white focus:outline-none focus:ring-2 focus:ring-blue-500';
-const HEADING = 'text-xs font-semibold text-gray-700';
-const LINK = 'inline-flex items-center gap-1 text-xs text-primary hover:underline';
 
 const MOVE = 'rounded p-1 text-gray-400 hover:bg-gray-200 hover:text-gray-700 disabled:opacity-30 disabled:hover:bg-transparent';
 const listOf = (names: string[]) => (names.length < 2 ? names.join('') : `${names.slice(0, -1).join(', ')} and ${names[names.length - 1]}`);
 
-const waits = (s: Step, steps: Step[]) => { const way = branchFor(s, steps); return way ? `, only for "${readable(way.branch)}"` : ''; };
+const waits = (s: Step, steps: Step[]) => { const way = branchFor(s, steps); return way ? `, only for "${branchName(steps.find((x) => x.id === way.from), way.branch)}"` : ''; };
 
 const INPUT_KINDS: Record<string, string> = {
-  upstream_asset: 'From this project', literal: 'My own text', slack: 'A Slack message', file: 'A file', url: 'A web page',
+  upstream_asset: 'From this project', literal: 'My own text', asked: 'Typed in when I run it', file: 'A file', url: 'A web page',
 };
 
 /** An agent as a list of steps: what goes in, what each step does with it, and which model does the work. */
@@ -40,6 +43,7 @@ export function AgentFlowEditor({ attributes: given, onChange: changed, startOnC
   const attributes = useMemo(() => openSlack(components ?? [], given), [components, given]);
   const onChange = (next: Settings) => changed(settleReply(settleBranches(next, attributes), attributes));
   const [canvas, setCanvas] = useState(startOnCanvas);
+  const trying = useAgentTry(useProjectStore((s) => s.currentProject?.id));
   // With one step there is nothing to choose between, so it starts open.
   const [open, setOpen] = useState<number | null>(() => (stepsOf(attributes).length === 1 ? 0 : null));
   const [adding, setAdding] = useState<number | null>(null);
@@ -80,7 +84,7 @@ export function AgentFlowEditor({ attributes: given, onChange: changed, startOnC
 
   return (
     <div className={`space-y-4 ${dragged !== null ? 'cursor-grabbing select-none' : ''}`}>
-      {canvas && <AgentCanvas attributes={attributes} onChange={onChange} onClose={() => { setCanvas(false); setOpen(null); }} action={canvasAction} />}
+      {canvas && <AgentCanvas attributes={attributes} onChange={onChange} trying={trying} onClose={() => { setCanvas(false); setOpen(null); }} action={canvasAction} />}
       <FlowInput attributes={attributes} onChange={onChange} />
       <section aria-label="Steps">
         <div className="mb-1.5 flex items-center justify-between">
@@ -135,6 +139,12 @@ export function AgentFlowEditor({ attributes: given, onChange: changed, startOnC
       </section>
       <FlowOutput attributes={attributes} onChange={onChange} />
       <FlowModel attributes={attributes} onChange={onChange} />
+      {steps.length > 0 && !canvas && (
+        <section>
+          <h4 className={`${HEADING} mb-1.5`}>See what it does</h4>
+          <AgentTryPanel attributes={attributes} trying={trying} onPick={(id) => setOpen(steps.findIndex((s) => s.id === id))} />
+        </section>
+      )}
     </div>
   );
 }
@@ -146,20 +156,38 @@ function StepKinds({ onPick, onClose }: { onPick: (op: string) => void; onClose:
         <span className={HEADING}>What should it do here?</span>
         <button type="button" onClick={onClose} aria-label="Close" className="text-gray-400 hover:text-gray-600"><X className="h-4 w-4" /></button>
       </div>
-      {Object.entries(STEP_KINDS).map(([op, k]) => (
-        <button key={op} type="button" onClick={() => onPick(op)} className="block w-full border-t border-gray-100 px-2.5 py-1.5 text-left hover:bg-gray-50">
-          <span className="block text-sm text-gray-900">{k.label}</span>
-          <span className="block text-xs text-gray-500">{k.help}</span>
-        </button>
-      ))}
+      <div className="max-h-96 overflow-y-auto">
+        {STEP_GROUPS.map((g) => (
+          <section key={g.title} aria-label={g.title}>
+            <h5 className="border-t border-gray-100 bg-gray-50 px-2.5 py-1 text-xs font-medium text-gray-500">{g.title}</h5>
+            {g.ops.map((op) => (
+              <button key={op} type="button" onClick={() => onPick(op)} className="block w-full border-t border-gray-100 px-2.5 py-1.5 text-left hover:bg-gray-50">
+                <span className="block text-sm text-gray-900">{STEP_KINDS[op].label}</span>
+                <span className="block text-xs text-gray-500">{STEP_KINDS[op].help}</span>
+              </button>
+            ))}
+          </section>
+        ))}
+      </div>
     </div>
   );
 }
 
+const STARTS: Record<string, string> = { slack: 'A Slack message', ...Object.fromEntries(Object.entries(EVENTS).map(([id, k]) => [id, k.label])) };
+const QUEUES = ['kafka', 'sqs', 'pubsub', 'rabbitmq', 'servicebus'];
+/** The project's only connection for it, so nobody has to pick it. */
+const onlyConnection = (components: unknown, { connection }: (typeof EVENTS)[string]) => {
+  const all = connection ? connectionsIn((components ?? []) as any[], connection.wanted).filter((c) => fits(c, connection.wanted, connection.service)) : [];
+  return all.length === 1 ? { resource_key: all[0].key } : {};
+};
+
 export function FlowInput({ attributes, onChange }: { attributes: Settings; onChange: (next: Settings) => void }) {
   const nodes = useProjectStore((s) => s.currentProject?.graph.nodes);
+  const components = useProjectStore((s) => s.currentProject?.components);
+  const [more, setMore] = useState(false);
   const source: Settings = attributes.source ?? {};
-  const kind = source.kind ?? 'literal';
+  // Each thing that can start it is a choice of its own.
+  const kind = eventOf(attributes) ? source.event : source.kind ?? 'literal';
   const own = new Set(stepsOf(attributes).map((s) => `${attributes.asset_name_prefix}_${s.id}`));
   const others = useMemo(() => (nodes ?? []).filter((n: any) => n.node_kind === 'asset' || n.type === 'asset').map((n) => String((n.data as any)?.asset_key || n.id)), [nodes]).filter((k) => !own.has(k));
   // What was filled in for each kind, so trying another one doesn't lose it.
@@ -167,16 +195,24 @@ export function FlowInput({ attributes, onChange }: { attributes: Settings; onCh
   kept.current[kind] = source;
   const slack = useSlackConnection();
   const set = (next: Settings) => onChange(withSource(attributes, next, slack));
-  const start: Record<string, Settings> = { literal: { text: '' }, upstream_asset: { upstream_asset_key: others[0] ?? '' }, file: { path: '' }, url: { url: '' }, slack: { connection: slack, channels: [], listens: 'mention' } };
+  const start: Record<string, Settings> = { literal: { text: '' }, upstream_asset: { upstream_asset_key: others[0] ?? '' }, file: { path: '' }, url: { url: '' }, slack: { connection: slack, channels: [], listens: 'mention' },
+    ...Object.fromEntries(Object.entries(EVENTS).map(([event, k]) => [event, { event, settings: { ...k.start, ...onlyConnection(components, k) } }])) };
+  const pick = (id: string) => { if (id !== kind) set({ ...(kept.current[id] ?? start[id]), kind: EVENTS[id] ? 'event' : id }); };
+  const chip = ([id, label]: [string, string]) => (
+    <button key={id} type="button" aria-pressed={kind === id} onClick={() => pick(id)}
+      className={`rounded-md border px-2.5 py-1 text-xs ${kind === id ? 'border-violet-500 bg-violet-50 font-medium text-violet-800' : 'border-gray-300 bg-white text-gray-700 hover:border-violet-300'}`}>{label}</button>
+  );
 
   return (
     <section aria-label="What goes in">
       <h4 className={HEADING}>What goes in</h4>
       <div role="group" aria-label="Where it comes from" className="mt-1 flex flex-wrap gap-1.5">
-        {Object.entries({ ...INPUT_KINDS, ...(INPUT_KINDS[kind] ? {} : { [kind]: readable(kind) }) } as Record<string, string>).map(([id, label]) => (
-          <button key={id} type="button" aria-pressed={kind === id} onClick={() => { if (id !== kind) set({ kind: id, ...(kept.current[id] ?? start[id]) }); }}
-            className={`rounded-md border px-2.5 py-1 text-xs ${kind === id ? 'border-violet-500 bg-violet-50 font-medium text-violet-800' : 'border-gray-300 bg-white text-gray-700 hover:border-violet-300'}`}>{label}</button>
-        ))}
+        {Object.entries({ ...INPUT_KINDS, ...(INPUT_KINDS[kind] || STARTS[kind] ? {} : { [kind]: readable(kind) }) } as Record<string, string>).map(chip)}
+      </div>
+      <h5 className="mt-2 text-xs text-gray-500">Or start it by itself, when there is</h5>
+      <div role="group" aria-label="What starts it" className="mt-1 flex flex-wrap gap-1.5">
+        {Object.entries(STARTS).filter(([id]) => more || id === kind || !QUEUES.includes(id)).map(chip)}
+        {!more && <button type="button" onClick={() => setMore(true)} className="px-1.5 text-xs text-primary hover:underline">More</button>}
       </div>
       <div className="mt-1.5">
         {kind === 'literal' && <textarea aria-label="Text that goes in" rows={4} value={source.text ?? ''} onChange={(e) => set({ ...source, kind, text: e.target.value })} placeholder="A question, a document, or one item per line" className={INPUT_CLASS} />}
@@ -197,8 +233,10 @@ export function FlowInput({ attributes, onChange }: { attributes: Settings; onCh
           </>
         )}
         {kind === 'url' && <input aria-label="Web address to read" value={source.url ?? ''} onChange={(e) => set({ ...source, url: e.target.value })} placeholder="https://…" className={INPUT_CLASS} />}
+        {kind === 'asked' && <p className="text-xs text-gray-500">You are asked for it each time you run it. A job or another program can pass it on too: it is the run's <code>agentic/input</code> tag.</p>}
+        {eventOf(attributes) && <EventFields value={source as any} attributes={attributes} onChange={set} />}
         {kind === 'slack' && <SlackInFields value={source as any} onChange={set} />}
-        {!INPUT_KINDS[kind] && <Raw value={source} onChange={set} />}
+        {!INPUT_KINDS[kind] && !STARTS[kind] && <Raw value={source} onChange={set} />}
       </div>
     </section>
   );
@@ -217,29 +255,6 @@ export function FlowModel({ attributes, onChange }: { attributes: Settings; onCh
         </p>
       ) : <ModelFields value={modelOf(attributes)} onChange={(m) => onChange(withModel(attributes, m))} />}
     </section>
-  );
-}
-
-function Field({ label, help, children }: { label: string; help?: string; children: ReactNode }) {
-  return (
-    <label className="block text-xs font-medium text-gray-700">{label}
-      <span className="mt-1 block">{children}</span>
-      {help && <span className="mt-0.5 block text-[11px] font-normal text-gray-500">{help}</span>}
-    </label>
-  );
-}
-
-const Instructions = ({ label = 'Instructions', value, onChange, rows = 4 }: { label?: string; value?: string; onChange: (v: string) => void; rows?: number }) => (
-  <Field label={label}><textarea rows={rows} value={value ?? ''} onChange={(e) => onChange(e.target.value)} className={INPUT_CLASS} /></Field>
-);
-
-/** A name that is only taken over when it's finished, because other settings point at it. */
-function NameInput({ value, onChange, label }: { value: string; onChange: (id: string) => void; label: string }) {
-  const [typed, setTyped] = useState<string | null>(null);
-  const done = () => { const id = toId(typed ?? ''); if (id && id !== value) onChange(id); setTyped(null); };
-  return (
-    <input aria-label={label} value={typed ?? (value ? readable(value) : '')} onChange={(e) => setTyped(e.target.value)} onBlur={done}
-      onKeyDown={(e) => { if (e.key === 'Enter') { e.preventDefault(); done(); } }} className={INPUT_CLASS} />
   );
 }
 
@@ -278,7 +293,7 @@ export function StepFields({ attributes, step, index, onChange, specialist }: { 
             }}>
               {earlier.flatMap((id) => [
                 <option key={id} value={id}>{nameOf(id)}</option>,
-                ...branchesOf(stepsOf(attributes).find((s) => s.id === id)).map((b) => <option key={`${id}\n${b}`} value={`${id}\n${b}`}>{nameOf(id)}, only for "{readable(b)}"</option>),
+                ...branchesOf(stepsOf(attributes).find((s) => s.id === id)).map((b) => <option key={`${id}\n${b}`} value={`${id}\n${b}`}>{nameOf(id)}, only for "{branchName(stepsOf(attributes).find((s) => s.id === id), b)}"</option>),
               ])}
               {way && !branchesOf(stepsOf(attributes).find((s) => s.id === way.from)).includes(way.branch) && <option value={`${way.from}\n${way.branch}`}>"{readable(way.branch)}", which is gone</option>}
             </select>
@@ -293,7 +308,13 @@ export function StepFields({ attributes, step, index, onChange, specialist }: { 
         <>
           <Instructions label="Instructions for the writer" value={step.drafter?.system_prompt} onChange={(v) => part('drafter', { system_prompt: v })} />
           <Instructions label="Instructions for the critic" value={step.critic?.system_prompt} onChange={(v) => part('critic', { system_prompt: v })} />
-          <Field label="Rounds of improvement"><input type="number" min={1} max={5} value={step.iterations ?? 2} onChange={(e) => set({ iterations: Math.min(5, Math.max(1, Math.round(Number(e.target.value)) || 1)) })} className={INPUT_CLASS} /></Field>
+          <TimesField label={step.until_score_gte ? 'Rounds of improvement, at most' : 'Rounds of improvement'} value={step.iterations ?? 2} max={5} onChange={(iterations) => set({ iterations })} />
+          <Field label="Stop early when it's good enough" help="The critic scores each draft.">
+            <select value={step.until_score_gte ?? ''} onChange={(e) => set({ until_score_gte: e.target.value ? Number(e.target.value) : undefined })} className={INPUT_CLASS}>
+              <option value="">No, do every round</option>
+              {[...new Set([70, 80, 90, 95, ...(step.until_score_gte ? [step.until_score_gte] : [])])].sort((x, y) => x - y).map((n) => <option key={n} value={n}>At {n} out of 100</option>)}
+            </select>
+          </Field>
         </>
       )}
       {step.op === 'debate' && (
@@ -304,9 +325,41 @@ export function StepFields({ attributes, step, index, onChange, specialist }: { 
           <Instructions rows={3} label="The judge" value={step.arbitrator?.system_prompt} onChange={(v) => part('arbitrator', { system_prompt: v })} />
         </>
       )}
-      {step.op === 'tool_use_loop' && <AgentLookups attributes={step} onChange={set} />}
+      {step.op === 'tool_use_loop' && (
+        <>
+          <AgentLookups attributes={step} onChange={set} />
+          <TimesField label="Rounds of looking things up, at most" value={step.max_iterations ?? 10} max={50} onChange={(max_iterations) => set({ max_iterations })} />
+        </>
+      )}
+      {step.op === 'plan' && (
+        <>
+          <Instructions label="What should it achieve?" value={goalOf(step)} onChange={(v) => set(withGoal(v))} />
+          <AgentLookups attributes={step.executor ?? {}} onChange={(c) => part('executor', c)} />
+          <TimesField label="Tasks, at most" value={step.max_steps ?? 8} max={20} onChange={(max_steps) => set({ max_steps })} />
+        </>
+      )}
+      {step.op === 'decide' && <OutcomeFields value={step.outcomes ?? {}} onChange={(outcomes) => set({ outcomes })} />}
+      {step.op === 'verify' && !step.inputs && (
+        <Field label="Check it against" help="What the answer should be based on, such as the text it was written from.">
+          <select value={[step.evidence_source ?? []].flat()[0] ?? ''} onChange={(e) => set({ evidence_source: e.target.value })} className={INPUT_CLASS}>
+            {earlier.map((id) => <option key={id} value={id}>{nameOf(id)}</option>)}
+          </select>
+        </Field>
+      )}
+      {step.op === 'best_of_n' && (
+        <>
+          <TimesField label="How many to write" value={step.n ?? 3} min={2} max={8} onChange={(n) => set({ n })} />
+          {(step.select ?? 'verifier') === 'verifier' && step.verifier && <Instructions rows={2} label="What makes one better? (optional)" value={step.verifier.rubric} onChange={(v) => part('verifier', { rubric: v })} />}
+        </>
+      )}
+      {step.op === 'approve' && <ApprovalFields step={step} set={set} />}
+      {step.op === 'filter' && <RuleFields attributes={attributes} step={step} set={set} />}
+      {step.op === 'group' && <RuleFields attributes={attributes} step={step} set={set} grouping />}
+      {step.op === 'handoff' && <PythonFields attributes={attributes} step={step} set={set} />}
+      {step.op === 'invoke_component' && <ComponentFields step={step} set={set} />}
+      {step.op === 'mcp_call' && <ToolFields step={step} set={set} />}
       {/* The rest have one set of instructions, when they run a model at all. */}
-      {'model' in step && (
+      {'model' in step && !['plan', 'decide', 'verify'].includes(step.op) && (
         <Instructions label={['classify', 'extract'].includes(step.op) ? 'Instructions (optional)' : 'Instructions'} value={step.system_prompt} onChange={(v) => set({ system_prompt: v || undefined })} />
       )}
 
@@ -386,25 +439,5 @@ function Specialists({ step, set, model, shown }: { step: Step; set: (change: Se
       ))}
       <button type="button" onClick={add} className={LINK}><Plus className="h-3.5 w-3.5" /> Add a specialist</button>
     </fieldset>
-  );
-}
-
-/** The settings as they are written, for what has no field of its own. */
-function Raw({ value, onChange }: { value: Settings; onChange: (next: Settings) => void }) {
-  const [text, setText] = useState<string | null>(null);
-  const [bad, setBad] = useState(false);
-  const done = () => {
-    if (text === null) return;
-    try {
-      const next = JSON.parse(text);
-      if (!next || typeof next !== 'object' || Array.isArray(next)) throw new Error();
-      onChange(next); setText(null); setBad(false);
-    } catch { setBad(true); }
-  };
-  return (
-    <div className="mt-1.5">
-      <textarea aria-label="Settings as JSON" rows={8} spellCheck={false} value={text ?? JSON.stringify(value, null, 2)} onChange={(e) => setText(e.target.value)} onBlur={done} className={`${INPUT_CLASS} font-mono !text-xs`} />
-      {bad && <p role="alert" className="mt-1 text-xs text-red-700">This isn't valid JSON, so it isn't used yet.</p>}
-    </div>
   );
 }

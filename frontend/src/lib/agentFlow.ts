@@ -12,6 +12,7 @@ export const isAgentFlow = (componentType?: string | null) => !!componentType &&
 /** What the first step reads: whatever goes into the whole agent. */
 export const INPUT = 'source';
 
+/** `loop`: it goes round more than once by itself. */
 export const STEP_KINDS: Record<string, { label: string; help: string; id: string }> = {
   llm_call: { label: 'Write or answer', help: 'The model reads what comes in and writes something back.', id: 'answer' },
   tool_use_loop: { label: 'Look things up, then answer', help: 'It searches the places you tick, as often as it needs to, then answers.', id: 'research' },
@@ -22,12 +23,42 @@ export const STEP_KINDS: Record<string, { label: string; help: string; id: strin
   critique_loop: { label: 'Draft, then improve', help: 'One model writes, another one criticizes, and the first one fixes it.', id: 'draft' },
   debate: { label: 'Argue both sides, then decide', help: 'Two or more views are argued, and a judge picks the best.', id: 'decision' },
   synthesize: { label: 'Combine earlier steps', help: 'Reads several earlier steps and writes one result.', id: 'summary' },
+  plan: { label: 'Plan the work, then do it', help: 'It splits a goal into tasks, does them one by one, and plans again when one fails.', id: 'plan' },
+  reduce: { label: 'Boil a long list down', help: 'Reads a long list a part at a time and keeps one summary up to date.', id: 'overview' },
+  decide: { label: 'Decide what happens next', help: 'Picks one of the outcomes you name, and says why. Each outcome has its own way on.', id: 'choice' },
+  verify: { label: 'Check the facts', help: 'Compares an answer with what it should be based on. What holds up and what does not go different ways.', id: 'fact_check' },
+  best_of_n: { label: 'Try several times, keep the best', help: 'Writes a few versions, scores them and keeps the best one.', id: 'best_version' },
+  approve: { label: 'Wait for a person to approve', help: 'Stops here until somebody approves or rejects it on the Agents page. Then it carries on.', id: 'approval' },
+  filter: { label: 'Keep matching rows', help: 'Keeps the rows that match a rule. No AI involved.', id: 'matching' },
+  group: { label: 'Group rows', help: 'Puts rows with the same value together. No AI involved.', id: 'groups' },
+  handoff: { label: 'Run your own Python', help: 'Your code gets what comes in and gives something back. It can call any package or agent framework.', id: 'python' },
+  invoke_component: { label: 'Use a library component', help: 'Runs a ready-made component on the rows that come in, such as one that sorts, matches or removes duplicates.', id: 'component' },
+  mcp_call: { label: 'Use one tool', help: 'Calls one tool of a connected service, always in the same way, such as making a ticket.', id: 'tool_call' },
 };
+/** The kinds as they are listed, by what they are for. */
+export const STEP_GROUPS: { title: string; ops: string[] }[] = [
+  { title: 'Think and write', ops: ['llm_call', 'tool_use_loop', 'plan', 'extract', 'synthesize'] },
+  { title: 'Choose a way', ops: ['route', 'classify', 'decide', 'approve'] },
+  { title: 'Check and improve', ops: ['critique_loop', 'verify', 'best_of_n', 'debate'] },
+  { title: 'Lists and rows', ops: ['map', 'reduce', 'filter', 'group'] },
+  { title: 'Code and tools', ops: ['handoff', 'invoke_component', 'mcp_call'] },
+];
+/** How a step goes round by itself; null when it does its work once. */
+export function loopOf(s: Settings): string | null {
+  switch (s.op) {
+    case 'tool_use_loop': return `Up to ${s.max_iterations ?? 10} rounds of looking things up`;
+    case 'plan': return `Up to ${s.max_steps ?? 8} tasks`;
+    case 'critique_loop': return `${s.until_score_gte ? 'Up to ' : ''}${s.iterations ?? 2} round${(s.iterations ?? 2) === 1 ? '' : 's'} of improvement`;
+    case 'best_of_n': return `${s.n ?? 3} tries`;
+    case 'map': return 'Once for each item';
+    case 'reduce': return 'Part by part';
+    case 'route': case 'mcp_call': return s.per_item ? 'Once for each item' : null;
+    default: return null;
+  }
+}
 const OTHER_KINDS: Record<string, string> = {
-  self_reflect: 'Write, then check its own work', conditional_route: 'Send on by rule', mcp_call: 'Use one tool', reduce: 'Boil a long list down',
-  handoff: 'Run your own code', sub_pipeline: 'A group of steps', agent_call: 'Ask another agent', delegate: 'Find the right agent and ask it',
-  invoke_component: 'Run another kind of step', filter: 'Keep matching rows', group: 'Group rows', verify: 'Check against evidence', eval: 'Score the result',
-  best_of_n: 'Try several times, keep the best', cascade: 'Start cheap, move up if needed', plan: 'Plan the work, then do it', decide: 'Yes or no', approve: 'Wait for a person to approve',
+  self_reflect: 'Write, then check its own work', conditional_route: 'Send on by rule', sub_pipeline: 'A group of steps', agent_call: 'Ask another agent',
+  delegate: 'Find the right agent and ask it', eval: 'Score the result', cascade: 'Start cheap, move up if needed',
 };
 export const stepLabel = (op: string) => STEP_KINDS[op]?.label ?? OTHER_KINDS[op] ?? op.replace(/_/g, ' ');
 
@@ -40,7 +71,7 @@ export const stepsOf = (a: Settings): Step[] => (Array.isArray(a.steps) ? a.step
 // ── The AI model ──────────────────────────────────────────────────
 
 // Data that isn't a model's settings, whatever its keys are called.
-const NOT_CONFIG = new Set(['output_schema', 'attributes', 'initial_state', 'tool_args', 'inputs']);
+const NOT_CONFIG = new Set(['output_schema', 'attributes', 'initial_state', 'tool_args', 'inputs', 'outcomes']);
 
 /** `change` applied to everything in the steps that runs a model: a step, or its router, specialists, critic … */
 function eachModel<T>(node: T, change: (config: Settings) => Settings): T {
@@ -113,6 +144,18 @@ export function addFlowStep(a: Settings, op: string, at = stepsOf(a).length): Se
         proposers: [{ ...llm, system_prompt: 'Make the strongest case for it.' }, { ...llm, system_prompt: 'Make the strongest case against it.' }],
         arbitrator: { ...llm, system_prompt: 'Weigh both sides and decide. Say why.' },
       },
+      plan: { ...llm, goal_template: '{text}', max_steps: 6 },
+      reduce: { ...llm, system_prompt: '' },
+      decide: { ...llm, outcomes: { yes: '', no: '' } },
+      // Checked against what goes in, unless the step before it read something else.
+      verify: { ...llm, evidence_source: earlier.length ? readsFrom(earlier[earlier.length - 1])[0] : INPUT },
+      best_of_n: { ...llm, system_prompt: '', n: 3, select: 'verifier', verifier: { ...llm, kind: 'llm', rubric: '' } },
+      approve: { approval_dir: `data/approvals/${a.asset_name_prefix || 'agent'}_${id}`, mode: 'park', on_reject: 'stop' },
+      filter: { condition: '' },
+      group: { key: '' },
+      handoff: { entry_module: '', entry_callable: 'run', initial_state: { text: '{text}' }, output_text_key: 'result' },
+      invoke_component: { component_type: '', attributes: {} },
+      mcp_call: { server: {}, mcp_tool_name: '', tool_args: {} },
     } as Record<string, Settings>)[op],
   };
   // The step that comes next reads this one, if it read the one before.
@@ -212,9 +255,14 @@ export function moveFlowStep(a: Settings, from: number, to: number): Settings {
 export function branchesOf(s: Step | undefined): string[] {
   if (s?.op === 'route' && !s.per_item) return (Array.isArray(s.specialists) ? s.specialists : []).map((x: Settings) => String(x?.name ?? '')).filter(Boolean);
   if (s?.op === 'classify') return (Array.isArray(s.labels) ? s.labels : []).map(String);
+  if (s?.op === 'decide') return Object.keys(s.outcomes ?? {}).filter(Boolean);
+  if (s && YES_NO[s.op]) return ['true', 'false'];
   return [];
 }
-const PICKED: Record<string, string> = { route: 'selected_specialist', classify: 'label' };
+const YES_NO: Record<string, Record<string, string>> = { verify: { true: 'It holds up', false: "It doesn't" }, approve: { true: 'Approved', false: 'Rejected' } };
+/** What a way on is called on screen. */
+export const branchName = (s: Step | undefined, branch: string) => (s && YES_NO[s.op]?.[branch]) || readable(branch);
+const PICKED: Record<string, string> = { route: 'selected_specialist', classify: 'label', decide: 'outcome', verify: 'passed', approve: 'approved' };
 
 /** The way on this step waits for: it only runs when `from` picked `branch`. A category's whole answer is the category, so AI and people leave out `field: label`; `steps` tells. */
 export function branchFor(s: Step, steps: Step[] = []): { from: string; branch: string } | null {
@@ -277,13 +325,24 @@ export function settleBranches(a: Settings, before: Settings = a): Settings {
     }
     next.push(step);
   }
-  return next.every((s, i) => s === steps[i]) ? a : { ...a, steps: next };
+  // A rejection stops the agent, unless there's a way on for it.
+  const done = next.map((s) => {
+    if (s.op !== 'approve') return s;
+    const on_reject = next.some((x) => x.when?.source === s.id && x.when.field === 'approved') ? 'continue' : 'stop';
+    return s.on_reject === on_reject ? s : { ...s, on_reject };
+  }).map((s, _i, all) => {
+    // What just comes after an approval must not run after a rejection.
+    const gate = !s.when && all.find((x) => x.op === 'approve' && x.on_reject === 'continue' && readsFrom(s).includes(x.id));
+    return gate ? { ...s, when: { source: gate.id, field: 'approved', equals: 'true', on_skip: 'empty' } } : s;
+  });
+  return done.every((s, i) => s === steps[i]) ? a : { ...a, steps: done };
 }
 
 /** Something that will run, but probably not do what was meant. */
 export function stepAdvice(s: Step, steps: Step[]): string | null {
   const reads = readsFrom(s);
   if (s.op === 'synthesize' && reads.length < 2) return 'It has only one thing to combine. Let another step lead to it too.';
+  if (s.op === 'verify' && [s.evidence_source ?? []].flat().every((id) => reads.includes(id))) return 'It compares the answer with itself. Pick something else to check it against.';
   if (s.op === 'map' && reads.some((id) => steps.find((x) => x.id === id)?.op === 'classify')) return 'It works through a list, but gets a single category.';
   return null;
 }
@@ -305,6 +364,49 @@ export function flowPicture(steps: Step[]): { id: string; column: number; row: n
 
 export const changeFlowStep = (a: Settings, id: string, change: Settings): Settings =>
   ({ ...a, steps: stepsOf(a).map((s) => (s.id === id ? { ...s, ...change } : s)) });
+
+// ── Settings that are written another way than they're shown ──────
+
+const WORK = '\n\nWhat you have to work with:\n{text}';
+/** What a "plan" step should achieve, without the part that hands it what comes in. */
+export const goalOf = (s: Settings): string => { const t = String(s.goal_template ?? ''); return t === '{text}' ? '' : t.endsWith(WORK) ? t.slice(0, -WORK.length) : t; };
+export const withGoal = (text: string) => ({ goal_template: text.trim() ? text + (text.includes('{text}') ? '' : WORK) : '{text}' });
+
+/** One rule for rows: a column, how to compare, and with what. */
+export interface Rule { column: string; test: string; value: string }
+export const TESTS: Record<string, string> = { '==': 'is', '!=': "isn't", '>': 'is more than', '>=': 'is at least', '<': 'is less than', '<=': 'is at most', contains: 'contains' };
+/** As the library writes it. Numbers and yes/no stay what they are; anything else is text. */
+export function conditionOf(rules: Rule[], any = false): string {
+  return rules.filter((r) => r.column.trim()).map(({ column, test, value }) => {
+    const name = /^[A-Za-z_]\w*$/.test(column.trim()) ? column.trim() : `\`${column.trim()}\``;
+    const plain = value.trim();
+    const text = JSON.stringify(plain);
+    if (test === 'contains') return `${name}.astype("str").str.contains(${text}, case=False, regex=False)`;
+    return `${name} ${test} ${/^-?\d+(\.\d+)?$/.test(plain) ? plain : /^(true|false)$/i.test(plain) ? plain[0].toUpperCase() + plain.slice(1).toLowerCase() : text}`;
+  }).join(any ? ' or ' : ' and ');
+}
+/** The rules in a condition; null when it says more than rules can. */
+export function rulesOf(condition: string | undefined): { rules: Rule[]; any: boolean } | null {
+  const text = (condition ?? '').trim();
+  if (!text) return { rules: [], any: false };
+  const NAME = '(?:([A-Za-z_]\\w*)|`([^`]+)`)';
+  const VALUE = '("(?:[^"\\\\]|\\\\.)*"|-?\\d+(?:\\.\\d+)?|True|False)';
+  const one = new RegExp(`^(?:${NAME}\\.astype\\("str"\\)\\.str\\.contains\\(("(?:[^"\\\\]|\\\\.)*"), case=False, regex=False\\)|${NAME} (==|!=|>=|<=|>|<) ${VALUE})(?: (and|or) |$)`);
+  const rules: Rule[] = [];
+  const joins = new Set<string>();
+  let rest = text;
+  while (rest) {
+    const m = rest.match(one);
+    if (!m) return null;
+    const raw = m[3] ?? m[7];
+    const value = raw.startsWith('"') ? JSON.parse(raw) : raw.toLowerCase();
+    rules.push({ column: m[1] ?? m[2] ?? m[4] ?? m[5], test: m[3] ? 'contains' : m[6], value });
+    if (m[8]) joins.add(m[8]);
+    rest = rest.slice(m[0].length);
+    if (!rest && m[8]) return null;
+  }
+  return joins.size > 1 ? null : { rules, any: joins.has('or') };
+}
 
 // ── The details an "extract" step looks for ───────────────────────
 
@@ -357,10 +459,24 @@ export function flowProblem(a: Settings): string | null {
       const idle = step.specialists.find((x: Settings) => !String(x.description ?? '').trim() && !String(x.system_prompt ?? '').trim());
       if (idle) return `Say what "${readable(idle.name)}" handles.`;
     }
+    if (step.op === 'decide') {
+      const outcomes = Object.entries(step.outcomes ?? {});
+      if (outcomes.length < 2) return `Name at least two outcomes for "${name}".`;
+      const vague = outcomes.find(([, when]) => !String(when ?? '').trim());
+      if (vague) return `Say when "${name}" should pick "${readable(vague[0])}".`;
+    }
+    if (step.op === 'plan' && !goalOf(step).trim()) return `Say what "${name}" should achieve.`;
+    if (step.op === 'verify' && ![step.evidence_source ?? []].flat().length && !step.inputs) return `Pick what "${name}" should check against.`;
+    if (step.op === 'filter' && !String(step.condition ?? '').trim()) return `Say which rows "${name}" keeps.`;
+    if (step.op === 'group' && !step.key) return `Say what "${name}" groups by.`;
+    if (step.op === 'handoff' && !step.entry_module) return `Write the code for "${name}".`;
+    if (step.op === 'invoke_component' && !step.component_type) return `Pick the component "${name}" should use.`;
+    if (step.op === 'mcp_call' && !(step.server?.server_resource_key || step.server?.url || step.server?.command)) return `Pick the service "${name}" should use.`;
+    if (step.op === 'mcp_call' && !step.mcp_tool_name) return `Pick the tool "${name}" should call.`;
     const way = branchFor(step, steps);
     const picker = way && steps.find((x) => x.id === way.from);
     if (picker && PICKED[picker.op] && !branchesOf(picker).includes(way.branch)) return `"${name}" waits for "${readable(way.branch)}", which "${readable(picker.id)}" doesn't have. Join it to another output.`;
-    const told = step.op === 'critique_loop' ? step.drafter?.system_prompt : ['llm_call', 'synthesize', 'map', 'tool_use_loop'].includes(step.op) ? step.system_prompt || step.prompt_template : 'nothing to say';
+    const told = step.op === 'critique_loop' ? step.drafter?.system_prompt : ['llm_call', 'synthesize', 'map', 'tool_use_loop', 'reduce', 'best_of_n'].includes(step.op) ? step.system_prompt || step.prompt_template : 'nothing to say';
     if (!String(told ?? '').trim()) return `Say what "${name}" should do, in its instructions.`;
     if (step.op === 'synthesize' && !step.inputs && !(step.sources ?? []).length) return `Tick what "${name}" should combine.`;
   }

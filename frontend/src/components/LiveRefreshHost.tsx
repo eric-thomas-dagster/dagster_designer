@@ -13,6 +13,7 @@ import {
   type FilesChangedDetail,
   type ProjectSyncedDetail,
 } from '@/lib/liveRefresh';
+import { AGENT_EVENT } from './AgentWatch';
 import { notify } from './Notifications';
 
 /** Quiet period after the last change before refreshing, so a burst of edits (an agent writing several files, a checkout)
@@ -134,6 +135,11 @@ export function LiveRefreshHost() {
         window.dispatchEvent(new CustomEvent<FilesChangedDetail>(FILES_CHANGED_EVENT, { detail: { projectId: projectId!, changes } }));
         pending = mergeChanges(pending, changes);
         schedule();
+      });
+      source.addEventListener('agent', (event) => {
+        try {
+          window.dispatchEvent(new CustomEvent(AGENT_EVENT, { detail: { projectId, ...JSON.parse((event as MessageEvent).data) } }));
+        } catch { /* not one of ours */ }
       });
       // The folder can't be watched (e.g. the OS is out of watches): refreshing on window focus still applies.
       source.addEventListener('unavailable', () => {

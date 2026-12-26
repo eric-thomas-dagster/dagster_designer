@@ -104,19 +104,23 @@ export function saveResult(a: Settings, id: string, on: boolean): Settings {
 // ── What a step can use ───────────────────────────────────────────
 
 /** Steps that can use tools as they are. One that only writes becomes one that looks things up first: it has the same settings. */
-export const canUseTools = (s: Step) => s.op === 'tool_use_loop' || s.op === 'llm_call';
+export const canUseTools = (s: Step) => ['tool_use_loop', 'llm_call', 'plan', 'mcp_call'].includes(s.op);
 
 /** One specialist of a step can use it. */
 export const giveSpecialist = (a: Settings, id: string, name: string, tool: string, prefix = tool): Settings =>
   change(a, id, (s) => ({ ...s, specialists: (s.specialists ?? []).map((x: Settings) => (x.name === name ? { ...x, ...withLookup(x, tool, true, prefix) } : x)) }));
 
 export function giveTool(a: Settings, id: string, tool: string, prefix = tool): Settings {
-  return change(a, id, (s) => ({
+  return change(a, id, (s) => (s.op === 'plan' ? { ...s, executor: { ...s.executor, ...withLookup(s.executor ?? {}, tool, true, prefix) } } : s.op === 'mcp_call' ? withServer(s, tool) : {
     ...s, ...withLookup(s, tool, true, prefix), op: 'tool_use_loop',
     ...(s.description === STEP_KINDS.llm_call.help ? { description: STEP_KINDS.tool_use_loop.help } : {}),
   }));
 }
-export const takeTool = (a: Settings, id: string, tool: string, prefix = tool): Settings => change(a, id, (s) => ({ ...s, ...withLookup(s, tool, false, prefix) }));
+export const takeTool = (a: Settings, id: string, tool: string, prefix = tool): Settings => change(a, id, (s) => (
+  s.op === 'plan' ? { ...s, executor: { ...s.executor, ...withLookup(s.executor ?? {}, tool, false, prefix) } } : s.op === 'mcp_call' ? withServer(s, null) : { ...s, ...withLookup(s, tool, false, prefix) }));
+/** The service a "use one tool" step calls. Another service has other tools. */
+export const withServer = (s: Step, tool: string | null): Step =>
+  (s.server?.server_resource_key === tool ? s : { ...s, server: tool ? { server_resource_key: tool } : {}, mcp_tool_name: '', tool_args: {} });
 
 export interface StepTool {
   name: string;
@@ -127,14 +131,15 @@ export interface StepTool {
 /** What a step can use, by the names people know. */
 export function toolsOn(components: ComponentInstance[], s: Step): StepTool[] {
   const made = new Map([...lookupsIn(components), RUNS].map((l) => [toolSettings(components, l).mcp_server_resource_key, l.assetName]));
-  const own: Settings[] = Array.isArray(s.mcp_servers) ? s.mcp_servers : [];
+  const mine: unknown = s.op === 'plan' ? s.executor?.mcp_servers : s.op === 'mcp_call' ? [s.server] : s.mcp_servers;
+  const own: Settings[] = Array.isArray(mine) ? mine : [];
   const theirs: Settings[] = (Array.isArray(s.specialists) ? s.specialists : []).flatMap((x: Settings) => (Array.isArray(x?.mcp_servers) ? x.mcp_servers : []));
   const found = new Map<string, StepTool>();
-  for (const [list, mine] of [[own, true], [theirs, false]] as const) {
+  for (const [list, itsOwn] of [[own, true], [theirs, false]] as const) {
     for (const server of list) {
       const key = server?.server_resource_key;
       const name = String(made.get(key) ?? key ?? server?.name ?? server?.command ?? server?.url ?? '');
-      if (name && !found.has(name)) found.set(name, { name, ...(mine && key ? { tool: key } : {}) });
+      if (name && !found.has(name)) found.set(name, { name, ...(itsOwn && key ? { tool: key } : {}) });
     }
   }
   return [...found.values()];

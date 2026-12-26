@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { addFlowStep, detailsOf, flowPicture, flowProblem, INPUT, modelOf, modelsIn, moveFlowStep, readsFrom, removeFlowStep, renameFlowStep, STEP_KINDS, stepsOf, toId, withDetails, withModel } from './agentFlow';
+import { addFlowStep, branchesOf, branchName, conditionOf, detailsOf, flowPicture, flowProblem, goalOf, INPUT, modelOf, modelsIn, moveFlowStep, readsFrom, removeFlowStep, renameFlowStep, rulesOf, settleBranches, STEP_GROUPS, STEP_KINDS, stepsOf, toId, withGoal, withDetails, withModel } from './agentFlow';
 import { AGENT_STARTERS, EMPTY_AGENT, isOneAgent, ONE_AGENT, startFrom } from './agentStarters';
 import { movesLines } from './movesLines';
 
@@ -160,4 +160,52 @@ it('keeps optional details optional and what it cannot show', () => {
 
 it('turns what someone types into a name that loads', () => {
   expect([toId('To do!'), toId('2nd look'), toId('  ')]).toEqual(['to_do', 'n_2nd_look', '']);
+});
+
+describe('the kinds of steps', () => {
+  it('lists every kind once', () => {
+    expect(STEP_GROUPS.flatMap((g) => g.ops).sort()).toEqual(Object.keys(STEP_KINDS).sort());
+  });
+
+  it('has a way on for each outcome, and says what is missing', () => {
+    const a = addFlowStep({ source: { kind: 'literal', text: 'x' }, steps: [], outputs: { assets: [] } }, 'decide');
+    const step = stepsOf(a)[0];
+    expect(branchesOf(step)).toEqual(['yes', 'no']);
+    expect(flowProblem(a)).toMatch(/Say when/);
+    expect(branchName({ id: 'c', op: 'approve' }, 'false')).toBe('Rejected');
+  });
+
+  it('carries on after a rejection only when there is a way on for it', () => {
+    const base = { steps: [{ id: 'ok', op: 'approve', on_reject: 'stop' }, { id: 'send', op: 'llm_call', source: 'ok' }] };
+    expect(settleBranches(base, base)).toBe(base);
+    const split = { steps: [...base.steps, { id: 'redo', op: 'llm_call', source: 'ok', when: { source: 'ok', field: 'approved', equals: 'false' } }] };
+    const [gate, send] = stepsOf(settleBranches(split, base));
+    expect(gate.on_reject).toBe('continue');
+    expect(send.when).toMatchObject({ source: 'ok', field: 'approved', equals: 'true' });
+  });
+
+  it('keeps a goal apart from what it works with', () => {
+    expect(goalOf(withGoal('Plan a trip'))).toBe('Plan a trip');
+    expect(withGoal('Plan a trip').goal_template).toContain('{text}');
+    expect(goalOf(withGoal('Sum up {text} now'))).toBe('Sum up {text} now');
+    expect(goalOf(withGoal(''))).toBe('');
+  });
+});
+
+describe('rules for rows', () => {
+  it.each([
+    [[{ column: 'n', test: '>', value: '3' }], false, 'n > 3'],
+    [[{ column: 'first name', test: '==', value: 'A "b" \\ c' }], false, '`first name` == "A \\"b\\" \\\\ c"'],
+    [[{ column: 'a', test: 'contains', value: 'x and y' }, { column: 'ok', test: '!=', value: 'true' }], true, 'a.astype("str").str.contains("x and y", case=False, regex=False) or ok != True'],
+  ])('writes and reads back %j', (rules, any, written) => {
+    expect(conditionOf(rules, any)).toBe(written);
+    expect(rulesOf(written)).toEqual({ rules, any });
+  });
+
+  it('leaves alone what it cannot show', () => {
+    expect(rulesOf('a > 1 and b < 2 or c == 3')).toBeNull();
+    expect(rulesOf('a.isna()')).toBeNull();
+    expect(rulesOf('a > 1 and ')).toBeNull();
+    expect(conditionOf([{ column: ' ', test: '==', value: 'x' }])).toBe('');
+  });
 });

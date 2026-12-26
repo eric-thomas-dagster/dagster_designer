@@ -5,6 +5,7 @@ import * as DropdownMenu from '@radix-ui/react-dropdown-menu';
 import { useProjectStore } from '@/hooks/useProject';
 import { useComponent } from '@/hooks/useComponentRegistry';
 import { X, Save, Settings, Play, Trash2, Plus, Wand2, Database, Search, Package, ChevronDown, FileCode, Calendar, Table, Clock, Radar, CheckCircle, Timer, ShieldCheck } from 'lucide-react';
+import { askWhatGoesIn } from './AgentRun';
 import { Launchpad } from './Launchpad';
 import { PartitionBackfill } from './PartitionBackfill';
 import { PartitionConfig } from './PartitionConfig';
@@ -639,12 +640,14 @@ export function PropertyPanel({ nodeId, onConfigureComponent, onOpenFile, onNewP
         return;
       }
 
+      const tags = await askWhatGoesIn(currentProject.components, [node.data.asset_key || node.id]);
+      if (tags === null) return;
       setIsMaterializing(true);
       setMaterializeResult(null);
 
       try {
         const assetKey = node.data.asset_key || node.id;
-        const result = await projectsApi.materialize(currentProject.id, [assetKey]);
+        const result = await projectsApi.materialize(currentProject.id, [assetKey], undefined, tags);
 
         setMaterializeResult({
           success: result.success,

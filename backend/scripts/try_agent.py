@@ -1,0 +1,142 @@
+"""Runs an agent once with settings that aren't saved yet, and says after each step what came out.
+
+In the project's own Python: the request comes in as JSON, and each line that starts with PREFIX is something that happened.
+Results stay in memory. The model is really asked and tools are really used; approvals are taken as given.
+"""
+import inspect
+import json
+import logging
+import os
+import re
+import sys
+import time
+from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+from read_knowledge_base import fill_env, library_class  # noqa: E402
+
+PREFIX = "@@TRY "
+KEEP = ("asset_name_prefix", "steps", "personas", "agents", "policy", "context_notes", "llm_resource_key", "run_input_tag")
+_SECRET = re.compile(r"(KEY|TOKEN|SECRET|PASSW|CREDENTIAL|DSN|WEBHOOK)", re.I)
+LONGEST = 6000
+
+
+def tell(**what):
+    sys.__stdout__.write(PREFIX + json.dumps(what, default=str) + "\n")
+    sys.__stdout__.flush()
+
+
+def without_secrets(text):
+    for name, value in os.environ.items():
+        if _SECRET.search(name) and len(value) >= 8:
+            text = text.replace(value, "…")
+    return text
+
+
+def reason(error):
+    """The first real problem, without the wrapping that Dagster and async code put around it."""
+    while True:
+        inner = getattr(error, "exceptions", None)
+        if inner:
+            error = inner[0]
+        elif type(error).__module__.startswith("dagster") and error.__cause__ is not None:
+            error = error.__cause__
+        else:
+            break
+    return without_secrets(str(error) or type(error).__name__)[:1500]
+
+
+def tools_of(result):
+    calls = result.get("tool_call_trace") or []
+    return [str(c["tool_name"]) for c in calls if isinstance(c, dict) and c.get("tool_name") and not str(c.get("phase")).startswith("finalize")]
+
+
+def module_of(cls):
+    """The names the component's own code uses."""
+    module = sys.modules.get(cls.__module__)
+    if module is not None and hasattr(module, "_run_step"):
+        return vars(module)
+    return inspect.unwrap(cls.build_defs).__globals__
+
+
+def resources_for(needed, components):
+    """Only the connections and tools the agent names, so the rest of the project needn't load."""
+    from importlib import import_module
+    made = {}
+    for c in components:
+        if c["key"] not in needed:
+            continue
+        try:
+            cls = library_class(c["type"])
+        except AttributeError:
+            module, _, name = c["type"].rpartition(".")
+            cls = getattr(import_module(module), name)
+        given = {k: v for k, v in fill_env(c["attributes"]).items() if k in cls.model_fields and v not in (None, "")}
+        made.update(cls(**given).build_defs(None).resources or {})
+    return made
+
+
+def main():
+    request = json.loads(sys.stdin.buffer.read().decode("utf-8"))
+    logging.disable(logging.CRITICAL)
+    try:
+        import dagster as dg
+
+        cls = library_class("AgenticPipelineComponent")
+        attributes = {k: v for k, v in fill_env(request["attributes"]).items() if k in KEEP and k in cls.model_fields and v not in (None, "")}
+        steps = [{**s, "mode": "wait", "wait_seconds": 0} if s.get("op") == "approve" else s for s in attributes["steps"]]
+        ids = [s["id"] for s in steps]
+        attributes.update(steps=steps, outputs={"assets": ids}, source=request["source"])
+        defs = cls(**attributes).build_defs(None)
+        assets = [a for a in defs.assets or [] if isinstance(a, dg.AssetsDefinition)]
+
+        module = module_of(cls)
+        run_step, source_text, depth = module["_run_step"], module["_get_source_text"], []
+
+        def watched(step, state, context):
+            if depth or step.get("id") not in ids:
+                return run_step(step, state, context)
+            began, name, note = time.time(), step["id"], None
+            tell(step=name, state="running")
+            depth.append(name)
+            try:
+                held = step.get("op") == "invoke_component" and step.get("component_type") not in request["components_that_run"]
+                # A guard on the step still decides whether it is reached at all.
+                if (step.get("op") == "approve" or held) and (not step.get("when") or module["_when_ok"](step["when"], state)[0]):
+                    state[name] = {"text": source_text(state, step.get("source", "source")), "op": step["op"], "approved": True, "status": "approved"}
+                    note = "Not run here, because it may change something outside this project." if held else "Taken as approved."
+                else:
+                    run_step(step, state, context)
+            except BaseException as e:
+                tell(step=name, state="failed", error=reason(e), seconds=round(time.time() - began, 1))
+                raise
+            finally:
+                depth.pop()
+            result = state.get(name) or {}
+            text = without_secrets(str(result.get("text") or ""))
+            spend = result.get("agentic_spend") or {}
+            tell(step=name, state="skipped" if result.get("skipped") else "done", seconds=round(time.time() - began, 1), note=note,
+                 text=text[:LONGEST], cut=len(text) > LONGEST, tools=tools_of(result), cost=spend.get("cost_usd"),
+                 picked=next((str(result[k]) for k in ("outcome", "selected_specialist", "label") if result.get(k)), None))
+
+        module["_run_step"] = watched
+        needed = set().union(*(a.required_resource_keys for a in assets))
+        tag = attributes.get("run_input_tag") or "agentic/input"
+        with dg.DagsterInstance.ephemeral() as instance:
+            done = dg.materialize(assets, resources=resources_for(needed, request["resources"]), instance=instance, raise_on_error=False,
+                                  tags={tag: request["text"]} if request.get("text") else None)
+        failed = next((e for e in done.all_events if e.is_failure and e.is_step_event), None) if not done.success else None
+        problem = None
+        if not done.success:
+            info = getattr(getattr(failed, "event_specific_data", None), "error", None)
+            while getattr(info, "cause", None):
+                info = info.cause
+            problem = without_secrets(str(getattr(info, "message", "") or "It stopped before the end."))[:1500].strip()
+        tell(finished=True, ok=done.success, error=problem)
+    except BaseException as e:  # noqa: BLE001 -- whatever it is, the person waits for an answer
+        tell(finished=True, ok=False, error=reason(e))
+    os._exit(0)  # a tool server that won't stop must not keep this process
+
+
+if __name__ == "__main__":
+    main()
