@@ -85,3 +85,18 @@ def test_an_approval_has_to_say_what_is_approved():
     asked = lambda step: mcp_tools.setting_problems("agentic_pipeline", schema, {"steps": [{"id": "ok", "op": "approve", **step}]}, partial=True)  # noqa: E731
     assert "ignores inputs" in "".join(asked({"inputs": {"text": {"from": "draft"}}}))
     assert not asked({"source": "draft"})
+
+
+def test_a_connected_ai_hears_how_to_try_an_agent(helper, monkeypatch):
+    async def nothing(*_):
+        return {}
+
+    async def component(cid):
+        return None, None
+
+    monkeypatch.setattr(mcp_tools, "_assets", lambda p: [{"asset": "helper_answer", "step": "helper"}])
+    monkeypatch.setattr(mcp_tools, "_catalog", nothing)
+    monkeypatch.setattr(mcp_tools, "_component", component)
+    monkeypatch.setattr(mcp_tools.test_run, "held_back", lambda *a: "it asks an AI")
+    r = asyncio.run(mcp_tools.test_project("p"))
+    assert r["ok"] is None and "try_agent with step 'helper'" in r["next"]
