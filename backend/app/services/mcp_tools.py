@@ -1089,7 +1089,7 @@ def _when(seconds: float | None) -> str | None:
     return time.strftime("%Y-%m-%d %H:%M:%S", time.localtime(seconds)) if seconds else None
 
 
-async def preview_data(project: str, asset: str, rows: int = 10) -> Any:
+async def preview_data(project: str, asset: str, rows: int = 10, date: str | None = None) -> Any:
     from ..api.assets import preview_asset_data
     target = _project(project, live=None)
     if target.is_dagster_plus:
@@ -1102,13 +1102,13 @@ async def preview_data(project: str, asset: str, rows: int = 10) -> Any:
 
     async def work():
         # Read enough to count small tables properly, show only what was asked for.
-        r = await preview_asset_data(target.id, asset, sample_limit=1000)
+        r = await preview_asset_data(target.id, asset, sample_limit=1000, partition=date)
         if not r.success:
             raise ToolError(f"'{asset}' can't be shown: {_tail(r.error) or 'it has no saved result yet. Run it first.'}")
         shown = (r.data or [])[: max(1, min(rows, 100))]
         most = max(300, 8000 // max(1, len(shown)))  # an agent's answer is one long text, and has to be read whole
         return {
-            "asset": asset, "columns": r.dtypes or r.columns, "row_count": r.row_count,
+            "asset": asset, **({"date": date} if date else {}), "columns": r.dtypes or r.columns, "row_count": r.row_count,
             "rows": [{k: v[:most] + "…" if isinstance(v, str) and len(v) > most else v for k, v in row.items()} for row in shown],
         }
 
@@ -1543,7 +1543,8 @@ TOOLS = [
          ("project", "name", "on"), destructive=True),
     Tool("preview_data", "Preview data", "The columns, row count and first rows of an asset. For one that is live on Dagster+: what its last run there left, such as an agent step's answer and why.", preview_data,
          {"project": _PROJECT, "asset": {"type": "string", "description": "The asset's name"},
-          "rows": {"type": "integer", "description": "How many rows to show (default 10, at most 100)"}}, ("project", "asset"), read_only=True),
+          "rows": {"type": "integer", "description": "How many rows to show (default 10, at most 100)"},
+          "date": {"type": "string", "description": "For a step split by date: which day, such as 2026-12-01. The newest one if left out"}}, ("project", "asset"), read_only=True),
     Tool("list_connections", "List connections", "The accounts and databases this project is connected to, the tools its agents can use and what each can do, which steps use each, which keys are "
          "saved or still empty (names only), and connections in the user's other projects. Look here before adding another.", list_connections, {"project": _PROJECT}, ("project",), read_only=True),
     Tool("test_connection", "Test a connection", "Sign in with a connection and see whether it works. Only for those list_connections marks "

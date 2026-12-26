@@ -642,12 +642,23 @@ def saved_result(key):
     """What the step's last run saved in the project's own storage."""
     folder = os.environ.get("DESIGNER_SAVED_RESULTS")
     at = Path(folder, *key.path) if folder else None
+    one = os.environ.get("DESIGNER_PREVIEW_PARTITION")
+    if one and at:  # this day, not another one
+        at = at / one
+        if not at.is_file():
+            raise NeedsRun(f"{key.to_user_string()} has nothing saved for {one}. Run it for {one} first.")
     if at and at.is_dir():  # one file per partition: the newest
         at = max((f for f in at.rglob("*") if f.is_file()), key=lambda f: f.stat().st_mtime, default=None)
     if not at or not at.is_file():
         raise NeedsRun(f"Run {key.to_user_string()} to see its answer. It asks an AI model, so it only runs when you say so.")
     with at.open("rb") as f:
         return pickle.load(f)
+
+
+def has_saved_partitions(asset_def, key) -> bool:
+    """A step split by date only gives rows when it runs for a date, so what it saved is all there is to look at."""
+    folder = os.environ.get("DESIGNER_SAVED_RESULTS")
+    return getattr(asset_def, "partitions_def", None) is not None and bool(folder) and Path(folder, *key.path).is_dir()
 
 
 def as_table(value, limit: int) -> dict:
@@ -709,7 +720,7 @@ def execute_asset_dependencies(defs, asset_key: str, executed_results: dict, vis
         return executed_results
 
     this_key = next(k for k in target_asset_def.keys if asset_key in (k.to_user_string(), k.to_user_string().replace('/', '_')))
-    if is_ai_step(target_asset_def, this_key):
+    if is_ai_step(target_asset_def, this_key) or has_saved_partitions(target_asset_def, this_key):
         executed_results[asset_key] = saved_result(this_key)
         visiting.discard(asset_key)
         return executed_results
@@ -929,7 +940,7 @@ def main():
             }))
             sys.exit(1)
 
-        if is_ai_step(asset_def, found_asset):
+        if is_ai_step(asset_def, found_asset) or has_saved_partitions(asset_def, found_asset):
             print(json.dumps(as_table(saved_result(found_asset), sample_limit), default=str))
             sys.exit(0)
 

@@ -3,6 +3,7 @@
 import asyncio
 import sys
 import json
+import re
 import shutil
 import subprocess
 from ..core.console_isolation import isolated_console_kwargs
@@ -1171,6 +1172,7 @@ async def preview_asset_data(
     no_cache: bool = False,
     sample_limit: int = 100,
     saved: bool = False,
+    partition: str | None = None,
 ):
     """
     Execute an asset function and return its dataframe data for preview.
@@ -1186,6 +1188,8 @@ async def preview_asset_data(
         saved: If true, only return the rows saved last time (with
             `saved_at`), without running anything. success=False when
             there are none.
+        partition: For a step split by date, the date to show. The newest
+            saved one when left out.
 
     Returns:
         Asset data in JSON format suitable for table display
@@ -1203,7 +1207,7 @@ async def preview_asset_data(
         if not copy:
             return AssetDataResponse(success=False)
         return AssetDataResponse(**{k: v for k, v in copy.items() if k in AssetDataResponse.model_fields})
-    if not no_cache:
+    if not no_cache and not partition:
         cached = _PREVIEW_CACHE.get(cache_key)
         if cached and (time.time() - cached[0]) < _PREVIEW_TTL_SECONDS:
             return AssetDataResponse(**cached[1])
@@ -1264,6 +1268,10 @@ async def preview_asset_data(
     else:
         env["PYTHONPATH"] = str(project_src_dir)
     env["DESIGNER_SAVED_RESULTS"] = str(project_dir.absolute() / ".designer_dagster_home" / "storage")
+    if partition:
+        if not re.fullmatch(r"[\w.:|-]+", partition) or ".." in partition:
+            return AssetDataResponse(success=False, error=f"'{partition}' isn't a date or name this step is split by.")
+        env["DESIGNER_PREVIEW_PARTITION"] = partition
 
     # Get the project's Python executable
     project_python = project_service._get_project_python_path(project)
@@ -1362,8 +1370,9 @@ async def preview_asset_data(
         # Only cache successful previews — errors are usually "not
         # materialized yet" and should re-check on next click.
         if output_data.get('success'):
-            _PREVIEW_CACHE[cache_key] = (time.time(), output_data)
-            await asyncio.to_thread(preview_store.save, project_id, asset_key, sample_limit, output_data)
+            if not partition:
+                _PREVIEW_CACHE[cache_key] = (time.time(), output_data)
+                await asyncio.to_thread(preview_store.save, project_id, asset_key, sample_limit, output_data)
             # Log a preview event so the Ingestions tab has row-count data
             # to trend on. `row_count` is the TRUE total (from COUNT(*) on
             # warehouse-sourced previews, len(df) on in-memory). Bytes are
