@@ -51,7 +51,7 @@ export function AgentsPage({ onEdit, onShowOnMap }: { onEdit: (component: Compon
     }
   };
   return (
-    <div className="h-full overflow-y-auto bg-gray-50">
+    <div className="h-full overflow-y-auto bg-gray-50 [scrollbar-gutter:stable]">
       <div className="space-y-6 px-8 py-6">
         <div>
           <h2 className="text-lg font-semibold text-gray-900">Agents</h2>

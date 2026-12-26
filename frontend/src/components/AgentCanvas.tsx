@@ -79,6 +79,9 @@ const inputData = (attributes: Settings, empty = 'Nothing yet') => {
 };
 const replyData = (attributes: Settings) => ({ inThread: fromSlack(attributes), text: fromSlack(attributes) ? 'Under the message that asked' : attributes.slack_reply?.channel || 'Which channel?' });
 
+/** Around a drawing that's only looked at. More than a scroll bar is wide. */
+const MARGIN = 24;
+
 /** The same drawing, only to look at, with only the lines to follow; pointing at a step shows all of its own. A click on a step opens it, if there's something to open. */
 export function AgentDrawing({ attributes: saved, onOpen }: { attributes: Settings; onOpen?: () => void }) {
   const components = useProjectStore((s) => s.currentProject?.components);
@@ -87,9 +90,12 @@ export function AgentDrawing({ attributes: saved, onOpen }: { attributes: Settin
   const [at, setAt] = useState<string | null>(null);
   useLayoutEffect(() => {
     const el = frame.current!;
-    const see = new ResizeObserver(() => setRoom(el.clientWidth));
+    // Its height follows its width, so it can make the page's scroll bar come and go, which changes the width again. A change as
+    // small as a scroll bar is left to the margin, or the two would go on forever.
+    const measure = () => setRoom((was) => (Math.abs(el.clientWidth - was) <= MARGIN ? was : el.clientWidth));
+    const see = new ResizeObserver(measure);
     see.observe(el);
-    setRoom(el.clientWidth);
+    measure();
     return () => see.disconnect();
   }, []);
   const { nodes, edges, extra, width, height } = useMemo(() => {
@@ -113,14 +119,14 @@ export function AgentDrawing({ attributes: saved, onOpen }: { attributes: Settin
       height: Math.max(...nodes.map((n) => n.position.y + n.height! + below(n.id))) - Math.min(...nodes.map((n) => n.position.y)) };
   }, [saved, components]);
   const shown = edges.filter((e) => !extra.has(e.id) || e.source === at || e.target === at).map((e) => ({ ...e, selected: e.source === at || e.target === at, zIndex: e.source === at || e.target === at ? 1 : 0 }));
-  const zoom = Math.max(0.45, Math.min(1, (room - 48) / width));
+  const zoom = Math.max(0.45, Math.min(1, (room - 2 * MARGIN) / width));
   return (
     <div>
-    <div ref={frame} role="group" aria-label="How the steps fit together" className="overflow-hidden rounded-md border border-gray-200 bg-gray-50" style={{ height: height * zoom + 48 }}>
+    <div ref={frame} role="group" aria-label="How the steps fit together" className="overflow-hidden rounded-md border border-gray-200 bg-gray-50" style={{ height: height * zoom + 2 * MARGIN }}>
       {room > 0 && (
         <ReactFlowProvider>
           {/* A new width is a new drawing: it fits itself once. */}
-          <ReactFlow key={`${Math.round(room)}:${nodes.length}`} nodes={nodes} edges={shown} nodeTypes={nodeTypes} edgeTypes={edgeTypes} onNodeMouseEnter={(_, n) => setAt(n.id)} onNodeMouseLeave={() => setAt(null)} defaultViewport={{ x: 24 - Math.min(...nodes.map((n) => n.position.x)) * zoom, y: 24 - Math.min(...nodes.map((n) => n.position.y)) * zoom, zoom }}
+          <ReactFlow key={`${Math.round(room)}:${nodes.length}`} nodes={nodes} edges={shown} nodeTypes={nodeTypes} edgeTypes={edgeTypes} onNodeMouseEnter={(_, n) => setAt(n.id)} onNodeMouseLeave={() => setAt(null)} defaultViewport={{ x: MARGIN - Math.min(...nodes.map((n) => n.position.x)) * zoom, y: MARGIN - Math.min(...nodes.map((n) => n.position.y)) * zoom, zoom }}
             minZoom={0.3} maxZoom={1.5} nodesDraggable={false} nodesConnectable={false} elementsSelectable={false} deleteKeyCode={null} zoomOnScroll={false} zoomOnDoubleClick={false} preventScrolling={false}
             onNodeClick={onOpen && (() => onOpen())} />
         </ReactFlowProvider>
