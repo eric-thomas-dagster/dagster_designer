@@ -14,7 +14,7 @@ export interface NamedRun {
 
 /** What a run was for, in words: "Dec 23" for a day, and anything else as it is. */
 export function runFor(partition: string | null | undefined): string {
-  return (partition ?? '').replace(/\b(\d{4})-(\d\d)-(\d\d)\b(?![-:T])/g, (all, y, m, d) => {
+  return (partition ?? '').replace(/\b(\d{4})-(\d\d)-(\d\d)\b(?!-|:|T)/g, (all, y, m, d) => {
     const day = new Date(+y, +m - 1, +d);
     if (day.getMonth() !== +m - 1) return all;
     return day.toLocaleDateString('en-US', { month: 'short', day: 'numeric', ...(+y !== new Date().getFullYear() && { year: 'numeric' }) });
