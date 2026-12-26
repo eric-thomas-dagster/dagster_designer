@@ -10,7 +10,7 @@ import { useProjectStore } from '@/hooks/useProject';
 import { runsApi, dagsterUIApi, type Run, type RunDetail } from '@/services/api';
 import { notify } from './Notifications';
 import { openRunResult } from '@/lib/runResult';
-import { runName, statusWord } from '@/lib/runName';
+import { runFor, runName, statusWord } from '@/lib/runName';
 import { useSimpleMode } from '@/hooks/useSimpleMode';
 import { Notice } from './Notice';
 import { Term, Plain } from './Term';
@@ -454,7 +454,9 @@ function RunRow({ run, onOpen }: { run: Run; onOpen: () => void }) {
     <tr onClick={onOpen} className="border-b border-gray-50 last:border-0 hover:bg-gray-50/50 cursor-pointer">
       <td className="px-3 py-2"><StatusBadge status={run.status} /></td>
       {!simple && <td className="px-3 py-2 font-mono text-[11px] text-gray-700 truncate max-w-[180px]" title={run.run_id}>{run.run_id.slice(0, 8)}</td>}
-      <td className="px-3 py-2 text-xs text-gray-800" title={(run.assets ?? []).join(', ') || run.job_name || undefined}>{runName(run)}</td>
+      <td className="px-3 py-2 text-xs text-gray-800" title={(run.assets ?? []).join(', ') || run.job_name || undefined}>
+        {runName(run)}{run.partition && <span className="ml-2 rounded bg-gray-100 px-1.5 py-0.5 font-medium text-gray-700" title={`For ${run.partition}`}>{runFor(run.partition)}</span>}
+      </td>
       <td className="px-3 py-2 text-xs text-gray-700">{started}</td>
       <td className="px-3 py-2 text-xs text-gray-700 tabular-nums">{duration}</td>
       <td className="px-3 py-2 text-xs text-gray-700">
@@ -629,7 +631,7 @@ function RunDetailPage({ runId, onBack }: { runId: string; onBack: () => void })
           <div className="flex items-center gap-3">
             <h1 className="text-lg font-bold text-gray-900 flex items-center gap-2">
               {simple
-                ? <span title={detail.run_id}>{runName(detail)}</span>
+                ? <span title={detail.run_id}>{runName(detail)}{detail.partition && `, ${runFor(detail.partition)}`}</span>
                 : <span className="font-mono" title={detail.run_id}>{detail.run_id.slice(0, 8)}</span>}
               <button
                 onClick={() => { navigator.clipboard.writeText(detail.run_id); notify.success('Run id copied'); }}

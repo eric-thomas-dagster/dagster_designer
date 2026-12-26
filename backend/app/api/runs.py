@@ -165,6 +165,7 @@ class Run(BaseModel):
     # What the run was asked to make: the first few asset keys, and how many in all. Local projects only.
     assets: list[str] = []
     asset_count: int = 0
+    partition: str | None = None  # the day (or other part) it was for
 
 
 class RunsListResponse(BaseModel):
@@ -238,6 +239,7 @@ def _normalize_runs(payload: dict[str, Any]) -> tuple[list[Run], str | None]:
             steps_succeeded=stats.get("stepsSucceeded"),
             steps_failed=stats.get("stepsFailed"),
             materializations=stats.get("materializations"),
+            partition=next((t.get("value") for t in r.get("tags") or [] if t.get("key") == "dagster/partition"), None),
         ))
     next_cursor = runs[-1].run_id if runs else None
     return runs, next_cursor
@@ -339,6 +341,7 @@ async def query_runs(project_id: str, params: RunsQueryParams):
             materializations=r.get("materializations"),
             assets=r.get("assets") or [],
             asset_count=r.get("asset_count") or 0,
+            partition=r.get("partition"),
         )
         for r in data.get("runs", [])
     ]
@@ -738,6 +741,7 @@ class RunDetailResponse(BaseModel):
     external_url: str | None = None
     assets: list[str] = []      # see Run.assets
     asset_count: int = 0
+    partition: str | None = None
 
 
 @router.get("/{project_id}/runs/{run_id}", response_model=RunDetailResponse)
@@ -766,6 +770,7 @@ async def get_run_detail(project_id: str, run_id: str):
             pipeline_name=data.get("job_name"),
             assets=data.get("assets") or [],
             asset_count=data.get("asset_count") or 0,
+            partition=data.get("partition"),
             status=data.get("status") or "",
             start_time=data.get("start_time"),
             end_time=data.get("end_time"),
@@ -1016,6 +1021,7 @@ async def get_run_detail(project_id: str, run_id: str):
         materializations=mats,
         steps_succeeded=stats.get("stepsSucceeded"),
         steps_failed=stats.get("stepsFailed"),
+        partition=tags.get("dagster/partition"),
         source=source,
         external_url=external_url,
     )

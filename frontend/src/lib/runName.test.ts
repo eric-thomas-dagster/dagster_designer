@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { runName, statusWord } from './runName';
+import { runFor, runName, statusWord } from './runName';
 
 describe('runName', () => {
   it('names a run of steps by its steps', () => {
@@ -12,6 +12,15 @@ describe('runName', () => {
     expect(runName({ job_name: '__ASSET_JOB' })).toBe('Selected steps');
     expect(runName({})).toBe('Run');
   });
+});
+
+it('runFor says a day plainly and leaves the rest', () => {
+  const y = new Date().getFullYear();
+  expect(runFor(`${y}-12-23`)).toBe('Dec 23');
+  expect(runFor(`${y}-12-01 to ${y}-12-07`)).toBe('Dec 1 to Dec 7');
+  expect(runFor('1999-02-03')).toBe('Feb 3, 1999');
+  expect(runFor('eu|2026-12-23-05:00')).toBe('eu|2026-12-23-05:00');
+  expect(runFor(null)).toBe('');
 });
 
 it('statusWord is plain only in Simple mode', () => {
