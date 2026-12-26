@@ -299,11 +299,11 @@ export function linesOf(steps: Step[]): FlowLine[] {
 }
 
 /** After a change (`before` is how it was): ways on keep their steps when they get another name, and what follows a step that's left out is left out too. */
-/** The lines to follow: without one that goes straight to where the others lead anyway. A choice's own line always stays. */
+/** The lines to follow: without one that goes straight to where the others lead anyway. A choice's own line stays, unless a step on that same way leads there. */
 export function mainLines<L extends FlowLine>(lines: L[]): L[] {
   const leads = (from: string, to: string, seen = new Set<string>()): boolean =>
     lines.some((l) => l.from === from && (l.to === to || (!seen.has(l.to) && leads(l.to, to, seen.add(l.to)))));
-  return lines.filter((l) => l.branch !== undefined || !lines.some((o) => o.from === l.from && o.to !== l.to && leads(o.to, l.to)));
+  return lines.filter((l) => !lines.some((o) => o.from === l.from && o.to !== l.to && (l.branch === undefined || o.branch === l.branch) && leads(o.to, l.to)));
 }
 
 export function settleBranches(a: Settings, before: Settings = a): Settings {

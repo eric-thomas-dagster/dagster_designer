@@ -211,11 +211,14 @@ function Canvas({ attributes, onChange, onClose, action, trying }: { trying: Try
   const posted: string | undefined = attributes.slack_reply ? attributes.slack_reply.step : undefined;
   const boxes = [INPUT, ...steps.map((s) => s.id), ...(posted !== undefined ? [REPLY] : [])];
   const lines = linesIn(steps, posted);
+  const main = mainLines(lines);
+  // The rest show with the step they belong to, so an agent with many steps stays readable.
+  const drawn = lines.filter((l) => main.includes(l) || picked === l.id || picked === l.from || picked === l.to);
   const shape = JSON.stringify([posted, steps.map((s) => [s.id, heightOf(s)]), lines.map((l) => [l.id, l.branch]), [...tools.values()].map((t) => t.map((x) => x.name))]);
   const spots = useMemo(() => {
     const ids = boxes;
     const more = new Map(steps.map((s) => [s.id, heightOf(s) - H]));
-    const tidy = tidySpots(steps, tools, posted);
+    const tidy = tidySpots(steps, tools, posted, false, main);
     if (!hand) return tidy;
     const placed = new Map<string, Spot>();
     for (const id of ids) {
@@ -304,7 +307,7 @@ function Canvas({ attributes, onChange, onClose, action, trying }: { trying: Try
     const step = under.closest('[data-canvas-step]')?.getAttribute('data-canvas-step');
     if (step) return { step, branch: under.closest('[data-canvas-way]')?.getAttribute('data-canvas-way') ?? undefined };
     if (piece.kind === 'lookup') return null;
-    const line = lines.find((l) => `rf__edge-${l.id}` === under.closest('.react-flow__edge')?.getAttribute('data-testid'));
+    const line = drawn.find((l) => `rf__edge-${l.id}` === under.closest('.react-flow__edge')?.getAttribute('data-testid'));
     if (line) return { from: line.from, to: line.to, branch: line.branch };
     const at = flow.screenToFlowPosition({ x, y });
     const left = [...spots].filter(([id, s]) => id !== REPLY && s.x + W / 2 < at.x).map(([id, s]) => ({ id, far: Math.hypot(at.x - s.x - W, at.y - s.y - H / 2) }));
@@ -385,7 +388,7 @@ function Canvas({ attributes, onChange, onClose, action, trying }: { trying: Try
       },
     };
   });
-  const edges: Edge[] = lines.map((l) => ({
+  const edges: Edge[] = drawn.map((l) => ({
     id: l.id, source: l.from, target: l.to, sourceHandle: outletOf(steps, l), type: 'line', deletable: false, interactionWidth: 36, selected: picked === l.id,
     data: { lit: !!over && 'to' in over && over.from === l.from && over.to === l.to, onCut: picked === l.id && (l.to === REPLY || partSteps(attributes, l.from, l.to)) ? () => cut(l.from, l.to) : undefined },
   }));
@@ -429,12 +432,13 @@ function Canvas({ attributes, onChange, onClose, action, trying }: { trying: Try
               if (!c.source || !c.target) return;
               if (c.target === REPLY) return c.source === INPUT ? setNote('A step has to answer first.') : change(replyWith(latest.current, c.source));
               const next = joinSteps(latest.current, c.source, c.target, c.sourceHandle?.startsWith(outlet('')) ? c.sourceHandle.slice(outlet('').length) : undefined);
-              if (typeof next === 'string') setNote(next); else change(next);
+              if (typeof next === 'string') setNote(next); else { change(next); setPicked(c.target); }
             }}
             connectionRadius={70} connectionLineStyle={{ stroke: VIOLET, strokeWidth: 2 }}
           >
             <Background gap={20} /><Controls showInteractive={false} fitViewOptions={{ padding: 0.1, maxZoom: 1 }} />
           </ReactFlow>
+          {main.length < lines.length && !testing && <p className="pointer-events-none absolute bottom-3 left-1/2 -translate-x-1/2 text-[11px] text-gray-500">These are the main lines. Click a step to see everything it reads and where its answer goes.</p>}
           {testing && (
             <div className="absolute inset-x-4 bottom-4 z-10 max-h-[45%] overflow-y-auto rounded-lg border border-gray-300 bg-white p-3 shadow-lg">
               <button type="button" aria-label="Close" onClick={() => setTesting(false)} className="float-right -mt-1 ml-2 p-1 text-gray-400 hover:text-gray-600"><X className="h-4 w-4" /></button>
