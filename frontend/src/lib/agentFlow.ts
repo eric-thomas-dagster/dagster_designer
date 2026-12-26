@@ -81,6 +81,13 @@ function eachModel<T>(node: T, change: (config: Settings) => Settings): T {
   return ('model' in walked ? change(walked) : walked) as T;
 }
 
+/** Whether a step, or a part of it, signs in to its model with the agent's connection: all that ask a model do, unless they have a key of their own. */
+export function usesAgentModel(s: Step): boolean {
+  let found = false;
+  eachModel(s, (c) => { found ||= !c.api_key_env_var && !c.api_base_env_var; return c; });
+  return found;
+}
+
 /** Every model the agent uses, once each. */
 export function modelsIn(a: Settings): string[] {
   const found = new Set<string>();

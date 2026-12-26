@@ -1,6 +1,8 @@
 /** What can be done to an agent on its canvas: adding, joining and parting steps. The settings are the ones the form edits. */
-import { addFlowStep, explicit, INPUT, linesOf, modelOf, pointed, reading, readsFrom, refsOf, settleBranches, STEP_KINDS, stepsOf, type FlowLine, type Step } from './agentFlow';
+import { addFlowStep, explicit, INPUT, linesOf, modelOf, pointed, reading, readsFrom, refsOf, settleBranches, STEP_KINDS, stepsOf, usesAgentModel, type FlowLine, type Step } from './agentFlow';
 import { lookupsIn, RUNS, toolSettings, withLookup } from './agentLookups';
+import { connectionsIn } from './connectionChoices';
+import { connectionsUsed, usedThrough } from './mapUses';
 import type { ComponentInstance } from '@/types';
 
 type Settings = Record<string, any>;
@@ -126,6 +128,8 @@ export interface StepTool {
   name: string;
   /** What to take away to remove it. Missing when it belongs to one of the step's specialists or is written out in full. */
   tool?: string;
+  /** Something it signs in with, rather than a tool it may call. */
+  connection?: true;
 }
 
 /** What a step can use, by the names people know. */
@@ -143,4 +147,12 @@ export function toolsOn(components: ComponentInstance[], s: Step): StepTool[] {
     }
   }
   return [...found.values()];
+}
+
+/** All a step uses besides what it reads: its tools, then the connections it signs in with. What those use in turn is part of the name. */
+export function usesOn(components: ComponentInstance[], a: Settings, s: Step): StepTool[] {
+  const known = new Set(connectionsIn(components).map((c) => c.key));
+  const signsIn = new Set([...(a.llm_resource_key && usesAgentModel(s) ? [String(a.llm_resource_key)] : []), ...connectionsUsed(s, known)]);
+  const all: StepTool[] = [...toolsOn(components, s), ...[...signsIn].map((name): StepTool => ({ name, connection: true }))];
+  return all.map((t) => ({ ...t, name: [t.name, ...usedThrough(components, t.name, known)].join(' › ') }));
 }
