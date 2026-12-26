@@ -19,7 +19,7 @@ from datetime import datetime
 from pathlib import Path
 from typing import Any, Awaitable, Iterable
 
-from . import agent_tools, automations, connections, disk_sync, plus_live, project_history, project_watcher, sample_data, test_run
+from . import agent_tools, automations, connections, dated_runs, disk_sync, plus_live, project_history, project_watcher, sample_data, test_run
 from .local_time import time_zone
 from .mcp_protocol import McpServer, Tool, ToolError
 from .project_service import project_service
@@ -56,6 +56,9 @@ answers to an example: try a typical one and an awkward one, and improve the ins
 event, set its source to {"kind": "literal", "text": "{input}"} and give the event's sensor (Zendesk, Jira) the agent's saved \
 results as asset_keys, with event_payload_target ["tag"].
    A time the user names ("7 in the morning") is their local time, never UTC: list_projects says which time zone that is.
+   Something the user does or asks for every day or week (a report, a summary, a check of what came in) is worth splitting by date: \
+partition_type and partition_start on its steps, {partition_key} where the date goes, and the schedule with the same partition \
+settings. Then every day keeps its own result, run_project can fill in days gone by, and one bad day can be done again.
    A schedule starts switched off. turn_schedule switches it on, only when the user asked for it to run by itself.
    If a change turns out wrong, undo_change puts the project back.
    A project that is live on Dagster+ is read with get_project (its code_locations) and list_runs, and changed with suggest_change: a pull \
@@ -814,7 +817,7 @@ def _named(every: list[dict[str, Any]], names: list[str] | None) -> list[str]:
     return keys
 
 
-async def run_project(project: str, assets: list[str] | None = None) -> Any:
+async def run_project(project: str, assets: list[str] | None = None, first_date: str | None = None, last_date: str | None = None) -> Any:
     from ..api.projects import MaterializeRequest, materialize_assets
     target = _project(project)
     every = _assets(target)
@@ -822,6 +825,9 @@ async def run_project(project: str, assets: list[str] | None = None) -> Any:
         raise ToolError("There is nothing to run yet. Add steps first.")
     known = {a["asset"] for a in every}
     keys = _named(every, assets)
+    if first_date or last_date:
+        first, last = first_date or last_date, last_date or first_date
+        return await _wait(_start(f"Running {first} to {last}", target.id, dated_runs.run(target, keys or sorted(known), first, last)))
 
     async def work():
         r = await materialize_assets(target.id, MaterializeRequest(asset_keys=keys or None))
@@ -1520,8 +1526,10 @@ TOOLS = [
          {"project": _PROJECT, "step": _STEP, "text": {"type": "string", "description": "An example of what goes in, such as a customer's message. Leave out "
                                                        "to use what the agent reads by itself"}}, ("project", "step"), destructive=True),
     Tool("run_project", "Run", "Run the whole project, or just some assets and anything they need that has never run. This does the real thing: "
-         "steps that write to a database or send messages will do so.", run_project,
-         {"project": _PROJECT, "assets": {"type": "array", "items": {"type": "string"}, "description": "Leave out to run everything"}},
+         "steps that write to a database or send messages will do so. Steps split by date (partition_type) need first_date, and last_date for "
+         "several days: that is also how to fill in days gone by, or do them again.", run_project,
+         {"project": _PROJECT, "assets": {"type": "array", "items": {"type": "string"}, "description": "Leave out to run everything"},
+          "first_date": {"type": "string", "description": "2026-12-01, for steps split by date"}, "last_date": {"type": "string", "description": "The same as first_date if left out"}},
          ("project",), destructive=True),
     Tool("list_runs", "Look at runs", "The last 10 runs, or one run with what went wrong in it.", list_runs,
          {"project": _PROJECT, "run_id": {"type": "string", "description": "Show this run in detail"}}, ("project",), read_only=True),
