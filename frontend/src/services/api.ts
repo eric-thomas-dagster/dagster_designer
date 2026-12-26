@@ -4408,10 +4408,15 @@ export interface AgentTry {
 /** An agent in a Dagster+ deployment. Not `complete`: steps that save nothing are missing. */
 export interface DeployedAgent { name: string; code_location: string; assets: string[]; steps: Record<string, any>[]; source?: Record<string, any>; complete: boolean }
 
+/** What a deployed agent's steps did the last time it ran. `at`: seconds. */
+export interface AgentLastRun { at: number; run_id: string; steps: AgentTry['steps'] }
+
 export interface GitHubPublish { repository: string; commit: string; code_location: string; deployment: string; organization: string; region?: string; keys: SentKeys }
 
 export const agentsApi = {
   deployed: async (projectId: string): Promise<{ agents: DeployedAgent[] }> => (await api.get(`/agents/${projectId}/deployed`)).data,
+  deployedLastRun: async (projectId: string, assets: string[]): Promise<AgentLastRun | null> =>
+    (await api.get(`/agents/${projectId}/deployed/last-run?${new URLSearchParams(assets.map((a) => ['asset', a]))}`)).data.last,
   tryStart: async (projectId: string, attributes: Record<string, any>, text: string): Promise<string> => (await api.post(`/agents/${projectId}/try`, { attributes, text })).data.id,
   tryStatus: async (id: string): Promise<AgentTry> => (await api.get(`/agents/try/${id}`)).data,
   tryStop: async (id: string): Promise<void> => { await api.delete(`/agents/try/${id}`); },

@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useRef, useState, type Ref } from 'react';
 import { Check, Loader2, Minus, Play, Square, X } from 'lucide-react';
 import { flowProblem, readable, stepsOf } from '@/lib/agentFlow';
 import { outcomeOf, tryNeeds, type Trying } from '@/lib/agentTry';
@@ -40,26 +40,32 @@ export function AgentTryPanel({ attributes, trying, onPick }: { attributes: Reco
             : result?.state === 'stopped' ? 'Stopped.' : 'It really asks the AI and uses its tools, but saves nothing in the project and posts no answer.'}
       </p>
       {problem && !busy && <p role="alert" className="break-words rounded-md border border-red-200 bg-red-50 px-2.5 py-1.5 text-xs text-red-800">{problem}</p>}
-      {shown.length > 0 && (
-        <ol aria-label="What each step answered" className="space-y-1.5">
-          {shown.map((s, i) => {
-            const r = result!.steps[s.id];
-            return (
-              <li key={s.id} ref={i === shown.length - 1 ? last : undefined} className="rounded-md border border-gray-200 bg-white px-2.5 py-2">
-                <div className="flex items-center gap-1.5 text-xs">
-                  <TryMark state={r.state} />
-                  {onPick ? <button type="button" onClick={() => onPick(s.id)} className="font-medium text-gray-900 hover:underline">{readable(s.id)}</button> : <span className="font-medium text-gray-900">{readable(s.id)}</span>}
-                  <span className="truncate text-gray-500">{outcomeOf(r)}</span>
-                </div>
-                {r.note && <p className="mt-1 text-xs text-amber-800">{r.note}</p>}
-                {r.error && <p className="mt-1 break-words text-xs text-red-700">{r.error}</p>}
-                {r.text && <Answer text={r.text} cut={r.cut} />}
-              </li>
-            );
-          })}
-        </ol>
-      )}
+      <AgentAnswers ids={shown.map((s) => s.id)} answers={result?.steps ?? {}} onPick={onPick} last={last} />
     </section>
+  );
+}
+
+/** What each step came to, one under the other. */
+export function AgentAnswers({ ids, answers, onPick, last }: { ids: string[]; answers: AgentTry['steps']; onPick?: (step: string) => void; last?: Ref<HTMLLIElement> }) {
+  if (!ids.length) return null;
+  return (
+    <ol aria-label="What each step answered" className="space-y-1.5">
+      {ids.map((id, i) => {
+        const r = answers[id];
+        return (
+          <li key={id} ref={i === ids.length - 1 ? last : undefined} className="rounded-md border border-gray-200 bg-white px-2.5 py-2">
+            <div className="flex items-center gap-1.5 text-xs">
+              <TryMark state={r.state} />
+              {onPick ? <button type="button" onClick={() => onPick(id)} className="font-medium text-gray-900 hover:underline">{readable(id)}</button> : <span className="font-medium text-gray-900">{readable(id)}</span>}
+              <span className="truncate text-gray-500">{outcomeOf(r)}</span>
+            </div>
+            {r.note && <p className="mt-1 text-xs text-amber-800">{r.note}</p>}
+            {r.error && <p className="mt-1 break-words text-xs text-red-700">{r.error}</p>}
+            {r.text && <Answer text={r.text} cut={r.cut} />}
+          </li>
+        );
+      })}
+    </ol>
   );
 }
 

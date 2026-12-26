@@ -1222,6 +1222,7 @@ async def _hydrate_cloud_graph(project: Project, force: bool = False) -> None:
         query, ASSETS_QUERY,
         REPOSITORIES_QUERY, SCHEDULES_QUERY, SENSORS_QUERY,
     )
+    from ..services import live_resources
     from ..models.graph import GraphNode, GraphEdge, PipelineGraph
     import time as _time
 
@@ -1255,8 +1256,16 @@ async def _hydrate_cloud_graph(project: Project, force: bool = False) -> None:
     # deployment (this call isn't wrapped in try/except on purpose: if
     # it fails there's no asset graph to build regardless, so we let it
     # raise and the caller records it as project.dagster_plus_last_error).
-    assets_data = await query(org, dep, tok, ASSETS_QUERY, timeout=90.0, region=reg)
+    async def _resources() -> dict:
+        try:
+            return await query(org, dep, tok, live_resources.RESOURCES_QUERY, timeout=90.0, region=reg)
+        except Exception as e:  # The map is still right without it, only less complete.
+            print(f"[Dagster+] resources not read: {type(e).__name__}")
+            return {}
+    assets_data, resources_data = await asyncio.gather(query(org, dep, tok, ASSETS_QUERY, timeout=90.0, region=reg), _resources())
     raw_assets = assets_data.get("assetNodes") or []
+    resources_used = live_resources.used_by_asset(raw_assets, resources_data)
+    resource_reaches = live_resources.reaches(resources_data)
 
     from datetime import datetime as _dt, timezone as _tz
     def _epoch_to_iso(ts) -> str | None:
@@ -1658,8 +1667,9 @@ async def _hydrate_cloud_graph(project: Project, force: bool = False) -> None:
                     "source": None,
                     "is_partitioned": defn.get("isPartitioned", False),
                     "partition_config": defn.get("partitionDefinition"),
-                    # What it signs in with or calls. Shown under its box; "io_manager" is on nearly every asset and says nothing.
-                    "resources": sorted({r["resourceKey"] for r in defn.get("requiredResources") or []} - {"io_manager"}),
+                    # What it signs in with or calls. Shown under its box.
+                    "resources": resources_used.get(key, []),
+                    "resource_reaches": {r: resource_reaches[r] for r in resources_used.get(key, []) if r in resource_reaches},
                     # Code location + repository the asset lives in.
                     # Powers the header code-location picker's filter
                     # so users can narrow the graph to just one location.

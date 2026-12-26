@@ -49,6 +49,6 @@ export function outcomeOf(s: AgentTry['steps'][string]): string {
   if (s.state === 'running') return 'Working…';
   if (s.state === 'skipped') return 'Not needed this time';
   if (s.state === 'failed') return 'Didn’t work';
-  return [s.picked ? `Chose ${readable(s.picked)}` : '', s.tools?.length ? `Used ${[...new Set(s.tools)].map(readable).join(', ')}` : '', s.seconds !== undefined ? `${s.seconds} s` : '',
+  return [s.picked ? `Chose ${readable(s.picked)}` : '', s.tools?.length ? `Used ${[...new Set(s.tools)].map(readable).join(', ')}` : '', s.seconds != null ? `${s.seconds} s` : '',
     s.cost ? `$${s.cost < 0.01 ? s.cost.toFixed(4) : s.cost.toFixed(2)}` : ''].filter(Boolean).join(' · ') || 'Done';
 }

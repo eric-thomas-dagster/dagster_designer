@@ -83,7 +83,7 @@ const replyData = (attributes: Settings) => ({ inThread: fromSlack(attributes), 
 const MARGIN = 24;
 
 /** The same drawing, only to look at, with only the lines to follow; pointing at a step shows all of its own. A click on a step opens it, if there's something to open. */
-export function AgentDrawing({ attributes: saved, onOpen }: { attributes: Settings; onOpen?: () => void }) {
+export function AgentDrawing({ attributes: saved, onOpen, tried }: { attributes: Settings; onOpen?: () => void; /** How each step did, marked on its box. */ tried?: AgentTry['steps'] }) {
   const components = useProjectStore((s) => s.currentProject?.components);
   const frame = useRef<HTMLDivElement>(null);
   const [room, setRoom] = useState(0);
@@ -110,14 +110,14 @@ export function AgentDrawing({ attributes: saved, onOpen }: { attributes: Settin
       const step = steps.find((s) => s.id === id);
       const plain = { picked: false, lit: false, looking: true };
       return { id, position, type: step ? 'step' : id === REPLY ? 'goesOut' : 'goesIn', width: W, height: heightOf(step, true),
-        data: step ? { ...plain, step, used: all.filter((l) => l.from === id).map((l) => outletOf(steps, l)), tools: tools.get(id) ?? [], advice: null, saved: null } : { ...plain, ...(id === REPLY ? replyData(attributes) : inputData(attributes, '')) } };
+        data: step ? { ...plain, step, used: all.filter((l) => l.from === id).map((l) => outletOf(steps, l)), tools: tools.get(id) ?? [], advice: null, saved: null, tried: tried?.[id]?.state } : { ...plain, ...(id === REPLY ? replyData(attributes) : inputData(attributes, '')) } };
     });
     const edges: Edge[] = all.map((l) => ({ id: l.id, source: l.from, target: l.to, sourceHandle: outletOf(steps, l), type: 'line' }));
     const extra = new Set(all.filter((l) => !main.includes(l)).map((l) => l.id));
     const below = (id: string) => (tools.get(id)?.length ? DROP + TAG : 0);
     return { nodes, edges, extra, width: Math.max(...nodes.map((n) => n.position.x)) + W - Math.min(...nodes.map((n) => n.position.x)),
       height: Math.max(...nodes.map((n) => n.position.y + n.height! + below(n.id))) - Math.min(...nodes.map((n) => n.position.y)) };
-  }, [saved, components]);
+  }, [saved, components, tried]);
   const shown = edges.filter((e) => !extra.has(e.id) || e.source === at || e.target === at).map((e) => ({ ...e, selected: e.source === at || e.target === at, zIndex: e.source === at || e.target === at ? 1 : 0 }));
   const zoom = Math.max(0.45, Math.min(1, (room - 2 * MARGIN) / width));
   return (

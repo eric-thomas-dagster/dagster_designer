@@ -5,10 +5,30 @@ import { friendlyError } from '@/lib/friendlyError';
 import { readable } from '@/lib/agentFlow';
 import { agentsApi, type DeployedAgent } from '@/services/api';
 import { AgentDrawing } from './AgentCanvas';
+import { AgentAnswers } from './AgentTry';
 
-function Drawing({ agent }: { agent: DeployedAgent }) {
+/** The agent's picture, with what each step did the last time it ran. */
+function Drawing({ agent, projectId }: { agent: DeployedAgent; projectId: string }) {
   const attributes = useMemo(() => ({ asset_name_prefix: agent.name, source: agent.source ?? {}, steps: agent.steps }), [agent]);
-  return <AgentDrawing attributes={attributes} />;
+  const { data: last } = useQuery({
+    queryKey: ['deployed-agent-last-run', projectId, agent.code_location, agent.name], queryFn: () => agentsApi.deployedLastRun(projectId, agent.assets),
+    staleTime: 60_000, enabled: agent.assets.length > 0,
+  });
+  const ran = last ? agent.steps.map((s) => String(s.id)).filter((id) => last.steps[id]) : [];
+  const cost = ran.reduce((sum, id) => sum + (last!.steps[id].cost ?? 0), 0);
+  return (
+    <>
+      <AgentDrawing attributes={attributes} tried={last?.steps} />
+      {last && ran.length > 0 && (
+        <details className="mt-2">
+          <summary className="cursor-pointer text-xs text-gray-600 hover:text-gray-900">
+            Last ran {new Date(last.at * 1000).toLocaleString([], { dateStyle: 'medium', timeStyle: 'short' })}{cost > 0 && `, for $${cost.toFixed(cost < 0.01 ? 4 : 2)}`}. See what each step answered
+          </summary>
+          <div className="mt-2"><AgentAnswers ids={ran} answers={last.steps} /></div>
+        </details>
+      )}
+    </>
+  );
 }
 
 /** The agents that run in a Dagster+ deployment, drawn from what their assets say about them. */
@@ -35,7 +55,7 @@ export function DeployedAgents({ projectId, onShowOnMap }: { projectId: string; 
                 </div>
                 <button type="button" onClick={onShowOnMap} className="inline-flex items-center gap-1.5 rounded-md border border-gray-300 px-2.5 py-1 text-xs text-gray-700 hover:bg-gray-50"><Workflow className="h-3.5 w-3.5" /> Show on the map</button>
               </div>
-              <Drawing agent={a} />
+              <Drawing agent={a} projectId={projectId} />
               {!a.complete && <p className="mt-2 text-xs text-gray-500">Only the steps that save a result are shown. Upgrade its component library and publish it again to see every step, choice and tool.</p>}
             </li>
           ))}

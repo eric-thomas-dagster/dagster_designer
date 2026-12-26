@@ -8,8 +8,8 @@ import { callsOf, isAgent, lookupsIn, toolFor } from './agentLookups';
 import { connectionsIn } from './connectionChoices';
 import type { ComponentInstance } from '@/types';
 
-/** `resources`: what a step on Dagster+ says it uses, as its settings aren't known here. */
-export interface MapBox { id: string; assetKey: string; componentId?: string; resources?: string[]; x: number; y: number; width: number; height: number }
+/** `resources`: what a step on Dagster+ says it uses, as its settings aren't known here. `reaches`: what those use in turn. */
+export interface MapBox { id: string; assetKey: string; componentId?: string; resources?: string[]; reaches?: Record<string, string[]>; x: number; y: number; width: number; height: number }
 
 type Kind = 'tool' | 'connection';
 
@@ -19,6 +19,8 @@ export interface Use {
   /** The connections it uses in turn, and those they use. */
   through: string[];
   label: string;
+  /** The tags that didn't fit, on the one that stands for them. */
+  rest?: string[];
   /** Within the row. */
   x: number; width: number;
 }
@@ -116,8 +118,9 @@ export function mapUses(components: ComponentInstance[], boxes: MapBox[], showCo
   }
 
   const chains = new Map<string, string[]>();
-  const through = (name: string) => {
+  const through = (name: string, box: MapBox) => {
     if (!showConnections) return [];
+    if (box.reaches?.[name]) return box.reaches[name];
     if (!chains.has(name)) chains.set(name, usedThrough(components, name, known));
     return chains.get(name)!;
   };
@@ -131,14 +134,15 @@ export function mapUses(components: ComponentInstance[], boxes: MapBox[], showCo
       .map((b) => Math.max(b.x - (box.x + box.width), box.x - (b.x + b.width))).filter((gap) => gap >= 0));
     const room = box.width + 2 * Math.max(0, Math.min(SIDE, beside / 2 - 4));
     const all = uses.map((u): Omit<Use, 'x'> => {
-      const label = [u.name, ...through(u.name)].join(' › ');
-      return { names: [u.name], kind: u.kind, through: through(u.name), label, width: Math.min(room, tagWidth(label)) };
+      const label = [u.name, ...through(u.name, box)].join(' › ');
+      return { names: [u.name], kind: u.kind, through: through(u.name, box), label, width: Math.min(room, tagWidth(label)) };
     });
     // What doesn't fit shares one last tag.
     const showing = (count: number) => {
       const left = all.slice(count);
+      const says = count ? `${left.length} more` : `${left.length} ${left.every((u) => u.kind === 'tool') ? 'tools' : 'resources'}`;
       return !left.length ? all : [...all.slice(0, count), {
-        names: left.flatMap((u) => u.names), kind: left[0].kind, through: [...new Set(left.flatMap((u) => u.through))], label: `${left.length} more`, width: tagWidth(`${left.length} more`),
+        rest: left.map((u) => u.label), names: left.flatMap((u) => u.names), kind: left[0].kind, through: [...new Set(left.flatMap((u) => u.through))], label: says, width: tagWidth(says),
       }];
     };
     const widthOf = (tags: { width: number }[]) => tags.reduce((sum, u) => sum + u.width + GAP, -GAP);
@@ -157,7 +161,7 @@ export function mapUses(components: ComponentInstance[], boxes: MapBox[], showCo
 }
 
 /** What arranging the map needs: what belongs left of an agent although it isn't a dependency, and the room rows of tags take under a step and between columns. */
-export function usesForLayout(components: ComponentInstance[], steps: (Pick<MapBox, 'id' | 'assetKey' | 'componentId' | 'resources'> & { width?: number })[], showConnections: boolean) {
+export function usesForLayout(components: ComponentInstance[], steps: (Pick<MapBox, 'id' | 'assetKey' | 'componentId' | 'resources' | 'reaches'> & { width?: number })[], showConnections: boolean) {
   const boxes = steps.map((s, i) => ({ ...s, x: i * 2000, y: 0, width: s.width || 200, height: 100 }));
   const { lines, lists } = mapUses(components, boxes, showConnections);
   const widthOf = new Map(boxes.map((b) => [b.id, b.width]));

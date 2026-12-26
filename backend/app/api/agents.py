@@ -2,7 +2,7 @@
 import asyncio
 from typing import Any
 
-from fastapi import APIRouter, HTTPException
+from fastapi import APIRouter, HTTPException, Query
 from pydantic import BaseModel
 
 from ..services import agent_steps, agent_tools, agent_try, connections
@@ -85,6 +85,21 @@ async def deployed(project_id: str) -> dict[str, Any]:
     except DagsterPlusError as e:
         raise HTTPException(status_code=502, detail=str(e))
     return {"agents": agent_steps.deployed_agents(data.get("assetNodes") or [])}
+
+
+@router.get("/{project_id}/deployed/last-run")
+async def deployed_last_run(project_id: str, asset: list[str] = Query(...)) -> dict[str, Any]:
+    """What the steps of one deployed agent did the last time it ran. `asset`: the assets it saves."""
+    from ..services import plus_change, plus_live
+    from ..services.dagster_plus_client import DagsterPlusError
+    project = project_service.get_project(project_id)
+    if not project or not project.is_dagster_plus:
+        raise HTTPException(status_code=404, detail="Not a Dagster+ project.")
+    try:
+        found = await plus_change._ask(project, plus_live._RESULT, None, {"keys": [{"path": a.split("/")} for a in asset]})
+    except DagsterPlusError as e:
+        raise HTTPException(status_code=502, detail=str(e))
+    return {"last": agent_steps.last_run(found.get("assetNodes") or [])}
 
 
 @router.get("/{project_id}/approvals")
