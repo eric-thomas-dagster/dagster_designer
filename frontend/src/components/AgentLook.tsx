@@ -21,8 +21,8 @@ export function useLastRun(projectId: string | undefined, attributes: Settings, 
   const { data, refetch } = useQuery({
     queryKey: ['agent-last-run', projectId, name, made], queryFn: () => agentsApi.lastRun(projectId!, name, made, attributes.run_input_tag),
     enabled: enabled && !!projectId && !!name && made.length > 0, staleTime: 10_000,
-    // Dagster starts after the project is opened.
-    refetchInterval: (q) => (q.state.data?.ready === false ? 4_000 : false),
+    // Dagster starts after the project is opened. Later runs can come from a schedule or from Claude, which nothing here hears of.
+    refetchInterval: (q) => (q.state.data?.ready === false ? 4_000 : 15_000),
   });
   useEffect(() => {
     const again = () => void refetch();
