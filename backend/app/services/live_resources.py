@@ -8,7 +8,7 @@ from typing import Any
 RESOURCES_QUERY = """
 query DagsterPlusResources {
   repositoriesOrError { ... on RepositoryConnection { nodes {
-    allTopLevelResourceDetails { name configuredValues { key value } assetKeysUsing { path } nestedResources { name } }
+    allTopLevelResourceDetails { name resourceType configuredValues { key value } assetKeysUsing { path } nestedResources { name } }
   } } }
 }
 """
@@ -62,6 +62,11 @@ def reaches(data: dict[str, Any]) -> dict[str, list[str]]:
         if found - {r["name"]}:
             out.setdefault(r["name"], set()).update(found - {r["name"]})
     return {name: sorted(found) for name, found in out.items()}
+
+
+def tools(data: dict[str, Any]) -> set[str]:
+    """The resources an agent calls as tools: MCP servers and skills. The rest are logins and settings."""
+    return {r["name"] for r in _all(data) if any(w in (r.get("resourceType") or "").rsplit(".", 1)[-1].lower() for w in ("mcp", "skill"))}
 
 
 def used_by_asset(assets: list[dict[str, Any]], data: dict[str, Any]) -> dict[str, list[str]]:

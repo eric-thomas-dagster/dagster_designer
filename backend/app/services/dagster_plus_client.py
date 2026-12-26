@@ -353,7 +353,7 @@ query DagsterPlusAssets {
 # First which assets belong to agents, then only those: everything about every asset takes twice as long.
 AGENT_TAGS_QUERY = """
 query DagsterPlusAgentTags {
-  assetNodes { assetKey { path } tags { key } }
+  assetNodes { assetKey { path } kinds tags { key } }
 }
 """
 
@@ -362,6 +362,7 @@ query DagsterPlusAgents($keys: [AssetKeyInput!]) {
   assetNodes(assetKeys: $keys) {
     assetKey { path }
     repository { location { name } }
+    requiredResources { resourceKey }
     tags { key value }
     metadataEntries {
       label

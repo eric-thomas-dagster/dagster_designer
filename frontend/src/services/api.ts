@@ -4406,7 +4406,7 @@ export interface AgentTry {
   steps: Record<string, { state: 'running' | 'done' | 'skipped' | 'failed'; text?: string; cut?: boolean; tools?: string[]; cost?: number | null; seconds?: number; note?: string | null; picked?: string | null; error?: string | null }>;
 }
 /** An agent in a Dagster+ deployment. Not `complete`: steps that save nothing are missing. */
-export interface DeployedAgent { name: string; code_location: string; assets: string[]; steps: Record<string, any>[]; source?: Record<string, any>; complete: boolean }
+export interface DeployedAgent { name: string; code_location: string; assets: string[]; steps: Record<string, any>[]; source?: Record<string, any>; complete: boolean; /** The connections it uses besides the tools on its steps. */ uses?: string[] }
 
 /** What a deployed agent's steps did the last time it ran. `at`: seconds. */
 export interface AgentLastRun { at: number; run_id: string; steps: AgentTry['steps'] }

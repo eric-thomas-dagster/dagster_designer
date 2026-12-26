@@ -1,6 +1,6 @@
 import { useMemo } from 'react';
 import { useQuery } from '@tanstack/react-query';
-import { Loader2, Workflow } from 'lucide-react';
+import { Loader2, Plug, Workflow } from 'lucide-react';
 import { friendlyError } from '@/lib/friendlyError';
 import { readable } from '@/lib/agentFlow';
 import { agentsApi, type DeployedAgent } from '@/services/api';
@@ -55,6 +55,11 @@ export function DeployedAgents({ projectId, onShowOnMap }: { projectId: string; 
                 </div>
                 <button type="button" onClick={onShowOnMap} className="inline-flex items-center gap-1.5 rounded-md border border-gray-300 px-2.5 py-1 text-xs text-gray-700 hover:bg-gray-50"><Workflow className="h-3.5 w-3.5" /> Show on the map</button>
               </div>
+              {!!a.uses?.length && (
+                <ul aria-label="Connections it uses" className="mb-2 flex flex-wrap gap-1.5">
+                  {a.uses.map((name) => <li key={name} title={`Uses ${name}`} className="inline-flex items-center gap-1 rounded-full border border-teal-300 bg-teal-50 px-2 py-0.5 text-[11px] text-teal-800"><Plug className="h-3 w-3" aria-hidden />{name}</li>)}
+                </ul>
+              )}
               <Drawing agent={a} projectId={projectId} />
               {!a.complete && <p className="mt-2 text-xs text-gray-500">Only the steps that save a result are shown. Upgrade its component library and publish it again to see every step, choice and tool.</p>}
             </li>

@@ -172,7 +172,7 @@ def test_only_the_assets_of_agents_are_looked_up(monkeypatch):
     monkeypatch.setattr(agents.project_service, "get_project", lambda pid: SimpleNamespace(
         is_dagster_plus=True, dagster_plus_org="o", dagster_plus_deployment="d", dagster_plus_region="us", dagster_plus_token="t"))
     assert [a["name"] for a in asyncio.run(agents.deployed("p"))["agents"]] == ["triage"]
-    assert asked == [None, {"keys": [{"path": ["triage_a"]}]}]
+    assert asked == [None, None, {"keys": [{"path": ["triage_a"]}]}]
 
 
 def test_a_failed_deploy_says_what_dagster_plus_says(monkeypatch):
