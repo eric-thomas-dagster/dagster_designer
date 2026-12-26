@@ -1,8 +1,10 @@
 import { useEffect, useState } from 'react';
-import { aiApi } from '@/services/api';
+import { aiApi, type AiProvidersStatus } from '@/services/api';
 import { FilePlus, Wand2, Loader2, FileSpreadsheet, Plug, ShoppingBag, FolderOpen, Network, TrendingUp, Sparkles, CalendarClock, Combine, Cloud, History } from 'lucide-react';
 import { useProjectStore } from '@/hooks/useProject';
 import { lastProject } from '@/lib/lastProject';
+import { onAiProvidersChanged, openSettings } from './SettingsDialog';
+import { UseClaudeCodeButton } from './UseClaudeCodeButton';
 
 /**
  * What a person sees with no project open. It used to say only "No project selected / Create or open a project to get
@@ -150,30 +152,30 @@ export function takePendingAddData(): string | null {
   return q;
 }
 
-// "Describe what you want": AI builds it. Shown only when an AI model is set up (an API key, a local model or Claude
-// Code); without one the box would only lead to an error.
+// "Describe what you want": AI builds it. Always here; with no AI set up, the button is the way to set one up instead.
 const ASK_EXAMPLES = [
   'Load a CSV of orders, total revenue by month, refresh every morning',
   'Pull my Shopify orders and save them to a spreadsheet each week',
   'Remove duplicate rows from a contacts file and fix the capitals',
 ];
 
-const AI_READY = 'designer:ai-ready';
-
 function AskBox() {
-  // Starts from last time's answer: a box that turns up late pushes the cards down under the pointer.
-  const [available, setAvailable] = useState(() => localStorage.getItem(AI_READY) === '1');
+  // null: not known. Then the box works as if AI is set up, since a request that can't run says why.
+  const [ai, setAi] = useState<AiProvidersStatus | null>(null);
   const [text, setText] = useState('');
   const [starting, setStarting] = useState(false);
   useEffect(() => {
     let alive = true;
-    aiApi.providers().then((p) => { localStorage.setItem(AI_READY, p.any_available ? '1' : '0'); if (alive) setAvailable(!!p.any_available); }).catch(() => { if (alive) setAvailable(false); });
-    return () => { alive = false; };
+    let again: ReturnType<typeof setTimeout> | undefined;
+    const look = () => { aiApi.providers().then((p) => { if (alive) setAi(p); }).catch(() => { if (alive) again = setTimeout(look, 5000); }); };
+    look();
+    const stop = onAiProvidersChanged(look);
+    return () => { alive = false; clearTimeout(again); stop(); };
   }, []);
-  if (!available) return null;
+  const off = !!ai && !ai.any_available;
   const go = () => {
     const t = text.trim();
-    if (!t || starting) return;
+    if (!t || starting || off) return;
     setStarting(true);
     startWelcomeAction({ action: 'ask', text: t });
     // ProjectManager takes it from here; if creating the project fails it says so, and the box comes back.
@@ -200,17 +202,27 @@ function AskBox() {
             {ex}
           </button>
         ))}
-        <button
-          type="button"
-          onClick={go}
-          disabled={!text.trim() || starting}
-          className="ml-auto inline-flex items-center gap-1.5 rounded-md bg-indigo-600 px-3 py-1.5 text-sm font-medium text-white hover:bg-indigo-700 disabled:opacity-50"
-        >
-          {starting ? <Loader2 className="h-4 w-4 animate-spin" /> : <Wand2 className="h-4 w-4" />}
-          {starting ? 'Starting…' : 'Build it'}
-        </button>
+        {!off && (
+          <button
+            type="button"
+            onClick={go}
+            disabled={!text.trim() || starting}
+            className="ml-auto inline-flex items-center gap-1.5 rounded-md bg-indigo-600 px-3 py-1.5 text-sm font-medium text-white hover:bg-indigo-700 disabled:opacity-50"
+          >
+            {starting ? <Loader2 className="h-4 w-4 animate-spin" /> : <Wand2 className="h-4 w-4" />}
+            {starting ? 'Starting…' : 'Build it'}
+          </button>
+        )}
       </div>
-      <p className="mt-1.5 text-xs text-gray-500">This makes a new project. You’ll see the plan and approve it before anything is added.</p>
+      {off ? (
+        <div className="mt-2 flex flex-wrap items-center gap-2 border-t border-gray-100 pt-2 text-xs text-gray-600">
+          <span className="mr-auto">{ai.claude_code_installed ? 'Claude Code is on this computer, so AI can use it. No key needed.' : 'Set up an AI first: Claude Code, an OpenAI or Anthropic key, or a model on this computer.'}</span>
+          {ai.claude_code_installed && <UseClaudeCodeButton onEnabled={setAi} />}
+          <button type="button" onClick={() => openSettings()} className="rounded-md border border-gray-300 px-3 py-1.5 font-medium text-gray-700 hover:bg-gray-50">{ai.claude_code_installed ? 'Use a key instead' : 'Set up AI'}</button>
+        </div>
+      ) : (
+        <p className="mt-1.5 text-xs text-gray-500">This makes a new project. You’ll see the plan and approve it before anything is added.</p>
+      )}
     </div>
   );
 }

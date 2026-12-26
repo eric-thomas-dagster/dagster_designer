@@ -10,6 +10,7 @@ import yaml
 from . import agent_steps, plus_change
 from .dagster_plus_client import AGENTS_QUERY, DagsterPlusError
 from .mcp_protocol import ToolError
+from .yaml_patch import patched
 
 _LOOK = """
 query DesignerLiveLook {
@@ -50,7 +51,7 @@ async def _steps(gh: plus_change.GitHub, folder: str, ref: str) -> dict[str, dic
             doc = yaml.safe_load(text)
         except yaml.YAMLError:
             doc = None
-        return {"path": path, "doc": doc if isinstance(doc, dict) else None}
+        return {"path": path, "text": text, "doc": doc if isinstance(doc, dict) else None}
 
     found = await asyncio.gather(*(one(p) for p in paths))
     return {p[len(folder) + 1:-len("/defs.yaml")]: f for p, f in zip(paths, found)}
@@ -187,7 +188,7 @@ async def suggest(project: Any, code_location: str, add: list[dict[str, Any]], u
                 if component:
                     _, schema = await _component(component)
                     problems += [f"{name}: {p}" for p in setting_problems(component, schema, merged)]
-                files[now["path"]] = yaml.safe_dump({**now["doc"], "attributes": merged}, sort_keys=False, allow_unicode=True, width=120)
+                files[now["path"]] = patched(now["text"], {**now["doc"], "attributes": merged})
             for name in remove:
                 if name not in steps:
                     problems.append(f"remove: there is no step '{name}'. Steps: {', '.join(steps) or 'none'}")
@@ -209,6 +210,32 @@ async def suggest(project: Any, code_location: str, add: list[dict[str, Any]], u
         raise _said(e) from None
     return {"pull_request": sent["pull_request"], "number": sent["number"], "branch": sent["branch"], "files": list(files),
             "live": "Unchanged until the user merges the pull request", "next": f"Call check_change with pull_request {sent['number']} to see whether it runs on Dagster+."}
+
+
+_CRON, _ZONE = ("cron_expression", "cron_schedule", "cron"), ("execution_timezone", "timezone", "cron_timezone")
+
+
+async def change_when(project: Any, code_location: str, name: str, now: str | None, cron: str, timezone: str | None) -> dict[str, Any]:
+    """Suggest another time for a live schedule. `now`: when it runs today, to tell which step makes it when none names it."""
+    try:
+        home = await plus_change.home_of(project, code_location)
+        async with plus_change.GitHub(home.owner_repo) as gh:
+            steps = await _steps(gh, home.defs_subdir, home.default_branch)
+    except (plus_change.ChangeError, DagsterPlusError) as e:
+        raise _said(e) from None
+    timed = {s: (key, a) for s, f in steps.items() if isinstance(a := (f["doc"] or {}).get("attributes"), dict)
+             for key in [next((k for k in _CRON if isinstance(a.get(k), str)), None)] if key}
+    named = [s for s, (_, a) in timed.items() if name in (v for v in a.values() if isinstance(v, str))]
+    same = named or [s for s, (key, a) in timed.items() if a[key] == now]
+    if len(same) != 1:
+        raise ToolError(f"No single step in {home.owner_repo} sets when '{name}' runs, so it's probably written in Python. Change it there: "
+                        f"https://github.com/{home.owner_repo}")
+    key, a = timed[same[0]]
+    settings = {key: cron}
+    zone = next((k for k in _ZONE if k in a), None)
+    if timezone and (zone or key == "cron_expression"):
+        settings[zone or "execution_timezone"] = timezone
+    return await suggest(project, code_location, [], [{"step": same[0], "settings": settings}], [], f"Run {name} at another time.", None)
 
 
 async def _component_of(kind: Any) -> str | None:

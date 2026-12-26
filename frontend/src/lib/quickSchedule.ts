@@ -69,6 +69,16 @@ export function describeWhen(w: When): string {
   }
 }
 
+/** A cron expression as the choices that make it; anything else is custom. */
+export function whenOf(cron: string): When {
+  const text = cron.trim().split(/\s+/).join(' ');
+  const [, m, h, days] = /^(\d{1,2}) (\d{1,2}|\*) \* \* (\*|1-5|[0-6])$/.exec(text) ?? [];
+  const time = `${(h ?? '6').replace('*', '0').padStart(2, '0')}:${(m ?? '0').padStart(2, '0')}`;
+  const base: When = { cadence: 'custom', time, weekday: /^[0-6]$/.test(days ?? '') ? Number(days) : 1, cron: text };
+  if (m === undefined || (h === '*' && days !== '*')) return base;
+  return { ...base, cadence: h === '*' ? 'hourly' : days === '*' ? 'daily' : days === '1-5' ? 'weekdays' : 'weekly' };
+}
+
 function slug(s: string): string {
   return s.toLowerCase().replace(/[^a-z0-9]+/g, '_').replace(/^_+|_+$/g, '').slice(0, 40) || 'assets';
 }

@@ -1,6 +1,7 @@
-"""Schedules and sensors of a project on this computer: which there are, and turning them on or off.
+"""Schedules and sensors of a project: which there are, and turning them on or off.
 
-Dagster itself keeps that state, so its local server has to be running; it is started when it isn't.
+Dagster itself keeps that state. For a project on this computer its local server has to be running; it is started when it isn't.
+For one that is live, Dagster+ is asked.
 """
 from typing import Any
 
@@ -26,6 +27,13 @@ class Unavailable(RuntimeError):
 
 
 async def _ask(project, query: str, variables: dict[str, Any] | None = None) -> dict[str, Any]:
+    if project.is_dagster_plus:
+        from . import plus_change
+        from .dagster_plus_client import DagsterPlusError
+        try:
+            return await plus_change._ask(project, query, None, variables or {})
+        except DagsterPlusError as e:
+            raise Unavailable(str(e)) from None
     from ..api.projects import _run_dagster_graphql
     data = await _run_dagster_graphql(project, query, variables or {})
     if data is None:
@@ -36,9 +44,10 @@ async def _ask(project, query: str, variables: dict[str, Any] | None = None) -> 
 async def found(project) -> list[dict[str, Any]]:
     """Every schedule and sensor, from the project as it is on disk now."""
     from ..api.projects import _ensure_dev_server, _reload_dev_server_locations
-    if await _ensure_dev_server(project) is None:
-        raise Unavailable("Dagster couldn't be started on this computer. Check that the project loads with check_project.")
-    await _reload_dev_server_locations(project)
+    if not project.is_dagster_plus:
+        if await _ensure_dev_server(project) is None:
+            raise Unavailable("Dagster couldn't be started on this computer. Check that the project loads with check_project.")
+        await _reload_dev_server_locations(project)
     out = []
     for repo in ((await _ask(project, _LIST)).get("repositoriesOrError") or {}).get("nodes") or []:
         where = {"repositoryLocationName": repo["location"]["name"], "repositoryName": repo["name"]}

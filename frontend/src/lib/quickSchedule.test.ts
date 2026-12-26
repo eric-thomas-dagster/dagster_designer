@@ -59,3 +59,13 @@ describe('quickSchedule', () => {
     });
   });
 });
+
+describe('whenOf', () => {
+  it('reads back every choice the picker makes', async () => {
+    const { whenOf } = await import('./quickSchedule');
+    for (const cron of ['5 * * * *', '30 6 * * *', '0 7 * * 1-5', '15 18 * * 3', '*/10 * * * *', '0 6 1 * *', '0 * * * 1']) expect(buildCron(whenOf(cron))).toBe(cron);
+    expect(whenOf('0 7 * * 1-5').cadence).toBe('weekdays');
+    expect(whenOf('0 6 1 * *').cadence).toBe('custom');
+    expect(whenOf('').cadence).toBe('custom');
+  });
+});
