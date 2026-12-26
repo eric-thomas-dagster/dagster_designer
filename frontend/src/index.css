@@ -416,3 +416,11 @@ html.tauri body {
 .titlebar-no-drag {
   -webkit-app-region: no-drag;
 }
+
+/* A step of an agent appearing in its picture (FlowPicture). */
+@keyframes agent-step-in {
+  from { opacity: 0; transform: translateX(-8px); }
+}
+@media (prefers-reduced-motion: reduce) {
+  [style*='agent-step-in'] { animation: none !important; }
+}

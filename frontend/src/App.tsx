@@ -72,6 +72,8 @@ import { lazyComponent } from './lib/lazyComponent';
 import { DropImportOverlay } from './components/DropImportOverlay';
 import { DeepLinkHost } from './components/DeepLinkHost';
 import { LiveRefreshHost } from './components/LiveRefreshHost';
+import { AgentWatch } from './components/AgentWatch';
+import { AskWhatGoesIn } from './components/AgentRun';
 import { OpenFromOsHost } from './components/OpenFromOsHost';
 import { PROJECT_SYNCED_EVENT, type ProjectSyncedDetail } from './lib/liveRefresh';
 
@@ -3356,6 +3358,8 @@ function App() {
       <DeepLinkHost onOpenAsset={(nodeId) => { setActiveMainTab('assets'); setDetailNodeId(nodeId); }} />
       <OpenFromOsHost />
       <LiveRefreshHost />
+      <AgentWatch onOpen={() => setActiveMainTab('agents')} />
+      <AskWhatGoesIn />
       <PreferencesHost />
     </div>
   );

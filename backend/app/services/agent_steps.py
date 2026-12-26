@@ -1,0 +1,85 @@
+"""What the steps of an agent need beyond their settings: a library component's own settings, and the approvals they wait for."""
+import json
+import re
+from datetime import datetime, timezone
+from pathlib import Path
+from typing import Any
+
+from . import connection_form
+
+# Settings of a component that only matter when it is a step of the project itself, not one inside an agent.
+_PROJECT_ONLY = re.compile(
+    r"^(asset_name|asset_key|upstream_asset_keys?|source|group_name|description|owners|kinds|asset_tags|tags|deps|column_lineage|"
+    r"include_preview_metadata|preview_rows|dynamic_partition_name|(partition|backfill|retry_policy|freshness)_\w+)$")
+
+
+def component_fields(schema: dict[str, Any]) -> dict[str, Any]:
+    """{fields} to fill in, or {problem} when the component can't take rows from the step before it."""
+    attributes = schema.get("attributes") or {}
+    if "upstream_asset_key" not in attributes:
+        return {"problem": "This component doesn't read one table, so it can't be used inside an agent."}
+    out = []
+    for name, spec in attributes.items():
+        if _PROJECT_ONLY.match(name):
+            continue
+        out.append({
+            "name": name, "label": connection_form._label(name, spec), "help": str(spec.get("description") or ""),
+            "type": str(spec.get("type") or "string"), "required": bool(spec.get("required")), "options": spec.get("enum") or None,
+            "default": spec.get("default"), "text_items": (spec.get("items") or {}).get("type") in (None, "string") if spec.get("type") == "array" else False,
+        })
+    return {"fields": sorted(out, key=lambda f: not f["required"])}
+
+
+def _gates(project: Any) -> list[tuple[Any, dict[str, Any]]]:
+    return [(c, s) for c in project.components if str(c.component_type).endswith("AgenticPipelineComponent")
+            for s in (c.attributes or {}).get("steps") or [] if isinstance(s, dict) and s.get("op") == "approve" and s.get("approval_dir")]
+
+
+def _folder(folder: Path, step: dict[str, Any]) -> Path | None:
+    """Where its requests are kept; None when that isn't on this computer."""
+    where = str(step["approval_dir"])
+    return None if "://" in where else (folder / Path(where).expanduser())
+
+
+def _read(path: Path) -> dict[str, Any] | None:
+    try:
+        found = json.loads(path.read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return None
+    return found if isinstance(found, dict) else None
+
+
+def waiting(project: Any, folder: Path) -> list[dict[str, Any]]:
+    """What the project's agents wait for a person to approve, newest first."""
+    out = []
+    for component, step in _gates(project):
+        kept = _folder(folder, step)
+        for path in sorted((kept / "pending").glob("*.json")) if kept else []:
+            asked = _read(path)
+            if not asked or not asked.get("fingerprint"):
+                continue
+            decided = _read(kept / path.name)
+            if decided and decided.get("fingerprint") == asked["fingerprint"] and not decided.get("consumed_at"):
+                continue  # answered; the agent hasn't picked it up yet
+            out.append({"component": component.id, "agent": str((component.attributes or {}).get("asset_name_prefix") or component.label or component.id),
+                        "step": step["id"], "key": path.stem, "asked_at": asked.get("requested_at"),
+                        "summary": str(asked.get("summary") or ""), "preview": str(asked.get("preview") or ""),
+                        "fingerprint": asked["fingerprint"], "resumes": bool(asked.get("parked"))})
+    return sorted(out, key=lambda a: str(a["asked_at"]), reverse=True)
+
+
+def decide(project: Any, folder: Path, component: str, step_id: str, key: str, fingerprint: str, approved: bool, reason: str = "") -> None:
+    """Writes the answer the way the library reads it. It counts only for what the person was shown."""
+    step = next((s for c, s in _gates(project) if c.id == component and s.get("id") == step_id), None)
+    kept = _folder(folder, step) if step else None
+    if kept is None or not re.fullmatch(r"[\w.\-]+", key):
+        raise LookupError("That request isn't there any more.")
+    asked = _read(kept / "pending" / f"{key}.json")
+    if not asked:
+        raise LookupError("That request isn't there any more.")
+    if asked.get("fingerprint") != fingerprint:
+        raise LookupError("It changed since you opened it. Read it again before you decide.")
+    ready = (asked.get("approve_by_writing") or {}).get("json") or {}
+    (kept / f"{key}.json").write_text(json.dumps({
+        **ready, "approved": approved, "approver": "Dagster Designer", "reason": reason, "fingerprint": fingerprint,
+        "approved_at": datetime.now(timezone.utc).isoformat()}, indent=2), encoding="utf-8")

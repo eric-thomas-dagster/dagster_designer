@@ -106,7 +106,7 @@ const servers = (agent: Attributes): Attributes[] => (Array.isArray(agent.mcp_se
 /** What a step may call while it works, by the names people know. It isn't fed by them, so the lineage graph doesn't show them. */
 export function callsOf(components: Step[], step: Attributes): string[] {
   const made = new Map([...lookupsIn(components), RUNS].map((l) => [toolSettings(components, l).mcp_server_resource_key, l.assetName]));
-  const all = [step, ...(Array.isArray(step.specialists) ? step.specialists : [])].flatMap(servers);
+  const all = [...[step, step.executor ?? {}, ...(Array.isArray(step.specialists) ? step.specialists : [])].flatMap(servers), ...(step.server ? [step.server] : [])];
   return [...new Set(all.map((s) => made.get(s?.server_resource_key) ?? s?.server_resource_key ?? s?.name ?? s?.command ?? s?.url).filter(Boolean).map(String))];
 }
 

@@ -1,6 +1,7 @@
 import { useMemo, useState } from 'react';
 import { ArrowLeft, Check, Loader2 } from 'lucide-react';
 import { useProjectStore } from '@/hooks/useProject';
+import { startsItself } from '@/lib/agentTriggers';
 import { ADDING_HINT, addStep } from '@/lib/addStep';
 import { flowProblem, stepsOf, toId } from '@/lib/agentFlow';
 import { libraryProblem, RUNS, saveTool, toolFor, toolSettings, usesTool } from '@/lib/agentLookups';
@@ -56,7 +57,7 @@ export function AgentStarterSetup({ starter, onBack, onDone, onCanvas = false }:
       if (!saved.assets_regenerated) throw new Error(saved.regenerate_error || "Dagster couldn't load it.");
       await loadProject(currentProject.id);
       if (saved.dependency_warning) notify.problem(saved.dependency_warning, { title: 'Added, but not ready to run' });
-      else notify.success(settings.source?.kind === 'slack' ? `Added "${id}". While Dagster is running, it answers in Slack within a minute.` : `Added "${id}". Run it to see what it says.`);
+      else notify.success(settings.source?.kind === 'slack' ? `Added "${id}". While Dagster is running, it answers in Slack within a minute.` : startsItself(settings) ? `Added "${id}". While Dagster is running, it starts by itself.` : `Added "${id}". Run it to see what it says.`);
       onDone();
     } catch (e: any) {
       const f = friendlyError(e?.message ?? String(e));

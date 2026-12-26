@@ -1,0 +1,49 @@
+import { useState } from 'react';
+import { useQuery, useQueryClient } from '@tanstack/react-query';
+import { Hand, Loader2 } from 'lucide-react';
+import { readable } from '@/lib/agentFlow';
+import { agentsApi, type Approval } from '@/services/api';
+import { notify } from './Notifications';
+
+/** What the project's agents wait for a person to say yes or no to. Nothing when there is nothing. */
+export function AgentApprovals({ projectId }: { projectId: string }) {
+  const { data } = useQuery({ queryKey: ['agent-approvals', projectId], queryFn: () => agentsApi.approvals(projectId), refetchInterval: 15_000 });
+  if (!data?.approvals.length) return null;
+  return (
+    <section aria-label="Waiting for you">
+      <h3 className="mb-2 flex items-center gap-1.5 text-sm font-semibold text-gray-900"><Hand className="h-4 w-4 text-amber-600" /> Waiting for you</h3>
+      <ul className="space-y-3">{data.approvals.map((a) => <Asked key={`${a.component}:${a.step}:${a.key}:${a.fingerprint}`} projectId={projectId} asked={a} />)}</ul>
+    </section>
+  );
+}
+
+function Asked({ projectId, asked }: { projectId: string; asked: Approval }) {
+  const refresh = useQueryClient();
+  const [why, setWhy] = useState('');
+  const [sending, setSending] = useState(false);
+  const answer = async (yes: boolean) => {
+    setSending(true);
+    try {
+      await agentsApi.decide(projectId, asked, yes, why.trim());
+      notify.success(asked.resumes ? `${yes ? 'Approved' : 'Rejected'}. While Dagster is running, "${readable(asked.agent)}" carries on within a minute.` : `${yes ? 'Approved' : 'Rejected'}.`);
+    } catch (e: any) {
+      notify.error(e?.response?.data?.detail ?? String(e?.message ?? e));
+    } finally {
+      setSending(false);
+      void refresh.invalidateQueries({ queryKey: ['agent-approvals', projectId] });
+    }
+  };
+  return (
+    <li className="rounded-lg border border-amber-200 bg-white p-4">
+      <p className="text-sm font-medium text-gray-900">{readable(asked.agent)}: {readable(asked.step)}</p>
+      {asked.summary && asked.summary.trim() !== asked.preview?.trim() && <p className="mt-1 whitespace-pre-wrap break-words text-sm text-gray-700">{asked.summary}</p>}
+      {asked.preview && <div className="mt-2 max-h-56 overflow-y-auto whitespace-pre-wrap break-words rounded-md border border-gray-200 bg-gray-50 px-3 py-2 text-sm text-gray-800">{asked.preview}</div>}
+      <div className="mt-3 flex flex-wrap items-center gap-2">
+        <input aria-label="Why (optional)" placeholder="Why (optional)" value={why} disabled={sending} onChange={(e) => setWhy(e.target.value)} className="min-w-[12rem] flex-1 rounded-md border border-gray-300 px-2 py-1.5 text-sm focus:outline-none focus:ring-2 focus:ring-blue-500" />
+        {sending && <Loader2 className="h-4 w-4 animate-spin text-gray-400" />}
+        <button type="button" disabled={sending} onClick={() => void answer(false)} className="rounded-md border border-gray-300 bg-white px-3 py-1.5 text-sm text-gray-700 hover:bg-gray-50 disabled:opacity-50">Reject</button>
+        <button type="button" disabled={sending} onClick={() => void answer(true)} className="rounded-md bg-emerald-600 px-3 py-1.5 text-sm text-white hover:bg-emerald-700 disabled:opacity-50">Approve</button>
+      </div>
+    </li>
+  );
+}

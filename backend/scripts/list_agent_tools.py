@@ -95,7 +95,8 @@ async def list_tools(server):
         session = await stack.enter_async_context(ClientSession(read, write))
         await session.initialize()
         tools = (await session.list_tools()).tools
-    return [{"name": t.name, "description": (t.description or "").strip(), "read_only": _says(t, "readOnlyHint", "read_only_hint")} for t in tools]
+    return [{"name": t.name, "description": (t.description or "").strip(), "read_only": _says(t, "readOnlyHint", "read_only_hint"),
+             "inputs": getattr(t, "inputSchema", None) or getattr(t, "input_schema", None) or {}} for t in tools]
 
 
 def reason(e):

@@ -1,5 +1,6 @@
 import React, { memo, useCallback, useEffect, useRef, useState } from 'react';
 import { useSimpleMode } from '@/hooks/useSimpleMode';
+import { askWhatGoesIn } from './AgentRun';
 import { EmptyProjectGuide } from './EmptyProjectGuide';
 import { layoutLeftToRight, placeNewBoxes, nearestClearSpot } from '@/lib/graphLayout';
 import { isManualLayout, markManualLayout } from '@/lib/manualLayout';
@@ -897,6 +898,11 @@ function GraphEditorInner({ onNodeSelect, onPrimitiveClick, onAddDataSource, onV
   const handleRunToHere = useCallback(
     async (assetKey: string) => {
       if (!currentProject) return;
+      // An agent that waits for something is asked for it, also when it is somewhere before this one.
+      const before = new Set([assetKey]);
+      for (const k of before) edges.forEach((e) => { if (e.target === k) before.add(e.source); });
+      const tags = await askWhatGoesIn(currentProject.components, [...before]);
+      if (tags === null) return;
       const finished = beginRun(assetKey);
       if (!finished) return;
 
@@ -927,7 +933,7 @@ function GraphEditorInner({ onNodeSelect, onPrimitiveClick, onAddDataSource, onV
 
       try {
         // `+asset_key` in dg's selection syntax = "this asset and everything upstream."
-        const result = await projectsApi.materialize(currentProject.id, [`+${assetKey}`]);
+        const result = await projectsApi.materialize(currentProject.id, [`+${assetKey}`], undefined, tags);
         if (result.success) {
           announceRan([assetKey]);
           openRunResult([assetKey]);
@@ -970,13 +976,15 @@ function GraphEditorInner({ onNodeSelect, onPrimitiveClick, onAddDataSource, onV
       const all = getNodes().filter((n) => n.data?.node_kind === 'asset');
       const target = all.find((n) => n.id === assetKey || n.data?.asset_key === assetKey);
       if (!target) return;
-      const finished = beginRun(assetKey);
-      if (!finished) return;
       const keys = assetsToRunForResult(
         target.id,
         all.map((n) => ({ id: n.id, assetKey: n.data?.asset_key || n.id, succeeded: classifyStatus(n.data?.last_run_status) === 'success' })),
         edges.map((e) => ({ source: e.source, target: e.target })),
       );
+      const tags = await askWhatGoesIn(currentProject.components, keys);
+      if (tags === null) return;
+      const finished = beginRun(assetKey);
+      if (!finished) return;
       try {
         const info = await partitionsApi.getPartitionInfo(currentProject.id, assetKey);
         if (info.is_partitioned) {
@@ -991,7 +999,7 @@ function GraphEditorInner({ onNodeSelect, onPrimitiveClick, onAddDataSource, onV
       }
       if (keys.length > 1) notify.info(`Running ${keys.length - 1} step${keys.length > 2 ? 's' : ''} before ${assetKey} first, since ${keys.length > 2 ? "they haven't" : "it hasn't"} run yet.`);
       try {
-        const result = await projectsApi.materialize(currentProject.id, keys);
+        const result = await projectsApi.materialize(currentProject.id, keys, undefined, tags);
         if (result.success) {
           await loadProject(currentProject.id);
           announceRan([assetKey]);
@@ -1012,6 +1020,8 @@ function GraphEditorInner({ onNodeSelect, onPrimitiveClick, onAddDataSource, onV
   // Handlers for asset context menu
   const handleMaterializeAsset = useCallback(async (assetKey: string) => {
     if (!currentProject) return;
+    const tags = await askWhatGoesIn(currentProject.components, [assetKey]);
+    if (tags === null) return;
     const finished = beginRun(assetKey);
     if (!finished) return;
     // Same partition check as handleRunToHere just above -- this is a
@@ -1031,7 +1041,7 @@ function GraphEditorInner({ onNodeSelect, onPrimitiveClick, onAddDataSource, onV
       // Partition-info lookup failing shouldn't block a plain run.
     }
     try {
-      const result = await projectsApi.materialize(currentProject.id, [assetKey]);
+      const result = await projectsApi.materialize(currentProject.id, [assetKey], undefined, tags);
       if (result.success) {
         notify.success(`Done: ${assetKey} ran successfully.`, { action: seeResultAction([assetKey]), durationMs: 10000 });
       } else {
@@ -2369,8 +2379,10 @@ function GraphEditorInner({ onNodeSelect, onPrimitiveClick, onAddDataSource, onV
       }
       if (runnable.length === 0) return;
 
+      const tags = await askWhatGoesIn(currentProject.components, runnable);
+      if (tags === null) return;
       dbg('[GraphEditor] Materializing assets:', runnable);
-      const result = await projectsApi.materialize(currentProject.id, runnable);
+      const result = await projectsApi.materialize(currentProject.id, runnable, undefined, tags);
       dbg('[GraphEditor] Materialization result:', result);
 
       if (result.success) {
