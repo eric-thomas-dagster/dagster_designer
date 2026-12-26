@@ -105,6 +105,16 @@ def test_publishing_sends_the_workflow_and_a_token_of_its_own(world):
     assert world.secret == "kept" and "new.txt" in world.remote.git.ls_tree("-r", "--name-only", "main")
 
 
+def test_keys_go_before_the_push_that_starts_the_deploy(world, monkeypatch):
+    seen = []
+
+    async def send(*a, wanted, **k):
+        seen.append((wanted, bool(world.remote.heads)))
+        return {"sent": ["K"]}
+    monkeypatch.setattr("app.services.plus_keys.send", send)
+    assert world.publish(send_keys=True)["keys"] == {"sent": ["K"]} and seen == [(True, False)]
+
+
 def test_somebody_who_may_not_make_tokens_uses_their_own(world):
     world.admin = False
     world.publish()

@@ -125,8 +125,9 @@ def _repo_of(url: str) -> str | None:
     return m[1] if m else None
 
 
-async def publish(target: Any, org: str, region: str, token: str, deployment: str, location: str, *, replace: bool = False) -> dict[str, Any]:
-    from . import mcp_tools, promotion_config
+async def publish(target: Any, org: str, region: str, token: str, deployment: str, location: str, *, replace: bool = False,
+                  send_keys: bool = False) -> dict[str, Any]:
+    from . import mcp_tools, plus_keys, promotion_config
     from .dagster_plus_client import REPOSITORIES_QUERY, DagsterPlusError, query
 
     root = mcp_tools.project_service._get_project_dir(target).resolve()
@@ -151,6 +152,7 @@ async def publish(target: Any, org: str, region: str, token: str, deployment: st
         except DagsterPlusError:
             return token
 
+    keys: dict[str, Any] = {}
     async with httpx.AsyncClient(timeout=30) as http:
         await check_sign_in(http, github)
 
@@ -161,10 +163,12 @@ async def publish(target: Any, org: str, region: str, token: str, deployment: st
             await _give_secret(http, github, name, deploy_token)
             prepare_pyproject(root, location)
             await asyncio.to_thread(write_workflow, root, org, region, deployment, repo.active_branch.name)
+            # Before the push: the deploy it starts reads them.
+            keys.update(await plus_keys.send(target, org, region, token, deployment, location, wanted=send_keys))
 
         sent = await mcp_tools.send_to_github(target, "Publish to Dagster+", before=before, undo=[WORKFLOW, Path("pyproject.toml")])
     return {"repository": sent["repository"], "commit": sent["commit"], "code_location": location, "deployment": deployment, "organization": org,
-            "set_in_dagster_plus": [s["name"] for s in mcp_tools._secrets(target)]}
+            "keys": keys}
 
 
 async def progress(repository: str, commit: str) -> dict[str, Any]:

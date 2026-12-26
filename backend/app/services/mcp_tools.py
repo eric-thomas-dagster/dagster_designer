@@ -1362,7 +1362,9 @@ async def send_to_github(target, message: str, repository: str | None = None, pu
             "branch": branch, "new_repository": bool(made), "private": not public if made else None, "commit": repo.head.commit.hexsha}
 
 
-async def deploy_to_dagster_plus(project: str, deployment: str = "prod", code_location: str | None = None, replace: bool = False) -> Any:
+async def deploy_to_dagster_plus(project: str, deployment: str = "prod", code_location: str | None = None, replace: bool = False,
+                                 send_keys: bool = False) -> Any:
+    from . import plus_keys
     from ..api.dagster_plus_auth import signed_in_account
     from .dagster_plus_client import REPOSITORIES_QUERY, DagsterPlusError, query
     target = _project(project)
@@ -1381,10 +1383,15 @@ async def deploy_to_dagster_plus(project: str, deployment: str = "prod", code_lo
         raise ToolError(f"'{deployment}' already has a code location called '{location}'. If it is this same project, pass replace: true to "
                         "update it. If not, pass another code_location.")
 
+    def about(keys: dict[str, Any]) -> dict[str, Any]:
+        names = keys.get("still_needed")
+        return {"keys_sent": keys.get("sent") or None, "set_in_dagster_plus": names or None, "keys_problem": keys.get("problem"),
+                "next": "The user still has to add these environment variables in Dagster+, or let you deploy again with send_keys." if names else None}
+
     async def through_github():
         from . import github_publish
         try:
-            sent = await github_publish.publish(target, account["organization"], account["region"], token, deployment, location, replace=replace)
+            sent = await github_publish.publish(target, account["organization"], account["region"], token, deployment, location, replace=replace, send_keys=send_keys)
         except github_publish.PublishError as e:
             raise ToolError(f"Nothing was deployed: {e}") from None
         for _ in range(90):
@@ -1392,11 +1399,10 @@ async def deploy_to_dagster_plus(project: str, deployment: str = "prod", code_lo
             if now["state"] in ("done", "failed"):
                 break
             await asyncio.sleep(10)
-        names = sent.pop("set_in_dagster_plus")
+        keys = sent.pop("keys")
         if now["state"] == "failed":
             raise ToolError(f"It was saved to GitHub, but the deploy there failed. What went wrong is at {now['url']}.")
-        out = {"deployed": now["state"] == "done", **sent, "details": now["url"], "set_in_dagster_plus": names or None,
-               "next": "These environment variables aren't sent along. The user has to add them in Dagster+." if names else None}
+        out = {"deployed": now["state"] == "done", **sent, "details": now["url"], **about(keys)}
         return {k: v for k, v in out.items() if v is not None}
 
     async def work():
@@ -1404,10 +1410,8 @@ async def deploy_to_dagster_plus(project: str, deployment: str = "prod", code_lo
             r = await project_service.publish_local_project_serverless(target.id, account["organization"], token, deployment, location)
         except Exception as e:  # noqa: BLE001
             raise ToolError(f"The deploy failed: {_tail(str(e).replace(token, '***'), 3000)}") from None
-        names = [s["name"] for s in _secrets(target)]
-        out = {"deployed": True, "organization": account["organization"], "deployment": deployment, "code_location": r["location_name"],
-               "set_in_dagster_plus": names or None,
-               "next": "These environment variables aren't sent along. The user has to add them in Dagster+." if names else None}
+        keys = await plus_keys.send(target, account["organization"], account["region"], token, deployment, location, wanted=send_keys)
+        out = {"deployed": True, "organization": account["organization"], "deployment": deployment, "code_location": r["location_name"], **about(keys)}
         return {k: v for k, v in out.items() if v}
 
     from .github_publish import can_deploy_from_here
@@ -1539,7 +1543,9 @@ TOOLS = [
          "On Windows it goes through a private GitHub repository, which deploys it from then on at every save. Only when the user asked for it. Steps that read files from this computer won't find them there.", deploy_to_dagster_plus,
          {"project": _PROJECT, "deployment": {"type": "string", "description": "Which deployment (default prod)"},
           "code_location": {"type": "string", "description": "What to call it there (default: the project's name)"},
-          "replace": {"type": "boolean", "description": "Update a code location of that name"}}, ("project",), destructive=True, open_world=True),
+          "replace": {"type": "boolean", "description": "Update a code location of that name"},
+          "send_keys": {"type": "boolean", "description": "Also put the project's keys and passwords in Dagster+. You never see them. Only if the user said so"}},
+         ("project",), destructive=True, open_world=True),
     Tool("check_job", "Wait for a job", "Wait for something that was still working, and get its result.", check_job,
          {"job_id": {"type": "string"}}, ("job_id",), read_only=True),
 ]
