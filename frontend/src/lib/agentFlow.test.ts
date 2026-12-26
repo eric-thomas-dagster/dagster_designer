@@ -214,4 +214,7 @@ it('leaves out a line that only repeats a longer way, but never a choice', () =>
   const line = (from: string, to: string, branch?: string) => ({ id: `${from}>${to}`, from, to, branch });
   const kept = mainLines([line('source', 'sort'), line('sort', 'expert', 'broken'), line('sort', 'reply'), line('expert', 'reply'), line('source', 'who'), line('who', 'reply'), line('who', 'alert'), line('reply', 'alert'), line('sort', 'alert', 'refund')]);
   expect(kept.map((l) => l.id)).toEqual(['source>sort', 'sort>expert', 'expert>reply', 'source>who', 'who>reply', 'reply>alert', 'sort>alert']);
+  // Every step after a choice carries it, so without this each would have its own line from the choice.
+  const way = mainLines([line('sort', 'look', 'bad'), line('sort', 'cause', 'bad'), line('sort', 'fix', 'bad'), line('look', 'cause'), line('cause', 'fix'), line('sort', 'ticket', 'minor')]);
+  expect(way.map((l) => l.id)).toEqual(['sort>look', 'look>cause', 'cause>fix', 'sort>ticket']);
 });
