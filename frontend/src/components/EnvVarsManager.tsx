@@ -1,7 +1,8 @@
-import { useState, useEffect, useMemo, useRef } from 'react';
-import { Plus, Trash2, Eye, EyeOff, Save, RefreshCw, Cloud, HardDrive, LogIn, Loader2, Edit3, X } from 'lucide-react';
+import { useState, useEffect, useMemo } from 'react';
+import { Plus, Trash2, Eye, EyeOff, Save, RefreshCw, Cloud, HardDrive, Loader2, Upload, Edit3, X } from 'lucide-react';
 import { envVarsApi, type EnvVariable, type CloudEnvVariable, type CloudSecretScopes, API_BASE } from '@/services/api';
 import { notify, confirmDialog } from './Notifications';
+import { DagsterPlusSignIn, useDagsterPlusSession } from './DagsterPlusSignIn';
 import { useUnsavedChangesStore } from '@/hooks/useUnsavedChanges';
 
 interface EnvVarsManagerProps {
@@ -57,18 +58,13 @@ export function EnvVarsManager({ projectId }: EnvVarsManagerProps) {
   const [scopeData, setScopeData] = useState<Record<string, ScopeState>>({});
   const [maskedValues, setMaskedValues] = useState<Set<string>>(new Set());
   const [availableDeployments, setAvailableDeployments] = useState<string[]>([]);
-  const [availableCodeLocations, setAvailableCodeLocations] = useState<string[]>([]);
   const [dagsterPlusAuthed, setDagsterPlusAuthed] = useState<boolean>(false);
-  // True for a genuine Dagster+ connection (dedicated per-secret create/
-  // update/delete endpoints usable); false for a local project that merely
-  // has `dg plus login` / cloud sync configured, which keeps using the
-  // older bulk dg-CLI push/pull flow -- see the backend's cloud_native note.
-  const [cloudNative, setCloudNative] = useState<boolean>(false);
-  const [signingIn, setSigningIn] = useState(false);
+  const [sendsFromHere, setSendsFromHere] = useState(false);
+  const [sending, setSending] = useState(false);
+  const { session } = useDagsterPlusSession();
   // Dagster+ secrets are each their own entity with their own scope (see
   // CloudSecretScopes) -- they don't fit the "collect edits, bulk Save"
-  // flow the table below uses for local .env / the legacy dg-CLI push
-  // path, so cloud scopes get their own dedicated create/edit modal
+  // flow the table below uses for local .env, so cloud scopes get their own dedicated create/edit modal
   // instead of inline-editable rows.
   const [cloudSecretEditor, setCloudSecretEditor] = useState<
     | { mode: 'create' }
@@ -76,9 +72,6 @@ export function EnvVarsManager({ projectId }: EnvVarsManagerProps) {
     | null
   >(null);
   const [cloudSecretSaving, setCloudSecretSaving] = useState(false);
-  const unmountedRef = useRef(false);
-  useEffect(() => () => { unmountedRef.current = true; }, []);
-
   const setDirty = useUnsavedChangesStore((s) => s.setDirty);
   useEffect(() => {
     setDirty('envVars', Object.values(scopeData).some((s) => s.hasChanges));
@@ -87,7 +80,8 @@ export function EnvVarsManager({ projectId }: EnvVarsManagerProps) {
 
   const activeKey = scopeKey(activeScope);
   const activeState = scopeData[activeKey] ?? emptyScopeState;
-  const isCloudScope = activeScope.kind === 'plus' && cloudNative;
+  const isCloudScope = activeScope.kind === 'plus';
+  const deployment = activeScope.kind === 'plus' ? activeScope.deployment : undefined;
 
   const updateActive = (patch: Partial<ScopeState>) => {
     setScopeData((prev) => ({
@@ -96,7 +90,7 @@ export function EnvVarsManager({ projectId }: EnvVarsManagerProps) {
     }));
   };
 
-  // Fetch Dagster+ deployments/locations on mount.
+  // The deployments, again after a sign-in.
   useEffect(() => {
     let cancelled = false;
     (async () => {
@@ -106,9 +100,8 @@ export function EnvVarsManager({ projectId }: EnvVarsManagerProps) {
         const data = await res.json();
         if (cancelled) return;
         setAvailableDeployments(data.deployments || []);
-        setAvailableCodeLocations(data.code_locations || []);
         setDagsterPlusAuthed(!!data.authenticated);
-        setCloudNative(!!data.cloud_native);
+        setSendsFromHere(!!data.sends_from_here);
       } catch {
         // ignore
       }
@@ -116,7 +109,7 @@ export function EnvVarsManager({ projectId }: EnvVarsManagerProps) {
     return () => {
       cancelled = true;
     };
-  }, [projectId]);
+  }, [projectId, session?.signed_in, session?.organization]);
 
   // The "Local" tab is always shown first (see `tabs` below), but a pure
   // Dagster+ connection (no local repo at all) has no .env to edit -- its
@@ -130,45 +123,24 @@ export function EnvVarsManager({ projectId }: EnvVarsManagerProps) {
     setActiveScope({ kind: 'plus', deployment: availableDeployments[0] });
   }, [scopeData, availableDeployments, activeScope.kind]);
 
-  // Runs `dg plus login` for the user instead of sending them to a terminal.
-  // It opens a browser and blocks server-side until the OAuth flow
-  // completes, so we fire it off detached (see the backend endpoint) and
-  // poll dagster-plus-scope here until `authenticated` flips to true.
-  const handleSignIn = async () => {
-    setSigningIn(true);
+  const handleSendKeys = async () => {
+    if (!deployment) return;
+    setSending(true);
     try {
-      const res = await fetch(`${API_BASE}/env/${projectId}/dagster-plus-login`, { method: 'POST' });
-      const data = await res.json().catch(() => ({}));
-      if (!res.ok) throw new Error(data.detail || 'Failed to start sign-in');
-      notify.info('Opening your browser to sign in to Dagster+…');
+      const { keys, location_name } = await envVarsApi.keys(projectId);
+      const names = keys.filter((k) => k.filled_in).map((k) => k.name);
+      if (!location_name) { notify.info('Publish this project to Dagster+ first. Its keys can go along then.'); return; }
+      if (!names.length) { notify.info('This project has no filled-in keys to send.'); return; }
+      const ok = await confirmDialog(`${names.join(', ')} will be saved in ${deployment}, for "${location_name}" only. Keys that are there already stay as they are.`, { title: "Send this project's keys to Dagster+?", confirmLabel: 'Send them' });
+      if (!ok) return;
+      const r = await envVarsApi.sendKeys(projectId, { deployment, location_name });
+      if (r.problem) notify.error(`${r.still_needed.join(', ')}: ${r.problem}`);
+      else notify.success(r.sent.length ? `Sent ${r.sent.join(', ')}.` : 'They were all there already.');
+      await loadScope(activeScope);
     } catch (err: any) {
-      notify.error(err?.message || 'Failed to start Dagster+ sign-in');
-      setSigningIn(false);
-      return;
-    }
-
-    for (let attempt = 0; attempt < 60; attempt++) {
-      await new Promise((r) => setTimeout(r, 2000));
-      if (unmountedRef.current) return;
-      try {
-        const res = await fetch(`${API_BASE}/env/${projectId}/dagster-plus-scope`);
-        if (!res.ok) continue;
-        const data = await res.json();
-        if (data.authenticated) {
-          setAvailableDeployments(data.deployments || []);
-          setAvailableCodeLocations(data.code_locations || []);
-          setDagsterPlusAuthed(true);
-          setSigningIn(false);
-          notify.success('Signed in to Dagster+');
-          return;
-        }
-      } catch {
-        // keep polling
-      }
-    }
-    if (!unmountedRef.current) {
-      setSigningIn(false);
-      notify.error("Didn't detect a completed sign-in. If the browser flow finished, try refreshing.");
+      notify.problem(err, { title: "The keys weren't sent" });
+    } finally {
+      setSending(false);
     }
   };
 
@@ -273,25 +245,8 @@ export function EnvVarsManager({ projectId }: EnvVarsManagerProps) {
 
     updateActive({ saving: true, error: null });
     try {
-      if (activeScope.kind === 'local') {
-        await envVarsApi.update(projectId, activeState.variables);
-        notify.success('Local .env saved');
-      } else {
-        const res = await fetch(`${API_BASE}/env/${projectId}/scoped-push`, {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({
-            scope: {
-              deployment: activeScope.deployment,
-              code_location: activeScope.codeLocation || undefined,
-            },
-            variables: activeState.variables,
-          }),
-        });
-        const data = await res.json();
-        if (!res.ok) throw new Error(data.detail || 'Push failed');
-        notify.success(data.message || `Pushed to Dagster+ (${activeScope.deployment})`);
-      }
+      await envVarsApi.update(projectId, activeState.variables);
+      notify.success('Local .env saved');
       updateActive({ hasChanges: false, saving: false });
     } catch (err: any) {
       updateActive({
@@ -306,8 +261,8 @@ export function EnvVarsManager({ projectId }: EnvVarsManagerProps) {
     setCloudSecretSaving(true);
     try {
       const result = cloudSecretEditor?.mode === 'edit'
-        ? await envVarsApi.updateCloudSecret(projectId, cloudSecretEditor.variable.id, key, value, scopes, locationNames)
-        : await envVarsApi.createCloudSecret(projectId, key, value, scopes, locationNames);
+        ? await envVarsApi.updateCloudSecret(projectId, cloudSecretEditor.variable.id, key, value, scopes, locationNames, deployment)
+        : await envVarsApi.createCloudSecret(projectId, key, value, scopes, locationNames, deployment);
       updateActive({ variables: result.variables });
       // Re-mask sensitive values by default, same as the initial load does.
       setMaskedValues((prev) => {
@@ -328,7 +283,7 @@ export function EnvVarsManager({ projectId }: EnvVarsManagerProps) {
     const ok = await confirmDialog(`Delete "${variable.key}" from Dagster+? This deletes it directly -- there's no undo.`, { title: 'Delete secret', destructive: true });
     if (!ok) return;
     try {
-      const result = await envVarsApi.deleteCloudSecret(projectId, variable.id);
+      const result = await envVarsApi.deleteCloudSecret(projectId, variable.id, deployment);
       updateActive({ variables: result.variables });
       notify.success(`Deleted "${variable.key}".`);
     } catch (err: any) {
@@ -372,15 +327,7 @@ export function EnvVarsManager({ projectId }: EnvVarsManagerProps) {
           );
         })}
         {!dagsterPlusAuthed && (
-          <button
-            onClick={handleSignIn}
-            disabled={signingIn}
-            className="ml-auto mr-4 flex items-center gap-1.5 px-2.5 py-1 text-xs font-medium text-primary-foreground bg-primary rounded hover:bg-accent disabled:opacity-60"
-            title="Runs `dg plus login` and opens your browser to sign in"
-          >
-            {signingIn ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <LogIn className="w-3.5 h-3.5" />}
-            {signingIn ? 'Waiting for sign-in…' : 'Sign in to Dagster+'}
-          </button>
+          <div className="ml-auto mr-4"><DagsterPlusSignIn compact /></div>
         )}
       </div>
 
@@ -392,29 +339,6 @@ export function EnvVarsManager({ projectId }: EnvVarsManagerProps) {
           ) : (
             <>
               Editing Dagster+ deployment <code className="bg-gray-100 px-1 rounded">{activeScope.deployment}</code>
-              {availableCodeLocations.length > 0 && (
-                <>
-                  {' · '}
-                  <select
-                    value={activeScope.codeLocation || ''}
-                    onChange={(e) => {
-                      const codeLocation = e.target.value || undefined;
-                      const nextScope: PlusScope = {
-                        kind: 'plus',
-                        deployment: activeScope.deployment,
-                        codeLocation,
-                      };
-                      setActiveScope(nextScope);
-                    }}
-                    className="text-xs bg-white border border-gray-300 rounded px-1.5 py-0.5"
-                  >
-                    <option value="">Code location: (any)</option>
-                    {availableCodeLocations.map((c) => (
-                      <option key={c} value={c}>{c}</option>
-                    ))}
-                  </select>
-                </>
-              )}
             </>
           )}
         </div>
@@ -427,28 +351,23 @@ export function EnvVarsManager({ projectId }: EnvVarsManagerProps) {
             <RefreshCw className={`w-4 h-4 ${activeState.loading ? 'animate-spin' : ''}`} />
             <span>Reload</span>
           </button>
-          {/* Cloud-native secrets save individually through the New/Edit
-              modal below (each is its own mutation with its own scope) --
-              there's nothing to bulk-push here, unlike local .env or the
-              legacy dg-CLI cloud-sync path. */}
+          {isCloudScope && sendsFromHere && (
+            <button onClick={() => void handleSendKeys()} disabled={sending || activeState.loading}
+              className="flex items-center gap-1.5 whitespace-nowrap rounded-md bg-primary px-3 py-1.5 text-sm font-medium text-primary-foreground hover:bg-accent disabled:opacity-50">
+              {sending ? <Loader2 className="h-4 w-4 animate-spin" /> : <Upload className="h-4 w-4" />} Send this project's keys
+            </button>
+          )}
+          {/* A Dagster+ secret is saved by itself in the window below, so there is nothing to save here. */}
           {!isCloudScope && (
             <button
               onClick={handleSave}
               disabled={activeState.saving || !activeState.hasChanges || activeState.loading}
               className="flex items-center gap-1.5 px-3 py-1.5 text-sm font-medium bg-primary text-primary-foreground rounded-md hover:bg-accent disabled:opacity-50 disabled:cursor-not-allowed"
-              title={
-                activeScope.kind === 'local'
-                  ? 'Save to .env file'
-                  : `Push to Dagster+ (${activeScope.deployment})`
-              }
+              title="Save to .env file"
             >
               <Save className="w-4 h-4" />
               <span>
-                {activeState.saving
-                  ? 'Saving…'
-                  : activeScope.kind === 'local'
-                  ? 'Save'
-                  : 'Push to Dagster+'}
+                {activeState.saving ? 'Saving…' : 'Save'}
               </span>
             </button>
           )}
@@ -619,7 +538,7 @@ export function EnvVarsManager({ projectId }: EnvVarsManagerProps) {
           <h3 className="text-sm font-medium text-blue-900 mb-2">About environment variables</h3>
           <ul className="text-sm text-blue-800 space-y-1">
             <li>• <strong>Local</strong> tab edits the <code className="bg-white px-1 rounded">.env</code> file at the project root (loaded by <code className="bg-white px-1 rounded">dagster dev</code> / <code className="bg-white px-1 rounded">dg dev</code>)</li>
-            <li>• Each <strong>Dagster+</strong> tab reads and writes that deployment's env vars via <code className="bg-white px-1 rounded">dg plus env</code>. Editing one scope does <em>not</em> affect the others.</li>
+            <li>• Each <strong>Dagster+</strong> tab shows that deployment's env vars. Changing one place does <em>not</em> change the others.</li>
             <li>• Sensitive keys (containing "password", "secret", "key", "token") are masked in the UI</li>
             <li>
               •{' '}
@@ -630,24 +549,6 @@ export function EnvVarsManager({ projectId }: EnvVarsManagerProps) {
                 className="underline hover:no-underline font-medium"
               >
                 Docs: Dagster+ environment variables
-              </a>
-              {' · '}
-              <a
-                href="https://docs.dagster.io/api/clis/dg-cli/dg-plus#env-1"
-                target="_blank"
-                rel="noreferrer"
-                className="underline hover:no-underline"
-              >
-                dg plus env pull
-              </a>
-              {' · '}
-              <a
-                href="https://docs.dagster.io/api/clis/dg-cli/dg-plus#env"
-                target="_blank"
-                rel="noreferrer"
-                className="underline hover:no-underline"
-              >
-                dg plus env push
               </a>
             </li>
           </ul>

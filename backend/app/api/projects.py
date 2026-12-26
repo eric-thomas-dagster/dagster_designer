@@ -11345,6 +11345,7 @@ class PublishThroughGitHubRequest(BaseModel):
     deployment: str
     location_name: str
     replace: bool = False
+    send_keys: bool = False
 
 
 @router.get('/{project_id}/publish-github')
@@ -11372,7 +11373,7 @@ async def publish_through_github(project_id: str, request: PublishThroughGitHubR
         raise HTTPException(status_code=400, detail=f"Paste a Dagster+ API token, or sign in to Dagster+ as {org}.")
     try:
         return await github_publish.publish(project, org, "eu" if request.region == "eu" else "us", token, request.deployment.strip(),
-                                            request.location_name.strip(), replace=request.replace)
+                                            request.location_name.strip(), replace=request.replace, send_keys=request.send_keys)
     except github_publish.LocationTaken as e:
         raise HTTPException(status_code=409, detail=str(e))
     except (github_publish.PublishError, mcp_tools.ToolError) as e:

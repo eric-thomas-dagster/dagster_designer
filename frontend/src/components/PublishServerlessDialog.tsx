@@ -2,7 +2,7 @@ import { useEffect, useState } from 'react';
 import * as Dialog from '@radix-ui/react-dialog';
 import { Check, ExternalLink, Loader2, Rocket, X } from 'lucide-react';
 import { useQuery } from '@tanstack/react-query';
-import { agentToolsApi, projectsApi, type GitHubPublish } from '@/services/api';
+import { agentToolsApi, envVarsApi, projectsApi, type GitHubPublish, type SentKeys } from '@/services/api';
 import { notify, confirmDialog } from './Notifications';
 import { DagsterPlusSignIn, useDagsterPlusSession } from './DagsterPlusSignIn';
 import { GitHubSignIn } from './GitHubSignIn';
@@ -30,6 +30,7 @@ export function PublishServerlessDialog({ open, onOpenChange, projectId, project
   const [github, setGithub] = useState(false);
   const [publishing, setPublishing] = useState(false);
   const [sent, setSent] = useState<GitHubPublish | null>(null);
+  const [sendKeys, setSendKeys] = useState(true);
 
   const suggested = projectName.replace(/[^A-Za-z0-9_-]+/g, '-').replace(/^-+|-+$/g, '').toLowerCase();
   const { session } = useDagsterPlusSession();
@@ -37,6 +38,10 @@ export function PublishServerlessDialog({ open, onOpenChange, projectId, project
   // Sign-ins that are only on this computer don't go along.
   const { data: tools } = useQuery({ queryKey: ['agent-tools', projectId, 'publish'], queryFn: () => agentToolsApi.list(projectId), enabled: open });
   const staysHere = (tools?.servers ?? []).filter((s) => s.on_dagster_plus && s.on_dagster_plus !== 'kept').map((s) => s.name);
+  const { data: keys, isError: keysUnknown } = useQuery({ queryKey: ['project-keys', projectId, 'publish'], queryFn: () => envVarsApi.keys(projectId), enabled: open, staleTime: 0 });
+  // Only what was listed on screen is sent.
+  const filled = (keys?.keys ?? []).filter((k) => k.filled_in).map((k) => k.name);
+  const empty = (keys?.keys ?? []).filter((k) => !k.filled_in).map((k) => k.name);
   const { data: progress } = useQuery({
     queryKey: ['publish-progress', projectId, sent?.commit], queryFn: () => projectsApi.publishProgress(projectId, sent!), enabled: open && !!sent,
     refetchInterval: (q) => (['done', 'failed'].includes(q.state.data?.state ?? '') ? false : 6000),
@@ -45,10 +50,11 @@ export function PublishServerlessDialog({ open, onOpenChange, projectId, project
     if (open && session?.signed_in && session.organization && !organization.trim()) setOrganization(session.organization);
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [open, session?.signed_in, session?.organization]);
+  useEffect(() => { if (open && keys?.location_name) setName((n) => n || keys.location_name!); }, [open, keys?.location_name]);
   useEffect(() => { if (!open) { setSent(null); setApiToken(''); } }, [open]);
 
   const usingSignIn = !apiToken.trim() && !!session?.signed_in && (session.organization || '').toLowerCase() === organization.trim().toLowerCase();
-  const ready = !!organization.trim() && (!!apiToken.trim() || usingSignIn) && !!deployment.trim() && (way === 'here' || github) && !publishing;
+  const ready = !!organization.trim() && (!!apiToken.trim() || usingSignIn) && !!deployment.trim() && (way === 'here' || github) && (!!keys || keysUnknown) && !publishing;
 
   const publish = async () => {
     setPublishing(true);
@@ -57,10 +63,14 @@ export function PublishServerlessDialog({ open, onOpenChange, projectId, project
       if (way === 'here') {
         const r = await projectsApi.publishServerless(projectId, to);
         notify.success(`"${r.location_name}" is on Dagster+, in ${r.deployment}.`);
+        if (sendKeys && filled.length) {
+          const k = await envVarsApi.sendKeys(projectId, { ...to, region: session?.region || 'us' });
+          if (k.still_needed.length) notify.error(`Add these keys in Dagster+: ${k.still_needed.join(', ')}.${k.problem ? ` ${k.problem}` : ''}`);
+        }
         onOpenChange(false);
         return;
       }
-      const go = (replace: boolean) => projectsApi.publishThroughGitHub(projectId, { ...to, region: session?.region || 'us', replace });
+      const go = (replace: boolean) => projectsApi.publishThroughGitHub(projectId, { ...to, region: session?.region || 'us', replace, send_keys: sendKeys && filled.length > 0 });
       try {
         setSent(await go(false));
       } catch (e: any) {
@@ -95,9 +105,7 @@ export function PublishServerlessDialog({ open, onOpenChange, projectId, project
                 </li>
               </ul>
               {progress && <a href={progress.url} target="_blank" rel="noreferrer" className="inline-flex items-center gap-1 text-xs text-primary hover:underline"><ExternalLink className="h-3 w-3" /> {state === 'failed' ? 'See what went wrong' : 'Watch it on GitHub'}</a>}
-              {sent.set_in_dagster_plus.length > 0 && (
-                <p className="rounded border border-amber-200 bg-amber-50 p-3 text-xs text-amber-900">Your keys stay on this computer. Add them in Dagster+, under Deployment, Environment variables: <b>{sent.set_in_dagster_plus.join(', ')}</b></p>
-              )}
+              <KeysReport keys={sent.keys} />
               <p className="text-xs text-gray-500">From now on, every save to GitHub updates it. You can close this window: GitHub carries on. Turn on its schedules and triggers in Dagster+.</p>
             </div>
           ) : (
@@ -130,7 +138,15 @@ export function PublishServerlessDialog({ open, onOpenChange, projectId, project
                   <label><span className={LABEL}>Its API token</span><input type="password" className={FIELD} value={apiToken} onChange={(e) => setApiToken(e.target.value)} placeholder="Not kept" /></label>
                 </div>
               </details>
-              {way === 'github' && !ways?.set_up && <p className="text-xs text-gray-500">This also gives the repository a Dagster+ token, kept as a GitHub secret, so that it may deploy. Your own keys and passwords aren't sent.</p>}
+              {!keys && <p className="text-xs text-gray-500">{keysUnknown ? "Couldn't look up which keys it uses, so none are sent." : 'Looking up which keys it uses…'}</p>}
+              {filled.length > 0 && (
+                <label className="flex items-start gap-2 text-sm text-gray-800">
+                  <input type="checkbox" className="mt-1" checked={sendKeys} onChange={(e) => setSendKeys(e.target.checked)} />
+                  <span>Send its keys to Dagster+ too<span className="block break-words text-xs text-gray-500">{filled.join(', ')}. Only this project can use them. Keys that are there already stay as they are.</span></span>
+                </label>
+              )}
+              {empty.length > 0 && <p className="text-xs text-amber-800">Not filled in on this computer: {empty.join(', ')}</p>}
+              {way === 'github' && !ways?.set_up && <p className="text-xs text-gray-500">This also gives the repository a Dagster+ token, kept as a GitHub secret, so that it may deploy. Your own keys and passwords never go to GitHub.</p>}
               {staysHere.length > 0 && <p className="rounded border border-gray-200 bg-gray-50 p-2 text-xs text-gray-700">Agents can't use {staysHere.join(', ')} once published: signed in on this computer only. To change that, open Connections and choose “Use it on Dagster+”.</p>}
             </div>
           )}
@@ -146,5 +162,17 @@ export function PublishServerlessDialog({ open, onOpenChange, projectId, project
         </Dialog.Content>
       </Dialog.Portal>
     </Dialog.Root>
+  );
+}
+
+function KeysReport({ keys }: { keys: SentKeys }) {
+  return (
+    <>
+      {keys.sent.length > 0 && <p className="flex items-center gap-2"><Check className="h-4 w-4 flex-shrink-0 text-emerald-600" /> <span className="min-w-0 break-words">Keys sent: {keys.sent.join(', ')}</span></p>}
+      {keys.kept.length > 0 && <p className="break-words text-xs text-gray-600">Already on Dagster+, left as they were: {keys.kept.join(', ')}</p>}
+      {keys.still_needed.length > 0 && (
+        <p className="break-words rounded border border-amber-200 bg-amber-50 p-3 text-xs text-amber-900">It still needs these. Add them in Dagster+, or here under Connections, Saved keys: <b>{keys.still_needed.join(', ')}</b>{keys.problem && <span className="mt-1 block">{keys.problem}</span>}</p>
+      )}
+    </>
   );
 }

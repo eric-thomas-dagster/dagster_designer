@@ -1379,7 +1379,7 @@ export const projectsApi = {
   publishWays: async (projectId: string): Promise<{ directly: boolean; set_up: boolean }> => (await api.get(`/projects/${projectId}/publish-github`)).data,
   /** Save it to GitHub, which deploys it now and at every later save. */
   publishThroughGitHub: async (
-    projectId: string, body: { organization: string; region: string; api_token: string; deployment: string; location_name: string; replace?: boolean },
+    projectId: string, body: { organization: string; region: string; api_token: string; deployment: string; location_name: string; replace?: boolean; send_keys?: boolean },
   ): Promise<GitHubPublish> => (await api.post(`/projects/${projectId}/publish-github`, body, { timeout: 300_000 })).data,
   publishProgress: async (projectId: string, p: GitHubPublish): Promise<{ state: 'waiting' | 'running' | 'done' | 'failed'; url: string }> =>
     (await api.get(`/projects/${projectId}/publish-github/progress`, { params: { repository: p.repository, commit: p.commit } })).data,
@@ -2194,7 +2194,16 @@ export interface CloudEnvVariable extends EnvVariable {
   can_edit: boolean;
 }
 
+/** What became of a project's keys: names only. `still_needed` are the ones a person has to add in Dagster+. */
+export interface SentKeys { sent: string[]; kept: string[]; still_needed: string[]; problem: string | null }
+
 export const envVarsApi = {
+  /** The names of the keys this project uses, and what it's called on Dagster+ once published. */
+  keys: async (projectId: string): Promise<{ keys: { name: string; filled_in: boolean }[]; location_name: string | null }> => (await api.get(`/env/${projectId}/keys`)).data,
+  /** Put them in Dagster+, for this project only. The ones that are there already stay as they are. */
+  sendKeys: async (projectId: string, body: { deployment: string; location_name: string; organization?: string; region?: string; api_token?: string }): Promise<SentKeys> =>
+    (await api.post(`/env/${projectId}/send-keys`, body, { timeout: 120_000 })).data,
+
   get: async (projectId: string): Promise<EnvVarsResponse> => {
     const response = await api.get<EnvVarsResponse>(`/env/${projectId}`);
     return response.data;
@@ -2214,8 +2223,9 @@ export const envVarsApi = {
     value: string,
     scopes: CloudSecretScopes,
     locationNames: string[],
+    deployment?: string,
   ): Promise<{ variables: CloudEnvVariable[] }> => {
-    const response = await api.post(`/env/${projectId}/cloud-secrets`, { key, value, scopes, location_names: locationNames });
+    const response = await api.post(`/env/${projectId}/cloud-secrets`, { key, value, scopes, location_names: locationNames }, { params: { deployment } });
     return response.data;
   },
 
@@ -2226,13 +2236,14 @@ export const envVarsApi = {
     value: string,
     scopes: CloudSecretScopes,
     locationNames: string[],
+    deployment?: string,
   ): Promise<{ variables: CloudEnvVariable[] }> => {
-    const response = await api.put(`/env/${projectId}/cloud-secrets/${encodeURIComponent(secretId)}`, { key, value, scopes, location_names: locationNames });
+    const response = await api.put(`/env/${projectId}/cloud-secrets/${encodeURIComponent(secretId)}`, { key, value, scopes, location_names: locationNames }, { params: { deployment } });
     return response.data;
   },
 
-  deleteCloudSecret: async (projectId: string, secretId: string): Promise<{ variables: CloudEnvVariable[] }> => {
-    const response = await api.delete(`/env/${projectId}/cloud-secrets/${encodeURIComponent(secretId)}`);
+  deleteCloudSecret: async (projectId: string, secretId: string, deployment?: string): Promise<{ variables: CloudEnvVariable[] }> => {
+    const response = await api.delete(`/env/${projectId}/cloud-secrets/${encodeURIComponent(secretId)}`, { params: { deployment } });
     return response.data;
   },
 };
@@ -4395,7 +4406,7 @@ export interface AgentTry {
 /** An agent in a Dagster+ deployment. Not `complete`: steps that save nothing are missing. */
 export interface DeployedAgent { name: string; code_location: string; assets: string[]; steps: Record<string, any>[]; source?: Record<string, any>; complete: boolean }
 
-export interface GitHubPublish { repository: string; commit: string; code_location: string; deployment: string; organization: string; set_in_dagster_plus: string[] }
+export interface GitHubPublish { repository: string; commit: string; code_location: string; deployment: string; organization: string; keys: SentKeys }
 
 export const agentsApi = {
   deployed: async (projectId: string): Promise<{ agents: DeployedAgent[] }> => (await api.get(`/agents/${projectId}/deployed`)).data,
