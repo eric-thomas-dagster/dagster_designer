@@ -14,7 +14,7 @@ from .yaml_patch import patched
 
 _LOOK = """
 query DesignerLiveLook {
-  assetNodes { assetKey { path } description repository { location { name } } dependencyKeys { path } tags { key } }
+  assetNodes { assetKey { path } description repository { location { name } } dependencyKeys { path } kinds tags { key } }
   repositoriesOrError { ... on RepositoryConnection { nodes {
     location { name } schedules { name cronSchedule executionTimezone scheduleState { status } } sensors { name sensorState { status } }
   } } }
@@ -64,7 +64,7 @@ async def describe(project: Any, code_location: str | None) -> dict[str, Any]:
         if code_location and code_location not in here:
             raise ToolError(f"There is no code location called '{code_location}'. There are: {', '.join(sorted(here)) or 'none'}.")
         nodes = [n for n in seen.get("assetNodes") or [] if not code_location or ((n.get("repository") or {}).get("location") or {}).get("name") == code_location]
-        keys = [{"path": n["assetKey"]["path"]} for n in nodes if any(t["key"] == agent_steps.AGENT_TAG for t in n.get("tags") or [])]
+        keys = [{"path": n["assetKey"]["path"]} for n in nodes if agent_steps.is_agent(n)]
         agents = agent_steps.deployed_agents((await plus_change._ask(project, AGENTS_QUERY, None, {"keys": keys})).get("assetNodes") or []) if keys else []
     except DagsterPlusError as e:
         raise _said(e) from None

@@ -363,6 +363,7 @@ query DagsterPlusAgents($keys: [AssetKeyInput!]) {
     assetKey { path }
     repository { location { name } }
     requiredResources { resourceKey }
+    kinds
     tags { key value }
     metadataEntries {
       label
