@@ -38,3 +38,11 @@ def test_a_live_agent_says_what_it_uses():
     answer, care = deployed_agents([single, step], resources)
     assert answer["steps"][0]["mcp_servers"] == [{"name": "docs_mcp"}] and answer["uses"] == ["login"] and answer["complete"]
     assert care["name"] == "care" and care["uses"] == ["login"]
+
+
+def test_dagster_plus_is_asked_for_everything_that_tells_an_agent():
+    """An agent that decides for itself has no tag, only the kind. Asked without it, it was missing from the Agents page."""
+    from app.services import plus_live
+    from app.services.dagster_plus_client import AGENT_TAGS_QUERY, AGENTS_QUERY
+    for asked in (AGENT_TAGS_QUERY, AGENTS_QUERY, plus_live._LOOK):
+        assert "kinds" in asked.split() and "tags" in asked
