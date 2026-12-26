@@ -3,12 +3,13 @@ import asyncio
 import json
 import re
 import time
+import uuid
 from typing import Any
 
 import yaml
 
 from . import agent_steps, plus_change
-from .dagster_plus_client import AGENTS_QUERY, DagsterPlusError
+from .dagster_plus_client import AGENTS_QUERY, LAUNCH_PARTITION_RUN_MUTATION, DagsterPlusError
 from .mcp_protocol import ToolError
 from .yaml_patch import patched
 
@@ -30,6 +31,29 @@ query DesignerLiveResult($keys: [AssetKeyInput!], $dates: [String!]) {
     __typename label
     ... on TextMetadataEntry { text } ... on MarkdownMetadataEntry { mdStr } ... on JsonMetadataEntry { jsonString } ... on IntMetadataEntry { intValue }
     ... on FloatMetadataEntry { floatValue } ... on BoolMetadataEntry { boolValue } ... on UrlMetadataEntry { url } ... on TableMetadataEntry { table { records } }
+  } } }
+}
+"""
+_TO_RUN = """
+query DesignerToRun($dates: [String!]) {
+  assetNodes { assetKey { path } isPartitioned isExecutable partitionKeys dependencyKeys { path } repository { name location { name } }
+    assetMaterializations(limit: 1, partitions: $dates) { runId } }
+}
+"""
+_STARTED = """
+query DesignerStarted($filter: RunsFilter) {
+  runsOrError(filter: $filter, limit: 1) { ... on Runs { results { runId } } }
+}
+"""
+_HOW = """
+query DesignerHowItWent($id: ID!) {
+  runOrError(runId: $id) { ... on Run { status stepStats { stepKey } } }
+}
+"""
+_WHY = """
+query DesignerWhyItFailed($id: ID!) {
+  logsForRun(runId: $id) { ... on EventConnection { events {
+    __typename ... on EngineEvent { error { message } } ... on ExecutionStepFailureEvent { stepKey error { message cause { message } } } ... on RunFailureEvent { message }
   } } }
 }
 """
@@ -121,11 +145,11 @@ def _days(node: dict[str, Any]) -> tuple[list[str], list[str]]:
     return done[-31:], failed[-31:]
 
 
-async def result(project: Any, asset: str, rows: int, date: str | None = None) -> dict[str, Any]:
+async def result(project: Any, asset: str, rows: int, date: str | None = None, deployment: str | None = None) -> dict[str, Any]:
     """What an asset's last run on Dagster+ left behind, or its last run for one date: an agent step's answer, or a table's numbers and
     sample rows. The data itself is in whatever the project saves to, out of reach from here."""
     try:
-        nodes = (await plus_change._ask(project, _RESULT, None, {"keys": [{"path": asset.split("/")}], "dates": [date] if date else None})).get("assetNodes") or []
+        nodes = (await plus_change._ask(project, _RESULT, deployment, {"keys": [{"path": asset.split("/")}], "dates": [date] if date else None})).get("assetNodes") or []
     except DagsterPlusError as e:
         raise _said(e) from None
     if not nodes:
@@ -282,8 +306,151 @@ async def check(project: Any, code_location: str, pull_request: int) -> dict[str
         now = await plus_change.follow(project, code_location, repo, pull_request)
     except (plus_change.ChangeError, DagsterPlusError) as e:
         raise _said(e) from None
-    say = {"ready": "It runs. The user can try it at 'open', and merging the pull request makes it live.",
+    say = {"ready": "It loads. Run it there with try_change, or the user can at 'open'. Merging the pull request makes it live.",
            "failed": "It doesn't run. Fix it with suggest_change and this pull_request number, then check again. The live one isn't affected.",
            "waiting": "GitHub hasn't started building it. The repository may have no workflow that deploys pull requests to Dagster+.",
            "building": "Still building. Check again in a few minutes.", "merged": "It was merged, so the live one is being updated.", "closed": "It was closed without merging."}
     return {**now, "means": say[now["state"]]}
+
+
+async def _copy(project: Any, code_location: str, pull_request: int) -> dict[str, Any]:
+    now = await check(project, code_location, pull_request)
+    if now["state"] == "ready" and now["deployment"] == project.dagster_plus_deployment:
+        raise ToolError("That is the live one, not a copy.")
+    return now
+
+
+async def result_in_copy(project: Any, code_location: str, pull_request: int, asset: str, rows: int, date: str | None) -> dict[str, Any]:
+    now = await _copy(project, code_location, pull_request)
+    if now["state"] != "ready":
+        raise ToolError(f"There is no copy to look in: {now['means']}")
+    return {"where": f"The copy of pull request {pull_request}, not the live one", **await result(project, asset, rows, date, now["deployment"])}
+
+
+def _with_what_they_need(nodes: dict[str, dict[str, Any]], wanted: list[str], date: str | None) -> list[str]:
+    """What was asked for, and before it whatever it reads that has no result in this copy yet. A new copy starts out empty."""
+    todo, out = list(wanted), []
+    while todo:
+        key = todo.pop()
+        if key in out:
+            continue
+        out.append(key)
+        for need in ("/".join(d["path"]) for d in nodes[key].get("dependencyKeys") or []):
+            n = nodes.get(need)
+            if n and n["isExecutable"] and not n["assetMaterializations"]:
+                todo.append(need)
+    return sorted(out)
+
+
+async def _patiently(project: Any, query: str, deployment: str, values: dict[str, Any], tries: int = 6) -> dict[str, Any]:
+    """Only for reading. A copy nobody used for a while is asleep, and the first question waits until it is up."""
+    for left in range(tries - 1, -1, -1):
+        try:
+            return await plus_change._ask(project, query, deployment, values)
+        except DagsterPlusError as e:
+            if not left or not str(e).startswith("Couldn't reach"):
+                raise
+            await asyncio.sleep(3)
+    raise AssertionError
+
+
+class _NotStarted(Exception):
+    """Nothing ran, and trying again may help."""
+
+
+async def _launch(project: Any, deployment: str, params: dict[str, Any]) -> str:
+    """Start a run and give its id. When the answer doesn't come, look whether it started rather than starting it again."""
+    mark = uuid.uuid4().hex
+    params = {**params, "executionMetadata": {"tags": [*params["executionMetadata"]["tags"], {"key": "designer/try", "value": mark}]}}
+    try:
+        started = (await plus_change._ask(project, LAUNCH_PARTITION_RUN_MUTATION, deployment, {"executionParams": params}, timeout=150)).get("launchRun") or {}
+    except DagsterPlusError as e:
+        if not str(e).startswith("Couldn't reach"):
+            raise
+        for _ in range(10):
+            await asyncio.sleep(3)
+            found = await _patiently(project, _STARTED, deployment, {"filter": {"tags": [{"key": "designer/try", "value": mark}]}})
+            if rows := (found.get("runsOrError") or {}).get("results"):
+                return rows[0]["runId"]
+        raise _NotStarted("the copy didn't answer") from None
+    if not started.get("run"):
+        said = started.get("message") or "; ".join(e["message"] for e in started.get("errors") or []) or started.get("__typename")
+        if "UserCodeUnreachable" in said:
+            raise _NotStarted(said[:600])
+        raise ToolError(f"Dagster+ didn't start it: {said}")
+    return started["run"]["runId"]
+
+
+async def try_out(project: Any, code_location: str, pull_request: int, assets: list[str] | None, date: str | None) -> dict[str, Any]:
+    """Run a suggested change in its branch deployment, and what came out. Never the live one: the deployment is the pull request's own."""
+    now = await _copy(project, code_location, pull_request)
+    if now["state"] != "ready":
+        return now
+    copy = now["deployment"]
+    try:
+        seen = (await _patiently(project, _TO_RUN, copy, {"dates": None})).get("assetNodes") or []
+        nodes = {"/".join(n["assetKey"]["path"]): n for n in seen
+                 if ((n.get("repository") or {}).get("location") or {}).get("name") == code_location}
+        if date:  # Only a result for that date will do, where there are dates.
+            made = {"/".join(n["assetKey"]["path"]): n["assetMaterializations"]
+                    for n in (await _patiently(project, _TO_RUN, copy, {"dates": [date]})).get("assetNodes") or []}
+            for key, n in nodes.items():
+                if n["isPartitioned"]:
+                    n["assetMaterializations"] = made.get(key) or []
+        can = sorted(k for k, n in nodes.items() if n["isExecutable"])
+        if unknown := [a for a in assets or [] if a not in can]:
+            raise ToolError(f"The copy has no asset called {', '.join(unknown)} that can be run. It has: {', '.join(can) or 'none'}.")
+        if not can:
+            raise ToolError("There is nothing to run in it.")
+        keys = _with_what_they_need(nodes, assets or can, date)
+        split = [k for k in keys if nodes[k]["isPartitioned"]]
+        if split and not date:
+            raise ToolError(f"{split[0]} is split by date, so say which: {', '.join(nodes[split[0]]['partitionKeys'][-7:])}.")
+        if wrong := next((k for k in split if date not in nodes[k]["partitionKeys"]), None):
+            raise ToolError(f"{wrong} has nothing for {date}. Its newest: {', '.join(nodes[wrong]['partitionKeys'][-7:])}.")
+        tags = [{"key": "dagster/partition", "value": date}] if split else []
+        params = {
+            "selector": {"repositoryLocationName": code_location, "repositoryName": nodes[keys[0]]["repository"]["name"], "pipelineName": "__ASSET_JOB",
+                         "assetSelection": [{"path": k.split("/")} for k in keys]},
+            "mode": "default", "executionMetadata": {"tags": tags}}
+        # A copy can be asleep, and an organization with several deployments can hand the run to an agent that isn't allowed to run it. Either
+        # way nothing has run, and the next try can go well.
+        patience, until = time.monotonic() + 6 * 60, time.monotonic() + 30 * 60
+        while True:
+            try:
+                run_id = await _launch(project, copy, params)
+            except _NotStarted as e:
+                if time.monotonic() > patience:
+                    raise ToolError(f"Nothing ran: Dagster+ couldn't start it for 6 minutes. An organization with several serverless deployments can be "
+                                    f"slow to give a copy the right agent. Try again later, or the user can at {now['open']}. It said: {e}") from None
+                await asyncio.sleep(8)
+                continue
+            while True:
+                run = (await _patiently(project, _HOW, copy, {"id": run_id})).get("runOrError") or {}
+                status = run.get("status")
+                if status in ("SUCCESS", "FAILURE", "CANCELED") or time.monotonic() > until:
+                    break
+                await asyncio.sleep(4)
+            if status != "FAILURE" or run.get("stepStats") or time.monotonic() > patience:
+                break
+            await asyncio.sleep(8)
+        out: dict[str, Any] = {"ok": status == "SUCCESS", "status": status, "run_id": run_id, "ran": keys, **({"date": date} if split else {}),
+                               "where": f"The copy of pull request {pull_request}. The live one is unchanged.", "open": now["open"].split("/locations/")[0] + f"/runs/{run_id}"}
+        if status == "FAILURE":
+            events = ((await _patiently(project, _WHY, copy, {"id": run_id})).get("logsForRun") or {}).get("events") or []
+            steps = [{"step": e["stepKey"], "said": (((e.get("error") or {}).get("cause") or e.get("error") or {}).get("message") or "")[:1500]}
+                     for e in events if e["__typename"] == "ExecutionStepFailureEvent"]
+            engine = [{"said": e["error"]["message"][:1500]} for e in events if e["__typename"] == "EngineEvent" and e.get("error")]
+            out["problems"] = steps or engine[:1] or [{"said": e["message"][:1500]} for e in events if e["__typename"] == "RunFailureEvent"][:1]
+    except DagsterPlusError as e:
+        raise _said(e) from None
+
+    async def answer(key: str) -> Any:
+        try:
+            r = await result(project, key, 5, date if key in split else None, copy)
+        except ToolError:
+            return None
+        return {k: v[:2500] + "…" if isinstance(v, str) and len(v) > 2500 else v for k, v in r["result"].items()} if r["run_id"] == run_id else None
+
+    said = dict(zip(keys, await asyncio.gather(*(answer(k) for k in keys))))
+    return {**out, "results": {k: v for k, v in said.items() if v is not None}}

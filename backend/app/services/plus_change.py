@@ -36,11 +36,11 @@ class ChangeError(RuntimeError):
     """Said to the user as it is."""
 
 
-async def _ask(project: Any, gql: str, deployment: str | None = None, variables: dict[str, Any] | None = None) -> dict[str, Any]:
+async def _ask(project: Any, gql: str, deployment: str | None = None, variables: dict[str, Any] | None = None, timeout: float = 30) -> dict[str, Any]:
     from .dagster_plus_client import query
     from .dagster_plus_token import project_token
     return await query(project.dagster_plus_org or "", deployment or project.dagster_plus_deployment or "", project_token(project), gql, variables,
-                       region=project.dagster_plus_region)
+                       region=project.dagster_plus_region, timeout=timeout)
 
 
 def github_repo(url: str | None) -> str | None:

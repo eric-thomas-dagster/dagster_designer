@@ -62,7 +62,7 @@ same three on the schedule: a different time zone on one of them stops the proje
    A schedule starts switched off. turn_schedule switches it on, only when the user asked for it to run by itself.
    If a change turns out wrong, undo_change puts the project back.
    A project that is live on Dagster+ is read with get_project (its code_locations) and list_runs, and changed with suggest_change: a pull \
-request, tried out as a branch deployment, which check_change waits for. The live one only changes when the user merges it.
+request, tried out as a branch deployment, which check_change waits for and try_change runs. The live one only changes when the user merges it.
 6. Report in plain words: what was built, what you ran and what came out, the defaults you picked, and what the user still \
 has to fill in. Most users aren't data engineers.
 
@@ -1115,10 +1115,15 @@ def _when(seconds: float | None) -> str | None:
     return time.strftime("%Y-%m-%d %H:%M:%S", time.localtime(seconds)) if seconds else None
 
 
-async def preview_data(project: str, asset: str, rows: int = 10, date: str | None = None) -> Any:
+async def preview_data(project: str, asset: str, rows: int = 10, date: str | None = None, code_location: str | None = None,
+                       pull_request: int | None = None) -> Any:
     from ..api.assets import preview_asset_data
     target = _project(project, live=None)
     if target.is_dagster_plus:
+        if pull_request:
+            if not code_location:
+                raise ToolError("Say which code_location the pull request is for.")
+            return await plus_live.result_in_copy(target, code_location, pull_request, asset, rows, date)
         return await plus_live.result(target, asset, rows, date)
     known = {a["asset"]: a for a in _assets(target)}
     if asset not in known:
@@ -1493,6 +1498,11 @@ async def check_change(project: str, code_location: str, pull_request: int) -> A
     return await _wait(_start(f"Building the branch deployment of pull request {pull_request}", target.id, plus_live.check(target, code_location, pull_request)))
 
 
+async def try_change(project: str, code_location: str, pull_request: int, assets: list[str] | None = None, date: str | None = None) -> Any:
+    target = _project(project, live=True)
+    return await _wait(_start(f"Trying pull request {pull_request} in its own copy", target.id, plus_live.try_out(target, code_location, pull_request, assets, date)))
+
+
 # --- The list -------------------------------------------------------------------------------------------------------------
 
 _PROJECT = {"type": "string", "description": "The project's name or id"}
@@ -1570,7 +1580,9 @@ TOOLS = [
     Tool("preview_data", "Preview data", "The columns, row count and first rows of an asset. For one that is live on Dagster+: what its last run there left, such as an agent step's answer and why, and which dates it has. To answer for a week, call it once for each date.", preview_data,
          {"project": _PROJECT, "asset": {"type": "string", "description": "The asset's name"},
           "rows": {"type": "integer", "description": "How many rows to show (default 10, at most 100)"},
-          "date": {"type": "string", "description": "For a step split by date: which day, such as 2026-12-01. The newest one if left out"}}, ("project", "asset"), read_only=True),
+          "date": {"type": "string", "description": "For a step split by date: which day, such as 2026-12-01. The newest one if left out"},
+          "pull_request": {"type": "integer", "description": "Look in the copy of this suggested change instead of the live one"},
+          "code_location": {"type": "string", "description": "Which one the pull request is for"}}, ("project", "asset"), read_only=True),
     Tool("list_connections", "List connections", "The accounts and databases this project is connected to, the tools its agents can use and what each can do, which steps use each, which keys are "
          "saved or still empty (names only), and connections in the user's other projects. Look here before adding another.", list_connections, {"project": _PROJECT}, ("project",), read_only=True),
     Tool("test_connection", "Test a connection", "Sign in with a connection and see whether it works. Only for those list_connections marks "
@@ -1641,6 +1653,13 @@ TOOLS = [
          "it, to try on Dagster+): whether it runs, what is wrong if not, and where to open it. Takes 5 to 10 minutes.", check_change,
          {"project": _PROJECT, "code_location": {"type": "string"}, "pull_request": {"type": "integer"}},
          ("project", "code_location", "pull_request"), read_only=True, open_world=True),
+    Tool("try_change", "Try a suggested change", "Run a pull request's branch deployment on Dagster+ and see what came out, before it goes live. The live one "
+         "isn't touched, but this is a real run: AI models cost money, and steps that send messages or write to a database will do so, so ask first if the "
+         "copy has any. What the assets read is run too when the copy has no result for it yet.", try_change,
+         {"project": _PROJECT, "code_location": {"type": "string"}, "pull_request": {"type": "integer"},
+          "assets": {"type": "array", "items": {"type": "string"}, "description": "Leave out to run everything"},
+          "date": {"type": "string", "description": "For steps split by date: which day, such as 2026-12-01"}},
+         ("project", "code_location", "pull_request"), destructive=True, open_world=True),
     Tool("check_job", "Wait for a job", "Wait for something that was still working, and get its result.", check_job,
          {"job_id": {"type": "string"}}, ("job_id",), read_only=True),
 ]
