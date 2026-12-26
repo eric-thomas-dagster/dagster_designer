@@ -1119,7 +1119,7 @@ async def preview_data(project: str, asset: str, rows: int = 10, date: str | Non
     from ..api.assets import preview_asset_data
     target = _project(project, live=None)
     if target.is_dagster_plus:
-        return await plus_live.result(target, asset, rows)
+        return await plus_live.result(target, asset, rows, date)
     known = {a["asset"]: a for a in _assets(target)}
     if asset not in known:
         asset = next((k for k, a in known.items() if a.get("step") == asset), asset)
@@ -1567,7 +1567,7 @@ TOOLS = [
          "and does the real thing, so only when the user asked for that.", turn_schedule,
          {"project": _PROJECT, "name": {"type": "string", "description": "From list_schedules"}, "on": {"type": "boolean"}},
          ("project", "name", "on"), destructive=True),
-    Tool("preview_data", "Preview data", "The columns, row count and first rows of an asset. For one that is live on Dagster+: what its last run there left, such as an agent step's answer and why.", preview_data,
+    Tool("preview_data", "Preview data", "The columns, row count and first rows of an asset. For one that is live on Dagster+: what its last run there left, such as an agent step's answer and why, and which dates it has. To answer for a week, call it once for each date.", preview_data,
          {"project": _PROJECT, "asset": {"type": "string", "description": "The asset's name"},
           "rows": {"type": "integer", "description": "How many rows to show (default 10, at most 100)"},
           "date": {"type": "string", "description": "For a step split by date: which day, such as 2026-12-01. The newest one if left out"}}, ("project", "asset"), read_only=True),

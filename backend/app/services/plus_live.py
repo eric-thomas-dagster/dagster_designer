@@ -23,8 +23,10 @@ query DesignerLiveLook {
 
 
 _RESULT = """
-query DesignerLiveResult($keys: [AssetKeyInput!]) {
-  assetNodes(assetKeys: $keys) { assetMaterializations(limit: 1) { timestamp runId partition metadataEntries {
+query DesignerLiveResult($keys: [AssetKeyInput!], $dates: [String!]) {
+  assetNodes(assetKeys: $keys) { isPartitioned partitionKeys assetPartitionStatuses {
+    ... on TimePartitionStatuses { ranges { status startKey endKey } } ... on DefaultPartitionStatuses { materializedPartitions failedPartitions }
+  } assetMaterializations(limit: 1, partitions: $dates) { timestamp runId partition metadataEntries {
     __typename label
     ... on TextMetadataEntry { text } ... on MarkdownMetadataEntry { mdStr } ... on JsonMetadataEntry { jsonString } ... on IntMetadataEntry { intValue }
     ... on FloatMetadataEntry { floatValue } ... on BoolMetadataEntry { boolValue } ... on UrlMetadataEntry { url } ... on TableMetadataEntry { table { records } }
@@ -107,21 +109,44 @@ async def describe(project: Any, code_location: str | None) -> dict[str, Any]:
     return out
 
 
-async def result(project: Any, asset: str, rows: int) -> dict[str, Any]:
-    """What an asset's last run on Dagster+ left behind: an agent step's answer, or a table's numbers and sample rows. The data itself is in
-    whatever the project saves to, out of reach from here."""
+def _days(node: dict[str, Any]) -> tuple[list[str], list[str]]:
+    """The newest dates (or other splits) that have a result, and those that failed."""
+    from .dated_runs import between
+    there, s = node.get("partitionKeys") or [], node.get("assetPartitionStatuses") or {}
+    if "ranges" in s:
+        ranges = [(r["status"], between(there, r["startKey"], r["endKey"])) for r in s["ranges"]]
+        done, failed = ([k for status, keys in ranges if status == want for k in keys] for want in ("MATERIALIZED", "FAILED"))
+    else:
+        done, failed = s.get("materializedPartitions") or [], s.get("failedPartitions") or []
+    return done[-31:], failed[-31:]
+
+
+async def result(project: Any, asset: str, rows: int, date: str | None = None) -> dict[str, Any]:
+    """What an asset's last run on Dagster+ left behind, or its last run for one date: an agent step's answer, or a table's numbers and
+    sample rows. The data itself is in whatever the project saves to, out of reach from here."""
     try:
-        nodes = (await plus_change._ask(project, _RESULT, None, {"keys": [{"path": asset.split("/")}]})).get("assetNodes") or []
+        nodes = (await plus_change._ask(project, _RESULT, None, {"keys": [{"path": asset.split("/")}], "dates": [date] if date else None})).get("assetNodes") or []
     except DagsterPlusError as e:
         raise _said(e) from None
     if not nodes:
         raise ToolError(f"There is no asset called '{asset}' there. get_project with its code_location lists them.")
     made = (nodes[0].get("assetMaterializations") or [None])[0]
+    split = bool(nodes[0].get("isPartitioned"))
+    done, failed = _days(nodes[0]) if split else ([], [])
+    if date and not split:
+        raise ToolError(f"'{asset}' isn't split by date, so it only has its newest result. Leave out date.")
+    if date and not made:
+        raise ToolError(f"'{asset}' has no result for {date}" + (": that run failed. list_runs shows why." if date in failed else ".")
+                        + (f" It has one for: {', '.join(done)}." if done else ""))
     if not made:
         raise ToolError(f"'{asset}' has never run on this deployment, so it has no result yet.")
     out: dict[str, Any] = {"asset": asset, "made_at": time.strftime("%Y-%m-%d %H:%M", time.localtime(float(made["timestamp"]) / 1000)), "run_id": made["runId"]}
     if made.get("partition"):
-        out["partition"] = made["partition"]
+        out["date"] = made["partition"]
+    if split:
+        out["dates_with_a_result"] = done
+        if failed:
+            out["dates_that_failed"] = failed
     says: dict[str, Any] = {}
     for e in made["metadataEntries"]:
         if _NOISE.match(e["label"]):
