@@ -119,6 +119,35 @@ async def test_watcher_reports_an_outside_edit_and_skips_noise(tmp_path):
     assert not any(p.startswith(".venv") for p in paths)
 
 
+@pytest.mark.asyncio
+async def test_news_arrives_while_dagster_keeps_writing_its_own_files(tmp_path):
+    root = tmp_path / "proj"
+    (root / ".venv").mkdir(parents=True)
+
+    async def never_disconnected():
+        return False
+
+    async def noise():
+        for i in range(1000):
+            (root / ".venv" / "noise.txt").write_text(str(i))
+            await asyncio.sleep(0.02)
+
+    async def first_batch():
+        async for batch in project_watcher.watch_project("busy-one", root, never_disconnected):
+            if batch:
+                return batch
+
+    writing, task = asyncio.create_task(noise()), asyncio.create_task(first_batch())
+    try:
+        await asyncio.sleep(1)
+        project_watcher.show_agent("busy-one", state="trying", name="helper")
+        batch = await asyncio.wait_for(task, timeout=3)
+    finally:
+        writing.cancel()
+        task.cancel()
+    assert batch[0]["state"] == "trying"
+
+
 # ---------------------------------------------------------------- syncing the component list
 
 def test_change_batches_name_components_by_folder():
