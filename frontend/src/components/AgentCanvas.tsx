@@ -387,7 +387,14 @@ function Canvas({ attributes, onChange, onClose, action, trying }: { trying: Try
     }, 60);
     return () => clearTimeout(t);
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [previews]);
+  }, [previews, testing, trying.busy]);
+  // A try that is done shows what came out of it: its last answer.
+  const finished = testing && !trying.busy && trying.result?.state === 'done' ? trying.result : null;
+  useEffect(() => {
+    if (!finished) return;
+    const end = [...stepsOf(latest.current)].reverse().find((s) => finished.steps[s.id]?.state === 'done' && finished.steps[s.id]?.text);
+    if (end) setPicked((p) => (p && finished.steps[p] ? p : end.id));
+  }, [finished]);
   useEffect(() => { if (picked !== closed) setClosed(null); }, [picked, closed]);
 
   // ── Drawing ──
@@ -463,18 +470,18 @@ function Canvas({ attributes, onChange, onClose, action, trying }: { trying: Try
             <Background gap={20} /><Controls showInteractive={false} fitViewOptions={{ padding: 0.1, maxZoom: 1 }} />
           </ReactFlow>
           {main.length < lines.length && !testing && <p className="pointer-events-none absolute bottom-3 left-1/2 -translate-x-1/2 text-[11px] text-gray-500">These are the main lines. Click a step to see everything it reads and where its answer goes.</p>}
-          {testing && (
-            <div className="absolute inset-x-4 bottom-4 z-10 max-h-[45%] overflow-y-auto rounded-lg border border-gray-300 bg-white p-3 shadow-lg">
-              <button type="button" aria-label="Close" onClick={() => setTesting(false)} className="float-right -mt-1 ml-2 p-1 text-gray-400 hover:text-gray-600"><X className="h-4 w-4" /></button>
-              <AgentTryPanel attributes={attributes} trying={trying} brief={previews} onPick={(id) => { setPicked(id); setWho(undefined); }} />
-            </div>
-          )}
           {said && (
             <p role="alert" className="absolute top-4 left-1/2 flex max-w-lg -translate-x-1/2 items-start gap-2 rounded-md border border-amber-300 bg-amber-50 px-3 py-2 text-xs text-amber-900 shadow">
               {said}<button type="button" aria-label="Close" onClick={() => { setNote(null); setToolProblem(null); }}><X className="h-3.5 w-3.5" /></button>
             </p>
           )}
         </div>
+        {testing && (
+          <div className={`flex-shrink-0 overflow-y-auto border-t border-gray-200 bg-white p-3 ${previews ? '' : 'max-h-[45%]'}`}>
+            <button type="button" aria-label="Close" onClick={() => setTesting(false)} className="float-right -mt-1 ml-2 p-1 text-gray-400 hover:text-gray-600"><X className="h-4 w-4" /></button>
+            <AgentTryPanel attributes={attributes} trying={trying} brief={previews} onPick={(id) => { setPicked(id); setWho(undefined); }} />
+          </div>
+        )}
         {previews && (
           <StepPreview attributes={attributes} picked={picked!} answers={answers} input={givenTo(attributes, tried ? trying.typed : last?.input)} from={tried ? 'From this try' : whenItRan(last!)} onClose={() => setClosed(picked)}
             missing={(id) => (tried ? (trying.busy ? 'It’s not this step’s turn yet.' : 'This step didn’t run in this try.') : isSaved(attributes, id) ? 'This step didn’t run in the last run.'
