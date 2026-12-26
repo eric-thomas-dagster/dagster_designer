@@ -6,6 +6,7 @@ import Editor from '@monaco-editor/react';
 import { Launchpad } from './Launchpad';
 import { notify } from './Notifications';
 import {
+  CalendarClock,
   Clock,
   Play,
   Radar,
@@ -18,7 +19,7 @@ import {
   Timer,
   Settings,
 } from 'lucide-react';
-import { primitivesApi, pipelinesApi, assetsApi, type PrimitiveCategory, type PrimitiveItem } from '@/services/api';
+import { primitivesApi, pipelinesApi, assetsApi, type Automation, type PrimitiveCategory, type PrimitiveItem } from '@/services/api';
 import type { ComponentInstance } from '@/types';
 import { useProjectStore } from '@/hooks/useProject';
 import { useSimpleMode } from '@/hooks/useSimpleMode';
@@ -28,6 +29,8 @@ import { Loader2 } from 'lucide-react';
 import { useIsDarkMode } from '@/hooks/useIsDarkMode';
 import { useGroupByCodeLocation } from '@/hooks/useGroupByCodeLocation';
 import { GroupByLocationToggle } from './GroupByLocationToggle';
+import { AutomationSwitch, ChangeWhenDialog, useAutomations } from './AutomationControls';
+import { describeWhen, whenOf } from '@/lib/quickSchedule';
 
 // dg's own `source` field for a component-defined primitive always points
 // at its defs.yaml instance (confirmed live: `dg list defs --json` returns
@@ -111,6 +114,9 @@ export function PrimitivesManager({
     // Backed by the dg-list-defs subprocess path -- same reasoning.
     staleTime: 60_000,
   });
+
+  const { data: automations } = useAutomations(currentProject?.id, activeTab === 'schedule' || activeTab === 'sensor');
+  const [changing, setChanging] = useState<Automation | null>(null);
 
   // Combine refetch functions
   const refetch = () => {
@@ -383,7 +389,10 @@ export function PrimitivesManager({
       );
     }
 
-    const renderRow = (primitive: PrimitiveItem & { isManaged: boolean }) => (
+    const renderRow = (primitive: PrimitiveItem & { isManaged: boolean }) => {
+      const automation = automations?.find((a) => a.kind === category && a.name === primitive.name && (!isCloud || a.code_location === primitiveCodeLocation(primitive)));
+      const cron = automation?.cron ?? primitive.cron_schedule ?? primitive.cron;
+      return (
           <div
             key={`${primitiveCodeLocation(primitive) ?? ''}::${primitive.name}`}
             className="p-4 hover:bg-gray-50 transition-colors"
@@ -412,10 +421,13 @@ export function PrimitivesManager({
                       File: {primitive.file.split('/').pop()}
                     </span>
                   )}
-                  {category === 'schedule' && primitive.cron_schedule && (
-                    <span className="text-xs text-gray-500">
-                      Cron: {primitive.cron_schedule}
+                  {category === 'schedule' && cron && (
+                    <span className="text-xs text-gray-500" title={cron}>
+                      {describeWhen(whenOf(cron))}{automation?.timezone && `, ${automation.timezone}`}
                     </span>
+                  )}
+                  {automation?.on && automation.next && (
+                    <span className="text-xs text-gray-500">Next: {new Date(automation.next * 1000).toLocaleString([], { dateStyle: 'medium', timeStyle: 'short' })}</span>
                   )}
                   {category === 'schedule' && primitive.job_name && (
                     <span className="text-xs text-gray-500">
@@ -455,6 +467,12 @@ export function PrimitivesManager({
                 </div>
               </div>
               <div className="flex items-center space-x-2 ml-4">
+                {automation && <AutomationSwitch projectId={currentProject!.id} automation={automation} live={isCloud ? (currentProject as any).dagster_plus_deployment || 'Dagster+' : undefined} />}
+                {isCloud && automation?.kind === 'schedule' && (
+                  <button type="button" onClick={() => setChanging(automation)} className="p-1.5 text-blue-600 hover:bg-blue-50 rounded" title="Change when it runs">
+                    <CalendarClock className="w-4 h-4" />
+                  </button>
+                )}
                 {isCloud && (
                   <button
                     onClick={() => handleViewDetails(primitive)}
@@ -511,7 +529,8 @@ export function PrimitivesManager({
               </div>
             </div>
           </div>
-    );
+      );
+    };
 
     // No location filter applied and the project actually has more than
     // one code location -- break the flat list into one section (table)
@@ -683,6 +702,8 @@ export function PrimitivesManager({
         </Tabs.Content>
       </Tabs.Root>
 
+      {changing && currentProject && <ChangeWhenDialog projectId={currentProject.id} automation={changing} onClose={() => setChanging(null)} />}
+
       {/* Details Dialog */}
       <Dialog.Root open={detailsOpen} onOpenChange={setDetailsOpen}>
         <Dialog.Portal>
@@ -744,7 +765,7 @@ export function PrimitivesManager({
             <div className="p-4 border-t border-gray-200 flex justify-between items-center">
               <div className="text-sm text-gray-600">
                 {(currentProject as any)?.is_dagster_plus
-                  ? 'Defined in your Dagster+ deployment -- read-only here.'
+                  ? 'Live on Dagster+. Changes to it go through a pull request.'
                   : `File: ${selectedPrimitive?.file}`}
               </div>
               <div className="flex items-center space-x-2">

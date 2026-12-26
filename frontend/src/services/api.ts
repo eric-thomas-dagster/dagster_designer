@@ -1909,6 +1909,17 @@ export interface ComponentAttribute {
 // Primitives API
 export type PrimitiveCategory = 'schedule' | 'job' | 'sensor' | 'asset_check' | 'freshness_policy';
 
+/** A schedule or sensor as Dagster knows it. `next`: seconds. */
+export interface Automation { name: string; kind: 'schedule' | 'sensor'; on: boolean; code_location: string; cron?: string; timezone?: string; next?: number | null }
+
+export const automationsApi = {
+  list: async (projectId: string): Promise<Automation[]> => (await api.get(`/automations/${projectId}`)).data.automations,
+  turn: async (projectId: string, a: Automation, on: boolean): Promise<{ on: boolean }> =>
+    (await api.post(`/automations/${projectId}/turn`, { kind: a.kind, name: a.name, code_location: a.code_location, on })).data,
+  changeWhen: async (projectId: string, a: Automation, cron: string, timezone: string): Promise<{ pull_request: string; number: number }> =>
+    (await api.post(`/automations/${projectId}/when`, { name: a.name, code_location: a.code_location, now: a.cron, cron, timezone })).data,
+};
+
 export interface PrimitiveItem {
   name: string;
   file: string;
