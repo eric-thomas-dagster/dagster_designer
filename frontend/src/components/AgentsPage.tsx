@@ -14,8 +14,9 @@ import { askWhatGoesIn, madeBy } from './AgentRun';
 import { notify } from './Notifications';
 import { DeployedAgents } from './DeployedAgents';
 import { AgentPipelineBuilder } from './AgentPipelineBuilder';
-import { FlowPicture } from './FlowPicture';
+import { AgentDrawing } from './AgentCanvas';
 
+const NOTHING = {};
 const CARD = 'rounded-lg border border-gray-200 bg-white p-4 text-left hover:border-violet-300 hover:shadow-sm';
 
 /** The agents in this project, each with a picture of its steps, and the ready-made ones to start from. */
@@ -80,7 +81,7 @@ export function AgentsPage({ onEdit, onShowOnMap }: { onEdit: (component: Compon
                       <button type="button" onClick={onShowOnMap} className="inline-flex items-center gap-1.5 rounded-md border border-gray-300 px-2.5 py-1 text-xs text-gray-700 hover:bg-gray-50"><Workflow className="h-3.5 w-3.5" /> Show on the map</button>
                       <button type="button" onClick={() => onEdit(agent)} aria-label={`Edit ${name}`} className="inline-flex items-center gap-1.5 rounded-md border border-gray-300 px-2.5 py-1 text-xs text-gray-700 hover:bg-gray-50"><Pencil className="h-3.5 w-3.5" /> Edit</button>
                     </div>
-                    <FlowPicture attributes={agent.attributes ?? {}} open={null} onOpen={() => onEdit(agent)} />
+                    <AgentDrawing attributes={agent.attributes ?? NOTHING} onOpen={() => onEdit(agent)} />
                   </li>
                 );
               })}

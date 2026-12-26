@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { addFlowStep, branchesOf, branchName, conditionOf, detailsOf, flowPicture, flowProblem, goalOf, INPUT, modelOf, modelsIn, moveFlowStep, readsFrom, removeFlowStep, renameFlowStep, rulesOf, settleBranches, STEP_GROUPS, STEP_KINDS, stepsOf, toId, withGoal, withDetails, withModel } from './agentFlow';
+import { mainLines, addFlowStep, branchesOf, branchName, conditionOf, detailsOf, flowPicture, flowProblem, goalOf, INPUT, modelOf, modelsIn, moveFlowStep, readsFrom, removeFlowStep, renameFlowStep, rulesOf, settleBranches, STEP_GROUPS, STEP_KINDS, stepsOf, toId, withGoal, withDetails, withModel } from './agentFlow';
 import { AGENT_STARTERS, EMPTY_AGENT, isOneAgent, ONE_AGENT, startFrom } from './agentStarters';
 import { movesLines } from './movesLines';
 
@@ -208,4 +208,10 @@ describe('rules for rows', () => {
     expect(rulesOf('a > 1 and ')).toBeNull();
     expect(conditionOf([{ column: ' ', test: '==', value: 'x' }])).toBe('');
   });
+});
+
+it('leaves out a line that only repeats a longer way, but never a choice', () => {
+  const line = (from: string, to: string, branch?: string) => ({ id: `${from}>${to}`, from, to, branch });
+  const kept = mainLines([line('source', 'sort'), line('sort', 'expert', 'broken'), line('sort', 'reply'), line('expert', 'reply'), line('source', 'who'), line('who', 'reply'), line('who', 'alert'), line('reply', 'alert'), line('sort', 'alert', 'refund')]);
+  expect(kept.map((l) => l.id)).toEqual(['source>sort', 'sort>expert', 'expert>reply', 'source>who', 'who>reply', 'reply>alert', 'sort>alert']);
 });
