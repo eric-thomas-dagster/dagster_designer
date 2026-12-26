@@ -1268,9 +1268,18 @@ async def look_up_values(project: str, what: str, connection: str | None = None,
 # --- Putting it somewhere ---------------------------------------------------------------------------------------------
 
 async def save_to_github(project: str, message: str, repository: str | None = None, public: bool = False) -> Any:
-    from ..api import projects as api
-    from . import promotion_config
     target = _project(project)
+    _may_be_sent(target)
+
+    async def work():
+        sent = await send_to_github(target, message, repository, public)
+        return {k: v for k, v in sent.items() if k != "commit"}
+
+    return await _wait(_start("Saving to GitHub", target.id, work()))
+
+
+def _may_be_sent(target) -> None:
+    from . import promotion_config
     if not promotion_config.get_github_token():
         raise ToolError("Designer isn't signed in to GitHub. Ask the user to sign in under Settings, GitHub, then try again.")
 
@@ -1279,55 +1288,78 @@ async def save_to_github(project: str, message: str, repository: str | None = No
         raise ToolError(f"Nothing was sent: {', '.join(typed_in)} has a password or key typed straight into its settings, and it would go along. "
                         "Point that setting at an environment variable first, and ask the user to fill it in inside Designer.")
 
-    async def work():
-        from git import Repo
-        from git.exc import InvalidGitRepositoryError
-        root = project_service._get_project_dir(target).resolve()
-        try:
-            repo = Repo(root)
-            has_remote = any(r.name == "origin" for r in repo.remotes)
-        except InvalidGitRepositoryError:
-            has_remote = False
-        made = None
-        if not has_remote:
-            name = re.sub(r"[^A-Za-z0-9._-]+", "-", repository or target.name).strip("-.").lower()
-            made = await api.project_git_create_remote(target.id, api.GitCreateRemoteRequest(repo_name=name, private=not public))
-            if not made.created:
-                # Its name is taken by something else of theirs. Pushing there could mix two projects up.
-                Repo(root).delete_remote("origin")
-                raise ToolError(f"There is already a repository called '{name}' on GitHub. Pass another name as repository.")
-        repo = Repo(root)
-        ignored = root / ".gitignore"
-        rules = ignored.read_text(encoding="utf-8").splitlines() if ignored.exists() else []
-        missing = [r for r in (".env", ".venv", ".designer_dagster_home") if not repo.ignored(str(root / r)) and r not in rules]
-        if missing:
-            ignored.write_text("\n".join([*rules, *missing]) + "\n", encoding="utf-8")
-        tracked = set(repo.git.ls_files().splitlines())
-        if ".env" in tracked:
-            raise ToolError("This project's .env file, which holds its secrets, is part of its history, so nothing was sent. "
-                            "The user needs to take it out of git first.")
-        repo.git.add(A=True)
-        if repo.is_dirty() or not repo.head.is_valid():
-            repo.index.commit(message)
-        branch = repo.active_branch.name
-        token = promotion_config.get_github_token()
-        origin = repo.remote("origin")
-        url = origin.url
-        in_url = url.startswith("https://github.com/")
-        try:
-            # The token goes in for the push only: left in the address it would sit in .git/config in the clear.
-            if in_url:
-                origin.set_url(url.replace("https://", f"https://x-access-token:{token}@", 1))
-            await asyncio.to_thread(lambda: origin.push(f"{branch}:{branch}", set_upstream=True).raise_if_error())
-        except Exception as e:
-            raise ToolError(f"GitHub didn't take it: {_tail(str(e).replace(token, '***'), 1500)}") from None
-        finally:
-            if in_url:
-                origin.set_url(url)
-        return {"saved": True, "repository": made.html_url if made else re.sub(r"\.git$", "", re.sub(r"//[^/@]+@", "//", url)),
-                "branch": branch, "new_repository": bool(made), "private": not public if made else None}
 
-    return await _wait(_start("Saving to GitHub", target.id, work()))
+async def send_to_github(target, message: str, repository: str | None = None, public: bool = False, before=None, undo=()) -> dict[str, Any]:
+    """Commit everything but the secrets and push it, to a new repository the first time. `before(repo)` runs once there is one, before
+    the commit; the files in `undo` go back to how they were when GitHub doesn't take them."""
+    from ..api import projects as api
+    from . import promotion_config
+    _may_be_sent(target)
+    from git import Repo
+    from git.exc import InvalidGitRepositoryError
+    root = project_service._get_project_dir(target).resolve()
+    try:
+        repo = Repo(root)
+        has_remote = any(r.name == "origin" for r in repo.remotes)
+    except InvalidGitRepositoryError:
+        has_remote = False
+    made = None
+    if not has_remote:
+        name = re.sub(r"[^A-Za-z0-9._-]+", "-", repository or target.name).strip("-.").lower()
+        made = await api.project_git_create_remote(target.id, api.GitCreateRemoteRequest(repo_name=name, private=not public))
+        if not made.created:
+            # Its name is taken by something else of theirs. Pushing there could mix two projects up.
+            Repo(root).delete_remote("origin")
+            raise ToolError(f"There is already a repository called '{name}' on GitHub. Pass another name as repository.")
+    repo = Repo(root)
+    ignored = root / ".gitignore"
+    rules = ignored.read_text(encoding="utf-8").splitlines() if ignored.exists() else []
+    missing = [r for r in (".env", ".venv", ".designer_dagster_home") if not repo.ignored(str(root / r)) and r not in rules]
+    if missing:
+        ignored.write_text("\n".join([*rules, *missing]) + "\n", encoding="utf-8")
+    tracked = set(repo.git.ls_files().splitlines())
+    if ".env" in tracked:
+        raise ToolError("This project's .env file, which holds its secrets, is part of its history, so nothing was sent. "
+                        "The user needs to take it out of git first.")
+    was = {root / f: (root / f).read_bytes() if (root / f).exists() else None for f in undo}
+    old = repo.head.commit if repo.head.is_valid() else None
+
+    def put_back():
+        for f, content in was.items():
+            f.unlink(missing_ok=True) if content is None else f.write_bytes(content)
+
+    if before:
+        try:
+            await before(repo)
+        except BaseException:
+            put_back()
+            raise
+    repo.git.add(A=True)
+    if repo.is_dirty() or not repo.head.is_valid():
+        repo.index.commit(message)
+    branch = repo.active_branch.name
+    token = promotion_config.get_github_token()
+    origin = repo.remote("origin")
+    url = origin.url
+    in_url = url.startswith("https://github.com/")
+    try:
+        # The token goes in for the push only: left in the address it would sit in .git/config in the clear.
+        if in_url:
+            origin.set_url(url.replace("https://", f"https://x-access-token:{token}@", 1))
+        await asyncio.to_thread(lambda: origin.push(f"{branch}:{branch}", set_upstream=True).raise_if_error())
+    except Exception as e:
+        if was:
+            # Kept, the commit would make every later save fail for the same reason.
+            if old is not None:
+                repo.git.reset("--soft", old.hexsha)
+            put_back()
+            repo.git.add(A=True)
+        raise ToolError(f"GitHub didn't take it: {_tail(str(e).replace(token, '***'), 1500)}") from None
+    finally:
+        if in_url:
+            origin.set_url(url)
+    return {"saved": True, "repository": made.html_url if made else re.sub(r"\.git$", "", re.sub(r"//[^/@]+@", "//", url)),
+            "branch": branch, "new_repository": bool(made), "private": not public if made else None, "commit": repo.head.commit.hexsha}
 
 
 async def deploy_to_dagster_plus(project: str, deployment: str = "prod", code_location: str | None = None, replace: bool = False) -> Any:
@@ -1349,6 +1381,24 @@ async def deploy_to_dagster_plus(project: str, deployment: str = "prod", code_lo
         raise ToolError(f"'{deployment}' already has a code location called '{location}'. If it is this same project, pass replace: true to "
                         "update it. If not, pass another code_location.")
 
+    async def through_github():
+        from . import github_publish
+        try:
+            sent = await github_publish.publish(target, account["organization"], account["region"], token, deployment, location, replace=replace)
+        except github_publish.PublishError as e:
+            raise ToolError(f"Nothing was deployed: {e}") from None
+        for _ in range(90):
+            now = await github_publish.progress(sent["repository"], sent["commit"])
+            if now["state"] in ("done", "failed"):
+                break
+            await asyncio.sleep(10)
+        names = sent.pop("set_in_dagster_plus")
+        if now["state"] == "failed":
+            raise ToolError(f"It was saved to GitHub, but the deploy there failed. What went wrong is at {now['url']}.")
+        out = {"deployed": now["state"] == "done", **sent, "details": now["url"], "set_in_dagster_plus": names or None,
+               "next": "These environment variables aren't sent along. The user has to add them in Dagster+." if names else None}
+        return {k: v for k, v in out.items() if v is not None}
+
     async def work():
         try:
             r = await project_service.publish_local_project_serverless(target.id, account["organization"], token, deployment, location)
@@ -1360,7 +1410,8 @@ async def deploy_to_dagster_plus(project: str, deployment: str = "prod", code_lo
                "next": "These environment variables aren't sent along. The user has to add them in Dagster+." if names else None}
         return {k: v for k, v in out.items() if v}
 
-    return await _wait(_start("Deploying to Dagster+", target.id, work()))
+    from .github_publish import can_deploy_from_here
+    return await _wait(_start("Deploying to Dagster+", target.id, work() if can_deploy_from_here() else through_github()))
 
 
 # --- The list -------------------------------------------------------------------------------------------------------------
@@ -1485,7 +1536,7 @@ TOOLS = [
           "public": {"type": "boolean", "description": "Let anyone see a new repository. Only if the user said so"}},
          ("project", "message"), destructive=True, open_world=True),
     Tool("deploy_to_dagster_plus", "Deploy to Dagster+", "Put the project on Dagster+ Serverless, in the organization Designer is signed in to. "
-         "Only when the user asked for it. Steps that read files from this computer won't find them there.", deploy_to_dagster_plus,
+         "On Windows it goes through a private GitHub repository, which deploys it from then on at every save. Only when the user asked for it. Steps that read files from this computer won't find them there.", deploy_to_dagster_plus,
          {"project": _PROJECT, "deployment": {"type": "string", "description": "Which deployment (default prod)"},
           "code_location": {"type": "string", "description": "What to call it there (default: the project's name)"},
           "replace": {"type": "boolean", "description": "Update a code location of that name"}}, ("project",), destructive=True, open_world=True),

@@ -12,6 +12,8 @@ import { promotionApi, type GitHubSignInStatus } from '@/services/api';
 interface Props {
   /** Fired after a successful sign-in (or sign-out) so the caller can refresh its state. */
   onChange?: (status: GitHubSignInStatus) => void;
+  /** Fired whenever it's known who is signed in, also at first. */
+  onStatus?: (status: GitHubSignInStatus) => void;
   /** Render the caller's own paste-a-token field when the user picks that fallback. */
   renderPasteField?: () => React.ReactNode;
   compact?: boolean;
@@ -24,7 +26,7 @@ const SOURCE_LABEL: Record<string, string> = {
   pasted: 'using a pasted token',
 };
 
-export function GitHubSignIn({ onChange, renderPasteField, compact }: Props) {
+export function GitHubSignIn({ onChange, onStatus, renderPasteField, compact }: Props) {
   const [status, setStatus] = useState<GitHubSignInStatus | null>(null);
   const [flow, setFlow] = useState<{ flowId: string; code: string; uri: string } | null>(null);
   const [busy, setBusy] = useState<'device' | 'cli' | null>(null);
@@ -34,7 +36,7 @@ export function GitHubSignIn({ onChange, renderPasteField, compact }: Props) {
   const timer = useRef<number | null>(null);
   const alive = useRef(true);
 
-  const load = () => promotionApi.githubStatus().then((s) => { if (alive.current) setStatus(s); return s; });
+  const load = () => promotionApi.githubStatus().then((s) => { if (alive.current) { setStatus(s); onStatus?.(s); } return s; });
 
   useEffect(() => {
     alive.current = true;
