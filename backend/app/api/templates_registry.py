@@ -2422,7 +2422,10 @@ async def _install_batch_locked(request: BatchInstallRequest):
         response["valid"] = True
         response["project"] = updated
     except RuntimeError as e:
-        tail = "\n".join(str(e).strip().splitlines()[-40:])
+        lines = str(e).strip().splitlines()
+        # The end is where it stopped; the reason is often an earlier error that led to it.
+        reasons = [x for x in lines[:-40] if re.match(r"[\w.]*(Error|Exception)\w*: ", x)]
+        tail = "\n".join([*dict.fromkeys(reasons), *lines[-40:]])
         if "timed out" in str(e):
             warnings.append(f"couldn't confirm the project still loads: {tail}")
         else:
