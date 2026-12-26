@@ -444,7 +444,7 @@ function App() {
     setIngestionPrefill(type ? prefill ?? null : null);
     setIngestionWizardTypeRaw(type);
   };
-  const [componentsPanelHeight, setComponentsPanelHeight] = useState(60); // Percentage
+  const [sideTab, setSideTab] = useState<'add' | 'steps'>('add');
   // GraphEditor's graph/catalog toggle is lifted here so App can hide
   // the Project Components sidebar in catalog mode (it only applies to
   // the DAG view -- catalog is a searchable table with no drop zone).
@@ -462,7 +462,6 @@ function App() {
   // drilling into an asset's Insights tab from the deployment-level
   // Insights page). Cleared whenever the overlay closes.
   const [detailInitialTab, setDetailInitialTab] = useState<AssetDetailTab | undefined>(undefined);
-  const [isDragging, setIsDragging] = useState(false);
   const [activeMainTab, setActiveMainTabState] = useState('assets');
   // Also broadcasts to the module-level activeTab store so page components
   // can tell whether they're the one currently visible (for usePageActions)
@@ -1094,40 +1093,6 @@ function App() {
       });
     }
   };
-
-  const handleDividerMouseDown = (e: React.MouseEvent) => {
-    e.preventDefault();
-    setIsDragging(true);
-  };
-
-  const handleMouseMove = (e: MouseEvent) => {
-    if (!isDragging) return;
-
-    const sidebar = document.querySelector('[data-sidebar]') as HTMLElement;
-    if (!sidebar) return;
-
-    const sidebarRect = sidebar.getBoundingClientRect();
-    const newHeight = ((e.clientY - sidebarRect.top) / sidebarRect.height) * 100;
-
-    // Clamp between 20% and 80%
-    const clampedHeight = Math.max(20, Math.min(80, newHeight));
-    setComponentsPanelHeight(clampedHeight);
-  };
-
-  const handleMouseUp = () => {
-    setIsDragging(false);
-  };
-
-  useEffect(() => {
-    if (isDragging) {
-      document.addEventListener('mousemove', handleMouseMove);
-      document.addEventListener('mouseup', handleMouseUp);
-      return () => {
-        document.removeEventListener('mousemove', handleMouseMove);
-        document.removeEventListener('mouseup', handleMouseUp);
-      };
-    }
-  }, [isDragging]);
 
   const handleSaveComponent = async (component: ComponentInstance) => {
     if (!currentProject) return;
@@ -2164,7 +2129,7 @@ function App() {
             {assetsViewMode === 'graph' && (
             <aside
               data-sidebar
-              className={`${componentsSidebarCollapsed ? 'w-9' : 'w-64'} transition-[width] duration-150 flex-shrink-0 bg-white border-r border-gray-200 flex flex-col overflow-hidden`}
+              className={`${componentsSidebarCollapsed ? 'w-9' : 'w-72'} transition-[width] duration-150 flex-shrink-0 bg-white border-r border-gray-200 flex flex-col overflow-hidden`}
             >
               {componentsSidebarCollapsed ? (
                 <button
@@ -2177,86 +2142,30 @@ function App() {
                 </button>
               ) : (
               <>
-              {/* Top section: on local = Project Components; on cloud = Drafts summary */}
-              {isCloudProject ? (
-                <div className="flex flex-col overflow-hidden border-b border-gray-200 flex-shrink-0">
-                  <div className="px-4 py-3 bg-gray-50 border-b border-gray-200 flex items-center justify-between">
-                    <h3 className="text-xs font-semibold text-gray-700 uppercase tracking-wider">
-                      Drafts
-                    </h3>
-                    <button
-                      onClick={() => setComponentsSidebarCollapsed(true)}
-                      className="text-gray-400 hover:text-gray-700 -mr-1 p-0.5 rounded hover:bg-gray-200 transition-colors"
-                      title="Collapse sidebar"
-                      aria-label="Collapse sidebar"
-                    >
-                      <PanelLeftClose className="w-3.5 h-3.5" />
-                    </button>
-                  </div>
-                  <div className="p-4">
-                    <button
-                      onClick={() => setDraftsPanelOpen(true)}
-                      className="w-full text-left text-xs text-gray-700 hover:text-gray-900 flex items-center justify-between px-2 py-1.5 rounded hover:bg-gray-100"
-                    >
-                      <span>Pending PR promotions</span>
-                      <span className="inline-flex items-center justify-center min-w-[20px] h-5 px-1.5 rounded-full bg-gray-800 text-white text-[10px] font-semibold">
-                        {allDrafts.length}
-                      </span>
-                    </button>
-                    <p className="mt-2 text-[10px] text-gray-500 leading-snug">
-                      Click a component below to add to your sandbox. Use <span className="font-medium">+ Add component</span> in the header to author against a customer code location instead.
-                    </p>
-                  </div>
-                </div>
-              ) : (
-                <>
-                  <div
-                    className="flex flex-col overflow-hidden border-b border-gray-200"
-                    style={{ height: `${componentsPanelHeight}%` }}
-                  >
-                    <div className="px-4 py-3 bg-gray-50 border-b border-gray-200 flex items-center justify-between">
-                      <h3 className="text-xs font-semibold text-gray-700 uppercase tracking-wider">
-                        {simpleMode ? 'Steps' : 'Project Components'}
-                      </h3>
-                      <button
-                        onClick={() => setComponentsSidebarCollapsed(true)}
-                        className="text-gray-400 hover:text-gray-700 -mr-1 p-0.5 rounded hover:bg-gray-200 transition-colors"
-                        title="Collapse sidebar"
-                        aria-label="Collapse sidebar"
-                      >
-                        <PanelLeftClose className="w-3.5 h-3.5" />
-                      </button>
-                    </div>
-                    <div className="flex-1 overflow-y-auto p-4">
-                      <ProjectComponentsList
-                        onEditComponent={setEditingComponent}
-                        onDeleteComponent={handleDeleteComponent}
-                        onOpenFile={handleOpenFile}
-                      />
-                    </div>
-                  </div>
-                  <div
-                    onMouseDown={handleDividerMouseDown}
-                    className="h-1 bg-gray-200 hover:bg-blue-400 cursor-ns-resize active:bg-blue-500 transition-colors"
-                    title="Drag to resize"
-                  />
-                </>
-              )}
-
-              {/* Component Palette Section — always visible on graph view */}
-              <div
-                className="flex flex-col overflow-hidden flex-1"
-                style={!isCloudProject ? { height: `${100 - componentsPanelHeight}%` } : undefined}
-              >
-                <div className="px-4 py-3 bg-gray-50 border-b border-gray-200">
-                  <h3 className="text-xs font-semibold text-gray-700 uppercase tracking-wider">
-                    {isCloudProject ? 'Add to Sandbox' : simpleMode ? 'Add a step' : 'Add Component'}
-                  </h3>
-                </div>
-                <div className="flex-1 overflow-y-auto">
-                  <ComponentPalette onComponentClick={handleAddComponentType} />
-                </div>
+              <div className="flex flex-shrink-0 items-center gap-1 border-b border-gray-200 bg-gray-50 px-2 py-1.5">
+                {([['add', 'Add'], ['steps', isCloudProject ? 'Waiting' : 'In this project']] as const).map(([id, title]) => (
+                  <button key={id} type="button" aria-pressed={sideTab === id} onClick={() => (id === 'steps' && isCloudProject ? setDraftsPanelOpen(true) : setSideTab(id))}
+                    className={`rounded-md px-2.5 py-1.5 text-xs font-medium ${sideTab === id ? 'bg-white text-gray-900 shadow-sm ring-1 ring-gray-200' : 'text-gray-600 hover:text-gray-900'}`}>
+                    {title}{id === 'steps' && isCloudProject && allDrafts.length > 0 && <span className="ml-1.5 rounded-full bg-gray-800 px-1.5 text-[11px] text-white">{allDrafts.length}</span>}
+                  </button>
+                ))}
+                <button
+                  onClick={() => setComponentsSidebarCollapsed(true)}
+                  className="ml-auto rounded p-1 text-gray-400 hover:bg-gray-200 hover:text-gray-700"
+                  title="Hide this panel"
+                  aria-label="Hide this panel"
+                >
+                  <PanelLeftClose className="w-3.5 h-3.5" />
+                </button>
               </div>
+              {sideTab === 'add' || isCloudProject ? (
+                <div className="min-h-0 flex-1"><ComponentPalette onComponentClick={handleAddComponentType} /></div>
+              ) : (
+                <div className="min-h-0 flex-1 overflow-y-auto p-3">
+                  <p className="mb-2 text-xs text-gray-500">Click a step on the map to change it. This list also has what the map doesn't show.</p>
+                  <ProjectComponentsList onEditComponent={setEditingComponent} onDeleteComponent={handleDeleteComponent} onOpenFile={handleOpenFile} />
+                </div>
+              )}
               </>
               )}
             </aside>
@@ -2270,6 +2179,7 @@ function App() {
                 onViewModeChange={setAssetsViewMode}
                 onOpenAssetDetail={setDetailNodeId}
                 onDropComponent={handleAddComponentType}
+                onEditComponent={setEditingComponent}
                 ribbonHost={assetsRibbonHost}
                 onPrimitiveClick={async (category, name, assetKey) => {
                   // For asset checks — many are dbt-derived and don't live in

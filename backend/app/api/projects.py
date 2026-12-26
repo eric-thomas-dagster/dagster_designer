@@ -1658,6 +1658,8 @@ async def _hydrate_cloud_graph(project: Project, force: bool = False) -> None:
                     "source": None,
                     "is_partitioned": defn.get("isPartitioned", False),
                     "partition_config": defn.get("partitionDefinition"),
+                    # What it signs in with or calls. Shown under its box; "io_manager" is on nearly every asset and says nothing.
+                    "resources": sorted({r["resourceKey"] for r in defn.get("requiredResources") or []} - {"io_manager"}),
                     # Code location + repository the asset lives in.
                     # Powers the header code-location picker's filter
                     # so users can narrow the graph to just one location.

@@ -498,7 +498,8 @@ export const useProjectStore = create<ProjectStore>((set, get) => ({
         // this one spot is the only place ALL graph writes funnel through,
         // and that's a better trade than wiring per-keystroke validation
         // into every individual field's onChange handler.
-        if (graphBeforeBurst) {
+        // A Dagster+ project has no code on this computer to check.
+        if (graphBeforeBurst && !(latest as any).is_dagster_plus) {
           const { validateProjectOrRollback } = await import('@/lib/validateProjectOrRollback');
           const result = await validateProjectOrRollback(latest.id, async () => {
             await projectsApi.update(latest.id, { graph: graphBeforeBurst });

@@ -262,6 +262,7 @@ query DagsterPlusAssets {
     isExecutable
     isMaterializable
     isObservable
+    requiredResources { resourceKey }
     jobNames
     hasAssetChecks
     # The legacy `freshnessPolicy` field is unpopulated on every asset in

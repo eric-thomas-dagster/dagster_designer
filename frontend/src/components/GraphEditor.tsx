@@ -37,8 +37,9 @@ import 'reactflow/dist/style.css';
 import { ComponentNode } from './nodes/ComponentNode';
 import { AssetNode, type AssetLens, ASSET_LENS_OPTIONS } from './nodes/AssetNode';
 import { DraftNode } from './DraftNode';
-import { MapUseLine, MapUseList } from './MapUses';
-import { mapUses, usesForLayout } from '@/lib/mapUses';
+import type { ComponentInstance } from '@/types';
+import { MapUseLine, MapUseList, MapUseMenu, showPicker, type PickedUse } from './MapUses';
+import { definedBy, mapUses, usesForLayout } from '@/lib/mapUses';
 import { useDrafts } from '@/hooks/useDrafts';
 import { usePreviews } from '@/hooks/usePreviews';
 import { Launchpad } from './Launchpad';
@@ -509,6 +510,8 @@ interface GraphEditorProps {
   ribbonHost?: HTMLElement | null;
   /** A palette entry was dropped on the canvas: open its setup, same as clicking it in the palette. */
   onDropComponent?: (componentType: string) => void;
+  /** Open the settings of something a step uses, or of the step. */
+  onEditComponent?: (component: ComponentInstance) => void;
 }
 
 // O(1) node lookup for edge routing. A WeakMap keyed by the node array builds the index once per array;
@@ -523,7 +526,7 @@ function nodeById<T extends { id: string }>(nodes: T[], id: string): T | undefin
   return idx.get(id);
 }
 
-function GraphEditorInner({ onNodeSelect, onPrimitiveClick, onAddDataSource, onViewModeChange, onOpenAssetDetail, onDropComponent, ribbonHost }: GraphEditorProps) {
+function GraphEditorInner({ onNodeSelect, onPrimitiveClick, onAddDataSource, onViewModeChange, onOpenAssetDetail, onDropComponent, onEditComponent, ribbonHost }: GraphEditorProps) {
   const { advanced: advancedView } = useSimpleMode();
   const [addDataOpen, setAddDataOpen] = useState(false);
   const [addDataQuery, setAddDataQuery] = useState<string | undefined>(undefined);
@@ -787,11 +790,11 @@ function GraphEditorInner({ onNodeSelect, onPrimitiveClick, onAddDataSource, onV
   const [showConnections, setShowConnections] = useState(() => localStorage.getItem('designer:map-connections') === '1');
   const showConnectionsRef = useRef(showConnections);
   showConnectionsRef.current = showConnections;
-  // The lists `mapUses` draws aren't in `nodes`, so their measured sizes are kept here: without one, a box stays hidden.
-  const [listSizes, setListSizes] = useState<Record<string, { width: number; height: number }>>({});
+  // Tags, group cards and drafts aren't in `nodes`, so their measured sizes are kept here: without one, a box stays hidden.
+  const [drawnSizes, setDrawnSizes] = useState<Record<string, { width: number; height: number }>>({});
   const onNodesChange = useCallback((changes: any[]) => {
-    const measured = changes.filter((c) => c.type === 'dimensions' && c.dimensions && typeof c.id === 'string' && c.id.startsWith('uses:'));
-    if (measured.length) setListSizes((sizes) => ({ ...sizes, ...Object.fromEntries(measured.map((c) => [c.id, c.dimensions])) }));
+    const measured = changes.filter((c) => c.type === 'dimensions' && c.dimensions && typeof c.id === 'string' && /^(uses:|__group__::|draft:)/.test(c.id));
+    if (measured.length) setDrawnSizes((sizes) => ({ ...sizes, ...Object.fromEntries(measured.map((c) => [c.id, c.dimensions])) }));
     const real = changes.filter((c) => !(typeof c.id === 'string' && c.id.startsWith('__group__::')));
     // A `type: 'position'` change with `dragging: false` is ReactFlow's own
     // signal that a user drag gesture just ended on this node (position
@@ -1665,7 +1668,7 @@ function GraphEditorInner({ onNodeSelect, onPrimitiveClick, onAddDataSource, onV
     if (currentNodes.length === 0) return;
     const { edges: canUse, room } = usesForLayout(
       useProjectStore.getState().currentProject?.components ?? [],
-      currentNodes.map((n) => ({ id: n.id, assetKey: String(n.data?.asset_key || n.id), componentId: n.data?.component_id, width: n.width ?? undefined })),
+      currentNodes.map((n) => ({ id: n.id, assetKey: String(n.data?.asset_key || n.id), componentId: n.data?.component_id, resources: n.data?.resources, width: n.width ?? undefined })),
       showConnectionsRef.current,
     );
     const pos = layoutLeftToRight(
@@ -2775,6 +2778,8 @@ function GraphEditorInner({ onNodeSelect, onPrimitiveClick, onAddDataSource, onV
       if (!bucket) intraEdgesByGroup.set(g, (bucket = []));
       bucket.push(e);
     }
+    // Room for the tags under a step (see `mapUses`).
+    const withTags = new Set(showConnections ? nodes.filter((n) => n.data?.resources?.length).map((n) => n.id) : []);
     for (const [g, info] of Object.entries(groupInfo)) {
       if (!isGroupExpanded(g)) {
         blocks[g] = { width: GROUP_CARD_WIDTH, height: GROUP_CARD_FALLBACK_HEIGHT, localPos: new Map() };
@@ -2817,7 +2822,7 @@ function GraphEditorInner({ onNodeSelect, onPrimitiveClick, onAddDataSource, onV
         let y = 0;
         for (const id of ids) {
           localPos.set(id, { x: lyr * X_STEP, y });
-          y += heightForAsset(id) + V_GAP;
+          y += heightForAsset(id) + V_GAP + (withTags.has(id) ? 28 : 0);
         }
         blockHeight = Math.max(blockHeight, y - V_GAP);
       }
@@ -2864,7 +2869,12 @@ function GraphEditorInner({ onNodeSelect, onPrimitiveClick, onAddDataSource, onV
     };
     for (const g of groupNames) computeGroupLayer(g);
     const groupsByLayer: Record<number, string[]> = {};
-    for (const g of groupNames) (groupsByLayer[groupLayer[g]] ||= []).push(g);
+    // Groups that share no data with another have no place in the left-to-right order. A few can stay in the first
+    // column; more go in rows under the rest, or they'd be one long ribbon.
+    const linked = new Set(groupNames.flatMap((g) => (groupPreds[g].size ? [g, ...groupPreds[g]] : [])));
+    const alone = groupNames.filter((g) => !linked.has(g)).sort();
+    const inRows = new Set(alone.length > 4 ? alone : []);
+    for (const g of groupNames) if (!inRows.has(g)) (groupsByLayer[groupLayer[g]] ||= []).push(g);
     for (const L of Object.keys(groupsByLayer)) groupsByLayer[+L].sort();
     const sortedLayerKeys = Object.keys(groupsByLayer).map(Number).sort((a, b) => a - b);
     // Column X = cumulative max block width of preceding columns + gap,
@@ -2881,13 +2891,25 @@ function GraphEditorInner({ onNodeSelect, onPrimitiveClick, onAddDataSource, onV
     }
     const groupOrigin: Record<string, { x: number; y: number }> = {};
     let cumX = 0;
+    let bottom = 0;
     for (const colGroups of columns) {
       let y = 0;
       for (const g of colGroups) {
         groupOrigin[g] = { x: cumX, y };
         y += blocks[g].height + GROUP_V_GAP;
       }
+      bottom = Math.max(bottom, y);
       cumX += Math.max(...colGroups.map((g) => blocks[g].width)) + GROUP_H_GAP;
+    }
+    const perRow = Math.max(4, Math.ceil(Math.sqrt(inRows.size)));
+    const rowWidth = Math.max(cumX, perRow * (GROUP_CARD_WIDTH + GROUP_H_GAP));
+    let rowX = 0;
+    let rowHeight = 0;
+    for (const g of inRows) {
+      if (rowX > 0 && rowX + blocks[g].width > rowWidth) { bottom += rowHeight + GROUP_V_GAP; rowX = 0; rowHeight = 0; }
+      groupOrigin[g] = { x: rowX, y: bottom };
+      rowX += blocks[g].width + GROUP_H_GAP;
+      rowHeight = Math.max(rowHeight, blocks[g].height);
     }
     // Step 3: absolute positions = block origin + local offset.
     const posById: Record<string, { x: number; y: number }> = {};
@@ -2979,7 +3001,7 @@ function GraphEditorInner({ onNodeSelect, onPrimitiveClick, onAddDataSource, onV
     });
 
     return { nodes: outNodes, edges: outEdges };
-  }, [collapseToGroups, expandedGroups, perAssetDisplay, edges, handleExpandGroup, handleCollapseGroup, lazyInfo]);
+  }, [collapseToGroups, expandedGroups, perAssetDisplay, edges, handleExpandGroup, handleCollapseGroup, lazyInfo, showConnections]);
 
   const baseDisplayNodes = groupedView ? groupedView.nodes : perAssetDisplay;
   const displayEdges = groupedView ? groupedView.edges : edges;
@@ -3069,9 +3091,12 @@ function GraphEditorInner({ onNodeSelect, onPrimitiveClick, onAddDataSource, onV
 
   // What steps use besides data (an agent's tools, any step's connections), drawn over the map. Kept out of `nodes` and `edges`: those are saved, and hold real dependencies.
   const [hoveredUse, setHoveredUse] = useState<string | null>(null);
+  const [pickedUse, setPickedUse] = useState<PickedUse | null>(null);
+  const closeUse = useCallback(() => setPickedUse(null), []);
+  const editUse = (component?: ComponentInstance) => { if (component) onEditComponent?.(component); };
   const used = React.useMemo(() => {
     const boxes = baseDisplayNodes.filter((n) => !n.data?.isGroup).map((n) => ({
-      id: n.id, assetKey: String(n.data?.asset_key || n.id), componentId: n.data?.component_id, x: n.position.x, y: n.position.y, width: n.width ?? 240, height: n.height ?? 160,
+      id: n.id, assetKey: String(n.data?.asset_key || n.id), componentId: n.data?.component_id, resources: n.data?.resources, x: n.position.x, y: n.position.y, width: n.width ?? 240, height: n.height ?? 160,
     }));
     return mapUses(currentProject?.components ?? [], boxes, showConnections);
   }, [baseDisplayNodes, currentProject?.components, showConnections]);
@@ -3081,8 +3106,9 @@ function GraphEditorInner({ onNodeSelect, onPrimitiveClick, onAddDataSource, onV
   ]), [hoverLineage, used, hoveredNodeId]);
 
   const styledDisplayNodes = React.useMemo(() => {
-    if (!bright) return displayNodes;
-    return displayNodes.map((n) => ({
+    const sized = displayNodes.map((n) => (n.width || !drawnSizes[n.id] ? n : { ...n, ...drawnSizes[n.id] }));
+    if (!bright) return sized;
+    return sized.map((n) => ({
       ...n,
       style: {
         ...n.style,
@@ -3090,7 +3116,7 @@ function GraphEditorInner({ onNodeSelect, onPrimitiveClick, onAddDataSource, onV
         transition: 'opacity 150ms ease',
       },
     }));
-  }, [displayNodes, bright]);
+  }, [displayNodes, bright, drawnSizes]);
 
   const styledDisplayEdges = React.useMemo(() => {
     if (!hoverLineage) return displayEdges;
@@ -3127,11 +3153,11 @@ function GraphEditorInner({ onNodeSelect, onPrimitiveClick, onAddDataSource, onV
         style: !hoveredNodeId ? {} : hoveredNodeId === line.from || hoveredNodeId === line.to ? { strokeWidth: 3 } : { opacity: 0.15 },
       })),
       nodes: lists.map((list): Node => ({
-        id: list.id, type: 'mapUse', position: { x: list.x, y: list.y }, data: { ...list, pointed, onPoint: setHoveredUse }, ...listSizes[list.id], ...still,
+        id: list.id, type: 'mapUse', position: { x: list.x, y: list.y }, data: { ...list, pointed, onPoint: setHoveredUse, onPick: onEditComponent && !readOnlyMode ? setPickedUse : undefined }, ...drawnSizes[list.id], ...still,
         style: { opacity: !bright || bright.has(list.on) ? 1 : 0.25 },
       })),
     };
-  }, [used, bright, hoveredUse, hoveredNodeId, baseDisplayNodes, listSizes]);
+  }, [used, bright, hoveredUse, hoveredNodeId, baseDisplayNodes, drawnSizes, onEditComponent, readOnlyMode]);
 
   return (
     <div ref={canvasRef} className="w-full h-full flex flex-col">
@@ -3749,7 +3775,7 @@ function GraphEditorInner({ onNodeSelect, onPrimitiveClick, onAddDataSource, onV
           <Panel position="top-left" className="flex items-center gap-3 rounded-md border border-gray-200 bg-white/90 px-2 py-1 text-xs text-gray-600">
             {uses.hasTools && <span className="flex items-center gap-1.5"><svg width="24" height="4" aria-hidden><line x1="2" y1="2" x2="22" y2="2" stroke="#7c3aed" strokeWidth="2.5" strokeDasharray="1 6" strokeLinecap="round" /></svg><Wrench className="h-3.5 w-3.5 text-violet-700" aria-hidden /> An agent can use it</span>}
             {uses.hasConnections && (
-              <label className="flex cursor-pointer items-center gap-1.5" title="Which saved accounts and databases (resources) each step uses">
+              <label className="flex cursor-pointer items-center gap-1.5" title="The saved logins (resources) each step uses. A step without one reads a file in the project, or the steps before it.">
                 <input type="checkbox" checked={showConnections} onChange={(e) => { setShowConnections(e.target.checked); localStorage.setItem('designer:map-connections', e.target.checked ? '1' : '0'); }} />
                 <Plug className="h-3.5 w-3.5 text-teal-700" aria-hidden /> Show connections
               </label>
@@ -3764,6 +3790,14 @@ function GraphEditorInner({ onNodeSelect, onPrimitiveClick, onAddDataSource, onV
           Suppressed for Dagster+ cloud projects -- they're read-only, so
           the AI bar's "generate / edit / create" prompts have no effect. */}
       {!(currentProject as any).is_dagster_plus && <DagsterAIBar />}
+      {pickedUse && currentProject && (
+        <MapUseMenu picked={pickedUse} onClose={closeUse} canEdit={(name) => !!definedBy(currentProject.components, name)}
+          onEdit={(name) => editUse(definedBy(currentProject.components, name))}
+          onChoose={() => {
+            editUse(currentProject.components.find((c) => c.id === baseDisplayNodes.find((n) => n.id === pickedUse.on)?.data?.component_id));
+            if (pickedUse.use.kind === 'connection') showPicker(pickedUse.use.names);
+          }} />
+      )}
       </div>
       )}
 

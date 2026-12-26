@@ -135,6 +135,7 @@ async def result(project: Any, asset: str, rows: int) -> dict[str, Any]:
 
 async def suggest(project: Any, code_location: str, add: list[dict[str, Any]], update: list[dict[str, Any]], remove: list[str], why: str,
                   pull_request: int | None) -> dict[str, Any]:
+    update = [{**u, "step": u.get("step") or u.get("name")} if isinstance(u, dict) else u for u in update]  # "name", as for a new step.
     from .mcp_tools import _class, _component, _is_shared, connection_problems, setting_problems
     if not (add or update or remove):
         raise ToolError("Give at least one step to add, update or remove.")
