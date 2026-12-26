@@ -8,13 +8,15 @@ import 'reactflow/dist/style.css';
 import { AlertCircle, Database, LayoutGrid, Loader2, LogIn, MessageSquare, Play, Plus, Repeat, Trash2, Undo2, Wrench, X, Zap } from 'lucide-react';
 import { useProjectStore } from '@/hooks/useProject';
 import { addSpecialist, canUseTools, giveSpecialist, giveTool, insertStep, isSaved, joinSteps, partSteps, saveResult, takeTool, toolsOn, topToBottom, drawnLast, type StepTool } from '@/lib/agentCanvas';
-import { branchesOf, branchName, flowProblem, INPUT, linesOf, readable, readsFrom, removeFlowStep, settleBranches, stepAdvice, loopOf, STEP_GROUPS, STEP_KINDS, stepLabel, stepsOf, type Step } from '@/lib/agentFlow';
-import { lookupsIn, prefixOf, RUNS, type Lookup } from '@/lib/agentLookups';
+import { branchesOf, branchName, flowProblem, INPUT, linesOf, readable, readsFrom, removeFlowStep, settleBranches, stepAdvice, loopOf, STEP_KINDS, stepLabel, stepsOf, type Step } from '@/lib/agentFlow';
+import { lookupsIn, prefixOf, RUNS } from '@/lib/agentLookups';
 import { EVENTS, eventOf, fromTeams } from '@/lib/agentTriggers';
 import { fromSlack, readsSlack, replyWith, settleReply, slackProblem, withoutReply } from '@/lib/agentSlack';
 import { layoutLeftToRight, nearestClearSpot } from '@/lib/graphLayout';
+import { pieceName, type Piece } from '@/lib/agentPalette';
 import { TAG, tagWidth } from '@/lib/mapUses';
 import { FlowInput, FlowModel, StepFields } from './AgentFlowEditor';
+import { AgentPalette } from './AgentPalette';
 import { AgentTryPanel, TryMark } from './AgentTry';
 import type { Trying } from '@/lib/agentTry';
 import type { AgentTry } from '@/services/api';
@@ -49,9 +51,6 @@ const INPUT_WORDS: Record<string, (s: Settings) => string> = {
 /** The box where the answer goes to Slack. Not a step: no step can be called this. */
 const REPLY = 'slack:reply';
 
-/** Something from the list on the left. */
-type Piece = { kind: 'step'; op: string } | { kind: 'event'; event: string; name: string } | { kind: 'slack'; way: 'in' | 'out'; name: string } | { kind: 'lookup'; lookup: Lookup } | { kind: 'tool'; name: string };
-const pieceName = (p: Piece) => (p.kind === 'step' ? STEP_KINDS[p.op].label : p.kind === 'lookup' ? p.lookup.assetName : p.name);
 /** Where it would go: onto a step, between two, or in the open, reading the nearest step to its left. */
 type Target = { step: string; branch?: string } | { from: string; to: string; branch?: string } | { near: string; at: Spot };
 
@@ -254,8 +253,8 @@ function Canvas({ attributes, onChange, onClose, action, trying }: { trying: Try
   };
   const button = (piece: Piece) => ({
     disabled: !!busy, onPointerDown: (e: PointerEvent) => startDrag(e, piece),
-    // The click that ends a drag isn't one.
-    onClick: () => { if (moved.current) moved.current = false; else add(piece, pickedTarget()); },
+    // The click that ends a drag isn't one. A key press (no detail) always is.
+    onClick: (e: { detail: number }) => { const dragged = moved.current && e.detail > 0; moved.current = false; if (!dragged) add(piece, pickedTarget()); },
   });
 
   // ── Taking away ──
@@ -336,41 +335,13 @@ function Canvas({ attributes, onChange, onClose, action, trying }: { trying: Try
         {action}
       </header>
       <div className={`flex min-h-0 flex-1 ${drag ? 'cursor-grabbing select-none' : ''}`}>
-        <aside aria-label="What you can add" className="w-60 flex-shrink-0 overflow-y-auto border-r border-gray-200 p-3">
-          <p className="mb-3 text-xs text-gray-500">Drag one onto the canvas. Or click it, to add it after the step or line you picked.</p>
-          <h3 className={LIST}>Steps</h3>
-          <div className="mb-4 space-y-1.5">
-            {STEP_GROUPS.map((g) => (
-              <div key={g.title} role="group" aria-label={g.title} className="space-y-1.5 pb-1.5">
-                <h4 className="text-[11px] text-gray-500">{g.title}</h4>
-                {g.ops.map((op) => <button key={op} type="button" title={STEP_KINDS[op].help} {...button({ kind: 'step', op })} className={PIECE}>{STEP_KINDS[op].label}</button>)}
-              </div>
-            ))}
-          </div>
-          <h3 className={LIST}>What starts it</h3>
-          <div className="mb-4 space-y-1.5">
-            {([...(fromSlack(attributes) ? [] : [{ kind: 'slack', way: 'in', name: 'A Slack message' }]), ...Object.entries(EVENTS).filter(([id]) => attributes.source?.event !== id).map(([event, k]) => ({ kind: 'event', event, name: k.label }))] as (Piece & { name: string })[]).map((piece) => (
-              <button key={piece.name} type="button" {...button(piece)} className={`${PIECE} flex items-center gap-1.5 !border-emerald-300 bg-emerald-50 text-emerald-900`}><Zap className="h-3.5 w-3.5 flex-shrink-0" aria-hidden />{piece.name}</button>
-            ))}
-          </div>
-          <h3 className={LIST}>Where the answer goes</h3>
-          <div className="mb-4 space-y-1.5">
-            {([...(posted !== undefined || fromTeams(attributes) ? [] : [{ kind: 'slack', way: 'out', name: fromSlack(attributes) ? 'Reply in Slack' : 'Post the answer in Slack' }])] as (Piece & { kind: 'slack' })[]).map((piece) => (
-              <button key={piece.way} type="button" {...button(piece)} className={`${PIECE} flex items-center gap-1.5 !border-emerald-300 bg-emerald-50 text-emerald-900`}><MessageSquare className="h-3.5 w-3.5 flex-shrink-0" aria-hidden />{piece.name}</button>
-            ))}
-            {fromSlack(attributes) && posted !== undefined && <p className="text-xs text-gray-500">It answers in Slack.</p>}
-            {fromTeams(attributes) && <p className="text-xs text-gray-500">It answers in Teams, under the message.</p>}
-          </div>
-          <h3 className={LIST}>Things a step can use</h3>
-          <div className="space-y-1.5">
-            {[...lookups.map((lookup): Piece => ({ kind: 'lookup', lookup })), ...(registered?.servers ?? []).filter((s) => !readsSlack(components, s.name)).map((s): Piece => ({ kind: 'tool', name: s.name }))].map((piece) => (
-              <button key={`${piece.kind}:${pieceName(piece)}`} type="button" title="Drop it onto a step. In the open, it becomes a step of its own." {...button(piece)} className={`${PIECE} flex items-center gap-1.5 !border-violet-300 bg-violet-50 text-violet-900`}>
-                {busy === pieceName(piece) ? <Loader2 className="h-3.5 w-3.5 flex-shrink-0 animate-spin" /> : <Wrench className="h-3.5 w-3.5 flex-shrink-0" aria-hidden />}<span className="truncate">{pieceName(piece)}</span>
-              </button>
-            ))}
-          </div>
-          {registered && <button type="button" onClick={() => setAdding(true)} className="mt-2 inline-flex items-center gap-1 text-xs text-primary hover:underline"><Plus className="h-3 w-3" /> Add other tools</button>}
-        </aside>
+        <AgentPalette
+          starts={[...(fromSlack(attributes) ? [] : [{ kind: 'slack' as const, way: 'in' as const, name: 'A Slack message' }]), ...Object.entries(EVENTS).filter(([id]) => attributes.source?.event !== id).map(([event, k]) => ({ kind: 'event' as const, event, name: k.label }))]}
+          ends={posted !== undefined || fromTeams(attributes) ? [] : [{ kind: 'slack', way: 'out', name: fromSlack(attributes) ? 'Reply in Slack' : 'Post the answer in Slack' }]}
+          answers={fromTeams(attributes) ? 'It answers in Teams, under the message.' : 'It answers in Slack.'}
+          tools={[...lookups.map((lookup): Piece => ({ kind: 'lookup', lookup })), ...(registered?.servers ?? []).filter((s) => !readsSlack(components, s.name)).map((s): Piece => ({ kind: 'tool', name: s.name }))]}
+          busy={busy} button={button} onAddTools={registered ? () => setAdding(true) : undefined}
+        />
 
         <div data-agent-canvas className="relative min-w-0 flex-1 bg-gray-50">
           <ReactFlow
@@ -437,8 +408,6 @@ function Canvas({ attributes, onChange, onClose, action, trying }: { trying: Try
 }
 
 const HEAD = 'inline-flex flex-shrink-0 items-center gap-1.5 rounded-md border border-gray-300 bg-white px-2.5 py-1.5 text-xs text-gray-700 hover:bg-gray-50 disabled:opacity-40';
-const LIST = 'mb-1.5 text-xs font-semibold text-gray-700';
-const PIECE = 'block w-full cursor-grab touch-none rounded-md border border-gray-300 bg-white px-2.5 py-1.5 text-left text-xs text-gray-900 hover:border-violet-400 disabled:cursor-default disabled:opacity-60';
 const DOT: CSSProperties = { top: H / 2, width: 12, height: 12, background: '#fff', border: `2px solid ${VIOLET}` };
 const ring = (picked: boolean, lit: 'yes' | 'no' | false) => (lit === 'no' ? 'border-red-400 ring-2 ring-red-300' : lit ? 'border-violet-500 ring-2 ring-violet-400' : picked ? 'border-violet-500 ring-1 ring-violet-500' : 'border-gray-300');
 
