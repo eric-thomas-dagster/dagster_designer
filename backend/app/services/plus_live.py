@@ -137,7 +137,8 @@ async def result(project: Any, asset: str, rows: int) -> dict[str, Any]:
 async def suggest(project: Any, code_location: str, add: list[dict[str, Any]], update: list[dict[str, Any]], remove: list[str], why: str,
                   pull_request: int | None) -> dict[str, Any]:
     update = [{**u, "step": u.get("step") or u.get("name")} if isinstance(u, dict) else u for u in update]  # "name", as for a new step.
-    from .mcp_tools import _class, _component, _is_shared, connection_problems, setting_problems
+    from .agent_tools import SELF
+    from .mcp_tools import _TOOL_SERVER, _class, _component, _is_shared, connection_problems, setting_problems
     if not (add or update or remove):
         raise ToolError("Give at least one step to add, update or remove.")
     try:
@@ -151,7 +152,10 @@ async def suggest(project: Any, code_location: str, add: list[dict[str, Any]], u
             problems, new, checks = [], {}, []
             shared = {}
             for name, s in steps.items():
-                key = ((s["doc"] or {}).get("attributes") or {}).get("resource_key") if s["doc"] else None
+                a = (s["doc"] or {}).get("attributes") or {}
+                key = a.get("resource_key")
+                if a.get(SELF):
+                    shared[str(a[SELF])] = _TOOL_SERVER
                 if key and re.search(r"(Resource|Server|Gateway|Tools)Component$", _class(s["doc"].get("type"))):
                     shared[str(key)] = _class(s["doc"].get("type"))
             for i, step in enumerate(add, 1):
@@ -171,6 +175,8 @@ async def suggest(project: Any, code_location: str, add: list[dict[str, Any]], u
                 if "asset_name" in (schema.get("attributes") or {}) and not settings.get("asset_name"):
                     settings = {"asset_name": name, **settings}
                 own = _is_shared(entry)
+                if settings.get(SELF):
+                    shared.setdefault(str(settings[SELF]), _TOOL_SERVER)
                 if own and settings.get("resource_key"):
                     shared.setdefault(str(settings["resource_key"]), _class(entry.get("component_type")))
                 new[name] = (step["component_id"], settings)

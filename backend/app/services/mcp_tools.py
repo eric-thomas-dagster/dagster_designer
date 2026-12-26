@@ -19,7 +19,7 @@ from datetime import datetime
 from pathlib import Path
 from typing import Any, Awaitable, Iterable
 
-from . import automations, connections, disk_sync, plus_live, project_history, project_watcher, sample_data, test_run
+from . import agent_tools, automations, connections, disk_sync, plus_live, project_history, project_watcher, sample_data, test_run
 from .local_time import time_zone
 from .mcp_protocol import McpServer, Tool, ToolError
 from .project_service import project_service
@@ -533,6 +533,8 @@ async def _connections_here(project) -> dict[str, str]:
     out = {}
     for c in project.components:
         kind = _class(c.component_type)
+        if (c.attributes or {}).get(agent_tools.SELF):
+            out[str(c.attributes[agent_tools.SELF])] = _TOOL_SERVER
         if kind not in shared and not connections.is_connection(c):
             continue
         key = (c.attributes or {}).get("resource_key")
@@ -541,6 +543,9 @@ async def _connections_here(project) -> dict[str, str]:
             key = ((schema.get("attributes") or {}).get("resource_key") or {}).get("default")
         out[str(key or connections.key_of(c))] = kind
     return out
+
+
+_TOOL_SERVER = "MCPServerResourceComponent"  # what a step that names itself under agent_tools.SELF can be used as
 
 
 def _services_here(project) -> dict[str, str]:
@@ -553,7 +558,7 @@ def connection_problems(schema: dict[str, Any], settings: dict[str, Any], here: 
     """What is wrong with the connections a step names: the wrong kind for certain, and ones we can't find (someone's own code may make them)."""
     wrong, unknown = [], []
     for name, value in settings.items():
-        if not name.endswith("resource_key") or (is_connection and name == "resource_key") or not isinstance(value, str) or not value or "{{" in value:
+        if not name.endswith("resource_key") or (is_connection and name == "resource_key") or name == agent_tools.SELF or not isinstance(value, str) or not value or "{{" in value:
             continue
         wanted = _wanted((schema.get("attributes") or {}).get(name))
         if value not in here:
@@ -620,6 +625,8 @@ async def add_steps(project: str, steps: list[dict[str, Any]]) -> Any:
             settings = {"asset_name": name, **settings}
         problems += [f"step {i} ({name}): {p}" for p in setting_problems(step["component_id"], schema, settings)]
         shared = _is_shared(entry)
+        if settings.get(agent_tools.SELF):
+            here.setdefault(str(settings[agent_tools.SELF]), _TOOL_SERVER)
         if shared:
             key = str(settings.get("resource_key") or ((schema.get("attributes") or {}).get("resource_key") or {}).get("default") or name)
             if key in here:
@@ -1210,6 +1217,16 @@ async def get_example(example: str) -> Any:
 
 # --- Connections ----------------------------------------------------------------------------------------------------------
 
+async def _tool_servers(project) -> list[dict[str, Any]]:
+    """What the project's agents can look things up with or act through, and what each can do."""
+    types, folder = await agent_tools.server_types(), project_service._get_project_dir(project)
+    servers = [c for c in project.components if agent_tools.is_server(c, types)]
+    python = project_service._get_project_python_path(project) if servers else None
+    said = await asyncio.gather(*(asyncio.wait_for(agent_tools.tools_of(project, c, python, folder), 40) for c in servers), return_exceptions=True)
+    return [{"name": agent_tools.key_of(c), "step": c.id, **({"can": {t["name"]: (t.get("description") or "")[:160] for t in s["tools"][:30]}}
+             if isinstance(s, dict) and s.get("tools") else {"note": "It didn't say what it can do. Its key may be missing."})} for c, s in zip(servers, said)]
+
+
 async def list_connections(project: str) -> Any:
     from ..api import connections as api
     from .warehouse_recipe_service import read_env_file
@@ -1218,9 +1235,13 @@ async def list_connections(project: str) -> Any:
         "connection": row["connection"], "step": row["step"], "component_id": row["catalog_id"], "used_by": row["used_by"],
         "still_to_fill_in": [k["name"] for k in row["keys"] if not k["filled_in"]], "can_test": row["can_test"],
     }.items() if v not in (None, [])} for row in await api._describe(target)]
-    elsewhere = (await api.in_other_projects(target.id))["connections"]
+    elsewhere, servers = await asyncio.gather(api.in_other_projects(target.id), _tool_servers(target))
+    elsewhere = elsewhere["connections"]
     out = {
         "connections": found,
+        "tools_for_agents": servers,
+        "how_agents_use_tools": "In an agentic_pipeline, a look-up step (op tool_use_loop) and each specialist list them as mcp_servers: "
+                                "[{\"server_resource_key\": \"<name>\"}]. An agent that states facts should look them up." if servers else None,
         "in_other_projects": [{"connection": c["connection"], "service": c["service"], "from_project": c["project"]} for c in elsewhere][:40],
         "saved_keys": sorted({*read_env_file(project_service._get_project_dir(target)), *(s["name"] for s in _secrets(target) if s["filled_in"])}),
         "keys_still_empty": [s["name"] for s in _secrets(target) if not s["filled_in"]],
@@ -1512,7 +1533,7 @@ TOOLS = [
     Tool("preview_data", "Preview data", "The columns, row count and first rows of an asset. For one that is live on Dagster+: what its last run there left, such as an agent step's answer and why.", preview_data,
          {"project": _PROJECT, "asset": {"type": "string", "description": "The asset's name"},
           "rows": {"type": "integer", "description": "How many rows to show (default 10, at most 100)"}}, ("project", "asset"), read_only=True),
-    Tool("list_connections", "List connections", "The accounts and databases this project is connected to, which steps use each, which keys are "
+    Tool("list_connections", "List connections", "The accounts and databases this project is connected to, the tools its agents can use and what each can do, which steps use each, which keys are "
          "saved or still empty (names only), and connections in the user's other projects. Look here before adding another.", list_connections, {"project": _PROJECT}, ("project",), read_only=True),
     Tool("test_connection", "Test a connection", "Sign in with a connection and see whether it works. Only for those list_connections marks "
          "can_test.", test_connection,
