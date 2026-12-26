@@ -52,7 +52,7 @@ export function AgentPalette({ starts, ends, tools, answers, busy, button, onAdd
   const addTools = onAddTools && <button type="button" onClick={onAddTools} className="mt-1 inline-flex items-center gap-1 px-2 text-xs text-primary hover:underline"><Plus className="h-3 w-3" /> Add other tools</button>;
 
   return (
-    <aside aria-label="What you can add" className="flex w-60 flex-shrink-0 flex-col border-r border-gray-200">
+    <aside aria-label="What you can add" className="flex w-60 flex-shrink-0 select-none flex-col border-r border-gray-200">
       <div className="px-2 pt-2">
         <label className="relative block">
           <Search aria-hidden className="absolute left-2 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-gray-400" />
