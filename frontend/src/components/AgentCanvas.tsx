@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState, type CSSProperties, type PointerEvent, type ReactNode } from 'react';
+import { useEffect, useLayoutEffect, useMemo, useRef, useState, type CSSProperties, type PointerEvent, type ReactNode } from 'react';
 import { createPortal } from 'react-dom';
 import {
   Background, BaseEdge, Controls, EdgeLabelRenderer, getBezierPath, Handle, Position, ReactFlow, ReactFlowProvider, useReactFlow, useUpdateNodeInternals,
@@ -8,10 +8,10 @@ import 'reactflow/dist/style.css';
 import { AlertCircle, Database, LayoutGrid, Loader2, LogIn, MessageSquare, Play, Plus, Repeat, Trash2, Undo2, Wrench, X, Zap } from 'lucide-react';
 import { useProjectStore } from '@/hooks/useProject';
 import { addSpecialist, canUseTools, giveSpecialist, giveTool, insertStep, isSaved, joinSteps, partSteps, saveResult, takeTool, toolsOn, topToBottom, drawnLast, type StepTool } from '@/lib/agentCanvas';
-import { branchesOf, branchName, flowProblem, INPUT, linesOf, readable, readsFrom, removeFlowStep, settleBranches, stepAdvice, loopOf, STEP_KINDS, stepLabel, stepsOf, type Step } from '@/lib/agentFlow';
+import { branchesOf, branchName, flowProblem, INPUT, linesOf, mainLines, readable, readsFrom, removeFlowStep, settleBranches, stepAdvice, loopOf, STEP_KINDS, stepLabel, stepsOf, type Step } from '@/lib/agentFlow';
 import { lookupsIn, prefixOf, RUNS } from '@/lib/agentLookups';
 import { EVENTS, eventOf, fromTeams } from '@/lib/agentTriggers';
-import { fromSlack, readsSlack, replyWith, settleReply, slackProblem, withoutReply } from '@/lib/agentSlack';
+import { fromSlack, openSlack, readsSlack, replyWith, settleReply, slackProblem, withoutReply } from '@/lib/agentSlack';
 import { layoutLeftToRight, nearestClearSpot } from '@/lib/graphLayout';
 import { pieceName, type Piece } from '@/lib/agentPalette';
 import { TAG, tagWidth } from '@/lib/mapUses';
@@ -34,7 +34,8 @@ const H = 74;
 const ROW = 24;
 /** What a step lists to choose between, with its own details for each. */
 const rowsOf = (s: Step): string[] => (s.op === 'route' ? (s.specialists ?? []).map((x: Settings) => String(x.name ?? '')) : branchesOf(s));
-const heightOf = (s?: Step) => H + (s ? ROW * (rowsOf(s).length + (s.op === 'route' ? 1 : 0)) : 0);
+/** In a drawing that's only looked at, there's no row to add a specialist with. */
+const heightOf = (s?: Step, looking = false) => H + (s ? ROW * (rowsOf(s).length + (s.op === 'route' && !looking ? 1 : 0)) : 0);
 const outlet = (branch: string) => `only:${branch}`;
 /** The lines from a step down to what it can use, and the space between those. */
 const DROP = 22;
@@ -50,6 +51,85 @@ const INPUT_WORDS: Record<string, (s: Settings) => string> = {
 
 /** The box where the answer goes to Slack. Not a step: no step can be called this. */
 const REPLY = 'slack:reply';
+
+const linesIn = (steps: Step[], posted?: string) =>
+  [...linesOf(steps), ...(steps.some((s) => s.id === posted) ? [{ id: `${posted}>${REPLY}`, from: posted!, to: REPLY, branch: undefined }] : [])];
+const outletOf = (steps: Step[], l: { from: string; branch?: string }) =>
+  (l.branch !== undefined && branchesOf(steps.find((s) => s.id === l.from)).includes(l.branch) ? outlet(l.branch) : null);
+
+/** Every box in its own place, so that lines don't cross a box and rarely each other. */
+function tidySpots(steps: Step[], tools: Map<string, StepTool[]>, posted: string | undefined, looking = false, lines = linesIn(steps, posted)): Map<string, Spot> {
+  const widest = Math.max(0, ...[...tools.values()].map((t) => rowWidth(t)));
+  const more = new Map(steps.map((s) => [s.id, heightOf(s, looking) - H]));
+  // As much room above a tall box as its list takes below: that keeps the top parts, which the lines go to, level.
+  // On a page there's less room, so there a tall box takes only its own.
+  const above = looking ? 0 : 1;
+  const order = [...topToBottom(steps, rowsOf), ...(posted !== undefined ? [REPLY] : [])];
+  const tidy = layoutLeftToRight(order.map((id) => ({ id, width: W, height: H + (1 + above) * (more.get(id) ?? 0), group: 'agent' })), drawnLast(lines, order), {
+    below: widest ? DROP + TAG : 0, between: widest ? widest - W + 24 : 0,
+  }, COLUMNS);
+  for (const [id, at] of tidy) tidy.set(id, { x: at.x, y: at.y + above * (more.get(id) ?? 0) });
+  return tidy;
+}
+
+const inputData = (attributes: Settings, empty = 'Nothing yet') => {
+  const source = attributes.source ?? {};
+  const words = INPUT_WORDS[source.kind ?? 'literal'];
+  return { starts: fromSlack(attributes) ? 'A Slack message' : eventOf(attributes)?.box, slack: fromSlack(attributes) || fromTeams(attributes), text: words ? words(source) || empty : readable(source.kind) };
+};
+const replyData = (attributes: Settings) => ({ inThread: fromSlack(attributes), text: fromSlack(attributes) ? 'Under the message that asked' : attributes.slack_reply?.channel || 'Which channel?' });
+
+/** The same drawing, only to look at, with only the lines to follow; pointing at a step shows all of its own. A click on a step opens it, if there's something to open. */
+export function AgentDrawing({ attributes: saved, onOpen }: { attributes: Settings; onOpen?: () => void }) {
+  const components = useProjectStore((s) => s.currentProject?.components);
+  const frame = useRef<HTMLDivElement>(null);
+  const [room, setRoom] = useState(0);
+  const [at, setAt] = useState<string | null>(null);
+  useLayoutEffect(() => {
+    const el = frame.current!;
+    const see = new ResizeObserver(() => setRoom(el.clientWidth));
+    see.observe(el);
+    setRoom(el.clientWidth);
+    return () => see.disconnect();
+  }, []);
+  const { nodes, edges, extra, width, height } = useMemo(() => {
+    const attributes = openSlack(components ?? [], saved);
+    const steps = stepsOf(attributes);
+    const posted: string | undefined = attributes.slack_reply?.step;
+    const tools = new Map(steps.map((s) => [s.id, toolsOn(components ?? [], s)]));
+    const all = linesIn(steps, posted);
+    const main = mainLines(all);
+    const spots = tidySpots(steps, tools, posted, true, main);
+    const nodes: Node[] = [...spots].map(([id, position]) => {
+      const step = steps.find((s) => s.id === id);
+      const plain = { picked: false, lit: false, looking: true };
+      return { id, position, type: step ? 'step' : id === REPLY ? 'goesOut' : 'goesIn', width: W, height: heightOf(step, true),
+        data: step ? { ...plain, step, used: all.filter((l) => l.from === id).map((l) => outletOf(steps, l)), tools: tools.get(id) ?? [], advice: null, saved: null } : { ...plain, ...(id === REPLY ? replyData(attributes) : inputData(attributes, '')) } };
+    });
+    const edges: Edge[] = all.map((l) => ({ id: l.id, source: l.from, target: l.to, sourceHandle: outletOf(steps, l), type: 'line' }));
+    const extra = new Set(all.filter((l) => !main.includes(l)).map((l) => l.id));
+    const below = (id: string) => (tools.get(id)?.length ? DROP + TAG : 0);
+    return { nodes, edges, extra, width: Math.max(...nodes.map((n) => n.position.x)) + W - Math.min(...nodes.map((n) => n.position.x)),
+      height: Math.max(...nodes.map((n) => n.position.y + n.height! + below(n.id))) - Math.min(...nodes.map((n) => n.position.y)) };
+  }, [saved, components]);
+  const shown = edges.filter((e) => !extra.has(e.id) || e.source === at || e.target === at).map((e) => ({ ...e, selected: e.source === at || e.target === at, zIndex: e.source === at || e.target === at ? 1 : 0 }));
+  const zoom = Math.max(0.45, Math.min(1, (room - 48) / width));
+  return (
+    <div>
+    <div ref={frame} role="group" aria-label="How the steps fit together" className="overflow-hidden rounded-md border border-gray-200 bg-gray-50" style={{ height: height * zoom + 48 }}>
+      {room > 0 && (
+        <ReactFlowProvider>
+          {/* A new width is a new drawing: it fits itself once. */}
+          <ReactFlow key={`${Math.round(room)}:${nodes.length}`} nodes={nodes} edges={shown} nodeTypes={nodeTypes} edgeTypes={edgeTypes} onNodeMouseEnter={(_, n) => setAt(n.id)} onNodeMouseLeave={() => setAt(null)} defaultViewport={{ x: 24 - Math.min(...nodes.map((n) => n.position.x)) * zoom, y: 24 - Math.min(...nodes.map((n) => n.position.y)) * zoom, zoom }}
+            minZoom={0.3} maxZoom={1.5} nodesDraggable={false} nodesConnectable={false} elementsSelectable={false} deleteKeyCode={null} zoomOnScroll={false} zoomOnDoubleClick={false} preventScrolling={false}
+            onNodeClick={onOpen && (() => onOpen())} />
+        </ReactFlowProvider>
+      )}
+    </div>
+    {extra.size > 0 && <p className="mt-2 text-[11px] text-gray-500">These are the main lines. Point at a step to see everything it reads and where its answer goes.</p>}
+    </div>
+  );
+}
 
 /** Where it would go: onto a step, between two, or in the open, reading the nearest step to its left. */
 type Target = { step: string; branch?: string } | { from: string; to: string; branch?: string } | { near: string; at: Spot };
@@ -124,18 +204,12 @@ function Canvas({ attributes, onChange, onClose, action, trying }: { trying: Try
   const tools = useMemo(() => new Map(stepsOf(attributes).map((s) => [s.id, toolsOn(components, s)])), [attributes, components]);
   const posted: string | undefined = attributes.slack_reply ? attributes.slack_reply.step : undefined;
   const boxes = [INPUT, ...steps.map((s) => s.id), ...(posted !== undefined ? [REPLY] : [])];
-  const lines = [...linesOf(steps), ...(steps.some((s) => s.id === posted) ? [{ id: `${posted}>${REPLY}`, from: posted!, to: REPLY, branch: undefined }] : [])];
+  const lines = linesIn(steps, posted);
   const shape = JSON.stringify([posted, steps.map((s) => [s.id, heightOf(s)]), lines.map((l) => [l.id, l.branch]), [...tools.values()].map((t) => t.map((x) => x.name))]);
   const spots = useMemo(() => {
     const ids = boxes;
-    const widest = Math.max(0, ...[...tools.values()].map((t) => rowWidth(t)));
     const more = new Map(steps.map((s) => [s.id, heightOf(s) - H]));
-    // As much room above a tall box as its list takes below: that keeps the top parts, which the lines go to, level.
-    const order = [...topToBottom(steps, rowsOf), ...(posted !== undefined ? [REPLY] : [])];
-    const tidy = layoutLeftToRight(order.map((id) => ({ id, width: W, height: H + 2 * (more.get(id) ?? 0), group: 'agent' })), drawnLast(lines, order), {
-      below: widest ? DROP + TAG : 0, between: widest ? widest - W + 24 : 0,
-    }, COLUMNS);
-    for (const [id, at] of tidy) tidy.set(id, { x: at.x, y: at.y + (more.get(id) ?? 0) });
+    const tidy = tidySpots(steps, tools, posted);
     if (!hand) return tidy;
     const placed = new Map<string, Spot>();
     for (const id of ids) {
@@ -291,7 +365,6 @@ function Canvas({ attributes, onChange, onClose, action, trying }: { trying: Try
   const refused = !!drag && (drag.piece.kind === 'lookup' || drag.piece.kind === 'tool') && !!over && 'step' in over && !litWay && !steps.some((s) => s.id === over.step && canUseTools(s));
   const nodes: Node[] = boxes.map((id) => {
     const step = steps.find((s) => s.id === id);
-    const source = attributes.source ?? {};
     return {
       id, position: spots.get(id) ?? { x: 0, y: 0 }, type: step ? 'step' : id === REPLY ? 'goesOut' : 'goesIn', deletable: false, ...sizes[id],
       data: {
@@ -302,13 +375,12 @@ function Canvas({ attributes, onChange, onClose, action, trying }: { trying: Try
  saved: isSaved(attributes, id) ? `${attributes.asset_name_prefix || 'agent'}_${id}` : null,
           tried: trying.result?.steps[id]?.state,
           onTake: (t: StepTool) => change(takeTool(latest.current, id, t.tool!, prefixOf(components, { server_resource_key: t.tool }))),
-        } : id === REPLY ? { inThread: fromSlack(attributes), text: fromSlack(attributes) ? 'Under the message that asked' : attributes.slack_reply?.channel || 'Which channel?' }
-          : { starts: fromSlack(attributes) ? 'A Slack message' : eventOf(attributes)?.box, slack: fromSlack(attributes) || fromTeams(attributes), text: INPUT_WORDS[source.kind ?? 'literal']?.(source) || (INPUT_WORDS[source.kind ?? 'literal'] ? 'Nothing yet' : readable(source.kind)) }),
+        } : id === REPLY ? replyData(attributes) : inputData(attributes)),
       },
     };
   });
   const edges: Edge[] = lines.map((l) => ({
-    id: l.id, source: l.from, target: l.to, sourceHandle: l.branch !== undefined && branchesOf(steps.find((s) => s.id === l.from)).includes(l.branch) ? outlet(l.branch) : null, type: 'line', deletable: false, interactionWidth: 36, selected: picked === l.id,
+    id: l.id, source: l.from, target: l.to, sourceHandle: outletOf(steps, l), type: 'line', deletable: false, interactionWidth: 36, selected: picked === l.id,
     data: { lit: !!over && 'to' in over && over.from === l.from && over.to === l.to, onCut: picked === l.id && (l.to === REPLY || partSteps(attributes, l.from, l.to)) ? () => cut(l.from, l.to) : undefined },
   }));
   const onNodesChange = (changes: NodeChange[]) => {
@@ -438,6 +510,10 @@ interface StepData {
   step: Step; picked: boolean; tools: StepTool[]; /** How it did in the last try. */ tried?: AgentTry['steps'][string]['state']; saved: string | null; lit: 'yes' | 'no' | false; advice: string | null;
   /** The way on that's picked, or being dropped on. */
   way?: string;
+  /** Nothing can be changed. */
+  looking?: boolean;
+  /** Then only the ways on that lead somewhere have a dot. */
+  used?: (string | null)[];
   onTake: (t: StepTool) => void; onAdd: () => void; onWay: (name: string) => void;
 }
 
@@ -446,7 +522,7 @@ function StepBox({ id, data }: NodeProps<StepData>) {
   const rows = rowsOf(step);
   const ways = branchesOf(step);
   const loop = loopOf(step);
-  const height = heightOf(step);
+  const height = heightOf(step, data.looking);
   // The dots of the ways on move and get other names without the box changing size.
   const moved = useUpdateNodeInternals();
   const dots = ways.join('\n');
@@ -472,10 +548,10 @@ function StepBox({ id, data }: NodeProps<StepData>) {
           className={`absolute inset-x-0 flex items-center gap-1 border-t border-gray-200 pl-3 pr-4 text-xs text-gray-700 ${name && data.way === name ? 'bg-violet-50 font-medium text-violet-900' : ''}`}>
           <span className="truncate">{name ? branchName(step, name) : 'No name yet'}</span>
           {step.op === 'route' && step.specialists[i]?.mcp_servers?.length > 0 && <Wrench className="h-3 w-3 flex-shrink-0 text-violet-600" aria-label="Can use tools" />}
-          {ways.includes(name) && <Handle id={outlet(name)} type="source" position={Position.Right} title={`Only for "${branchName(step, name)}"`} style={{ ...DOT, top: ROW / 2 }} />}
+          {ways.includes(name) && (!data.used || data.used.includes(outlet(name))) && <Handle id={outlet(name)} type="source" position={Position.Right} title={`Only for "${branchName(step, name)}"`} style={{ ...DOT, top: ROW / 2 }} />}
         </div>
       ))}
-      {step.op === 'route' && (
+      {step.op === 'route' && !data.looking && (
         <button type="button" onClick={(e) => { e.stopPropagation(); data.onAdd(); }} style={{ top: H - 1 + rows.length * ROW, height: ROW }}
           className="nodrag absolute inset-x-0 flex items-center gap-1 border-t border-gray-200 pl-3 text-xs text-primary hover:underline"><Plus className="h-3 w-3" /> Add a specialist</button>
       )}
@@ -489,7 +565,7 @@ function StepBox({ id, data }: NodeProps<StepData>) {
         <span key={t.name} title={`${readable(step.id)} can use ${t.name}`} style={{ left: at, top: height - 1 + DROP, width, height: TAG }}
           className="absolute flex items-center justify-center gap-1 rounded-full border border-violet-400 bg-violet-50 px-2 text-[11px] text-violet-800">
           <Wrench className="h-3 w-3 flex-shrink-0" aria-hidden /><span className="truncate">{t.name}</span>
-          {t.tool && <button type="button" aria-label={`Stop ${readable(step.id)} using ${t.name}`} onClick={(e) => { e.stopPropagation(); data.onTake(t); }} className="nodrag flex-shrink-0 text-violet-400 hover:text-violet-900"><X className="h-3 w-3" /></button>}
+          {t.tool && !data.looking && <button type="button" aria-label={`Stop ${readable(step.id)} using ${t.name}`} onClick={(e) => { e.stopPropagation(); data.onTake(t); }} className="nodrag flex-shrink-0 text-violet-400 hover:text-violet-900"><X className="h-3 w-3" /></button>}
         </span>
       ))}
     </div>

@@ -1,9 +1,15 @@
+import { useMemo } from 'react';
 import { useQuery } from '@tanstack/react-query';
 import { Loader2, Workflow } from 'lucide-react';
 import { friendlyError } from '@/lib/friendlyError';
 import { readable } from '@/lib/agentFlow';
-import { agentsApi } from '@/services/api';
-import { FlowPicture } from './FlowPicture';
+import { agentsApi, type DeployedAgent } from '@/services/api';
+import { AgentDrawing } from './AgentCanvas';
+
+function Drawing({ agent }: { agent: DeployedAgent }) {
+  const attributes = useMemo(() => ({ asset_name_prefix: agent.name, source: agent.source ?? {}, steps: agent.steps }), [agent]);
+  return <AgentDrawing attributes={attributes} />;
+}
 
 /** The agents that run in a Dagster+ deployment, drawn from what their assets say about them. */
 export function DeployedAgents({ projectId, onShowOnMap }: { projectId: string; onShowOnMap: () => void }) {
@@ -26,7 +32,7 @@ export function DeployedAgents({ projectId, onShowOnMap }: { projectId: string; 
                 <span className="min-w-0 flex-1 truncate text-sm font-medium text-gray-900">{readable(a.name)} <span className="font-normal text-gray-500">in {a.code_location}</span></span>
                 <button type="button" onClick={onShowOnMap} className="inline-flex items-center gap-1.5 rounded-md border border-gray-300 px-2.5 py-1 text-xs text-gray-700 hover:bg-gray-50"><Workflow className="h-3.5 w-3.5" /> Show on the map</button>
               </div>
-              <FlowPicture attributes={{ asset_name_prefix: a.name, source: a.source ?? {}, steps: a.steps }} open={null} />
+              <Drawing agent={a} />
               {!a.complete && <p className="mt-2 text-xs text-gray-500">Only the steps that save a result are shown. Upgrade its component library and publish it again to see every step, choice and tool.</p>}
             </li>
           ))}
