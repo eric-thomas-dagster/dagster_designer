@@ -13,7 +13,6 @@ export function AgentAnswerView({ projectId, assetKey, empty }: {
   /** Shown when it has never run. */
   empty: React.ReactNode;
 }) {
-  const [copied, setCopied] = useState(false);
   const { data, isLoading, refetch } = useQuery({
     queryKey: ['agent-answer', projectId, assetKey],
     queryFn: () => resultsApi.asset(projectId, assetKey, 1),
@@ -32,9 +31,13 @@ export function AgentAnswerView({ projectId, assetKey, empty }: {
     return <div className="flex items-center justify-center gap-2 py-8 text-xs text-gray-500"><Loader2 className="h-4 w-4 animate-spin" /> Getting the answer…</div>;
   }
   if (typeof data?.text !== 'string') return <>{empty}</>;
-  const text = data.text;
-  const answer = readAnswer(text);
+  return <AnswerText text={data.text} />;
+}
 
+/** What a step wrote, laid out to read. */
+export function AnswerText({ text, cut }: { text: string; /** There was more than is shown. */ cut?: boolean }) {
+  const [copied, setCopied] = useState(false);
+  const answer = readAnswer(text);
   return (
     <div className="mx-auto max-w-3xl p-4">
       <div className="mb-2 flex items-center gap-2 text-[11px] text-gray-500">
@@ -48,6 +51,7 @@ export function AgentAnswerView({ projectId, assetKey, empty }: {
         </button>
       </div>
       {text.trim() ? <Answer answer={answer} /> : <p className="text-xs text-gray-600">It ran, but the model wrote nothing back. Try clearer instructions or another model.</p>}
+      {cut && <p className="mt-2 text-xs text-gray-500">This is only the start of it.</p>}
     </div>
   );
 }

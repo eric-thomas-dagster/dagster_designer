@@ -18,6 +18,31 @@ def test_each_step_of_the_last_run():
     assert last["steps"]["look_up"]["tools"] == ["docs__search"]
 
 
+def test_a_run_that_waited_for_a_person_is_one_run():
+    """It ends at the question, and a new run carries on after the answer."""
+    before, after = _step("cause", run="first", at=1000, text="A bad release"), _step("report", run="second", at=9000, text="Rolled back")
+    after["assetMaterializations"][0]["metadataEntries"].append({"label": "agentic_resumed_from_run", "text": "first"})
+    last = last_run([before, after, _step("old", run="long ago", at=10, text="stale")])
+    assert set(last["steps"]) == {"cause", "report"} and last["runs"] == ["second", "first"]
+
+
+def test_what_went_in_comes_from_the_run_that_started_it():
+    import asyncio
+    from app.services.agent_steps import read_last_run
+    after = _step("report", run="second", text="Rolled back")
+    after["assetMaterializations"][0]["metadataEntries"].append({"label": "agentic_resumed_from_run", "text": "first"})
+
+    async def ask(gql, values):
+        if "runOrError" in gql:
+            return {"runOrError": {"tags": [{"key": "agentic/input", "value": "Payments fail"}] if values["id"] == "first" else []}}
+        return {"assetNodes": [after]}
+    assert asyncio.run(read_last_run(ask, ["incident_report"], "agentic/input"))["input"] == "Payments fail"
+
+    async def nothing(gql, values):  # Dagster isn't running
+        return None
+    assert asyncio.run(read_last_run(nothing, ["incident_report"], "agentic/input")) is None
+
+
 def test_one_that_never_ran():
     assert last_run([{"assetMaterializations": []}]) is None
 

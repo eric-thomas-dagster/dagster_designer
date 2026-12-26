@@ -132,18 +132,22 @@ def deployed_agents(nodes: list[dict[str, Any]], resources: dict[str, Any] | Non
 
 
 def last_run(nodes: list[dict[str, Any]]) -> dict[str, Any] | None:
-    """What each step of a deployed agent did the last time it ran, in the same shape as a try. A step that last ran in an older run
-    is left out: it says nothing about this one."""
+    """What each step of an agent did the last time it ran, in the same shape as a try. A step that last ran in an older run is left
+    out: it says nothing about this one. A run that waited for a person ends there, and a new one carries on: those count as one."""
     made = [(n, m) for n in nodes for m in (n.get("assetMaterializations") or [])[:1]]
     if not made:
         return None
     newest = max((m for _, m in made), key=lambda m: float(m["timestamp"]))
+    came_from = {m["runId"]: e.get("text") for _, m in made for e in m.get("metadataEntries") or [] if e.get("label") == "agentic_resumed_from_run"}
+    runs = [newest["runId"]]
+    while came_from.get(runs[-1]) and came_from[runs[-1]] not in runs:
+        runs.append(came_from[runs[-1]])
     steps: dict[str, dict[str, Any]] = {}
     for n, m in made:
         says = {e["label"]: next((e[k] for k in ("text", "mdStr", "jsonString", "intValue", "floatValue", "boolValue") if e.get(k) is not None), None)
                 for e in m.get("metadataEntries") or []}
         step = next((k[:-len("__op")] for k in says if k.endswith("__op")), None)
-        if m["runId"] != newest["runId"]:
+        if m["runId"] not in runs:
             continue
         if step:
             said = {k[len(step) + 2:]: v for k, v in says.items() if k.startswith(step + "__")}
@@ -165,7 +169,25 @@ def last_run(nodes: list[dict[str, Any]]) -> dict[str, Any] | None:
             "tools": [str(c.get("tool") or c.get("name")) for c in (calls if isinstance(calls, list) else []) if isinstance(c, dict) and (c.get("tool") or c.get("name"))],
             "picked": next((str(said[k]) for k in ("outcome", "selected_specialist", "label") if said.get(k)), None),
         }
-    return {"at": float(newest["timestamp"]) / 1000, "run_id": newest["runId"], "steps": steps} if steps else None
+    return {"at": float(newest["timestamp"]) / 1000, "run_id": newest["runId"], "runs": runs, "steps": steps} if steps else None
+
+
+async def read_last_run(ask: Any, assets: list[str], input_tag: str) -> dict[str, Any] | None:
+    """`last_run`, and what went in when somebody typed it. `ask(query, variables)` asks the Dagster it ran in."""
+    from .plus_live import _RESULT
+    last = last_run((await ask(_RESULT, {"keys": [{"path": a.split("/")} for a in assets]}) or {}).get("assetNodes") or [])
+    for run in (last or {}).get("runs", []):
+        try:
+            tags = ((await ask(_RUN_TAGS, {"id": run}) or {}).get("runOrError") or {}).get("tags") or []
+        except Exception:  # noqa: BLE001 -- the answers are worth showing without it
+            break
+        last["input"] = next((t["value"] for t in tags if t["key"] == input_tag), None)
+        if last["input"]:
+            break
+    return last
+
+
+_RUN_TAGS = "query DesignerRunTags($id: ID!) { runOrError(runId: $id) { ... on Run { tags { key value } } } }"
 
 
 def _in_order(steps: list[dict[str, Any]]) -> list[dict[str, Any]]:

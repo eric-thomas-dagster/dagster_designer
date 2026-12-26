@@ -17,6 +17,8 @@ import { pieceName, type Piece } from '@/lib/agentPalette';
 import { TAG, tagWidth } from '@/lib/mapUses';
 import { FlowInput, FlowModel, StepFields } from './AgentFlowEditor';
 import { AgentPalette } from './AgentPalette';
+import { givenTo, useLastRun, whenItRan } from './AgentLook';
+import { StepPreview } from './StepPreview';
 import { AgentTryPanel, TryMark } from './AgentTry';
 import type { Trying } from '@/lib/agentTry';
 import type { AgentTry } from '@/services/api';
@@ -82,8 +84,8 @@ const replyData = (attributes: Settings) => ({ inThread: fromSlack(attributes), 
 /** Around a drawing that's only looked at. More than a scroll bar is wide. */
 const MARGIN = 24;
 
-/** The same drawing, only to look at, with only the lines to follow; pointing at a step shows all of its own. A click on a step opens it, if there's something to open. */
-export function AgentDrawing({ attributes: saved, onOpen, tried }: { attributes: Settings; onOpen?: () => void; /** How each step did, marked on its box. */ tried?: AgentTry['steps'] }) {
+/** The same drawing, only to look at, with only the lines to follow; pointing at a step, or picking it, shows all of its own. */
+export function AgentDrawing({ attributes: saved, picked, onPick, tried }: { attributes: Settings; picked?: string | null; onPick?: (id: string) => void; /** How each step did, marked on its box. */ tried?: AgentTry['steps'] }) {
   const components = useProjectStore((s) => s.currentProject?.components);
   const frame = useRef<HTMLDivElement>(null);
   const [room, setRoom] = useState(0);
@@ -118,7 +120,9 @@ export function AgentDrawing({ attributes: saved, onOpen, tried }: { attributes:
     return { nodes, edges, extra, width: Math.max(...nodes.map((n) => n.position.x)) + W - Math.min(...nodes.map((n) => n.position.x)),
       height: Math.max(...nodes.map((n) => n.position.y + n.height! + below(n.id))) - Math.min(...nodes.map((n) => n.position.y)) };
   }, [saved, components, tried]);
-  const shown = edges.filter((e) => !extra.has(e.id) || e.source === at || e.target === at).map((e) => ({ ...e, selected: e.source === at || e.target === at, zIndex: e.source === at || e.target === at ? 1 : 0 }));
+  const own = (e: Edge) => [at, picked].some((id) => id && (e.source === id || e.target === id));
+  const shown = edges.filter((e) => !extra.has(e.id) || own(e)).map((e) => ({ ...e, selected: own(e), zIndex: own(e) ? 1 : 0 }));
+  const boxes = useMemo(() => (picked ? nodes.map((n) => (n.id === picked ? { ...n, data: { ...n.data, picked: true } } : n)) : nodes), [nodes, picked]);
   const zoom = Math.max(0.45, Math.min(1, (room - 2 * MARGIN) / width));
   return (
     <div>
@@ -126,13 +130,13 @@ export function AgentDrawing({ attributes: saved, onOpen, tried }: { attributes:
       {room > 0 && (
         <ReactFlowProvider>
           {/* A new width is a new drawing: it fits itself once. */}
-          <ReactFlow key={`${Math.round(room)}:${nodes.length}`} nodes={nodes} edges={shown} nodeTypes={nodeTypes} edgeTypes={edgeTypes} onNodeMouseEnter={(_, n) => setAt(n.id)} onNodeMouseLeave={() => setAt(null)} defaultViewport={{ x: MARGIN - Math.min(...nodes.map((n) => n.position.x)) * zoom, y: MARGIN - Math.min(...nodes.map((n) => n.position.y)) * zoom, zoom }}
+          <ReactFlow key={`${Math.round(room)}:${nodes.length}`} nodes={boxes} edges={shown} nodeTypes={nodeTypes} edgeTypes={edgeTypes} onNodeMouseEnter={(_, n) => setAt(n.id)} onNodeMouseLeave={() => setAt(null)} defaultViewport={{ x: MARGIN - Math.min(...nodes.map((n) => n.position.x)) * zoom, y: MARGIN - Math.min(...nodes.map((n) => n.position.y)) * zoom, zoom }}
             minZoom={0.3} maxZoom={1.5} nodesDraggable={false} nodesConnectable={false} elementsSelectable={false} deleteKeyCode={null} zoomOnScroll={false} zoomOnDoubleClick={false} preventScrolling={false}
-            onNodeClick={onOpen && (() => onOpen())} />
+            onNodeClick={onPick && ((_, n) => { if (n.id !== REPLY) onPick(n.id); })} />
         </ReactFlowProvider>
       )}
     </div>
-    {extra.size > 0 && <p className="mt-2 text-[11px] text-gray-500">These are the main lines. Point at a step to see everything it reads and where its answer goes.</p>}
+    {extra.size > 0 && <p className="mt-2 text-[11px] text-gray-500">These are the main lines. Point at a step to see everything it reads and where its answer goes{onPick ? ', or click it to see what it said' : ''}.</p>}
     </div>
   );
 }
@@ -170,6 +174,8 @@ function Canvas({ attributes, onChange, onClose, action, trying }: { trying: Try
   const [note, setNote] = useState<string | null>(null);
   const [adding, setAdding] = useState(false);
   const [testing, setTesting] = useState(false);
+  /** The step whose preview was closed: it stays closed until another is picked. */
+  const [closed, setClosed] = useState<string | null>(null);
   const [drag, setDrag] = useState<{ piece: Piece; x: number; y: number; target: Target | null } | null>(null);
   /** Null while the canvas keeps itself tidy; where everything is, once a box was moved by hand. */
   const [hand, setHand] = useState<Record<string, Spot> | null>(null);
@@ -367,6 +373,23 @@ function Canvas({ attributes, onChange, onClose, action, trying }: { trying: Try
     return () => window.removeEventListener('keydown', listen, true);
   }, []);
 
+  // ── What each step said: in this try, or else the last time it really ran ──
+  const last = useLastRun(project?.id, attributes, !(project as { is_dagster_plus?: boolean } | null)?.is_dagster_plus && components.some((c) => c.attributes?.asset_name_prefix === attributes.asset_name_prefix && !!attributes.asset_name_prefix));
+  const tried = !!trying.result && Object.keys(trying.result.steps).length > 0;
+  const answers = (tried ? trying.result!.steps : last?.steps) ?? {};
+  const previews = !!picked && picked !== closed && (tried || !!last) && (picked === INPUT || steps.some((s) => s.id === picked));
+  // The panel takes part of the canvas. In a big agent the step it's about comes close enough to read, and closing it shows everything again.
+  useEffect(() => {
+    const t = setTimeout(() => {
+      const spot = picked && spots.get(picked);
+      if (previews && spot && flow.getZoom() < 0.6) void flow.setCenter(spot.x + W / 2, spot.y + H, { zoom: 0.75, duration: 400 });
+      else if (!previews) fit();
+    }, 60);
+    return () => clearTimeout(t);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [previews]);
+  useEffect(() => { if (picked !== closed) setClosed(null); }, [picked, closed]);
+
   // ── Drawing ──
   const over = drag?.target;
   const lit = over ? ('step' in over ? over.step : 'near' in over ? over.near : null) : null;
@@ -382,7 +405,7 @@ function Canvas({ attributes, onChange, onClose, action, trying }: { trying: Try
           step, tools: tools.get(id) ?? [], advice: stepAdvice(step, steps), way: lit === id ? litWay : picked === id ? who : undefined,
           onWay: setWho, onAdd: () => { change(addSpecialist(latest.current, id)); setPicked(id); },
  saved: isSaved(attributes, id) ? `${attributes.asset_name_prefix || 'agent'}_${id}` : null,
-          tried: trying.result?.steps[id]?.state,
+          tried: answers[id]?.state,
           onTake: (t: StepTool) => change(takeTool(latest.current, id, t.tool!, prefixOf(components, { server_resource_key: t.tool }))),
         } : id === REPLY ? replyData(attributes) : inputData(attributes)),
       },
@@ -424,9 +447,10 @@ function Canvas({ attributes, onChange, onClose, action, trying }: { trying: Try
           busy={busy} button={button} onAddTools={registered ? () => setAdding(true) : undefined}
         />
 
-        <div data-agent-canvas className="relative min-w-0 flex-1 bg-gray-50">
+        <div className="flex min-w-0 flex-1 flex-col">
+        <div data-agent-canvas className="relative min-h-0 flex-1 bg-gray-50">
           <ReactFlow
-            nodes={nodes} edges={edges} nodeTypes={nodeTypes} edgeTypes={edgeTypes} onNodesChange={onNodesChange} deleteKeyCode={null} fitView fitViewOptions={{ padding: 0.1, maxZoom: 1 }} minZoom={0.3} maxZoom={1.5}
+            nodes={nodes} edges={edges} nodeTypes={nodeTypes} edgeTypes={edgeTypes} onNodesChange={onNodesChange} deleteKeyCode={null} fitView fitViewOptions={{ padding: 0.1, maxZoom: 1 }} minZoom={0.15} maxZoom={1.5}
             onNodeClick={(e, n) => { setPicked(n.id); setWho((e.target as Element).closest('[data-canvas-way]')?.getAttribute('data-canvas-way') ?? undefined); }} onEdgeClick={(_, e) => setPicked(e.id)} onPaneClick={() => setPicked(null)}
             onConnect={(c) => {
               if (!c.source || !c.target) return;
@@ -442,7 +466,7 @@ function Canvas({ attributes, onChange, onClose, action, trying }: { trying: Try
           {testing && (
             <div className="absolute inset-x-4 bottom-4 z-10 max-h-[45%] overflow-y-auto rounded-lg border border-gray-300 bg-white p-3 shadow-lg">
               <button type="button" aria-label="Close" onClick={() => setTesting(false)} className="float-right -mt-1 ml-2 p-1 text-gray-400 hover:text-gray-600"><X className="h-4 w-4" /></button>
-              <AgentTryPanel attributes={attributes} trying={trying} onPick={(id) => { setPicked(id); setWho(undefined); }} />
+              <AgentTryPanel attributes={attributes} trying={trying} brief={previews} onPick={(id) => { setPicked(id); setWho(undefined); }} />
             </div>
           )}
           {said && (
@@ -450,6 +474,12 @@ function Canvas({ attributes, onChange, onClose, action, trying }: { trying: Try
               {said}<button type="button" aria-label="Close" onClick={() => { setNote(null); setToolProblem(null); }}><X className="h-3.5 w-3.5" /></button>
             </p>
           )}
+        </div>
+        {previews && (
+          <StepPreview attributes={attributes} picked={picked!} answers={answers} input={givenTo(attributes, tried ? trying.typed : last?.input)} from={tried ? 'From this try' : whenItRan(last!)} onClose={() => setClosed(picked)}
+            missing={(id) => (tried ? (trying.busy ? 'It’s not this step’s turn yet.' : 'This step didn’t run in this try.') : isSaved(attributes, id) ? 'This step didn’t run in the last run.'
+              : <>This step’s answer isn’t saved when it runs. <button type="button" onClick={() => setTesting(true)} className="text-primary underline">Try it</button> to see what every step says.</>)} />
+        )}
         </div>
 
         <aside aria-label="Settings" className="w-80 flex-shrink-0 space-y-4 overflow-y-auto border-l border-gray-200 p-4">

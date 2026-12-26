@@ -21,6 +21,7 @@ export function useAgentTry(projectId?: string) {
   const [id, setId] = useState<string | null>(null);
   const [starting, setStarting] = useState(false);
   const [problem, setProblem] = useState<string | null>(null);
+  const [typed, setTyped] = useState('');
   const { data, error } = useQuery({
     queryKey: ['agent-try', id], queryFn: () => agentsApi.tryStatus(id!), enabled: !!id, retry: 2,
     refetchInterval: (q) => (q.state.data && !isTrying(q.state.data) ? false : 700),
@@ -30,12 +31,15 @@ export function useAgentTry(projectId?: string) {
   useEffect(() => () => { if (current.current) void agentsApi.tryStop(current.current).catch(() => undefined); }, []);
   const said = (e: any) => String(e?.response?.data?.detail ?? e?.message ?? e);
   return {
+    /** What was typed for the last one. */
+    typed,
     result: id ? data ?? null : null,
     busy: starting || (!!id && !error && (!data || isTrying(data))),
     problem: problem ?? (error ? said(error) : data?.error ?? null),
     start: async (attributes: Settings, text: string) => {
       if (!projectId) return;
       setProblem(null);
+      setTyped(text);
       setStarting(true);
       try { setId(await agentsApi.tryStart(projectId, attributes, text)); } catch (e) { setId(null); setProblem(said(e)); } finally { setStarting(false); }
     },
