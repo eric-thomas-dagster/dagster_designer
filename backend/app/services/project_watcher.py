@@ -48,6 +48,8 @@ _quiet_until: dict[str, float] = {}
 _subscribers: dict[str, list[list[dict]]] = {}
 # In an announced batch: nothing to reload in Dagster (that is already done), just show the project as it is now.
 ANNOUNCED_PATH = ".designer/ai-change"
+#: How soon a page hears of what was announced.
+ANNOUNCE_CHECK_SECONDS = 0.25
 
 
 def project_ids_in(url_path: str) -> set[str]:
@@ -170,28 +172,36 @@ async def watch_project(project_id: str, root: Path, is_disconnected) -> AsyncIt
 
     root = root.resolve()
     stop = asyncio.Event()
+    seen: asyncio.Queue = asyncio.Queue()
     announced: list[dict] = []
     subscribers = _subscribers.setdefault(project_id.lower(), [])
     subscribers.append(announced)
+
+    async def watch_files():
+        async for changes in awatch(root, watch_filter=_Filter(root), debounce=DEBOUNCE_MS, step=100, stop_event=stop,
+                                    rust_timeout=1_000, recursive=True):
+            seen.put_nowait(changes)
+
+    # On its own: awatch says nothing at all while only ignored files change, and a running Dagster keeps writing those.
+    files = asyncio.create_task(watch_files())
+    beat = time.monotonic()
     try:
-        async for changes in awatch(
-            root,
-            watch_filter=_Filter(root),
-            debounce=DEBOUNCE_MS,
-            step=100,
-            stop_event=stop,
-            rust_timeout=1_000,
-            yield_on_timeout=True,
-            recursive=True,
-        ):
-            if await is_disconnected():
-                stop.set()
-                break
+        while True:
             if announced:
-                yield list(announced)
+                news = list(announced)
                 announced.clear()
-            if not changes:
-                yield None
+                yield news
+            try:
+                changes = await asyncio.wait_for(seen.get(), ANNOUNCE_CHECK_SECONDS)
+            except asyncio.TimeoutError:
+                if files.done():
+                    files.result()  # the OS ran out of watches, say
+                    break
+                if time.monotonic() - beat >= 1:
+                    beat = time.monotonic()
+                    if await is_disconnected():
+                        break
+                    yield None
                 continue
             if is_quiet(project_id):
                 continue  # Designer's own write
@@ -201,6 +211,8 @@ async def watch_project(project_id: str, root: Path, is_disconnected) -> AsyncIt
                 yield batch
     finally:
         subscribers[:] = [s for s in subscribers if s is not announced]
+        stop.set()
+        files.cancel()
 
 
 def _invalidate_caches(project_id: str, batch: list[dict]) -> None:
