@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState } from 'react';
 import { X, ArrowRightLeft, CheckCircle, AlertCircle, Loader, FolderOpen, FileUp } from 'lucide-react';
 import { API_BASE } from '@/services/api';
-import { isTauri, pickDirectory, pickFile } from '@/services/tauri';
+import { pickDirectory, pickFile } from '@/services/tauri';
 
 // File > Import from...: another orchestration or ETL tool's export becomes a Dagster project. The backend installs the
 // matching migrating-*-to-dagster skill into the person's Claude Code and runs it; this dialog streams what it is doing.
@@ -248,12 +248,12 @@ export function MigrationImportModal({ isOpen, onClose, onImported, projects, cu
                   className="flex-1 px-3 py-2 border border-gray-300 rounded-md text-sm focus:outline-none focus:ring-2 focus:ring-blue-500"
                   placeholder={source.input_kind === 'file' ? 'C:\\exports\\package.ispac' : 'C:\\exports\\my-export'}
                 />
-                {isTauri && source.input_kind !== 'file' && (
+                {source.input_kind !== 'file' && (
                   <button onClick={() => browse('folder')} className="px-3 py-2 border border-gray-300 rounded-md text-sm hover:bg-gray-50 flex items-center gap-1">
                     <FolderOpen className="w-4 h-4" />Folder
                   </button>
                 )}
-                {isTauri && source.input_kind !== 'folder' && (
+                {source.input_kind !== 'folder' && (
                   <button onClick={() => browse('file')} className="px-3 py-2 border border-gray-300 rounded-md text-sm hover:bg-gray-50 flex items-center gap-1">
                     <FileUp className="w-4 h-4" />File
                   </button>

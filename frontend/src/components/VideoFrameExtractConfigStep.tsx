@@ -225,7 +225,7 @@ export function VideoFrameExtractConfigStep({
                 </div>
               </div>
               <div>
-                <label className="block text-xs font-medium text-gray-700 mb-1">Output directory</label>
+                <label className="block text-xs font-medium text-gray-700 mb-1">Folder to save the pictures in</label>
                 <div className="flex gap-1.5">
                   <input
                     type="text"

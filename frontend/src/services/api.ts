@@ -4551,3 +4551,10 @@ export const connectionsApi = {
   copy: async (projectId: string, fromProject: string, step: string): Promise<{ step: string }> =>
     (await api.post(`/connections/${projectId}/copy`, { from_project: fromProject, step }, { timeout: 600_000 })).data,
 };
+
+// -------- This computer's folders, for "Browse…" in a browser ------------
+export interface LocalPlace { name: string; path: string }
+export interface LocalListing { path: string; parent: string | null; places: LocalPlace[]; folders: LocalPlace[]; files: (LocalPlace & { size: number })[]; more: boolean }
+export const localFilesApi = {
+  list: async (path?: string): Promise<LocalListing> => (await api.get('/local-files', { params: { path } })).data,
+};

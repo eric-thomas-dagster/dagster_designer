@@ -408,7 +408,7 @@ export function DocumentExtractionWizard({
                           placeholder="s3://my-bucket/invoices/**/*.pdf"
                           className="w-full px-2.5 py-1.5 text-sm border border-gray-300 rounded-md focus:outline-none focus:ring-2 focus:ring-blue-500 font-mono"
                         />
-                        <PathPickerButton mode="directory" title="Choose a folder — add a glob suffix afterward if needed" onPicked={setNewSourcePath} />
+                        <PathPickerButton mode="directory" title="Choose a folder" value={newSourcePath} onPicked={setNewSourcePath} />
                       </div>
                       <p className="text-[11px] text-gray-400 mt-0.5">
                         Also works with gs://, abfss:// / abfs:// / az://, or a plain local path.

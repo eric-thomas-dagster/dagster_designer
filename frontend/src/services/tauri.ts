@@ -1,3 +1,5 @@
+import { askForPath } from '@/lib/askForPath';
+
 // Helpers for the optional Tauri desktop shell. Everything here is a no-op
 // when the app is running as a plain web page (e.g. `vite dev`, or a normal
 // browser deploy) so the rest of the codebase doesn't need to branch on it.
@@ -97,16 +99,11 @@ export async function sendNativeNotification(title: string, body: string, opts: 
 }
 
 /**
- * Opens the native OS folder picker (Finder on macOS, Explorer on Windows,
- * whatever GTK/portal dialog on Linux) and returns the chosen absolute
- * path, or null if the user canceled or this isn't running under Tauri.
- * Browsers can't offer this for arbitrary filesystem paths (the File
- * System Access API is Chromium-only and still won't hand back a plain
- * absolute path), so outside Tauri callers should keep the manual text
- * input as the only option.
+ * Asks for a folder: the system's own window in the desktop app, and a window of ours in a browser (which can't say where a picked
+ * file is; the server, on the same computer, lists the folders instead). Null when the person cancels.
  */
-export async function pickDirectory(title?: string): Promise<string | null> {
-  if (!isTauri) return null;
+export async function pickDirectory(title?: string, startAt?: string): Promise<string | null> {
+  if (!isTauri) return askForPath({ kind: 'directory', title, startAt });
   try {
     const { open } = await import('@tauri-apps/plugin-dialog');
     const result = await open({ directory: true, multiple: false, title });
@@ -119,12 +116,12 @@ export async function pickDirectory(title?: string): Promise<string | null> {
 /**
  * Opens the native OS file picker and returns the chosen absolute path,
  * or null if the user canceled or this isn't running under Tauri. Same
- * "only Tauri can do this" reasoning as pickDirectory -- used for a
+ * two ways as pickDirectory -- used for a
  * single-file field (a credentials JSON, a specific CSV/video file)
  * rather than a folder/glob.
  */
-export async function pickFile(opts?: { title?: string; filters?: { name: string; extensions: string[] }[] }): Promise<string | null> {
-  if (!isTauri) return null;
+export async function pickFile(opts?: { title?: string; filters?: { name: string; extensions: string[] }[]; startAt?: string }): Promise<string | null> {
+  if (!isTauri) return askForPath({ kind: 'file', title: opts?.title, filters: opts?.filters, startAt: opts?.startAt });
   try {
     const { open } = await import('@tauri-apps/plugin-dialog');
     const result = await open({ directory: false, multiple: false, title: opts?.title, filters: opts?.filters });

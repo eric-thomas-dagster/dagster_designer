@@ -25,14 +25,6 @@ describe('PathFieldWrapper', () => {
     expect(screen.queryByTestId('local-file-notice')).toBeNull();
   });
 
-  it('shows a disabled Browse button with a reason in a plain browser', async () => {
-    const { PathFieldWrapper } = await load(false);
-    render(<PathFieldWrapper name="file_path" value="" onPicked={() => {}}><input /></PathFieldWrapper>);
-    const button = screen.getByRole('button', { name: /choose a file/i }) as HTMLButtonElement;
-    expect(button.disabled).toBe(true);
-    expect(button.parentElement?.getAttribute('title')).toMatch(/desktop app/);
-  });
-
   it('opens the file picker with the field filters in the desktop app', async () => {
     const onPicked = vi.fn();
     const { PathFieldWrapper, pickFile } = await load(true, 'C:\\data\\sales.csv');
@@ -41,6 +33,7 @@ describe('PathFieldWrapper', () => {
     await waitFor(() => expect(onPicked).toHaveBeenCalledWith('C:\\data\\sales.csv'));
     expect(pickFile).toHaveBeenCalledWith({
       title: 'Choose a file',
+      startAt: '',
       filters: [{ name: 'CSV', extensions: ['csv'] }, { name: 'All files', extensions: ['*'] }],
     });
   });

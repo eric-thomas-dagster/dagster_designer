@@ -178,9 +178,9 @@ export function VideoAudioExtractConfigStep({
               </div>
             </div>
 
-            <div className="grid grid-cols-2 gap-3">
+            <div className="space-y-4">
               <div>
-                <label className="block text-xs font-medium text-gray-700 mb-1">Output directory</label>
+                <label className="block text-xs font-medium text-gray-700 mb-1">Folder to save the sound files in</label>
                 <div className="flex gap-1.5">
                   <input
                     type="text"

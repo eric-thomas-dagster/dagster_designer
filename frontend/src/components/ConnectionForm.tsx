@@ -5,7 +5,7 @@ import { ChevronRight, ExternalLink, Loader2, X } from 'lucide-react';
 import { API_BASE, connectionsApi, type ConnectionField } from '@/services/api';
 import { useProjectStore } from '@/hooks/useProject';
 import { isFieldVisible, labelFor } from '@/lib/fieldVisibility';
-import { isTauri, openExternalUrl } from '@/services/tauri';
+import { openExternalUrl } from '@/services/tauri';
 import { notify } from './Notifications';
 import { SignIn } from './SignIn';
 import { componentVersionNote, useLibraryVersion } from '@/lib/libraryVersion';
@@ -29,7 +29,7 @@ function Field({ field, value, onChange }: { field: ConnectionField; value: unkn
       ) : (
         <input {...common} type={field.secret ? 'password' : 'text'} inputMode={field.type === 'integer' ? 'numeric' : undefined} autoComplete="off" placeholder={field.saved ? 'Saved. Type a new one to replace it.' : ''} />
       )}
-      {field.path && isTauri && <span className="mt-1.5 block"><PathBrowseButton name="duckdb database" kind="file" compact onPicked={onChange} /></span>}
+      {field.path && <span className="mt-1.5 block"><PathBrowseButton name="duckdb database" kind="file" compact value={value} onPicked={onChange} /></span>}
       {field.help && <span className="mt-1 block text-xs font-normal text-gray-500">{field.help}</span>}
     </label>
   );
