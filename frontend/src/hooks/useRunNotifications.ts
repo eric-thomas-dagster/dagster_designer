@@ -2,8 +2,9 @@ import { useEffect, useRef } from 'react';
 import { runsApi } from '@/services/api';
 import { sendNativeNotification } from '@/services/tauri';
 import { notify } from '@/components/Notifications';
-import { shouldNotify } from '@/lib/runNotificationsPref';
-import { describeFinishedRun, detectFinishedRuns } from '@/lib/runTransitions';
+import { getRunNotifications } from '@/lib/runNotificationsPref';
+import { openMonitor, openRun } from '@/lib/runLink';
+import { describeChecks, describeFinishedRun, detectFinishedRuns, worthAnAlert } from '@/lib/runTransitions';
 import { useProjectStore } from './useProject';
 
 const POLL_MS = 15000;
@@ -11,18 +12,20 @@ const POLL_MS = 15000;
 const BACKGROUND_EVERY = 4;
 
 /**
- * Tells you when a run finishes: an in-app toast always, and a native OS notification (if the Preference is on).
+ * Tells you when a run finishes, and when a check in it didn't pass (the run itself says it worked): an in-app toast always, and a
+ * desktop notification (if the Preference is on, and the browser allows it).
  *
  * Watches the open project, plus every Dagster+ project even when it isn't the one on screen. Dagster+ runs happen on Dagster's
  * servers whether or not this window is showing, so with the tray enabled (see useBackgroundMode) the app keeps telling you about
  * them. Open-source projects only run while you're working in them, so only the open one is watched.
  *
- * Only runs seen in progress during this session are announced (see detectFinishedRuns).
+ * Only runs that finish while we watch are announced, however short they are (see detectFinishedRuns).
  */
 export function useRunNotifications() {
   const currentId = useProjectStore((s) => s.currentProject?.id);
   const projects = useProjectStore((s) => s.projects);
   const seen = useRef<Map<string, Map<string, string>>>(new Map());
+  const since = useRef<Map<string, number>>(new Map());
   const latest = useRef({ currentId, projects });
   latest.current = { currentId, projects };
 
@@ -31,18 +34,30 @@ export function useRunNotifications() {
     let tick = 0;
 
     const watch = async (projectId: string, projectName: string | undefined, showName: boolean) => {
+      if (!since.current.has(projectId)) since.current.set(projectId, Date.now());
       try {
-        const { runs } = await runsApi.query(projectId, { limit: 10 });
+        const { runs } = await runsApi.query(projectId, { limit: 25 });
         if (cancelled) return;
         let byRun = seen.current.get(projectId);
         if (!byRun) seen.current.set(projectId, (byRun = new Map()));
-        for (const finished of detectFinishedRuns(byRun, runs)) {
+        for (const finished of detectFinishedRuns(byRun, runs, since.current.get(projectId))) {
+          const checks = await runsApi.checksNotPassed(projectId, finished.runId).catch(() => []);
+          if (cancelled) return;
+          const alert = worthAnAlert(finished.status, checks, getRunNotifications());
+          const found = describeChecks(checks, showName ? projectName : undefined);
+          if (found) {
+            const first = checks.find((c) => c.result !== 'error') ?? checks[0];
+            const open = showName ? undefined : () => openMonitor(first.asset, first.check);
+            notify.warning(`${found.title}. ${found.body.replace(/\n/g, ', ')}`, 10_000, open && { label: 'Open', onClick: open });
+            if (alert) sendNativeNotification(found.title, found.body, { id: finished.runId, onClick: open });
+            continue;
+          }
           const { title, body } = describeFinishedRun(finished, showName ? projectName : undefined);
           const text = showName && projectName ? `${finished.label} (${projectName})` : finished.label;
           if (finished.status === 'SUCCESS') notify.success(`${text} succeeded`);
           else if (finished.status === 'FAILURE') notify.error(`${text} failed`);
           else notify.warning(`${text} was canceled`);
-          if (shouldNotify(finished.status)) sendNativeNotification(title, body);
+          if (alert) sendNativeNotification(title, body, { id: finished.runId, onClick: showName ? undefined : () => openRun(finished.runId) });
         }
       } catch {
         // Background watcher: a failed poll just tries again next time.
@@ -68,8 +83,10 @@ export function useRunNotifications() {
     };
   }, []);
 
-  // A different project's history starts fresh: only its in-progress runs are announced.
+  // A different project's history starts fresh: only what finishes from now on is announced.
   useEffect(() => {
-    if (currentId) seen.current.delete(currentId);
+    if (!currentId) return;
+    seen.current.delete(currentId);
+    since.current.set(currentId, Date.now());
   }, [currentId]);
 }

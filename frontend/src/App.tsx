@@ -39,7 +39,7 @@ const CodeEditor = lazy(() =>
 import { DagsterStartupModal } from './components/DagsterStartupModal';
 import type { Tab as AssetDetailTab } from './components/AssetDetailPage';
 import { AiFixPanel } from './components/AiFixPanel';
-import { registerRunOpener, registerRunsListOpener } from './lib/runLink';
+import { registerMonitorOpener, registerRunOpener, registerRunsListOpener } from './lib/runLink';
 import { DagsterCloudChip } from './components/DagsterCloudChip';
 import { SandboxStatusPill, pillLabel as sandboxPillLabel } from './components/SandboxStatusPill';
 import { useDesignerLoc } from './hooks/useDesignerLoc';
@@ -526,6 +526,7 @@ function App() {
     setMonitorToOpen({ assetKey, checkName });
     setActiveMainTab('monitors');
   };
+  useEffect(() => registerMonitorOpener(handleOpenMonitor), []); // eslint-disable-line react-hooks/exhaustive-deps
   // Radix's Tabs.onValueChange only fires when the clicked trigger's value
   // differs from the current one -- re-clicking the already-active nav item
   // is a no-op by default, so a user drilled into a detail view (a specific

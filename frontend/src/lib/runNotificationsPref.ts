@@ -22,8 +22,3 @@ export function setRunNotifications(value: RunNotifications): void {
     // Still applies for the rest of this session either way.
   }
 }
-
-/** Whether a run that ended this way should pop a notification. */
-export function shouldNotify(status: string, pref: RunNotifications = getRunNotifications()): boolean {
-  return pref === 'all' || (pref === 'failures' && status.toUpperCase() === 'FAILURE');
-}

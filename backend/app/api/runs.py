@@ -1159,6 +1159,44 @@ async def get_run_logs(
     )
 
 
+class NotPassed(BaseModel):
+    asset: str
+    check: str
+    result: str               # 'fail' | 'warn': it ran and didn't pass. 'error': it couldn't run.
+    text: str | None = None   # what it checks, in words, when we know
+
+
+_DID_NOT_PASS = re.compile(r"^Asset check '(.+?)' on '(.+?)' did not pass")
+
+
+@router.get("/{project_id}/runs/{run_id}/checks-not-passed", response_model=list[NotPassed])
+async def checks_not_passed(project_id: str, run_id: str):
+    """The checks of a run that didn't pass, for the desktop alerts. The run itself usually says SUCCESS: running a check
+    and what the check found are two different things."""
+    project = project_service.get_project(project_id)
+    if not project:
+        raise HTTPException(status_code=404, detail="Project not found")
+    if not getattr(project, "is_dagster_plus", False):
+        from ..services import watch
+        from ..services.local_check_results import not_passed_in_run
+        found = await asyncio.to_thread(not_passed_in_run, project_service._get_project_dir(project), run_id)
+        in_words = watch.sentences(project) if found else {}
+        return [NotPassed(**c, text=in_words.get((c["asset"], c["check"]))) for c in found]
+
+    out: dict[tuple[str, str], NotPassed] = {}
+    cursor = None
+    for _ in range(10):  # up to 10,000 events: enough for any run whose checks someone reads in a notification
+        page = await get_run_logs(project_id, run_id, cursor=cursor, limit=1000)
+        for e in page.events:
+            m = _DID_NOT_PASS.match(e.message or "") if e.type_name.startswith("AssetCheckEvaluation") else None
+            if m:
+                out[(m[2], m[1])] = NotPassed(asset=m[2], check=m[1], result="fail")
+        if not page.has_more or not page.cursor:
+            break
+        cursor = page.cursor
+    return list(out.values())
+
+
 # --- Re-execution / termination ---------------------------------------
 
 # GraphQL mutation for re-launching a run. Dagster supports several

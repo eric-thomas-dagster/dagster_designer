@@ -1,6 +1,7 @@
 import { useState } from 'react';
 import { BellRing, Mail } from 'lucide-react';
 import { useProjectStore } from '@/hooks/useProject';
+import { useDesktopAlerts } from '@/hooks/useDesktopAlerts';
 import { useRunNotificationsPref } from '@/hooks/useRunNotificationsPref';
 import type { RunNotifications } from '@/lib/runNotificationsPref';
 import { describeAlert } from '@/lib/localAlert';
@@ -10,7 +11,7 @@ import { confirmDialog, notify } from './Notifications';
 import { LocalAlertForm } from './LocalAlertForm';
 
 const CHOICES: { value: RunNotifications; label: string; help: string }[] = [
-  { value: 'failures', label: 'When something fails', help: 'Quiet unless a run goes wrong.' },
+  { value: 'failures', label: 'When something fails', help: 'A run fails, or a check doesn’t pass.' },
   { value: 'all', label: 'Every time a run finishes', help: 'Whether it worked, failed or was canceled.' },
   { value: 'off', label: 'Never', help: 'You still see messages inside the app.' },
 ];
@@ -19,11 +20,15 @@ const CHOICES: { value: RunNotifications; label: string; help: string }[] = [
 export function LocalAlerts() {
   const { currentProject, loadProject } = useProjectStore();
   const [pref, setPref] = useRunNotificationsPref();
+  const { permission, ask } = useDesktopAlerts();
   const [adding, setAdding] = useState(false);
 
   const test = async () => {
-    await sendNativeNotification('Dagster Designer', 'This is what an alert looks like.');
-    notify.success('Test alert sent. If nothing popped up, check your computer’s notification settings for Dagster Designer.');
+    if (await sendNativeNotification('Dagster Designer', 'This is what an alert looks like.')) {
+      notify.success(`Test alert sent. If nothing popped up, check your computer’s notification settings for ${isTauri ? 'Dagster Designer' : 'your browser'}.`);
+    } else {
+      notify.warning('This computer doesn’t let Dagster Designer show alerts. You can allow it in its notification settings.');
+    }
   };
 
   const alerts = (currentProject?.components ?? []).filter((c) => c.component_type.endsWith('FailureAlertSensorComponent'));
@@ -43,13 +48,25 @@ export function LocalAlerts() {
         <div className="flex items-start gap-3">
           <BellRing className="mt-0.5 h-5 w-5 flex-shrink-0 text-primary" />
           <div className="min-w-0 flex-1">
-            <h3 className="text-sm font-semibold text-gray-900">{isTauri ? 'Tell me on this computer' : 'Tell me in the app'}</h3>
+            <h3 className="text-sm font-semibold text-gray-900">Tell me on this computer</h3>
             <p className="mt-0.5 text-xs text-gray-600">
               {isTauri
                 ? 'A desktop notification, while Dagster Designer is open or in the tray.'
-                : 'In the browser, alerts show inside this page. Desktop notifications need the desktop app.'}
+                : 'A desktop notification, while Dagster Designer is open in a browser tab.'}
             </p>
-            {isTauri && (
+            {permission === 'default' && (
+              <button onClick={ask} className="mt-3 rounded-md bg-primary px-3 py-1.5 text-xs font-medium text-primary-foreground hover:bg-accent">
+                Turn on
+              </button>
+            )}
+            {(permission === 'denied' || permission === 'unsupported') && (
+              <p className="mt-3 text-xs text-gray-700">
+                {permission === 'denied'
+                  ? 'Your browser is blocking these. Allow notifications for this page in its site settings, then reload.'
+                  : 'This browser can’t show them. You’ll still see messages inside this page.'}
+              </p>
+            )}
+            {permission === 'granted' && (
               <>
                 <div role="radiogroup" aria-label="When to notify me" className="mt-3 space-y-2">
                   {CHOICES.map((c) => (

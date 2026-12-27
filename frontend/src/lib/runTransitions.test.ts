@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { describeFinishedRun, detectFinishedRuns } from './runTransitions';
+import { describeChecks, describeFinishedRun, detectFinishedRuns, worthAnAlert } from './runTransitions';
 
 const run = (id: string, status: string, job: string | null = 'daily') => ({ run_id: id, status, job_name: job });
 
@@ -39,4 +39,37 @@ describe('describeFinishedRun', () => {
     expect(describeFinishedRun({ runId: 'a', label: 'daily', status: 'FAILURE' }, 'Prod')).toEqual({ title: 'Run failed', body: 'daily · Prod' });
     expect(describeFinishedRun({ runId: 'a', label: 'daily', status: 'SUCCESS' }).body).toBe('daily');
   });
+});
+
+describe('runs that finish between two looks', () => {
+  const since = 1_000_000;
+  const ended = (id: string, end_time: number) => ({ ...run(id, 'SUCCESS'), end_time });
+  it('announces one that ended after watching began, once', () => {
+    const seen = new Map<string, string>();
+    expect(detectFinishedRuns(seen, [ended('new', 1001), ended('old', 999)], since).map((r) => r.runId)).toEqual(['new']);
+    expect(detectFinishedRuns(seen, [ended('new', 1001), ended('old', 999)], since)).toEqual([]);
+  });
+});
+
+describe('describeChecks', () => {
+  const c = (check: string, result: 'fail' | 'warn' | 'error' = 'fail', text?: string) => ({ asset: 'shop_db/sales/orders', check, result, text });
+  it('says nothing when all passed', () => expect(describeChecks([])).toBeNull());
+  it('says a check did not pass, not that it failed to run', () => {
+    expect(describeChecks([c('x', 'fail', 'amount is never negative')])).toEqual({ title: "A check didn't pass", body: 'orders: amount is never negative' });
+    expect(describeChecks([c('nothing_blank', 'error')])).toEqual({ title: "A check couldn't run", body: 'orders: nothing blank' });
+  });
+  it('keeps the two apart, shortens long lists and names the project', () => {
+    const out = describeChecks([c('a'), c('b'), c('d', 'warn'), c('e'), c('f', 'error')], 'Shop')!;
+    expect(out.title).toBe("4 checks didn't pass");
+    expect(out.body.split('\n')).toEqual(['orders: a', 'orders: b', 'orders: d', 'and 1 more', "1 more couldn't run", 'Shop']);
+  });
+});
+
+it('worthAnAlert: a check that did not pass counts, though its run worked', () => {
+  const check = [{ asset: 'a', check: 'b', result: 'fail' as const }];
+  expect(worthAnAlert('SUCCESS', check, 'failures')).toBe(true);
+  expect(worthAnAlert('SUCCESS', [], 'failures')).toBe(false);
+  expect(worthAnAlert('FAILURE', [], 'failures')).toBe(true);
+  expect(worthAnAlert('SUCCESS', [], 'all')).toBe(true);
+  expect(worthAnAlert('FAILURE', check, 'off')).toBe(false);
 });
