@@ -45,6 +45,7 @@ export function ComponentPalette({ onComponentClick, dropped = false }: Componen
   const [group, setGroup] = useState<string | null>(null);
   const [shown, setShown] = useState(PAGE);
   const [all, setAll] = useState(false);
+  const [wide, setWide] = useState(false);
   const [showCreateAssetDialog, setShowCreateAssetDialog] = useState(false);
   const [showAgentBuilder, setShowAgentBuilder] = useState(false);
   const [installingId, setInstallingId] = useState<string | null>(null);
@@ -195,7 +196,10 @@ export function ComponentPalette({ onComponentClick, dropped = false }: Componen
   const everything = useMemo(() => listing.filter((c) => setUpOn(c) === 'map'), [listing]);
   const searching = searchQuery.trim().length > 0;
   const matches = useMemo(() => (searching ? findComponents(listing, searchQuery) : []), [listing, searchQuery, searching]);
-  const found = useMemo(() => matches.filter((c) => setUpOn(c) === 'map'), [matches]);
+  const close = useMemo(() => matches.filter((c) => setUpOn(c) === 'map'), [matches]);
+  // "postgres" is also what Query Database is for, but only its description says so.
+  const loose = useMemo(() => (searching ? findComponents(listing, searchQuery, true).filter((c) => setUpOn(c) === 'map') : []), [listing, searchQuery, searching]);
+  const found = wide ? loose : close;
   // Connections and triggers aren't steps, so a search says where they are instead of offering them for the map.
   // Where results are saved, and tools for agents, are only on Connections in the advanced view. Library always has them.
   const { simple, advanced } = useSimpleMode();
@@ -253,7 +257,7 @@ export function ComponentPalette({ onComponentClick, dropped = false }: Componen
       <div className="border-b border-gray-200 p-3">
         <div className="flex items-center gap-2 rounded-md border border-gray-300 px-2.5 focus-within:ring-2 focus-within:ring-blue-500">
           <Search className="h-4 w-4 flex-shrink-0 text-gray-400" aria-hidden />
-          <input value={searchQuery} onChange={(e) => { setSearchQuery(e.target.value); setShown(PAGE); }} aria-label="Search what to add" placeholder="What do you want to do?" className="min-w-0 flex-1 py-1.5 text-sm outline-none" />
+          <input value={searchQuery} onChange={(e) => { setSearchQuery(e.target.value); setShown(PAGE); setWide(false); }} aria-label="Search what to add" placeholder="What do you want to do?" className="min-w-0 flex-1 py-1.5 text-sm outline-none" />
           {searching && <button type="button" aria-label="Clear the search" onClick={() => setSearchQuery('')}><X className="h-3.5 w-3.5 text-gray-400 hover:text-gray-700" /></button>}
         </div>
         <OfflineCatalogNotice className="mt-2" />
@@ -271,7 +275,8 @@ export function ComponentPalette({ onComponentClick, dropped = false }: Componen
             )}
             {found.slice(0, shown).map(card)}
             {more(found)}
-            {!found.length && !isLoadingManifest && <p className="py-4 text-center text-sm text-gray-500">Nothing matches “{searchQuery}”.</p>}
+            {!found.length && !isLoadingManifest && <p className="py-4 text-center text-sm text-gray-500">{matches.length ? 'No step for the map matches' : 'Nothing matches'} “{searchQuery}”.</p>}
+            {found.length <= shown && loose.length > found.length && <button type="button" onClick={() => setWide(true)} className="w-full rounded-md border border-gray-200 py-1.5 text-xs text-gray-700 hover:bg-gray-50">Show {loose.length - found.length} {found.length ? 'more ' : ''}that only mention it</button>}
             {row(BRING_IN, <span className="text-xs text-gray-500">Search there too</span>, () => requestAddData(searchQuery))}
           </div>
         ) : group ? (

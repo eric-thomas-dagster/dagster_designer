@@ -1,4 +1,4 @@
-import { cardText, searchText } from '@/lib/componentGroups';
+import { cardText, findComponents } from '@/lib/componentGroups';
 import { useEffect, useMemo, useRef, useState } from 'react';
 import * as Dialog from '@radix-ui/react-dialog';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
@@ -135,36 +135,6 @@ function classify(comp: ManifestComponent): Group {
   }
   const bin = BINS.find((b) => b.match(comp.id, comp.name)) ?? OTHER_BIN;
   return { key: `bin:${bin.id}`, label: bin.label, icon: bin.icon };
-}
-
-/** How well a component matches a search: name beats id beats tags beats description; whole words and starts count extra. */
-export function searchScore(c: ManifestComponent, q: string): number {
-  const words = (text: string) => text.toLowerCase().split(/[^a-z0-9]+/).filter(Boolean);
-  const field = (text: string, weight: number) => {
-    const t = text.toLowerCase();
-    if (!t.includes(q)) return 0;
-    let score = weight;
-    const w = words(t);
-    if (w.includes(q)) score += weight;
-    if (t.startsWith(q) || w[0] === q) score += weight / 2;
-    return score;
-  };
-  return (
-    field(c.name, 40) +
-    field(c.id.replace(/_/g, ' '), 30) +
-    Math.max(0, ...(c.tags || []).map((t) => field(t, 15))) +
-    field(c.description || '', 5)
-  );
-}
-
-/** Lowest score a name, id or tag match can have; a description-only match scores below it. */
-const STRONG_MATCH = 15;
-
-/** When some results match by name, id or tag, drop the ones that only mention the word in their description:
- *  searching "csv" listed Salesforce, Cognos and Google Drive cards (they can export CSV) beside CSV File. */
-export function focusMatches(items: ManifestComponent[], q: string): ManifestComponent[] {
-  const strong = items.filter((c) => searchScore(c, q) >= STRONG_MATCH);
-  return strong.length > 0 ? strong : items;
 }
 
 export function AddDataDialog({ open, onOpenChange, onSourcePicked, onCloudSourcePicked, initialQuery }: AddDataDialogProps) {
@@ -326,19 +296,12 @@ export function AddDataDialog({ open, onOpenChange, onSourcePicked, onCloudSourc
   const q = query.trim().toLowerCase();
   const filtered = useMemo(() => {
     if (!q) return dataComponents;
-    return focusMatches(dataComponents.filter((c) =>
-      c.id.toLowerCase().includes(q) ||
-      c.name.toLowerCase().includes(q) ||
-      searchText(c).includes(q) ||
-      (c.tags || []).some((t) => t.toLowerCase().includes(q))
-    ), q);
+    return findComponents(dataComponents, q);
   }, [dataComponents, q]);
 
   const grouped = useMemo(() => {
     const buckets = new Map<string, Group & { items: ManifestComponent[] }>();
-    // While searching, best matches first: "csv" should put CSV File ahead of things that only mention CSV.
-    const ranked = q ? [...filtered].sort((x, y) => searchScore(y, q) - searchScore(x, q)) : filtered;
-    for (const c of ranked) {
+    for (const c of filtered) {
       const g = classify(c);
       if (!buckets.has(g.key)) buckets.set(g.key, { ...g, items: [] });
       buckets.get(g.key)!.items.push(c);
@@ -353,8 +316,8 @@ export function AddDataDialog({ open, onOpenChange, onSourcePicked, onCloudSourc
     const groups = order
       .map((key) => buckets.get(key))
       .filter((v): v is Group & { items: ManifestComponent[] } => !!v);
-    // The group holding the best match leads (stable sort keeps the authored order among equals).
-    return q ? groups.sort((g1, g2) => searchScore(g2.items[0], q) - searchScore(g1.items[0], q)) : groups;
+    // A search has the best matches first, so the group holding the best one leads.
+    return q ? groups.sort((g1, g2) => filtered.indexOf(g1.items[0]) - filtered.indexOf(g2.items[0])) : groups;
   }, [filtered, q]);
 
   return (

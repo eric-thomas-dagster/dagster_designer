@@ -41,9 +41,6 @@ export function shelf(c: Pickable): string {
   return place === 'connections' ? 'resource' : c.produces?.includes('job') ? 'jobs' : 'sensor';
 }
 
-/** What a search looks in besides the name. The id keeps the usual technical words ("upsert", "io manager") findable. */
-export const searchText = (c: Pickable) => `${c.summary ?? ''} ${c.description ?? ''} ${(c.tags ?? []).join(' ')} ${(c.id ?? '').replace(/_/g, ' ')}`.toLowerCase();
-
 /** "Salesforce Data" -> "Salesforce", "Load New SFTP Files" -> "SFTP". */
 export const sourceWord = (name: string) => name.replace(/^Load New (.+) Files$/, '$1').replace(/\s+(Ingestion|Data)$/i, '').trim();
 
@@ -115,16 +112,46 @@ export function commonFirst<T extends Pickable>(all: T[]): T[] {
   return all.map((c) => ({ c, at: place(c) })).sort((a, b) => a.at - b.at).map((x) => x.c);
 }
 
-/** Everything that has all the words, best first: words in the name count more than words in the description. */
-export function findComponents<T extends Pickable>(all: T[], query: string): T[] {
-  const words = query.toLowerCase().split(/\s+/).filter(Boolean);
-  if (!words.length) return commonFirst(all);
-  const scored: { c: T; score: number }[] = [];
-  for (const c of all) {
-    const name = c.name.toLowerCase();
-    const rest = searchText(c);
-    if (!words.every((w) => name.includes(w) || rest.includes(w))) continue;
-    scored.push({ c, score: words.reduce((s, w) => s + (name.startsWith(w) ? 4 : name.split(/\s+/).includes(w) ? 3 : name.includes(w) ? 2 : 0), PLACE.has(c.id ?? '') ? 1 : 0) });
+const FILLER = new Set(['a', 'an', 'the', 'to', 'of', 'my', 'for', 'and', 'or', 'with', 'in', 'on', 'into', 'from']);
+const split = (text: string) => text.split(/[^\p{L}\p{N}]+/u).filter(Boolean);
+/** "BigQuery" can be found as "bigquery" and as "big query". */
+const wordsOf = (text?: string | null) => [...new Set([...split((text ?? '').toLowerCase()), ...split((text ?? '').replace(/(\p{Ll})(\p{Lu})/gu, '$1 $2').toLowerCase())])];
+
+interface Words { name: string[]; id: string[]; near: string[]; rest: string[] }
+const known = new WeakMap<Pickable, Words>();
+function lookIn(c: Pickable): Words {
+  let w = known.get(c);
+  if (!w) {
+    // The id keeps the usual technical words ("upsert", "io manager") findable.
+    w = { name: wordsOf(c.name), id: wordsOf((c.id ?? '').replace(/_/g, ' ')), near: wordsOf(`${c.summary ?? ''} ${(c.tags ?? []).join(' ')}`), rest: wordsOf(c.description) };
+    known.set(c, w);
   }
-  return scored.sort((a, b) => b.score - a.score || a.c.name.length - b.c.name.length).map((s) => s.c);
+  return w;
+}
+
+/** A word matches the words that start with it: "sheet" finds "Sheets", but "io" isn't in "action". An "s" at the end doesn't matter.
+ *  One or two letters start too many words, so those have to be the whole word. */
+const has = (words: string[], w: string) => {
+  const start = w.length > 4 && /[^s]s$/.test(w) ? w.slice(0, -1) : w;
+  return words.some((x) => (w.length < 3 ? x === w : x.startsWith(start)));
+};
+
+/** What matches a search, best first. What only mentions the words in its long description is left out,
+ *  unless nothing is closer: many descriptions mention an IO manager, or CSV, somewhere. `wide` puts those at the end. */
+export function findComponents<T extends Pickable>(all: T[], query: string, wide = false): T[] {
+  const typed = split(query.toLowerCase());
+  const words = typed.filter((w) => !FILLER.has(w)).length ? typed.filter((w) => !FILLER.has(w)) : typed;
+  if (!words.length) return query.trim() ? [] : commonFirst(all);
+  const inName = (l: Words, w: string) => has(l.name, w) || (w.length < 3 && l.name.some((x) => x.startsWith(w)));
+  const close = (l: Words, w: string) => inName(l, w) || has(l.id, w) || has(l.near, w);
+  let hits = all.filter((c) => words.every((w) => close(lookIn(c), w)));
+  const near = new Set(hits);
+  if (wide || !hits.length) hits = all.filter((c) => near.has(c) || words.every((w) => close(lookIn(c), w) || has(lookIn(c).rest, w)));
+  // The middle of a word, e.g. "flake".
+  if (!hits.length) hits = all.filter((c) => words.every((w) => w.length > 2 && `${c.name} ${c.id ?? ''}`.toLowerCase().includes(w)));
+  const score = (c: T) => {
+    const l = lookIn(c);
+    return words.reduce((s, w) => s + (l.name[0] === w ? 5 : l.name.includes(w) ? 4 : inName(l, w) ? 3 : has(l.id, w) ? 1 : 0), PLACE.has(c.id ?? '') ? 1 : 0);
+  };
+  return hits.map((c) => ({ c, score: score(c) })).sort((a, b) => Number(near.has(b.c)) - Number(near.has(a.c)) || b.score - a.score || a.c.name.length - b.c.name.length).map((s) => s.c);
 }

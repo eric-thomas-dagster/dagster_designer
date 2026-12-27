@@ -1,4 +1,4 @@
-import { cardText, searchText } from '@/lib/componentGroups';
+import { cardText, findComponents } from '@/lib/componentGroups';
 import { useState, useMemo, useRef, useEffect } from 'react';
 import { OfflineCatalogNotice } from './OfflineCatalogNotice';
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
@@ -212,15 +212,10 @@ export function CommunityTemplates({ onComponentInstalled }: CommunityTemplatesP
     },
   });
 
-  // Match a component against the current search query (independent of category).
-  const searchMatches = useMemo(() => {
-    const q = searchQuery.toLowerCase().trim();
-    if (!manifest?.components) return () => false;
-    if (!q) return () => true;
-    return (c: ComponentTemplate) =>
-      c.name.toLowerCase().includes(q) ||
-      searchText(c).includes(q) ||
-      c.tags.some((t) => t.toLowerCase().includes(q));
+  // What the search finds in every category, best first.
+  const matching = useMemo<ComponentTemplate[]>(() => {
+    const all = manifest?.components ?? [];
+    return searchQuery.trim() ? findComponents(all, searchQuery) : all;
   }, [manifest, searchQuery]);
 
   // Category list + per-category counts that reflect the current search.
@@ -229,27 +224,18 @@ export function CommunityTemplates({ onComponentInstalled }: CommunityTemplatesP
   const { categories, categoryCounts } = useMemo(() => {
     if (!manifest?.components) return { categories: ['all'], categoryCounts: {} as Record<string, number> };
     const counts: Record<string, number> = {};
-    let allMatching = 0;
-    manifest.components.forEach((c) => {
-      if (searchMatches(c)) {
-        counts[c.category] = (counts[c.category] || 0) + 1;
-        allMatching++;
-      }
-    });
+    matching.forEach((c) => { counts[c.category] = (counts[c.category] || 0) + 1; });
     const sorted = Object.keys(counts).sort((a, b) => (counts[b] - counts[a]) || a.localeCompare(b));
     return {
       categories: ['all', ...sorted],
-      categoryCounts: { ...counts, all: allMatching },
+      categoryCounts: { ...counts, all: matching.length },
     };
-  }, [manifest, searchMatches]);
+  }, [manifest, matching]);
 
-  const filteredComponents = useMemo(() => {
-    if (!manifest?.components) return [];
-    return manifest.components.filter((c) => {
-      const matchesCategory = selectedCategory === 'all' || c.category === selectedCategory;
-      return matchesCategory && searchMatches(c);
-    });
-  }, [manifest, searchMatches, selectedCategory]);
+  const filteredComponents = useMemo(
+    () => matching.filter((c) => selectedCategory === 'all' || c.category === selectedCategory),
+    [matching, selectedCategory],
+  );
 
   const totalCount = manifest?.components.length ?? 0;
 
