@@ -1256,20 +1256,16 @@ export function ProjectManager() {
                     placeholder="/path/to/dagster/project"
                     autoFocus
                   />
-                  {isTauri && (
-                    <button
-                      type="button"
-                      onClick={handleBrowseImportPath}
-                      className="px-3 py-2 text-sm border border-gray-300 rounded-md hover:bg-gray-50 whitespace-nowrap"
-                    >
-                      Browse…
-                    </button>
-                  )}
+                  <button
+                    type="button"
+                    onClick={handleBrowseImportPath}
+                    className="px-3 py-2 text-sm border border-gray-300 rounded-md hover:bg-gray-50 whitespace-nowrap"
+                  >
+                    Browse…
+                  </button>
                 </div>
                 <p className="text-xs text-gray-500 mt-1">
-                  {isTauri
-                    ? 'Choose an existing Dagster project directory, or type its path'
-                    : 'Enter the absolute path to an existing Dagster project directory'}
+                  Choose the folder of a Dagster project you already have, or type its path
                 </p>
               </div>
 

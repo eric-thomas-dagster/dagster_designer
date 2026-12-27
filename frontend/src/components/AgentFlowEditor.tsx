@@ -227,7 +227,7 @@ export function FlowInput({ attributes, onChange }: { attributes: Settings; onCh
           <>
             <div className="flex gap-1.5">
               <input aria-label="File to read" value={source.path ?? ''} onChange={(e) => set({ ...source, path: e.target.value })} placeholder="A text, Markdown or JSON file" className={INPUT_CLASS} />
-              <PathBrowseButton name="path" kind="file" onPicked={(path) => set({ ...source, path })} />
+              <PathBrowseButton name="path" kind="file" value={source.path} onPicked={(path) => set({ ...source, path })} />
             </div>
             <LocalFileNotice value={source.path} />
           </>

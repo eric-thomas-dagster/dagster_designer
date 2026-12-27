@@ -64,6 +64,10 @@ export function SingleComponentWizard({
   // text corpus), where file_lister's output (a bare list of file paths)
   // wouldn't have the id/text columns the target component needs.
   sourceComponentId = 'file_lister',
+  existingOnly = false,
+  nextTitle = 'What do you want to do with these files?',
+  attributesFor,
+  footer,
   onOpenComponentConfig,
   onClose,
 }: {
@@ -73,6 +77,13 @@ export function SingleComponentWizard({
   pathPlaceholder: string;
   targetOptions: WizardTargetOption[];
   sourceComponentId?: 'file_lister' | 'dataframe_from_csv';
+  /** Only pick something already in the project, of any kind (an approval waits on a step, not on files). */
+  existingOnly?: boolean;
+  nextTitle?: string;
+  /** A line under everything. */
+  footer?: React.ReactNode;
+  /** More settings to fill in ahead for the chosen option, given what it reads from. */
+  attributesFor?: (optionId: string, source: string) => Record<string, any>;
   onOpenComponentConfig: (componentType: string, initialAttributes?: Record<string, any>) => void;
   onClose: () => void;
 }) {
@@ -82,6 +93,8 @@ export function SingleComponentWizard({
   const [showNewSourceForm, setShowNewSourceForm] = useState(false);
   const [newSourcePath, setNewSourcePath] = useState('');
   const [newSourceDownload, setNewSourceDownload] = useState(true);
+  const [newSourceDeep, setNewSourceDeep] = useState(false);
+  const isRemote = /^[a-z][a-z0-9+.-]+:\/\//i.test(newSourcePath.trim());
   const [installingSource, setInstallingSource] = useState(false);
   const [installingTargetId, setInstallingTargetId] = useState<string | null>(null);
 
@@ -90,6 +103,7 @@ export function SingleComponentWizard({
     return currentProject.graph.nodes
       .filter((n) => {
         if (!(n.type === 'asset' || (n.data as any)?.asset_key)) return false;
+        if (existingOnly) return !/ExternalAsset/.test((n.data as any)?.component_type ?? ''); // nothing here makes those, so there's no result to approve
         const ioOutputType = (n.data as any)?.io_output_type;
         // Missing io_output_type means "unknown", not "definitely not a
         // dataframe" -- it's only populated when the component's scaffolded
@@ -108,7 +122,7 @@ export function SingleComponentWizard({
         label: (n.data as any)?.label || (n.data as any)?.asset_key || n.id,
         componentType: (n.data as any)?.component_type,
       }));
-  }, [currentProject]);
+  }, [currentProject, existingOnly]);
 
   const connectNewSource = async () => {
     if (!currentProject || !newSourcePath.trim() || installingSource) return;
@@ -132,7 +146,7 @@ export function SingleComponentWizard({
 
       const sourceAttributes = sourceComponentId === 'dataframe_from_csv'
         ? { asset_name: derivedName, file_path: newSourcePath.trim() }
-        : { asset_name: derivedName, path: newSourcePath.trim(), download: newSourceDownload };
+        : { asset_name: derivedName, path: newSourcePath.trim(), download: isRemote && newSourceDownload, ...(newSourceDeep && { recursive: true }) };
       const configRes = await saveStep(`${API_BASE}/templates/configure/${sourceComponentId}`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
@@ -169,7 +183,7 @@ export function SingleComponentWizard({
       });
       const body = await res.json().catch(() => ({} as any));
       if (!res.ok) throw new Error(body.detail || 'Install failed');
-      onOpenComponentConfig(body.component_type, { upstream_asset_key: selectedSource });
+      onOpenComponentConfig(body.component_type, { upstream_asset_key: selectedSource, ...attributesFor?.(opt.id, selectedSource) });
       onClose();
     } catch (e) {
       const msg = e instanceof Error ? e.message : String(e);
@@ -185,7 +199,7 @@ export function SingleComponentWizard({
         <div className="flex items-center justify-between px-6 py-4 border-b border-gray-200">
           <div className="flex items-center gap-2">
             <Icon className="w-5 h-5 text-primary" />
-            <h2 className="text-lg font-semibold">{step === 1 ? title : 'What do you want to do with these files?'}</h2>
+            <h2 className="text-lg font-semibold">{step === 1 ? title : nextTitle}</h2>
           </div>
           <button onClick={onClose} aria-label="Close">
             <X className="w-5 h-5 text-gray-400 hover:text-gray-600" />
@@ -216,7 +230,10 @@ export function SingleComponentWizard({
                 </div>
               )}
 
-              <div className="space-y-1.5">
+              {existingOnly && existingSources.length === 0 && (
+                <p className="text-sm text-gray-700">This project has no steps yet. Add the one whose result needs a yes first.</p>
+              )}
+              {!existingOnly && <div className="space-y-1.5">
                 <h3 className="text-xs font-semibold text-gray-500 uppercase tracking-wider">Connect a new source</h3>
                 {!showNewSourceForm ? (
                   <button
@@ -225,15 +242,15 @@ export function SingleComponentWizard({
                   >
                     <FolderOpen className="w-4 h-4 text-violet-600" />
                     <div>
-                      <div className="text-sm font-medium text-gray-900">Point at a bucket or folder</div>
-                      <div className="text-xs text-gray-500">S3, GCS, ADLS, or a local path — matches a glob pattern</div>
+                      <div className="text-sm font-medium text-gray-900">Choose a folder</div>
+                      <div className="text-xs text-gray-500">On this computer, or in S3, Google Cloud Storage or Azure</div>
                     </div>
                   </button>
                 ) : (
                   <div className="border border-gray-200 rounded-md p-3 space-y-2.5">
                     <div>
                       <label className="block text-xs font-medium text-gray-700 mb-1">
-                        {sourceComponentId === 'dataframe_from_csv' ? 'Path or URL to the CSV file' : 'Path / glob'}
+                        {sourceComponentId === 'dataframe_from_csv' ? 'Path or URL to the CSV file' : 'Folder or file'}
                       </label>
                       <div className="flex gap-1.5">
                         <input
@@ -245,7 +262,8 @@ export function SingleComponentWizard({
                         />
                         <PathPickerButton
                           mode={sourceComponentId === 'dataframe_from_csv' ? 'file' : 'directory'}
-                          title={sourceComponentId === 'dataframe_from_csv' ? 'Choose a CSV file' : 'Choose a folder — add a glob suffix afterward if needed'}
+                          title={sourceComponentId === 'dataframe_from_csv' ? 'Choose a CSV file' : 'Choose a folder'}
+                          value={newSourcePath}
                           filters={sourceComponentId === 'dataframe_from_csv' ? [{ name: 'CSV', extensions: ['csv'] }] : undefined}
                           onPicked={setNewSourcePath}
                         />
@@ -253,8 +271,14 @@ export function SingleComponentWizard({
                     </div>
                     {sourceComponentId === 'file_lister' && (
                       <label className="flex items-center gap-1.5 text-xs text-gray-600">
+                        <input type="checkbox" checked={newSourceDeep} onChange={(e) => setNewSourceDeep(e.target.checked)} />
+                        Look in the folders inside it too
+                      </label>
+                    )}
+                    {sourceComponentId === 'file_lister' && isRemote && (
+                      <label className="flex items-center gap-1.5 text-xs text-gray-600">
                         <input type="checkbox" checked={newSourceDownload} onChange={(e) => setNewSourceDownload(e.target.checked)} />
-                        Download files to a local cache
+                        Copy the files here when it runs (most steps need this to open them)
                       </label>
                     )}
                     <div className="flex justify-end gap-2 pt-1">
@@ -272,7 +296,7 @@ export function SingleComponentWizard({
                     </div>
                   </div>
                 )}
-              </div>
+              </div>}
             </>
           ) : (
             <>
@@ -280,7 +304,7 @@ export function SingleComponentWizard({
                 <ArrowLeft className="w-3.5 h-3.5" /> Back to source
               </button>
               <p className="text-sm text-gray-500">
-                Reading from <span className="font-mono text-gray-700">{selectedSource}</span> — pick what to do with it.
+                {existingOnly ? 'Waiting on' : 'Reading from'} <span className="font-mono text-gray-700">{selectedSource}</span>
               </p>
               <div className="space-y-2">
                 {targetOptions.map((opt) => (
@@ -300,6 +324,7 @@ export function SingleComponentWizard({
               </div>
             </>
           )}
+          {footer && <p className="text-xs text-gray-600">{footer}</p>}
         </div>
       </div>
     </div>

@@ -54,6 +54,7 @@ import { HelpHost, HelpMenuButton } from './components/HelpHost';
 import { TourHost } from './components/TourHost';
 import { pickTourAsset } from './lib/tour';
 import { cycleTab } from './lib/shortcuts';
+import { LocalFilePickerHost } from './components/LocalFilePicker';
 import { PreferencesHost, openPreferences } from './components/PreferencesDialog';
 import { useProjectStore } from './hooks/useProject';
 import { useRunNotifications } from './hooks/useRunNotifications';
@@ -3244,6 +3245,7 @@ function App() {
       <AgentWatch onOpen={() => setActiveMainTab('agents')} />
       <AskWhatGoesIn />
       <PreferencesHost />
+      <LocalFilePickerHost />
     </div>
   );
 }

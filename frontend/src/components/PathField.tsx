@@ -1,24 +1,24 @@
 import { FolderOpen, Info } from 'lucide-react';
-import { isTauri, pickDirectory, pickFile } from '@/services/tauri';
+import { pickDirectory, pickFile } from '@/services/tauri';
 import { LOCAL_FILE_NOTICE, fileFiltersFor, isLocalPath, pathFieldKind, type PathFieldKind } from '@/lib/pathFields';
 
-const BROWSER_ONLY_TIP = 'Browsing works in the Dagster Designer desktop app. Here, type or paste the path instead.';
-
 /**
- * "Browse…" next to a path field: the system file picker, or the folder
- * picker for folder fields. In a plain browser tab (which can't hand back
- * a real path) it shows disabled, with a tooltip saying why.
+ * "Browse…" next to a path field: a file picker, or a folder picker for
+ * folder fields.
  */
 export function PathBrowseButton({
   name,
   schema,
   kind,
+  value,
   onPicked,
   compact = false,
 }: {
   name: string;
   schema?: Record<string, any>;
   kind: PathFieldKind;
+  /** What the field holds now: where to begin looking. */
+  value?: unknown;
   onPicked: (path: string) => void;
   compact?: boolean;
 }) {
@@ -27,22 +27,12 @@ export function PathBrowseButton({
     compact ? 'px-2 py-1 text-xs' : 'px-2.5 py-1.5 text-sm'
   }`;
 
-  if (!isTauri) {
-    return (
-      <span title={BROWSER_ONLY_TIP} className="inline-flex flex-shrink-0">
-        <button type="button" disabled aria-label={`${label} (desktop app only)`} className={`${cls} opacity-50 cursor-not-allowed`}>
-          <FolderOpen className="w-3.5 h-3.5" />
-          Browse…
-        </button>
-      </span>
-    );
-  }
-
   const handleClick = async () => {
+    const startAt = typeof value === 'string' ? value : undefined;
     const picked =
       kind === 'directory'
-        ? await pickDirectory(label)
-        : await pickFile({ title: label, filters: fileFiltersFor(name, schema) });
+        ? await pickDirectory(label, startAt)
+        : await pickFile({ title: label, filters: fileFiltersFor(name, schema), startAt });
     if (picked) onPicked(picked);
   };
 
@@ -98,7 +88,7 @@ export function PathFieldWrapper({
     <div>
       <div className="flex items-center gap-2">
         <div className="flex-1 min-w-0">{children}</div>
-        {!disabled && <PathBrowseButton name={name} schema={schema} kind={kind} onPicked={onPicked} compact={compact} />}
+        {!disabled && <PathBrowseButton name={name} schema={schema} kind={kind} value={value} onPicked={onPicked} compact={compact} />}
       </div>
       <LocalFileNotice value={value} kind={kind} compact={compact} />
     </div>
