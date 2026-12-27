@@ -6,7 +6,6 @@ import { notify } from './Notifications';
 const EXAMPLES = [
   'Build a project that reads orders.csv from my Downloads folder and totals sales by region every morning at 7.',
   'Here are my notes from a customer call. Build a demo of what they asked for, with made-up data.',
-  'Which product had the most broken reports last week? Show me the reviews.',
   'Why did my last run fail? Fix it.',
 ];
 
@@ -112,7 +111,7 @@ export function ConnectAiSettings() {
           ))}
         </ul>
         <p className="mt-3">
-          The values of your passwords and keys are never shown to the AI, only their names. Your data rows are, when it previews a step or answers a question about them.
+          The values of your passwords and keys are never shown to the AI, only their names. Your data rows are, when it previews a step.
           ChatGPT and claude.ai in a browser can't reach your computer, so they can't connect here.
         </p>
       </details>
