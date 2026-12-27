@@ -1,3 +1,4 @@
+import { cardText } from '@/lib/componentGroups';
 import { useMemo, useState } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import * as Dialog from '@radix-ui/react-dialog';
@@ -13,6 +14,7 @@ interface ManifestComponent {
   name: string;
   category: string;
   description?: string;
+  summary?: string;
   tags?: string[];
 }
 
@@ -70,7 +72,7 @@ export function CommunityTransformPicker({
       .filter((c) => c.category === 'transformation')
       .filter((c) => {
         if (!q) return true;
-        const hay = `${c.name} ${c.description || ''} ${(c.tags || []).join(' ')}`.toLowerCase();
+        const hay = `${c.name} ${c.summary ?? ''} ${c.description || ''} ${(c.tags || []).join(' ')}`.toLowerCase();
         return hay.includes(q);
       });
   }, [manifest, query]);
@@ -199,9 +201,9 @@ export function CommunityTransformPicker({
                         {c.id}
                       </span>
                     </div>
-                    {c.description && (
+                    {cardText(c) && (
                       <div className="text-xs text-gray-500 mt-0.5 line-clamp-2">
-                        {c.description}
+                        {cardText(c)}
                       </div>
                     )}
                     {c.tags && c.tags.length > 0 && (

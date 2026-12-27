@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useState, type ReactNode } from 'react';
 import { Bot, ChartColumn, DatabaseZap, Loader2, Package, Plug, Search, Send, ShieldCheck, Users, Wand2, X, Zap, type LucideIcon } from 'lucide-react';
-import { findComponents, groupOf, groupsOf, isCommon, OWN, plainDescription, type Pickable } from '@/lib/componentGroups';
+import { findComponents, groupOf, groupsOf, isCommon, OWN, cardText, type Pickable } from '@/lib/componentGroups';
 import { ComponentIcon } from './ComponentIcon';
 
 export interface PickableCard extends Pickable { id: string; icon?: string | null }
@@ -86,7 +86,7 @@ export function ComponentCards<T extends PickableCard>({ all, only, onClearOnly,
                 <CardIcon card={c} busy={busyId === c.id} />
                 <span className="min-w-0">
                   <span className="block truncate text-sm font-medium text-gray-900">{c.name}</span>
-                  <span className="mt-0.5 line-clamp-2 text-xs text-gray-500">{plainDescription(c.description)}</span>
+                  <span className="mt-0.5 line-clamp-2 text-xs text-gray-500">{cardText(c)}</span>
                 </span>
               </button>
             ))}

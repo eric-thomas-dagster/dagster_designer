@@ -80,19 +80,54 @@ const WORDS: Record<string, { label: string; help?: string }> = {
   right_asset_key: { label: 'Second table', help: 'The step it comes from.' },
   additional_asset_keys: { label: 'More tables' },
   ascending: { label: 'Smallest first', help: 'A to Z, lowest or oldest first. Untick to turn it around.' },
-  group_name: { label: 'Group', help: 'Steps in the same group sit together on the map.' },
-  asset_tags: { label: 'Tags' },
-  kinds: { label: 'Labels on its box' },
-  deps: { label: 'Runs after', help: 'Steps that have to finish before this one starts.' },
-  include_preview_metadata: { label: 'Keep a preview of the result' },
-  preview_rows: { label: 'Rows in the preview' },
   na_position: { label: 'Where blank values go' },
-  freshness_max_lag_minutes: { label: 'Out of date after (minutes)' },
-  freshness_cron: { label: 'Should be ready by' },
-  retry_policy_max_retries: { label: 'Times to try again' },
+  sensor_name: { label: 'Name', help: 'What to call this trigger.' },
+  job_name: { label: 'Name of the job' },
+  description: { label: 'Description', help: 'A note for people looking at this step.' },
+  owners: { label: 'Who looks after it', help: 'Email addresses, or team names written like team:analytics.' },
+  asset_tags: { label: 'Tags', help: 'Labels with a value, for example domain: finance.' },
+  kinds: { label: 'Labels on its box', help: 'For example snowflake or python. They are picked for you when left empty.' },
+  group_name: { label: 'Group', help: 'Steps in the same group sit together on the map.' },
+  deps: { label: 'Runs after', help: 'Steps that have to finish before this one starts. No data is passed along.' },
+  column_lineage: { label: 'Where each column comes from', help: 'For each new column, the columns it is made from.' },
+  include_preview_metadata: { label: 'Keep a preview of the result', help: 'Saves a few rows with each run, so you can look at them later.' },
+  preview_rows: { label: 'Rows in the preview', help: 'A long table shows a random pick of its rows.' },
+  pool: { label: 'Shared limit', help: 'Steps with the same limit name take turns. How many run at once is set in Dagster.' },
+  freshness_max_lag_minutes: { label: 'Out of date after (minutes)', help: "Marks the result as late when it hasn't been refreshed for this long." },
+  freshness_cron: { label: 'Should be ready by', help: 'A schedule (cron), for example 0 9 * * 1-5 for weekdays at 9am.' },
+  retry_policy_max_retries: { label: 'Times to try again', help: 'Helps when a connection drops or a service is busy.' },
   retry_policy_delay_seconds: { label: 'Seconds between tries' },
-  partition_type: { label: 'Split by' },
-  partition_start: { label: 'First date' },
+  retry_policy_backoff: { label: 'Wait longer each time', help: 'linear adds the same wait each time. exponential doubles it.' },
+  partition_type: { label: 'Split by', help: 'Work in parts, so you can run one day (or one region) at a time.' },
+  partition_start: { label: 'First date', help: 'The first day to include, for example 2024-01-01.' },
+  partition_values: { label: 'Values to split by', help: 'Separate them with commas, for example north, south, west.' },
+  partition_date_column: { label: 'Date column', help: 'The column that says which date a row belongs to.' },
+  partition_static_column: { label: 'Column with the value', help: 'The column that says which value a row belongs to, for example region.' },
+  partition_static_dim: { label: 'Name for the values', help: 'What the values are, for example region.' },
+  partition_timezone: { label: 'Time zone', help: 'For example America/New_York. UTC when left empty.' },
+  partition_end_offset: { label: 'Extra parts at the end', help: '0 stops at the last finished day (or week, or month). 1 includes the one in progress.' },
+  partition_cron_schedule: { label: 'Your schedule', help: 'One part for each time on this schedule (cron), for example 0 0 * * 1-5 for weekdays only.' },
+  partition_cron_fmt: { label: 'How dates are written', help: 'Only change this when there is more than one part a day.' },
+  dynamic_partition_name: { label: 'Name of the changing list', help: 'For values that are added while the project runs, for example customers.' },
+  backfill_policy: { label: 'Filling in past dates', help: 'single_run does all of them in one run. multi_run uses a run for each.' },
+  backfill_policy_max_partitions_per_run: { label: 'Dates in each run', help: 'Used when filling in past dates with multi_run. 1 when left empty.' },
+  hash_columns: { label: 'Columns to scramble', help: 'For personal data: each value becomes a code, and the same value always gets the same code.' },
+  hash_salt_env_var: { label: 'Saved secret for scrambling', help: 'Scrambling columns needs a secret, so nobody can work the values back out.' },
+  exclude_columns: { label: 'Columns to leave out', help: 'These never reach the place the data is saved.' },
+  max_rows_per_resource: { label: 'Most rows to load', help: 'Good for a first try. Everything is loaded when left empty.' },
+  dataset_name: { label: 'Schema to save in', help: "The schema or dataset in your database. Uses the step's name when left empty." },
+  write_disposition: { label: 'What to do with old rows', help: 'append adds to them, replace starts over, merge updates the ones that match.' },
+  on_schema_change: { label: 'When columns change' },
+  destination_file_format: { label: 'File type', help: 'csv, jsonl or parquet. Used when saving as files.' },
+  bucket_url: { label: 'Where to save the files', help: 'For example s3://my-bucket/path, or a folder on this computer: file:///path.' },
+  partition_dimensions: { label: 'Split by several things', help: 'For more than one split at once. Used in place of Split by.' },
+  fields_map: { label: 'Which column goes where' },
+  reset_index: { label: 'Number the rows again', help: 'Row numbers start over from 0.' },
+  ascending_per_column: { label: 'Smallest first, for each column', help: 'One true or false for each column you sort by, in the same order.' },
+  na_position_per_column: { label: 'Where blank values go, for each column', help: 'first or last for each column you sort by, in the same order.' },
+  stable: { label: 'Keep ties in their original order' },
+  dictionary_order: { label: 'Sort text like a dictionary', help: 'Capitals make no difference, and item2 comes before item10.' },
+  dictionary_order_style: { label: 'Kind of dictionary sort', help: 'Only used when text is sorted like a dictionary.' },
 };
 
 const JOIN: typeof WORDS = {
@@ -111,7 +146,47 @@ export function fieldWords(name: string, schema: any, simple: boolean, label = p
   if (VAGUE.test(name) && description && description.length <= 40 && !/[:(]/.test(description)) return { label: description.replace(/\.$/, '') };
   // A label that depends on another choice was written for this component.
   const plain = simple && !schema?.['x-dagster-label-by'] ? (/\bjoin/i.test(description ?? '') && JOIN[name]) || WORDS[name] : undefined;
-  return plain ? { label: plain.label, help: plain.help ?? description } : { label, help: description };
+  return plain ? { label: plain.label, help: plain.help ?? plainHelp(description) } : { label, help: simple ? plainHelp(description) : description };
+}
+
+const SWAPS: Array<[RegExp, string]> = [
+  [/\b(?:upstream|input|incoming) (?:pandas )?data ?frame(s?)\b(?: asset(?! key))?/gi, 'incoming table$1'], [/\bdata ?frame asset\b(?! key)/gi, 'table'],
+  [/\bdata ?frames\b/gi, 'tables'], [/\bdata ?frame\b/gi, 'table'],
+  [/\bupstream (columns?|rows?|tables?|data)\b/gi, 'incoming $1'],
+  [/\ban upstream asset\b/gi, 'an earlier step'], [/\bupstream assets\b/gi, 'earlier steps'], [/\bupstream asset\b(?! key)/gi, 'earlier step'],
+  [/\ba Dagster asset\b/g, 'a step'], [/\bthe sink\b/gi, 'this step'], [/\bthe upsert match key\b/gi, 'the match key'],
+  [/\bNaNs?\b/g, 'blank'], [/\b(blank|null) values? values?\b/gi, 'blank values'],
+];
+
+/** A component's own help text with the words most people don't know taken out. */
+export function plainHelp(text: string | undefined): string | undefined {
+  if (!text) return text;
+  const out = SWAPS.reduce((t, [from, to]) => t.replace(from, to), text);
+  return out === text ? text : out.replace(/^[a-z]/, (c) => (/^[A-Z]/.test(text) ? c.toUpperCase() : c));
+}
+
+const SPLITS: Record<string, string> = {
+  daily: 'Day', weekly: 'Week', monthly: 'Month', hourly: 'Hour', cron: 'My own schedule', static: 'A list of values', multi: 'Date and value', dynamic: 'A list that changes',
+};
+const BY_TIME = ['daily', 'weekly', 'monthly', 'hourly', 'cron'];
+const SPLIT_FIELDS: Record<string, string[]> = {
+  partition_start: [...BY_TIME, 'multi'], partition_date_column: [...BY_TIME, 'multi'], partition_timezone: [...BY_TIME, 'multi'], partition_end_offset: [...BY_TIME, 'multi'],
+  partition_cron_schedule: ['cron'], partition_cron_fmt: ['cron'], partition_values: ['static', 'multi'], partition_static_column: ['static', 'multi', 'dynamic'],
+  partition_static_dim: ['multi'], dynamic_partition_name: ['dynamic', 'multi'],
+};
+
+/** What a split choice means. Undefined for other settings. */
+export const splitWords = (name: string, option: string): string | undefined => (name === 'partition_type' && SPLITS[option] ? `${SPLITS[option]} (${option})` : undefined);
+
+/** Whether a split setting has a use with what is chosen in "Split by". One that was filled in always shows. */
+export function splitFieldShown(name: string, values: Props, properties: Props): boolean {
+  const uses = SPLIT_FIELDS[name];
+  return !uses || !properties.partition_type || (!empty(values[name]) && values[name] !== properties[name]?.default) || uses.includes(String(values.partition_type || properties.partition_type.default || ''));
+}
+
+/** Many components can split by a schedule of your own without saying so in their list of choices. */
+export function choicesFor(name: string, choices: string[] | undefined, properties: Props): string[] | undefined {
+  return name === 'partition_type' && choices?.includes('daily') && !choices.includes('cron') && properties.partition_cron_schedule ? [...choices, 'cron'] : choices;
 }
 
 const JOIN_KINDS: Record<string, string> = {

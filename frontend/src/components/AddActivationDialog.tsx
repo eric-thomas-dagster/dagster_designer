@@ -1,3 +1,4 @@
+import { cardText } from '@/lib/componentGroups';
 import { useMemo, useState } from 'react';
 import * as Dialog from '@radix-ui/react-dialog';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
@@ -15,6 +16,7 @@ interface ManifestComponent {
   name: string;
   category: string;
   description: string;
+  summary?: string;
   tags?: string[];
 }
 
@@ -104,7 +106,7 @@ export function AddActivationDialog({ open, onOpenChange, onTargetPicked }: AddA
     return targetComponents.filter((c) =>
       c.id.toLowerCase().includes(q) ||
       c.name.toLowerCase().includes(q) ||
-      (c.description || '').toLowerCase().includes(q) ||
+      `${c.summary ?? ''} ${c.description || ''}`.toLowerCase().includes(q) ||
       (c.tags || []).some((t) => t.toLowerCase().includes(q))
     );
   }, [targetComponents, q]);
@@ -188,7 +190,7 @@ export function AddActivationDialog({ open, onOpenChange, onTargetPicked }: AddA
                             <span className="text-sm font-medium text-gray-900 truncate">{comp.name}</span>
                             {installingId === comp.id && <Loader2 className="w-3 h-3 text-gray-400 animate-spin flex-shrink-0" />}
                           </div>
-                          {comp.description && <p className="text-xs text-gray-500 line-clamp-2 mt-0.5">{comp.description}</p>}
+                          {cardText(comp) && <p className="text-xs text-gray-500 line-clamp-2 mt-0.5">{cardText(comp)}</p>}
                         </div>
                         <ArrowRight className="w-4 h-4 text-gray-300 group-hover:text-emerald-500 flex-shrink-0 mt-1" />
                       </button>

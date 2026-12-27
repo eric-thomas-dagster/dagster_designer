@@ -1,3 +1,4 @@
+import { cardText } from '@/lib/componentGroups';
 import { useState, useMemo, useRef, useEffect } from 'react';
 import { OfflineCatalogNotice } from './OfflineCatalogNotice';
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
@@ -16,6 +17,7 @@ interface ComponentTemplate {
   name: string;
   category: string;
   description: string;
+  summary?: string;
   version: string;
   author: string;
   path: string;
@@ -71,7 +73,7 @@ function TemplateRow({ index, style, components, onSelect, versionStatus }: RowC
             </span>
             <LibraryVersionBadge status={versionStatus} componentId={c.id} />
           </div>
-          <div className="text-xs text-gray-500 truncate mt-0.5">{c.description}</div>
+          <div className="text-xs text-gray-500 truncate mt-0.5">{cardText(c)}</div>
           {c.tags && c.tags.length > 0 && (
             <div className="flex items-center gap-1 mt-1 overflow-hidden">
               {c.tags.slice(0, 4).map((tag) => (
@@ -217,7 +219,7 @@ export function CommunityTemplates({ onComponentInstalled }: CommunityTemplatesP
     if (!q) return () => true;
     return (c: ComponentTemplate) =>
       c.name.toLowerCase().includes(q) ||
-      c.description.toLowerCase().includes(q) ||
+      `${c.summary ?? ''} ${c.description}`.toLowerCase().includes(q) ||
       c.tags.some((t) => t.toLowerCase().includes(q));
   }, [manifest, searchQuery]);
 

@@ -9,3 +9,11 @@ def test_the_listing_keeps_what_each_component_is():
         readme_url="r", component_url="c", example_url="e",
     )
     assert entry.model_dump()["component_type"] == "dagster_community_components.SlackResourceComponent"
+
+
+def test_the_catalog_keeps_each_components_short_summary():
+    from app.api.templates_registry import ComponentTemplate
+
+    card = ComponentTemplate(id="sort", name="Sort", category="transform", description="Sort a DataFrame.", summary="Sort rows by one or more columns.",
+                             path="p", readme_url="r", component_url="c", example_url="e")
+    assert card.model_dump()["summary"] == "Sort rows by one or more columns."

@@ -29,3 +29,10 @@ describe('the add screen', () => {
     expect(findComponents([csv, slack], 'nothing')).toEqual([]);
   });
 });
+
+it("shows a component's summary, or the start of its description", async () => {
+  const { cardText } = await import('./componentGroups');
+  expect(cardText({ summary: 'Sort rows.', description: 'Sort a DataFrame. More.' })).toBe('Sort rows.');
+  expect(cardText({ description: 'Sort a table by its columns. More.' })).toBe('Sort a table by its columns.');
+  expect(cardText(undefined)).toBe('');
+});

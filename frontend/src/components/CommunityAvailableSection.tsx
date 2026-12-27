@@ -1,3 +1,4 @@
+import { cardText } from '@/lib/componentGroups';
 import { useMemo, useState } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { Cloud, Download, Loader2 } from 'lucide-react';
@@ -14,6 +15,7 @@ interface ManifestComponent {
   name: string;
   category: string;
   description?: string;
+  summary?: string;
   tags?: string[];
   icon?: string;
 }
@@ -22,6 +24,7 @@ interface InstalledComponent {
   id: string;
   name: string;
   description: string;
+  summary?: string;
   component_type: string;
   category: string;
 }
@@ -121,7 +124,7 @@ export function CommunityAvailableSection({
       if (!catSet.has((c.category || '').toLowerCase())) return false;
       if (installedIds.has(c.id)) return false;
       if (!q) return true;
-      const hay = `${c.name} ${c.description || ''} ${(c.tags || []).join(' ')}`.toLowerCase();
+      const hay = `${c.name} ${c.summary ?? ''} ${c.description || ''} ${(c.tags || []).join(' ')}`.toLowerCase();
       return hay.includes(q);
     });
     return limit ? matches.slice(0, limit) : matches;
@@ -177,7 +180,7 @@ export function CommunityAvailableSection({
                   key={comp.id}
                   onClick={() => !isInstalling && installMutation.mutate(comp.id)}
                   disabled={isInstalling}
-                  title={comp.description || comp.name}
+                  title={cardText(comp) || comp.name}
                   className="w-full flex items-center gap-2 px-2.5 py-2 border border-dashed border-gray-300 bg-white rounded-md hover:border-primary/50 hover:bg-primary/5 transition-all group text-left disabled:opacity-60"
                 >
                   <ComponentIcon icon={comp.icon} title={comp.name} size={16} />
@@ -186,8 +189,8 @@ export function CommunityAvailableSection({
                       <span className="text-sm text-gray-900 truncate">{comp.name}</span>
                       <LibraryVersionBadge status={versionStatus} componentId={comp.id} />
                     </div>
-                    {comp.description && (
-                      <div className="text-[11px] text-gray-500 truncate">{comp.description}</div>
+                    {cardText(comp) && (
+                      <div className="text-[11px] text-gray-500 truncate">{cardText(comp)}</div>
                     )}
                   </div>
                   {isInstalling ? (
