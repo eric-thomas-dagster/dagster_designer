@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { arrangeFields, fieldWords, inputsFromMap, joinWords, sourceTakesOnlySql, stepTitle } from './stepForm';
+import { choicesFor, plainHelp, splitFieldShown, arrangeFields, fieldWords, inputsFromMap, joinWords, sourceTakesOnlySql, stepTitle } from './stepForm';
 
 const f = (extra: object = {}) => ({ type: 'string', ...extra });
 const sort = {
@@ -74,4 +74,35 @@ it('takes inputs from the map only for a step that has a setting for them', () =
   expect(inputsFromMap(step({}), graph, sort)).toEqual([]);
   expect(inputsFromMap(step({ upstream_asset_keys: ['x'] }), graph, { upstream_asset_keys: f() })).toEqual([]);
   expect(inputsFromMap(step({ source: { kind: 'csv' } }), graph, { upstream_asset_keys: f(), source: f() })).toEqual([]);
+});
+
+it('explains the settings every step has without Dagster words', () => {
+  const words = (n: string) => fieldWords(n, { description: 'Lineage-only upstream asset keys' }, true);
+  expect(words('deps')).toEqual({ label: 'Runs after', help: 'Steps that have to finish before this one starts. No data is passed along.' });
+  for (const n of ['description', 'owners', 'kinds', 'pool', 'partition_type', 'freshness_cron', 'backfill_policy', 'hash_columns']) expect(`${words(n).label} ${words(n).help}`).not.toMatch(/asset|upstream|materializ|DataFrame/i);
+});
+
+describe('splitting by date or value', () => {
+  const p = { partition_type: {}, partition_start: {}, partition_values: {}, partition_cron_schedule: {}, partition_dimensions: {} };
+  const shown = (v: Record<string, any>) => Object.keys(p).filter((n) => splitFieldShown(n, v, p));
+  it('shows only what the choice uses, and anything already filled in', () => {
+    expect(shown({})).toEqual(['partition_type', 'partition_dimensions']);
+    expect(splitFieldShown('partition_cron_fmt', { partition_cron_fmt: '%Y' }, { ...p, partition_cron_fmt: { default: '%Y' } })).toBe(false);
+    expect(shown({ partition_type: 'daily' })).toEqual(['partition_type', 'partition_start', 'partition_dimensions']);
+    expect(shown({ partition_type: 'cron' })).toContain('partition_cron_schedule');
+    expect(shown({ partition_type: 'static', partition_start: '2024-01-01' })).toEqual(['partition_type', 'partition_start', 'partition_values', 'partition_dimensions']);
+  });
+  it('offers your own schedule when the component can do it', () => {
+    expect(choicesFor('partition_type', ['daily', 'static'], p)).toEqual(['daily', 'static', 'cron']);
+    expect(choicesFor('partition_type', ['daily', 'cron'], p)).toEqual(['daily', 'cron']);
+    expect(choicesFor('partition_type', ['daily'], {})).toEqual(['daily']);
+    expect(choicesFor('how', ['left'], p)).toEqual(['left']);
+  });
+});
+
+it("takes pandas and Dagster words out of a component's own help", () => {
+  expect(plainHelp('Upstream column -> HubSpot property name.')).toBe('Incoming column -> HubSpot property name.');
+  expect(plainHelp('Column of the upstream DataFrame to read.')).toBe('Column of the incoming table to read.');
+  expect(plainHelp('Upstream asset key.')).toBe('Upstream asset key.');
+  expect(fieldWords('col', { description: 'A DataFrame column' }, false).help).toBe('A DataFrame column');
 });

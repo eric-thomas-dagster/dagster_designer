@@ -36,7 +36,7 @@ import { isDltRestSchema, resourcesAreWizardEditable } from '@/lib/dltRestWizard
 import { isReplicationSchema } from '@/lib/replicationWizard';
 import { isSaasIngestionSchema } from '@/lib/ingestionWizard';
 import { GENERIC_FIELD_GROUPS, prettifyFieldName } from '@/lib/genericFields';
-import { arrangeFields, fieldWords, inputsFromMap, joinWords, sourceTakesOnlySql, stepTitle } from '@/lib/stepForm';
+import { arrangeFields, choicesFor, fieldWords, inputsFromMap, joinWords, sourceTakesOnlySql, splitFieldShown, splitWords, stepTitle } from '@/lib/stepForm';
 import { plainDescription } from '@/lib/componentGroups';
 import { useSimpleMode } from '@/hooks/useSimpleMode';
 import { dbg } from '@/lib/debug';
@@ -1117,7 +1117,7 @@ export function ComponentConfigModal({
     // tell, so default to free text and let component authors opt in
     // via `x-dagster-widget: job` when the picker semantics are right.
     // Cron by name — freshness_cron / cron_schedule / any *_cron field.
-    if (/cron|schedule/i.test(fieldName) && !/kind|type|display|_name$/i.test(fieldName)) return 'cron';
+    if (/cron|schedule/i.test(fieldName) && !/kind|type|display|_name$|_fmt$/i.test(fieldName)) return 'cron';
     // Asset selection — Dagster selection syntax field. Recognised on
     // both `asset_selection` and `selection` field names (community
     // components use both). Only kicks in when the schema type is a
@@ -1933,7 +1933,7 @@ export function ComponentConfigModal({
     const inferredEnum = declaredEnum ? null : (
       inferEnumFromDescription(fieldSchema.description) ?? inferEnumFromSlashList(fieldSchema.description)
     );
-    const enumValues = declaredEnum ?? inferredEnum ?? KNOWN_FIELD_ENUM_VALUES[fieldName];
+    const enumValues = choicesFor(fieldName, declaredEnum, componentSchema?.schema?.properties ?? {}) ?? inferredEnum ?? KNOWN_FIELD_ENUM_VALUES[fieldName];
     if (enumValues && enumValues.length > 0) {
       return (
         <select
@@ -1944,7 +1944,7 @@ export function ComponentConfigModal({
           <option value="">{fieldSchema.default ? `${optionLabel(fieldName, String(fieldSchema.default))} (default)` : 'Choose…'}</option>
           {enumValues.map((option: string) => (
             <option key={option} value={option}>
-              {(simple && joinWords(fieldName, fieldSchema.description, option)) || optionLabel(fieldName, option)}
+              {(simple && (joinWords(fieldName, fieldSchema.description, option) ?? splitWords(fieldName, option))) || optionLabel(fieldName, option)}
             </option>
           ))}
         </select>
@@ -2544,9 +2544,9 @@ export function ComponentConfigModal({
       : isSaasIngestionSchema(type, properties) ? 'saas' : null;
   const wizardActive = wizardKind !== null;
   // The library's own name and one line about it, as on the card it was picked from.
-  const card = (manifest?.components as Array<{ name: string; description?: string; component_type?: string }> | undefined)?.find((c) => c.component_type?.split('.').pop() === type.split('.').pop());
+  const card = (manifest?.components as Array<{ name: string; summary?: string; description?: string; component_type?: string }> | undefined)?.find((c) => c.component_type?.split('.').pop() === type.split('.').pop());
   const title = displayNameFor(type) ?? card?.name ?? stepTitle(componentSchema.name, type);
-  const about = plainDescription(componentSchema.description || card?.description);
+  const about = card?.summary || plainDescription(componentSchema.description || card?.description);
 
   return (
     <>
@@ -2958,7 +2958,7 @@ export function ComponentConfigModal({
 
               const signIn = entries(parts.signIn);
               const more = entries(parts.more);
-              const groups = GENERIC_FIELD_GROUPS.map((g) => ({ ...g, rows: entries(parts.groups[g.key]) })).filter((g) => g.rows.length > 0);
+              const groups = GENERIC_FIELD_GROUPS.map((g) => ({ ...g, rows: entries(parts.groups[g.key]?.filter((n) => !simple || splitFieldShown(n, formData, properties))) })).filter((g) => g.rows.length > 0);
               const count = more.length + groups.reduce((n, g) => n + g.rows.length, 0);
               return (
                 <>

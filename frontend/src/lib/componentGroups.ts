@@ -1,5 +1,5 @@
 /** What a component is for, in the words of someone who doesn't know Dagster's. */
-export interface Pickable { id?: string; name: string; description?: string | null; category?: string; tags?: string[]; own?: boolean }
+export interface Pickable { id?: string; name: string; summary?: string | null; description?: string | null; category?: string; tags?: string[]; own?: boolean }
 
 const GROUPS: { title: string; categories: string[] }[] = [
   { title: 'Bring in data', categories: ['ingestion', 'source', 'external'] },
@@ -35,6 +35,11 @@ export function plainDescription(text?: string | null): string {
   const flat = (text ?? '').replace(/[`*]/g, '').replace(/\s+/g, ' ').replace(/^\s*\w+Component\s*[—–:-]\s*/, '').trim();
   const first = flat.match(/^.{20,}?[.!?](?=\s|$)/)?.[0] ?? flat;
   return first.charAt(0).toUpperCase() + first.slice(1);
+}
+
+/** The line under a component's name: its short summary, which the library writes for people. */
+export function cardText(card?: { summary?: string | null; description?: string | null } | null): string {
+  return card?.summary || plainDescription(card?.description);
 }
 
 /** What most people need, by our own judgment: there are 1,600 more, and those come up in a search or under "Show all".
@@ -81,7 +86,7 @@ export function findComponents<T extends Pickable>(all: T[], query: string): T[]
   const scored: { c: T; score: number }[] = [];
   for (const c of all) {
     const name = c.name.toLowerCase();
-    const rest = `${c.description ?? ''} ${(c.tags ?? []).join(' ')}`.toLowerCase();
+    const rest = `${c.summary ?? ''} ${c.description ?? ''} ${(c.tags ?? []).join(' ')}`.toLowerCase();
     if (!words.every((w) => name.includes(w) || rest.includes(w))) continue;
     scored.push({ c, score: words.reduce((s, w) => s + (name.startsWith(w) ? 4 : name.split(/\s+/).includes(w) ? 3 : name.includes(w) ? 2 : 0), PLACE.has(c.id ?? '') ? 1 : 0) });
   }

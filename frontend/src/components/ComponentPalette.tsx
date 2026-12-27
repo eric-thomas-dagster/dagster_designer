@@ -11,7 +11,7 @@ import { notify } from './Notifications';
 import { API_BASE } from '@/services/api';
 import { useSimpleMode } from '@/hooks/useSimpleMode';
 import { requestAddData } from './WelcomeScreen';
-import { commonFirst, findComponents, groupOf, groupsOf, isCommon, plainDescription, plainName } from '@/lib/componentGroups';
+import { commonFirst, findComponents, groupOf, groupsOf, isCommon, cardText, plainName } from '@/lib/componentGroups';
 import { CardIcon, GroupIcon, type PickableCard } from './ComponentCards';
 import { installViaCli } from '../lib/installViaCli';
 import { useLibraryVersion } from '../lib/libraryVersion';
@@ -34,6 +34,7 @@ interface ManifestComponent {
   name: string;
   category: string;
   description: string;
+  summary?: string;
   tags?: string[];
   icon?: string;
 }
@@ -179,10 +180,11 @@ export function ComponentPalette({ onComponentClick, dropped = false }: Componen
   const everything = useMemo<Entry[]>(() => {
     const installed = installedComponents?.components ?? [];
     const have = new Set((installedComponents?.components ?? []).map((c) => c.id));
+    const summaries = new Map((manifest?.components ?? []).map((c) => [c.id, c.summary]));
     const list: Entry[] = [
       ...(projectCustomComponents?.components ?? []).map((c) => ({ id: c.type, name: plainName(c.name), description: c.description, category: c.category, icon: c.icon, own: true, type: c.type })),
       ...(data?.components ?? []).filter((c) => isAssetProducing(c.category)).map((c) => ({ id: c.type, name: c.name, description: c.description, category: c.category, type: c.type })),
-      ...installed.map((c) => ({ ...c, type: c.component_type })),
+      ...installed.map((c) => ({ ...c, summary: summaries.get(c.id), type: c.component_type })),
       ...(manifest?.components ?? []).filter((c) => !have.has(c.id)),
     ];
     // What only points at data somewhere else isn't on the "Bring in data" screen.
@@ -217,7 +219,7 @@ export function ComponentPalette({ onComponentClick, dropped = false }: Componen
       <CardIcon card={entry} busy={installingId === entry.id} />
       <span className="min-w-0 flex-1">
         <span className="flex items-center gap-1"><span className="truncate text-sm font-medium text-gray-900">{entry.name}</span>{!entry.type && <LibraryVersionBadge status={versionStatus} componentId={entry.id} />}</span>
-        <span className="line-clamp-2 text-xs text-gray-500">{plainDescription(entry.description)}</span>
+        <span className="line-clamp-2 text-xs text-gray-500">{cardText(entry)}</span>
       </span>
     </button>
   );

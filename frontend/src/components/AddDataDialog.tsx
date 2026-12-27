@@ -1,3 +1,4 @@
+import { cardText } from '@/lib/componentGroups';
 import { useEffect, useMemo, useRef, useState } from 'react';
 import * as Dialog from '@radix-ui/react-dialog';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
@@ -20,6 +21,7 @@ interface ManifestComponent {
   name: string;
   category: string;
   description: string;
+  summary?: string;
   tags?: string[];
   // Business-domain grouping authored per-component in the manifest
   // itself (added in the "Ingestion cleanup ... add vertical taxonomy"
@@ -327,7 +329,7 @@ export function AddDataDialog({ open, onOpenChange, onSourcePicked, onCloudSourc
     return focusMatches(dataComponents.filter((c) =>
       c.id.toLowerCase().includes(q) ||
       c.name.toLowerCase().includes(q) ||
-      (c.description || '').toLowerCase().includes(q) ||
+      `${c.summary ?? ''} ${c.description || ''}`.toLowerCase().includes(q) ||
       (c.tags || []).some((t) => t.toLowerCase().includes(q))
     ), q);
   }, [dataComponents, q]);
@@ -468,9 +470,9 @@ export function AddDataDialog({ open, onOpenChange, onSourcePicked, onCloudSourc
                                 <Loader2 className="w-3 h-3 text-gray-400 animate-spin flex-shrink-0" />
                               )}
                             </div>
-                            {comp.description && (
+                            {cardText(comp) && (
                               <p className="text-xs text-gray-500 line-clamp-2 mt-0.5">
-                                {comp.description}
+                                {cardText(comp)}
                               </p>
                             )}
                           </div>
