@@ -2890,6 +2890,8 @@ export interface AssetDataPreview {
   sample_limit: number | null;
   /** What the step returned when that isn't a table: a dictionary, a text, a number. */
   value?: unknown;
+  /** The step sends or saves something, so this is what its last run gave. Looking never runs it. */
+  from_last_run?: boolean;
   /** Only on a saved copy (see previewSaved): when these rows were read. */
   saved_at?: string | null;
 }

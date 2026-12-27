@@ -558,6 +558,7 @@ export function DataPreviewModal({
   // instead of just showing the raw error text.
   const isNotMaterializedError = !!error && (
     /run to here/i.test(error) ||
+    /only runs when you say so/i.test(error) ||
     /not materialized/i.test(error) ||
     /couldn.?t find materialized/i.test(error) ||
     /does not exist/i.test(error)

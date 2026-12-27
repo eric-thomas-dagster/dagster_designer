@@ -1011,6 +1011,8 @@ class AssetDataResponse(BaseModel):
     sample_limit: int | None = None
     # What the step returned when that isn't a table: a dictionary, a text, a number.
     value: Any = None
+    # The step sends or saves something, so this is what its last run gave. Looking never runs it.
+    from_last_run: bool = False
     # Set only on a saved copy (saved=true): when these rows were read.
     saved_at: str | None = None
 
@@ -1274,6 +1276,9 @@ async def preview_asset_data(
         if not re.fullmatch(r"[\w.:|-]+", partition) or ".." in partition:
             return AssetDataResponse(success=False, error=f"'{partition}' isn't a date or name this step is split by.")
         env["DESIGNER_PREVIEW_PARTITION"] = partition
+    # Looking at a step never sends, publishes or saves anything (see preview_safety).
+    from ..services import preview_safety
+    env["DESIGNER_PREVIEW_MODES"] = json.dumps(await preview_safety.modes(project))
 
     # Get the project's Python executable
     project_python = project_service._get_project_python_path(project)
