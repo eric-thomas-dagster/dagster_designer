@@ -37,7 +37,7 @@ import { isReplicationSchema } from '@/lib/replicationWizard';
 import { isSaasIngestionSchema } from '@/lib/ingestionWizard';
 import { GENERIC_FIELD_GROUPS, prettifyFieldName } from '@/lib/genericFields';
 import { arrangeFields, choicesFor, fieldWords, inputsFromMap, joinWords, sourceTakesOnlySql, splitFieldShown, splitWords, stepTitle } from '@/lib/stepForm';
-import { plainDescription } from '@/lib/componentGroups';
+import { addTitle, plainDescription, sourceWord } from '@/lib/componentGroups';
 import { useSimpleMode } from '@/hooks/useSimpleMode';
 import { dbg } from '@/lib/debug';
 import { isPipelineComponentType, openRecipeEditor } from '@/lib/recipeEditor';
@@ -2555,7 +2555,7 @@ export function ComponentConfigModal({
         {/* Header */}
         <div className="p-4 border-b border-gray-200 flex items-center justify-between gap-3">
           <h2 className="text-lg font-semibold text-gray-900 min-w-0 truncate">
-            {isNew ? `Add ${title}` : `Edit ${toAssetKeyString(component?.attributes?.asset_name) || label || title}`}
+            {isNew ? addTitle(title) : `Edit ${toAssetKeyString(component?.attributes?.asset_name) || label || title}`}
           </h2>
           <div className="flex items-center gap-2 flex-shrink-0">
             {!isNew && !isDraftMode && component && onEditWithGenie && AGENTIC_PIPELINE_FAMILY.has(extractComponentId(component.component_type)) && (
@@ -2942,7 +2942,7 @@ export function ComponentConfigModal({
                 return (
                   <Wizard
                     componentType={type}
-                    displayName={title.replace(/\s*(Ingestion)?$/i, '')}
+                    displayName={sourceWord(title)}
                     properties={properties}
                     required={componentSchema.schema?.required || []}
                     formData={formData}

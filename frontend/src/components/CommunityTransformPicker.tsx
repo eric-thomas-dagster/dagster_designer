@@ -1,4 +1,4 @@
-import { cardText } from '@/lib/componentGroups';
+import { cardText, searchText } from '@/lib/componentGroups';
 import { useMemo, useState } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import * as Dialog from '@radix-ui/react-dialog';
@@ -72,7 +72,7 @@ export function CommunityTransformPicker({
       .filter((c) => c.category === 'transformation')
       .filter((c) => {
         if (!q) return true;
-        const hay = `${c.name} ${c.summary ?? ''} ${c.description || ''} ${(c.tags || []).join(' ')}`.toLowerCase();
+        const hay = `${c.name.toLowerCase()} ${searchText(c)}`;
         return hay.includes(q);
       });
   }, [manifest, query]);

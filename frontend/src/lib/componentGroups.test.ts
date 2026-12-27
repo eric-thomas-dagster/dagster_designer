@@ -36,3 +36,18 @@ it("shows a component's summary, or the start of its description", async () => {
   expect(cardText({ description: 'Sort a table by its columns. More.' })).toBe('Sort a table by its columns.');
   expect(cardText(undefined)).toBe('');
 });
+
+it('keeps what is not a step off the map, on the page where it is set up', async () => {
+  const { addTitle, setUpOn, shelf, findComponents, sourceWord } = await import('./componentGroups');
+  const at = (category: string, produces?: string[]) => setUpOn({ name: 'x', category, produces });
+  expect([at('io_manager', ['resource']), at('resource'), at('ai', ['resource'])]).toEqual(['connections', 'connections', 'connections']);
+  expect([at('sensor'), at('jobs', ['job', 'schedule']), at('observation'), at('infrastructure', ['job'])]).toEqual(['triggers', 'triggers', 'triggers', 'triggers']);
+  expect([at('transformation', ['asset']), at('ai', ['asset', 'resource']), at('ingestion'), at('external', ['asset']), at('check', ['asset_check'])]).toEqual(['map', 'map', 'map', 'map', 'map']);
+  expect(at('decorator', ['asset'])).toBe('code');
+  expect(setUpOn({ id: 'sensor', name: 'Sensor', category: 'primitives' })).toBe('triggers');
+  expect(['Update HubSpot Records', 'When a File Arrives', 'HubSpot Data', 'Sort'].map(addTitle)).toEqual(['Update HubSpot Records', 'When a File Arrives', 'Add HubSpot Data', 'Add Sort']);
+  expect(setUpOn({ name: 'x', category: 'sensor', own: true })).toBe('map');
+  expect([shelf({ name: 'x', category: 'ai', produces: ['resource'] }), shelf({ name: 'x', category: 'io_manager' }), shelf({ name: 'x', category: 'infrastructure', produces: ['job'] })]).toEqual(['resource', 'io_manager', 'jobs']);
+  expect(findComponents([{ id: 'hubspot_object_upsert', name: 'Update HubSpot Records' }], 'hubspot upsert')).toHaveLength(1);
+  expect(['Salesforce Data', 'Salesforce Ingestion', 'Load New SFTP Files', 'Gong Calls'].map(sourceWord)).toEqual(['Salesforce', 'Salesforce', 'SFTP', 'Gong Calls']);
+});

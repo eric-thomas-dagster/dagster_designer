@@ -1,5 +1,5 @@
 /** What a component is for, in the words of someone who doesn't know Dagster's. */
-export interface Pickable { id?: string; name: string; summary?: string | null; description?: string | null; category?: string; tags?: string[]; own?: boolean }
+export interface Pickable { id?: string; name: string; summary?: string | null; description?: string | null; category?: string; tags?: string[]; own?: boolean; produces?: string[] | null }
 
 const GROUPS: { title: string; categories: string[] }[] = [
   { title: 'Bring in data', categories: ['ingestion', 'source', 'external'] },
@@ -15,6 +15,42 @@ export const OWN = 'Made by your team';
 const OTHER = 'More';
 
 export const groupOf = (c: Pickable): string => (c.own ? OWN : GROUPS.find((g) => g.categories.includes(c.category ?? ''))?.title ?? OTHER);
+
+const NOT_STEPS: Record<string, 'connections' | 'triggers'> = {
+  resource: 'connections', io_manager: 'connections', jobs: 'triggers', sensor: 'triggers', schedule: 'triggers', observation: 'triggers',
+};
+
+/** Where something is set up when it isn't on the map: the map is for steps that make data, and the checks on them. */
+export function setUpOn(c: Pickable): 'map' | 'connections' | 'triggers' | 'code' {
+  if (c.own) return 'map';
+  // Designer's own, which have no category to go by.
+  if (['job', 'schedule', 'sensor'].includes(c.id ?? '')) return 'triggers';
+  if (NOT_STEPS[c.category ?? '']) return NOT_STEPS[c.category ?? ''];
+  // Wraps a function in your own code, so there is nothing to add.
+  if (c.category === 'decorator') return 'code';
+  const makes = c.produces ?? [];
+  if (!makes.length || makes.some((p) => /asset|other/.test(p))) return 'map';
+  return makes.includes('resource') ? 'connections' : 'triggers';
+}
+
+/** The list it belongs in on its own page. Agent tools, for one, are filed under AI but are set up like any connection. */
+export function shelf(c: Pickable): string {
+  const own = c.category ?? '';
+  const place = setUpOn(c);
+  if (NOT_STEPS[own] || place === 'map' || place === 'code') return own;
+  return place === 'connections' ? 'resource' : c.produces?.includes('job') ? 'jobs' : 'sensor';
+}
+
+/** What a search looks in besides the name. The id keeps the usual technical words ("upsert", "io manager") findable. */
+export const searchText = (c: Pickable) => `${c.summary ?? ''} ${c.description ?? ''} ${(c.tags ?? []).join(' ')} ${(c.id ?? '').replace(/_/g, ' ')}`.toLowerCase();
+
+/** "Salesforce Data" -> "Salesforce", "Load New SFTP Files" -> "SFTP". */
+export const sourceWord = (name: string) => name.replace(/^Load New (.+) Files$/, '$1').replace(/\s+(Ingestion|Data)$/i, '').trim();
+
+const DOES = /^(Add|Alert|Append|Apply|Archive|Ask|Assign|Back Up|Call|Clean Up|Clear|Compare|Convert|Copy|Create|Delete|Deploy|Download|Extract|Find|Forecast|Generate|Get|Join|Keep|List|Load|Make|Pause|Pick|Predict|Publish|Query|Read|Refresh|Refund|Reload|Repeat|Restart|Run|Save|Score|Search|Select|Send|Set|Show|Start|Stop|Summarize|Track|Transfer|Transform|Update|Upload|Wait|When|Write) /;
+
+/** The heading of a new one's form: "Add HubSpot Data", but just "Update HubSpot Records". */
+export const addTitle = (name: string) => (DOES.test(name) ? name : `Add ${name}`);
 
 /** The groups that have something in them, in the order people work. */
 export function groupsOf(all: Pickable[]): { title: string; count: number }[] {
@@ -86,7 +122,7 @@ export function findComponents<T extends Pickable>(all: T[], query: string): T[]
   const scored: { c: T; score: number }[] = [];
   for (const c of all) {
     const name = c.name.toLowerCase();
-    const rest = `${c.summary ?? ''} ${c.description ?? ''} ${(c.tags ?? []).join(' ')}`.toLowerCase();
+    const rest = searchText(c);
     if (!words.every((w) => name.includes(w) || rest.includes(w))) continue;
     scored.push({ c, score: words.reduce((s, w) => s + (name.startsWith(w) ? 4 : name.split(/\s+/).includes(w) ? 3 : name.includes(w) ? 2 : 0), PLACE.has(c.id ?? '') ? 1 : 0) });
   }

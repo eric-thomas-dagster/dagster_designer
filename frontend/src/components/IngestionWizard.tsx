@@ -1,3 +1,4 @@
+import { addTitle } from '@/lib/componentGroups';
 import { useMemo, useState } from 'react';
 import yaml from 'js-yaml';
 import { AlertTriangle, Check, Sparkles } from 'lucide-react';
@@ -411,7 +412,7 @@ export function IngestionWizard({ componentType, onClose, onSave, onUseFullForm,
 
   return (
     <WizardShell
-      title={`Add ${pickedName ?? loaded?.name?.replace(/Component$/, '').replace(/([a-z0-9])([A-Z])/g, '$1 $2') ?? 'ingestion'}`}
+      title={addTitle(pickedName ?? loaded?.name?.replace(/Component$/, '').replace(/([a-z0-9])([A-Z])/g, '$1 $2') ?? 'ingestion')}
       description={typeof loaded?.description === 'string' && loaded.description !== 'None' ? loaded.description.split('\n')[0] : 'Set up where the data comes from and where it goes.'}
       steps={steps.map((id) => STEP_LABEL[id])}
       stepIndex={stepIndex}

@@ -490,6 +490,12 @@ function App() {
   // Let the API layer open a run too (the "View run" action on the toast shown when
   // a materialization starts) -- see lib/runLink.ts.
   useEffect(() => registerRunOpener(handleOpenRun), []); // eslint-disable-line react-hooks/exhaustive-deps
+  useEffect(() => {
+    const open = (e: Event) => setActiveMainTab((e as CustomEvent<string>).detail);
+    window.addEventListener('designer:open-tab', open);
+    return () => window.removeEventListener('designer:open-tab', open);
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- setActiveMainTab only sets state
+  }, []);
   useEffect(
     () => registerRunsListOpener((filter) => { setRunToOpen(null); setRunsFilter(filter ?? null); setActiveMainTab('runs'); }),
     [], // eslint-disable-line react-hooks/exhaustive-deps

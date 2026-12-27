@@ -682,7 +682,7 @@ export function PrimitivesManager({
         <Tabs.Content value="sensor" className="flex-1 overflow-y-auto">
           {renderPrimitivesList(getMergedPrimitives('sensor'), 'sensor')}
           {!(currentProject as any)?.is_dagster_plus && (
-            <CommunityAvailableSection categories={['sensor', 'sensors']} title="Sensors from Eric's component library" />
+            <CommunityAvailableSection categories={['sensor', 'sensors', 'observation']} title="Sensors from Eric's component library" />
           )}
         </Tabs.Content>
 
