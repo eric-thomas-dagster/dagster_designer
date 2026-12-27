@@ -1,5 +1,7 @@
 import { packagesReady } from '@/lib/installViaCli';
-import { expectSteps } from '@/lib/stepEdits';
+import { dropNewStep, expectSteps, readNewStep } from '@/lib/stepEdits';
+import { showOnMap, withNewStep } from '@/lib/newStep';
+import { setUpOn } from '@/lib/componentGroups';
 import { getMapDrop, setMapDrop } from './lib/mapEdits';
 import { movesLines } from './lib/movesLines';
 import { useState, useEffect, useRef, useMemo, lazy, Suspense } from 'react';
@@ -1107,6 +1109,56 @@ function App() {
     }
   };
 
+  /**
+   * Saving a new step only writes it. Reading the project again loads all of it (~10 s), so the form closes and the box
+   * shows before that; the same read says whether the project still works, and the step is taken out again if it doesn't.
+   */
+  const addNewStep = async (component: ComponentInstance) => {
+    const before = useProjectStore.getState().currentProject;
+    if (!before) return;
+    const id = before.id;
+    const name = String((component.attributes as any)?.asset_name || component.label || component.id);
+    const drop = getMapDrop();
+    const catalog = await queryClient.fetchQuery({ queryKey: ['community-templates-manifest'], staleTime: Infinity, queryFn: async () => (await fetch(`${API_BASE}/templates/manifest`)).json() }).catch(() => null);
+    const entry = catalog?.components?.find((c: any) => c.component_type === component.component_type);
+    const graph = withNewStep(before, component, !!entry && setUpOn(entry) === 'map' && entry.category !== 'check' && !entry.produces?.includes('multi_asset'));
+    try {
+      const saved = await projectsApi.update(id, { components: [...before.components, component], ...(graph ? { graph } : {}) });
+      if (useProjectStore.getState().currentProject?.id === id) {
+        if (graph) showOnMap(name);
+        useProjectStore.getState().setCurrentProject(saved);
+      }
+    } catch (error) {
+      notify.problem(error, { title: 'Could not save the component' });
+      return;
+    }
+    setEditingComponent(null);
+    setAddingComponentType(null);
+    if (!graph) notify.info(`Saved ${name}. Reading what it makes…`);
+
+    const current = () => { const p = useProjectStore.getState().currentProject; return p?.id === id ? p : null; };
+    // Undo, or another project, while it was being read.
+    const stillHere = () => !!current()?.components.some((c) => c.id === component.id);
+    try {
+      const read = await readNewStep(id, name, !!graph && !!(drop?.after || drop?.before));
+      if (!stillHere()) return;
+      showOnMap(name);
+      useProjectStore.getState().setCurrentProject(read);
+      const made = read.graph.nodes.some((n: any) => n.data?.component_id === component.id || String(n.data?.source ?? '').replace(/\\/g, '/').includes(`/${component.id}/`));
+      const said = !!graph && !!(drop?.after || drop?.before);
+      if (made && said) return; // the map says where it went
+      if (made || read.graph.nodes.length > before.graph.nodes.length) notify.success(`Added ${name}. It's on the canvas.`);
+      else notify.warning(`Saved ${name}, but it hasn't produced anything on the canvas yet. Open it to check its settings.`);
+    } catch (error) {
+      if (!stillHere()) return;
+      // Only what is known to break the project is taken out again.
+      const { validateProjectOrRollback } = await import('@/lib/validateProjectOrRollback');
+      const result = await validateProjectOrRollback(id, () => dropNewStep(id, component.id));
+      if (!result.ok) notify.problem(`This change would have broken the project, so it was undone:\n${result.error}`, { title: 'Change undone' });
+      else notify.warning(`Saved ${name}. Refresh the canvas to see it.`);
+    }
+  };
+
   const handleSaveComponent = async (component: ComponentInstance) => {
     if (!currentProject) return;
     // A wizard can be done before the packages its step needs are in.
@@ -1257,6 +1309,11 @@ function App() {
       };
     }
 
+    if (existingIndex < 0 && !component.is_asset_factory) {
+      await addNewStep(component);
+      return;
+    }
+
     // Update project with new components AND graph together
     const previousComponents = currentProject.components;
     const previousNodes = currentProject.graph.nodes;
@@ -1310,31 +1367,6 @@ function App() {
         .catch((error) => notify.problem(error, { title: 'Saved, but the canvas could not be updated' }));
     }
 
-    // A NEW component that isn't flagged as an asset factory (every component from Eric's component library) used to
-    // close the form with no message and no refresh, so the canvas stayed empty until a reload. Re-read the assets now
-    // and say what happened: added and visible, or saved but producing nothing yet.
-    if (existingIndex < 0 && !component.is_asset_factory) {
-      const name = component.label || component.id;
-      try {
-        const regenerated = await projectsApi.regenerateAssets(currentProject.id, false);
-        await useProjectStore.getState().loadProject(currentProject.id);
-        const nodes: any[] = regenerated?.graph?.nodes ?? [];
-        // Asset-to-component matching is fuzzy for these types, so accept either sign: a node whose source file is in this
-        // component's own defs folder, or simply more nodes than before the save.
-        const fromThisComponent = nodes.some(
-          (n) => n.data?.component_id === component.id || String(n.data?.source ?? '').replace(/\\/g, '/').includes(`/${component.id}/`),
-        );
-        if (fromThisComponent || nodes.length > previousNodes.length) {
-          notify.success(`Added ${name}. It's on the canvas.`);
-        } else {
-          notify.warning(`Saved ${name}, but it hasn't produced anything on the canvas yet. Open it to check its settings.`);
-        }
-      } catch (error) {
-        console.error('Failed to refresh assets after adding a component:', error);
-        notify.warning(`Saved ${name}. Refresh the canvas to see it.`);
-      }
-      return;
-    }
     if (existingIndex >= 0 && !component.is_asset_factory) {
       notify.success(`Saved ${component.label || component.id}.`);
     }
