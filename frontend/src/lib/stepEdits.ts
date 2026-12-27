@@ -185,17 +185,18 @@ const nextTo = (project: Project, keys: string[]) => project.components
     [(c.attributes as any)?.[f]].flat().some((v) => typeof v === 'string' && v.split(',').some((k) => keys.includes(k.trim())))))
   .map((c) => String((c.attributes as any)?.asset_name || c.label || c.id));
 
-/** Deletes a step in a way that Undo can bring back. */
-export const deleteStep = (projectId: string, id: string): Promise<void> => inTurn(async () => {
-  const name = nameOf([id]);
+/** Deletes steps in a way that one Undo can bring back. */
+export const deleteStep = (projectId: string, id: string | string[]): Promise<string> => inTurn(async () => {
+  const ids = [id].flat();
+  const name = nameOf(ids);
   const now = useProjectStore.getState().currentProject;
-  const makes = now?.components.find((c) => c.id === id)?.attributes?.asset_name;
+  const makes = (now?.components ?? []).filter((c) => ids.includes(c.id)).map((c) => c.attributes?.asset_name);
   const keys = [...new Set([
-    ...(now?.graph.nodes ?? []).filter((n) => n.id === id || (n.data as any)?.component_id === id).map((n) => String((n.data as any)?.asset_key || n.id)),
-    ...(typeof makes === 'string' ? [makes] : []),
+    ...(now?.graph.nodes ?? []).filter((n) => ids.includes(n.id) || ids.includes((n.data as any)?.component_id)).map((n) => String((n.data as any)?.asset_key || n.id)),
+    ...makes.filter((m): m is string => typeof m === 'string'),
   ])];
-  const out = await projectsApi.takeOutSteps(projectId, { components: [id] });
-  const edit = stepEdit(projectId, [id], name, false, out.token);
+  const out = await projectsApi.takeOutSteps(projectId, { components: ids });
+  const edit = stepEdit(projectId, ids, name, false, out.token);
   record(edit);
   show(out.project);
   // Another step can't do without it: Dagster would load nothing at all. (A project that is broken for another reason is
@@ -205,9 +206,10 @@ export const deleteStep = (projectId: string, id: string): Promise<void> => inTu
     forgetEdit(edit);
     edit.undo();
     const next = nextTo(out.project, keys);
-    notify.problem(`${next.length ? next.join(', ') : 'Another step'} can’t work without ${name}, so ${name} was put back. Connect ${next.length > 1 ? 'them' : 'it'} to something else first, or delete ${next.length > 1 ? 'them' : 'it'} too.`, { title: 'Still needed' });
+    notify.problem(`${next.length ? next.join(', ') : 'Another step'} can’t work without ${name}, so ${name} ${ids.length > 1 ? 'were' : 'was'} put back. Connect ${next.length > 1 ? 'them' : 'it'} to something else first, or delete ${next.length > 1 ? 'them' : 'it'} too.`, { title: 'Still needed' });
     return true;
   });
+  return name;
 });
 
 type Edited = { ok: boolean; error?: string; replaced?: boolean };
