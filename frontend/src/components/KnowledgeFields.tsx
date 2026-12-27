@@ -3,6 +3,7 @@ import { useProjectStore } from '@/hooks/useProject';
 import { ANSWER_PROVIDERS } from '@/lib/ragQuery';
 import { AI_MODELS, choicesIn, defaultChoice, typesOf, type Choice } from '@/lib/knowledgeStores';
 import { ConnectionField } from './ConnectionField';
+import { SavedKeyField } from './SavedKeyField';
 
 const INPUT = 'w-full mt-1 px-2.5 py-1.5 text-sm font-normal border border-gray-300 rounded-md bg-white focus:outline-none focus:ring-2 focus:ring-blue-500';
 
@@ -60,6 +61,7 @@ export const modelIsReady = (m: ModelChoice) => !!m.model.trim() && (!!m.connect
 /** Which AI model does the work: through a saved connection, or with a key from the environment. */
 export function ModelFields({ value, onChange }: { value: ModelChoice; onChange: (value: ModelChoice) => void }) {
   const components = useProjectStore((s) => s.currentProject?.components);
+  const projectId = useProjectStore((s) => s.currentProject?.id) ?? '';
   const choices = useMemo(() => choicesIn(components || [], AI_MODELS), [components]);
   const chosen = choices.find((c) => c.key === value.connection);
   const pickConnection = (key: string) => {
@@ -87,9 +89,9 @@ export function ModelFields({ value, onChange }: { value: ModelChoice; onChange:
           <input value={value.model} onChange={(e) => onChange({ ...value, model: e.target.value })} className={`${INPUT} font-mono`} />
         </label>
         {!value.connection && (
-          <label className="block text-xs font-medium text-gray-700">API key variable
-            <input value={value.apiKeyEnvVar} onChange={(e) => onChange({ ...value, apiKeyEnvVar: e.target.value })} className={`${INPUT} font-mono`} />
-          </label>
+          <div role="group" aria-label="API key" className="text-xs font-medium text-gray-700">API key
+            <div className="mt-1 font-normal"><SavedKeyField projectId={projectId} componentType={value.provider} field="api_key_env_var" value={value.apiKeyEnvVar} onChange={(name) => onChange({ ...value, apiKeyEnvVar: name })} /></div>
+          </div>
         )}
       </div>
       <ConnectionField value="" onChange={pickConnection} wanted={typesOf(AI_MODELS)} hideSelect />

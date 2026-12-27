@@ -9,6 +9,7 @@ import json
 import re
 import subprocess
 import os
+import time
 from pathlib import Path
 from typing import Any, List, Optional
 
@@ -1242,6 +1243,30 @@ async def _fetch_manifest_uncached() -> TemplateManifest:
         )
 
 
+AGENT_TEMPLATES_URL = "https://raw.githubusercontent.com/eric-thomas-dagster/dagster-component-templates/main/designer_templates/agents.json"
+_agent_templates: dict = {"file": None, "until": 0.0}
+
+
+@router.get("/agents")
+async def get_agent_templates():
+    """The ready-made agents the component library has now. Empty when they can't be read: Designer has a copy of its own."""
+    if time.monotonic() < _agent_templates["until"]:
+        return _agent_templates["file"] or {"templates": []}
+    found = None
+    try:
+        async with httpx.AsyncClient(timeout=5.0) as client:
+            response = await client.get(AGENT_TEMPLATES_URL)
+        response.raise_for_status()
+        found = response.json()
+        if not isinstance(found, dict) or not isinstance(found.get("templates"), list):
+            found = None
+    except (httpx.HTTPError, ValueError) as e:
+        print(f"[Agent templates] Could not read them: {type(e).__name__}", flush=True)
+    # Without a connection, what was read before is still right; look again soon.
+    _agent_templates.update(file=found or _agent_templates["file"], until=time.monotonic() + (600 if found else 60))
+    return _agent_templates["file"] or {"templates": []}
+
+
 @router.get("/catalog-status")
 async def get_catalog_status():
     """Where the catalog is coming from right now: "live" (GitHub main) or "bundled" (the snapshot that shipped with the
@@ -2288,6 +2313,12 @@ async def _install_batch_locked(request: BatchInstallRequest):
                 if up["blocked"]:
                     raise HTTPException(status_code=409, detail={"code": "component_requires_package_upgrade", "message": up["blocked"]})
                 if up["failed"]:
+                    # Without the class the project can't load, so nothing is written and the reason is said as it is.
+                    if await asyncio.to_thread(package_provides, project_dir, cid) is False:
+                        title = (manifest_by_id.get(cid) or {}).get("name") or cid
+                        raise HTTPException(status_code=409, detail=(
+                            f'"{title}" needs a newer component library than this project has, and it could not be updated: '
+                            f"{up['failed']}. Try again when a newer version of the library is out."))
                     warnings.append(f"couldn't upgrade dagster-community-components for {cid}: {up['failed']}")
             _lap("package_check")
 

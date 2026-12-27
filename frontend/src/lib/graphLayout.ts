@@ -216,33 +216,53 @@ export interface PlacedBox {
   y: number;
   width?: number;
   height?: number;
+  /** Asset group. */
+  group?: string | null;
 }
 
-const overlaps = (a: Required<PlacedBox>, b: Required<PlacedBox>, gap: number) =>
+type FullBox = PlacedBox & { width: number; height: number };
+const overlaps = (a: FullBox, b: FullBox, gap: number) =>
   a.x < b.x + b.width + gap && a.x + a.width + gap > b.x && a.y < b.y + b.height + gap && a.y + a.height + gap > b.y;
+
+/** Whether two group outlines, or a box and another group's outline, cover each other. */
+export function blocksOverlap(boxes: PlacedBox[]): boolean {
+  const blocks = new Map<string, { x0: number; y0: number; x1: number; y1: number }>();
+  for (const b of boxes) {
+    const { width, height } = size(b);
+    const id = b.group ? `group::${b.group}` : `node::${b.id}`;
+    const [x, top, bottom] = b.group ? [PAD_X, PAD_TOP, PAD_BOTTOM] : [0, 0, 0];
+    const at = blocks.get(id) ?? { x0: Infinity, y0: Infinity, x1: -Infinity, y1: -Infinity };
+    blocks.set(id, { x0: Math.min(at.x0, b.x - x), y0: Math.min(at.y0, b.y - top), x1: Math.max(at.x1, b.x + width + x), y1: Math.max(at.y1, b.y + height + bottom) });
+  }
+  const all = [...blocks.values()];
+  return all.some((a, i) => all.slice(i + 1).some((b) => a.x0 < b.x1 && a.x1 > b.x0 && a.y0 < b.y1 && a.y1 > b.y0));
+}
 
 /**
  * Where to put boxes that just appeared on a canvas whose other boxes stay where they are (the user arranged them,
  * or Designer did and nothing about them changed). Each new box goes just right of its upstream boxes, level with
  * them; one with no upstream goes left of its downstream boxes, or else under everything. Then it moves down until it
  * overlaps nothing. New boxes are placed upstream-first, so a chain of new boxes lines up left to right.
+ * A group that is new altogether is laid out as one block under everything, so its outline crosses no other.
  */
 export function placeNewBoxes(
   existing: PlacedBox[],
-  fresh: { id: string; width?: number; height?: number }[],
+  fresh: LayoutNode[],
   edges: LayoutEdge[],
 ): Map<string, { x: number; y: number }> {
   const out = new Map<string, { x: number; y: number }>();
-  const full = (b: PlacedBox): Required<PlacedBox> => ({ ...b, width: size(b).width, height: size(b).height });
-  const placed = new Map<string, Required<PlacedBox>>(existing.map((b) => [b.id, full(b)]));
-  const pending = new Map(fresh.map((f) => [f.id, f]));
+  const full = (b: PlacedBox): FullBox => ({ ...b, width: size(b).width, height: size(b).height });
+  const placed = new Map<string, FullBox>(existing.map((b) => [b.id, full(b)]));
+  const known = new Set(existing.map((b) => b.group).filter(Boolean));
+  const inNewGroup = (f: LayoutNode) => !!f.group && !known.has(f.group);
+  const pending = new Map(fresh.filter((f) => !inNewGroup(f)).map((f) => [f.id, f]));
   const GAP_X = 90;
   const GAP = 30;
 
-  const place = (f: { id: string; width?: number; height?: number }) => {
+  const place = (f: LayoutNode) => {
     const { width, height } = size(f);
-    const ups = edges.filter((e) => e.target === f.id).map((e) => placed.get(e.source)).filter(Boolean) as Required<PlacedBox>[];
-    const downs = edges.filter((e) => e.source === f.id).map((e) => placed.get(e.target)).filter(Boolean) as Required<PlacedBox>[];
+    const ups = edges.filter((e) => e.target === f.id).map((e) => placed.get(e.source)).filter(Boolean) as FullBox[];
+    const downs = edges.filter((e) => e.source === f.id).map((e) => placed.get(e.target)).filter(Boolean) as FullBox[];
     const all = Array.from(placed.values());
     let x: number;
     let y: number;
@@ -259,7 +279,7 @@ export function placeNewBoxes(
       x = 0;
       y = 0;
     }
-    const box: Required<PlacedBox> = { id: f.id, x: Math.round(x), y: Math.round(y), width, height };
+    const box: FullBox = { id: f.id, x: Math.round(x), y: Math.round(y), width, height };
     for (let guard = 0; guard < 500; guard++) {
       const hit = all.find((b) => overlaps(box, b, GAP));
       if (!hit) break;
@@ -275,6 +295,13 @@ export function placeNewBoxes(
     const ready = Array.from(pending.values()).find((f) => !edges.some((e) => e.target === f.id && pending.has(e.source)));
     place(ready ?? pending.values().next().value!);
   }
+  const block = layoutLeftToRight(fresh.filter(inNewGroup), edges);
+  if (block.size) {
+    const all = Array.from(placed.values());
+    const left = all.length ? Math.min(...all.map((b) => b.x)) - PAD_X : 0;
+    const top = all.length ? Math.max(...all.map((b) => b.y + b.height)) + PAD_BOTTOM + GAP : 0;
+    for (const [id, p] of block) out.set(id, { x: Math.round(left + p.x), y: Math.round(top + p.y) });
+  }
   return out;
 }
 
@@ -283,7 +310,7 @@ export function placeNewBoxes(
  * otherwise the nearest clear spot (trying right, down, left and up in growing steps). Null when it is already clear.
  */
 export function nearestClearSpot(box: PlacedBox, others: PlacedBox[], gap = 24): { x: number; y: number } | null {
-  const full = (b: PlacedBox): Required<PlacedBox> => ({ ...b, width: size(b).width, height: size(b).height });
+  const full = (b: PlacedBox): FullBox => ({ ...b, width: size(b).width, height: size(b).height });
   const me = full(box);
   const rest = others.filter((o) => o.id !== box.id).map(full);
   const clear = (x: number, y: number) => !rest.some((o) => overlaps({ ...me, x, y }, o, gap));

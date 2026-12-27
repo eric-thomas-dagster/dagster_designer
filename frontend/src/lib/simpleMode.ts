@@ -155,6 +155,11 @@ export const NAV_META: Record<string, NavMeta> = {
     description: 'Every table, file and model in one list to search, sort and open, including the ones in databases you watch.',
     group: 'top',
   },
+  templates: {
+    label: 'Templates',
+    description: 'Whole pipelines to start from, like making shorts from a video. Fill in a few things and it is yours.',
+    group: 'top',
+  },
   ingestions: {
     label: 'Ingestions',
     description: 'Bring data in from apps, databases, files and APIs.',

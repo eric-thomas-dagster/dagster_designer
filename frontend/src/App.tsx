@@ -62,11 +62,12 @@ import { useBackgroundMode } from './hooks/useBackgroundMode';
 import { useSimpleMode } from './hooks/useSimpleMode';
 import { Term } from './components/Term';
 import { buildNavGroups, navDescription } from './lib/simpleMode';
+import { TEMPLATE_EVENT } from './lib/templates';
 import { setActiveTabGlobal } from './services/activeTab';
 import { onMenuAction, onQuitRequested, onBackendReady, confirmQuit, openExternalUrl, getPlatform, isTauri } from './services/tauri';
 import { WindowsCaptionButtons } from './components/WindowsCaptionButtons';
 import { hasUnsavedChanges } from './hooks/useUnsavedChanges';
-import { Bot, Network, Plug, FileCode, Zap, Package, ExternalLink, Settings, SlidersHorizontal, Workflow, ChevronDown, Skull, AlertTriangle, X, Loader2, CheckCircle, XCircle, PanelLeftClose, PanelLeft, Clock, Play, Radar, Timer, Download, Database, ShieldCheck, Cloud, Bell, BarChart3, Sparkles, Send, Table2 } from 'lucide-react';
+import { Bot, Network, Plug, FileCode, Zap, Package, ExternalLink, Settings, SlidersHorizontal, Workflow, ChevronDown, Skull, AlertTriangle, X, Loader2, CheckCircle, XCircle, PanelLeftClose, PanelLeft, Clock, Play, Radar, Timer, Download, Database, ShieldCheck, Cloud, Bell, BarChart3, Sparkles, Send, Table2, LayoutTemplate } from 'lucide-react';
 import { projectsApi as _projectsApi } from './services/api';
 import { dagsterUIApi, projectsApi, filesApi, primitivesApi, dagsterPlusOrgBaseUrl, assetsApi } from './services/api';
 import { subscribeRecipeEditor, type ExistingPipeline } from './lib/recipeEditor';
@@ -104,6 +105,7 @@ const AutoMLConfigStep = lazyComponent(() => import('./components/AutoMLConfigSt
 const LlmJudgeConfigStep = lazyComponent(() => import('./components/LlmJudgeConfigStep'), 'LlmJudgeConfigStep');
 const ContextEngineeringConfigStep = lazyComponent(() => import('./components/ContextEngineeringConfigStep'), 'ContextEngineeringConfigStep');
 const AgentsPage = lazyPage(() => import('./components/AgentsPage'), 'AgentsPage');
+const TemplatesPage = lazyPage(() => import('./components/TemplatesPage'), 'TemplatesPage');
 const AiMlHub = lazyPage(() => import('./components/AiMlHub'), 'AiMlHub');
 const ActivatePanel = lazyPage(() => import('./components/ActivatePanel'), 'ActivatePanel');
 const TemplateBuilder = lazyPage(() => import('./components/TemplateBuilder'), 'TemplateBuilder');
@@ -355,7 +357,7 @@ function StatusStrip(props: StatusStripProps) {
 }
 
 // Left-to-right order of the nav rail, for Cmd/Ctrl+Alt+Arrow section cycling. Tabs a project doesn't show are skipped.
-const SECTION_ORDER = ['assets', 'ingestions', 'agents', 'ai-ml', 'activate', 'dbt', 'monitors', 'alerts', 'runs', 'pipelines', 'primitives', 'library', 'code', 'resources'] as const;
+const SECTION_ORDER = ['assets', 'templates', 'ingestions', 'agents', 'ai-ml', 'activate', 'dbt', 'monitors', 'alerts', 'runs', 'pipelines', 'primitives', 'library', 'code', 'resources'] as const;
 
 // A dismissed "Project validation failed" notice stays dismissed, across reloads, until the project's error changes.
 const validationDismissKey = (projectId: string) => `validationDismissed.${projectId}`;
@@ -512,8 +514,10 @@ function App() {
   useEffect(() => registerRunOpener(handleOpenRun), []); // eslint-disable-line react-hooks/exhaustive-deps
   useEffect(() => {
     const open = (e: Event) => setActiveMainTab((e as CustomEvent<string>).detail);
+    const openTemplates = () => setActiveMainTab('templates');
     window.addEventListener('designer:open-tab', open);
-    return () => window.removeEventListener('designer:open-tab', open);
+    window.addEventListener(TEMPLATE_EVENT, openTemplates);
+    return () => { window.removeEventListener('designer:open-tab', open); window.removeEventListener(TEMPLATE_EVENT, openTemplates); };
     // eslint-disable-next-line react-hooks/exhaustive-deps -- setActiveMainTab only sets state
   }, []);
   useEffect(
@@ -1577,6 +1581,8 @@ function App() {
   const navItems = [
     { value: 'assets', label: 'Assets', icon: Network },
     { value: 'catalog', label: 'Catalog', icon: Table2 },
+    // Everything on it adds to the project, which a Dagster+ one doesn't allow.
+    ...(isCloudProject ? [] : [{ value: 'templates', label: 'Templates', icon: LayoutTemplate }]),
     { value: 'ingestions', label: 'Ingestions', icon: Download },
     { value: 'agents', label: 'Agents', icon: Bot },
     { value: 'ai-ml', label: 'AI & ML', icon: Sparkles },
@@ -2221,6 +2227,10 @@ function App() {
               modals and ComponentConfigModal handoff. */}
           <Tabs.Content value="ai-ml" className="flex-1 overflow-hidden">
             <AiMlHub onOpenAgents={() => setActiveMainTab('agents')} />
+          </Tabs.Content>
+
+          <Tabs.Content value="templates" className="flex-1 overflow-hidden">
+            <TemplatesPage key={currentProject.id} onShowOnMap={() => setActiveMainTab('assets')} />
           </Tabs.Content>
 
           <Tabs.Content value="agents" className="flex-1 overflow-hidden">

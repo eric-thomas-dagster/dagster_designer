@@ -16,6 +16,8 @@ import { isAgentFlow } from '@/lib/agentFlow';
 import { drawsAGraph, pictureFrom } from '@/lib/graphPicture';
 import { AgentAnswerView, ReturnedValue } from './AgentAnswerView';
 import { GraphPictureView } from './GraphPictureView';
+import { mediaIn } from '@/lib/mediaFiles';
+import { MediaStrip } from './MediaStrip';
 import { isKnowledgeBase } from '@/lib/knowledgePreview';
 import { KnowledgeBaseView } from './KnowledgeBaseView';
 
@@ -446,7 +448,8 @@ function PreviewTable({
     );
   }
 
-  if (data?.success && !data.columns && data.value != null) return <ReturnedValue value={data.value} />;
+  const media = data?.success ? mediaIn(data.columns ? { columns: data.columns, rows: data.data ?? [] } : null, data.value) : [];
+  if (data?.success && !data.columns && data.value != null) return <><div className="px-3 pt-3"><MediaStrip projectId={projectId} files={media} at={result?.last_run?.ts} small /></div><ReturnedValue value={data.value} /></>;
 
   if (!data || !data.success || !data.data || !data.columns) {
     return (
@@ -500,6 +503,7 @@ function PreviewTable({
         )}
         <span className="ml-auto flex-shrink-0"><ColumnStatsToggle expanded={statsExpanded} onChange={setStatsExpanded} /></span>
       </div>
+      <MediaStrip projectId={projectId} files={media} at={result?.last_run?.ts} small />
       <table className="min-w-full text-xs border border-gray-200">
         <thead className="bg-gray-50 sticky top-0">
           <tr>

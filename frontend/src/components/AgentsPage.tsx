@@ -3,7 +3,8 @@ import { useQueryClient } from '@tanstack/react-query';
 import { Bot, ListOrdered, Loader2, Pencil, Play, Sparkles, Workflow } from 'lucide-react';
 import { useProjectStore } from '@/hooks/useProject';
 import { isAgentFlow, readable, stepsOf } from '@/lib/agentFlow';
-import { AGENT_STARTERS, EMPTY_AGENT, isOneAgent, ONE_AGENT, type AgentStarter } from '@/lib/agentStarters';
+import { useAgentTemplates } from '@/hooks/useAgentTemplates';
+import { EMPTY_AGENT, isOneAgent, ONE_AGENT, type AgentStarter } from '@/lib/agentStarters';
 import { fromSlack, openSlack } from '@/lib/agentSlack';
 import { fromTeams } from '@/lib/agentTriggers';
 import { friendlyError } from '@/lib/friendlyError';
@@ -24,6 +25,7 @@ const CARD = 'rounded-lg border border-gray-200 bg-white p-4 text-left hover:bor
 export function AgentsPage({ onEdit, onShowOnMap }: { onEdit: (component: ComponentInstance) => void; onShowOnMap: () => void }) {
   const { currentProject, loadProject } = useProjectStore();
   const [starting, setStarting] = useState<AgentStarter | 'describe' | 'canvas' | null>(null);
+  const starters = useAgentTemplates().filter((s) => s.featured);
   const refresh = useQueryClient();
   const [running, setRunning] = useState<string | null>(null);
   if (!currentProject) return <div className="p-8 text-center text-sm text-gray-500">Open a project to build an agent.</div>;
@@ -113,9 +115,9 @@ export function AgentsPage({ onEdit, onShowOnMap }: { onEdit: (component: Compon
 
         <section aria-label="Ready-made agents">
           <h3 className="text-sm font-semibold text-gray-900">Or start from a ready-made one</h3>
-          <p className="mb-2 mt-0.5 text-xs text-gray-500">Pick one to look inside. You can change what goes in, its instructions and its steps before you add it.</p>
+          <p className="mb-2 mt-0.5 text-xs text-gray-500">Pick one to look inside. You can change what goes in, its instructions and its steps before you add it. <button type="button" onClick={() => window.dispatchEvent(new CustomEvent('designer:open-tab', { detail: 'templates' }))} className="text-primary hover:underline">See more on the Templates page</button></p>
           <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 xl:grid-cols-3">
-            {AGENT_STARTERS.map((s) => (
+            {starters.map((s) => (
               <button key={s.id} type="button" onClick={() => setStarting(s)} className={CARD}>
                 <span className="block text-sm font-medium text-gray-900">{s.title}</span>
                 <span className="mb-2 mt-0.5 block text-xs text-gray-500">{s.description}</span>

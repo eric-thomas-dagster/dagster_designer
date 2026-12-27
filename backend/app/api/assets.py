@@ -1025,18 +1025,20 @@ _LOCAL_MEDIA_EXTENSIONS = _LOCAL_IMAGE_EXTENSIONS | _LOCAL_VIDEO_EXTENSIONS | _L
 
 @router.get("/{project_id}/local-file")
 async def get_local_file(project_id: str, path: str):
-    """Serve a local file by absolute path, for previewing a source
+    """Serve a local file (a relative path is one in the project, where steps run), for previewing a source
     document/image/video/audio next to its extracted output (see
     DocumentExtractionReview -- reads file_lister's `local_path` column
     straight off an extractor's preview rows). Reads an arbitrary
     filesystem path, so deliberately narrow: existence + regular-file +
     known-media-extension checks, not a full sandboxed read -- acceptable
-    for a local single-user desktop app. `project_id` is unused today but
-    keeps this consistent with every other route on this router.
+    for a local single-user desktop app.
     """
     p = Path(path)
     if not p.is_absolute():
-        raise HTTPException(status_code=400, detail="path must be absolute")
+        project = project_service.get_project(project_id)
+        if not project:
+            raise HTTPException(status_code=404, detail="Project not found")
+        p = Path(project_service._get_project_dir(project)) / p
     if p.suffix.lower() not in _LOCAL_MEDIA_EXTENSIONS:
         raise HTTPException(status_code=400, detail=f"Not a supported media file: {p.suffix}")
     if not p.exists() or not p.is_file():
