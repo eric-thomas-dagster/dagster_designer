@@ -66,6 +66,7 @@ def record_event(
     status: str = "success",
     run_id: str | None = None,
     metadata: list[dict[str, Any]] | None = None,
+    settings: str | None = None,
 ) -> None:
     """Append a single event. Non-fatal on any error — the primary flow
     (materialize / preview) must never fail because logging can't."""
@@ -89,6 +90,8 @@ def record_event(
             event["run_id"] = run_id
         if metadata:
             event["metadata"] = metadata
+        if settings:
+            event["settings"] = settings  # see step_settings.fingerprint
         with open(path, "a", encoding="utf-8") as f:
             f.write(json.dumps(event) + "\n")
     except Exception as e:

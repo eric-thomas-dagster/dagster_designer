@@ -1,9 +1,8 @@
-import { saveStep } from '@/lib/stepEdits';
+import { saveGuided } from '@/lib/addStep';
 import { useEffect, useState } from 'react';
 import { X, Loader2, Volume2, Sparkles } from 'lucide-react';
 import { useProjectStore } from '@/hooks/useProject';
 import { keepOtherSettings } from '@/lib/guidedEdit';
-import { projectsApi, API_BASE } from '@/services/api';
 import { notify } from './Notifications';
 import { extractComponentId } from '@/lib/componentId';
 import { MediaPreviewPanel } from './MediaPreviewPanel';
@@ -32,7 +31,7 @@ export function VideoAudioExtractConfigStep({
   onDone: () => void;
   onClose: () => void;
 }) {
-  const { currentProject, loadProject } = useProjectStore();
+  const { currentProject } = useProjectStore();
   const isEditing = !!component;
   const seedAttrs = component?.attributes || initialAttributes || {};
   const upstreamAssetKey: string | undefined = seedAttrs.upstream_asset_key;
@@ -77,27 +76,10 @@ export function VideoAudioExtractConfigStep({
       if (sampleRate.trim()) config.sample_rate = Number(sampleRate);
       if (channels.trim()) config.channels = Number(channels);
 
-      const res = await saveStep(`${API_BASE}/templates/configure/${componentId}`, {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ project_id: currentProject.id, config: keepOtherSettings(seedAttrs, config, ['sample_rate', 'channels']) }),
+      await saveGuided(currentProject.id, componentId, keepOtherSettings(seedAttrs, config, ['sample_rate', 'channels']), {
+        said: isEditing ? `Updated "${assetName.trim()}".` : `Added "${assetName.trim()}" — extracting audio.`,
+        close: onDone,
       });
-      const body = await res.json().catch(() => ({} as any));
-      if (!res.ok) throw new Error(body.detail || 'Failed to configure component');
-
-      await loadProject(currentProject.id);
-      try {
-        await projectsApi.regenerateAssets(currentProject.id);
-      } catch (e) {
-        console.error('[VideoAudioExtractConfigStep] Failed to regenerate lineage:', e);
-      }
-
-      if (body.assets_regenerated) {
-        notify.success(isEditing ? `Updated "${assetName.trim()}".` : `Added "${assetName.trim()}" — extracting audio.`);
-        onDone();
-      } else {
-        notify.error(`Saved, but Dagster couldn't load it:\n\n${body.regenerate_error || 'Unknown error'}`);
-      }
     } catch (e: any) {
       notify.error(`Failed to save: ${e?.message ?? e}`);
     } finally {

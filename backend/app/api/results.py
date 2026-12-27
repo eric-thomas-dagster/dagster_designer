@@ -32,6 +32,7 @@ import yaml
 from fastapi import APIRouter, HTTPException
 from pydantic import BaseModel
 
+from ..services import step_settings
 from ..services.project_service import project_service
 
 router = APIRouter(prefix="/results", tags=["results"])
@@ -66,6 +67,8 @@ class LastRun(BaseModel):
     rows: int | None = None
     duration_ms: int | None = None
     metadata: list[dict[str, Any]] = []
+    # The step's settings have been changed since. None when that isn't known (a schedule ran it, or an older Designer did).
+    settings_changed: bool | None = None
 
 
 class AssetResultResponse(BaseModel):
@@ -109,13 +112,23 @@ def saved_text(project_dir: Path, asset_key: str) -> str | None:
     return value if isinstance(value, str) else None
 
 
-def latest_run(project_dir: Path, asset_key: str) -> LastRun | None:
+def _saved_after(project_dir: Path, asset_key: str, ts: str) -> bool:
+    """Something else, such as a schedule, ran the step after the run Designer knows of."""
+    p = project_dir / ".designer_dagster_home" / "storage" / asset_key
+    try:
+        return p.stat().st_mtime > datetime.fromisoformat(ts).timestamp() + 5
+    except (OSError, ValueError):
+        return False
+
+
+def latest_run(project_dir: Path, asset_key: str, settings: str | None = None) -> LastRun | None:
     from ..services.ingestion_history import read_events
     for ev in reversed(read_events(project_dir)):
         if ev.get("type") == "materialize" and ev.get("asset_key") == asset_key and ev.get("ts"):
             return LastRun(
                 ts=ev["ts"], status=ev.get("status") or "success", rows=ev.get("rows"),
                 duration_ms=ev.get("duration_ms"), metadata=ev.get("metadata") or [],
+                settings_changed=ev["settings"] != settings if settings and ev.get("settings") and not _saved_after(project_dir, asset_key, ev["ts"]) else None,
             )
     return None
 
@@ -269,7 +282,7 @@ async def asset_result(project_id: str, asset_key: str, limit: int = 50):
             import asyncio
             table = await asyncio.to_thread(read_table, p, limit)
             break
-    return AssetResultResponse(asset_key=asset_key, files=files, table=table, last_run=latest_run(project_dir, asset_key),
+    return AssetResultResponse(asset_key=asset_key, files=files, table=table, last_run=latest_run(project_dir, asset_key, step_settings.fingerprint(project, asset_key)),
                                text=saved_text(project_dir, asset_key))
 
 

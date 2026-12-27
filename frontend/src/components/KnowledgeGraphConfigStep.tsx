@@ -3,7 +3,7 @@ import { X, Loader2, Share2 } from 'lucide-react';
 import { useProjectStore } from '@/hooks/useProject';
 import { notify } from './Notifications';
 import { choicesIn, defaultChoice, GRAPH_STORES } from '@/lib/knowledgeStores';
-import { addStep, ADDING_HINT } from '@/lib/addStep';
+import { saveGuided, ADDING_HINT } from '@/lib/addStep';
 import { buildKnowledgeGraphConfig, graphFile, PASSAGE_COLUMN, passagesIn } from '@/lib/knowledgeGraph';
 import { freeName, knownColumns, takenNames } from '@/lib/documentSources';
 import { DocumentSourcePicker } from './DocumentSourcePicker';
@@ -20,7 +20,7 @@ export function KnowledgeGraphConfigStep({ initialSource, onDone, onClose }: {
   onDone: () => void;
   onClose: () => void;
 }) {
-  const { currentProject, loadProject } = useProjectStore();
+  const { currentProject } = useProjectStore();
   const databases = useMemo(() => choicesIn(currentProject?.components || [], GRAPH_STORES), [currentProject]);
   const knowledgeBases = useMemo(() => passagesIn(currentProject?.components || []), [currentProject]);
 
@@ -59,19 +59,11 @@ export function KnowledgeGraphConfigStep({ initialSource, onDone, onClose }: {
     if (!currentProject || !canSave || saving) return;
     setSaving(true);
     try {
-      const body = await addStep(currentProject.id, 'knowledge_graph_builder', buildKnowledgeGraphConfig({
+      await saveGuided(currentProject.id, 'knowledge_graph_builder', buildKnowledgeGraphConfig({
         assetName, upstreamAssetKey: source, idColumn: idColumn.trim(), textColumn: textColumn.trim(), provider: model.provider,
         model: model.model.trim(), apiKeyEnvVar: model.apiKeyEnvVar.trim(), modelConnection: model.connection, entityTypes,
         graphStore: databases.find((d) => d.key === graphConnection), fromKnowledgeBase: !!knowledgeBase,
-      }));
-      if (!body.assets_regenerated) {
-        notify.error(`It wasn't added, because Dagster couldn't load it:\n\n${body.regenerate_error || 'Unknown error'}`);
-        return;
-      }
-      await loadProject(currentProject.id);
-      notify.success(`Added "${assetName}". Run it to build the graph.`);
-      if (body.dependency_warning) notify.problem(body.dependency_warning, { title: 'Added, but not ready to run' });
-      onDone();
+      }), { install: true, said: `Added "${assetName}". Run it to build the graph.`, close: onDone });
     } catch (e: any) {
       notify.error(`Couldn't add the knowledge graph: ${e?.message ?? e}`);
     } finally {

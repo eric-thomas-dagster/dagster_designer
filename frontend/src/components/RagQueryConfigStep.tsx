@@ -6,7 +6,7 @@ import { notify } from './Notifications';
 import { extractComponentId } from '@/lib/componentId';
 import { firstModel, modelIsReady, ModelFields, type ModelChoice } from './KnowledgeFields';
 import { buildRagQueryConfig, deriveKnowledgeBases } from '@/lib/ragQuery';
-import { addStep, ADDING_HINT } from '@/lib/addStep';
+import { saveGuided, ADDING_HINT } from '@/lib/addStep';
 import { buildsFromText, freeName, takenNames } from '@/lib/documentSources';
 import { RequiredResourcesBanner } from './RequiredResourcesBanner';
 
@@ -79,15 +79,11 @@ export function RagQueryConfigStep({
         answer: generate ? { provider: model.provider, model: model.model.trim(), apiKeyEnvVar: model.apiKeyEnvVar.trim(), connection: model.connection || undefined } : null,
         receipts: receiptsOn ? { resourceKey: receiptsKey.trim() } : null,
       });
-      const body = await addStep(currentProject.id, extractComponentId(componentType), config);
-      await loadProject(currentProject.id);
-      if (body.assets_regenerated) {
-        notify.success(`Added "${effectiveName.trim()}" — answering from ${kb.assetName}.`);
-        if (body.dependency_warning) notify.problem(body.dependency_warning, { title: 'Added, but not ready to run' });
-        onDone();
-      } else {
-        notify.error(`Saved, but Dagster couldn't load it:\n\n${body.regenerate_error || 'Unknown error'}`);
-      }
+      await saveGuided(currentProject.id, extractComponentId(componentType), config, {
+        install: true,
+        said: `Added "${effectiveName.trim()}" — answering from ${kb.assetName}.`,
+        close: onDone,
+      });
     } catch (e: any) {
       notify.error(`Failed to save: ${e?.message ?? e}`);
     } finally {

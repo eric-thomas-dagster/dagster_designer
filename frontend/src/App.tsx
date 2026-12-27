@@ -1171,6 +1171,26 @@ function App() {
     }
   };
 
+  /** An imported project's step was saved. The form is closed by now: reading the project takes some seconds, and a change it doesn't load with is put back. */
+  const checkImportedEdit = async (id: string, component: ComponentInstance, said: string, undo: () => Promise<void>) => {
+    const read = async () => {
+      await projectsApi.regenerateAssets(id, false);
+      // This one also reads the settings back from the project's files.
+      const project = await projectsApi.get(id);
+      if (useProjectStore.getState().currentProject?.id === id) useProjectStore.getState().setCurrentProject(project);
+    };
+    try {
+      await read();
+      notify.success(said);
+    } catch {
+      const { validateProjectOrRollback } = await import('@/lib/validateProjectOrRollback');
+      const result = await validateProjectOrRollback(id, undo, component.id);
+      if (result.ok) { notify.warning('Saved. Refresh the canvas to see it.'); return; }
+      notify.problem(`This change would have broken the project, so it was undone:\n${result.error}`, { title: 'Change undone' });
+      await read().catch(() => undefined);
+    }
+  };
+
   const handleSaveComponent = async (component: ComponentInstance) => {
     if (!currentProject) return;
     // A wizard can be done before the packages its step needs are in.
@@ -1243,40 +1263,24 @@ function App() {
         const body = await res.json().catch(() => ({} as any));
         if (!res.ok) throw new Error(body.detail || 'Save failed');
         if (body.changed_keys?.length) {
-          // A bad attribute edit can break the whole project's load just
-          // like any other component write. Validate and, if it broke,
-          // re-PUT the same endpoint with the original attributes to
-          // restore the file to what it was before this save.
-          const { validateProjectOrRollback } = await import('@/lib/validateProjectOrRollback');
-          const result = await validateProjectOrRollback(currentProject.id, async () => {
-            await fetch(`${API_BASE}/projects/${currentProject.id}/component-source-yaml`, {
+          const id = currentProject.id;
+          const before = sourceNode?.data?.component_attributes ?? primitiveSource?.originalAttributes ?? {};
+          // Opened again before the project has been read, the form starts from what was just saved.
+          const remember = (attributes: any) => {
+            if (primitiveSource) primitiveSource.originalAttributes = attributes;
+            const now = useProjectStore.getState().currentProject;
+            if (now?.id === id) useProjectStore.getState().setCurrentProject({ ...now, graph: { ...now.graph, nodes: now.graph.nodes.map((n) => (n.data?.component_id === component.id ? { ...n, data: { ...n.data, component_attributes: attributes } } : n)) },
+              components: now.components.map((c) => (c.id === component.id ? { ...c, attributes } : c)) });
+          };
+          remember(component.attributes);
+          void checkImportedEdit(id, component, `Saved ${body.changed_keys.join(', ')} to ${body.path}`, async () => {
+            await fetch(`${API_BASE}/projects/${id}/component-source-yaml`, {
               method: 'PUT',
               headers: { 'Content-Type': 'application/json' },
-              body: JSON.stringify({
-                source_path: sourcePath,
-                attributes: sourceNode?.data?.component_attributes ?? primitiveSource?.originalAttributes ?? {},
-                original_attributes: component.attributes,
-              }),
+              body: JSON.stringify({ source_path: sourcePath, attributes: before, original_attributes: component.attributes, remove: body.changed_keys.filter((k: string) => !(k in before)) }),
             });
+            remember(before);
           });
-          if (!result.ok) {
-            await projectsApi.regenerateAssets(currentProject.id, false);
-            const { loadProject } = useProjectStore.getState();
-            await loadProject(currentProject.id);
-            notify.problem(`This change would have broken the project, so it was undone:\n${result.error}`, { title: 'Change undone' });
-            setEditingComponent(null);
-            setAddingComponentType(null);
-            return;
-          }
-
-          notify.success(`Saved ${body.changed_keys.join(', ')} to ${body.path}`);
-          // Re-run dg list defs to see the edit reflected -- a plain
-          // reload would just re-fetch the same stale graph already on
-          // disk. Needed for anything that could change assets themselves
-          // (e.g. an assets_by_item_name edit), not just display values.
-          await projectsApi.regenerateAssets(currentProject.id, false);
-          const { loadProject } = useProjectStore.getState();
-          await loadProject(currentProject.id);
         } else {
           notify.info('No changes to save.');
         }

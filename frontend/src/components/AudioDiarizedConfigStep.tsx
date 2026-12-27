@@ -1,9 +1,8 @@
-import { saveStep } from '@/lib/stepEdits';
+import { saveGuided } from '@/lib/addStep';
 import { useEffect, useState } from 'react';
 import { X, Loader2, Mic2, Sparkles, Lightbulb } from 'lucide-react';
 import { useProjectStore } from '@/hooks/useProject';
 import { keepOtherSettings } from '@/lib/guidedEdit';
-import { projectsApi, API_BASE } from '@/services/api';
 import { notify } from './Notifications';
 import { extractComponentId } from '@/lib/componentId';
 import { MediaPreviewPanel } from './MediaPreviewPanel';
@@ -40,7 +39,7 @@ export function AudioDiarizedConfigStep({
   onClose: () => void;
   onReviewTranscripts?: (component: ComponentInstance) => void;
 }) {
-  const { currentProject, loadProject } = useProjectStore();
+  const { currentProject } = useProjectStore();
   const isEditing = !!component;
   const seedAttrs = component?.attributes || initialAttributes || {};
   const upstreamAssetKey: string | undefined = seedAttrs.upstream_asset_key;
@@ -99,27 +98,10 @@ export function AudioDiarizedConfigStep({
         config.whisper_model_size = whisperModelSize;
       }
 
-      const res = await saveStep(`${API_BASE}/templates/configure/${componentId}`, {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ project_id: currentProject.id, config: keepOtherSettings(seedAttrs, config, ['credentials_path', 'language_codes', 'min_speaker_count', 'max_speaker_count', 'hf_token_env_var', 'whisper_model_size']) }),
+      await saveGuided(currentProject.id, componentId, keepOtherSettings(seedAttrs, config, ['credentials_path', 'language_codes', 'min_speaker_count', 'max_speaker_count', 'hf_token_env_var', 'whisper_model_size']), {
+        said: isEditing ? `Updated "${assetName.trim()}".` : `Added "${assetName.trim()}" — transcribing with speaker labels.`,
+        close: onDone,
       });
-      const body = await res.json().catch(() => ({} as any));
-      if (!res.ok) throw new Error(body.detail || 'Failed to configure component');
-
-      await loadProject(currentProject.id);
-      try {
-        await projectsApi.regenerateAssets(currentProject.id);
-      } catch (e) {
-        console.error('[AudioDiarizedConfigStep] Failed to regenerate lineage:', e);
-      }
-
-      if (body.assets_regenerated) {
-        notify.success(isEditing ? `Updated "${assetName.trim()}".` : `Added "${assetName.trim()}" — transcribing with speaker labels.`);
-        onDone();
-      } else {
-        notify.error(`Saved, but Dagster couldn't load it:\n\n${body.regenerate_error || 'Unknown error'}`);
-      }
     } catch (e: any) {
       notify.error(`Failed to save: ${e?.message ?? e}`);
     } finally {

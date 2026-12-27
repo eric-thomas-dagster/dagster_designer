@@ -12,6 +12,7 @@ import { useProjectStore } from '@/hooks/useProject';
 import { keyHelp, keyLabel, savedTwinShown } from '@/lib/savedKeys';
 import { CONNECTION_HELP, connectionLabel, connectionsIn, DATABASES, wantedService, wantedTypes } from '@/lib/connectionChoices';
 import { FieldHelp } from './FieldHelp';
+import { saveGuided } from '@/lib/addStep';
 import { optionLabel } from '@/lib/fieldHelp';
 import { ConnectionField, useConnectionCatalog } from './ConnectionField';
 import { LookupPicker } from './LookupPicker';
@@ -973,6 +974,15 @@ export function ComponentConfigModal({
         const instanceName = (isCommunityComponent && hasSingleAssetField && formData.asset_name)
           ? formData.asset_name
           : (label || componentId);
+
+        // A rename moves this step and changes the ones that read it, so that one is checked before the form closes.
+        if (!renamedFrom) {
+          await saveGuided(currentProject.id, componentId, { name: instanceName, ...savedData }, {
+            said: isNew ? `Added ${instanceName}. It's on the canvas.` : `Saved ${instanceName}.`,
+            close: () => { onInstanceCreated?.({ component_type: type, attributes: savedData }); onClose(); },
+          });
+          return;
+        }
 
         const response = await saveStep(`${API_BASE}/templates/configure/${componentId}`, {
           method: 'POST',
