@@ -2422,6 +2422,11 @@ async def delete_component_instance(project_id: str, component_id: str, cascade:
         if cascade_summary:
             gone = set(cascade_summary["removed"])
             project.components = [c for c in project.components if c.id not in gone]
+            # The files were just cleaned; they are written again from this record, which must not bring the name back.
+            from ..services.asset_references import _remove_from_lists
+            for c in project.components:
+                if c.id in cascade_summary["edited"] and isinstance(c.attributes, dict):
+                    _remove_from_lists(c.attributes, deleted_key, False)
 
         # Also scrub any custom lineage edge referencing the deleted asset
         # (as either source or target) -- left behind, a dangling TARGET
@@ -2660,9 +2665,12 @@ async def refresh_project_assets(project, recalculate_layout: bool = False):
     same run as its validation instead of loading the project a second time (see templates_registry's install-batch)."""
     import sys
     project_id = project.id
-    # Clear cache to ensure fresh introspection
-    asset_introspection_service.clear_cache(project.id)
-    print(f"[regenerate_assets] Cleared asset cache for project {project.id}", flush=True)
+    # Every save is checked, which reads the project, and then shown, which needs the same answer. Only what was read a
+    # moment ago from these very files is used again; anything else is read fresh.
+    from ..services import definitions_disk_cache
+    from ..services.asset_introspection_service import JUST_READ_SECONDS
+    if not definitions_disk_cache.read_since(project.id, JUST_READ_SECONDS):
+        asset_introspection_service.clear_cache(project.id)
 
     # Get assets from dg list defs (using async version for non-blocking)
     asset_nodes, asset_edges = await asset_introspection_service.get_assets_for_project_async(project, recalculate_layout=recalculate_layout)
@@ -2980,7 +2988,9 @@ async def validate_project(project_id: str):
     # real cost (seconds at minimum, same 180s ceiling on a large project).
     # Short TTL (8s) so a standalone "Validate Project" click still gets a
     # genuinely fresh check in the common case where nothing just ran.
-    recent = get_recent_run_result(project_id)
+    from ..services import definitions_disk_cache
+    found = await asyncio.to_thread(definitions_disk_cache.project_fingerprint, project_dir)
+    recent = get_recent_run_result(project_id, found=found)
     if recent is not None:
         recent_valid, recent_error = recent
         if recent_valid:
@@ -3033,26 +3043,28 @@ async def validate_project(project_id: str):
         result = None
         from ..services.asset_introspection_service import TRANSIENT_RETRY_DELAYS, decode_tool_output, is_transient_state_race
         from ..services import definitions_disk_cache, warm_defs
-        from ..services.asset_introspection_service import _assets_cache
         # A process that has already done the slow start-up, if there is one. Unless it loads cleanly, dg itself runs
         # below, so what the user reads about a broken project never comes from a shortcut.
         attempt = 0
         # Under the project's lock: a screen that refreshes meanwhile waits and reuses this answer instead of loading too.
         async with get_project_defs_lock(project_id):
+            found = await asyncio.to_thread(definitions_disk_cache.project_fingerprint, project_dir)
+            recent = get_recent_run_result(project_id, found=found)
+            if recent and recent[0]:  # read while this waited for its turn
+                return {"valid": True, "message": "Project validation successful! All component definitions are valid.", "details": None}
             warm = await asyncio.to_thread(warm_defs.take, project_dir, project_dir, env)
             if warm is not None:
                 try:
                     done = await asyncio.to_thread(warm.run, 180)
                     if done.returncode == 0:
-                        answer = _validation_success(project_id, decode_tool_output(done.stdout), decode_tool_output(done.stderr))
-                        if data := _assets_cache.get(project_id):
-                            await asyncio.to_thread(definitions_disk_cache.store, project_id, project_dir, data[1])
-                        return answer
+                        return await asyncio.to_thread(
+                            _validation_success, project_id, decode_tool_output(done.stdout), decode_tool_output(done.stderr), project_dir, found)
                     if done.returncode != warm_defs.NOT_USABLE:
                         attempt = 1  # that was the first try; dg below is the one retry
                 except Exception as e:  # noqa: BLE001
                     print(f"[validate] warm load failed, running dg instead: {e}", flush=True)
         while True:
+            found = await asyncio.to_thread(definitions_disk_cache.project_fingerprint, project_dir)
             result = await asyncio.to_thread(
                 subprocess.run,
                 [str(venv_dg.absolute()), "list", "defs", "--json"],
@@ -3085,7 +3097,7 @@ async def validate_project(project_id: str):
 
         # If return code is 0, project is valid (even if there are warnings in stderr)
         if result.returncode == 0:
-            return _validation_success(project_id, result.stdout, result.stderr)
+            return _validation_success(project_id, result.stdout, result.stderr, project_dir, found)
         else:
             # A moved/copied project directory carries its old .venv along
             # with it, but each console-script wrapper (bin/dg, bin/dagster,
@@ -3191,7 +3203,7 @@ async def validate_project(project_id: str):
             # We collect unique component_ids so the frontend can show them.
             failing_components = _extract_failing_components(error_lines)
 
-            record_last_run_result(project_id, False, validation_error or "Project validation failed. Component definitions have errors.")
+            record_last_run_result(project_id, False, validation_error or "Project validation failed. Component definitions have errors.", found=found)
             return {
                 "valid": False,
                 "error": _VALIDATION_HEADLINE,
@@ -3257,14 +3269,16 @@ def summarize_defs_json(stdout: str | None) -> tuple[dict | None, str]:
     return data, "\n".join(lines) or "No definitions found."
 
 
-def _validation_success(project_id: str, stdout: str | None, stderr: str | None) -> dict:
+def _validation_success(project_id: str, stdout: str | None, stderr: str | None, project_dir: Path | None = None, found: str | None = None) -> dict:
     """The /validate response for a `dg list defs --json` that exited 0. Also primes the introspection cache with the
     parsed definitions, so an asset refresh right after a validation doesn't load the project again."""
     import time as _time
-    from ..services.asset_introspection_service import record_last_run_result, _assets_cache
+    from ..services.asset_introspection_service import record_last_run_result, remember_read, _assets_cache
     data, listing = summarize_defs_json(stdout)
-    record_last_run_result(project_id, True, None)
-    if data is not None:
+    record_last_run_result(project_id, True, None, found=found)
+    if data is not None and project_dir and found:
+        remember_read(project_id, project_dir, data, found)
+    elif data is not None:
         _assets_cache[project_id] = (_time.time(), data)
     has_assets = bool(data and data.get("assets"))
     return {

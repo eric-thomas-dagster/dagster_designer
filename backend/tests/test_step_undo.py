@@ -118,3 +118,13 @@ async def test_a_slow_read_of_the_project_keeps_what_was_saved_meanwhile(make, m
     assert {n.id for n in nodes} == {"orders", "report", "late"}
     assert {(e.source, e.target) for e in edges} == {("orders", "late")}
     assert next(n for n in nodes if n.id == "orders").position == {"x": 50, "y": 60}
+
+
+@pytest.mark.asyncio
+async def test_a_schedule_stops_naming_a_deleted_step_in_the_record_too(make):
+    """The files are written again from the record, so a name left there came back and stopped the project from loading."""
+    make({"orders": {}, "report": {"asset_name": "report"}, "daily": {"asset_keys": ["orders", "report"]}})
+    out = await api.take_out_steps("p1", api.TakeOutStepsRequest(components=["report"]))
+    assert saved()[0]["daily"] == {"asset_keys": ["orders"]}
+    await api.put_back_steps("p1", api.PutBackRequest(token=out.token))
+    assert saved()[0]["daily"] == {"asset_keys": ["orders", "report"]}

@@ -1973,41 +1973,18 @@ export function PropertyPanel({ nodeId, onConfigureComponent, onOpenFile, onNewP
                         : '';
                       const confirmed = await confirmDialog(
                         (dependents.length > 0
-                          ? `"${node.data.asset_key || node.data.label}" is used by ${dependents.length} other asset${dependents.length === 1 ? '' : 's'}: ${summarizeNames(dependents)}.\n\nDeleting it will break ${dependents.length === 1 ? 'that asset' : 'those assets'} (their upstream will be missing) and the project may fail to load until you fix ${dependents.length === 1 ? 'it' : 'them'}.\n\nUndo on the map brings it back.`
+                          ? `"${node.data.asset_key || node.data.label}" is used by ${dependents.length} other asset${dependents.length === 1 ? '' : 's'}: ${summarizeNames(dependents)}.\n\nIf ${dependents.length === 1 ? 'that one' : 'one of those'} can’t work without it, it is put back.\n\nUndo on the map brings it back too.`
                           : `Are you sure you want to delete "${node.data.asset_key || node.data.label}"?\n\nUndo on the map brings it back.`) + cascadeNote,
                         { title: dependents.length > 0 ? 'Delete a step others depend on?' : 'Delete this step', destructive: true }
                       );
 
                       if (!confirmed) return;
 
-                      try {
-                        // Optimistic update: immediately remove the node from the UI
-                        // A component can emit several assets (an agentic_pipeline emits five): remove ALL of its nodes,
-                        // not just the one that was clicked -- otherwise the others stay in the graph, get saved back by the
-                        // auto-save, and "come back" after the delete.
-                        const gone = new Set(
-                          currentProject.graph.nodes
-                            .filter(n => n.id === nodeId || (n.data as any)?.component_id === componentId)
-                            .map(n => n.id)
-                        );
-                        const updatedNodes = currentProject.graph.nodes.filter(n => !gone.has(n.id));
-                        const updatedEdges = currentProject.graph.edges.filter(
-                          e => !gone.has(e.source) && !gone.has(e.target)
-                        );
-                        await updateGraph(updatedNodes, updatedEdges);
-
-                        // Call the API to delete the component instance in the background
-                        // The backend will regenerate assets and return the updated project
-                        deleteStep(currentProject.id, componentId).catch((error) => {
-                          console.error('Failed to delete component instance:', error);
-                          // Reload to restore the correct state
-                          loadProject(currentProject.id);
-                          notify.error('Failed to delete component instance. The view has been restored.');
-                        });
-                      } catch (error) {
-                        console.error('Failed to update UI:', error);
-                        notify.error('Failed to update UI. Please try again.');
-                      }
+                      deleteStep(currentProject.id, componentId).catch((error) => {
+                        console.error('Failed to delete component instance:', error);
+                        loadProject(currentProject.id);
+                        notify.problem(error, { title: 'Could not delete the step' });
+                      });
                     }}
                     className="w-full p-3 bg-red-50 border-2 border-red-300 hover:border-red-500 hover:bg-red-100 rounded-lg transition-all group"
                   >

@@ -25,6 +25,8 @@ export interface ValidateOrRollbackResult {
   /** Set only when ok is false -- the validation error that caused the
    *  rollback, suitable for showing directly to the user. */
   error?: string;
+  /** The project doesn't load, because of these other steps. */
+  othersBroken?: string[];
 }
 
 /**
@@ -40,10 +42,14 @@ export interface ValidateOrRollbackResult {
 export async function validateProjectOrRollback(
   projectId: string,
   rollback: () => Promise<void>,
+  /** The step that was written. Another one that is named as the problem, and this one isn't: this one stays. */
+  mine?: string,
 ): Promise<ValidateOrRollbackResult> {
   const { projectsApi } = await import('@/services/api');
   try {
     const validation = await projectsApi.validate(projectId);
+    const named = validation.failing_components ?? [];
+    if (validation.valid === false && mine && named.length && !named.includes(mine)) return { ok: true, othersBroken: named };
     if (validation.valid === false) {
       try {
         await rollback();

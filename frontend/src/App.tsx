@@ -1,5 +1,5 @@
 import { packagesReady } from '@/lib/installViaCli';
-import { dropNewStep, expectSteps, readNewStep } from '@/lib/stepEdits';
+import { dropNewStep, deleteStep, inTurn, expectSteps, readNewStep, saveEdit, beingAdded } from '@/lib/stepEdits';
 import { showOnMap, withNewStep } from '@/lib/newStep';
 import { setUpOn } from '@/lib/componentGroups';
 import { getMapDrop, setMapDrop } from './lib/mapEdits';
@@ -1119,11 +1119,17 @@ function App() {
     const id = before.id;
     const name = String((component.attributes as any)?.asset_name || component.label || component.id);
     const drop = getMapDrop();
+    const current = () => { const p = useProjectStore.getState().currentProject; return p?.id === id ? p : null; };
     const catalog = await queryClient.fetchQuery({ queryKey: ['community-templates-manifest'], staleTime: Infinity, queryFn: async () => (await fetch(`${API_BASE}/templates/manifest`)).json() }).catch(() => null);
     const entry = catalog?.components?.find((c: any) => c.component_type === component.component_type);
-    const graph = withNewStep(before, component, !!entry && setUpOn(entry) === 'map' && entry.category !== 'check' && !entry.produces?.includes('multi_asset'));
+    const makesOne = !!entry && setUpOn(entry) === 'map' && entry.category !== 'check' && !entry.produces?.includes('multi_asset');
+    let graph: ReturnType<typeof withNewStep> = null;
     try {
-      const saved = await projectsApi.update(id, { components: [...before.components, component], ...(graph ? { graph } : {}) });
+      const saved = await inTurn(async () => {
+        const now = current() ?? before;
+        graph = withNewStep(now, component, makesOne);
+        return projectsApi.update(id, { components: [...now.components, component], ...(graph ? { graph } : {}) });
+      });
       if (useProjectStore.getState().currentProject?.id === id) {
         if (graph) showOnMap(name);
         useProjectStore.getState().setCurrentProject(saved);
@@ -1136,8 +1142,8 @@ function App() {
     setAddingComponentType(null);
     if (!graph) notify.info(`Saved ${name}. Reading what it makes…`);
 
-    const current = () => { const p = useProjectStore.getState().currentProject; return p?.id === id ? p : null; };
     // Undo, or another project, while it was being read.
+    beingAdded.add(component.id);
     const stillHere = () => !!current()?.components.some((c) => c.id === component.id);
     try {
       const read = await readNewStep(id, name, !!graph && !!(drop?.after || drop?.before));
@@ -1153,9 +1159,15 @@ function App() {
       if (!stillHere()) return;
       // Only what is known to break the project is taken out again.
       const { validateProjectOrRollback } = await import('@/lib/validateProjectOrRollback');
-      const result = await validateProjectOrRollback(id, () => dropNewStep(id, component.id));
+      const result = await validateProjectOrRollback(id, () => dropNewStep(id, component.id), component.id);
       if (!result.ok) notify.problem(`This change would have broken the project, so it was undone:\n${result.error}`, { title: 'Change undone' });
-      else notify.warning(`Saved ${name}. Refresh the canvas to see it.`);
+      else if (result.othersBroken?.every((c) => beingAdded.has(c))) return; // that one is on its way out
+      else if (result.othersBroken) {
+        const other = current()?.components.find((c) => c.id === result.othersBroken![0]);
+        notify.warning(`Saved ${name}. Something else stops the project from loading: check ${other?.attributes?.asset_name || other?.label || result.othersBroken[0]}.`);
+      } else notify.warning(`Saved ${name}. Refresh the canvas to see it.`);
+    } finally {
+      beingAdded.delete(component.id);
     }
   };
 
@@ -1280,122 +1292,55 @@ function App() {
     // Check if this is an edit or new component
     const existingIndex = currentProject.components.findIndex((c) => c.id === component.id);
 
-    let updatedComponents;
-    if (existingIndex >= 0) {
-      // Update existing
-      updatedComponents = [...currentProject.components];
-      updatedComponents[existingIndex] = component;
-    } else {
-      // Add new
-      updatedComponents = [...currentProject.components, component];
-    }
-
-    // Also update the corresponding graph node if it exists
-    const nodeIndex = currentProject.graph.nodes.findIndex((n) => n.id === component.id);
-    let updatedNodes = currentProject.graph.nodes;
-
-    if (nodeIndex >= 0) {
-      updatedNodes = [...currentProject.graph.nodes];
-      updatedNodes[nodeIndex] = {
-        ...updatedNodes[nodeIndex],
-        data: {
-          ...updatedNodes[nodeIndex].data,
-          label: component.label,
-          description: component.description,
-          attributes: component.attributes,
-          componentType: component.component_type,
-          component_type: component.component_type,
-        },
-      };
-    }
-
     if (existingIndex < 0 && !component.is_asset_factory) {
       await addNewStep(component);
       return;
     }
 
-    // Update project with new components AND graph together
-    const previousComponents = currentProject.components;
-    const previousNodes = currentProject.graph.nodes;
+    const id = currentProject.id;
+    const was = currentProject.components.find((c) => c.id === component.id);
+    let checked: ReturnType<typeof saveEdit>;
     try {
-      await projectsApi.update(currentProject.id, {
-        components: updatedComponents,
-        graph: {
-          nodes: updatedNodes,
-          edges: currentProject.graph.edges,
-        },
-      });
-
-      // A bad component add/edit can break the whole project's load just
-      // like any other write path. Validate and undo by restoring the
-      // prior components/graph if so.
-      const { validateProjectOrRollback } = await import('@/lib/validateProjectOrRollback');
-      const result = await validateProjectOrRollback(currentProject.id, async () => {
-        await projectsApi.update(currentProject.id, {
-          components: previousComponents,
-          graph: { nodes: previousNodes, edges: currentProject.graph.edges },
-        });
-      });
-
-      // Update local state
-      const { loadProject } = useProjectStore.getState();
-      await loadProject(currentProject.id);
-
-      if (!result.ok) {
-        notify.problem(`This change would have broken the project, so it was undone:\n${result.error}`, { title: 'Change undone' });
-        setEditingComponent(null);
-        setAddingComponentType(null);
-        return;
-      }
+      checked = saveEdit(id, component);
+      await checked.written;
     } catch (error) {
       console.error('Failed to save component:', error);
       notify.problem(error, { title: 'Could not save the component' });
       return;
     }
-
-    // Close modal
+    // It's saved. Whether the project still loads takes a while to find out, so nothing waits for that; a change that
+    // breaks it is put back.
     setEditingComponent(null);
     setAddingComponentType(null);
+    void afterEdit(id, component, was, checked.result);
+  };
 
-    // An edit that changes what a step makes or reads from moves the lines on the canvas. It's saved and checked by now,
-    // and reading the project again takes a while, so the form doesn't wait for it.
-    if (existingIndex >= 0 && !component.is_asset_factory && movesLines(previousComponents[existingIndex].attributes, component.attributes)) {
-      const id = currentProject.id;
-      void projectsApi.regenerateAssets(id, false)
-        // Someone may have opened another project by then.
-        .then(() => { if (useProjectStore.getState().currentProject?.id === id) return useProjectStore.getState().loadProject(id); })
-        .catch((error) => notify.problem(error, { title: 'Saved, but the canvas could not be updated' }));
+  const afterEdit = async (id: string, component: ComponentInstance, was: ComponentInstance | undefined, checking: ReturnType<typeof saveEdit>['result']) => {
+    const name = component.label || component.id;
+    const current = () => useProjectStore.getState().currentProject?.id === id;
+    const result = await checking;
+    if (result.replaced) return; // a later save of the same step says how it went
+    if (!result.ok) {
+      notify.problem(`This change would have broken the project, so it was undone:\n${result.error}`, { title: 'Change undone' });
+      return;
+    }
+    if (!component.is_asset_factory) {
+      notify.success(`Saved ${name}.`);
+      // An edit that changes what a step makes or reads from moves the lines on the canvas.
+      if (!was || movesLines(was.attributes, component.attributes)) {
+        void projectsApi.regenerateAssets(id, false)
+          // Someone may have opened another project by then.
+          .then((read) => { if (current()) useProjectStore.getState().setCurrentProject(read); })
+          .catch((error) => notify.problem(error, { title: 'Saved, but the canvas could not be updated' }));
+      }
     }
 
-    if (existingIndex >= 0 && !component.is_asset_factory) {
-      notify.success(`Saved ${component.label || component.id}.`);
-    }
-
-    // Trigger asset regeneration if it's an asset factory
     if (component.is_asset_factory) {
       try {
-        // Clear asset introspection cache to force fresh dg list defs
-        try {
-          await fetch(`${API_BASE}/projects/${currentProject.id}/regenerate-assets/cache`, {
-            method: 'DELETE',
-          });
-        } catch (error) {
-          console.warn('Failed to clear asset introspection cache:', error);
-        }
-
-        // Call regenerate-assets API
-        const response = await fetch(`${API_BASE}/projects/${currentProject.id}/regenerate-assets`, {
-          method: 'POST',
-        });
-        if (response.ok) {
-          const updatedProject = await response.json();
-          dbg('Assets regenerated:', updatedProject.graph.nodes.length, 'assets');
-          // The project will be updated automatically from the backend response
-          // Need to trigger a reload
-          window.location.reload();
-        }
+        const read = await projectsApi.regenerateAssets(id, false);
+        if (current()) useProjectStore.getState().setCurrentProject(read);
       } catch (error) {
-        console.error('Failed to regenerate assets:', error);
+        notify.problem(error, { title: 'Saved, but the canvas could not be updated' });
       }
     }
   };
@@ -1410,60 +1355,7 @@ function App() {
     if (!confirmed) return;
 
     try {
-      // Delete the on-disk `defs/<id>/defs.yaml` first. Without this,
-      // updating the project JSON alone leaves orphaned component
-      // files on disk — the next regenerate creates `<name>_2` variants
-      // that collide with the leftovers and blow up with
-      // "Duplicate asset key" errors. Best-effort: if the file is
-      // already gone (e.g. the user manually cleaned up), swallow the
-      // 404 and continue with the JSON-side cleanup.
-      try {
-        await projectsApi.deleteComponentInstance(currentProject.id, component.id);
-      } catch (e: any) {
-        if (e?.response?.status !== 404) throw e;
-        console.warn(`[delete] no on-disk defs for ${component.id} — continuing with JSON cleanup`);
-      }
-
-      // Scrub the component from the project JSON + graph nodes.
-      //
-      // Multi-asset components: the graph nodes for an `agentic_pipeline`
-      // instance aren't stored under `n.id === component.id` — they're
-      // the emitted-asset nodes (`issue_resolution_fetch_issue`, etc.),
-      // each carrying `data.component_id === component.id`. Filtering
-      // only on `n.id !== component.id` leaves the emitted assets
-      // hanging in the graph. So filter on BOTH the top-level id AND
-      // the component_id tag. Same for edges — drop any that reference
-      // an asset id we just removed.
-      const updatedComponents = currentProject.components.filter((c) => c.id !== component.id);
-      const removedNodeIds = new Set(
-        currentProject.graph.nodes
-          .filter((n) => n.id === component.id || (n.data as any)?.component_id === component.id)
-          .map((n) => n.id)
-      );
-      const updatedNodes = currentProject.graph.nodes.filter((n) => !removedNodeIds.has(n.id));
-      const updatedEdges = currentProject.graph.edges.filter(
-        (e) => !removedNodeIds.has(e.source) && !removedNodeIds.has(e.target)
-      );
-
-      await projectsApi.update(currentProject.id, {
-        components: updatedComponents,
-        graph: { nodes: updatedNodes, edges: updatedEdges },
-      });
-
-      // Force re-introspection so the graph reflects what Dagster
-      // actually sees on disk after the delete. Skipping this leaves
-      // whatever we optimistically filtered above as the source of
-      // truth — usually right, but the regenerate catches edge cases
-      // (partition defs that get orphaned, downstream lineage that
-      // needs to be re-computed, etc.).
-      try {
-        await projectsApi.regenerateAssets(currentProject.id, false);
-      } catch (e) {
-        console.warn('[delete] regenerate-assets failed after delete — falling back to loadProject', e);
-      }
-
-      const { loadProject } = useProjectStore.getState();
-      await loadProject(currentProject.id);
+      await deleteStep(currentProject.id, component.id);
     } catch (error) {
       console.error('Failed to delete component:', error);
       notify.problem(error, { title: 'Could not delete the component' });
