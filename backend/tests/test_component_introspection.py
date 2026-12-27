@@ -6,6 +6,7 @@ component works fully with no schema.json at all.
 """
 import asyncio
 import json
+import os
 import subprocess
 import sys
 import textwrap
@@ -51,7 +52,7 @@ def _run_script(tmp_path, component_type):
     (tmp_path / "introprobe.py").write_text(PROBE_MODULE)
     result = subprocess.run(
         [sys.executable, "-m", "scripts.inspect_component", component_type],
-        cwd=BACKEND_DIR, capture_output=True, text=True, env={"PYTHONPATH": str(tmp_path), "PATH": "/usr/bin:/bin"},
+        cwd=BACKEND_DIR, capture_output=True, text=True, env={**({"SYSTEMROOT": os.environ["SYSTEMROOT"]} if "SYSTEMROOT" in os.environ else {}), "PYTHONPATH": str(tmp_path), "PATH": "/usr/bin:/bin"},
     )
     return json.loads(result.stdout.strip().splitlines()[-1])
 
@@ -85,7 +86,7 @@ def test_only_ui_hints_are_carried_over(tmp_path):
 
 def test_a_class_that_is_not_a_model_has_no_fields_but_succeeds(tmp_path):
     info = _run_script(tmp_path, "introprobe.NotPydantic")
-    assert info == {"success": True, "fields": {}, "class_extras": {}}
+    assert info == {"success": True, "fields": {}, "class_extras": {}, "schema": None}
 
 
 @pytest.mark.parametrize("component_type", ["introprobe.Missing", "no_such_module.Thing", "nodots"])
