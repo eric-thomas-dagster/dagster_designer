@@ -312,3 +312,14 @@ def test_backfills_rules_into_nested_object_fields(isolated_projects_dir):
     assert signin["x-dagster-visible-when"] == {"field": "mode", "values": ["signin"]}
     assert signin["properties"]["client_id_env_var"]["ui:widget"] == "env_var"
     assert props["function_env"]["additionalProperties"] == {"type": "string"}
+
+
+def test_fields_keep_the_order_their_author_gave_them(isolated_projects_dir):
+    # `dg` sorts by name, which put "Backfill Policy" above the column to sort by in the form.
+    project, project_dir = _make_project(isolated_projects_dir, root_module="project_test")
+    component_type = "project_test.components.sort.component.SortComponent"
+    _write_schema_json(project_dir, "project_test", "sort", component_type, {"asset_name": {}, "by": {}, "backfill_policy": {}})
+    fake = _fake_dg_result({n: {"type": "string"} for n in ("asset_name", "backfill_policy", "by", "not_in_schema_json")}, ["asset_name"])
+    with patch("app.api.components.subprocess.run", return_value=fake):
+        schema = asyncio.run(_get_component_schema_via_dg(project, component_type))
+    assert list(schema.schema["properties"]) == ["asset_name", "by", "backfill_policy", "not_in_schema_json"]
