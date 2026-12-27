@@ -17,16 +17,34 @@ from pathlib import Path
 from typing import Any, Iterable
 
 # Dagster's AssetCheckExecutionRecordStatus -> the statuses the Monitors page buckets on.
-# PLANNED / IN_PROGRESS / SKIPPED aren't results, so they're never reported.
+# IN_PROGRESS / SKIPPED aren't results, so they're never reported. PLANNED is one only once its run has failed: Dagster
+# leaves it at that when the check itself broke (a wrong column, a database that is down), and says so nowhere else.
 _STATUS = {"SUCCEEDED": "pass", "FAILED": "fail", "EXECUTION_FAILED": "error"}
 _HISTORY = 20
 
 _QUERY = """
 SELECT asset_key, check_name, execution_status, create_timestamp, run_id, evaluation_event
 FROM asset_check_executions
-WHERE execution_status IN ('SUCCEEDED', 'FAILED', 'EXECUTION_FAILED')
+WHERE execution_status IN ('SUCCEEDED', 'FAILED', 'EXECUTION_FAILED', 'PLANNED')
 ORDER BY id
 """
+_COULDNT_RUN = "This check couldn't run. Its run says why."
+
+
+def _with_broken(project_dir: Path, rows: list[tuple]) -> list[tuple]:
+    """Checks still marked as planned in a run that failed never got to a result: they broke. In any other run they wait."""
+    runs = {r[4] for r in rows if r[2] == "PLANNED"}
+    failed: set[str] = set()
+    if runs:
+        try:
+            conn = sqlite3.connect(f"file:{project_dir / '.designer_dagster_home' / 'history' / 'runs.db'}?mode=ro", uri=True, timeout=5)
+            try:
+                failed = {i for (i,) in conn.execute("SELECT run_id FROM runs WHERE status = 'FAILURE'")} & runs
+            finally:
+                conn.close()
+        except sqlite3.Error:
+            pass
+    return [(*r[:2], "EXECUTION_FAILED", *r[3:]) if r[2] == "PLANNED" else r for r in rows if r[2] != "PLANNED" or r[4] in failed]
 
 
 def _asset_key_to_path(raw: str) -> str:
@@ -59,7 +77,7 @@ def read_latest_check_results(project_dir: Path) -> dict[tuple[str, str], dict]:
     try:
         conn = sqlite3.connect(f"file:{db}?mode=ro", uri=True, timeout=5)
         try:
-            rows = conn.execute(_QUERY).fetchall()
+            rows = _with_broken(project_dir, conn.execute(_QUERY).fetchall())
         finally:
             conn.close()
     except sqlite3.Error:
@@ -189,7 +207,7 @@ _LOW_PRIORITY_NUMERIC_LABELS = {"Execution Duration"}  # same preference as the 
 _HISTORY_QUERY = """
 SELECT asset_key, check_name, execution_status, create_timestamp, run_id, evaluation_event
 FROM asset_check_executions
-WHERE check_name = ? AND execution_status IN ('SUCCEEDED', 'FAILED', 'EXECUTION_FAILED')
+WHERE check_name = ? AND execution_status IN ('SUCCEEDED', 'FAILED', 'EXECUTION_FAILED', 'PLANNED')
 ORDER BY id DESC
 LIMIT ?
 """
@@ -254,7 +272,7 @@ def read_check_history(project_dir: Path, monitor_id: str, limit: int = 200) -> 
         conn = sqlite3.connect(f"file:{db}?mode=ro", uri=True, timeout=5)
         try:
             # Over-fetch when filtering by asset in Python (the stored key is JSON text).
-            rows = conn.execute(_HISTORY_QUERY, (check_name, max(1, min(limit, 500)) * (3 if asset_key else 1))).fetchall()
+            rows = _with_broken(project_dir, conn.execute(_HISTORY_QUERY, (check_name, max(1, min(limit, 500)) * (3 if asset_key else 1))).fetchall())
         finally:
             conn.close()
     except sqlite3.Error:
@@ -278,7 +296,7 @@ def read_check_history(project_dir: Path, monitor_id: str, limit: int = 200) -> 
             "monitor_id": monitor_id,
             "kind": "asset_check",
             "status": mapped,
-            "message": info.get("description") or info.get("message"),
+            "message": info.get("description") or info.get("message") or (_COULDNT_RUN if mapped == "error" else None),
             "run_id": run_id,
             "metadata": info.get("metadata") or [],
         }

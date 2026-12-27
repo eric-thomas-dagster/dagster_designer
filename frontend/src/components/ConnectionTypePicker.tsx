@@ -29,14 +29,14 @@ export function ConnectionTypePicker({ onPick, only }: { onPick: (type: Connecti
   const types = pickConnectionTypes(every, search, all || !!only);
   return (
     <div>
-      <input
+      {(!only || only.length > 6) && <input
         type="search"
         value={search}
         onChange={(e) => setSearch(e.target.value)}
         placeholder={every.length ? `Search all ${every.length} apps and databases` : 'Search apps and databases'}
         aria-label="Search apps and databases"
         className="w-full rounded-md border border-gray-300 px-3 py-2 text-sm"
-      />
+      />}
       {!only && !search.trim() && every.length > 0 && (
         <div className="mt-3 flex items-center justify-between text-xs text-gray-500">
           <span>{all ? 'All apps and databases' : 'Popular'}</span>

@@ -7950,6 +7950,10 @@ async def list_monitors(project_id: str):
     _wizard_dir = project_service._get_project_dir(project) / 'src' / (project_service.get_project_root_module(project) or '') / 'defs' / 'monitors'
     wizard_monitor_names = {d.name for d in _wizard_dir.iterdir() if d.is_dir()} if _wizard_dir.is_dir() else set()
 
+    # Checks on a watched database say in words what they look at.
+    from ..services import watch
+    in_words = watch.sentences(project)
+
     for node in project.graph.nodes:
         if node.node_kind != 'asset':
             continue
@@ -7966,7 +7970,7 @@ async def list_monitors(project_id: str):
                 check_kind=(check.get('check_kind') or check.get('kind') or None),
                 target_asset_keys=[asset_key] if asset_key else [],
                 severity=(check.get('severity') or 'error').lower(),
-                description=check.get('description'),
+                description=in_words.get((asset_key, name)) or check.get('description'),
                 source_location=check.get('source') or node.data.get('source'),
                 source_project=node.data.get('component_id') or component_type.rsplit('.', 1)[-1] if component_type else None,
                 code_location=node.data.get('code_location'),

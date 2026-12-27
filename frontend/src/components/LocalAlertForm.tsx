@@ -16,14 +16,14 @@ const LINK_HELP: Record<'slack' | 'teams', string> = {
 };
 const INPUT = 'mt-1 w-full rounded-md border border-gray-300 px-2.5 py-1.5 text-sm focus:border-primary focus:outline-none focus:ring-1 focus:ring-primary';
 
-/** Who to tell, and how, when a step fails. Saves the link or password in the project's private .env, never in the step's file. */
-export function LocalAlertForm({ taken, onDone }: { taken: string[]; onDone: () => void }) {
+/** Who to tell, and how, when a step (or one of the given checks) fails. Saves the link or password in the project's private .env, never in the step's file. */
+export function LocalAlertForm({ taken, onDone, checks }: { taken: string[]; onDone: (added?: boolean) => void; checks?: string[] }) {
   const { currentProject, loadProject } = useProjectStore();
   const steps = (currentProject?.graph?.nodes ?? [])
     .filter((n: any) => (n.node_kind ?? n.data?.node_kind) === 'asset')
     .map((n: any) => String(n.data?.asset_key ?? n.id));
   const [a, setA] = useState<AlertAnswers>({
-    steps, channel: 'slack', webhook: '', to: '', from: '', server: '', password: '', alsoRecovery: false,
+    steps: checks ? [] : steps, checks, channel: 'slack', webhook: '', to: '', from: '', server: '', password: '', alsoRecovery: false,
   });
   const [saving, setSaving] = useState(false);
   const set = (patch: Partial<AlertAnswers>) => setA((prev) => ({ ...prev, ...patch }));
@@ -69,12 +69,12 @@ export function LocalAlertForm({ taken, onDone }: { taken: string[]; onDone: () 
           void dagsterUIApi.start(id).catch(() => notify.warning('Dagster didn’t start again. Open Dagster UI to start it, so alerts can go out.'));
         } catch {
           notify.warning('Alert added. It starts working the next time you open Dagster Designer (not now, because something is running).');
-          onDone();
+          onDone(true);
           return;
         }
       }
       notify.success('Alert added. It sends a message within about a minute of a failure, while Dagster is running.');
-      onDone();
+      onDone(true);
     } catch (e) {
       notify.problem(e, { title: 'Couldn’t add the alert' });
     } finally {
@@ -84,7 +84,7 @@ export function LocalAlertForm({ taken, onDone }: { taken: string[]; onDone: () 
 
   return (
     <fieldset disabled={saving} className="mt-3 space-y-4 rounded-md border border-gray-200 p-4 text-sm text-gray-900">
-      <div>
+      {!checks && <div>
         <div className="font-medium">When one of these fails</div>
         {steps.length === 0 && <p className="mt-1 text-xs text-gray-600">Add a step first, then come back to be told about it.</p>}
         <div className="mt-1 max-h-40 space-y-1 overflow-y-auto">
@@ -99,7 +99,7 @@ export function LocalAlertForm({ taken, onDone }: { taken: string[]; onDone: () 
             </label>
           ))}
         </div>
-      </div>
+      </div>}
 
       <div>
         <div className="font-medium">Tell me by</div>
@@ -143,8 +143,8 @@ export function LocalAlertForm({ taken, onDone }: { taken: string[]; onDone: () 
           {saving && <Loader2 className="h-3.5 w-3.5 animate-spin" />}
           {saving ? 'Adding the alert…' : 'Add alert'}
         </button>
-        <button onClick={onDone} className="text-xs text-gray-600 hover:text-gray-900">Cancel</button>
-        {problem && steps.length > 0 && <span className="text-xs text-gray-500">{problem}</span>}
+        <button onClick={() => onDone()} className="text-xs text-gray-600 hover:text-gray-900">Cancel</button>
+        {problem && (checks || steps.length > 0) && <span className="text-xs text-gray-500">{problem}</span>}
       </div>
       <p className="text-xs text-gray-500">Links and passwords are kept in this project’s private .env file on this computer.</p>
     </fieldset>

@@ -8,7 +8,7 @@ from types import SimpleNamespace
 import pytest
 
 from app.services.local_check_results import (
-    _dbt_test_name, apply_local_check_results, read_latest_check_results,
+    _dbt_test_name, apply_local_check_results, read_check_history, read_latest_check_results,
 )
 
 SCHEMA = """CREATE TABLE asset_check_executions (
@@ -52,6 +52,20 @@ def test_status_mapping_and_unfinished_executions_are_ignored(project):
     add(project, '["a"]', "skipped", "SKIPPED")
     got = {k[1]: v["status"] for k, v in read_latest_check_results(project).items()}
     assert got == {"ok": "pass", "bad": "fail", "boom": "error", "warned": "warn"}
+
+
+def test_a_check_that_broke_is_an_error_not_never_run(project):
+    """Dagster leaves it at PLANNED: only its run says that it failed."""
+    conn = sqlite3.connect(project / ".designer_dagster_home/history/runs.db")
+    conn.execute("CREATE TABLE runs (run_id TEXT, status TEXT)")
+    conn.executemany("INSERT INTO runs VALUES (?, ?)", [("broke", "FAILURE"), ("going", "STARTED")])
+    conn.commit()
+    conn.close()
+    add(project, '["a"]', "broken", "PLANNED", run="broke")
+    add(project, '["a"]', "waiting", "PLANNED", run="going")
+    r = read_latest_check_results(project)
+    assert {k[1]: v["status"] for k, v in r.items()} == {"broken": "error"}
+    assert [(e["status"], e["message"]) for e in read_check_history(project, "a:broken")] == [("error", "This check couldn't run. Its run says why.")]
 
 
 def test_latest_wins_and_history_is_oldest_first(project):

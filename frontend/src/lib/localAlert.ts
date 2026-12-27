@@ -4,6 +4,8 @@ export type AlertChannel = 'slack' | 'teams' | 'email';
 export interface AlertAnswers {
   /** Asset keys, "raw/orders". */
   steps: string[];
+  /** Checks instead of steps, "shop/orders:enough_rows". */
+  checks?: string[];
   channel: AlertChannel;
   webhook: string;
   to: string;
@@ -28,7 +30,7 @@ export const emailList = (text: string): string[] => text.split(/[\s,;]+/).filte
 
 /** What still has to be filled in, in words; null when it's ready. */
 export function alertProblem(a: AlertAnswers): string | null {
-  if (!a.steps.length) return 'Pick at least one step to watch.';
+  if (!a.steps.length && !a.checks?.length) return 'Pick at least one step to watch.';
   if (a.channel !== 'email') {
     return /^https:\/\/\S+$/.test(a.webhook.trim()) ? null : 'Paste the link that starts with https://';
   }
@@ -44,7 +46,7 @@ export function buildAlert(a: AlertAnswers, taken: string[]): { name: string; at
   let name = `tell_me_by_${a.channel}`;
   for (let i = 2; taken.includes(name); i++) name = `tell_me_by_${a.channel}_${i}`;
   const env = name.toUpperCase();
-  const attributes: Record<string, any> = { sensor_name: name, assets: a.steps };
+  const attributes: Record<string, any> = { sensor_name: name, ...(a.checks?.length ? { checks: a.checks } : { assets: a.steps }) };
   if (a.alsoRecovery) attributes.notify_on_recovery = true;
   if (a.channel !== 'email') {
     attributes[a.channel] = { webhook_url_env_var: `${env}_LINK` };
@@ -62,7 +64,7 @@ export function describeAlert(attributes: Record<string, any> | undefined): stri
   const a = attributes ?? {};
   const where = [a.slack && 'Slack', a.teams && 'Teams', a.email && 'email'].filter(Boolean).join(' and ') || 'message';
   const what: string[] = [...(a.assets ?? []), ...(a.checks ?? [])];
-  const names = what.length > 3 ? `any of ${what.length} steps` : what.join(', ').replace(/, ([^,]*)$/, ' or $1') || 'a step';
+  const names = what.length > 3 ? `any of ${what.length} ${!a.assets?.length ? 'checks' : a.checks?.length ? 'steps and checks' : 'steps'}` : what.join(', ').replace(/, ([^,]*)$/, ' or $1') || 'a step';
   const how = where === 'message' ? 'Message' : where === 'email' ? 'Email' : `${where} message`;
   return `${how} when ${names} fails`;
 }
