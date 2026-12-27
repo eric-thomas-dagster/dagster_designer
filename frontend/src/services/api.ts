@@ -4472,6 +4472,35 @@ export interface SignInStatus { state: 'preparing' | 'waiting' | 'done' | 'error
 /** A step from the library that can use a connection, and the setting it goes in. */
 export interface StepForConnection { id: string; name: string; summary: string; category: string; field: string }
 
+export interface WatchCheck {
+  id: string;
+  kind: 'fresh' | 'rows' | 'blank' | 'unique' | 'positive' | 'values' | 'kept';
+  /** What it checks, in a sentence. */
+  text: string;
+  on: boolean;
+  note?: string;
+  min_rows?: number;
+  columns?: { name: string; on: boolean }[];
+  [setting: string]: unknown;
+}
+export interface WatchTable { schema: string; name: string; view: boolean; rows: number | null; changed?: string | null }
+export interface LookedAt { schema: string; name: string; rows?: number | null; looked_at?: number; error?: string; checks: WatchCheck[] }
+export interface WatchedDatabase {
+  connection: string; service: string; cron: string | null; timezone: string | null; job: string | null;
+  tables: { schema: string; name: string; view: boolean; key: string; checks: WatchCheck[] }[];
+}
+
+/** Watching a database nothing in the project makes: its tables, checks on them, and when they run. */
+export const watchApi = {
+  databases: async (projectId: string): Promise<{ databases: WatchedDatabase[] }> => (await api.get(`/watch/${projectId}`)).data,
+  tables: async (projectId: string, connection: string): Promise<{ tables: WatchTable[]; very_large: number }> =>
+    (await api.get(`/watch/${projectId}/tables`, { params: { connection }, timeout: 60_000 })).data,
+  look: async (projectId: string, connection: string, tables: Pick<WatchTable, 'schema' | 'name' | 'rows'>[]): Promise<{ tables: LookedAt[] }> =>
+    (await api.post(`/watch/${projectId}/look`, { connection, tables }, { timeout: 180_000 })).data,
+  save: async (projectId: string, body: { connection: string; tables: unknown[]; cron: string; timezone: string }): Promise<{ tables: number; checks: string[]; job: string | null }> =>
+    (await api.post(`/watch/${projectId}/save`, body, { timeout: 600_000 })).data,
+};
+
 export const connectionsApi = {
   /** Opens the service's sign-in page in the browser; ask `signInStatus` how it went. */
   signIn: async (projectId: string, form: string, url?: string, forDagsterPlus = false): Promise<{ id: string }> =>

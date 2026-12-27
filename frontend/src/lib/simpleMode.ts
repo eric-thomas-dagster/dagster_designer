@@ -193,8 +193,8 @@ export const NAV_META: Record<string, NavMeta> = {
   },
   monitors: {
     label: 'Monitors',
-    description: 'Watch data for problems like late updates, missing rows or bad values.',
-    group: 'advanced',
+    description: 'Watch data for problems like late updates, missing rows or bad values, even in a database nothing here fills.',
+    group: 'checks',
   },
   alerts: {
     label: 'Alerts',

@@ -303,6 +303,8 @@ SERVICES: dict[str, Service] = {
 DATABASE = {"tables": "tables in a database", "columns": "columns of a table"}
 _DATABASES = {"Postgres": "postgresql", "Redshift": "postgresql", "MySQL": "mysql", "Mssql": "mssql", "Snowflake": "snowflake",
               "DuckDB": "duckdb", "SQLUrl": "url"}
+# Databases whose tables can be watched: their connections run plain queries, which is what the checks use.
+WATCHABLE = {"Postgres", "Snowflake", "DuckDB"}
 KINDS = {**DATABASE, **{k: s.label for k, s in SERVICES.items()}}
 
 
@@ -405,15 +407,15 @@ def _database(project: Any, env: _Env, connection: str | None) -> tuple[str, dic
     return key_of(component), {"kind": kind, "connect": connect}
 
 
-async def _ask_database(project: Any, folder: Path, request: dict[str, Any]) -> list[dict[str, Any]]:
+async def _ask_database(project: Any, folder: Path, request: dict[str, Any], seconds: int = 35) -> list[dict[str, Any]]:
     proc = await asyncio.create_subprocess_exec(
         str(project_service._get_project_python_path(project)), "-X", "utf8", str(_SCRIPT), cwd=str(folder), env=project_subprocess_env(folder),
         stdin=asyncio.subprocess.PIPE, stdout=asyncio.subprocess.PIPE, stderr=asyncio.subprocess.PIPE)
     try:
-        out, err = await asyncio.wait_for(proc.communicate(json.dumps(request).encode("utf-8")), timeout=35)
+        out, err = await asyncio.wait_for(proc.communicate(json.dumps(request).encode("utf-8")), timeout=seconds)
     except asyncio.TimeoutError as e:
         proc.kill()
-        raise LookupProblem("The database didn't answer within 35 seconds. It may be asleep, or this computer may not be able to reach it.") from e
+        raise LookupProblem(f"The database didn't answer within {seconds} seconds. It may be asleep, or this computer may not be able to reach it.") from e
     try:
         reply = json.loads(out.decode("utf-8", "replace").strip().splitlines()[-1])
     except (ValueError, IndexError) as e:
@@ -438,6 +440,21 @@ def ready_to_test(component: Any, settings: dict[str, Any], folder: Path) -> boo
         return True
     name = settings.get("token_env_var") or settings.get("api_key_env_var") or SERVICES[what].env[0]
     return bool(has_value(read_env_file(folder), str(name)))
+
+
+async def ask_to_watch(project: Any, connection: str, what: str, inside: Any = "") -> tuple[str, list[dict[str, Any]]]:
+    """(kind of database, the tables and views in it for "overview" or what their data looks like for "profile")."""
+    await learn_default_keys(project)
+    folder = project_service._get_project_dir(project)
+    env = _Env(folder)
+    try:
+        component = _pick(project, set(WATCHABLE), connection)
+        if component is None:
+            raise LookupProblem("That connection isn't there any more.")
+        _, request = _database(project, env, connection)
+        return request["kind"], await _ask_database(project, folder, {**request, "what": what, "inside": inside}, seconds=35 if what == "overview" else 150)
+    except LookupProblem as e:
+        raise LookupProblem(env.hide(str(e))) from None
 
 
 async def look_up(project: Any, what: str, connection: str | None = None, inside: str | None = None, search: str | None = None) -> dict[str, Any]:

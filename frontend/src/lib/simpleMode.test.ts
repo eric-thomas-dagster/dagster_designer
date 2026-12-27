@@ -89,7 +89,7 @@ describe('buildNavGroups', () => {
     expect(byGroup.steps).toEqual(['agents', 'ai-ml', 'library']);
     expect(byGroup.outputs).toEqual(['activate']);
     expect(byGroup.schedule).toEqual(['pipelines', 'primitives']);
-    expect(byGroup.checks).toEqual(['alerts']);
+    expect(byGroup.checks).toEqual(['monitors', 'alerts']);
     expect(groups.flatMap((g) => g.items).find((i) => i.value === 'primitives')!.label).toBe('Schedules & triggers');
     expect(groups.flatMap((g) => g.items).find((i) => i.value === 'assets')!.label).toBe('Tables & files');
   });
@@ -97,7 +97,7 @@ describe('buildNavGroups', () => {
     const groups = buildNavGroups(ITEMS, { simple: true, showAdvanced: true });
     const adv = groups.find((g) => g.id === 'advanced')!;
     expect(adv.heading).toBe('Advanced');
-    expect(adv.items.map((i) => i.value).sort()).toEqual(['code', 'dbt', 'monitors']);
+    expect(adv.items.map((i) => i.value).sort()).toEqual(['code', 'dbt']);
   });
   it('keeps the tab ids and passes through extra fields', () => {
     const groups = buildNavGroups([{ value: 'runs', label: 'Runs', extra: 1 }], { simple: true, showAdvanced: false });

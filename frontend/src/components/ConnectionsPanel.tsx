@@ -7,6 +7,7 @@ import { connectTitle } from '@/lib/connectionTypes';
 import type { ComponentInstance } from '@/types';
 import { AgentToolsSection } from './AgentTools';
 import { ConnectionForm } from './ConnectionForm';
+import { WatchDatabaseDialog } from './WatchDatabaseDialog';
 import { ConnectionTypePicker } from './ConnectionTypePicker';
 import { StepsForConnection } from './StepsForConnection';
 import { confirmDialog, notify } from './Notifications';
@@ -14,12 +15,13 @@ import { confirmDialog, notify } from './Notifications';
 const words = (e: any, fallback: string) => e?.response?.data?.detail || e?.message || fallback;
 
 /** One saved account or database: whether its keys are filled in, whether it works, and who uses it. */
-function ConnectionCard({ projectId, connection, onEdit, onChanged, onUse }: {
+function ConnectionCard({ projectId, connection, onEdit, onChanged, onUse, onWatch }: {
   projectId: string;
   connection: Connection;
   onEdit: () => void;
   onChanged: () => void;
   onUse?: () => void;
+  onWatch?: () => void;
 }) {
   const [values, setValues] = useState<Record<string, string>>({});
   const [busy, setBusy] = useState<'test' | 'remove' | string | null>(null);
@@ -76,6 +78,9 @@ function ConnectionCard({ projectId, connection, onEdit, onChanged, onUse }: {
           </p>
         </div>
         <div className="flex shrink-0 items-center gap-1">
+          {onWatch && (
+            <button type="button" onClick={onWatch} title="Check its tables, even ones nothing in this project makes" className="rounded-md border border-gray-300 px-2.5 py-1 text-xs text-gray-700 hover:bg-gray-50">Watch its tables</button>
+          )}
           {onUse && (
             <button type="button" onClick={onUse} className="rounded-md border border-gray-300 px-2.5 py-1 text-xs text-gray-700 hover:bg-gray-50">Use in a step</button>
           )}
@@ -123,6 +128,9 @@ function ConnectionCard({ projectId, connection, onEdit, onChanged, onUse }: {
   );
 }
 
+/** Databases whose tables can be checked through the connection (the backend's WATCHABLE). */
+const WATCHABLE = /(Postgres|Snowflake|DuckDB)ResourceComponent$/;
+
 /** Connections: set an account or database up once, then pick it in any step that needs it. */
 export function ConnectionsPanel({ onEdit, onAddStep }: {
   /** Open the general settings form, for a connection written by hand. */
@@ -134,6 +142,7 @@ export function ConnectionsPanel({ onEdit, onAddStep }: {
   const queryClient = useQueryClient();
   const [open, setOpen] = useState<{ componentId: string; title: string; step?: string; service?: string } | null>(null);
   const [using, setUsing] = useState<Connection | null>(null);
+  const [watching, setWatching] = useState<string | null>(null);
   const [copying, setCopying] = useState<string | null>(null);
   const projectId = currentProject?.id ?? '';
   const version = currentProject?.updated_at;
@@ -186,6 +195,7 @@ export function ConnectionsPanel({ onEdit, onAddStep }: {
                   projectId={projectId}
                   connection={c}
                   onChanged={() => refetch()}
+                  onWatch={WATCHABLE.test(c.component_type) && c.keys.every((k) => k.filled_in) ? () => setWatching(c.connection) : undefined}
                   onUse={onAddStep && (() => setUsing(c))}
                   onEdit={() => {
                     if (c.catalog_id) return setOpen({ componentId: c.catalog_id, title: `${c.service} connection`, step: c.step });
@@ -228,6 +238,7 @@ export function ConnectionsPanel({ onEdit, onAddStep }: {
 
         <AgentToolsSection project={currentProject} onEdit={onEdit} />
       </div>
+      {watching && <WatchDatabaseDialog projectId={projectId} connection={watching} onClose={() => setWatching(null)} />}
       {using && onAddStep && (
         <StepsForConnection projectId={projectId} connection={using} onClose={() => setUsing(null)} onPicked={(...step) => { setUsing(null); onAddStep(...step); }} />
       )}

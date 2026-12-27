@@ -72,6 +72,7 @@ import { projectsApi, componentsApi, partitionsApi, API_BASE } from '@/services/
 import { Play, Plug, Plus, Wrench, Layers, CheckCircle, Group, Ungroup, Undo2, Redo2 } from 'lucide-react';
 import type { GraphNode, GraphEdge, ComponentSchema, LazyGraphInfo } from '@/types';
 import { dbg } from '@/lib/debug';
+import { isWatchedTable } from '@/lib/watchDatabase';
 import { takePendingAddData } from './WelcomeScreen';
 import { Term, Plain } from './Term';
 
@@ -2573,7 +2574,7 @@ function GraphEditorInner({ onNodeSelect, onPrimitiveClick, onAddDataSource, onV
   const matchesFilters = (node: Node): boolean => {
     if (!matchesUserFilters(node)) return false;
     if (node.data?.node_kind !== 'asset') return true;
-    if (!showAllInGraph && node.data?.is_external && !nodesWithDownstream.has(node.id)) return false;
+    if (!showAllInGraph && (node.data?.is_external || isWatchedTable(node.data)) && !nodesWithDownstream.has(node.id)) return false;
     return true;
   };
 
@@ -3699,7 +3700,7 @@ function GraphEditorInner({ onNodeSelect, onPrimitiveClick, onAddDataSource, onV
           onPick={(type) => { setNextStep(null); onDropComponent?.(type); }} />
       )}
       <EmptyProjectGuide
-        empty={!readOnlyMode && !isLoading && !!currentProject && nodes.length === 0 && (currentProject.graph?.nodes?.length ?? 0) === 0}
+        empty={!readOnlyMode && !isLoading && !!currentProject && nodes.every((n) => isWatchedTable(n.data)) && (currentProject.graph?.nodes ?? []).every((n) => isWatchedTable(n.data))}
         imported={!!currentProject?.is_imported || !!currentProject?.git_repo}
         onAddData={() => { setAddDataQuery(undefined); setAddDataOpen(true); }}
       />

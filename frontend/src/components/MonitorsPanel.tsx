@@ -2,13 +2,14 @@ import { useEffect, useMemo, useState } from 'react';
 import {
   ShieldCheck, TestTube2, Zap, Sparkles, AlertTriangle, CheckCircle2, XCircle,
   Search, Loader2, Clock, X, Play, FileText, ChevronDown, Send, MessageSquare,
-  Lightbulb, ChevronRight, Globe,
+  Lightbulb, ChevronRight, Globe, Database,
 } from 'lucide-react';
 import { projectsApi } from '@/services/api';
 import { useProjectStore } from '@/hooks/useProject';
 import { AddMonitorDialog } from './AddMonitorDialog';
 import { MonitorDetailPage } from './MonitorDetailPage';
 import { GenerateMonitorsDialog } from './GenerateMonitorsDialog';
+import { WatchDatabaseDialog } from './WatchDatabaseDialog';
 import { PublishMonitorSiteDialog } from './PublishMonitorSiteDialog';
 import { AutoCoverageModal } from './AssetDetailPage';
 import { assetsApi } from '@/services/api';
@@ -87,6 +88,7 @@ export function MonitorsPanel({ onOpenFile, onOpenRun, openMonitorQuery, onOpenM
   const [selected, setSelected] = useState<Monitor | null>(null);
   const [showAddMonitor, setShowAddMonitor] = useState(false);
   const [showGenerate, setShowGenerate] = useState(false);
+  const [showWatch, setShowWatch] = useState(false);
   const [showPublishSite, setShowPublishSite] = useState(false);
   const isCloud = !!(currentProject as any)?.is_dagster_plus;
 
@@ -186,6 +188,7 @@ export function MonitorsPanel({ onOpenFile, onOpenRun, openMonitorQuery, onOpenM
 
   usePageActions('Monitors', 'monitors', [
     { id: 'refresh', label: 'Refresh', accelerator: 'CmdOrCtrl+R', handler: refresh },
+    ...(isCloud ? [] : [{ id: 'watch', label: 'Watch a Database…', handler: () => setShowWatch(true) }]),
     { id: 'generate', label: 'Generate with AI…', handler: () => setShowGenerate(true) },
     { id: 'new', label: 'New Monitor…', accelerator: 'CmdOrCtrl+Shift+N', handler: () => setShowAddMonitor(true) },
     { id: 'publish-site', label: 'Publish Monitor Site…', handler: () => setShowPublishSite(true) },
@@ -218,7 +221,7 @@ export function MonitorsPanel({ onOpenFile, onOpenRun, openMonitorQuery, onOpenM
       {/* Slim ribbon — matches other main pages */}
       <div className="flex-shrink-0 bg-white border-b border-gray-200 px-4 py-2 flex items-center justify-between gap-2">
         <div className="text-xs text-gray-400">
-          One place for every data-quality check in the project — dbt tests, native asset checks, enhanced checks.
+          Every check on your data, in one place.
         </div>
         <div className="flex items-center gap-2">
           <button
@@ -243,6 +246,15 @@ export function MonitorsPanel({ onOpenFile, onOpenRun, openMonitorQuery, onOpenM
           >
             <Sparkles className="w-4 h-4" /> Generate with AI
           </button>
+          {!isCloud && (
+            <button
+              onClick={() => setShowWatch(true)}
+              className="flex items-center gap-1.5 px-3 py-1.5 text-sm font-medium text-gray-700 border border-gray-300 rounded-md hover:bg-gray-50 whitespace-nowrap"
+              title="Check tables in a database, even ones nothing in this project makes"
+            >
+              <Database className="w-4 h-4" /> Watch a database
+            </button>
+          )}
           <button
             onClick={() => setShowAddMonitor(true)}
             className="flex items-center gap-1.5 px-3 py-1.5 text-sm font-medium bg-primary text-primary-foreground rounded-md"
@@ -265,7 +277,7 @@ export function MonitorsPanel({ onOpenFile, onOpenRun, openMonitorQuery, onOpenM
         <div className="px-8 py-6 space-y-4 min-w-0">
           {/* KPI band */}
           <div className="grid grid-cols-2 md:grid-cols-5 gap-4">
-            <Kpi label="Monitors" value={stats.total ?? 0} icon={ShieldCheck} tone="neutral" hint={`${stats.dbt_tests ?? 0} dbt · ${stats.asset_checks ?? 0} native · ${stats.enhanced_checks ?? 0} enhanced`} />
+            <Kpi label="Monitors" value={stats.total ?? 0} icon={ShieldCheck} tone="neutral" hint={stats.dbt_tests ? `${stats.dbt_tests} from dbt` : undefined} />
             <Kpi label="Passing" value={stats.passing ?? 0} icon={CheckCircle2} tone="success" hint={stats.total ? `${Math.round(((stats.passing ?? 0) / stats.total) * 100)}%` : undefined} />
             <Kpi label="Failing" value={stats.failing ?? 0} icon={XCircle} tone={(stats.failing ?? 0) > 0 ? 'error' : 'neutral'} />
             <Kpi label="Warning" value={stats.warn ?? 0} icon={AlertTriangle} tone={(stats.warn ?? 0) > 0 ? 'warning' : 'neutral'} />
@@ -291,7 +303,7 @@ export function MonitorsPanel({ onOpenFile, onOpenRun, openMonitorQuery, onOpenM
                   {failing.length} monitor{failing.length === 1 ? '' : 's'} failing right now
                 </div>
                 <div className="text-xs text-rose-700 truncate">
-                  {failing.slice(0, 6).map((f) => f.label).join(' · ')}
+                  {failing.slice(0, 6).map((f) => (f.description && f.description.length < 90 ? `${f.target_asset_keys[0]?.split('/').pop() ?? ''}: ${f.description}` : f.label)).join(' · ')}
                   {failing.length > 6 && ` +${failing.length - 6} more`}
                 </div>
               </div>
@@ -367,9 +379,16 @@ export function MonitorsPanel({ onOpenFile, onOpenRun, openMonitorQuery, onOpenM
                 {monitors.length === 0 && (
                   <>
                     <p className="text-xs text-gray-500 mt-1 max-w-md mx-auto mb-4">
-                      Add native asset checks, enhanced checks from Eric's component library, or dbt tests to protect your assets.
-                      We'll pull them all together here.
+                      Get told when data is late, missing or wrong: in a step of this project, or in any database you can connect to.
                     </p>
+                    {!isCloud && (
+                      <button
+                        onClick={() => setShowWatch(true)}
+                        className="mr-2 inline-flex items-center gap-1.5 px-3 py-1.5 text-sm font-medium text-gray-700 border border-gray-300 rounded-md hover:bg-gray-50"
+                      >
+                        <Database className="w-4 h-4" /> Watch a database
+                      </button>
+                    )}
                     <button
                       onClick={() => setShowAddMonitor(true)}
                       className="inline-flex items-center gap-1.5 px-3 py-1.5 text-sm font-medium bg-primary text-primary-foreground rounded-md"
@@ -415,6 +434,8 @@ export function MonitorsPanel({ onOpenFile, onOpenRun, openMonitorQuery, onOpenM
         projectId={currentProject.id}
         onSaved={refresh}
       />
+
+      {showWatch && <WatchDatabaseDialog projectId={currentProject.id} onClose={() => setShowWatch(false)} onSaved={refresh} />}
 
       <PublishMonitorSiteDialog
         open={showPublishSite}
@@ -1238,6 +1259,8 @@ function CoverageGapsSection({ monitors }: { monitors: Monitor[] }) {
   }, [currentProject, coveredKeys]);
 
   if (uncovered.length === 0) {
+    // Nothing to praise in a project without any data yet.
+    if (!coveredKeys.size) return null;
     return (
       <div className="px-4 py-2.5 bg-emerald-50 border border-emerald-200 rounded-md flex items-center gap-3">
         <CheckCircle2 className="w-5 h-5 text-emerald-600 flex-shrink-0" />
