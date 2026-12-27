@@ -521,6 +521,30 @@ export function DbtPanel({ onOpenFile }: DbtPanelProps) {
 
   return (
     <div className="h-full overflow-y-auto bg-gray-50">
+      {data && view === 'models' && data.dbt_project_relative_path && (
+        <AiAssistantPanel
+          subtitle="Coverage gaps, failing tests, and doc suggestions across your dbt models."
+          suggestions={isCloudProject ? [
+            'Why did model X last fail?',
+            "What's the status of my last run?",
+            'Which models have no tests?',
+            "What's undocumented?",
+          ] : [
+            'Which models have no tests?',
+            "What's undocumented?",
+            'Any expensive models to worry about?',
+            'What should I add tests for next?',
+          ]}
+          fetchInsights={() => projectsApi.pageInsights(currentProject.id, 'dbt') as any}
+          ask={(q, h) => projectsApi.pageAsk(currentProject.id, 'dbt', { question: q, history: h }).then(r => ({ answer: r.answer, toolsUsed: r.tools_used }))}
+          onOpenRef={(name) => {
+            const m = data.models.find((x) => x.name === name || x.unique_id.endsWith('.' + name));
+            if (m) setSelectedUniqueId(m.unique_id);
+          }}
+          refIcon={Layers}
+        />
+      )}
+
       {/* Slim header ribbon — matches the asset graph: no giant title
           (the sidebar tells you the page), just the multi-dbt-project
           picker (when applicable) and the action buttons. */}
@@ -690,32 +714,6 @@ export function DbtPanel({ onOpenFile }: DbtPanelProps) {
           >
             <FileCode className="w-4 h-4" /> Scaffold a model
           </button>
-        </div>
-      )}
-      {data && view === 'models' && data.dbt_project_relative_path && (
-        <div className="px-8 pt-6">
-          <AiAssistantPanel
-            title="AI Assistant · dbt"
-            subtitle="Coverage gaps, failing tests, and doc suggestions across your dbt models."
-            suggestions={isCloudProject ? [
-              'Why did model X last fail?',
-              "What's the status of my last run?",
-              'Which models have no tests?',
-              "What's undocumented?",
-            ] : [
-              'Which models have no tests?',
-              "What's undocumented?",
-              'Any expensive models to worry about?',
-              'What should I add tests for next?',
-            ]}
-            fetchInsights={() => projectsApi.pageInsights(currentProject.id, 'dbt') as any}
-            ask={(q, h) => projectsApi.pageAsk(currentProject.id, 'dbt', { question: q, history: h }).then(r => ({ answer: r.answer, toolsUsed: r.tools_used }))}
-            onOpenRef={(name) => {
-              const m = data.models.find((x) => x.name === name || x.unique_id.endsWith('.' + name));
-              if (m) setSelectedUniqueId(m.unique_id);
-            }}
-            refIcon={Layers}
-          />
         </div>
       )}
       {data && view === 'models' && (

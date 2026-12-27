@@ -1,13 +1,14 @@
 """Watch a database: list its tables through a saved connection, suggest checks, and save them with when they run."""
 import asyncio
 import shutil
+from collections.abc import Callable
 from typing import Any
 
 import yaml
 from fastapi import APIRouter, HTTPException
 from pydantic import BaseModel
 
-from ..services import connections, step_undo, watch
+from ..services import connections, step_undo, watch, watch_more
 from ..services.project_service import project_service
 
 router = APIRouter(prefix="/watch", tags=["watch"])
@@ -75,10 +76,39 @@ async def look(project_id: str, request: LookRequest) -> dict[str, Any]:
         else:
             checks = watch.suggest(t)
             checks = checks if saved is None else watch.with_saved(checks, saved)
-            out.append({"schema": t["schema"], "name": t["name"], "rows": t["rows"], "looked_at": t["looked_at"], "checks": checks})
+            out.append({"schema": t["schema"], "name": t["name"], "rows": t["rows"], "looked_at": t["looked_at"], "checks": checks,
+                        "columns": [{"name": c["name"], "family": c["family"]} for c in t["columns"]], "time": next(iter(t["times"]), None)})
         for c in out[-1]["checks"]:
             c["text"] = watch.words(c)
     return {"tables": out}
+
+
+class TryRequest(BaseModel):
+    connection: str
+    schema_name: str = ""
+    name: str
+    check: dict[str, Any]
+    taken: list[str] = []
+
+
+async def _tried(project, request: TryRequest) -> dict[str, Any]:
+    kind = connections._DATABASES[connections._family(_connection(project, request.connection))]
+    try:
+        check = watch_more.build(kind, request.schema_name, request.name, request.check, request.taken)
+    except watch_more.CannotCheck as e:
+        raise HTTPException(status_code=400, detail=str(e)) from e
+    _, (answer,) = await _ask(project, request.connection, "try", [watch_more.query_of(kind, request.schema_name, request.name, check)])
+    if "error" in answer:
+        raise HTTPException(status_code=400, detail=f"The database can't answer this check: {answer['error']}")
+    return {**check, "text": watch.words(check), **({"note": n} if (n := watch_more.note(check, answer["found"])) else {})}
+
+
+@router.post("/{project_id}/try")
+async def try_check(project_id: str, request: TryRequest) -> dict[str, Any]:
+    """A new check as it would be saved, after asking the database once whether it is so now. Changes nothing."""
+    project = _project(project_id)
+    await connections.learn_default_keys(project)
+    return {"check": await _tried(project, request)}
 
 
 class SaveRequest(BaseModel):
@@ -107,30 +137,99 @@ def _write(project, project_dir, step: str, attributes: dict[str, Any] | None) -
 @router.post("/{project_id}/save")
 async def save(project_id: str, request: SaveRequest) -> dict[str, Any]:
     """Everything watched through one connection, replacing what was there. No tables: stop watching it."""
+    return await _save(project_id, request.connection, lambda now: request)
+
+
+class AddRequest(BaseModel):
+    asset: str
+    checks: list[dict[str, Any]]
+    timezone: str = "UTC"
+
+
+@router.post("/{project_id}/add")
+async def add(project_id: str, request: AddRequest) -> dict[str, Any]:
+    """More checks on one watched table; everything else stays."""
+    project = _project(project_id)
+    await connections.learn_default_keys(project)
+    connection, _ = _watched_table(project, request.asset)
+
+    def more(now: dict[str, Any]) -> SaveRequest:
+        table = next((t for t in now["tables"] if t["key"] == request.asset), None)
+        if table is None:
+            raise HTTPException(status_code=404, detail="That table isn't being watched any more.")
+        new = {c["id"]: c for c in request.checks}
+        table["checks"] = [c for c in table["checks"] if c["id"] not in new] + list(new.values())
+        return SaveRequest(connection=connection, tables=now["tables"], cron=now["cron"] or "0 7 * * *", timezone=now["timezone"] or request.timezone)
+    return await _save(project_id, connection, more)
+
+
+async def remove(project_id: str, asset: str, check: str) -> None:
+    """One check of a watched table less."""
+    connection, _ = _watched_table(_project(project_id), asset)
+
+    def less(now: dict[str, Any]) -> SaveRequest:
+        for t in now["tables"]:
+            if t["key"] == asset:
+                t["checks"] = [c for c in t["checks"] if c["id"] != check]
+        return SaveRequest(connection=connection, tables=now["tables"], cron=now["cron"] or "0 7 * * *", timezone=now["timezone"] or "UTC")
+    await _save(project_id, connection, less)
+
+
+def _watched_table(project, asset: str) -> tuple[str, dict[str, Any]]:
+    found = watch.table_of(project, asset)
+    if found is None:
+        raise HTTPException(status_code=404, detail="That table isn't being watched any more.")
+    return found
+
+
+async def look_at(project_id: str, asset: str) -> dict[str, Any]:
+    """How a watched table's data looks now."""
+    project = _project(project_id)
+    await connections.learn_default_keys(project)
+    connection, t = _watched_table(project, asset)
+    _, (found,) = await _ask(project, connection, "profile", [{"schema": t["schema"], "name": t["name"]}])
+    if "error" in found:
+        raise HTTPException(status_code=400, detail=f"{t['name']} couldn't be read: {found['error']}")
+    return found
+
+
+async def add_monitor(project_id: str, asset: str, name: str, kind: str, params: dict[str, Any], cron: str | None = None) -> None:
+    """A check from the screens that suggest checks for any asset, on a watched table."""
+    project = _project(project_id)
+    connection, t = _watched_table(project, asset)
+    try:
+        asked = watch_more.from_monitor(kind, params, await look_at(project_id, asset))
+    except watch_more.CannotCheck as e:
+        raise HTTPException(status_code=400, detail=str(e)) from e
+    check = await _tried(project, TryRequest(connection=connection, schema_name=t["schema"], name=t["name"], check={**asked, "id": name}, taken=[c["id"] for c in t["checks"]]))
+    await add(project_id, AddRequest(asset=asset, checks=[{**check, **({"cron": cron} if cron else {})}]))
+
+
+async def _save(project_id: str, connection: str, change: Callable[[dict[str, Any]], SaveRequest]) -> dict[str, Any]:
+    """`change` gets what is watched now, once nobody else is changing it, and says what it has to be."""
     from .projects import PutBackRequest, _put_back, _steps_lock, _validation_headline, refresh_project_assets
     from .templates_registry import BatchInstallItem, BatchInstallRequest, install_components_batch
 
-    if len(request.tables) > MOST_AT_ONCE:
-        raise HTTPException(status_code=400, detail=f"That's {len(request.tables)} tables. Pick up to {MOST_AT_ONCE}, so the checks finish in a reasonable time.")
     async with _steps_lock(project_id):
         project = _project(project_id)
         await connections.learn_default_keys(project)
-        component = _connection(project, request.connection)
+        component = _connection(project, connection)
+        request = change(watch.watched(project, connection))
+        if len(request.tables) > MOST_AT_ONCE:
+            raise HTTPException(status_code=400, detail=f"That's {len(request.tables)} tables. Pick up to {MOST_AT_ONCE}, so the checks finish in a reasonable time.")
         kind = connections._DATABASES[connections._family(component)]
         checks_before = [f"{t['key']}:{c['id']}" for t in watch.watched(project, request.connection)["tables"] for c in t["checks"]]
         settings = watch.settings_for(project, request.connection, kind, request.tables, request.cron, request.timezone)
-        run = settings.get(watch.SCHEDULE, {}).get("asset_check_keys", [])
-        names = watch.step_names(request.connection)
+        wanted = watch.wanted_steps(connection, settings)
+        schedules = {step: s for step, (part, s) in wanted.items() if part == watch.SCHEDULE}
+        run = [key for s in schedules.values() for key in s["asset_check_keys"]]
         project_dir = project_service._get_project_dir(project)
         before = await asyncio.to_thread(step_undo.snapshot, project, project_dir)
 
-        new = []
-        for part, step in names.items():
-            there = watch._find(project, step, part) is not None
-            if there:
-                _write(project, project_dir, step, settings.get(part))
-            elif part in settings:
-                new.append(BatchInstallItem(component_id=part, instance_name=step, attributes=settings[part]))
+        there = watch.steps_of(project, connection)
+        for step in there:
+            _write(project, project_dir, step, wanted[step][1] if step in wanted else None)
+        new = [BatchInstallItem(component_id=part, instance_name=step, attributes=s) for step, (part, s) in wanted.items() if step not in there]
         for step, attributes in watch.alerts_after(project, checks_before, run).items():
             _write(project, project_dir, step, attributes)
         project_service._save_project(project)
@@ -153,4 +252,4 @@ async def save(project_id: str, request: SaveRequest) -> dict[str, Any]:
             after = await asyncio.to_thread(step_undo.snapshot, _project(project_id), project_dir)
             await _put_back(project_id, PutBackRequest(token=step_undo.keep(project_id, before, after)))
             raise HTTPException(status_code=400, detail=f"Nothing was changed, because the project stops loading with these checks: {why}")
-    return {"tables": len(request.tables), "checks": run, "job": f"{names[watch.SCHEDULE]}_job" if run else None}
+    return {"tables": len(request.tables), "checks": run, "jobs": [f"{step}_job" for step in schedules]}

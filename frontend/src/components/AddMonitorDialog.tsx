@@ -5,7 +5,10 @@ import {
   X, ShieldCheck, Loader2, Plus, Clock, Sparkles,
   Wand2, Code2, Layers, Play,
 } from 'lucide-react';
-import { projectsApi, assetsApi } from '@/services/api';
+import { useQuery } from '@tanstack/react-query';
+import { projectsApi, assetsApi, watchApi } from '@/services/api';
+import { useProjectStore } from '@/hooks/useProject';
+import { AddWatchedCheck } from './AddWatchedCheck';
 import { notify } from './Notifications';
 import { useIsDarkMode } from '@/hooks/useIsDarkMode';
 
@@ -142,6 +145,11 @@ export function AddMonitorDialog({ open, onOpenChange, projectId, onSaved, initi
 
   const [saving, setSaving] = useState(false);
 
+  // Tables from a watched database have their own, plainer form.
+  const { data: watching } = useQuery({ queryKey: ['watch', projectId], queryFn: () => watchApi.databases(projectId), enabled: open, staleTime: 0 });
+  const watchedTables = (watching?.databases ?? []).flatMap((d) => d.tables.map((t) => ({ key: t.key, label: `${d.connection}: ${[t.schema, t.name].filter(Boolean).join('.')}` })));
+  const watchedIn = watching?.databases.find((d) => d.tables.some((t) => t.key === targetAsset));
+
   const kindDef = useMemo(() => CHECK_KINDS.find((k) => k.id === checkKind)!, [checkKind]);
 
   useEffect(() => {
@@ -174,7 +182,7 @@ export function AddMonitorDialog({ open, onOpenChange, projectId, onSaved, initi
     ]).then(([dp, mon]) => {
       if (cancelled) return;
       setDbtProjects((dp as any).projects || []);
-      const s = new Set<string>();
+      const s = new Set<string>((useProjectStore.getState().currentProject?.graph?.nodes ?? []).filter((n) => n.data?.node_kind === 'asset' && n.data?.asset_key).map((n) => String(n.data!.asset_key)));
       for (const m of ((mon as any).monitors || [])) for (const t of m.target_asset_keys) s.add(t);
       if (initialTargetAsset) s.add(initialTargetAsset);
       setAssets(Array.from(s).sort());
@@ -343,14 +351,30 @@ export function AddMonitorDialog({ open, onOpenChange, projectId, onSaved, initi
                 </div>
                 New monitor
               </Dialog.Title>
-              <p className="text-xs text-gray-500 mt-0.5 ml-10">Data-quality check — dbt test or enhanced asset check, scheduled + routed.</p>
+              <p className="text-xs text-gray-500 mt-0.5 ml-10">A check on your data, and when it runs.</p>
             </div>
             <Dialog.Close className="p-1.5 hover:bg-gray-100 rounded text-gray-400 hover:text-gray-700">
               <X className="w-4 h-4" />
             </Dialog.Close>
           </div>
 
+          {watchedIn && (
+            <div className="flex-1 space-y-4 overflow-y-auto p-5">
+              <label className="block text-sm">
+                <span className="mb-1 block font-medium text-gray-900">Table</span>
+                <select value={targetAsset} onChange={(e) => setTargetAsset(e.target.value)} className="w-full rounded-md border border-gray-300 bg-white px-2 py-1.5">
+                  {watchedTables.map((t) => <option key={t.key} value={t.key}>{t.label}</option>)}
+                </select>
+              </label>
+              <AddWatchedCheck
+                key={targetAsset} projectId={projectId} database={watchedIn} asset={targetAsset}
+                onCancel={() => { if (initialTargetAsset) { onOpenChange(false); reset(); } else setTargetAsset(''); }}
+                onSaved={() => { onSaved?.(); onOpenChange(false); reset(); }}
+              />
+            </div>
+          )}
           {/* Steps */}
+          <div className={watchedIn ? 'hidden' : 'contents'}>
           <div className="border-b border-gray-100 flex items-center px-5 gap-1 text-xs">
             {(['kind', 'target', 'config', 'schedule', 'review'] as const).map((s, i) => (
               <button
@@ -371,6 +395,15 @@ export function AddMonitorDialog({ open, onOpenChange, projectId, onSaved, initi
           <div className="p-5 overflow-y-auto flex-1 space-y-5">
             {step === 'kind' && (
               <div className="space-y-4">
+                {watchedTables.length > 0 && (
+                  <label className="flex flex-wrap items-center gap-2 rounded-md border border-blue-200 bg-blue-50 px-3 py-2.5 text-sm text-gray-900">
+                    For a table in a database you watch, pick it here:
+                    <select aria-label="Watched table" value="" onChange={(e) => setTargetAsset(e.target.value)} className="min-w-0 flex-1 rounded-md border border-gray-300 bg-white px-2 py-1.5">
+                      <option value="">Pick a table</option>
+                      {watchedTables.map((t) => <option key={t.key} value={t.key}>{t.label}</option>)}
+                    </select>
+                  </label>
+                )}
                 <h3 className="text-sm font-semibold text-gray-900">What are we checking for?</h3>
                 <p className="text-[11px] text-gray-500 -mt-2">
                   Enhanced Asset Checks support many more kinds than we can fit on one screen — the picker below is a
@@ -850,6 +883,7 @@ export function AddMonitorDialog({ open, onOpenChange, projectId, onSaved, initi
                 </button>
               )}
             </div>
+          </div>
           </div>
         </Dialog.Content>
       </Dialog.Portal>

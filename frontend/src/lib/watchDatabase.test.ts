@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { bySchema, checkCount, inBatches, isWatchedTable, resultsInWords, rowsInWords, tableId, withCheck } from './watchDatabase';
+import { bySchema, checkCount, columnsFor, kindsFor, withAdded, inBatches, isWatchedTable, resultsInWords, rowsInWords, tableId, withCheck } from './watchDatabase';
 import { buildAlert, describeAlert } from './localAlert';
 
 const table = (schema: string, name: string) => ({ schema, name, view: false, rows: 1 });
@@ -33,6 +33,20 @@ describe('watching a database', () => {
     ] }];
     expect(checkCount(t)).toBe(1);
     expect(checkCount(withCheck(t, tableId(t[0]), 'a', { on: false }))).toBe(0);
+  });
+  it('adds a check, and replaces the same one', () => {
+    const t = [{ schema: 's', name: 't', checks: [{ id: 'a', kind: 'values' as const, text: 'old', on: true }] }];
+    const id = tableId(t[0]);
+    expect(withAdded(t, id, { id: 'b', kind: 'added', text: 'new', on: true })[0].checks.map((c) => c.text)).toEqual(['old', 'new']);
+    expect(withAdded(t, id, { id: 'a', kind: 'values', text: 'new', on: true })[0].checks.map((c) => c.text)).toEqual(['new']);
+  });
+  it('offers only the checks a table has columns for', () => {
+    const ids = (families: ('number' | 'text' | 'time')[]) => kindsFor(families.map((family, i) => ({ name: `c${i}`, family }))).map((k) => k.id);
+    expect(ids(['text'])).toEqual(['values', 'filled', 'unique', 'looks', 'found', 'columns', 'sql']);
+    expect(ids(['time', 'number'])).toEqual(['between', 'values', 'filled', 'unique', 'found', 'usual', 'columns', 'sql']);
+    expect(ids(['time', 'time'])).toContain('order');
+    expect(ids([])).toEqual(['sql']);
+    expect(columnsFor('looks', [{ name: 'a', family: 'text' }, { name: 'b', family: 'number' }]).map((c) => c.name)).toEqual(['a']);
   });
   it('only counts results of this run', () => {
     const at = Date.parse('2026-12-27T10:00:00Z');

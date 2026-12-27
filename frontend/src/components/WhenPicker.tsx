@@ -10,7 +10,9 @@ const CADENCES: Array<{ id: Cadence; label: string }> = [
 
 /** How often, at what time and in which time zone. */
 export function WhenPicker({ when, setWhen, timezone, setTimezone }: {
-  when: When; setWhen: (next: (w: When) => When) => void; timezone: string; setTimezone: (z: string) => void;
+  when: When; setWhen: (next: (w: When) => When) => void; timezone: string;
+  /** Leave out when the time zone is decided elsewhere. */
+  setTimezone?: (z: string) => void;
 }) {
   const cronOk = when.cadence !== 'custom' || isValidCron(when.cron);
   return (
@@ -66,7 +68,7 @@ export function WhenPicker({ when, setWhen, timezone, setTimezone }: {
         )}
         {when.cadence !== 'hourly' && (
           <span className="text-gray-500">
-            in <input value={timezone} onChange={(e) => setTimezone(e.target.value)} aria-label="Time zone" className="w-44 px-2 py-1 text-xs border border-gray-300 rounded-md" />
+            in {setTimezone ? <input value={timezone} onChange={(e) => setTimezone(e.target.value)} aria-label="Time zone" className="w-44 px-2 py-1 text-xs border border-gray-300 rounded-md" /> : timezone}
           </span>
         )}
       </div>

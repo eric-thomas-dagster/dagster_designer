@@ -65,7 +65,7 @@ import { setActiveTabGlobal } from './services/activeTab';
 import { onMenuAction, onQuitRequested, onBackendReady, confirmQuit, openExternalUrl, getPlatform, isTauri } from './services/tauri';
 import { WindowsCaptionButtons } from './components/WindowsCaptionButtons';
 import { hasUnsavedChanges } from './hooks/useUnsavedChanges';
-import { Bot, Network, Plug, FileCode, Zap, Package, ExternalLink, Settings, SlidersHorizontal, Workflow, ChevronDown, Skull, AlertTriangle, X, Loader2, CheckCircle, XCircle, PanelLeftClose, PanelLeft, Clock, Play, Radar, Timer, Download, Database, ShieldCheck, Cloud, Bell, BarChart3, Sparkles, Send } from 'lucide-react';
+import { Bot, Network, Plug, FileCode, Zap, Package, ExternalLink, Settings, SlidersHorizontal, Workflow, ChevronDown, Skull, AlertTriangle, X, Loader2, CheckCircle, XCircle, PanelLeftClose, PanelLeft, Clock, Play, Radar, Timer, Download, Database, ShieldCheck, Cloud, Bell, BarChart3, Sparkles, Send, Table2 } from 'lucide-react';
 import { projectsApi as _projectsApi } from './services/api';
 import { dagsterUIApi, projectsApi, filesApi, primitivesApi, dagsterPlusOrgBaseUrl, assetsApi } from './services/api';
 import { subscribeRecipeEditor, type ExistingPipeline } from './lib/recipeEditor';
@@ -473,9 +473,24 @@ function App() {
   // without this being threaded through as a prop everywhere.
   const activeMainTabRef = useRef(activeMainTab);
   activeMainTabRef.current = activeMainTab;
+  // The catalog and the map are one page: two places in the menu, one tab.
+  const projectId = useProjectStore((s) => s.currentProject?.id);
+  const usualView = useProjectStore((s) => (s.currentProject as any)?.is_dagster_plus) ? 'catalog' : 'graph';
+  const usualViewRef = useRef<'graph' | 'catalog'>(usualView);
+  usualViewRef.current = usualView;
+  useEffect(() => { setAssetsViewMode(usualView); }, [projectId, usualView]);
   const setActiveMainTab = (tab: string) => {
+    if (tab === 'assets' && activeMainTabRef.current !== 'assets') setAssetsViewMode(usualViewRef.current);
     setActiveMainTabState(tab);
     setActiveTabGlobal(tab);
+  };
+  const shownInMenu = activeMainTab === 'assets' && assetsViewMode === 'catalog' ? 'catalog' : activeMainTab;
+  const openFromMenu = (value: string) => {
+    if (value !== 'catalog' && value !== 'assets') return setActiveMainTab(value);
+    setDetailNodeId(null);
+    setDetailInitialTab(undefined);
+    setActiveMainTab('assets');
+    setAssetsViewMode(value === 'catalog' ? 'catalog' : 'graph');
   };
   // Deep-link into the Runs tab from elsewhere (e.g. a materialization
   // event in AssetDetailPage's Events tab) -- seeds RunsPanel's initial
@@ -520,8 +535,8 @@ function App() {
   // state key off it to force a remount back to their default/list view.
   const [tabResetNonce, setTabResetNonce] = useState<Record<string, number>>({});
   const handleNavClick = (value: string) => {
-    if (value !== activeMainTab) return;
-    if (value === 'assets') {
+    if (value !== shownInMenu) return;
+    if (value === 'assets' || value === 'catalog') {
       setDetailNodeId(null);
       setDetailInitialTab(undefined);
       return;
@@ -1559,6 +1574,7 @@ function App() {
   };
   const navItems = [
     { value: 'assets', label: 'Assets', icon: Network },
+    { value: 'catalog', label: 'Catalog', icon: Table2 },
     { value: 'ingestions', label: 'Ingestions', icon: Download },
     { value: 'agents', label: 'Agents', icon: Bot },
     { value: 'ai-ml', label: 'AI & ML', icon: Sparkles },
@@ -1688,7 +1704,7 @@ function App() {
           )}
         </div>
         {currentProject && (
-          <Tabs.Root value={activeMainTab} onValueChange={setActiveMainTab} orientation="vertical" className="flex-1 flex flex-col overflow-hidden">
+          <Tabs.Root value={shownInMenu} onValueChange={openFromMenu} orientation="vertical" className="flex-1 flex flex-col overflow-hidden">
             <Tooltip.Provider delayDuration={200}>
               <Tabs.List className="flex-1 flex flex-col gap-0.5 px-2 py-3 overflow-y-auto" aria-label="Main navigation">
                 {navGroups.map((group, gi) => (
@@ -1711,8 +1727,8 @@ function App() {
                       onClick={() => handleNavClick(value)}
                       className={`group flex items-center ${navCollapsed ? 'justify-center px-2' : 'gap-3 px-3'} py-2 rounded-md text-sm font-medium transition-colors focus:outline-none ${
                         isTauri
-                          ? 'text-gray-600 hover:text-gray-900 hover:bg-black/5 data-[state=active]:bg-indigo-50 data-[state=active]:text-indigo-900 dark:text-white/70 dark:hover:text-white dark:hover:bg-white/5 dark:data-[state=active]:bg-[hsl(var(--selected))] dark:data-[state=active]:text-white'
-                          : 'text-white/70 hover:text-white hover:bg-white/5 data-[state=active]:bg-[hsl(var(--selected))] data-[state=active]:text-white'
+                          ? 'text-gray-600 hover:text-gray-900 hover:bg-black/5 aria-selected:bg-indigo-50 aria-selected:text-indigo-900 dark:text-white/70 dark:hover:text-white dark:hover:bg-white/5 dark:aria-selected:bg-[hsl(var(--selected))] dark:aria-selected:text-white'
+                          : 'text-white/70 hover:text-white hover:bg-white/5 aria-selected:bg-[hsl(var(--selected))] aria-selected:text-white'
                       }`}
                     >
                       <Icon className="w-4 h-4 flex-shrink-0" />
@@ -1834,7 +1850,7 @@ function App() {
                 <span className={`text-xs text-gray-400 ${(currentProject as any)?.is_dagster_plus ? 'hidden 2xl:inline' : ''}`}>/</span>
                 <span className={`text-sm text-gray-600 ${(currentProject as any)?.is_dagster_plus ? 'hidden 2xl:inline' : ''}`}>
                   {(() => {
-                    const tabLabel = visibleNavItems.find((n) => n.value === activeMainTab)?.label ?? navItems.find((n) => n.value === activeMainTab)?.label ?? activeMainTab;
+                    const tabLabel = visibleNavItems.find((n) => n.value === shownInMenu)?.label ?? navItems.find((n) => n.value === shownInMenu)?.label ?? activeMainTab;
                     // The graph is where the word asset first shows up, so it gets the plain-words explanation.
                     return activeMainTab === 'assets' ? <Term name="asset" side="bottom" className="whitespace-nowrap">{tabLabel}</Term> : <span className="whitespace-nowrap">{tabLabel}</span>;
                   })()}
@@ -2128,6 +2144,7 @@ function App() {
               <GraphEditor
                 onNodeSelect={setSelectedNodeId}
                 onAddDataSource={setIngestionWizardType}
+                viewMode={assetsViewMode}
                 onViewModeChange={setAssetsViewMode}
                 onOpenAssetDetail={setDetailNodeId}
                 onDropComponent={handleAddComponentType}
@@ -2213,7 +2230,7 @@ function App() {
               category). Same add/edit handoff into the shared
               ComponentConfigModal wiring below. */}
           <Tabs.Content value="activate" className="flex-1 overflow-hidden">
-            <ActivatePanel onAddActivationTarget={setAddingComponentType} onEditComponent={setEditingComponent} />
+            <ActivatePanel onOpenAsset={(key) => { setActiveMainTab('assets'); setDetailNodeId(key); }} onAddActivationTarget={setAddingComponentType} onEditComponent={setEditingComponent} />
           </Tabs.Content>
 
           {/* Insights Tab Content — deployment-level Dagster+ usage/cost/
@@ -2285,9 +2302,7 @@ function App() {
                   the assistant's "add / restructure / schedule" suggestions
                   can't be acted on. */}
               {currentProject && !isCloudProject && (
-                <div className="px-4 pt-3">
                   <AiAssistantPanel
-                    title="AI Assistant · Pipelines"
                     subtitle="Graph shape, orphan assets, and lineage suggestions."
                     suggestions={[
                       'Are any assets orphaned?',
@@ -2300,7 +2315,6 @@ function App() {
                     onOpenRef={(ref) => { setActiveMainTab('assets'); setDetailNodeId(ref); }}
                     refIcon={Network}
                   />
-                </div>
               )}
               <div className="flex-1 min-h-0"><PipelineBuilder /></div>
             </div>
@@ -2329,9 +2343,7 @@ function App() {
               {/* AI Assistant strip — schedule + sensor + automation-condition coverage.
                   Hidden for cloud (read-only). */}
               {currentProject && !isCloudProject && (
-                <div className="px-4 pt-3">
                   <AiAssistantPanel
-                    title="AI Assistant · Automation"
                     subtitle="Schedule, sensor, and automation-condition coverage across your assets."
                     suggestions={[
                       'Which assets have no automation?',
@@ -2344,7 +2356,6 @@ function App() {
                     onOpenRef={(ref) => { setActiveMainTab('assets'); setDetailNodeId(ref); }}
                     refIcon={Network}
                   />
-                </div>
               )}
               <PrimitivesManager
                 onNewPrimitive={(category) => openNewPrimitive(category)}

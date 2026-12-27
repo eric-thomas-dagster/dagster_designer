@@ -11,8 +11,9 @@ const SimpleMarkdown = lazyComponent(() => import('./SimpleMarkdown'), 'SimpleMa
  * Reusable page-level AI Assistant callout — the same UX as the fleet
  * assistant on the Monitors index but pluggable per surface.
  *
- * Each page (dbt, Ingestions, Automation, Pipelines) provides:
- *   • a title + subtitle
+ * It is the first thing on its page, above the page's own buttons and numbers, so it is always in the same place.
+ * Each page (dbt, Ingestions, Activate, Monitors, Automation, Pipelines) provides:
+ *   • a subtitle
  *   • an `insightsFetcher` that returns { summary, insights }
  *   • an `asker` that turns a question into an answer
  *   • suggestion chips
@@ -44,17 +45,17 @@ interface AiAskResult {
 }
 
 interface AiAssistantPanelProps {
-  title: string;
   subtitle: string;
   suggestions: string[];
   fetchInsights: () => Promise<AiInsightsResponse>;
   ask: (question: string, history: Array<{ role: 'user' | 'assistant'; content: string }>) => Promise<AiAskResult>;
   onOpenRef?: (ref: string) => void;   // click a chip → open the entity
   refIcon?: any;                       // icon for ref chips
+  refLabel?: (ref: string) => string;  // what a chip says, when not the ref itself
 }
 
 export function AiAssistantPanel({
-  title, subtitle, suggestions, fetchInsights, ask, onOpenRef, refIcon,
+  subtitle, suggestions, fetchInsights, ask, onOpenRef, refIcon, refLabel = (r) => r,
 }: AiAssistantPanelProps) {
   const [insights, setInsights] = useState<AiInsightsResponse | null>(null);
   const [loading, setLoading] = useState(true);
@@ -101,6 +102,7 @@ export function AiAssistantPanel({
   const RefIcon = refIcon;
 
   return (
+    <div className="px-4 py-3">
     <div className="bg-gradient-to-r from-indigo-50 via-violet-50 to-fuchsia-50 border border-indigo-200 rounded-lg overflow-hidden">
       <div
         className="px-4 py-3 flex items-center justify-between cursor-pointer hover:bg-white/40"
@@ -112,7 +114,7 @@ export function AiAssistantPanel({
           </div>
           <div>
             <h3 className="text-sm font-semibold text-gray-900">
-              {title}
+              AI Assistant
               {loading && <Loader2 className="w-3 h-3 animate-spin inline ml-2 text-gray-400" />}
               {!loading && insights && insights.insights.length > 0 && (
                 <span className="ml-2 px-1.5 py-0.5 text-[10px] rounded-full bg-indigo-600 text-white font-medium">
@@ -178,7 +180,7 @@ export function AiAssistantPanel({
                                     className="inline-flex items-center gap-1 px-1.5 py-0.5 text-[10px] rounded bg-white border border-gray-200 text-gray-700 hover:border-indigo-300 hover:text-indigo-700 font-mono"
                                   >
                                     {RefIcon && <RefIcon className="w-2.5 h-2.5" />}
-                                    {r}
+                                    {refLabel(r)}
                                   </button>
                                 ))}
                               </div>
@@ -257,6 +259,7 @@ export function AiAssistantPanel({
           )}
         </div>
       )}
+    </div>
     </div>
   );
 }

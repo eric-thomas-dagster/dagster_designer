@@ -1,5 +1,5 @@
 /** The choices made while setting up what to watch in a database, apart from the screen that shows them. */
-import type { LookedAt, WatchCheck, WatchTable } from '@/services/api';
+import type { LookedAt, WatchCheck, WatchColumn, WatchTable } from '@/services/api';
 
 export const tableId = (t: { schema: string; name: string }): string => `${t.schema}\u0000${t.name}`;
 
@@ -38,6 +38,35 @@ export const checkCount = (tables: LookedAt[]): number => tables.reduce((n, t) =
 export function withCheck(tables: LookedAt[], id: string, check: string, patch: Partial<WatchCheck>): LookedAt[] {
   return tables.map((t) => (tableId(t) === id ? { ...t, checks: t.checks.map((c) => (c.id === check ? { ...c, ...patch } : c)) } : t));
 }
+
+/** With a check someone made. The same one again, like "always one of these" with other values, replaces the first. */
+export const withAdded = (tables: LookedAt[], id: string, check: WatchCheck): LookedAt[] =>
+  tables.map((t) => (tableId(t) === id ? { ...t, checks: [...t.checks.filter((c) => c.id !== check.id), check] } : t));
+
+export interface CheckKind { id: string; label: string; hint: string }
+/** The checks someone can add to a watched table, in plain words. */
+export const CHECK_KINDS: CheckKind[] = [
+  { id: 'between', label: 'A number stays in a range', hint: 'Like an amount that is never below 0' },
+  { id: 'values', label: 'Only certain values', hint: 'Like a status that is paid, open or late' },
+  { id: 'filled', label: 'Rarely blank', hint: 'At most a few rows without a value' },
+  { id: 'unique', label: 'No repeats', hint: 'No two rows have the same value' },
+  { id: 'looks', label: 'Looks like an email, a phone number…', hint: 'Text has the right form' },
+  { id: 'found', label: 'Is in another table', hint: 'Like every order’s customer in customers' },
+  { id: 'order', label: 'One date comes before another', hint: 'Like shipped never before ordered' },
+  { id: 'usual', label: 'About as much as usual', hint: 'This week compared to the four before' },
+  { id: 'columns', label: 'No column disappears', hint: 'All columns it has today stay' },
+  { id: 'sql', label: 'Something else, with SQL', hint: 'Your own query that finds wrong rows' },
+];
+
+/** The columns a kind of check can look at. */
+export function columnsFor(kind: string, columns: WatchColumn[]): WatchColumn[] {
+  const families: Record<string, string[]> = { between: ['number'], looks: ['text'], order: ['time'] };
+  return families[kind] ? columns.filter((c) => families[kind].includes(c.family)) : columns;
+}
+
+/** The kinds this table has columns for. */
+export const kindsFor = (columns: WatchColumn[]): CheckKind[] => CHECK_KINDS.filter((k) =>
+  k.id === 'order' ? columnsFor('order', columns).length > 1 : k.id === 'usual' ? columns.some((c) => c.family === 'time') : k.id === 'sql' || columnsFor(k.id, columns).length > 0);
 
 /** How the checks of the latest run went, in words. `since`: results from before then are old ones. */
 export function resultsInWords(monitors: { target_asset_keys: string[]; label: string; description?: string | null; last_status?: string | null; last_run_at?: string | null }[], checks: string[], since: number): { done: number; failed: string[]; broken: string[]; words: string } {

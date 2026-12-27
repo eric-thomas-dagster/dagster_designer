@@ -61,7 +61,7 @@ async def save(tables, **k):
 @pytest.mark.asyncio
 async def test_a_table_less_changes_the_checks_the_time_and_the_message(saved_project):
     out = await save([{"schema": "s", "name": "orders", "checks": [{**ROWS, "min_rows": 9}]}], cron="0 9 * * 1")
-    assert out == {"tables": 1, "checks": ["shop/s/orders:enough_rows"], "job": "watch_shop_schedule_job"}
+    assert out == {"tables": 1, "checks": ["shop/s/orders:enough_rows"], "jobs": ["watch_shop_schedule_job"]}
     steps, _ = now(saved_project)
     assert [a["key"] for a in steps["watch_shop"]["assets"]] == ["shop/s/orders"]
     assert steps["watch_shop_checks"]["assets"]["shop/s/orders"]["row_count_check"][0]["min_rows"] == 9
@@ -99,3 +99,58 @@ async def test_too_many_tables_and_unknown_connections_are_refused(saved_project
         await save([{"schema": "s", "name": str(i), "checks": []} for i in range(201)])
     with pytest.raises(HTTPException, match="isn't there any more"):
         await api.save("p1", api.SaveRequest(connection="nope", tables=[]))
+
+
+@pytest.mark.asyncio
+async def test_a_check_can_run_at_its_own_time_and_go_back_to_the_others(saved_project, monkeypatch):
+    installed = []
+
+    async def install(request):
+        project = service.get_project("p1")
+        for i in request.items:
+            installed.append(i.instance_name)
+            project.components.append(ComponentInstance(id=i.instance_name, component_type=f"dagster_community_components.{watch._CLASSES[i.component_id]}", label="x", attributes=i.attributes))
+        service._save_project(project)
+        return {"ok": True, "results": [{"ok": True} for _ in request.items]}
+    from app.api import templates_registry
+    monkeypatch.setattr(templates_registry, "install_components_batch", install)
+
+    new = {"id": "amount_in_range", "kind": "added", "text": "amount is at least 0", "sql": "SELECT COUNT(*) FROM s.orders WHERE amount < 0", "on": True, "cron": "*/15 * * * *"}
+    out = await api.add("p1", api.AddRequest(asset="shop/s/orders", checks=[new]))
+    assert installed == ["watch_shop_schedule_xper15_x_x_x_x"]
+    assert out["jobs"] == ["watch_shop_schedule_job", "watch_shop_schedule_xper15_x_x_x_x_job"]
+    steps, _ = now(saved_project)
+    assert steps["watch_shop_schedule"]["asset_check_keys"] == ["shop/s/orders:enough_rows", "shop/s/refunds:enough_rows"]
+    assert steps[installed[0]]["asset_check_keys"] == ["shop/s/orders:amount_in_range"]
+    assert "shop/s/orders:amount_in_range" in steps["tell"]["checks"]
+
+    watched = watch.watched(service.get_project("p1"), "shop")
+    kept = watched["tables"][0]["checks"][1] if watched["tables"][0]["checks"][1]["id"] == "amount_in_range" else watched["tables"][0]["checks"][0]
+    assert (kept["text"], kept["cron"]) == ("amount is at least 0", "*/15 * * * *")
+    kept.pop("cron")
+    await save(watched["tables"])
+    steps, _ = now(saved_project)
+    assert installed[0] not in steps
+    assert "shop/s/orders:amount_in_range" in steps["watch_shop_schedule"]["asset_check_keys"]
+    assert steps["watch_shop_checks"]["assets"]["shop/s/orders"]["custom_sql_check"][0]["sql_query"].startswith("/* amount is at least 0 */ SELECT")
+
+    await api.remove("p1", "shop/s/orders", "amount_in_range")
+    assert "amount_in_range" not in str(now(saved_project)[0])
+
+
+@pytest.mark.asyncio
+async def test_suggested_checks_from_other_screens_join_the_tables_checks(saved_project, monkeypatch):
+    async def ask(project, connection, what, inside=""):
+        return "duckdb", [{"found": 0}] if what == "try" else [{"schema": "s", "name": "orders", "table": "s.orders", "columns": [{"name": "id", "family": "number"}], "times": {}}]
+    monkeypatch.setattr(connections, "ask_to_watch", ask)
+    request = projects_api.AddMonitorRequest(implementation="enhanced_check", name="few_blanks", target_asset_key="shop/s/orders", check_kind="null_ratio", column="id", max_null_ratio=0.05)
+    await projects_api.add_monitor("p1", request)
+    steps, files = now(saved_project)
+    assert "shop/s/orders:few_blanks" in steps["watch_shop_schedule"]["asset_check_keys"]
+    assert not any("monitors" in f for f in files)
+    with pytest.raises(HTTPException, match="can't be used"):
+        await projects_api.add_monitor("p1", request.model_copy(update={"check_kind": "distribution_drift", "params_json": {}}))
+    with pytest.raises(HTTPException, match="no column with a date"):
+        await projects_api.add_monitor("p1", request.model_copy(update={"check_kind": "row_count", "row_count_z_score": 3.0}))
+    await projects_api.delete_monitor("p1", projects_api.DeleteMonitorRequest(kind="enhanced_check", monitor_id="shop/s/orders:few_blanks"))
+    assert "few_blanks" not in str(now(saved_project)[0])

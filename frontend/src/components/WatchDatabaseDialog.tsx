@@ -4,9 +4,10 @@ import { useQuery } from '@tanstack/react-query';
 import { AlertTriangle, BellRing, CheckCircle2, ChevronRight, Database, Eye, Loader2, Plus, Search, X } from 'lucide-react';
 import { useProjectStore } from '@/hooks/useProject';
 import { connectTitle } from '@/lib/connectionTypes';
-import { buildCron, isValidCron, whenOf, type When } from '@/lib/quickSchedule';
-import { bySchema, checkCount, inBatches, resultsInWords, rowsInWords, tableId, withCheck } from '@/lib/watchDatabase';
+import { buildCron, describeWhen, isValidCron, whenOf, type When } from '@/lib/quickSchedule';
+import { bySchema, checkCount, inBatches, isUsed, resultsInWords, rowsInWords, tableId, withAdded, withCheck } from '@/lib/watchDatabase';
 import { pipelinesApi, projectsApi, watchApi, type LookedAt, type WatchCheck, type WatchedDatabase, type WatchTable } from '@/services/api';
+import { AddCheck, OwnTime } from './AddCheck';
 import { ConnectionForm } from './ConnectionForm';
 import { ConnectionTypePicker } from './ConnectionTypePicker';
 import { LocalAlertForm } from './LocalAlertForm';
@@ -44,7 +45,7 @@ export function WatchDatabaseDialog({ projectId, connection, onClose, onSaved }:
   const [timezone, setTimezone] = useState(() => Intl.DateTimeFormat().resolvedOptions().timeZone || 'UTC');
   const [saving, setSaving] = useState(false);
   const [problem, setProblem] = useState<string | null>(null);
-  const [saved, setSaved] = useState<{ checks: string[]; job: string | null; tables: number } | null>(null);
+  const [saved, setSaved] = useState<{ checks: string[]; jobs: string[]; tables: number } | null>(null);
   const open = useRef(true);
   useEffect(() => { open.current = true; return () => { open.current = false; }; }, []);
 
@@ -137,10 +138,11 @@ export function WatchDatabaseDialog({ projectId, connection, onClose, onSaved }:
   };
 
   const busy = saving || !!looking;
-  const cronOk = when.cadence !== 'custom' || isValidCron(when.cron);
+  const cronOk = isValidCron(buildCron(when)) && looked.every((t) => t.checks.every((c) => !isUsed(c) || !c.cron || isValidCron(c.cron)));
   return (
     <>
-      <Dialog.Root open onOpenChange={(o) => { if (!o && !busy) onClose(); }}>
+      {/* Not modal while a connection is being set up: that form lies over this one and needs the mouse and the keyboard. */}
+      <Dialog.Root open modal={!adding} onOpenChange={(o) => { if (!o && !busy && !adding) onClose(); }}>
         <Dialog.Portal>
           <Dialog.Overlay className="fixed inset-0 z-50 bg-black/50" />
           <Dialog.Content
@@ -167,12 +169,13 @@ export function WatchDatabaseDialog({ projectId, connection, onClose, onSaved }:
                   <PickTables tables={tables} ticked={ticked} setTicked={setTicked} veryLarge={found?.very_large ?? Infinity} />
                 )
               )}
-              {page === 'checks' && <PickChecks tables={looked} onChange={(id, check, patch) => setLooked((t) => withCheck(t, id, check, patch))} />}
+              {page === 'checks' && <PickChecks projectId={projectId} connection={picked!} tables={looked} onChange={(id, check, patch) => setLooked((t) => withCheck(t, id, check, patch))} onAdd={(id, check) => setLooked((t) => withAdded(t, id, check))} />}
               {page === 'when' && (
                 <div>
-                  <p className="mb-3 text-gray-600">{count} {count === 1 ? 'check' : 'checks'} on {looked.length} {looked.length === 1 ? 'table' : 'tables'}, all run together.</p>
+                  <p className="mb-3 text-gray-600">{count} {count === 1 ? 'check' : 'checks'} on {looked.length} {looked.length === 1 ? 'table' : 'tables'}.</p>
                   <WhenPicker when={when} setWhen={setWhen} timezone={timezone} setTimezone={setTimezone} />
-                  {when.cadence === 'hourly' && <p className="mt-3 text-xs text-amber-700">Each check is a query. On a database that bills for use, like Snowflake, once a day costs far less.</p>}
+                  <OtherTimes tables={looked} when={when} timezone={timezone} onChange={(id, check, cron) => setLooked((t) => withCheck(t, id, check, { cron }))} />
+                  {(when.cadence === 'hourly' || looked.some((t) => t.checks.some((c) => isUsed(c) && c.cron && whenOf(c.cron).cadence === 'hourly'))) && <p className="mt-3 text-xs text-amber-700">Each check is a query. On a database that bills for use, like Snowflake, once a day costs far less.</p>}
                   <p className="mt-4 rounded-md bg-gray-50 px-3 py-2.5 text-xs text-gray-600">
                     Checks run while this project’s Dagster is running on this computer. To have them run around the clock, publish the project to Dagster+.
                   </p>
@@ -307,7 +310,60 @@ function PickTables({ tables, ticked, setTicked, veryLarge }: {
   );
 }
 
-function PickChecks({ tables, onChange }: { tables: LookedAt[]; onChange: (table: string, check: string, patch: Partial<WatchCheck>) => void }) {
+/** Checks that shouldn't wait for the rest: a whole table's, or just one. */
+function OtherTimes({ tables, when, timezone, onChange }: {
+  tables: LookedAt[]; when: When; timezone: string; onChange: (table: string, check: string, cron: string | undefined) => void;
+}) {
+  const used = tables.map((t) => ({ t, checks: t.checks.filter(isUsed) })).filter((x) => x.checks.length);
+  const [open, setOpen] = useState(() => used.some((x) => x.checks.some((c) => c.cron)));
+  const [each, setEach] = useState<Set<string>>(() => new Set(used.filter((x) => new Set(x.checks.map((c) => c.cron)).size > 1).map((x) => tableId(x.t))));
+  const rest = `With the rest: ${describeWhen(when).replace(/^Runs /, '')}`;
+  return (
+    <div className="mt-4 border-t border-gray-100 pt-3">
+      <button type="button" aria-expanded={open} onClick={() => setOpen((o) => !o)} className="flex items-center gap-1 text-gray-700 hover:text-gray-900">
+        <ChevronRight className={`h-4 w-4 transition-transform ${open ? 'rotate-90' : ''}`} /> Check some at another time
+      </button>
+      {open && (
+        <ul className="mt-2 divide-y divide-gray-100 rounded-md border border-gray-200">
+          {used.map(({ t, checks }) => {
+            const id = tableId(t);
+            return (
+              <li key={id} aria-label={t.name} className="px-3 py-2.5">
+                <div className="flex items-baseline justify-between gap-3">
+                  <span className="truncate font-medium">{t.name}</span>
+                  {checks.length > 1 && (
+                    <button
+                      type="button" className="shrink-0 text-xs text-primary hover:underline"
+                      onClick={() => {
+                        const next = new Set(each);
+                        if (each.has(id)) { next.delete(id); checks.forEach((c) => onChange(id, c.id, checks[0].cron)); } else next.add(id);
+                        setEach(next);
+                      }}
+                    >{each.has(id) ? 'One time for all of them' : 'Choose for each check'}</button>
+                  )}
+                </div>
+                {each.has(id)
+                  ? checks.map((c) => (
+                    <div key={c.id} className="mt-2.5">
+                      <p className="mb-1 break-words text-gray-700">{c.kind === 'rows' ? `Has at least ${c.min_rows} ${c.min_rows === 1 ? 'row' : 'rows'}` : c.kind === 'blank' ? `Never blank: ${c.columns?.filter((x) => x.on).map((x) => x.name).join(', ')}` : c.text}</p>
+                      <OwnTime label={`When: ${c.text}`} rest={rest} start={when} timezone={timezone} cron={c.cron} onChange={(cron) => onChange(id, c.id, cron)} />
+                    </div>
+                  ))
+                  : <div className="mt-1.5"><OwnTime label={`When: ${t.name}`} rest={rest} start={when} timezone={timezone} cron={checks[0].cron} onChange={(cron) => checks.forEach((c) => onChange(id, c.id, cron))} /></div>}
+              </li>
+            );
+          })}
+        </ul>
+      )}
+    </div>
+  );
+}
+
+function PickChecks({ projectId, connection, tables, onChange, onAdd }: {
+  projectId: string; connection: string; tables: LookedAt[];
+  onChange: (table: string, check: string, patch: Partial<WatchCheck>) => void; onAdd: (table: string, check: WatchCheck) => void;
+}) {
+  const [adding, setAdding] = useState<string | null>(null);
   return (
     <div className="space-y-4">
       <p className="text-gray-600">Suggested from what the data looks like today. Keep the ones that should always be true.</p>
@@ -323,6 +379,9 @@ function PickChecks({ tables, onChange }: { tables: LookedAt[]; onChange: (table
             <ul className="divide-y divide-gray-50">
               {t.checks.map((c) => <Check key={c.id} check={c} onChange={(patch) => onChange(id, c.id, patch)} />)}
             </ul>
+            {!t.error && (adding === id
+              ? <div className="border-t border-gray-100 bg-gray-50 px-4 py-3"><AddCheck projectId={projectId} connection={connection} table={t} onCancel={() => setAdding(null)} onAdd={(c) => { onAdd(id, c); setAdding(null); }} /></div>
+              : <button type="button" onClick={() => setAdding(id)} className="flex items-center gap-1.5 border-t border-gray-100 px-4 py-2 text-primary hover:underline"><Plus className="h-4 w-4" /> Add another check</button>)}
           </section>
         );
       })}
@@ -366,7 +425,7 @@ function Check({ check: c, onChange }: { check: WatchCheck; onChange: (patch: Pa
 }
 
 const GIVE_UP = 5 * 60_000;
-function Done({ projectId, saved, onChecked }: { projectId: string; saved: { checks: string[]; job: string | null; tables: number }; onChecked?: () => void }) {
+function Done({ projectId, saved, onChecked }: { projectId: string; saved: { checks: string[]; jobs: string[]; tables: number }; onChecked?: () => void }) {
   const [state, setState] = useState<'idle' | 'running' | 'done' | 'late'>('idle');
   const [result, setResult] = useState<ReturnType<typeof resultsInWords> | null>(null);
   const [telling, setTelling] = useState(false);
@@ -380,8 +439,8 @@ function Done({ projectId, saved, onChecked }: { projectId: string; saved: { che
     setResult(null);
     const since = Date.now() - 1000;
     try {
-      // One after the other in one program: starting one for each check takes longer than the check itself.
-      await pipelinesApi.launch(projectId, saved.job!, { execution: { config: { in_process: {} } } });
+      // One program for each schedule: starting one for each check takes longer than the check itself.
+      for (const job of saved.jobs) await pipelinesApi.launch(projectId, job, { execution: { config: { in_process: {} } } });
       while (here.current && Date.now() - since < GIVE_UP) {
         await new Promise((r) => setTimeout(r, 3000));
         const r = resultsInWords((await projectsApi.listMonitors(projectId)).monitors, saved.checks, since);
@@ -396,7 +455,7 @@ function Done({ projectId, saved, onChecked }: { projectId: string; saved: { che
     }
   };
 
-  if (!saved.job) return <p className="text-gray-700">{saved.tables} {saved.tables === 1 ? 'table is' : 'tables are'} listed in this project now. Steps can build on them, and they appear on the map once one does.</p>;
+  if (!saved.jobs.length) return <p className="text-gray-700">{saved.tables} {saved.tables === 1 ? 'table is' : 'tables are'} listed in this project now. Steps can build on them, and they appear on the map once one does.</p>;
   return (
     <div className="space-y-5">
       <p className="flex items-start gap-2"><CheckCircle2 className="mt-0.5 h-4 w-4 shrink-0 text-green-600" /> {saved.checks.length} {saved.checks.length === 1 ? 'check is' : 'checks are'} set up on {saved.tables} {saved.tables === 1 ? 'table' : 'tables'}. You’ll find them under Monitors.</p>

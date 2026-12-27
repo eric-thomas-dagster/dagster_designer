@@ -814,6 +814,32 @@ export function IngestionsPanel({ onAddDataSource, onAddCloudDataSource, onEditC
 
   return (
     <div className="h-full overflow-y-auto bg-gray-50">
+      {/* AI Assistant — fleet-level insights + chat. Was hidden on cloud
+        (read-only, so its old "add / restructure" ideas couldn't be
+        acted on) -- now shown there too since cloud gives it live
+        Dagster+ tool access (real run status, failure reasons) via
+        MCP, which is genuinely useful even for a read-only project. */}
+      {currentProject && (
+        <AiAssistantPanel
+          subtitle="Failure diagnosis, stale sources, and coverage across your ingestion fleet."
+          suggestions={isCloud ? [
+            "What's failing right now?",
+            'Why did the last run of X fail?',
+            'Which sources look stale?',
+            "What's my deployment's recent activity?",
+          ] : [
+            'What ingestions are failing?',
+            "Which sources look stale?",
+            'What should I materialize next?',
+            'Where are we spending the most time?',
+          ]}
+          fetchInsights={() => projectsApi.pageInsights(currentProject.id, 'ingestions') as any}
+          ask={(q, h) => projectsApi.pageAsk(currentProject.id, 'ingestions', { question: q, history: h }).then(r => ({ answer: r.answer, toolsUsed: r.tools_used }))}
+          onOpenRef={onOpenAsset}
+          refIcon={Layers}
+        />
+      )}
+
       {/* Slim header ribbon — matches the asset graph: no giant title
           (the sidebar tells you the page), just actions on the right. */}
       <div className="flex-shrink-0 bg-white border-b border-gray-200 px-4 py-2 flex items-center justify-between gap-2">
@@ -827,35 +853,6 @@ export function IngestionsPanel({ onAddDataSource, onAddCloudDataSource, onEditC
           <Download className="w-4 h-4" /> Add data
         </button>
       </div>
-
-      {/* AI Assistant — fleet-level insights + chat. Was hidden on cloud
-          (read-only, so its old "add / restructure" ideas couldn't be
-          acted on) -- now shown there too since cloud gives it live
-          Dagster+ tool access (real run status, failure reasons) via
-          MCP, which is genuinely useful even for a read-only project. */}
-      {currentProject && (
-        <div className="px-8 pt-4">
-          <AiAssistantPanel
-            title="AI Assistant · Ingestions"
-            subtitle="Failure diagnosis, stale sources, and coverage across your ingestion fleet."
-            suggestions={isCloud ? [
-              "What's failing right now?",
-              'Why did the last run of X fail?',
-              'Which sources look stale?',
-              "What's my deployment's recent activity?",
-            ] : [
-              'What ingestions are failing?',
-              "Which sources look stale?",
-              'What should I materialize next?',
-              'Where are we spending the most time?',
-            ]}
-            fetchInsights={() => projectsApi.pageInsights(currentProject.id, 'ingestions') as any}
-            ask={(q, h) => projectsApi.pageAsk(currentProject.id, 'ingestions', { question: q, history: h }).then(r => ({ answer: r.answer, toolsUsed: r.tools_used }))}
-            onOpenRef={onOpenAsset}
-            refIcon={Layers}
-          />
-        </div>
-      )}
 
       {/* Alerts strip — surfaced first because "which ingestions need my
           attention right now" is the whole reason to visit this page. */}
