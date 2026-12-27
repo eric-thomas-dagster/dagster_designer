@@ -11,7 +11,8 @@ const SAME: [string, string][] = [
   ['predict prediction trend', 'forecast predict prediction'], ['unusual strange weird spike fraud', 'anomaly outlier'], ['validate validation verify test', 'check'],
   ['fake dummy mock test', 'synthetic demo'], ['mask hide privacy sensitive personal gdpr anonymize', 'pii masking'],
   ['location place coordinates latitude', 'geocoder address'], ['zip postcode postal', 'address geocoder'],
-  ['chart graph plot visualize visualization', 'chart dashboard'], ['report', 'dashboard'],
+  ['chart graph plot visualize visualization', 'dashboard lift'],
+  ['bar graph|line graph|pie graph|make graph|create graph|draw graph|show graph|build graph|bar chart|line chart|pie chart|make chart|create chart|draw chart|show chart|build chart', 'dashboard lift'], ['report', 'dashboard'],
   ['spreadsheet', 'excel sheets csv'], ['export save store upload', 'write'], ['import', 'load'],
   ['notify notification remind reminder alert', 'message alert notification email'], ['mail', 'email gmail'],
   ['approve signoff', 'approval'], ['sign off', 'approval'], ['chatbot bot assistant', 'agent agentic'], ['gpt chatgpt', 'openai'], ['claude', 'anthropic'],
@@ -35,15 +36,21 @@ const THINGS = new Set(['text', 'data', 'table', 'file', 'row', 'column', 'cell'
 /** "tickets" -> "ticket" */
 export const single = (w: string) => (w.length > 3 && /[^s]s$/.test(w) ? w.slice(0, -1) : w);
 
-/** Something to look for: the words as typed, or any of the others in a name. */
-export interface Term { words: string[]; also: string[]; thing: boolean }
+/** On its own the everyday meaning comes first: "graph" is a chart, but "knowledge graph" isn't. */
+const EVERYDAY = new Set(['graph', 'chart']);
 
-export function termsOf(typed: string[]): Term[] {
+/** Something to look for: the words as typed, or any of the others in a name. */
+export interface Term { words: string[]; also: string[]; thing: boolean; everyday?: boolean }
+
+export function termsOf(all: string[]): Term[] {
+  // "top 10": the number says how many, not what.
+  const said = all.filter((w) => !FILLER.has(w) && !/^\d{1,3}$/.test(w));
+  const typed = said.length ? said : all;
   const terms: Term[] = [];
   for (let i = 0; i < typed.length; i++) {
     const phrase = PHRASES.find(([p]) => p.every((w, k) => single(w) === single(typed[i + k] ?? '')));
     if (phrase) {
-      terms.push({ words: typed.slice(i, i + phrase[0].length), also: phrase[1], thing: false });
+      terms.push({ words: typed.slice(i, i + phrase[0].length), also: phrase[1], thing: false, everyday: /^(graph|chart)$/.test(phrase[0][phrase[0].length - 1]) });
       i += phrase[0].length - 1;
       continue;
     }
@@ -53,7 +60,6 @@ export function termsOf(typed: string[]): Term[] {
     const also = WORDS.filter(([t]) => t === single(us) || (us.length > 4 && t.startsWith(us))).flatMap(([, find]) => find);
     terms.push({ words: [w], also: us === w ? also : [us, ...also], thing: THINGS.has(single(w)) });
   }
-  // "top 10": the number says how many, not what.
-  const kept = terms.filter((t) => t.words.length > 1 || !(FILLER.has(t.words[0]) || /^\d{1,3}$/.test(t.words[0])));
-  return kept.length ? kept : terms;
+  if (terms.length === 1 && EVERYDAY.has(single(terms[0].words[0]))) terms[0].everyday = true;
+  return terms;
 }
