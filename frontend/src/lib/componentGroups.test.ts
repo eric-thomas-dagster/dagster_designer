@@ -95,3 +95,19 @@ it('finds things by everyday words', () => {
   // One way: "join" doesn't mean everything that combines.
   expect(findComponents([{ id: 'union', name: 'Union' }], 'join')).toEqual([]);
 });
+
+it('takes "graph" for a chart, unless the search says which graph', () => {
+  const list = [
+    { id: 'knowledge_graph_builder', name: 'Knowledge Graph Builder' },
+    { id: 'graphql_ingestion', name: 'GraphQL Data' },
+    { id: 'linear_ingestion', name: 'Linear Data', tags: ['graphql'] },
+    { id: 'html_dashboard', name: 'HTML Dashboard', summary: 'A page of charts.' },
+  ];
+  const find = (q: string) => findComponents(list, q).map((c) => c.id);
+  expect([find('graph')[0], find('graphs')[0], find('a graph')[0]]).toEqual(['html_dashboard', 'html_dashboard', 'html_dashboard']);
+  expect(find('graph')).toHaveLength(4);
+  expect(find('line graph')[0]).toBe('html_dashboard');
+  expect(findComponents([{ id: 'helm', name: 'Deploy Helm Chart' }, ...list], 'chart').map((c) => c.id)).toEqual(['html_dashboard', 'helm']);
+  expect([find('bar graph'), find('make a graph'), find('pie charts')]).toEqual([['html_dashboard'], ['html_dashboard'], ['html_dashboard']]);
+  expect([find('knowledge graph'), find('graphql')[0]]).toEqual([['knowledge_graph_builder'], 'graphql_ingestion']);
+});

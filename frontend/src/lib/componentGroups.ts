@@ -154,7 +154,7 @@ export function findComponents<T extends Pickable>(all: T[], query: string, wide
   const word = (l: Words, w: string) => (l.name[0] === w ? 5 : l.name.includes(w) ? 4 : inName(l, w) ? 3 : has(l.id, w) ? 1 : 0);
   const score = (c: T) => {
     const l = lookIn(c);
-    return terms.reduce((s, t) => s + Math.max(t.words.reduce((n, w) => n + word(l, w), 0), other(l, t) ? 2 : 0), PLACE.has(c.id ?? '') ? 1 : 0);
+    return terms.reduce((s, t) => s + Math.max(t.words.reduce((n, w) => n + word(l, w), 0), other(l, t) ? (t.everyday ? 8 : 2) : 0), PLACE.has(c.id ?? '') ? 1 : 0);
   };
   return hits.map((c) => ({ c, score: score(c) })).sort((a, b) => Number(near.has(b.c)) - Number(near.has(a.c)) || b.score - a.score || a.c.name.length - b.c.name.length).map((s) => s.c);
 }
