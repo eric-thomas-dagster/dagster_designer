@@ -1,3 +1,4 @@
+import { setMapDrop } from '@/lib/mapEdits';
 import { useMemo, useState, type ReactNode } from 'react';
 import { OfflineCatalogNotice } from './OfflineCatalogNotice';
 import { useComponentRegistry } from '@/hooks/useComponentRegistry';
@@ -24,6 +25,8 @@ interface Entry extends PickableCard { type?: string }
 
 interface ComponentPaletteProps {
   onComponentClick: (componentType: string) => void;
+  /** Opened for a spot on the map, which what is picked goes to. */
+  dropped?: boolean;
 }
 
 interface ManifestComponent {
@@ -35,7 +38,7 @@ interface ManifestComponent {
   icon?: string;
 }
 
-export function ComponentPalette({ onComponentClick }: ComponentPaletteProps) {
+export function ComponentPalette({ onComponentClick, dropped = false }: ComponentPaletteProps) {
   const [searchQuery, setSearchQuery] = useState('');
   const [group, setGroup] = useState<string | null>(null);
   const [shown, setShown] = useState(PAGE);
@@ -202,7 +205,7 @@ export function ComponentPalette({ onComponentClick }: ComponentPaletteProps) {
 
   const pick = (entry: Entry) => (entry.id === 'agentic_pipeline' ? setShowAgentBuilder(true) : entry.type ? onComponentClick(entry.type) : installMutation.mutate(entry.id));
   const card = (entry: Entry) => (
-    <button key={`${entry.type ? 'has' : 'get'}-${entry.id}`} type="button" disabled={!!installingId} onClick={() => pick(entry)} title={entry.description || entry.name}
+    <button key={`${entry.type ? 'has' : 'get'}-${entry.id}`} type="button" disabled={!!installingId} onClick={() => { if (!dropped) setMapDrop(null); pick(entry); }} title={entry.description || entry.name}
       draggable
       onDragStart={(e) => {
         e.dataTransfer.setData('application/reactflow', JSON.stringify({ type: entry.type, name: entry.name, category: entry.category, description: entry.description }));
@@ -285,7 +288,7 @@ export function ComponentPalette({ onComponentClick }: ComponentPaletteProps) {
           </>
         )}
       </div>
-      <LibraryVersionBar compact className="border-t border-gray-200 px-3 py-2" components={manifest?.components} />
+      {!dropped && <LibraryVersionBar compact className="border-t border-gray-200 px-3 py-2" components={manifest?.components} />}
 
       {/* Create Python Asset Dialog */}
       {showCreateAssetDialog && currentProject && (

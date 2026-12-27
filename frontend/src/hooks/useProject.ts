@@ -70,6 +70,11 @@ function stableNodeData(n: GraphNode): string {
   for (const f of _EPHEMERAL) delete d[f];
   return JSON.stringify(d);
 }
+/** The same steps with the same settings. Where they stand, and the lines between them, aren't part of the code. */
+export function onlyMoved(before: GraphNode[], after: GraphNode[]): boolean {
+  const was = new Map(before.map((n) => [n.id, n] as const));
+  return before.length === after.length && after.every((n) => { const o = was.get(n.id); return !!o && (o.data === n.data || stableNodeData(o) === stableNodeData(n)); });
+}
 function rememberBaseline(nodes: GraphNode[]) {
   for (const n of nodes) _lazyBaseline.set(n.id, stableNodeData(n));
 }
@@ -499,7 +504,8 @@ export const useProjectStore = create<ProjectStore>((set, get) => ({
         // and that's a better trade than wiring per-keystroke validation
         // into every individual field's onChange handler.
         // A Dagster+ project has no code on this computer to check.
-        if (graphBeforeBurst && !(latest as any).is_dagster_plus) {
+        // Nor does a box that only moved: loading a project takes seconds.
+        if (graphBeforeBurst && !(latest as any).is_dagster_plus && !onlyMoved(graphBeforeBurst.nodes, latest.graph.nodes)) {
           const { validateProjectOrRollback } = await import('@/lib/validateProjectOrRollback');
           const result = await validateProjectOrRollback(latest.id, async () => {
             await projectsApi.update(latest.id, { graph: graphBeforeBurst });

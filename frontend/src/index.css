@@ -433,3 +433,7 @@ html.tauri body {
   opacity: 0;
   animation: appear-late 0.2s ease-out 0.4s forwards;
 }
+
+/* Where a step carried over the map would go. */
+.react-flow__node.map-drop-here { outline: 3px solid #7c3aed; outline-offset: 3px; border-radius: 8px; }
+.react-flow__edge.map-drop-here path { stroke: #7c3aed !important; stroke-width: 5 !important; }

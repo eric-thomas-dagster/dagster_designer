@@ -20,6 +20,7 @@ import { notify, confirmDialog } from './Notifications';
 import { downstreamAssetLabels, summarizeNames } from '@/lib/dependents';
 import type { ComponentInstance } from '@/types';
 import type { ComponentSchema } from '@/services/api';
+import { readsFrom } from '@/lib/mapEdits';
 import { parseUpstreamAssetKeys } from '@/lib/upstreamAssetKeys';
 import { AGENTIC_PIPELINE_FAMILY } from '@/lib/agenticPipelineFamily';
 import { DOCUMENT_EXTRACTOR_FAMILY } from '@/lib/documentExtractorFamily';
@@ -120,6 +121,10 @@ interface ComponentConfigModalProps {
      drafts/sandbox APIs instead of the local project mutation. */
   schemaOverride?: ComponentSchema | null;                  // skips the useComponent fetch
   initialAttributes?: Record<string, any>;                  // seeds formData for new authors
+  /** The step a new one was dropped after: what it reads, if it reads anything. */
+  reads?: string;
+  /** The group of the step it was dropped by, which it joins. */
+  group?: string;
   mode?: 'local' | 'draft';                                 // gates local-project-only UI (translation, deps)
   /** For cloud drafts: assets registered in the target deployment+
    *  location. Overrides the default (which is scraped from the
@@ -163,6 +168,8 @@ export function ComponentConfigModal({
   onOpenVisualEditor,
   schemaOverride,
   initialAttributes,
+  reads,
+  group,
   mode = 'local',
   availableAssetsOverride,
   availableJobs = [],
@@ -440,6 +447,13 @@ export function ComponentConfigModal({
   // Fill the form once. The project reloads while the form is open (setting up a connection from it does that), and filling it
   // again would throw away what has been typed or picked. Another component gets a new form (`key` in App).
   const filled = useRef(false);
+  const formFields = componentSchema?.schema?.properties;
+  useEffect(() => {
+    if (component || filled.current || !formFields || (!reads && !group)) return;
+    const given = { ...(reads && readsFrom(formFields, reads)), ...(group && formFields.group_name && { group_name: group }) };
+    filled.current = true;
+    setFormData((form) => ({ ...given, ...form }));
+  }, [component, reads, group, formFields]);
   useEffect(() => {
     if (component && !filled.current) {
       filled.current = true;

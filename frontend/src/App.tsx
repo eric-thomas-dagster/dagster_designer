@@ -1,3 +1,4 @@
+import { getMapDrop, setMapDrop } from './lib/mapEdits';
 import { movesLines } from './lib/movesLines';
 import { useState, useEffect, useRef, useMemo, lazy, Suspense } from 'react';
 import * as Tabs from '@radix-ui/react-tabs';
@@ -1052,7 +1053,11 @@ function App() {
   };
 
   // Handler to open visual editor (data preview) for an asset
+  const [dataPreviewToTransform, setDataPreviewToTransform] = useState(false);
+  const stepMade = useRef(false);
   const handleOpenVisualEditor = (upstreamAssetKey: string) => {
+    setDataPreviewToTransform(true);
+    stepMade.current = false;
     // Find the upstream node in the graph to get the display name
     const upstreamNode = currentProject?.graph.nodes.find(n =>
       n.data.asset_key === upstreamAssetKey || n.id === upstreamAssetKey
@@ -1494,6 +1499,9 @@ function App() {
   // with an installed-but-invisible component and no way to finish setting
   // it up.
   const handleAddComponentType = (componentType: string) => {
+    stepMade.current = false;
+    const drop = getMapDrop();
+    if (drop) setMapDrop({ ...drop, type: componentType });
     if (isCloudProject) {
       // Route to sandbox authoring via the same modal + APIs the header
       // "+ Add component" flow uses. Schema is fetched by
@@ -1511,10 +1519,15 @@ function App() {
         availableSchedules: [],
         availableSensors: [],
       });
+    } else if (drop?.after && componentType.endsWith('DataFrameTransformerComponent')) {
+      // Its editor works on the data of the step before it, and now there is one.
+      handleOpenVisualEditor(drop.after);
     } else {
       setAddingComponentType(componentType);
     }
   };
+  /** Added from a page that isn't the map, so nothing dropped earlier is meant. */
+  const addFromElsewhere = (componentType: string) => { setMapDrop(null); handleAddComponentType(componentType); };
 
   // Not gated on whether any pipelines exist yet -- for local projects
   // this tab IS the entry point for creating the first one (its empty
@@ -2414,14 +2427,14 @@ function App() {
           {/* Library Tab Content (Components + Integrations) */}
           <Tabs.Content value="library" className="flex-1 overflow-hidden">
             <div className="h-full">
-              <Library onComponentInstalled={handleAddComponentType} />
+              <Library onComponentInstalled={addFromElsewhere} />
             </div>
           </Tabs.Content>
 
           {/* Resources Tab Content */}
           <Tabs.Content value="resources" className="flex-1 overflow-hidden">
             <div className="h-full">
-              <ResourcesManager key={currentProject.id} onOpenFile={handleOpenFile} onComponentInstalled={handleAddComponentType} onEditComponent={setEditingComponent}
+              <ResourcesManager key={currentProject.id} onOpenFile={handleOpenFile} onComponentInstalled={addFromElsewhere} onEditComponent={setEditingComponent}
                 onAddStep={(type, category, attributes) => (category === 'ingestion' ? setIngestionWizardType(type, { attributes }) : setAddingComponentType(type, attributes))} />
             </div>
           </Tabs.Content>
@@ -2615,8 +2628,15 @@ function App() {
           component={editingComponent}
           componentType={addingComponentType || undefined}
           initialAttributes={addingAttributes}
+          reads={editingComponent ? undefined : getMapDrop()?.after}
+          group={(() => {
+            const beside = editingComponent ? undefined : getMapDrop()?.after ?? getMapDrop()?.before;
+            return beside && currentProject?.graph.nodes.find((n) => (n.data.asset_key || n.id) === beside)?.data.group_name;
+          })()}
           onSave={handleSaveComponent}
+          onInstanceCreated={() => { stepMade.current = true; }}
           onClose={() => {
+            if (!stepMade.current) setMapDrop(null); // cancelled: nothing is coming to the spot it was dropped on
             setEditingComponent(null);
             setAddingComponentType(null);
           }}
@@ -3048,16 +3068,17 @@ function App() {
       {showDataPreview && currentProject && (
         <DataPreviewModal
           // Switching the step being edited opens a fresh editor on that step's input.
-          key={dataPreviewPipeline ? `${dataPreviewPipeline.componentId}:${dataPreviewPipeline.stepIndex}` : 'preview'}
+          key={dataPreviewPipeline ? `${dataPreviewPipeline.componentId}:${dataPreviewPipeline.stepIndex}` : dataPreviewToTransform ? 'transform' : 'preview'}
           isOpen={showDataPreview}
-          onClose={() => setShowDataPreview(false)}
+          onClose={() => { if (!stepMade.current) setMapDrop(null); setShowDataPreview(false); }}
+          initialMode={dataPreviewToTransform ? 'transform' : 'view'}
           projectId={currentProject.id}
           assetKey={dataPreviewAssetKey}
           assetName={dataPreviewAssetName}
           existingComponentAttributes={dataPreviewComponentAttributes}
           existingComponentId={dataPreviewComponentId}
           existingPipeline={dataPreviewPipeline}
-          onTransformerCreated={() => { useProjectStore.getState().loadProject(currentProject.id, { silent: true }); }}
+          onTransformerCreated={() => { stepMade.current = true; useProjectStore.getState().loadProject(currentProject.id, { silent: true }); }}
           onHandoffToAutoML={(newAssetKey) => {
             setShowDataPreview(false);
             setPendingAutoMLUpstreamAssetKey(newAssetKey);
