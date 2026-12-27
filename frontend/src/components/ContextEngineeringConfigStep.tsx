@@ -10,7 +10,7 @@ import { collectionFor } from '../lib/ragQuery';
 import { refreshTool } from '../lib/agentLookups';
 import { DOCUMENT_METADATA, freeName, KNOWLEDGE_GROUP, knownColumns, takenNames } from '../lib/documentSources';
 import { DocumentSourcePicker } from './DocumentSourcePicker';
-import { addStep, ADDING_HINT } from '../lib/addStep';
+import { saveGuided, ADDING_HINT } from '../lib/addStep';
 import { choicesIn, defaultChoice, nameInStore, VECTOR_STORES } from '../lib/knowledgeStores';
 import { StoreField } from './KnowledgeFields';
 import { keepOtherSettings, without } from '../lib/guidedEdit';
@@ -90,7 +90,7 @@ export function ContextEngineeringConfigStep({
   /** Offered on a new knowledge base: go on to a graph that reads the same passages. */
   onBuildGraph?: (assetKey: string) => void;
 }) {
-  const { currentProject, loadProject } = useProjectStore();
+  const { currentProject } = useProjectStore();
   const isEditing = !!component;
   const seedAttrs = component?.attributes || initialAttributes || {};
   const seedSource: any = seedAttrs.source;
@@ -406,25 +406,17 @@ export function ContextEngineeringConfigStep({
         };
       }
 
-      const body = await addStep(currentProject.id, componentId, keepOtherSettings(seedAttrs, config, [
+      await saveGuided(currentProject.id, componentId, keepOtherSettings(seedAttrs, config, [
         'upstream_asset_key', 'source', 'execution_mode', 'sql_dialect', 'output_table', 'metadata_columns', 'context_policy', 'receipts',
         'vector_store_resource_key',
-      ]), isEditing);
-
-      await loadProject(currentProject.id);
-      if (isEditing) {
+      ]), {
+        install: !isEditing,
+        said: isEditing ? `Updated "${assetName.trim()}".` : pushdown ? `Added "${assetName.trim()}" — running natively in the warehouse.` : `Added "${assetName.trim()}" — run it to build the knowledge base.`,
+        close: () => (andGraph && onBuildGraph ? onBuildGraph(assetName.trim()) : onDone()),
         // Agents that look things up in it have to look where it is kept now.
-        await refreshTool(currentProject.id, useProjectStore.getState().currentProject?.components ?? [], assetName.trim())
-          .catch((e) => notify.problem(String(e?.message ?? e), { title: "Saved, but agents can't look things up in it yet" }));
-      }
-      if (body.assets_regenerated) {
-        notify.success(isEditing ? `Updated "${assetName.trim()}".` : pushdown ? `Added "${assetName.trim()}" — running natively in the warehouse.` : `Added "${assetName.trim()}" — run it to build the knowledge base.`);
-        if (body.dependency_warning) notify.problem(body.dependency_warning, { title: 'Added, but not ready to run' });
-        if (andGraph && onBuildGraph) onBuildGraph(assetName.trim());
-        else onDone();
-      } else {
-        notify.error(`Saved, but Dagster couldn't load it:\n\n${body.regenerate_error || 'Unknown error'}`);
-      }
+        then: !isEditing ? undefined : () => refreshTool(currentProject.id, useProjectStore.getState().currentProject?.components ?? [], assetName.trim())
+          .catch((e) => notify.problem(String(e?.message ?? e), { title: "Saved, but agents can't look things up in it yet" })),
+      });
     } catch (e: any) {
       notify.error(`Failed to save: ${e?.message ?? e}`);
     } finally {

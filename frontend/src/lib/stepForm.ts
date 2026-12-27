@@ -128,6 +128,60 @@ const WORDS: Record<string, { label: string; help?: string }> = {
   stable: { label: 'Keep ties in their original order' },
   dictionary_order: { label: 'Sort text like a dictionary', help: 'Capitals make no difference, and item2 comes before item10.' },
   dictionary_order_style: { label: 'Kind of dictionary sort', help: 'Only used when text is sorted like a dictionary.' },
+  destination_credentials_url: { label: 'Connection address', help: 'Holds a password, so a saved secret is safer.' },
+  destination_credentials_env_var: { label: 'Saved secret with the connection address' },
+  athena_query_result_bucket: { label: 'Bucket for Athena results', help: 'For example s3://my-bucket/results/. Only used when saving to Athena.' },
+  persist_only: { label: 'Only save it', help: 'Saves the result without passing it on to the next steps. Quicker for a lot of data.' },
+  resources: { label: 'What to bring in' },
+  asset_shape: { label: 'One table or several', help: 'Whether everything goes in one table, or each kind of record gets its own.' },
+  hash_salt: { label: 'Secret for scrambling', help: 'Scrambling columns needs a secret. A saved secret is safer than typing it here.' },
+  default_status: { label: 'Turned on from the start', help: 'RUNNING starts right away. STOPPED waits until you turn it on.' },
+  partition_window_params: { label: "Ask only for the part's own dates", help: 'Each part then brings in only its own days, not everything.' },
+  partition_window_resources: { label: 'Which records are asked for by date', help: 'All of them when left empty.' },
+  poll_interval_seconds: { label: 'Seconds between checks' },
+  minimum_interval_seconds: { label: 'Seconds between checks', help: 'How often to look for something new, at most.' },
+  check_interval_seconds: { label: 'Seconds between checks' },
+  poll_timeout_seconds: { label: 'Give up after (seconds)', help: 'How long to wait for it to finish.' },
+  timeout_seconds: { label: 'Give up after (seconds)' },
+  request_timeout_seconds: { label: 'Give up on a request after (seconds)' },
+  max_retries: { label: 'Times to try again', help: 'Helps when a connection drops or a service is busy.' },
+  retry_delay_seconds: { label: 'Seconds between tries' },
+  rate_limit_delay: { label: 'Seconds between requests', help: 'Raise this when the service says you ask too often.' },
+  verify_ssl: { label: "Check the site's certificate", help: 'Keep this on, unless the service runs on your own network with its own certificate.' },
+  dry_run: { label: 'Practice run', help: 'Says what it would do, without doing it.' },
+  demo_mode: { label: 'Practice with made-up data', help: 'Nothing is sent, and no account is needed.' },
+  wait_for_completion: { label: 'Wait until it is done' },
+  if_exists: { label: 'When the table is there already', help: 'replace starts over, append adds to it, fail stops.' },
+  temperature: { label: 'How freely it answers', help: 'Low gives much the same answer each time. High varies more.' },
+  max_tokens: { label: 'Longest answer', help: 'In tokens. 1,000 tokens are about 750 words.' },
+  system_prompt: { label: 'Standing instructions', help: 'What the AI should always keep in mind, for example how to answer and what to leave out.' },
+  max_rows: { label: 'Most rows to read', help: 'Keeps a run from getting too long or costly.' },
+  max_source_rows: { label: 'Most rows to read', help: 'Keeps a run from getting too long or costly.' },
+  random_state: { label: 'Number for repeatable results', help: 'The same number gives the same result each time.' },
+  test_size: { label: 'Share kept back for testing', help: '0.2 keeps a fifth of the rows to see how good the result is.' },
+  target_column: { label: 'Column to predict' },
+  feature_columns: { label: 'Columns to learn from', help: 'What the prediction is based on.' },
+  execution_mode: { label: 'Where the work is done', help: 'python does it here. sql does it inside your database, which suits a lot of data.' },
+  sql_dialect: { label: 'Kind of database', help: 'Only needed when the work is done inside your database.' },
+  execution_timezone: { label: 'Time zone', help: 'For example America/New_York.' },
+  cron_expression: { label: 'When it runs', help: 'Written as a schedule (cron), for example 0 9 * * * for every day at 9:00.' },
+  id_column: { label: 'Column that identifies a row', help: 'Such as an ID. Results point back to the row they came from with it.' },
+  parse_dates: { label: 'Columns with dates' },
+  dtype: { label: 'Kind of value in a column', help: 'For columns that are read wrong, for example {id: str} to keep the zeros at the start.' },
+  skiprows: { label: 'Rows to skip at the top' },
+  nrows: { label: 'Most rows to read', help: 'All of them when left empty.' },
+  delimiter: { label: 'What separates the columns', help: 'A comma in most files.' },
+  encoding: { label: 'How the text is saved', help: 'utf-8 for most files. Try cp1252 when letters with accents look wrong.' },
+  suffixes: { label: 'Endings for columns in both tables', help: 'Added to the name when both tables have a column with the same name.' },
+  retrieval_eval: { label: 'Test questions', help: 'Questions with the passages that should be found, to see how well the search works.' },
+  include_confidence: { label: 'Say how sure it is' },
+  confidence_column: { label: 'Column for how sure it is' },
+  include_reasoning: { label: 'Keep how it got there', help: "Saves the AI's reasoning in a column of its own, for models that give it." },
+  output_column: { label: 'Column for the result' },
+  answer_column: { label: 'Column for the answers' },
+  query_column: { label: 'Column with the questions' },
+  include_sources: { label: 'Say where the answer came from' },
+  sources_column: { label: 'Column for the sources' },
 };
 
 const JOIN: typeof WORDS = {
@@ -137,6 +191,34 @@ const JOIN: typeof WORDS = {
   right_on: { label: 'Match on, in the second table', help: 'Only when the columns have different names.' },
 };
 
+/** Settings whose name means different things in different steps: these words are only for the ones described this way. */
+const WHERE: Array<[string, RegExp, { label: string; help?: string }]> = [
+  ['source', /^Pull (raw text )?rows directly via SQL/i, { label: 'Read from a database', help: 'A query to run, when the rows come straight from a database and not from an earlier step.' }],
+  ['text_column', /raw text to chunk/i, { label: 'Column with the text', help: 'The text that is cut into passages, so it can be searched.' }],
+  ['metadata_columns', /every chunk/i, { label: 'Columns to keep with each passage', help: 'For example a product or a date, so a search can be narrowed down.' }],
+  ['output_table', /execution_mode='sql'/i, { label: 'Table to save in', help: 'Only needed when the work is done inside your database.' }],
+  ['incremental', /embeddings/i, { label: 'Only do what is new', help: 'Keeps what was made before for text that has not changed, which costs less.' }],
+  ['receipts', /receipts/i, { label: 'Keep a record of what was found', help: 'Saves which passages were used for each answer.' }],
+  ['context_policy', /governance policy/i, { label: 'Who may see it', help: 'How sensitive the documents are, and who a search may show them to.' }],
+  ['steps', /\{id, op/i, { label: 'What it does, in order' }],
+  ['operations', /ordered list of/i, { label: 'Changes to make, in order' }],
+  ['asset_keys', /materialize|included in the job/i, { label: 'Steps to run', help: 'Steps that are not listed here do not run with the rest.' }],
+  ['schedule_name', /./, { label: 'Name', help: 'What to call this schedule.' }],
+  ['job_name', /builds internally/i, { label: 'Name of the job', help: 'Made from the name of the schedule when left empty.' }],
+  ['file_path', /^Path to CSV/i, { label: 'File', help: 'A CSV file on this computer or in the project, for example data/orders.csv.' }],
+  ['group_by', /per-group anomaly/i, { label: 'Look at each group by itself', help: 'The column that says which group a row is in, for example customer.' }],
+  ['source', /encrypted-file source/i, { label: 'Read from a file or link', help: 'When the rows come from a file or a web address, and not from an earlier step.' }],
+  ['raw_key_env_var', /./, { label: 'Saved secret for encrypted files', help: 'Only needed to read or write encrypted files.' }],
+  ['content_asset_key', /Document asset/i, { label: 'Step with the text', help: 'A step whose result is the text to show, for example a landing page or an introduction.' }],
+  ['columns', /Map page fields/i, { label: 'Which column goes where', help: 'For example title: name, image: photo_url.' }],
+  ['sort_by', /^directory:/i, { label: 'Ways to sort', help: 'For a directory: the columns visitors can sort by.' }],
+  ['input_column', /text/i, { label: 'Column with the text' }],
+  ['provider', /^LLM provider/i, { label: 'AI service' }],
+  ['model', /LLM|model identifier/i, { label: 'AI model' }],
+  ['categories', /classify/i, { label: 'Categories', help: 'What each row can be, for example praise, problem, question.' }],
+  ['mode', /create_if_not_exists/i, { label: 'When it is there already' }],
+];
+
 /** Names that say nothing by themselves ("By"). Their short description is the better label. */
 const VAGUE = /^(by|on|how|to|top|k|n)$/i;
 
@@ -145,9 +227,12 @@ export function fieldWords(name: string, schema: any, simple: boolean, label = p
   const description: string | undefined = schema?.description || undefined;
   if (VAGUE.test(name) && description && description.length <= 40 && !/[:(]/.test(description)) return { label: description.replace(/\.$/, '') };
   // A label that depends on another choice was written for this component.
-  const plain = simple && !schema?.['x-dagster-label-by'] ? (/\bjoin/i.test(description ?? '') && JOIN[name]) || WORDS[name] : undefined;
-  return plain ? { label: plain.label, help: plain.help ?? plainHelp(description) } : { label, help: simple ? plainHelp(description) : description };
+  const plain = simple && !schema?.['x-dagster-label-by'] ? (/\bjoin/i.test(description ?? '') && JOIN[name]) || WORDS[name] || WHERE.find(([n, says]) => n === name && says.test(description ?? ''))?.[2] : undefined;
+  return plain ? { label: plain.label, help: plain.help ?? plainHelp(description) } : { label: simple ? plainLabel(label) : label, help: simple ? plainHelp(description) : description };
 }
+
+/** "Github Token Env Var" -> "Github Token (saved secret)". */
+const plainLabel = (label: string): string => label.replace(/ Env Var$/, ' (saved secret)').replace(/\bApi\b/g, 'API').replace(/\bUrl\b/g, 'URL').replace(/\bId\b/g, 'ID').replace(/\bSql\b/g, 'SQL');
 
 const SWAPS: Array<[RegExp, string]> = [
   [/\b(?:upstream|input|incoming) (?:pandas )?data ?frame(s?)\b(?: asset(?! key))?/gi, 'incoming table$1'], [/\bdata ?frame asset\b(?! key)/gi, 'table'],
@@ -155,6 +240,8 @@ const SWAPS: Array<[RegExp, string]> = [
   [/\bupstream (columns?|rows?|tables?|data)\b/gi, 'incoming $1'],
   [/\ban upstream asset\b/gi, 'an earlier step'], [/\bupstream assets\b/gi, 'earlier steps'], [/\bupstream asset\b(?! key)/gi, 'earlier step'],
   [/\ba Dagster asset\b/g, 'a step'], [/\bthe sink\b/gi, 'this step'], [/\bthe upsert match key\b/gi, 'the match key'],
+  [/\b(?:Optional )?(?:env(?:ironment)? var(?:iable)?)(?: name)? (?:holding|with|containing) /gi, 'Saved secret with '],
+  [/\bmaterialized\b/gi, 'run'], [/\bmaterializes?\b/gi, 'run'], [/\bLLM\b/g, 'AI model'],
   [/\bNaNs?\b/g, 'blank'], [/\b(blank|null) values? values?\b/gi, 'blank values'],
 ];
 

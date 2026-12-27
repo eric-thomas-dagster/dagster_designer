@@ -26,7 +26,7 @@ from ..core.uv_binary import venv_bin_path
 from ..services.project_service import project_service
 from ..services.asset_introspection_service import asset_introspection_service
 from ..services.git_service import git_service
-from ..services import promotion_config
+from ..services import promotion_config, step_settings
 from ..services.dagster_plus_token import project_token as project_dagster_plus_token, token_to_store
 
 router = APIRouter(prefix="/projects", tags=["projects"])
@@ -227,6 +227,8 @@ class ComponentSourceYamlUpdate(BaseModel):
     source_path: str = Field(..., description="'path/to/defs.yaml' or 'path/to/defs.yaml:line', as carried on a GraphNode's data.source")
     attributes: dict[str, Any] = Field(..., description="The full current attributes from the config form")
     original_attributes: dict[str, Any] = Field(default_factory=dict, description="Attributes as loaded, before this edit -- only keys that actually changed get written")
+    # Settings to take out of the file again: undoing an edit that added them. Never set by an ordinary save.
+    remove: list[str] = []
 
 
 @router.put("/{project_id}/component-source-yaml")
@@ -276,7 +278,7 @@ async def update_component_source_yaml(project_id: str, request: ComponentSource
         yaml.indent(mapping=2, sequence=4, offset=2)
         yaml.width = 4096  # avoid ruamel re-wrapping long lines it never touched
 
-        with open(yaml_path) as f:
+        with open(yaml_path, encoding="utf-8") as f:
             doc = yaml.load(f)
 
         if doc is None or "attributes" not in doc:
@@ -288,9 +290,13 @@ async def update_component_source_yaml(project_id: str, request: ComponentSource
             if new_value != old_value:
                 doc["attributes"][key] = new_value
                 changed_keys.append(key)
+        for key in request.remove:
+            if key in doc["attributes"]:
+                del doc["attributes"][key]
+                changed_keys.append(key)
 
         if changed_keys:
-            with open(yaml_path, "w") as f:
+            with open(yaml_path, "w", encoding="utf-8") as f:
                 yaml.dump(doc, f)
 
         return {"success": True, "changed_keys": changed_keys, "path": file_path_str}
@@ -3564,7 +3570,7 @@ async def materialize_assets(project_id: str, request: MaterializeRequest):
             if not success and not request.asset_keys:
                 asset_keys_logged = []
             else:
-                asset_keys_logged = request.asset_keys or [
+                asset_keys_logged = step_settings.steps_run(project, [*added_upstream, *request.asset_keys], success) if request.asset_keys else [
                     node.data.get("asset_key", node.id)
                     for node in project.graph.nodes
                     if node.node_kind == "asset"
@@ -3621,6 +3627,7 @@ async def materialize_assets(project_id: str, request: MaterializeRequest):
                     run_id=run_id_by_key.get(ak),
                     rows=_row_count_from_metadata(metadata_by_key.get(ak)),
                     metadata=metadata_by_key.get(ak),
+                    settings=step_settings.fingerprint(project, ak),
                 )
         except Exception as _log_e:
             print(f"[materialize] Warning: Failed to record ingestion event: {_log_e}")
@@ -5695,6 +5702,7 @@ async def _run_backfill_in_background(project_id: str, project_dir: Path, reques
                     run_id=run_id_by_key.get(ak),
                     rows=_row_count_from_metadata(metadata_by_key.get(ak)),
                     metadata=metadata_by_key.get(ak),
+                    settings=step_settings.fingerprint(project, ak.lstrip("+")),
                 )
         except Exception as _log_e:
             print(f"[backfill] Warning: Failed to record ingestion event: {_log_e}")

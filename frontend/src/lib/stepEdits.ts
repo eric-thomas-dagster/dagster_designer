@@ -167,7 +167,10 @@ function stepEdit(projectId: string, ids: string[], name: string, wasAdded: bool
   return edit;
 }
 
-const watcher = createAddWatcher((projectId, ids) => record(stepEdit(projectId, ids, nameOf(ids), true)));
+const watcher = createAddWatcher((projectId, ids) => {
+  record(stepEdit(projectId, ids, nameOf(ids), true));
+  void import('./scheduleFor').then((m) => m.offerSchedule(projectId, ids));
+});
 useProjectStore.subscribe((state) => {
   const p = state.currentProject;
   watcher.see(p && !(p as any).is_dagster_plus ? p.id : null, p ? stepIds(p) : { listed: [], drawn: [] });

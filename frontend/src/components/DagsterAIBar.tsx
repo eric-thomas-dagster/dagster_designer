@@ -70,6 +70,7 @@ export function DagsterAIBar() {
   const queryClient = useQueryClient();
   const [task, setTask] = useState('');
   const [thinking, setThinking] = useState(false);
+  // The same goes for a low one: with a step's rows open underneath, the bar would lie over the boxes.
   // In a narrow graph pane (side panels open on a small window) the full bar and its setup card get squeezed into a
   // one-word-per-line column: show an "Ask AI" pill there instead, which opens the bar centred over the window.
   const rootRef = useRef<HTMLDivElement | null>(null);
@@ -78,7 +79,7 @@ export function DagsterAIBar() {
   useEffect(() => {
     const host = rootRef.current?.parentElement;
     if (!host || typeof ResizeObserver === 'undefined') return;
-    const ro = new ResizeObserver(() => setNarrow(host.clientWidth < 520));
+    const ro = new ResizeObserver(() => setNarrow(host.clientWidth < 520 || host.clientHeight < 520));
     ro.observe(host);
     return () => ro.disconnect();
   }, []);

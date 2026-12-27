@@ -1,9 +1,9 @@
-import { saveStep } from '@/lib/stepEdits';
+import { saveGuided } from '@/lib/addStep';
 import { useEffect, useState } from 'react';
 import { X, Loader2, Sparkles, BarChart3, Gauge, Database } from 'lucide-react';
 import { useProjectStore } from '@/hooks/useProject';
 import { keepOtherSettings } from '@/lib/guidedEdit';
-import { projectsApi, API_BASE } from '@/services/api';
+import { API_BASE } from '@/services/api';
 import { notify } from './Notifications';
 import { extractComponentId } from '@/lib/componentId';
 import { TextSamplePreviewPanel } from './TextSamplePreviewPanel';
@@ -36,7 +36,7 @@ export function AutoMLConfigStep({
   onReviewPredictions?: (component: ComponentInstance) => void;
   onViewEvaluation?: (component: ComponentInstance) => void;
 }) {
-  const { currentProject, loadProject } = useProjectStore();
+  const { currentProject } = useProjectStore();
   const isEditing = !!component;
   const seedAttrs = component?.attributes || initialAttributes || {};
   const upstreamAssetKey: string | undefined = seedAttrs.upstream_asset_key;
@@ -123,27 +123,10 @@ export function AutoMLConfigStep({
       const features = featureColumns.split(',').map((s) => s.trim()).filter(Boolean);
       if (features.length > 0) config.feature_columns = features;
 
-      const res = await saveStep(`${API_BASE}/templates/configure/${componentId}`, {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ project_id: currentProject.id, config: keepOtherSettings(seedAttrs, config, ['upstream_asset_key', 'source', 'feature_columns']) }),
+      await saveGuided(currentProject.id, componentId, keepOtherSettings(seedAttrs, config, ['upstream_asset_key', 'source', 'feature_columns']), {
+        said: isEditing ? `Updated "${assetName.trim()}".` : `Added "${assetName.trim()}" — training on ${targetColumn.trim()}.`,
+        close: onDone,
       });
-      const body = await res.json().catch(() => ({} as any));
-      if (!res.ok) throw new Error(body.detail || 'Failed to configure component');
-
-      await loadProject(currentProject.id);
-      try {
-        await projectsApi.regenerateAssets(currentProject.id);
-      } catch (e) {
-        console.error('[AutoMLConfigStep] Failed to regenerate lineage:', e);
-      }
-
-      if (body.assets_regenerated) {
-        notify.success(isEditing ? `Updated "${assetName.trim()}".` : `Added "${assetName.trim()}" — training on ${targetColumn.trim()}.`);
-        onDone();
-      } else {
-        notify.error(`Saved, but Dagster couldn't load it:\n\n${body.regenerate_error || 'Unknown error'}`);
-      }
     } catch (e: any) {
       notify.error(`Failed to save: ${e?.message ?? e}`);
     } finally {

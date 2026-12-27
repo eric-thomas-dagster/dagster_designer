@@ -1,9 +1,8 @@
-import { saveStep } from '@/lib/stepEdits';
+import { saveGuided } from '@/lib/addStep';
 import { useEffect, useRef, useState } from 'react';
 import { X, Loader2, FileText, Plus, Sparkles, Image as ImageIcon, Crosshair } from 'lucide-react';
 import { useProjectStore } from '@/hooks/useProject';
 import { keepOtherSettings } from '@/lib/guidedEdit';
-import { projectsApi, API_BASE } from '@/services/api';
 import { notify } from './Notifications';
 import { DocumentPreviewPanel } from './DocumentPreviewPanel';
 import { DocumentAnnotator, type FieldRegion } from './DocumentAnnotator';
@@ -83,7 +82,7 @@ export function DocumentExtractorConfigStep({
   onClose: () => void;
   onReviewExtractions?: (component: ComponentInstance) => void;
 }) {
-  const { currentProject, loadProject } = useProjectStore();
+  const { currentProject } = useProjectStore();
   const isEditing = !!component;
   const seedAttrs = component?.attributes || initialAttributes || {};
   const upstreamAssetKey: string | undefined = seedAttrs.upstream_asset_key;
@@ -218,44 +217,26 @@ export function DocumentExtractorConfigStep({
         if (frozen) config.description = frozen;
       }
 
-      const res = await saveStep(`${API_BASE}/templates/configure/${componentId}`, {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ project_id: currentProject.id, config: keepOtherSettings(seedAttrs, config, ['api_base_env_var', 'upstream_asset_key', 'input_column', 'input_type', 'path', 'output_fields', 'field_regions', 'post_process', 'post_process_dir', 'validation']) }),
-      });
-      const body = await res.json().catch(() => ({} as any));
-      if (!res.ok) throw new Error(body.detail || 'Failed to configure component');
-
-      if (watch.enabled && watchDir) {
-        try {
-          await createWatchAutomation(currentProject.id, {
-            assetName: assetName.trim(),
-            directory: watchDir,
-            pattern: watch.pattern,
-            intervalSeconds: watch.intervalSeconds,
-          });
-        } catch (e: any) {
-          notify.error(`The extractor was saved, but watching the folder wasn't set up: ${e?.message ?? e}`);
-        }
-      }
-
-      await loadProject(currentProject.id);
-      try {
-        await projectsApi.regenerateAssets(currentProject.id);
-      } catch (e) {
-        console.error('[DocumentExtractorConfigStep] Failed to regenerate lineage:', e);
-      }
-
-      if (body.assets_regenerated) {
-        notify.success(
-          isEditing
+      await saveGuided(currentProject.id, componentId, keepOtherSettings(seedAttrs, config, ['api_base_env_var', 'upstream_asset_key', 'input_column', 'input_type', 'path', 'output_fields', 'field_regions', 'post_process', 'post_process_dir', 'validation']), {
+        said: isEditing
             ? `Updated "${assetName.trim()}".`
             : `Added "${assetName.trim()}" — extracting ${DOCUMENT_TYPE_LABELS[documentType] || documentType} fields.`,
-        );
-        onDone();
-      } else {
-        notify.error(`Saved, but Dagster couldn't load it:\n\n${body.regenerate_error || 'Unknown error'}`);
-      }
+        close: onDone,
+        then: async () => {
+          if (watch.enabled && watchDir) {
+            try {
+              await createWatchAutomation(currentProject.id, {
+                assetName: assetName.trim(),
+                directory: watchDir,
+                pattern: watch.pattern,
+                intervalSeconds: watch.intervalSeconds,
+              });
+            } catch (e: any) {
+              notify.error(`The extractor was saved, but watching the folder wasn't set up: ${e?.message ?? e}`);
+            }
+          }
+        },
+      });
     } catch (e: any) {
       notify.error(`Failed to save: ${e?.message ?? e}`);
     } finally {

@@ -18,6 +18,7 @@ import { notify, confirmDialog } from './Notifications';
 import { downstreamAssetLabels, summarizeNames } from '@/lib/dependents';
 import { assetsApi, projectsApi, primitivesApi, partitionsApi, API_BASE, type BackfillRequest } from '@/services/api';
 import type { ComponentInstance } from '@/types';
+import { ScheduleNote } from './ScheduleNote';
 import { StepSettings } from './StepSettings';
 import { InlineAttributesForm, MAX_INLINE_SETTINGS, inlineSettingCount } from './InlineAttributesForm';
 import { pickSpecializedSidebar } from './SpecializedSidebar';
@@ -979,6 +980,7 @@ export function PropertyPanel({ nodeId, onConfigureComponent, onOpenFile, onNewP
               }
             />
           )}
+          {isAssetNode && currentProject && <ScheduleNote project={currentProject} assetKey={String(node.data?.asset_key || node.id)} />}
           {/* Full-page details escape hatch. The sidebar is intentionally
               compact; users clicking here get the Dagster-style asset
               page (status KPIs, columns, automation, freshness, etc.). */}

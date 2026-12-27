@@ -106,3 +106,14 @@ it("takes pandas and Dagster words out of a component's own help", () => {
   expect(plainHelp('Upstream asset key.')).toBe('Upstream asset key.');
   expect(fieldWords('col', { description: 'A DataFrame column' }, false).help).toBe('A DataFrame column');
 });
+
+describe('words for settings that mean different things', () => {
+  it('goes by what the setting says about itself', () => {
+    expect(fieldWords('source', { description: 'Pull rows directly via SQL instead of from an upstream asset: {kind: ...}' }, true).label).toBe('Read from a database');
+    expect(fieldWords('source', { description: 'Traffic source' }, true).label).toBe('Source');
+    expect(fieldWords('source', { description: 'Pull rows directly via SQL' }, false).label).toBe('Source');
+  });
+  it('says saved secret for environment variables', () => {
+    expect(fieldWords('github_token_env_var', { description: 'Env var with a token that can write contents.' }, true)).toEqual({ label: 'Github Token (saved secret)', help: 'Saved secret with a token that can write contents.' });
+  });
+});

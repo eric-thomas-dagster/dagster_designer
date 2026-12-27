@@ -1,9 +1,8 @@
-import { saveStep } from '@/lib/stepEdits';
+import { saveGuided } from '@/lib/addStep';
 import { useState } from 'react';
 import { X, Loader2, ScanText, Image as ImageIcon } from 'lucide-react';
 import { useProjectStore } from '@/hooks/useProject';
 import { keepOtherSettings } from '@/lib/guidedEdit';
-import { projectsApi, API_BASE } from '@/services/api';
 import { notify } from './Notifications';
 import { DocumentPreviewPanel } from './DocumentPreviewPanel';
 import type { ComponentInstance } from '@/types';
@@ -37,7 +36,7 @@ export function OcrExtractorConfigStep({
   onClose: () => void;
   onReviewExtractions?: (component: ComponentInstance) => void;
 }) {
-  const { currentProject, loadProject } = useProjectStore();
+  const { currentProject } = useProjectStore();
   const isEditing = !!component;
   const seedAttrs = component?.attributes || initialAttributes || {};
   const upstreamAssetKey: string | undefined = seedAttrs.upstream_asset_key;
@@ -69,27 +68,10 @@ export function OcrExtractorConfigStep({
         preprocessed,
       };
 
-      const res = await saveStep(`${API_BASE}/templates/configure/${componentId}`, {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ project_id: currentProject.id, config: keepOtherSettings(seedAttrs, config) }),
+      await saveGuided(currentProject.id, componentId, keepOtherSettings(seedAttrs, config), {
+        said: isEditing ? `Updated "${assetName.trim()}".` : `Added "${assetName.trim()}" — running OCR.`,
+        close: onDone,
       });
-      const body = await res.json().catch(() => ({} as any));
-      if (!res.ok) throw new Error(body.detail || 'Failed to configure component');
-
-      await loadProject(currentProject.id);
-      try {
-        await projectsApi.regenerateAssets(currentProject.id);
-      } catch (e) {
-        console.error('[OcrExtractorConfigStep] Failed to regenerate lineage:', e);
-      }
-
-      if (body.assets_regenerated) {
-        notify.success(isEditing ? `Updated "${assetName.trim()}".` : `Added "${assetName.trim()}" — running OCR.`);
-        onDone();
-      } else {
-        notify.error(`Saved, but Dagster couldn't load it:\n\n${body.regenerate_error || 'Unknown error'}`);
-      }
     } catch (e: any) {
       notify.error(`Failed to save: ${e?.message ?? e}`);
     } finally {

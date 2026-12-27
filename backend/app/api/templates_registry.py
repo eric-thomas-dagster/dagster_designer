@@ -371,6 +371,9 @@ class InstallComponentRequest(BaseModel):
     # heuristic covers this too, but the flag is unambiguous and future-proof
     # against callers that pass attributes={} for other reasons.
     template_only: bool = False
+    # Only write the settings and answer at once. The caller then reads the project, and calls /undo-save with the
+    # answer's `undo` when it doesn't load with them.
+    check_later: bool = False
     # With template_only: answer as soon as the step's form can open, without installing the packages it needs (which can take
     # half a minute). The answer says `packages_pending`, and the caller asks again without this to have them installed.
     packages_later: bool = False
@@ -595,6 +598,47 @@ async def check_instance_exists(
         )
 
 
+_undos: dict[str, tuple] = {}
+
+
+def _keep_undo(project_id: str, name: str, yaml_file: Path, before: str | None, listed_before) -> str:
+    import uuid
+    token = uuid.uuid4().hex
+    _undos[token] = (project_id, name, yaml_file, before, yaml_file.read_text(encoding="utf-8"), listed_before)
+    while len(_undos) > 200:
+        _undos.pop(next(iter(_undos)))
+    return token
+
+
+class UndoSaveRequest(BaseModel):
+    project_id: str
+    token: str
+
+
+@router.post("/undo-save")
+async def undo_save(request: UndoSaveRequest):
+    """Puts a step back to what it was before a `check_later` save. A step that was changed again since is left alone."""
+    kept = _undos.pop(request.token, None)
+    project = project_service.get_project(request.project_id)
+    if not kept or kept[0] != request.project_id or not project:
+        raise HTTPException(status_code=404, detail="This can't be undone any more: Designer was restarted since.")
+    _, name, yaml_file, before, wrote, listed_before = kept
+    if not yaml_file.exists() or yaml.safe_load(yaml_file.read_text(encoding="utf-8")) != yaml.safe_load(wrote):
+        return {"undone": False}
+    if before is None:
+        yaml_file.unlink()
+        if not any(yaml_file.parent.iterdir()):
+            yaml_file.parent.rmdir()
+        project.components = [c for c in project.components if c.id != name]
+    else:
+        yaml_file.write_text(before, encoding="utf-8")
+        project.components = [listed_before if c.id == name and listed_before else c for c in project.components]
+    from ..services.asset_introspection_service import asset_introspection_service
+    asset_introspection_service.clear_cache(project.id)
+    project_service._save_project(project)
+    return {"undone": True}
+
+
 @router.post("/configure/{component_id}")
 async def configure_component(
     component_id: str,
@@ -721,8 +765,11 @@ async def configure_component(
 
         # Captured for rollback below -- None means this is a brand-new
         # instance (delete rather than restore old content on failure).
-        original_text = yaml_file.read_text() if yaml_file.exists() else None
+        original_text = yaml_file.read_text(encoding="utf-8") if yaml_file.exists() else None
         was_new_instance = original_text is None
+        # Undoing a rename touches other steps too, so that one is always checked right here.
+        later = request.check_later and not renamed_from
+        listed_before = next((c.model_copy(deep=True) for c in project.components if c.id == instance_name), None)
 
         # Use correct YAML format: type + attributes
         yaml_config = {
@@ -755,7 +802,7 @@ async def configure_component(
             asset_introspection_service.clear_cache(project.id)
             print(f"[Configure] Cleared asset cache for project {project.id}")
 
-            if request.refresh:
+            if request.refresh and not later:
                 print(f"[Configure] Auto-regenerating assets for project {project.id}...")
                 asset_nodes, asset_edges = await asset_introspection_service.get_assets_for_project_async(project)
 
@@ -787,7 +834,7 @@ async def configure_component(
                 except Exception as cleanup_err:
                     print(f"[Configure] Warning: failed to remove broken new instance {yaml_file}: {cleanup_err}")
             else:
-                yaml_file.write_text(original_text)
+                yaml_file.write_text(original_text, encoding="utf-8")
             if renamed_from:
                 # Undo the rename: references back to the old key, the old instance folder back, lineage back.
                 try:
@@ -886,6 +933,10 @@ async def configure_component(
             "components_list_warning": components_list_warning,
             "dependency_warning": dependency_warning,
         }
+        if later:
+            response["undo"] = _keep_undo(request.project_id, instance_name, yaml_file, original_text, listed_before)
+            # What the project's list says now, so the caller needn't read the whole project for it.
+            response["component"] = next((c.model_dump() for c in project.components if c.id == instance_name), None)
         if regenerate_error:
             response["regenerate_error"] = regenerate_error
         return response

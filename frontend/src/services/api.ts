@@ -2980,7 +2980,7 @@ export interface AssetResult {
     error: string | null;
   } | null;
   /** The asset's latest run through Designer, with the metadata it reported. For a step that makes no table, this is the result. */
-  last_run?: { ts: string; status: string; rows: number | null; duration_ms: number | null; metadata: MetadataEntry[] } | null;
+  last_run?: { ts: string; status: string; rows: number | null; duration_ms: number | null; metadata: MetadataEntry[]; /** The step's settings have been changed since. */ settings_changed?: boolean | null } | null;
   /** What an AI step wrote, in full. */
   text?: string | null;
 }

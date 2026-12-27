@@ -10,7 +10,7 @@ from app.api import results
 
 
 def _project(tmp_path, nodes=()):
-    return SimpleNamespace(graph=SimpleNamespace(nodes=list(nodes))), tmp_path
+    return SimpleNamespace(components=[], graph=SimpleNamespace(nodes=list(nodes))), tmp_path
 
 
 def _write_defs(tmp_path, name, text):

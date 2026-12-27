@@ -342,6 +342,7 @@ function PreviewTable({
       }
       notify.success(`${assetKey} ran.`);
       skipServerCache.current = true;
+      void refetchResult();
       if (view === 'picture') await refetchPicture();
       else if (view === 'table' || view === 'profile') await refetch();
       else window.dispatchEvent(new CustomEvent(ASSETS_RAN_EVENT, { detail: { assetKeys: [assetKey] } }));
@@ -394,6 +395,9 @@ function PreviewTable({
       </div>
   );
 
+  const outOfDate = result?.last_run?.settings_changed && (ownView || data?.from_last_run);
+
+  const content = () => {
   if (view === 'knowledge') return <KnowledgeBaseView projectId={projectId} assetKey={assetKey} empty={runPrompt} />;
   if (view === 'answer') return <AgentAnswerView projectId={projectId} assetKey={assetKey} empty={runPrompt} />;
   if (view === 'picture' && picture && picture.nodes.length > 0) return <GraphPictureView picture={picture} title={assetKey} />;
@@ -550,5 +554,21 @@ function PreviewTable({
         </tbody>
       </table>
     </div>
+  );
+  };
+
+  return (
+    <>
+      {outOfDate && (
+        <div className="flex items-center gap-2 border-b border-amber-200 bg-amber-50 px-3 py-1.5 text-xs text-amber-900">
+          <AlertCircle className="h-3.5 w-3.5 flex-shrink-0 text-amber-600" />
+          <span>Settings changed since this run, so this can be out of date.</span>
+          <button onClick={handleRun} disabled={running} className="ml-auto inline-flex flex-shrink-0 items-center gap-1 font-medium underline disabled:opacity-60">
+            {running && <Loader2 className="h-3 w-3 animate-spin" />}{running ? 'Running…' : 'Run again'}
+          </button>
+        </div>
+      )}
+      {content()}
+    </>
   );
 }

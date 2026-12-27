@@ -1066,12 +1066,13 @@ def main():
             sys.exit(1)
 
         if is_ai_step(asset_def, found_asset) or has_saved_partitions(asset_def, found_asset):
-            print(json.dumps(as_table(saved_result(found_asset, ai=is_ai_step(asset_def, found_asset)), sample_limit), default=str))
+            shown = as_table(saved_result(found_asset, ai=is_ai_step(asset_def, found_asset)), sample_limit)
+            print(json.dumps({**shown, "from_last_run": True}, default=str))
             sys.exit(0)
 
         kept = saved_value(found_asset)
         if kept is not None:
-            print(json.dumps(as_shown(kept, sample_limit), default=str))
+            print(json.dumps({**as_shown(kept, sample_limit), "from_last_run": True}, default=str))
             sys.exit(0)
 
         # If the target lives inside a multi-key AssetsDefinition (e.g. dbt
