@@ -1,11 +1,11 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import { useQuery } from '@tanstack/react-query';
-import { AlertCircle, ExternalLink, Loader2, Maximize2, RefreshCw, Search, X } from 'lucide-react';
+import { AlertCircle, ExternalLink, Loader2, List, Map as MapIcon, Maximize2, RefreshCw, Search, X } from 'lucide-react';
 import { assetsApi, knowledgeApi, resultsApi, type KnowledgeAnswer, type KnowledgePassage } from '@/services/api';
 import { openExternalUrl } from '@/services/tauri';
 import { fitPlaces, namesThatFit } from '@/lib/graphPicture';
-import { docCentres, docsFromRun, docsFromStore } from '@/lib/knowledgePreview';
+import { docCentres, docsFromRun, docsFromStore, markWords } from '@/lib/knowledgePreview';
 import { friendlyError } from '@/lib/friendlyError';
 import { ASSETS_RAN_EVENT } from '@/lib/runResult';
 
@@ -17,6 +17,26 @@ function problemOf(a?: KnowledgeAnswer | null): string | null {
   if (a?.status === 'busy') return 'A run is using it right now. Try again when the run finishes.';
   if (a?.status === 'error') { const f = friendlyError(a.error || ''); return [f.summary, f.hint].filter(Boolean).join(' '); }
   return null;
+}
+
+/** A passage, to read: the start of it, and all of it when clicked. */
+function Reading({ passage: p, rank, question = '' }: { passage: KnowledgePassage; rank?: number; question?: string }) {
+  const [all, setAll] = useState(false);
+  return (
+    <li className="px-3 py-2.5">
+      <div className="mb-1 flex items-center gap-2 text-[11px] text-gray-500">
+        {rank !== undefined && <span className="font-semibold text-gray-800" title={p.score !== undefined ? `How close: ${p.score.toFixed(2)} of 1` : undefined}>{rank}</span>}
+        <span className="min-w-0 truncate" title={p.source}>{p.title}</span>
+        {p.url && <button onClick={() => openExternalUrl(p.url!)} title="Open the document" aria-label="Open the document" className="text-primary"><ExternalLink className="h-3 w-3" /></button>}
+      </div>
+      <button onClick={() => { if (!window.getSelection()?.toString()) setAll((v) => !v); }} aria-expanded={all}
+        className="block w-full select-text text-left text-xs leading-relaxed text-gray-900">
+        <span className={all ? 'block whitespace-pre-wrap break-words' : 'line-clamp-4 break-words'}>
+        {markWords(all ? p.text.replace(/\s*\n\s*\n\s*/g, '\n\n').trim() : p.text.replace(/\s+/g, ' ').trim(), question).map((t, i) => (t.hit ? <mark key={i} className="rounded-sm bg-yellow-100 text-inherit">{t.text}</mark> : t.text))}
+        </span>
+      </button>
+    </li>
+  );
 }
 
 /** A knowledge base, to look into: ask it something and see which passages come back, or browse what's in it. */
@@ -33,6 +53,7 @@ export function KnowledgeBaseView({ projectId, assetKey, empty, onClose }: {
   const [picked, setPicked] = useState<string | null>(null);
   const [hovered, setHovered] = useState<string | null>(null);
   const [big, setBig] = useState(false);
+  const [map, setMap] = useState(false);
   const [size, setSize] = useState({ w: 0, h: 0 });
   const [box, setBox] = useState<HTMLDivElement | null>(null);
   const warmed = useRef(false);
@@ -132,8 +153,13 @@ export function KnowledgeBaseView({ projectId, assetKey, empty, onClose }: {
         </form>
         <div className="flex-shrink-0 px-3 pt-1 text-[11px] text-gray-500">
           {plural(passages.length ? docs.length : run.data?.totalDocs ?? docs.length, 'document')}, {plural(totalPassages, 'passage')}.
-          {passages.length > 0 && passages.length < totalPassages && ` The map shows ${passages.length.toLocaleString()} of them.`}
-          {passages.length > 1 && ' Similar passages are close together.'}
+          {passages.length > 0 && passages.length < totalPassages && ` ${passages.length.toLocaleString()} of them are shown here.`}
+          {map && passages.length > 1 && ' Each dot is a passage. The closer two are, the more alike they are.'}
+          {hasMap && (
+            <button onClick={() => setMap((v) => !v)} className="ml-2 inline-flex items-center gap-1 text-primary hover:underline">
+              {map ? <><List className="h-3 w-3" />Read them</> : <><MapIcon className="h-3 w-3" />Show a map</>}
+            </button>
+          )}
         </div>
         {problem && (
           <div className="flex-shrink-0 mx-3 mt-1 flex items-center gap-1.5 text-xs text-amber-800 bg-amber-50 border border-amber-200 rounded px-2 py-1">
@@ -141,7 +167,19 @@ export function KnowledgeBaseView({ projectId, assetKey, empty, onClose }: {
             <button onClick={() => void (asked ? found.refetch() : live.refetch())} className="inline-flex items-center gap-1 font-medium"><RefreshCw className="w-3 h-3" />Try again</button>
           </div>
         )}
-        {hasMap ? (
+        {!map ? (
+          <div className="mt-1 min-h-0 flex-1 overflow-auto border-t border-gray-100">
+            {asked ? (
+              matches ? (matches.length ? <ol className="divide-y divide-gray-100">{matches.map((p, i) => <Reading key={p.id} passage={p} rank={i + 1} question={asked} />)}</ol>
+                : <div className="p-3 text-xs text-gray-600">Nothing came back.</div>)
+                : found.isFetching && <div className="p-3 text-xs text-gray-600">Looking… The first question takes longer, while the search model loads.</div>
+            ) : passages.length ? (
+              <ul className="divide-y divide-gray-100">{(doc ? inDoc : docs.map((d) => passages.find((p) => p.source === d.source)!)).map((p) => <Reading key={p.id} passage={p} />)}</ul>
+            ) : live.isFetching && (
+              <div className="flex items-center justify-center gap-2 py-8 text-xs text-gray-500"><Loader2 className="h-4 w-4 animate-spin" />Getting the passages…</div>
+            )}
+          </div>
+        ) : hasMap ? (
           <div ref={setBox} className="flex-1 min-h-0 relative overflow-hidden">
             <svg width={size.w} height={size.h} className="absolute inset-0" role="img" aria-label={`Map of ${assetKey}`} onClick={() => { setPicked(null); setDoc(null); }}>
               {passages.map((p) => {
@@ -172,17 +210,17 @@ export function KnowledgeBaseView({ projectId, assetKey, empty, onClose }: {
       <div className="w-72 flex-shrink-0 border-l border-gray-200 flex flex-col min-h-0 text-xs">
         <div className="flex-shrink-0 flex items-center gap-2 px-2 py-1.5 border-b border-gray-100">
           <span className="flex-1 font-medium text-gray-700 truncate">
-            {one ? 'Passage' : asked ? 'Closest first' : doc ? docs.find((d) => d.source === doc)?.title ?? doc : 'Documents'}
+            {!map ? 'Documents' : one ? 'Passage' : asked ? 'Closest first' : doc ? docs.find((d) => d.source === doc)?.title ?? doc : 'Documents'}
           </span>
-          {(one || doc || asked) && (
-            <button onClick={() => { if (one) setPicked(null); else if (asked) { setAsked(''); setTyped(''); } else setDoc(null); }} className="text-primary hover:underline">Back</button>
+          {(doc || asked || (map && one)) && (
+            <button onClick={() => { if (map && one) setPicked(null); else if (asked) { setAsked(''); setTyped(''); } else setDoc(null); }} className="text-primary hover:underline">{map ? 'Back' : 'Show all'}</button>
           )}
           {onClose
             ? <button onClick={onClose} title="Close" aria-label="Close" className="p-1 text-gray-400 hover:text-gray-600"><X className="w-4 h-4" /></button>
             : <button onClick={() => setBig(true)} title="Show it bigger" aria-label="Show it bigger" className="p-1 text-gray-400 hover:text-gray-600"><Maximize2 className="w-3.5 h-3.5" /></button>}
         </div>
         <div className="flex-1 overflow-auto min-h-0 p-1.5">
-          {one ? (
+          {map && one ? (
             <div className="p-1 space-y-2">
               <div className="flex items-start gap-1 text-gray-500">
                 <span className="flex-1 break-words">{one.title}</span>
@@ -196,15 +234,15 @@ export function KnowledgeBaseView({ projectId, assetKey, empty, onClose }: {
                 </div>
               )}
             </div>
-          ) : asked ? (
+          ) : map && asked ? (
             matches ? (matches.length ? matches.map((p, i) => row(byId.get(p.id)?.similar ? { ...byId.get(p.id)!, score: p.score } : p, i + 1)) : <div className="p-1 text-gray-500">Nothing came back.</div>)
               : found.isFetching && <div className="p-1 text-gray-500">Looking… The first question takes longer, while the search model loads.</div>
-          ) : doc ? (
+          ) : map && doc ? (
             inDoc.map((p) => row(p))
           ) : (
             docs.map((d) => (
-              <button key={d.source} onClick={() => passages.length && setDoc(d.source)} disabled={!passages.length}
-                className="w-full flex items-center gap-1.5 px-1.5 py-1 text-left rounded enabled:hover:bg-gray-50" title={d.source}>
+              <button key={d.source} onClick={() => { if (!passages.length) return; setDoc(!map && !asked && doc === d.source ? null : d.source); setAsked(''); setTyped(''); }} disabled={!passages.length} aria-pressed={doc === d.source}
+                className={`w-full flex items-center gap-1.5 px-1.5 py-1 text-left rounded enabled:hover:bg-gray-50 ${doc === d.source ? 'bg-blue-50' : ''}`} title={d.source}>
                 <span className="flex-1 truncate text-gray-800">{d.title}</span>
                 <span className={d.problem ? 'text-amber-700' : 'text-gray-400'}>{d.problem ? short(d.problem) : plural(d.passages, 'passage')}</span>
               </button>

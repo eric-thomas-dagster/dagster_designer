@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest';
-import { docCentres, docsFromRun, docsFromStore, isKnowledgeBase } from './knowledgePreview';
+import { docCentres, docsFromRun, docsFromStore, isKnowledgeBase, markWords } from './knowledgePreview';
 
 const p = (id: string, source: string) => ({ id, source, title: source.toUpperCase(), text: 't', url: null });
 
@@ -15,6 +15,13 @@ describe('what a knowledge base holds', () => {
     expect(run.docs.map((d) => [d.source, d.passages, d.problem, d.url])).toEqual([['https://x.example/b', 0, 'no text', 'https://x.example/b'], ['a', 2, undefined, null]]);
     expect([run.totalDocs, run.totalPassages]).toEqual([40, 2]);
     for (const m of [undefined, [], [{ label: 'document_summary', value: '{' }]]) expect(docsFromRun(m)).toBeNull();
+  });
+
+  it('marks the words of a question, not the small ones', () => {
+    const hits = (text: string, q: string) => markWords(text, q).filter((x) => x.hit).map((x) => x.text);
+    expect(hits('Refunds take 5 days. The prefund is not one.', 'How long does a refund take?')).toEqual(['Refunds', 'take']);
+    expect(markWords('What is (this)?', 'what is this (')).toEqual([{ text: 'What is (this)?', hit: false }]);
+    expect(markWords('a b', '').map((x) => x.text).join('')).toBe('a b');
   });
 
   it('groups the passages in the store by document', () => {
