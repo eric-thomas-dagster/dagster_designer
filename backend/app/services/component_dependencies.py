@@ -178,6 +178,8 @@ def missing_requirements(project_dir: Path, requirements: list[str]) -> list[str
 
 def install_requirements(project_dir: Path, requirements: list[str], timeout: int = 900) -> tuple[bool, str]:
     """`uv add` them (recorded in pyproject, so they survive a re-sync). Returns (ok, short message)."""
+    from . import library_forms
+    library_forms.stop(project_dir)
     try:
         r = subprocess.run([find_uv_binary("uv"), "add", *requirements], cwd=str(project_dir),
                            env=project_subprocess_env(project_dir), capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=timeout)

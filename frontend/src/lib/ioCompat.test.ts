@@ -16,7 +16,7 @@ describe('ioIncompatibility', () => {
     expect(ioIncompatibility({ ...frame, io_output_type: 'DataFrame' }, requiredFrameIn)).toBeNull();
   });
   it('rejects non-tabular outputs into a DataFrame input, optional or not', () => {
-    expect(ioIncompatibility({ label: 'sync', io_output_type: 'MaterializeResult' }, optionalFrameIn)).toMatch(/DataFrame/);
+    expect(ioIncompatibility({ label: 'sync', io_output_type: 'MaterializeResult' }, optionalFrameIn)).toMatch(/table of data/);
     expect(ioIncompatibility({ label: 'x', io_output_type: 'sink' }, requiredFrameIn)).not.toBeNull();
   });
   it('stays permissive when the source type is unknown and the input is optional, strict when required', () => {
@@ -29,7 +29,7 @@ describe('ioIncompatibility', () => {
     expect(ioIncompatibility(dbt, { label: 't', io_input_type: 'none' })).toBeNull();
   });
   it('keeps the strict rule for other required types', () => {
-    expect(ioIncompatibility({ label: 'a', io_output_type: 'text' }, { label: 'b', io_input_type: 'dict', io_input_required: true })).toMatch(/mismatch/);
+    expect(ioIncompatibility({ label: 'a', io_output_type: 'text' }, { label: 'b', io_input_type: 'dict', io_input_required: true })).toMatch(/makes text, but .* needs dict/);
     expect(ioIncompatibility({ label: 'a', io_output_type: 'text' }, { label: 'b', io_input_type: 'dict', io_input_required: false })).toBeNull();
   });
 });

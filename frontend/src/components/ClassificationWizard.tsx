@@ -1,3 +1,4 @@
+import { saveStep } from '@/lib/stepEdits';
 import { useMemo, useState } from 'react';
 import { isDbtBackedType } from '@/lib/dbtUpstream';
 import { X, ArrowLeft, ArrowRight, Loader2, BrainCircuit, MessageSquareText, Sparkles, Image as ImageIcon, Headset, FileSpreadsheet, FolderOpen, Gauge, Scale, ShieldAlert, FileSearch, FileStack, GraduationCap, Wrench } from 'lucide-react';
@@ -233,7 +234,7 @@ export function ClassificationWizard({
       const installBody = await installRes.json().catch(() => ({} as any));
       if (!installRes.ok) throw new Error(installBody.detail || 'Failed to add source');
 
-      const configRes = await fetch(`${API_BASE}/templates/configure/${componentId}`, {
+      const configRes = await saveStep(`${API_BASE}/templates/configure/${componentId}`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ project_id: currentProject.id, config: { name: derivedName, ...attributes } }),

@@ -233,7 +233,7 @@ export function AddDataDialog({ open, onOpenChange, onSourcePicked, onCloudSourc
         // user picks whether to instantiate it — if they cancel,
         // nothing lands. See install-via-cli's early-return branch.
         body: JSON.stringify({ project_id: currentProject.id, config: {}, template_only: true }),
-      });
+      }, { openFirst: true });
       const body = await res.json().catch(() => ({} as any));
       if (!res.ok) throw new Error(body.detail || 'Install failed');
       return body as { component_type: string; cloudPayload?: undefined };
@@ -249,9 +249,8 @@ export function AddDataDialog({ open, onOpenChange, onSourcePicked, onCloudSourc
         onOpenChange(false);
         return;
       }
-      notify.success('Data source added. Configuring…');
       if (currentProject) {
-        await queryClient.invalidateQueries({ queryKey: ['installed-components', currentProject.id] });
+        void queryClient.invalidateQueries({ queryKey: ['installed-components', currentProject.id] });
       }
       const prefill = prefillRef.current;
       prefillRef.current = null;

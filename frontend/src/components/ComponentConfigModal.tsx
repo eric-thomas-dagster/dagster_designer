@@ -1,3 +1,5 @@
+import { packagesPending, packagesReady } from '@/lib/installViaCli';
+import { expectSteps, saveStep } from '@/lib/stepEdits';
 import { useQuery } from '@tanstack/react-query';
 import { displayNameFor } from '@/lib/componentDisplayNames';
 import { useState, useEffect, useRef } from 'react';
@@ -186,6 +188,7 @@ export function ComponentConfigModal({
 }: ComponentConfigModalProps) {
   const saveSlackAgent = useSaveSlackAgent();
   const [saving, setSaving] = useState(false);
+  const [installing, setInstalling] = useState(false);
   const isNew = !component;
   const type = component?.component_type || componentType || '';
   const { currentProject, loadProject, assetGenerationStatus } = useProjectStore();
@@ -888,6 +891,14 @@ export function ComponentConfigModal({
       }
     }
 
+    // The form opened before the packages this step needs were in; the project only loads with them.
+    if (currentProject && !isDraftMode && packagesPending(currentProject.id)) {
+      setInstalling(true);
+      await packagesReady(currentProject.id);
+      setInstalling(false);
+    }
+    if (isNew && !isDraftMode) expectSteps();
+
     // What gets saved: the form minus values of fields their
     // x-dagster-visible-when rule hides (e.g. s3 settings after switching
     // target to netlify), which a component's validator may reject.
@@ -963,7 +974,7 @@ export function ComponentConfigModal({
           ? formData.asset_name
           : (label || componentId);
 
-        const response = await fetch(`${API_BASE}/templates/configure/${componentId}`, {
+        const response = await saveStep(`${API_BASE}/templates/configure/${componentId}`, {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
           body: JSON.stringify({
@@ -3176,7 +3187,7 @@ export function ComponentConfigModal({
             className="flex items-center space-x-1 px-4 py-2 text-sm bg-blue-600 text-white rounded-md hover:bg-blue-700 disabled:opacity-60"
           >
             <Save className="w-4 h-4" />
-            <span>{saving ? 'Saving…' : 'Save'}</span>
+            <span>{installing ? 'Installing what it needs…' : saving ? 'Saving…' : 'Save'}</span>
           </button>
         </div>
         )}

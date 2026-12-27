@@ -34,8 +34,8 @@ export function Library({ onComponentInstalled }: LibraryProps = {}) {
           }`}
         >
           <Blocks className="w-4 h-4" />
-          <span>Components</span>
-          <span className="text-xs text-gray-400">Templates from Eric's component library</span>
+          <span>Eric's component library</span>
+          <span className="text-xs text-gray-400">Steps, checks and connections to add</span>
         </button>
         <button
           onClick={() => setTab('integrations')}
@@ -47,7 +47,7 @@ export function Library({ onComponentInstalled }: LibraryProps = {}) {
         >
           <Package className="w-4 h-4" />
           <span>Integrations</span>
-          <span className="text-xs text-gray-400">Dagster ecosystem packages</span>
+          <span className="text-xs text-gray-400">Packages made by Dagster</span>
         </button>
       </div>
 

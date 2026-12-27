@@ -130,19 +130,17 @@ export function ComponentPalette({ onComponentClick, dropped = false }: Componen
         // demo instance on the graph. The config modal opens right
         // after; if the user cancels, the graph stays clean.
         body: JSON.stringify({ project_id: currentProject.id, config: {}, template_only: true }),
-      }, { versionStatus, componentName });
+      }, { versionStatus, componentName, openFirst: true });
       const body = await res.json().catch(() => ({} as any));
       if (!res.ok) throw new Error(body.detail || 'Install failed');
       return body as { component_type: string };
     },
     onSuccess: async (data) => {
-      notify.success('Component installed. Adding to graph…');
-      if (currentProject) {
-        await queryClient.invalidateQueries({ queryKey: ['installed-components', currentProject.id] });
-        await queryClient.invalidateQueries({ queryKey: ['library-version', currentProject.id] });
-        await loadProject(currentProject.id);
-      }
       onComponentClick(data.component_type);
+      if (currentProject) {
+        void queryClient.invalidateQueries({ queryKey: ['installed-components', currentProject.id] });
+        void queryClient.invalidateQueries({ queryKey: ['library-version', currentProject.id] });
+      }
     },
     onError: (e: Error) => notify.error(`Install failed: ${e.message}`),
     onSettled: () => setInstallingId(null),

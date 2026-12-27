@@ -2430,9 +2430,14 @@ async def delete_component_instance(project_id: str, component_id: str, cascade:
         # "AssetKey(s) [...] were selected, but no AssetsDefinition objects
         # supply these keys"), confirmed directly. A dangling source
         # instead silently adds a phantom placeholder asset to the graph.
+        # Lines and overrides go by asset key, which is only sometimes the component's id (comp-1797985057736 makes "orders").
+        its_keys = {component_id} | {
+            str((n.data or {}).get("asset_key") or n.id) for n in project.graph.nodes
+            if n.node_kind == "asset" and component_id in (n.id, (n.data or {}).get("component_id"))
+        }
         pruned_lineage = [
             e for e in project.custom_lineage
-            if e.source != component_id and e.target != component_id
+            if e.source not in its_keys and e.target not in its_keys
         ]
         removed_edge_count = len(project.custom_lineage) - len(pruned_lineage)
         if removed_edge_count:
@@ -2442,7 +2447,7 @@ async def delete_component_instance(project_id: str, component_id: str, cascade:
         # Same reasoning for field overrides (group_name/owners/tags) --
         # a leftover entry keyed by a deleted asset is a dangling
         # post_processing target, same crash risk as a dangling deps edge.
-        removed_override = project.asset_field_overrides.pop(component_id, None) is not None
+        removed_override = any([project.asset_field_overrides.pop(k, None) is not None for k in its_keys])
         if removed_override:
             print(f"[Delete Component Instance] Removed field overrides referencing '{component_id}'", flush=True)
 
@@ -2621,6 +2626,33 @@ async def regenerate_assets(project_id: str, recalculate_layout: bool = False):
         raise HTTPException(status_code=500, detail=f"Failed to regenerate assets: {str(e)}")
 
 
+def _with_newer_changes(began, nodes: list, edges: list):
+    """The project as it is stored now, with what was read from its code since `began`, minus what has been taken out since."""
+    now = project_service.get_project(began.id)
+    if not now:
+        return began, nodes, edges
+    here = {c.id for c in now.components}
+    gone = {c.id for c in began.components} - here
+    new = here - {c.id for c in began.components}
+    nodes = [n for n in nodes if not {n.id, (n.data or {}).get("component_id")} & gone]
+    read = {n.id for n in nodes}
+    nodes += [n for n in now.graph.nodes
+              if n.node_kind == "asset" and n.id not in read and {n.id, (n.data or {}).get("component_id")} & new]
+    was_at = {n.id: n.position for n in began.graph.nodes}
+    at = {n.id: n.position for n in now.graph.nodes}
+    for node in nodes:
+        if node.id in at and node.id in was_at and at[node.id] != was_at[node.id]:
+            node.position = at[node.id]
+    drawn = {(e.source, e.target) for e in now.custom_lineage}
+    undrawn = {(e.source, e.target) for e in began.custom_lineage} - drawn
+    ids = {n.id for n in nodes}
+    edges = [e for e in edges if {e.source, e.target} <= ids and (e.source, e.target) not in undrawn]
+    have = {e.id for e in edges}
+    added = ids - read
+    edges += [e for e in now.graph.edges if e.id not in have and {e.source, e.target} <= ids and {e.source, e.target} & added]
+    return now, nodes, edges
+
+
 async def refresh_project_assets(project, recalculate_layout: bool = False):
     """Run ONE fresh `dg list defs --json` and fold its assets into the project graph, then save.
 
@@ -2636,6 +2668,9 @@ async def refresh_project_assets(project, recalculate_layout: bool = False):
     asset_nodes, asset_edges = await asset_introspection_service.get_assets_for_project_async(project, recalculate_layout=recalculate_layout)
     print(f"[regenerate_assets] Got {len(asset_nodes)} nodes, {len(asset_edges)} edges from introspection", flush=True)
     sys.stdout.flush()
+
+    # Reading takes a while. What was saved in the meantime counts, not what was there when it began.
+    project, asset_nodes, asset_edges = _with_newer_changes(project, asset_nodes, asset_edges)
 
     # Update project graph with assets (preserving any non-asset nodes and partition configs)
     non_asset_nodes = [n for n in project.graph.nodes if n.node_kind != "asset"]
@@ -3906,46 +3941,160 @@ def _read_instead(attributes: dict, old: str, new: str) -> bool:
     return changed
 
 
+_step_locks: dict[str, asyncio.Lock] = {}
+
+
+def _steps_lock(project_id: str) -> asyncio.Lock:
+    """Connecting a step and taking it out again don't get in between each other's saves. Not held while the project is read."""
+    return _step_locks.setdefault(project_id, asyncio.Lock())
+
+
+def _left_as_it_was(project_id: str, was, e: Exception) -> HTTPException:
+    from ..models.project import ProjectUpdate
+    back = project_service.update_project(
+        project_id, ProjectUpdate(components=was.components, custom_lineage=was.custom_lineage, graph=was.graph))
+    project_service._write_post_processing_defs_yaml(back)
+    asset_introspection_service.clear_cache(project_id)
+    detail = e.detail if isinstance(e, HTTPException) else str(e)
+    return HTTPException(status_code=400, detail=f"It couldn't go there, so its neighbours were left as they were: {detail}")
+
+
 @router.post("/{project_id}/insert-step", response_model=Project)
 async def insert_step(project_id: str, request: InsertStepRequest):
     """Connect a new step to its neighbours in one go. If the project doesn't load that way, everything is put back."""
     from ..models.project import ProjectUpdate
 
+    async with _steps_lock(project_id):
+        project = project_service.get_project(project_id)
+        if not project:
+            raise HTTPException(status_code=404, detail="Project not found")
+        known = {n.data.get("asset_key", n.id) for n in project.graph.nodes if n.node_kind == "asset"}
+        missing = [k for k in (request.step, request.after, request.before) if k and k not in known]
+        if missing:
+            raise HTTPException(status_code=400, detail=f"Not found in this project: {', '.join(missing)}")
+
+        was = project.model_copy(deep=True)
+        lines = {(e.source, e.target) for e in project.graph.edges}
+        ids = {n.data.get("asset_key", n.id): n.id for n in project.graph.nodes}
+        try:
+            if request.after and (ids[request.after], ids[request.step]) not in lines:
+                await add_custom_lineage(project_id, CustomLineageRequest(source=request.after, target=request.step))
+            if request.before:
+                project = project_service.get_project(project_id)
+                component = _component_making(project, request.before)
+                swapped = bool(request.after and component and component.attributes
+                               and _read_instead(component.attributes, request.after, request.step))
+                lineage = [e for e in project.custom_lineage if (e.source, e.target) != (request.after, request.before)]
+                drawn = len(lineage) != len(project.custom_lineage)
+                if drawn or swapped:
+                    project = project_service.update_project(
+                        project_id, ProjectUpdate(components=project.components, custom_lineage=lineage))
+                    project_service._write_post_processing_defs_yaml(project)
+                if drawn or not swapped:
+                    await add_custom_lineage(project_id, CustomLineageRequest(source=request.step, target=request.before))
+        except Exception as e:
+            raise _left_as_it_was(project_id, was, e)
+    try:
+        return await refresh_project_assets(project_service.get_project(project_id))
+    except Exception as e:
+        async with _steps_lock(project_id):
+            now = project_service.get_project(project_id)
+            if now and not {c.id for c in was.components} <= {c.id for c in now.components}:
+                return now  # taken out again in the meantime
+            raise _left_as_it_was(project_id, was, e)
+
+
+class TakeOutStepsRequest(BaseModel):
+    """`after`/`before`: where a step was dropped on the map. Its neighbours are joined up again."""
+    components: list[str]
+    after: str | None = None
+    before: str | None = None
+
+
+class TakenOut(BaseModel):
+    project: Project
+    token: str
+
+
+@router.post("/{project_id}/take-out-steps", response_model=TakenOut)
+async def take_out_steps(project_id: str, request: TakeOutStepsRequest):
+    """Undo of adding steps (or a removal that can be undone). Doesn't read the project again: the caller does, afterwards."""
+    async with _steps_lock(project_id):
+        return await _take_out(project_id, request)
+
+
+async def _take_out(project_id: str, request: TakeOutStepsRequest):
+    from ..models.project import ProjectUpdate
+    from ..services import step_undo
+
     project = project_service.get_project(project_id)
     if not project:
         raise HTTPException(status_code=404, detail="Project not found")
-    known = {n.data.get("asset_key", n.id) for n in project.graph.nodes if n.node_kind == "asset"}
-    missing = [k for k in (request.step, request.after, request.before) if k and k not in known]
-    if missing:
-        raise HTTPException(status_code=400, detail=f"Not found in this project: {', '.join(missing)}")
+    project_dir = project_service._get_project_dir(project)
+    before = await asyncio.to_thread(step_undo.snapshot, project, project_dir)
+    ids = set(request.components)
+    keys = {n.data.get("asset_key", n.id) for n in project.graph.nodes
+            if n.node_kind == "asset" and ({n.id, n.data.get("component_id")} & ids)}
 
-    was = project.model_copy(deep=True)
-    lines = {(e.source, e.target) for e in project.graph.edges}
-    ids = {n.data.get("asset_key", n.id): n.id for n in project.graph.nodes}
-    try:
-        if request.after and (ids[request.after], ids[request.step]) not in lines:
-            await add_custom_lineage(project_id, CustomLineageRequest(source=request.after, target=request.step))
-        if request.before:
-            project = project_service.get_project(project_id)
-            component = _component_making(project, request.before)
-            swapped = bool(request.after and component and component.attributes
-                           and _read_instead(component.attributes, request.after, request.step))
-            lineage = [e for e in project.custom_lineage if (e.source, e.target) != (request.after, request.before)]
-            drawn = len(lineage) != len(project.custom_lineage)
-            if drawn or swapped:
-                project = project_service.update_project(
-                    project_id, ProjectUpdate(components=project.components, custom_lineage=lineage))
-                project_service._write_post_processing_defs_yaml(project)
-            if drawn or not swapped:
-                await add_custom_lineage(project_id, CustomLineageRequest(source=request.step, target=request.before))
-        return await refresh_project_assets(project_service.get_project(project_id))
-    except Exception as e:
-        back = project_service.update_project(
-            project_id, ProjectUpdate(components=was.components, custom_lineage=was.custom_lineage, graph=was.graph))
-        project_service._write_post_processing_defs_yaml(back)
-        asset_introspection_service.clear_cache(project_id)
-        detail = e.detail if isinstance(e, HTTPException) else str(e)
-        raise HTTPException(status_code=400, detail=f"It couldn't go there, so its neighbours were left as they were: {detail}")
+    # Lines first: removing one also takes the key out of the settings of the step it goes to.
+    for line in [e for e in project.custom_lineage if (e.source in keys) != (e.target in keys)]:
+        await remove_custom_lineage(project_id, CustomLineageRequest(source=line.source, target=line.target))
+    if request.after and request.before and not {request.after, request.before} & keys:
+        project = project_service.get_project(project_id)
+        component = _component_making(project, request.before)
+        if component and component.attributes and any([_read_instead(component.attributes, k, request.after) for k in keys]):
+            project_service.update_project(project_id, ProjectUpdate(components=project.components))
+        else:
+            at = {n.id: n.data.get("asset_key", n.id) for n in project.graph.nodes}
+            known = {(at.get(e.source), at.get(e.target)) for e in project.graph.edges}
+            if (request.after, request.before) not in known and {request.after, request.before} <= set(at.values()):
+                await add_custom_lineage(project_id, CustomLineageRequest(source=request.after, target=request.before))
+    gone = 0
+    for component_id in request.components:
+        try:
+            await delete_component_instance(project_id, component_id, cascade=True, refresh=False)
+            gone += 1
+        except HTTPException as e:
+            if e.status_code != 404:
+                raise
+    if not gone:
+        raise HTTPException(status_code=404, detail="It isn't in this project any more.")
+    project = project_service.get_project(project_id)
+    after = await asyncio.to_thread(step_undo.snapshot, project, project_dir)
+    return TakenOut(project=project, token=step_undo.keep(project_id, before, after))
+
+
+class PutBackRequest(BaseModel):
+    token: str
+
+
+@router.post("/{project_id}/put-back-steps", response_model=Project)
+async def put_back_steps(project_id: str, request: PutBackRequest):
+    """Everything take_out_steps changed, as it was."""
+    async with _steps_lock(project_id):
+        return await _put_back(project_id, request)
+
+
+async def _put_back(project_id: str, request: PutBackRequest):
+    from ..models.project import ProjectUpdate
+    from ..services import step_undo
+
+    project = project_service.get_project(project_id)
+    record = step_undo.kept(project_id, request.token)
+    if not project or not record:
+        raise HTTPException(status_code=404, detail="This can't be put back any more: Designer was restarted since.")
+    project_dir = project_service._get_project_dir(project)
+    files = await asyncio.to_thread(step_undo.files_to_put_back, project_dir, record)
+    parts = step_undo.put_back_parts(project, record)
+    graph = project.graph.model_copy(update={"nodes": list(parts["nodes"].values()), "edges": list(parts["edges"].values())})
+    project = project_service.update_project(project_id, ProjectUpdate(
+        components=list(parts["components"].values()), custom_lineage=list(parts["custom_lineage"].values()),
+        asset_field_overrides=parts["asset_field_overrides"], graph=graph))
+    # Last: saving wrote some of these itself, not always to the letter.
+    await asyncio.to_thread(step_undo.write_files, project_dir, files)
+    asset_introspection_service.clear_cache(project_id)
+    step_undo.forget(request.token)
+    return project
 
 
 class AssetFieldOverridesRequest(BaseModel):

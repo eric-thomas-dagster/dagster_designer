@@ -1,3 +1,4 @@
+import { saveStep } from '@/lib/stepEdits';
 import { useEffect, useState } from 'react';
 import { X, Loader2, Info, Sparkles } from 'lucide-react';
 import { useProjectStore } from '@/hooks/useProject';
@@ -65,7 +66,7 @@ export function VideoMetadataConfigStep({
         video_path_column: videoPathColumn.trim(),
       };
 
-      const res = await fetch(`${API_BASE}/templates/configure/${componentId}`, {
+      const res = await saveStep(`${API_BASE}/templates/configure/${componentId}`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ project_id: currentProject.id, config: keepOtherSettings(seedAttrs, config) }),

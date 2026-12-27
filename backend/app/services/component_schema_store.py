@@ -29,16 +29,28 @@ def _our_code() -> bytes:
     return hashlib.sha256(b"".join(f.read_bytes() for f in files if f.exists())).digest()
 
 
-def path_for(project_dir: Path, component_type: str) -> Path | None:
-    """Where this schema is stored, or None when it must not be (not from an ordinary installed package)."""
+def installed_names(project_dir: Path, package: str) -> list[str] | None:
+    """The installed versions that decide this package's schemas, or None when it isn't an ordinary installed package."""
     site = _site_packages(project_dir)
-    package = component_type.split(".")[0]
     # An editable install has no folder here: its code can change without a new version.
     if site is None or not package.isidentifier() or not (site / package).is_dir():
         return None
     try:
         installed = sorted(n for n in os.listdir(site) if n.endswith(".dist-info"))
     except OSError:
+        return None
+    if package.startswith("dagster"):
+        # Only these decide the settings. With every other package in the key, adding one step's packages (pandas, a database
+        # driver) made every other form slow again, and no two projects could share an answer.
+        deciding = tuple(f"{p}-" for p in ("dagster", "dagster_shared", "pydantic", "pydantic_core", package))
+        installed = [n for n in installed if n.lower().startswith(deciding)]
+    return installed
+
+
+def path_for(project_dir: Path, component_type: str) -> Path | None:
+    """Where this schema is stored, or None when it must not be (not from an ordinary installed package)."""
+    installed = installed_names(project_dir, component_type.split(".")[0])
+    if installed is None:
         return None
     key = hashlib.sha256("\n".join([component_type, *installed]).encode("utf-8") + _our_code()).hexdigest()
     return settings.data_dir / "cache" / "component_schemas" / f"{key[:32]}.json"

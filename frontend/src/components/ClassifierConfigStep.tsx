@@ -1,3 +1,4 @@
+import { saveStep } from '@/lib/stepEdits';
 import { useState } from 'react';
 import { X, Loader2, BrainCircuit, Plus, Sparkles, Image as ImageIcon } from 'lucide-react';
 import { useProjectStore } from '@/hooks/useProject';
@@ -163,7 +164,7 @@ export function ClassifierConfigStep({
         config[cfg.modelFieldKey] = modelName.trim();
       }
 
-      const res = await fetch(`${API_BASE}/templates/configure/${componentId}`, {
+      const res = await saveStep(`${API_BASE}/templates/configure/${componentId}`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ project_id: currentProject.id, config: keepOtherSettings(seedAttrs, config, ['provider', 'api_key', cfg.labelField, cfg.modelFieldKey]) }),

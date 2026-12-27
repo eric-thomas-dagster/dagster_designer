@@ -1,3 +1,4 @@
+import { saveStep } from '@/lib/stepEdits';
 import { useState } from 'react';
 import { X, Loader2, Sparkles, BarChart3 } from 'lucide-react';
 import { useProjectStore } from '@/hooks/useProject';
@@ -85,7 +86,7 @@ export function MlflowInferenceConfigStep({
       const ids = idColumns.split(',').map((s) => s.trim()).filter(Boolean);
       if (ids.length > 0) config.id_columns = ids;
 
-      const res = await fetch(`${API_BASE}/templates/configure/${componentId}`, {
+      const res = await saveStep(`${API_BASE}/templates/configure/${componentId}`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ project_id: currentProject.id, config: keepOtherSettings(seedAttrs, config, ['model_version', 'feature_columns', 'id_columns']) }),

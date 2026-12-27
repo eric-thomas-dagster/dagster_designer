@@ -5,6 +5,7 @@ import { EmptyProjectGuide } from './EmptyProjectGuide';
 import { layoutLeftToRight, placeNewBoxes, nearestClearSpot } from '@/lib/graphLayout';
 import { isManualLayout, markManualLayout } from '@/lib/manualLayout';
 import { ioIncompatibility } from '@/lib/ioCompat';
+import { deleteStep, onStepEdit, rememberPlace } from '@/lib/stepEdits';
 import { createHistory, createLineQueue, droppedStep, getMapDrop, makesLoop, setMapDrop, underPoint, type Edit, type LineChange } from '@/lib/mapEdits';
 import { AddStepHere } from './AddStepHere';
 import { createPortal } from 'react-dom';
@@ -1141,12 +1142,14 @@ function GraphEditorInner({ onNodeSelect, onPrimitiveClick, onAddDataSource, onV
     const nodeObj = nodes.find((n) => n.id === nodeId);
     const componentId = (nodeObj?.data as any)?.component_id || nodeId;
     try {
-      await projectsApi.deleteComponentInstance(currentProject.id, componentId);
+      await deleteStep(currentProject.id, componentId);
+      return;
     } catch (e: any) {
       if (e?.response?.status !== 404) {
-        console.error('[GraphEditor] deleteComponentInstance failed:', e);
+        console.error('[GraphEditor] deleting a step failed:', e);
       }
     }
+    // Only on the map: nothing in the project makes it.
     try {
       // every node the component emitted, not just the selected one (see PropertyPanel's delete)
       const goneIds = new Set(
@@ -2047,7 +2050,10 @@ function GraphEditorInner({ onNodeSelect, onPrimitiveClick, onAddDataSource, onV
     window.addEventListener(REMOVE_LINE, remove);
     return () => window.removeEventListener(REMOVE_LINE, remove);
   }, [removeLine]);
-  useEffect(() => { history.clear(); }, [currentProject?.id, history]);
+  useEffect(() => {
+    history.clear();
+    return onStepEdit(currentProject?.id, history.push, history.forget);
+  }, [currentProject?.id, history]);
 
   const connected = useRef(false);
   const onConnect = useCallback(
@@ -2409,12 +2415,17 @@ function GraphEditorInner({ onNodeSelect, onPrimitiveClick, onAddDataSource, onV
     }
     if (!before && graph.edges.some((e) => e.source === id(after) && e.target === id(step))) return;
     const projectId = currentProject.id;
-    void queueOf(projectId).idle().then(() => projectsApi.insertStep(projectId, { step, after, before })).then((project) => {
-      if (useProjectStore.getState().currentProject?.id === projectId) setCurrentProject(project);
+    const connecting = queueOf(projectId).idle().then(() => projectsApi.insertStep(projectId, { step, after, before }));
+    rememberPlace(projectId, step, { after, before });
+    // Undo may have taken it out again while it was being connected.
+    const stillHere = () => (useProjectStore.getState().currentProject?.graph.nodes ?? []).some((n) => String(n.data?.asset_key || n.id) === step);
+    void connecting.then((project) => {
+      if (useProjectStore.getState().currentProject?.id !== projectId || !stillHere()) return;
+      setCurrentProject(project);
       const still = after && before && project.graph.edges.some((e) => e.source === id(after) && e.target === id(before));
       notify.success(!before ? `${step} now comes after ${after}.` : !after ? `${step} now goes into ${before}.`
         : still ? `${step} is between ${after} and ${before}. ${before} also still reads ${after}: open it to change that.` : `${step} now sits between ${after} and ${before}.`);
-    }).catch((error) => notify.problem(error, { title: `${step} was added, but not connected` }));
+    }).catch((error) => { if (stillHere()) notify.problem(error, { title: `${step} was added, but not connected` }); });
   }, [currentProject, getNodes, queueOf, setCurrentProject, setNodes]);
 
   if (!currentProject) {

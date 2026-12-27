@@ -341,6 +341,8 @@ class ComponentTemplate(BaseModel):
     # from this model would mean the field arrives from GitHub but never
     # reaches the frontend, with no error to notice by.
     vertical: Optional[str] = None
+    vendor: Optional[str] = None  # the app it works with ("Slack"); the Library page filters by it
+    deprecated: Any = None
 
 
 class TemplateManifest(BaseModel):
@@ -369,6 +371,9 @@ class InstallComponentRequest(BaseModel):
     # heuristic covers this too, but the flag is unambiguous and future-proof
     # against callers that pass attributes={} for other reasons.
     template_only: bool = False
+    # With template_only: answer as soon as the step's form can open, without installing the packages it needs (which can take
+    # half a minute). The answer says `packages_pending`, and the caller asks again without this to have them installed.
+    packages_later: bool = False
     # Set by the UI after the user agrees to upgrade a deliberately pinned dagster-community-components so a component
     # newer than the pin can be used (without it, such an install is refused with a 409 -- see ensure_package_provides).
     upgrade_package: bool = False
@@ -1623,7 +1628,8 @@ async def _install_component_via_cli_locked(
                     )
                     if _up["blocked"]:
                         raise HTTPException(status_code=409, detail={"code": "component_requires_package_upgrade", "message": _up["blocked"]})
-                skip_deps = await asyncio.to_thread(_ensure_deps, project_dir, {component_id})
+                later = as_package and request.template_only and request.packages_later
+                skip_deps = None if later else await asyncio.to_thread(_ensure_deps, project_dir, {component_id})
             return {
                 "success": True,
                 "component_id": component_id,
@@ -1631,6 +1637,7 @@ async def _install_component_via_cli_locked(
                 "defs_yaml": None,
                 "missing_system_deps": missing_system_deps,
                 "dependencies": skip_deps,
+                "packages_pending": later,
             }
 
     def _build_cmd(refresh: bool) -> list[str]:
@@ -1818,9 +1825,7 @@ async def _install_component_via_cli_locked(
     async def _warm_schema_cache() -> None:
         try:
             from .components import _get_component_schema_via_dg
-            from ..services.asset_introspection_service import get_project_defs_lock
-            async with get_project_defs_lock(request.project_id):
-                await _get_component_schema_via_dg(project, component_type)
+            await _get_component_schema_via_dg(project, component_type)
         except Exception as e:
             print(f"[CLI Install] Schema cache warmup failed (non-fatal): {e}")
 
@@ -1899,9 +1904,7 @@ async def _install_component_via_cli_locked(
         if allowed_keys is None:
             try:
                 from .components import _get_component_schema_via_dg
-                from ..services.asset_introspection_service import get_project_defs_lock
-                async with get_project_defs_lock(request.project_id):
-                    dg_schema = await _get_component_schema_via_dg(project, component_type)
+                dg_schema = await _get_component_schema_via_dg(project, component_type)
                 if dg_schema and isinstance(dg_schema.schema, dict):
                     props = dg_schema.schema.get("properties") or {}
                     if isinstance(props, dict) and props:

@@ -259,9 +259,46 @@ def _stored_schema_path(project, component_type: str):
     return component_schema_store.path_for(project_service._get_project_dir(project), component_type)
 
 
+_schema_locks: dict[tuple[str, str], asyncio.Lock] = {}
+
+
 async def _get_component_schema_via_dg(project, component_type: str) -> "ComponentSchema | None":
-    """Resolve a component's schema by asking the project's OWN `dg` CLI,
-    instead of guessing from a checked-in schema.json (may not exist) or
+    """One lookup at a time per component: a second caller waits for the first one's answer instead of starting its own."""
+    async with _schema_locks.setdefault((project.id, component_type), asyncio.Lock()):
+        return await _look_up_component_schema(project, component_type)
+
+
+async def _dg_attributes_schema(project, component_type: str, dg_path: Path, work_dir: Path, env: dict) -> dict | None:
+    """The same question put to `dg`, for a class that couldn't be read directly. It loads the whole project's components, so it
+    takes its turn with everything else that does (they fail when run side by side)."""
+    from ..services.asset_introspection_service import get_project_defs_lock
+
+    async with get_project_defs_lock(project.id):
+        try:
+            # Off the event loop: everything else waiting for the lock would freeze with it.
+            result = await asyncio.to_thread(
+                subprocess.run,
+                [str(dg_path.resolve()), "utils", "inspect-component", component_type, "--defs-yaml-json-schema"],
+                cwd=str(work_dir),
+                env=env,
+                capture_output=True,
+                text=True, encoding="utf-8", errors="replace",
+                timeout=30,
+            )
+            full_schema = json.loads(result.stdout) if result.returncode == 0 else {}
+        except (subprocess.TimeoutExpired, OSError, json.JSONDecodeError):
+            return None
+    attributes = (full_schema.get("properties") or {}).get("attributes")
+    if not isinstance(attributes, dict):
+        return None
+    # `dg` splits nested-model $defs between the outer envelope (type + attributes) and the attributes themselves, while every
+    # $ref inside has the same "#/$defs/X" form.
+    return {**attributes, "$defs": {**full_schema.get("$defs", {}), **attributes.get("$defs", {})}}
+
+
+async def _look_up_component_schema(project, component_type: str) -> "ComponentSchema | None":
+    """Resolve a component's schema by asking the component class itself, in the project's Python (or, when that fails, the
+    project's OWN `dg` CLI), instead of guessing from a checked-in schema.json (may not exist) or
     parsing Python source with `ast` (the pre-existing fallback below this
     function's call site -- fragile: no $ref resolution, no nested models,
     whole classes of pydantic field types silently mis-typed).
@@ -300,45 +337,23 @@ async def _get_component_schema_via_dg(project, component_type: str) -> "Compone
     from ..core.uv_binary import project_subprocess_env
     env = project_subprocess_env(project_dir)
 
-    try:
-        # Off the event loop -- this runs while holding the per-project
-        # defs lock (see this function's call site), so a synchronous
-        # subprocess.run here would block every OTHER request waiting on
-        # that same lock, not just this one.
-        #
-        # The class is read at the same time (used further down): each one spends most of its time importing dagster.
-        introspected = asyncio.ensure_future(_introspect_component_class(project, component_type, env, work_dir))
-        result = await asyncio.to_thread(
-            subprocess.run,
-            [str(dg_path.resolve()), "utils", "inspect-component", component_type, "--defs-yaml-json-schema"],
-            cwd=str(work_dir),
-            env=env,
-            capture_output=True,
-            text=True, encoding="utf-8", errors="replace",
-            timeout=30,
-        )
-    except (subprocess.TimeoutExpired, OSError):
-        _dg_component_schema_cache[cache_key] = (now, None)
-        return None
-
-    if result.returncode != 0:
+    # Taken before looking: an upgrade meanwhile must not get the old version's answer.
+    stored_at = _stored_schema_path(project, component_type)
+    from ..services import library_forms
+    introspected = await asyncio.to_thread(library_forms.load, project_dir, component_type)
+    if introspected is None:
+        introspected = await _introspect_component_class(project, component_type, env, work_dir)
+        if introspected and component_type.startswith(library_forms.PACKAGE + "."):
+            await asyncio.to_thread(library_forms.start, project_dir, venv_bin_path(venv_dir, "python"), env)
+    attributes_schema = (introspected or {}).get("schema")
+    if not isinstance(attributes_schema, dict):
+        attributes_schema = await _dg_attributes_schema(project, component_type, dg_path, work_dir, env)
+    if not isinstance(attributes_schema, dict):
         _dg_component_schema_cache[cache_key] = (now, None)
         return None
 
     try:
-        full_schema = json.loads(result.stdout)
-        attributes_schema = full_schema.get("properties", {}).get("attributes")
-        if not isinstance(attributes_schema, dict):
-            _dg_component_schema_cache[cache_key] = (now, None)
-            return None
-
-        # `dg` splits nested-model $defs between the outer envelope
-        # (type + attributes) and the attributes sub-schema itself, but every
-        # $ref inside `attributes` uses the same "#/$defs/X" form regardless
-        # of which bucket its target actually landed in -- confirmed live.
-        # Merging both into one $defs at the level we're returning
-        # (attributes) makes every $ref resolvable there instead of only some.
-        merged_defs = {**full_schema.get("$defs", {}), **attributes_schema.get("$defs", {})}
+        merged_defs = attributes_schema.get("$defs") or {}
         schema_out = dict(attributes_schema)
         if isinstance(schema_out.get("properties"), dict):
             schema_out["properties"] = {
@@ -350,7 +365,7 @@ async def _get_component_schema_via_dg(project, component_type: str) -> "Compone
 
         # The component class itself is the first source for what `dg` leaves out (descriptions of defaulted fields, UI hints,
         # class-level metadata); schema.json below only fills what is still missing.
-        _apply_introspected_fields(schema_out, await introspected)
+        _apply_introspected_fields(schema_out, introspected)
 
         # Backfill from the component's own installed schema.json, when one
         # exists: descriptions `dg` dropped (see _find_installed_schema_json
@@ -378,15 +393,16 @@ async def _get_component_schema_via_dg(project, component_type: str) -> "Compone
             type=component_type,
             module="project",
             category="custom",
-            description=full_schema.get("description") or None,
+            description=attributes_schema.get("description") or None,
             icon="package",
             schema=schema_out,
         )
         _dg_component_schema_cache[cache_key] = (now, component)
         from ..services import component_schema_store
-        await asyncio.to_thread(component_schema_store.save, _stored_schema_path(project, component_type), component)
+        if stored_at == _stored_schema_path(project, component_type):
+            await asyncio.to_thread(component_schema_store.save, stored_at, component)
         return component
-    except (json.JSONDecodeError, AttributeError):
+    except AttributeError:
         _dg_component_schema_cache[cache_key] = (now, None)
         return None
 
@@ -548,34 +564,17 @@ async def get_component(component_type: str, project_id: str | None = None):
 
         project = project_service.get_project(project_id)
         if project:
-            # Try the project's own `dg` CLI first -- accurate for ANY
-            # component dg can see in that venv (built-in, community-
-            # installed, or a hand-written project-local class/subclass),
-            # and doesn't depend on a schema.json existing on disk at all.
-            # Falls through to the schema.json / AST-parsing paths below
-            # only if this project has no usable venv yet or dg doesn't
-            # recognize the type for some other reason.
+            # Ask the project's own Python first: accurate for ANY component it can import (built-in, community-installed, or
+            # written in the project), with or without a schema.json. The schema.json / AST-parsing paths below are for a project
+            # with no usable venv yet, or a type that can't be loaded.
             #
-            # Serialized against the same per-project lock every other dg/uv
-            # subprocess call against this project's shared on-disk state
-            # (asset introspection, preview, partition info, ...) already
-            # uses -- without it, this raced with those other calls right
-            # after opening a project (everything fires concurrently on
-            # load), returned a transient failure, and got treated exactly
-            # like "dg doesn't know this type," silently falling through
-            # instead of surfacing the real schema. Confirmed live: an
-            # endpoint that returned the right data seconds later on a
-            # standalone call returned nothing during a real project open.
-            #
-            # A schema stored from before needs neither the lock nor a process.
+            # A schema stored from before needs no process.
             from ..services import component_schema_store
             stored = await asyncio.to_thread(
                 lambda: component_schema_store.load(_stored_schema_path(project, component_type)))
             if stored:
                 return stored
-            from ..services.asset_introspection_service import get_project_defs_lock
-            async with get_project_defs_lock(project.id):
-                dg_schema = await _get_component_schema_via_dg(project, component_type)
+            dg_schema = await _get_component_schema_via_dg(project, component_type)
             if dg_schema:
                 return dg_schema
 

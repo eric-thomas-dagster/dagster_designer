@@ -1,3 +1,4 @@
+import { saveStep } from '@/lib/stepEdits';
 import { useEffect, useRef, useState } from 'react';
 import { X, Loader2, FileText, Plus, Sparkles, Image as ImageIcon, Crosshair } from 'lucide-react';
 import { useProjectStore } from '@/hooks/useProject';
@@ -217,7 +218,7 @@ export function DocumentExtractorConfigStep({
         if (frozen) config.description = frozen;
       }
 
-      const res = await fetch(`${API_BASE}/templates/configure/${componentId}`, {
+      const res = await saveStep(`${API_BASE}/templates/configure/${componentId}`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ project_id: currentProject.id, config: keepOtherSettings(seedAttrs, config, ['api_base_env_var', 'upstream_asset_key', 'input_column', 'input_type', 'path', 'output_fields', 'field_regions', 'post_process', 'post_process_dir', 'validation']) }),

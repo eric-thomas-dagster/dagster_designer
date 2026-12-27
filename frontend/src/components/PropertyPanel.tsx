@@ -1,3 +1,4 @@
+import { deleteStep } from '@/lib/stepEdits';
 import { useState, useEffect, useMemo, Suspense } from 'react';
 import { useSimpleMode } from '@/hooks/useSimpleMode';
 import { useQuery } from '@tanstack/react-query';
@@ -1972,9 +1973,9 @@ export function PropertyPanel({ nodeId, onConfigureComponent, onOpenFile, onNewP
                         : '';
                       const confirmed = await confirmDialog(
                         (dependents.length > 0
-                          ? `"${node.data.asset_key || node.data.label}" is used by ${dependents.length} other asset${dependents.length === 1 ? '' : 's'}: ${summarizeNames(dependents)}.\n\nDeleting it will break ${dependents.length === 1 ? 'that asset' : 'those assets'} (their upstream will be missing) and the project may fail to load until you fix ${dependents.length === 1 ? 'it' : 'them'}.\n\nThis permanently removes the component instance and all its configuration.`
-                          : `Are you sure you want to delete "${node.data.asset_key || node.data.label}"?\n\nThis will permanently remove the component instance and all its configuration.`) + cascadeNote,
-                        { title: dependents.length > 0 ? 'Delete an asset others depend on?' : 'Delete component instance', destructive: true }
+                          ? `"${node.data.asset_key || node.data.label}" is used by ${dependents.length} other asset${dependents.length === 1 ? '' : 's'}: ${summarizeNames(dependents)}.\n\nDeleting it will break ${dependents.length === 1 ? 'that asset' : 'those assets'} (their upstream will be missing) and the project may fail to load until you fix ${dependents.length === 1 ? 'it' : 'them'}.\n\nUndo on the map brings it back.`
+                          : `Are you sure you want to delete "${node.data.asset_key || node.data.label}"?\n\nUndo on the map brings it back.`) + cascadeNote,
+                        { title: dependents.length > 0 ? 'Delete a step others depend on?' : 'Delete this step', destructive: true }
                       );
 
                       if (!confirmed) return;
@@ -1997,13 +1998,7 @@ export function PropertyPanel({ nodeId, onConfigureComponent, onOpenFile, onNewP
 
                         // Call the API to delete the component instance in the background
                         // The backend will regenerate assets and return the updated project
-                        projectsApi.deleteComponentInstance(
-                          currentProject.id,
-                          componentId
-                        ).then(async () => {
-                          // Reload the project to get the final state from the backend
-                          await loadProject(currentProject.id);
-                        }).catch((error) => {
+                        deleteStep(currentProject.id, componentId).catch((error) => {
                           console.error('Failed to delete component instance:', error);
                           // Reload to restore the correct state
                           loadProject(currentProject.id);

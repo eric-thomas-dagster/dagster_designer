@@ -1,3 +1,4 @@
+import { plainData } from '@/lib/componentGroups';
 import { memo } from 'react';
 import { Handle, Position, NodeProps } from 'reactflow';
 import { Layers, Database, Users, CheckCircle, X, Wand2, Search, Package, AlertTriangle, Zap, Clock, Play, Radar, Loader2, Eye } from 'lucide-react';
@@ -143,17 +144,9 @@ export const AssetNode = memo(({ data, selected, id }: NodeProps) => {
   const lens: AssetLens = (data.lens as AssetLens) || 'last_run';
   const lensDot = isPipelineBuilder ? null : assetLensDot(lens, data);
 
-  // Check if this asset has IO types
-  const outputType = data.io_output_type;
-  const inputType = data.io_input_type;
-  const inputRequired = data.io_input_required;
-
   // Truncate description to 60 characters for display
-  const truncatedDescription = hasDescription
-    ? data.description.length > 60
-      ? data.description.substring(0, 60) + '...'
-      : data.description
-    : '';
+  const description = hasDescription ? plainData(String(data.description)) : '';
+  const truncatedDescription = description.length > 60 ? description.substring(0, 60) + '...' : description;
 
   // Handle styles - make them visible and connectable always
   const handleStyle = {
@@ -179,7 +172,7 @@ export const AssetNode = memo(({ data, selected, id }: NodeProps) => {
         isIncomplete
           ? `Needs config: ${incompleteFields.join(', ')}`
           : hasDescription
-          ? data.description
+          ? description
           : ''
       }
     >
@@ -274,7 +267,7 @@ export const AssetNode = memo(({ data, selected, id }: NodeProps) => {
         {hasDescription && (
           <div
             className="text-[10px] text-gray-600 line-clamp-1 cursor-help leading-tight"
-            title={data.description}
+            title={description}
           >
             {truncatedDescription}
           </div>
@@ -432,36 +425,6 @@ export const AssetNode = memo(({ data, selected, id }: NodeProps) => {
             </div>
           )}
 
-          {/* Input type badge */}
-          {inputType && (
-            <div
-              className={`inline-flex items-center gap-0.5 px-1.5 py-0.5 rounded text-[10px] font-medium ${
-                inputRequired
-                  ? 'bg-amber-100 text-amber-700 border border-amber-300'
-                  : 'bg-gray-100 text-gray-700 border border-gray-300'
-              }`}
-              title={inputRequired ? `Requires ${inputType} input` : `Accepts ${inputType} input (optional)`}
-            >
-              <svg className="w-2.5 h-2.5" fill="currentColor" viewBox="0 0 20 20">
-                <path fillRule="evenodd" d="M10 18a8 8 0 100-16 8 8 0 000 16zm.707-10.293a1 1 0 00-1.414-1.414l-3 3a1 1 0 000 1.414l3 3a1 1 0 001.414-1.414L9.414 11H13a1 1 0 100-2H9.414l1.293-1.293z" clipRule="evenodd" />
-              </svg>
-              <span>{inputType}</span>
-              {inputRequired && <span className="ml-0.5">*</span>}
-            </div>
-          )}
-
-          {/* Output type badge */}
-          {outputType && (
-            <div
-              className="inline-flex items-center gap-0.5 px-1.5 py-0.5 rounded text-[10px] font-medium bg-cyan-100 text-cyan-700 border border-cyan-300"
-              title={`Produces ${outputType} output`}
-            >
-              <span>{outputType}</span>
-              <svg className="w-2.5 h-2.5" fill="currentColor" viewBox="0 0 20 20">
-                <path fillRule="evenodd" d="M10 18a8 8 0 100-16 8 8 0 000 16zm3.707-8.707l-3-3a1 1 0 00-1.414 1.414L10.586 9H7a1 1 0 100 2h3.586l-1.293 1.293a1 1 0 101.414 1.414l3-3a1 1 0 000-1.414z" clipRule="evenodd" />
-              </svg>
-            </div>
-          )}
         </div>
       </div>
 

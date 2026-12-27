@@ -14,6 +14,9 @@ const NON_TABULAR_OUTPUTS = new Set([
   'materializeresult', 'sink', 'integration', 'runrequest', 'assetspec', 'assetobservation', 'resource',
 ]);
 
+/** What a step passes on, said plainly. */
+const dataWord = (t: string | null | undefined) => (/^data ?frame$/i.test((t ?? '').trim()) ? 'a table of data' : String(t));
+
 const norm = (t: string | null | undefined) => (t || '').trim().toLowerCase();
 
 /**
@@ -31,7 +34,7 @@ export function ioIncompatibility(source: IoNodeData, target: IoNodeData): strin
 
   if (!have) {
     return target.io_input_required
-      ? `"${source.label ?? 'This asset'}" doesn't produce output, but "${target.label ?? 'the target'}" requires ${target.io_input_type} input.`
+      ? `"${source.label ?? 'This asset'}" doesn't produce output, but "${target.label ?? 'the target'}" needs ${dataWord(target.io_input_type)} as its input.`
       : null;
   }
   if (have === 'any') return null;
@@ -40,11 +43,11 @@ export function ioIncompatibility(source: IoNodeData, target: IoNodeData): strin
 
   // A required input keeps the original strict rule: the types must match.
   if (target.io_input_required && have !== need && !(need === 'dataframe' && have === 'dataframe')) {
-    return `Type mismatch: "${source.label ?? 'the source'}" produces ${source.io_output_type}, but "${target.label ?? 'the target'}" requires ${target.io_input_type}.`;
+    return `"${source.label ?? 'The source'}" makes ${dataWord(source.io_output_type)}, but "${target.label ?? 'the target'}" needs ${dataWord(target.io_input_type)}.`;
   }
   // An optional DataFrame input still rejects what is clearly not tabular data.
   if (need === 'dataframe' && NON_TABULAR_OUTPUTS.has(have)) {
-    return `"${source.label ?? 'The source'}" produces ${source.io_output_type}, but "${target.label ?? 'the target'}" needs a DataFrame.`;
+    return `"${source.label ?? 'The source'}" doesn't pass on a table of data, and "${target.label ?? 'the target'}" needs one.`;
   }
   return null;
 }

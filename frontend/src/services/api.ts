@@ -419,6 +419,12 @@ export const projectsApi = {
   },
 
   /** Connect a step that was just added to the steps it was dropped between (or after, or before). */
+  /** Undo of adding steps. `after`/`before` are its neighbours on the map, which are joined up again. */
+  takeOutSteps: async (projectId: string, what: { components: string[]; after?: string; before?: string }) =>
+    (await api.post<{ project: Project; token: string }>(`/projects/${projectId}/take-out-steps`, what)).data,
+  putBackSteps: async (projectId: string, token: string) =>
+    (await api.post<Project>(`/projects/${projectId}/put-back-steps`, { token })).data,
+
   insertStep: async (projectId: string, place: { step: string; after?: string; before?: string }) =>
     (await api.post<Project>(`/projects/${projectId}/insert-step`, place)).data,
 

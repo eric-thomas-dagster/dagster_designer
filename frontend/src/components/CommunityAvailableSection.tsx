@@ -91,7 +91,7 @@ export function CommunityAvailableSection({
         // onInstalled below hands the caller the component_type so it
         // can open a real configure-and-create step right after.
         body: JSON.stringify({ project_id: currentProject.id, template_only: true }),
-      }, { versionStatus, componentName });
+      }, { versionStatus, componentName, openFirst: !!onInstalled });
       const body = await res.json().catch(() => ({} as any));
       if (!res.ok) throw new Error(body.detail || 'Install failed');
       return body as { component_type: string };
