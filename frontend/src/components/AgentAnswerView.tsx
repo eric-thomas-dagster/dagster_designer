@@ -34,6 +34,9 @@ export function AgentAnswerView({ projectId, assetKey, empty }: {
   return <AnswerText text={data.text} />;
 }
 
+/** What a step returned when that isn't a table. */
+export const ReturnedValue = ({ value }: { value: unknown }) => <AnswerText text={typeof value === 'string' ? value : JSON.stringify(value)} />;
+
 /** What a step wrote, laid out to read. */
 export function AnswerText({ text, cut }: { text: string; /** There was more than is shown. */ cut?: boolean }) {
   const [copied, setCopied] = useState(false);

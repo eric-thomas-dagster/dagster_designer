@@ -1,5 +1,6 @@
 import { useEffect, useState } from 'react';
 import { X, FileText, FolderOpen, ExternalLink, Copy, Check, Loader2, ChevronRight, ChevronDown, AlertTriangle, Table2, CheckCircle2 } from 'lucide-react';
+import { ReturnedValue } from './AgentAnswerView';
 import { MetadataEntryList } from './MetadataEntryList';
 import { useProjectStore } from '@/hooks/useProject';
 import { assetsApi, resultsApi, type AssetDataPreview, type AssetResult, type ResultOutputFile } from '@/services/api';
@@ -88,6 +89,7 @@ interface Rows {
 function AssetResultView({ projectId, assetKey }: { projectId: string; assetKey: string }) {
   const [result, setResult] = useState<AssetResult | null>(null);
   const [rows, setRows] = useState<Rows | null>(null);
+  const [value, setValue] = useState<unknown>(null);
   const [loading, setLoading] = useState(true);
   const [problem, setProblem] = useState<string | null>(null);
 
@@ -96,6 +98,7 @@ function AssetResultView({ projectId, assetKey }: { projectId: string; assetKey:
     (async () => {
       setLoading(true);
       setProblem(null);
+      setValue(null);
       let r: AssetResult | null = null;
       try {
         r = await resultsApi.asset(projectId, assetKey, SHOW_ROWS);
@@ -120,6 +123,8 @@ function AssetResultView({ projectId, assetKey }: { projectId: string; assetKey:
             from: 'Loaded by reading this step’s latest output (the same as Preview)',
             dtypes: p.dtypes,
           });
+        } else if (p.success && p.value != null) {
+          setValue(p.value);
         } else if (!r?.table) {
           setProblem(p.error || 'No rows came back for this step.');
         } else {
@@ -139,7 +144,7 @@ function AssetResultView({ projectId, assetKey }: { projectId: string; assetKey:
   // A step that makes no table and writes no file (sends a message, calls an API, returns nothing) has no rows to
   // show. If its last run worked, that's not a problem: say it ran, and show what it reported.
   const lastRun = result?.last_run ?? null;
-  const ranWithoutTable = !rows && files.length === 0 && lastRun?.status === 'success';
+  const ranWithoutTable = !rows && value == null && files.length === 0 && lastRun?.status === 'success';
   const reported = (lastRun?.metadata || []).filter((m) => !(m.type === 'other' && m.value == null));
   const friendly = problem && !ranWithoutTable ? friendlyError(problem) : null;
 
@@ -196,6 +201,8 @@ function AssetResultView({ projectId, assetKey }: { projectId: string; assetKey:
           </div>
         </div>
       )}
+
+      {!loading && value != null && <div className="rounded-md border border-gray-200"><ReturnedValue value={value} /></div>}
 
       {!loading && ranWithoutTable && lastRun && (
         <div className="p-3 rounded-md border border-emerald-200 bg-emerald-50 text-sm text-emerald-900 flex gap-2">

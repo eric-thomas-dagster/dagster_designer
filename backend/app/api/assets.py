@@ -1009,6 +1009,8 @@ class AssetDataResponse(BaseModel):
     column_count: int | None = None
     error: str | None = None
     sample_limit: int | None = None
+    # What the step returned when that isn't a table: a dictionary, a text, a number.
+    value: Any = None
     # Set only on a saved copy (saved=true): when these rows were read.
     saved_at: str | None = None
 
@@ -1385,14 +1387,15 @@ async def preview_asset_data(
                 )
                 col_count = output_data.get('column_count') or len(output_data.get('columns') or [])
                 bytes_est = rows * col_count * 30 if rows and col_count else None
-                record_event(
-                    project_dir,
-                    event_type="preview",
-                    asset_key=asset_key,
-                    rows=int(rows) if rows is not None else None,
-                    bytes_ingested=int(bytes_est) if bytes_est else None,
-                    status="success",
-                )
+                if output_data.get('value') is None:  # not a table: no rows to count
+                    record_event(
+                        project_dir,
+                        event_type="preview",
+                        asset_key=asset_key,
+                        rows=int(rows) if rows is not None else None,
+                        bytes_ingested=int(bytes_est) if bytes_est else None,
+                        status="success",
+                    )
             except Exception as _e:
                 print(f"[preview] Warning: could not record ingestion event: {_e}")
             # Also remember the observed schema (columns + dtypes) so the

@@ -681,6 +681,70 @@ def as_table(value, limit: int) -> dict:
             "shape": [total, len(columns)], "sample_limit": limit if len(rows) < total else None}
 
 
+def _is_table(value) -> bool:
+    return hasattr(value, "columns")
+
+
+def saved_value(key):
+    """What the last run saved, when that isn't a table: a site that was built, a list of files. Showing it saves doing
+    the step's work again just to look. None when there is nothing, or when it is a table (those are read fresh)."""
+    folder = os.environ.get("DESIGNER_SAVED_RESULTS")
+    at = Path(folder, *key.path) if folder else None
+    try:
+        if not at or not at.is_file() or at.stat().st_size > 25_000_000:
+            return None
+        with at.open("rb") as f:
+            value = pickle.load(f)
+    except Exception:  # noqa: BLE001 -- saved by an older version of the step: run it instead
+        return None
+    return None if _is_table(value) else value
+
+
+def _packed(value) -> bool:
+    """A file's contents or a picture in letters: nothing to read."""
+    return isinstance(value, bytes) or (isinstance(value, str) and len(value) > 200 and not any(c.isspace() for c in value[:200]) and "://" not in value[:20])
+
+
+def readable_value(value, depth: int = 0):
+    """`value` as JSON that is short enough to look at."""
+    if value is None or isinstance(value, (bool, int, float)):
+        return value if value == value and value not in (float("inf"), float("-inf")) else None
+    if _packed(value):
+        return f"({len(value):,} characters)" if isinstance(value, str) else f"({len(value):,} bytes)"
+    if isinstance(value, str):
+        most = 20_000 if depth == 0 else 2_000
+        return value if len(value) <= most else value[:most] + "…"
+    if _is_table(value) and hasattr(value, "__len__"):
+        return f"A table with {len(value):,} rows and {len(value.columns):,} columns"
+    if isinstance(value, dict):
+        if len(value) > 1 and all(_packed(v) for v in value.values()):
+            return f"{len(value):,} files or other packed items"
+        if depth > 4:
+            return f"{len(value):,} values"
+        some = {str(k): readable_value(v, depth + 1) for k, v in list(value.items())[:100]}
+        return {**some, "…": f"{len(value) - 100:,} more"} if len(value) > 100 else some
+    if isinstance(value, (list, tuple, set, frozenset)):
+        if depth > 4:
+            return f"{len(value):,} values"
+        some = [readable_value(v, depth + 1) for v in list(value)[:100]]
+        return [*some, f"… {len(value) - 100:,} more"] if len(value) > 100 else some
+    if hasattr(value, "model_dump"):
+        return readable_value(value.model_dump(), depth)
+    if hasattr(value, "item") and getattr(value, "ndim", None) == 0:  # a numpy number
+        return readable_value(value.item(), depth)
+    return readable_value(str(value), depth)
+
+
+def as_shown(value, limit: int) -> dict:
+    """A result that isn't a table: a list of records is rows, anything else is shown as it is."""
+    if isinstance(value, (list, tuple)) and value and all(isinstance(r, dict) for r in value):
+        rows = [{str(k): v if isinstance(v := readable_value(x, 1), (str, int, float, bool, type(None))) else json.dumps(v, ensure_ascii=False)
+                 for k, x in r.items()} for r in value[:limit]]
+        return {**as_table(rows, limit), "row_count": len(value), "shape": [len(value), len({c for r in rows for c in r})],
+                "sample_limit": limit if len(value) > limit else None}
+    return {"success": True, "value": readable_value(value)}
+
+
 def execute_asset_dependencies(defs, asset_key: str, executed_results: dict, visiting: set | None = None):
     """
     Recursively execute upstream dependencies of an asset AND the asset itself.
@@ -942,6 +1006,11 @@ def main():
 
         if is_ai_step(asset_def, found_asset) or has_saved_partitions(asset_def, found_asset):
             print(json.dumps(as_table(saved_result(found_asset), sample_limit), default=str))
+            sys.exit(0)
+
+        kept = saved_value(found_asset)
+        if kept is not None:
+            print(json.dumps(as_shown(kept, sample_limit), default=str))
             sys.exit(0)
 
         # If the target lives inside a multi-key AssetsDefinition (e.g. dbt
@@ -1316,10 +1385,7 @@ def main():
                         "sample_limit": sample_limit if len(data) < full_row_count else None,
                     }, default=str))
                 else:
-                    print(json.dumps({
-                        "success": False,
-                        "error": f"Asset returned {type(result).__name__}, expected DataFrame"
-                    }))
+                    print(json.dumps(as_shown(result, sample_limit), default=str))
             else:
                 # Asset function returned None. This is the normal case for
                 # in-warehouse transforms (SqlTransformerComponent's asset

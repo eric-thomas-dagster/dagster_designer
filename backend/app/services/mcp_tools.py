@@ -1136,6 +1136,8 @@ async def preview_data(project: str, asset: str, rows: int = 10, date: str | Non
         r = await preview_asset_data(target.id, asset, sample_limit=1000, partition=date)
         if not r.success:
             raise ToolError(f"'{asset}' can't be shown: {_tail(r.error) or 'it has no saved result yet. Run it first.'}")
+        if r.value is not None:
+            return {"asset": asset, **({"date": date} if date else {}), "returned": r.value}
         shown = (r.data or [])[: max(1, min(rows, 100))]
         most = max(300, 8000 // max(1, len(shown)))  # an agent's answer is one long text, and has to be read whole
         return {

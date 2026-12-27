@@ -14,7 +14,7 @@ import { useSimpleMode } from '@/hooks/useSimpleMode';
 import { useProjectStore } from '@/hooks/useProject';
 import { isAgentFlow } from '@/lib/agentFlow';
 import { drawsAGraph, pictureFrom } from '@/lib/graphPicture';
-import { AgentAnswerView } from './AgentAnswerView';
+import { AgentAnswerView, ReturnedValue } from './AgentAnswerView';
 import { GraphPictureView } from './GraphPictureView';
 import { isKnowledgeBase } from '@/lib/knowledgePreview';
 import { KnowledgeBaseView } from './KnowledgeBaseView';
@@ -440,6 +440,8 @@ function PreviewTable({
       </div>
     );
   }
+
+  if (data?.success && !data.columns && data.value != null) return <ReturnedValue value={data.value} />;
 
   if (!data || !data.success || !data.data || !data.columns) {
     return (

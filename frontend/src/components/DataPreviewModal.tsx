@@ -3,6 +3,7 @@ import React, { useState, useMemo } from 'react';
 import * as Dialog from '@radix-ui/react-dialog';
 import * as DropdownMenu from '@radix-ui/react-dropdown-menu';
 import { X, AlertCircle, Table as TableIcon, Wand2, Save, Filter, Columns3, Trash2, Eye, EyeOff, ChevronDown, ChevronRight, SortAsc, SortDesc, Sigma, Group, Calculator, ArrowDownUp, RotateCw, Play, Loader2, Plus, Package, BarChart3, Combine, PanelLeft, PanelLeftClose } from 'lucide-react';
+import { ReturnedValue } from './AgentAnswerView';
 import { ColumnProfilePanel } from './ColumnProfilePanel';
 import { assetsApi, projectsApi, partitionsApi, type AssetDataPreview } from '@/services/api';
 import { notify, confirmDialog } from './Notifications';
@@ -4288,6 +4289,8 @@ export function DataPreviewModal({
                   </div>
                 </div>
               )}
+
+              {displayData?.success && !displayData.columns && displayData.value != null && <ReturnedValue value={displayData.value} />}
 
               {mode === 'profile' && displayData && displayData.success && displayData.data && displayData.columns && (
                 <div className="space-y-3">
