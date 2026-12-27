@@ -166,22 +166,11 @@ def _try_duckdb_preview(asset_key: str, row_limit: int = 100):
     seen = set()
     candidates = [c for c in candidates if not (c in seen or seen.add(c))]
 
-    # Find .duckdb files near the project dir (dbt profiles.yml usually
-    # points at one via a relative path — safer to just search for the file
-    # directly). Search the real project dir first (derived from this
-    # interpreter's own path, not cwd -- see _project_dir_from_venv), then
-    # fall back to cwd for any invocation that doesn't set it this way.
-    cwd = _Path(os.getcwd())
-    project_dir = _project_dir_from_venv()
-    search_roots = ([project_dir] if project_dir else []) + [cwd, *cwd.parents[:3]]
+    # The database file is somewhere in the project. Only there: a folder above holds other projects, and their data.
     duckdb_paths = []
-    for root in search_roots:
-        for p in root.glob("**/*.duckdb"):
-            if any(part in {".venv", "node_modules", "__pycache__"} for part in p.parts):
-                continue
-            duckdb_paths.append(p)
-        if duckdb_paths:
-            break
+    for folder, inside, files in os.walk(_project_dir_from_venv() or os.getcwd()):
+        inside[:] = [d for d in inside if d not in {".venv", "venv", "node_modules", "__pycache__", ".git"}]
+        duckdb_paths += [_Path(folder, f) for f in files if f.endswith(".duckdb")]
     if not duckdb_paths:
         return None
 
@@ -630,7 +619,71 @@ def _add_declared_inputs(asset_def, executed_results, kwargs):
 
 
 class NeedsRun(Exception):
-    """An AI step nobody has run yet: its answer costs money and time, so a preview never asks for one."""
+    """A step that only runs when someone says so, and hasn't yet: it asks an AI model, or sends or saves something."""
+
+
+def modes() -> dict:
+    """What the backend says each asset may do here: here, read, code or hold (see app/services/preview_safety.py)."""
+    try:
+        return json.loads(os.environ.get("DESIGNER_PREVIEW_MODES") or "{}")
+    except ValueError:
+        return {}
+
+
+def _mode(key) -> str:
+    return modes().get(key.to_user_string(), "code")
+
+
+_guard = None
+
+
+def start_guard(defs, key) -> None:
+    """The user's own code could send or save anything, so it runs with the network, other programs and file writing
+    blocked. That can't be lifted again for a step before it that has to read from somewhere, so with one of those in the
+    chain the user's own code isn't run at all."""
+    global _guard
+    if "DESIGNER_PREVIEW_MODES" not in os.environ:
+        return
+    owner = {k: a for a in (getattr(defs, "assets", None) or []) for k in (getattr(a, "keys", None) or [])}
+    chain, todo = set(), [key]
+    while todo:
+        k = todo.pop()
+        if k not in chain and k in owner:
+            chain.add(k)
+            if _mode(k) != "hold" and not is_ai_step(owner[k], k):  # those show what they saved
+                todo += list(getattr(owner[k], "dependency_keys", None) or [])
+    said = {k: _mode(k) for k in chain}
+    if "code" not in said.values():
+        return
+    if "read" in said.values():
+        os.environ["DESIGNER_PREVIEW_MODES"] = json.dumps({**modes(), **{k.to_user_string(): "hold" for k, m in said.items() if m == "code"}})
+        return
+    import atexit
+    import shutil
+    import tempfile
+    from scripts.test_run import Guard
+    scratch = tempfile.mkdtemp(prefix="designer_preview_")
+    atexit.register(shutil.rmtree, scratch, ignore_errors=True)
+    tempfile.tempdir = scratch
+    sys.dont_write_bytecode = True
+    _guard = Guard(Path(scratch))
+    _guard.start([])
+
+
+def call_step(key, func, context, kwargs):
+    """Run a step to look at its rows. One that the guard stopped shows its last run instead."""
+    import inspect
+    from scripts.test_run import BLOCKED
+    params = list(inspect.signature(func).parameters.values())
+    # Dagster only hands over the context to a step that asks for it, by name or type, as its first argument.
+    first = params[0] if params else None
+    asks = first is not None and (first.name not in kwargs or first.name.strip("_") == "context") and first.kind is not inspect.Parameter.VAR_KEYWORD
+    try:
+        return func(context, **kwargs) if asks else func(**kwargs)
+    except Exception as e:
+        if _guard and BLOCKED in f"{e} {e.__cause__} {e.__context__}":
+            return saved_result(key)
+        raise
 
 
 def is_ai_step(asset_def, key) -> bool:
@@ -638,7 +691,7 @@ def is_ai_step(asset_def, key) -> bool:
     return any(f"dagster/kind/{kind}" in tags for kind in ("llm", "agent", "ai"))
 
 
-def saved_result(key):
+def saved_result(key, ai: bool = False):
     """What the step's last run saved in the project's own storage."""
     folder = os.environ.get("DESIGNER_SAVED_RESULTS")
     at = Path(folder, *key.path) if folder else None
@@ -650,6 +703,8 @@ def saved_result(key):
     if at and at.is_dir():  # one file per partition: the newest
         at = max((f for f in at.rglob("*") if f.is_file()), key=lambda f: f.stat().st_mtime, default=None)
     if not at or not at.is_file():
+        if os.environ.get("DESIGNER_PREVIEW_MODES") and not ai:
+            raise NeedsRun(f"Run {key.to_user_string()} to see what it makes. It works with something outside this project or saves something, so it only runs when you say so.")
         raise NeedsRun(f"Run {key.to_user_string()} to see its answer. It asks an AI model, so it only runs when you say so.")
     with at.open("rb") as f:
         return pickle.load(f)
@@ -785,7 +840,7 @@ def execute_asset_dependencies(defs, asset_key: str, executed_results: dict, vis
 
     this_key = next(k for k in target_asset_def.keys if asset_key in (k.to_user_string(), k.to_user_string().replace('/', '_')))
     if is_ai_step(target_asset_def, this_key) or has_saved_partitions(target_asset_def, this_key):
-        executed_results[asset_key] = saved_result(this_key)
+        executed_results[asset_key] = saved_result(this_key, ai=is_ai_step(target_asset_def, this_key))
         visiting.discard(asset_key)
         return executed_results
 
@@ -797,6 +852,10 @@ def execute_asset_dependencies(defs, asset_key: str, executed_results: dict, vis
     keys_in_group = list(getattr(target_asset_def, 'keys', []) or [])
     if len(keys_in_group) > 1:
         executed_results[asset_key] = _MULTIKEY_SENTINEL
+        visiting.discard(asset_key)
+        return executed_results
+    if _mode(this_key) == "hold":
+        executed_results[asset_key] = saved_result(this_key)
         visiting.discard(asset_key)
         return executed_results
 
@@ -867,8 +926,10 @@ def execute_asset_dependencies(defs, asset_key: str, executed_results: dict, vis
                     unassigned_params.remove(param_name)
                     unassigned_results.pop(exec_key)
 
-            result = func(context, **kwargs)
+            result = call_step(this_key, func, context, kwargs)
             executed_results[asset_key] = result
+        except NeedsRun:
+            raise
         except Exception as e:
             print(f"Warning: Failed to execute asset {asset_key}: {e}", file=sys.stderr)
 
@@ -1005,7 +1066,7 @@ def main():
             sys.exit(1)
 
         if is_ai_step(asset_def, found_asset) or has_saved_partitions(asset_def, found_asset):
-            print(json.dumps(as_table(saved_result(found_asset), sample_limit), default=str))
+            print(json.dumps(as_table(saved_result(found_asset, ai=is_ai_step(asset_def, found_asset)), sample_limit), default=str))
             sys.exit(0)
 
         kept = saved_value(found_asset)
@@ -1096,6 +1157,25 @@ def main():
                 ),
             }))
             sys.exit(0)
+
+        start_guard(defs, found_asset)
+        if _mode(found_asset) == "hold":
+            try:
+                value, rows, dtypes = polars_result_for_preview(saved_result(found_asset), sample_limit)
+            except NeedsRun:
+                value = None
+            if value is not None:
+                shown = as_table(value, sample_limit) if _is_table(value) else as_shown(value, sample_limit)
+                print(json.dumps({**shown, **({"dtypes": dtypes, "row_count": rows, "shape": [rows, len(shown["columns"])]} if dtypes else {}),
+                                  "from_last_run": True}, default=str))
+                sys.exit(0)
+            # It returned nothing itself: the table it filled may be in a database file here, which is only read.
+            kept = _try_sql_transformer_output_preview(project_module, asset_key, sample_limit) or _try_duckdb_preview(asset_key, sample_limit)
+            if kept is not None:
+                print(json.dumps({**kept, "from_last_run": True}, default=str))
+                sys.exit(0)
+            saved_result(found_asset)  # says to run it
+            raise NeedsRun(f"{asset_key} doesn't return anything to show. It only runs when you say so.")
 
         # Assets that declare required_resource_keys (e.g. a `sinks` config
         # writing to a Dagster Resource) can't run under this script's mock
@@ -1245,7 +1325,11 @@ def main():
 
             # Execute the asset
             try:
-                result = func(context, **kwargs)
+                # It ran along with the steps before it, unless that failed: then this says why.
+                done = found_asset.to_user_string()
+                result = executed_results[done] if done in executed_results else call_step(found_asset, func, context, kwargs)
+            except NeedsRun:
+                raise
             except Exception as e:
                 # This mock context never has a partition key set (see
                 # create_mock_context -- has_partition_key = False,

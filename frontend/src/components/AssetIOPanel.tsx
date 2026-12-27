@@ -315,6 +315,7 @@ function PreviewTable({
     if (!msg) return false;
     return (
       /run to here/i.test(msg) ||
+      /only runs when you say so/i.test(msg) ||
       /not materialized/i.test(msg) ||
       /couldn.?t find materialized/i.test(msg) ||
       /does not exist/i.test(msg)
@@ -411,7 +412,7 @@ function PreviewTable({
   }
 
   if (view === 'picture' || isNotMaterialized || (data && !data.success && data.error)) {
-    if (view === 'picture' || (isNotMaterialized && files.length === 0)) {
+    if (view === 'picture' || (isNotMaterialized && files.length === 0 && !(/only runs when you say so/i.test(data?.error ?? '') && result?.last_run?.status === 'success'))) {
       return (
         runPrompt
       );
@@ -472,6 +473,7 @@ function PreviewTable({
         <span>{data.row_count?.toLocaleString() ?? '?'} rows</span>
         <span>·</span>
         <span>{data.column_count} columns</span>
+        {data.from_last_run && <span title="This step sends or saves something, so looking at it never runs it.">· from its last run</span>}
         {isFetching && (
           <span className="inline-flex items-center gap-1 text-gray-400">
             <Loader2 className="h-3 w-3 animate-spin" /> Checking for newer data…
