@@ -66,3 +66,26 @@ def test_answers_become_rows():
     assert (many["data"], many["columns"], many["row_count"], many["sample_limit"]) == ([{"a": 1}], ["a", "b"], 2, 1)
     pd = pytest.importorskip("pandas")
     assert pa.as_table(pd.DataFrame({"x": [1, 2]}), 9)["data"] == [{"x": 1}, {"x": 2}]
+
+
+def test_a_result_that_is_not_a_table_is_shown_from_the_last_run(tmp_path, monkeypatch):
+    """A built site is a dictionary: what it says is shown, the files packed inside aren't."""
+    monkeypatch.setenv("DESIGNER_SAVED_RESULTS", str(tmp_path))
+    site = Key("site")
+    assert pa.saved_value(site) is None
+    (tmp_path / "site").write_bytes(pickle.dumps({"pages": 3, "files": ["index.html"], "snapshot": {"a": "x" * 500, "b": "y" * 500}, "one": b"abc"}))
+    assert pa.as_shown(pa.saved_value(site), 5) == {
+        "success": True, "value": {"pages": 3, "files": ["index.html"], "snapshot": "2 files or other packed items", "one": "(3 bytes)"}}
+    (tmp_path / "site").write_bytes(b"not a pickle")
+    assert pa.saved_value(site) is None
+    pd = pytest.importorskip("pandas")
+    (tmp_path / "site").write_bytes(pickle.dumps(pd.DataFrame({"x": [1]})))
+    assert pa.saved_value(site) is None  # a table is read fresh
+
+
+def test_other_results_are_shown_as_they_are():
+    rows = pa.as_shown([{"a": 1, "b": {"c": [1, 2]}}, {"a": 2}, {"a": 3}], 2)
+    assert (rows["data"], rows["row_count"], rows["sample_limit"]) == ([{"a": 1, "b": '{"c": [1, 2]}'}, {"a": 2}], 3, 2)
+    assert pa.as_shown("Done", 5)["value"] == "Done" and pa.as_shown(float("nan"), 5)["value"] is None
+    assert pa.readable_value(list(range(150)))[-1] == "… 50 more"
+    assert pa.readable_value({"when": Path("x")}) == {"when": "x"}

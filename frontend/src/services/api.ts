@@ -2888,6 +2888,8 @@ export interface AssetDataPreview {
   column_count: number | null;
   error: string | null;
   sample_limit: number | null;
+  /** What the step returned when that isn't a table: a dictionary, a text, a number. */
+  value?: unknown;
   /** Only on a saved copy (see previewSaved): when these rows were read. */
   saved_at?: string | null;
 }
