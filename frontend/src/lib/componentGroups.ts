@@ -1,3 +1,5 @@
+import { single, termsOf, type Term } from './searchWords';
+
 /** What a component is for, in the words of someone who doesn't know Dagster's. */
 export interface Pickable { id?: string; name: string; summary?: string | null; description?: string | null; category?: string; tags?: string[]; own?: boolean; produces?: string[] | null }
 
@@ -112,7 +114,6 @@ export function commonFirst<T extends Pickable>(all: T[]): T[] {
   return all.map((c) => ({ c, at: place(c) })).sort((a, b) => a.at - b.at).map((x) => x.c);
 }
 
-const FILLER = new Set(['a', 'an', 'the', 'to', 'of', 'my', 'for', 'and', 'or', 'with', 'in', 'on', 'into', 'from']);
 const split = (text: string) => text.split(/[^\p{L}\p{N}]+/u).filter(Boolean);
 /** "BigQuery" can be found as "bigquery" and as "big query". */
 const wordsOf = (text?: string | null) => [...new Set([...split((text ?? '').toLowerCase()), ...split((text ?? '').replace(/(\p{Ll})(\p{Lu})/gu, '$1 $2').toLowerCase())])];
@@ -131,27 +132,29 @@ function lookIn(c: Pickable): Words {
 
 /** A word matches the words that start with it: "sheet" finds "Sheets", but "io" isn't in "action". An "s" at the end doesn't matter.
  *  One or two letters start too many words, so those have to be the whole word. */
-const has = (words: string[], w: string) => {
-  const start = w.length > 4 && /[^s]s$/.test(w) ? w.slice(0, -1) : w;
-  return words.some((x) => (w.length < 3 ? x === w : x.startsWith(start)));
-};
+const has = (words: string[], w: string) => words.some((x) => (w.length < 3 ? x === w : x.startsWith(w.length > 4 ? single(w) : w)));
 
 /** What matches a search, best first. What only mentions the words in its long description is left out,
  *  unless nothing is closer: many descriptions mention an IO manager, or CSV, somewhere. `wide` puts those at the end. */
 export function findComponents<T extends Pickable>(all: T[], query: string, wide = false): T[] {
-  const typed = split(query.toLowerCase());
-  const words = typed.filter((w) => !FILLER.has(w)).length ? typed.filter((w) => !FILLER.has(w)) : typed;
-  if (!words.length) return query.trim() ? [] : commonFirst(all);
+  const terms = termsOf(split(query.toLowerCase()));
+  if (!terms.length) return query.trim() ? [] : commonFirst(all);
   const inName = (l: Words, w: string) => has(l.name, w) || (w.length < 3 && l.name.some((x) => x.startsWith(w)));
-  const close = (l: Words, w: string) => inName(l, w) || has(l.id, w) || has(l.near, w);
-  let hits = all.filter((c) => words.every((w) => close(lookIn(c), w)));
+  const other = (l: Words, t: Term) => [...l.name, ...l.id].some((x) => t.also.includes(x) || t.also.includes(single(x)));
+  const close = (l: Words, t: Term) => t.words.every((w) => inName(l, w) || has(l.id, w) || has(l.near, w)) || other(l, t);
+  const mentions = (l: Words, t: Term) => close(l, t) || t.words.every((w) => has(l.near, w) || has(l.rest, w) || inName(l, w));
+  const closeTo = (some: Term[]) => (some.length ? all.filter((c) => some.every((t) => close(lookIn(c), t))) : []);
+  let hits = closeTo(terms);
+  // "predict sales" -> "predict"
+  if (!hits.length) hits = closeTo(terms.filter((t) => !t.thing));
   const near = new Set(hits);
-  if (wide || !hits.length) hits = all.filter((c) => near.has(c) || words.every((w) => close(lookIn(c), w) || has(lookIn(c).rest, w)));
+  if (wide || !hits.length) hits = all.filter((c) => near.has(c) || terms.every((t) => mentions(lookIn(c), t)));
   // The middle of a word, e.g. "flake".
-  if (!hits.length) hits = all.filter((c) => words.every((w) => w.length > 2 && `${c.name} ${c.id ?? ''}`.toLowerCase().includes(w)));
+  if (!hits.length) hits = all.filter((c) => terms.every((t) => t.words.every((w) => w.length > 2 && `${c.name} ${c.id ?? ''}`.toLowerCase().includes(w))));
+  const word = (l: Words, w: string) => (l.name[0] === w ? 5 : l.name.includes(w) ? 4 : inName(l, w) ? 3 : has(l.id, w) ? 1 : 0);
   const score = (c: T) => {
     const l = lookIn(c);
-    return words.reduce((s, w) => s + (l.name[0] === w ? 5 : l.name.includes(w) ? 4 : inName(l, w) ? 3 : has(l.id, w) ? 1 : 0), PLACE.has(c.id ?? '') ? 1 : 0);
+    return terms.reduce((s, t) => s + Math.max(t.words.reduce((n, w) => n + word(l, w), 0), other(l, t) ? 2 : 0), PLACE.has(c.id ?? '') ? 1 : 0);
   };
   return hits.map((c) => ({ c, score: score(c) })).sort((a, b) => Number(near.has(b.c)) - Number(near.has(a.c)) || b.score - a.score || a.c.name.length - b.c.name.length).map((s) => s.c);
 }
