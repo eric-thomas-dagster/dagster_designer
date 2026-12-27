@@ -23,8 +23,9 @@ describe('the add screen', () => {
   it('groups by what it is for, the team’s own first', () => {
     expect(groupsOf([slack, csv, mine, { name: 'x', category: 'odd' }]).map((g) => g.title)).toEqual(['Made by your team', 'Bring in data', 'Send data out', 'More']);
   });
-  it('puts a match in the name before one in the description', () => {
-    expect(findComponents([csv, slack], 'slack').map((c) => c.name)).toEqual(['Slack Message', 'CSV File']);
+  it('puts a match in the name over one in the description', () => {
+    expect(findComponents([csv, slack], 'slack').map((c) => c.name)).toEqual(['Slack Message']);
+    expect(findComponents([csv], 'slack').map((c) => c.name)).toEqual(['CSV File']);
     expect(findComponents([csv, slack], 'slack channel').map((c) => c.name)).toEqual(['Slack Message']);
     expect(findComponents([csv, slack], 'nothing')).toEqual([]);
   });
@@ -50,4 +51,21 @@ it('keeps what is not a step off the map, on the page where it is set up', async
   expect([shelf({ name: 'x', category: 'ai', produces: ['resource'] }), shelf({ name: 'x', category: 'io_manager' }), shelf({ name: 'x', category: 'infrastructure', produces: ['job'] })]).toEqual(['resource', 'io_manager', 'jobs']);
   expect(findComponents([{ id: 'hubspot_object_upsert', name: 'Update HubSpot Records' }], 'hubspot upsert')).toHaveLength(1);
   expect(['Salesforce Data', 'Salesforce Ingestion', 'Load New SFTP Files', 'Gong Calls'].map(sourceWord)).toEqual(['Salesforce', 'Salesforce', 'SFTP', 'Gong Calls']);
+});
+
+it('matches words, not letters in the middle of them', () => {
+  const find = (q: string) => findComponents([
+    { id: 'snowflake_io_manager', name: 'Save Results in Snowflake' },
+    { id: 'transform_table', name: 'Transform Table', summary: 'Any action on a table.', description: 'The IO manager saves the result.' },
+    { id: 'openai_llm', name: 'OpenAI Model', tags: ['ai'] },
+    { id: 'email_send', name: 'Send Email', summary: 'Send an email.' },
+  ], q).map((c) => c.id);
+  expect(find('io manager')).toEqual(['snowflake_io_manager']);
+  expect(find('ai')).toEqual(['openai_llm']);
+  expect(findComponents([csv, slack], 'slack', true).map((c) => c.name)).toEqual(['Slack Message', 'CSV File']);
+  expect([find('open ai'), find('openai'), find('op')]).toEqual([['openai_llm'], ['openai_llm'], ['openai_llm']]);
+  expect(find('send an email')).toEqual(['email_send']);
+  expect(find('emails')).toEqual(['email_send']);
+  expect(find('flake')).toEqual(['snowflake_io_manager']);
+  expect([find('zzz'), find('???')]).toEqual([[], []]);
 });

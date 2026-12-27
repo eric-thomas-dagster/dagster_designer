@@ -1,4 +1,4 @@
-import { cardText, searchText } from '@/lib/componentGroups';
+import { cardText, findComponents } from '@/lib/componentGroups';
 import { useMemo, useState } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import * as Dialog from '@radix-ui/react-dialog';
@@ -68,13 +68,8 @@ export function CommunityTransformPicker({
   const filtered = useMemo<ManifestComponent[]>(() => {
     if (!manifest?.components) return [];
     const q = query.toLowerCase().trim();
-    return manifest.components
-      .filter((c) => c.category === 'transformation')
-      .filter((c) => {
-        if (!q) return true;
-        const hay = `${c.name.toLowerCase()} ${searchText(c)}`;
-        return hay.includes(q);
-      });
+    const transforms = manifest.components.filter((c) => c.category === 'transformation');
+    return q ? findComponents(transforms, q) : transforms;
   }, [manifest, query]);
 
   const installMutation = useMutation({
