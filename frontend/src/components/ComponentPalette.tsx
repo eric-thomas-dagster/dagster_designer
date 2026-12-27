@@ -11,7 +11,7 @@ import { notify } from './Notifications';
 import { API_BASE } from '@/services/api';
 import { useSimpleMode } from '@/hooks/useSimpleMode';
 import { requestAddData } from './WelcomeScreen';
-import { commonFirst, findComponents, groupOf, groupsOf, isCommon, cardText, plainName } from '@/lib/componentGroups';
+import { commonFirst, findComponents, groupOf, groupsOf, isCommon, cardText, plainName, setUpOn } from '@/lib/componentGroups';
 import { CardIcon, GroupIcon, type PickableCard } from './ComponentCards';
 import { installViaCli } from '../lib/installViaCli';
 import { useLibraryVersion } from '../lib/libraryVersion';
@@ -37,6 +37,7 @@ interface ManifestComponent {
   summary?: string;
   tags?: string[];
   icon?: string;
+  produces?: string[] | null;
 }
 
 export function ComponentPalette({ onComponentClick, dropped = false }: ComponentPaletteProps) {
@@ -177,22 +178,30 @@ export function ComponentPalette({ onComponentClick, dropped = false }: Componen
     !NON_ASSET_CATEGORIES.has((category || '').toLowerCase());
 
   // One list, whether it is built in, already in the project, or still to be fetched from the library.
-  const everything = useMemo<Entry[]>(() => {
+  const listing = useMemo<Entry[]>(() => {
     const installed = installedComponents?.components ?? [];
     const have = new Set((installedComponents?.components ?? []).map((c) => c.id));
-    const summaries = new Map((manifest?.components ?? []).map((c) => [c.id, c.summary]));
+    const known = new Map((manifest?.components ?? []).map((c) => [c.id, c]));
     const list: Entry[] = [
       ...(projectCustomComponents?.components ?? []).map((c) => ({ id: c.type, name: plainName(c.name), description: c.description, category: c.category, icon: c.icon, own: true, type: c.type })),
       ...(data?.components ?? []).filter((c) => isAssetProducing(c.category)).map((c) => ({ id: c.type, name: c.name, description: c.description, category: c.category, type: c.type })),
-      ...installed.map((c) => ({ ...c, summary: summaries.get(c.id), type: c.component_type })),
+      ...installed.map((c) => ({ ...c, name: known.get(c.id)?.name ?? c.name, summary: known.get(c.id)?.summary, produces: known.get(c.id)?.produces, type: c.component_type })),
       ...(manifest?.components ?? []).filter((c) => !have.has(c.id)),
     ];
     // What only points at data somewhere else isn't on the "Bring in data" screen.
     return list.map((c) => (c.category === 'external' ? { ...c, category: 'other' } : c));
     // eslint-disable-next-line react-hooks/exhaustive-deps -- isAssetProducing only reads a constant list
   }, [projectCustomComponents, data, installedComponents, manifest]);
+  const everything = useMemo(() => listing.filter((c) => setUpOn(c) === 'map'), [listing]);
   const searching = searchQuery.trim().length > 0;
-  const found = useMemo(() => (searching ? findComponents(everything, searchQuery) : []), [everything, searchQuery, searching]);
+  const matches = useMemo(() => (searching ? findComponents(listing, searchQuery) : []), [listing, searchQuery, searching]);
+  const found = useMemo(() => matches.filter((c) => setUpOn(c) === 'map'), [matches]);
+  // Connections and triggers aren't steps, so a search says where they are instead of offering them for the map.
+  // Where results are saved, and tools for agents, are only on Connections in the advanced view. Library always has them.
+  const { simple, advanced } = useSimpleMode();
+  const placeOf = (c: Entry) => (setUpOn(c) === 'connections' && !advanced && c.category !== 'resource' ? 'library' : setUpOn(c));
+  const elsewhere = dropped ? [] : ([['Connections', 'connections', 'resources'], ['Schedules & triggers', 'triggers', 'primitives'], ['Library', 'library', 'library']] as const)
+    .map(([title, place, tab]) => ({ title, tab, count: matches.filter((c) => placeOf(c) === place).length })).filter((e) => e.count > 0);
   // A few of each kind, so it shows what is possible.
   const common = useMemo(() => {
     const top = commonFirst(everything).filter(isCommon);
@@ -203,7 +212,6 @@ export function ComponentPalette({ onComponentClick, dropped = false }: Componen
   // The common ones first, on their own. A kind with none shows everything.
   const few = inGroup.filter(isCommon);
   const listed = all || !few.length ? inGroup : few;
-  const { simple } = useSimpleMode();
 
   const pick = (entry: Entry) => (entry.id === 'agentic_pipeline' ? setShowAgentBuilder(true) : entry.type ? onComponentClick(entry.type) : installMutation.mutate(entry.id));
   const card = (entry: Entry) => (
@@ -255,6 +263,12 @@ export function ComponentPalette({ onComponentClick, dropped = false }: Componen
         {(isLoading || isLoadingManifest) && <p className="flex items-center gap-1.5 text-xs text-gray-500"><Loader2 className="h-3.5 w-3.5 animate-spin" /> Getting the list…</p>}
         {searching ? (
           <div className="space-y-1.5">
+            {elsewhere.length > 0 && (
+              <p className="flex flex-wrap items-center gap-x-1.5 px-1 pb-1 text-xs text-gray-500">
+                Also
+                {elsewhere.map((e, i) => <span key={e.tab}>{i > 0 && 'and '}<button type="button" onClick={() => window.dispatchEvent(new CustomEvent('designer:open-tab', { detail: e.tab }))} className="text-violet-700 hover:underline">{e.count.toLocaleString()} in {e.title}</button></span>)}
+              </p>
+            )}
             {found.slice(0, shown).map(card)}
             {more(found)}
             {!found.length && !isLoadingManifest && <p className="py-4 text-center text-sm text-gray-500">Nothing matches “{searchQuery}”.</p>}

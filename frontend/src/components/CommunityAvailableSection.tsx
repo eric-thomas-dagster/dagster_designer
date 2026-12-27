@@ -1,4 +1,4 @@
-import { cardText } from '@/lib/componentGroups';
+import { cardText, searchText, shelf } from '@/lib/componentGroups';
 import { useMemo, useState } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { Cloud, Download, Loader2 } from 'lucide-react';
@@ -16,6 +16,7 @@ interface ManifestComponent {
   category: string;
   description?: string;
   summary?: string;
+  produces?: string[] | null;
   tags?: string[];
   icon?: string;
 }
@@ -121,10 +122,10 @@ export function CommunityAvailableSection({
   const filtered = useMemo<ManifestComponent[]>(() => {
     if (!manifest?.components) return [];
     const matches = manifest.components.filter((c) => {
-      if (!catSet.has((c.category || '').toLowerCase())) return false;
+      if (!catSet.has(shelf(c).toLowerCase())) return false;
       if (installedIds.has(c.id)) return false;
       if (!q) return true;
-      const hay = `${c.name} ${c.summary ?? ''} ${c.description || ''} ${(c.tags || []).join(' ')}`.toLowerCase();
+      const hay = `${c.name.toLowerCase()} ${searchText(c)}`;
       return hay.includes(q);
     });
     return limit ? matches.slice(0, limit) : matches;

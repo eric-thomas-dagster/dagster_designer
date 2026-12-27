@@ -12,6 +12,7 @@ describe('connection picker', () => {
   it('leaves out the word resource', () => {
     expect(connectionName('Slack Resource')).toBe('Slack');
     expect(connectionName('Resource')).toBe('Resource');
+    expect([connectionName('Slack Connection'), connectionName('Redshift Data API Connection'), connectTitle('Slack Connection')]).toEqual(['Slack', 'Redshift Data', 'Connect Slack']);
   });
   it('offers popular ones before a search', () => {
     expect(pickConnectionTypes(all, '').map((c) => c.id)).toEqual(['slack_resource', 'postgres_resource']);

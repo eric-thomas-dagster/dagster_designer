@@ -1,4 +1,4 @@
-import { cardText } from '@/lib/componentGroups';
+import { cardText, searchText } from '@/lib/componentGroups';
 import { useEffect, useMemo, useRef, useState } from 'react';
 import * as Dialog from '@radix-ui/react-dialog';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
@@ -329,7 +329,7 @@ export function AddDataDialog({ open, onOpenChange, onSourcePicked, onCloudSourc
     return focusMatches(dataComponents.filter((c) =>
       c.id.toLowerCase().includes(q) ||
       c.name.toLowerCase().includes(q) ||
-      `${c.summary ?? ''} ${c.description || ''}`.toLowerCase().includes(q) ||
+      searchText(c).includes(q) ||
       (c.tags || []).some((t) => t.toLowerCase().includes(q))
     ), q);
   }, [dataComponents, q]);

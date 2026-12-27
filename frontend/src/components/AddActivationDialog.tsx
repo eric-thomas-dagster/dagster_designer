@@ -1,4 +1,4 @@
-import { cardText } from '@/lib/componentGroups';
+import { cardText, searchText } from '@/lib/componentGroups';
 import { useMemo, useState } from 'react';
 import * as Dialog from '@radix-ui/react-dialog';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
@@ -106,7 +106,7 @@ export function AddActivationDialog({ open, onOpenChange, onTargetPicked }: AddA
     return targetComponents.filter((c) =>
       c.id.toLowerCase().includes(q) ||
       c.name.toLowerCase().includes(q) ||
-      `${c.summary ?? ''} ${c.description || ''}`.toLowerCase().includes(q) ||
+      searchText(c).includes(q) ||
       (c.tags || []).some((t) => t.toLowerCase().includes(q))
     );
   }, [targetComponents, q]);

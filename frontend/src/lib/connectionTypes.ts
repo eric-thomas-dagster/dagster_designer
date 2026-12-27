@@ -17,10 +17,10 @@ const POPULAR = [
 /** The login for any service without a type of its own: always the last answer to a search. */
 const ANY_SERVICE = 'service_login_resource';
 
-/** "Slack Resource" -> "Slack": every one of them is a connection here, so the word says nothing. */
+/** "Slack Connection" (or "Slack Resource", its older name) -> "Slack": every one of them is a connection here, so the word says nothing. */
 export function connectionName(name: string): string {
   if (name === 'Service Login') return 'Another service';
-  return name.replace(/\s*(API\s+)?Resource(\s+Component)?$/i, '').trim() || name;
+  return name.replace(/\s*(API\s+)?(Resource|Connection)(\s+Component)?$/i, '').trim() || name;
 }
 
 /** The general login once per service it can be for, so that searching "PayPal" finds PayPal. */

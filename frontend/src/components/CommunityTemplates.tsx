@@ -1,4 +1,4 @@
-import { cardText } from '@/lib/componentGroups';
+import { cardText, searchText } from '@/lib/componentGroups';
 import { useState, useMemo, useRef, useEffect } from 'react';
 import { OfflineCatalogNotice } from './OfflineCatalogNotice';
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
@@ -219,7 +219,7 @@ export function CommunityTemplates({ onComponentInstalled }: CommunityTemplatesP
     if (!q) return () => true;
     return (c: ComponentTemplate) =>
       c.name.toLowerCase().includes(q) ||
-      `${c.summary ?? ''} ${c.description}`.toLowerCase().includes(q) ||
+      searchText(c).includes(q) ||
       c.tags.some((t) => t.toLowerCase().includes(q));
   }, [manifest, searchQuery]);
 
