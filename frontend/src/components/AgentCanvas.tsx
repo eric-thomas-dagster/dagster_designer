@@ -86,7 +86,7 @@ const replyData = (attributes: Settings) => ({ inThread: fromSlack(attributes), 
 /** Around a drawing that's only looked at. More than a scroll bar is wide. */
 const MARGIN = 24;
 
-/** The same drawing, only to look at, with only the lines to follow; pointing at a step, or picking it, shows all of its own. */
+/** The same drawing, only to look at, with only the lines to follow; pointing at a step, or picking it, lights up its own. */
 export function AgentDrawing({ attributes: saved, picked, onPick, tried }: { attributes: Settings; picked?: string | null; onPick?: (id: string) => void; /** How each step did, marked on its box. */ tried?: AgentTry['steps'] }) {
   const components = useProjectStore((s) => s.currentProject?.components);
   const frame = useRef<HTMLDivElement>(null);
@@ -102,7 +102,7 @@ export function AgentDrawing({ attributes: saved, picked, onPick, tried }: { att
     measure();
     return () => see.disconnect();
   }, []);
-  const { nodes, edges, extra, width, height } = useMemo(() => {
+  const { nodes, edges, width, height } = useMemo(() => {
     const attributes = openSlack(components ?? [], saved);
     const steps = stepsOf(attributes);
     const posted: string | undefined = attributes.slack_reply?.step;
@@ -116,14 +116,13 @@ export function AgentDrawing({ attributes: saved, picked, onPick, tried }: { att
       return { id, position, type: step ? 'step' : id === REPLY ? 'goesOut' : 'goesIn', width: W, height: heightOf(step, true),
         data: step ? { ...plain, step, used: all.filter((l) => l.from === id).map((l) => outletOf(steps, l)), tools: tools.get(id) ?? [], advice: null, saved: null, tried: tried?.[id]?.state } : { ...plain, ...(id === REPLY ? replyData(attributes) : inputData(attributes, '')) } };
     });
-    const edges: Edge[] = all.map((l) => ({ id: l.id, source: l.from, target: l.to, sourceHandle: outletOf(steps, l), type: 'line' }));
-    const extra = new Set(all.filter((l) => !main.includes(l)).map((l) => l.id));
+    const edges: Edge[] = main.map((l) => ({ id: l.id, source: l.from, target: l.to, sourceHandle: outletOf(steps, l), type: 'line' }));
     const below = (id: string) => (tools.get(id)?.length ? DROP + TAG : 0);
-    return { nodes, edges, extra, width: Math.max(...nodes.map((n) => n.position.x)) + W - Math.min(...nodes.map((n) => n.position.x)),
+    return { nodes, edges, width: Math.max(...nodes.map((n) => n.position.x)) + W - Math.min(...nodes.map((n) => n.position.x)),
       height: Math.max(...nodes.map((n) => n.position.y + n.height! + below(n.id))) - Math.min(...nodes.map((n) => n.position.y)) };
   }, [saved, components, tried]);
   const own = (e: Edge) => [at, picked].some((id) => id && (e.source === id || e.target === id));
-  const shown = edges.filter((e) => !extra.has(e.id) || own(e)).map((e) => ({ ...e, selected: own(e), zIndex: own(e) ? 1 : 0 }));
+  const shown = edges.map((e) => ({ ...e, selected: own(e), zIndex: own(e) ? 1 : 0 }));
   const boxes = useMemo(() => (picked ? nodes.map((n) => (n.id === picked ? { ...n, data: { ...n.data, picked: true } } : n)) : nodes), [nodes, picked]);
   const zoom = Math.max(0.45, Math.min(1, (room - 2 * MARGIN) / width));
   return (
@@ -138,7 +137,6 @@ export function AgentDrawing({ attributes: saved, picked, onPick, tried }: { att
         </ReactFlowProvider>
       )}
     </div>
-    {extra.size > 0 && <p className="mt-2 text-[11px] text-gray-500">These are the main lines. Point at a step to see everything it reads and where its answer goes{onPick ? ', or click it to see what it said' : ''}.</p>}
     </div>
   );
 }
@@ -219,9 +217,8 @@ function Canvas({ attributes, onChange, onClose, action, trying }: { trying: Try
   const posted: string | undefined = attributes.slack_reply ? attributes.slack_reply.step : undefined;
   const boxes = [INPUT, ...steps.map((s) => s.id), ...(posted !== undefined ? [REPLY] : [])];
   const lines = linesIn(steps, posted);
+  // Without the ones that only skip ahead to where others lead anyway: what a step reads in all is in its settings.
   const main = mainLines(lines);
-  // The rest show with the step they belong to, so an agent with many steps stays readable.
-  const drawn = lines.filter((l) => main.includes(l) || picked === l.id || picked === l.from || picked === l.to);
   const shape = JSON.stringify([posted, steps.map((s) => [s.id, heightOf(s)]), lines.map((l) => [l.id, l.branch]), [...tools.values()].map((t) => t.map((x) => x.name))]);
   const spots = useMemo(() => {
     const ids = boxes;
@@ -315,7 +312,7 @@ function Canvas({ attributes, onChange, onClose, action, trying }: { trying: Try
     const step = under.closest('[data-canvas-step]')?.getAttribute('data-canvas-step');
     if (step) return { step, branch: under.closest('[data-canvas-way]')?.getAttribute('data-canvas-way') ?? undefined };
     if (piece.kind === 'lookup') return null;
-    const line = drawn.find((l) => `rf__edge-${l.id}` === under.closest('.react-flow__edge')?.getAttribute('data-testid'));
+    const line = main.find((l) => `rf__edge-${l.id}` === under.closest('.react-flow__edge')?.getAttribute('data-testid'));
     if (line) return { from: line.from, to: line.to, branch: line.branch };
     const at = flow.screenToFlowPosition({ x, y });
     const left = [...spots].filter(([id, s]) => id !== REPLY && s.x + W / 2 < at.x).map(([id, s]) => ({ id, far: Math.hypot(at.x - s.x - W, at.y - s.y - H / 2) }));
@@ -421,7 +418,7 @@ function Canvas({ attributes, onChange, onClose, action, trying }: { trying: Try
       },
     };
   });
-  const edges: Edge[] = drawn.map((l) => ({
+  const edges: Edge[] = main.map((l) => ({
     id: l.id, source: l.from, target: l.to, sourceHandle: outletOf(steps, l), type: 'line', deletable: false, interactionWidth: 36, selected: picked === l.id,
     data: { lit: !!over && 'to' in over && over.from === l.from && over.to === l.to, onCut: picked === l.id && (l.to === REPLY || partSteps(attributes, l.from, l.to)) ? () => cut(l.from, l.to) : undefined },
   }));
@@ -466,13 +463,17 @@ function Canvas({ attributes, onChange, onClose, action, trying }: { trying: Try
               if (!c.source || !c.target) return;
               if (c.target === REPLY) return c.source === INPUT ? setNote('A step has to answer first.') : change(replyWith(latest.current, c.source));
               const next = joinSteps(latest.current, c.source, c.target, c.sourceHandle?.startsWith(outlet('')) ? c.sourceHandle.slice(outlet('').length) : undefined);
-              if (typeof next === 'string') setNote(next); else { change(next); setPicked(c.target); }
+              if (typeof next === 'string') return setNote(next);
+              change(next);
+              setPicked(c.target);
+              // A line that's pulled and then isn't there would look like it didn't work.
+              const now = linesIn(stepsOf(latest.current), posted);
+              if (!mainLines(now).some((l) => l.from === c.source && l.to === c.target)) setNote(`"${readable(c.target)}" reads that now. It gets no line of its own, because the other lines already lead there.`);
             }}
             connectionRadius={70} connectionLineStyle={{ stroke: VIOLET, strokeWidth: 2 }}
           >
             <Background gap={20} /><Controls showInteractive={false} fitViewOptions={{ padding: 0.1, maxZoom: 1 }} />
           </ReactFlow>
-          {main.length < lines.length && !testing && <p className="pointer-events-none absolute bottom-3 left-1/2 -translate-x-1/2 text-[11px] text-gray-500">These are the main lines. Click a step to see everything it reads and where its answer goes.</p>}
           {said && (
             <p role="alert" className="absolute top-4 left-1/2 flex max-w-lg -translate-x-1/2 items-start gap-2 rounded-md border border-amber-300 bg-amber-50 px-3 py-2 text-xs text-amber-900 shadow">
               {said}<button type="button" aria-label="Close" onClick={() => { setNote(null); setToolProblem(null); }}><X className="h-3.5 w-3.5" /></button>

@@ -61,6 +61,8 @@ partition_type, partition_start and partition_timezone (theirs) on its steps, {p
 same three on the schedule: a different time zone on one of them stops the project loading. Then every day keeps its own result, run_project can fill in days gone by, and one bad day can be done again.
    A schedule starts switched off. turn_schedule switches it on, only when the user asked for it to run by itself.
    If a change turns out wrong, undo_change puts the project back.
+   A question about the data itself ("which product breaks most?", "what changed last week?") is answered with query_data, from all the \
+rows: say the numbers, and quote a row or two behind them. A dashboard or workbook is built from the same tables.
    A project that is live on Dagster+ is read with get_project (its code_locations) and list_runs, and changed with suggest_change: a pull \
 request, tried out as a branch deployment, which check_change waits for and try_change runs. The live one only changes when the user merges it.
 6. Report in plain words: what was built, what you ran and what came out, the defaults you picked, and what the user still \
@@ -1146,6 +1148,33 @@ async def preview_data(project: str, asset: str, rows: int = 10, date: str | Non
     return await _wait(_start(f"Reading {asset}", target.id, work()))
 
 
+async def query_data(project: str, sql: str | None = None, rows: int = 50) -> Any:
+    from . import ask_data
+    target = _project(project, live=None)
+    if target.is_dagster_plus:
+        raise ToolError(f"'{target.name}' is live on Dagster+, and its data is wherever it saves to, out of reach from here. preview_data shows what an "
+                        "asset's last run there left. A copy of the project on this computer can be asked anything, once it has run here.")
+    keys = [a["asset"] for a in _assets(target)]
+    names, pages = ask_data.table_names(keys), ask_data.pages_of(target)
+
+    async def work():
+        out = await asyncio.to_thread(ask_data.ask, target, keys, sql, max(1, min(rows, 500)))
+        if "error" in out:
+            raise ToolError(f"{out['error']} (SQLite. Call query_data without sql for the tables and their columns.)")
+        if sql:
+            most = max(200, 40000 // max(1, len(out["rows"]) * len(out["columns"])))  # the words of a review matter, a book of them doesn't fit
+            out["rows"] = [[v[:most] + "…" if isinstance(v, str) and len(v) > most else v for v in row] for row in out["rows"]]
+            if out["row_count"] > len(out["rows"]):
+                out["note"] = f"The first {len(out['rows'])} of {out['row_count']} rows."
+            return out
+        have = {t["table"] for t in out["tables"]}
+        without = [k for n, k in names.items() if n not in have]
+        return {**out, **({"dashboards_show": pages} if pages else {}),
+                **({"not_saved_here": without, "note": "Those in not_saved_here haven't run yet, aren't tables, or are kept in a database: preview_data may show them."} if without else {})}
+
+    return await _wait(_start("Looking through the data", target.id, work()))
+
+
 async def make_test_data(project: str, file_name: str, columns: list[dict[str, Any]], rows: int = 100, replace: bool = False) -> Any:
     target = _project(project)
     if not re.fullmatch(r"[\w][\w .-]{0,80}\.(csv|json)", file_name) or ".." in file_name:
@@ -1583,6 +1612,12 @@ TOOLS = [
           "date": {"type": "string", "description": "For a step split by date: which day, such as 2026-12-01. The newest one if left out"},
           "pull_request": {"type": "integer", "description": "Look in the copy of this suggested change instead of the live one"},
           "code_location": {"type": "string", "description": "Which one the pull request is for"}}, ("project", "asset"), read_only=True),
+    Tool("query_data", "Ask about the data", "Answer a question about the project's own data with SQL: totals, trends, comparisons, the rows behind a number. It reads "
+         "every row the steps saved, the same tables its dashboards and workbooks show, and all dates of a step split by date (column partition_date). "
+         "Use it for any question about what the data says, instead of adding up preview_data rows or repeating an agent's summary. "
+         "Call it without sql first: it lists the tables, their columns and which dashboard shows what.", query_data,
+         {"project": _PROJECT, "sql": {"type": "string", "description": "One SQLite SELECT (median and stddev work too). Leave out to list the tables"},
+          "rows": {"type": "integer", "description": "How many rows to return (default 50, at most 500)"}}, ("project",), read_only=True),
     Tool("list_connections", "List connections", "The accounts and databases this project is connected to, the tools its agents can use and what each can do, which steps use each, which keys are "
          "saved or still empty (names only), and connections in the user's other projects. Look here before adding another.", list_connections, {"project": _PROJECT}, ("project",), read_only=True),
     Tool("test_connection", "Test a connection", "Sign in with a connection and see whether it works. Only for those list_connections marks "
