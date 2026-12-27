@@ -38,6 +38,17 @@ export function docsFromStore(passages: KnowledgePassage[]): KnowledgeDoc[] {
   return [...docs.values()].sort((a, b) => b.passages - a.passages || a.title.localeCompare(b.title));
 }
 
+const COMMON = new Set('about after also and any are but can could did does for from had has have how into its not our should than that the their them then there they this was were what when where which who why will with would you your'.split(' '));
+
+/** `text` in pieces, with the words of the question marked. */
+export function markWords(text: string, question: string): Array<{ text: string; hit: boolean }> {
+  const words = [...new Set(question.toLowerCase().match(/[\p{L}\p{N}]{3,}/gu) ?? [])].filter((w) => !COMMON.has(w));
+  if (!words.length) return [{ text, hit: false }];
+  // From the start of a word, so "refund" marks "refunds" too.
+  const parts = text.split(new RegExp(`(?<![\\p{L}\\p{N}])((?:${words.join('|')})[\\p{L}\\p{N}]*)`, 'giu'));
+  return parts.map((t, i) => ({ text: t, hit: i % 2 === 1 })).filter((p) => p.text);
+}
+
 /** Where to write each document's name on the map: in the middle of its passages, largest document first. */
 export function docCentres(passages: KnowledgePassage[], places: Map<string, { x: number; y: number }>) {
   return docsFromStore(passages).map((d) => {
