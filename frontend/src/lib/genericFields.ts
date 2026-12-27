@@ -17,13 +17,13 @@
 export type GenericFieldGroupKey = 'metadata' | 'freshness' | 'partition' | 'retry' | 'preview' | 'dependencies';
 
 export const GENERIC_FIELD_GROUPS: Array<{ key: GenericFieldGroupKey; label: string; test: (name: string) => boolean }> = [
-  { key: 'freshness', label: 'Freshness policy', test: (n) => /^freshness_/.test(n) },
-  { key: 'partition', label: 'Partitioning', test: (n) => /^partition_/.test(n) || n === 'dynamic_partition_name' },
-  { key: 'retry', label: 'Retry policy', test: (n) => /^retry_policy_|^retry_/.test(n) },
+  { key: 'freshness', label: 'How fresh it should be', test: (n) => /^freshness_/.test(n) },
+  { key: 'partition', label: 'Split by date or value (partitions)', test: (n) => /^partition_|^backfill_policy/.test(n) || n === 'dynamic_partition_name' },
+  { key: 'retry', label: 'Try again if it fails', test: (n) => /^retry_policy_|^retry_/.test(n) },
   { key: 'preview', label: 'Preview', test: (n) => n === 'include_preview_metadata' || n === 'preview_rows' },
   {
     key: 'metadata',
-    label: 'Metadata',
+    label: 'Description, group and tags',
     test: (n) => ['description', 'group_name', 'owners', 'tags', 'asset_tags', 'kinds', 'column_lineage'].includes(n),
   },
   // `deps` only -- NOT upstream_asset_key(s)/left_asset_key/etc, which are
@@ -34,7 +34,7 @@ export const GENERIC_FIELD_GROUPS: Array<{ key: GenericFieldGroupKey; label: str
   // Dependencies section isn't available yet) -- previously sat alone,
   // ungrouped, next to e.g. partition/retry fields that DO get a labeled
   // home.
-  { key: 'dependencies', label: 'Dependencies', test: (n) => n === 'deps' },
+  { key: 'dependencies', label: 'Runs after', test: (n) => n === 'deps' },
 ];
 
 export function classifyGenericField(fieldName: string): GenericFieldGroupKey | null {

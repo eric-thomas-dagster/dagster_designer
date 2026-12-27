@@ -1,3 +1,4 @@
+import { useQuery } from '@tanstack/react-query';
 import { displayNameFor } from '@/lib/componentDisplayNames';
 import { useState, useEffect, useRef } from 'react';
 import { usePrepareCheck } from '@/hooks/usePrepareCheck';
@@ -15,7 +16,7 @@ import { LookupPicker } from './LookupPicker';
 import { lookupFor } from '@/lib/serviceLookups';
 import { channelsFrom } from '@/lib/agentSlack';
 import { SavedKeyField } from './SavedKeyField';
-import { dbtAdaptersApi, projectsApi, type AdapterInfo , API_BASE } from '@/services/api';
+import { communityTemplatesApi, dbtAdaptersApi, projectsApi, type AdapterInfo , API_BASE } from '@/services/api';
 import { notify, confirmDialog } from './Notifications';
 import { downstreamAssetLabels, summarizeNames } from '@/lib/dependents';
 import type { ComponentInstance } from '@/types';
@@ -34,7 +35,10 @@ import { DltRestWizardBody } from './DltRestWizardBody';
 import { isDltRestSchema, resourcesAreWizardEditable } from '@/lib/dltRestWizard';
 import { isReplicationSchema } from '@/lib/replicationWizard';
 import { isSaasIngestionSchema } from '@/lib/ingestionWizard';
-import { GENERIC_FIELD_GROUPS, classifyGenericField, prettifyFieldName, type GenericFieldGroupKey } from '@/lib/genericFields';
+import { GENERIC_FIELD_GROUPS, prettifyFieldName } from '@/lib/genericFields';
+import { arrangeFields, fieldWords, inputsFromMap, joinWords, sourceTakesOnlySql, stepTitle } from '@/lib/stepForm';
+import { plainDescription } from '@/lib/componentGroups';
+import { useSimpleMode } from '@/hooks/useSimpleMode';
 import { dbg } from '@/lib/debug';
 import { isPipelineComponentType, openRecipeEditor } from '@/lib/recipeEditor';
 import { usePipelineEditable } from '@/lib/usePipelineEditable';
@@ -187,6 +191,7 @@ export function ComponentConfigModal({
   const { currentProject, loadProject, assetGenerationStatus } = useProjectStore();
   usePrepareCheck(currentProject?.id);
   const { data: fetchedSchema } = useComponent(type, currentProject?.id);
+  const { data: manifest } = useQuery({ queryKey: ['community-templates-manifest'], staleTime: 15 * 60_000, queryFn: () => communityTemplatesApi.manifest() });
   // "Edit steps" shows only when the Transform editor can open one of this pipeline's steps.
   const pipelineEditable = usePipelineEditable(currentProject?.id,
     component?.id && isPipelineComponentType(type) ? component.id : undefined, component?.attributes);
@@ -199,6 +204,9 @@ export function ComponentConfigModal({
     && Object.keys(schemaOverride.schema.properties ?? schemaOverride.schema).length > 0;
   const componentSchema = overrideHasFields ? schemaOverride : (fetchedSchema ?? schemaOverride);
   const isDraftMode = mode === 'draft';
+  const { simple, showAdvanced } = useSimpleMode();
+  // What the step had when its form opened. See arrangeFields.
+  const [savedAttributes] = useState<Record<string, any>>(component?.attributes || initialAttributes || {});
 
   // A brand-new instance starts with formData = {} (or initialAttributes),
   // never the schema's own declared defaults -- so a field the user never
@@ -454,47 +462,18 @@ export function ComponentConfigModal({
     filled.current = true;
     setFormData((form) => ({ ...given, ...form }));
   }, [component, reads, group, formFields]);
+  // A step drawn on the map can have lines its settings don't mention yet. The schema says whether it has a setting for them.
+  const linesRead = useRef(false);
+  useEffect(() => {
+    if (!component || !formFields || !currentProject || linesRead.current) return;
+    linesRead.current = true;
+    const keys = inputsFromMap(component, currentProject.graph, formFields);
+    if (keys.length) setFormData((form) => ({ upstream_asset_keys: keys, ...form }));
+  }, [component, formFields, currentProject]);
   useEffect(() => {
     if (component && !filled.current) {
       filled.current = true;
-      const updatedFormData = { ...component.attributes };
-
-      // Populate upstream_asset_keys from graph edges if not already set
-      if (currentProject) {
-        const componentNode = currentProject.graph.nodes.find(
-          (n: any) => n.id === component.id || n.data.label === component.label
-        );
-
-        if (componentNode) {
-          // Find all edges that target this component
-          const incomingEdges = currentProject.graph.edges.filter(
-            (edge: any) => edge.target === componentNode.id
-          );
-
-          // Extract source asset keys from incoming edges
-          const upstreamKeys = incomingEdges.map((edge: any) => {
-            const sourceNode = currentProject.graph.nodes.find((n: any) => n.id === edge.source);
-            return sourceNode?.data?.asset_key || sourceNode?.data?.label || edge.source;
-          }).filter(Boolean);
-
-          // Only set upstream_asset_keys if there are upstream dependencies.
-          // Kept as a real array (the schema type every component we've
-          // seen declares it as) -- a `.join(', ')` here used to silently
-          // turn a correctly-typed array from component.attributes into a
-          // string, which (a) round-tripped back out as a string on Save,
-          // undoing any earlier fix that made it a real array, and (b)
-          // crashed the multi-select renderer below outright on the very
-          // first render for any component whose upstream_asset_keys was
-          // ALREADY a correct array (arrays have no .split()) -- confirmed
-          // live as the cause of a blank/gray screen on opening this modal.
-          if (upstreamKeys.length > 0) {
-            updatedFormData.upstream_asset_keys = upstreamKeys;
-            dbg('[ComponentConfigModal] Populated upstream_asset_keys from graph edges:', upstreamKeys);
-          }
-        }
-      }
-
-      setFormData(updatedFormData);
+      setFormData({ ...component.attributes });
       setLabel(component.label || '');
       setDescription(component.description || '');
       setTranslation(component.translation || {});
@@ -886,7 +865,7 @@ export function ComponentConfigModal({
     if (!validation.valid) {
       notify.error(
         `Please fill in all required fields before saving:\n\n` +
-        validation.missing.map(f => `• ${f}`).join('\n')
+        validation.missing.map(f => `• ${componentSchema.schema?.properties?.[f] ? fieldWords(f, componentSchema.schema.properties[f], simple, labelForRule(componentSchema.schema.properties[f], formData, prettifyFieldName(f))).label : f}`).join('\n')
       );
       return;
     }
@@ -1045,7 +1024,8 @@ export function ComponentConfigModal({
         id: component?.id || `comp-${Date.now()}`,
         component_type: type,
         type: type, // Add type field for App.tsx to check
-        label: label || componentSchema.name,
+        // Named after what it makes, so a renamed step is renamed here too.
+        label: (!label || label === component?.attributes?.asset_name ? toAssetKeyString(savedData.asset_name) : '') || label || componentSchema.name,
         description: description || undefined,
         attributes: savedData,
         translation: Object.keys(translation).length > 0 ? translation : undefined,
@@ -1119,6 +1099,8 @@ export function ComponentConfigModal({
   // community templates that don't set the hint.
   const pickWidget = (fieldName: string, fieldSchema: any): 'column' | 'columns' | 'date' | 'cron' | 'asset-selection' | 'job' | 'schedule' | 'sensor' | 'default' => {
     const hint = (fieldSchema?.['x-dagster-widget'] || '').toString().toLowerCase();
+    // Some schemas mark every *_column(s) field as a column picker, including yes/no and number ones.
+    if (['boolean', 'integer', 'number'].includes(fieldSchema?.items?.type ?? fieldSchema?.type) && hint.startsWith('column')) return 'default';
     if (hint === 'column' || hint === 'column-single') return 'column';
     if (hint === 'columns' || hint === 'column-multi' || hint === 'column-list') return 'columns';
     if (hint === 'date' || hint === 'datetime') return 'date';
@@ -1152,6 +1134,7 @@ export function ComponentConfigModal({
       lower === 'columns' ||
       lower.endsWith('_columns') ||
       lower === 'group_by' ||
+      (['by', 'on', 'left_on', 'right_on'].includes(lower) && /column/i.test(fieldSchema?.description ?? '')) ||
       lower === 'sort_by' ||
       lower === 'partition_by' ||
       lower === 'order_by' ||
@@ -1182,11 +1165,12 @@ export function ComponentConfigModal({
   // form currently references. Read via `formData.upstream_asset_key(s)`
   // — supports both singular and plural, comma-separated. Falls back to
   // empty when nothing's connected yet.
-  const upstreamColumnsForField = (): string[] => {
+  const upstreamColumnsForField = (fieldName = ''): string[] => {
     const raw =
       formData['upstream_asset_keys'] ??
       formData['upstream_asset_key'] ??
-      '';
+      // A join: the columns of either table, or of its own for "left on" and "right on".
+      [!/^right_/.test(fieldName) && formData['left_asset_key'], !/^left_/.test(fieldName) && formData['right_asset_key']].filter(Boolean).join(',');
     const keys = String(raw)
       .split(',')
       .map((s) => s.trim())
@@ -1407,7 +1391,7 @@ export function ComponentConfigModal({
     // column-name fields don't drop back to a bare input.
     const widget = pickWidget(fieldName, fieldSchema);
     if (widget === 'column') {
-      const cols = upstreamColumnsForField();
+      const cols = upstreamColumnsForField(fieldName);
       if (cols.length > 0) {
         return (
           <select
@@ -1426,7 +1410,7 @@ export function ComponentConfigModal({
       // helpful placeholder so the user can still type a column name.
     }
     if (widget === 'columns') {
-      const cols = upstreamColumnsForField();
+      const cols = upstreamColumnsForField(fieldName);
       if (cols.length > 0) {
         const selected = String(value)
           .split(',')
@@ -1804,7 +1788,8 @@ export function ComponentConfigModal({
     // field instead of a plural one. Without this it fell through to a
     // plain text box with no indication of what a valid value even looks
     // like.
-    if (fieldName === 'upstream_asset_key') {
+    // So do the two tables of a join, and any other `*_asset_key`. (`asset_key` alone is what a step makes or watches.)
+    if (fieldName === 'upstream_asset_key' || (/_asset_key$/.test(fieldName) && fieldType === 'string' && availableAssets.length > 0)) {
       const acceptsDataFrames = isDataFrameType(componentSchema?.schema?.['x-dagster-io']?.inputs?.type) ||
                                  (componentSchema?.schema?.['x-dagster-io']?.inputs?.accepts || []).some(isDataFrameType);
 
@@ -1834,8 +1819,8 @@ export function ComponentConfigModal({
             onChange={(e) => handleFieldChange(fieldName, e.target.value)}
             className="w-full px-3 py-2 text-sm border border-gray-300 rounded-md focus:outline-none focus:ring-2 focus:ring-blue-500"
           >
-            <option value="">Select an asset…</option>
-            {filteredAssets.map((assetKey: string) => (
+            <option value="">Choose a step…</option>
+            {[...new Set([...filteredAssets, ...(value ? [String(value)] : [])])].map((assetKey: string) => (
               <option key={assetKey} value={assetKey}>
                 {assetKey}
               </option>
@@ -1959,7 +1944,7 @@ export function ComponentConfigModal({
           <option value="">{fieldSchema.default ? `${optionLabel(fieldName, String(fieldSchema.default))} (default)` : 'Choose…'}</option>
           {enumValues.map((option: string) => (
             <option key={option} value={option}>
-              {optionLabel(fieldName, option)}
+              {(simple && joinWords(fieldName, fieldSchema.description, option)) || optionLabel(fieldName, option)}
             </option>
           ))}
         </select>
@@ -1974,7 +1959,7 @@ export function ComponentConfigModal({
             value={displayValue}
             onChange={(e) => handleFieldChange(fieldName, e.target.value)}
             className="w-full px-3 py-2 text-sm border border-gray-300 rounded-md focus:outline-none focus:ring-2 focus:ring-blue-500 font-mono"
-            placeholder={fieldSchema.description || fieldName}
+            placeholder={fieldSchema.placeholder}
             rows={10}
           />
         );
@@ -1985,8 +1970,8 @@ export function ComponentConfigModal({
       // the upstream to unlock a proper dropdown.
       const columnWidget = widget === 'column' || widget === 'columns';
       const placeholder = columnWidget
-        ? (widget === 'columns' ? 'e.g. col_a, col_b (preview upstream to enable dropdown)' : 'e.g. my_column (preview upstream to enable dropdown)')
-        : (fieldSchema.description || fieldName);
+        ? (widget === 'columns' ? 'e.g. region, total' : 'e.g. region')
+        : fieldSchema.placeholder;
 
       // No cached upstream schema yet (so the chip-picker above bailed
       // out), but the field is still array-typed -- parse the typed
@@ -2037,7 +2022,7 @@ export function ComponentConfigModal({
           value={value}
           onChange={(e) => handleFieldChange(fieldName, parseFloat(e.target.value))}
           className="w-full px-3 py-2 text-sm border border-gray-300 rounded-md focus:outline-none focus:ring-2 focus:ring-blue-500"
-          placeholder={fieldSchema.description || fieldName}
+          placeholder={fieldSchema.placeholder ?? (fieldSchema.default != null ? String(fieldSchema.default) : undefined)}
         />
       );
     }
@@ -2329,7 +2314,7 @@ export function ComponentConfigModal({
       // than an empty SQL editor.
       const kind = hasUpstreamAssetKey && upstreamAssetKeyValue
         ? 'upstream_asset'
-        : (sourceValue.kind || (hasUpstreamAssetKey ? 'upstream_asset' : 'sql'));
+        : sourceValue.kind === 'warehouse_query' ? 'sql' : (sourceValue.kind || (hasUpstreamAssetKey ? 'upstream_asset' : 'sql'));
       // A presence check, not a truthiness check -- the radio toggle
       // below sets database_url_env_var to '' (not undefined) when
       // first switched to, so an empty-string value must still mean
@@ -2337,14 +2322,20 @@ export function ComponentConfigModal({
       // "resource mode" on every re-render until a character is typed.
       const connectionMode = sourceValue.database_url_env_var !== undefined ? 'env_var' : 'resource';
 
+      // Steps that work on a table read `{kind: warehouse_query, sql}`, and nothing else. Saved as `{kind: sql, query}`
+      // (what steps that send data out take) they failed when they ran.
+      const onlySql = sourceTakesOnlySql(fieldSchema);
+      const sqlField = onlySql ? 'sql' : 'query';
       const updateSource = (patch: Record<string, any>) => {
-        handleFieldChange(fieldName, { ...sourceValue, ...patch });
+        const { query, sql, ...rest } = { ...sourceValue, ...patch } as Record<string, any>;
+        const text = patch[sqlField] ?? sql ?? query;
+        handleFieldChange(fieldName, !onlySql ? { ...sourceValue, ...patch } : { ...rest, kind: 'warehouse_query', ...(text !== undefined && { sql: text }) });
       };
 
       return (
         <div className="space-y-2 border border-gray-200 rounded-md p-3 bg-gray-50">
           <div>
-            <label className="block text-xs font-medium text-gray-600 mb-1">Source kind</label>
+            <label className="block text-xs font-medium text-gray-600 mb-1">Where from</label>
             <select
               value={kind}
               onChange={(e) => {
@@ -2362,28 +2353,28 @@ export function ComponentConfigModal({
                 // A full replace, not a merge (updateSource merges) --
                 // dropping the old shape's fields avoids sending e.g. a
                 // stale `query` alongside a csv `path`.
-                handleFieldChange(fieldName, { kind: newKind });
+                handleFieldChange(fieldName, { kind: onlySql ? 'warehouse_query' : newKind });
               }}
               className="w-full px-3 py-1.5 text-sm border border-gray-300 rounded-md focus:outline-none focus:ring-2 focus:ring-blue-500"
             >
               {hasUpstreamAssetKey && (
-                <option value="upstream_asset">Upstream Dagster asset (DataFrame)</option>
+                <option value="upstream_asset">Another step in this project</option>
               )}
-              <option value="sql">SQL query (resource or connection string)</option>
-              <option value="csv">CSV file</option>
-              <option value="inline">Inline rows</option>
+              <option value="sql">A database query (SQL)</option>
+              {(!onlySql || kind === 'csv') && <option value="csv">A CSV file</option>}
+              {(!onlySql || kind === 'inline') && <option value="inline">Rows typed in here</option>}
             </select>
           </div>
 
           {kind === 'upstream_asset' && (
             <div>
-              <label className="block text-xs font-medium text-gray-600 mb-1">Upstream asset</label>
+              <label className="block text-xs font-medium text-gray-600 mb-1">Which step</label>
               <select
                 value={upstreamAssetKeyValue}
                 onChange={(e) => handleFieldChange('upstream_asset_key', e.target.value)}
                 className="w-full px-3 py-1.5 text-sm border border-gray-300 rounded-md focus:outline-none focus:ring-2 focus:ring-blue-500"
               >
-                <option value="" disabled>Select an asset...</option>
+                <option value="" disabled>Choose a step…</option>
                 {availableAssets.map((assetKey: string) => (
                   <option key={assetKey} value={assetKey}>{assetKey}</option>
                 ))}
@@ -2400,7 +2391,7 @@ export function ComponentConfigModal({
                     checked={connectionMode === 'resource'}
                     onChange={() => updateSource({ database_url_env_var: undefined })}
                   />
-                  Dagster resource
+                  Saved connection
                 </label>
                 <label className="flex items-center gap-1">
                   <input
@@ -2431,8 +2422,8 @@ export function ComponentConfigModal({
               <div>
                 <label className="block text-xs font-medium text-gray-600 mb-1">SQL query</label>
                 <textarea
-                  value={sourceValue.query || ''}
-                  onChange={(e) => updateSource({ query: e.target.value })}
+                  value={sourceValue[sqlField] ?? sourceValue.query ?? ''}
+                  onChange={(e) => updateSource({ [sqlField]: e.target.value })}
                   placeholder="SELECT * FROM marts.customers"
                   rows={3}
                   className="w-full px-3 py-1.5 text-sm font-mono border border-gray-300 rounded-md focus:outline-none focus:ring-2 focus:ring-blue-500"
@@ -2552,6 +2543,10 @@ export function ComponentConfigModal({
       : isReplicationSchema(type, properties) ? 'replication'
       : isSaasIngestionSchema(type, properties) ? 'saas' : null;
   const wizardActive = wizardKind !== null;
+  // The library's own name and one line about it, as on the card it was picked from.
+  const card = (manifest?.components as Array<{ name: string; description?: string; component_type?: string }> | undefined)?.find((c) => c.component_type?.split('.').pop() === type.split('.').pop());
+  const title = displayNameFor(type) ?? card?.name ?? stepTitle(componentSchema.name, type);
+  const about = plainDescription(componentSchema.description || card?.description);
 
   return (
     <>
@@ -2560,7 +2555,7 @@ export function ComponentConfigModal({
         {/* Header */}
         <div className="p-4 border-b border-gray-200 flex items-center justify-between gap-3">
           <h2 className="text-lg font-semibold text-gray-900 min-w-0 truncate">
-            {isNew ? `Add ${displayNameFor(componentSchema.type) ?? componentSchema.name}` : `Edit ${label || componentSchema.name}`}
+            {isNew ? `Add ${title}` : `Edit ${toAssetKeyString(component?.attributes?.asset_name) || label || title}`}
           </h2>
           <div className="flex items-center gap-2 flex-shrink-0">
             {!isNew && !isDraftMode && component && onEditWithGenie && AGENTIC_PIPELINE_FAMILY.has(extractComponentId(component.component_type)) && (
@@ -2591,7 +2586,9 @@ export function ComponentConfigModal({
         <div className="flex-1 overflow-y-auto p-6 space-y-4">
           {/* Component Label / Instance Name - only show for non-community or multi-asset components.
               Also hidden in draft-authoring mode — Designer auto-generates the component_id there. */}
-          {!wizardActive && !isDraftMode && (!isCommunityComponent || !hasSingleAssetField) && (
+          {!wizardActive && about && <p className="text-sm text-gray-600">{about}</p>}
+          {/* A step that makes one table goes by that table's name. */}
+          {!wizardActive && !isDraftMode && !hasSingleAssetField && (
             <div>
               <label className="block text-sm font-medium text-gray-700 mb-1">
                 {isCommunityComponent ? 'Instance Name' : 'Label'}
@@ -2821,7 +2818,6 @@ export function ComponentConfigModal({
 
           {/* Dynamic fields from schema */}
           <div className="space-y-4">
-            {!wizardActive && <h3 className="text-sm font-semibold text-gray-900">Configuration</h3>}
             {mode === 'local' && isAgentFlow(type) && (
               <AgentFlowEditor attributes={formData} onChange={setFormData} />
             )}
@@ -2876,10 +2872,12 @@ export function ComponentConfigModal({
               const isKeyField = (fieldName: string, fieldSchema: any): boolean =>
                 mode === 'local' && !!currentProject && !(currentProject as any).is_dagster_plus
                 && String(fieldSchema?.['ui:widget'] || (/_env_var$/.test(fieldName) ? 'env_var' : '')) === 'env_var';
-              const labelFor = (fieldName: string, fieldSchema: any): string =>
-                isKeyField(fieldName, fieldSchema)
-                  ? keyLabel(labelForRule(fieldSchema, formData, prettifyFieldName(fieldName)))
-                  : labelForRule(fieldSchema, formData, prettifyFieldName(fieldName));
+              const wordsFor = (fieldName: string, fieldSchema: any): { label: string; help?: string } => {
+                const own = labelForRule(fieldSchema, formData, prettifyFieldName(fieldName));
+                return isKeyField(fieldName, fieldSchema)
+                  ? { label: keyLabel(own), help: keyHelp(fieldSchema.description ?? '') }
+                  : fieldWords(fieldName, fieldSchema, simple, own);
+              };
 
               const renderGenericFieldEntry = (fieldName: string, fieldSchema: any) => {
                 if (!isFieldVisible(fieldSchema)) return null;
@@ -2902,60 +2900,49 @@ export function ComponentConfigModal({
                 // two fields both labeled bare "resource_key" with nothing
                 // to tell them apart, confirmed confusing live.
                 const isDestinationResourceKey = fieldName === 'resource_key' && fieldSchema.type !== 'object' && !isResourceComponentType;
+                const connection = isDestinationResourceKey ? connectionLabel(fieldSchema, connectionCatalog) : undefined;
+                const words = isUnifiedSource ? { label: 'Data source', help: "Where this step's data comes from." }
+                  : isDestinationResourceKey ? { label: connection ?? (fieldSchema.label === 'Connection' ? 'Connection' : 'Destination resource'), help: connection ? CONNECTION_HELP : fieldSchema.description }
+                    : wordsFor(fieldName, fieldSchema);
+                const star = componentSchema.schema?.required?.includes(fieldName) && <span className="text-red-500 ml-1">*</span>;
+                if (fieldSchema.type === 'boolean') {
+                  return (
+                    <div key={fieldName}>
+                      <label className="flex cursor-pointer items-center gap-2 text-sm font-medium text-gray-700">
+                        <input type="checkbox" checked={!!formData[fieldName]} onChange={(e) => handleFieldChange(fieldName, e.target.checked)}
+                          className="h-4 w-4 rounded border-gray-300 text-blue-600 focus:ring-blue-500" />
+                        <span>{words.label}{star}</span>
+                      </label>
+                      <div className="pl-6"><FieldHelp text={words.help} /></div>
+                    </div>
+                  );
+                }
                 return (
-                <div key={fieldName}>
-                  <label className="block text-sm font-medium text-gray-700 mb-1">
-                    {isUnifiedSource ? 'Data source' : isDestinationResourceKey ? (connectionLabel(fieldSchema, connectionCatalog) ?? (fieldSchema.label === 'Connection' ? 'Connection' : 'Destination resource')) : labelFor(fieldName, fieldSchema)}
-                    {componentSchema.schema?.required?.includes(fieldName) && (
-                      <span className="text-red-500 ml-1">*</span>
-                    )}
-                  </label>
-                  {(isUnifiedSource || fieldSchema.description) && (
-                    <FieldHelp text={isUnifiedSource ? 'Where this asset\'s data comes from -- pick exactly one.' : isKeyField(fieldName, fieldSchema) ? keyHelp(fieldSchema.description) : isDestinationResourceKey && connectionLabel(fieldSchema, connectionCatalog) ? CONNECTION_HELP : fieldSchema.description} />
-                  )}
-                  {renderField(fieldName, fieldSchema)}
-                </div>
+                  <div key={fieldName} role="group" aria-label={words.label}>
+                    <label className="mb-1 block text-sm font-medium text-gray-700">{words.label}{star}</label>
+                    <FieldHelp text={words.help} />
+                    {renderField(fieldName, fieldSchema)}
+                  </div>
                 );
               };
 
-              // Bucket by recognized group (see classifyGenericField) --
-              // special-cased fields (destination-credentials, the unified
-              // source picker, `source` itself) always stay in the main,
-              // ungrouped area regardless of name, since they're the
-              // component's actual data-shape fields, not a cross-cutting
-              // concern shared across the catalog.
-              const mainEntries: [string, any][] = [];
-              const grouped: Record<GenericFieldGroupKey, [string, any][]> = {
-                metadata: [], freshness: [], partition: [], retry: [], preview: [], dependencies: [],
-              };
-              for (const [fieldName, fieldSchema] of Object.entries(properties) as [string, any][]) {
-                // Case-insensitive -- commonFieldNames/claimedFieldNames are
-                // written as lowercase literals, but a community component's
-                // own schema is free to spell a field any way it likes
-                // (confirmed live as a real gap: a field spelled with
-                // different casing silently bypassed suppression and
-                // rendered a second, raw-labeled copy of something already
-                // shown properly-cased elsewhere).
-                const fieldNameLower = fieldName.toLowerCase();
-                if (claimedFieldNames.has(fieldName) || commonFieldNames.has(fieldNameLower)) continue;
-                const isSpecial = !!fieldSchema['x-dagster-destination-fields'] ||
-                  (fieldName === 'source' && hasUnifiedSourcePicker) ||
-                  (isResourceReferenceField(fieldName, fieldSchema) && fieldSchema.type !== 'object' && !isResourceComponentType);
-                const groupKey = isSpecial ? null : classifyGenericField(fieldName);
-                if (groupKey) grouped[groupKey].push([fieldName, fieldSchema]);
-                else mainEntries.push([fieldName, fieldSchema]);
-              }
-
-              // Choosing a connection saves filling in the rest, so it comes first.
-              const takesConnection = ([name, f]: [string, any]) => (wantedTypes(f)?.length && isResourceReferenceField(name, f) && !isResourceComponentType ? 0 : 1);
-              mainEntries.sort((a, b) => takesConnection(a) - takesConnection(b));
+              // Case-insensitive: commonFieldNames is lowercase, but a component's schema may spell a field any way it likes.
+              const shown = Object.fromEntries(Object.entries(properties).filter(([name]) => !claimedFieldNames.has(name) && !commonFieldNames.has(name.toLowerCase())));
+              const takesConnection = (name: string) => isResourceReferenceField(name, properties[name]) && properties[name].type !== 'object' && !isResourceComponentType
+                && !(wantedTypes(properties[name])?.length === 0 && !formData[name]);
+              // Choosing a connection saves filling in the rest, and where data comes from or goes to is what a step is about,
+              // so these are never sorted in with the settings every step has.
+              const parts = arrangeFields(shown, componentSchema.schema?.required || [], savedAttributes, (name) => !!properties[name]['x-dagster-destination-fields']
+                || (name === 'source' && hasUnifiedSourcePicker)
+                || takesConnection(name), takesConnection);
+              const entries = (names: string[] = []) => names.map((name) => renderGenericFieldEntry(name, properties[name])).filter(Boolean);
 
               if (wizardKind) {
                 const Wizard = wizardKind === 'dlt' ? DltRestWizardBody : wizardKind === 'replication' ? ReplicationWizardBody : IngestionWizardBody;
                 return (
                   <Wizard
                     componentType={type}
-                    displayName={componentSchema.name.replace(/\s*(Ingestion)?$/i, '')}
+                    displayName={title.replace(/\s*(Ingestion)?$/i, '')}
                     properties={properties}
                     required={componentSchema.schema?.required || []}
                     formData={formData}
@@ -2969,22 +2956,35 @@ export function ComponentConfigModal({
                 );
               }
 
+              const signIn = entries(parts.signIn);
+              const more = entries(parts.more);
+              const groups = GENERIC_FIELD_GROUPS.map((g) => ({ ...g, rows: entries(parts.groups[g.key]) })).filter((g) => g.rows.length > 0);
+              const count = more.length + groups.reduce((n, g) => n + g.rows.length, 0);
               return (
                 <>
-                  {mainEntries.map(([fieldName, fieldSchema]) => renderGenericFieldEntry(fieldName, fieldSchema))}
-                  {GENERIC_FIELD_GROUPS.filter((g) => grouped[g.key].length > 0).map((g) => (
-                    <details
-                      key={g.key}
-                      className="border border-gray-200 rounded-md"
-                    >
-                      <summary className="cursor-pointer text-sm font-medium text-gray-700 hover:text-gray-900 select-none px-3 py-2 bg-gray-50 rounded-md">
-                        {g.label}
+                  {entries(parts.main)}
+                  {signIn.length > 0 && (
+                    <details open={parts.signIn.some((n) => !!savedAttributes[n])} className="rounded-md border border-gray-200">
+                      <summary className="cursor-pointer select-none px-3 py-2 text-sm text-gray-700 hover:text-gray-900">Or sign in here, without a saved connection</summary>
+                      <div className="space-y-3 p-3">{signIn}</div>
+                    </details>
+                  )}
+                  {count > 0 && (
+                    <details open={showAdvanced} className="rounded-md border border-gray-200">
+                      <summary className="cursor-pointer select-none rounded-md bg-gray-50 px-3 py-2 text-sm font-medium text-gray-700 hover:text-gray-900">
+                        More settings <span className="font-normal text-gray-500">({count}, all optional)</span>
                       </summary>
-                      <div className="p-3 space-y-3">
-                        {grouped[g.key].map(([fieldName, fieldSchema]) => renderGenericFieldEntry(fieldName, fieldSchema))}
+                      <div className="space-y-4 p-3">
+                        {more}
+                        {groups.map((g) => (
+                          <details key={g.key} className="rounded-md border border-gray-200">
+                            <summary className="cursor-pointer select-none px-3 py-2 text-sm font-medium text-gray-700 hover:text-gray-900">{g.label}</summary>
+                            <div className="space-y-3 p-3">{g.rows}</div>
+                          </details>
+                        ))}
                       </div>
                     </details>
-                  ))}
+                  )}
                 </>
               );
             })()}

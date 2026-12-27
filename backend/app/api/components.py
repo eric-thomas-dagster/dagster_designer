@@ -111,7 +111,7 @@ def _backfill_from_schema_json(properties: dict, json_attrs: dict) -> None:
             field_schema["x-dagster-group"] = json_field["x-dagster-group"]
         # Field rules (required-unless, conditional visibility, which resource types a saved-connection
         # field accepts) -- schema.json-only as well; the ingestion wizard enforces them.
-        for rule_key in ("x-dagster-required-unless", "x-dagster-visible-when", "x-dagster-resource-type", "x-dagster-resource-service", "x-dagster-label-by"):
+        for rule_key in ("x-dagster-required-unless", "x-dagster-required-when", "x-dagster-visible-when", "x-dagster-resource-type", "x-dagster-resource-service", "x-dagster-label-by"):
             if rule_key not in field_schema and rule_key in json_field:
                 field_schema[rule_key] = json_field[rule_key]
         # schema.json's own per-field `required: true`, kept apart from the standard JSON-schema `required`
@@ -369,6 +369,9 @@ async def _get_component_schema_via_dg(project, component_type: str) -> "Compone
             if installed_schema:
                 json_attrs = installed_schema.get("attributes") or installed_schema.get("properties") or {}
                 _backfill_from_schema_json(schema_out["properties"], json_attrs)
+                # `dg` sorts fields by name. The author listed what matters first, and the form follows that.
+                order = {name: i for i, name in enumerate(json_attrs)}
+                schema_out["properties"] = dict(sorted(schema_out["properties"].items(), key=lambda kv: order.get(kv[0], len(order))))
 
         component = ComponentSchema(
             name=component_type.split(".")[-1],
