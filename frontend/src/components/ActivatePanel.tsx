@@ -4,6 +4,7 @@ import { Send, Plus, CheckCircle2, XCircle, Clock, AlertTriangle, Play, Loader2,
 import { useProjectStore } from '@/hooks/useProject';
 import { assetsApi, projectsApi, API_BASE } from '@/services/api';
 import { notify } from './Notifications';
+import { AiAssistantPanel } from './AiAssistantPanel';
 import { AddActivationDialog } from './AddActivationDialog';
 import { extractComponentId } from '@/lib/componentId';
 import { KpiCard, TrendChart, formatCompact } from './RunActivityCharts';
@@ -12,6 +13,7 @@ import type { ComponentInstance } from '@/types';
 interface ActivatePanelProps {
   onAddActivationTarget: (componentType: string) => void;
   onEditComponent: (component: ComponentInstance) => void;
+  onOpenAsset: (key: string) => void;
 }
 
 /**
@@ -29,7 +31,7 @@ interface ActivatePanelProps {
  * (asset-key-keyed, not ingestion-specific) for last-run status and the
  * KPIs, so this comes for free from existing infra.
  */
-export function ActivatePanel({ onAddActivationTarget, onEditComponent }: ActivatePanelProps) {
+export function ActivatePanel({ onAddActivationTarget, onEditComponent, onOpenAsset }: ActivatePanelProps) {
   const { currentProject, isLoading: projectLoading, assetGenerationStatus, dependencyInstallStatus } = useProjectStore();
   // Activations are derived from the project's assets, which can still be
   // landing while it loads/generates -- don't flash a premature empty state.
@@ -150,6 +152,15 @@ export function ActivatePanel({ onAddActivationTarget, onEditComponent }: Activa
 
   return (
     <div className="h-full overflow-y-auto bg-gray-50">
+      <AiAssistantPanel
+        key={currentProject.id}
+        subtitle="What sends data out, what fails, and what else you could send."
+        suggestions={['Is anything failing?', 'What has never run?', 'What else could I send out?', 'What still needs filling in?']}
+        fetchInsights={() => projectsApi.pageInsights(currentProject.id, 'activate')}
+        ask={(q, h) => projectsApi.pageAsk(currentProject.id, 'activate', { question: q, history: h }).then((r) => ({ answer: r.answer, toolsUsed: r.tools_used }))}
+        onOpenRef={onOpenAsset}
+        refIcon={Send}
+      />
       <div className="flex-shrink-0 bg-white border-b border-gray-200 px-4 py-2 flex items-center justify-between gap-2">
         <div className="text-xs text-gray-400">
           Sync data out to a CRM, marketing platform, support desk, or CDP — the mirror of Ingestions.

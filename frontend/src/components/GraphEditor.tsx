@@ -408,7 +408,8 @@ interface GraphEditorProps {
   /** Notifies parent when the user toggles between graph / catalog view.
    *  App uses this to hide the Project Components sidebar when the
    *  catalog is showing (no per-asset editing surface for a table). */
-  onViewModeChange?: (mode: 'graph' | 'catalog') => void;
+  viewMode: 'graph' | 'catalog';
+  onViewModeChange: (mode: 'graph' | 'catalog') => void;
   /** Open the full-screen AssetDetailPage for the given node id. Called
    *  from catalog rows and (indirectly) from PropertyPanel. */
   onOpenAssetDetail?: (nodeId: string) => void;
@@ -435,7 +436,7 @@ function nodeById<T extends { id: string }>(nodes: T[], id: string): T | undefin
   return idx.get(id);
 }
 
-function GraphEditorInner({ onNodeSelect, onPrimitiveClick, onAddDataSource, onViewModeChange, onOpenAssetDetail, onDropComponent, onEditComponent, ribbonHost }: GraphEditorProps) {
+function GraphEditorInner({ onNodeSelect, onPrimitiveClick, onAddDataSource, viewMode, onViewModeChange, onOpenAssetDetail, onDropComponent, onEditComponent, ribbonHost }: GraphEditorProps) {
   const { advanced: advancedView } = useSimpleMode();
   const [addDataOpen, setAddDataOpen] = useState(false);
   const [addDataQuery, setAddDataQuery] = useState<string | undefined>(undefined);
@@ -641,27 +642,15 @@ function GraphEditorInner({ onNodeSelect, onPrimitiveClick, onAddDataSource, onV
   // View toggle — the Assets tab flips between the graph editor and
   // a searchable / filterable table (catalog). Catalog is a huge win
   // for wide cloud orgs where the graph is hard to scan.
-  const [viewMode, setViewModeInternal] = useState<'graph' | 'catalog'>('graph');
   // Auto Coverage modal state -- opened from the per-row lightning
   // bolt in the catalog. Same modal component the detail page uses.
   const [autoCoverageAssetKey, setAutoCoverageAssetKey] = useState<string | null>(null);
-  const setViewMode = useCallback((mode: 'graph' | 'catalog') => {
-    setViewModeInternal(mode);
-    onViewModeChange?.(mode);
-  }, [onViewModeChange]);
-  // Fire once on mount so the parent starts in sync (matters when the
-  // cloud-defaults effect flips to catalog before any user click).
-  useEffect(() => {
-    onViewModeChange?.(viewMode);
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [viewMode]);
-
   // The guided tour flips between the graph and the catalog (see lib/tour.ts).
   useEffect(() => {
-    const onView = (e: Event) => setViewMode((e as CustomEvent).detail === 'catalog' ? 'catalog' : 'graph');
+    const onView = (e: Event) => onViewModeChange((e as CustomEvent).detail === 'catalog' ? 'catalog' : 'graph');
     window.addEventListener('designer:tour-view', onView);
     return () => window.removeEventListener('designer:tour-view', onView);
-  }, [setViewMode]);
+  }, [onViewModeChange]);
   // Lineage graph hides "external leaves" by default -- any is_external
   // node with no downstream edge inside this project. That covers both
   // warehouse-connection scrapes (Databricks/BigQuery info_schema) AND
@@ -2581,19 +2570,6 @@ function GraphEditorInner({ onNodeSelect, onPrimitiveClick, onAddDataSource, onV
   const isFiltering = assetSearch.trim() !== '' || groupFilter !== 'all' || kindFilter !== 'all'
     || codeLocationFilter !== 'all' || tagFilter !== 'all' || ownerFilter !== 'all' || showAllInGraph;
 
-  // First-load defaults for Dagster+ projects: catalog view + hide
-  // externals + collapse-to-groups (already handled above). Fire
-  // once per project id so the user's toggles stick after that.
-  const didSetCloudDefaults = useRef<string | null>(null);
-  useEffect(() => {
-    if (!currentProject || !(currentProject as any).is_dagster_plus) return;
-    if (didSetCloudDefaults.current === currentProject.id) return;
-    didSetCloudDefaults.current = currentProject.id;
-    setViewMode('catalog');
-    // showAllInGraph defaults to false already -- lineage graph hides
-    // external leaves out of the box on cloud projects.
-  }, [currentProject?.id]);
-
   // Update nodes to show selection. When filtering, hide non-matching
   // assets entirely so the layout compresses to what's relevant.
   //
@@ -3168,7 +3144,7 @@ function GraphEditorInner({ onNodeSelect, onPrimitiveClick, onAddDataSource, onV
               onChange={(e) => setAssetSearch(e.target.value)}
               placeholder={lazyInfo ? 'Search assets (Enter)...' : advancedView ? 'Search assets...' : 'Search...'}
               title={lazyInfo ? 'This project is loaded group by group: press Enter to search every asset in the Catalog' : undefined}
-              onKeyDown={(e) => { if (lazyInfo && e.key === 'Enter') setViewMode('catalog'); }}
+              onKeyDown={(e) => { if (lazyInfo && e.key === 'Enter') onViewModeChange('catalog'); }}
               className="w-full pl-7 pr-2 py-1 text-xs border border-gray-300 rounded"
             />
           </div>
@@ -3233,10 +3209,10 @@ function GraphEditorInner({ onNodeSelect, onPrimitiveClick, onAddDataSource, onV
             {(['graph', 'catalog'] as const).map((v) => (
               <button
                 key={v}
-                onClick={() => setViewMode(v)}
+                onClick={() => onViewModeChange(v)}
                 className={`px-2 py-1 text-xs rounded ${viewMode === v ? 'bg-white text-gray-900 shadow-sm font-medium' : 'text-gray-600'}`}
               >
-                {v === 'graph' ? 'Graph' : 'Catalog'}
+                {v === 'graph' ? 'Map' : 'Catalog'}
               </button>
             ))}
           </div>
@@ -3472,7 +3448,7 @@ function GraphEditorInner({ onNodeSelect, onPrimitiveClick, onAddDataSource, onV
           if (n.data?.is_connection) return 3;
           if (n.data?.is_external) return 2;
           if (n.data?.is_observable) return 1;
-          return 0; // materializable
+          return isWatchedTable(n.data) ? 1 : 0; // 0: made here
         };
         const sortAssetRows = (rows: Node[]): Node[] => {
           if (!catalogSortColumn) return rows;
@@ -3525,6 +3501,7 @@ function GraphEditorInner({ onNodeSelect, onPrimitiveClick, onAddDataSource, onV
           if (isObservable) {
             return <span className="px-1.5 py-0.5 rounded bg-blue-50 border border-blue-200 text-blue-700 font-medium">observable</span>;
           }
+          if (isWatchedTable(n.data)) return <span className="px-1.5 py-0.5 rounded bg-sky-50 border border-sky-200 text-sky-700 font-medium" title="In a database you watch. Nothing in this project makes it.">watched</span>;
           return <span className="px-1.5 py-0.5 rounded bg-emerald-50 border border-emerald-200 text-emerald-700 font-medium">materializable</span>;
         };
 
@@ -3634,7 +3611,7 @@ function GraphEditorInner({ onNodeSelect, onPrimitiveClick, onAddDataSource, onV
           <div className="flex-1 min-h-0 overflow-y-auto bg-gray-50 p-6 space-y-4">
             <div className="bg-white border border-gray-200 rounded-lg overflow-hidden">
               <div className="px-4 py-3 border-b border-gray-100 flex items-center justify-between">
-                <h2 className="text-sm font-semibold text-gray-900"><Term name="asset"><Plain text="Asset" /></Term> catalog</h2>
+                <h2 className="text-sm font-semibold text-gray-900">Catalog</h2>
                 <span className="text-xs text-gray-500">
                   {primaryAssets.length} asset{primaryAssets.length === 1 ? '' : 's'}
                 </span>

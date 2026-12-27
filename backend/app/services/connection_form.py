@@ -19,6 +19,14 @@ _USUAL = re.compile(r"^(host|hosts|port|database|username|user|account|account_i
 _RARE_SECRET = re.compile(r"connection_uri|session_token|passphrase|private_key|refresh_token|security_token")
 
 
+# What the library's own words leave unclear to someone who only has a file.
+_IN_PLAIN_WORDS = {"DuckDBResourceComponent": {
+    "database": {"label": "Database file", "required": True, "default": None, "path": True,
+                 "help": "The full path of your DuckDB file, like C:\\data\\shop.duckdb. A database on MotherDuck starts with md:"},
+    "quack_token": {"more": True}, "quack_remote": {"more": True},
+}}
+
+
 def is_secret(name: str) -> bool:
     return name.endswith("_env_var") or bool(_SECRET.match(name))
 
@@ -65,6 +73,8 @@ def fields(schema: dict[str, Any]) -> list[dict[str, Any]]:
             "more": name == "resource_key" or not (required or usual or spec.get("x-dagster-visible-when")),
             "visible_when": spec.get("x-dagster-visible-when"), "label_by": spec.get("x-dagster-label-by"),
         })
+    clearer = _IN_PLAIN_WORDS.get(str(schema.get("component_type") or "").split(".")[-1], {})
+    out = [{**f, **clearer.get(f["name"], {})} for f in out]
     if all(f["more"] for f in out):
         for f in out:
             f["more"] = f["name"] == "resource_key"
@@ -75,6 +85,8 @@ def _typed(field: dict[str, Any], value: Any) -> Any:
     kind = field["type"]
     if isinstance(value, str):
         value = value.strip()
+        if field.get("path"):
+            value = value.strip('"')  # as Windows copies it
         try:
             if kind == "integer":
                 return int(value)

@@ -7965,7 +7965,7 @@ async def list_monitors(project_id: str):
             name = check.get('name') or check.get('key') or 'check'
             monitors.append(Monitor(
                 id=str(check.get('key') or f"{asset_key}::{name}"),
-                kind='enhanced_check' if (is_enhanced or name in wizard_monitor_names) else 'asset_check',
+                kind='enhanced_check' if (is_enhanced or name in wizard_monitor_names or (asset_key, name) in in_words) else 'asset_check',
                 label=name,
                 check_kind=(check.get('check_kind') or check.get('kind') or None),
                 target_asset_keys=[asset_key] if asset_key else [],
@@ -8277,6 +8277,16 @@ async def add_monitor(project_id: str, request: AddMonitorRequest):
     # -----------------------------------------------------------------
     if request.implementation != 'enhanced_check':
         raise HTTPException(status_code=400, detail=f"Unknown implementation: {request.implementation}")
+
+    # A table from a watched database: the check has to know its table and connection, and runs with that table's others.
+    from ..services import watch
+    if not project.is_dagster_plus and watch.table_of(project, request.target_asset_key):
+        from .watch import add_monitor as add_to_watched
+        kind = (request.check_kind_override or '').strip() if request.check_kind == 'any' else request.check_kind
+        params = dict(request.params_json) if request.params_json is not None else _params_from_first_class_form(request)
+        await add_to_watched(project_id, request.target_asset_key, name, kind, {**params, 'column': params.get('column') or request.column, 'text': request.description},
+                             request.schedule_cron)
+        return AddMonitorResponse(success=True, kind='enhanced_check', relative_path='', detail="Added to this table's checks.")
 
     # Dagster+ projects have no local code a real deployment ever reads --
     # writing a local defs.yaml here (the plain-project path below) went
@@ -8797,6 +8807,16 @@ async def suggest_auto_coverage(project_id: str, request: dict):
     if not node:
         raise HTTPException(status_code=404, detail=f"Asset '{asset_key}' not found in this project.")
 
+    from ..services import watch
+    if watch.table_of(project, asset_key):
+        from .watch import look_at
+        have = {c.get('name') for c in (node.data or {}).get('checks') or []}
+        kinds = {'fresh': 'freshness', 'rows': 'row_count', 'blank': 'not_null', 'unique': 'uniqueness', 'values': 'accepted_values', 'positive': 'accepted_range'}
+        return AutoCoverageSuggestResponse(asset_key=asset_key, suggestions=[
+            AutoCoverageSuggestion(name=c['id'], check_kind=kinds[c['kind']], description=watch.words(c), confidence='high' if c['on'] else 'medium',
+                                   rationale=c.get('note') or 'Suggested from what the data looks like today.')
+            for c in watch.suggest(await look_at(project_id, asset_key)) if c['id'] not in have])
+
     d = node.data or {}
     columns: dict = d.get('columns') or {}
     schedules: list = d.get('schedules') or []
@@ -8928,6 +8948,15 @@ async def apply_auto_coverage(project_id: str, request: ApplyCoverageRequest):
         raise HTTPException(status_code=404, detail="Project not found")
     if getattr(project, 'is_dagster_plus', False):
         raise HTTPException(status_code=400, detail="Auto Coverage can only be applied to local projects (Dagster+ is read-only).")
+
+    from ..services import watch
+    if watch.table_of(project, request.asset_key):
+        from .watch import AddRequest, add, look_at
+        chosen = {s.name for s in request.suggestions}
+        checks = [{**c, 'on': True} for c in watch.suggest(await look_at(project_id, request.asset_key)) if c['id'] in chosen]
+        if checks:
+            await add(project_id, AddRequest(asset=request.asset_key, checks=checks))
+        return ApplyCoverageResponse(applied=len(checks), failed=[{'name': n, 'error': "It doesn't fit the data any more."} for n in chosen - {c['id'] for c in checks}])
 
     applied = 0
     failed: list[dict] = []
@@ -9571,6 +9600,71 @@ async def ingestions_page_ask(project_id: str, request: PageAskRequest):
 
 # ---- Automation page --------------------------------------------------
 
+# ---- Activate page ----------------------------------------------------
+
+async def _activation_lines(project) -> list[str]:
+    """The steps that send data out and how their runs went. Never their settings: those can hold account details."""
+    from .templates_registry import get_manifest
+    kinds = {(c.component_type or "").split(".")[-1]: c.name for c in (await get_manifest()).components if (c.category or "").lower() == "reverse_etl"}
+    if getattr(project, "is_dagster_plus", False):
+        from .assets import _cloud_ingestion_events
+        events = await _cloud_ingestion_events(project, 500)
+    else:
+        from ..services.ingestion_history import read_events
+        events = read_events(project_service._get_project_dir(project), limit=500)
+    lines = []
+    for c in project.components:
+        what = kinds.get(c.component_type.split(".")[-1])
+        if not what:
+            continue
+        settings = c.attributes or {}
+        key = settings.get("asset_name") or c.id
+        runs = [e for e in events if e.get("asset_key") == key and e.get("type") == "materialize"]
+        source = settings.get("upstream_asset_key") or settings.get("source_asset") or "unknown"
+        last = f"last={runs[-1].get('status')} @ {runs[-1].get('ts')} rows={runs[-1].get('rows')}" if runs else "never run"
+        missing = [k for k, v in settings.items() if isinstance(v, str) and v.startswith("TODO")]
+        lines.append(f"  • {key} · {what} · sends={source} · {sum(e.get('status') == 'failure' for e in runs)} failed of {len(runs)} runs · {last}"
+                     + (f" · not filled in: {', '.join(missing)}" if missing else ""))
+    return lines
+
+
+@router.get('/{project_id}/activate/insights', response_model=PageInsightsResponse)
+async def activate_page_insights(project_id: str):
+    """AI insights on the steps that send data out to other tools."""
+    project = project_service.get_project(project_id)
+    if not project:
+        raise HTTPException(status_code=404, detail="Project not found")
+    lines = await _activation_lines(project)
+    if not lines:
+        return PageInsightsResponse(insights=[], summary="Nothing in this project sends data out to another tool yet.")
+    return await _run_insights(
+        system_prompt=(
+            "You review the steps of a data project that send finished data out to other tools, like a CRM. Surface concerns: "
+            "steps that fail, never ran, haven't run recently or aren't filled in. Be specific and actionable, in plain words. "
+            "Reference asset keys."
+        ),
+        context_lines=[f"SENDS_DATA_OUT ({len(lines)}):", *lines[:40]],
+        intro="Analyze these steps.",
+        cache_key=f"{project_id}:activate",
+    )
+
+
+@router.post('/{project_id}/activate/ask', response_model=PageAskResponse)
+async def activate_page_ask(project_id: str, request: PageAskRequest):
+    project = project_service.get_project(project_id)
+    if not project:
+        raise HTTPException(status_code=404, detail="Project not found")
+    lines = await _activation_lines(project)
+    assets = [str(n.data.get("asset_key")) for n in project.graph.nodes if n.node_kind == "asset" and n.data.get("asset_key")]
+    answer, tools_used = await _call_llm_with_mcp(
+        "You answer questions about the steps of a data project that send finished data out to other tools, like a CRM, and what else could "
+        "be sent. Use the context only. Plain words, short answers. Reference asset keys.",
+        "CONTEXT:\n" + "\n".join([f"SENDS_DATA_OUT ({len(lines)}):", *lines[:60], f"ALL_ASSETS ({len(assets)}):", *(f"  • {a}" for a in assets[:80])])
+        + f"\n\nQUESTION: {request.question}", project, prior_turns=request.history,
+    )
+    return PageAskResponse(answer=answer, tools_used=tools_used)
+
+
 @router.get('/{project_id}/automation/insights', response_model=PageInsightsResponse)
 async def automation_page_insights(project_id: str):
     """AI insights on automation coverage — schedules + sensors +
@@ -10061,6 +10155,14 @@ async def delete_monitor(project_id: str, request: DeleteMonitorRequest):
             test_unique_id=request.monitor_id,
         ))
         return DeleteMonitorResponse(success=r.success, detail=r.detail)
+
+    if request.kind in ('enhanced_check', 'asset_check'):
+        from ..services import watch
+        asset, _, check = request.monitor_id.replace('::', ':').rpartition(':')
+        if asset and watch.table_of(project, asset):
+            from .watch import remove
+            await remove(project_id, asset, check)
+            return DeleteMonitorResponse(success=True, detail="Removed from this table's checks.")
 
     if request.kind == 'enhanced_check':
         # The monitor_id shape for enhanced checks we wrote is the

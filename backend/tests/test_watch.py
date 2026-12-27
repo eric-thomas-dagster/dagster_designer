@@ -88,7 +88,7 @@ def test_the_settings_say_the_same_thing_back(shop):
     assert [a["key"] for a in settings[watch.CATALOG]["assets"]] == ["My_shop/sales/orders", "My_shop/sales/Old_Things"]
     project = project_with(settings)
     again = watch.watched(project, "My shop")
-    assert (again["cron"], again["timezone"], again["job"]) == ("0 7 * * *", "Europe/Paris", "watch_my_shop_schedule_job")
+    assert (again["cron"], again["timezone"]) == ("0 7 * * *", "Europe/Paris")
     said = [{watch.words({**c, "columns": [x for x in c["columns"] if x["on"]]} if "columns" in c else c) for c in t["checks"]} for t in tables]
     assert [{watch.words(c) for c in t["checks"]} for t in again["tables"]] == said
     assert watch.settings_for(project, "My shop", "duckdb", again["tables"], "0 7 * * *", "Europe/Paris")[watch.CHECKS]["assets"].keys() == settings[watch.CHECKS]["assets"].keys()

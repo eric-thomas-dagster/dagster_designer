@@ -926,7 +926,7 @@ export const projectsApi = {
 
   pageInsights: async (
     projectId: string,
-    surface: 'dbt' | 'ingestions' | 'automation' | 'pipelines',
+    surface: 'dbt' | 'ingestions' | 'automation' | 'pipelines' | 'activate',
   ): Promise<{
     summary: string;
     insights: Array<{ kind: string; title: string; detail: string; action: string | null; refs: string[] }>;
@@ -937,7 +937,7 @@ export const projectsApi = {
 
   pageAsk: async (
     projectId: string,
-    surface: 'dbt' | 'ingestions' | 'automation' | 'pipelines',
+    surface: 'dbt' | 'ingestions' | 'automation' | 'pipelines' | 'activate',
     body: { question: string; history?: Array<{ role: 'user' | 'assistant'; content: string }> },
   ): Promise<{ answer: string; tools_used?: string[] }> => {
     const response = await api.post(`/projects/${projectId}/${surface}/ask`, body);
@@ -4378,6 +4378,8 @@ export interface ConnectionField {
   long: boolean;
   default: unknown;
   options: unknown[] | null;
+  /** A file on this computer. */
+  path?: boolean;
   /** Rarely needed: shown under "More settings". */
   more: boolean;
   /** A secret that already has a value. The value itself is never sent here. */
@@ -4474,19 +4476,22 @@ export interface StepForConnection { id: string; name: string; summary: string; 
 
 export interface WatchCheck {
   id: string;
-  kind: 'fresh' | 'rows' | 'blank' | 'unique' | 'positive' | 'values' | 'kept';
+  kind: 'fresh' | 'rows' | 'blank' | 'unique' | 'positive' | 'values' | 'added' | 'kept';
   /** What it checks, in a sentence. */
   text: string;
   on: boolean;
   note?: string;
+  /** Its own time, when it doesn't run with the others. */
+  cron?: string;
   min_rows?: number;
   columns?: { name: string; on: boolean }[];
   [setting: string]: unknown;
 }
 export interface WatchTable { schema: string; name: string; view: boolean; rows: number | null; changed?: string | null }
-export interface LookedAt { schema: string; name: string; rows?: number | null; looked_at?: number; error?: string; checks: WatchCheck[] }
+export interface LookedAt { schema: string; name: string; rows?: number | null; looked_at?: number; error?: string; checks: WatchCheck[]; columns?: WatchColumn[]; time?: string | null }
+export interface WatchColumn { name: string; family: 'number' | 'text' | 'time' | 'id' | 'other' }
 export interface WatchedDatabase {
-  connection: string; service: string; cron: string | null; timezone: string | null; job: string | null;
+  connection: string; service: string; cron: string | null; timezone: string | null;
   tables: { schema: string; name: string; view: boolean; key: string; checks: WatchCheck[] }[];
 }
 
@@ -4497,8 +4502,13 @@ export const watchApi = {
     (await api.get(`/watch/${projectId}/tables`, { params: { connection }, timeout: 60_000 })).data,
   look: async (projectId: string, connection: string, tables: Pick<WatchTable, 'schema' | 'name' | 'rows'>[]): Promise<{ tables: LookedAt[] }> =>
     (await api.post(`/watch/${projectId}/look`, { connection, tables }, { timeout: 180_000 })).data,
-  save: async (projectId: string, body: { connection: string; tables: unknown[]; cron: string; timezone: string }): Promise<{ tables: number; checks: string[]; job: string | null }> =>
+  save: async (projectId: string, body: { connection: string; tables: unknown[]; cron: string; timezone: string }): Promise<{ tables: number; checks: string[]; jobs: string[] }> =>
     (await api.post(`/watch/${projectId}/save`, body, { timeout: 600_000 })).data,
+  /** Makes a new check and asks the database once whether it is so now. Saves nothing. */
+  tryCheck: async (projectId: string, body: { connection: string; schema_name: string; name: string; check: Record<string, unknown>; taken: string[] }): Promise<{ check: WatchCheck }> =>
+    (await api.post(`/watch/${projectId}/try`, body, { timeout: 180_000 })).data,
+  add: async (projectId: string, body: { asset: string; checks: WatchCheck[]; timezone: string }): Promise<{ checks: string[]; jobs: string[] }> =>
+    (await api.post(`/watch/${projectId}/add`, body, { timeout: 600_000 })).data,
 };
 
 export const connectionsApi = {

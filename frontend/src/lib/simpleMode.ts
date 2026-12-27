@@ -146,8 +146,13 @@ interface NavMeta {
 export const NAV_META: Record<string, NavMeta> = {
   assets: {
     label: 'Assets',
-    simpleLabel: 'Tables & files',
+    simpleLabel: 'Map',
     description: 'A map of every table, file and model in this project and how each one feeds the next.',
+    group: 'top',
+  },
+  catalog: {
+    label: 'Catalog',
+    description: 'Every table, file and model in one list to search, sort and open, including the ones in databases you watch.',
     group: 'top',
   },
   ingestions: {

@@ -94,3 +94,13 @@ def test_a_general_login_keeps_only_what_its_service_needs(tmp_path):
     typed = {"service": "Zoom", "secret_env_var": "s", "client_id_env_var": "left over from PayPal"}
     assert form.settings_from(schema, "Zoom", typed, tmp_path) == {"service": "Zoom", "secret_env_var": "ZOOM_SECRET"}
     assert saved(tmp_path) == {"ZOOM_SECRET": "s"}
+
+
+def test_a_duckdb_connection_asks_for_the_file_and_nothing_else(tmp_path):
+    schema = {"component_type": "x.DuckDBResourceComponent", "attributes": {
+        "resource_key": {"type": "string", "default": "duckdb_resource"}, "database": {"type": "string", "default": ":memory:"},
+        "quack_remote": {"type": "string"}, "quack_token": {"type": "string"}}}
+    assert [(f["label"], f["required"], f["default"]) for f in form.fields(schema) if not f["more"]] == [("Database file", True, None)]
+    assert form.settings_from(schema, "DuckDB", {"database": '"C:\\data\\shop.duckdb"'}, tmp_path)["database"] == "C:\\data\\shop.duckdb"
+    with pytest.raises(LookupProblem, match="Database file"):
+        form.settings_from(schema, "DuckDB", {}, tmp_path)

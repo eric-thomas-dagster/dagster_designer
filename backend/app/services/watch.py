@@ -1,7 +1,7 @@
 """Watching a database nothing in the project makes: its tables as external assets, checks on them, and when those run.
 
-One connection has up to three steps: the list of tables (external_asset_catalog), their checks (enhanced_data_quality_checks,
-run as queries through the connection) and a schedule (cron_schedule). The checks on the screen are built from what is saved
+One connection has the list of its tables (external_asset_catalog), their checks (enhanced_data_quality_checks, run as
+queries through the connection), a schedule (cron_schedule), and one more schedule for each other time some checks run at. The checks on the screen are built from what is saved
 in those steps, so nothing else has to be kept."""
 import importlib.util
 import re
@@ -14,6 +14,7 @@ _database = importlib.util.module_from_spec(_spec)
 _spec.loader.exec_module(_database)
 
 CATALOG, CHECKS, SCHEDULE = "external_asset_catalog", "enhanced_data_quality_checks", "cron_schedule"
+OWN = "own_schedules"
 _CLASSES = {CATALOG: "ExternalAssetCatalogComponent", CHECKS: "EnhancedDataQualityChecks", SCHEDULE: "CronScheduleComponent"}
 _KINDS = {"postgresql": "postgres", "duckdb": "duckdb", "snowflake": "snowflake"}
 VERY_LARGE = 50_000_000
@@ -30,6 +31,12 @@ def slug(text: str) -> str:
 def step_names(connection: str) -> dict[str, str]:
     base = f"watch_{slug(connection).lower()}"
     return {CATALOG: base, CHECKS: f"{base}_checks", SCHEDULE: f"{base}_schedule"}
+
+
+def own_schedule(connection: str, cron: str) -> str:
+    """The step for checks that run at another time than the rest."""
+    said = cron.strip().replace("*", "x").replace("/", "per").replace(",", "and").replace("-", "to")
+    return f"{step_names(connection)[SCHEDULE]}_{slug(said).lower()}"
 
 
 # --- What to suggest ----------------------------------------------------------------------------------------------------
@@ -136,6 +143,8 @@ def _entry(kind: str, table: str, check: dict[str, Any]) -> tuple[str, dict[str,
     """(kind of check, its settings) for the checks step. They all run inside the database, so a big table is never copied out."""
     base = {"name": check["id"], "severity": "ERROR"}
     q = _database.quoted(kind, check["column"]) if check.get("column") else ""
+    if check["kind"] == "added":
+        return "custom_sql_check", {**base, "sql_query": f"/* {check['text']} */ {check['sql']}", "comparison": "equals", "expected_result": 0}
     if check["kind"] == "rows":
         return "row_count_check", {**base, "min_rows": max(int(check["min_rows"]), 1)}
     if check["kind"] == "blank":
@@ -163,6 +172,8 @@ def _bare(name: str) -> str:
 def _read_back(kind: str, entry: dict[str, Any]) -> dict[str, Any]:
     """The check as it is on the screen, from its settings. One that was written by hand keeps its settings as they are."""
     base, sql = {"id": str(entry.get("name") or kind), "on": True}, str(entry.get("sql_query") or "")
+    if m := re.match(r"/\* (.+?) \*/ ", sql):
+        return {**base, "kind": "kept", "text": m[1]}
     if kind == "row_count_check" and "min_rows" in entry:
         return {**base, "kind": "rows", "min_rows": entry["min_rows"]}
     if kind == "null_check":
@@ -183,22 +194,51 @@ def _find(project: Any, step: str, component: str) -> Any | None:
     return next((c for c in project.components if c.id == step and c.component_type.split(".")[-1] == _CLASSES[component]), None)
 
 
+def _own_schedules(project: Any, connection: str) -> dict[str, Any]:
+    """The steps that run some checks at another time than the rest."""
+    return {c.id: c.attributes or {} for c in project.components
+            if c.component_type.split(".")[-1] == _CLASSES[SCHEDULE] and c.id == own_schedule(connection, str((c.attributes or {}).get("cron_expression") or ""))}
+
+
+def steps_of(project: Any, connection: str) -> list[str]:
+    """Every step that watching this connection made."""
+    return [*(step for part, step in step_names(connection).items() if _find(project, step, part)), *_own_schedules(project, connection)]
+
+
+def wanted_steps(connection: str, settings: dict[str, Any]) -> dict[str, tuple[str, dict[str, Any]]]:
+    """{step: (component, its settings)} for what settings_for says."""
+    names = step_names(connection)
+    return {**{names[part]: (part, s) for part, s in settings.items() if part in names}, **{step: (SCHEDULE, s) for step, s in settings.get(OWN, {}).items()}}
+
+
 def watched(project: Any, connection: str) -> dict[str, Any]:
     """What is being watched through a connection: its tables with their checks, and when they are checked."""
     names = step_names(connection)
     found = {part: _find(project, step, part) for part, step in names.items()}
     checks = (found[CHECKS].attributes or {}).get("assets") or {} if found[CHECKS] else {}
+    own = _own_schedules(project, connection)
+    other_time = {key: s["cron_expression"] for s in own.values() for key in s.get("asset_check_keys") or []}
     tables = []
     for a in ((found[CATALOG].attributes or {}).get("assets") or []) if found[CATALOG] else []:
         about = a.get("metadata") or {}
         if not about.get("table"):
             continue
         settings = checks.get(a["key"]) or {}
+        found_checks = [_read_back(kind, e) for kind, entries in settings.items() if isinstance(entries, list) for e in entries]
+        for c in found_checks:
+            if cron := other_time.get(f"{a['key']}:{c['id']}"):
+                c["cron"] = cron
         tables.append({"schema": about.get("schema") or "", "name": about["table"], "view": "view" in (a.get("kinds") or []), "key": a["key"],
-                       "checks": [_read_back(kind, e) for kind, entries in settings.items() if isinstance(entries, list) for e in entries]})
+                       "checks": found_checks})
     when = (found[SCHEDULE].attributes or {}) if found[SCHEDULE] else {}
-    return {"connection": connection, "tables": tables, "cron": when.get("cron_expression"), "timezone": when.get("execution_timezone"),
-            "job": f"{names[SCHEDULE]}_job" if found[SCHEDULE] else None}
+    timezone = when.get("execution_timezone") or next((s.get("execution_timezone") for s in own.values()), None)
+    return {"connection": connection, "tables": tables, "cron": when.get("cron_expression"), "timezone": timezone}
+
+
+def table_of(project: Any, asset: str) -> tuple[str, dict[str, Any]] | None:
+    """(connection, table) for an asset that is a watched table."""
+    return next(((connections.key_of(c), t) for c in project.components if connections.is_connection(c)
+                 for t in watched(project, connections.key_of(c))["tables"] if t["key"] == asset), None)
 
 
 def with_saved(suggested: list[dict[str, Any]], saved: list[dict[str, Any]]) -> list[dict[str, Any]]:
@@ -215,15 +255,19 @@ def with_saved(suggested: list[dict[str, Any]], saved: list[dict[str, Any]]) -> 
             merged["columns"] = [{"name": n, "on": True} for n in chosen] + [{**c, "on": False} for c in s["columns"] if c["name"] not in chosen]
         if old and s["kind"] == old["kind"] == "fresh":
             merged = {**old, **({"note": s["note"]} if "note" in s else {})}
+        if old and s["kind"] == old["kind"] == "values":
+            merged["values"] = old["values"]  # not what is in the data now: that may be the very thing that is wrong
+        if old and old.get("cron"):
+            merged["cron"] = old["cron"]
         out.append(merged)
     return out + list(before.values())
 
 
 def settings_for(project: Any, connection: str, kind: str, tables: list[dict[str, Any]], cron: str, timezone: str) -> dict[str, dict[str, Any]]:
-    """The three steps' settings. No tables: nothing to keep."""
+    """The steps' settings, with the extra schedules under OWN. No tables: nothing to keep."""
     if not tables:
         return {}
-    names, catalog, checks, run = step_names(connection), [], {}, []
+    names, catalog, checks, run = step_names(connection), [], {}, {}
     before = watched(project, connection)["tables"]
     keys = {(t["schema"], t["name"]): t["key"] for t in before}
     saved = ((_find(project, names[CHECKS], CHECKS) or type("", (), {"attributes": {}})).attributes or {}).get("assets") or {}
@@ -250,14 +294,20 @@ def settings_for(project: Any, connection: str, kind: str, tables: list[dict[str
                 made = _entry(kind, table, c)
             if made:
                 settings.setdefault(made[0], []).append(made[1])
-                run.append(f"{key}:{made[1]['name']}")
+                run.setdefault(c.get("cron") or cron, []).append(f"{key}:{made[1]['name']}")
         if settings:
             checks[key] = {"data_source_type": "database", "table_name": table, "database_resource_key": connection, **settings}
     out: dict[str, dict[str, Any]] = {CATALOG: {"assets": catalog}}
     if checks:
         out[CHECKS] = {"assets": checks}
-        out[SCHEDULE] = {"schedule_name": names[SCHEDULE], "cron_expression": cron, "execution_timezone": timezone, "default_status": "RUNNING",
-                         "asset_check_keys": run, "description": f"Checks the tables watched through {connection}."}
+        for at, keys in run.items():
+            step = names[SCHEDULE] if at == cron else own_schedule(connection, at)
+            made = {"schedule_name": step, "cron_expression": at, "execution_timezone": timezone, "default_status": "RUNNING",
+                    "asset_check_keys": keys, "description": f"Checks the tables watched through {connection}."}
+            if at == cron:
+                out[SCHEDULE] = made
+            else:
+                out.setdefault(OWN, {})[step] = made
     return out
 
 
@@ -281,6 +331,6 @@ def sentences(project: Any) -> dict[tuple[str, str], str]:
         if connections.is_connection(c):
             for t in watched(project, connections.key_of(c))["tables"]:
                 for check in t["checks"]:
-                    if check["kind"] != "kept":
+                    if check["kind"] != "kept" or check.get("text"):
                         out[(t["key"], check["id"])] = words(check)
     return out

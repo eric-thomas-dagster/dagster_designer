@@ -34,7 +34,7 @@ def _runner(kind, connect):
     if kind == "snowflake":
         import snowflake.connector
         con = snowflake.connector.connect(login_timeout=20, **connect)
-        return lambda sql, args: con.cursor().execute(_percents(sql, args), args).fetchmany(LIMIT)
+        return lambda sql, args: con.cursor().execute(_percents(sql, args), args or None).fetchmany(LIMIT)
 
     import importlib.util
 
@@ -209,6 +209,8 @@ def watch(kind, connect, what, inside):
     run = _runner(kind, connect)
     if what == "overview":
         return overview(kind, run)
+    if what == "try":
+        return [_answer(run, sql) for sql in inside]
     out = []
     for t in inside:
         try:
@@ -220,10 +222,19 @@ def watch(kind, connect, what, inside):
     return out
 
 
+def _answer(run, sql):
+    """The one number a query gives."""
+    try:
+        rows = run(sql, {})
+        return {"found": rows[0][0] if rows else None}
+    except Exception as e:  # noqa: BLE001 -- the database says what is wrong with it
+        return {"error": str(getattr(e, "orig", None) or e).strip().splitlines()[0][:300]}
+
+
 if __name__ == "__main__":
     try:
         asked = json.loads(sys.stdin.read())
-        result = {"rows": (watch if asked["what"] in ("overview", "profile") else look)(**asked)}
+        result = {"rows": (watch if asked["what"] in ("overview", "profile", "try") else look)(**asked)}
     except Exception as e:  # noqa: BLE001 -- the caller shows it
         result = {"error": f"{type(e).__name__}: {e}"}
     print(json.dumps(result, default=str))

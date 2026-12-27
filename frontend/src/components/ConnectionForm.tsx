@@ -1,10 +1,11 @@
+import { PathBrowseButton } from './PathField';
 import { useEffect, useState } from 'react';
 import { useQuery } from '@tanstack/react-query';
 import { ChevronRight, ExternalLink, Loader2, X } from 'lucide-react';
 import { API_BASE, connectionsApi, type ConnectionField } from '@/services/api';
 import { useProjectStore } from '@/hooks/useProject';
 import { isFieldVisible, labelFor } from '@/lib/fieldVisibility';
-import { openExternalUrl } from '@/services/tauri';
+import { isTauri, openExternalUrl } from '@/services/tauri';
 import { notify } from './Notifications';
 import { SignIn } from './SignIn';
 import { componentVersionNote, useLibraryVersion } from '@/lib/libraryVersion';
@@ -28,6 +29,7 @@ function Field({ field, value, onChange }: { field: ConnectionField; value: unkn
       ) : (
         <input {...common} type={field.secret ? 'password' : 'text'} inputMode={field.type === 'integer' ? 'numeric' : undefined} autoComplete="off" placeholder={field.saved ? 'Saved. Type a new one to replace it.' : ''} />
       )}
+      {field.path && isTauri && <span className="mt-1.5 block"><PathBrowseButton name="duckdb database" kind="file" compact onPicked={onChange} /></span>}
       {field.help && <span className="mt-1 block text-xs font-normal text-gray-500">{field.help}</span>}
     </label>
   );
