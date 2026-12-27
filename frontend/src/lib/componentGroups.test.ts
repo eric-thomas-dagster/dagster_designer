@@ -69,3 +69,29 @@ it('matches words, not letters in the middle of them', () => {
   expect(find('flake')).toEqual(['snowflake_io_manager']);
   expect([find('zzz'), find('???')]).toEqual([[], []]);
 });
+
+it('finds things by everyday words', () => {
+  const list = [
+    { id: 'dataframe_join', name: 'Join Tables', summary: 'Join two tables on a column.' },
+    { id: 'text_classifier', name: 'Text Classifier', summary: 'Put text into categories you choose.' },
+    { id: 'ts_forecast', name: 'Time Series Forecast' },
+    { id: 'summarize', name: 'Summarize', summary: 'Group rows and add them up.' },
+    { id: 'select_columns', name: 'Select Columns' },
+    { id: 'imputation', name: 'Imputation' },
+    { id: 'metabase', name: 'Metabase Data' },
+    { id: 'facebook_ads', name: 'Facebook Ads Data' },
+    { id: 'top_n', name: 'Top N Per Group' },
+  ];
+  const find = (q: string) => findComponents(list, q).map((c) => c.id);
+  expect(find('combine two tables')).toEqual(['dataframe_join']);
+  expect([find('categorise'), find('categoriz')]).toEqual([['text_classifier'], ['text_classifier']]);
+  expect(find('predict sales')).toEqual(['ts_forecast']);
+  expect(find('summarize text')).toEqual(['summarize']);
+  expect(find('delete columns')).toEqual(['select_columns']);
+  expect(find('empty cells')).toEqual(['imputation']);
+  // Whole words only: "meta" isn't Metabase.
+  expect(find('instagram')).toEqual(['facebook_ads']);
+  expect(find('top 10')).toEqual(['top_n']);
+  // One way: "join" doesn't mean everything that combines.
+  expect(findComponents([{ id: 'union', name: 'Union' }], 'join')).toEqual([]);
+});
