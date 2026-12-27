@@ -2302,6 +2302,27 @@ function GraphEditorInner({ onNodeSelect, onPrimitiveClick, onAddDataSource, onV
     );
   }, [onNodeSelect, setNodes]);
 
+  /** Deletes the steps that make these boxes, at once: one Undo brings them all back. */
+  const deleteBoxes = useCallback((boxes: Node[]) => {
+    if (!currentProject) return;
+    const id = currentProject.id;
+    const step = (n: Node) => currentProject.components.find((c) => c.id === n.data?.component_id);
+    // One import (dbt, Fivetran…) makes many tables: a key pressed on one of them mustn't take them all.
+    const kept = boxes.filter((n) => !n.data?.component_id || step(n)?.is_asset_factory);
+    if (kept.length) {
+      const name = kept[0].data?.asset_key || kept[0].id;
+      notify.info(kept.length > 1 ? `${kept.length} of these can’t be deleted one by one: they come from an import or from code.`
+        : `${name} can’t be deleted by itself: it comes from an import or from code.`);
+    }
+    const ids = [...new Set(boxes.filter((n) => !kept.includes(n)).map((n) => String(n.data.component_id)))];
+    if (!ids.length) return;
+    onNodeSelect(null);
+    setSelectedAssets([]);
+    deleteStep(id, ids)
+      .then((name) => notify.success(`Deleted ${name}. Undo brings ${ids.length > 1 ? 'them' : 'it'} back.`))
+      .catch((error) => notify.problem(error, { title: 'Could not delete that' }));
+  }, [currentProject, onNodeSelect]);
+
   const mapPane = useRef<HTMLDivElement>(null);
   // The map's keys work while the map is what you see: not while typing, or with a form or the catalog over it.
   useEffect(() => {
@@ -2320,14 +2341,18 @@ function GraphEditorInner({ onNodeSelect, onPrimitiveClick, onAddDataSource, onV
       if ((key !== 'delete' && key !== 'backspace') || event.repeat) return;
       const steps = nodes.filter((n) => n.selected && n.type === 'component');
       const lines = steps.length ? [] : edges.filter((e) => e.selected);
-      if (!steps.length && !lines.length) return;
+      // The highlighted boxes (the same rule that highlights them). A line that was clicked after a box is what is meant.
+      const boxes = steps.length || lines.length ? []
+        : nodes.filter((n) => n.data?.node_kind === 'asset' && (n.selected !== undefined ? n.selected : selectedAssets.includes(n.id)));
+      if (!steps.length && !lines.length && !boxes.length) return;
       event.preventDefault();
+      if (boxes.length) deleteBoxes(boxes);
       steps.forEach((n) => handleDeleteNode(n.id));
       lines.forEach((e) => removeLine(e.id));
     };
     window.addEventListener('keydown', onKey);
     return () => window.removeEventListener('keydown', onKey);
-  }, [currentProject, nodes, edges, handleDeleteNode, history, removeLine]);
+  }, [currentProject, nodes, edges, handleDeleteNode, history, removeLine, selectedAssets, deleteBoxes]);
 
   /** Where a point on the screen is on the map, said in steps: on one, between two, or in the open. */
   const placeAt = useCallback((x: number, y: number) => {
@@ -3006,7 +3031,9 @@ function GraphEditorInner({ onNodeSelect, onPrimitiveClick, onAddDataSource, onV
   // BFS over displayEdges works identically either way). Full transitive
   // upstream + downstream, not just direct neighbors, so hovering a
   // source shows everything it ultimately feeds, not just its first hop.
-  const [hoveredNodeId, setHoveredNodeId] = useState<string | null>(null);
+  const [pointedNodeId, setHoveredNodeId] = useState<string | null>(null);
+  // A box that is deleted under the pointer never says the pointer left it, and the rest would stay faded.
+  const hoveredNodeId = pointedNodeId && displayNodes.some((n) => n.id === pointedNodeId) ? pointedNodeId : null;
   const hoverLineage = React.useMemo(() => {
     if (!hoveredNodeId) return null;
     const outgoing = new Map<string, Edge[]>();
