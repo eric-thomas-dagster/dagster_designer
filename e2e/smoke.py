@@ -51,6 +51,88 @@ def check(ok: bool, what: str) -> None:
         failures.append(what)
 
 
+def open_project(pg) -> None:
+    pg.reload()
+    pg.wait_for_timeout(2000)
+    pg.get_by_role("button", name="Project", exact=True).click()
+    pg.get_by_text("Open Project", exact=True).click()
+    pg.wait_for_timeout(800)
+    pg.get_by_text("smoke-fixture", exact=False).first.click()
+    pg.wait_for_selector(".react-flow__node-asset", timeout=30000)
+    pg.wait_for_timeout(2500)
+
+
+def check_map(pg) -> None:
+    """Arranging and connecting boxes with a real mouse: what you do on the map is still there after a reload."""
+    def node(a):
+        return pg.locator(f'.react-flow__node-asset[data-id="{a}"]')
+
+    def place(a):
+        return node(a).evaluate("e => e.style.transform")
+
+    def dot(a, side):
+        b = node(a).locator(f".react-flow__handle-{side}").first.bounding_box()
+        return b["x"] + b["width"] / 2, b["y"] + b["height"] / 2
+
+    def middle(a):
+        b = node(a).bounding_box()
+        return b["x"] + b["width"] / 2, b["y"] + b["height"] * 0.6
+
+    def drag(start, end):
+        pg.mouse.move(*start)
+        pg.mouse.down()
+        for i in range(1, 16):
+            pg.mouse.move(start[0] + (end[0] - start[0]) * i / 15, start[1] + (end[1] - start[1]) * i / 15)
+            pg.wait_for_timeout(15)
+        pg.mouse.up()
+        pg.wait_for_timeout(400)
+
+    def line(a, b):
+        return pg.locator(f'[data-testid="rf__edge-{a}_to_{b}"]').count() > 0
+
+    try:
+        open_project(pg)
+        # Into the other group, so the two outlines overlap: that used to put every box back on the next load.
+        was = place("lonely_asset")
+        # By its title: the middle of a box that hasn't run is a button.
+        b = node("lonely_asset").bounding_box()
+        x, y = b["x"] + b["width"] / 2, b["y"] + b["height"] * 0.12
+        to = middle("clean_orders")
+        drag((x, y), (to[0], (y + to[1]) / 2))
+        moved = place("lonely_asset")
+        check(moved != was, "a box can be dragged")
+        pg.keyboard.press("Control+z")
+        pg.wait_for_timeout(300)
+        check(moved != was and place("lonely_asset") == was, "Ctrl+Z puts a moved box back")
+        pg.keyboard.press("Control+Shift+z")
+        pg.wait_for_timeout(2500)
+        open_project(pg)
+        check(moved != was and place("lonely_asset") == moved, "a box placed by hand is still there after a reload")
+
+        drag(dot("order_totals", "right"), middle("raw_orders"))
+        check(not line("order_totals", "raw_orders"), "a line that would make a loop is refused")
+        with pg.expect_response(lambda r: "regenerate-assets" in r.url, timeout=60000):
+            drag(dot("order_totals", "right"), middle("lonely_asset"))
+            check(line("order_totals", "lonely_asset"), "a line shows as soon as it is drawn")
+        open_project(pg)
+        check(line("order_totals", "lonely_asset"), "a drawn line is still there after a reload")
+        at = pg.locator('[data-testid="rf__edge-order_totals_to_lonely_asset"] path').last.evaluate(
+            "e => { const p = e.getPointAtLength(e.getTotalLength() / 2), m = e.getScreenCTM(); return [p.x * m.a + m.e, p.y * m.d + m.f]; }")
+        pg.mouse.click(*at)
+        pg.wait_for_timeout(300)
+        with pg.expect_response(lambda r: "regenerate-assets" in r.url, timeout=60000):
+            pg.keyboard.press("Backspace")
+        open_project(pg)
+        check(not line("order_totals", "lonely_asset"), "a removed line stays removed")
+
+        drag(dot("order_totals", "right"), (dot("order_totals", "right")[0] + 60, 860))
+        check(pg.get_by_role("dialog", name="What comes after order_totals?").count() == 1, "a line let go in the open asks what comes next")
+        pg.keyboard.press("Escape")
+    except Exception as e:
+        pg.screenshot(path=str(Path(tempfile.gettempdir()) / "smoke-map-fail.png"))
+        check(False, f"arranging and connecting on the map ({str(e)[:200]})")
+
+
 def free_port() -> int:
     with socket.socket() as s:
         s.bind(("127.0.0.1", 0))
@@ -106,7 +188,7 @@ def run(lazy: bool) -> int:
         frontend_log = open(work / "frontend.log", "w")
         npx = "npx.cmd" if os.name == "nt" else "npx"
         procs.append(subprocess.Popen(
-            [npx, "vite", "--host", "127.0.0.1", "--port", str(ui_port), "--strictPort"], cwd=FRONTEND,
+            [npx, "vite", "--host", "127.0.0.1", "--port", str(ui_port), "--strictPort", "--bypass-lock"], cwd=FRONTEND,
             env={**env, "DESIGNER_DEV_PORT": str(ui_port), "DESIGNER_API_TARGET": f"http://127.0.0.1:{api_port}"},
             stdout=frontend_log, stderr=subprocess.STDOUT))
         check(wait_http(f"{base}/projects/summary", 60), "backend starts")
@@ -282,6 +364,9 @@ def run(lazy: bool) -> int:
                 pg.get_by_text("smoke-fixture", exact=False).first.click()
                 pg.wait_for_timeout(3000)
 
+            if not lazy:
+                check_map(pg)
+
             for tab in TABS:
                 loc = pg.get_by_role("tab", name=tab, exact=True)
                 if loc.count() == 0:
@@ -298,6 +383,10 @@ def run(lazy: bool) -> int:
         check(not forbidden_hits, f"no wasteful requests for a local project {forbidden_hits[:3] or ''}")
     finally:
         for pr in procs:
+            if os.name == "nt":
+                # npx starts cmd, which starts node: ending only the first leaves the dev server running.
+                subprocess.run(["taskkill", "/PID", str(pr.pid), "/T", "/F"], capture_output=True)
+                continue
             try:
                 import psutil
                 kids = psutil.Process(pr.pid).children(recursive=True)

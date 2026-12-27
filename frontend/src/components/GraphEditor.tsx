@@ -5,6 +5,8 @@ import { EmptyProjectGuide } from './EmptyProjectGuide';
 import { layoutLeftToRight, placeNewBoxes, nearestClearSpot } from '@/lib/graphLayout';
 import { isManualLayout, markManualLayout } from '@/lib/manualLayout';
 import { ioIncompatibility } from '@/lib/ioCompat';
+import { createHistory, createLineQueue, droppedStep, getMapDrop, makesLoop, setMapDrop, underPoint, type Edit, type LineChange } from '@/lib/mapEdits';
+import { AddStepHere } from './AddStepHere';
 import { createPortal } from 'react-dom';
 import ReactFlow, {
   Node,
@@ -65,7 +67,7 @@ type CatalogSortColumn = 'asset_key' | 'group' | 'type' | 'deps' | 'downstream' 
 import { useProjectStore } from '@/hooks/useProject';
 import { useIsDarkMode } from '@/hooks/useIsDarkMode';
 import { projectsApi, componentsApi, partitionsApi, API_BASE } from '@/services/api';
-import { Play, Plug, Plus, Wrench, Layers, CheckCircle, Group, Ungroup } from 'lucide-react';
+import { Play, Plug, Plus, Wrench, Layers, CheckCircle, Group, Ungroup, Undo2, Redo2 } from 'lucide-react';
 import type { GraphNode, GraphEdge, ComponentSchema, LazyGraphInfo } from '@/types';
 import { dbg } from '@/lib/debug';
 import { takePendingAddData } from './WelcomeScreen';
@@ -162,8 +164,6 @@ const nodeTypes: NodeTypes = {
 
 // Custom edge component that shows delete button when clicked for custom edges
 function CustomEdge({ id, source, target, sourceX, sourceY, targetX, targetY, sourcePosition, targetPosition, data, markerEnd, selected }: EdgeProps) {
-  const { currentProject, setCurrentProject } = useProjectStore();
-  const { setEdges, getNodes } = useReactFlow();
 
   dbg('[CustomEdge] Component called for edge:', id, 'source:', source, 'target:', target, 'data.is_custom:', data?.is_custom, 'selected:', selected);
 
@@ -176,107 +176,10 @@ function CustomEdge({ id, source, target, sourceX, sourceY, targetX, targetY, so
     targetPosition,
   });
 
-  const handleDelete = async (e: React.MouseEvent) => {
+  const handleDelete = (e: React.MouseEvent) => {
     e.stopPropagation();
     e.preventDefault();
-
-    if (!currentProject || !data?.is_custom) return;
-
-    // Get the actual asset keys from the nodes
-    const nodes = getNodes();
-    const sourceNode = nodes.find(n => n.id === source);
-    const targetNode = nodes.find(n => n.id === target);
-
-    if (!sourceNode || !targetNode) {
-      console.error('[CustomEdge] Could not find source or target node');
-      return;
-    }
-
-    // Get asset keys from node data
-    const sourceAssetKey = sourceNode.data?.asset_key || source;
-    const targetAssetKey = targetNode.data?.asset_key || target;
-
-    dbg('[CustomEdge] Deleting custom lineage:', sourceAssetKey, '->', targetAssetKey);
-
-    // Immediately remove the edge from the UI for instant feedback
-    setEdges((edges) => edges.filter((edge) => edge.id !== id));
-
-    try {
-      // Call API to remove custom lineage in the background
-      await projectsApi.removeCustomLineage(currentProject.id, sourceAssetKey, targetAssetKey);
-
-      dbg('[CustomEdge] Custom lineage removed successfully');
-
-      // Regenerate to refresh the graph and ensure saved state is correct
-      dbg('[CustomEdge] Regenerating assets to refresh graph state');
-      const response = await fetch(`${API_BASE}/projects/${currentProject.id}/regenerate-assets`, {
-        method: 'POST',
-      });
-      const updatedProject = await response.json();
-      dbg('[CustomEdge] Regenerated project has', updatedProject.graph.edges.length, 'edges,', updatedProject.custom_lineage.length, 'custom lineage entries');
-
-      // Update edges from backend with smart routing
-      const currentNodes = getNodes();
-      const flowEdges: Edge[] = updatedProject.graph.edges.map((edge: GraphEdge) => {
-        const isCustom = edge.is_custom === true;
-
-        // Calculate smart edge routing
-        const sourceNode = currentNodes.find(n => n.id === edge.source);
-        const targetNode = currentNodes.find(n => n.id === edge.target);
-        const { sourceHandle, targetHandle } = calculateEdgeHandles(sourceNode, targetNode);
-
-        return {
-          id: edge.id,
-          source: edge.source,
-          target: edge.target,
-          sourceHandle: sourceHandle,
-          targetHandle: targetHandle,
-          data: { is_custom: isCustom },
-          style: isCustom ? { strokeDasharray: '5,5', stroke: '#f59e0b', strokeWidth: 2 } : {},
-          type: isCustom ? 'custom' : 'default',
-        };
-      });
-      setEdges(flowEdges);
-
-      // Update project state
-      setCurrentProject(updatedProject);
-
-      dbg('[CustomEdge] Graph regenerated successfully');
-    } catch (error) {
-      console.error('[CustomEdge] Failed to delete custom lineage:', error);
-      notify.error('Failed to delete custom lineage. See console for details.');
-
-      // On error, trigger regeneration to restore the correct state
-      try {
-        const response = await fetch(`${API_BASE}/projects/${currentProject.id}/regenerate-assets`, {
-          method: 'POST',
-        });
-        const updatedProject = await response.json();
-
-        // Restore edges from backend with smart routing
-        const currentNodes = getNodes();
-        const flowEdges: Edge[] = updatedProject.graph.edges.map((edge: GraphEdge) => {
-          // Calculate smart edge routing
-          const sourceNode = currentNodes.find(n => n.id === edge.source);
-          const targetNode = currentNodes.find(n => n.id === edge.target);
-          const { sourceHandle, targetHandle } = calculateEdgeHandles(sourceNode, targetNode);
-
-          return {
-            id: edge.id,
-            source: edge.source,
-            target: edge.target,
-            sourceHandle: sourceHandle,
-            targetHandle: targetHandle,
-            data: { is_custom: edge.is_custom },
-            style: edge.is_custom ? { strokeDasharray: '5,5', stroke: '#f59e0b', strokeWidth: 2 } : {},
-            type: edge.is_custom ? 'custom' : 'default',
-          };
-        });
-        setEdges(flowEdges);
-      } catch (regenError) {
-        console.error('[CustomEdge] Failed to restore state:', regenError);
-      }
-    }
+    window.dispatchEvent(new CustomEvent(REMOVE_LINE, { detail: id }));
   };
 
   const isCustom = data?.is_custom === true;
@@ -330,7 +233,7 @@ function CustomEdge({ id, source, target, sourceX, sourceY, targetX, targetY, so
           >
             <button
               onClick={handleDelete}
-              title="Delete custom lineage"
+              title="Remove this line" aria-label="Remove this line"
               style={{
                 width: '44px',
                 height: '44px',
@@ -489,6 +392,9 @@ function calculateEdgeHandles(sourceNode: Node | undefined, targetNode: Node | u
   };
 }
 
+/** A line's own button asks the map to remove it. The detail is the line's id. */
+const REMOVE_LINE = 'designer:remove-line';
+
 interface GraphEditorProps {
   onNodeSelect: (nodeId: string | null) => void;
   onPrimitiveClick?: (category: 'job' | 'schedule' | 'sensor' | 'asset_check', name: string, assetKey?: string) => void;
@@ -582,7 +488,7 @@ function GraphEditorInner({ onNodeSelect, onPrimitiveClick, onAddDataSource, onV
     setCatalogSortColumn(next.column);
     setCatalogSortDirection(next.direction);
   };
-  const { getNodes, fitView } = useReactFlow();
+  const { getNodes, fitView, screenToFlowPosition } = useReactFlow();
   // Prod / preview toggle for cloud projects. When true, drafts render
   // as "would-be-promoted" instead of "pending" — so leadership can
   // see the graph state that a PR merge would produce, without any
@@ -1262,33 +1168,6 @@ function GraphEditorInner({ onNodeSelect, onPrimitiveClick, onAddDataSource, onV
     }
   }, [setNodes, setEdges, onNodeSelect, currentProject, nodes, edges, updateDependencyEdges]);
 
-  // Handle keyboard delete
-  useEffect(() => {
-    const handleKeyDown = (event: KeyboardEvent) => {
-      // Cloud projects are read-only -- keyboard delete would remove
-      // the node from the local graph copy but the next hydrate would
-      // bring it back. Cleaner to no-op the shortcut entirely.
-      if ((currentProject as any)?.is_dagster_plus) return;
-      // Only handle Delete or Backspace when a component node is selected
-      if ((event.key === 'Delete' || event.key === 'Backspace') && !event.repeat) {
-        // Find selected component nodes (not asset nodes, those shouldn't be deleted)
-        const selectedComponentNodes = nodes.filter((node) =>
-          node.selected && node.type === 'component'
-        );
-
-        if (selectedComponentNodes.length > 0) {
-          event.preventDefault();
-          selectedComponentNodes.forEach((node) => {
-            handleDeleteNode(node.id);
-          });
-        }
-      }
-    };
-
-    window.addEventListener('keydown', handleKeyDown);
-    return () => window.removeEventListener('keydown', handleKeyDown);
-  }, [nodes, handleDeleteNode]);
-
   // Track if we should auto-arrange groups after load
   const shouldAutoArrange = useRef(false);
   const lastArrangeKey = useRef<string | null>(null);
@@ -1374,7 +1253,8 @@ function GraphEditorInner({ onNodeSelect, onPrimitiveClick, onAddDataSource, onV
           }
         }
       }
-      if (hasOverlap && names.length > 1 && !willBeGrouped) {
+      // Boxes placed by hand stay, overlapping outlines and all.
+      if (hasOverlap && names.length > 1 && !willBeGrouped && !isManualLayout(currentProject.id)) {
         dbg('[GraphEditor] Group boxes overlap — scheduling auto-arrange');
         shouldAutoArrange.current = true;
       }
@@ -1645,23 +1525,41 @@ function GraphEditorInner({ onNodeSelect, onPrimitiveClick, onAddDataSource, onV
   // Left-to-right layout with each group kept together -- see lib/graphLayout.ts. Used by the Arrange button and,
   // on load, for any project whose boxes the user hasn't dragged into place themselves.
   // A box dropped on top of another slides to the nearest clear spot, so a drag can't leave boxes stacked unreadably.
-  const dragStartPos = useRef<{ x: number; y: number } | null>(null);
-  const onNodeDragStart = useCallback((_e: unknown, node: Node) => {
-    dragStartPos.current = { ...node.position };
-  }, []);
-  const onNodeDragStop = useCallback((_e: unknown, node: Node) => {
+  const [, historyChanged] = useState(0);
+  const history = useRef(createHistory(() => historyChanged((n) => n + 1))).current;
+  type Places = Record<string, { x: number; y: number }>;
+  const placesNow = useCallback((): Places => Object.fromEntries(getNodes().filter((n) => !String(n.id).startsWith('__group__::')).map((n) => [n.id, { ...n.position }])), [getNodes]);
+  const putBack = useCallback((places: Places, manual: boolean) => {
+    markManualLayout(useProjectStore.getState().currentProject?.id, manual);
+    setNodes((nds) => nds.map((n) => (places[n.id] ? { ...n, position: places[n.id] } : n)));
+  }, [setNodes]);
+
+  /** While a box is being dragged nothing is saved: comparing the whole map on every step of the mouse made big ones jerky. */
+  const dragging = useRef(false);
+  const dragStart = useRef<{ places: Places; manual: boolean } | null>(null);
+  const onNodeDragStart = useCallback((_e: unknown, _node: Node, moving: Node[] = []) => {
+    dragging.current = true;
+    dragStart.current = { places: Object.fromEntries(moving.map((n) => [n.id, { ...n.position }])), manual: isManualLayout(currentProject?.id) };
+  }, [currentProject?.id]);
+  const onNodeDragStop = useCallback((_e: unknown, node: Node, moved: Node[] = []) => {
+    dragging.current = false;
+    const start = dragStart.current;
+    dragStart.current = null;
+    // Saving waited for the end of the drag, so it has to look again now.
+    setNodes((nds) => [...nds]);
     // ReactFlow reports a plain click on a box as a drag that ended where it began. Only a real move means the user
     // is arranging boxes by hand (which turns automatic layout off for the project).
-    const start = dragStartPos.current;
-    dragStartPos.current = null;
-    if (start && Math.abs(start.x - node.position.x) < 2 && Math.abs(start.y - node.position.y) < 2) return;
+    const from = start?.places[node.id];
+    if (!start || (from && Math.abs(from.x - node.position.x) < 2 && Math.abs(from.y - node.position.y) < 2)) return;
     markManualLayout(currentProject?.id, true);
     if (String(node.id).startsWith('__group__::')) return;
     const box = (n: Node) => ({ id: n.id, x: n.position.x, y: n.position.y, width: n.width ?? undefined, height: n.height ?? undefined });
     const others = getNodes().filter((n) => n.id !== node.id && !String(n.id).startsWith('__group__::') && !n.hidden);
-    const spot = nearestClearSpot(box(node), others.map(box));
+    const spot = moved.length > 1 ? null : nearestClearSpot(box(node), others.map(box));
     if (spot) setNodes((nds) => nds.map((n) => (n.id === node.id ? { ...n, position: spot } : n)));
-  }, [currentProject?.id, getNodes, setNodes]);
+    const to: Places = Object.fromEntries(moved.map((n) => [n.id, { ...(spot && n.id === node.id ? spot : n.position) }]));
+    history.push({ undo: () => putBack(start.places, start.manual), redo: () => putBack(to, true) });
+  }, [currentProject?.id, getNodes, setNodes, history, putBack]);
 
   const arrangeGroups = useCallback(() => {
     const currentNodes = getNodes().filter((n) => n.data?.node_kind === 'asset');
@@ -1819,6 +1717,7 @@ function GraphEditorInner({ onNodeSelect, onPrimitiveClick, onAddDataSource, onV
       dbg('[GraphEditor] Skipping graph save - isInitialLoad:', isInitialLoad.current);
       return;
     }
+    if (dragging.current) return;
     // Create a hash of nodes and edges excluding the 'selected' property to avoid saving on selection changes
     const nodesForHash = nodes.map((node) => {
       // eslint-disable-next-line @typescript-eslint/no-unused-vars
@@ -2075,8 +1974,85 @@ function GraphEditorInner({ onNodeSelect, onPrimitiveClick, onAddDataSource, onV
     [nodes, edges, validateColumnCompatibility]
   );
 
+  /** A step's asset key, which is what the project knows it by. */
+  const keyOf = useCallback((id: string) => String(getNodes().find((n) => n.id === id)?.data?.asset_key || id), [getNodes]);
+
+  // Lines show at once. Saving them and reading the project again happens behind, one project at a time.
+  const queues = useRef(new Map<string, ReturnType<typeof createLineQueue<any>>>());
+  const queueOf = useCallback((projectId: string) => {
+    const made = queues.current.get(projectId);
+    if (made) return made;
+    const show = (project: any) => { if (project && useProjectStore.getState().currentProject?.id === projectId) setCurrentProject(project); };
+    const queue = createLineQueue<any>({
+      save: (c) => (c.add ? projectsApi.addCustomLineage(projectId, c.source, c.target) : projectsApi.removeCustomLineage(projectId, c.source, c.target)),
+      read: () => projectsApi.regenerateAssets(projectId, false),
+      onDone: (project, changes) => {
+        show(project);
+        // Say which kind of connection this became: the step takes the other's data as its input, or it reads its own
+        // data and now just runs after it.
+        const added = changes.filter((c, i) => c.add && !changes.slice(i + 1).some((l) => l.source === c.source && l.target === c.target));
+        for (const c of added.slice(-1)) {
+          const step = (project.components || []).find((x: any) => x.id === c.target || x.label === c.target);
+          const reads = [step?.attributes?.upstream_asset_keys, step?.attributes?.upstream_asset_key].flat().join(',').split(',').map((k) => k.trim());
+          notify.success(reads.includes(c.source)
+            ? `${c.target} now reads ${c.source}'s data as its input.`
+            : `${c.target} now runs after ${c.source}. Order only: it gets its data elsewhere, so it doesn't take ${c.source}'s output as input.`);
+        }
+      },
+      onFail: (error, changes, project) => {
+        show(project);
+        for (const c of changes) if (c.edit) history.forget(c.edit);
+        const [c] = changes;
+        notify.problem(error, { title: changes.length > 1 ? `Those ${changes.length} changes would have broken the project, so they were undone`
+          : c?.add === false ? `Couldn't remove the line from ${c.source} to ${c.target}, so it's back` : `Couldn't connect ${c?.source} to ${c?.target}, so it was undone` });
+      },
+    });
+    queues.current.set(projectId, queue);
+    return queue;
+  }, [setCurrentProject, history]);
+
+  /** `source` and `target` are ids on the map. */
+  const drawLine = useCallback((c: LineChange) => {
+    const project = useProjectStore.getState().currentProject;
+    if (!project) return;
+    const id = `${c.source}_to_${c.target}`;
+    setEdges((eds) => {
+      const rest = eds.filter((e) => !(e.source === c.source && e.target === c.target));
+      return c.add ? [...rest, { id, source: c.source, target: c.target, type: 'custom', animated: true, data: { is_custom: true }, style: { strokeDasharray: '5,5', stroke: '#f59e0b', strokeWidth: 2 } }] : rest;
+    });
+    void queueOf(project.id).add({ ...c, source: keyOf(c.source), target: keyOf(c.target) });
+  }, [keyOf, queueOf, setEdges]);
+
+  /** Removes a line drawn on the map. One that comes from a step's settings stays, and says where to change it. */
+  const removeLine = useCallback((id: string) => {
+    const edge = edgesRef.current.find((e) => e.id === id);
+    if (!edge || (currentProject as any)?.is_dagster_plus) return;
+    if (!edge.data?.is_custom) {
+      const ends = [edge.source, edge.target].map((i) => getNodes().find((n) => n.id === i));
+      if (ends.some((n) => n?.data?.node_kind !== 'asset')) {
+        setEdges((eds) => eds.filter((e) => e.id !== id));
+        updateDependencyEdges([], [{ source: edge.source, target: edge.target }]);
+        return;
+      }
+      notify.info(`${keyOf(edge.target)} reads ${keyOf(edge.source)} because its settings say so. Open ${keyOf(edge.target)} to change what it reads.`);
+      return;
+    }
+    const line = { source: edge.source, target: edge.target };
+    const edit: Edit = { undo: () => drawLine({ ...line, add: true }), redo: () => drawLine({ ...line, add: false, edit }) };
+    drawLine({ ...line, add: false, edit });
+    history.push(edit);
+  }, [currentProject, drawLine, getNodes, history, keyOf, setEdges, updateDependencyEdges]);
+  useEffect(() => {
+    const remove = (e: Event) => removeLine((e as CustomEvent<string>).detail);
+    window.addEventListener(REMOVE_LINE, remove);
+    return () => window.removeEventListener(REMOVE_LINE, remove);
+  }, [removeLine]);
+  useEffect(() => { history.clear(); }, [currentProject?.id, history]);
+
+  const connected = useRef(false);
   const onConnect = useCallback(
     async (connection: Connection) => {
+      connected.current = true;
       dbg('='.repeat(80));
       dbg('[GraphEditor] 🎯 onConnect CALLED with:', connection);
       dbg('='.repeat(80));
@@ -2111,16 +2087,6 @@ function GraphEditorInner({ onNodeSelect, onPrimitiveClick, onAddDataSource, onV
 
         dbg('[GraphEditor] Creating custom lineage:', sourceAssetKey, '->', targetAssetKey);
 
-        // Snapshot for rollback -- a new custom-lineage edge can introduce
-        // a cycle or otherwise break the whole project's load (Dagster's
-        // definitions build is all-or-nothing), and unlike other write
-        // paths this one wasn't undoing anything on failure: the edge
-        // stayed optimistically drawn and the lineage write stayed
-        // persisted even if regenerate-assets below threw.
-        const nodesBeforeConnect = nodes;
-        const edgesBeforeConnect = edges;
-        const projectBeforeConnect = currentProject;
-
         // Validate the schema's x-dagster-io contract (see lib/ioCompat.ts) before drawing the edge.
         const ioProblem = ioIncompatibility(
           { label: sourceNode.data?.label || sourceNode.id, component_type: sourceNode.data?.component_type, io_output_type: sourceNode.data?.io_output_type },
@@ -2135,162 +2101,15 @@ function GraphEditorInner({ onNodeSelect, onPrimitiveClick, onAddDataSource, onV
           return;
         }
 
-        // Optimistically add the edge immediately
-        const newEdge = {
-          id: `${connection.source}_to_${connection.target}`,
-          source: connection.source,
-          target: connection.target,
-          source_handle: connection.sourceHandle,
-          target_handle: connection.targetHandle,
-          is_custom: true,
-        };
-        setEdges((eds) => addEdge({...connection, id: newEdge.id, data: { is_custom: true }}, eds));
-        dbg('[GraphEditor] Optimistically added edge to UI');
-
-        try {
-          // Call API to add custom lineage (non-blocking)
-          await projectsApi.addCustomLineage(currentProject.id, sourceAssetKey, targetAssetKey);
-
-          dbg('[GraphEditor] Custom lineage saved, triggering background regeneration with layout recalculation');
-
-          // Trigger asset regeneration in background to confirm and recalculate layout
-          const response = await fetch(`${API_BASE}/projects/${currentProject.id}/regenerate-assets`, {
-            method: 'POST',
-          });
-
-          if (!response.ok) {
-            const errorData = await response.json();
-            throw new Error(errorData.detail || 'Failed to regenerate assets');
-          }
-
-          const updatedProject = await response.json();
-
-          // Update the graph with regenerated assets
-          const flowNodes: Node[] = updatedProject.graph.nodes.map((node: GraphNode) => {
-            // Use IO metadata from node.data if available (from backend), otherwise extract from schema cache
-            const ioMetadata = (node.data.io_output_type || node.data.io_input_type)
-              ? {
-                  io_output_type: node.data.io_output_type,
-                  io_input_type: node.data.io_input_type,
-                  io_input_required: node.data.io_input_required || false,
-                }
-              : (node.node_kind === 'asset'
-                  ? extractNodeIOMetadata(node.source_component)
-                  : { io_output_type: null, io_input_type: null, io_input_required: false });
-
-            return {
-              id: node.id,
-              type: node.node_kind === 'asset' ? 'asset' : 'component',
-              position: node.position,
-              data: {
-                ...node.data,
-                icon: getIconForCategory(node.data.component_type || ''),
-                category: getCategoryFromType(node.data.component_type || ''),
-                node_kind: node.node_kind,
-                source_component: node.source_component,
-                ...ioMetadata,
-              },
-            };
-          });
-
-          // Apply custom lineage to edges (same logic as initial load)
-          const customLineage = updatedProject.custom_lineage || [];
-          const edgesWithCustom = updatedProject.graph.edges.map((edge: GraphEdge) => {
-            const isCustomLineage = customLineage.some(
-              (cl: { source: string; target: string }) => {
-                // Convert asset keys to node IDs for comparison
-                const sourceNodeId = cl.source.replace(/\//g, '_');
-                const targetNodeId = cl.target.replace(/\//g, '_');
-                return sourceNodeId === edge.source && targetNodeId === edge.target;
-              }
-            );
-            return {
-              ...edge,
-              is_custom: isCustomLineage || edge.is_custom === true,
-            };
-          });
-
-          // Add any custom lineage edges that don't exist yet
-          customLineage.forEach((cl: { source: string; target: string }) => {
-            // Convert asset keys to node IDs (replace / with _)
-            const sourceNodeId = cl.source.replace(/\//g, '_');
-            const targetNodeId = cl.target.replace(/\//g, '_');
-
-            const edgeExists = edgesWithCustom.some(
-              (e: GraphEdge) => e.source === sourceNodeId && e.target === targetNodeId
-            );
-            if (!edgeExists) {
-              edgesWithCustom.push({
-                id: `${sourceNodeId}_to_${targetNodeId}`,
-                source: sourceNodeId,
-                target: targetNodeId,
-                sourceHandle: null,
-                targetHandle: null,
-                is_custom: true,
-              });
-            }
-          });
-
-          const flowEdges: Edge[] = edgesWithCustom.map((edge: GraphEdge) => {
-            // Calculate smart edge routing
-            const sourceNode = nodeById(flowNodes, edge.source);
-            const targetNode = nodeById(flowNodes, edge.target);
-            const { sourceHandle, targetHandle } = calculateEdgeHandles(sourceNode, targetNode);
-
-            return {
-              id: edge.id,
-              source: edge.source,
-              target: edge.target,
-              sourceHandle: sourceHandle,
-              targetHandle: targetHandle,
-              data: { is_custom: edge.is_custom },
-              type: edge.is_custom ? 'custom' : 'default',
-              style: edge.is_custom ? { strokeDasharray: '5,5', stroke: '#f59e0b', strokeWidth: 2 } : {},
-            };
-          });
-
-          // Nodes are rebuilt by the load effect from setCurrentProject below, which keeps every box where it is on
-          // screen; setting them here from the server's positions first made the boxes jump.
-          void flowNodes;
-          setEdges(flowEdges);
-
-          // Update the project state with the regenerated project (including custom_lineage)
-          setCurrentProject(updatedProject);
-
-          const { validateProjectOrRollback } = await import('@/lib/validateProjectOrRollback');
-          const result = await validateProjectOrRollback(updatedProject.id, async () => {
-            await projectsApi.removeCustomLineage(updatedProject.id, sourceAssetKey, targetAssetKey);
-            setNodes(nodesBeforeConnect);
-            setEdges(edgesBeforeConnect);
-            if (projectBeforeConnect) setCurrentProject(projectBeforeConnect);
-          });
-          if (!result.ok) {
-            notify.problem(`This connection would have broken the project, so it was undone:\n${result.error}`, { title: 'Connection undone' });
-            return;
-          }
-
-          // Say which kind of connection this became: the target takes the source's data as its input (its schema has
-          // an upstream field), or it reads its own data and now just runs after the source.
-          const targetComp = (updatedProject.components || []).find((c: any) => c.id === targetAssetKey || c.label === targetAssetKey);
-          const ups = String(targetComp?.attributes?.upstream_asset_keys ?? targetComp?.attributes?.upstream_asset_key ?? '');
-          const takesData = ups.split(',').map((k: string) => k.trim()).includes(String(sourceAssetKey));
-          notify.success(
-            takesData
-              ? `${targetAssetKey} now reads ${sourceAssetKey}'s data as its input.`
-              : `${targetAssetKey} now runs after ${sourceAssetKey}. Order only: it gets its data elsewhere, so it doesn't take ${sourceAssetKey}'s output as input.`,
-          );
-
-          dbg('[GraphEditor] Custom lineage applied successfully');
-        } catch (error) {
-          console.error('[GraphEditor] Failed to add custom lineage:', error);
-          // Undo it: the connection may already be saved (and written into the project) even though the reload
-          // failed, which left a broken project with the line still drawn.
-          try { await projectsApi.removeCustomLineage(projectBeforeConnect.id, sourceAssetKey, targetAssetKey); } catch { /* not saved */ }
-          setNodes(nodesBeforeConnect);
-          setEdges(edgesBeforeConnect);
-          setCurrentProject(projectBeforeConnect);
-          notify.problem(error, { title: `Couldn't connect ${sourceAssetKey} to ${targetAssetKey}, so it was undone` });
+        if (connection.source === connection.target || edges.some((e) => e.source === connection.source && e.target === connection.target)) return;
+        if (makesLoop(edges, connection.source!, connection.target!)) {
+          notify.info(`${keyOf(sourceNode.id)} already gets something from ${keyOf(targetNode.id)}, directly or through other steps. Connecting them this way round would make a loop, and neither could run first.`);
+          return;
         }
+        const line = { source: sourceNode.id, target: targetNode.id };
+        const edit: Edit = { undo: () => drawLine({ ...line, add: false }), redo: () => drawLine({ ...line, add: true, edit }) };
+        drawLine({ ...line, add: true, edit });
+        history.push(edit);
         return;
       }
 
@@ -2328,7 +2147,7 @@ function GraphEditorInner({ onNodeSelect, onPrimitiveClick, onAddDataSource, onV
         );
       }
     },
-    [setEdges, setNodes, nodes, edges, currentProject, isValidConnection]
+    [setEdges, setNodes, nodes, edges, currentProject, isValidConnection, history, drawLine, keyOf]
   );
 
   const handleMaterializeSelected = async () => {
@@ -2463,19 +2282,73 @@ function GraphEditorInner({ onNodeSelect, onPrimitiveClick, onAddDataSource, onV
     );
   }, [onNodeSelect, setNodes]);
 
-  // Handle drag and drop from palette
+  const mapPane = useRef<HTMLDivElement>(null);
+  // The map's keys work while the map is what you see: not while typing, or with a form or the catalog over it.
+  useEffect(() => {
+    const onKey = (event: KeyboardEvent) => {
+      if ((currentProject as any)?.is_dagster_plus) return;
+      const at = event.target as HTMLElement | null;
+      if (at?.closest?.('input, textarea, select, [contenteditable="true"]')) return;
+      const box = mapPane.current?.getBoundingClientRect();
+      if (!box?.width || !mapPane.current!.contains(document.elementFromPoint(box.x + box.width / 2, box.y + box.height / 2))) return;
+      const key = event.key.toLowerCase();
+      if ((event.ctrlKey || event.metaKey) && (key === 'z' || key === 'y')) {
+        event.preventDefault();
+        if (key === 'y' || event.shiftKey) history.redo(); else history.undo();
+        return;
+      }
+      if ((key !== 'delete' && key !== 'backspace') || event.repeat) return;
+      const steps = nodes.filter((n) => n.selected && n.type === 'component');
+      const lines = steps.length ? [] : edges.filter((e) => e.selected);
+      if (!steps.length && !lines.length) return;
+      event.preventDefault();
+      steps.forEach((n) => handleDeleteNode(n.id));
+      lines.forEach((e) => removeLine(e.id));
+    };
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  }, [currentProject, nodes, edges, handleDeleteNode, history, removeLine]);
+
+  /** Where a point on the screen is on the map, said in steps: on one, between two, or in the open. */
+  const placeAt = useCallback((x: number, y: number) => {
+    const { node, edge } = underPoint(x, y);
+    const line = edge ? edgesRef.current.find((e) => e.id === edge) : undefined;
+    const isStep = (id?: string) => !!id && getNodes().some((n) => n.id === id && n.data?.node_kind === 'asset');
+    return {
+      element: isStep(node) ? document.querySelector(`.react-flow__node[data-id="${CSS.escape(node!)}"]`)
+        : line && isStep(line.source) && isStep(line.target) ? document.querySelector(`[data-testid="rf__edge-${CSS.escape(line.id)}"]`) : null,
+      ...(isStep(node) ? { after: keyOf(node!) } : line && isStep(line.source) && isStep(line.target) ? { after: keyOf(line.source), before: keyOf(line.target) } : {}),
+      at: screenToFlowPosition({ x, y }),
+      known: getNodes().filter((n) => n.data?.node_kind === 'asset').map((n) => keyOf(n.id)),
+    };
+  }, [getNodes, keyOf, screenToFlowPosition]);
+
+  // The box or line a step would go on lights up while it is carried over it.
+  const lit = useRef<Element | null>(null);
+  const light = useCallback((el: Element | null) => {
+    if (lit.current === el) return;
+    lit.current?.classList.remove('map-drop-here');
+    el?.classList.add('map-drop-here');
+    lit.current = el;
+  }, []);
   const onDragOver = useCallback((event: React.DragEvent) => {
     event.preventDefault();
     event.dataTransfer.dropEffect = 'move';
-  }, []);
+    if (!readOnlyMode && event.dataTransfer.types.includes('application/reactflow')) light(placeAt(event.clientX, event.clientY).element);
+  }, [light, placeAt, readOnlyMode]);
 
   // Dropping a palette entry on the canvas does what clicking it does: opens the component's setup, which adds it
-  // to the project. It used to draw a box that was never saved, then a refresh made it vanish.
+  // to the project. Where it was dropped is kept, so that it ends up there (see the effect below).
   const onDrop = useCallback(
     (event: React.DragEvent) => {
       event.preventDefault();
+      light(null);
       const componentData = event.dataTransfer.getData('application/reactflow');
       if (!componentData) return;
+      if (!readOnlyMode) {
+        const { element: _element, ...drop } = placeAt(event.clientX, event.clientY);
+        setMapDrop(drop);
+      }
       try {
         const component = JSON.parse(componentData);
         if (component?.type) onDropComponent?.(String(component.type));
@@ -2483,8 +2356,66 @@ function GraphEditorInner({ onNodeSelect, onPrimitiveClick, onAddDataSource, onV
         /* not a palette entry */
       }
     },
-    [onDropComponent],
+    [light, onDropComponent, placeAt, readOnlyMode],
   );
+
+  // A line let go on a step's box connects to it. In the open, it asks what comes next.
+  const [nextStep, setNextStep] = useState<{ x: number; y: number; title: string } | null>(null);
+  const pulled = useRef<{ id: string; from: boolean } | null>(null);
+  const onConnectStart = useCallback((_e: unknown, p: { nodeId: string | null; handleType: string | null }) => {
+    connected.current = false;
+    pulled.current = p.nodeId ? { id: p.nodeId, from: p.handleType !== 'target' } : null;
+  }, []);
+  const onConnectEnd = useCallback((event: MouseEvent | TouchEvent) => {
+    const start = pulled.current;
+    pulled.current = null;
+    const point = 'changedTouches' in event ? event.changedTouches[0] : event;
+    if (!start || readOnlyMode || !point || getNodes().find((n) => n.id === start.id)?.data?.node_kind !== 'asset') return;
+    // Let go near a dot, it is connected already.
+    if (connected.current) return;
+    const { node } = underPoint(point.clientX, point.clientY);
+    if (node === start.id) return;
+    if (node) {
+      const [source, target] = start.from ? [start.id, node] : [node, start.id];
+      void onConnect({ source, target, sourceHandle: null, targetHandle: null });
+      return;
+    }
+    if (!mapPane.current?.contains(document.elementFromPoint(point.clientX, point.clientY))) return;
+    const { at, known } = placeAt(point.clientX, point.clientY);
+    const key = keyOf(start.id);
+    setMapDrop({ at, known, ...(start.from ? { after: key } : { before: key }) });
+    setNextStep({ x: point.clientX, y: point.clientY, title: start.from ? `What comes after ${key}?` : `What goes into ${key}?` });
+  }, [getNodes, keyOf, onConnect, placeAt, readOnlyMode]);
+
+  // The step that was dropped is in the project now: connect it to its neighbours.
+  useEffect(() => {
+    const drop = getMapDrop();
+    const graph = currentProject?.graph;
+    if (!drop || !graph || !currentProject) return;
+    const steps = graph.nodes.filter((n) => n.node_kind === 'asset').map((n) => ({ id: n.id, key: String(n.data?.asset_key || n.id), type: String(n.data?.component_type || '') }));
+    const step = droppedStep(drop, steps, graph.edges);
+    if (!step) return;
+    setMapDrop(null);
+    const id = (key?: string) => steps.find((s) => s.key === key)?.id;
+    const { after, before, at } = drop;
+    if (!after && !before) {
+      // In the open: it stays where it was put, on a map that is arranged by hand.
+      if (at && isManualLayout(currentProject.id)) {
+        const others = getNodes().filter((n) => n.id !== id(step) && !n.hidden).map((n) => ({ id: n.id, x: n.position.x, y: n.position.y, width: n.width ?? undefined, height: n.height ?? undefined }));
+        const spot = nearestClearSpot({ id: id(step)!, ...at }, others) ?? at;
+        setNodes((nds) => nds.map((n) => (n.id === id(step) ? { ...n, position: spot } : n)));
+      }
+      return;
+    }
+    if (!before && graph.edges.some((e) => e.source === id(after) && e.target === id(step))) return;
+    const projectId = currentProject.id;
+    void queueOf(projectId).idle().then(() => projectsApi.insertStep(projectId, { step, after, before })).then((project) => {
+      if (useProjectStore.getState().currentProject?.id === projectId) setCurrentProject(project);
+      const still = after && before && project.graph.edges.some((e) => e.source === id(after) && e.target === id(before));
+      notify.success(!before ? `${step} now comes after ${after}.` : !after ? `${step} now goes into ${before}.`
+        : still ? `${step} is between ${after} and ${before}. ${before} also still reads ${after}: open it to change that.` : `${step} now sits between ${after} and ${before}.`);
+    }).catch((error) => notify.problem(error, { title: `${step} was added, but not connected` }));
+  }, [currentProject, getNodes, queueOf, setCurrentProject, setNodes]);
 
   if (!currentProject) {
     return (
@@ -3365,6 +3296,12 @@ function GraphEditorInner({ onNodeSelect, onPrimitiveClick, onAddDataSource, onV
               within Graph view itself before this change, and still can
               — only the Graph/Catalog jump is what this fixes). */}
           <div className={`inline-flex items-center gap-1 ${inGraph ? '' : 'invisible pointer-events-none'}`}>
+              {!readOnlyMode && ([['Undo', 'Ctrl+Z', history.canUndo, history.undo, Undo2], ['Redo', 'Ctrl+Shift+Z', history.canRedo, history.redo, Redo2]] as const).map(([name, keys, can, go, Icon]) => (
+                <button key={name} type="button" onClick={() => go()} disabled={!can} tabIndex={inGraph ? 0 : -1} title={`${name} (${keys})`} aria-label={name}
+                  className="inline-flex h-8 w-8 items-center justify-center rounded text-gray-700 hover:bg-gray-100 disabled:text-gray-300 disabled:hover:bg-transparent">
+                  <Icon className="h-4 w-4" />
+                </button>
+              ))}
               <button
                 onClick={() => {
                   setCollapseToGroups(!collapseToGroups);
@@ -3383,11 +3320,16 @@ function GraphEditorInner({ onNodeSelect, onPrimitiveClick, onAddDataSource, onV
                 {collapseToGroups ? <Ungroup className="w-4 h-4" /> : <Group className="w-4 h-4" />}
               </button>
               <button
-                onClick={() => { markManualLayout(currentProject?.id, false); arrangeGroups(); }}
+                onClick={() => {
+                  const was = { places: placesNow(), manual: isManualLayout(currentProject?.id) };
+                  const arrange = () => { markManualLayout(currentProject?.id, false); arrangeGroups(); };
+                  arrange();
+                  history.push({ undo: () => putBack(was.places, was.manual), redo: arrange });
+                }}
                 tabIndex={inGraph ? 0 : -1}
                 className="inline-flex items-center justify-center w-8 h-8 text-gray-700 hover:bg-gray-100 rounded"
-                title="Arrange groups in a grid to prevent overlaps (preserves positions within groups)"
-                aria-label="Arrange groups"
+                title="Tidy up: lay the map out again"
+                aria-label="Tidy up"
               >
                 <svg className="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24">
                   <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M4 6a2 2 0 012-2h2a2 2 0 012 2v2a2 2 0 01-2 2H6a2 2 0 01-2-2V6zM14 6a2 2 0 012-2h2a2 2 0 012 2v2a2 2 0 01-2 2h-2a2 2 0 01-2-2V6zM4 16a2 2 0 012-2h2a2 2 0 012 2v2a2 2 0 01-2 2H6a2 2 0 01-2-2v-2zM14 16a2 2 0 012-2h2a2 2 0 012 2v2a2 2 0 01-2 2h-2a2 2 0 01-2-2v-2z" />
@@ -3697,7 +3639,12 @@ function GraphEditorInner({ onNodeSelect, onPrimitiveClick, onAddDataSource, onV
       })()}
 
       {viewMode === 'graph' && (
-      <div className="flex-1 min-h-0 relative">
+      <div ref={mapPane} className="flex-1 min-h-0 relative">
+      {nextStep && (
+        <AddStepHere x={nextStep.x} y={nextStep.y} title={nextStep.title}
+          onClose={() => { setNextStep(null); setMapDrop(null); }}
+          onPick={(type) => { setNextStep(null); onDropComponent?.(type); }} />
+      )}
       <EmptyProjectGuide
         empty={!readOnlyMode && !isLoading && !!currentProject && nodes.length === 0 && (currentProject.graph?.nodes?.length ?? 0) === 0}
         imported={!!currentProject?.is_imported || !!currentProject?.git_repo}
@@ -3709,6 +3656,10 @@ function GraphEditorInner({ onNodeSelect, onPrimitiveClick, onAddDataSource, onV
         onNodesChange={onNodesChange}
         onEdgesChange={onEdgesChange}
         onConnect={onConnect}
+        onConnectStart={onConnectStart}
+        onConnectEnd={onConnectEnd}
+        // Our own keys (above) save what they remove. React Flow's only took it off the screen.
+        deleteKeyCode={null}
         onNodeClick={(e, node) => { if (node.type !== 'mapUse') onNodeClick(e, node); }}
         onNodeMouseEnter={(_, node) => { if (node.type !== 'mapUse') setHoveredNodeId(node.id); }}
         onNodeMouseLeave={() => setHoveredNodeId(null)}
@@ -3719,6 +3670,7 @@ function GraphEditorInner({ onNodeSelect, onPrimitiveClick, onAddDataSource, onV
         onSelectionChange={onSelectionChange}
         onDrop={onDrop}
         onDragOver={onDragOver}
+        onDragLeave={() => light(null)}
         nodeTypes={nodeTypes}
         edgeTypes={edgeTypes}
         isValidConnection={isValidConnection}

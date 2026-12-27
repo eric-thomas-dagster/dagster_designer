@@ -418,6 +418,10 @@ export const projectsApi = {
     return response.data;
   },
 
+  /** Connect a step that was just added to the steps it was dropped between (or after, or before). */
+  insertStep: async (projectId: string, place: { step: string; after?: string; before?: string }) =>
+    (await api.post<Project>(`/projects/${projectId}/insert-step`, place)).data,
+
   removeCustomLineage: async (projectId: string, source: string, target: string) => {
     const response = await api.delete<Project>(`/projects/${projectId}/custom-lineage`, {
       data: { source, target },

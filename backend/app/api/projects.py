@@ -3662,6 +3662,15 @@ async def add_custom_lineage(project_id: str, request: CustomLineageRequest):
                 detail=f"Cannot add custom lineage: asset key(s) not found in this project: {', '.join(missing)}",
             )
 
+        # A loop loads without complaint (dg doesn't resolve the order), and then nothing in it can ever run.
+        keys = {n.id: n.data.get("asset_key", n.id) for n in project.graph.nodes}
+        if _leads_to([(keys.get(e.source, e.source), keys.get(e.target, e.target)) for e in [*project.graph.edges, *project.custom_lineage]],
+                     request.target, request.source):
+            raise HTTPException(
+                status_code=400,
+                detail=f"{request.source} already gets something from {request.target}, so connecting them this way round would make a loop.",
+            )
+
         # Add the custom lineage edge if it doesn't already exist
         new_edge = CustomLineageEdge(source=request.source, target=request.target)
 
@@ -3823,6 +3832,13 @@ async def remove_custom_lineage(project_id: str, request: CustomLineageRequest):
                     updated_components = project.components
                     print(f"[Custom Lineage] Removed '{request.source}' from upstream_asset_keys for '{target_component.label}': {existing_keys}", flush=True)
 
+        # Connecting fills in the singular field too (regenerate-assets does), so removing has to clear it. Left behind,
+        # the step still read the source and the line came straight back.
+        was_drawn = len(updated_lineage) != len(project.custom_lineage)
+        if was_drawn and target_component and (target_component.attributes or {}).get("upstream_asset_key") == request.source:
+            del target_component.attributes["upstream_asset_key"]
+            updated_components = project.components
+
         # Update project with both lineage and possibly updated components
         update_data = ProjectUpdate(custom_lineage=updated_lineage)
         if updated_components:
@@ -3844,6 +3860,92 @@ async def remove_custom_lineage(project_id: str, request: CustomLineageRequest):
         print(f"❌ Error removing custom lineage: {e}", flush=True)
         print(traceback.format_exc(), flush=True)
         raise HTTPException(status_code=500, detail=f"Failed to remove custom lineage: {str(e)}")
+
+
+class InsertStepRequest(BaseModel):
+    """Put a step that was just added where it was dropped on the map: after one step, before another, or between two."""
+    step: str
+    after: str | None = None
+    before: str | None = None
+
+
+def _leads_to(lines, start: str, end: str) -> bool:
+    """Can you get from `start` to `end` by following the lines?"""
+    seen, todo = set(), [start]
+    while todo:
+        at = todo.pop()
+        if at == end:
+            return True
+        if at not in seen:
+            seen.add(at)
+            todo += [target for source, target in lines if source == at]
+    return False
+
+
+def _component_making(project, asset_key: str):
+    return next((c for c in project.components
+                 if asset_key in (c.id, c.label, (c.attributes or {}).get("asset_name"))), None)
+
+
+def _read_instead(attributes: dict, old: str, new: str) -> bool:
+    """Point every "what it reads" field from `old` to `new`. False when none of them named `old`."""
+    changed = False
+    for field, value in attributes.items():
+        if field in ("asset_key", "asset_keys") or not field.endswith(("asset_key", "asset_keys")):
+            continue
+        if isinstance(value, list):
+            swapped = [new if v == old else v for v in value]
+        elif isinstance(value, str):
+            keys = [k.strip() for k in value.split(",")]
+            swapped = ", ".join(new if k == old else k for k in keys) if old in keys else value
+        else:
+            continue
+        if swapped != value:
+            attributes[field] = swapped
+            changed = True
+    return changed
+
+
+@router.post("/{project_id}/insert-step", response_model=Project)
+async def insert_step(project_id: str, request: InsertStepRequest):
+    """Connect a new step to its neighbours in one go. If the project doesn't load that way, everything is put back."""
+    from ..models.project import ProjectUpdate
+
+    project = project_service.get_project(project_id)
+    if not project:
+        raise HTTPException(status_code=404, detail="Project not found")
+    known = {n.data.get("asset_key", n.id) for n in project.graph.nodes if n.node_kind == "asset"}
+    missing = [k for k in (request.step, request.after, request.before) if k and k not in known]
+    if missing:
+        raise HTTPException(status_code=400, detail=f"Not found in this project: {', '.join(missing)}")
+
+    was = project.model_copy(deep=True)
+    lines = {(e.source, e.target) for e in project.graph.edges}
+    ids = {n.data.get("asset_key", n.id): n.id for n in project.graph.nodes}
+    try:
+        if request.after and (ids[request.after], ids[request.step]) not in lines:
+            await add_custom_lineage(project_id, CustomLineageRequest(source=request.after, target=request.step))
+        if request.before:
+            project = project_service.get_project(project_id)
+            component = _component_making(project, request.before)
+            swapped = bool(request.after and component and component.attributes
+                           and _read_instead(component.attributes, request.after, request.step))
+            lineage = [e for e in project.custom_lineage if (e.source, e.target) != (request.after, request.before)]
+            drawn = len(lineage) != len(project.custom_lineage)
+            if drawn or swapped:
+                project = project_service.update_project(
+                    project_id, ProjectUpdate(components=project.components, custom_lineage=lineage))
+                project_service._write_post_processing_defs_yaml(project)
+            if drawn or not swapped:
+                await add_custom_lineage(project_id, CustomLineageRequest(source=request.step, target=request.before))
+        return await refresh_project_assets(project_service.get_project(project_id))
+    except Exception as e:
+        back = project_service.update_project(
+            project_id, ProjectUpdate(components=was.components, custom_lineage=was.custom_lineage, graph=was.graph))
+        project_service._write_post_processing_defs_yaml(back)
+        asset_introspection_service.clear_cache(project_id)
+        detail = e.detail if isinstance(e, HTTPException) else str(e)
+        raise HTTPException(status_code=400, detail=f"It couldn't go there, so its neighbours were left as they were: {detail}")
 
 
 class AssetFieldOverridesRequest(BaseModel):
