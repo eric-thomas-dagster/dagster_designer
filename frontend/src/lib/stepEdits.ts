@@ -41,7 +41,7 @@ export function createAddWatcher(onAdded: (projectId: string, ids: string[]) => 
   };
 }
 
-type StepEdit = Edit & { projectId: string; undone: boolean };
+type StepEdit = Edit & { projectId: string; steps: string[]; undone: boolean };
 let edits: StepEdit[] = [];
 const listeners = new Set<(edit: Edit) => void>();
 const dropped = new Set<(edit: Edit) => void>();
@@ -79,6 +79,42 @@ const places = new Map<string, { after?: string; before?: string }>();
 export function rememberPlace(projectId: string, step: string, place: { after?: string; before?: string }) {
   places.set(`${projectId} ${step}`, place);
 }
+/** The save that connects a dropped step also reads the whole project, so whoever added the step can wait for that one. */
+const connecting = new Map<string, Promise<Project>>();
+export function connectingStep(projectId: string, step: string, saving: Promise<Project>) {
+  const at = `${projectId} ${step}`;
+  connecting.set(at, saving);
+  void saving.catch(() => undefined).then(() => setTimeout(() => connecting.delete(at), 5_000));
+}
+/**
+ * Reads the project after a step was added, once: by connecting it when it was dropped next to others, else on its own.
+ * Rejects when the project doesn't load with it.
+ */
+export function readNewStep(projectId: string, step: string, wasDropped: boolean): Promise<Project> {
+  const at = `${projectId} ${step}`;
+  const read = readOnce(projectId, step, wasDropped);
+  reading.set(at, read);
+  void read.catch(() => undefined).then(() => setTimeout(() => reading.delete(at), 5_000));
+  return read;
+}
+const reading = new Map<string, Promise<Project>>();
+/** False when the step itself breaks the project: whoever added it says so, and connecting it has nothing to add. */
+export const newStepLoads = async (projectId: string, step: string): Promise<boolean> =>
+  (await reading.get(`${projectId} ${step}`)?.then(() => true, () => false)) ?? true;
+
+async function readOnce(projectId: string, step: string, wasDropped: boolean): Promise<Project> {
+  for (let i = 0; wasDropped && i < 10 && !connecting.has(`${projectId} ${step}`); i++) await new Promise((r) => setTimeout(r, 100));
+  const connected = await connecting.get(`${projectId} ${step}`)?.catch(() => null);
+  return connected ?? projectsApi.regenerateAssets(projectId, false);
+}
+/** A step that was added a moment ago and breaks the project: it goes, and there is nothing to undo. */
+export const dropNewStep = (projectId: string, id: string): Promise<void> => inTurn(async () => {
+  const out = await projectsApi.takeOutSteps(projectId, { components: [id], ...placeOf(projectId, [id]) });
+  edits.filter((e) => e.projectId === projectId && e.steps.length === 1 && e.steps[0] === id).forEach(forgetEdit);
+  show(out.project);
+  readAgain(projectId);
+});
+
 const placeOf = (projectId: string, ids: string[]) => {
   const nodes = useProjectStore.getState().currentProject?.graph.nodes ?? [];
   const keys = nodes.filter((n) => ids.includes(n.id) || ids.includes((n.data as any)?.component_id)).map((n) => String((n.data as any)?.asset_key || n.id));
@@ -111,6 +147,7 @@ function stepEdit(projectId: string, ids: string[], name: string, wasAdded: bool
   });
   const edit: StepEdit = {
     projectId,
+    steps: ids,
     undone: false,
     undo: () => { edit.undone = true; void (wasAdded ? takeOut() : putBack()); },
     redo: () => { edit.undone = false; void (wasAdded ? putBack() : takeOut()); },

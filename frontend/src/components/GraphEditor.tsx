@@ -5,7 +5,8 @@ import { EmptyProjectGuide } from './EmptyProjectGuide';
 import { layoutLeftToRight, placeNewBoxes, nearestClearSpot } from '@/lib/graphLayout';
 import { isManualLayout, markManualLayout } from '@/lib/manualLayout';
 import { ioIncompatibility } from '@/lib/ioCompat';
-import { deleteStep, onStepEdit, rememberPlace } from '@/lib/stepEdits';
+import { takeToShow } from '@/lib/newStep';
+import { connectingStep, deleteStep, newStepLoads, onStepEdit, rememberPlace } from '@/lib/stepEdits';
 import { createHistory, createLineQueue, droppedStep, getMapDrop, makesLoop, setMapDrop, underPoint, type Edit, type LineChange } from '@/lib/mapEdits';
 import { AddStepHere } from './AddStepHere';
 import { createPortal } from 'react-dom';
@@ -1509,6 +1510,19 @@ function GraphEditorInner({ onNodeSelect, onPrimitiveClick, onAddDataSource, onV
         requestAnimationFrame(() => requestAnimationFrame(() => fitView({ padding: 0.15, duration: 300, maxZoom: 1 })));
       }
 
+      const step = takeToShow();
+      if (step) requestAnimationFrame(() => requestAnimationFrame(() => {
+        const at = getNodes().find((n) => String(n.data?.asset_key || n.id) === step);
+        const pane = mapPane.current?.getBoundingClientRect();
+        if (!at || at.hidden || !pane?.width) return;
+        const place = at.positionAbsolute ?? at.position;
+        const from = screenToFlowPosition({ x: pane.left, y: pane.top });
+        const to = screenToFlowPosition({ x: pane.right, y: pane.bottom });
+        if (place.x < from.x || place.y < from.y || place.x + (at.width ?? 200) > to.x || place.y + (at.height ?? 80) > to.y) {
+          fitView({ padding: 0.15, duration: 300, maxZoom: 1 });
+        }
+      }));
+
       // Auto-arrange groups if flag is set (e.g., after regeneration)
       if (shouldAutoArrange.current) {
         dbg('[GraphEditor] Auto-arranging groups after load');
@@ -2417,6 +2431,7 @@ function GraphEditorInner({ onNodeSelect, onPrimitiveClick, onAddDataSource, onV
     const projectId = currentProject.id;
     const connecting = queueOf(projectId).idle().then(() => projectsApi.insertStep(projectId, { step, after, before }));
     rememberPlace(projectId, step, { after, before });
+    connectingStep(projectId, step, connecting);
     // Undo may have taken it out again while it was being connected.
     const stillHere = () => (useProjectStore.getState().currentProject?.graph.nodes ?? []).some((n) => String(n.data?.asset_key || n.id) === step);
     void connecting.then((project) => {
@@ -2425,7 +2440,7 @@ function GraphEditorInner({ onNodeSelect, onPrimitiveClick, onAddDataSource, onV
       const still = after && before && project.graph.edges.some((e) => e.source === id(after) && e.target === id(before));
       notify.success(!before ? `${step} now comes after ${after}.` : !after ? `${step} now goes into ${before}.`
         : still ? `${step} is between ${after} and ${before}. ${before} also still reads ${after}: open it to change that.` : `${step} now sits between ${after} and ${before}.`);
-    }).catch((error) => { if (stillHere()) notify.problem(error, { title: `${step} was added, but not connected` }); });
+    }).catch(async (error) => { if (await newStepLoads(projectId, step) && stillHere()) notify.problem(error, { title: `${step} was added, but not connected` }); });
   }, [currentProject, getNodes, queueOf, setCurrentProject, setNodes]);
 
   if (!currentProject) {

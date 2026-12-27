@@ -274,7 +274,8 @@ export const AssetNode = memo(({ data, selected, id }: NodeProps) => {
         )}
 
         {/* Not run yet: one click runs it (plus only the upstream that has no result yet) and opens what it made. */}
-        {!isPipelineBuilder && data.onRunForResult && (running || classifyStatus(data.last_run_status) !== 'success') && (
+        {data.provisional && <div role="status" className="mt-1 text-[10px] text-gray-500">Setting up…</div>}
+        {!isPipelineBuilder && !data.provisional && data.onRunForResult && (running || classifyStatus(data.last_run_status) !== 'success') && (
           <button
             type="button"
             disabled={running}
