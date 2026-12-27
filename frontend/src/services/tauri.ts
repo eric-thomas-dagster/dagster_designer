@@ -53,28 +53,46 @@ export async function closeWindow(): Promise<void> {
   await getCurrentWindow().close();
 }
 
-/**
- * Shows a native OS notification. Falls back to nothing outside Tauri --
- * callers are expected to also show an in-app toast (via `notify`) for the
- * web case, since that's the only notification a browser tab can show
- * without its own separate permission dance.
- */
-export async function sendNativeNotification(title: string, body: string): Promise<void> {
-  if (!isTauri) return;
+/** 'granted' | 'denied' | 'default' (never asked), or 'unsupported' where there is no such thing. The desktop app asks by itself. */
+export type AlertPermission = NotificationPermission | 'unsupported';
+
+export function alertPermission(): AlertPermission {
+  if (isTauri) return 'granted';
+  return typeof window !== 'undefined' && 'Notification' in window && window.isSecureContext ? Notification.permission : 'unsupported';
+}
+
+/** Has the browser ask whether we may show alerts. Must come from a click. */
+export async function askToAlert(): Promise<AlertPermission> {
+  if (alertPermission() !== 'default') return alertPermission();
   try {
+    return await Notification.requestPermission();
+  } catch {
+    return alertPermission();
+  }
+}
+
+/**
+ * Shows a desktop notification: the system's own in the desktop app, the browser's elsewhere (once allowed). Says whether it was
+ * sent. Callers also show an in-app message (via `notify`), so not being allowed loses nothing. `id` keeps two open tabs from
+ * showing the same one twice. `onClick` only works in the browser: the desktop plugin doesn't report clicks.
+ */
+export async function sendNativeNotification(title: string, body: string, opts: { id?: string; onClick?: () => void } = {}): Promise<boolean> {
+  try {
+    if (!isTauri) {
+      if (alertPermission() !== 'granted') return false;
+      const shown = new Notification(title, { body, tag: opts.id });
+      shown.onclick = () => { window.focus(); shown.close(); opts.onClick?.(); };
+      return true;
+    }
     const { isPermissionGranted, requestPermission, sendNotification } = await import(
       '@tauri-apps/plugin-notification'
     );
-    let granted = await isPermissionGranted();
-    if (!granted) {
-      granted = (await requestPermission()) === 'granted';
-    }
-    if (granted) {
-      sendNotification({ title, body });
-    }
+    const granted = (await isPermissionGranted()) || (await requestPermission()) === 'granted';
+    if (granted) sendNotification({ title, body });
+    return granted;
   } catch {
-    // Notification plugin not available for some reason -- the in-app
-    // toast the caller also shows is enough of a fallback.
+    // Not available for some reason: the in-app message the caller also shows is enough.
+    return false;
   }
 }
 

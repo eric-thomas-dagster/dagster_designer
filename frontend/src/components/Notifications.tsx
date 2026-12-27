@@ -148,7 +148,7 @@ export const notify = {
   success: (message: unknown, opts?: ToastOptions) => pushToast('success', message, opts?.durationMs ?? 4000, opts?.action),
   error: (message: unknown, durationMs = 6000) => pushToast('error', message, durationMs),
   info: (message: unknown, opts?: ToastOptions) => pushToast('info', message, opts?.durationMs ?? 4000, opts?.action),
-  warning: (message: unknown, durationMs = 5000) => pushToast('warning', message, durationMs),
+  warning: (message: unknown, durationMs = 5000, action?: ToastAction) => pushToast('warning', message, durationMs, action),
   /**
    * Show a failure in plain words: `raw` (a caught error, an axios error, stderr, a validation result's text) goes
    * through friendlyError() for a one-sentence summary and a next step; the raw text sits behind "Details" with a copy

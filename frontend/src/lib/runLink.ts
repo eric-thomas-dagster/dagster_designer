@@ -30,3 +30,17 @@ export function registerRunsListOpener(fn: (filter?: RunsListFilter) => void): (
 export function openRunsList(filter?: RunsListFilter): void {
   listOpener?.(filter);
 }
+
+/** Same bridge for one check's page under Monitors. */
+let monitorOpener: ((assetKey: string, checkName: string) => void) | null = null;
+
+export function registerMonitorOpener(fn: (assetKey: string, checkName: string) => void): () => void {
+  monitorOpener = fn;
+  return () => {
+    if (monitorOpener === fn) monitorOpener = null;
+  };
+}
+
+export function openMonitor(assetKey: string, checkName: string): void {
+  monitorOpener?.(assetKey, checkName);
+}

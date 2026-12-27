@@ -4,6 +4,7 @@ import { useGroupByCodeLocation } from '@/hooks/useGroupByCodeLocation';
 import { GroupByLocationToggle } from './GroupByLocationToggle';
 import { useThemePref } from '@/hooks/useThemePref';
 import type { ThemePref } from '@/lib/theme';
+import { useDesktopAlerts } from '@/hooks/useDesktopAlerts';
 import { useRunNotificationsPref } from '@/hooks/useRunNotificationsPref';
 import type { RunNotifications } from '@/lib/runNotificationsPref';
 import { useBackgroundModePref } from '@/hooks/useBackgroundMode';
@@ -49,6 +50,7 @@ function PreferencesDialog({ onClose }: { onClose: () => void }) {
   const [groupByLocationPref, setGroupByLocationPref] = useGroupByCodeLocation();
   const [themePref, setThemePref] = useThemePref();
   const [runNotifications, setRunNotifications] = useRunNotificationsPref();
+  const { permission, ask } = useDesktopAlerts();
   const [keepInTray, setKeepInTray] = useBackgroundModePref();
   const { simple, showAdvanced, setSimpleMode, setShowAdvanced } = useSimpleMode();
 
@@ -129,19 +131,20 @@ function PreferencesDialog({ onClose }: { onClose: () => void }) {
           </div>
           <div className="flex items-center justify-between gap-3 py-2 border-t border-gray-100">
             <div className="min-w-0">
-              <div className="text-sm text-gray-900">Notify when a run finishes</div>
+              <div className="text-sm text-gray-900">Desktop alerts</div>
               <div className="text-xs text-gray-500 mt-0.5">
-                Show a desktop notification. Messages inside the app always show either way.
+                When a run finishes, or a check doesn't pass. Messages inside the app always show either way.
+                {permission === 'denied' && ' Your browser is blocking these: allow notifications for this page in its site settings.'}
               </div>
             </div>
             <select
               value={runNotifications}
-              onChange={(e) => setRunNotifications(e.target.value as RunNotifications)}
-              aria-label="Notify when a run finishes"
+              onChange={(e) => { setRunNotifications(e.target.value as RunNotifications); if (e.target.value !== 'off') void ask(); }}
+              aria-label="Desktop alerts"
               className="flex-shrink-0 rounded border border-gray-300 bg-white px-2 py-1 text-xs"
             >
               <option value="all">Every run</option>
-              <option value="failures">Only failures</option>
+              <option value="failures">When something fails</option>
               <option value="off">Never</option>
             </select>
           </div>

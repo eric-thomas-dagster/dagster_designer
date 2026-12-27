@@ -37,7 +37,7 @@ BACKEND_PYTHON = os.environ.get("SMOKE_BACKEND_PYTHON") or (str(_venv_py) if _ve
 
 # A fresh browser starts in Simple mode (plain labels, grouped sidebar). The run turns on its Advanced switch so the
 # developer tabs (Code, Resources, dbt) are covered too. Tabs are found by role, so a group heading never matches.
-TABS = ["Monitors", "Runs", "Schedules & triggers", "Code", "Connections", "Pipelines", "Alerts", "dbt", "Tables & files"]
+TABS = ["Monitors", "Runs", "Schedules & triggers", "Code", "Connections", "Pipelines", "Alerts", "dbt", "Map", "Catalog"]
 ASSETS = ["raw_orders", "clean_orders", "order_totals", "lonely_asset"]
 # Requests that must never be made for a local project (they 400 and just add noise / load).
 FORBIDDEN_REQUESTS = ("/preview/status",)
@@ -299,7 +299,7 @@ def run(lazy: bool) -> int:
                 if back.count():
                     back.first.click()
                     pg.wait_for_timeout(1000)
-                pg.get_by_role("button", name="Graph").first.click()
+                pg.get_by_role("button", name="Map", exact=True).first.click()
                 pg.wait_for_timeout(2500)
                 before = len(group_fetches)
                 # dispatch the click: at fit-to-view zoom the first card can sit under a side panel, which would

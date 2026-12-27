@@ -2464,6 +2464,13 @@ export interface Run {
   asset_count?: number;
 }
 
+export interface NotPassed {
+  asset: string;
+  check: string;
+  result: 'fail' | 'warn' | 'error';
+  text?: string | null;
+}
+
 export interface RunsListResponse {
   runs: Run[];
   next_cursor: string | null;
@@ -2561,6 +2568,11 @@ export const runsApi = {
   ): Promise<RunsListResponse> => {
     const r = await api.post(`/projects/${projectId}/runs/query`, params);
     return r.data as RunsListResponse;
+  },
+  /** Checks of a run that didn't pass ('fail', 'warn') or couldn't run ('error'). */
+  checksNotPassed: async (projectId: string, runId: string): Promise<NotPassed[]> => {
+    const r = await api.get(`/projects/${projectId}/runs/${runId}/checks-not-passed`);
+    return r.data as NotPassed[];
   },
   detail: async (projectId: string, runId: string): Promise<RunDetail> => {
     const r = await api.get(`/projects/${projectId}/runs/${runId}`);

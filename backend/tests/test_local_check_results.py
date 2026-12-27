@@ -247,3 +247,45 @@ def test_apply_to_asset_nodes_fills_checks_tab_rows(tmp_path):
     assert node.data["checks"][0]["last_status"] == "pass"
     assert node.data["checks"][0]["last_run_at"] == "2026-10-16T14:00:00Z"
     assert "last_status" not in node.data["checks"][1]
+
+
+def test_not_passed_in_run_keeps_didnt_pass_and_couldnt_run_apart(project, monkeypatch):
+    from fastapi.testclient import TestClient
+    from app.api import runs as runs_api
+    from app.main import app
+    from app.services import watch
+
+    add(project, '["db", "orders"]', "ok", "SUCCEEDED")
+    add(project, '["db", "orders"]', "bad", "FAILED", event=evaluation())
+    add(project, '["db", "orders"]', "soft", "FAILED", event=evaluation(severity="WARN"))
+    add(project, '["db", "orders"]', "broken", "EXECUTION_FAILED")
+    add(project, '["db", "orders"]', "waiting", "PLANNED")
+    add(project, '["db", "orders"]', "other_run", "FAILED", run="r2")
+    monkeypatch.setattr(runs_api.project_service, "get_project", lambda pid: SimpleNamespace(id=pid, is_dagster_plus=False))
+    monkeypatch.setattr(runs_api.project_service, "_get_project_dir", lambda p: project)
+    monkeypatch.setattr(watch, "sentences", lambda p: {("db/orders", "bad"): "amount is never negative"})
+    r = TestClient(app).get("/api/v1/projects/p/runs/r1/checks-not-passed")
+    assert r.status_code == 200, r.text
+    assert [(c["check"], c["result"], c["text"]) for c in r.json()] == [
+        ("bad", "fail", "amount is never negative"), ("soft", "warn", None), ("broken", "error", None)]
+
+
+def test_not_passed_on_dagster_plus_reads_the_runs_log(monkeypatch):
+    from fastapi.testclient import TestClient
+    from app.api import runs as runs_api
+    from app.main import app
+
+    pages = {None: runs_api.RunLogsResponse(events=[
+        runs_api.LogEvent(type_name="AssetCheckEvaluationEvent", message="Asset check 'nn' on 'a/b' did not pass. Description: 'x'"),
+        runs_api.LogEvent(type_name="AssetCheckEvaluationEvent", message="Asset check 'ok' on 'a/b' passed."),
+    ], cursor="c", has_more=True, source="cloud"), "c": runs_api.RunLogsResponse(events=[
+        runs_api.LogEvent(type_name="LogMessageEvent", message="Asset check 'no' on 'a/b' did not pass"),
+        runs_api.LogEvent(type_name="AssetCheckEvaluationEvent", message="Asset check 'u' on 'c' did not pass."),
+    ], source="cloud")}
+
+    async def logs(project_id, run_id, cursor=None, limit=200):
+        return pages[cursor]
+    monkeypatch.setattr(runs_api, "get_run_logs", logs)
+    monkeypatch.setattr(runs_api.project_service, "get_project", lambda pid: SimpleNamespace(id=pid, is_dagster_plus=True))
+    r = TestClient(app).get("/api/v1/projects/p/runs/r1/checks-not-passed")
+    assert [(c["asset"], c["check"], c["result"]) for c in r.json()] == [("a/b", "nn", "fail"), ("c", "u", "fail")]

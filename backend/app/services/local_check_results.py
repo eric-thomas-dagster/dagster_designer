@@ -101,6 +101,30 @@ def read_latest_check_results(project_dir: Path) -> dict[tuple[str, str], dict]:
     return out
 
 
+def not_passed_in_run(project_dir: Path, run_id: str) -> list[dict]:
+    """The checks of one run whose result was not "passed". Two different things end up here: a check that ran and didn't
+    pass ('fail', or 'warn' when it only warns), and one that couldn't run at all ('error')."""
+    db = project_dir / ".designer_dagster_home" / "history" / "runs" / "index.db"
+    if not db.exists():
+        return []
+    try:
+        conn = sqlite3.connect(f"file:{db}?mode=ro", uri=True, timeout=5)
+        try:
+            rows = _with_broken(project_dir, conn.execute(_QUERY.replace("WHERE", "WHERE run_id = ? AND"), (run_id,)).fetchall())
+        finally:
+            conn.close()
+    except sqlite3.Error:
+        return []
+    out: dict[tuple[str, str], dict] = {}
+    for asset_key, check_name, status, _created, _run, evaluation in rows:
+        result = _STATUS.get(status)
+        if result == "fail" and evaluation and "AssetCheckSeverity.WARN" in str(evaluation):
+            result = "warn"
+        asset = _asset_key_to_path(asset_key)
+        out[(asset, check_name)] = {"asset": asset, "check": check_name, "result": result}
+    return [c for c in out.values() if c["result"] != "pass"]
+
+
 def apply_to_asset_nodes(project_dir: Path, nodes: Iterable[Any]) -> int:
     """Fill last_status / last_run_at on each asset node's `checks` (the rows on the asset
     detail page's Checks tab) from the instance. Nodes come from `dg list defs`, which knows
