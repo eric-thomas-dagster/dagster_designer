@@ -127,9 +127,13 @@ def read_events(project_dir: Path, limit: int = 1000) -> list[dict[str, Any]]:
         if not line:
             continue
         try:
-            out.append(json.loads(line))
+            event = json.loads(line)
         except Exception:
             continue
+        # Runs of a step with the ones before it used to be filed under "+step".
+        if isinstance(event, dict) and isinstance(event.get("asset_key"), str):
+            event["asset_key"] = event["asset_key"].lstrip("+")
+        out.append(event)
     return out
 
 

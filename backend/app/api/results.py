@@ -123,14 +123,18 @@ def _saved_after(project_dir: Path, asset_key: str, ts: str) -> bool:
 
 def latest_run(project_dir: Path, asset_key: str, settings: str | None = None) -> LastRun | None:
     from ..services.ingestion_history import read_events
-    for ev in reversed(read_events(project_dir)):
-        if ev.get("type") == "materialize" and ev.get("asset_key") == asset_key and ev.get("ts"):
-            return LastRun(
-                ts=ev["ts"], status=ev.get("status") or "success", rows=ev.get("rows"),
-                duration_ms=ev.get("duration_ms"), metadata=ev.get("metadata") or [],
-                settings_changed=ev["settings"] != settings if settings and ev.get("settings") and not _saved_after(project_dir, asset_key, ev["ts"]) else None,
-            )
-    return None
+    runs = [ev for ev in read_events(project_dir) if ev.get("type") == "materialize" and ev.get("asset_key") == asset_key and ev.get("ts")]
+    if not runs:
+        return None
+    ev = runs[-1]
+    # A run that failed made nothing: what is shown is still from the one before it.
+    made = next((r for r in reversed(runs) if (r.get("status") or "success") == "success"), None)
+    known = settings and made and made.get("settings") and not _saved_after(project_dir, asset_key, made["ts"])
+    return LastRun(
+        ts=ev["ts"], status=ev.get("status") or "success", rows=ev.get("rows"),
+        duration_ms=ev.get("duration_ms"), metadata=ev.get("metadata") or [],
+        settings_changed=made["settings"] != settings if known else None,
+    )
 
 
 class OpenRequest(BaseModel):

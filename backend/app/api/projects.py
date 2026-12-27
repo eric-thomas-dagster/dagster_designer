@@ -3570,7 +3570,7 @@ async def materialize_assets(project_id: str, request: MaterializeRequest):
             if not success and not request.asset_keys:
                 asset_keys_logged = []
             else:
-                asset_keys_logged = request.asset_keys or [
+                asset_keys_logged = step_settings.steps_run(project, [*added_upstream, *request.asset_keys], success) if request.asset_keys else [
                     node.data.get("asset_key", node.id)
                     for node in project.graph.nodes
                     if node.node_kind == "asset"
@@ -3627,7 +3627,7 @@ async def materialize_assets(project_id: str, request: MaterializeRequest):
                     run_id=run_id_by_key.get(ak),
                     rows=_row_count_from_metadata(metadata_by_key.get(ak)),
                     metadata=metadata_by_key.get(ak),
-                    settings=step_settings.fingerprint(project, ak.lstrip("+")),
+                    settings=step_settings.fingerprint(project, ak),
                 )
         except Exception as _log_e:
             print(f"[materialize] Warning: Failed to record ingestion event: {_log_e}")

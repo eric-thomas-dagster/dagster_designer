@@ -342,6 +342,7 @@ function PreviewTable({
       }
       notify.success(`${assetKey} ran.`);
       skipServerCache.current = true;
+      void refetchResult();
       if (view === 'picture') await refetchPicture();
       else if (view === 'table' || view === 'profile') await refetch();
       else window.dispatchEvent(new CustomEvent(ASSETS_RAN_EVENT, { detail: { assetKeys: [assetKey] } }));

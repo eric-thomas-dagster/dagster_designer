@@ -70,6 +70,10 @@ def test_settings_changed_since_the_run(tmp_path):
     record_event(tmp_path, event_type="materialize", asset_key="k", settings=then)
     assert results.latest_run(tmp_path, "k", then).settings_changed is False
     assert results.latest_run(tmp_path, "k", now).settings_changed is True
+    # A run with the new settings that failed made nothing new.
+    record_event(tmp_path, event_type="materialize", asset_key="k", settings=now, status="failure")
+    failed = results.latest_run(tmp_path, "k", now)
+    assert failed.status == "failure" and failed.settings_changed is True
     # A schedule ran it since: which settings that used isn't known.
     kept = tmp_path / ".designer_dagster_home" / "storage" / "k"
     kept.parent.mkdir(parents=True)
@@ -78,7 +82,19 @@ def test_settings_changed_since_the_run(tmp_path):
     import time
     os.utime(kept, (time.time() + 60, time.time() + 60))
     assert results.latest_run(tmp_path, "k", now).settings_changed is None
-    assert json.loads((tmp_path / "data" / "ingestion_events.jsonl").read_text(encoding="utf-8"))["settings"] == then
+    assert json.loads((tmp_path / "data" / "ingestion_events.jsonl").read_text(encoding="utf-8").splitlines()[0])["settings"] == then
+
+
+def test_a_run_counts_for_each_step_it_was_for(tmp_path):
+    from app.services.ingestion_history import record_event
+    from app.services.step_settings import steps_run
+    node = lambda k: SimpleNamespace(id=k, data={"asset_key": k})  # noqa: E731
+    edge = lambda a, b: SimpleNamespace(source=a, target=b)  # noqa: E731
+    p = SimpleNamespace(graph=SimpleNamespace(nodes=[node(k) for k in "abcd"], edges=[edge("a", "b"), edge("b", "c"), edge("c", "d"), edge("a", "c")]))
+    assert sorted(steps_run(p, ["+c"], True)) == ["a", "b", "c"]
+    assert steps_run(p, ["+c"], False) == ["c"] and steps_run(p, ["c", "a"], True) == ["c", "a"]
+    record_event(tmp_path, event_type="materialize", asset_key="+c")
+    assert results.latest_run(tmp_path, "c").status == "success"
 
 
 def test_undoing_an_imported_edit_takes_out_what_it_added(tmp_path, monkeypatch):
