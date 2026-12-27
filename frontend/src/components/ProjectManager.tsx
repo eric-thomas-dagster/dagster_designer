@@ -1,4 +1,5 @@
 import { useState, useEffect, useRef } from 'react';
+import { requestTemplate } from '@/lib/templates';
 import { requestAddData, requestGenieAsk, projectNameFromAsk, type WelcomeAction } from './WelcomeScreen';
 import { OfflineCatalogNotice } from './OfflineCatalogNotice';
 import { useProjectStore } from '@/hooks/useProject';
@@ -164,6 +165,10 @@ export function ProjectManager() {
         handleTrySample();
       } else if (detail.action === 'starter') {
         handleTrySample(detail.id);
+      } else if (detail.action === 'template') {
+        createProject(projectNameFromAsk(detail.name, useProjectStore.getState().projects.map((p) => p.name)))
+          .then(() => requestTemplate(detail.id))
+          .catch((err) => notify.problem(err, { title: 'Could not create the project' }));
       } else if (detail.action === 'open') {
         setShowProjectsDialog(true);
       } else if (detail.action === 'ask') {

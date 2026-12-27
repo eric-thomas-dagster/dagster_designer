@@ -1,6 +1,7 @@
 import { useEffect, useState } from 'react';
 import { X, FileText, FolderOpen, ExternalLink, Copy, Check, Loader2, ChevronRight, ChevronDown, AlertTriangle, Table2, CheckCircle2 } from 'lucide-react';
 import { ReturnedValue } from './AgentAnswerView';
+import { MediaStrip } from './MediaStrip';
 import { MetadataEntryList } from './MetadataEntryList';
 import { useProjectStore } from '@/hooks/useProject';
 import { assetsApi, resultsApi, type AssetDataPreview, type AssetResult, type ResultOutputFile } from '@/services/api';
@@ -10,6 +11,7 @@ import {
   cellText, closeRunResult, currentRunResult, fileKindLabel, fileNameOf, folderOf, formatBytes, formatCount,
   resultName, subscribeRunResult, type RunResultRequest,
 } from '@/lib/runResult';
+import { mediaIn } from '@/lib/mediaFiles';
 import { notify, ExplainErrorButton } from './Notifications';
 
 const SHOW_ROWS = 50;
@@ -168,6 +170,8 @@ function AssetResultView({ projectId, assetKey }: { projectId: string; assetKey:
           <Loader2 className="w-4 h-4 animate-spin" /> Getting the first rows…
         </div>
       )}
+
+      {!loading && <MediaStrip projectId={projectId} files={mediaIn(rows, value)} at={lastRun?.ts} />}
 
       {!loading && rows && rows.columns.length > 0 && (
         <div>

@@ -2,7 +2,7 @@ import React, { memo, useCallback, useEffect, useRef, useState } from 'react';
 import { useSimpleMode } from '@/hooks/useSimpleMode';
 import { askWhatGoesIn } from './AgentRun';
 import { EmptyProjectGuide } from './EmptyProjectGuide';
-import { layoutLeftToRight, placeNewBoxes, nearestClearSpot } from '@/lib/graphLayout';
+import { blocksOverlap, layoutLeftToRight, placeNewBoxes, nearestClearSpot } from '@/lib/graphLayout';
 import { isManualLayout, markManualLayout } from '@/lib/manualLayout';
 import { ioIncompatibility } from '@/lib/ioCompat';
 import { takeToShow } from '@/lib/newStep';
@@ -1471,8 +1471,8 @@ function GraphEditorInner({ onNodeSelect, onPrimitiveClick, onAddDataSource, vie
             const placed = placeNewBoxes(
               Array.from(onScreen.values())
                 .filter((n) => flowNodeById.has(n.id))
-                .map((n) => ({ id: n.id, x: n.position.x, y: n.position.y, width: n.width ?? undefined, height: n.height ?? undefined })),
-              fresh.map((n) => ({ id: n.id })),
+                .map((n) => ({ id: n.id, x: n.position.x, y: n.position.y, width: n.width ?? undefined, height: n.height ?? undefined, group: n.data?.group_name })),
+              fresh.map((n) => ({ id: n.id, group: n.data?.group_name })),
               flowEdges.map((e) => ({ source: e.source, target: e.target })),
             );
             for (const n of fresh) {
@@ -1485,6 +1485,16 @@ function GraphEditorInner({ onNodeSelect, onPrimitiveClick, onAddDataSource, vie
         }
       }
       lastLoadedProjectId.current = currentProject.id;
+
+      // About to be arranged: draw them where they are going, not in a heap first. The real sizes settle it just after.
+      if (shouldAutoArrange.current && !willBeGrouped) {
+        const drawn = new Map(getNodes().map((n) => [n.id, n] as const));
+        // Tables nothing reads aren't on the map unless asked for.
+        const read = new Set(flowEdges.map((e) => e.source));
+        const places = placesFor(flowNodes.filter((n) => n.data?.node_kind === 'asset' && (showAllInGraph || read.has(n.id) || !(n.data?.is_external || isWatchedTable(n.data)))).map((n) => ({ ...n, width: drawn.get(n.id)?.width, height: drawn.get(n.id)?.height })), flowEdges);
+        for (const n of flowNodes) n.position = places.get(n.id) ?? n.position;
+        fitAfterLoad.current = true;
+      }
 
       setNodes(flowNodes);
       setEdges(flowEdges);
@@ -1517,10 +1527,15 @@ function GraphEditorInner({ onNodeSelect, onPrimitiveClick, onAddDataSource, vie
       if (shouldAutoArrange.current) {
         dbg('[GraphEditor] Auto-arranging groups after load');
         shouldAutoArrange.current = false;
-        // Wait for React Flow to fully process nodes (use getNodes() which accesses React Flow's internal state)
-        setTimeout(() => {
-          arrangeGroups();
-        }, 800);
+        // As soon as the boxes have been measured, so new steps don't sit in a heap first. Boxes that still grow
+        // after that (tags, badges) are laid out again by the overlap check below.
+        const until = Date.now() + 800;
+        const arrange = () => {
+          const boxes = getNodes().filter((n) => n.data?.node_kind === 'asset' && !n.hidden);
+          if (Date.now() < until && (!boxes.length || boxes.some((n) => !n.width || !n.height))) window.setTimeout(arrange, 40);
+          else arrangeGroups();
+        };
+        arrange();
       }
     }, 100);
 
@@ -1568,24 +1583,27 @@ function GraphEditorInner({ onNodeSelect, onPrimitiveClick, onAddDataSource, vie
     history.push({ undo: () => putBack(start.places, start.manual), redo: () => putBack(to, true) });
   }, [currentProject?.id, getNodes, setNodes, history, putBack]);
 
-  const arrangeGroups = useCallback(() => {
-    const currentNodes = getNodes().filter((n) => n.data?.node_kind === 'asset');
-    if (currentNodes.length === 0) return;
+  const placesFor = (currentNodes: Node[], edges: { source: string; target: string }[]) => {
     const { edges: canUse, room } = usesForLayout(
       useProjectStore.getState().currentProject?.components ?? [],
       currentNodes.map((n) => ({ id: n.id, assetKey: String(n.data?.asset_key || n.id), componentId: n.data?.component_id, resources: n.data?.resources, reaches: n.data?.resource_reaches, width: n.width ?? undefined })),
       showConnectionsRef.current,
     );
-    const pos = layoutLeftToRight(
+    return layoutLeftToRight(
       currentNodes.map((n) => ({
         id: n.id,
         width: typeof n.width === 'number' ? n.width : undefined,
         height: typeof n.height === 'number' ? n.height : undefined,
         group: (n.data?.group_name as string) || null,
       })),
-      [...edgesRef.current.map((e) => ({ source: e.source, target: e.target })), ...canUse],
+      [...edges.map((e) => ({ source: e.source, target: e.target })), ...canUse],
       room,
     );
+  };
+  const arrangeGroups = useCallback(() => {
+    const currentNodes = getNodes().filter((n) => n.data?.node_kind === 'asset');
+    if (currentNodes.length === 0) return;
+    const pos = placesFor(currentNodes, edgesRef.current);
     setNodes((nds) => nds.map((n) => (pos.has(n.id) ? { ...n, position: pos.get(n.id)! } : n)));
     // Fit after the move lands (two frames: commit, then ReactFlow's measurement pass).
     requestAnimationFrame(() => requestAnimationFrame(() => fitView({ padding: 0.15, duration: 300, maxZoom: 1 })));
@@ -1608,13 +1626,10 @@ function GraphEditorInner({ onNodeSelect, onPrimitiveClick, onAddDataSource, vie
     if (!currentProject?.id || isManualLayout(currentProject.id) || collapseToGroups) return;
     const t = setTimeout(() => {
       const boxes = getNodes().filter((n) => n.data?.node_kind === 'asset' && !n.hidden && typeof n.width === 'number' && typeof n.height === 'number');
-      const hit = boxes.some((a, i) => boxes.slice(i + 1).some((b) =>
-        a.position.x < b.position.x + (b.width as number) && a.position.x + (a.width as number) > b.position.x &&
-        a.position.y < b.position.y + (b.height as number) && a.position.y + (a.height as number) > b.position.y));
-      if (hit) arrangeGroups();
+      if (blocksOverlap(boxes.map((n) => ({ id: n.id, ...n.position, width: n.width!, height: n.height!, group: n.data?.group_name })))) arrangeGroups();
     }, 600);
     return () => clearTimeout(t);
-  }, [nodes, currentProject?.id, collapseToGroups, getNodes, arrangeGroups]);
+  }, [nodes, showAllInGraph, currentProject?.id, collapseToGroups, getNodes, arrangeGroups]);
 
 
   // Auto-regenerate assets if project has components but no assets

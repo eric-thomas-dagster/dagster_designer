@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { layoutLeftToRight, placeNewBoxes, nearestClearSpot, DEFAULT_NODE_W, DEFAULT_NODE_H } from './graphLayout';
+import { blocksOverlap, layoutLeftToRight, placeNewBoxes, nearestClearSpot, DEFAULT_NODE_W, DEFAULT_NODE_H } from './graphLayout';
 
 // A shop: raw files -> staging -> marts -> reports, across four groups, plus an ungrouped box.
 const nodes = [
@@ -83,9 +83,29 @@ describe('placeNewBoxes', () => {
     expect(pos.get('b')!.y).toBe(0);
     expect(pos.get('c')!.y).toBe(0);
   });
+  it('keeps the outline of a new group clear of the ones there, whatever it reads', () => {
+    const existing = [{ id: 'a', x: 0, y: 0, width: W, height: H, group: 'one' }, { id: 'b', x: 900, y: 400, width: W, height: H, group: 'two' }];
+    const fresh = ['p', 'q', 'r'].map((id) => ({ id, group: 'new' }));
+    const pos = placeNewBoxes(existing, fresh, [{ source: 'p', target: 'q' }, { source: 'q', target: 'r' }, { source: 'a', target: 'p' }]);
+    // GroupOverlay draws 80 above the boxes and 60 below.
+    expect(Math.min(...fresh.map((f) => pos.get(f.id)!.y)) - 80).toBeGreaterThanOrEqual(400 + H + 60);
+    expect(pos.get('p')!.x).toBeLessThan(pos.get('q')!.x);
+    expect(pos.get('q')!.x).toBeLessThan(pos.get('r')!.x);
+  });
   it('puts an unconnected box under everything', () => {
     const pos = placeNewBoxes([{ id: 'a', x: 50, y: 0, width: W, height: H }], [{ id: 'z' }], []);
     expect(pos.get('z')).toEqual({ x: 50, y: H + 90 });
+  });
+});
+
+describe('blocksOverlap', () => {
+  const [W, H] = [220, 100];
+  it('sees outlines that cross though no boxes do, and never after a layout', () => {
+    const boxes = [{ id: 'a', x: 0, y: 0, width: W, height: H, group: 'one' }, { id: 'b', x: 0, y: H + 100, width: W, height: H, group: 'two' }];
+    expect(blocksOverlap(boxes)).toBe(true);
+    expect(blocksOverlap(boxes.map((b) => ({ ...b, group: 'one' })))).toBe(false);
+    const pos = layoutLeftToRight(boxes, []);
+    expect(blocksOverlap(boxes.map((b) => ({ ...b, ...pos.get(b.id)! })))).toBe(false);
   });
 });
 

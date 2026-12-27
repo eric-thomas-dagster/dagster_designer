@@ -32,3 +32,15 @@ def test_never_leaves_this_computer(monkeypatch, tmp_path):
 def test_web_pages_cannot_ask():
     assert client.get("/api/v1/local-files", headers={"origin": "https://evil.example"}).status_code == 403
     assert client.get("/api/v1/local-files", headers={"host": "evil.example"}).status_code == 403
+
+
+def test_a_step_result_plays_from_a_path_in_the_project(monkeypatch, tmp_path):
+    from app.api import assets
+    (tmp_path / "story").mkdir()
+    (tmp_path / "story" / "a.mp3").write_bytes(b"sound")
+    monkeypatch.setattr(assets.project_service, "get_project", lambda i: object() if i == "p" else None)
+    monkeypatch.setattr(assets.project_service, "_get_project_dir", lambda project: tmp_path)
+    get = lambda project, path: client.get(f"/api/v1/assets/{project}/local-file", params={"path": path})
+    assert get("p", "story/a.mp3").content == b"sound"
+    assert get("p", str(tmp_path / "story" / "a.mp3")).content == b"sound"
+    assert [get("p", "story/b.mp3").status_code, get("p", "story/a.txt").status_code, get("gone", "story/a.mp3").status_code] == [404, 400, 404]
