@@ -1,3 +1,4 @@
+import { saveStep } from '@/lib/stepEdits';
 import { useEffect, useState } from 'react';
 import { X, Loader2, Film, Sparkles } from 'lucide-react';
 import { useProjectStore } from '@/hooks/useProject';
@@ -82,7 +83,7 @@ export function VideoSceneConfigStep({
         summary_prompt: summaryPrompt,
       };
 
-      const res = await fetch(`${API_BASE}/templates/configure/${componentId}`, {
+      const res = await saveStep(`${API_BASE}/templates/configure/${componentId}`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ project_id: currentProject.id, config: keepOtherSettings(seedAttrs, config) }),

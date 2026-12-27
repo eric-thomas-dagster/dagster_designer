@@ -1,3 +1,4 @@
+import { saveStep } from '@/lib/stepEdits';
 import { useState } from 'react';
 import { X, Loader2, ScanText, Image as ImageIcon } from 'lucide-react';
 import { useProjectStore } from '@/hooks/useProject';
@@ -68,7 +69,7 @@ export function OcrExtractorConfigStep({
         preprocessed,
       };
 
-      const res = await fetch(`${API_BASE}/templates/configure/${componentId}`, {
+      const res = await saveStep(`${API_BASE}/templates/configure/${componentId}`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ project_id: currentProject.id, config: keepOtherSettings(seedAttrs, config) }),

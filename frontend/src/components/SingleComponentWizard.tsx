@@ -1,3 +1,4 @@
+import { saveStep } from '@/lib/stepEdits';
 import { useMemo, useState } from 'react';
 import { isDbtBackedType } from '@/lib/dbtUpstream';
 import { X, ArrowLeft, ArrowRight, Loader2, FolderOpen } from 'lucide-react';
@@ -132,7 +133,7 @@ export function SingleComponentWizard({
       const sourceAttributes = sourceComponentId === 'dataframe_from_csv'
         ? { asset_name: derivedName, file_path: newSourcePath.trim() }
         : { asset_name: derivedName, path: newSourcePath.trim(), download: newSourceDownload };
-      const configRes = await fetch(`${API_BASE}/templates/configure/${sourceComponentId}`, {
+      const configRes = await saveStep(`${API_BASE}/templates/configure/${sourceComponentId}`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({

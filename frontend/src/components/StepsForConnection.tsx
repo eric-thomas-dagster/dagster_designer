@@ -32,10 +32,10 @@ export function StepsForConnection({ projectId, connection, onClose, onPicked }:
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ project_id: projectId, config: {}, template_only: true }),
-      });
+      }, { openFirst: true, componentName: step.name });
       const body = await res.json().catch(() => ({} as any));
       if (!res.ok) throw new Error(typeof body.detail === 'string' ? body.detail : 'This step could not be added.');
-      await client.invalidateQueries({ queryKey: ['installed-components', projectId] });
+      void client.invalidateQueries({ queryKey: ['installed-components', projectId] });
       rememberDisplayName(body.component_type, step.name);
       onPicked(body.component_type, step.category, { [step.field]: connection.connection });
     } catch (e: any) {

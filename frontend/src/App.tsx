@@ -1,3 +1,5 @@
+import { packagesReady } from '@/lib/installViaCli';
+import { expectSteps } from '@/lib/stepEdits';
 import { getMapDrop, setMapDrop } from './lib/mapEdits';
 import { movesLines } from './lib/movesLines';
 import { useState, useEffect, useRef, useMemo, lazy, Suspense } from 'react';
@@ -1107,6 +1109,9 @@ function App() {
 
   const handleSaveComponent = async (component: ComponentInstance) => {
     if (!currentProject) return;
+    // A wizard can be done before the packages its step needs are in.
+    await packagesReady(currentProject.id);
+    if (!currentProject.components.some((c) => c.id === component.id)) expectSteps();
 
     // update_project's component-save path (dependency update/install, YAML
     // generation, definitions.py regeneration) is a no-op for the WHOLE

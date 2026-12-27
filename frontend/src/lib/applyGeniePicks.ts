@@ -1,3 +1,4 @@
+import { expectSteps } from '@/lib/stepEdits';
 import { API_BASE } from '@/services/api';
 import { useProjectStore } from '@/hooks/useProject';
 import { dbg } from '@/lib/debug';
@@ -213,6 +214,7 @@ export async function applyGeniePicks(
   let refreshedProject: any = null;
   if (addItems.length > 0) {
     try {
+      expectSteps();
       const batch = await installBatch(projectId, addItems, onProgress);
       if (batch.timings) dbg('[applyGeniePicks] install-batch timings (s):', batch.timings);
       if (batch.rolled_back) {

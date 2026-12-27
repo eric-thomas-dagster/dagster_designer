@@ -1,3 +1,4 @@
+import { saveStep } from '@/lib/stepEdits';
 import { useState } from 'react';
 import { X, Loader2, Plus, Sparkles, Scale } from 'lucide-react';
 import { useProjectStore } from '@/hooks/useProject';
@@ -83,7 +84,7 @@ export function LlmJudgeConfigStep({
       if (rubric.trim()) config.rubric = rubric.trim();
       if (apiKeyEnvVar.trim()) config.api_key_env_var = apiKeyEnvVar.trim();
 
-      const res = await fetch(`${API_BASE}/templates/configure/${componentId}`, {
+      const res = await saveStep(`${API_BASE}/templates/configure/${componentId}`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ project_id: currentProject.id, config: keepOtherSettings(seedAttrs, config, ['reference_column', 'rubric', 'api_key_env_var']) }),

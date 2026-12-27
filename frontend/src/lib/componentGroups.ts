@@ -66,10 +66,13 @@ export function plainName(name: string): string {
 }
 
 /** The first sentence, without code marks or the technical name some start with ("SyntheticPdfGeneratorComponent — generate…"). */
+/** What moves between steps is a table to most people. */
+export const plainData = (text: string): string => text.replace(/\b(?:(?:pandas|polars|pyspark)\s+)?data\s?frame(s?)\b/gi, 'table$1');
+
 export function plainDescription(text?: string | null): string {
   const flat = (text ?? '').replace(/[`*]/g, '').replace(/\s+/g, ' ').replace(/^\s*\w+Component\s*[—–:-]\s*/, '').trim();
   const first = flat.match(/^.{20,}?[.!?](?=\s|$)/)?.[0] ?? flat;
-  return first.charAt(0).toUpperCase() + first.slice(1);
+  return plainData(first.charAt(0).toUpperCase() + first.slice(1));
 }
 
 /** The line under a component's name: its short summary, which the library writes for people. */

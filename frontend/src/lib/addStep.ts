@@ -2,6 +2,7 @@
  * Adds a step from a guided form: installs it (nothing happens if the project has it already), then saves its settings.
  * The form calls this from its own button, so opening the form never waits for an install.
  */
+import { saveStep } from '@/lib/stepEdits';
 import { API_BASE } from '../services/api';
 import { installViaCli } from './installViaCli';
 
@@ -28,5 +29,5 @@ export async function addStep(projectId: string, componentId: string, config: Re
     method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ project_id: projectId, ...body }),
   });
   if (!isEditing) await post('install', () => installViaCli(componentId, init({ config: {}, template_only: true })));
-  return post('configure', () => fetch(`${API_BASE}/templates/configure/${componentId}`, init({ config, ...(refresh ? {} : { refresh }) })));
+  return post('configure', () => saveStep(`${API_BASE}/templates/configure/${componentId}`, init({ config, ...(refresh ? {} : { refresh }) })));
 }

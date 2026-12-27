@@ -1,3 +1,4 @@
+import { saveStep } from '@/lib/stepEdits';
 import { useEffect, useState } from 'react';
 import { X, Loader2, Mic2, Sparkles, Lightbulb } from 'lucide-react';
 import { useProjectStore } from '@/hooks/useProject';
@@ -98,7 +99,7 @@ export function AudioDiarizedConfigStep({
         config.whisper_model_size = whisperModelSize;
       }
 
-      const res = await fetch(`${API_BASE}/templates/configure/${componentId}`, {
+      const res = await saveStep(`${API_BASE}/templates/configure/${componentId}`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ project_id: currentProject.id, config: keepOtherSettings(seedAttrs, config, ['credentials_path', 'language_codes', 'min_speaker_count', 'max_speaker_count', 'hf_token_env_var', 'whisper_model_size']) }),

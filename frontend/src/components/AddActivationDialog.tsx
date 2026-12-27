@@ -78,15 +78,14 @@ export function AddActivationDialog({ open, onOpenChange, onTargetPicked }: AddA
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ project_id: currentProject.id, config: {}, template_only: true }),
-      });
+      }, { openFirst: true });
       const body = await res.json().catch(() => ({} as any));
       if (!res.ok) throw new Error(body.detail || 'Install failed');
       return body as { component_type: string };
     },
     onSuccess: async (data) => {
-      notify.success('Activation target added. Configuring…');
       if (currentProject) {
-        await queryClient.invalidateQueries({ queryKey: ['installed-components', currentProject.id] });
+        void queryClient.invalidateQueries({ queryKey: ['installed-components', currentProject.id] });
       }
       onTargetPicked(data.component_type);
       onOpenChange(false);

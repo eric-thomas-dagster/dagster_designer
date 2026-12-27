@@ -1,10 +1,11 @@
 import { describe, it, expect, vi, beforeEach } from 'vitest';
 
 const confirmDialog = vi.fn();
-vi.mock('../components/Notifications', () => ({ confirmDialog: (...a: unknown[]) => confirmDialog(...a) }));
+const problem = vi.fn();
+vi.mock('../components/Notifications', () => ({ confirmDialog: (...a: unknown[]) => confirmDialog(...a), notify: { problem: (...a: unknown[]) => problem(...a) } }));
 vi.mock('../services/api', () => ({ API_BASE: '/api/v1' }));
 
-import { installViaCli } from './installViaCli';
+import { installViaCli, packagesPending, packagesReady } from './installViaCli';
 
 const json = (status: number, body: unknown) =>
   new Response(JSON.stringify(body), { status, headers: { 'Content-Type': 'application/json' } });
@@ -45,5 +46,19 @@ describe('installViaCli', () => {
     const res = await installViaCli('x', init);
     expect((await res.json()).detail).toBe('something else');
     expect(confirmDialog).not.toHaveBeenCalled();
+  });
+
+  it('opens the form before the packages are in, and saving can wait for them', async () => {
+    let finish!: (r: Response) => void;
+    const f = vi.fn().mockResolvedValueOnce(json(200, { component_type: 'x.X', packages_pending: true })).mockReturnValueOnce(new Promise((r) => { finish = r; }));
+    vi.stubGlobal('fetch', f);
+    const res = await installViaCli('x', init, { openFirst: true, componentName: 'Thing' });
+    expect((await res.json()).component_type).toBe('x.X');
+    expect(f.mock.calls.map((c) => JSON.parse(c[1].body).packages_later)).toEqual([true, undefined]);
+    expect(packagesPending('p')).toBe(true);
+    finish(json(200, { dependencies: { failed: 'no internet' } }));
+    await packagesReady('p');
+    expect(packagesPending('p')).toBe(false);
+    expect(problem).toHaveBeenCalledWith('no internet', expect.objectContaining({ title: 'Some of what Thing needs could not be installed' }));
   });
 });

@@ -1,3 +1,4 @@
+import { saveStep } from '@/lib/stepEdits';
 import { useEffect, useState } from 'react';
 import { X, Loader2, Sparkles, BarChart3, Gauge, Database } from 'lucide-react';
 import { useProjectStore } from '@/hooks/useProject';
@@ -122,7 +123,7 @@ export function AutoMLConfigStep({
       const features = featureColumns.split(',').map((s) => s.trim()).filter(Boolean);
       if (features.length > 0) config.feature_columns = features;
 
-      const res = await fetch(`${API_BASE}/templates/configure/${componentId}`, {
+      const res = await saveStep(`${API_BASE}/templates/configure/${componentId}`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ project_id: currentProject.id, config: keepOtherSettings(seedAttrs, config, ['upstream_asset_key', 'source', 'feature_columns']) }),

@@ -1,3 +1,4 @@
+import { saveStep } from '@/lib/stepEdits';
 import { useMemo, useState } from 'react';
 import { isDbtBackedType } from '@/lib/dbtUpstream';
 import {
@@ -226,7 +227,7 @@ export function DocumentExtractionWizard({
         const listerInstallBody = await listerInstallRes.json().catch(() => ({} as any));
         if (!listerInstallRes.ok) throw new Error(listerInstallBody.detail || 'Failed to add source');
 
-        const listerConfigRes = await fetch(`${API_BASE}/templates/configure/file_lister`, {
+        const listerConfigRes = await saveStep(`${API_BASE}/templates/configure/file_lister`, {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
           body: JSON.stringify({

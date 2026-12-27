@@ -1,3 +1,4 @@
+import { expectSteps } from '@/lib/stepEdits';
 import React, { useState, useMemo } from 'react';
 import * as Dialog from '@radix-ui/react-dialog';
 import * as DropdownMenu from '@radix-ui/react-dropdown-menu';
@@ -1733,6 +1734,7 @@ export function DataPreviewModal({
       // Call API to create new transformer asset
       dbg('[DataPreviewModal] Creating transformer with sourceAssetKey:', assetKey);
       dbg('[DataPreviewModal] Transform config:', transformConfig);
+      expectSteps();
       const updatedProject = await assetsApi.createTransformerAsset(projectId, {
         sourceAssetKey: assetKey,
         newAssetName: newAssetName.trim(),

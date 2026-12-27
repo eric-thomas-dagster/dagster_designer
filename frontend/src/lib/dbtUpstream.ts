@@ -9,5 +9,5 @@ export function isDbtBackedType(componentType: unknown): boolean {
 }
 
 export const DBT_UPSTREAM_REASON =
-  "This asset is built by dbt, so its table lives in your warehouse and isn't handed to Python components as a DataFrame. " +
+  "This asset is built by dbt, so its table lives in your warehouse and isn't handed on to other steps as a table of data. " +
   'Transform it with a dbt model or a SQL transform instead.';

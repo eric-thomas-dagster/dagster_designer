@@ -18,6 +18,30 @@ export interface InstallViaCliOptions {
    *  send `upgrade_package: true` if the user agrees) instead of finding out from the backend. */
   versionStatus?: LibraryVersionStatus | null;
   componentName?: string;
+  /** For a caller that opens the step's form next: don't wait for the packages it needs. They are installed meanwhile, and
+   *  saving waits for them (`packagesReady`). */
+  openFirst?: boolean;
+}
+
+const installing = new Map<string, Promise<void>>();
+
+/** Resolves when what the open form's step needs has been installed. Nothing going on: at once. */
+export const packagesReady = (projectId: string): Promise<void> => installing.get(projectId) ?? Promise.resolve();
+export const packagesPending = (projectId: string): boolean => installing.has(projectId);
+
+function installPackages(projectId: string, url: string, init: RequestInit, name: string): void {
+  const work = (async () => {
+    try {
+      const res = await fetch(url, init);
+      const body = await res.json().catch(() => null as any);
+      const failed = res.ok ? body?.dependencies?.failed : body?.detail ?? `HTTP ${res.status}`;
+      if (failed) notify.problem(typeof failed === 'string' ? failed : failed.message, { title: `Some of what ${name} needs could not be installed`, kind: 'warning' });
+    } catch (error) {
+      notify.problem(error, { title: `Some of what ${name} needs could not be installed`, kind: 'warning' });
+    }
+  })();
+  const both = Promise.all([installing.get(projectId), work]).then(() => { if (installing.get(projectId) === both) installing.delete(projectId); });
+  installing.set(projectId, both);
 }
 
 function notAdded(message: string): Response {
@@ -25,6 +49,15 @@ function notAdded(message: string): Response {
 }
 
 export async function installViaCli(componentId: string, init: RequestInit, opts: InstallViaCliOptions = {}): Promise<Response> {
+  if (!opts.openFirst) return install(componentId, init, opts);
+  const payload = JSON.parse(String(init.body ?? '{}'));
+  const res = await install(componentId, { ...init, body: JSON.stringify({ ...payload, packages_later: true }) }, opts);
+  const body = res.ok ? await res.clone().json().catch(() => null as any) : null;
+  if (body?.packages_pending) installPackages(payload.project_id, `${API_BASE}/templates/install-via-cli/${componentId}`, init, opts.componentName || 'this step');
+  return res;
+}
+
+async function install(componentId: string, init: RequestInit, opts: InstallViaCliOptions): Promise<Response> {
   const url = `${API_BASE}/templates/install-via-cli/${componentId}`;
   if (opts.versionStatus) {
     const extra = await confirmUpgradeBeforeAdd(

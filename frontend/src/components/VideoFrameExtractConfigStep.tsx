@@ -1,3 +1,4 @@
+import { saveStep } from '@/lib/stepEdits';
 import { useEffect, useState } from 'react';
 import { X, Loader2, Image as ImageIcon, Sparkles, Lightbulb } from 'lucide-react';
 import { useProjectStore } from '@/hooks/useProject';
@@ -90,7 +91,7 @@ export function VideoFrameExtractConfigStep({
           : { fixed_count: fixedCount }),
       };
 
-      const res = await fetch(`${API_BASE}/templates/configure/${componentId}`, {
+      const res = await saveStep(`${API_BASE}/templates/configure/${componentId}`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ project_id: currentProject.id, config: keepOtherSettings(seedAttrs, config, ['every_seconds', 'every_n_frames', 'fixed_count']) }),

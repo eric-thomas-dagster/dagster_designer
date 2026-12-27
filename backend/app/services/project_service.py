@@ -1100,6 +1100,8 @@ class ProjectService:
                 knowledge_reader.stop_for(project_dir)
                 from . import warm_defs
                 warm_defs.stop(project_dir)
+                from . import library_forms
+                library_forms.stop(project_dir)
                 _delete_folder(project_dir)
                 print(f"✅ Project directory deleted")
 
