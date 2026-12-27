@@ -395,6 +395,7 @@ export const projectsApi = {
       pending?: boolean;  // true if dependencies are still installing
       message?: string;
       error?: string;
+      failing_components?: string[];
       details?: {
         stdout?: string;
         stderr?: string;

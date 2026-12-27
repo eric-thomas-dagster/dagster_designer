@@ -102,7 +102,7 @@ def find_references(defs_dir: Path, key: str, skip_dir: Path | None = None) -> l
     for f in [defs_dir / "defs.yaml", *sorted(defs_dir.glob("*/defs.yaml"))]:
         if not f.is_file() or (skip_dir is not None and f.parent == skip_dir):
             continue
-        text = f.read_text()
+        text = f.read_text(encoding="utf-8")
         if key not in text:
             continue
         try:
@@ -165,7 +165,7 @@ def apply_cascade(defs_dir: Path, key: str, skip_dir: Path | None = None) -> dic
             else:
                 out["left"].append(ref.component)
             continue
-        data = y.load(ref.file.read_text())
+        data = y.load(ref.file.read_text(encoding="utf-8"))
         _, emptied = _remove_from_lists(data, key, False)
         if emptied and ref.component != "defs.yaml":
             # nothing left for it to act on
@@ -177,7 +177,7 @@ def apply_cascade(defs_dir: Path, key: str, skip_dir: Path | None = None) -> dic
             continue
         buf = io.StringIO()
         y.dump(data, buf)
-        ref.file.write_text(buf.getvalue())
+        ref.file.write_text(buf.getvalue(), encoding="utf-8")
         out["edited"].append(ref.component)
     return out
 
@@ -185,7 +185,7 @@ def apply_cascade(defs_dir: Path, key: str, skip_dir: Path | None = None) -> dic
 def component_asset_key(instance_dir: Path, fallback: str) -> str:
     """The asset key a component folder produces (its `asset_name`/`asset_key`), else the folder name."""
     try:
-        data = _yaml().load((instance_dir / "defs.yaml").read_text()) or {}
+        data = _yaml().load((instance_dir / "defs.yaml").read_text(encoding="utf-8")) or {}
         attrs = data.get("attributes") or {}
         name = attrs.get("asset_name") or attrs.get("asset_key")
         return name if isinstance(name, str) and name else fallback

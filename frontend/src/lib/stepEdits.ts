@@ -2,7 +2,9 @@
 import { notify } from '@/components/Notifications';
 import { useProjectStore } from '@/hooks/useProject';
 import { projectsApi } from '@/services/api';
-import type { Project } from '@/types';
+import type { ComponentInstance, Project } from '@/types';
+import { conciseValidationReason } from './validationReason';
+import { validateProjectOrRollback } from './validateProjectOrRollback';
 import type { Edit } from './mapEdits';
 
 const WAIT_MS = 3 * 60_000;
@@ -65,13 +67,21 @@ function forgetEdit(edit: StepEdit) {
 // One at a time: Undo pressed twice quickly waits its turn.
 let work: Promise<unknown> = Promise.resolve();
 let turn = 0;
-const inTurn = <T,>(job: () => Promise<T>): Promise<T> => { const p = work.then(job, job); work = p.catch(() => undefined); return p; };
+/** Writes that change the list of steps start from what the one before left. */
+export const inTurn = <T,>(job: () => Promise<T>): Promise<T> => { const p = work.then(job, job); work = p.catch(() => undefined); return p; };
 
 const show = (project: Project) => { if (useProjectStore.getState().currentProject?.id === project.id) useProjectStore.getState().setCurrentProject(project); };
 /** The change shows at once; what the project's own code says about it follows. */
-function readAgain(projectId: string) {
+function readAgain(projectId: string, broken?: (why: string) => boolean) {
   const mine = ++turn;
-  void projectsApi.regenerateAssets(projectId, false).then((project) => { if (project && mine === turn) show(project); }).catch(() => undefined);
+  void projectsApi.regenerateAssets(projectId, false).then((project) => { if (project && mine === turn) show(project); }).catch(async () => {
+    if (mine !== turn) return;
+    const found = await projectsApi.validate(projectId).catch(() => null);
+    if (found?.valid === false && mine === turn && useProjectStore.getState().currentProject?.id === projectId) {
+      if (broken?.(`${found.details?.stderr ?? ''} ${found.details?.validation_error ?? ''}`)) return;
+      notify.problem(conciseValidationReason(found.details?.validation_error || found.details?.stderr) || found.error || '', { title: 'Dagster can’t load the project now. Undo brings back what it was.' });
+    }
+  });
 }
 
 const places = new Map<string, { after?: string; before?: string }>();
@@ -108,6 +118,8 @@ async function readOnce(projectId: string, step: string, wasDropped: boolean): P
   return connected ?? projectsApi.regenerateAssets(projectId, false);
 }
 /** A step that was added a moment ago and breaks the project: it goes, and there is nothing to undo. */
+/** Steps being added right now. One that breaks the project goes by itself, and the map is read again then. */
+export const beingAdded = new Set<string>();
 export const dropNewStep = (projectId: string, id: string): Promise<void> => inTurn(async () => {
   const out = await projectsApi.takeOutSteps(projectId, { components: [id], ...placeOf(projectId, [id]) });
   edits.filter((e) => e.projectId === projectId && e.steps.length === 1 && e.steps[0] === id).forEach(forgetEdit);
@@ -167,11 +179,82 @@ export const expectSteps = () => watcher.expect();
 /** `fetch`, for a save that adds a step. */
 export const saveStep: typeof fetch = (input, init) => { expectSteps(); return fetch(input, init); };
 
+/** The steps whose settings read from one of these. */
+const nextTo = (project: Project, keys: string[]) => project.components
+  .filter((c) => ['upstream_asset_key', 'upstream_asset_keys', 'left_asset_key', 'right_asset_key'].some((f) =>
+    [(c.attributes as any)?.[f]].flat().some((v) => typeof v === 'string' && v.split(',').some((k) => keys.includes(k.trim())))))
+  .map((c) => String((c.attributes as any)?.asset_name || c.label || c.id));
+
 /** Deletes a step in a way that Undo can bring back. */
 export const deleteStep = (projectId: string, id: string): Promise<void> => inTurn(async () => {
   const name = nameOf([id]);
+  const now = useProjectStore.getState().currentProject;
+  const makes = now?.components.find((c) => c.id === id)?.attributes?.asset_name;
+  const keys = [...new Set([
+    ...(now?.graph.nodes ?? []).filter((n) => n.id === id || (n.data as any)?.component_id === id).map((n) => String((n.data as any)?.asset_key || n.id)),
+    ...(typeof makes === 'string' ? [makes] : []),
+  ])];
   const out = await projectsApi.takeOutSteps(projectId, { components: [id] });
-  record(stepEdit(projectId, [id], name, false, out.token));
+  const edit = stepEdit(projectId, [id], name, false, out.token);
+  record(edit);
   show(out.project);
-  readAgain(projectId);
+  // Another step can't do without it: Dagster would load nothing at all. (A project that is broken for another reason is
+  // left as it is: this step may well have been deleted for that.)
+  readAgain(projectId, (why) => {
+    if (edit.undone || !keys.some((k) => why.includes(`"${k}"`) || why.includes(`'${k}'`))) return false;
+    forgetEdit(edit);
+    edit.undo();
+    const next = nextTo(out.project, keys);
+    notify.problem(`${next.length ? next.join(', ') : 'Another step'} can’t work without ${name}, so ${name} was put back. Connect ${next.length > 1 ? 'them' : 'it'} to something else first, or delete ${next.length > 1 ? 'them' : 'it'} too.`, { title: 'Still needed' });
+    return true;
+  });
 });
+
+type Edited = { ok: boolean; error?: string; replaced?: boolean };
+/** Steps with a save that is still being checked: which save is the last, and what the step was before each of them,
+ * the last one that worked first. */
+const unchecked = new Map<string, { last: ComponentInstance; before: (ComponentInstance | undefined)[] }>();
+
+/**
+ * Saves a step's changed settings. `written` is quick; `result` says whether the project still loads, and the step is back to
+ * how it last worked if it doesn't. The same step can be saved again before that: the last save counts.
+ */
+export function saveEdit(projectId: string, step: ComponentInstance): { written: Promise<void>; result: Promise<Edited> } {
+  const at = `${projectId} ${step.id}`;
+  const stored = () => { const p = useProjectStore.getState().currentProject; return p?.id === projectId ? p.components : null; };
+  /** This step only, on top of whatever else has been saved by the time it is this one's turn. */
+  const write = async (to: ComponentInstance | undefined) => {
+    const steps = stored() ?? (await projectsApi.get(projectId)).components;
+    const there = steps.some((c) => c.id === step.id);
+    show(await projectsApi.update(projectId, {
+      components: !to ? steps.filter((c) => c.id !== step.id) : there ? steps.map((c) => (c.id === step.id ? to : c)) : [...steps, to],
+    }));
+  };
+  const written = inTurn(async () => {
+    const earlier = unchecked.get(at);
+    const before = earlier ? [...earlier.before, earlier.last] : [stored()?.find((c) => c.id === step.id)];
+    await write(step);
+    unchecked.set(at, { last: step, before });
+  });
+  const isLast = () => unchecked.get(at)?.last === step;
+  const result = written.then(async (): Promise<Edited> => {
+    let left = 0;
+    const stepBack = () => inTurn(async () => {
+      // Saved again, or deleted, while this was being checked.
+      const gone = stored() && !stored()!.some((c) => c.id === step.id);
+      left = 0;
+      if (!isLast() || gone) return;
+      const { before } = unchecked.get(at)!;
+      await write(before.pop());
+      left = before.length;
+    });
+    const checked = await validateProjectOrRollback(projectId, stepBack, step.id);
+    // The save before it had not been checked either.
+    while (left && isLast()) if ((await validateProjectOrRollback(projectId, stepBack, step.id)).ok) break;
+    if (!isLast()) return { ok: true, replaced: true };
+    unchecked.delete(at);
+    return { ok: checked.ok, error: checked.error };
+  });
+  result.catch(() => undefined); // `written` says it
+  return { written, result };
+}

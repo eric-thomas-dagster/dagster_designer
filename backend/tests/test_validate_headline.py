@@ -7,6 +7,7 @@ from types import SimpleNamespace
 
 from fastapi.testclient import TestClient
 
+from app.core.uv_binary import venv_bin_path
 from app.api import projects as projects_api
 from app.main import app
 from app.services import asset_introspection_service as ais
@@ -34,8 +35,9 @@ def test_failing_components_extraction():
 
 def test_cached_validate_returns_the_same_shape_as_a_fresh_one(tmp_path, monkeypatch):
     proj = tmp_path / "p"
-    (proj / ".venv/bin").mkdir(parents=True)
-    (proj / ".venv/bin/dg").write_text("")
+    dg = venv_bin_path(proj / ".venv", "dg")
+    dg.parent.mkdir(parents=True)
+    dg.write_text("")
     monkeypatch.setattr(projects_api.project_service, "get_project", lambda pid: SimpleNamespace(id=pid))
     monkeypatch.setattr(projects_api.project_service, "_get_project_dir", lambda p: proj)
     ais.record_last_run_result("cv1", False, LONG)
@@ -57,8 +59,9 @@ def test_validate_waits_for_an_in_flight_check_instead_of_returning_pending(tmp_
     import httpx
 
     proj = tmp_path / "p"
-    (proj / ".venv/bin").mkdir(parents=True)
-    (proj / ".venv/bin/dg").write_text("")
+    dg = venv_bin_path(proj / ".venv", "dg")
+    dg.parent.mkdir(parents=True)
+    dg.write_text("")
     monkeypatch.setattr(projects_api.project_service, "get_project", lambda pid: SimpleNamespace(id=pid))
     monkeypatch.setattr(projects_api.project_service, "_get_project_dir", lambda p: proj)
 

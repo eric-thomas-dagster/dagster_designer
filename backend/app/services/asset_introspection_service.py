@@ -150,6 +150,26 @@ def decode_tool_output(data: bytes) -> str:
 # Cache structure: {project_id: (timestamp, assets_data)}
 _assets_cache: Dict[str, Tuple[float, dict]] = {}
 CACHE_TTL_SECONDS = 60  # Cache results for 60 seconds (increased from 10s for better performance)
+# The fingerprint of the files each of them was read from (see definitions_disk_cache).
+_read_from: Dict[str, str] = {}
+# A refresh this soon after the project was read, with the same files, uses that. Later it reads again: what a project makes
+# can also depend on things outside it (a database, an API).
+JUST_READ_SECONDS = 20
+
+
+def _still_true(project_id: str, found: str) -> "dict | None":
+    entry = _assets_cache.get(project_id)
+    if entry and _read_from.get(project_id) == found and time.time() - entry[0] < CACHE_TTL_SECONDS:
+        print(f"[Asset Introspection] Project {project_id} has not changed since it was read", flush=True)
+        return entry[1]
+    return None
+
+
+def remember_read(project_id: str, project_dir: Path, data: dict, found: str, load_seconds: "float | None" = None) -> None:
+    """`found`: the project's files as they were when the load began. A change made since then doesn't match it."""
+    _assets_cache[project_id] = (time.time(), data)
+    _read_from[project_id] = found
+    definitions_disk_cache.store(project_id, project_dir, data, load_seconds, fingerprint=found)
 
 # Lock to prevent multiple simultaneous dg list defs calls for the same project
 # This prevents the race condition where lineage and automations both try to run dg list defs
@@ -169,7 +189,7 @@ _introspection_locks: Dict[str, asyncio.Lock] = {}
 # validate_project_defs_async's own docstring). Short TTL so a genuinely
 # separate, later validation (e.g. the user clicking "Validate Project"
 # on its own) still gets a real, fresh check.
-_last_run_result: Dict[str, Tuple[float, bool, str | None]] = {}
+_last_run_result: Dict[str, Tuple[float, bool, str | None, str | None]] = {}
 LAST_RUN_RESULT_TTL_SECONDS = 8
 
 
@@ -228,22 +248,27 @@ def note_project_changed(project_id: str) -> None:
     _last_run_result.pop(project_id, None)
 
 
-def record_last_run_result(project_id: str, valid: bool, error: str | None, started: float | None = None) -> None:
+def record_last_run_result(project_id: str, valid: bool, error: str | None, started: float | None = None,
+                           found: str | None = None) -> None:
     if started is not None and started < _changed_at.get(project_id, 0):
         return
-    _last_run_result[project_id] = (time.time(), valid, error)
+    _last_run_result[project_id] = (time.time(), valid, error, found)
     if valid:
         from . import dagster_reload
         dagster_reload.project_checked(project_id)
 
 
-def get_recent_run_result(project_id: str, max_age: float = LAST_RUN_RESULT_TTL_SECONDS) -> "Tuple[bool, str | None] | None":
+def get_recent_run_result(project_id: str, max_age: float = LAST_RUN_RESULT_TTL_SECONDS,
+                          found: str | None = None) -> "Tuple[bool, str | None] | None":
     """Returns (valid, error) from the last `dg list defs` invocation for
-    this project if it finished within `max_age` seconds, else None."""
+    this project if it finished within `max_age` seconds, else None. `found`: the project's files now;
+    a result from other files doesn't count, whoever changed them."""
     entry = _last_run_result.get(project_id)
     if not entry:
         return None
-    timestamp, valid, error = entry
+    timestamp, valid, error, read_from = entry
+    if found and read_from and found != read_from:
+        return None
     if time.time() - timestamp > max_age:
         return None
     return valid, error
@@ -452,19 +477,15 @@ class AssetIntrospectionService:
         Returns:
             Parsed JSON data from dg list defs
         """
-        # Check cache first
-        current_time = time.time()
-        if project.id in _assets_cache:
-            cache_time, cached_data = _assets_cache[project.id]
-            age = current_time - cache_time
-            if age < CACHE_TTL_SECONDS:
-                print(f"[Asset Introspection] Returning cached data for project {project.id} (age: {age:.1f}s)", flush=True)
-                return cached_data
+        found = definitions_disk_cache.project_fingerprint(project_dir)
+        if (kept := _still_true(project.id, found)) is not None:
+            return kept
 
-        stored = definitions_disk_cache.load(project.id, project_dir)
+        stored = definitions_disk_cache.load(project.id, project_dir, None, found)
         if stored is not None:
             print(f"[Asset Introspection] Using the saved definitions for project {project.id} (project files unchanged)", flush=True)
-            _assets_cache[project.id] = (current_time, stored)
+            _assets_cache[project.id] = (time.time(), stored)
+            _read_from[project.id] = found
             return stored
 
         load_started = time.time()
@@ -529,8 +550,7 @@ class AssetIntrospectionService:
             assets_data = json.loads(result.stdout)
             load_seconds = time.time() - load_started
             print(f"[Asset Introspection] dg list defs took {load_seconds:.1f}s for project {project.id}", flush=True)
-            _assets_cache[project.id] = (time.time(), assets_data)
-            definitions_disk_cache.store(project.id, project_dir, assets_data, load_seconds)
+            remember_read(project.id, project_dir, assets_data, found, load_seconds)
             print(f"[Asset Introspection] Cached results for project {project.id}", flush=True)
 
             return assets_data
@@ -564,14 +584,10 @@ class AssetIntrospectionService:
         Returns:
             Parsed JSON data from dg list defs
         """
-        # Check cache first (before acquiring lock for better performance)
-        current_time = time.time()
-        if project.id in _assets_cache:
-            cache_time, cached_data = _assets_cache[project.id]
-            age = current_time - cache_time
-            if age < CACHE_TTL_SECONDS:
-                print(f"[Asset Introspection] Returning cached data for project {project.id} (age: {age:.1f}s)", flush=True)
-                return cached_data
+        # What was read counts while the project's files are still the ones it was read from.
+        found = await asyncio.to_thread(definitions_disk_cache.project_fingerprint, project_dir)
+        if (kept := _still_true(project.id, found)) is not None:
+            return kept
 
         # Get or create a lock for this project
         if project.id not in _introspection_locks:
@@ -581,20 +597,17 @@ class AssetIntrospectionService:
 
         # Acquire the lock to prevent multiple simultaneous dg list defs calls
         async with lock:
-            # Check cache again after acquiring lock (another call might have populated it)
-            current_time = time.time()
-            if project.id in _assets_cache:
-                cache_time, cached_data = _assets_cache[project.id]
-                age = current_time - cache_time
-                if age < CACHE_TTL_SECONDS:
-                    print(f"[Asset Introspection] Returning cached data for project {project.id} after lock (age: {age:.1f}s)", flush=True)
-                    return cached_data
+            # Again: another call may have read it, or the files may have changed, while this one waited.
+            found = await asyncio.to_thread(definitions_disk_cache.project_fingerprint, project_dir)
+            if (kept := _still_true(project.id, found)) is not None:
+                return kept
 
-            stored = await asyncio.to_thread(definitions_disk_cache.load, project.id, project_dir)
+            stored = await asyncio.to_thread(definitions_disk_cache.load, project.id, project_dir, None, found)
             if stored is not None:
                 print(f"[Asset Introspection] Using the saved definitions for project {project.id} (project files unchanged)", flush=True)
                 _assets_cache[project.id] = (time.time(), stored)
-                record_last_run_result(project.id, True, None)
+                _read_from[project.id] = found
+                record_last_run_result(project.id, True, None, found=found)
                 return stored
 
             load_started = time.time()
@@ -663,7 +676,7 @@ class AssetIntrospectionService:
                         await proc.wait()
                         error_msg = "dg list defs timed out after 180 seconds"
                         print(f"❌ {error_msg}", flush=True)
-                        record_last_run_result(project.id, False, error_msg, load_started)
+                        record_last_run_result(project.id, False, error_msg, load_started, found)
                         raise RuntimeError(error_msg)
                     if (
                         proc.returncode != 0
@@ -683,7 +696,7 @@ class AssetIntrospectionService:
                     if stdout:
                         error_msg += f"\nStdout: {decode_tool_output(stdout)}"
                     print(f"❌ {error_msg}", flush=True)
-                    record_last_run_result(project.id, False, error_msg, load_started)
+                    record_last_run_result(project.id, False, error_msg, load_started, found)
                     raise RuntimeError(error_msg)
 
                 print(f"[Asset Introspection] Command completed successfully", flush=True)
@@ -692,9 +705,8 @@ class AssetIntrospectionService:
                 assets_data = json.loads(decode_tool_output(stdout))
                 load_seconds = time.time() - load_started
                 print(f"[Asset Introspection] dg list defs took {load_seconds:.1f}s for project {project.id}", flush=True)
-                _assets_cache[project.id] = (time.time(), assets_data)
-                await asyncio.to_thread(definitions_disk_cache.store, project.id, project_dir, assets_data, load_seconds)
-                record_last_run_result(project.id, True, None, load_started)
+                await asyncio.to_thread(remember_read, project.id, project_dir, assets_data, found, load_seconds)
+                record_last_run_result(project.id, True, None, load_started, found)
                 print(f"[Asset Introspection] Cached results for project {project.id}", flush=True)
 
                 return assets_data
@@ -702,7 +714,7 @@ class AssetIntrospectionService:
             except json.JSONDecodeError as e:
                 error_msg = f"Failed to parse dg list defs output: {e}"
                 print(f"❌ {error_msg}", flush=True)
-                record_last_run_result(project.id, False, error_msg, load_started)
+                record_last_run_result(project.id, False, error_msg, load_started, found)
                 raise RuntimeError(error_msg) from e
 
     async def get_assets_for_project_async(self, project: Project, recalculate_layout: bool = False) -> tuple[list[GraphNode], list[GraphEdge]]:
