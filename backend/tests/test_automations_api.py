@@ -111,3 +111,32 @@ def test_dagster_only_loads_the_project_again_when_its_files_changed(monkeypatch
     assert look() == 2 and look() == 2
     entry["locationOrLoadError"]["__typename"] = "PythonError"
     assert look() == 3
+
+
+def test_what_a_sensor_waits_for_and_starts(monkeypatch):
+    sensor = {"name": "orders", "description": None, "minIntervalSeconds": 30, "sensorType": "ASSET", "targets": [{"pipelineName": "daily"}, {"pipelineName": "__ASSET_JOB"}],
+              "metadata": {"assetKeys": [{"path": ["raw", "orders"]}]}, "assetSelection": None, "sensorState": {"id": "i", "status": "RUNNING"}}
+
+    async def ask(project, gql, deployment=None, variables=None):
+        return {"repositoriesOrError": {"nodes": [{"name": "r", "location": {"name": "a"}, "schedules": [], "sensors": [sensor]}]}}
+    monkeypatch.setattr(plus_change, "_ask", ask)
+    monkeypatch.setattr(api.project_service, "get_project", lambda pid: LIVE)
+    (row,) = asyncio.run(api.listed("p"))["automations"]
+    assert (row["type"], row["jobs"], row["steps"], row["watches"], row["looks_every_seconds"]) == ("ASSET", ["daily"], [], ["raw/orders"], 30)
+
+
+def test_the_assistant_is_told_what_starts_by_itself():
+    from types import SimpleNamespace as N
+    from app.services.automations import facts
+    c = lambda kind, **a: N(component_type=f"lib.{kind}", attributes=a)  # noqa: E731
+    node = lambda key, **d: N(node_kind="asset", data={"asset_key": key, **d})  # noqa: E731
+    project = N(components=[
+        c("CronScheduleComponent", schedule_name="news", cron_expression="0 8 * * 1-5", execution_timezone="America/New_York", default_status="RUNNING", asset_keys=["a"]),
+        c("CronScheduleComponent", schedule_name="watch", cron_expression="0 * * * *", asset_check_keys=["db/orders:rows", "db/orders:late"]),
+        c("AssetJobComponent", job_name="shop", asset_keys=["b"]), c("AssetJobComponent", job_name="lonely", asset_keys=["c"]),
+        c("RssFeedSensorComponent", sensor_name="feed", job_name="shop", default_status="running")],
+        graph=N(nodes=[node("a"), node("b"), node("c"), node("d", automation_condition="eager"), node("db/orders", is_executable=False)]))
+    said = "\n".join(facts(project))
+    assert "- news: 0 8 * * 1-5 (America/New_York); makes a" in said and "- watch: 0 * * * * (UTC), off until it is turned on; runs 2 checks on db/orders" in said
+    assert "- feed: RssFeedSensor ; makes b" in said and "PIPELINES NOTHING STARTS (1):\n- lonely" in said
+    assert "OF THEIR OWN (1):\n- d" in said and said.rstrip().endswith("STARTS THEM (1):\n- c")

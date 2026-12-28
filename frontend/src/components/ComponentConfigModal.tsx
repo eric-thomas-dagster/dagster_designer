@@ -166,6 +166,10 @@ interface ComponentConfigModalProps {
    *  component branch only), so this is the only hook available for that
    *  path. */
   onInstanceCreated?: (instance: { component_type: string; attributes: Record<string, any> }) => void;
+  /** Hands the settings back instead of saving a step, for a form that adds this together with other things. */
+  onKeep?: (attributes: Record<string, any>) => void;
+  /** Settings the caller fills in itself, so they aren't asked for. */
+  settled?: string[];
 }
 
 export function ComponentConfigModal({
@@ -187,6 +191,8 @@ export function ComponentConfigModal({
   onEditWithGenie,
   onReviewExtractions,
   onInstanceCreated,
+  onKeep,
+  settled = [],
 }: ComponentConfigModalProps) {
   useLeaveForm(onClose);
   const saveSlackAgent = useSaveSlackAgent();
@@ -196,7 +202,7 @@ export function ComponentConfigModal({
   const type = component?.component_type || componentType || '';
   const { currentProject, loadProject, assetGenerationStatus } = useProjectStore();
   usePrepareCheck(currentProject?.id);
-  const { data: fetchedSchema } = useComponent(type, currentProject?.id);
+  const { data: fetchedSchema, isError: noForm, isFetching: openingForm, refetch: openAgain } = useComponent(type, currentProject?.id);
   const { data: manifest } = useQuery({ queryKey: ['community-templates-manifest'], staleTime: 15 * 60_000, queryFn: () => communityTemplatesApi.manifest() });
   // "Edit steps" shows only when the Transform editor can open one of this pipeline's steps.
   const pipelineEditable = usePipelineEditable(currentProject?.id,
@@ -632,10 +638,19 @@ export function ComponentConfigModal({
     return (
       <div className="fixed inset-0 bg-black bg-opacity-50 flex items-center justify-center z-50">
         <div className="bg-white rounded-lg shadow-xl w-full max-w-sm p-6 flex flex-col items-center gap-3">
-          <Loader className="w-6 h-6 text-blue-600 animate-spin" />
-          <p className="text-sm text-gray-700 text-center">Opening the form…</p>
-          <p className="text-xs text-gray-400 text-center">
-            {stillSettingUp
+          {noForm && !openingForm ? (
+            <>
+              <p role="alert" className="text-sm text-gray-700 text-center">This form couldn't be opened.</p>
+              <button onClick={() => void openAgain()} className="rounded-md bg-primary px-3 py-1.5 text-sm text-primary-foreground hover:bg-accent">Try again</button>
+            </>
+          ) : (
+            <>
+              <Loader className="w-6 h-6 text-blue-600 animate-spin" />
+              <p className="text-sm text-gray-700 text-center">Opening the form…</p>
+            </>
+          )}
+          <p className="text-xs text-gray-500 text-center">
+            {noForm && !openingForm ? 'Designer may have been restarting, or this step has no form.' : stillSettingUp
               ? 'This project is still finishing its initial asset setup -- that happens once per project and can take a little while on a fresh one.'
               : 'The first time can take a few seconds.'}
           </p>
@@ -680,12 +695,13 @@ export function ComponentConfigModal({
 
     // For community components, instance name (label) is required UNLESS it's a single-asset component
     // (single-asset components auto-generate the instance name from asset_name)
-    if (isCommunityComponent && !hasSingleAssetField && (!label || label.trim() === '')) {
+    if (!onKeep && isCommunityComponent && !hasSingleAssetField && (!label || label.trim() === '')) {
       missing.push('Instance Name');
     }
 
     const schemaProps = componentSchema.schema?.properties || {};
     for (const fieldName of required) {
+      if (settled.includes(fieldName)) continue;
       // A required field hidden by its x-dagster-visible-when rule doesn't apply right now.
       if (schemaProps[fieldName] && !isFieldVisibleRule(schemaProps[fieldName], formData, schemaProps)) continue;
       const fieldValue = formData[fieldName];
@@ -873,6 +889,12 @@ export function ComponentConfigModal({
         `Please fill in all required fields before saving:\n\n` +
         validation.missing.map(f => `• ${componentSchema.schema?.properties?.[f] ? fieldWords(f, componentSchema.schema.properties[f], simple, labelForRule(componentSchema.schema.properties[f], formData, prettifyFieldName(f))).label : f}`).join('\n')
       );
+      return;
+    }
+
+    if (onKeep) {
+      const kept = pruneHiddenFields(componentSchema.schema?.properties, formData);
+      onKeep(Object.fromEntries(Object.entries(kept).filter(([k, v]) => !settled.includes(k) && v !== undefined && v !== null && v !== '')));
       return;
     }
 
@@ -2578,7 +2600,7 @@ export function ComponentConfigModal({
         {/* Header */}
         <div className="p-4 border-b border-gray-200 flex items-center justify-between gap-3">
           <h2 className="text-lg font-semibold text-gray-900 min-w-0 truncate">
-            {isNew ? addTitle(title) : `Edit ${toAssetKeyString(component?.attributes?.asset_name) || label || title}`}
+            {onKeep ? title : isNew ? addTitle(title) : `Edit ${toAssetKeyString(component?.attributes?.asset_name) || label || title}`}
           </h2>
           <div className="flex items-center gap-2 flex-shrink-0">
             {!isNew && !isDraftMode && component && onEditWithGenie && AGENTIC_PIPELINE_FAMILY.has(extractComponentId(component.component_type)) && (
@@ -2611,7 +2633,7 @@ export function ComponentConfigModal({
               Also hidden in draft-authoring mode — Designer auto-generates the component_id there. */}
           {!wizardActive && about && <p className="text-sm text-gray-600">{about}</p>}
           {/* A step that makes one table goes by that table's name. */}
-          {!wizardActive && !isDraftMode && !hasSingleAssetField && (
+          {!wizardActive && !isDraftMode && !onKeep && !hasSingleAssetField && (
             <div>
               <label className="block text-sm font-medium text-gray-700 mb-1">
                 {isCommunityComponent ? 'Instance Name' : 'Label'}
@@ -2668,7 +2690,7 @@ export function ComponentConfigModal({
               nothing functionally, the node still shows a description, just
               sourced from the one place that's now authoritative instead of
               asking for the same text twice. */}
-          {!hasRealDescriptionElsewhere && (
+          {!onKeep && !hasRealDescriptionElsewhere && (
             <div>
               <label className="block text-sm font-medium text-gray-700 mb-1">
                 Description
@@ -2879,6 +2901,7 @@ export function ComponentConfigModal({
                   .map((s: any) => s?.['x-dagster-destination-fields']?.related_env_var_field)
                   .filter(Boolean)
               );
+              settled.forEach((f) => claimedFieldNames.add(f));
               const hasUnifiedSourcePicker = !!properties.source && !!properties.upstream_asset_key;
               if (hasUnifiedSourcePicker) claimedFieldNames.add('upstream_asset_key');
               // The step editor above has these.
@@ -3199,7 +3222,7 @@ export function ComponentConfigModal({
             className="flex items-center space-x-1 px-4 py-2 text-sm bg-blue-600 text-white rounded-md hover:bg-blue-700 disabled:opacity-60"
           >
             <Save className="w-4 h-4" />
-            <span>{installing ? 'Installing what it needs…' : saving ? 'Saving…' : 'Save'}</span>
+            <span>{installing ? 'Installing what it needs…' : saving ? 'Saving…' : onKeep ? 'Use this' : 'Save'}</span>
           </button>
         </div>
         )}

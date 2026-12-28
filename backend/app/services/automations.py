@@ -9,8 +9,8 @@ from pathlib import Path
 from typing import Any
 
 _LIST = """{ repositoriesOrError { __typename ... on RepositoryConnection { nodes { name location { name }
-  schedules { name description cronSchedule executionTimezone scheduleState { id status } futureTicks(limit: 1) { results { timestamp } } }
-  sensors { name description minIntervalSeconds sensorState { id status } } } } } }"""
+  schedules { name description cronSchedule executionTimezone pipelineName assetSelection { assetKeys { path } } scheduleState { id status } futureTicks(limit: 1) { results { timestamp } } }
+  sensors { name description minIntervalSeconds sensorType targets { pipelineName } metadata { assetKeys { path } } assetSelection { assetKeys { path } } sensorState { id status } } } } } }"""
 _START = {
     "schedule": """mutation($s: ScheduleSelector!) { result: startSchedule(scheduleSelector: $s) { __typename
       ... on ScheduleStateResult { scheduleState { status } } ... on PythonError { message } ... on UnauthorizedError { message } } }""",
@@ -85,6 +85,16 @@ async def _has_loaded(project, now: tuple[int, float]) -> bool:
     return _loaded.get(project.id) == now[0] or now[1] < min(e["updatedTimestamp"] for e in entries) - _LONGEST_LOAD
 
 
+def _keys(found: dict[str, Any] | None) -> list[str]:
+    """The first steps of a selection. One can cover a whole deployment, and this is only for saying and drawing what it is about."""
+    return ["/".join(k["path"]) for k in (found or {}).get("assetKeys") or []][:200]
+
+
+def _jobs(names: list[str | None]) -> list[str]:
+    """The jobs somebody named. Dagster makes hidden ones for steps that run without a job."""
+    return list(dict.fromkeys(n for n in names if n and not n.startswith("__")))
+
+
 async def found(project) -> list[dict[str, Any]]:
     """Every schedule and sensor, from the project as it is on disk now."""
     from ..api.projects import _ensure_dev_server, _reload_dev_server_locations
@@ -104,10 +114,13 @@ async def found(project) -> list[dict[str, Any]]:
             ticks = (s.get("futureTicks") or {}).get("results") or []
             out.append({"name": s["name"], "kind": "schedule", "on": s["scheduleState"]["status"] == "RUNNING", "about": s.get("description"),
                         "cron": s["cronSchedule"], "timezone": s.get("executionTimezone") or "UTC", "next": ticks[0]["timestamp"] if ticks else None,
+                        "jobs": _jobs([s.get("pipelineName")]), "steps": _keys(s.get("assetSelection")),
                         "_id": s["scheduleState"]["id"], "_where": {**where, "scheduleName": s["name"]}})
         for s in repo["sensors"]:
             out.append({"name": s["name"], "kind": "sensor", "on": s["sensorState"]["status"] == "RUNNING", "about": s.get("description"),
-                        "looks_every_seconds": s.get("minIntervalSeconds"), "_id": s["sensorState"]["id"], "_where": {**where, "sensorName": s["name"]}})
+                        "looks_every_seconds": s.get("minIntervalSeconds"),
+                        "type": s.get("sensorType"), "jobs": _jobs([t.get("pipelineName") for t in s.get("targets") or []]),
+                        "steps": _keys(s.get("assetSelection")), "watches": _keys(s.get("metadata")), "_id": s["sensorState"]["id"], "_where": {**where, "sensorName": s["name"]}})
     return out
 
 
@@ -137,3 +150,49 @@ async def turn(project, automation: dict[str, Any], on: bool) -> bool:
     if not state:
         raise Unavailable(result.get("message") or "Dagster didn't accept the change.")
     return state["status"] == "RUNNING"
+
+
+def _list(value: Any) -> list[str]:
+    return [str(v) for v in value] if isinstance(value, list) else [v.strip() for v in str(value or "").split(",") if v.strip()]
+
+
+def facts(project: Any) -> list[str]:
+    """What starts by itself in a project and what doesn't, from its own files, for the assistant. Needs no Dagster running."""
+    settings = [(c, c.attributes or {}) for c in project.components]
+    kind = lambda c: c.component_type.split(".")[-1]  # noqa: E731
+    jobs = {str(a["job_name"]): _list(a.get("asset_keys")) for c, a in settings if kind(c) == "AssetJobComponent" and a.get("job_name")}
+    for c, a in settings:
+        if a.get("schedule_name") and not a.get("existing_job_name"):
+            jobs[str(a.get("job_name") or f"{a['schedule_name']}_job")] = _list(a.get("asset_keys"))
+    schedules, triggers, started, runs = [], [], set(), set()
+    for c, a in settings:
+        name = a.get("schedule_name") or a.get("sensor_name")
+        if not name:
+            continue
+        job = str(a["existing_job_name"]) if a.get("existing_job_name") else (a.get("job_name") or f"{name}_job") if a.get("schedule_name") else next((v for v in a.values() if isinstance(v, str) and v in jobs), None)
+        steps = _list(a.get("asset_keys")) or jobs.get(job or "", [])
+        started.add(job)
+        runs.update(steps)
+        does = f"makes {', '.join(steps[:25])}{f' and {len(steps) - 25} more' if len(steps) > 25 else ''}" if steps else f"runs {job}" if job else "sends a message or does something else, and makes no step"
+        checks = _list(a.get("asset_check_keys"))
+        if checks:
+            tables = sorted({k.rsplit(":", 1)[0] for k in checks})
+            does = f"{does + ', and ' if steps else ''}runs {len(checks)} checks on {', '.join(tables[:15])}"
+        off = "" if str(a.get("default_status", "")).upper() == "RUNNING" else ", off until it is turned on"
+        if a.get("schedule_name"):
+            schedules.append(f"- {name}: {a.get('cron_expression') or 'its own dates'} ({a.get('execution_timezone') or 'UTC'}){off}; {does}")
+        else:
+            waits = a.get("directory_path") or a.get("monitored_selection") or ""
+            triggers.append(f"- {name}: {kind(c).removesuffix('Component')} {waits if isinstance(waits, str) else ', '.join(map(str, waits))}{off}; {does}")
+    by_rule, by_hand = [], []
+    for n in project.graph.nodes:
+        d, key = n.data or {}, str((n.data or {}).get("asset_key") or "")
+        if n.node_kind != "asset" or not key or d.get("is_executable") is False or key in runs:
+            continue
+        (by_rule if d.get("automation_condition") or d.get("schedules") or d.get("sensors") else by_hand).append(key)
+    waiting = [j for j in jobs if j not in started]
+
+    def part(title: str, items: list[str], most: int = 60) -> list[str]:
+        return [f"{title} ({len(items)}):", *items[:most], *([f"(and {len(items) - most} more)"] if len(items) > most else []), ""]
+    return [*part("SCHEDULES, as cron and time zone", schedules), *part("TRIGGERS", triggers), *part("PIPELINES NOTHING STARTS", [f"- {j}" for j in waiting]),
+            *part("STEPS WITH A RULE OF THEIR OWN", [f"- {k}" for k in by_rule]), *part("STEPS THAT ONLY RUN WHEN SOMEONE STARTS THEM", [f"- {k}" for k in by_hand])]

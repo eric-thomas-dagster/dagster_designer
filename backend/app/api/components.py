@@ -340,14 +340,21 @@ async def _look_up_component_schema(project, component_type: str) -> "ComponentS
     # Taken before looking: an upgrade meanwhile must not get the old version's answer.
     stored_at = _stored_schema_path(project, component_type)
     from ..services import library_forms
+    from ..services.component_schema_store import is_stand_in
     introspected = await asyncio.to_thread(library_forms.load, project_dir, component_type)
-    if introspected is None:
+    if introspected is None or is_stand_in(introspected.get("schema")):
         introspected = await _introspect_component_class(project, component_type, env, work_dir)
         if introspected and component_type.startswith(library_forms.PACKAGE + "."):
             await asyncio.to_thread(library_forms.start, project_dir, venv_bin_path(venv_dir, "python"), env)
     attributes_schema = (introspected or {}).get("schema")
     if not isinstance(attributes_schema, dict):
         attributes_schema = await _dg_attributes_schema(project, component_type, dg_path, work_dir, env)
+    stand_in = is_stand_in(attributes_schema)
+    if stand_in:
+        # Its packages aren't there, or are being installed right now. What the library wrote down about its settings is.
+        written = _find_installed_schema_json(project, component_type) or {}
+        known = written.get("attributes") or written.get("properties")
+        attributes_schema = {"type": "object", "properties": dict(known), "description": written.get("description")} if isinstance(known, dict) and known else None
     if not isinstance(attributes_schema, dict):
         _dg_component_schema_cache[cache_key] = (now, None)
         return None
@@ -397,6 +404,8 @@ async def _look_up_component_schema(project, component_type: str) -> "ComponentS
             icon="package",
             schema=schema_out,
         )
+        if stand_in:
+            return component  # asked again next time
         _dg_component_schema_cache[cache_key] = (now, component)
         from ..services import component_schema_store
         if stored_at == _stored_schema_path(project, component_type):

@@ -1042,6 +1042,7 @@ query RunLogs($runId: ID!, $cursor: String, $limit: Int) {
           stepKey
           eventType
         }
+        ... on ErrorEvent { error { message causes { message } } }
       }
       cursor
       hasMore
@@ -1062,6 +1063,14 @@ class LogEvent(BaseModel):
     # 'failed' / 'warning' for a failed asset check (Dagster logs those at
     # DEBUG; its UI colors them by result, so we surface the result too).
     outcome: str | None = None
+
+
+def _with_reason(message: str | None, error: dict | None) -> str | None:
+    """A failure's own message only says which step failed. Why is in its error, and best in what caused that."""
+    if not error:
+        return message
+    said = [str(e.get("message") or "").strip() for e in [error, *(error.get("causes") or [])]]
+    return "\n".join(dict.fromkeys(t[:800] for t in [message or "", *said] if t))
 
 
 def _cloud_check_outcome(type_name: str, message: str | None) -> str | None:
@@ -1145,7 +1154,7 @@ async def get_run_logs(
     for e in (node.get("events") or []):
         events.append(LogEvent(
             type_name=e.get("__typename") or "",
-            message=e.get("message"),
+            message=_with_reason(e.get("message"), e.get("error")),
             level=e.get("level"),
             timestamp=_log_ts_to_seconds(e.get("timestamp")),
             step_key=e.get("stepKey"),
@@ -1494,6 +1503,41 @@ async def terminate_run(project_id: str, run_id: str):
     if tn == "RunNotFoundError":
         raise HTTPException(status_code=404, detail=node.get("message") or "Run not found")
     raise HTTPException(status_code=502, detail=node.get("message") or f"Unexpected response: {tn}")
+
+
+class ExplainRequest(BaseModel):
+    question: str | None = None   # a follow-up; without one it is explained from the start
+    history: list[dict] = []
+
+
+class ExplainResponse(BaseModel):
+    answer: str
+    tools_used: list[str] = []
+
+
+_explained: dict[tuple[str, str], ExplainResponse] = {}   # a run that is over doesn't change
+
+
+@router.post("/{project_id}/runs/{run_id}/explain", response_model=ExplainResponse)
+async def explain_run(project_id: str, run_id: str, request: ExplainRequest):
+    """What happened in a run, in plain words, or the answer to a question about it."""
+    project = project_service.get_project(project_id)
+    if not project:
+        raise HTTPException(status_code=404, detail="Project not found")
+    question = (request.question or "").strip()
+    if not question and (project_id, run_id) in _explained:
+        return _explained[project_id, run_id]
+    from ..services import run_story
+    from .projects import _call_llm_with_mcp
+    story, over = await run_story.gather(project_id, run_id)
+    ask = question or ("Explain what happened in this run." if over else "This run is still going. Explain what it has done so far.")
+    answer, tools = await _call_llm_with_mcp(run_story.SYSTEM, f"RUN {run_id}:\n{story}\n\nQUESTION: {ask}", project, request.history[-10:], only_look=True)
+    out = ExplainResponse(answer=answer, tools_used=tools)
+    if over and not question:
+        if len(_explained) >= 200:
+            _explained.pop(next(iter(_explained)))
+        _explained[project_id, run_id] = out
+    return out
 
 
 @router.get("/{project_id}/runs/{run_id}/status", response_model=RunStatusResponse)

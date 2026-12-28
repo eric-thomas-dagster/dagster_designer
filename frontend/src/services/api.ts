@@ -1772,6 +1772,11 @@ export interface CommunityTemplate {
   component_url: string;
   requirements_url?: string | null;
   icon?: string | null;
+  component_type?: string;
+  vendor?: string | null;
+  /** One plain sentence. */
+  summary?: string;
+  keywords?: string[];
   tags?: string[];
   /** Optional manifest-declared list of Dagster primitives this component
    *  creates when loaded. Landed 2026-07-15 in the eric-thomas-dagster
@@ -1923,7 +1928,11 @@ export type PrimitiveCategory = 'schedule' | 'job' | 'sensor' | 'asset_check' | 
 /** A schedule or sensor as Dagster knows it. `next`: seconds. */
 /** One time a schedule or sensor went off. `at` is in seconds. */
 export interface PastTick { at: number; status: 'STARTED' | 'SKIPPED' | 'SUCCESS' | 'FAILURE'; why: string | null; problem: string | null; runs: Array<{ id: string; status: string }> }
-export interface Automation { name: string; kind: 'schedule' | 'sensor'; on: boolean; code_location: string; repository: string; cron?: string; timezone?: string; next?: number | null }
+export interface Automation { name: string; kind: 'schedule' | 'sensor'; on: boolean; code_location: string; repository: string; cron?: string; timezone?: string; next?: number | null; about?: string | null;
+  /** Dagster's kind of sensor, how often it looks, and the steps it waits for. */
+  type?: string | null; looks_every_seconds?: number | null; watches?: string[];
+  /** What it starts: jobs with a name, or steps on their own. */
+  jobs?: string[]; steps?: string[] }
 
 export const automationsApi = {
   list: async (projectId: string): Promise<Automation[]> => (await api.get(`/automations/${projectId}`)).data.automations,
@@ -2573,6 +2582,9 @@ export const runsApi = {
     const r = await api.post(`/projects/${projectId}/runs/query`, params);
     return r.data as RunsListResponse;
   },
+  /** What happened, in plain words, or the answer to a question about the run. */
+  explain: async (projectId: string, runId: string, question?: string, history: Array<{ role: 'user' | 'assistant'; content: string }> = []): Promise<{ answer: string; tools_used: string[] }> =>
+    (await api.post(`/projects/${projectId}/runs/${runId}/explain`, { question, history })).data,
   /** Checks of a run that didn't pass ('fail', 'warn') or couldn't run ('error'). */
   checksNotPassed: async (projectId: string, runId: string): Promise<NotPassed[]> => {
     const r = await api.get(`/projects/${projectId}/runs/${runId}/checks-not-passed`);

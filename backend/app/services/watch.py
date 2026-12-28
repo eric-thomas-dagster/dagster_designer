@@ -196,8 +196,10 @@ def _find(project: Any, step: str, component: str) -> Any | None:
 
 def _own_schedules(project: Any, connection: str) -> dict[str, Any]:
     """The steps that run some checks at another time than the rest."""
+    # By its name, not by its time: the time can have been changed since. The rest of the name is a time, not another connection's.
+    name = re.compile(re.escape(step_names(connection)[SCHEDULE]) + r"_(?:\d|x|per|and|to|_)+")
     return {c.id: c.attributes or {} for c in project.components
-            if c.component_type.split(".")[-1] == _CLASSES[SCHEDULE] and c.id == own_schedule(connection, str((c.attributes or {}).get("cron_expression") or ""))}
+            if c.component_type.split(".")[-1] == _CLASSES[SCHEDULE] and name.fullmatch(c.id)}
 
 
 def steps_of(project: Any, connection: str) -> list[str]:

@@ -8508,7 +8508,7 @@ async def _call_llm(system_prompt: str, user_prompt: str, prior_turns: list[dict
 
     if anthropic_key:
         messages = normalized + [{"role": "user", "content": user_prompt}]
-        async with _httpx.AsyncClient(timeout=60.0) as client:
+        async with _httpx.AsyncClient(timeout=120.0) as client:
             r = await client.post(
                 "https://api.anthropic.com/v1/messages",
                 headers={
@@ -8518,10 +8518,10 @@ async def _call_llm(system_prompt: str, user_prompt: str, prior_turns: list[dict
                 },
                 json={
                     "model": ANTHROPIC_MODEL,
-                    "max_tokens": 2048,
+                    "max_tokens": 16000,  # it thinks first, and that counts
+                    "output_config": {"effort": "medium"},
                     "system": system_prompt,
                     "messages": messages,
-                    "temperature": 0.3,
                 },
             )
         if r.status_code != 200:
@@ -8533,7 +8533,7 @@ async def _call_llm(system_prompt: str, user_prompt: str, prior_turns: list[dict
 
     # OpenAI path — system prompt goes as the first message.
     messages = [{"role": "system", "content": system_prompt}] + normalized + [{"role": "user", "content": user_prompt}]
-    async with _httpx.AsyncClient(timeout=60.0) as client:
+    async with _httpx.AsyncClient(timeout=120.0) as client:
         r = await client.post(
             "https://api.openai.com/v1/chat/completions",
             headers={
@@ -8566,6 +8566,7 @@ async def _call_llm_with_mcp(
     project: "Project",
     prior_turns: list[dict] | None = None,
     max_tool_iterations: int = 4,
+    only_look: bool = False,
 ) -> tuple[str, list[str]]:
     """Like _call_llm, but for a live Dagster+ connection, gives the model
     real tool access via Dagster+'s hosted MCP server (live run status,
@@ -8588,6 +8589,8 @@ async def _call_llm_with_mcp(
             project.dagster_plus_org, project_dagster_plus_token(project), project.dagster_plus_region,
         ) as mcp:
             tools = await mcp.list_tools()
+            if only_look:  # nothing that starts, stops or changes anything
+                tools = [t for t in tools if str(t.get("name", "")).startswith(("get_", "list_"))]
             # Tool schemas require a `deployment_name` argument the model
             # has no way to know -- hint it so it doesn't have to ask the
             # user or guess.
@@ -8689,14 +8692,14 @@ async def _run_mcp_tool_loop(
             for t in tools
         ]
         messages: list[dict] = normalized + [{"role": "user", "content": user_prompt}]
-        async with _httpx.AsyncClient(timeout=60.0) as client:
+        async with _httpx.AsyncClient(timeout=120.0) as client:
             for _ in range(max_iterations):
                 r = await client.post(
                     "https://api.anthropic.com/v1/messages",
                     headers={"x-api-key": anthropic_key, "anthropic-version": "2023-06-01", "content-type": "application/json"},
                     json={
-                        "model": ANTHROPIC_MODEL, "max_tokens": 2048, "system": system_prompt,
-                        "messages": messages, "tools": anthropic_tools, "temperature": 0.3,
+                        "model": ANTHROPIC_MODEL, "max_tokens": 16000, "output_config": {"effort": "medium"}, "system": system_prompt,
+                        "messages": messages, "tools": anthropic_tools,
                     },
                 )
                 if r.status_code != 200:
@@ -8722,7 +8725,7 @@ async def _run_mcp_tool_loop(
         for t in tools
     ]
     messages = [{"role": "system", "content": system_prompt}] + normalized + [{"role": "user", "content": user_prompt}]
-    async with _httpx.AsyncClient(timeout=60.0) as client:
+    async with _httpx.AsyncClient(timeout=120.0) as client:
         for _ in range(max_iterations):
             r = await client.post(
                 "https://api.openai.com/v1/chat/completions",
@@ -9673,33 +9676,8 @@ async def automation_page_insights(project_id: str):
     if not project:
         raise HTTPException(status_code=404, detail="Project not found")
 
-    schedules: list[dict] = []
-    sensors: list[dict] = []
-    unautomated_assets: list[str] = []
-    for n in project.graph.nodes:
-        if n.node_kind != 'asset':
-            continue
-        ak = n.data.get('asset_key') or ''
-        scheds = n.data.get('schedules') or []
-        senses = n.data.get('sensors') or []
-        auto_cond = n.data.get('automation_condition')
-        if not scheds and not senses and not auto_cond:
-            unautomated_assets.append(ak)
-        for s in scheds:
-            schedules.append({'asset': ak, 'name': s.get('name') if isinstance(s, dict) else str(s)})
-        for s in senses:
-            sensors.append({'asset': ak, 'name': s.get('name') if isinstance(s, dict) else str(s)})
-
-    lines = [
-        f"SCHEDULES ({len(schedules)}):",
-        *[f"  • {s['asset']} ← {s['name']}" for s in schedules[:20]],
-        "",
-        f"SENSORS ({len(sensors)}):",
-        *[f"  • {s['asset']} ← {s['name']}" for s in sensors[:20]],
-        "",
-        f"UNAUTOMATED_ASSETS ({len(unautomated_assets)}):",
-        *[f"  • {a}" for a in unautomated_assets[:20]],
-    ]
+    from ..services.automations import facts
+    lines = facts(project)
 
     return await _run_insights(
         system_prompt=(
@@ -9719,36 +9697,14 @@ async def automation_page_ask(project_id: str, request: PageAskRequest):
     project = project_service.get_project(project_id)
     if not project:
         raise HTTPException(status_code=404, detail="Project not found")
-    lines = ["AUTOMATION_STATE:"]
-    unautomated: list[str] = []
-    for n in project.graph.nodes:
-        if n.node_kind != 'asset':
-            continue
-        ak = n.data.get('asset_key') or ''
-        scheds = n.data.get('schedules') or []
-        senses = n.data.get('sensors') or []
-        auto = n.data.get('automation_condition')
-        parts = []
-        if scheds: parts.append(f"schedules={len(scheds)}")
-        if senses: parts.append(f"sensors={len(senses)}")
-        if auto: parts.append(f"auto_cond=yes")
-        if parts:
-            lines.append(f"  • {ak}: {', '.join(parts)}")
-        else:
-            unautomated.append(ak)
-    # Without this, an asset with no schedule/sensor/automation_condition
-    # never appears in the context above at all -- the LLM then has no
-    # way to answer "which assets have no automation" beyond generic
-    # advice, since nothing in front of it says which ones are missing.
-    lines.append("")
-    lines.append(f"UNAUTOMATED_ASSETS ({len(unautomated)}):")
-    lines.extend(f"  • {a}" for a in unautomated[:60])
+    from ..services.automations import facts
+    lines = facts(project)
     sys = (
         "You are a Dagster automation expert answering questions about a "
         "project's schedules / sensors / automation conditions. Reference "
-        "asset keys. Concise answers."
+        "asset keys. Concise answers. Say times in words, such as 'weekdays at 8:00 AM', not as cron."
     )
-    answer = await _call_llm(sys, f"CONTEXT:\n{chr(10).join(lines[:120])}\n\nQUESTION: {request.question}", prior_turns=request.history)
+    answer = await _call_llm(sys, f"CONTEXT:\n{chr(10).join(lines)}\n\nQUESTION: {request.question}", prior_turns=request.history)
     return PageAskResponse(answer=answer)
 
 
