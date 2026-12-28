@@ -5,7 +5,7 @@ from typing import Any
 from fastapi import APIRouter, HTTPException, Query
 from pydantic import BaseModel
 
-from ..services import agent_steps, agent_tools, agent_try, connections
+from ..services import agent_change, agent_steps, agent_tools, agent_try, connections, drafts_service, plus_change
 from ..services import test_run
 from ..services.project_service import project_service
 
@@ -162,6 +162,48 @@ async def history(project_id: str, request: Histories) -> dict[str, Any]:
             return {"agents": {}, "ready": False}  # Dagster is still starting for this project
     nodes = [n for p in parts for n in (p.get("assetsOrError") or {}).get("nodes") or []]
     return {"agents": past.histories(request.agents, nodes, ((failed or {}).get("runsOrError") or {}).get("results")), "ready": True}
+
+
+class StepChange(BaseModel):
+    """`reads`: an earlier step to read instead. `model`: another model to ask."""
+    step: str
+    reads: str | None = None
+    model: str | None = None
+
+
+class AgentChange(BaseModel):
+    code_location: str
+    agent: str
+    changes: list[StepChange]
+    title: str = ""
+
+
+async def _plan(project_id: str, body: AgentChange) -> tuple[Any, dict[str, Any]]:
+    from ..services.dagster_plus_client import DagsterPlusError
+    project, _ = _project(project_id)
+    if not project.is_dagster_plus:
+        raise HTTPException(status_code=400, detail="This is for agents that are live on Dagster+.")
+    try:
+        return project, await agent_change.plan(project, body.code_location, body.agent, [c.model_dump(exclude_none=True) for c in body.changes])
+    except (plus_change.ChangeError, DagsterPlusError) as e:
+        raise HTTPException(status_code=409, detail=str(e))
+
+
+@router.post("/{project_id}/change/plan")
+async def plan_change(project_id: str, body: AgentChange) -> dict[str, Any]:
+    """The lines that would change in a live agent's repository. Nothing is saved or sent."""
+    _, plan = await _plan(project_id, body)
+    return {k: plan[k] for k in ("repository", "path", "url", "difference", "sandbox")}
+
+
+@router.post("/{project_id}/change/draft")
+async def draft_change(project_id: str, body: AgentChange) -> dict[str, Any]:
+    """Keeps the change as a draft. Its pull request is only opened when the person says so."""
+    project, plan = await _plan(project_id, body)
+    draft = drafts_service.create_draft(
+        project_id=project_id, location_name=body.code_location, deployment_name=project.dagster_plus_deployment, component_type="AgenticPipelineComponent",
+        component_id=body.agent, attributes=plan["difference"], title=body.title or f"Change {body.agent}", edit={k: plan[k] for k in ("path", "before", "after")})
+    return draft.model_dump()
 
 
 @router.get("/{project_id}/approvals")

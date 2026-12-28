@@ -693,7 +693,7 @@ function RunDetailPage({ runId, onBack, explain = false }: { runId: string; onBa
         </div>
       </div>
 
-      {telling && <RunStory projectId={currentProject!.id} runId={detail.run_id} onClose={() => setTelling(false)} />}
+      {telling && <RunStory projectId={currentProject!.id} runId={detail.run_id} onClose={() => setTelling(false)} failed={['FAILURE', 'FAILED'].includes(detail.status.toUpperCase())} live={!!currentProject!.is_dagster_plus} name={runName(detail)} />}
 
       {/* Tabs */}
       <div className="flex-shrink-0 border-b border-gray-200 px-6 flex items-center gap-1">

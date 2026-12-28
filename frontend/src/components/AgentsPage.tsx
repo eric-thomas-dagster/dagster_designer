@@ -2,7 +2,7 @@ import { useMemo, useState } from 'react';
 import { useQueryClient } from '@tanstack/react-query';
 import { BarChart3, Bot, ListOrdered, Loader2, Pencil, Play, Sparkles, Workflow } from 'lucide-react';
 import { useProjectStore } from '@/hooks/useProject';
-import { isAgentFlow, readable, stepsOf } from '@/lib/agentFlow';
+import { isAgentFlow, readable, stepsOf, withChange } from '@/lib/agentFlow';
 import { useAgentTemplates } from '@/hooks/useAgentTemplates';
 import { EMPTY_AGENT, isOneAgent, ONE_AGENT, type AgentStarter } from '@/lib/agentStarters';
 import { fromSlack, openSlack } from '@/lib/agentSlack';
@@ -76,7 +76,8 @@ export function AgentsPage({ onEdit, onShowOnMap }: { onEdit: (component: Compon
   const one = agents.find((a) => a.id === open);
   if (one) return (
     <AgentDetailPage name={nameOf(one)} about={`Agent with ${stepsOf(one.attributes ?? {}).length} step${stepsOf(one.attributes ?? {}).length === 1 ? '' : 's'}`} steps={stepsOf(one.attributes ?? {})} history={history?.[`${one.id}::${nameOf(one)}`]} reading={reading}
-      problem={noHistory ? friendlyError((noHistory as Error).message).summary : undefined} days={days} onDays={setDays} onBack={() => setOpen(null)} actions={buttons(one, nameOf(one))}>
+      problem={noHistory ? friendlyError((noHistory as Error).message).summary : undefined} days={days} onDays={setDays} onBack={() => setOpen(null)} actions={buttons(one, nameOf(one))}
+      onSpendLess={{ label: 'Open it with this change', run: ({ change }) => onEdit({ ...one, attributes: withChange(one.attributes ?? {}, change!) }) }}>
       <Look projectId={currentProject.id} attributes={one.attributes ?? NOTHING} />
     </AgentDetailPage>
   );

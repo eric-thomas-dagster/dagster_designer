@@ -6,6 +6,8 @@ import { readable, type Step } from '@/lib/agentFlow';
 import { agentsApi, type DeployedAgent } from '@/services/api';
 import { AgentLook } from './AgentLook';
 import { AgentAnswers } from './AgentTry';
+import type { Way } from '@/lib/agentHistory';
+import { AgentChangeDialog } from './AgentChangeDialog';
 import { AgentDetailPage } from './AgentDetailPage';
 import { AgentLine, AgentsSummary, PeriodPicker, useAgentHistory } from './AgentStats';
 import { PageHeader } from './PageHeader';
@@ -45,6 +47,7 @@ const Uses = ({ agent }: { agent: DeployedAgent }) => (!agent.uses?.length ? nul
 export function DeployedAgents({ projectId, onShowOnMap }: { projectId: string; onShowOnMap: (assets: string[]) => void }) {
   const [days, setDays] = useState(30);
   const [open, setOpen] = useState<string | null>(null);
+  const [cheaper, setCheaper] = useState<Way[] | null>(null);
   const { data, isLoading, error, refetch } = useQuery({ queryKey: ['deployed-agents', projectId], queryFn: () => agentsApi.deployed(projectId), staleTime: 60_000 });
   const agents = data?.agents ?? [];
   const saves = useMemo(() => Object.fromEntries((data?.agents ?? []).map((a) => [idOf(a), a.assets])), [data]);
@@ -53,7 +56,9 @@ export function DeployedAgents({ projectId, onShowOnMap }: { projectId: string; 
   const one = agents.find((a) => idOf(a) === open);
   if (one) return (
     <AgentDetailPage name={readable(one.name)} about={`Agent with ${one.steps.length} step${one.steps.length === 1 ? '' : 's'}, in ${one.code_location}`} steps={one.steps as Step[]} history={history?.[idOf(one)]} reading={reading}
-      problem={noHistory ? friendlyError((noHistory as Error).message).summary : undefined} days={days} onDays={setDays} onBack={() => setOpen(null)} actions={onMap(one)}>
+      problem={noHistory ? friendlyError((noHistory as Error).message).summary : undefined} days={days} onDays={setDays} onBack={() => setOpen(null)} inOrder={one.complete} actions={onMap(one)}
+      onSpendLess={{ label: 'Draft this change', run: (way, all) => setCheaper([way, ...all.filter((w) => w !== way)]) }}>
+      {cheaper && <AgentChangeDialog projectId={projectId} location={one.code_location} agent={one.name} name={readable(one.name)} ways={cheaper} onClose={() => setCheaper(null)} />}
       <Uses agent={one} />
       <Drawing agent={one} projectId={projectId} />
     </AgentDetailPage>

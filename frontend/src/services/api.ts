@@ -1,4 +1,4 @@
-import type { AgentHistory } from '@/lib/agentHistory';
+import type { AgentChange, AgentHistory } from '@/lib/agentHistory';
 import { trackRun } from '@/lib/runningAssets';
 import axios from 'axios';
 import { notify } from '@/components/Notifications';
@@ -2604,8 +2604,12 @@ export const runsApi = {
     return r.data as RunsListResponse;
   },
   /** What happened, in plain words, or the answer to a question about the run. */
-  explain: async (projectId: string, runId: string, question?: string, history: Array<{ role: 'user' | 'assistant'; content: string }> = []): Promise<{ answer: string; tools_used: string[] }> =>
+  explain: async (projectId: string, runId: string, question?: string, history: Array<{ role: 'user' | 'assistant'; content: string }> = []): Promise<{ answer: string; tools_used: string[]; read?: Array<{ file: string; line: number | null; url: string | null }>; code_note?: string | null }> =>
     (await api.post(`/projects/${projectId}/runs/${runId}/explain`, { question, history })).data,
+  /** A change to one file that would fix a run that failed on Dagster+. Saves and sends nothing. */
+  planFix: async (projectId: string, runId: string, said: string): Promise<{ id: string; repository: string; path: string; url: string; difference: string; why: string }> =>
+    (await api.post(`/projects/${projectId}/runs/${runId}/fix/plan`, { said }, { timeout: 180_000 })).data,
+  draftFix: async (projectId: string, runId: string, plan: string, title: string): Promise<Draft> => (await api.post(`/projects/${projectId}/runs/${runId}/fix/draft`, { plan, title })).data,
   /** Checks of a run that didn't pass ('fail', 'warn') or couldn't run ('error'). */
   checksNotPassed: async (projectId: string, runId: string): Promise<NotPassed[]> => {
     const r = await api.get(`/projects/${projectId}/runs/${runId}/checks-not-passed`);
@@ -3721,6 +3725,8 @@ export interface Draft {
   attributes: string;               // YAML string
   title?: string | null;
   pieces?: Array<{ component_id: string; name: string }>;
+  /** A change to a file that is there already; `attributes` then holds the lines that change. */
+  edit?: { path: string } | null;
   status: 'draft' | 'promoted';
   promoted_pr_url: string | null;
   created_at: number;
@@ -4513,6 +4519,10 @@ export interface GitHubPublish { repository: string; commit: string; code_locati
 
 export type { AgentHistory };
 export const agentsApi = {
+  /** The lines another version of a live agent would change, and what the sandbox needs to try it. Sends nothing. */
+  planChange: async (projectId: string, body: { code_location: string; agent: string; changes: AgentChange[] }): Promise<{ repository: string; path: string; url: string; difference: string; sandbox: { pieces?: Array<{ component_id: string; name: string; attributes: Record<string, unknown> }>; problem?: string } }> =>
+    (await api.post(`/agents/${projectId}/change/plan`, body, { timeout: 90_000 })).data,
+  draftChange: async (projectId: string, body: { code_location: string; agent: string; changes: AgentChange[]; title: string }): Promise<Draft> => (await api.post(`/agents/${projectId}/change/draft`, body, { timeout: 90_000 })).data,
   deployed: async (projectId: string): Promise<{ agents: DeployedAgent[] }> => (await api.get(`/agents/${projectId}/deployed`)).data,
   deployedLastRun: async (projectId: string, assets: string[]): Promise<AgentLastRun | null> =>
     (await api.get(`/agents/${projectId}/deployed/last-run?${new URLSearchParams(assets.map((a) => ['asset', a]))}`)).data.last,

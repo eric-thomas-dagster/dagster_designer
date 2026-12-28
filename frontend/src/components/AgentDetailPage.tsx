@@ -1,7 +1,7 @@
 import { useState, type ReactNode } from 'react';
 import { Lightbulb, PiggyBank } from 'lucide-react';
 import { readable, readsFrom, stepLabel, type Step } from '@/lib/agentFlow';
-import { howLong, isPartOf, money, standsOut, stepsIn, waysToSpendLess, within, type AgentHistory, type AgentRun } from '@/lib/agentHistory';
+import { howLong, isPartOf, money, standsOut, stepsIn, waysToSpendLess, within, type AgentHistory, type AgentRun, type Way } from '@/lib/agentHistory';
 import { openRun } from '@/lib/runLink';
 import { AgentCards, PeriodPicker } from './AgentStats';
 import { BackButton } from './BackButton';
@@ -14,7 +14,7 @@ const TH = 'px-3 py-2 text-left text-xs font-medium text-gray-500';
 const TD = 'px-3 py-2 align-top';
 
 /** Everything about one agent: how its runs went, what they cost, what it is made of and what it said last. */
-export function AgentDetailPage({ name, about, steps, history, reading, problem, days, onDays, actions, onBack, children }: {
+export function AgentDetailPage({ name, about, steps, history, reading, problem, days, onDays, actions, onBack, onSpendLess, inOrder = true, children }: {
   name: string;
   about?: string;
   /** Its steps, for what each of them does. */
@@ -26,6 +26,10 @@ export function AgentDetailPage({ name, about, steps, history, reading, problem,
   onDays: (days: number) => void;
   actions: ReactNode;
   onBack: () => void;
+  /** False when only its steps are known, not which comes first. */
+  inOrder?: boolean;
+  /** Makes one of the ways to spend less. `label` says what the button does. */
+  onSpendLess?: { label: string; run: (way: Way, all: Way[]) => void };
   /** Its picture and last answers. */
   children: ReactNode;
 }) {
@@ -34,7 +38,7 @@ export function AgentDetailPage({ name, about, steps, history, reading, problem,
   const spent = stepsIn(runs);
   const whole = spent.reduce((n, s) => n + (s.cost ?? 0), 0);
   const notes = standsOut(runs);
-  const ways = waysToSpendLess(runs, (id) => { const s = steps.find((x) => x.id === id); return s ? readsFrom(s) : []; });
+  const ways = waysToSpendLess(runs, (id) => { const s = steps.find((x) => x.id === id); return s ? readsFrom(s) : []; }, inOrder ? steps.map((s) => String(s.id)) : []);
   const tools = spent.flatMap((s) => s.tools).reduce((m, t) => m.set(t.name, (m.get(t.name) ?? 0) + t.times), new Map<string, number>());
   return (
     <div className="h-full overflow-y-auto bg-gray-50 [scrollbar-gutter:stable]">
@@ -53,7 +57,7 @@ export function AgentDetailPage({ name, about, steps, history, reading, problem,
         {ways.length > 0 && (
           <section aria-label="Ways to spend less" className={`${PART} flex gap-3`}>
             <PiggyBank className="mt-0.5 h-4 w-4 flex-shrink-0 text-emerald-600" aria-hidden />
-            <div><h3 className="mb-1 text-sm font-semibold text-gray-900">Ways to spend less</h3><ul className="list-disc space-y-1 pl-4 text-sm text-gray-800">{ways.map((n) => <li key={n}>{n}</li>)}</ul></div>
+            <div><h3 className="mb-1 text-sm font-semibold text-gray-900">Ways to spend less</h3><ul className="list-disc space-y-1 pl-4 text-sm text-gray-800">{ways.map((w) => <li key={w.text}>{w.text}{w.change && onSpendLess && <> <button type="button" onClick={() => onSpendLess.run(w, ways)} className="whitespace-nowrap font-medium text-primary hover:underline">{onSpendLess.label}</button></>}</li>)}</ul></div>
           </section>
         )}
         <section aria-label="How it works" className={PART}>

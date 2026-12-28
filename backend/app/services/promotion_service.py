@@ -213,6 +213,8 @@ async def promote_draft(project_id: str, draft: Draft, dagster_plus_org: str, to
     base_branch = await _resolve_target_git_branch(
         dagster_plus_org, token, draft.deployment_name, home.default_branch, project.dagster_plus_region,
     )
+    if draft.edit:
+        return await _promote_edit(project_id, draft, home, base_branch)
     if draft.pieces:
         return await _promote_pieces(project_id, draft, home, base_branch)
     doc = _yaml.safe_load(draft.attributes) or {}
@@ -274,6 +276,20 @@ async def promote_draft(project_id: str, draft: Draft, dagster_plus_org: str, to
         "rewrote_type": {"from": draft.component_type, "to": rewrote_type} if rewrote_type else None,
         "resource_check": resource_check,
     }
+
+
+async def _promote_edit(project_id: str, draft: Draft, home, base_branch: str) -> dict:
+    """A change to a file that is there already. Never over what somebody else wrote in it since."""
+    path, before, after = draft.edit["path"], draft.edit["before"], draft.edit["after"]
+    async with plus_change.GitHub(home.owner_repo) as gh:
+        now = await gh.read(path, base_branch)
+        if now is None or now.replace("\r\n", "\n") != before.replace("\r\n", "\n"):
+            raise RuntimeError(f"{path} was changed on GitHub since you made this draft. Delete the draft and make it again.")
+        sent = await plus_change.send(home, {path: after}, draft.title or f"Change {draft.component_id}",
+                                      (f"{draft.edit['why']}\n\n" if draft.edit.get("why") else "") + f"```diff\n{draft.attributes}\n```\n\nSuggested with Dagster Designer. Dagster+ builds it as a branch deployment to try; merging makes it live.", gh=gh, base=base_branch)
+    update_draft(project_id, draft.id, status="promoted", promoted_pr_url=sent["pull_request"])
+    return {"pr_url": sent["pull_request"], "branch": sent["branch"], "files_written": [path], "owner_repo": home.owner_repo, "base_branch": base_branch,
+            "cleared_state": None, "rewrote_type": None, "resource_check": None}
 
 
 async def _promote_pieces(project_id: str, draft: Draft, home, base_branch: str) -> dict:

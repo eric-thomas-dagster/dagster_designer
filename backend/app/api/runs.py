@@ -26,6 +26,7 @@ from fastapi import APIRouter, HTTPException
 from pydantic import BaseModel
 
 from ..core.uv_binary import venv_bin_path
+from ..services import run_code
 from ..services.project_service import project_service
 from ..services.dagster_plus_client import query as dp_query, DagsterPlusError, RUNS_QUERY
 from .dagster_webserver import resolve_local_graphql_port
@@ -1048,7 +1049,7 @@ query RunLogs($runId: ID!, $cursor: String, $limit: Int) {
           stepKey
           eventType
         }
-        ... on ErrorEvent { error { message causes { message } } }
+        ... on ErrorEvent { error { message stack causes { message stack } } }
       }
       cursor
       hasMore
@@ -1069,6 +1070,8 @@ class LogEvent(BaseModel):
     # 'failed' / 'warning' for a failed asset check (Dagster logs those at
     # DEBUG; its UI colors them by result, so we surface the result too).
     outcome: str | None = None
+    # `path:line` of the person's own code a failure went through, for explaining it.
+    frames: list[str] = []
 
 
 def _with_reason(message: str | None, error: dict | None) -> str | None:
@@ -1127,7 +1130,7 @@ async def get_run_logs(
     if not getattr(project, "is_dagster_plus", False):
         clamped = max(1, min(limit, 1000))
         data = await _query_local(project, "run_logs", {"run_id": run_id, "cursor": cursor, "limit": clamped})
-        events = [LogEvent(**e) for e in (data.get("events") or [])]
+        events = [LogEvent(**{**e, "frames": run_code.frames(e.get("stacks") or [])}) for e in (data.get("events") or [])]
         return RunLogsResponse(
             events=events,
             cursor=data.get("cursor"),
@@ -1166,6 +1169,7 @@ async def get_run_logs(
             timestamp=_log_ts_to_seconds(e.get("timestamp")),
             step_key=e.get("stepKey"),
             outcome=_cloud_check_outcome(e.get("__typename") or "", e.get("message")),
+            frames=run_code.frames([x.get("stack") or [] for x in [e["error"], *(e["error"].get("causes") or [])]]) if e.get("error") else [],
         ))
     return RunLogsResponse(
         events=events,
@@ -1522,6 +1526,8 @@ class ExplainRequest(BaseModel):
 class ExplainResponse(BaseModel):
     answer: str
     tools_used: list[str] = []
+    read: list[dict] = []          # the files of code it was given: {file, line, url}
+    code_note: str | None = None   # what keeps it from reading the code, for the person to change
 
 
 _explained: dict[tuple[str, str], ExplainResponse] = {}   # a run that is over doesn't change
@@ -1538,15 +1544,59 @@ async def explain_run(project_id: str, run_id: str, request: ExplainRequest):
         return _explained[project_id, run_id]
     from ..services import run_story
     from .projects import _call_llm_with_mcp
-    story, over = await run_story.gather(project_id, run_id)
+    story, over, code = await run_story.gather(project_id, run_id)
     ask = question or ("Explain what happened in this run." if over else "This run is still going. Explain what it has done so far.")
     answer, tools = await _call_llm_with_mcp(run_story.SYSTEM, f"RUN {run_id}:\n{story}\n\nQUESTION: {ask}", project, request.history[-10:], only_look=True)
-    out = ExplainResponse(answer=answer, tools_used=tools)
-    if over and not question:
+    out = ExplainResponse(answer=answer, tools_used=tools, read=code["read"], code_note=code["note"])
+    if over and not question and not code["note"]:
         if len(_explained) >= 200:
             _explained.pop(next(iter(_explained)))
         _explained[project_id, run_id] = out
     return out
+
+
+class FixRequest(BaseModel):
+    said: str = ""   # the explanation the person read, so the change does what it says
+
+
+@router.post("/{project_id}/runs/{run_id}/fix/plan")
+async def plan_fix(project_id: str, run_id: str, request: FixRequest):
+    """A change to one file that would fix a run that failed on Dagster+. Nothing is saved or sent."""
+    project = project_service.get_project(project_id)
+    if not project or not getattr(project, "is_dagster_plus", False):
+        raise HTTPException(status_code=404, detail="Project not found")
+    from ..services import plus_change, run_fix, run_story
+    detail = await get_run_detail(project_id, run_id)
+    story, _, code = await run_story.gather(project_id, run_id)
+    try:
+        if code["note"]:
+            raise plus_change.ChangeError(code["note"])
+        plan = await run_fix.plan(project, detail.tags.get("dagster/code_location") or "", story, [r["file"] for r in code["read"]], request.said)
+    except (plus_change.ChangeError, DagsterPlusError) as e:
+        raise HTTPException(status_code=409, detail=str(e))
+    return {k: plan[k] for k in ("id", "repository", "path", "url", "difference", "why")}
+
+
+class FixDraft(BaseModel):
+    plan: str
+    title: str = ""
+
+
+@router.post("/{project_id}/runs/{run_id}/fix/draft")
+async def draft_fix(project_id: str, run_id: str, request: FixDraft):
+    """Keeps the change the person was shown as a draft. Its pull request is only opened when they say so."""
+    project = project_service.get_project(project_id)
+    if not project:
+        raise HTTPException(status_code=404, detail="Project not found")
+    from ..services import drafts_service, run_fix
+    plan = run_fix.planned(request.plan)
+    if not plan:
+        raise HTTPException(status_code=409, detail="This change isn't kept any more. Ask for it again.")
+    detail = await get_run_detail(project_id, run_id)
+    draft = drafts_service.create_draft(
+        project_id=project_id, location_name=detail.tags.get("dagster/code_location") or "", deployment_name=project.dagster_plus_deployment, component_type="RunFix",
+        component_id=run_id[:8], attributes=plan["difference"], title=request.title or f"Fix run {run_id[:8]}", edit={k: plan[k] for k in ("path", "before", "after", "why")})
+    return draft.model_dump()
 
 
 @router.get("/{project_id}/runs/{run_id}/status", response_model=RunStatusResponse)

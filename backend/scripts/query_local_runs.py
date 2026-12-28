@@ -53,6 +53,17 @@ def failure_detail(de, max_chars: int = 800) -> str:
     return text[:max_chars]
 
 
+def failure_stacks(de) -> list[list[str]]:
+    """The lines of code a failure went through, its cause's after its own."""
+    if de is None or getattr(de, "event_type_value", None) not in _FAILURE_EVENTS:
+        return []
+    err, out = getattr(getattr(de, "event_specific_data", None), "error", None), []
+    while err is not None and len(out) < 6:
+        out.append([str(line) for line in getattr(err, "stack", None) or []])
+        err = getattr(err, "cause", None)
+    return out
+
+
 def _event_type_label(event_type_value: str | None) -> str:
     """'STEP_SUCCESS' -> 'StepSuccessEvent', matching the GraphQL
     __typename convention closely enough for display (the frontend only
@@ -502,6 +513,7 @@ def mode_run_logs(instance, args: dict) -> dict:
             "timestamp": entry.timestamp,
             "step_key": entry.step_key,
             "outcome": outcome,
+            "stacks": failure_stacks(de),
         })
     return {
         "events": events,

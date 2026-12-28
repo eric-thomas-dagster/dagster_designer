@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { howLong, isPartOf, money, standsOut, stepsIn, totalsOf, waysToSpendLess, within, type AgentRun } from './agentHistory';
+import { howLong, isPartOf, money, standsOut, stepsIn, totalsOf, smaller, waysToSpendLess, within, type AgentRun } from './agentHistory';
 
 const step = (cost: number | null, seconds: number | null = 1, tools: string[] = []) => ({ cost, seconds, tokens: 10, model: 'm', tools });
 const run = (at: number, cost: number | null, more: Partial<AgentRun> = {}): AgentRun => ({ run_id: `r${at}`, at, ok: true, cost, seconds: 10, tokens: 100, cost_known: true, steps: {}, ...more });
@@ -26,11 +26,16 @@ describe('agent history', () => {
   it('finds two steps that read the same long thing', () => {
     const big = (cost: number, tokens: number) => ({ ...step(cost), tokens });
     const runs = [run(1, 1.6, { steps: { document: big(0.82, 389_000), alert: big(0.78, 384_000), title: big(0.01, 500) } })];
-    const ways = waysToSpendLess(runs, () => ['source']);
-    expect(ways[0]).toBe('Document and Alert both read the same thing, about 384K tokens each time. If Alert read Document’s answer instead, a run would cost about $0.78 less.');
+    const order = ['title', 'document', 'alert'];
+    const ways = waysToSpendLess(runs, () => ['source'], order);
+    expect(ways[0].change).toEqual({ step: 'alert', reads: 'document' });
+    expect(waysToSpendLess(runs, () => ['source'], ['alert', 'document'])[0].change).toEqual({ step: 'document', reads: 'alert' });
+    expect(ways[0].text).toBe('Document and Alert both read the same thing, about 384K tokens each time. If Alert read Document’s answer instead, a run would cost about $0.78 less.');
     expect(ways).toHaveLength(3);
-    expect(waysToSpendLess(runs, (s) => (s === 'alert' ? ['document'] : ['source']))).toHaveLength(2);
-    expect(waysToSpendLess([run(1, 0.1, { steps: { a: big(0.1, 900), b: big(0.1, 900) } })], () => ['source'])).toEqual([]);
+    expect(waysToSpendLess(runs, () => ['source'], [])[0].does).toBe('The second of Document and Alert reads what the first one wrote');
+    expect(waysToSpendLess(runs, (s) => (s === 'alert' ? ['document'] : ['source']), order)).toHaveLength(2);
+    expect(waysToSpendLess([run(1, 0.1, { steps: { a: big(0.1, 900), b: big(0.1, 900) } })], () => ['source'], ['a', 'b'])).toEqual([]);
   });
+  it('knows a smaller model of the same company', () => expect(['claude-sonnet-5-5', 'anthropic/claude-opus-5-6', 'gpt-5.5', 'claude-haiku-5-5', 'mistral-large-latest'].map(smaller)).toEqual(['claude-haiku-5-5', 'anthropic/claude-haiku-5-5', 'gpt-5.4-mini', null, null]));
   it('writes amounts', () => expect([money(0.0012), money(0), money(19.778), howLong(0.2), howLong(75), howLong(264)]).toEqual(['$0.0012', '$0.00', '$19.78', 'under a second', '75 s', '4 min']));
 });
