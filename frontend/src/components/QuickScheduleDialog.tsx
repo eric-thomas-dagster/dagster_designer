@@ -1,10 +1,14 @@
 import { useEffect, useMemo, useState } from 'react';
 import * as Dialog from '@radix-ui/react-dialog';
-import { CalendarClock, GitPullRequest, Laptop, Loader2, Search, X } from 'lucide-react';
+import { CalendarClock, GitPullRequest, Laptop, Loader2, X } from 'lucide-react';
 import {
   SANDBOX_LOCATION, buildAttributes, isValidCron, splitByLocation, suggestName,
   type PickableAsset, type ScheduleAttributes, type When,
 } from '@/lib/quickSchedule';
+import { useProjectStore } from '@/hooks/useProject';
+import { sayStart } from '@/lib/pipelines';
+import { PipelinePicture } from './PipelinePicture';
+import { pickId, StepPicker } from './StepPicker';
 import { WhenPicker } from './WhenPicker';
 
 export interface QuickSchedulePlan {
@@ -21,10 +25,8 @@ interface Props {
   onOpenFullDialog: () => void;
 }
 
-const LIST_LIMIT = 200;
-
 export function QuickScheduleDialog({ open, onOpenChange, assets, onCreate, onOpenFullDialog }: Props) {
-  const [query, setQuery] = useState('');
+  const project = useProjectStore((s) => s.currentProject);
   const [picked, setPicked] = useState<Set<string>>(new Set());
   const [when, setWhen] = useState<When>({ cadence: 'daily', time: '06:00', weekday: 1, cron: '0 6 * * *' });
   const [name, setName] = useState('');
@@ -38,44 +40,15 @@ export function QuickScheduleDialog({ open, onOpenChange, assets, onCreate, onOp
 
   useEffect(() => {
     if (!open) return;
-    setQuery(''); setPicked(new Set()); setName(''); setNameTouched(false); setError(null); setBusy(false);
+    setPicked(new Set()); setName(''); setNameTouched(false); setError(null); setBusy(false);
   }, [open]);
 
-  const byKey = useMemo(() => new Map(assets.map((a) => [`${a.location}::${a.key}`, a])), [assets]);
+  const byKey = useMemo(() => new Map(assets.map((a) => [pickId(a), a])), [assets]);
   const pickedAssets = useMemo(() => [...picked].map((id) => byKey.get(id)).filter((a): a is PickableAsset => !!a), [picked, byKey]);
 
   useEffect(() => {
     if (!nameTouched) setName(suggestName(pickedAssets, when));
   }, [pickedAssets, when, nameTouched]);
-
-  // Matches, grouped by "group · location" so a whole group can be picked at once.
-  const groups = useMemo(() => {
-    const q = query.trim().toLowerCase();
-    const matches = q
-      ? assets.filter((a) => a.key.toLowerCase().includes(q) || a.group.toLowerCase().includes(q) || a.location.toLowerCase().includes(q))
-      : assets;
-    const out = new Map<string, PickableAsset[]>();
-    for (const a of matches.slice(0, LIST_LIMIT)) {
-      const g = `${a.group || 'default'}\u0000${a.location}`;
-      const list = out.get(g) ?? [];
-      list.push(a);
-      out.set(g, list);
-    }
-    return { entries: [...out.entries()], total: matches.length };
-  }, [assets, query]);
-
-  const id = (a: PickableAsset) => `${a.location}::${a.key}`;
-  const toggle = (a: PickableAsset) => setPicked((prev) => {
-    const next = new Set(prev);
-    next.has(id(a)) ? next.delete(id(a)) : next.add(id(a));
-    return next;
-  });
-  const toggleGroup = (list: PickableAsset[]) => setPicked((prev) => {
-    const next = new Set(prev);
-    const all = list.every((a) => next.has(id(a)));
-    for (const a of list) all ? next.delete(id(a)) : next.add(id(a));
-    return next;
-  });
 
   const split = useMemo(() => splitByLocation(pickedAssets), [pickedAssets]);
   const deploymentLocations = [...split.keys()].filter((l) => l !== SANDBOX_LOCATION);
@@ -124,47 +97,7 @@ export function QuickScheduleDialog({ open, onOpenChange, assets, onCreate, onOp
             {/* What */}
             <section>
               <h3 className="text-sm font-semibold text-gray-900 mb-2">1. What should run?</h3>
-              <div className="relative mb-2">
-                <Search className="w-3.5 h-3.5 text-gray-400 absolute left-2.5 top-1/2 -translate-y-1/2" />
-                <input
-                  value={query}
-                  onChange={(e) => setQuery(e.target.value)}
-                  placeholder={`Search ${assets.length} tables and files by name or group`}
-                  className="w-full pl-8 pr-3 py-2 text-sm border border-gray-300 rounded-md focus:outline-none focus:ring-2 focus:ring-primary/40"
-                  autoFocus
-                />
-              </div>
-              <div className="h-56 overflow-auto border border-gray-200 rounded-md">
-                {assets.length === 0 ? (
-                  <div className="p-3 text-xs text-gray-500">No tables or files to schedule yet.</div>
-                ) : groups.entries.length === 0 ? (
-                  <div className="p-3 text-xs text-gray-500">Nothing matches "{query}".</div>
-                ) : groups.entries.map(([g, list]) => {
-                  const [group, location] = g.split('\u0000');
-                  const all = list.every((a) => picked.has(id(a)));
-                  return (
-                    <div key={g} className="border-b border-gray-100 last:border-0">
-                      <label className="flex items-center gap-2 px-3 py-1.5 bg-gray-50 text-xs font-medium text-gray-700 cursor-pointer sticky top-0">
-                        <input type="checkbox" checked={all} onChange={() => toggleGroup(list)} />
-                        <span>{group}</span>
-                        <span className="text-gray-400 font-normal">
-                          {location === SANDBOX_LOCATION ? 'your sandbox' : location} · {list.length}
-                        </span>
-                        <span className="ml-auto text-[11px] text-primary font-normal">{all ? 'Clear group' : 'Whole group'}</span>
-                      </label>
-                      {list.map((a) => (
-                        <label key={id(a)} className="flex items-center gap-2 px-3 py-1 pl-8 text-sm text-gray-800 hover:bg-gray-50 cursor-pointer">
-                          <input type="checkbox" checked={picked.has(id(a))} onChange={() => toggle(a)} />
-                          <span className="font-mono text-[13px] truncate">{a.key}</span>
-                        </label>
-                      ))}
-                    </div>
-                  );
-                })}
-                {groups.total > LIST_LIMIT && (
-                  <div className="p-2 text-[11px] text-gray-500 text-center">Showing the first {LIST_LIMIT} of {groups.total}. Search to narrow it down.</div>
-                )}
-              </div>
+              <StepPicker assets={assets} picked={picked} onChange={setPicked} label="Search tables and files" />
               <p className="mt-1.5 text-xs text-gray-600">
                 {pickedAssets.length === 0 ? 'Nothing picked yet.' : `${pickedAssets.length} picked.`}
               </p>
@@ -175,6 +108,8 @@ export function QuickScheduleDialog({ open, onOpenChange, assets, onCreate, onOp
               <h3 className="text-sm font-semibold text-gray-900 mb-2">2. When?</h3>
               <WhenPicker when={when} setWhen={setWhen} timezone={timezone} setTimezone={setTimezone} />
             </section>
+
+            {project && pickedAssets.length > 0 && <PipelinePicture project={project} shown={{ keys: pickedAssets.map((a) => a.key), starts: [sayStart({ kind: 'time', when, timezone })] }} tallest={240} />}
 
             {/* Name + on/off */}
             <section className="flex flex-wrap items-end gap-4">

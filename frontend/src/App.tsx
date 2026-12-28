@@ -48,6 +48,7 @@ import { useDesignerLoc } from './hooks/useDesignerLoc';
 import type { ConfigureAuthoringPayload } from './components/AddComponentModal';
 import { useDrafts } from './hooks/useDrafts';
 import { NotificationHost, notify, confirmDialog, ExplainErrorButton } from './components/Notifications';
+import type { StartKind } from './lib/pipelines';
 import { QuickScheduleDialog, type QuickSchedulePlan } from './components/QuickScheduleDialog';
 import { SANDBOX_LOCATION, type PickableAsset } from './lib/quickSchedule';
 import { friendlyError } from '@/lib/friendlyError';
@@ -69,7 +70,7 @@ import { setActiveTabGlobal } from './services/activeTab';
 import { onMenuAction, onQuitRequested, onBackendReady, confirmQuit, openExternalUrl, getPlatform, isTauri } from './services/tauri';
 import { WindowsCaptionButtons } from './components/WindowsCaptionButtons';
 import { hasUnsavedChanges } from './hooks/useUnsavedChanges';
-import { Bot, Network, Plug, FileCode, Zap, Package, ExternalLink, Settings, SlidersHorizontal, Workflow, ChevronDown, Skull, AlertTriangle, X, Loader2, CheckCircle, XCircle, PanelLeftClose, PanelLeft, Clock, Play, Radar, Timer, Download, Database, ShieldCheck, Cloud, Bell, BarChart3, Send, Table2, LayoutTemplate } from 'lucide-react';
+import { Bot, Network, Plug, FileCode, Zap, Package, ExternalLink, Settings, SlidersHorizontal, ChevronDown, Skull, AlertTriangle, X, Loader2, CheckCircle, XCircle, PanelLeftClose, PanelLeft, Clock, Play, Radar, Timer, Download, Database, ShieldCheck, Cloud, Bell, BarChart3, Send, Table2, LayoutTemplate } from 'lucide-react';
 import { projectsApi as _projectsApi } from './services/api';
 import { dagsterUIApi, projectsApi, filesApi, primitivesApi, dagsterPlusOrgBaseUrl, assetsApi } from './services/api';
 import { subscribeRecipeEditor, type ExistingPipeline } from './lib/recipeEditor';
@@ -112,7 +113,7 @@ const ActivatePanel = lazyPage(() => import('./components/ActivatePanel'), 'Acti
 const TemplateBuilder = lazyPage(() => import('./components/TemplateBuilder'), 'TemplateBuilder');
 const PrimitivesManager = lazyPage(() => import('./components/PrimitivesManager'), 'PrimitivesManager');
 const ResourcesManager = lazyPage(() => import('./components/ResourcesManager'), 'ResourcesManager');
-const PipelineBuilder = lazyPage(() => import('./components/PipelineBuilder'), 'PipelineBuilder');
+const PipelineForm = lazyPage(() => import('./components/PipelineForm'), 'PipelineForm');
 const AssetDetailPage = lazyPage(() => import('./components/AssetDetailPage'), 'AssetDetailPage');
 const AlertsPanel = lazyPage(() => import('./components/AlertsPanel'), 'AlertsPanel');
 const RunsPanel = lazyPage(() => import('./components/RunsPanel'), 'RunsPanel');
@@ -358,7 +359,7 @@ function StatusStrip(props: StatusStripProps) {
 }
 
 // Left-to-right order of the nav rail, for Cmd/Ctrl+Alt+Arrow section cycling. Tabs a project doesn't show are skipped.
-const SECTION_ORDER = ['assets', 'templates', 'ingestions', 'agents', 'activate', 'dbt', 'monitors', 'alerts', 'runs', 'pipelines', 'primitives', 'library', 'code', 'resources'] as const;
+const SECTION_ORDER = ['assets', 'templates', 'ingestions', 'agents', 'activate', 'dbt', 'monitors', 'alerts', 'runs', 'primitives', 'library', 'code', 'resources'] as const;
 
 // A dismissed "Project validation failed" notice stays dismissed, across reloads, until the project's error changes.
 const validationDismissKey = (projectId: string) => `validationDismissed.${projectId}`;
@@ -528,6 +529,7 @@ function App() {
   // Same idea, for jumping from an asset's checks list (Property Panel) to
   // that check's row in the Monitors tab instead of just opening its code.
   const [monitorToOpen, setMonitorToOpen] = useState<{ assetKey: string; checkName: string } | null>(null);
+  /** Without a check's name it is every check on that asset. */
   const handleOpenMonitor = (assetKey: string, checkName: string) => {
     setMonitorToOpen({ assetKey, checkName });
     setActiveMainTab('monitors');
@@ -581,9 +583,19 @@ function App() {
       setAddMonitorOpen(true);
       return;
     }
+    if (!isCloudProject && ['job', 'schedule', 'sensor'].includes(category)) {
+      setPipelineForm({ category, startWith: category === 'schedule' ? 'time' : category === 'sensor' ? 'files' : undefined, steps: assetKey ? [assetKey] : [] });
+      setActiveMainTab('primitives');
+      return;
+    }
+    openAllOptions(category, assetKey);
+  };
+  const openAllOptions = (category: string, assetKey?: string) => {
     if (assetKey) setTemplateBuilderAssetKey(assetKey);
     setTemplateBuilderTab(category);
   };
+  const [pipelineForm, setPipelineForm] = useState<{ category: string; job?: string; startWith?: StartKind; steps?: string[] } | null>(null);
+  const [scheduleTab, setScheduleTab] = useState<'job' | 'schedule' | 'sensor'>('job');
   const [primitiveToOpen, setPrimitiveToOpen] = useState<{ category: string; name: string; assetKey?: string } | null>(null);
   const [addComponentOpen, setAddComponentOpen] = useState(false);
   const [quickScheduleOpen, setQuickScheduleOpen] = useState(false);
@@ -797,7 +809,8 @@ function App() {
         return;
       }
       if (tab === 'code' && isCloudProject) return;
-      setActiveMainTab(tab);
+      // The desktop app's View menu still has Pipelines, which are the first tab of that page.
+      setActiveMainTab(tab === 'pipelines' ? 'primitives' : tab);
     });
     return () => { unlistenPromise.then((unlisten) => unlisten()); };
   }, [currentProject]);
@@ -1490,16 +1503,7 @@ function App() {
   /** Added from a page that isn't the map, so nothing dropped earlier is meant. */
   const addFromElsewhere = (componentType: string) => { setMapDrop(null); handleAddComponentType(componentType); };
 
-  // Not gated on whether any pipelines exist yet -- for local projects
-  // this tab IS the entry point for creating the first one (its empty
-  // state has the "New pipeline" button), so hiding it whenever the
-  // count is zero would remove the only way to ever get to one. Always
-  // shown locally, always hidden for cloud: cloud jobs already have a
-  // full home with real detail views in the Automation tab, and this
-  // tab's canvas-builder UI (a local-only concept -- there's no
-  // Designer-authored "Pipeline" for a live Dagster+ connection) has
-  // nothing useful to show for a native job beyond "you can run it".
-  const hasPipelines = !isCloudProject;
+  useEffect(() => { setPipelineForm(null); setScheduleTab('job'); }, [currentProject?.id]);
   const { drafts: allDrafts, refresh: refreshDrafts, refreshKey: draftsRefreshKey } = useDrafts(currentProject?.id ?? null);
 
   // ---- "+ Add → Schedule": pick what and when; deployment assets become drafts (PR), sandbox assets go to the sandbox ----
@@ -1595,10 +1599,6 @@ function App() {
     // connections -- it's tracked by Dagster+'s own Insights product,
     // nothing local to show for a non-cloud project.
     ...(isCloudProject ? [{ value: 'insights', label: 'Insights', icon: BarChart3 }] : []),
-    // hasPipelines is always false for cloud (see above) -- this tab is
-    // Designer's own pipeline-builder canvas, a local-only concept, so
-    // it's only ever shown when the project actually has one.
-    ...(hasPipelines ? [{ value: 'pipelines', label: 'Pipelines', icon: Workflow }] : []),
     { value: 'primitives', label: 'Automation', icon: Zap },
     { value: 'library', label: 'Library', icon: Package },
     // Code tab is meaningless for Dagster+ projects (no local codebase
@@ -2148,32 +2148,9 @@ function App() {
                 onDropComponent={handleAddComponentType}
                 onEditComponent={setEditingComponent}
                 ribbonHost={assetsRibbonHost}
-                onPrimitiveClick={async (category, name, assetKey) => {
-                  // For asset checks — many are dbt-derived and don't live in
-                  // our managed primitives list. Route via the backend search
-                  // endpoint which knows how to resolve them to schema.yml,
-                  // then open the source file in the Code tab.
-                  if (category === 'asset_check' && currentProject) {
-                    try {
-                      const res = await primitivesApi.searchPrimitiveDefinition(
-                        currentProject.id,
-                        'asset_check',
-                        name,
-                      );
-                      if (res.found && res.file_path) {
-                        const path = res.line_number
-                          ? `${res.file_path}:${res.line_number}`
-                          : res.file_path;
-                        handleOpenFile(path);
-                        return;
-                      }
-                    } catch (e) {
-                      console.warn('[Asset check] search failed:', e);
-                    }
-                    // Fallback: still try Automation tab in case it's a managed check.
-                  }
+                onPrimitiveClick={(category, name, assetKey) => {
+                  if (category === 'asset_check' && assetKey) { handleOpenMonitor(assetKey, ''); return; }
                   setActiveMainTab('primitives');
-                  // The asset matters for checks: many assets share a check name like column_schema_change.
                   setPrimitiveToOpen({ category, name, assetKey });
                 }}
               />
@@ -2288,33 +2265,6 @@ function App() {
             />
           </Tabs.Content>
 
-          {/* Pipelines Tab Content */}
-          <Tabs.Content value="pipelines" className="flex-1 overflow-hidden">
-            <div className="h-full flex flex-col bg-gray-50">
-              <PageHeader title="Pipelines" about="Steps that run together, as one. Pick them, then say when they run." />
-              {/* AI Assistant strip — orphans, missing lineage, cost hints.
-                  Hidden for Dagster+ (cloud) projects: they're read-only, so
-                  the assistant's "add / restructure / schedule" suggestions
-                  can't be acted on. */}
-              {currentProject && !isCloudProject && (
-                  <AiAssistantPanel
-                    subtitle="How your steps fit together, and what isn't used by anything yet."
-                    suggestions={[
-                      'Is anything not used?',
-                      "What does my project do, step by step?",
-                      'What should run by itself?',
-                      'Are any steps doing the same thing twice?',
-                    ]}
-                    fetchInsights={() => _projectsApi.pageInsights(currentProject.id, 'pipelines') as any}
-                    ask={(q, h) => _projectsApi.pageAsk(currentProject.id, 'pipelines', { question: q, history: h }).then(r => ({ answer: r.answer, toolsUsed: r.tools_used }))}
-                    onOpenRef={(ref) => { setActiveMainTab('assets'); setDetailNodeId(ref); }}
-                    refIcon={Network}
-                  />
-              )}
-              <div className="flex-1 min-h-0"><PipelineBuilder /></div>
-            </div>
-          </Tabs.Content>
-
           {/* Code Tab Content */}
           <Tabs.Content value="code" className="flex-1 overflow-hidden">
             <div className="h-full">
@@ -2334,8 +2284,13 @@ function App() {
 
           {/* Automation (Primitives) Tab Content */}
           <Tabs.Content value="primitives" className="flex-1 overflow-hidden">
+            {pipelineForm ? (
+              <PipelineForm key={`${pipelineForm.job}:${pipelineForm.category}`} job={pipelineForm.job} startWith={pipelineForm.startWith} steps={pipelineForm.steps}
+                onDone={() => { setScheduleTab(pipelineForm.category as typeof scheduleTab); setPipelineForm(null); }}
+                onAllOptions={pipelineForm.job ? undefined : () => { openAllOptions(pipelineForm.category, pipelineForm.steps?.[0]); setPipelineForm(null); }} />
+            ) : (
             <div className="h-full flex flex-col overflow-y-auto bg-gray-50">
-              <PageHeader title="Schedules & triggers" about="What starts your steps: a time, a new file, or another step finishing." />
+              <PageHeader title="Schedules & triggers" about="Steps that run together, and what starts them: a time, a new file, or another step finishing." />
               {/* AI Assistant strip — schedule + sensor + automation-condition coverage.
                   Hidden for cloud (read-only). */}
               {currentProject && !isCloudProject && (
@@ -2355,6 +2310,8 @@ function App() {
               )}
               <PrimitivesManager
                 onNewPrimitive={(category) => openNewPrimitive(category)}
+                onChangePipeline={(job) => setPipelineForm({ category: 'job', job })}
+                startOn={scheduleTab}
                 onOpenFile={handleOpenFile}
                 openPrimitive={primitiveToOpen}
                 onOpenPrimitiveConsumed={() => setPrimitiveToOpen(null)}
@@ -2368,6 +2325,7 @@ function App() {
                 }}
               />
             </div>
+            )}
           </Tabs.Content>
 
           {/* Library Tab Content (Components + Integrations) */}

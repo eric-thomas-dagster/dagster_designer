@@ -173,7 +173,7 @@ export const NAV_META: Record<string, NavMeta> = {
   library: {
     label: 'Library',
     description: 'Browse ready-made building blocks and add them to the project.',
-    group: 'steps',
+    group: 'advanced',
   },
   dbt: {
     label: 'dbt',
@@ -185,15 +185,10 @@ export const NAV_META: Record<string, NavMeta> = {
     description: 'Send finished data out to other tools: CRMs, ad platforms, spreadsheets, email.',
     group: 'outputs',
   },
-  pipelines: {
-    label: 'Pipelines',
-    description: 'Chain steps into a pipeline you can run together or on a schedule.',
-    group: 'schedule',
-  },
   primitives: {
     label: 'Automation',
     simpleLabel: 'Schedules & triggers',
-    description: 'Schedules, triggers that react to new data, jobs and checks: when and how things run.',
+    description: 'Pipelines, and the schedules and triggers that start them.',
     group: 'schedule',
   },
   monitors: {

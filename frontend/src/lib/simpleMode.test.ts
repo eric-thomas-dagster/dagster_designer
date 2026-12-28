@@ -67,7 +67,7 @@ describe('plainLabel', () => {
 });
 
 const ITEMS = [
-  'assets', 'catalog', 'templates', 'ingestions', 'agents', 'activate', 'dbt', 'monitors', 'alerts', 'runs', 'pipelines', 'primitives', 'library', 'code', 'resources',
+  'assets', 'catalog', 'templates', 'ingestions', 'agents', 'activate', 'dbt', 'monitors', 'alerts', 'runs', 'primitives', 'library', 'code', 'resources',
 ].map((value) => ({ value, label: value }));
 
 describe('buildNavGroups', () => {
@@ -82,13 +82,13 @@ describe('buildNavGroups', () => {
     const groups = buildNavGroups(ITEMS, { simple: true, showAdvanced: false });
     expect(groups.map((g) => g.heading)).toEqual(['', 'Sources', 'Steps', 'Outputs', 'Schedule', 'Checks & alerts', 'Run history']);
     const values = groups.flatMap((g) => g.items.map((i) => i.value));
-    for (const hidden of ['code', 'dbt']) expect(values).not.toContain(hidden);
+    for (const hidden of ['code', 'dbt', 'library']) expect(values).not.toContain(hidden);
     const byGroup = Object.fromEntries(groups.map((g) => [g.id, g.items.map((i) => i.value)]));
     expect(byGroup.top).toEqual(['assets', 'catalog', 'templates']);
     expect(byGroup.sources).toEqual(['ingestions', 'resources']);
-    expect(byGroup.steps).toEqual(['agents', 'library']);
+    expect(byGroup.steps).toEqual(['agents']);
     expect(byGroup.outputs).toEqual(['activate']);
-    expect(byGroup.schedule).toEqual(['pipelines', 'primitives']);
+    expect(byGroup.schedule).toEqual(['primitives']);
     expect(byGroup.checks).toEqual(['monitors', 'alerts']);
     expect(groups.flatMap((g) => g.items).find((i) => i.value === 'primitives')!.label).toBe('Schedules & triggers');
     expect(groups.flatMap((g) => g.items).find((i) => i.value === 'assets')!.label).toBe('Map');
@@ -97,7 +97,7 @@ describe('buildNavGroups', () => {
     const groups = buildNavGroups(ITEMS, { simple: true, showAdvanced: true });
     const adv = groups.find((g) => g.id === 'advanced')!;
     expect(adv.heading).toBe('Advanced');
-    expect(adv.items.map((i) => i.value).sort()).toEqual(['code', 'dbt']);
+    expect(adv.items.map((i) => i.value).sort()).toEqual(['code', 'dbt', 'library']);
   });
   it('keeps the tab ids and passes through extra fields', () => {
     const groups = buildNavGroups([{ value: 'runs', label: 'Runs', extra: 1 }], { simple: true, showAdvanced: false });

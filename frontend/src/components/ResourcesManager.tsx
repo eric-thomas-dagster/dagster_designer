@@ -2,7 +2,6 @@ import { useState } from 'react';
 import { useQuery } from '@tanstack/react-query';
 import { Database, HardDrive, Key, Plug, Download, FileCode, RefreshCw } from 'lucide-react';
 import { PageHeader } from './PageHeader';
-import { CommunityAvailableSection } from './CommunityAvailableSection';
 import { useProjectStore } from '../hooks/useProject';
 import { ConnectionsPanel } from './ConnectionsPanel';
 import { EnvVarsManager } from './EnvVarsManager';
@@ -193,7 +192,7 @@ export function ResourcesManager({ onOpenFile, onComponentInstalled, onEditCompo
                   // states (no FINISHED instance vs. installs awaiting
                   // configuration).
                   ? `No configured instances yet — ${pendingCount} install${pendingCount === 1 ? '' : 's'} below ${pendingCount === 1 ? 'is' : 'are'} waiting to be configured.`
-                  : "None yet — install one from Eric's component library below."}
+                  : 'None yet.'}
               </span>
             ) : groupByLocation ? (
               locationOptions.map((loc) => {
@@ -244,37 +243,6 @@ export function ResourcesManager({ onOpenFile, onComponentInstalled, onEditCompo
         </div>
       )}
 
-      {/* Community catalog for the currently-selected tab.
-
-          Cloud-gated: creating a NEW resource/IO manager means writing
-          Python source into a repo Dagster+ has no equivalent for (see
-          _list_cloud_resources's own docstring) -- offering an "Install"
-          button here for a cloud project used to lead to a dead end. */}
-      {activeTab === 'io_manager' && !isCloudProject && (
-        <div className="flex-1 overflow-y-auto min-h-0 bg-white">
-          <CommunityAvailableSection
-            categories={['io_manager', 'io_managers']}
-            title="IO managers from Eric's component library"
-            onInstalled={(componentType) => {
-              refetchInstalled();
-              onComponentInstalled?.(componentType);
-            }}
-          />
-        </div>
-      )}
-      {activeTab === 'resource' && !isCloudProject && (
-        <div className="flex-1 overflow-y-auto min-h-0 bg-white">
-          <CommunityAvailableSection
-            categories={['resource', 'resources']}
-            title="Resources from Eric's component library"
-            onInstalled={(componentType) => {
-              refetchInstalled();
-              onComponentInstalled?.(componentType);
-            }}
-          />
-        </div>
-      )}
-
       {/* Main Content */}
       {activeTab === 'connections' ? (
         <ConnectionsPanel onEdit={(c) => onEditComponent?.(c)} onAddStep={onAddStep} />
@@ -289,12 +257,8 @@ export function ResourcesManager({ onOpenFile, onComponentInstalled, onEditCompo
           Resources and IO managers are defined in this deployment's code — add new ones from the source repo.
         </div>
       ) : (
-        // Just a static hint, not interactive content -- flex-1 here used
-        // to stretch this to fill all remaining page height and center
-        // the text in the middle of that empty space, which read as "a
-        // lot of dead space" rather than a compact note.
-        <div className="text-xs text-gray-400 text-center px-6 py-3">
-          Install a resource or IO manager from Eric's component library above and configure it there. Need something fully custom? Write it directly in the Code tab.
+        <div className="px-6 py-3 text-center text-xs text-gray-500">
+          Add one from the <button type="button" onClick={() => window.dispatchEvent(new CustomEvent('designer:open-tab', { detail: 'library' }))} className="underline hover:text-gray-900">Library</button>, or write your own on the Code page.
         </div>
       )}
     </div>

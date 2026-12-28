@@ -21,7 +21,7 @@ export interface Shortcut {
 /** Tab ids in Cmd/Ctrl+1..9 order. Matches the View menu in src-tauri/src/main.rs. */
 export const TAB_SHORTCUT_ORDER = [
   ['assets', 'Assets'], ['ingestions', 'Ingestions'], ['dbt', 'dbt'], ['monitors', 'Monitors'], ['alerts', 'Alerts'],
-  ['runs', 'Runs'], ['pipelines', 'Pipelines'], ['primitives', 'Automation'], ['library', 'Library'],
+  ['runs', 'Runs'], ['pipelines', 'Pipelines'], ['primitives', 'Schedules & triggers'], ['library', 'Library'],
 ] as const;
 
 export const SHORTCUTS: Shortcut[] = [
