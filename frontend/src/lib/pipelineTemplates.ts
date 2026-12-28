@@ -40,6 +40,8 @@ export interface PipelineTemplate {
   shows: string[];
   schedule?: { cadence: Cadence; time: string; weekday?: number };
   watch?: TemplateWatch;
+  /** "each": several tabs of a workbook can be picked, and each gets steps of its own. */
+  tabs?: 'each';
   form: TemplatePart[];
   steps: TemplateStep[];
   /** By component: the library version these steps were written for. */

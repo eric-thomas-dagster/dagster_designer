@@ -1,14 +1,15 @@
 import { useMemo, useState } from 'react';
-import { useQueries } from '@tanstack/react-query';
+import { useQueries, useQuery } from '@tanstack/react-query';
 import { useProjectStore } from '@/hooks/useProject';
 import { toId } from '@/lib/agentFlow';
 import { freeName, takenNames } from '@/lib/documentSources';
 import {
-  askedAbout, buildPipeline, buildSchedule, buildWatch, firstAnswers, isPerFile, isShown, resultOf, shapeOf, usesAi, watchedPlace, whatIsMissing,
+  askedAbout, buildSchedule, buildWatch, firstAnswers, isPerFile, isShown, resultOf, shapeOf, usesAi, watchedPlace, whatIsMissing,
   type PipelineTemplate, type TemplateField,
 } from '@/lib/pipelineTemplates';
+import { aboutAColumn, buildForTabs, isWorkbook, tableField, unknownColumns, type FileTab } from '@/lib/fileTabs';
 import { describeWhen, isValidCron, type When } from '@/lib/quickSchedule';
-import api from '@/services/api';
+import api, { filesApi } from '@/services/api';
 import { ConnectionField } from './ConnectionField';
 import { firstModel, ModelFields, modelIsReady } from './KnowledgeFields';
 import { LocalFileNotice, PathBrowseButton } from './PathField';
@@ -17,6 +18,7 @@ import { Choice, Field, INPUT, Part, TemplateFrame, Tick } from './TemplateForm'
 import { WhenPicker } from './WhenPicker';
 
 const localTimezone = () => { try { return Intl.DateTimeFormat().resolvedOptions().timeZone || 'UTC'; } catch { return 'UTC'; } };
+const NONE: FileTab[] = [];
 const exampleOf = (f: TemplateField) => (f.example === undefined ? undefined : `For example:${Array.isArray(f.example) ? ['', ...f.example].join('\n') : ` ${f.example}`}`);
 
 /** A template that comes with a form of its own. What a question looks like comes from the setting it is for. */
@@ -41,14 +43,25 @@ export function PipelineSetup({ template, onBack, onShowOnMap }: { template: Pip
   });
   const schemas = Object.fromEntries(asked.map((id, i) => [id, read[i].data?.schema?.attributes ?? {}]));
 
+  const table = tableField(template, answers);
+  const file = String((table && answers[table.id]) ?? '').trim();
+  const { data: tabs = NONE, error: unread } = useQuery({
+    queryKey: ['file-tabs', project.id, file], queryFn: () => filesApi.tabs(project.id, file),
+    enabled: /\.(xls[xm]|csv|tsv)$/i.test(file) && !file.includes('://'), retry: false, staleTime: 30_000,
+  });
+  const [chosen, setChosen] = useState<{ file: string; tabs: string[] }>({ file: '', tabs: [] });
+  const picked = chosen.file === file && tabs.some((t) => chosen.tabs.includes(t.name)) ? tabs.filter((t) => chosen.tabs.includes(t.name)) : tabs.slice(0, 1);
+  const columns = [...new Set(picked.flatMap((t) => t.columns))];
+  const strange = unknownColumns(template, answers, picked);
+
   const id = toId(name);
-  const steps = id ? buildPipeline(template, answers, id, model, components) : [];
+  const steps = id ? buildForTabs(template, answers, id, picked, tabs, model, components) : [];
   const perFile = isPerFile(template, answers);
   const canWatch = !!template.watch && isShown(template.watch.when, answers) && !(template.watch.file && String(answers[template.watch.file.slice(2, -2)] ?? '').includes('://'));
   const watching = perFile || (starts === 'file' && canWatch);
   const scheduled = !watching && starts === 'schedule';
   const items = watching && id ? [...steps, ...buildWatch(template, answers, id, steps)] : scheduled && id ? [...steps, buildSchedule(id, when, timezone, steps)] : steps;
-  const missing = !id ? 'Give it a name.'
+  const missing = strange.length ? `There is no column “${strange[0]}” in this file.` : picked.length > 1 && answers.save_to === 'sheet' ? 'Save several tabs as files, or pick one tab for a Google Sheet.' : !id ? 'Give it a name.'
     : whatIsMissing(template, answers)
       ?? (watching && !watchedPlace(template, answers) ? 'Choose a folder on this computer, or another way to start it.' : null)
       ?? (usesAi(template) && !modelIsReady(model) ? 'Choose an AI model.'
@@ -63,7 +76,10 @@ export function PipelineSetup({ template, onBack, onShowOnMap }: { template: Pip
         return fields.length > 0 && (
           <Part key={part.title} title={part.title}>
             {fields.map((f) => (
-              <Question key={f.id} field={f} shape={shapeOf(f, template, schemas)} value={answers[f.id]} onChange={(v) => set(f.id, v)} projectId={project.id} />
+              <Question key={f.id} field={f} shape={shapeOf(f, template, schemas)} value={answers[f.id]} onChange={(v) => set(f.id, v)} projectId={project.id} columns={aboutAColumn(f.label) ? columns : undefined}>
+                {f.id === table?.id && unread && isWorkbook(file) && <p role="alert" className="mt-1 text-xs text-amber-800">{(unread as any)?.response?.data?.detail ?? 'This file couldn’t be opened.'}</p>}
+                {f.id === table?.id && tabs.length > 1 && <Tabs tabs={tabs} picked={picked} several={template.tabs === 'each'} onPick={(names) => setChosen({ file, tabs: names })} />}
+              </Question>
             ))}
           </Part>
         );
@@ -93,7 +109,43 @@ export function PipelineSetup({ template, onBack, onShowOnMap }: { template: Pip
   );
 }
 
-function Question({ field, shape, value, onChange, projectId }: {
+/** Which tab of a workbook is meant. */
+function Tabs({ tabs, picked, several, onPick }: { tabs: FileTab[]; picked: FileTab[]; several: boolean; onPick: (names: string[]) => void }) {
+  const names = picked.map((t) => t.name);
+  return (
+    <fieldset className="mt-3">
+      <legend className="mb-1 text-xs font-medium text-gray-700">{several ? 'Tabs to use' : 'Tab to use'}</legend>
+      <div className="flex max-h-32 flex-wrap gap-2 overflow-y-auto">
+        {tabs.map(({ name, columns }) => (
+          <Choice key={name} on={names.includes(name)} onPick={() => onPick(!several ? [name] : names.includes(name) ? (names.length > 1 ? names.filter((n) => n !== name) : names) : [...names, name])}>
+            {name}{columns.length ? '' : ' (empty)'}
+          </Choice>
+        ))}
+      </div>
+      {several && <p className="mt-1 text-xs text-gray-500">Each tab gets its own steps and its own result.</p>}
+    </fieldset>
+  );
+}
+
+/** The columns the file really has, to click instead of type. */
+function Columns({ columns, value, onChange }: { columns: string[]; value: any; onChange: (v: unknown) => void }) {
+  const [all, setAll] = useState(false);
+  const many = Array.isArray(value);
+  const has = (c: string) => (many ? value.some((v: string) => v.trim() === c) : value === c);
+  return (
+    <div role="group" aria-label="Columns in this file" className="mt-1.5 flex flex-wrap gap-1.5">
+      {(all ? columns : columns.slice(0, 12)).map((c) => (
+        <button key={c} type="button" aria-pressed={has(c)} onClick={() => onChange(!many ? c : has(c) ? value.filter((v: string) => v.trim() !== c) : [...value.filter((v: string) => v.trim()), c])}
+          className={`max-w-[14rem] truncate rounded-full border px-2.5 py-0.5 text-xs ${has(c) ? 'border-primary bg-primary/10 text-primary' : 'border-gray-200 text-gray-600 hover:border-primary hover:text-primary'}`}>{c}</button>
+      ))}
+      {!all && columns.length > 12 && <button type="button" onClick={() => setAll(true)} className="text-xs text-primary hover:underline">{columns.length - 12} more</button>}
+    </div>
+  );
+}
+
+function Question({ field, shape, value, onChange, projectId, columns, children }: {
+  /** What the file's columns are, for a question about one. */
+  columns?: string[]; children?: React.ReactNode;
   field: TemplateField; shape: ReturnType<typeof shapeOf>; value: any; onChange: (v: unknown) => void; projectId: string;
 }) {
   const { type, options, help } = shape;
@@ -122,10 +174,12 @@ function Question({ field, shape, value, onChange, projectId }: {
         </div>
         {help && <p className="mt-1 text-xs text-gray-500">{help}</p>}
         <LocalFileNotice value={value} kind={kind} />
+        {children}
       </div>
     );
   }
   return (
+    <div>
     <Field label={label} help={help}>
       {type === 'choice' ? (
         <select value={options.findIndex((o) => o.value === value)} onChange={(e) => onChange(options[Number(e.target.value)]?.value)} className={INPUT}>
@@ -138,5 +192,7 @@ function Question({ field, shape, value, onChange, projectId }: {
         : type === 'number' ? <input {...text} type="number" min={shape.schema.minimum ?? 1} onChange={(e) => onChange(e.target.value === '' ? '' : Number(e.target.value))} />
           : <input {...text} />}
     </Field>
+    {!!columns?.length && ['text', 'list'].includes(type) && <Columns columns={columns} value={type === 'list' ? value ?? [] : value} onChange={onChange} />}
+    </div>
   );
 }

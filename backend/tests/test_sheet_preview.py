@@ -48,3 +48,16 @@ def test_only_files_of_the_project(book, monkeypatch):
     assert web.get("/api/v1/files/sheet/all/shop.xlsx", params={"sheet": "Long"}).json()["sheet"] == "Long"
     assert web.get("/api/v1/files/sheet/p/..%2Fshop.xlsx").status_code in (400, 404)
     assert web.get("/api/v1/files/sheet/all/none.xlsx").status_code == 404
+
+
+def test_the_tabs_and_columns_a_template_can_use(book, monkeypatch, tmp_path):
+    (tmp_path / "people.csv").write_text("\ufeffName,E-mail\nA,b\n", encoding="utf-8")
+    monkeypatch.setattr(files.file_service, "_get_project_path", lambda _: tmp_path)
+    client = TestClient(app)
+    ask = lambda path: client.get("/api/v1/files/tabs/p", params={"path": str(path)})  # noqa: E731
+    tabs = ask(book).json()["tabs"]  # anywhere on this computer
+    assert [t["name"] for t in tabs] == ["Orders", "Empty", "Long"] and tabs[0]["columns"] == ["id", "day", "total"] and tabs[1]["columns"] == []
+    assert ask("people.csv").json()["tabs"] == [{"name": "", "columns": ["Name", "E-mail"]}]
+    assert ask("gone.xlsx").status_code == 404
+    (tmp_path / "broken.xlsx").write_bytes(b"no")
+    assert ask("broken.xlsx").status_code == 400

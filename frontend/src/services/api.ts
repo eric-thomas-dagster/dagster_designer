@@ -1605,6 +1605,10 @@ export const filesApi = {
     return response.data;
   },
 
+  /** The tabs of a workbook on this computer and their column names. A CSV file has one tab, without a name. */
+  tabs: async (projectId: string, path: string): Promise<{ name: string; columns: string[] }[]> =>
+    (await api.get(`/files/tabs/${projectId}`, { params: { path }, timeout: 60_000 })).data.tabs,
+
   /** The first rows of a spreadsheet in the project. */
   sheet: async (projectId: string, filePath: string, sheet?: string): Promise<{ sheets: string[]; sheet: string; rows: string[][]; total_rows: number; more_columns: number }> =>
     (await api.get(`/files/sheet/${projectId}/${filePath.split('/').map(encodeURIComponent).join('/')}`, { params: { sheet }, timeout: 60_000 })).data,
