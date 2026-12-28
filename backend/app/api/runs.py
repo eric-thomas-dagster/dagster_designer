@@ -904,7 +904,7 @@ async def get_run_detail(project_id: str, run_id: str):
             mats.append(RunMaterialization(
                 asset_key="/".join((m.get("assetKey") or {}).get("path") or []),
                 partition=m.get("partition"),
-                timestamp=m.get("timestamp"),
+                timestamp=_log_ts_to_seconds(m.get("timestamp")),
                 metadata=[{
                     "label": me.get("label"),
                     "description": me.get("description"),

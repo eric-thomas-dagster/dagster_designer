@@ -44,7 +44,8 @@ def _with_broken(project_dir: Path, rows: list[tuple]) -> list[tuple]:
                 conn.close()
         except sqlite3.Error:
             pass
-    return [(*r[:2], "EXECUTION_FAILED", *r[3:]) if r[2] == "PLANNED" else r for r in rows if r[2] != "PLANNED" or r[4] in failed]
+    # What Dagster stored for one of these is its plan ("intends to execute..."), not a result: leave that out.
+    return [(*r[:2], "EXECUTION_FAILED", *r[3:5], None) if r[2] == "PLANNED" else r for r in rows if r[2] != "PLANNED" or r[4] in failed]
 
 
 def _asset_key_to_path(raw: str) -> str:

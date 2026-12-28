@@ -1131,7 +1131,7 @@ def _parse_check_history_response(data: dict, monitor_id: str) -> list[dict]:
             "monitor_id": monitor_id,
             "kind": "asset_check",
             "status": (exec_.get("status") or "").lower() or "unknown",
-            "message": evl.get("description") if evl else None,
+            "message": evl.get("description") or ("This check couldn't run. Its run says why." if exec_.get("status") == "EXECUTION_FAILED" else None),
             "run_id": exec_.get("runId"),
             "metadata": normalize_metadata_entries(raw_metadata),
         }
@@ -7871,7 +7871,7 @@ def _finalize_monitors_response(monitors: list["Monitor"]) -> "MonitorsResponse"
         # from AssetCheckExecutionResolvedStatus. Accept both.
         s = (status or '').lower()
         if s in ('pass', 'success', 'succeeded'): return 'passing'
-        if s in ('fail', 'error', 'runtime error', 'failed'): return 'failing'
+        if s in ('fail', 'error', 'runtime error', 'failed', 'execution_failed'): return 'failing'
         if s == 'warn': return 'warn'
         return 'never_run'
     stats = {

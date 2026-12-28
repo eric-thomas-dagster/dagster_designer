@@ -14,7 +14,8 @@ import { BackButton } from './BackButton';
 import { RunStory } from './RunStory';
 import { notify } from './Notifications';
 import { openRunResult } from '@/lib/runResult';
-import { runFor, runName, statusWord } from '@/lib/runName';
+import { runFor, runName, scheduleName, statusWord } from '@/lib/runName';
+import { readable } from '@/lib/agentFlow';
 import { useSimpleMode } from '@/hooks/useSimpleMode';
 import { Notice } from './Notice';
 import { Term, Plain } from './Term';
@@ -533,13 +534,13 @@ function StatusBadge({ status }: { status: string }) {
     return <span className="inline-flex items-center gap-1 px-1.5 py-0.5 text-[10px] font-medium rounded border bg-rose-50 border-rose-300 text-rose-800"><XCircle className="w-3 h-3" />{statusWord('FAILURE', simple)}</span>;
   }
   if (s === 'STARTED' || s === 'RUNNING') {
-    return <span className="inline-flex items-center gap-1 px-1.5 py-0.5 text-[10px] font-medium rounded border bg-blue-50 border-blue-300 text-blue-800"><Loader2 className="w-3 h-3 animate-spin" />running</span>;
+    return <span className="inline-flex items-center gap-1 px-1.5 py-0.5 text-[10px] font-medium rounded border bg-blue-50 border-blue-300 text-blue-800"><Loader2 className="w-3 h-3 animate-spin" />{statusWord('STARTED', simple)}</span>;
   }
   if (s === 'RESTARTING' || s === 'UP_FOR_RETRY' || s === 'RETRIED' || s === 'RETRY_REQUESTED') {
     return <span className="inline-flex items-center gap-1 px-1.5 py-0.5 text-[10px] font-medium rounded border bg-amber-50 border-amber-300 text-amber-800"><RefreshCw className="w-3 h-3" />retried</span>;
   }
   if (s === 'CANCELED' || s === 'CANCELING') {
-    return <span className="inline-flex items-center gap-1 px-1.5 py-0.5 text-[10px] font-medium rounded border bg-gray-100 border-gray-300 text-gray-700"><Ban className="w-3 h-3" />canceled</span>;
+    return <span className="inline-flex items-center gap-1 px-1.5 py-0.5 text-[10px] font-medium rounded border bg-gray-100 border-gray-300 text-gray-700"><Ban className="w-3 h-3" />{statusWord('CANCELED', simple)}</span>;
   }
   if (s === 'QUEUED' || s === 'STARTING' || s === 'NOT_STARTED') {
     return <span className="inline-flex items-center gap-1 px-1.5 py-0.5 text-[10px] font-medium rounded border bg-sky-50 border-sky-300 text-sky-800"><Clock className="w-3 h-3" />{statusWord(s, simple)}</span>;
@@ -547,7 +548,7 @@ function StatusBadge({ status }: { status: string }) {
   if (s === 'SKIPPED') {
     return <span className="inline-flex items-center gap-1 px-1.5 py-0.5 text-[10px] font-medium rounded border bg-gray-50 border-gray-300 text-gray-600">skipped</span>;
   }
-  return <span className="inline-flex items-center gap-1 px-1.5 py-0.5 text-[10px] font-medium rounded border bg-gray-100 border-gray-200 text-gray-600">{s.toLowerCase()}</span>;
+  return <span className="inline-flex items-center gap-1 px-1.5 py-0.5 text-[10px] font-medium rounded border bg-gray-100 border-gray-200 text-gray-600">{s === 'UNKNOWN' ? 'Not started' : s.toLowerCase()}</span>;
 }
 
 // ---------------------------------------------------------------------------
@@ -639,7 +640,7 @@ function RunDetailPage({ runId, onBack, explain = false }: { runId: string; onBa
               <button
                 onClick={() => { navigator.clipboard.writeText(detail.run_id); notify.success('Run id copied'); }}
                 className="p-1 text-gray-400 hover:text-gray-700 hover:bg-gray-100 rounded"
-                title="Copy full run id"
+                title="Copy this run's id"
               >
                 <Copy className="w-3.5 h-3.5" />
               </button>
@@ -647,7 +648,7 @@ function RunDetailPage({ runId, onBack, explain = false }: { runId: string; onBa
             <StatusBadge status={detail.status} />
             {polling && (
               <span className="inline-flex items-center gap-1 text-[10px] text-blue-600">
-                <Loader2 className="w-3 h-3 animate-spin" /> live
+                <Loader2 className="w-3 h-3 animate-spin" /> Running now
               </span>
             )}
           </div>
@@ -696,15 +697,15 @@ function RunDetailPage({ runId, onBack, explain = false }: { runId: string; onBa
 
       {/* Tabs */}
       <div className="flex-shrink-0 border-b border-gray-200 px-6 flex items-center gap-1">
-        {(['overview', 'steps', 'logs', 'materializations', 'config'] as const).map((t) => (
+        {(['overview', 'steps', 'materializations', 'logs', 'config'] as const).filter((t) => t !== 'config' || !simple || !!detail.run_config_yaml).map((t) => (
           <button
             key={t}
             onClick={() => setTab(t)}
-            className={`px-3 py-2.5 text-sm font-medium border-b-2 -mb-px transition-colors capitalize ${
+            className={`px-3 py-2.5 text-sm font-medium border-b-2 -mb-px transition-colors ${
               tab === t ? 'text-blue-600 border-blue-600' : 'text-gray-600 border-transparent hover:text-gray-900'
             }`}
           >
-            {t === 'materializations' ? `Materializations (${detail.materializations.length})` : t === 'steps' ? `Steps (${detail.steps.length})` : t}
+            {t === 'materializations' ? `What it made (${detail.materializations.length})` : t === 'steps' ? `Steps (${detail.steps.length})` : t === 'overview' ? 'Overview' : t === 'logs' ? 'Log' : 'Settings used'}
           </button>
         ))}
       </div>
@@ -837,18 +838,18 @@ function RunLogsTab({ runId, runStatus, initialStepFilter = 'all' }: { runId: st
   return (
     <div className="h-full flex flex-col bg-white dark:bg-gray-900">
       <div className="flex-shrink-0 px-4 py-2 border-b border-gray-200 dark:border-gray-800 bg-gray-50 dark:bg-gray-800 text-gray-700 dark:text-gray-200 flex items-center gap-3 text-xs">
-        <span className="text-gray-500 dark:text-gray-400">{filtered.length} / {events.length} events</span>
+        <span className="text-gray-500 dark:text-gray-400">{filtered.length === events.length ? events.length.toLocaleString() : `${filtered.length.toLocaleString()} of ${events.length.toLocaleString()}`} lines</span>
         <select
           value={levelFilter}
           onChange={(e) => setLevelFilter(e.target.value)}
           className="bg-white dark:bg-gray-900 border border-gray-300 dark:border-gray-700 rounded px-2 py-0.5 text-xs text-gray-800 dark:text-gray-200"
         >
-          <option value="all">All levels</option>
-          <option value="DEBUG">DEBUG</option>
-          <option value="INFO">INFO</option>
-          <option value="WARNING">WARNING</option>
-          <option value="ERROR">ERROR</option>
-          <option value="CRITICAL">CRITICAL</option>
+          <option value="all">Everything</option>
+          <option value="DEBUG">Fine detail</option>
+          <option value="INFO">Progress</option>
+          <option value="WARNING">Warnings</option>
+          <option value="ERROR">Errors</option>
+          <option value="CRITICAL">Serious errors</option>
         </select>
         {stepKeys.length > 0 && (
           <select
@@ -863,7 +864,7 @@ function RunLogsTab({ runId, runStatus, initialStepFilter = 'all' }: { runId: st
         {isRunning && (
           <label className="inline-flex items-center gap-1 cursor-pointer">
             <input type="checkbox" checked={autoRefresh} onChange={(e) => setAutoRefresh(e.target.checked)} />
-            <span>Follow tail</span>
+            <span>Follow along</span>
           </label>
         )}
         <div className="flex-1" />
@@ -872,7 +873,7 @@ function RunLogsTab({ runId, runStatus, initialStepFilter = 'all' }: { runId: st
           onClick={fetchInitial}
           disabled={loading}
           className="inline-flex items-center gap-1 px-2 py-0.5 text-xs text-gray-700 dark:text-gray-300 hover:bg-gray-100 dark:hover:bg-gray-700 rounded"
-          title="Reload logs from the beginning"
+          title="Load the log again from the start"
         >
           <RefreshCw className="w-3 h-3" />
           Refresh
@@ -883,7 +884,7 @@ function RunLogsTab({ runId, runStatus, initialStepFilter = 'all' }: { runId: st
           <div className="p-3 bg-rose-50 dark:bg-rose-950 text-rose-800 dark:text-rose-200 border-b border-rose-200 dark:border-rose-800">{error}</div>
         )}
         {!loading && filtered.length === 0 && !error && (
-          <div className="p-6 text-center text-gray-500 italic">No log events match the current filters.</div>
+          <div className="p-6 text-center text-gray-500 italic">No lines like that in this log.</div>
         )}
         {filtered.map((e, i) => (
           <LogLine key={i} event={e} />
@@ -895,7 +896,7 @@ function RunLogsTab({ runId, runStatus, initialStepFilter = 'all' }: { runId: st
               disabled={loadingMore}
               className="text-xs text-blue-700 dark:text-blue-400 hover:text-blue-900 dark:hover:text-blue-200 disabled:opacity-50"
             >
-              {loadingMore ? 'Loading…' : 'Load more events'}
+              {loadingMore ? 'Loading…' : 'Show more'}
             </button>
           </div>
         )}
@@ -912,7 +913,7 @@ function LogLine({ event }: { event: LogRow }) {
     : lvl === 'INFO' ? 'text-blue-700 dark:text-blue-300'
     : lvl === 'DEBUG' ? 'text-gray-500'
     : 'text-gray-500 dark:text-gray-400';
-  const ts = event.timestamp ? new Date(event.timestamp * 1000).toISOString().replace('T', ' ').slice(0, 19) : '';
+  const ts = event.timestamp ? new Date(event.timestamp * 1000).toLocaleString([], { month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit', second: '2-digit' }) : '';
   return (
     <div className="px-3 py-0.5 hover:bg-gray-50 dark:hover:bg-gray-800/40 border-b border-gray-100 dark:border-gray-800/40 flex items-start gap-3">
       <span className="text-gray-500 tabular-nums flex-shrink-0">{ts}</span>
@@ -924,22 +925,31 @@ function LogLine({ event }: { event: LogRow }) {
   );
 }
 
+/** What started a run, when Dagster noted it. */
+function startedBy(tags: Record<string, string> | null | undefined): string | null {
+  const schedule = tags?.['dagster/schedule_name'];
+  const sensor = tags?.['dagster/sensor_name'];
+  return schedule ? `${scheduleName(schedule)} (schedule)` : sensor ? `${scheduleName(sensor)} (trigger)` : null;
+}
+
 function RunOverviewTab({ detail, onOpenStepLogs }: { detail: RunDetail; onOpenStepLogs: (stepKey: string) => void }) {
-  const tags = Object.entries(detail.tags || {});
+  const { simple } = useSimpleMode();
+  // Dagster's own bookkeeping says nothing to most people.
+  const tags = Object.entries(detail.tags || {}).filter(([k]) => !simple || !k.includes('/'));
   return (
     <div className="grid grid-cols-1 lg:grid-cols-3 gap-6 max-w-[1600px] mx-auto">
       <div className="lg:col-span-2 space-y-4">
-        <Card title="Status">
+        <Card title="How it went">
           <div className="grid grid-cols-2 md:grid-cols-4 gap-4">
-            <Kpi label="Status" value={detail.status.toLowerCase()} />
-            <Kpi label="Steps succeeded" value={detail.steps_succeeded ?? '—'} tone="success" />
-            <Kpi label="Steps failed" value={detail.steps_failed ?? '—'} tone={(detail.steps_failed || 0) > 0 ? 'error' : 'neutral'} />
-            <Kpi label="Materializations" value={detail.materializations.length} />
+            <Kpi label="Result" value={statusWord(detail.status, true)} tone={isSucceeded(detail.status) ? 'success' : /^FAIL/i.test(detail.status) ? 'error' : 'neutral'} />
+            <Kpi label="Steps that worked" value={detail.steps_succeeded ?? '—'} tone="success" />
+            <Kpi label="Steps that failed" value={detail.steps_failed ?? '—'} tone={(detail.steps_failed || 0) > 0 ? 'error' : 'neutral'} />
+            <Kpi label="Tables and files made" value={detail.materializations.length} />
           </div>
         </Card>
         <Card title={`Steps (${detail.steps.length})`}>
           {detail.steps.length === 0 ? (
-            <p className="text-xs text-gray-500 italic">No step stats available.</p>
+            <p className="text-xs text-gray-500 italic">No steps started.</p>
           ) : (
             <ul className="divide-y divide-gray-100">
               {detail.steps.slice(0, 20).map((s) => (
@@ -950,9 +960,9 @@ function RunOverviewTab({ detail, onOpenStepLogs }: { detail: RunDetail; onOpenS
                   <button
                     onClick={() => onOpenStepLogs(s.step_key)}
                     className="opacity-0 group-hover:opacity-100 text-[10px] text-blue-600 hover:text-blue-800 font-medium whitespace-nowrap"
-                    title="View logs filtered to this step"
+                    title="Read what this step wrote in the log"
                   >
-                    Logs →
+                    Its log →
                   </button>
                 </li>
               ))}
@@ -964,16 +974,15 @@ function RunOverviewTab({ detail, onOpenStepLogs }: { detail: RunDetail; onOpenS
         </Card>
       </div>
       <div className="space-y-4">
-        <Card title="Job">
+        <Card title="This run">
           <div className="text-xs space-y-1">
-            <div><span className="text-gray-500">Name:</span> <span className="font-mono text-gray-800">{detail.job_name || detail.pipeline_name || '—'}</span></div>
-            <div><span className="text-gray-500">Duration:</span> <span className="tabular-nums text-gray-800">{formatDuration(detail.start_time, detail.end_time)}</span></div>
+            <div><span className="text-gray-500">Name:</span> <span className="text-gray-800">{simple ? runName(detail) : detail.job_name || detail.pipeline_name || '—'}</span></div>
+            {startedBy(detail.tags) && <div><span className="text-gray-500">Started by:</span> <span className="text-gray-800">{startedBy(detail.tags)}</span></div>}
+            <div><span className="text-gray-500">Took:</span> <span className="tabular-nums text-gray-800">{formatDuration(detail.start_time, detail.end_time)}</span></div>
           </div>
         </Card>
-        <Card title={`Tags (${tags.length})`}>
-          {tags.length === 0 ? (
-            <p className="text-xs text-gray-500 italic">No tags.</p>
-          ) : (
+        {tags.length > 0 && <Card title={`Tags (${tags.length})`}>
+          {(
             <div className="flex flex-wrap gap-1">
               {tags.map(([k, v]) => (
                 <span key={k} className="inline-flex items-center gap-1 px-1.5 py-0.5 text-[10px] font-mono bg-gray-100 border border-gray-200 rounded">
@@ -982,7 +991,7 @@ function RunOverviewTab({ detail, onOpenStepLogs }: { detail: RunDetail; onOpenS
               ))}
             </div>
           )}
-        </Card>
+        </Card>}
       </div>
     </div>
   );
@@ -1045,14 +1054,10 @@ function RunStepsTab({ detail, onOpenStepLogs }: { detail: RunDetail; onOpenStep
           <div className="flex items-center justify-between mb-2 flex-shrink-0">
             <div className="text-sm text-gray-700">
               <span className="font-medium">{detail.steps.length}</span> step{detail.steps.length === 1 ? '' : 's'}
-              {detail.step_edges.length > 0 && (
-                <span className="text-xs text-gray-500 ml-2">· {detail.step_edges.length} edge{detail.step_edges.length === 1 ? '' : 's'}</span>
-              )}
               {stepFilter !== 'all' && (
                 <span className="ml-3 text-xs text-blue-700">
-                  Logs filtered to <span className="font-mono">{stepFilter}</span> ·
-                  <button onClick={clearStepFilter} className="ml-1 underline decoration-dotted hover:text-blue-900">Clear</button>
-                  <span className="ml-2 text-gray-500">(click the step again to unselect)</span>
+                  Showing the log of <span className="font-medium">{stepFilter}</span> ·
+                  <button onClick={clearStepFilter} className="ml-1 underline decoration-dotted hover:text-blue-900">Show all</button>
                 </span>
               )}
             </div>
@@ -1061,9 +1066,9 @@ function RunStepsTab({ detail, onOpenStepLogs }: { detail: RunDetail; onOpenStep
                 <button
                   key={v}
                   onClick={() => setView(v)}
-                  className={`px-2.5 py-1 text-xs font-medium rounded capitalize ${view === v ? 'bg-blue-50 text-blue-700 border border-blue-200' : 'text-gray-600'}`}
+                  className={`px-2.5 py-1 text-xs font-medium rounded ${view === v ? 'bg-blue-50 text-blue-700 border border-blue-200' : 'text-gray-600'}`}
                 >
-                  {v}
+                  {v === 'lineage' ? 'Map' : v === 'timeline' ? 'Timeline' : 'List'}
                 </button>
               ))}
             </div>
@@ -1221,7 +1226,7 @@ function StepLineage({ steps, edges, onOpenStepLogs, onOpenFullLogs, selectedSte
   }, [steps, edges, onOpenStepLogs]);
 
   if (steps.length === 0) {
-    return <Card title="Lineage"><p className="text-sm text-gray-500 italic">No steps.</p></Card>;
+    return <Card title="Steps"><p className="text-sm text-gray-500 italic">No steps started.</p></Card>;
   }
 
   return (
@@ -1251,6 +1256,12 @@ function StepLineage({ steps, edges, onOpenStepLogs, onOpenFullLogs, selectedSte
   );
 }
 
+const stepWord = (status: string): string => {
+  const s = status.toUpperCase();
+  if (s === 'UNKNOWN') return 'Not started';
+  return statusWord(s === 'SUCCEEDED' ? 'SUCCESS' : s === 'FAILED' ? 'FAILURE' : s === 'RUNNING' ? 'STARTED' : s, true).replace(/^./, (c) => c.toUpperCase()).replace(/_/g, ' ');
+};
+
 const StepNodeComp = memo(({ data }: NodeProps) => {
   const step = data.step;
   const meta = data.statusMeta;
@@ -1270,7 +1281,7 @@ const StepNodeComp = memo(({ data }: NodeProps) => {
       <div
         onClick={() => data.onClick?.()}
         className={`relative rounded-md border-2 ${meta.border} ${meta.bg} ${meta.shadow || ''} p-2 min-w-[200px] max-w-[240px] cursor-pointer shadow-sm hover:shadow-md transition ${selected ? 'ring-2 ring-blue-500 ring-offset-1' : meta.ring || ''}`}
-        title={`${step.step_key} · ${step.status.toLowerCase()} · ${dur} · click to filter logs`}
+        title={`${step.step_key} · ${stepWord(step.status)} · ${dur} · click to see its log`}
       >
         {isFailed && (
           <div className="absolute -top-1.5 -right-1.5 w-4 h-4 rounded-full bg-rose-500 border-2 border-white flex items-center justify-center shadow" title="Step failed">
@@ -1290,7 +1301,7 @@ const StepNodeComp = memo(({ data }: NodeProps) => {
           )}
         </div>
         <div className="flex items-center justify-between mt-1 text-[9px] text-gray-500">
-          <span className={`uppercase tracking-wider ${isFailed ? 'text-rose-700 font-semibold' : ''}`}>{step.status.toLowerCase()}</span>
+          <span className={`${isFailed ? 'text-rose-700 font-semibold' : ''}`}>{stepWord(step.status)}</span>
           <span className="tabular-nums">{dur === '—' ? '' : dur}</span>
         </div>
       </div>
@@ -1302,7 +1313,7 @@ const STEP_NODE_TYPES = { stepNode: StepNodeComp };
 
 function StepList({ steps, onOpenStepLogs, selectedStep }: { steps: RunDetail['steps']; onOpenStepLogs: (stepKey: string) => void; selectedStep?: string }) {
   if (steps.length === 0) {
-    return <Card title="Steps"><p className="text-sm text-gray-500 italic">No step data.</p></Card>;
+    return <Card title="Steps"><p className="text-sm text-gray-500 italic">No steps started.</p></Card>;
   }
   return (
     <div className="bg-white border border-gray-200 rounded-lg overflow-auto h-full">
@@ -1310,8 +1321,8 @@ function StepList({ steps, onOpenStepLogs, selectedStep }: { steps: RunDetail['s
         <thead className="bg-gray-50">
           <tr>
             <th className="text-left px-3 py-2 text-[10px] font-medium text-gray-600">Status</th>
-            <th className="text-left px-3 py-2 text-[10px] font-medium text-gray-600">Step key</th>
-            <th className="text-left px-3 py-2 text-[10px] font-medium text-gray-600">Duration</th>
+            <th className="text-left px-3 py-2 text-[10px] font-medium text-gray-600">Step</th>
+            <th className="text-left px-3 py-2 text-[10px] font-medium text-gray-600">Took</th>
             <th className="text-left px-3 py-2 text-[10px] font-medium text-gray-600">Started</th>
             <th className="w-24 px-3 py-2"></th>
           </tr>
@@ -1324,7 +1335,7 @@ function StepList({ steps, onOpenStepLogs, selectedStep }: { steps: RunDetail['s
                 key={s.step_key}
                 onClick={() => onOpenStepLogs(s.step_key)}
                 className={`border-t border-gray-100 hover:bg-blue-50/40 cursor-pointer group ${isSel ? 'bg-blue-50 border-l-4 border-l-blue-500' : ''}`}
-                title="Click to filter logs to this step"
+                title="Click to see its log below"
               >
                 <td className="px-3 py-1.5"><StatusBadge status={s.status} /></td>
                 <td className="px-3 py-1.5 font-mono text-xs text-gray-800">{s.step_key}</td>
@@ -1332,7 +1343,7 @@ function StepList({ steps, onOpenStepLogs, selectedStep }: { steps: RunDetail['s
                 <td className="px-3 py-1.5 text-xs text-gray-700">{formatRelativeTs(s.start_time)}</td>
                 <td className="px-3 py-1.5 text-right">
                   <span className="text-[10px] text-blue-600 font-medium opacity-0 group-hover:opacity-100 whitespace-nowrap">
-                    Filter logs →
+                    Its log →
                   </span>
                 </td>
               </tr>
@@ -1367,9 +1378,9 @@ function StepTimeline({ steps, onOpenStepLogs, selectedStep }: { steps: RunDetai
     // still shows structure from the execution plan.
     return (
       <div className="bg-white border border-gray-200 rounded-lg p-6 text-center h-full flex flex-col items-center justify-center">
-        <p className="text-sm text-gray-700">No timing data for this run.</p>
+        <p className="text-sm text-gray-700">Nothing to draw yet.</p>
         <p className="text-xs text-gray-500 mt-1">
-          This run failed before any step started (or step stats aren't available yet). Switch to <span className="font-medium">Lineage</span> to see the execution plan.
+          No step in this run started. The log below says why.
         </p>
       </div>
     );
@@ -1380,7 +1391,7 @@ function StepTimeline({ steps, onOpenStepLogs, selectedStep }: { steps: RunDetai
     <div className="bg-white border border-gray-200 rounded-lg overflow-hidden h-full flex flex-col">
       <div className="px-4 py-2.5 border-b border-gray-100 flex items-center justify-between text-xs text-gray-600 flex-shrink-0">
         <span>Total: <span className="font-mono">{formatDuration(runStart, runEnd)}</span></span>
-        <span className="text-[10px] text-gray-500">Click a bar to filter logs below →</span>
+        <span className="text-[10px] text-gray-500">Click a bar to see its log below</span>
       </div>
       <div className="divide-y divide-gray-50 overflow-y-auto flex-1">
         {sorted.map((s) => {
@@ -1402,7 +1413,7 @@ function StepTimeline({ steps, onOpenStepLogs, selectedStep }: { steps: RunDetai
               key={s.step_key}
               onClick={() => onOpenStepLogs(s.step_key)}
               className={`grid grid-cols-[240px_1fr_60px] items-center gap-3 px-3 py-1.5 hover:bg-blue-50/40 cursor-pointer group ${isSel ? 'bg-blue-50 border-l-4 border-l-blue-500' : ''}`}
-              title={`${s.step_key} · ${formatDuration(s.start_time, s.end_time)} · click to filter logs`}
+              title={`${s.step_key} · ${formatDuration(s.start_time, s.end_time)} · click to see its log`}
             >
               <div className="flex items-center gap-2 min-w-0">
                 <StatusBadge status={s.status} />
@@ -1433,17 +1444,17 @@ function RunMaterializationsTab({ detail }: { detail: RunDetail }) {
           <SeeResultButton onClick={() => openRunResult(detail.materializations.map((m) => m.asset_key).reverse())} />
         </div>
       )}
-      <Card title={`Materialized assets (${detail.materializations.length})`}>
+      <Card title={`What it made (${detail.materializations.length})`}>
         {detail.materializations.length === 0 ? (
-          <p className="text-sm text-gray-500 italic">No assets materialized in this run.</p>
+          <p className="text-sm text-gray-500 italic">This run didn't make any tables or files.</p>
         ) : (
           <table className="w-full text-sm">
             <thead className="bg-gray-50">
               <tr>
-                <th className="text-left px-3 py-2 text-[10px] font-medium text-gray-600">Asset key</th>
-                <th className="text-left px-3 py-2 text-[10px] font-medium text-gray-600"><Term name="partition">Partition</Term></th>
-                <th className="text-left px-3 py-2 text-[10px] font-medium text-gray-600"><Plain text="Materialized" /></th>
-                <th className="text-left px-3 py-2 text-[10px] font-medium text-gray-600">Metadata</th>
+                <th className="text-left px-3 py-2 text-[10px] font-medium text-gray-600"><Plain text="Asset" /></th>
+                <th className="text-left px-3 py-2 text-[10px] font-medium text-gray-600"><Term name="partition">Part</Term></th>
+                <th className="text-left px-3 py-2 text-[10px] font-medium text-gray-600">When</th>
+                <th className="text-left px-3 py-2 text-[10px] font-medium text-gray-600">Also noted</th>
               </tr>
             </thead>
             <tbody>
@@ -1451,13 +1462,13 @@ function RunMaterializationsTab({ detail }: { detail: RunDetail }) {
                 <tr key={`${m.asset_key}-${i}`} className="border-t border-gray-100">
                   <td className="px-3 py-1.5 font-mono text-xs text-gray-900">{m.asset_key}</td>
                   <td className="px-3 py-1.5 text-xs text-gray-700">{m.partition || '—'}</td>
-                  <td className="px-3 py-1.5 text-xs text-gray-700">{m.timestamp ? formatRelativeTs(m.timestamp / 1000) : '—'}</td>
+                  <td className="px-3 py-1.5 text-xs text-gray-700">{m.timestamp ? formatRelativeTs(m.timestamp) : '—'}</td>
                   <td className="px-3 py-1.5 text-[11px] text-gray-600">
                     {m.metadata.length === 0 ? '—' : (
                       <div className="flex flex-wrap gap-1">
                         {m.metadata.slice(0, 4).map((me, mi) => (
                           <span key={mi} className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded bg-indigo-50 border border-indigo-200 text-indigo-700 text-[10px]">
-                            <Layers className="w-2.5 h-2.5" />{me.label}
+                            <Layers className="w-2.5 h-2.5" />{readable((me.label.split('/').pop() ?? me.label).replace(/\./g, ' '))}
                           </span>
                         ))}
                         {m.metadata.length > 4 && <span className="text-gray-500">+{m.metadata.length - 4}</span>}
@@ -1479,11 +1490,11 @@ function RunConfigTab({ detail }: { detail: RunDetail }) {
   return (
     <div className="max-w-[1600px] mx-auto">
       <Card
-        title="Run config (YAML)"
+        title="Settings used"
         headerRight={
           yaml ? (
             <button
-              onClick={() => { navigator.clipboard.writeText(yaml); notify.success('Config copied'); }}
+              onClick={() => { navigator.clipboard.writeText(yaml); notify.success('Copied'); }}
               className="inline-flex items-center gap-1 text-[11px] text-blue-700 hover:text-blue-900"
             >
               <Copy className="w-3 h-3" /> Copy
@@ -1497,7 +1508,7 @@ function RunConfigTab({ detail }: { detail: RunDetail }) {
           </pre>
         ) : (
           <p className="text-sm text-gray-500 italic flex items-center gap-2">
-            <FileText className="w-4 h-4" /> Run was launched without config.
+            <FileText className="w-4 h-4" /> This run used its normal settings.
           </p>
         )}
       </Card>

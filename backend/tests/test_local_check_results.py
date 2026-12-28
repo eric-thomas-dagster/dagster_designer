@@ -61,7 +61,8 @@ def test_a_check_that_broke_is_an_error_not_never_run(project):
     conn.executemany("INSERT INTO runs VALUES (?, ?)", [("broke", "FAILURE"), ("going", "STARTED")])
     conn.commit()
     conn.close()
-    add(project, '["a"]', "broken", "PLANNED", run="broke")
+    plan = '{"dagster_event": {"message": "job intends to execute asset check broken on asset a", "event_specific_data": {}}}'
+    add(project, '["a"]', "broken", "PLANNED", run="broke", event=plan)
     add(project, '["a"]', "waiting", "PLANNED", run="going")
     r = read_latest_check_results(project)
     assert {k[1]: v["status"] for k, v in r.items()} == {"broken": "error"}

@@ -3502,16 +3502,16 @@ function GraphEditorInner({ onNodeSelect, onPrimitiveClick, onAddDataSource, vie
           const isExternal = !!n.data?.is_external;
           const isObservable = !!n.data?.is_observable;
           if (isConnection) {
-            return <span className="px-1.5 py-0.5 rounded bg-amber-50 border border-amber-200 text-amber-700 font-medium" title="Warehouse connection scrape (info_schema / catalog metadata)">connection</span>;
+            return <span className="px-1.5 py-0.5 rounded bg-amber-50 border border-amber-200 text-amber-700 font-medium" title="Read from a connection to your warehouse">From a connection</span>;
           }
           if (isExternal) {
-            return <span className="px-1.5 py-0.5 rounded bg-gray-100 border border-gray-200 text-gray-500 font-medium" title="External Dagster asset -- observed here, defined in another project">external</span>;
+            return <span className="px-1.5 py-0.5 rounded bg-gray-100 border border-gray-200 text-gray-500 font-medium" title="Another project makes it. This one only reads it.">Another project</span>;
           }
           if (isObservable) {
-            return <span className="px-1.5 py-0.5 rounded bg-blue-50 border border-blue-200 text-blue-700 font-medium">observable</span>;
+            return <span className="px-1.5 py-0.5 rounded bg-blue-50 border border-blue-200 text-blue-700 font-medium" title="Something else makes it, and this project looks at it">Watched here</span>;
           }
-          if (isWatchedTable(n.data)) return <span className="px-1.5 py-0.5 rounded bg-sky-50 border border-sky-200 text-sky-700 font-medium" title="In a database you watch. Nothing in this project makes it.">watched</span>;
-          return <span className="px-1.5 py-0.5 rounded bg-emerald-50 border border-emerald-200 text-emerald-700 font-medium">materializable</span>;
+          if (isWatchedTable(n.data)) return <span className="px-1.5 py-0.5 rounded bg-sky-50 border border-sky-200 text-sky-700 font-medium" title="In a database you watch. Nothing in this project makes it.">Watched here</span>;
+          return <span className="px-1.5 py-0.5 rounded bg-emerald-50 border border-emerald-200 text-emerald-700 font-medium" title="A run in this project makes it">Made here</span>;
         };
 
         const renderRow = (n: Node) => {
@@ -3590,7 +3590,7 @@ function GraphEditorInner({ onNodeSelect, onPrimitiveClick, onAddDataSource, vie
                     <svg className="w-3 h-3" fill="none" stroke="currentColor" viewBox="0 0 24 24">
                       <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M13 10V3L4 14h7v7l9-11h-7z" />
                     </svg>
-                    Auto coverage
+                    Suggest checks
                   </button>
                 )}
               </td>
@@ -3601,14 +3601,14 @@ function GraphEditorInner({ onNodeSelect, onPrimitiveClick, onAddDataSource, vie
         const headerRow = (
           <thead className="bg-gray-50 border-b border-gray-100">
             <tr>
-              <SortableTh label="Asset key" col="asset_key" sortColumn={catalogSortColumn} sortDirection={catalogSortDirection} onSort={toggleCatalogSort} />
+              <SortableTh label="Name" col="asset_key" sortColumn={catalogSortColumn} sortDirection={catalogSortDirection} onSort={toggleCatalogSort} />
               <SortableTh label="Group" col="group" sortColumn={catalogSortColumn} sortDirection={catalogSortDirection} onSort={toggleCatalogSort} />
-              <th className="text-left px-4 py-2 text-xs font-medium text-gray-700">Kinds</th>
-              <SortableTh label="Type" col="type" sortColumn={catalogSortColumn} sortDirection={catalogSortDirection} onSort={toggleCatalogSort} />
+              <th className="text-left px-4 py-2 text-xs font-medium text-gray-700">Made with</th>
+              <SortableTh label="Where" col="type" sortColumn={catalogSortColumn} sortDirection={catalogSortDirection} onSort={toggleCatalogSort} />
               <th className="text-left px-4 py-2 text-xs font-medium text-gray-700">Owners</th>
               <th className="text-left px-4 py-2 text-xs font-medium text-gray-700">Tags</th>
-              <SortableTh label="Deps" col="deps" sortColumn={catalogSortColumn} sortDirection={catalogSortDirection} onSort={toggleCatalogSort} />
-              <SortableTh label="Downstream" col="downstream" sortColumn={catalogSortColumn} sortDirection={catalogSortDirection} onSort={toggleCatalogSort} />
+              <SortableTh label="Made from" col="deps" sortColumn={catalogSortColumn} sortDirection={catalogSortDirection} onSort={toggleCatalogSort} />
+              <SortableTh label="Used by" col="downstream" sortColumn={catalogSortColumn} sortDirection={catalogSortDirection} onSort={toggleCatalogSort} />
               <SortableTh label="Checks" col="checks" sortColumn={catalogSortColumn} sortDirection={catalogSortDirection} onSort={toggleCatalogSort} />
               <th className="text-left px-4 py-2 text-xs font-medium text-gray-700">Description</th>
               <th className="text-right px-2 py-2 text-xs font-medium text-gray-700">Actions</th>
@@ -3919,7 +3919,7 @@ function ConnectionSection({
           <h2 className="text-sm font-semibold text-amber-900">
             {source} <span className="font-normal text-amber-700">connection</span>
           </h2>
-          <span className="text-[10px] uppercase tracking-wider px-1.5 py-0.5 rounded bg-amber-100 text-amber-800 border border-amber-200">warehouse scrape</span>
+          <span className="text-[10px] uppercase tracking-wider px-1.5 py-0.5 rounded bg-amber-100 text-amber-800 border border-amber-200">from your warehouse</span>
         </div>
         <span className="text-xs text-amber-800">
           {assets.length} asset{assets.length === 1 ? '' : 's'}

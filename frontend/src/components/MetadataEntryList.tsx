@@ -4,14 +4,17 @@ import { lazyComponent } from '../lib/lazyComponent';
 // Loaded the first time it is shown, not at startup.
 const SimpleMarkdown = lazyComponent(() => import('./SimpleMarkdown'), 'SimpleMarkdown');
 import type { MetadataEntry } from '@/services/api';
+import { readable } from '@/lib/agentFlow';
 
 /** Renders one materialization/observation/check's typed metadata --
  *  Dagster's metadata system lets a run attach a float, int, markdown
  *  blob, URL, path, JSON, bool, or timestamp to an event, and the real
  *  Dagster+ UI renders each differently. Collapsed by default (a check
  *  or materialization can carry a dozen entries); expand to see all. */
-export function MetadataEntryList({ entries }: { entries: MetadataEntry[] | undefined }) {
+export function MetadataEntryList({ entries: all }: { entries: MetadataEntry[] | undefined }) {
   const [expanded, setExpanded] = useState(false);
+  // Some of what Dagster notes (a table's columns, say) comes without anything to show here.
+  const entries = all?.filter((e) => e.value != null || e.description);
   if (!entries || entries.length === 0) return null;
   const shown = expanded ? entries : entries.slice(0, 3);
   return (
@@ -19,8 +22,8 @@ export function MetadataEntryList({ entries }: { entries: MetadataEntry[] | unde
       <dl className="space-y-1">
         {shown.map((e, i) => (
           <div key={i} className="flex items-start gap-2 text-[11px]">
-            <dt className="text-gray-500 font-mono flex-shrink-0 min-w-[80px] max-w-[160px] truncate" title={e.label}>
-              {e.label}
+            <dt className="text-gray-500 flex-shrink-0 min-w-[80px] max-w-[160px] truncate" title={e.label}>
+              {readable((e.label.split('/').pop() ?? e.label).replace(/\./g, ' '))}
             </dt>
             <dd className="flex-1 min-w-0 text-gray-800">
               <MetadataEntryValue entry={e} />

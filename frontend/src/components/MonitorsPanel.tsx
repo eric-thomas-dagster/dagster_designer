@@ -17,7 +17,8 @@ import { AutoCoverageModal } from './AssetDetailPage';
 import { assetsApi } from '@/services/api';
 import { notify } from './Notifications';
 import { usePageActions } from '@/hooks/usePageActions';
-import { classifyStatus, statusTextClass } from '@/lib/status';
+import { Plain } from './Term';
+import { checkWord, classifyStatus, statusTextClass } from '@/lib/status';
 import { useGroupByCodeLocation } from '@/hooks/useGroupByCodeLocation';
 import { GroupByLocationToggle } from './GroupByLocationToggle';
 import { SortableTh, nextSortState } from './SortableTh';
@@ -291,10 +292,10 @@ export function MonitorsPanel({ onOpenFile, onOpenRun, openMonitorQuery, onOpenM
           {/* KPI band */}
           <div className="grid grid-cols-2 md:grid-cols-5 gap-4">
             <Kpi label="Monitors" value={stats.total ?? 0} icon={ShieldCheck} tone="neutral" hint={stats.dbt_tests ? `${stats.dbt_tests} from dbt` : undefined} />
-            <Kpi label="Passing" value={stats.passing ?? 0} icon={CheckCircle2} tone="success" hint={stats.total ? `${Math.round(((stats.passing ?? 0) / stats.total) * 100)}%` : undefined} />
-            <Kpi label="Failing" value={stats.failing ?? 0} icon={XCircle} tone={(stats.failing ?? 0) > 0 ? 'error' : 'neutral'} />
+            <Kpi label="Passed" value={stats.passing ?? 0} icon={CheckCircle2} tone="success" hint={stats.total ? `${Math.round(((stats.passing ?? 0) / stats.total) * 100)}%` : undefined} />
+            <Kpi label="Needs a look" value={stats.failing ?? 0} icon={XCircle} tone={(stats.failing ?? 0) > 0 ? 'error' : 'neutral'} />
             <Kpi label="Warning" value={stats.warn ?? 0} icon={AlertTriangle} tone={(stats.warn ?? 0) > 0 ? 'warning' : 'neutral'} />
-            <Kpi label="Never run" value={stats.never_run ?? 0} icon={Clock} tone="neutral" />
+            <Kpi label="Not run yet" value={stats.never_run ?? 0} icon={Clock} tone="neutral" />
           </div>
 
           {/* Alerts strip — failures right now */}
@@ -303,7 +304,7 @@ export function MonitorsPanel({ onOpenFile, onOpenRun, openMonitorQuery, onOpenM
               <AlertTriangle className="w-5 h-5 text-rose-600 flex-shrink-0" />
               <div className="flex-1 min-w-0">
                 <div className="text-sm font-semibold text-rose-900">
-                  {failing.length} monitor{failing.length === 1 ? '' : 's'} failing right now
+                  {failing.length} {failing.length === 1 ? 'monitor needs' : 'monitors need'} a look
                 </div>
                 <div className="text-xs text-rose-700 truncate">
                   {failing.slice(0, 6).map((f) => (f.description && f.description.length < 90 ? `${f.target_asset_keys[0]?.split('/').pop() ?? ''}: ${f.description}` : f.label)).join(' · ')}
@@ -314,7 +315,7 @@ export function MonitorsPanel({ onOpenFile, onOpenRun, openMonitorQuery, onOpenM
                 onClick={() => { setStatusFilter('failing'); }}
                 className="text-xs font-medium text-rose-700 hover:text-rose-900 flex-shrink-0"
               >
-                Show failing →
+                Show them →
               </button>
             </div>
           )}
@@ -335,10 +336,10 @@ export function MonitorsPanel({ onOpenFile, onOpenRun, openMonitorQuery, onOpenM
             <FilterPill label="Status" value={statusFilter} onChange={(v) => setStatusFilter(v as any)}
               options={[
                 { value: 'all', label: 'All statuses' },
-                { value: 'failing', label: 'Failing' },
+                { value: 'failing', label: 'Needs a look' },
                 { value: 'warn', label: 'Warning' },
-                { value: 'passing', label: 'Passing' },
-                { value: 'never_run', label: 'Never run' },
+                { value: 'passing', label: 'Passed' },
+                { value: 'never_run', label: 'Not run yet' },
               ]}
             />
             <FilterPill label="Kind" value={kindFilter} onChange={(v) => setKindFilter(v as any)}
@@ -582,7 +583,7 @@ function StatusIcon({ status }: { status: Status }) {
 
 function StatusPill({ monitor }: { monitor: Monitor }) {
   const s = monitor.last_status;
-  if (!s) return <span className="text-[11px] text-gray-400 italic">never run</span>;
+  if (!s) return <span className="text-[11px] text-gray-400 italic">Not run yet</span>;
   const b = bucket(monitor);
   const tone = b === 'passing' ? 'bg-emerald-50 text-emerald-700 border-emerald-200'
     : b === 'failing' ? 'bg-rose-50 text-rose-700 border-rose-200'
@@ -591,9 +592,9 @@ function StatusPill({ monitor }: { monitor: Monitor }) {
   return (
     <span className={`inline-flex items-center gap-1 px-1.5 py-0.5 text-[11px] rounded border whitespace-nowrap ${tone}`}>
       <StatusIcon status={b} />
-      {s}
+      {checkWord(s)}
       {monitor.last_run_failures != null && monitor.last_run_failures > 0 && (
-        <span className="text-[10px] font-medium">· {monitor.last_run_failures} failed</span>
+        <span className="text-[10px] font-medium">· {monitor.last_run_failures.toLocaleString()} {monitor.last_run_failures === 1 ? 'row' : 'rows'}</span>
       )}
     </span>
   );
@@ -741,7 +742,7 @@ function MonitorDrawer({ monitor, onClose, onOpenFile }: { monitor: Monitor; onC
             <div className="p-3 border border-gray-200 rounded">
               <div className="flex items-center gap-2 mb-1">
                 <StatusIcon status={b} />
-                <span className="text-sm font-medium text-gray-900">{monitor.last_status ?? 'Never run'}</span>
+                <span className="text-sm font-medium text-gray-900">{checkWord(monitor.last_status)}</span>
                 {monitor.duration_ms != null && (
                   <span className="text-[11px] text-gray-500 ml-auto">{(monitor.duration_ms / 1000).toFixed(1)}s</span>
                 )}
@@ -921,7 +922,7 @@ const SPARK_SLOTS = 20;
 function RowSparkline({ statuses, times = [] }: { statuses: string[]; times?: string[] }) {
   const recent = statuses.slice(-SPARK_SLOTS);
   if (recent.length === 0) {
-    return <span className="text-[10px] text-gray-300 italic">no runs</span>;
+    return <span className="text-[10px] text-gray-300 italic">Not run yet</span>;
   }
   const when = times.length === statuses.length ? times.slice(-SPARK_SLOTS) : [];
   const classes = recent.map(classifyStatus);
@@ -948,13 +949,13 @@ function RowSparkline({ statuses, times = [] }: { statuses: string[]; times?: st
               key={i}
               className={`inline-block ${tone} rounded-sm`}
               style={{ width: 3, height }}
-              title={`${at ? `${at} — ` : ''}${s || 'unknown'}`}
+              title={`${at ? `${at} — ` : ''}${checkWord(s)}`}
             />
           );
         })}
       </div>
       <span className="text-[10px] text-gray-500 whitespace-nowrap">
-        {passing}/{recent.length} passing{when.length > 0 && ` · ${formatRelative(when[when.length - 1])}`}
+        {passing} of {recent.length} passed{when.length > 0 && ` · ${formatRelative(when[when.length - 1])}`}
       </span>
     </div>
   );
@@ -1046,7 +1047,7 @@ function CoverageGapsSection({ monitors }: { monitors: Monitor[] }) {
       <div className="px-4 py-2.5 bg-emerald-50 border border-emerald-200 rounded-md flex items-center gap-3">
         <CheckCircle2 className="w-5 h-5 text-emerald-600 flex-shrink-0" />
         <div className="text-sm font-medium text-emerald-900">
-          Every asset in this project has at least one monitor. Nice.
+          Everything in this project has at least one monitor.
         </div>
       </div>
     );
@@ -1082,9 +1083,9 @@ function CoverageGapsSection({ monitors }: { monitors: Monitor[] }) {
         <div className="flex items-center gap-2 min-w-0">
           <Zap className="w-4 h-4 text-amber-600" />
           <div className="text-sm font-semibold text-amber-900">
-            Coverage gaps
+            Not checked yet
             <span className="ml-1.5 text-xs font-normal text-amber-700">
-              ({uncovered.length} asset{uncovered.length === 1 ? '' : 's'} with no monitors)
+              ({uncovered.length} <Plain text={uncovered.length === 1 ? 'asset' : 'assets'} />)
             </span>
           </div>
         </div>
@@ -1093,10 +1094,10 @@ function CoverageGapsSection({ monitors }: { monitors: Monitor[] }) {
             <button
               onClick={() => setBulkOpen(true)}
               className="inline-flex items-center gap-1 px-3 py-1 text-xs font-medium text-white bg-blue-600 hover:bg-blue-700 rounded"
-              title="Analyze the selected assets and pick which suggested checks to add"
+              title="See which checks would suit these, and pick the ones to add"
             >
               <Zap className="w-3 h-3" />
-              Suggest coverage for {selected.size}
+              Suggest checks for {selected.size}
             </button>
           )}
           <button
@@ -1120,10 +1121,10 @@ function CoverageGapsSection({ monitors }: { monitors: Monitor[] }) {
                 className="w-3.5 h-3.5"
               />
             </th>
-            <th className="text-left px-3 py-1.5 text-[10px] font-medium text-gray-600">Asset</th>
+            <th className="text-left px-3 py-1.5 text-[10px] font-medium text-gray-600"><Plain text="Asset" /></th>
             <th className="text-left px-3 py-1.5 text-[10px] font-medium text-gray-600">Group</th>
-            <th className="text-left px-3 py-1.5 text-[10px] font-medium text-gray-600">Kinds</th>
-            <th className="text-left px-3 py-1.5 text-[10px] font-medium text-gray-600">Signals</th>
+            <th className="text-left px-3 py-1.5 text-[10px] font-medium text-gray-600">Made with</th>
+            <th className="text-left px-3 py-1.5 text-[10px] font-medium text-gray-600">Schedule</th>
             <th className="w-32 px-3 py-1.5"></th>
           </tr>
         </thead>
@@ -1159,7 +1160,7 @@ function CoverageGapsSection({ monitors }: { monitors: Monitor[] }) {
                   onClick={() => setSingleAssetKey(u.asset_key)}
                   className="inline-flex items-center gap-1 px-2 py-0.5 text-[10px] font-medium text-blue-700 bg-blue-50 border border-blue-200 rounded hover:bg-blue-100"
                 >
-                  <Zap className="w-3 h-3" /> Auto cover
+                  <Zap className="w-3 h-3" /> Suggest checks
                 </button>
               </td>
             </tr>

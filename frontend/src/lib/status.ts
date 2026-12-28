@@ -9,10 +9,32 @@ export type StatusBucket = 'success' | 'failure' | 'warning' | 'skipped' | 'unkn
 export function classifyStatus(status: string | null | undefined): StatusBucket {
   const s = (status || '').toLowerCase();
   if (s === 'pass' || s === 'success' || s === 'succeeded' || s === 'ok') return 'success';
-  if (s === 'fail' || s === 'failed' || s === 'failure' || s === 'error' || s === 'runtime error') return 'failure';
+  if (s === 'fail' || s === 'failed' || s === 'failure' || s === 'error' || s === 'runtime error' || s === 'execution_failed') return 'failure';
   if (s === 'warn' || s === 'warning') return 'warning';
   if (s === 'skip' || s === 'skipped') return 'skipped';
   return 'unknown';
+}
+
+/** What came of a check, in words. A check that ran and didn't pass is not one that couldn't run at all. */
+export function checkWord(status: string | null | undefined): string {
+  const s = (status || '').toLowerCase();
+  if (s === 'error' || s === 'runtime error' || s === 'execution_failed') return "Couldn't run";
+  if (s === 'in_progress' || s === 'planned' || s === 'started') return 'Running';
+  const c = classifyStatus(s);
+  return c === 'success' ? 'Passed' : c === 'failure' ? "Didn't pass" : c === 'warning' ? 'Warning' : c === 'skipped' ? 'Skipped' : s ? s.charAt(0).toUpperCase() + s.slice(1) : 'Not run yet';
+}
+
+export interface CheckResult { status: string; value?: number | null; expected_min?: number | null; expected_max?: number | null }
+
+/** The number it measured is outside what was expected. */
+export const outOfRange = (e: CheckResult): boolean =>
+  e.value != null && e.expected_min != null && e.expected_max != null && (e.value < e.expected_min || e.value > e.expected_max);
+
+/** The one word for a result on a monitor's page, and whether somebody should look at it. A check still running has no result yet. */
+export function resultOf(e: CheckResult): { word: string; look: boolean } {
+  const c = classifyStatus(e.status);
+  if (c === 'success' && outOfRange(e)) return { word: 'Unusual number', look: true };
+  return { word: checkWord(e.status), look: c === 'failure' || c === 'warning' };
 }
 
 export function statusTextClass(status: string | null | undefined): string {
