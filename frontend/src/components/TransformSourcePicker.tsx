@@ -41,7 +41,7 @@ export function TransformSourcePicker({
         <div className="flex items-center justify-between px-6 py-4 border-b border-gray-200">
           <div className="flex items-center gap-2">
             <Wand2 className="w-5 h-5 text-primary" />
-            <h2 className="text-lg font-semibold">{showAssetList ? 'Pick an asset to transform' : 'Transform — what are you cleaning up?'}</h2>
+            <h2 className="text-lg font-semibold">{showAssetList ? 'Pick a table' : 'Which table do you want to work on?'}</h2>
           </div>
           <button onClick={onClose} aria-label="Close">
             <X className="w-5 h-5 text-gray-400 hover:text-gray-600" />
@@ -57,8 +57,8 @@ export function TransformSourcePicker({
               >
                 <FileSpreadsheet className="w-4 h-4 text-gray-500 mt-0.5 flex-shrink-0" />
                 <div className="min-w-0 flex-1">
-                  <div className="text-sm font-medium text-gray-900">An asset already in this project</div>
-                  <div className="text-xs text-gray-500">Opens the full visual builder — filter/sort/group-by/etc. against real sample rows, live.</div>
+                  <div className="text-sm font-medium text-gray-900">A table in this project</div>
+                  <div className="text-xs text-gray-500">Filter, sort, join and more, and see the rows change as you go.</div>
                 </div>
               </button>
               <button
@@ -67,13 +67,13 @@ export function TransformSourcePicker({
               >
                 <Database className="w-4 h-4 text-gray-500 mt-0.5 flex-shrink-0" />
                 <div className="min-w-0 flex-1">
-                  <div className="text-sm font-medium text-gray-900">A resource or connection string</div>
-                  <div className="text-xs text-gray-500">No asset yet — write the source query directly. A smaller builder, since there's nothing to preview until it's run.</div>
+                  <div className="text-sm font-medium text-gray-900">A table in a database</div>
+                  <div className="text-xs text-gray-500">Connect to it and write the first query. The rows show after its first run.</div>
                 </div>
               </button>
             </>
           ) : existingAssets.length === 0 ? (
-            <p className="text-sm text-gray-400 text-center py-8">No assets in this project yet.</p>
+            <p className="text-sm text-gray-400 text-center py-8">No tables in this project yet.</p>
           ) : (
             existingAssets.map((a) => (
               <button

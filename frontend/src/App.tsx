@@ -2226,7 +2226,7 @@ function App() {
               Extraction, ...). Self-contained: manages its own builder
               modals and ComponentConfigModal handoff. */}
           <Tabs.Content value="ai-ml" className="flex-1 overflow-hidden">
-            <AiMlHub onOpenAgents={() => setActiveMainTab('agents')} />
+            <AiMlHub onOpenAgents={() => setActiveMainTab('agents')} onOpenTemplates={isCloudProject ? undefined : () => setActiveMainTab('templates')} />
           </Tabs.Content>
 
           <Tabs.Content value="templates" className="flex-1 overflow-hidden">

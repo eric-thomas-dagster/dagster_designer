@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import {
-  assetsOf, buildPipeline, buildSchedule, buildWatch, fillIn, firstAnswers, isShown, PIPELINE_TEMPLATES, readPipelineTemplates, resultOf, shapeOf, watchedPlace, whatIsMissing,
+  askedAbout, assetsOf, buildPipeline, buildSchedule, buildWatch, fillIn, firstAnswers, isShown, PIPELINE_TEMPLATES, readPipelineTemplates, resultOf, shapeOf, watchedPlace, whatIsMissing,
   type PipelineTemplate, type TemplateField,
 } from './pipelineTemplates';
 
@@ -35,6 +35,22 @@ describe('pipeline templates', () => {
       expect(reads.filter((r) => !made.includes(r))).toEqual([]);
       expect(JSON.stringify(steps)).not.toContain('{{');
       expect(made).toContain(resultOf(steps, 'mine'));
+    }
+  });
+  it.each(PIPELINE_TEMPLATES.filter((t) => fields(t).some((f) => f.id === 'app')).map((t) => [t.id, t] as const))('%s: works with every app it offers', (_, t) => {
+    const apps = fields(t).find((f) => f.id === 'app')!.options!;
+    expect(apps.length).toBeGreaterThan(3);
+    for (const { value } of apps) {
+      const answers = given(t, { app: value });
+      expect(whatIsMissing(t, answers)).toBeNull();
+      const steps = build(t, answers);
+      const made = steps.flatMap(assetsOf);
+      const reads = steps.flatMap((s) => [s.attributes.upstream_asset_key, s.attributes.source?.upstream_asset_key]).filter(Boolean);
+      expect(reads.filter((r) => !made.includes(r))).toEqual([]);
+      expect(made[0]).toBe(`mine_${value}`);
+      expect(JSON.stringify(steps)).not.toContain('{{');
+      // Only the picked app is looked up, not all of them.
+      expect(askedAbout(t, answers).filter((c) => c.endsWith('_ingestion'))).toEqual([steps[0].component_id]);
     }
   });
   it('says what is still missing, and only for questions that are shown', () => {

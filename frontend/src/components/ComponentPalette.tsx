@@ -2,7 +2,7 @@ import { setMapDrop } from '@/lib/mapEdits';
 import { useMemo, useState, type ReactNode } from 'react';
 import { OfflineCatalogNotice } from './OfflineCatalogNotice';
 import { useComponentRegistry } from '@/hooks/useComponentRegistry';
-import { ArrowLeft, ChevronRight, FileCode, Loader2, Search, Sparkles, X } from 'lucide-react';
+import { ArrowLeft, ChevronRight, FileCode, LayoutTemplate, Loader2, Search, Sparkles, X } from 'lucide-react';
 import { CreatePythonAssetDialog } from './CreatePythonAssetDialog';
 import { AgentPipelineBuilder } from './AgentPipelineBuilder';
 import { useProjectStore } from '@/hooks/useProject';
@@ -14,6 +14,7 @@ import { requestAddData } from './WelcomeScreen';
 import { commonFirst, findComponents, groupOf, groupsOf, isCommon, cardText, plainName, setUpOn } from '@/lib/componentGroups';
 import { CardIcon, GroupIcon, type PickableCard } from './ComponentCards';
 import { installViaCli } from '../lib/installViaCli';
+import { findTemplates } from '../lib/templates';
 import { useLibraryVersion } from '../lib/libraryVersion';
 import { LibraryVersionBadge, LibraryVersionBar } from './LibraryVersionBar';
 
@@ -202,8 +203,10 @@ export function ComponentPalette({ onComponentClick, dropped = false }: Componen
   // Where results are saved, and tools for agents, are only on Connections in the advanced view. Library always has them.
   const { simple, advanced } = useSimpleMode();
   const placeOf = (c: Entry) => (setUpOn(c) === 'connections' && !advanced && c.category !== 'resource' ? 'library' : setUpOn(c));
+  const templatesHere = !dropped && !(currentProject as any)?.is_dagster_plus;
   const elsewhere = dropped ? [] : ([['Connections', 'connections', 'resources'], ['Schedules & triggers', 'triggers', 'primitives'], ['Library', 'library', 'library']] as const)
-    .map(([title, place, tab]) => ({ title, tab, count: matches.filter((c) => placeOf(c) === place).length })).filter((e) => e.count > 0);
+    .map(([title, place, tab]) => ({ title: title as string, tab: tab as string, count: matches.filter((c) => placeOf(c) === place).length }))
+    .concat(templatesHere && searching ? [{ title: 'Templates', tab: 'templates', count: findTemplates(searchQuery, null).length }] : []).filter((e) => e.count > 0);
   // A few of each kind, so it shows what is possible.
   const common = useMemo(() => {
     const top = commonFirst(everything).filter(isCommon);
@@ -297,6 +300,13 @@ export function ComponentPalette({ onComponentClick, dropped = false }: Componen
             {common.length > 0 && <section><h4 className={heading}>Common</h4><div className="space-y-1.5">{common.map(card)}</div></section>}
             <section>
               <h4 className={heading}>Everything, by what it does</h4>
+              {templatesHere && (
+                <button type="button" onClick={() => window.dispatchEvent(new CustomEvent('designer:open-tab', { detail: 'templates' }))} className="flex w-full items-center gap-2.5 rounded-lg p-1.5 text-left hover:bg-gray-100">
+                  <span className="flex h-8 w-8 flex-shrink-0 items-center justify-center rounded-md bg-blue-50 text-blue-600"><LayoutTemplate className="h-4 w-4" aria-hidden /></span>
+                  <span className="min-w-0 flex-1 text-sm font-medium text-gray-800">Start from a template</span>
+                  <ChevronRight className="h-4 w-4 text-gray-400" aria-hidden />
+                </button>
+              )}
               {row(BRING_IN, <ChevronRight className="h-4 w-4 text-gray-400" aria-hidden />, () => requestAddData(''))}
               {groups.map((g) => <div key={g.title}>{row(g.title, <><span className="text-xs text-gray-500">{g.count.toLocaleString()}</span><ChevronRight className="h-4 w-4 text-gray-400" aria-hidden /></>, () => { setGroup(g.title); setShown(PAGE); setAll(false); })}</div>)}
               <button type="button" onClick={() => setShowCreateAssetDialog(true)} className="flex w-full items-center gap-2.5 rounded-lg p-1.5 text-left hover:bg-gray-100">
