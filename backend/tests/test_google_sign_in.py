@@ -99,3 +99,10 @@ def test_the_client_reaches_the_library_and_the_secret_is_not_told(tmp_path, mon
     folder = tmp_path / "sign-ins" / job
     assert json.loads((folder / "got.json").read_text(encoding="utf-8")) == {"port": server_sign_in.GOOGLE_PORT, **google}
     assert json.loads((folder / "asked.json").read_text(encoding="utf-8")) == {"scopes": ["a"]}
+
+
+def test_every_sign_in_asks_for_a_name_of_its_own():
+    for form, about in agent_tools.FORMS.items():
+        if "sign_in" in about or form == "github_server":
+            name = next(f for f in about["fields"] if f["name"] == "resource_key")
+            assert name["required"] and not name["more"], form

@@ -535,7 +535,7 @@ function Canvas({ attributes, onChange, onClose, onBack, action, trying }: { onB
         <div style={{ left: drag.x + 10, top: drag.y + 10 }} className="pointer-events-none fixed z-[56] rounded-md border border-violet-500 bg-white px-2.5 py-1.5 text-xs font-medium text-gray-900 shadow-lg">{pieceName(drag.piece)}</div>
       )}
       {adding && registered && project && (
-        <AddAgentTools project={project} offered={registered.offered} onClose={() => setAdding(false)}
+        <AddAgentTools project={project} offered={registered.offered} servers={registered.servers} onClose={() => setAdding(false)}
           onAdded={(name) => { setAdding(false); const able = steps.filter(canUseTools); const to = step ? (canUseTools(step) ? step : undefined) : able.length === 1 ? able[0] : undefined; if (to) change(giveTool(latest.current, to.id, name)); }} />
       )}
     </>

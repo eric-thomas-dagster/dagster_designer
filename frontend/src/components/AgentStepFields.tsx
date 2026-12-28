@@ -309,7 +309,7 @@ export function ToolFields({ step, set }: { step: Step; set: SetStep }) {
         </Field>
       ) : <p className="text-xs text-gray-600">This project has no services with tools yet.</p>}
       <button type="button" onClick={() => setAdding(true)} disabled={!registered} className={LINK}><Plus className="h-3.5 w-3.5" /> Add a service</button>
-      {adding && registered && <AddAgentTools project={project} offered={registered.offered} onClose={() => setAdding(false)} onAdded={(name) => { setAdding(false); change(name); }} />}
+      {adding && registered && <AddAgentTools project={project} offered={registered.offered} servers={registered.servers} onClose={() => setAdding(false)} onAdded={(name) => { setAdding(false); change(name); }} />}
       {server && (
         <ServerToolList projectId={project.id} server={server}>
           {(tools) => {
