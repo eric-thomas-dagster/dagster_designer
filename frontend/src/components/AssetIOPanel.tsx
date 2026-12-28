@@ -477,10 +477,12 @@ function PreviewTable({
 
   return (
     <div className="p-2">
+      <MediaStrip projectId={projectId} files={media} at={result?.last_run?.ts} small />
       <div className="mb-1.5 flex items-center gap-2 text-[11px] text-gray-500">
         <span>{data.row_count?.toLocaleString() ?? '?'} rows</span>
         <span>·</span>
         <span>{data.column_count} columns</span>
+        <span className="flex-shrink-0"><ColumnStatsToggle expanded={statsExpanded} onChange={setStatsExpanded} /></span>
         {data.from_last_run && <span title="This step sends or saves something, so looking at it never runs it.">· from its last run</span>}
         {isFetching && (
           <span className="inline-flex items-center gap-1 text-gray-400">
@@ -502,9 +504,7 @@ function PreviewTable({
             <span className="font-mono truncate">{(data as any).source}</span>
           </>
         )}
-        <span className="ml-auto flex-shrink-0"><ColumnStatsToggle expanded={statsExpanded} onChange={setStatsExpanded} /></span>
       </div>
-      <MediaStrip projectId={projectId} files={media} at={result?.last_run?.ts} small />
       <table className="min-w-full text-xs border border-gray-200">
         <thead className="bg-gray-50 sticky top-0">
           <tr>
