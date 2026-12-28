@@ -4,6 +4,7 @@ import sys
 import json
 import re
 import asyncio
+import time
 import os
 import subprocess
 from ..core.console_isolation import isolated_console_kwargs
@@ -742,6 +743,12 @@ async def switch_dagster_plus_deployment(project_id: str, request: SwitchDeploym
             deployment = await probe_default_deployment(
                 project.dagster_plus_org or "", project_dagster_plus_token(project), region=project.dagster_plus_region
             )
+        if deployment != project.dagster_plus_deployment:
+            # Not the other deployment's assets under this one's name, if this one can't be read.
+            from ..models.graph import PipelineGraph
+            project.graph = PipelineGraph(nodes=[], edges=[])
+            project.discovered_primitives = {"schedules": [], "sensors": [], "jobs": []}
+            project.dagster_plus_graph_hydrated_at = None
         project.dagster_plus_deployment = deployment
         project_service._save_project(project)
         try:
@@ -1196,82 +1203,157 @@ async def _asset_check_history(project: Project, monitor_id: str, limit: int) ->
     return _parse_check_history_response(data, monitor_id)
 
 
-_CLOUD_HYDRATE_TTL_SECONDS = 20
+_CLOUD_HYDRATE_TTL_SECONDS = 60
+_cloud_refreshes: dict[str, asyncio.Task] = {}
+
+
+def _cloud_graph_is_fresh(project: Project) -> bool:
+    return bool(project.graph and project.graph.nodes and time.time() - (project.dagster_plus_graph_hydrated_at or 0) < _CLOUD_HYDRATE_TTL_SECONDS)
+
+
+def _refresh_cloud_graph(project_id: str) -> asyncio.Task:
+    """Read this project's deployment again, once at a time however many pages ask."""
+    task = _cloud_refreshes.get(project_id)
+    if task is None or task.done() or task.get_loop() is not asyncio.get_running_loop():
+        async def run() -> None:
+            project = project_service.get_project(project_id)
+            if project:
+                await _load_cloud_graph(project)
+        task = _cloud_refreshes[project_id] = asyncio.create_task(run())
+        # Whoever waits for it hears what went wrong. When nobody does, this keeps asyncio from complaining.
+        task.add_done_callback(lambda t: t.cancelled() or t.exception())
+    return task
 
 
 async def _hydrate_cloud_graph(project: Project, force: bool = False) -> None:
-    """Fetch assets + checks + schedules + sensors from Dagster+ and
-    translate into the PipelineGraph shape local projects use.
+    """Put the deployment's assets, checks, schedules and sensors in `project.graph`, in the shape local projects use.
 
-    Every cloud-facing endpoint calls this on nearly every request
-    (project.graph isn't kept in memory between requests — each one
-    reloads Project fresh from disk), so without a freshness check,
-    routine navigation like opening the project then clicking into the
-    dbt tab a moment later re-runs the full live GraphQL fetch twice in
-    a row. Skip the refetch if we hydrated within the last
-    `_CLOUD_HYDRATE_TTL_SECONDS` and already have a populated graph on
-    disk. Pass `force=True` where correctness requires the latest data
-    regardless of TTL (e.g. right after switching deployments).
+    A large deployment takes 10 to 30 seconds to read, so what was read last is answered at once and, when it's older than
+    `_CLOUD_HYDRATE_TTL_SECONDS`, read again in the background (`dagster_plus_refreshing` says so, and
+    /dagster-plus/refresh waits for it). Only a deployment that was never read is waited for here, or `force`, for right
+    after switching deployments."""
+    if not project.dagster_plus_org or not project_dagster_plus_token(project):
+        return
+    if force or not (project.graph and project.graph.nodes):
+        await _load_cloud_graph(project)
+    project.dagster_plus_refreshing = not _cloud_graph_is_fresh(project)
+    if project.dagster_plus_refreshing and project.graph.nodes:
+        _refresh_cloud_graph(project.id)
+    # The sandbox is a local subprocess whose state changes independently (e.g. right after a component install), so it's
+    # merged in memory on every request and never saved.
+    await _merge_sandbox_graph(project)
 
-    Query strategy (matches the actual Dagster+ GraphQL schema):
-      • assetsOrError → asset graph shape (upstream/downstream)
-      • assetNodes { assetChecksOrError, targetingInstigators } →
-        per-asset attached checks + schedules/sensors (this is how
-        Dagster surfaces the reverse mapping — schedules don't
-        expose asset keys on their own)
-      • schedulesOrError / sensorsOrError → PER REPOSITORY, needed
-        for the Automation tab's project-wide list. Sensors carry
-        `metadata.assetKeys` when they target specific assets, so
-        we also merge those into per-asset attribution.
-    """
-    from ..services.dagster_plus_client import (
-        query, ASSETS_QUERY,
-        REPOSITORIES_QUERY, SCHEDULES_QUERY, SENSORS_QUERY,
-    )
+
+@router.post("/{project_id}/dagster-plus/refresh")
+async def refresh_dagster_plus_graph(project_id: str):
+    """Wait until what's saved about the deployment is up to date."""
+    project = project_service.get_project(project_id)
+    if not project or not project.is_dagster_plus:
+        raise HTTPException(status_code=404, detail="Not a Dagster+ project.")
+    if not _cloud_graph_is_fresh(project):
+        try:
+            await asyncio.shield(_refresh_cloud_graph(project_id))
+        except Exception as e:
+            print(f"[dagster+] refresh failed for {project_id}: {e}", flush=True)
+            raise HTTPException(status_code=502, detail=str(e))
+    return {"ok": True}
+
+
+def _automation_links(raw_assets: list[dict], repos: list[dict]) -> tuple[list[dict], list[dict], dict[str, list[dict]], dict[str, list[dict]]]:
+    """The deployment's schedules and sensors, and for each asset those that start or watch it.
+
+    Dagster+ can say per asset what targets it, but that alone takes 10 seconds on a large deployment. Each schedule and sensor
+    knows the assets or the jobs it starts, which comes to the same. An automation condition sensor names every asset of its
+    code location, and only starts those with a condition."""
+    in_job: dict[tuple, list[str]] = {}
+    has_condition: set[str] = set()
+    for a in raw_assets:
+        key = "/".join((a.get("assetKey") or {}).get("path") or [])
+        repo = a.get("repository") or {}
+        for job in a.get("jobNames") or []:
+            in_job.setdefault(((repo.get("location") or {}).get("name"), repo.get("name"), job), []).append(key)
+        if a.get("automationCondition"):
+            has_condition.add(key)
+    schedules: list[dict] = []
+    sensors: list[dict] = []
+    schedules_of: dict[str, list[dict]] = {}
+    sensors_of: dict[str, list[dict]] = {}
+
+    def keys_of(found: dict | None) -> list[str]:
+        return ["/".join(k.get("path") or []) for k in (found or {}).get("assetKeys") or []]
+
+    for repo in repos:
+        location, name = (repo.get("location") or {}).get("name") or "", repo.get("name") or ""
+
+        def started(selection: dict | None, jobs: list[str | None]) -> list[str]:
+            named = [k for job in jobs if job and not job.startswith("__") for k in in_job.get((location, name, job), [])]
+            return list(dict.fromkeys(keys_of(selection) + named))
+
+        where = {"repository": f"{location}::{name}", "code_location": location}
+        for s in repo.get("schedules") or []:
+            schedules.append({
+                "name": s.get("name"), "cron": s.get("cronSchedule"), "timezone": s.get("executionTimezone") or "UTC",
+                "description": s.get("description"), "status": (s.get("scheduleState") or {}).get("status"),
+                "pipeline_name": s.get("pipelineName"), **where,
+            })
+            for k in started(s.get("assetSelection"), [s.get("pipelineName")]):
+                schedules_of.setdefault(k, []).append({
+                    "name": s.get("name"), "cron": s.get("cronSchedule"), "timezone": s.get("executionTimezone") or "UTC", "pipeline_name": s.get("pipelineName")})
+        for s in repo.get("sensors") or []:
+            watched = keys_of(s.get("metadata"))
+            sensors.append({
+                "name": s.get("name"), "description": s.get("description"), "sensor_type": s.get("sensorType"),
+                "status": (s.get("sensorState") or {}).get("status"), "linked_asset_keys": watched, **where,
+            })
+            starts = started(s.get("assetSelection"), [t.get("pipelineName") for t in s.get("targets") or []])
+            if s.get("sensorType") in ("AUTOMATION", "AUTO_MATERIALIZE"):
+                starts = [k for k in starts if k in has_condition]
+            for k in dict.fromkeys([*starts, *watched]):
+                sensors_of.setdefault(k, []).append({"name": s.get("name"), "sensor_type": s.get("sensorType")})
+    return schedules, sensors, schedules_of, sensors_of
+
+
+async def _load_cloud_graph(project: Project) -> None:
+    """Read the deployment and save what it holds. Assets, checks, and schedules with sensors are three queries at the same
+    time; one query for all of it takes about twice as long."""
+    from ..services.dagster_plus_client import query, ASSETS_QUERY, CHECKS_BY_ASSET_QUERY, AUTOMATIONS_QUERY
     from ..services import live_resources
     from ..models.graph import GraphNode, GraphEdge, PipelineGraph
-    import time as _time
 
     org = project.dagster_plus_org or ""
     dep = project.dagster_plus_deployment or ""
     tok = project_dagster_plus_token(project)
     reg = project.dagster_plus_region
-    if not org or not tok:
-        return
 
-    hydrate_started_at = _time.time()
-    last_hydrate = project.dagster_plus_graph_hydrated_at
-    if (
-        not force
-        and last_hydrate
-        and (hydrate_started_at - last_hydrate) < _CLOUD_HYDRATE_TTL_SECONDS
-        and project.graph and project.graph.nodes
-    ):
-        # Cloud side is fresh enough to skip re-fetching, but the sandbox
-        # is a local subprocess whose state changes independently (e.g.
-        # right after a component install) — always re-merge it in
-        # memory rather than letting it go stale for the TTL window too.
-        await _merge_sandbox_graph(project)
-        return
-
-    # Single query returns lineage + checks + schedule/sensor
-    # attribution per asset. Unpaginated, so a deployment with a large
-    # number of assets/checks can take meaningfully longer than the
-    # client's 30s default — give this specific call more headroom
-    # rather than risk aborting the whole hydrate on a real prod-sized
-    # deployment (this call isn't wrapped in try/except on purpose: if
-    # it fails there's no asset graph to build regardless, so we let it
-    # raise and the caller records it as project.dagster_plus_last_error).
-    async def _resources() -> dict:
+    async def _or_none(gql: str, what: str) -> dict | None:
         try:
-            return await query(org, dep, tok, live_resources.RESOURCES_QUERY, timeout=90.0, region=reg)
+            return await query(org, dep, tok, gql, timeout=90.0, region=reg)
         except Exception as e:  # The map is still right without it, only less complete.
-            print(f"[Dagster+] resources not read: {type(e).__name__}")
-            return {}
-    assets_data, resources_data = await asyncio.gather(query(org, dep, tok, ASSETS_QUERY, timeout=90.0, region=reg), _resources())
+            print(f"[dagster+] {what} not read: {e}", flush=True)
+            return None
+
+    # Without the assets or their checks there is nothing right to show, so those raise and the caller says why.
+    assets_data, checks_data, automations_data, resources_data = await asyncio.gather(
+        query(org, dep, tok, ASSETS_QUERY, timeout=90.0, region=reg),
+        query(org, dep, tok, CHECKS_BY_ASSET_QUERY, timeout=90.0, region=reg),
+        _or_none(AUTOMATIONS_QUERY, "schedules and sensors"),
+        _or_none(live_resources.RESOURCES_QUERY, "resources"),
+    )
     raw_assets = assets_data.get("assetNodes") or []
-    resources_used = live_resources.used_by_asset(raw_assets, resources_data)
-    resource_reaches = live_resources.reaches(resources_data)
+    checks_of = {tuple((n.get("assetKey") or {}).get("path") or []): n.get("assetChecksOrError") for n in checks_data.get("assetNodes") or []}
+    for a in raw_assets:
+        a["assetChecksOrError"] = checks_of.get(tuple((a.get("assetKey") or {}).get("path") or []))
+    resources_used = live_resources.used_by_asset(raw_assets, resources_data or {})
+    resource_reaches = live_resources.reaches(resources_data or {})
+    repos = ((automations_data or {}).get("repositoriesOrError") or {}).get("nodes")
+    all_schedules, all_sensors, per_asset_schedules, per_asset_sensors = _automation_links(raw_assets, repos or [])
+    if repos is None:
+        # Not read this time: what was known before is nearer the truth than none at all.
+        before = project.discovered_primitives or {}
+        all_schedules, all_sensors = before.get("schedules") or [], before.get("sensors") or []
+        for n in project.graph.nodes if project.graph else []:
+            per_asset_schedules[n.data.get("asset_key")] = n.data.get("schedules") or []
+            per_asset_sensors[n.data.get("asset_key")] = n.data.get("sensors") or []
 
     from datetime import datetime as _dt, timezone as _tz
     def _epoch_to_iso(ts) -> str | None:
@@ -1283,8 +1365,6 @@ async def _hydrate_cloud_graph(project: Project, force: bool = False) -> None:
             return None
 
     checks_by_asset: dict[str, list[dict]] = {}
-    per_asset_schedules: dict[str, list[dict]] = {}
-    per_asset_sensors: dict[str, list[dict]] = {}
     for node in raw_assets:
         key = "/".join(((node.get("assetKey") or {}).get("path") or []))
         if not key:
@@ -1309,88 +1389,6 @@ async def _hydrate_cloud_graph(project: Project, force: bool = False) -> None:
                     "last_severity": (evl.get("severity") if evl else None),
                     "last_success": (evl.get("success") if evl else None),
                 })
-        for ins in (node.get("targetingInstigators") or []):
-            if ins.get("__typename") == "Schedule":
-                per_asset_schedules.setdefault(key, []).append({
-                    "name": ins.get("name"),
-                    "cron": ins.get("cronSchedule"),
-                    "pipeline_name": ins.get("pipelineName"),
-                })
-            elif ins.get("__typename") == "Sensor":
-                per_asset_sensors.setdefault(key, []).append({
-                    "name": ins.get("name"),
-                    "sensor_type": ins.get("sensorType"),
-                })
-
-    # Project-level schedule + sensor lists — enumerate repositories
-    # first (both queries require a RepositorySelector) then run once
-    # per repo. Feeds the Automation tab's PrimitivesManager. Repos are
-    # fetched CONCURRENTLY (asyncio.gather) rather than one-at-a-time —
-    # a real prod deployment can have many code locations, and this
-    # loop used to run 2 sequential, individually-timed-out round trips
-    # per repo, which was the single biggest contributor to hydrate
-    # being slow (and to blowing past the per-query timeout) on larger
-    # deployments.
-    all_schedules: list[dict] = []
-    all_sensors: list[dict] = []
-
-    async def _fetch_repo_automations(selector: dict) -> tuple[list[dict], list[dict], dict[str, list[dict]]]:
-        repo_schedules: list[dict] = []
-        repo_sensors: list[dict] = []
-        repo_sensor_links: dict[str, list[dict]] = {}
-        repo_label = f"{selector['repositoryLocationName']}::{selector['repositoryName']}"
-        try:
-            s_data = await query(org, dep, tok, SCHEDULES_QUERY, variables={"repositorySelector": selector}, region=reg)
-            for s in (((s_data.get("schedulesOrError") or {}).get("results") or [])):
-                repo_schedules.append({
-                    "name": s.get("name"),
-                    "cron": s.get("cronSchedule"),
-                    "description": s.get("description"),
-                    "status": (s.get("scheduleState") or {}).get("status"),
-                    "pipeline_name": s.get("pipelineName"),
-                    "repository": repo_label,
-                    "code_location": selector["repositoryLocationName"],
-                })
-        except Exception as e:
-            print(f"[dagster+] schedules for {selector} failed: {e}", flush=True)
-        try:
-            sen_data = await query(org, dep, tok, SENSORS_QUERY, variables={"repositorySelector": selector}, region=reg)
-            for s in (((sen_data.get("sensorsOrError") or {}).get("results") or [])):
-                linked_keys = ["/".join(k.get("path") or []) for k in ((s.get("metadata") or {}).get("assetKeys") or [])]
-                repo_sensors.append({
-                    "name": s.get("name"),
-                    "description": s.get("description"),
-                    "sensor_type": s.get("sensorType"),
-                    "status": (s.get("sensorState") or {}).get("status"),
-                    "repository": repo_label,
-                    "code_location": selector["repositoryLocationName"],
-                    "linked_asset_keys": linked_keys,
-                })
-                # If the sensor names specific assets, attach it.
-                for k in linked_keys:
-                    repo_sensor_links.setdefault(k, []).append({"name": s.get("name"), "sensor_type": s.get("sensorType")})
-        except Exception as e:
-            print(f"[dagster+] sensors for {selector} failed: {e}", flush=True)
-        return repo_schedules, repo_sensors, repo_sensor_links
-
-    try:
-        repos_data = await query(org, dep, tok, REPOSITORIES_QUERY, region=reg)
-        repos = ((repos_data.get("repositoriesOrError") or {}).get("nodes") or [])
-        selectors = [
-            {
-                "repositoryLocationName": ((repo.get("location") or {}).get("name") or ""),
-                "repositoryName": (repo.get("name") or ""),
-            }
-            for repo in repos
-        ]
-        results = await asyncio.gather(*(_fetch_repo_automations(sel) for sel in selectors))
-        for repo_schedules, repo_sensors, repo_sensor_links in results:
-            all_schedules.extend(repo_schedules)
-            all_sensors.extend(repo_sensors)
-            for k, entries in repo_sensor_links.items():
-                per_asset_sensors.setdefault(k, []).extend(entries)
-    except Exception as e:
-        print(f"[dagster+] hydrate: repository enumeration failed: {e}", flush=True)
 
     # Layout — longest-path layer assignment across the DAG so the
     # frontend has stable, readable coordinates.
@@ -1741,26 +1739,22 @@ async def _hydrate_cloud_graph(project: Project, force: bool = False) -> None:
         "sensors": all_sensors,
         "jobs": list(seen_jobs.values()),
     }
-    project.dagster_plus_graph_hydrated_at = hydrate_started_at
+    # When it finished, not when it began: reading a large deployment can take longer than it then counts as fresh.
+    project.dagster_plus_graph_hydrated_at = time.time()
 
-    # Persist so downstream endpoints (Automations, Monitors, dbt tab)
-    # can read via project_service.get_project without re-hydrating.
-    # Every endpoint currently reloads the project from disk on each
-    # request, so without this the discovered_primitives + graph
-    # populated above vanish the moment this function returns.
-    #
-    # Saved BEFORE the sandbox merge below on purpose: the sandbox is a
-    # local subprocess that can be stopped/restarted/reinstalled between
-    # requests, so its nodes are fetched fresh every time and never
-    # written to disk. If they were saved here, a later request where
-    # the sandbox is down (or has since removed a component) would keep
-    # showing stale sandbox nodes pulled back off disk.
+    # Saved so other endpoints (automations, monitors, dbt) can use it without asking again; each reads the project from
+    # disk. This can have run for half a minute, so only what was read is written over what is there now, and nothing
+    # at all when the project was pointed at another deployment in the meantime.
+    now = project_service.get_project(project.id)
+    if now is None or (now.dagster_plus_org, now.dagster_plus_deployment) != (project.dagster_plus_org, project.dagster_plus_deployment):
+        return
+    now.graph = project.graph
+    now.discovered_primitives = project.discovered_primitives
+    now.dagster_plus_graph_hydrated_at = project.dagster_plus_graph_hydrated_at
     try:
-        project_service._save_project(project)
+        project_service._save_project(now)
     except Exception as e:
         print(f"[dagster+] save after hydrate failed: {e}", flush=True)
-
-    await _merge_sandbox_graph(project)
 
 
 async def _merge_sandbox_graph(project: Project) -> None:
@@ -7819,6 +7813,59 @@ def _epoch_to_iso(ts) -> str | None:
         return None
 
 
+_CHECK_TRENDS_KEPT_SECONDS = 60
+_check_trends: dict[tuple, tuple[float, dict[str, dict[str, list[str]]]]] = {}
+
+
+async def _cloud_check_trends(project: Project) -> dict[str, dict[str, list[str]]]:
+    """How each check's last 20 runs went, by monitor id. Dagster+ takes ten checks in a request, so a deployment with
+    hundreds needs dozens: a few at a time, and kept for a minute."""
+    from ..services.dagster_plus_client import DagsterPlusError, query
+    kept_as = (project.id, project.dagster_plus_org, project.dagster_plus_deployment, project.dagster_plus_graph_hydrated_at)
+    kept = _check_trends.get(kept_as)
+    if kept and time.time() - kept[0] < _CHECK_TRENDS_KEPT_SECONDS:
+        return kept[1]
+    checks = [(f"{n.data.get('asset_key')}::{c['name']}", n.data.get("asset_key"), c["name"])
+              for n in project.graph.nodes if n.node_kind == "asset" for c in n.data.get("checks") or [] if c.get("name") and c.get("last_status")]
+    a_few = asyncio.Semaphore(8)
+    found: dict[str, dict[str, list[str]]] = {}
+    failed: list[str] = []
+
+    async def ask(part: list[tuple]) -> None:
+        names = ", ".join(f"$k{i}: AssetKeyInput!, $c{i}: String!" for i in range(len(part)))
+        fields = " ".join(f"c{i}: assetCheckExecutions(assetKey: $k{i}, checkName: $c{i}, limit: 20) {{ status timestamp }}" for i in range(len(part)))
+        given = {f"k{i}": {"path": key.split("/")} for i, (_, key, _) in enumerate(part)} | {f"c{i}": name for i, (_, _, name) in enumerate(part)}
+        async with a_few:
+            try:
+                data = await query(project.dagster_plus_org or "", project.dagster_plus_deployment or "", project_dagster_plus_token(project),
+                                   f"query DagsterPlusCheckTrends({names}) {{ {fields} }}", given, region=project.dagster_plus_region)
+            except DagsterPlusError as e:
+                failed.append(str(e))
+                return
+        for i, (monitor, _, _) in enumerate(part):
+            ran = [e for e in reversed(data.get(f"c{i}") or []) if e.get("status")]
+            times = [_epoch_to_iso(e.get("timestamp")) for e in ran]
+            found[monitor] = {"statuses": [e["status"].lower() for e in ran], "times": times if all(times) else []}
+
+    await asyncio.gather(*(ask(checks[i:i + 10]) for i in range(0, len(checks), 10)))
+    if failed and not found:
+        raise HTTPException(status_code=502, detail=failed[0])
+    if not failed:
+        for old in [k for k in _check_trends if k[0] == project.id]:
+            del _check_trends[old]
+        _check_trends[kept_as] = (time.time(), found)
+    return found
+
+
+@router.get('/{project_id}/monitors/trends')
+async def monitor_trends(project_id: str):
+    """The recent runs of a Dagster+ project's checks. Apart from the list of monitors, which doesn't have to wait for it."""
+    project = project_service.get_project(project_id)
+    if not project or not project.is_dagster_plus:
+        raise HTTPException(status_code=404, detail="Not a Dagster+ project.")
+    return {"trends": await _cloud_check_trends(project)}
+
+
 async def _enrich_recent_statuses_via_graphql(project: Project, monitors: list["Monitor"]) -> None:
     """Fan out per-monitor `assetCheckExecutions` queries to populate
     `recent_statuses` on each row's Trend sparkline. Works against
@@ -7972,7 +8019,7 @@ async def list_monitors(project_id: str):
                 severity=(check.get('severity') or 'error').lower(),
                 description=in_words.get((asset_key, name)) or check.get('description'),
                 source_location=check.get('source') or node.data.get('source'),
-                source_project=node.data.get('component_id') or component_type.rsplit('.', 1)[-1] if component_type else None,
+                source_project=node.data.get('code_location') if project.is_dagster_plus else node.data.get('component_id') or component_type.rsplit('.', 1)[-1] if component_type else None,
                 code_location=node.data.get('code_location'),
                 last_status=check.get('last_status'),
                 last_run_at=_coerce_ts(check.get('last_run_at')),
@@ -7984,10 +8031,7 @@ async def list_monitors(project_id: str):
     # already came from the graph above via the cloud hydrate.
     root = project_service._get_project_dir(project)
     if project.is_dagster_plus:
-        # Fan-out recent-status fetches so the row Trend sparkline
-        # renders. One `assetCheckExecutions` query per asset-check
-        # monitor, in parallel via asyncio.gather.
-        await _enrich_recent_statuses_via_graphql(project, monitors)
+        # Their recent runs come from /monitors/trends, after the list is on screen.
         # Wrap up early -- everything below (dbt walk + monitor history)
         # depends on a local project directory that cloud projects lack.
         return _finalize_monitors_response(monitors)
@@ -9520,8 +9564,8 @@ async def ingestions_page_insights(project_id: str):
     if not project:
         raise HTTPException(status_code=404, detail="Project not found")
     if getattr(project, "is_dagster_plus", False):
-        from .assets import _cloud_ingestion_events
-        events = await _cloud_ingestion_events(project, 500)
+        from .assets import _cloud_ingestion_events, _cloud_ingestion_keys
+        events = await _cloud_ingestion_events(project, 3000, _cloud_ingestion_keys(project))
     else:
         from ..services.ingestion_history import read_events
         root = project_service._get_project_dir(project)
@@ -9573,8 +9617,8 @@ async def ingestions_page_ask(project_id: str, request: PageAskRequest):
     # answer from zero context. Reuse the same real-materialization-history
     # source the Ingestions tab itself now uses.
     if getattr(project, "is_dagster_plus", False):
-        from .assets import _cloud_ingestion_events
-        events = await _cloud_ingestion_events(project, 500)
+        from .assets import _cloud_ingestion_events, _cloud_ingestion_keys
+        events = await _cloud_ingestion_events(project, 3000, _cloud_ingestion_keys(project))
     else:
         from ..services.ingestion_history import read_events
         root = project_service._get_project_dir(project)
@@ -9609,14 +9653,17 @@ async def _activation_lines(project) -> list[str]:
     """The steps that send data out and how their runs went. Never their settings: those can hold account details."""
     from .templates_registry import get_manifest
     kinds = {(c.component_type or "").split(".")[-1]: c.name for c in (await get_manifest()).components if (c.category or "").lower() == "reverse_etl"}
+    sends = [c for c in project.components if (c.component_type or "").split(".")[-1] in kinds]
+    if not sends:
+        return []
     if getattr(project, "is_dagster_plus", False):
         from .assets import _cloud_ingestion_events
-        events = await _cloud_ingestion_events(project, 500)
+        events = await _cloud_ingestion_events(project, 500, [(c.attributes or {}).get("asset_name") or c.id for c in sends])
     else:
         from ..services.ingestion_history import read_events
         events = read_events(project_service._get_project_dir(project), limit=500)
     lines = []
-    for c in project.components:
+    for c in sends:
         what = kinds.get(c.component_type.split(".")[-1])
         if not what:
             continue
@@ -9668,6 +9715,16 @@ async def activate_page_ask(project_id: str, request: PageAskRequest):
     return PageAskResponse(answer=answer, tools_used=tools_used)
 
 
+async def _automation_facts(project) -> list[str]:
+    from ..services import automations
+    if not project.is_dagster_plus:
+        return automations.facts(project)
+    try:
+        return await automations.live_facts(project)
+    except automations.Unavailable as e:
+        raise HTTPException(status_code=503, detail=str(e)) from None
+
+
 @router.get('/{project_id}/automation/insights', response_model=PageInsightsResponse)
 async def automation_page_insights(project_id: str):
     """AI insights on automation coverage — schedules + sensors +
@@ -9676,8 +9733,7 @@ async def automation_page_insights(project_id: str):
     if not project:
         raise HTTPException(status_code=404, detail="Project not found")
 
-    from ..services.automations import facts
-    lines = facts(project)
+    lines = await _automation_facts(project)
 
     return await _run_insights(
         system_prompt=(
@@ -9697,8 +9753,7 @@ async def automation_page_ask(project_id: str, request: PageAskRequest):
     project = project_service.get_project(project_id)
     if not project:
         raise HTTPException(status_code=404, detail="Project not found")
-    from ..services.automations import facts
-    lines = facts(project)
+    lines = await _automation_facts(project)
     sys = (
         "You are a Dagster automation expert answering questions about a "
         "project's schedules / sensors / automation conditions. Reference "

@@ -210,7 +210,7 @@ export function AlertsPanel() {
         <div className="flex-shrink-0 px-4 py-3 border-b border-gray-200 bg-white flex items-center justify-between gap-2">
           <div className="flex items-center gap-2 min-w-0">
             <Cloud className="w-4 h-4 text-blue-500 flex-shrink-0" />
-            <span className="text-sm text-gray-700 truncate">Live from Dagster+ — edits apply directly, no local file involved.</span>
+            <span className="text-sm text-gray-700 truncate">These are your alerts in Dagster+. Changes here take effect there right away.</span>
           </div>
           <button
             onClick={() => setWizardMode({ mode: 'create' })}
@@ -279,8 +279,8 @@ export function AlertsPanel() {
                 {p.description && <p className="text-xs text-gray-600 mt-1 ml-6">{p.description}</p>}
                 <div className="flex items-center flex-wrap gap-x-4 gap-y-1 mt-2 ml-6 text-xs text-gray-500">
                   {p.notification_type && <span>Via: {p.notification_type}</span>}
-                  {p.target_types.length > 0 && <span>Target: {p.target_types.join(', ')}</span>}
-                  {p.event_types.length > 0 && <span>Events: {p.event_types.join(', ')}</span>}
+                  {p.target_types.length > 0 && <span>About: {p.target_types.join(', ')}</span>}
+                  {p.event_types.length > 0 && <span>When: {p.event_types.map(humanizeKey).join(', ')}</span>}
                 </div>
               </div>
               );

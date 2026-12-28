@@ -128,7 +128,15 @@ function dagreLR(
   const ids = new Set(items.map((i) => i.id));
   for (const i of items) g.setNode(i.id, { width: i.width, height: i.height });
   const valid = edges.filter((e) => ids.has(e.source) && ids.has(e.target) && e.source !== e.target);
-  for (const e of valid) if (!g.hasEdge(e.source, e.target)) g.setEdge(e.source, e.target);
+  // Two groups can feed each other. Only one direction can run left to right: the one with the most lines.
+  const count = new Map<string, number>();
+  const key = (a: string, b: string) => `${a}\u0000${b}`;
+  for (const e of valid) count.set(key(e.source, e.target), (count.get(key(e.source, e.target)) ?? 0) + 1);
+  for (const e of valid) {
+    const [there, back] = [count.get(key(e.source, e.target))!, count.get(key(e.target, e.source)) ?? 0];
+    if (back > there || g.hasEdge(e.source, e.target) || (back === there && g.hasEdge(e.target, e.source))) continue;
+    g.setEdge(e.source, e.target);
+  }
   dagre.layout(g);
   // dagre centres each box in its column; boxes of different widths then look ragged. Left-align each column
   // (boxes sharing a centre x) the way Dagster's own asset graph does.
@@ -208,6 +216,16 @@ export function layoutLeftToRight(nodes: LayoutNode[], edges: LayoutEdge[], room
     for (const [id, p] of l.pos) out.set(id, { x: Math.round(offX + p.x), y: Math.round(offY + p.y) });
   }
   return out;
+}
+
+/**
+ * Where a line starts and ends. It leaves on the right and arrives on the left, as data flows. When the box it goes to is
+ * wholly to the left, that would loop around both boxes, so it runs between the sides that face each other instead.
+ */
+export function lineEnds(at: { sourceX: number; sourceY: number; targetX: number; targetY: number }, sourceWidth?: number | null, targetWidth?: number | null) {
+  const [from, to] = [at.sourceX - (sourceWidth ?? 0), at.targetX + (targetWidth ?? 0)];
+  if (!sourceWidth || !targetWidth || to >= from) return { ...at, back: false };
+  return { sourceX: from, sourceY: at.sourceY, targetX: to, targetY: at.targetY, back: true };
 }
 
 export interface PlacedBox {

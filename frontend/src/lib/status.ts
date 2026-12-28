@@ -15,6 +15,12 @@ export function classifyStatus(status: string | null | undefined): StatusBucket 
   return 'unknown';
 }
 
+/** How a check's last runs went. One that was skipped neither passed nor didn't. */
+export function passedOf(runs: StatusBucket[]): string {
+  const ran = runs.filter((c) => c !== 'skipped').length;
+  return ran ? `${runs.filter((c) => c === 'success').length} of ${ran} passed` : `Skipped ${runs.length} ${runs.length === 1 ? 'time' : 'times'}`;
+}
+
 /** What came of a check, in words. A check that ran and didn't pass is not one that couldn't run at all. */
 export function checkWord(status: string | null | undefined): string {
   const s = (status || '').toLowerCase();
@@ -45,3 +51,6 @@ export function statusTextClass(status: string | null | undefined): string {
   if (c === 'skipped') return 'text-gray-500';
   return 'text-gray-800';
 }
+
+/** Whether something is as up to date as its late-data rule asks. */
+export const freshnessWord = (status: string): string => ({ HEALTHY: 'On time', WARNING: 'Getting late', DEGRADED: 'Late' }[status] ?? 'Not known yet');

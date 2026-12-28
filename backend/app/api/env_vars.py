@@ -9,6 +9,7 @@ from ..services.project_service import project_service
 from ..services.dagster_plus_client import (
     query as dagster_plus_query,
     SECRETS_QUERY,
+    SECRET_VALUE_QUERY,
     CREATE_SECRET_MUTATION,
     UPDATE_SECRET_MUTATION,
     DELETE_SECRET_MUTATION,
@@ -47,11 +48,13 @@ class CloudEnvVariable(EnvVariable):
     scopes: CloudSecretScopes
     location_names: list[str] = []
     can_edit: bool = True
+    can_view: bool = True
 
 
 class SaveCloudSecretRequest(BaseModel):
     key: str
-    value: str
+    # None when changing one: the value it has stays.
+    value: str | None = None
     scopes: CloudSecretScopes
     location_names: list[str] = []
 
@@ -194,15 +197,7 @@ def _dagster_plus_creds(project, deployment: str | None = None) -> tuple[str, st
 
 
 async def _fetch_cloud_secrets(project, code_location: str | None, deployment: str | None = None) -> list[CloudEnvVariable]:
-    """Real env-var VALUES via GraphQL: `dg` can only set one variable or pull the local-scoped ones.
-    secretsOrError is the one that actually carries secretValue;
-    utilizedEnvVarsOrError (also in dagster_plus_client.py) only gives
-    names + what consumes them, no values.
-
-    canViewSecretValue reflects the token's real permission -- a secret
-    the token can't view still comes back with SOME string in
-    secretValue (not necessarily empty), so that flag, not the value's
-    presence, is what decides whether we trust and surface it."""
+    """The saved keys of a deployment and where each applies, without their values."""
     org, deployment, token, region = _dagster_plus_creds(project, deployment)
     try:
         data = await dagster_plus_query(org, deployment, token, SECRETS_QUERY, region=region)
@@ -219,10 +214,9 @@ async def _fetch_cloud_secrets(project, code_location: str | None, deployment: s
         # (deployment-level view) shows everything.
         if code_location and not s.get("fullDeploymentScope") and code_location not in locations:
             continue
-        can_view = bool(s.get("canViewSecretValue"))
         out.append(CloudEnvVariable(
             key=s.get("secretName", ""),
-            value=s.get("secretValue", "") if can_view else "(hidden — no permission to view)",
+            value="",
             is_sensitive=True,
             id=s.get("id", ""),
             scopes=CloudSecretScopes(
@@ -233,8 +227,23 @@ async def _fetch_cloud_secrets(project, code_location: str | None, deployment: s
             ),
             location_names=locations,
             can_edit=bool(s.get("canEditSecret", True)),
+            can_view=bool(s.get("canViewSecretValue")),
         ))
     return out
+
+
+async def _cloud_secret_value(project, secret_id: str, deployment: str | None = None) -> str:
+    org, deployment, token, region = _dagster_plus_creds(project, deployment)
+    try:
+        found = (await dagster_plus_query(org, deployment, token, SECRET_VALUE_QUERY, region=region)).get("secretsOrError") or {}
+    except DagsterPlusError as e:
+        raise HTTPException(status_code=502, detail=f"Dagster+ didn't answer: {e}")
+    secret = next((x for x in found.get("secrets") or [] if x["id"] == secret_id), None)
+    if not secret:
+        raise HTTPException(status_code=404, detail=found.get("message") or "That key isn't there any more.")
+    if not secret.get("canViewSecretValue"):
+        raise HTTPException(status_code=403, detail="You don't have permission to see this value.")
+    return secret.get("secretValue") or ""
 
 
 def _scopes_to_graphql_input(scopes: CloudSecretScopes) -> dict:
@@ -247,6 +256,8 @@ def _scopes_to_graphql_input(scopes: CloudSecretScopes) -> dict:
 
 
 async def _create_cloud_secret(project, req: SaveCloudSecretRequest, deployment: str | None = None) -> None:
+    if req.value is None:
+        raise HTTPException(status_code=400, detail="Give the key a value.")
     org, deployment, token, region = _dagster_plus_creds(project, deployment)
     try:
         data = await dagster_plus_query(
@@ -268,6 +279,8 @@ async def _create_cloud_secret(project, req: SaveCloudSecretRequest, deployment:
 
 
 async def _update_cloud_secret(project, secret_id: str, req: SaveCloudSecretRequest, deployment: str | None = None) -> None:
+    # Dagster+ wants the value with every change, also one of where the key applies.
+    value = req.value if req.value is not None else await _cloud_secret_value(project, secret_id, deployment)
     org, deployment, token, region = _dagster_plus_creds(project, deployment)
     try:
         data = await dagster_plus_query(
@@ -275,7 +288,7 @@ async def _update_cloud_secret(project, secret_id: str, req: SaveCloudSecretRequ
             variables={
                 "id": secret_id,
                 "name": req.key,
-                "value": req.value,
+                "value": value,
                 "scopes": _scopes_to_graphql_input(req.scopes),
                 "locationNames": req.location_names or None,
             },
@@ -361,6 +374,12 @@ async def send_keys(project_id: str, request: SendKeysRequest):
         raise HTTPException(status_code=400, detail="Sign in to Dagster+ first.")
     region = request.region if request.organization.strip() else account["region"]
     return await plus_keys.send(project, org, region, token, request.deployment.strip(), request.location_name.strip())
+
+
+@router.post("/{project_id}/cloud-secrets/{secret_id}/value")
+async def see_cloud_secret(project_id: str, secret_id: str, deployment: str | None = None):
+    """The value of one key, for somebody who pressed the eye."""
+    return {"value": await _cloud_secret_value(_any_project(project_id), secret_id, deployment)}
 
 
 @router.post("/{project_id}/cloud-secrets")

@@ -56,10 +56,11 @@ export function ActivatePanel({ onAddActivationTarget, onEditComponent, onOpenAs
     [manifest],
   );
 
-  const { data: history } = useQuery({
+  const { data: history, isLoading: runsLoading, isError: runsFailed } = useQuery({
     queryKey: ['ingestion-history-for-activate', currentProject?.id],
     queryFn: () => assetsApi.ingestionHistory(currentProject!.id, 3000),
-    enabled: !!currentProject,
+    // Nothing to ask while nothing here sends data out.
+    enabled: !!currentProject && currentProject.components.some((c) => reverseEtlIds.has(extractComponentId(c.component_type))),
     staleTime: 15_000,
   });
 
@@ -128,6 +129,8 @@ export function ActivatePanel({ onAddActivationTarget, onEditComponent, onOpenAs
     }
     return { buckets, bucketMs, bucketCount };
   }, [windowedEvents, window, now]);
+
+  const noRuns = runsLoading ? 'loading…' : runsFailed ? "couldn't be loaded" : null;
 
   const handleRun = async (assetKey: string, componentId: string) => {
     if (!currentProject) return;
@@ -199,22 +202,22 @@ export function ActivatePanel({ onAddActivationTarget, onEditComponent, onOpenAs
           />
           <KpiCard
             label="Active now"
-            value={String(analytics.running)}
-            hint={analytics.running > 0 ? 'currently running' : 'no runs in flight'}
+            value={noRuns ? '…' : String(analytics.running)}
+            hint={noRuns ?? (analytics.running > 0 ? 'currently running' : 'no runs in flight')}
             icon={analytics.running > 0 ? Loader2 : Activity}
             iconSpin={analytics.running > 0}
             tone={analytics.running > 0 ? 'success' : 'neutral'}
           />
           <KpiCard
             label={`Successful runs (${window})`}
-            value={String(analytics.successes)}
-            hint={analytics.successRate !== null ? `${Math.round((analytics.successRate ?? 0) * 100)}% success rate` : 'no runs yet'}
+            value={noRuns ? '…' : String(analytics.successes)}
+            hint={noRuns ?? (analytics.successRate !== null ? `${Math.round((analytics.successRate ?? 0) * 100)}% success rate` : `no runs in the last ${window}`)}
             icon={CheckCircle2}
             tone="success"
           />
           <KpiCard
             label={`Failed runs (${window})`}
-            value={String(analytics.failures)}
+            value={noRuns ? '…' : String(analytics.failures)}
             icon={XCircle}
             tone={analytics.failures > 0 ? 'warning' : 'neutral'}
           />
@@ -272,7 +275,7 @@ export function ActivatePanel({ onAddActivationTarget, onEditComponent, onOpenAs
                     </td>
                     <td className="px-4 py-2.5 text-xs text-gray-500 font-mono">{extractComponentId(component.component_type)}</td>
                     <td className="px-4 py-2.5 text-xs text-gray-700">
-                      {lastRun ? new Date(lastRun.ts).toLocaleString() : <span className="text-gray-400 italic">never run</span>}
+                      {lastRun ? new Date(lastRun.ts).toLocaleString() : <span className="text-gray-400 italic">{noRuns ?? 'never run'}</span>}
                     </td>
                     <td className="px-4 py-2.5">
                       {!configured ? (
@@ -289,7 +292,7 @@ export function ActivatePanel({ onAddActivationTarget, onEditComponent, onOpenAs
                         </span>
                       ) : (
                         <span className="inline-flex items-center gap-1 px-2 py-0.5 text-[11px] rounded-full bg-gray-100 text-gray-600 border border-gray-200">
-                          <Clock className="w-3 h-3" /> Idle
+                          <Clock className="w-3 h-3" /> {noRuns ? '…' : 'Idle'}
                         </span>
                       )}
                     </td>

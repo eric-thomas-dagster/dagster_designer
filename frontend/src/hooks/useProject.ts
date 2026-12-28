@@ -30,7 +30,9 @@ interface ProjectStore {
 
   // Actions
   /** `silent` = background refresh of the SAME project: don't raise isLoading (no spinner/placeholder flash). */
-  loadProject: (id: string, opts?: { silent?: boolean }) => Promise<void>;
+  loadProject: (id: string, opts?: { silent?: boolean; refreshed?: boolean }) => Promise<void>;
+  /** Brings an open Dagster+ project up to date behind what is on screen. */
+  refreshFromPlus: (id: string) => Promise<void>;
   loadProjects: () => Promise<void>;
   /** Refreshes the list of projects, and closes the open one when it was deleted somewhere else (another window, the
    *  file explorer). Returns the name of the project it closed. */
@@ -135,6 +137,8 @@ const GRAPH_SAVE_DELAY_MS = 1500;
 // per debounced flush catches all of them without validating per-keystroke.
 let _graphBeforeBurst: { nodes: GraphNode[]; edges: GraphEdge[] } | null = null;
 
+const _plusRefreshes = new Set<string>();
+
 export const useProjectStore = create<ProjectStore>((set, get) => ({
   currentProject: null,
   projects: [],
@@ -151,7 +155,7 @@ export const useProjectStore = create<ProjectStore>((set, get) => ({
   devServerStartError: null,
   lazySlices: {},
 
-  loadProject: async (id: string, opts?: { silent?: boolean }) => {
+  loadProject: async (id: string, opts?: { silent?: boolean; refreshed?: boolean }) => {
     // Clear currentProject when switching to a different project so
     // the loading placeholder actually shows during the fetch.
     // Otherwise the UI keeps rendering the previous project's data
@@ -205,6 +209,7 @@ export const useProjectStore = create<ProjectStore>((set, get) => ({
         error: cloudError ? `Couldn't load data from Dagster+: ${cloudError}` : null,
       });
 
+      if (project.dagster_plus_refreshing && !opts?.refreshed) void get().refreshFromPlus(id);
       if (!(project as any).is_dagster_plus) {
         void get().refreshLiveStatus(id);
         void ensureComponentDependencies(id);
@@ -229,6 +234,21 @@ export const useProjectStore = create<ProjectStore>((set, get) => ({
     } catch (error) {
       set({ error: 'Failed to load project', isLoading: false });
       void get().closeIfDeleted();
+    }
+  },
+
+  refreshFromPlus: async (id: string) => {
+    if (_plusRefreshes.has(id)) return;
+    _plusRefreshes.add(id);
+    try {
+      await projectsApi.refreshDagsterPlus(id);
+      if (get().currentProject?.id === id) await get().loadProject(id, { silent: true, refreshed: true });
+    } catch (e: any) {
+      if (get().currentProject?.id === id) {
+        set({ currentProject: { ...get().currentProject!, dagster_plus_refreshing: false }, error: `Couldn't load data from Dagster+: ${e?.response?.data?.detail || e?.message || e}. This is what was read last.` });
+      }
+    } finally {
+      _plusRefreshes.delete(id);
     }
   },
 

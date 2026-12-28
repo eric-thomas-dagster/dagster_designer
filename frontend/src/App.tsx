@@ -583,6 +583,10 @@ function App() {
       setAddMonitorOpen(true);
       return;
     }
+    if (isCloudProject && category === 'schedule') {
+      setQuickScheduleOpen(true);
+      return;
+    }
     if (!isCloudProject && ['job', 'schedule', 'sensor'].includes(category)) {
       setPipelineForm({ category, startWith: category === 'schedule' ? 'time' : category === 'sensor' ? 'files' : undefined, steps: assetKey ? [assetKey] : [] });
       setActiveMainTab('primitives');
@@ -2156,8 +2160,8 @@ function App() {
               />
             </main>
 
-            {/* Property Panel */}
-            {selectedNodeId && (
+            {/* What is in focus on the map. The catalog opens an asset as a page of its own. */}
+            {selectedNodeId && assetsViewMode === 'graph' && (
               <aside className="w-80 2xl:w-96 flex-shrink-0 bg-white border-l border-gray-200 overflow-y-auto">
                 <PropertyPanel
                   nodeId={selectedNodeId}
@@ -2291,9 +2295,7 @@ function App() {
             ) : (
             <div className="h-full flex flex-col overflow-y-auto bg-gray-50">
               <PageHeader title="Schedules & triggers" about="Steps that run together, and what starts them: a time, a new file, or another step finishing." />
-              {/* AI Assistant strip — schedule + sensor + automation-condition coverage.
-                  Hidden for cloud (read-only). */}
-              {currentProject && !isCloudProject && (
+              {currentProject && (
                   <AiAssistantPanel
                     subtitle="What runs by itself, and what you still have to start."
                     suggestions={[

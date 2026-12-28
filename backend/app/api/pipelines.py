@@ -1,6 +1,8 @@
 """API endpoints for managing Dagster pipelines (Jobs + Schedules/Sensors)."""
 
+import asyncio
 import json
+import time
 from pathlib import Path
 from typing import List, Literal
 from fastapi import APIRouter, HTTPException, BackgroundTasks
@@ -21,7 +23,22 @@ from ..services.dagster_plus_token import project_token as project_dagster_plus_
 router = APIRouter(prefix="/pipelines", tags=["pipelines"])
 
 
+_CLOUD_JOBS_KEPT_SECONDS = 60
+_cloud_jobs: dict[tuple, tuple[float, asyncio.Task]] = {}
+
+
 async def _list_cloud_jobs(project) -> list[dict]:
+    """The deployment's jobs. Several pages ask for them, and a large deployment takes ten seconds to answer, so one answer
+    serves whoever asks within a minute."""
+    key = (project.dagster_plus_org, project.dagster_plus_deployment, project_dagster_plus_token(project))
+    kept = _cloud_jobs.get(key)
+    if not kept or time.time() - kept[0] > _CLOUD_JOBS_KEPT_SECONDS or kept[1].get_loop() is not asyncio.get_running_loop() or (
+            kept[1].done() and (kept[1].cancelled() or kept[1].exception())):
+        kept = _cloud_jobs[key] = (time.time(), asyncio.create_task(_read_cloud_jobs(project)))
+    return [dict(j) for j in await asyncio.shield(kept[1])]
+
+
+async def _read_cloud_jobs(project) -> list[dict]:
     """Real jobs for a Dagster+ connection -- listed via
     repositoriesOrError.nodes[].pipelines rather than a dedicated query
     (Dagster+'s schema still calls jobs "pipelines" internally). Creating

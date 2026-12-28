@@ -1109,6 +1109,15 @@ export const projectsApi = {
     return response.data as any;
   },
 
+  /** Waits until what the server knows about a Dagster+ deployment is up to date; a large one takes half a minute. */
+  refreshDagsterPlus: async (projectId: string): Promise<void> => {
+    await api.post(`/projects/${projectId}/dagster-plus/refresh`, null, { timeout: 180_000 });
+  },
+
+  /** How the last runs of a Dagster+ project's checks went, by monitor id. */
+  monitorTrends: async (projectId: string): Promise<Record<string, { statuses: string[]; times: string[] }>> =>
+    (await api.get(`/projects/${projectId}/monitors/trends`, { timeout: 120_000 })).data.trends,
+
   listMonitors: async (
     projectId: string,
   ): Promise<{
@@ -2227,6 +2236,7 @@ export interface CloudEnvVariable extends EnvVariable {
   scopes: CloudSecretScopes;
   location_names: string[];
   can_edit: boolean;
+  can_view: boolean;
 }
 
 /** What became of a project's keys: names only. `still_needed` are the ones a person has to add in Dagster+. */
@@ -2252,6 +2262,10 @@ export const envVarsApi = {
     return response.data;
   },
 
+  /** Lists only carry names; this asks for one value. */
+  cloudSecretValue: async (projectId: string, secretId: string, deployment?: string): Promise<string> =>
+    (await api.post(`/env/${projectId}/cloud-secrets/${encodeURIComponent(secretId)}/value`, null, { params: { deployment } })).data.value,
+
   createCloudSecret: async (
     projectId: string,
     key: string,
@@ -2268,7 +2282,8 @@ export const envVarsApi = {
     projectId: string,
     secretId: string,
     key: string,
-    value: string,
+    /** null keeps the value it has. */
+    value: string | null,
     scopes: CloudSecretScopes,
     locationNames: string[],
     deployment?: string,
@@ -3326,10 +3341,12 @@ export const assetsApi = {
   ingestionHistory: async (
     projectId: string,
     limit: number = 1000,
-  ): Promise<{ events: IngestionEvent[] }> => {
-    const response = await api.get<{ events: IngestionEvent[] }>(
+    assetKey?: string,
+  ): Promise<{ events: IngestionEvent[]; per_asset?: number }> => {
+    // On Dagster+ this is the ingestions' runs, unless one table or file is named; `per_asset` is how many of each it has at most.
+    const response = await api.get<{ events: IngestionEvent[]; per_asset?: number }>(
       `/assets/${projectId}/ingestion-history`,
-      { params: { limit } },
+      { params: { limit, asset_key: assetKey } },
     );
     return response.data;
   },
@@ -4551,7 +4568,15 @@ export const watchApi = {
     (await api.post(`/watch/${projectId}/add`, body, { timeout: 600_000 })).data,
 };
 
+/** A login, server or tool a Dagster+ deployment has loaded. `keys` are the names it reads its secrets from. */
+export interface LiveConnection {
+  name: string; service: string; about: string; code_location: string; for_agents: boolean;
+  keys: { name: string; saved: boolean | null }[];
+  steps: string[]; pipelines: string[]; automations: string[]; inside: string[];
+}
+
 export const connectionsApi = {
+  live: async (projectId: string): Promise<{ connections: LiveConnection[] }> => (await api.get(`/connections/${projectId}/live`, { timeout: 90_000 })).data,
   /** Opens the service's sign-in page in the browser; ask `signInStatus` how it went. */
   signIn: async (projectId: string, form: string, url?: string, forDagsterPlus = false): Promise<{ id: string }> =>
     (await api.post(`/connections/${projectId}/sign-in`, { form, url, for_dagster_plus: forDagsterPlus })).data,

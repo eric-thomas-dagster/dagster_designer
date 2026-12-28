@@ -15,6 +15,8 @@ queries are hot.
 """
 from __future__ import annotations
 
+import asyncio
+import re
 from typing import Any
 
 import httpx
@@ -77,9 +79,19 @@ async def query(
     # body isn't re-issued cleanly. Manually chase up to 3 3xx hops.
     headers = {"Dagster-Cloud-Api-Token": token, "content-type": "application/json"}
     body = {"query": gql, "variables": variables or {}}
+    # A read can be asked again after a hiccup. A change can't: it may have gone through.
+    again = not re.search(r"\bmutation\b", re.sub(r"#.*", "", gql))
     async with httpx.AsyncClient(timeout=timeout, follow_redirects=False) as client:
         try:
-            r = await client.post(url, headers=headers, json=body)
+            try:
+                r = await client.post(url, headers=headers, json=body)
+            except (httpx.ConnectError, httpx.RemoteProtocolError, httpx.ReadError):
+                if not again:
+                    raise
+                again, r = False, None
+            if r is None or (again and r.status_code in (502, 503, 504)):
+                await asyncio.sleep(1)
+                r = await client.post(url, headers=headers, json=body)
             hops = 0
             while r.status_code in (301, 302, 303, 307, 308) and hops < 3:
                 loc = r.headers.get("location") or r.headers.get("Location")
@@ -301,6 +313,17 @@ query DagsterPlusAssets {
         }
       }
     }
+    # The checks, schedules and sensors of each asset come from the two queries below, asked for at the same time as this
+    # one: in one query they took 15 seconds on a deployment of 700 assets.
+    automationCondition { label }
+  }
+}
+"""
+
+CHECKS_BY_ASSET_QUERY = """
+query DagsterPlusChecksByAsset {
+  assetNodes {
+    assetKey { path }
     assetChecksOrError(limit: 1000) {
       __typename
       ... on AssetChecks {
@@ -331,20 +354,34 @@ query DagsterPlusAssets {
       # surface them separately; for now we treat non-AssetChecks
       # responses as "no checks available."
     }
-    targetingInstigators {
-      __typename
-      ... on Schedule {
-        id
+  }
+}
+"""
+
+# Every repository's schedules and sensors at once. One request each took 2 for every code location.
+AUTOMATIONS_QUERY = """
+query DagsterPlusAutomations {
+  repositoriesOrError {
+    __typename
+    ... on RepositoryConnection {
+      nodes {
         name
-        cronSchedule
-        pipelineName
-      }
-      ... on Sensor {
-        id
-        name
-        sensorType
+        location { name }
+        schedules {
+          name description cronSchedule executionTimezone pipelineName
+          assetSelection { assetKeys { path } }
+          scheduleState { status }
+        }
+        sensors {
+          name description sensorType
+          targets { pipelineName }
+          metadata { assetKeys { path } }
+          assetSelection { assetKeys { path } }
+          sensorState { status }
+        }
       }
     }
+    ... on PythonError { message }
   }
 }
 """
@@ -428,59 +465,6 @@ query DagsterPlusRepositories {
         location { name }
       }
     }
-    ... on PythonError { message }
-  }
-}
-"""
-
-
-# schedulesOrError and sensorsOrError both REQUIRE a RepositorySelector
-# at the Dagster+ deployment layer, so callers enumerate repositories
-# first (via REPOSITORIES_QUERY) then run these once per repo. The
-# `repositorySelector` variable takes {repositoryLocationName,
-# repositoryName}.
-SCHEDULES_QUERY = """
-query DagsterPlusSchedules($repositorySelector: RepositorySelector!) {
-  schedulesOrError(repositorySelector: $repositorySelector) {
-    __typename
-    ... on Schedules {
-      results {
-        id
-        name
-        cronSchedule
-        pipelineName
-        description
-        scheduleState { status }
-      }
-    }
-    ... on RepositoryNotFoundError { message }
-    ... on PythonError { message }
-  }
-}
-"""
-
-
-# metadata.assetKeys is where sensor-to-asset association lives when
-# the sensor targets specific assets. Missing when the sensor only
-# targets jobs, which is fine -- we degrade to "no linked asset".
-SENSORS_QUERY = """
-query DagsterPlusSensors($repositorySelector: RepositorySelector!) {
-  sensorsOrError(repositorySelector: $repositorySelector) {
-    __typename
-    ... on Sensors {
-      results {
-        id
-        name
-        description
-        sensorType
-        sensorState { status }
-        targets { pipelineName }
-        metadata {
-          assetKeys { path }
-        }
-      }
-    }
-    ... on RepositoryNotFoundError { message }
     ... on PythonError { message }
   }
 }
@@ -641,11 +625,8 @@ query DagsterPlusAlertPolicies {
 """
 
 
-# Secret VALUES (not just names -- see utilizedEnvVarsOrError above, which
-# only gives names + consumers) come from secretsOrError. canViewSecretValue
-# reflects the calling token's actual permission; secretValue is still
-# present but should be treated as inaccessible/redacted when that's false
-# rather than trusted at face value.
+# The names of the saved keys and where each applies. Their values are only read one at a time, when somebody asks to see or
+# keep one (SECRET_VALUE_QUERY). canViewSecretValue is what the token may do: a value is there even when that is false.
 SECRETS_QUERY = """
 query DagsterPlusSecrets {
   secretsOrError {
@@ -654,7 +635,6 @@ query DagsterPlusSecrets {
       secrets {
         id
         secretName
-        secretValue
         fullDeploymentScope
         allBranchDeploymentsScope
         specificBranchDeploymentScope
@@ -664,6 +644,17 @@ query DagsterPlusSecrets {
         canEditSecret
       }
     }
+    ... on UnauthorizedError { message }
+    ... on PythonError { message }
+  }
+}
+"""
+
+SECRET_VALUE_QUERY = """
+query DagsterPlusSecretValue {
+  secretsOrError {
+    __typename
+    ... on Secrets { secrets { id secretValue canViewSecretValue } }
     ... on UnauthorizedError { message }
     ... on PythonError { message }
   }
@@ -860,25 +851,30 @@ mutation LaunchRun($selector: JobOrPipelineSelector!) {
 """
 
 
-# Lighter than ASSETS_QUERY (no groupName/description/etc) -- just enough
-# per-asset materialization timestamps to reconstruct something close to
-# the local ingestion_history.jsonl event shape (see
-# app/services/ingestion_history.py) for the Ingestions tab's KPIs/trend
-# chart. Every returned event IS a materialization (Dagster only emits
-# these on success), so no separate status field is needed the way a run
-# listing would need one. `rows`/`bytes` have no Dagster+ GraphQL
-# equivalent (they're parsed from local materialize output, not a
-# standard Dagster concept) and are simply absent for cloud events.
-ASSET_MATERIALIZATIONS_QUERY = """
-query DagsterPlusAssetMaterializations($limit: Int!) {
-  assetNodes {
-    assetKey { path }
-    assetMaterializations(limit: $limit) {
-      timestamp
-      runId
-      metadataEntries {""" + METADATA_ENTRY_FIELDS + """
+# The runs of the assets asked about, newest first: what they made, and the times they failed. For every asset of a large
+# deployment this takes most of a minute, so it's only asked about the ones a page shows.
+ASSET_RUNS_QUERY = """
+query DagsterPlusAssetRuns($keys: [AssetKeyInput!], $limit: Int!) {
+  assetsOrError(assetKeys: $keys) {
+    __typename
+    ... on AssetConnection {
+      nodes {
+        key { path }
+        assetEventHistory(limit: $limit, eventTypeSelectors: [MATERIALIZATION, FAILED_TO_MATERIALIZE]) {
+          results {
+            __typename
+            ... on MaterializationEvent {
+              timestamp
+              runId
+              metadataEntries {""" + METADATA_ENTRY_FIELDS + """
+              }
+            }
+            ... on FailedToMaterializeEvent { timestamp runId materializationFailureType }
+          }
+        }
       }
     }
+    ... on PythonError { message }
   }
 }
 """

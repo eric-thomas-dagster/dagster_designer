@@ -3,7 +3,7 @@ import { useSimpleMode } from '@/hooks/useSimpleMode';
 import { PageHeader } from './PageHeader';
 import { askWhatGoesIn } from './AgentRun';
 import { EmptyProjectGuide } from './EmptyProjectGuide';
-import { blocksOverlap, layoutLeftToRight, placeNewBoxes, nearestClearSpot } from '@/lib/graphLayout';
+import { blocksOverlap, layoutLeftToRight, lineEnds, placeNewBoxes, nearestClearSpot } from '@/lib/graphLayout';
 import { isManualLayout, markManualLayout } from '@/lib/manualLayout';
 import { ioIncompatibility } from '@/lib/ioCompat';
 import { takeToShow } from '@/lib/newStep';
@@ -73,6 +73,7 @@ import { projectsApi, componentsApi, partitionsApi, API_BASE } from '@/services/
 import { Play, Plug, Plus, Wrench, Layers, CheckCircle, Group, Ungroup, Undo2, Redo2 } from 'lucide-react';
 import type { GraphNode, GraphEdge, ComponentSchema, LazyGraphInfo } from '@/types';
 import { dbg } from '@/lib/debug';
+import { lineWords, mapGroup, placeGroups, tellGroupsApart } from '@/lib/mapGroups';
 import { isWatchedTable } from '@/lib/watchDatabase';
 import { takePendingAddData } from './WelcomeScreen';
 import { Term, Plain } from './Term';
@@ -166,19 +167,34 @@ const nodeTypes: NodeTypes = {
   mapUse: MapUseList,
 };
 
+/** A line's path, and where its middle is. */
+function useLine({ source, target, sourceX, sourceY, targetX, targetY, sourcePosition, targetPosition }: EdgeProps) {
+  const { getNode } = useReactFlow();
+  const across = sourcePosition === Position.Right && targetPosition === Position.Left;
+  const { back, ...ends } = lineEnds({ sourceX, sourceY, targetX, targetY }, across ? getNode(source)?.width : null, across ? getNode(target)?.width : null);
+  const [path, labelX, labelY] = getBezierPath({ ...ends, sourcePosition: back ? Position.Left : sourcePosition, targetPosition: back ? Position.Right : targetPosition });
+  return { path, labelX, labelY, back };
+}
+
+function MapLine(props: EdgeProps) {
+  const { path, labelX, labelY, back } = useLine(props);
+  return (
+    <g data-line-back={back || undefined}>
+      {props.data?.words && <title>{props.data.words}</title>}
+      <BaseEdge id={props.id} path={path} markerEnd={props.markerEnd} style={props.style} interactionWidth={props.interactionWidth}
+        label={props.label} labelX={labelX} labelY={labelY}
+        labelStyle={props.labelStyle} labelShowBg={props.labelShowBg} labelBgStyle={props.labelBgStyle} labelBgPadding={props.labelBgPadding} labelBgBorderRadius={props.labelBgBorderRadius} />
+    </g>
+  );
+}
+
 // Custom edge component that shows delete button when clicked for custom edges
-function CustomEdge({ id, source, target, sourceX, sourceY, targetX, targetY, sourcePosition, targetPosition, data, markerEnd, selected }: EdgeProps) {
+function CustomEdge(props: EdgeProps) {
+  const { id, source, target, data, markerEnd, selected } = props;
 
   dbg('[CustomEdge] Component called for edge:', id, 'source:', source, 'target:', target, 'data.is_custom:', data?.is_custom, 'selected:', selected);
 
-  const [edgePath, labelX, labelY] = getBezierPath({
-    sourceX,
-    sourceY,
-    sourcePosition,
-    targetX,
-    targetY,
-    targetPosition,
-  });
+  const { path: edgePath, labelX, labelY } = useLine(props);
 
   const handleDelete = (e: React.MouseEvent) => {
     e.stopPropagation();
@@ -267,6 +283,7 @@ function CustomEdge({ id, source, target, sourceX, sourceY, targetX, targetY, so
 }
 
 const edgeTypes: EdgeTypes = {
+  default: MapLine,
   custom: CustomEdge,
   mapUse: MapUseLine,
 };
@@ -624,6 +641,8 @@ function GraphEditorInner({ onNodeSelect, onPrimitiveClick, onAddDataSource, vie
         return;
       }
     }
+    // Everything moves to make room for it. A box left where it was dragged would end up under another group.
+    manuallyPositionedRef.current.clear();
     setExpandedGroups(prev => {
       if (prev.has(g)) return prev;
       const next = new Set(prev);
@@ -1007,7 +1026,7 @@ function GraphEditorInner({ onNodeSelect, onPrimitiveClick, onAddDataSource, vie
     // Load schemas that aren't already cached
     const loadPromises: Promise<void>[] = [];
     componentTypes.forEach((componentType) => {
-      if (!componentSchemasCache.has(componentType)) {
+      if (!componentSchemasCache.has(componentType) && !componentType.startsWith('dagster_plus.')) {
         loadPromises.push(
           componentsApi
             .get(componentType, currentProject.id)
@@ -1226,7 +1245,7 @@ function GraphEditorInner({ onNodeSelect, onPrimitiveClick, onAddDataSource, vie
       const NODE_W = 220;
       const NODE_H = 100;
       for (const n of assetNodes) {
-        const g = (n.data?.group_name as string) || '_ungrouped';
+        const g = (mapGroup(n) as string) || '_ungrouped';
         const x = n.position?.x ?? 0;
         const y = n.position?.y ?? 0;
         const box = groupBoxes[g] ?? { minX: x, minY: y, maxX: x + NODE_W, maxY: y + NODE_H };
@@ -1300,7 +1319,7 @@ function GraphEditorInner({ onNodeSelect, onPrimitiveClick, onAddDataSource, vie
       const existingDataById = new Map(getNodes().map((n) => [n.id, n.data]));
       const LIVE_STATUS_FIELDS = ['last_run_status', 'stale_status', 'freshness_status'] as const;
 
-      const flowNodes: Node[] = visibleGraphNodes.map((node: GraphNode) => {
+      const flowNodes: Node[] = tellGroupsApart(visibleGraphNodes.map((node: GraphNode) => {
         // Use IO metadata from node.data if available (from backend), otherwise extract from schema cache
         const ioMetadata = (node.data.io_output_type || node.data.io_input_type)
           ? {
@@ -1348,7 +1367,7 @@ function GraphEditorInner({ onNodeSelect, onPrimitiveClick, onAddDataSource, vie
             is_dagster_plus: (currentProject as any).is_dagster_plus,
           },
         };
-      });
+      }));
 
       // Apply custom lineage to edges
       const customLineage = currentProject.custom_lineage || [];
@@ -1471,8 +1490,8 @@ function GraphEditorInner({ onNodeSelect, onPrimitiveClick, onAddDataSource, vie
             const placed = placeNewBoxes(
               Array.from(onScreen.values())
                 .filter((n) => flowNodeById.has(n.id))
-                .map((n) => ({ id: n.id, x: n.position.x, y: n.position.y, width: n.width ?? undefined, height: n.height ?? undefined, group: n.data?.group_name })),
-              fresh.map((n) => ({ id: n.id, group: n.data?.group_name })),
+                .map((n) => ({ id: n.id, x: n.position.x, y: n.position.y, width: n.width ?? undefined, height: n.height ?? undefined, group: mapGroup(n) })),
+              fresh.map((n) => ({ id: n.id, group: mapGroup(n) })),
               flowEdges.map((e) => ({ source: e.source, target: e.target })),
             );
             for (const n of fresh) {
@@ -1594,7 +1613,7 @@ function GraphEditorInner({ onNodeSelect, onPrimitiveClick, onAddDataSource, vie
         id: n.id,
         width: typeof n.width === 'number' ? n.width : undefined,
         height: typeof n.height === 'number' ? n.height : undefined,
-        group: (n.data?.group_name as string) || null,
+        group: (mapGroup(n) as string) || null,
       })),
       [...edges.map((e) => ({ source: e.source, target: e.target })), ...canUse],
       room,
@@ -1626,7 +1645,7 @@ function GraphEditorInner({ onNodeSelect, onPrimitiveClick, onAddDataSource, vie
     if (!currentProject?.id || isManualLayout(currentProject.id) || collapseToGroups) return;
     const t = setTimeout(() => {
       const boxes = getNodes().filter((n) => n.data?.node_kind === 'asset' && !n.hidden && typeof n.width === 'number' && typeof n.height === 'number');
-      if (blocksOverlap(boxes.map((n) => ({ id: n.id, ...n.position, width: n.width!, height: n.height!, group: n.data?.group_name })))) arrangeGroups();
+      if (blocksOverlap(boxes.map((n) => ({ id: n.id, ...n.position, width: n.width!, height: n.height!, group: mapGroup(n) })))) arrangeGroups();
     }, 600);
     return () => clearTimeout(t);
   }, [nodes, showAllInGraph, currentProject?.id, collapseToGroups, getNodes, arrangeGroups]);
@@ -2493,7 +2512,7 @@ function GraphEditorInner({ onNodeSelect, onPrimitiveClick, onAddDataSource, vie
   const allGroups = React.useMemo(() => {
     const s = new Set<string>(lazyInfo ? lazyInfo.groups.map((g) => g.name) : []);
     for (const n of nodes) {
-      if (n.data?.node_kind === 'asset' && n.data?.group_name) s.add(n.data.group_name);
+      if (n.data?.node_kind === 'asset' && mapGroup(n)) s.add(mapGroup(n)!);
     }
     return Array.from(s).sort();
   }, [nodes, lazyInfo]);
@@ -2554,7 +2573,7 @@ function GraphEditorInner({ onNodeSelect, onPrimitiveClick, onAddDataSource, vie
   // owner). Applied in both views.
   const matchesUserFilters = (node: Node): boolean => {
     if (node.data?.node_kind !== 'asset') return true;
-    if (groupFilter !== 'all' && (node.data?.group_name || '') !== groupFilter) return false;
+    if (groupFilter !== 'all' && (mapGroup(node) || '') !== groupFilter) return false;
     if (kindFilter !== 'all' && !(node.data?.kinds || []).includes(kindFilter)) return false;
     if (codeLocationFilter !== 'all' && (node.data?.code_location || '') !== codeLocationFilter) return false;
     if (tagFilter !== 'all' && !(node.data?.tags || []).includes(tagFilter)) return false;
@@ -2628,7 +2647,7 @@ function GraphEditorInner({ onNodeSelect, onPrimitiveClick, onAddDataSource, vie
     if (!collapseToGroups) return null;
     const assets = perAssetDisplay.filter((n) => n.data?.node_kind === 'asset');
     if (assets.length === 0 && !lazyInfo) return null;
-    const groupOf = (n: Node): string => (n.data?.group_name || 'ungrouped');
+    const groupOf = (n: Node): string => (mapGroup(n) || 'ungrouped');
     const nodeToGroup = new Map<string, string>();
     for (const n of assets) nodeToGroup.set(n.id, groupOf(n));
 
@@ -2700,20 +2719,11 @@ function GraphEditorInner({ onNodeSelect, onPrimitiveClick, onAddDataSource, vie
     // into a mess. Blocks never interleave this way.
     const X_STEP = 380;
     const V_GAP = 40;
-    // The node positions computed below only need to clear each OTHER --
-    // but GroupOverlay draws a decorative box around each expanded group
-    // that extends outward from its actual member nodes (-60/+60px
-    // horizontally, -80px above the top node for the label bar, +60px
-    // below the bottom one -- see its own bounding-box math). Two
-    // adjacently-stacked groups' node positions can have a perfectly
-    // clean gap between them and their BOXES still overlap if that gap is
-    // smaller than the boxes' combined reach (confirmed: an 80px node gap
-    // with an 80+60=140px box reach overlapped by 60px even though the
-    // cards themselves never touched). These gaps need to be at least
-    // that reach; arrangeGroups (the other, manual layout below) already
-    // uses 200/200 for the same reason, so match it here too.
-    const GROUP_H_GAP = 200;
-    const GROUP_V_GAP = 200;
+    // GroupOverlay draws an outline around an open group that reaches this far beyond its boxes. It counts as part of the
+    // group's size, so outlines never cover each other.
+    const OUTLINE = { side: 60, top: 80, bottom: 60 };
+    const GROUP_H_GAP = 130;
+    const GROUP_V_GAP = 70;
     const GROUP_CARD_WIDTH = 320;
     const GROUP_CARD_FALLBACK_HEIGHT = 140;
     // A flat guess sized for local-project asset cards clips into the next
@@ -2789,96 +2799,27 @@ function GraphEditorInner({ onNodeSelect, onPrimitiveClick, onAddDataSource, vie
         maxLocalLayer = Math.max(maxLocalLayer, lyr);
         let y = 0;
         for (const id of ids) {
-          localPos.set(id, { x: lyr * X_STEP, y });
+          localPos.set(id, { x: OUTLINE.side + lyr * X_STEP, y: OUTLINE.top + y });
           y += heightForAsset(id) + V_GAP + (withTags.has(id) ? 28 : 0);
         }
         blockHeight = Math.max(blockHeight, y - V_GAP);
       }
-      blocks[g] = { width: (maxLocalLayer + 1) * X_STEP, height: blockHeight, localPos };
+      blocks[g] = { width: (maxLocalLayer + 1) * X_STEP + OUTLINE.side * 2, height: OUTLINE.top + blockHeight + OUTLINE.bottom, localPos };
     }
 
-    // Step 2: inter-group layout -- longest-path layering over GROUPS
-    // (not individual assets), using only edges that cross a group
-    // boundary, then tile each column's blocks by their REAL width/height.
+    // Step 2: where each group goes, from the edges that cross a group boundary.
     const groupNames = Object.keys(groupInfo);
-    const groupPreds: Record<string, Set<string>> = Object.fromEntries(groupNames.map((g) => [g, new Set<string>()]));
+    const groupPreds: Record<string, Map<string, number>> = Object.fromEntries(groupNames.map((g) => [g, new Map<string, number>()]));
     for (const e of edges) {
       const sg = nodeToGroup.get(e.source) ?? (e.data as any)?.source_group;
       const tg = nodeToGroup.get(e.target) ?? (e.data as any)?.target_group;
       if (!sg || !tg || sg === tg || !groupPreds[tg]) continue;
-      groupPreds[tg].add(sg);
+      groupPreds[tg].set(sg, (groupPreds[tg].get(sg) ?? 0) + 1);
     }
     if (lazyInfo) {
-      for (const ge of lazyInfo.group_edges) if (groupPreds[ge.target] && ge.source !== ge.target) groupPreds[ge.target].add(ge.source);
+      for (const ge of lazyInfo.group_edges) if (groupPreds[ge.target] && ge.source !== ge.target) groupPreds[ge.target].set(ge.source, ge.count);
     }
-    // Same DFS-with-cycle-guard longest path as the intra-group layering
-    // above. This one matters even more: the underlying ASSET graph is
-    // acyclic, but projecting edges down to the GROUP level can easily
-    // introduce a cycle even when it doesn't exist at the asset level --
-    // e.g. group A's asset a1 depends on group B's b1, while a totally
-    // different asset in B (b2) depends on a different asset in A (a2). No
-    // cycle among the assets, but a real one between A and B once
-    // collapsed to group-level edges (A->B via a1<-b1, B->A via
-    // b2<-a2) -- and with every group expanded at once, this is common.
-    // Kahn's algorithm (queue + in-degree) would leave every group caught
-    // in a cycle stuck at its initial layer 0 forever, piling them all
-    // into the same column -- exactly what "expand all" was producing.
-    const groupLayer: Record<string, number> = {};
-    const visitingGroup = new Set<string>();
-    const computeGroupLayer = (g: string): number => {
-      if (g in groupLayer) return groupLayer[g];
-      if (visitingGroup.has(g)) return 0;
-      visitingGroup.add(g);
-      const preds = Array.from(groupPreds[g] || []);
-      const l = preds.length === 0 ? 0 : Math.max(...preds.map(computeGroupLayer)) + 1;
-      visitingGroup.delete(g);
-      groupLayer[g] = l;
-      return l;
-    };
-    for (const g of groupNames) computeGroupLayer(g);
-    const groupsByLayer: Record<number, string[]> = {};
-    // Groups that share no data with another have no place in the left-to-right order. A few can stay in the first
-    // column; more go in rows under the rest, or they'd be one long ribbon.
-    const linked = new Set(groupNames.flatMap((g) => (groupPreds[g].size ? [g, ...groupPreds[g]] : [])));
-    const alone = groupNames.filter((g) => !linked.has(g)).sort();
-    const inRows = new Set(alone.length > 4 ? alone : []);
-    for (const g of groupNames) if (!inRows.has(g)) (groupsByLayer[groupLayer[g]] ||= []).push(g);
-    for (const L of Object.keys(groupsByLayer)) groupsByLayer[+L].sort();
-    const sortedLayerKeys = Object.keys(groupsByLayer).map(Number).sort((a, b) => a - b);
-    // Column X = cumulative max block width of preceding columns + gap,
-    // so a column holding a deep, wide expanded group pushes everything
-    // after it over rather than clipping it.
-    // A dependency layer with very many groups (hundreds of unconnected pipelines all land in layer 0) used to
-    // become ONE column thousands of cards tall. Split such a layer into several side-by-side columns, roughly
-    // square, keeping the layers' left-to-right order -- so a wide catalog reads as a grid, not a ribbon.
-    const columns: string[][] = [];
-    for (const L of sortedLayerKeys) {
-      const gs = groupsByLayer[L];
-      const perColumn = Math.max(20, Math.ceil(Math.sqrt(gs.length * 1.5)));
-      for (let i = 0; i < gs.length; i += perColumn) columns.push(gs.slice(i, i + perColumn));
-    }
-    const groupOrigin: Record<string, { x: number; y: number }> = {};
-    let cumX = 0;
-    let bottom = 0;
-    for (const colGroups of columns) {
-      let y = 0;
-      for (const g of colGroups) {
-        groupOrigin[g] = { x: cumX, y };
-        y += blocks[g].height + GROUP_V_GAP;
-      }
-      bottom = Math.max(bottom, y);
-      cumX += Math.max(...colGroups.map((g) => blocks[g].width)) + GROUP_H_GAP;
-    }
-    const perRow = Math.max(4, Math.ceil(Math.sqrt(inRows.size)));
-    const rowWidth = Math.max(cumX, perRow * (GROUP_CARD_WIDTH + GROUP_H_GAP));
-    let rowX = 0;
-    let rowHeight = 0;
-    for (const g of inRows) {
-      if (rowX > 0 && rowX + blocks[g].width > rowWidth) { bottom += rowHeight + GROUP_V_GAP; rowX = 0; rowHeight = 0; }
-      groupOrigin[g] = { x: rowX, y: bottom };
-      rowX += blocks[g].width + GROUP_H_GAP;
-      rowHeight = Math.max(rowHeight, blocks[g].height);
-    }
+    const groupOrigin = placeGroups(groupNames.map((g) => ({ id: g, width: blocks[g].width, height: blocks[g].height })), groupPreds, GROUP_H_GAP, GROUP_V_GAP);
     // Step 3: absolute positions = block origin + local offset.
     const posById: Record<string, { x: number; y: number }> = {};
     for (const [g, info] of Object.entries(groupInfo)) {
@@ -2956,15 +2897,20 @@ function GraphEditorInner({ onNodeSelect, onPrimitiveClick, onAddDataSource, vie
       }
     }
 
-    const outEdges: Edge[] = Array.from(seen.entries()).map(([k, count]) => {
+    // Two that feed each other get one line, in the direction most of it goes.
+    const drawn = Array.from(seen.entries()).filter(([k, count]) => {
       const [s, t] = k.split('||');
-      const bothGroups = s.startsWith('__group__::') && t.startsWith('__group__::');
+      const back = seen.get(`${t}||${s}`) ?? 0;
+      return count > back || (count === back && s < t);
+    });
+    const outEdges: Edge[] = drawn.map(([k, count]) => {
+      const [s, t] = k.split('||');
       return {
         id: `agg__${k}`,
         source: s,
         target: t,
-        label: bothGroups && count > 1 ? `${count} deps` : undefined,
-        style: { strokeWidth: Math.min(4, 1 + Math.log2(count + 1)), stroke: '#6366f1' },
+        data: { words: s.startsWith('__group__::') || t.startsWith('__group__::') ? lineWords(s, t, count, seen.get(`${t}||${s}`)) : undefined },
+        style: { strokeWidth: 2, stroke: '#6366f1' },
       } as Edge;
     });
 
@@ -3511,7 +3457,7 @@ function GraphEditorInner({ onNodeSelect, onPrimitiveClick, onAddDataSource, vie
             return <span className="px-1.5 py-0.5 rounded bg-blue-50 border border-blue-200 text-blue-700 font-medium" title="Something else makes it, and this project looks at it">Watched here</span>;
           }
           if (isWatchedTable(n.data)) return <span className="px-1.5 py-0.5 rounded bg-sky-50 border border-sky-200 text-sky-700 font-medium" title="In a database you watch. Nothing in this project makes it.">Watched here</span>;
-          return <span className="px-1.5 py-0.5 rounded bg-emerald-50 border border-emerald-200 text-emerald-700 font-medium" title="A run in this project makes it">Made here</span>;
+          return <span className="px-1.5 py-0.5 rounded bg-emerald-50 border border-emerald-200 text-emerald-700 font-medium whitespace-nowrap" title="A run in this project makes it">Made here</span>;
         };
 
         const renderRow = (n: Node) => {
@@ -3721,7 +3667,7 @@ function GraphEditorInner({ onNodeSelect, onPrimitiveClick, onAddDataSource, vie
         selectNodesOnDrag={false}
         // Only mount nodes/edges inside the viewport: expanding a 30k-asset graph otherwise mounts ~1M DOM nodes
         onlyRenderVisibleElements
-        minZoom={0.2}
+        minZoom={0.05}
         maxZoom={2}
         // A fast double-click on a group header/card (see the local
         // onDoubleClick handlers on those) looked exactly like the whole
@@ -3751,7 +3697,7 @@ function GraphEditorInner({ onNodeSelect, onPrimitiveClick, onAddDataSource, vie
              - Fully collapsed: no boxes -- the cards ARE the groups. */}
         {(!collapseToGroups || expandedGroups.size > 0) && (
           <GroupOverlay
-            nodes={displayNodes.filter((n) => !collapseToGroups || expandedGroups.has(n.data?.group_name as string))}
+            nodes={displayNodes.filter((n) => !collapseToGroups || expandedGroups.has(mapGroup(n) as string))}
             setNodes={setNodes}
             onCollapseGroup={collapseToGroups ? handleCollapseGroup : handleCollapseGroupFromFlatView}
           />
@@ -3955,9 +3901,9 @@ function GroupOverlay({ nodes, setNodes, onCollapseGroup }: { nodes: Node[]; set
     // Select all nodes in this group
     setNodes((nds) =>
       nds.map((node) => {
-        const nodeGroupName = node.data?.group_name;
+        const nodeGroupName = mapGroup(node);
         const isAsset = node.data?.node_kind === 'asset';
-        const isInGroup = nodeGroupName && nodeGroupName === groupName && isAsset;
+        const isInGroup = !!nodeGroupName && nodeGroupName === groupName && isAsset;
 
         dbg('[GroupOverlay] Node:', node.id, '- nodeGroup:', nodeGroupName, '- targetGroup:', groupName, '- isAsset:', isAsset, '- selected:', isInGroup);
 
@@ -3971,8 +3917,8 @@ function GroupOverlay({ nodes, setNodes, onCollapseGroup }: { nodes: Node[]; set
 
   // Compute asset groups for visualization
   const assetGroups = nodes.reduce((groups, node) => {
-    if (node.data?.node_kind === 'asset' && node.data?.group_name) {
-      const groupName = node.data.group_name;
+    if (node.data?.node_kind === 'asset' && mapGroup(node)) {
+      const groupName = mapGroup(node)!;
       if (!groups[groupName]) {
         groups[groupName] = [];
       }
@@ -4024,8 +3970,8 @@ function GroupOverlay({ nodes, setNodes, onCollapseGroup }: { nodes: Node[]; set
 
   // Check which groups have selected nodes
   const groupsWithSelection = new Set(
-    nodes.filter((n) => n.selected && n.data?.node_kind === 'asset' && n.data?.group_name)
-      .map((n) => n.data.group_name)
+    nodes.filter((n) => n.selected && n.data?.node_kind === 'asset' && mapGroup(n))
+      .map((n) => mapGroup(n))
   );
 
   // One group called "default" is no grouping at all: an outline labelled DEFAULT around every box just adds noise.

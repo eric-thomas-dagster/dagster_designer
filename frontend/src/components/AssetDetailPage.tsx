@@ -8,7 +8,7 @@ import {
 } from 'lucide-react';
 import { useProjectStore } from '@/hooks/useProject';
 import { projectsApi, assetsApi, partitionsApi, primitivesApi, dagsterPlusOrgBaseUrl, type BackfillRequest, type AssetChangeEntry } from '@/services/api';
-import { checkWord, classifyStatus, statusTextClass } from '@/lib/status';
+import { checkWord, classifyStatus, freshnessWord, statusTextClass } from '@/lib/status';
 import { readable } from '@/lib/agentFlow';
 import { cronToWords } from '@/lib/planSummary';
 import { scheduleName, statusWord } from '@/lib/runName';
@@ -639,8 +639,8 @@ function EventsTab({ node, projectId, onOpenRun }: { node: GraphNode; projectId:
   const assetKey = (data.asset_key as string) || node.id;
 
   const { data: history, isLoading, error } = useQuery({
-    queryKey: ['ingestion-history', projectId],
-    queryFn: () => assetsApi.ingestionHistory(projectId, 2000),
+    queryKey: ['ingestion-history', projectId, assetKey],
+    queryFn: () => assetsApi.ingestionHistory(projectId, 2000, assetKey),
     staleTime: 15_000,
   });
 
@@ -1209,7 +1209,7 @@ function OverviewTab({ node, isCloud, lastBuilt, onNewPrimitiveForAsset, onNavig
               )}
             </div>
           ) : (
-            <p className="text-sm text-gray-500 italic">No description yet. Add one with Edit, under Details.</p>
+            <p className="text-sm text-gray-500 italic">{currentProject?.is_dagster_plus ? 'No description.' : 'No description yet. Add one with Edit, under Details.'}</p>
           )}
         </Section>
 
@@ -2619,7 +2619,6 @@ function formatRelative(iso: string): string {
   }
 }
 
-const freshnessWord = (status: string): string => ({ HEALTHY: 'On time', WARNING: 'Getting late', DEGRADED: 'Late' }[status] ?? 'Not known yet');
 
 function formatFreshnessDuration(seconds: number): string {
   const days = Math.floor(seconds / 86400);
