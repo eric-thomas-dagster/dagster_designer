@@ -26,7 +26,7 @@ export const needsOf = (prompt: string): Need[] => SERVICES.filter((s) => s.foun
 export type Way = 'claude' | 'cloud' | 'codex' | 'vibe' | 'dagster';
 
 /** Where a scheduled task comes from. */
-export type From = 'claude' | 'chatgpt' | 'vibe';
+export type From = 'claude' | 'chatgpt' | 'gemini' | 'vibe';
 
 const CONNECTED: Record<string, RegExp> = { calendar: /^google calendar$/i, drive: /^google drive$/i, gmail: /^gmail$/i, notion: /^notion$/i, slack: /^slack$/i };
 /** The person's connector for a need, when it's signed in. */

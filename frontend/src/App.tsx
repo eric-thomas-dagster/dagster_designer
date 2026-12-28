@@ -1,3 +1,4 @@
+import { expectsTask } from './lib/agentLink';
 import { focusOnMap } from './lib/mapFocus';
 import { packagesReady } from '@/lib/installViaCli';
 import { dropNewStep, deleteStep, inTurn, expectSteps, readNewStep, saveEdit, beingAdded } from '@/lib/stepEdits';
@@ -1544,7 +1545,8 @@ function App() {
     if (!p) return;
     const made = Date.parse(p.created_at ?? '');
     const known = p.graph.nodes.length > 0 && !(Date.now() - made < 3_600_000);
-    if (known) setActiveMainTab('home');
+    if (expectsTask()) setActiveMainTab('agents');
+    else if (known) setActiveMainTab('home');
     else if (activeMainTabRef.current === 'home') setActiveMainTab('assets');
     // eslint-disable-next-line react-hooks/exhaustive-deps -- once for each project that is opened
   }, [currentProject?.id]);

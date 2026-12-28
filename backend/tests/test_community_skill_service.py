@@ -59,3 +59,16 @@ def test_extracts_a_named_migration_skill(tmp_path):
     assert extract_skill(data, tmp_path, "migrating-ssis-to-dagster") == 2
     assert (tmp_path / "SKILL.md").read_text() == "# ssis"
     assert (tmp_path / "src" / "ssis_to_dagster" / "cli.py").exists()
+
+
+def test_extracts_a_slim_skill_from_its_plugin(tmp_path):
+    name = "migrating-ssis-to-dagster-slim"
+    data = _tar({
+        "repo-main/skills/migrating-ssis-to-dagster/SKILL.md": b"# full",
+        f"repo-main/plugins/{name}/README.md": b"readme",
+        f"repo-main/plugins/{name}/skills/{name}/SKILL.md": b"# slim",
+        f"repo-main/plugins/{name}/skills/{name}/references/mapping.md": b"map",
+    })
+    assert extract_skill(data, tmp_path, name) == 2
+    assert (tmp_path / "SKILL.md").read_text() == "# slim"
+    assert (tmp_path / "references" / "mapping.md").exists()

@@ -1,6 +1,6 @@
 import { useEffect, useState } from 'react';
 import { aiApi, type AiProvidersStatus } from '@/services/api';
-import { FilePlus, Wand2, Loader2, FileSpreadsheet, Plug, ShoppingBag, FolderOpen, Network, TrendingUp, Sparkles, CalendarClock, Combine, Cloud, History, Clapperboard } from 'lucide-react';
+import { FilePlus, Wand2, Loader2, FileSpreadsheet, Plug, ShoppingBag, ArrowRightLeft, FolderOpen, Network, TrendingUp, Sparkles, CalendarClock, Combine, Cloud, History, Clapperboard } from 'lucide-react';
 import { useProjectStore } from '@/hooks/useProject';
 import { lastProject } from '@/lib/lastProject';
 import { PROJECT_STARTERS, VIDEO_TEMPLATES } from '@/lib/templates';
@@ -17,7 +17,7 @@ export type WelcomeAction =
   | { action: 'sample' }
   | { action: 'starter'; id: string }
   | { action: 'template'; id: string; name: string }
-  | { action: 'open' }
+  | { action: 'open' } | { action: 'import' }
   | { action: 'continue'; id: string }
   | { action: 'ask'; text: string };
 
@@ -142,6 +142,14 @@ export function WelcomeScreen() {
           className="inline-flex items-center gap-1.5 rounded-lg border border-gray-200 bg-white px-3 py-2 text-sm text-gray-700 hover:border-indigo-300 hover:text-gray-900"
         >
           <FolderOpen className="h-4 w-4" /> Open an existing project
+        </button>
+        <button
+          type="button"
+          onClick={() => startWelcomeAction({ action: 'import' })}
+          title="From Airflow, Data Factory, SSIS and others, or a scheduled task from Claude, ChatGPT, Gemini or Mistral Vibe"
+          className="inline-flex items-center gap-1.5 rounded-lg border border-gray-200 bg-white px-3 py-2 text-sm text-gray-700 hover:border-indigo-300 hover:text-gray-900"
+        >
+          <ArrowRightLeft className="h-4 w-4" /> Import from another tool
         </button>
       </div>
     </div>

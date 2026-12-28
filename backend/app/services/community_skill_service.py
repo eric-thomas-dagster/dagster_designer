@@ -32,12 +32,12 @@ def installed(name: str = SKILL_NAME) -> bool:
 
 
 def extract_skill(tar_bytes: bytes, dest: Path, name: str = SKILL_NAME, max_files: int = _MAX_FILES) -> int:
-    """Write skills/<name>/** from a repo tarball into `dest`. Returns the file count.
+    """Write skills/<name>/** (a slim one: plugins/<name>/skills/<name>/**) from a repo tarball into `dest`. Returns the file count.
 
     Only regular files under that folder are taken, with every path checked to stay inside `dest`. The CLI repo holds the
     dagster-community-components skill and the migrating-*-to-dagster skills side by side, so any of them installs this way.
     """
-    prefix = ("skills", name)
+    prefix = ("plugins", name, "skills", name) if name.endswith("-slim") else ("skills", name)
     count = 0
     with tarfile.open(fileobj=io.BytesIO(tar_bytes), mode="r:gz") as tf:
         for m in tf:
@@ -61,8 +61,9 @@ def extract_skill(tar_bytes: bytes, dest: Path, name: str = SKILL_NAME, max_file
     return count
 
 
-async def install(name: str = SKILL_NAME, max_files: int = _MAX_FILES) -> dict:
-    """Download the current skill and put it in ~/.claude/skills, replacing an older copy."""
+async def install(name: str = SKILL_NAME, max_files: int = _MAX_FILES, root: Path | None = None) -> dict:
+    """Download the current skill and put it in ~/.claude/skills (or `root`), replacing an older copy."""
+    root = root or skills_root()
     try:
         async with httpx.AsyncClient(follow_redirects=True, timeout=120.0) as client:
             r = await client.get(TARBALL)
@@ -70,17 +71,17 @@ async def install(name: str = SKILL_NAME, max_files: int = _MAX_FILES) -> dict:
     except httpx.HTTPError as e:
         raise RuntimeError(f"Couldn't download the skill from GitHub: {e}") from e
 
-    skills_root().mkdir(parents=True, exist_ok=True)
-    staging = skills_root() / f".{name}.new"
+    root.mkdir(parents=True, exist_ok=True)
+    staging = root / f".{name}.new"
     shutil.rmtree(staging, ignore_errors=True)
     try:
         if extract_skill(r.content, staging, name, max_files) == 0 or not (staging / "SKILL.md").is_file():
             raise RuntimeError("The download didn't contain the skill (its location in the repo may have moved).")
-        shutil.rmtree(skill_dir(name), ignore_errors=True)
-        staging.replace(skill_dir(name))
+        shutil.rmtree(root / name, ignore_errors=True)
+        staging.replace(root / name)
     finally:
         shutil.rmtree(staging, ignore_errors=True)
-    return {"installed": True, "path": str(skill_dir(name))}
+    return {"installed": True, "path": str(root / name)}
 
 
 GUIDANCE_BUDGET = 9500
