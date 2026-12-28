@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import type { ComponentInstance } from '@/types';
 import { agentWith, looksPrivate, readersIn, readsTables, tablesTool, toolOf, withSaved } from './agentTables';
+import { listsTables } from './watchDatabase';
 
 const step = (id: string, type: string, attributes: Record<string, any>) => ({ id, label: id, component_type: `dagster_community_components.${type}`, attributes }) as unknown as ComponentInstance;
 const found = [{ schema: 'sales', name: 'Orders', columns: [{ name: 'id', type: 'integer' }, { name: 'card_number', type: 'text' }] }];
@@ -42,5 +43,14 @@ describe('agent tables', () => {
     expect([reader.label, reader.on, rest.length]).toEqual(['helper', false, 0]);
     expect(reader.change(true).steps).toEqual([{ id: 'sort', op: 'classify' }, { id: 'answer', op: 'tool_use_loop', mcp_servers: [{ server_resource_key: 'other' }, { server_resource_key: 't' }] }]);
     expect(agentWith('t').settings.steps[0].mcp_servers).toEqual([{ server_resource_key: 't' }]);
+  });
+});
+
+describe('databases an agent can be given', () => {
+  const c = (type: string, filled = true) => ({ component_type: `dagster_community_components.${type}`, keys: [{ name: 'PW', filled_in: filled }] });
+  it('are those whose tables can be listed, once their keys are filled in', () => {
+    expect(['DuckDBResourceComponent', 'PostgresResourceComponent', 'SnowflakeResourceComponent'].every((t) => listsTables(c(t)))).toBe(true);
+    expect(listsTables(c('SlackResourceComponent'))).toBe(false);
+    expect(listsTables(c('PostgresResourceComponent', false))).toBe(false);
   });
 });

@@ -108,6 +108,10 @@ async def sign_in_form(component: Any) -> dict[str, Any] | None:
     return FORMS.get(_sign_in_of((await connections.catalog_entry(component) or {}).get("id"), (component.attributes or {}).get("url")))
 
 
+# What the library calls it says how it works, not what it is for.
+_PLAINLY = {"context_sql_tool_server": {"name": "Tables in a database", "summary": "Answer questions from the tables you pick. It can only read them."}}
+
+
 async def offered(folder: Path | None = None) -> list[dict[str, Any]]:
     """What can be added: the short forms, then every server the library has."""
     from .genie_service import fetch_manifest
@@ -122,7 +126,7 @@ async def offered(folder: Path | None = None) -> list[dict[str, Any]]:
             continue
         if family(c.get("component_type")) in types or (cid in names_itself and c.get("produces") == ["resource"]):
             name = re.sub(r"\s+((MCP|Tool)\s+)?(Server|Tools)$", "", c.get("name") or cid)
-            out.append({"id": cid, "name": name, "summary": c.get("summary") or c.get("description") or ""})
+            out.append({"id": cid, "name": name, "summary": c.get("summary") or c.get("description") or "", **_PLAINLY.get(cid, {})})
     return out
 
 

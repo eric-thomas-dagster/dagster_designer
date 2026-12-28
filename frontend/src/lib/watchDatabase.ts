@@ -1,5 +1,10 @@
 /** The choices made while setting up what to watch in a database, apart from the screen that shows them. */
-import type { LookedAt, WatchCheck, WatchColumn, WatchTable } from '@/services/api';
+import type { Connection, LookedAt, WatchCheck, WatchColumn, WatchTable } from '@/services/api';
+
+/** The databases whose tables can be listed through a connection (the backend's WATCHABLE), by their id in the library. */
+export const DATABASES = ['duckdb_resource', 'postgres_resource', 'snowflake_resource'];
+export const listsTables = (c: Pick<Connection, 'component_type' | 'keys'>): boolean =>
+  /(Postgres|Snowflake|DuckDB)ResourceComponent$/.test(c.component_type) && c.keys.every((k) => k.filled_in);
 
 export const tableId = (t: { schema: string; name: string }): string => `${t.schema}\u0000${t.name}`;
 

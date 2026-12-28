@@ -43,6 +43,7 @@ export function AgentFlowEditor({ attributes: given, onChange: changed, startOnC
   const attributes = useMemo(() => openSlack(components ?? [], given), [components, given]);
   const onChange = (next: Settings) => changed(settleReply(settleBranches(next, attributes), attributes));
   const [canvas, setCanvas] = useState(startOnCanvas);
+  const [first] = useState(() => JSON.stringify(given));
   const trying = useAgentTry(useProjectStore((s) => s.currentProject?.id));
   // With one step there is nothing to choose between, so it starts open.
   const [open, setOpen] = useState<number | null>(() => (stepsOf(attributes).length === 1 ? 0 : null));
@@ -84,7 +85,7 @@ export function AgentFlowEditor({ attributes: given, onChange: changed, startOnC
 
   return (
     <div className={`space-y-4 ${dragged !== null ? 'cursor-grabbing select-none' : ''}`}>
-      {canvas && <AgentCanvas attributes={attributes} onChange={onChange} trying={trying} onClose={() => { setCanvas(false); setOpen(null); }} action={canvasAction} />}
+      {canvas && <AgentCanvas attributes={attributes} onChange={onChange} trying={trying} unsaved={() => JSON.stringify(given) !== first} onClose={() => { setCanvas(false); setOpen(null); }} action={canvasAction} />}
       <FlowInput attributes={attributes} onChange={onChange} />
       <section aria-label="Steps">
         <div className="mb-1.5 flex items-center justify-between">

@@ -16,6 +16,7 @@ import { DetectedLocalModel } from './DetectedLocalModel';
 import { PlanSteps } from './PlanSteps';
 import { useAgentTemplates } from '@/hooks/useAgentTemplates';
 import { EMPTY_AGENT, ONE_AGENT, type AgentStarter } from '@/lib/agentStarters';
+import { useLeaveForm } from '@/lib/drawingPage';
 import { AgentStarterSetup } from './AgentStarterSetup';
 import { UseClaudeCodeButton } from './UseClaudeCodeButton';
 
@@ -306,6 +307,7 @@ export function AgentPipelineBuilder({
   /** Draw it instead of filling in the form. */
   onCanvas?: boolean;
 }) {
+  useLeaveForm(onClose);
   const { currentProject } = useProjectStore();
   const queryClient = useQueryClient();
   const seedPick: AgentPick | null = editingComponent

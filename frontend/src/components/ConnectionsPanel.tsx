@@ -14,6 +14,7 @@ import { AgentTablesDialog } from './AgentTablesDialog';
 import { AgentToolsSection, ServerToolList } from './AgentTools';
 import { ConnectionForm } from './ConnectionForm';
 import { WatchDatabaseDialog } from './WatchDatabaseDialog';
+import { listsTables } from '@/lib/watchDatabase';
 import { ConnectionTypePicker } from './ConnectionTypePicker';
 import { StepsForConnection } from './StepsForConnection';
 import { confirmDialog, notify } from './Notifications';
@@ -138,9 +139,6 @@ function ConnectionCard({ projectId, connection, onEdit, onChanged, onUse, onWat
   );
 }
 
-/** Databases whose tables can be checked through the connection (the backend's WATCHABLE). */
-const WATCHABLE = /(Postgres|Snowflake|DuckDB)ResourceComponent$/;
-
 /** Connections: set an account or database up once, then pick it in any step that needs it. */
 export function ConnectionsPanel({ onEdit, onAddStep }: {
   /** Open the general settings form, for a connection written by hand. */
@@ -212,8 +210,8 @@ export function ConnectionsPanel({ onEdit, onAddStep }: {
                   projectId={projectId}
                   connection={c}
                   onChanged={() => refetch()}
-                  onWatch={WATCHABLE.test(c.component_type) && c.keys.every((k) => k.filled_in) ? () => setWatching(c.connection) : undefined}
-                  onAgent={agentsCanRead && WATCHABLE.test(c.component_type) && c.keys.every((k) => k.filled_in) ? () => setReading(c.connection) : undefined}
+                  onWatch={listsTables(c) ? () => setWatching(c.connection) : undefined}
+                  onAgent={agentsCanRead && listsTables(c) ? () => setReading(c.connection) : undefined}
                   onUse={onAddStep && (() => setUsing(c))}
                   onEdit={() => {
                     if (c.catalog_id) return setOpen({ componentId: c.catalog_id, title: `${c.service} connection`, step: c.step });
@@ -267,7 +265,7 @@ export function ConnectionsPanel({ onEdit, onAddStep }: {
           <div className="mt-3"><ConnectionTypePicker onPick={(c) => setOpen({ componentId: c.id, title: connectTitle(c.name), service: c.service })} /></div>
         </section>
 
-        <AgentToolsSection project={currentProject} onEdit={(c) => (readsTables(c.attributes) ? setReading(c.attributes!.sql_resource_key) : onEdit(c))} />
+        <AgentToolsSection project={currentProject} onTables={setReading} onEdit={(c) => (readsTables(c.attributes) ? setReading(c.attributes!.sql_resource_key) : onEdit(c))} />
       </div>
       {watching && <WatchDatabaseDialog projectId={projectId} connection={watching} onClose={() => setWatching(null)} />}
       {reading && <AgentTablesDialog projectId={projectId} connection={reading} onClose={() => setReading(null)} onNewAgent={(tool) => { setReading(null); setNewAgent(agentWith(tool)); }} />}
