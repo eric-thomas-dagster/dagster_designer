@@ -8,7 +8,14 @@ import {
 } from 'lucide-react';
 import { useProjectStore } from '@/hooks/useProject';
 import { projectsApi, assetsApi, partitionsApi, primitivesApi, dagsterPlusOrgBaseUrl, type BackfillRequest, type AssetChangeEntry } from '@/services/api';
-import { classifyStatus, statusTextClass } from '@/lib/status';
+import { checkWord, classifyStatus, statusTextClass } from '@/lib/status';
+import { readable } from '@/lib/agentFlow';
+import { cronToWords } from '@/lib/planSummary';
+import { scheduleName, statusWord } from '@/lib/runName';
+import { materializeFailure } from '@/lib/materializeError';
+import { seeResultAction } from '@/lib/runResult';
+import { askWhatGoesIn } from './AgentRun';
+import { startRun, useIsRunning } from '@/lib/runningAssets';
 import { BackButton } from './BackButton';
 import { notify } from './Notifications';
 import { isTauri } from '@/services/tauri';
@@ -27,6 +34,9 @@ import type { GraphNode, ComponentInstance } from '@/types';
 import { Term, Plain } from './Term';
 
 const isDbtComponentType = (t: string | undefined | null): boolean => !!t && /\bdbt[_.]|^dbt/i.test(t);
+
+/** Whether a run can build it, or it is a table something else fills. */
+const isMadeHere = (data: any): boolean => !data.is_external && !data.is_connection && (data.is_executable ?? data.is_materializable ?? true);
 
 function buildDagsterPlusAssetUrl(project: any, assetKey: string): string {
   const base = dagsterPlusOrgBaseUrl(project);
@@ -77,15 +87,15 @@ const TABS: { id: Tab; label: string }[] = [
   { id: 'overview',       label: 'Overview' },
   { id: 'model',          label: 'Model' },
   { id: 'partitions',     label: 'Partitions' },
-  { id: 'events',         label: 'Events' },
+  { id: 'events',         label: 'Run history' },
   { id: 'checks',         label: 'Checks' },
-  { id: 'lineage',        label: 'Lineage' },
+  { id: 'lineage',        label: 'Before and after' },
   { id: 'insights',       label: 'Insights' },
-  { id: 'change_history', label: 'Change history' },
+  { id: 'change_history', label: 'Changes' },
 ];
 
 export function AssetDetailPage({ nodeId, onClose, onNewPrimitiveForAsset, onNavigate, onOpenRun, initialTab, backTo = 'Back' }: AssetDetailPageProps) {
-  const { currentProject } = useProjectStore();
+  const { currentProject, loadProject } = useProjectStore();
   const [activeTab, setActiveTab] = useState<Tab>(initialTab || 'overview');
 
   const node: GraphNode | undefined = useMemo(
@@ -116,6 +126,17 @@ export function AssetDetailPage({ nodeId, onClose, onNewPrimitiveForAsset, onNav
     enabled: !!currentProject && !!node,
     staleTime: 15_000,
   });
+  // Designer's own record of its runs is there even while Dagster isn't started.
+  const { data: ownHistory } = useQuery({
+    queryKey: ['ingestion-history', currentProject?.id],
+    queryFn: () => assetsApi.ingestionHistory(currentProject!.id, 2000),
+    enabled: !!currentProject && !!node && !currentProject.is_dagster_plus,
+    staleTime: 15_000,
+  });
+  const lastBuilt = [
+    modelEventsData?.events?.find((e) => e.kind === 'materialization')?.ts,
+    ...(ownHistory?.events || []).filter((e) => e.asset_key === assetKeyForModelQuery && e.type === 'materialize' && e.status === 'success').map((e) => e.ts),
+  ].filter((t): t is string => !!t).sort((a, b) => Date.parse(b) - Date.parse(a))[0] ?? null;
   const latestModelEntries = modelEventsData?.events?.[0]?.metadata || [];
   const isModelAsset = hasModelMetrics(latestModelEntries);
 
@@ -129,6 +150,39 @@ export function AssetDetailPage({ nodeId, onClose, onNewPrimitiveForAsset, onNav
     if (activeTab === 'model' && !isModelAsset) setActiveTab('overview');
   }, [nodeId, isPartitioned, isModelAsset, activeTab]);
 
+  const queryClient = useQueryClient();
+  // Shared with the map, so a run started there shows here and can't be started twice.
+  const running = useIsRunning(currentProject?.id, assetKeyForModelQuery);
+  const run = async () => {
+    if (!currentProject || running) return;
+    if (isPartitioned) {
+      setActiveTab('partitions');
+      notify.info('This is built in parts. Pick the one to run below.');
+      return;
+    }
+    const key = assetKeyForModelQuery;
+    const tags = await askWhatGoesIn(currentProject.components, [key]);
+    if (tags === null) return;
+    const finished = startRun(currentProject.id, key);
+    if (!finished) return;
+    try {
+      const result = await projectsApi.materialize(currentProject.id, [key], undefined, tags);
+      if (result.success) {
+        notify.success(`Done: ${key} ran successfully.`, { action: seeResultAction([key]), durationMs: 10000 });
+      } else {
+        const { excerpt, details } = materializeFailure(result);
+        notify.problem(excerpt, { title: `Running ${key} failed`, details });
+      }
+      await loadProject(currentProject.id);
+      queryClient.invalidateQueries({ queryKey: ['model-tab-check', currentProject.id, key] });
+      queryClient.invalidateQueries({ queryKey: ['ingestion-history', currentProject.id] });
+    } catch (e) {
+      notify.problem(e, { title: `Running ${key} failed` });
+    } finally {
+      finished();
+    }
+  };
+
   if (!currentProject || !node) return null;
 
   // Cast to `any` here -- our runtime asset-node data carries a lot of
@@ -139,6 +193,7 @@ export function AssetDetailPage({ nodeId, onClose, onNewPrimitiveForAsset, onNav
   const isCloud = !!(currentProject as any).is_dagster_plus;
   const assetKey = (data.asset_key as string) || nodeId;
   const displayName = assetKey.split('/').pop() || assetKey;
+  const madeHere = isMadeHere(data);
   const groupName = (data.group_name as string) || '';
 
   // Aggregate status from the check list + materialization signals we have.
@@ -199,21 +254,26 @@ export function AssetDetailPage({ nodeId, onClose, onNewPrimitiveForAsset, onNav
           </div>
         </div>
         <div className="flex items-center gap-2 flex-shrink-0">
-          <button
-            disabled={isCloud || !data.is_materializable}
-            className="inline-flex items-center gap-1.5 px-3 py-1.5 text-sm font-medium bg-primary text-primary-foreground rounded-md hover:bg-accent disabled:opacity-50 disabled:cursor-not-allowed"
-            title={isCloud ? 'Not available on Dagster+ (read-only)' : !data.is_materializable ? 'Asset is not materializable' : 'Materialize this asset'}
-          >
-            <Play className="w-4 h-4" />
-            <Plain text="Materialize" />
-          </button>
-          <Term name="materialize" side="bottom" className="text-xs text-gray-500">What is this?</Term>
+          {madeHere ? (
+            <button
+              onClick={run}
+              disabled={isCloud || running}
+              className="inline-flex items-center gap-1.5 px-3 py-1.5 text-sm font-medium bg-primary text-primary-foreground rounded-md hover:bg-accent disabled:opacity-50 disabled:cursor-not-allowed"
+              title={isCloud ? 'Run it from Dagster+: this view only reads' : 'Build this again with fresh data'}
+            >
+              {running ? <Loader2 className="w-4 h-4 animate-spin" /> : <Play className="w-4 h-4" />}
+              <Plain text={running ? 'Materializing' : 'Materialize'} />
+            </button>
+          ) : (
+            <span className="text-xs text-gray-500">Filled outside this project</span>
+          )}
+          {madeHere && <Term name="materialize" side="bottom" className="text-xs text-gray-500">What is this?</Term>}
         </div>
       </div>
 
       {/* Tabs */}
       <div className="flex-shrink-0 border-b border-gray-200 px-6 flex items-center gap-1">
-        {TABS.filter((t) => (t.id !== 'partitions' || isPartitioned) && (t.id !== 'model' || isModelAsset)).map((t) => (
+        {TABS.filter((t) => (t.id !== 'partitions' || isPartitioned) && (t.id !== 'model' || isModelAsset) && (isCloud || (t.id !== 'insights' && t.id !== 'change_history'))).map((t) => (
           <button
             key={t.id}
             onClick={() => setActiveTab(t.id)}
@@ -230,7 +290,7 @@ export function AssetDetailPage({ nodeId, onClose, onNewPrimitiveForAsset, onNav
 
       {/* Content */}
       <div className="flex-1 overflow-y-auto bg-gray-50">
-        {activeTab === 'overview' && <OverviewTab node={node} isCloud={isCloud} onNewPrimitiveForAsset={onNewPrimitiveForAsset} onNavigate={onNavigate} />}
+        {activeTab === 'overview' && <OverviewTab node={node} isCloud={isCloud} lastBuilt={lastBuilt} onNewPrimitiveForAsset={onNewPrimitiveForAsset} onNavigate={onNavigate} />}
         {activeTab === 'model' && (
           <div className="p-6 max-w-[900px] mx-auto">
             <Suspense fallback={<div className="text-sm text-gray-500">Loading metrics…</div>}>
@@ -260,7 +320,7 @@ export function ChecksTab({ node, projectId, onOpenRun }: { node: GraphNode; pro
     return (
       <div className="p-12 text-center text-gray-500">
         <CheckCircle2 className="w-8 h-8 mx-auto mb-2 text-gray-300" />
-        <p className="text-sm">No checks on this asset yet.</p>
+        <p className="text-sm">Nothing checks this yet.</p>
       </div>
     );
   }
@@ -314,16 +374,16 @@ function CheckDetailRow({
           : <span className="w-4 h-4 mt-0.5 flex-shrink-0 inline-block rounded-full border border-gray-300" />}
         <div className="flex-1 min-w-0">
           <div className="flex items-center gap-2">
-            <span className="text-sm font-medium text-gray-900 truncate">{check.name || 'check'}</span>
+            <span className="text-sm font-medium text-gray-900 truncate">{check.name ? readable(check.name) : 'Check'}</span>
             {check.blocking && (
               <span className="inline-flex items-center gap-0.5 px-1.5 py-0.5 text-[10px] font-medium rounded bg-amber-50 border border-amber-200 text-amber-700">
-                <Ban className="w-2.5 h-2.5" /> blocking
+                <Ban className="w-2.5 h-2.5" /> Stops what comes next
               </span>
             )}
           </div>
           {check.description && <p className="text-xs text-gray-500 mt-0.5">{check.description}</p>}
           <div className="flex items-center gap-3 mt-1 text-[11px] text-gray-500">
-            <span>{check.last_status ? check.last_status.toLowerCase() : 'never run'}</span>
+            <span>{checkWord(check.last_status)}</span>
             {check.last_run_at && <span>· {formatRelative(check.last_run_at)}</span>}
             {Array.isArray(check.job_names) && check.job_names.length > 0 && (
               <span className="font-mono">· {check.job_names.join(', ')}</span>
@@ -335,15 +395,15 @@ function CheckDetailRow({
       {isExpanded && (
         <div className="border-t border-gray-100 px-3 py-2 bg-gray-50/50">
           {isLoading ? (
-            <div className="flex items-center gap-2 text-xs text-gray-500 py-2"><Loader2 className="w-3.5 h-3.5 animate-spin" /> Loading run history…</div>
+            <div className="flex items-center gap-2 text-xs text-gray-500 py-2"><Loader2 className="w-3.5 h-3.5 animate-spin" /> Loading results…</div>
           ) : !history?.events?.length ? (
-            <p className="text-xs text-gray-400 italic py-1">No run history recorded yet.</p>
+            <p className="text-xs text-gray-400 italic py-1">No results yet.</p>
           ) : (
             <>
               {history.numeric_series.length > 1 && (
                 <div className="pb-2 mb-2 border-b border-gray-100">
                   <div className="text-[10px] uppercase tracking-wider text-gray-500 font-medium mb-1">
-                    {history.numeric_label ?? 'value'} over time
+                    {history.numeric_label ? readable(history.numeric_label.split('/').pop()!.replace(/\./g, ' ')) : 'Measured'} over time
                   </div>
                   <CheckMetricChart points={history.numeric_series} />
                 </div>
@@ -359,19 +419,20 @@ function CheckDetailRow({
                           : ec === 'skipped' ? <MinusCircle className="w-3 h-3 text-gray-400 flex-shrink-0" />
                           : <span className="w-3 h-3 flex-shrink-0 inline-block rounded-full border border-gray-300" />}
                         <span className="text-gray-500 tabular-nums flex-shrink-0">{formatRelative(e.ts)}</span>
+                        <span className={`flex-shrink-0 font-medium ${statusTextClass(e.status)}`}>{checkWord(e.status)}</span>
                         {e.value != null && (
-                          <span className="text-gray-700 font-mono flex-shrink-0">
-                            {formatMetricValue(e.value)} {e.value_label ?? ''}
+                          <span className="text-gray-700 flex-shrink-0">
+                            {formatMetricValue(e.value)} {e.value_label ? readable(e.value_label.split('/').pop()!.replace(/\./g, ' ')).toLowerCase() : ''}
                           </span>
                         )}
                         {e.message && <span className="text-gray-600 truncate">{e.message}</span>}
                         {e.run_id && onOpenRun && (
                           <button
                             onClick={() => onOpenRun(e.run_id!)}
-                            className="ml-auto flex-shrink-0 text-indigo-600 hover:text-indigo-800 hover:underline font-mono"
+                            className="ml-auto flex-shrink-0 text-indigo-600 hover:text-indigo-800 hover:underline"
                             title={`Open run ${e.run_id}`}
                           >
-                            view run
+                            See the run
                           </button>
                         )}
                       </div>
@@ -428,9 +489,9 @@ function CheckMetricChart({ points }: { points: Array<{ ts: string; value: numbe
         ))}
       </svg>
       <div className="flex items-baseline justify-between text-[10px] text-gray-500 mt-1">
-        <span>min {formatMetricValue(min)}</span>
-        <span className="text-gray-900 font-medium">latest {formatMetricValue(last.value)}</span>
-        <span>max {formatMetricValue(max)}</span>
+        <span>Lowest {formatMetricValue(min)}</span>
+        <span className="text-gray-900 font-medium">Latest {formatMetricValue(last.value)}</span>
+        <span>Highest {formatMetricValue(max)}</span>
       </div>
     </div>
   );
@@ -496,7 +557,7 @@ function LineageTab({
     return (
       <div className="p-12 text-center text-gray-500">
         <GitBranch className="w-8 h-8 mx-auto mb-2 text-gray-300" />
-        <p className="text-sm">This asset has no upstream or downstream dependencies in the current graph.</p>
+        <p className="text-sm">Nothing feeds this, and nothing else uses it yet.</p>
       </div>
     );
   }
@@ -504,22 +565,22 @@ function LineageTab({
   return (
     <div className="p-6 max-w-[1200px] mx-auto grid grid-cols-1 md:grid-cols-2 gap-6">
       <LineageColumn
-        title="Upstream"
+        title="Made from"
         icon={<ArrowUpRight className="w-3.5 h-3.5" />}
         directKeys={upstream1}
         extendedKeys={upstream2}
         byKey={byKey}
         onNavigate={onNavigate}
-        emptyLabel="No upstream dependencies -- this is a source."
+        emptyLabel="Nothing feeds this. It's where the data starts."
       />
       <LineageColumn
-        title="Downstream"
+        title="Used by"
         icon={<ArrowDownRight className="w-3.5 h-3.5" />}
         directKeys={downstream1.map((n) => (n.data as any).asset_key)}
         extendedKeys={downstream2.map((n) => (n.data as any).asset_key)}
         byKey={byKey}
         onNavigate={onNavigate}
-        emptyLabel="Nothing downstream -- this is a leaf."
+        emptyLabel="Nothing else uses this yet."
       />
     </div>
   );
@@ -562,7 +623,7 @@ function LineageColumn({
       {extendedKeys.length > 0 && (
         <div className="mt-3 pt-3 border-t border-gray-100">
           <div className="text-[10px] uppercase tracking-wider text-gray-400 font-medium mb-1.5">
-            2 hops out ({extendedKeys.length})
+            One step further ({extendedKeys.length})
           </div>
           <div className="space-y-1">{extendedKeys.map(row)}</div>
         </div>
@@ -592,13 +653,13 @@ function EventsTab({ node, projectId, onOpenRun }: { node: GraphNode; projectId:
     return <div className="p-12 text-center text-gray-500"><Loader2 className="w-5 h-5 mx-auto animate-spin" /></div>;
   }
   if (error) {
-    return <div className="p-12 text-center text-rose-600 text-sm">Failed to load event history.</div>;
+    return <div className="p-12 text-center text-rose-600 text-sm">Couldn't load its runs.</div>;
   }
   if (events.length === 0) {
     return (
       <div className="p-12 text-center text-gray-500">
         <History className="w-8 h-8 mx-auto mb-2 text-gray-300" />
-        <p className="text-sm">No materialization events recorded for this asset yet.</p>
+        <p className="text-sm">It hasn't run yet. Each run shows here with what it made.</p>
       </div>
     );
   }
@@ -615,18 +676,17 @@ function EventsTab({ node, projectId, onOpenRun }: { node: GraphNode; projectId:
                 {ok ? <CheckCircle2 className="w-4 h-4 text-emerald-500 flex-shrink-0" />
                   : bad ? <AlertTriangle className="w-4 h-4 text-rose-500 flex-shrink-0" />
                   : <Loader2 className="w-4 h-4 text-blue-500 flex-shrink-0" />}
-                <span className="text-gray-900 font-medium flex-shrink-0">{e.type === 'preview' ? 'Preview' : 'Materialize'}</span>
+                <span className="text-gray-900 font-medium flex-shrink-0">{e.type === 'preview' ? 'Preview' : ok ? 'Worked' : bad ? 'Failed' : 'Running'}</span>
                 <span className="text-gray-500 tabular-nums flex-shrink-0">{formatRelative(e.ts)}</span>
-                {typeof e.rows === 'number' && <span className="text-gray-500 flex-shrink-0">{e.rows.toLocaleString()} rows</span>}
+                {typeof e.rows === 'number' && <span className="text-gray-500 flex-shrink-0">{e.rows.toLocaleString()} {e.rows === 1 ? 'row' : 'rows'}</span>}
                 {typeof e.duration_ms === 'number' && <span className="text-gray-400 flex-shrink-0">{(e.duration_ms / 1000).toFixed(1)}s</span>}
-                {e.component && <span className="text-gray-400 truncate font-mono text-xs">{e.component}</span>}
                 {e.run_id && onOpenRun && (
                   <button
                     onClick={() => onOpenRun(e.run_id!)}
-                    className="ml-auto flex-shrink-0 text-[11px] text-indigo-600 hover:text-indigo-800 hover:underline font-mono"
+                    className="ml-auto flex-shrink-0 text-[11px] text-indigo-600 hover:text-indigo-800 hover:underline"
                     title={`Open run ${e.run_id}`}
                   >
-                    view run
+                    See the run
                   </button>
                 )}
               </div>
@@ -640,6 +700,8 @@ function EventsTab({ node, projectId, onOpenRun }: { node: GraphNode; projectId:
 }
 
 // ---------- Partitions tab ----------
+
+const PARTITION_WORD: Record<string, string> = { materialized: 'Built', failed: 'Failed', materializing: 'Running', missing: 'Not built yet' };
 
 const PARTITION_STATUS_TONE: Record<string, string> = {
   materialized: 'bg-emerald-500',
@@ -692,7 +754,7 @@ export function PartitionsTab({
     return (
       <div className="p-12 text-center text-gray-500">
         <AlertTriangle className="w-8 h-8 mx-auto mb-2 text-gray-300" />
-        <p className="text-sm text-rose-600 font-medium">Couldn't load partition status.</p>
+        <p className="text-sm text-rose-600 font-medium">Couldn't load which parts are built.</p>
         <p className="text-xs mt-1 text-gray-400 max-w-md mx-auto">
           {(error as any)?.response?.data?.detail || (error as any)?.message || String(error)}
         </p>
@@ -708,7 +770,7 @@ export function PartitionsTab({
     return (
       <div className="p-12 text-center text-gray-500">
         <Calendar className="w-8 h-8 mx-auto mb-2 text-gray-300" />
-        <p className="text-sm">This asset isn't partitioned.</p>
+        <p className="text-sm">This is built all at once, not in parts.</p>
       </div>
     );
   }
@@ -717,30 +779,30 @@ export function PartitionsTab({
 
   return (
     <div className="p-6 max-w-[900px] mx-auto space-y-4">
-      <Section title="Partition status" icon={<Calendar className="w-4 h-4 text-gray-500" />}>
+      <Section title="Which parts are built" icon={<Calendar className="w-4 h-4 text-gray-500" />}>
         <div className="grid grid-cols-2 md:grid-cols-4 gap-4">
           <Kpi label="Total" value={status.total} />
           <Kpi label={<Term name="materialize"><Plain text="Materialized" /></Term>} value={status.materialized} />
           <Kpi label="Failed" value={status.failed} />
-          <Kpi label="Missing" value={status.missing} />
+          <Kpi label="Not built yet" value={status.missing} />
         </div>
         {def && (
           <div className="grid grid-cols-2 md:grid-cols-4 gap-4 mt-3 pt-3 border-t border-gray-100">
-            <Kpi label="Type" value={def.type} />
-            {def.cron_schedule && <Kpi label="Schedule" value={def.cron_schedule} />}
+            <Kpi label="Split by" value={readable(def.type)} />
+            {def.cron_schedule && <Kpi label="A new one" value={cronToWords(def.cron_schedule) ?? def.cron_schedule} />}
             {def.timezone && <Kpi label="Timezone" value={def.timezone} />}
           </div>
         )}
       </Section>
       <Section
-        title={`Partition keys (${status.total})`}
+        title={`Parts (${status.total.toLocaleString()})`}
         icon={<LayersIcon className="w-4 h-4 text-gray-500" />}
         headerRight={!isCloud ? (
           <button
             onClick={() => setBackfillOpen(true)}
             className="inline-flex items-center gap-1 px-2.5 py-1 text-xs font-medium text-blue-700 bg-blue-50 border border-blue-200 rounded hover:bg-blue-100"
           >
-            <Play className="w-3 h-3" /> Backfill
+            <Play className="w-3 h-3" /> Build many at once
           </button>
         ) : (
           <a
@@ -749,28 +811,28 @@ export function PartitionsTab({
             rel="noopener noreferrer"
             className="inline-flex items-center gap-1 px-2.5 py-1 text-xs font-medium text-blue-700 bg-blue-50 border border-blue-200 rounded hover:bg-blue-100"
           >
-            <ExternalLink className="w-3 h-3" /> Backfill in Dagster+
+            <ExternalLink className="w-3 h-3" /> Build many in Dagster+
           </a>
         )}
       >
         {!status.supported ? (
           <p className="text-xs text-gray-500 italic">
-            This asset uses multi-dimensional partitions -- the status matrix isn't supported for those yet.
+            This is split two ways at once, and this page can't draw that yet.
           </p>
         ) : status.keys.length === 0 ? (
-          <p className="text-xs text-gray-500 italic">No partition keys available.</p>
+          <p className="text-xs text-gray-500 italic">No parts yet.</p>
         ) : (
           <>
             {status.truncated && (
               <p className="text-[11px] text-gray-400 italic mb-2">
-                Showing the most recent {status.keys.length.toLocaleString()} of {status.total.toLocaleString()} partitions.
+                Showing the most recent {status.keys.length.toLocaleString()} of {status.total.toLocaleString()}.
               </p>
             )}
             <PartitionHeatmap keys={status.keys} onSelect={setSelectedPartition} />
             <div className="flex items-center gap-4 mt-3 text-[11px] text-gray-500">
               {(['materialized', 'failed', 'materializing', 'missing'] as const).map((s) => (
                 <span key={s} className="inline-flex items-center gap-1">
-                  <span className={`inline-block w-2.5 h-2.5 rounded-sm ${PARTITION_STATUS_TONE[s]}`} /> {s}
+                  <span className={`inline-block w-2.5 h-2.5 rounded-sm ${PARTITION_STATUS_TONE[s]}`} /> {PARTITION_WORD[s]}
                 </span>
               ))}
             </div>
@@ -796,7 +858,7 @@ export function PartitionsTab({
           onLaunch={async (request: BackfillRequest) => {
             const r = await partitionsApi.launchBackfill(projectId, request);
             // Progress and the real outcome are reported by partitionsApi.launchBackfill itself.
-            if (!r.success) notify.error(`Backfill failed: ${r.message}`);
+            if (!r.success) notify.error(`Couldn't build them: ${r.message}`);
           }}
         />
       )}
@@ -827,7 +889,7 @@ function PartitionHeatmap({
           TEXT inside it, keeps the grid perfectly still. */}
       <div className="text-xs text-gray-700 font-mono mb-1.5 h-4">
         {hovered && (
-          <>{hovered.key} · <span className="capitalize">{hovered.status}</span> · click for details</>
+          <>{hovered.key} · {PARTITION_WORD[hovered.status] ?? hovered.status} · click for details</>
         )}
       </div>
       <div className="flex flex-wrap gap-[3px] max-h-64 overflow-y-auto">
@@ -838,7 +900,7 @@ function PartitionHeatmap({
             onMouseLeave={() => setHovered((h) => (h?.key === p.key ? null : h))}
             onClick={() => onSelect(p.key)}
             className={`inline-block w-3 h-3 rounded-sm cursor-pointer hover:ring-2 hover:ring-offset-1 hover:ring-gray-400 ${PARTITION_STATUS_TONE[p.status] || 'bg-gray-200'}`}
-            title={`${p.key} · ${p.status}`}
+            title={`${p.key} · ${PARTITION_WORD[p.status] ?? p.status}`}
           />
         ))}
       </div>
@@ -878,8 +940,8 @@ function PartitionDetailPanel({
         else notify.error(r.message);
       } else {
         const r = await projectsApi.materialize(projectId, [assetKey], undefined, undefined, partition);
-        if (r.success) notify.success(`Materialized ${assetKey} for ${partition}.`);
-        else notify.error(r.message || r.stderr || 'Materialization failed.');
+        if (r.success) notify.success(`Built ${assetKey} for ${partition}.`);
+        else notify.error(r.message || r.stderr || 'The run failed.');
       }
       queryClient.invalidateQueries({ queryKey: ['partition-status', projectId, assetKey] });
       queryClient.invalidateQueries({ queryKey: ['partition-detail', projectId, assetKey, partition] });
@@ -892,7 +954,7 @@ function PartitionDetailPanel({
 
   return (
     <Section
-      title={`Partition: ${partition}`}
+      title={partition}
       icon={<Calendar className="w-4 h-4 text-gray-500" />}
       headerRight={
         <button onClick={onClose} className="p-1 text-gray-400 hover:text-gray-700 rounded hover:bg-gray-100">
@@ -911,19 +973,19 @@ function PartitionDetailPanel({
               <div className="text-[10px] uppercase tracking-wider text-gray-400 font-medium mb-0.5">Last run</div>
               {detail?.last_run_id ? (
                 <div className="flex items-center gap-2">
-                  <span className={`text-xs font-medium ${statusTextClass(detail.last_run_status)}`}>{detail.last_run_status || 'unknown'}</span>
+                  <span className={`text-xs font-medium ${statusTextClass(detail.last_run_status)}`}>{detail.last_run_status ? statusWord(detail.last_run_status, true) : 'Unknown'}</span>
                   {onOpenRun && (
-                    <button onClick={() => onOpenRun(detail.last_run_id!)} className="text-xs text-indigo-600 hover:text-indigo-800 hover:underline font-mono">
-                      view run
+                    <button onClick={() => onOpenRun(detail.last_run_id!)} className="text-xs text-indigo-600 hover:text-indigo-800 hover:underline">
+                      See the run
                     </button>
                   )}
                 </div>
-              ) : <span className="text-xs text-gray-400 italic">no runs yet</span>}
+              ) : <span className="text-xs text-gray-400 italic">Not run yet</span>}
             </div>
             <div>
-              <div className="text-[10px] uppercase tracking-wider text-gray-400 font-medium mb-0.5">Last materialized</div>
+              <div className="text-[10px] uppercase tracking-wider text-gray-400 font-medium mb-0.5"><Plain text="Last built" /></div>
               <span className="text-xs text-gray-700">
-                {detail?.last_materialized_at ? new Date(detail.last_materialized_at * 1000).toLocaleString() : <span className="text-gray-400 italic">never</span>}
+                {detail?.last_materialized_at ? new Date(detail.last_materialized_at * 1000).toLocaleString() : <span className="text-gray-400 italic">Never</span>}
               </span>
             </div>
           </div>
@@ -1014,7 +1076,7 @@ function StatusPill({ state }: { state: 'healthy' | 'degraded' | 'unknown' }) {
     return (
       <span className="inline-flex items-center gap-1 px-2 py-0.5 text-[11px] font-medium rounded-full bg-emerald-50 border border-emerald-200 text-emerald-700">
         <CheckCircle2 className="w-3 h-3" />
-        Healthy
+        Checks passed
       </span>
     );
   }
@@ -1022,20 +1084,22 @@ function StatusPill({ state }: { state: 'healthy' | 'degraded' | 'unknown' }) {
     return (
       <span className="inline-flex items-center gap-1 px-2 py-0.5 text-[11px] font-medium rounded-full bg-rose-50 border border-rose-200 text-rose-700">
         <AlertTriangle className="w-3 h-3" />
-        Degraded
+        Needs a look
       </span>
     );
   }
   return (
     <span className="inline-flex items-center gap-1 px-2 py-0.5 text-[11px] font-medium rounded-full bg-gray-100 border border-gray-200 text-gray-600">
-      Unknown
+      Not checked yet
     </span>
   );
 }
 
-function OverviewTab({ node, isCloud, onNewPrimitiveForAsset, onNavigate }: {
+function OverviewTab({ node, isCloud, lastBuilt, onNewPrimitiveForAsset, onNavigate }: {
   node: GraphNode;
   isCloud: boolean;
+  /** When a run last built it. */
+  lastBuilt: string | null;
   onNewPrimitiveForAsset?: (category: 'schedule' | 'job' | 'sensor' | 'asset_check' | 'freshness_policy', assetKey: string) => void;
   onNavigate?: (nodeId: string) => void;
 }) {
@@ -1097,14 +1161,14 @@ function OverviewTab({ node, isCloud, onNewPrimitiveForAsset, onNavigate }: {
     try {
       if (isTaggedIngestion) {
         await assetsApi.untagAsIngestion(currentProject.id, assetKey);
-        notify.success('Removed from Ingestions.');
+        notify.success('Taken off Ingestions.');
       } else {
         await assetsApi.tagAsIngestion(currentProject.id, assetKey);
-        notify.success('Tagged as an ingestion source -- it now shows on the Ingestions tab.');
+        notify.success('Added to Ingestions.');
       }
       await loadProject(currentProject.id);
     } catch (e: any) {
-      notify.error(`Failed to update tag: ${e?.message ?? e}`);
+      notify.error(`Couldn't change that: ${e?.message ?? e}`);
     } finally {
       setTaggingIngestion(false);
     }
@@ -1117,18 +1181,14 @@ function OverviewTab({ node, isCloud, onNewPrimitiveForAsset, onNavigate }: {
         {/* Status KPIs */}
         <Section title="Status" icon={<span className="inline-block w-4 h-4 rounded-full border-2 border-gray-300" />}>
           <div className="grid grid-cols-2 md:grid-cols-4 gap-4">
-            <Kpi label="Latest materialization" value={
-              // We don't yet fetch per-asset last-materialization; showing the
-              // asset type as a placeholder until we plumb it through.
-              data.is_materializable ? 'Materializable' : (data.is_observable ? 'Observable' : 'External')
-            } />
-            <Kpi label="Latest check results" value={
+            <Kpi label="Last built" value={lastBuilt ? formatRelative(lastBuilt) : isMadeHere(data) ? 'Never' : 'Outside this project'} />
+            <Kpi label="Checks" value={
               checks.length === 0
-                ? '—'
-                : `${passing}/${checks.length}${failing > 0 ? ` · ${failing} failing` : ''}`
+                ? 'None yet'
+                : passing + failing === 0 ? 'Not run yet' : `${passing} of ${checks.length} passed`
             } tone={failing > 0 ? 'error' : passing > 0 ? 'success' : 'neutral'} />
-            <Kpi label="Freshness policy" value={data.is_partitioned ? 'Partitioned' : '—'} />
-            <Kpi label="Checks last ran" value={latestCheckAt ? formatRelative(latestCheckAt) : '—'} />
+            <Kpi label="Last checked" value={latestCheckAt ? formatRelative(latestCheckAt) : '—'} />
+            <Kpi label="Up to date?" value={freshnessStatus ? freshnessWord(freshnessStatus) : freshnessPolicy ? 'Not known yet' : 'No rule set'} />
           </div>
         </Section>
 
@@ -1136,7 +1196,7 @@ function OverviewTab({ node, isCloud, onNewPrimitiveForAsset, onNavigate }: {
         <Section title="Description" icon={<Book className="w-4 h-4 text-gray-500" />}>
           {data.description ? (
             <div>
-              <pre className={`text-xs text-gray-700 bg-gray-50 border border-gray-100 rounded p-3 whitespace-pre-wrap font-mono ${!showFullDescription ? 'max-h-40 overflow-hidden relative' : ''}`}>
+              <pre className={`text-gray-700 whitespace-pre-wrap ${/\bselect\b[\s\S]*\bfrom\b/i.test(data.description) ? 'text-xs bg-gray-50 border border-gray-100 rounded p-3 font-mono' : 'text-sm font-sans'} ${!showFullDescription ? 'max-h-40 overflow-hidden relative' : ''}`}>
                 {data.description}
               </pre>
               {(data.description || '').length > 300 && (
@@ -1149,7 +1209,7 @@ function OverviewTab({ node, isCloud, onNewPrimitiveForAsset, onNavigate }: {
               )}
             </div>
           ) : (
-            <p className="text-sm text-gray-500 italic">No description provided.</p>
+            <p className="text-sm text-gray-500 italic">No description yet. Add one with Edit, under Details.</p>
           )}
         </Section>
 
@@ -1177,12 +1237,12 @@ function OverviewTab({ node, isCloud, onNewPrimitiveForAsset, onNavigate }: {
               clickable ? 'cursor-pointer hover:border-blue-300 hover:bg-blue-50/50' : ''
             }`;
           return (
-            <Section title="Lineage" icon={<GitBranch className="w-4 h-4 text-gray-500" />}>
+            <Section title="Before and after" icon={<GitBranch className="w-4 h-4 text-gray-500" />}>
               <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
                 <div>
                   <div className="flex items-center justify-between mb-2">
                     <div className="text-[10px] uppercase tracking-wider text-gray-500 font-medium">
-                      Upstream ({deps.length})
+                      Made from ({deps.length})
                     </div>
                   </div>
                   {deps.length ? (
@@ -1203,13 +1263,13 @@ function OverviewTab({ node, isCloud, onNewPrimitiveForAsset, onNavigate }: {
                       })}
                     </div>
                   ) : (
-                    <p className="text-xs text-gray-500 italic">No upstream dependencies -- this is a source.</p>
+                    <p className="text-xs text-gray-500 italic">Nothing feeds this. It's where the data starts.</p>
                   )}
                 </div>
                 <div>
                   <div className="flex items-center justify-between mb-2">
                     <div className="text-[10px] uppercase tracking-wider text-gray-500 font-medium">
-                      Downstream ({consumers.length})
+                      Used by ({consumers.length})
                     </div>
                   </div>
                   {consumers.length ? (
@@ -1229,7 +1289,7 @@ function OverviewTab({ node, isCloud, onNewPrimitiveForAsset, onNavigate }: {
                       })}
                     </div>
                   ) : (
-                    <p className="text-xs text-gray-500 italic">Nothing downstream -- this is a leaf.</p>
+                    <p className="text-xs text-gray-500 italic">Nothing else uses this yet.</p>
                   )}
                 </div>
               </div>
@@ -1248,7 +1308,7 @@ function OverviewTab({ node, isCloud, onNewPrimitiveForAsset, onNavigate }: {
                 <input
                   value={columnSearch}
                   onChange={(e) => setColumnSearch(e.target.value)}
-                  placeholder="Filter columns..."
+                  placeholder="Find a column…"
                   className="pl-6 pr-2 py-1 text-xs border border-gray-200 rounded w-48 focus:outline-none focus:ring-1 focus:ring-blue-500"
                 />
               </div>
@@ -1257,14 +1317,14 @@ function OverviewTab({ node, isCloud, onNewPrimitiveForAsset, onNavigate }: {
         >
           {columnNames.length === 0 ? (
             <p className="text-sm text-gray-500 italic">
-              No column schema attached to this asset yet.
-              {!isCloud && ' Run `dbt docs generate` to populate schema for dbt-backed assets.'}
+              Its columns aren't known here yet.
+              {!isCloud && isDbtComponentType(data.component_type) && ' For a dbt model, running "dbt docs generate" fills them in.'}
             </p>
           ) : (
             <table className="w-full text-sm">
               <thead className="bg-gray-50">
                 <tr>
-                  <th className="text-left px-3 py-2 text-[10px] font-medium text-gray-600">Column name</th>
+                  <th className="text-left px-3 py-2 text-[10px] font-medium text-gray-600">Column</th>
                   <th className="text-left px-3 py-2 text-[10px] font-medium text-gray-600">Type</th>
                   <th className="text-left px-3 py-2 text-[10px] font-medium text-gray-600">Description</th>
                 </tr>
@@ -1291,7 +1351,7 @@ function OverviewTab({ node, isCloud, onNewPrimitiveForAsset, onNavigate }: {
                   );
                 })}
                 {filteredColumnNames.length === 0 && (
-                  <tr><td colSpan={3} className="px-3 py-4 text-center text-xs text-gray-500 italic">No columns match filter.</td></tr>
+                  <tr><td colSpan={3} className="px-3 py-4 text-center text-xs text-gray-500 italic">No column has that in its name.</td></tr>
                 )}
               </tbody>
             </table>
@@ -1307,18 +1367,18 @@ function OverviewTab({ node, isCloud, onNewPrimitiveForAsset, onNavigate }: {
               <button
                 onClick={() => setCoverageOpen(true)}
                 className="inline-flex items-center gap-1 px-2 py-1 text-[11px] font-medium text-blue-700 bg-blue-50 border border-blue-200 rounded hover:bg-blue-100"
-                title="Analyze this asset and propose a monitoring baseline (freshness / row count / uniqueness / null checks)."
+                title="See which checks would suit this, like enough rows or no blanks, and pick the ones to add"
               >
                 <Zap className="w-3 h-3" />
-                Auto coverage
+                Suggest checks
               </button>
             ) : null
           }
         >
           {checks.length === 0 ? (
             <p className="text-sm text-gray-500 italic">
-              No checks on this asset yet.
-              {!isCloud && ' Click "Auto coverage" to get a suggested baseline.'}
+              Nothing checks this yet.
+              {!isCloud && ' "Suggest checks" shows some that would suit it.'}
             </p>
           ) : (
             <ul className="divide-y divide-gray-100">
@@ -1332,13 +1392,13 @@ function OverviewTab({ node, isCloud, onNewPrimitiveForAsset, onNavigate }: {
                       : bad ? <AlertTriangle className="w-4 h-4 text-rose-500 mt-0.5" />
                       : <span className="w-4 h-4 mt-0.5 inline-block rounded-full border border-gray-300" />}
                     <div className="flex-1 min-w-0">
-                      <div className="text-sm font-medium text-gray-900 truncate">{c.name || 'check'}</div>
+                      <div className="text-sm font-medium text-gray-900 truncate">{c.name ? readable(c.name) : 'Check'}</div>
                       {c.description && (
                         <div className="text-xs text-gray-500 mt-0.5">{c.description}</div>
                       )}
                     </div>
-                    <div className="text-[10px] text-gray-500 tabular-nums flex-shrink-0">
-                      {c.last_status ? c.last_status.toLowerCase() : 'never run'}
+                    <div className="text-xs text-gray-500 flex-shrink-0">
+                      {checkWord(c.last_status)}
                     </div>
                   </li>
                 );
@@ -1367,44 +1427,44 @@ function OverviewTab({ node, isCloud, onNewPrimitiveForAsset, onNavigate }: {
           onNewPrimitiveForAsset={onNewPrimitiveForAsset}
         />
 
-        <Section title="Freshness policy" icon={<Timer className="w-4 h-4 text-gray-500" />} compact>
+        <Section title="How fresh it should be" icon={<Timer className="w-4 h-4 text-gray-500" />} compact>
           {!freshnessPolicy ? (
-            <p className="text-xs text-gray-500 italic">No freshness policy set on this asset.</p>
+            <p className="text-xs text-gray-500 italic">No rule set. With one, you can be told when this is late.</p>
           ) : (
             <dl className="space-y-2 text-xs">
               {freshnessStatus && (
                 <div className="flex items-center justify-between">
-                  <dt className="text-gray-500">Status</dt>
+                  <dt className="text-gray-500">Right now</dt>
                   <dd className={`font-medium ${
                     freshnessStatus === 'HEALTHY' ? 'text-emerald-600'
                       : freshnessStatus === 'DEGRADED' ? 'text-rose-600'
                       : freshnessStatus === 'WARNING' ? 'text-amber-600'
                       : 'text-gray-600'
                   }`}>
-                    {freshnessStatus}
+                    {freshnessWord(freshnessStatus)}
                   </dd>
                 </div>
               )}
               <div className="flex items-center justify-between">
-                <dt className="text-gray-500">Type</dt>
-                <dd className="text-gray-800">{freshnessPolicy.type === 'time_window' ? 'Time window' : 'Cron deadline'}</dd>
+                <dt className="text-gray-500">Rule</dt>
+                <dd className="text-gray-800">{freshnessPolicy.type === 'time_window' ? 'Updated every so often' : 'Updated by a set time'}</dd>
               </div>
               {freshnessPolicy.fail_window_seconds != null && (
                 <div className="flex items-center justify-between">
-                  <dt className="text-gray-500">Fails after</dt>
-                  <dd className="text-gray-800">{formatFreshnessDuration(freshnessPolicy.fail_window_seconds)} stale</dd>
+                  <dt className="text-gray-500">Late after</dt>
+                  <dd className="text-gray-800">{formatFreshnessDuration(freshnessPolicy.fail_window_seconds)}</dd>
                 </div>
               )}
               {freshnessPolicy.warn_window_seconds != null && (
                 <div className="flex items-center justify-between">
                   <dt className="text-gray-500">Warns after</dt>
-                  <dd className="text-gray-800">{formatFreshnessDuration(freshnessPolicy.warn_window_seconds)} stale</dd>
+                  <dd className="text-gray-800">{formatFreshnessDuration(freshnessPolicy.warn_window_seconds)}</dd>
                 </div>
               )}
               {freshnessPolicy.deadline_cron && (
                 <div className="flex items-center justify-between">
-                  <dt className="text-gray-500">Deadline cron</dt>
-                  <dd className="text-gray-800 font-mono">{freshnessPolicy.deadline_cron}</dd>
+                  <dt className="text-gray-500">Due</dt>
+                  <dd className="text-gray-800">{cronToWords(freshnessPolicy.deadline_cron) ?? freshnessPolicy.deadline_cron}</dd>
                 </div>
               )}
               {freshnessPolicy.timezone && (
@@ -1415,7 +1475,7 @@ function OverviewTab({ node, isCloud, onNewPrimitiveForAsset, onNavigate }: {
               )}
               {freshnessLastMaterialized != null && (
                 <div className="flex items-center justify-between">
-                  <dt className="text-gray-500">Last materialized</dt>
+                  <dt className="text-gray-500">Last built</dt>
                   <dd className="text-gray-800">{new Date(Number(freshnessLastMaterialized) * 1000).toLocaleString()}</dd>
                 </div>
               )}
@@ -1428,11 +1488,11 @@ function OverviewTab({ node, isCloud, onNewPrimitiveForAsset, onNavigate }: {
             has no way to notice e.g. a plain Python asset that calls a
             REST API and writes to Snowflake. This override always
             surfaces the asset on the Ingestions tab regardless. */}
-        <Section title="Ingestion source" icon={<Download className="w-4 h-4 text-gray-500" />} compact>
+        <Section title="Brings data in" icon={<Download className="w-4 h-4 text-gray-500" />} compact>
           <p className="text-xs text-gray-500 mb-2">
             {isTaggedIngestion
-              ? 'Manually tagged -- shows up on the Ingestions tab even if the automatic detection misses it.'
-              : "Not detected as an ingestion source. If this asset pulls data in from an external system, tag it so it shows up on the Ingestions tab."}
+              ? 'You added this to the Ingestions page.'
+              : "If this brings data in from somewhere else, you can list it on the Ingestions page."}
           </p>
           <button
             onClick={handleToggleIngestionTag}
@@ -1444,7 +1504,7 @@ function OverviewTab({ node, isCloud, onNewPrimitiveForAsset, onNavigate }: {
             }`}
           >
             {taggingIngestion ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <TagIcon className="w-3.5 h-3.5" />}
-            {isTaggedIngestion ? 'Remove from Ingestions' : 'Mark as ingestion source'}
+            {isTaggedIngestion ? 'Take it off Ingestions' : 'Add it to Ingestions'}
           </button>
         </Section>
 
@@ -1714,10 +1774,10 @@ function DefinitionSection({ node, isCloud }: { node: GraphNode; isCloud: boolea
       }
 
       await loadProject(currentProject.id);
-      notify.success('Asset metadata saved.');
+      notify.success('Saved.');
       setEditing(false);
     } catch (e: any) {
-      notify.error(e?.response?.data?.detail || e?.message || 'Failed to save metadata.');
+      notify.error(e?.response?.data?.detail || e?.message || "Couldn't save that.");
     } finally {
       setSaving(false);
     }
@@ -1728,7 +1788,7 @@ function DefinitionSection({ node, isCloud }: { node: GraphNode; isCloud: boolea
       <div className="flex items-center justify-between gap-2 border-b border-gray-100 px-3 py-2">
         <div className="flex items-center gap-2">
           <span className="inline-block w-4 h-4 rounded-full bg-blue-100 border-2 border-blue-300" />
-          <h3 className="text-xs font-semibold text-gray-900">Definition</h3>
+          <h3 className="text-xs font-semibold text-gray-900">Details</h3>
         </div>
         {!editing && (
           <button
@@ -1736,8 +1796,8 @@ function DefinitionSection({ node, isCloud }: { node: GraphNode; isCloud: boolea
             disabled={!editable}
             className="inline-flex items-center gap-1 px-2 py-0.5 text-[10px] font-medium text-blue-700 hover:bg-blue-50 rounded disabled:opacity-40 disabled:cursor-not-allowed"
             title={
-              isCloud ? 'Not available on Dagster+ (read-only)'
-                : 'Edit description, group, tags, kinds, owners'
+              isCloud ? 'This view only reads from Dagster+'
+                : 'Edit the description, group, owners and tags'
             }
           >
             <Pencil className="w-3 h-3" />
@@ -1770,7 +1830,7 @@ function DefinitionSection({ node, isCloud }: { node: GraphNode; isCloud: boolea
             <DefRow label="Group" value={
               (data.group_name as string) ? <Pill tone="blue" icon={Database}>{data.group_name as string}</Pill> : '—'
             } />
-            <DefRow label="Kinds" value={kinds.length ? <PillList items={kinds} tone="indigo" mono /> : '—'} />
+            <DefRow label="Made with" value={kinds.length ? <PillList items={kinds} tone="indigo" mono /> : '—'} />
             {isCloud && (
               <DefRow label="Deployment" value={
                 <Pill tone="gray" mono>{(currentProjectHintFrom(currentProject) as string) || 'Dagster+'}</Pill>
@@ -1778,19 +1838,18 @@ function DefinitionSection({ node, isCloud }: { node: GraphNode; isCloud: boolea
             )}
             <DefRow label="Owners" value={owners.length ? <PillList items={owners} tone="purple" icon={UsersIcon} /> : '—'} />
             <DefRow label="Tags" value={tags.length ? <PillList items={tags} tone="gray" icon={TagIcon} mono /> : '—'} />
-            <DefRow label="Type" value={
-              data.is_connection ? <Pill tone="amber">connection</Pill>
-                : data.is_external ? <Pill tone="gray">external</Pill>
-                : data.is_observable ? <Pill tone="blue">observable</Pill>
-                : data.is_materializable ? <Pill tone="emerald">materializable</Pill>
-                : '—'
+            <DefRow label="Where" value={
+              data.is_connection ? <Pill tone="amber">A connection</Pill>
+                : !isMadeHere(data) ? <Pill tone="gray">Filled outside this project</Pill>
+                : data.is_observable ? <Pill tone="blue">Watched here</Pill>
+                : <Pill tone="emerald">Made in this project</Pill>
             } />
             {isCloud && data.connection_source && (
               <DefRow label="Source" value={<Pill tone="amber">{data.connection_source as string}</Pill>} />
             )}
             {sourceComponentId && !isCloud && (
-              <DefRow label="Source code" value={
-                <span className="text-[11px] font-mono text-gray-600 truncate">{sourceComponentId}</span>
+              <DefRow label="Step" value={
+                <span className="text-xs text-gray-600 truncate">{sourceComponentId}</span>
               } />
             )}
           </>
@@ -1799,7 +1858,7 @@ function DefinitionSection({ node, isCloud }: { node: GraphNode; isCloud: boolea
             <EditField
               label="Description"
               hint={isDbtComponentType(sourceComponent?.component_type)
-                ? 'For dbt models, Dagster auto-embeds the model SQL as the description. Setting a value here overrides that.'
+                ? 'A dbt model shows its SQL here until you write a description.'
                 : undefined}
             >
               <textarea
@@ -1807,7 +1866,7 @@ function DefinitionSection({ node, isCloud }: { node: GraphNode; isCloud: boolea
                 onChange={(e) => setDraft({ ...draft, description: e.target.value })}
                 rows={3}
                 className="w-full text-sm border border-gray-300 rounded px-2 py-1 focus:outline-none focus:ring-1 focus:ring-blue-500"
-                placeholder="Describe this asset..."
+                placeholder="What is this, in a sentence?"
               />
             </EditField>
             <EditField label="Group">
@@ -1818,16 +1877,16 @@ function DefinitionSection({ node, isCloud }: { node: GraphNode; isCloud: boolea
                 placeholder="e.g. analytics, marts"
               />
             </EditField>
-            <EditField label="Kinds" hint="Rendered as kind badges (dbt, python, snowflake, etc.)">
+            <EditField label="Made with" hint="Shown as small labels, like snowflake or excel.">
               <ChipEditor
                 items={draft.kinds}
                 setItems={(items) => setDraft({ ...draft, kinds: items })}
-                placeholder="Add a kind (e.g. dbt) and press Enter"
+                placeholder="Type one and press Enter"
                 tone="indigo"
                 mono
               />
             </EditField>
-            <EditField label="Tags" hint="Free-form tags. Use `key=value` or just `key`.">
+            <EditField label="Tags" hint="Any words you like, or pairs like team=sales.">
               <ChipEditor
                 items={draft.tags}
                 setItems={(items) => setDraft({ ...draft, tags: items })}
@@ -1846,10 +1905,6 @@ function DefinitionSection({ node, isCloud }: { node: GraphNode; isCloud: boolea
                 icon={UsersIcon}
               />
             </EditField>
-            <div className="text-[10px] text-gray-500 pt-1 border-t border-gray-100">
-              Saves as a post-processing override for
-              <span className="font-mono ml-1">{assetKey}</span>, independent of the producing component.
-            </div>
           </>
         )}
       </div>
@@ -1896,7 +1951,7 @@ export function AutomationSection({ node, isCloud, jobs, schedules, sensors, onN
         sensors: (r.primitives as any).sensors || [],
       });
     } catch (e: any) {
-      notify.error(e?.message || 'Failed to load primitives.');
+      notify.error(e?.message || "Couldn't load the schedules and pipelines.");
       setAttaching(null);
     }
   };
@@ -1914,7 +1969,7 @@ export function AutomationSection({ node, isCloud, jobs, schedules, sensors, onN
       );
       const dataResp = await res.json();
       if (!res.ok) {
-        notify.error(dataResp.detail || `Failed to attach to ${category}`);
+        notify.error(dataResp.detail || `Couldn't add it to that ${category === 'job' ? 'pipeline' : 'schedule'}`);
         return;
       }
       if (dataResp.updated) {
@@ -1938,14 +1993,14 @@ export function AutomationSection({ node, isCloud, jobs, schedules, sensors, onN
           setAttaching(null);
           return;
         }
-        notify.success(`Added "${assetKey}" to ${category} "${primitiveName}".`);
+        notify.success(`Added ${assetKey} to ${scheduleName(primitiveName)}.`);
       } else {
         notify.info(dataResp.message || `Already in ${category}.`);
       }
       await loadProject(currentProject.id);
       setAttaching(null);
     } catch (e: any) {
-      notify.error(e?.message || 'Attach failed.');
+      notify.error(e?.message || "Couldn't add it.");
     }
   };
 
@@ -1962,7 +2017,7 @@ export function AutomationSection({ node, isCloud, jobs, schedules, sensors, onN
       <div className="flex items-center justify-between gap-2 border-b border-gray-100 px-3 py-2">
         <div className="flex items-center gap-2">
           <Zap className="w-4 h-4 text-gray-500" />
-          <h3 className="text-xs font-semibold text-gray-900">Automation</h3>
+          <h3 className="text-xs font-semibold text-gray-900">When it runs</h3>
         </div>
         {canWrite && (
           <AutomationAddMenu
@@ -1973,43 +2028,43 @@ export function AutomationSection({ node, isCloud, jobs, schedules, sensors, onN
       </div>
       <div className="p-3 space-y-3">
         <AutomationList
-          label={`Jobs (${jobs.length})`}
-          empty="Not in any job."
+          label={`Pipelines (${jobs.length})`}
+          empty="Not part of a pipeline."
           onAttach={canWrite ? () => openAttachMenu('job') : undefined}
           onNew={canWrite ? () => onNewPrimitiveForAsset?.('job', assetKey) : undefined}
           onEditItem={onEditItem}
           items={jobs.map((j: any) => ({
             key: j.name || String(j),
-            primary: typeof j === 'string' ? j : (j.name || 'unnamed'),
+            primary: readable(typeof j === 'string' ? j : (j.name || 'Pipeline')),
             meta: null,
             component: j?.component,
           }))}
         />
         <AutomationList
           label={`Schedules (${schedules.length})`}
-          empty="No schedules target this asset."
+          empty="No schedule runs this."
           onAttach={canWrite ? () => openAttachMenu('schedule') : undefined}
           onNew={canWrite ? () => onNewPrimitiveForAsset?.('schedule', assetKey) : undefined}
           onEditItem={onEditItem}
           items={schedules.map((s: any) => ({
             key: s.name || String(s),
-            primary: s.name || 'unnamed',
-            meta: s.cron ? <span className="font-mono text-[10px] text-gray-500">{s.cron}</span> : null,
+            primary: s.name ? scheduleName(s.name) : 'Schedule',
+            meta: s.cron ? <span className="text-[11px] text-gray-500">{cronToWords(s.cron) ?? s.cron}</span> : null,
             component: s?.component,
           }))}
         />
         <AutomationList
-          label={`Sensors (${sensors.length})`}
-          empty="No sensors target this asset."
+          label={`Triggers (${sensors.length})`}
+          empty="No trigger starts this."
           // Sensors don't have an attach-existing endpoint (a sensor's
           // asset targeting is defined in code, not YAML). "New" only.
           onNew={canWrite ? () => onNewPrimitiveForAsset?.('sensor', assetKey) : undefined}
           onEditItem={onEditItem}
           items={sensors.map((s: any) => ({
             key: s.name || String(s),
-            primary: s.name || 'unnamed',
+            primary: s.name ? readable(s.name) : 'Trigger',
             component: s?.component,
-            meta: s.sensor_type ? <span className="text-[10px] text-gray-500">{s.sensor_type}</span> : null,
+            meta: null,
           }))}
         />
       </div>
@@ -2025,9 +2080,9 @@ export function AutomationSection({ node, isCloud, jobs, schedules, sensors, onN
           <div className="border-t-2 border-blue-300 bg-blue-50/50 p-3 rounded-b-lg">
             <div className="flex items-center justify-between mb-2">
               <div className="text-[11px] font-semibold text-blue-900">
-                Attach to existing {attaching.category}
+                Add it to {attaching.category === 'job' ? 'a pipeline' : 'a schedule'}
                 <span className="ml-1.5 text-[10px] font-normal text-blue-700">
-                  ({count} available)
+                  ({count})
                 </span>
               </div>
               <button
@@ -2039,11 +2094,10 @@ export function AutomationSection({ node, isCloud, jobs, schedules, sensors, onN
             </div>
             {count === 0 ? (
               <p className="text-xs text-gray-600 italic">
-                No {attaching.category}s exist in this project yet. Create one via <span className="font-medium">+ New</span> on the {attaching.category === 'schedule' ? 'Schedules' : 'Jobs'} row above.
+                There are no {attaching.category === 'schedule' ? 'schedules' : 'pipelines'} yet. Make one with <span className="font-medium">+ New</span> above.
               </p>
             ) : (
               <>
-                <div className="text-[10px] text-blue-800/80 mb-1.5">Pick one to add this asset to:</div>
                 <div className="space-y-1 max-h-52 overflow-y-auto">
                   {items.map((p: any) => (
                     <button
@@ -2051,8 +2105,8 @@ export function AutomationSection({ node, isCloud, jobs, schedules, sensors, onN
                       onClick={() => attach(attaching.category, p.name)}
                       className="w-full flex items-center justify-between gap-2 text-left px-2 py-1.5 text-xs bg-white border border-blue-200 rounded hover:bg-white hover:border-blue-500 hover:shadow-sm transition"
                     >
-                      <span className="font-mono text-gray-800 truncate">{p.name}</span>
-                      {p.cron && <span className="font-mono text-[10px] text-gray-500 flex-shrink-0">{p.cron}</span>}
+                      <span className="text-gray-800 truncate">{scheduleName(p.name)}</span>
+                      {p.cron && <span className="text-[11px] text-gray-500 flex-shrink-0">{cronToWords(p.cron) ?? p.cron}</span>}
                     </button>
                   ))}
                 </div>
@@ -2088,16 +2142,16 @@ function AutomationList({ label, empty, items, onAttach, onNew, onEditItem }: {
               <button
                 onClick={onAttach}
                 className="text-[10px] text-blue-700 hover:text-blue-900 font-medium"
-                title="Add this asset to an existing one"
+                title="Add this to one you already have"
               >
-                Attach
+                Add to…
               </button>
             )}
             {onNew && (
               <button
                 onClick={onNew}
                 className="text-[10px] text-blue-700 hover:text-blue-900 font-medium"
-                title="Create a new one targeting this asset"
+                title="Make a new one that runs this"
               >
                 + New
               </button>
@@ -2118,7 +2172,7 @@ function AutomationList({ label, empty, items, onAttach, onNew, onEditItem }: {
                 className={`flex items-center gap-2 text-[11px] group ${canEdit ? 'cursor-pointer hover:bg-gray-50 -mx-1 px-1 rounded' : ''}`}
                 title={canEdit ? `Edit ${it.primary}` : undefined}
               >
-                <span className="font-mono text-gray-700">{it.primary}</span>
+                <span className="text-xs text-gray-700">{it.primary}</span>
                 {it.meta}
                 {canEdit && (
                   <Pencil className="w-2.5 h-2.5 text-gray-300 group-hover:text-gray-500 ml-auto flex-shrink-0" />
@@ -2143,30 +2197,30 @@ function AutomationAddMenu({ onNew, onAttach }: {
         onClick={() => setOpen(!open)}
         className="inline-flex items-center gap-1 px-2 py-0.5 text-[10px] font-medium text-blue-700 hover:bg-blue-50 rounded"
       >
-        <span className="text-sm leading-none">+</span> Add automation
+        <span className="text-sm leading-none">+</span> Add
       </button>
       {open && (
         <>
           <div className="fixed inset-0 z-10" onClick={() => setOpen(false)} />
           <div className="absolute right-0 top-full mt-1 w-52 bg-white border border-gray-200 rounded shadow-lg z-20 text-xs">
-            <div className="px-3 py-1.5 text-[9px] uppercase tracking-wider text-gray-500 font-medium border-b border-gray-100">Create new</div>
+            <div className="px-3 py-1.5 text-[9px] uppercase tracking-wider text-gray-500 font-medium border-b border-gray-100">Make a new one</div>
             {(['schedule', 'sensor', 'job', 'asset_check', 'freshness_policy'] as const).map((c) => (
               <button
                 key={c}
                 onClick={() => { onNew(c); setOpen(false); }}
-                className="w-full text-left px-3 py-1.5 hover:bg-gray-50 capitalize"
+                className="w-full text-left px-3 py-1.5 hover:bg-gray-50"
               >
-                New {c.replace('_', ' ')}
+                {{ schedule: 'Schedule', sensor: 'Trigger', job: 'Pipeline', asset_check: 'Check', freshness_policy: 'How fresh it should be' }[c]}
               </button>
             ))}
-            <div className="px-3 py-1.5 text-[9px] uppercase tracking-wider text-gray-500 font-medium border-t border-b border-gray-100">Attach existing</div>
+            <div className="px-3 py-1.5 text-[9px] uppercase tracking-wider text-gray-500 font-medium border-t border-b border-gray-100">Use one you have</div>
             {(['schedule', 'job'] as const).map((c) => (
               <button
                 key={c}
                 onClick={() => { onAttach(c); setOpen(false); }}
-                className="w-full text-left px-3 py-1.5 hover:bg-gray-50 capitalize"
+                className="w-full text-left px-3 py-1.5 hover:bg-gray-50"
               >
-                Attach to {c}...
+                Add it to a {c === 'job' ? 'pipeline' : 'schedule'}…
               </button>
             ))}
           </div>
@@ -2258,15 +2312,15 @@ export function AutoCoverageModal({ assetKey, onClose }: { assetKey: string; onC
       }
 
       if (r.applied > 0) {
-        notify.success(`Applied ${r.applied} check${r.applied === 1 ? '' : 's'} to ${assetKey}.`);
+        notify.success(`Added ${r.applied} check${r.applied === 1 ? '' : 's'} to ${assetKey}.`);
       }
       if (r.failed && r.failed.length > 0) {
-        notify.error(`${r.failed.length} check${r.failed.length === 1 ? '' : 's'} failed to apply: ${r.failed.map((f: any) => f.name).join(', ')}`);
+        notify.error(`${r.failed.length} check${r.failed.length === 1 ? '' : 's'} couldn't be added: ${r.failed.map((f: any) => f.name).join(', ')}`);
       }
       await loadProject(currentProject.id);
       onClose();
     } catch (e: any) {
-      notify.error(e?.response?.data?.detail || e?.message || 'Apply failed.');
+      notify.error(e?.response?.data?.detail || e?.message || "Couldn't add them.");
     } finally {
       setApplying(false);
     }
@@ -2277,10 +2331,10 @@ export function AutoCoverageModal({ assetKey, onClose }: { assetKey: string; onC
     (groups[s.check_kind] ||= []).push(s);
   }
   const KIND_LABEL: Record<string, string> = {
-    freshness: 'Freshness',
-    row_count: 'Row-count anomaly',
-    uniqueness: 'Uniqueness (id columns)',
-    null_ratio: 'Null-ratio (per column)',
+    freshness: 'Kept up to date',
+    row_count: 'The usual number of rows',
+    uniqueness: 'No repeats',
+    null_ratio: 'No blanks',
   };
   const KIND_ORDER = ['freshness', 'row_count', 'uniqueness', 'null_ratio'];
 
@@ -2294,10 +2348,10 @@ export function AutoCoverageModal({ assetKey, onClose }: { assetKey: string; onC
           <div>
             <h2 className="text-base font-semibold text-gray-900 flex items-center gap-2">
               <Zap className="w-4 h-4 text-blue-600" />
-              Auto coverage
+              Suggested checks
             </h2>
             <p className="text-xs text-gray-500 mt-0.5">
-              Suggested monitoring baseline for <span className="font-mono">{assetKey}</span>
+              Checks that would suit <span className="font-mono">{assetKey}</span>
             </p>
           </div>
           <button onClick={onClose} className="p-1 text-gray-400 hover:text-gray-700 hover:bg-gray-100 rounded">
@@ -2309,7 +2363,7 @@ export function AutoCoverageModal({ assetKey, onClose }: { assetKey: string; onC
           {loading && (
             <div className="text-center py-8 text-gray-500">
               <Loader2 className="w-6 h-6 animate-spin mx-auto mb-2" />
-              <p className="text-sm">Analyzing this asset…</p>
+              <p className="text-sm">Looking at its columns…</p>
             </div>
           )}
           {error && (
@@ -2319,7 +2373,7 @@ export function AutoCoverageModal({ assetKey, onClose }: { assetKey: string; onC
           )}
           {!loading && !error && suggestions.length === 0 && (
             <div className="text-center py-8 text-gray-500">
-              <p className="text-sm">No suggestions -- this asset already looks well-covered!</p>
+              <p className="text-sm">Nothing to add. It's already well checked.</p>
             </div>
           )}
           {!loading && !error && suggestions.length > 0 && (
@@ -2365,13 +2419,6 @@ export function AutoCoverageModal({ assetKey, onClose }: { assetKey: string; onC
                             )}
                           </div>
                           <div className="text-[11px] text-gray-500 mt-0.5">{s.rationale}</div>
-                          <div className="text-[10px] font-mono text-gray-400 mt-1">
-                            {s.name}
-                            {s.target_column && ` · column: ${s.target_column}`}
-                            {s.max_age_seconds && ` · max_age: ${Math.round(s.max_age_seconds / 3600)}h`}
-                            {s.max_null_ratio !== null && s.max_null_ratio !== undefined && ` · max_null_ratio: ${s.max_null_ratio}`}
-                            {s.row_count_z_score && ` · z_score: ${s.row_count_z_score}`}
-                          </div>
                         </div>
                       </label>
                     ))}
@@ -2383,9 +2430,7 @@ export function AutoCoverageModal({ assetKey, onClose }: { assetKey: string; onC
         </div>
 
         <div className="px-5 py-3 border-t border-gray-200 flex items-center justify-between">
-          <p className="text-[11px] text-gray-500">
-            Each selected suggestion becomes an EnhancedAssetCheck under <span className="font-mono">defs/monitors/</span>.
-          </p>
+          <p className="text-[11px] text-gray-500">You can change or delete them later on the Monitors page.</p>
           <div className="flex items-center gap-2">
             <button onClick={onClose} className="px-3 py-1.5 text-sm text-gray-700 hover:bg-gray-100 rounded">Cancel</button>
             <button
@@ -2394,7 +2439,7 @@ export function AutoCoverageModal({ assetKey, onClose }: { assetKey: string; onC
               className="inline-flex items-center gap-1.5 px-4 py-1.5 text-sm font-medium text-white bg-blue-600 hover:bg-blue-700 rounded disabled:opacity-50 disabled:cursor-not-allowed whitespace-nowrap"
             >
               {applying ? <Loader2 className="w-4 h-4 animate-spin" /> : <Check className="w-4 h-4" />}
-              {applying ? 'Applying…' : (selected.size === 1 ? 'Apply check' : `Apply ${selected.size} checks`)}
+              {applying ? 'Adding…' : (selected.size === 1 ? 'Add 1 check' : `Add ${selected.size} checks`)}
             </button>
           </div>
         </div>
@@ -2573,6 +2618,8 @@ function formatRelative(iso: string): string {
     return iso;
   }
 }
+
+const freshnessWord = (status: string): string => ({ HEALTHY: 'On time', WARNING: 'Getting late', DEGRADED: 'Late' }[status] ?? 'Not known yet');
 
 function formatFreshnessDuration(seconds: number): string {
   const days = Math.floor(seconds / 86400);

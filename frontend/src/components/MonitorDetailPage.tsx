@@ -5,7 +5,9 @@ import {
   Trash2, FileText, Zap, Radar, Layers, Send, MinusCircle, X,
 } from 'lucide-react';
 import { projectsApi, metricsApi } from '@/services/api';
-import { classifyStatus, statusTextClass } from '@/lib/status';
+import { checkWord, classifyStatus, outOfRange, resultOf, statusTextClass } from '@/lib/status';
+import { readable } from '@/lib/agentFlow';
+import { cronToWords } from '@/lib/planSummary';
 import { BackButton } from './BackButton';
 
 type Monitor = Awaited<ReturnType<typeof projectsApi.listMonitors>>['monitors'][number];
@@ -43,6 +45,12 @@ const bucket = (m: Monitor | { last_status: string | null }): Status => {
   return 'never_run';
 };
 
+/** "amount_not_negative" -> "Amount not negative". dbt's own test names stay as they are in dbt. */
+const nameOf = (m: Monitor) => (m.kind === 'dbt_test' ? m.label : readable(m.label));
+/** What a number is, in words: "dagster/row_count" -> "Row count". */
+const metricName = (label: string) => readable((label.split('/').pop() ?? label).replace(/\./g, ' '));
+const seriousness = (severity: string | null | undefined) => (/^warn/i.test(severity ?? '') ? 'Only warns' : 'Counts as a problem');
+
 /**
  * Full-page monitor detail — inspired by Sifflet's monitor page.
  * Sections:
@@ -65,11 +73,12 @@ export function MonitorDetailPage({ monitor, projectId, isDagsterPlus = false, o
   const [selectedMetricLabel, setSelectedMetricLabel] = useState<string | null>(null);
   const [alertModalOpen, setAlertModalOpen] = useState(false);
 
+  const name = nameOf(monitor);
   const handleDelete = async () => {
     if (!window.confirm(
       monitor.kind === 'asset_check'
-        ? 'Native asset checks live in Python code — this button cannot remove them. Open the source file and delete manually.'
-        : `Remove monitor "${monitor.label}"? This edits the yaml on disk.`
+        ? "This check is written in the project's Python code, so it can't be removed here. Open its file and delete it there."
+        : `Delete the monitor "${name}"? The table it watches stays as it is.`
     )) return;
     if (monitor.kind === 'asset_check') return;
     setDeleting(true);
@@ -109,7 +118,7 @@ export function MonitorDetailPage({ monitor, projectId, isDagsterPlus = false, o
       <div className="flex-shrink-0 bg-white border-b border-gray-200 px-8 py-2 flex items-center gap-2">
         <BackButton to="Monitors" onClick={onBack} />
         <ChevronRight className="w-3 h-3 text-gray-300" />
-        <span className="text-xs text-gray-900 font-mono truncate max-w-[440px]" title={monitor.label}>{monitor.label}</span>
+        <span className="text-xs text-gray-900 truncate max-w-[440px]" title={monitor.label}>{name}</span>
       </div>
 
       {/* Header */}
@@ -123,8 +132,9 @@ export function MonitorDetailPage({ monitor, projectId, isDagsterPlus = false, o
               {monitor.check_kind ?? Kind.label}
             </div>
             <div className="text-2xl font-semibold text-gray-900 mt-0.5 truncate" title={monitor.label}>
-              {monitor.label}
+              {name}
             </div>
+            {monitor.description && <p className="mt-1 text-sm text-gray-600">{monitor.description}</p>}
             <div className="flex items-center gap-3 mt-2 flex-wrap">
               <BigStatusPill status={b} monitor={monitor} />
               {monitor.target_asset_keys.map((t) => (
@@ -137,10 +147,10 @@ export function MonitorDetailPage({ monitor, projectId, isDagsterPlus = false, o
                 </button>
               ))}
               {monitor.source_project && (
-                <span className="text-xs text-gray-500">· {monitor.source_project}</span>
+                <span className="text-xs text-gray-500">· {monitor.kind === 'dbt_test' ? monitor.source_project : readable(monitor.source_project)}</span>
               )}
               {monitor.severity && (
-                <span className="text-xs text-gray-500">· {monitor.severity} severity</span>
+                <span className="text-xs text-gray-500">· {seriousness(monitor.severity)}</span>
               )}
               {monitor.tags.map((tg) => (
                 <span key={tg} className="px-1.5 py-0.5 text-[10px] rounded bg-gray-100 text-gray-700 font-mono">#{tg}</span>
@@ -157,11 +167,11 @@ export function MonitorDetailPage({ monitor, projectId, isDagsterPlus = false, o
             <button
               key={t}
               onClick={() => setTab(t)}
-              className={`px-4 py-3 text-sm font-medium border-b-2 -mb-px capitalize ${
+              className={`px-4 py-3 text-sm font-medium border-b-2 -mb-px ${
                 tab === t ? 'text-blue-600 border-blue-600' : 'text-gray-600 border-transparent hover:text-gray-900'
               }`}
             >
-              {t}
+              {t === 'overview' ? 'Overview' : t === 'runs' ? 'Results' : 'Settings'}
             </button>
           ))}
         </div>
@@ -179,15 +189,9 @@ export function MonitorDetailPage({ monitor, projectId, isDagsterPlus = false, o
             <div className="px-4 pb-4 pt-1 border-t border-gray-100">
               <div className="grid grid-cols-4 gap-4 text-xs">
                 <Fact label="Kind" value={Kind.label} />
-                <Fact label="Check" value={monitor.check_kind ?? '—'} mono />
-                <Fact label="Severity" value={monitor.severity} />
-                <Fact label="Source project" value={monitor.source_project ?? '—'} mono />
-                {monitor.description && (
-                  <div className="col-span-4">
-                    <span className="text-[10px] uppercase tracking-wider text-gray-500 block mb-0.5">Description</span>
-                    <p className="text-gray-800">{monitor.description}</p>
-                  </div>
-                )}
+                {monitor.check_kind && <Fact label="Check" value={readable(monitor.check_kind)} />}
+                <Fact label="When it doesn't pass" value={seriousness(monitor.severity)} />
+                {monitor.source_project && <Fact label="Part of" value={readable(monitor.source_project)} />}
                 {monitor.source_location && (
                   <div className="col-span-4">
                     <span className="text-[10px] uppercase tracking-wider text-gray-500 block mb-0.5">Defined in</span>
@@ -223,25 +227,25 @@ export function MonitorDetailPage({ monitor, projectId, isDagsterPlus = false, o
                   <div className="min-w-0">
                     <div className="flex items-center gap-2">
                       <h3 className="text-sm font-semibold text-gray-900 truncate">
-                        {activeLabel ?? 'Run history'}
+                        {activeLabel && active && active.points.length > 1 ? metricName(activeLabel) : 'Results over time'}
                       </h3>
-                      {metrics.length > 1 && (
+                      {metrics.some((m) => m.points.length > 1) && metrics.length > 1 && (
                         <select
                           value={activeLabel ?? ''}
                           onChange={(e) => setSelectedMetricLabel(e.target.value)}
                           className="text-[11px] border border-gray-300 rounded px-1 py-0.5 bg-white"
-                          title="Switch metric"
+                          title="Show another number"
                         >
                           {metrics.map((m) => (
-                            <option key={m.label} value={m.label}>{m.label}</option>
+                            <option key={m.label} value={m.label}>{metricName(m.label)}</option>
                           ))}
                         </select>
                       )}
                     </div>
                     <p className="text-[11px] text-gray-500 mt-0.5">
                       {active && active.points.length > 1
-                        ? `Numeric metric over ${active.points.length} runs.`
-                        : 'Pass/fail history — each square is one run, oldest → newest.'}
+                        ? `What the last ${active.points.length} runs measured. The green band is what's usual.`
+                        : 'Each bar is one run, oldest first. Green passed, red needs a look.'}
                     </p>
                   </div>
                   <div className="flex items-center gap-2">
@@ -250,10 +254,10 @@ export function MonitorDetailPage({ monitor, projectId, isDagsterPlus = false, o
                       <button
                         onClick={() => setAlertModalOpen(true)}
                         className="inline-flex items-center gap-1 px-2 py-1 text-[11px] font-medium text-white bg-primary hover:bg-accent rounded"
-                        title={`Create a Dagster+ threshold alert on ${activeLabel} for this asset`}
+                        title={`Get told when ${metricName(activeLabel).toLowerCase()} goes past a number you choose`}
                       >
                         <Bell className="w-3 h-3" />
-                        Alert on this metric
+                        Alert me about this
                       </button>
                     )}
                   </div>
@@ -264,9 +268,6 @@ export function MonitorDetailPage({ monitor, projectId, isDagsterPlus = false, o
                   ) : (
                     <>
                       <BigPassFailStrip events={history?.events ?? []} />
-                      <p className="text-[11px] text-gray-500 mt-3">
-                        Numeric-metric charts appear once the check reports a value (row_count, null_ratio, freshness_age, etc.).
-                      </p>
                     </>
                   )}
                 </div>
@@ -282,11 +283,8 @@ export function MonitorDetailPage({ monitor, projectId, isDagsterPlus = false, o
             />
           )}
 
-          {/* Datapoint Summary — Sifflet-style tabbed list of all
-              datapoints with value + expected range. Filterable by
-              All / Anomalies / Passing. */}
           {history && history.events.length > 0 && (
-            <DatapointSummary events={history.events} />
+            <ResultsList key={monitor.id} events={history.events} onOpenRun={onOpenRun} />
           )}
 
           {/* AI Ask — Sifflet-style "ask about this monitor" chat panel */}
@@ -298,12 +296,12 @@ export function MonitorDetailPage({ monitor, projectId, isDagsterPlus = false, o
               <div>
                 <h3 className="text-sm font-semibold text-gray-900 flex items-center gap-1.5">
                   <Radar className="w-4 h-4 text-indigo-600" />
-                  Blast radius
+                  What this affects
                 </h3>
                 <p className="text-[11px] text-gray-500 mt-0.5">
                   {b === 'failing'
-                    ? 'These downstream assets + exposures are at risk right now.'
-                    : 'If this monitor fails, these downstream things are impacted.'}
+                    ? 'These use the table it watches, so they may be wrong right now.'
+                    : 'These use the table it watches. If this stops passing, they may be wrong too.'}
                 </p>
               </div>
               {impactLoading && <Loader2 className="w-4 h-4 animate-spin text-gray-400" />}
@@ -312,55 +310,11 @@ export function MonitorDetailPage({ monitor, projectId, isDagsterPlus = false, o
               {impact ? (
                 <BlastRadiusPanel impact={impact} onOpenAsset={onOpenAsset} />
               ) : (
-                <div className="text-xs text-gray-500 italic">Computing…</div>
+                <div className="text-xs text-gray-500 italic">Looking…</div>
               )}
             </div>
           </div>
 
-          {/* Recent runs (compact) */}
-          <div className="bg-white border border-gray-200 rounded-lg">
-            <div className="px-4 py-3 border-b border-gray-100">
-              <h3 className="text-sm font-semibold text-gray-900">Recent runs</h3>
-            </div>
-            {history && history.events.length > 0 ? (
-              <ul className="divide-y divide-gray-50">
-                {history.events.slice().reverse().slice(0, 8).map((e, i) => (
-                  <li key={i} className="px-4 py-2 flex items-center gap-2 text-xs">
-                    <StatusDot status={e.status} />
-                    <span className={`font-mono font-medium ${statusTextClass(e.status)}`}>{e.status}</span>
-                    {e.failures != null && e.failures > 0 && (
-                      <span className="text-rose-700 font-medium">{e.failures} failed</span>
-                    )}
-                    {e.value != null && (
-                      <span className="text-gray-600 font-mono">{formatValue(e.value)} {e.value_label ?? ''}</span>
-                    )}
-                    {e.run_id && onOpenRun && (
-                      <button
-                        onClick={() => onOpenRun(e.run_id!)}
-                        className="ml-auto text-indigo-600 hover:text-indigo-800 hover:underline font-mono"
-                        title={`Open run ${e.run_id}`}
-                      >
-                        view run
-                      </button>
-                    )}
-                    <span className={`${e.run_id && onOpenRun ? '' : 'ml-auto'} text-gray-400 tabular-nums`}>
-                      {new Date(e.ts).toLocaleString()}
-                      {e.duration_ms != null && ` · ${(e.duration_ms / 1000).toFixed(1)}s`}
-                    </span>
-                  </li>
-                ))}
-                {history.events.length > 8 && (
-                  <li className="px-4 py-2 text-[11px] text-gray-500 border-t border-gray-100">
-                    <button className="text-blue-600 hover:text-blue-800" onClick={() => setTab('runs')}>
-                      View all {history.events.length} runs →
-                    </button>
-                  </li>
-                )}
-              </ul>
-            ) : (
-              <div className="p-6 text-xs text-gray-500 italic text-center">No runs recorded yet.</div>
-            )}
-          </div>
         </div>
       )}
 
@@ -368,17 +322,17 @@ export function MonitorDetailPage({ monitor, projectId, isDagsterPlus = false, o
         <div className="px-8 py-6">
           <div className="bg-white border border-gray-200 rounded-lg overflow-hidden">
             <div className="px-4 py-3 border-b border-gray-100 flex items-center justify-between">
-              <h3 className="text-sm font-semibold text-gray-900">All runs</h3>
+              <h3 className="text-sm font-semibold text-gray-900">Every result</h3>
               <span className="text-xs text-gray-500">{history?.events.length ?? 0}</span>
             </div>
             {historyLoading && (
               <div className="p-6 flex items-center justify-center text-sm text-gray-500 gap-2">
-                <Loader2 className="w-4 h-4 animate-spin" /> Loading history…
+                <Loader2 className="w-4 h-4 animate-spin" /> Loading results…
               </div>
             )}
             {history && history.events.length === 0 && (
               <div className="p-8 text-center text-xs text-gray-500 italic">
-                No runs recorded yet.
+                No results yet. They show here after the check has run.
               </div>
             )}
             {history && history.events.length > 0 && (() => {
@@ -392,12 +346,12 @@ export function MonitorDetailPage({ monitor, projectId, isDagsterPlus = false, o
                     <thead className="bg-gray-50 border-b border-gray-100">
                       <tr>
                         <th className="text-left px-4 py-2 text-xs font-medium text-gray-700 w-8"></th>
-                        <th className="text-left px-2 py-2 text-xs font-medium text-gray-700">Status</th>
+                        <th className="text-left px-2 py-2 text-xs font-medium text-gray-700">Result</th>
                         <th className="text-left px-4 py-2 text-xs font-medium text-gray-700">When</th>
-                        <th className="text-left px-4 py-2 text-xs font-medium text-gray-700">Duration</th>
-                        <th className="text-left px-4 py-2 text-xs font-medium text-gray-700">Failures</th>
-                        <th className="text-left px-4 py-2 text-xs font-medium text-gray-700">Value</th>
-                        <th className="text-left px-4 py-2 text-xs font-medium text-gray-700">Message</th>
+                        <th className="text-left px-4 py-2 text-xs font-medium text-gray-700">Took</th>
+                        <th className="text-left px-4 py-2 text-xs font-medium text-gray-700">Rows with a problem</th>
+                        <th className="text-left px-4 py-2 text-xs font-medium text-gray-700">Measured</th>
+                        <th className="text-left px-4 py-2 text-xs font-medium text-gray-700">What it said</th>
                         {onOpenRun && <th className="text-left px-4 py-2 text-xs font-medium text-gray-700">Run</th>}
                       </tr>
                     </thead>
@@ -405,7 +359,7 @@ export function MonitorDetailPage({ monitor, projectId, isDagsterPlus = false, o
                       {pageRuns.map((e, i) => (
                         <tr key={i} className="border-b border-gray-50 last:border-0 hover:bg-gray-50/50">
                           <td className="px-4 py-2.5"><StatusDot status={e.status} /></td>
-                          <td className={`px-2 py-2.5 font-mono text-xs ${statusTextClass(e.status)}`}>{e.status}</td>
+                          <td className={`px-2 py-2.5 text-xs whitespace-nowrap ${statusTextClass(e.status)}`}>{resultOf(e).word}</td>
                           <td className="px-4 py-2.5 text-xs text-gray-700 tabular-nums">
                             {new Date(e.ts).toLocaleString()}
                           </td>
@@ -418,7 +372,7 @@ export function MonitorDetailPage({ monitor, projectId, isDagsterPlus = false, o
                               : <span className="text-gray-400">—</span>}
                           </td>
                           <td className="px-4 py-2.5 text-xs font-mono text-gray-700">
-                            {e.value != null ? formatValue(e.value) + (e.value_label ? ' ' + e.value_label : '') : <span className="text-gray-400">—</span>}
+                            {e.value != null ? formatValue(e.value) + (e.value_label ? ' ' + metricName(e.value_label).toLowerCase() : '') : <span className="text-gray-400">—</span>}
                           </td>
                           <td className="px-4 py-2.5 text-[11px] text-gray-600 truncate max-w-[320px]" title={e.message || ''}>
                             {e.message || <span className="text-gray-400 italic">—</span>}
@@ -429,10 +383,10 @@ export function MonitorDetailPage({ monitor, projectId, isDagsterPlus = false, o
                                 ? (
                                   <button
                                     onClick={() => onOpenRun(e.run_id!)}
-                                    className="text-indigo-600 hover:text-indigo-800 hover:underline font-mono"
+                                    className="text-indigo-600 hover:text-indigo-800 hover:underline whitespace-nowrap"
                                     title={`Open run ${e.run_id}`}
                                   >
-                                    view run
+                                    See the run
                                   </button>
                                 )
                                 : <span className="text-gray-400">—</span>}
@@ -477,24 +431,21 @@ export function MonitorDetailPage({ monitor, projectId, isDagsterPlus = false, o
         <div className="px-8 py-6 space-y-4">
           <div className="bg-white border border-gray-200 rounded-lg">
             <div className="px-4 py-3 border-b border-gray-100">
-              <h3 className="text-sm font-semibold text-gray-900">Configuration</h3>
-              <p className="text-[11px] text-gray-500 mt-0.5">
-                Full inline edit lands in the next step. For now, jump to the source file to tweak.
-              </p>
+              <h3 className="text-sm font-semibold text-gray-900">How it's set up</h3>
             </div>
             <div className="p-4 space-y-2 text-xs">
               <Fact label="Kind" value={Kind.label} />
-              <Fact label="Check" value={monitor.check_kind ?? '—'} mono />
-              <Fact label="Severity" value={monitor.severity} />
+              {monitor.check_kind && <Fact label="Check" value={readable(monitor.check_kind)} />}
+              <Fact label="When it doesn't pass" value={seriousness(monitor.severity)} />
               <Fact label="Watches" value={monitor.target_asset_keys.join(', ') || '—'} mono />
-              <Fact label="Schedule" value={monitor.schedule ?? 'default (on materialization)'} mono />
+              {monitor.schedule && <Fact label="Runs" value={cronToWords(monitor.schedule) ?? monitor.schedule} />}
               {monitor.source_location && (
                 <button
                   onClick={() => onOpenFile?.(monitor.source_location!)}
                   className="inline-flex items-center gap-1 px-3 py-1.5 text-sm font-medium text-gray-700 border border-gray-300 rounded hover:bg-gray-50 mt-2"
                 >
                   <FileText className="w-4 h-4" />
-                  Open source file
+                  Open its file
                 </button>
               )}
             </div>
@@ -502,24 +453,24 @@ export function MonitorDetailPage({ monitor, projectId, isDagsterPlus = false, o
 
           <div className="bg-white border border-gray-200 rounded-lg">
             <div className="px-4 py-3 border-b border-gray-100">
-              <h3 className="text-sm font-semibold text-gray-900">Danger zone</h3>
+              <h3 className="text-sm font-semibold text-gray-900">Delete</h3>
             </div>
             <div className="p-4">
               <button
                 onClick={handleDelete}
                 disabled={deleting || monitor.kind === 'asset_check'}
                 className="inline-flex items-center gap-1.5 px-3 py-1.5 text-sm font-medium text-rose-700 border border-rose-200 rounded hover:bg-rose-50 disabled:opacity-40"
-                title={monitor.kind === 'asset_check' ? 'Native asset checks live in Python code — open the source to remove' : 'Remove this monitor'}
+                title={monitor.kind === 'asset_check' ? "This check is written in the project's Python code" : 'Remove this monitor'}
               >
                 {deleting ? <Loader2 className="w-4 h-4 animate-spin" /> : <Trash2 className="w-4 h-4" />}
                 {deleting ? 'Removing…' : 'Delete monitor'}
               </button>
               <p className="text-[10px] text-gray-500 mt-2">
                 {monitor.kind === 'asset_check'
-                  ? 'Native @asset_check code lives in your Python source — remove by editing the file directly.'
+                  ? "This check is written in the project's Python code. To remove it, open its file and delete it there."
                   : monitor.kind === 'dbt_test'
-                    ? 'Removes the test from the model\'s schema.yml (or deletes the tests/*.sql file for singular tests).'
-                    : 'Removes the entire defs/monitors/<name>/ directory — safe, non-destructive to other monitors.'}
+                    ? 'Takes the test out of the dbt project. The table it watches stays as it is.'
+                    : 'Deletes only this monitor. The table it watches and your other monitors stay as they are.'}
               </p>
             </div>
           </div>
@@ -534,7 +485,7 @@ export function MonitorDetailPage({ monitor, projectId, isDagsterPlus = false, o
 // ---------------------------------------------------------------------
 
 function BigStatusPill({ status, monitor }: { status: Status; monitor: Monitor }) {
-  const label = monitor.last_status || 'Never run';
+  const label = checkWord(monitor.last_status);
   const tone = status === 'passing' ? 'bg-emerald-50 text-emerald-700 border-emerald-200'
     : status === 'failing' ? 'bg-rose-50 text-rose-700 border-rose-200'
     : status === 'warn' ? 'bg-amber-50 text-amber-700 border-amber-200'
@@ -677,10 +628,10 @@ export function BigTimeSeriesChart({ points }: { points: NumericPoint[] }) {
         // bad every run, value steady) and a one-off value spike (status
         // fine, value unusual) both render as red dots, but they're very
         // different situations and the tooltip should say which.
-        const reason = badStatus && outsideBand ? '⚠ Failed · unusual value'
-          : badStatus ? '⚠ Failed'
-          : outsideBand ? '⚠ Unusual value'
-          : '✓ In range';
+        const reason = badStatus && outsideBand ? `⚠ ${checkWord(p.status)} · unusual number`
+          : badStatus ? `⚠ ${checkWord(p.status)}`
+          : outsideBand ? '⚠ Unusual number'
+          : '✓ As usual';
         const boxW = 200;
         const boxH = 72;
         // Flip to the left of the point when the default (right-of-point)
@@ -717,7 +668,7 @@ export function BigTimeSeriesChart({ points }: { points: NumericPoint[] }) {
 export function BigPassFailStrip({ events }: { events: Array<{ status: string; ts: string }> }) {
   const slots = events.slice(-120);
   if (slots.length === 0) {
-    return <div className="text-xs text-gray-500 italic py-8 text-center">No run history yet — trigger the check to populate this chart.</div>;
+    return <div className="text-xs text-gray-500 italic py-8 text-center">No results yet. They show here after the check has run.</div>;
   }
   return (
     <div className="flex items-center gap-[2px] h-16" title={`${slots.length} recent runs`}>
@@ -728,7 +679,7 @@ export function BigPassFailStrip({ events }: { events: Array<{ status: string; t
           : c === 'warning' ? 'bg-amber-500'
           : c === 'skipped' ? 'bg-slate-400'
           : 'bg-gray-300';
-        return <div key={i} className={`${tone} rounded-sm flex-1 min-w-[3px]`} title={`${e.status} · ${new Date(e.ts).toLocaleString()}`} />;
+        return <div key={i} className={`${tone} rounded-sm flex-1 h-full min-w-[3px] max-w-[24px]`} title={`${checkWord(e.status)} · ${new Date(e.ts).toLocaleString()}`} />;
       })}
     </div>
   );
@@ -747,8 +698,8 @@ function AskMonitorPanel({ monitor, projectId }: { monitor: Monitor; projectId: 
   const [error, setError] = useState<string | null>(null);
 
   const suggestions = [
-    'Why is this failing?',
-    "What's a healthy baseline for this?",
+    classifyStatus(monitor.last_status) === 'failure' ? "Why didn't this pass?" : 'How has this been doing?',
+    "What's normal for this?",
     "What's changed in the last week?",
     'What should I do next?',
   ];
@@ -784,7 +735,7 @@ function AskMonitorPanel({ monitor, projectId }: { monitor: Monitor; projectId: 
           <div>
             <h3 className="text-sm font-semibold text-gray-900">Ask AI about this monitor</h3>
             <p className="text-[11px] text-gray-500">
-              Claude gets the monitor's config, recent runs, and blast radius — ask "why is this failing?" and get a concrete answer.
+              It sees how the check is set up, its latest results, and what uses the table.
             </p>
           </div>
         </div>
@@ -822,7 +773,7 @@ function AskMonitorPanel({ monitor, projectId }: { monitor: Monitor; projectId: 
               {loading && (
                 <div className="text-xs">
                   <div className="inline-flex items-center gap-2 px-3 py-2 rounded-lg bg-gray-100 text-gray-600">
-                    <Loader2 className="w-3 h-3 animate-spin" /> thinking…
+                    <Loader2 className="w-3 h-3 animate-spin" /> Thinking…
                   </div>
                 </div>
               )}
@@ -850,8 +801,7 @@ function AskMonitorPanel({ monitor, projectId }: { monitor: Monitor; projectId: 
             </button>
           </div>
           <p className="text-[10px] text-gray-500 italic">
-            Uses whichever key you have set — ANTHROPIC_API_KEY (Claude, preferred) or OPENAI_API_KEY (GPT-4o mini).
-            No conversation is stored server-side.
+            Uses the Claude or OpenAI key from your settings. The conversation isn't saved.
           </p>
         </div>
       )}
@@ -859,47 +809,31 @@ function AskMonitorPanel({ monitor, projectId }: { monitor: Monitor; projectId: 
   );
 }
 
-/**
- * Datapoint Summary — mirrors Sifflet's "Datapoint Summary" section
- * below the chart. Tabs filter to All / Anomalies / Passing / Failed.
- * A datapoint is an "anomaly" when the numeric value falls outside
- * its per-run expected range OR its status is a failure.
- */
+/** Every result of the check, newest first. Opens on the ones to look at, when there are any. */
 type Event = NonNullable<Awaited<ReturnType<typeof projectsApi.getMonitorHistory>>>['events'][number];
 
-function isAnomaly(e: Event): boolean {
-  const c = classifyStatus(e.status);
-  if (c === 'failure' || c === 'warning') return true;
-  if (e.value != null && e.expected_min != null && e.expected_max != null) {
-    if (e.value < e.expected_min || e.value > e.expected_max) return true;
-  }
-  return false;
-}
-function isPassing(e: Event): boolean {
-  return classifyStatus(e.status) === 'success' && !isAnomaly(e);
-}
+function ResultsList({ events, onOpenRun }: { events: Event[]; onOpenRun?: (runId: string) => void }) {
+  const look = events.filter((e) => resultOf(e).look);
+  const passed = events.filter((e) => classifyStatus(e.status) === 'success' && !resultOf(e).look);
+  const [tab, setTab] = useState<'all' | 'look' | 'passed'>(look.length > 0 ? 'look' : 'all');
+  const measured = events.some((e) => e.value != null);
+  const expected = events.some((e) => e.expected_min != null && e.expected_max != null);
 
-function DatapointSummary({ events }: { events: Event[] }) {
-  const [tab, setTab] = useState<'all' | 'anomalies' | 'passing'>('anomalies');
-  const anomalies = events.filter(isAnomaly);
-  const passing = events.filter(isPassing);
-
-  const shown = tab === 'all' ? events : tab === 'anomalies' ? anomalies : passing;
-  // Newest first — matches Sifflet's default sort
+  const shown = tab === 'all' ? events : tab === 'look' ? look : passed;
   const rows = shown.slice().reverse();
 
   return (
     <div className="bg-white border border-gray-200 rounded-lg">
       <div className="px-4 py-3 border-b border-gray-100 flex items-center justify-between">
         <h3 className="text-sm font-semibold text-gray-900">
-          Datapoint Summary <span className="text-gray-500 font-normal">({events.length})</span>
+          Results <span className="text-gray-500 font-normal">({events.length})</span>
         </h3>
       </div>
       <div className="border-b border-gray-100 flex items-center gap-1 px-4">
         {([
           { id: 'all', label: 'All', count: events.length },
-          { id: 'anomalies', label: 'Anomalies', count: anomalies.length, tone: anomalies.length > 0 ? 'text-rose-700' : '' },
-          { id: 'passing', label: 'Passing', count: passing.length, tone: 'text-emerald-700' },
+          { id: 'look', label: 'Needs a look', count: look.length, tone: look.length > 0 ? 'text-rose-700' : '' },
+          { id: 'passed', label: 'Passed', count: passed.length, tone: 'text-emerald-700' },
         ] as const).map((t) => (
           <button
             key={t.id}
@@ -914,59 +848,56 @@ function DatapointSummary({ events }: { events: Event[] }) {
       </div>
       {rows.length === 0 ? (
         <div className="p-6 text-xs text-gray-500 italic text-center">
-          {tab === 'anomalies' ? 'No anomalies — this monitor is behaving.' : 'No datapoints in this bucket.'}
+          {tab === 'look' ? 'Nothing to look at. Every result was fine.' : 'It has never passed.'}
         </div>
       ) : (
         <table className="w-full text-sm">
           <thead className="bg-gray-50 border-b border-gray-100">
             <tr>
               <th className="text-left px-4 py-2 text-xs font-medium text-gray-700 w-8"></th>
-              <th className="text-left px-4 py-2 text-xs font-medium text-gray-700">Date</th>
-              <th className="text-left px-4 py-2 text-xs font-medium text-gray-700">Status</th>
-              <th className="text-left px-4 py-2 text-xs font-medium text-gray-700">Value</th>
-              <th className="text-left px-4 py-2 text-xs font-medium text-gray-700">Expected range</th>
-              <th className="text-left px-4 py-2 text-xs font-medium text-gray-700">Notes</th>
+              <th className="text-left px-4 py-2 text-xs font-medium text-gray-700">When</th>
+              <th className="text-left px-4 py-2 text-xs font-medium text-gray-700">Result</th>
+              {measured && <th className="text-left px-4 py-2 text-xs font-medium text-gray-700">Measured</th>}
+              {expected && <th className="text-left px-4 py-2 text-xs font-medium text-gray-700">Expected</th>}
+              <th className="text-left px-4 py-2 text-xs font-medium text-gray-700">What it said</th>
+              {onOpenRun && <th className="px-4 py-2" />}
             </tr>
           </thead>
           <tbody>
             {rows.slice(0, 200).map((e, i) => {
-              const anomaly = isAnomaly(e);
-              const arrow = e.value != null && e.expected_min != null && e.expected_max != null
-                ? (e.value < e.expected_min ? '↓' : e.value > e.expected_max ? '↑' : '')
-                : '';
+              const { word, look: bad } = resultOf(e);
+              const arrow = outOfRange(e) ? (e.value! < e.expected_min! ? '↓' : '↑') : '';
               return (
-                <tr key={i} className={`border-b border-gray-50 last:border-0 hover:bg-gray-50/50 ${anomaly ? 'bg-rose-50/30' : ''}`}>
+                <tr key={i} className={`border-b border-gray-50 last:border-0 hover:bg-gray-50/50 ${bad ? 'bg-rose-50/30' : ''}`}>
                   <td className="px-4 py-2"><StatusDot status={e.status} /></td>
                   <td className="px-4 py-2 text-xs text-gray-700 tabular-nums whitespace-nowrap">
                     {new Date(e.ts).toLocaleString()}
                   </td>
                   <td className="px-4 py-2">
-                    {anomaly ? (
-                      <span className="inline-flex items-center gap-1 text-xs text-rose-700 font-medium">
-                        <XCircle className="w-3 h-3" /> Anomaly
-                      </span>
-                    ) : (
-                      <span className="inline-flex items-center gap-1 text-xs text-emerald-700 font-medium">
-                        <CheckCircle2 className="w-3 h-3" /> Passing
-                      </span>
-                    )}
+                    <span className={`whitespace-nowrap text-xs font-medium ${bad && classifyStatus(e.status) === 'success' ? 'text-rose-700' : statusTextClass(e.status)}`}>{word}</span>
                   </td>
-                  <td className={`px-4 py-2 text-xs font-mono ${anomaly ? 'text-rose-700 font-semibold' : 'text-gray-800'}`}>
+                  {measured && <td className={`px-4 py-2 text-xs ${arrow ? 'text-rose-700 font-semibold' : 'text-gray-800'}`}>
                     {arrow && <span className="mr-1">{arrow}</span>}
                     {e.value != null ? formatValue(e.value) : <span className="text-gray-400">—</span>}
-                    {e.value_label && <span className="text-gray-500 ml-1 font-normal">{e.value_label}</span>}
-                  </td>
-                  <td className="px-4 py-2 text-xs font-mono text-gray-600">
+                    {e.value != null && e.value_label && <span className="text-gray-500 ml-1 font-normal">{metricName(e.value_label).toLowerCase()}</span>}
+                  </td>}
+                  {expected && <td className="px-4 py-2 text-xs text-gray-600">
                     {e.expected_min != null && e.expected_max != null
                       ? `${formatValue(e.expected_min)} – ${formatValue(e.expected_max)}`
                       : <span className="text-gray-400">—</span>}
+                  </td>}
+                  <td className="px-4 py-2 text-xs text-gray-600 truncate max-w-[420px]" title={e.message || ''}>
+                    {e.message || (e.failures ? <span className="text-rose-700 font-medium">{e.failures.toLocaleString()} {e.failures === 1 ? 'row' : 'rows'} with a problem</span> : <span className="text-gray-400">—</span>)}
                   </td>
-                  <td className="px-4 py-2 text-[11px] text-gray-600 truncate max-w-[280px]" title={e.message || ''}>
-                    {e.message || <span className="text-gray-400 italic">—</span>}
-                    {e.failures != null && e.failures > 0 && !e.message && (
-                      <span className="text-rose-700 font-medium">{e.failures} rows failed</span>
-                    )}
-                  </td>
+                  {onOpenRun && (
+                    <td className="px-4 py-2 text-right text-xs">
+                      {e.run_id && (
+                        <button onClick={() => onOpenRun(e.run_id!)} title={`Open run ${e.run_id}`} className="whitespace-nowrap text-indigo-600 hover:text-indigo-800 hover:underline">
+                          See the run
+                        </button>
+                      )}
+                    </td>
+                  )}
                 </tr>
               );
             })}
@@ -975,7 +906,7 @@ function DatapointSummary({ events }: { events: Event[] }) {
       )}
       {rows.length > 200 && (
         <div className="px-4 py-2 border-t border-gray-100 text-[11px] text-gray-500 italic">
-          Showing first 200 of {rows.length} — refine filter to see more.
+          Showing the newest 200 of {rows.length.toLocaleString()}.
         </div>
       )}
     </div>
@@ -990,7 +921,7 @@ function BlastRadiusPanel({ impact, onOpenAsset }: {
   if (total === 0) {
     return (
       <div className="text-xs text-gray-500 italic">
-        Nothing downstream in the tracked graph — this monitor is a leaf. (Or upstream lineage isn't fully imported yet.)
+        Nothing else in this project uses the table it watches.
       </div>
     );
   }
@@ -1007,13 +938,13 @@ function BlastRadiusPanel({ impact, onOpenAsset }: {
     <div className="space-y-3">
       <div className="flex items-center gap-4 text-xs">
         <span className="text-gray-600">
-          <strong className="text-gray-900">{impact.affected_assets.length}</strong> downstream asset{impact.affected_assets.length === 1 ? '' : 's'}
+          <strong className="text-gray-900">{impact.affected_assets.length}</strong> {impact.affected_assets.length === 1 ? 'table or file' : 'tables and files'}
         </span>
         <span className="text-gray-600">
-          <strong className="text-gray-900">{impact.affected_exposures.length}</strong> exposure{impact.affected_exposures.length === 1 ? '' : 's'}
+          <strong className="text-gray-900">{impact.affected_exposures.length}</strong> {impact.affected_exposures.length === 1 ? 'dashboard or report' : 'dashboards and reports'}
         </span>
         <span className="text-gray-600">
-          <strong className="text-gray-900">{impact.affected_monitors.length}</strong> other monitor{impact.affected_monitors.length === 1 ? '' : 's'} in reach
+          <strong className="text-gray-900">{impact.affected_monitors.length}</strong> other {impact.affected_monitors.length === 1 ? 'monitor' : 'monitors'} on them
         </span>
       </div>
 
@@ -1021,7 +952,7 @@ function BlastRadiusPanel({ impact, onOpenAsset }: {
         {hops.map((h) => (
           <div key={h} className="flex items-start gap-3">
             <div className="text-[10px] uppercase tracking-wider text-gray-500 pt-1 flex-shrink-0 w-16">
-              +{h} hop{h === 1 ? '' : 's'}
+              {h <= 1 ? 'Next' : `${h} steps on`}
             </div>
             <div className="flex flex-wrap gap-1">
               {byHop.get(h)!.map((a) => (
@@ -1041,7 +972,7 @@ function BlastRadiusPanel({ impact, onOpenAsset }: {
 
       {impact.affected_exposures.length > 0 && (
         <div className="border-t border-gray-100 pt-3">
-          <div className="text-[10px] uppercase tracking-wider text-gray-500 mb-1">Exposures at risk</div>
+          <div className="text-[10px] uppercase tracking-wider text-gray-500 mb-1">Dashboards and reports</div>
           <ul className="space-y-1">
             {impact.affected_exposures.map((e) => (
               <li key={e.unique_id} className="text-xs flex items-center gap-2">
@@ -1144,10 +1075,10 @@ function MetricThresholdAlertModal({ projectId, monitor, metricLabel, onClose }:
           <div>
             <h2 className="text-sm font-semibold text-gray-900 flex items-center gap-1.5">
               <Bell className="w-4 h-4 text-primary" />
-              Alert on <span className="font-mono">{metricLabel}</span>
+              Alert me about {metricName(metricLabel).toLowerCase()}
             </h2>
             <p className="text-[11px] text-gray-500 mt-0.5">
-              Fires when this metric crosses the threshold on <span className="font-mono">{assetKey}</span>.
+              Tells you when this number goes past the one you choose, for <span className="font-mono">{assetKey}</span>.
             </p>
           </div>
           <button onClick={onClose} className="p-1 hover:bg-gray-100 rounded"><X className="w-4 h-4 text-gray-500" /></button>
@@ -1164,8 +1095,7 @@ function MetricThresholdAlertModal({ projectId, monitor, metricLabel, onClose }:
               </div>
             </div>
             <p className="text-[11px] text-gray-500">
-              Dagster+ evaluates the metric on the schedule defined for its target — usually within an hour.
-              Watch the Alerts tab (or your email) for the first firing.
+              Dagster+ looks at the number after each run, usually within an hour. You get an email when it goes past your limit.
             </p>
             <button
               onClick={onClose}
@@ -1186,20 +1116,20 @@ function MetricThresholdAlertModal({ projectId, monitor, metricLabel, onClose }:
             </div>
             <div className="grid grid-cols-2 gap-2">
               <div>
-                <label className="block text-[10px] uppercase tracking-wider text-gray-500 mb-1">When metric is</label>
+                <label className="block text-[10px] uppercase tracking-wider text-gray-500 mb-1">When it is</label>
                 <select
                   value={operator}
                   onChange={(e) => setOperator(e.target.value as any)}
                   className="w-full px-2 py-1.5 text-xs border border-gray-300 rounded bg-white"
                 >
-                  <option value="GREATER_THAN">greater than</option>
-                  <option value="GREATER_THAN_OR_EQUAL">≥</option>
+                  <option value="GREATER_THAN">more than</option>
+                  <option value="GREATER_THAN_OR_EQUAL">at least</option>
                   <option value="LESS_THAN">less than</option>
-                  <option value="LESS_THAN_OR_EQUAL">≤</option>
+                  <option value="LESS_THAN_OR_EQUAL">at most</option>
                 </select>
               </div>
               <div>
-                <label className="block text-[10px] uppercase tracking-wider text-gray-500 mb-1">Threshold</label>
+                <label className="block text-[10px] uppercase tracking-wider text-gray-500 mb-1">This number</label>
                 <input
                   type="number"
                   value={threshold}
@@ -1222,7 +1152,7 @@ function MetricThresholdAlertModal({ projectId, monitor, metricLabel, onClose }:
               </select>
             </div>
             <div>
-              <label className="block text-[10px] uppercase tracking-wider text-gray-500 mb-1">Notify (comma-separated emails)</label>
+              <label className="block text-[10px] uppercase tracking-wider text-gray-500 mb-1">Email these people (put commas between)</label>
               <input
                 value={emailInput}
                 onChange={(e) => setEmailInput(e.target.value)}

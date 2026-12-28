@@ -3,6 +3,8 @@ import { runsApi } from '@/services/api';
 import { sendNativeNotification } from '@/services/tauri';
 import { notify } from '@/components/Notifications';
 import { getRunNotifications } from '@/lib/runNotificationsPref';
+import { isRunning } from '@/lib/runningAssets';
+import { justAnnounced } from '@/lib/runResult';
 import { openMonitor, openRun } from '@/lib/runLink';
 import { describeChecks, describeFinishedRun, detectFinishedRuns, worthAnAlert } from '@/lib/runTransitions';
 import { useProjectStore } from './useProject';
@@ -54,7 +56,10 @@ export function useRunNotifications() {
           }
           const { title, body } = describeFinishedRun(finished, showName ? projectName : undefined);
           const text = showName && projectName ? `${finished.label} (${projectName})` : finished.label;
-          if (finished.status === 'SUCCESS') notify.success(`${text} succeeded`);
+          // A run started by a click here is announced there, with a button to its result.
+          const made = runs.find((r) => r.run_id === finished.runId)?.assets ?? [];
+          const own = !showName && (justAnnounced(made) || made.some((k) => isRunning(projectId, k)));
+          if (finished.status === 'SUCCESS') { if (!own) notify.success(`${text} finished`); }
           else if (finished.status === 'FAILURE') notify.error(`${text} failed`);
           else notify.warning(`${text} was canceled`);
           if (alert) sendNativeNotification(title, body, { id: finished.runId, onClick: showName ? undefined : () => openRun(finished.runId) });

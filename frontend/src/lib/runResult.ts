@@ -48,7 +48,13 @@ export function subscribeRunResult(l: Listener): () => void {
 /** Fired when a run of these assets succeeded, so open previews can drop a stale error or old rows. */
 export const ASSETS_RAN_EVENT = 'designer:assets-ran';
 
+const told = new Map<string, number>();
+
+/** Whether the click that ran these has just said "Done", so nothing needs to say it a second time. */
+export const justAnnounced = (assetKeys: string[]): boolean => assetKeys.some((k) => Date.now() - (told.get(k) ?? 0) < 60_000);
+
 export function announceRan(assetKeys: string[]): void {
+  assetKeys.forEach((k) => told.set(k, Date.now()));
   if (typeof window !== 'undefined') window.dispatchEvent(new CustomEvent(ASSETS_RAN_EVENT, { detail: { assetKeys } }));
 }
 

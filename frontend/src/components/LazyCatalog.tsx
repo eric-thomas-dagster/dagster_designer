@@ -92,10 +92,10 @@ export function LazyCatalog({
         <div className="overflow-x-auto"><table className="w-full text-sm">
           <thead>
             <tr className="border-b border-gray-100 text-left">
-              <th className="px-4 py-2 text-xs font-medium text-gray-700">Asset key</th>
+              <th className="px-4 py-2 text-xs font-medium text-gray-700">Name</th>
               <th className="px-4 py-2 text-xs font-medium text-gray-700">Group</th>
-              <th className="px-4 py-2 text-xs font-medium text-gray-700">Kinds</th>
-              <th className="px-4 py-2 text-xs font-medium text-gray-700 text-right">Deps</th>
+              <th className="px-4 py-2 text-xs font-medium text-gray-700">Made with</th>
+              <th className="px-4 py-2 text-xs font-medium text-gray-700 text-right">Made from</th>
               <th className="px-4 py-2 text-xs font-medium text-gray-700 text-right">Checks</th>
             </tr>
           </thead>
