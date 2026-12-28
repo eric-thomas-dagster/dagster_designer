@@ -4,7 +4,7 @@ import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { ArrowRight, Check, CircleAlert, Clock, Loader2, Trash2, X } from 'lucide-react';
 import type { AgentStarter } from '@/lib/agentStarters';
 import { libraryProblem } from '@/lib/agentLookups';
-import { CLAUDE_STEP_SINCE } from '@/lib/claudeStep';
+import { claudeStepSince } from '@/lib/claudeStep';
 import { agentFrom, connectorFor, needsOf, onceADay, whenItRan, type Way } from '@/lib/claudeTask';
 import { useProjectStore } from '@/hooks/useProject';
 import { describeWhen, isValidCron, whenOf, type When } from '@/lib/quickSchedule';
@@ -75,7 +75,8 @@ export function ClaudeTaskDialog({ onClose, onReady }: { onClose: () => void; on
     } catch (e) { notify.problem(e, { title: 'Your tasks couldn’t be read' }); } finally { setReading(false); }
   };
   const projectId = useProjectStore((s) => s.currentProject?.id ?? '');
-  const { data: old } = useQuery({ queryKey: ['library-problem', projectId, CLAUDE_STEP_SINCE], queryFn: () => libraryProblem(projectId, CLAUDE_STEP_SINCE), enabled: !!projectId, staleTime: 60_000 });
+  const since = claudeStepSince(accountFolder);
+  const { data: old } = useQuery({ queryKey: ['library-problem', projectId, since], queryFn: () => libraryProblem(projectId, since), enabled: !!projectId, staleTime: 60_000 });
   const signedIn = accountFolder ? account?.signed_in === true : ai?.claude_code_signed_in === true;
   // Asked for as soon as the window opens: it takes a few seconds.
   const { data: connectors, isLoading: asking } = useQuery({ queryKey: ['claude-connectors', account?.id ?? ''], queryFn: () => claudeTasksApi.connectors(account?.id), enabled: signedIn, staleTime: 10 * 60_000, retry: false });
@@ -172,7 +173,7 @@ export function ClaudeTaskDialog({ onClose, onReady }: { onClose: () => void; on
                     ))}
                   </div>
                 </fieldset>
-                {ai?.claude_code_installed && !old && <ClaudeAccountPicker label="Your Claude account" folder={accountFolder} onChange={setAccountFolder} />}
+                {ai?.claude_code_installed && (!old || accountFolder) && <ClaudeAccountPicker label="Your Claude account" folder={accountFolder} onChange={setAccountFolder} />}
                 {needs.length > 0 && (
                   <section aria-label="What it uses">
                     <h3 className="mb-1.5 font-medium text-gray-900">What it seems to use</h3>

@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { addFlowStep, flowProblem, modelsIn } from './agentFlow';
 import { giveTool, takeTool } from './agentCanvas';
-import { asLooker, chosenOf, goneFrom, inFolder, usesWeb, withChosen, withFolder, withWeb } from './claudeStep';
+import { asLooker, chosenOf, claudeStepSince, goneFrom, inFolder, usesWeb, withChosen, withFolder, withWeb } from './claudeStep';
 
 const gmail = { id: 'mcp__claude_ai_Gmail', name: 'Gmail', state: 'ready' as const, tools: ['get_thread', 'send_message'] };
 
@@ -31,5 +31,9 @@ describe('a step done by the person’s own Claude', () => {
     expect(step).toMatchObject({ op: 'claude_code', mcp_servers: [{ server_resource_key: 'crm' }, { server_resource_key: 'shop' }] });
     expect(step.allowed_tools).toEqual(['WebSearch', 'mcp__claude_ai_Gmail__get_thread', 'mcp__crm__find', 'mcp__shop__*']);
     expect(asLooker(takeTool({ steps: [step] }, 'c', 'crm').steps[0]).mcp_servers).toEqual([{ server_resource_key: 'shop' }]);
+  });
+
+  it('needs a newer library for another account only', () => {
+    expect([claudeStepSince(), claudeStepSince(''), claudeStepSince('~/x')]).toEqual(['0.10.307', '0.10.307', '0.10.308']);
   });
 });
