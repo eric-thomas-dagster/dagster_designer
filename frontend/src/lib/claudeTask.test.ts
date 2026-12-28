@@ -10,7 +10,8 @@ describe('a Claude task as an agent', () => {
     const split = { partition_type: 'daily', partition_start: '2026-12-28', partition_timezone: 'America/New_York', partition_end_offset: 1 };
     expect(name).toBe('prospect_brief');
     expect(settings.steps[0].system_prompt).toBe(task.prompt);
-    expect(settings.source.text).toContain('{partition_key}');
+    expect(settings.source.text).toBe('Today is {partition_key}. Follow your instructions.');
+    expect(agentFrom({ ...task, daily: true, when: whenOf('0 7 * * *'), way: 'claude' }).settings.source.text).toBe('Today is {partition_key}.');
     expect(settings).toMatchObject(split);
     expect(schedule).toEqual({ cron_expression: '30 7 * * 1-5', execution_timezone: 'America/New_York', default_status: 'STOPPED', ...split });
   });

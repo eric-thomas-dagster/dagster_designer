@@ -64,7 +64,8 @@ export function agentFrom({ name, prompt, daily, when, timezone, scheduled, toda
     description: way === 'claude' ? 'Your task from Claude, word for word. Dagster starts your Claude and keeps the answer. Look over what it may use, then try it.' : 'Your task from Claude, word for word. Give it the tools it needs, then try it.',
     schedule: scheduled ? { cron_expression: buildCron(when), execution_timezone: timezone, default_status: 'STOPPED', ...split } : undefined,
     settings: {
-      source: { kind: 'literal', text: daily ? 'Today is {partition_key}. Do the run for today.' : 'Do this run now.' },
+      // Only the date: "do the run for today" made a task about tomorrow look at today.
+      source: { kind: 'literal', text: !daily ? 'Do this run now.' : way === 'claude' ? 'Today is {partition_key}.' : 'Today is {partition_key}. Follow your instructions.' },
       ...split,
       outputs: { assets: ['answer'] },
       steps: way === 'claude' ? [{ id: 'answer', op: 'claude_code', description: STEP_KINDS.claude_code.help, source: 'source', system_prompt: prompt, ...givenTo(prompt, connectors, folder), ...(account ? { claude_account_folder: account } : {}) }] : [{
