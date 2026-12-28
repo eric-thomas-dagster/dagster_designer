@@ -1188,15 +1188,16 @@ export function IngestionsPanel({ onAddDataSource, onAddCloudDataSource, onEditC
                           {component.label || component.id}
                           {manuallyTagged && (
                             <span
-                              className="inline-flex items-center gap-0.5 px-1.5 py-0.5 text-[10px] rounded bg-violet-50 text-violet-700 border border-violet-200"
+                              className="inline-flex shrink-0 whitespace-nowrap items-center gap-0.5 px-1.5 py-0.5 text-[10px] rounded bg-violet-50 text-violet-700 border border-violet-200"
                               title="Manually tagged as an ingestion source"
                             >
                               <Tag className="w-2.5 h-2.5" /> tagged
                             </span>
                           )}
-                          {readOnly && (
+                          {/* On Dagster+ all of them are, and a word on every row says nothing. */}
+                          {readOnly && ingestions.some((i) => !i.readOnly) && (
                             <span
-                              className="inline-flex items-center gap-0.5 px-1.5 py-0.5 text-[10px] rounded bg-gray-100 text-gray-600 border border-gray-200"
+                              className="inline-flex shrink-0 whitespace-nowrap items-center gap-0.5 px-1.5 py-0.5 text-[10px] rounded bg-gray-100 text-gray-600 border border-gray-200"
                               title="Read-only -- cloud-hydrated or has no local component to edit/run"
                             >
                               <Lock className="w-2.5 h-2.5" /> read-only
@@ -1204,7 +1205,7 @@ export function IngestionsPanel({ onAddDataSource, onAddCloudDataSource, onEditC
                           )}
                           {partition && (
                             <span
-                              className="inline-flex items-center gap-0.5 px-1.5 py-0.5 text-[10px] rounded bg-indigo-50 text-indigo-700 border border-indigo-200"
+                              className="inline-flex shrink-0 whitespace-nowrap items-center gap-0.5 px-1.5 py-0.5 text-[10px] rounded bg-indigo-50 text-indigo-700 border border-indigo-200"
                               title={`Partitioned (${partition.description}) — Dagster runs this incrementally per partition key.`}
                             >
                               <Layers className="w-2.5 h-2.5" /> incremental

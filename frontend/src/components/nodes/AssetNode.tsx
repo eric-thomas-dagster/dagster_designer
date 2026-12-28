@@ -242,7 +242,7 @@ export const AssetNode = memo(({ data, selected, id }: NodeProps) => {
               disabled={running}
               className="flex-shrink-0 opacity-0 group-hover/header:opacity-100 focus:opacity-100 data-[running=true]:opacity-100 w-5 h-5 rounded flex items-center justify-center bg-white/20 hover:bg-white/30 disabled:cursor-wait transition-opacity"
               data-running={running ? 'true' : 'false'}
-              title="Run this step and every step before it, then show what it made"
+              title={data.is_dagster_plus ? 'Run this step on Dagster+' : 'Run this step and every step before it, then show what it made'}
             >
               {running ? (
                 <Loader2 className="w-3 h-3 text-white animate-spin" />

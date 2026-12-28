@@ -120,6 +120,8 @@ export interface Project {
   /** What's here was read a while ago, and is being read again. */
   dagster_plus_refreshing?: boolean;
   dagster_plus_deployment?: string | null;
+  /** When its map was last read from Dagster+. */
+  dagster_plus_graph_hydrated_at?: number | null;
   description?: string;
   graph: PipelineGraph;
   components: ComponentInstance[];

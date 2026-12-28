@@ -34,6 +34,16 @@ _PAST = {
       ticks(limit: $n, statuses: $which) %s looked: ticks(limit: 1, statuses: [SKIPPED]) %s } } } }""" % (_TICK, _TICK),
 }
 
+_EACH = """query($days: Int!) { repositoriesOrError { __typename ... on PythonError { message } ... on RepositoryConnection { nodes { location { name } %s } } } }"""
+# Asked for side by side. The runs of a hundred sensors take too long to look up one by one, so those are asked for together afterwards.
+_TIMELINE = {
+    "schedule": _EACH % ("schedules { name state: scheduleState { ticks(dayRange: $days, limit: 300) %s } }" % _TICK),
+    "sensor": _EACH % "sensors { name state: sensorState { ticks(dayRange: $days, limit: 50, statuses: [STARTED, SUCCESS, FAILURE]) { timestamp status error { message } runIds } } }",
+}
+_HOW_BACKFILLS_WENT = "{ partitionBackfillsOrError(limit: 200) { ... on PartitionBackfills { results { id status } } } }"
+_BACKFILL = {"COMPLETED_SUCCESS": "SUCCESS", "COMPLETED": "SUCCESS", "COMPLETED_FAILED": "FAILURE", "FAILED": "FAILURE", "CANCELED": "CANCELED"}
+_HOW_RUNS_WENT = "query($ids: [String!]) { runsOrError(filter: {runIds: $ids}, limit: 500) { ... on Runs { results { id status } } } }"
+
 
 class Unavailable(RuntimeError):
     pass
@@ -139,6 +149,26 @@ async def past(project, kind: str, name: str, code_location: str, repository: st
         raise Unavailable(result.get("message") or f"Dagster doesn't know a {kind} called '{name}' any more.")
     looked = state.get("looked") or []
     return {"ticks": [_tick(t) for t in state["ticks"]], "looked": _tick(looked[0]) if looked else None}
+
+
+async def timeline(project, days: int) -> dict[str, list[dict[str, Any]]]:
+    """What every schedule and sensor did in the last days. Those that did nothing are left out."""
+    answers = await asyncio.gather(*(_ask(project, q, {"days": days}) for q in _TIMELINE.values()))
+    out = {}
+    for kind, answer in zip(_TIMELINE, answers):
+        result = answer.get("repositoriesOrError") or {}
+        if "nodes" not in result:
+            raise Unavailable(result.get("message") or "Dagster didn't say what the schedules did.")
+        out.update({f"{kind}:{repo['location']['name']}:{s['name']}": s["state"]["ticks"] for repo in result["nodes"] for s in repo[f"{kind}s"] if s["state"]["ticks"]})
+    ids = list(dict.fromkeys(i for ticks in out.values() for t in ticks for i in t.get("runIds") or []))
+    # A sensor can also start a backfill: many runs under one short name, which isn't the id of a run.
+    runs = [i for i in ids if len(i) == 36]
+    groups = [runs[i:i + 500] for i in range(0, len(runs), 500)]
+    went = {r["id"]: r for a in await asyncio.gather(*(_ask(project, _HOW_RUNS_WENT, {"ids": g}) for g in groups)) for r in (a.get("runsOrError") or {}).get("results") or []}
+    if len(runs) < len(ids):
+        for b in ((await _ask(project, _HOW_BACKFILLS_WENT)).get("partitionBackfillsOrError") or {}).get("results") or []:
+            went[b["id"]] = {"id": b["id"], "status": _BACKFILL.get(b["status"], "STARTED")}
+    return {k: [_tick({**t, "runs": t["runs"] if "runs" in t else [went[i] for i in t["runIds"] if i in went]}) for t in ticks] for k, ticks in out.items()}
 
 
 async def turn(project, automation: dict[str, Any], on: bool) -> bool:

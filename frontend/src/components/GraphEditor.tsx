@@ -57,6 +57,7 @@ import { AddDataDialog } from './AddDataDialog';
 import type { IngestionPrefill } from '../lib/ingestionWizardFlow';
 import { notify, confirmDialog } from './Notifications';
 import { startRun, useAnyRunning } from '@/lib/runningAssets';
+import { runLive } from '@/lib/liveRun';
 import { announceRan, seeResultAction, openRunResult, assetsToRunForResult, setResultViewer } from '@/lib/runResult';
 import { classifyStatus } from '@/lib/status';
 import { materializeFailure } from '@/lib/materializeError';
@@ -430,7 +431,7 @@ interface GraphEditorProps {
   onViewModeChange: (mode: 'graph' | 'catalog') => void;
   /** Open the full-screen AssetDetailPage for the given node id. Called
    *  from catalog rows and (indirectly) from PropertyPanel. */
-  onOpenAssetDetail?: (nodeId: string) => void;
+  onOpenAssetDetail?: (nodeId: string, tab?: 'partitions') => void;
   /** Optional DOM node to portal the ribbon into. When supplied, the
    *  ribbon renders full-width above the sidebar / graph / property
    *  panel instead of only above the graph pane. That keeps the ribbon
@@ -548,6 +549,7 @@ function GraphEditorInner({ onNodeSelect, onPrimitiveClick, onAddDataSource, vie
   // locking before its neighbors' heights (and therefore its own correct
   // origin) had stabilized.
   const manuallyPositionedRef = useRef<Set<string>>(new Set());
+  const movedRef = useRef<Set<string>>(new Set());
   // Follow the camera whenever a change reshapes what's visible: group
   // expand/collapse (groupedView recomputes the WHOLE visible node set via
   // a fresh topological layout on every toggle, not just the group that
@@ -721,10 +723,11 @@ function GraphEditorInner({ onNodeSelect, onPrimitiveClick, onAddDataSource, vie
     // only real pointer interaction does). Record it so groupedView keeps
     // trusting this node's own position instead of recomputing it fresh
     // next render, without needing to gate that on anything else.
+    // It says so after a plain click too, where nothing moved: only what moved first counts.
     for (const c of real) {
-      if (c.type === 'position' && c.dragging === false && typeof c.id === 'string') {
-        manuallyPositionedRef.current.add(c.id);
-      }
+      if (c.type !== 'position' || typeof c.id !== 'string') continue;
+      if (c.dragging && c.position) movedRef.current.add(c.id);
+      else if (c.dragging === false && movedRef.current.delete(c.id)) manuallyPositionedRef.current.add(c.id);
     }
     if (real.length > 0) {
       onNodesChangeRaw(real);
@@ -818,6 +821,11 @@ function GraphEditorInner({ onNodeSelect, onPrimitiveClick, onAddDataSource, vie
   const handleRunToHere = useCallback(
     async (assetKey: string) => {
       if (!currentProject) return;
+      if ((currentProject as any).is_dagster_plus) {
+        const step = currentProject.graph.nodes.find((n) => ((n.data as any).asset_key || n.id) === assetKey);
+        await runLive(currentProject, { ...step?.data, asset_key: assetKey }, { pickPart: () => step && onOpenAssetDetail?.(step.id, 'partitions'), done: () => void loadProject(currentProject.id) });
+        return;
+      }
       // An agent that waits for something is asked for it, also when it is somewhere before this one.
       const before = new Set([assetKey]);
       for (const k of before) edges.forEach((e) => { if (e.target === k) before.add(e.source); });
@@ -868,7 +876,7 @@ function GraphEditorInner({ onNodeSelect, onPrimitiveClick, onAddDataSource, vie
         finished();
       }
     },
-    [currentProject, loadProject, beginRun],
+    [currentProject, loadProject, beginRun, onOpenAssetDetail],
   );
 
   // "See the result" (on a box, in a toast) shows here in the bottom panel, not in a pop-up over it.
@@ -1351,12 +1359,8 @@ function GraphEditorInner({ onNodeSelect, onPrimitiveClick, onAddDataSource, vie
             node_kind: node.node_kind,
             source_component: node.source_component,
             ...ioMetadata,
-            // Add context menu handlers for asset nodes. Skip for
-            // Dagster+ (cloud) projects — those actions all require
-            // a local .venv/dg CLI which cloud projects don't have,
-            // so clicking them 500s. AssetNode inspects data.onX
-            // presence to decide whether to render menu items;
-            // omitting the handlers hides the entries entirely.
+            // AssetNode shows an action only when it is given one. On Dagster+ a step can be run, but the rest needs the
+            // project's own files on this computer.
             ...(node.node_kind === 'asset' && !(currentProject as any).is_dagster_plus ? {
               onMaterialize: handleMaterializeAsset,
               onOpenLaunchpad: handleOpenLaunchpad,
@@ -1364,6 +1368,7 @@ function GraphEditorInner({ onNodeSelect, onPrimitiveClick, onAddDataSource, vie
               onRunToHere: handleRunToHere,
               onRunForResult: handleRunForResult,
             } : {}),
+            ...(node.node_kind === 'asset' && (currentProject as any).is_dagster_plus && (node.data as any).is_materializable !== false ? { onRunToHere: handleRunToHere } : {}),
             is_dagster_plus: (currentProject as any).is_dagster_plus,
           },
         };

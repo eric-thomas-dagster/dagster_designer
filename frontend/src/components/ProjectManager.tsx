@@ -38,8 +38,7 @@ import {
   HardDrive,
   Workflow,
   ArrowRightLeft,
-  Globe,
-} from 'lucide-react';
+  Globe, Loader2 } from 'lucide-react';
 import { dbg } from '@/lib/debug';
 
 export function ProjectManager() {
@@ -1686,11 +1685,11 @@ export function ProjectManager() {
 function DeploymentPicker({ projectId, currentDeployment, onSwitched }: {
   projectId: string;
   currentDeployment: string | null;
-  onSwitched: () => void;
+  onSwitched: () => Promise<void>;
 }) {
   const [open, setOpen] = useState(false);
   const [loading, setLoading] = useState(false);
-  const [switching, setSwitching] = useState(false);
+  const [switching, setSwitching] = useState<string | null>(null);
   const [deployments, setDeployments] = useState<Array<{ deployment_name: string; deployment_status: string | null }>>([]);
   const [defaultDeployment, setDefaultDeployment] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
@@ -1714,13 +1713,14 @@ function DeploymentPicker({ projectId, currentDeployment, onSwitched }: {
   };
 
   const pick = async (deployment: string) => {
-    setSwitching(true);
+    setSwitching(deployment || 'org default');
+    setOpen(false);
     try {
       // "" tells the backend to clear the deployment and use the org
       // default (via the org-level /graphql redirect). Anything else
       // pins the project to that specific deployment.
       const updated = await projectsApi.switchDagsterPlusDeployment(projectId, deployment);
-      onSwitched();
+      await onSwitched();
       // The switch itself can succeed (the picker's choice is saved) while
       // the follow-up fetch of assets/schedules/sensors for the NEW
       // deployment fails (bad permissions, a large deployment timing out,
@@ -1738,8 +1738,7 @@ function DeploymentPicker({ projectId, currentDeployment, onSwitched }: {
     } catch (e: any) {
       notify.error(e?.response?.data?.detail || e?.message || 'Switch failed');
     } finally {
-      setSwitching(false);
-      setOpen(false);
+      setSwitching(null);
     }
   };
 
@@ -1750,12 +1749,12 @@ function DeploymentPicker({ projectId, currentDeployment, onSwitched }: {
     <div className="relative">
       <button
         onClick={toggle}
-        disabled={switching}
+        disabled={!!switching}
         className="flex items-center gap-1.5 px-3 py-1.5 text-sm bg-white border border-blue-200 text-blue-700 rounded-md hover:bg-blue-50 disabled:opacity-50"
         title="Switch Dagster+ deployment"
       >
-        <Cloud className="w-3.5 h-3.5" />
-        <span className="font-mono truncate max-w-[140px]">{usingDefault ? 'org default' : currentDeployment}</span>
+        {switching ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <Cloud className="w-3.5 h-3.5" />}
+        <span className="font-mono truncate max-w-[180px]" role={switching ? 'status' : undefined}>{switching ? `Opening ${switching}…` : usingDefault ? 'org default' : currentDeployment}</span>
         <ChevronDown className="w-3 h-3" />
       </button>
       {open && (
@@ -1781,7 +1780,7 @@ function DeploymentPicker({ projectId, currentDeployment, onSwitched }: {
                 <button
                   key={d.deployment_name}
                   onClick={() => pick(d.deployment_name)}
-                  disabled={active || switching}
+                  disabled={active || !!switching}
                   className={`w-full flex items-center justify-between gap-2 px-3 py-2 text-sm hover:bg-blue-50 ${active ? 'bg-blue-50/70' : ''} disabled:cursor-not-allowed`}
                 >
                   <div className="flex items-center gap-2 min-w-0">

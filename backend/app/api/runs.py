@@ -302,6 +302,7 @@ async def query_runs(project_id: str, params: RunsQueryParams):
                     "cursor": params.cursor,
                     "filter": filt,
                 },
+                region=project.dagster_plus_region,
             )
         except DagsterPlusError as e:
             raise HTTPException(status_code=502, detail=str(e))
@@ -407,6 +408,7 @@ async def list_code_locations(project_id: str):
                 project.dagster_plus_deployment or "",
                 project_dagster_plus_token(project),
                 CODE_LOCATIONS_QUERY,
+                region=project.dagster_plus_region,
             )
         except DagsterPlusError as e:
             raise HTTPException(status_code=502, detail=str(e))
@@ -474,6 +476,7 @@ async def list_job_names(project_id: str):
                 project.dagster_plus_deployment or "",
                 project_dagster_plus_token(project),
                 JOB_NAMES_QUERY,
+                region=project.dagster_plus_region,
             )
         except DagsterPlusError as e:
             raise HTTPException(status_code=502, detail=str(e))
@@ -562,6 +565,7 @@ async def list_tag_keys(project_id: str):
                 project.dagster_plus_deployment or "",
                 project_dagster_plus_token(project),
                 RUN_TAG_KEYS_QUERY,
+                region=project.dagster_plus_region,
             )
         except DagsterPlusError:
             return TagKeysResponse(tag_keys=[])
@@ -591,6 +595,7 @@ async def list_tag_values(project_id: str, key: str):
                 project_dagster_plus_token(project),
                 RUN_TAG_VALUES_QUERY,
                 variables={"tagKeys": [key]},
+                region=project.dagster_plus_region,
             )
         except DagsterPlusError:
             return TagValuesResponse(key=key, values=[])
@@ -802,6 +807,7 @@ async def get_run_detail(project_id: str, run_id: str):
                 project_dagster_plus_token(project),
                 gql,
                 variables=variables,
+                region=project.dagster_plus_region,
             )
         except DagsterPlusError as e:
             if strict:
@@ -1138,6 +1144,7 @@ async def get_run_logs(
             project_dagster_plus_token(project),
             RUN_LOGS_QUERY,
             variables=variables,
+            region=project.dagster_plus_region,
         )
     except DagsterPlusError as e:
         raise HTTPException(status_code=502, detail=str(e))
@@ -1396,6 +1403,7 @@ async def reexecute_run(project_id: str, run_id: str, request: ReexecuteRequest)
                 project_dagster_plus_token(project),
                 gql,
                 variables=variables,
+                region=project.dagster_plus_region,
             )
         url = LOCAL_GRAPHQL_URL_TEMPLATE.format(port=resolve_local_graphql_port(project_id))
         async with httpx.AsyncClient(timeout=30.0) as client:
@@ -1489,6 +1497,7 @@ async def terminate_run(project_id: str, run_id: str):
             project_dagster_plus_token(project),
             TERMINATE_MUTATION,
             variables=variables,
+            region=project.dagster_plus_region,
         )
     except DagsterPlusError as e:
         raise HTTPException(status_code=502, detail=str(e))
@@ -1575,6 +1584,7 @@ async def get_run_status(project_id: str, run_id: str):
             project_dagster_plus_token(project),
             STATUS_QUERY,
             variables=variables,
+            region=project.dagster_plus_region,
         )
     except DagsterPlusError as e:
         return RunStatusResponse(run_id=run_id, status="UNKNOWN", error=str(e))

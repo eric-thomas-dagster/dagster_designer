@@ -725,6 +725,15 @@ class SwitchDeploymentRequest(BaseModel):
     deployment: str
 
 
+def _forget_what_was_read(project_id: str) -> None:
+    """Answers kept for a project are about the deployment it was on."""
+    from ..services.asset_introspection_service import _assets_cache
+    from .primitives import _definitions_cache
+    for kept in (_definitions_cache, _assets_cache, _partition_info_cache, _partition_summary_cache, _page_insights_cache):
+        for key in [k for k in kept if project_id in k]:
+            del kept[key]
+
+
 @router.post("/{project_id}/dagster-plus/switch-deployment", response_model=Project)
 async def switch_dagster_plus_deployment(project_id: str, request: SwitchDeploymentRequest):
     """Switch which Dagster+ deployment this project is pointed at.
@@ -749,6 +758,7 @@ async def switch_dagster_plus_deployment(project_id: str, request: SwitchDeploym
             project.graph = PipelineGraph(nodes=[], edges=[])
             project.discovered_primitives = {"schedules": [], "sensors": [], "jobs": []}
             project.dagster_plus_graph_hydrated_at = None
+            _forget_what_was_read(project_id)
         project.dagster_plus_deployment = deployment
         project_service._save_project(project)
         try:
@@ -4681,34 +4691,6 @@ class MaterializePartitionResponse(BaseModel):
     run_id: str | None = None
 
 
-async def _resolve_asset_job_selector_cloud(project: Project, path: list[str]) -> dict | None:
-    """Resolve the (repositoryName, repositoryLocationName, jobName)
-    triple a Dagster+ launchRun call needs for one asset -- mirrors
-    _resolve_job_selector in assets.py but keyed off an asset instead of
-    a job name, since callers here only know the asset."""
-    from ..services.dagster_plus_client import query as dp_query, ASSET_PARTITION_DETAIL_QUERY
-    # Re-use the detail query purely for its jobNames/repository fields --
-    # the partition arg is required by the query shape but unused here.
-    data = await dp_query(
-        project.dagster_plus_org or "", project.dagster_plus_deployment or "",
-        project_dagster_plus_token(project), ASSET_PARTITION_DETAIL_QUERY,
-        variables={"assetKey": {"path": path}, "partition": "__unused__"},
-        region=project.dagster_plus_region,
-    )
-    node = data.get("assetNodeOrError") or {}
-    if node.get("__typename") != "AssetNode":
-        return None
-    job_names = [j for j in (node.get("jobNames") or []) if not j.startswith("__")] or (node.get("jobNames") or [])
-    repo = node.get("repository") or {}
-    if not job_names or not repo.get("name") or not (repo.get("location") or {}).get("name"):
-        return None
-    return {
-        "jobName": job_names[0],
-        "repositoryName": repo["name"],
-        "repositoryLocationName": repo["location"]["name"],
-    }
-
-
 @router.get("/{project_id}/assets/{asset_key:path}/partitions/{partition}/detail", response_model=PartitionDetailResponse)
 async def get_asset_partition_detail(project_id: str, asset_key: str, partition: str):
     """What happened to one specific partition last -- its most recent
@@ -4782,43 +4764,66 @@ async def materialize_asset_partition(project_id: str, asset_key: str, partition
     if not getattr(project, "is_dagster_plus", False):
         raise HTTPException(status_code=400, detail="Use /materialize for local projects.")
 
-    from ..services.dagster_plus_client import query as dp_query, DagsterPlusError, LAUNCH_PARTITION_RUN_MUTATION
+    return await _start_run(_ask_dagster(project), asset_key, partition)
+
+
+def _ask_dagster(project: Project, sandbox: bool = False):
+    """Asks the project's Dagster+ deployment, or its sandbox on this computer. Both understand the same questions."""
+    from ..services import designer_loc_service
+    from ..services.dagster_plus_client import query as dp_query
+
+    async def ask(gql: str, variables: dict) -> dict:
+        if not sandbox:
+            return await dp_query(project.dagster_plus_org or "", project.dagster_plus_deployment or "", project_dagster_plus_token(project),
+                                  gql, variables=variables, region=project.dagster_plus_region)
+        said = await designer_loc_service.proxy_graphql(project.id, gql, variables)
+        if said.get("errors"):
+            raise RuntimeError(said["errors"][0].get("message") or "Dagster gave no reason.")
+        return said.get("data") or {}
+    return ask
+
+
+async def _start_run(ask, asset_key: str, partition: str | None = None) -> MaterializePartitionResponse:
+    """Starts a run of exactly one asset. It never falls back to a whole job."""
+    from ..services.dagster_plus_client import ASSET_TO_RUN_QUERY, LAUNCH_PARTITION_RUN_MUTATION, DagsterPlusError
 
     path = [seg for seg in asset_key.split("/") if seg]
-    selector = await _resolve_asset_job_selector_cloud(project, path)
-    if selector is None:
-        raise HTTPException(status_code=404, detail=f"Couldn't resolve a job for asset '{asset_key}' in Dagster+.")
-    # Scope the run to just this asset -- without assetSelection, the job's
-    # FULL asset selection would be materialized for this partition, not
-    # just the one the user clicked.
-    selector["assetSelection"] = [{"path": path}]
-
-    execution_params = {
-        "selector": selector,
-        "runConfigData": {},
-        "mode": "default",
-        "executionMetadata": {
-            "tags": [{"key": "dagster/partition", "value": partition}],
-        },
-    }
     try:
-        data = await dp_query(
-            project.dagster_plus_org or "", project.dagster_plus_deployment or "",
-            project_dagster_plus_token(project), LAUNCH_PARTITION_RUN_MUTATION,
-            variables={"executionParams": execution_params}, region=project.dagster_plus_region,
-        )
-    except DagsterPlusError as e:
-        raise HTTPException(status_code=502, detail=f"Failed to launch run on Dagster+: {e}")
+        node = (await ask(ASSET_TO_RUN_QUERY, {"assetKey": {"path": path}})).get("assetNodeOrError") or {}
+        repo = node.get("repository") or {}
+        jobs = node.get("jobNames") or []
+        if node.get("__typename") != "AssetNode" or not repo.get("name"):
+            raise HTTPException(status_code=404, detail=f"Dagster doesn't know '{asset_key}'. It may have been renamed or removed since the map was read.")
+        if not node.get("isMaterializable") or not jobs:
+            raise HTTPException(status_code=400, detail=f"'{asset_key}' is filled outside Dagster, so there is nothing to run.")
+        if node.get("isPartitioned") and not partition:
+            raise HTTPException(status_code=400, detail=f"'{asset_key}' is built in parts. Pick the part to run.")
+        # A job somebody made can have settings of its own. Dagster's own job for assets has none, and is what its Materialize button uses.
+        job = next((j for j in jobs if j.startswith("__ASSET_JOB")), jobs[0])
+        said = (await ask(LAUNCH_PARTITION_RUN_MUTATION, {"executionParams": {
+            "selector": {"jobName": job, "repositoryName": repo["name"], "repositoryLocationName": (repo.get("location") or {}).get("name"),
+                         "assetSelection": [{"path": path}]},
+            "runConfigData": {}, "mode": "default",
+            "executionMetadata": {"tags": [{"key": "dagster/partition", "value": partition}] if partition else []},
+        }})).get("launchRun") or {}
+    except (DagsterPlusError, RuntimeError, httpx.HTTPError) as e:
+        raise HTTPException(status_code=502, detail=f"The run couldn't be started: {e}")
+    if said.get("__typename") == "LaunchRunSuccess":
+        run_id = (said.get("run") or {}).get("runId")
+        return MaterializePartitionResponse(success=True, message=f"Started a run of {asset_key}{f' for {partition}' if partition else ''}.", run_id=run_id)
+    why = said.get("message") or "; ".join(e.get("message", "") for e in said.get("errors") or []) or f"Dagster answered {said.get('__typename')}."
+    return MaterializePartitionResponse(success=False, message=why)
 
-    result = data.get("launchRun") or {}
-    typename = result.get("__typename")
-    if typename == "LaunchRunSuccess":
-        run_id = (result.get("run") or {}).get("runId")
-        return MaterializePartitionResponse(success=True, message=f"Launched run {run_id}.", run_id=run_id)
-    message = result.get("message") or "; ".join(
-        e.get("message", "") for e in (result.get("errors") or [])
-    ) or f"Dagster+ returned {typename}."
-    return MaterializePartitionResponse(success=False, message=message)
+
+@router.post("/{project_id}/assets/{asset_key:path}/run", response_model=MaterializePartitionResponse)
+async def run_asset_on_dagster_plus(project_id: str, asset_key: str, sandbox: bool = False):
+    """Runs one asset for real, on the deployment the project shows or in its sandbox. It answers when the run has started."""
+    project = project_service.get_project(project_id)
+    if not project:
+        raise HTTPException(status_code=404, detail="Project not found")
+    if not project.is_dagster_plus:
+        raise HTTPException(status_code=400, detail="Use /materialize for local projects.")
+    return await _start_run(_ask_dagster(project, sandbox), asset_key)
 
 
 _partition_info_cache: dict[tuple[str, str], tuple[float, dict]] = {}
