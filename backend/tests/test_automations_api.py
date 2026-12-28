@@ -55,3 +55,59 @@ def test_the_step_that_makes_a_schedule_is_found(monkeypatch):
     assert sent == [[{"step": "nightly", "settings": {"cron_expression": "0 7 * * *", "execution_timezone": "UTC"}}], [{"step": "other", "settings": {"cron": "0 7 * * *"}}]]
     with pytest.raises(ToolError, match="Python"):
         go("nobody", "1 1 * * *")
+
+
+@pytest.mark.parametrize("kind", ["schedule", "sensor"])
+def test_what_a_live_one_did_before(monkeypatch, kind):
+    ran = {"timestamp": 5.0, "status": "SUCCESS", "skipReason": None, "error": None, "runs": [{"id": "r1", "status": "FAILURE"}]}
+    broke = {"timestamp": 3.0, "status": "FAILURE", "skipReason": None, "error": {"message": "no folder"}, "runs": []}
+    asked = []
+
+    async def ask(project, gql, deployment=None, variables=None):
+        asked.append((gql, variables))
+        return {"result": {"state": {"ticks": [ran, broke], **({"looked": [{**broke, "status": "SKIPPED", "error": None, "skipReason": "nothing new"}]} if kind == "sensor" else {})}}}
+    monkeypatch.setattr(plus_change, "_ask", ask)
+    monkeypatch.setattr(api.project_service, "get_project", lambda pid: LIVE)
+    past = asyncio.run(api.past("p", kind=kind, name="daily", code_location="b", repository="r"))
+    assert asked[0][1]["s"] == {"repositoryLocationName": "b", "repositoryName": "r", f"{kind}Name": "daily"}
+    assert past["ticks"][0]["runs"] == [{"id": "r1", "status": "FAILURE"}] and past["ticks"][1]["problem"] == "no folder"
+    assert (past["looked"] or {}).get("why") == ("nothing new" if kind == "sensor" else None)
+    assert ("SKIPPED" not in asked[0][1].get("which", [])) and ("which" in asked[0][1]) == (kind == "sensor")
+    asyncio.run(api.past("p", kind=kind, name="daily", code_location="b", repository="r", every=True))
+    assert "which" not in asked[1][1]
+
+    async def gone(*a, **k): return {"result": {"__typename": "ScheduleNotFoundError"}}
+    monkeypatch.setattr(plus_change, "_ask", gone)
+    with pytest.raises(HTTPException, match="any more"):
+        asyncio.run(api.past("p", kind=kind, name="daily", code_location="b", repository="r"))
+
+
+def test_dagster_only_loads_the_project_again_when_its_files_changed(monkeypatch, tmp_path):
+    import os
+    from app.api import projects
+    from app.services.project_service import project_service
+    step = tmp_path / "src" / "p" / "defs" / "a" / "defs.yaml"
+    step.parent.mkdir(parents=True)
+    step.write_text("type: x", encoding="utf-8")
+    long_ago = 1_000_000.0
+    for path in (step, *step.parents[:4]):
+        os.utime(path, (long_ago, long_ago))
+    here = SimpleNamespace(id="fresh", is_dagster_plus=False)
+    entry = {"updatedTimestamp": long_ago + 1000, "locationOrLoadError": {"__typename": "RepositoryLocation"}}
+    reloads = []
+
+    async def ask(project, query, variables=None): return ANSWER if query is automations._LIST else {"workspaceOrError": {"locationEntries": [entry]}}
+    async def up(project): return {}
+    async def reload(project): reloads.append(1)
+    monkeypatch.setattr(automations, "_ask", ask)
+    monkeypatch.setattr(projects, "_ensure_dev_server", up)
+    monkeypatch.setattr(projects, "_reload_dev_server_locations", reload)
+    monkeypatch.setattr(project_service, "_get_project_dir", lambda p: tmp_path)
+    look = lambda: (asyncio.run(automations.found(here)), len(reloads))[1]
+    assert look() == 0
+    step.write_text("type: y", encoding="utf-8")
+    assert look() == 1 and look() == 1
+    step.unlink()
+    assert look() == 2 and look() == 2
+    entry["locationOrLoadError"]["__typename"] = "PythonError"
+    assert look() == 3

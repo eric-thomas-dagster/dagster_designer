@@ -42,7 +42,15 @@ async def _found(project: Any) -> list[dict[str, Any]]:
 @router.get("/{project_id}")
 async def listed(project_id: str) -> dict[str, Any]:
     rows = await _found(_project(project_id))
-    return {"automations": [{**{k: v for k, v in r.items() if not k.startswith("_")}, "code_location": r["_where"]["repositoryLocationName"]} for r in rows]}
+    return {"automations": [{**{k: v for k, v in r.items() if not k.startswith("_")}, "code_location": r["_where"]["repositoryLocationName"], "repository": r["_where"]["repositoryName"]} for r in rows]}
+
+
+@router.get("/{project_id}/past")
+async def past(project_id: str, kind: Literal["schedule", "sensor"], name: str, code_location: str, repository: str, every: bool = False) -> dict[str, Any]:
+    try:
+        return await automations.past(_project(project_id), kind, name, code_location, repository, every)
+    except automations.Unavailable as e:
+        raise HTTPException(status_code=503, detail=str(e)) from None
 
 
 @router.post("/{project_id}/turn")

@@ -1921,10 +1921,14 @@ export interface ComponentAttribute {
 export type PrimitiveCategory = 'schedule' | 'job' | 'sensor' | 'asset_check' | 'freshness_policy';
 
 /** A schedule or sensor as Dagster knows it. `next`: seconds. */
-export interface Automation { name: string; kind: 'schedule' | 'sensor'; on: boolean; code_location: string; cron?: string; timezone?: string; next?: number | null }
+/** One time a schedule or sensor went off. `at` is in seconds. */
+export interface PastTick { at: number; status: 'STARTED' | 'SKIPPED' | 'SUCCESS' | 'FAILURE'; why: string | null; problem: string | null; runs: Array<{ id: string; status: string }> }
+export interface Automation { name: string; kind: 'schedule' | 'sensor'; on: boolean; code_location: string; repository: string; cron?: string; timezone?: string; next?: number | null }
 
 export const automationsApi = {
   list: async (projectId: string): Promise<Automation[]> => (await api.get(`/automations/${projectId}`)).data.automations,
+  past: async (projectId: string, a: Automation, every = false): Promise<{ ticks: PastTick[]; looked: PastTick | null }> =>
+    (await api.get(`/automations/${projectId}/past`, { params: { kind: a.kind, name: a.name, code_location: a.code_location, repository: a.repository, every } })).data,
   turn: async (projectId: string, a: Automation, on: boolean): Promise<{ on: boolean }> =>
     (await api.post(`/automations/${projectId}/turn`, { kind: a.kind, name: a.name, code_location: a.code_location, on })).data,
   changeWhen: async (projectId: string, a: Automation, cron: string, timezone: string): Promise<{ pull_request: string; number: number }> =>
