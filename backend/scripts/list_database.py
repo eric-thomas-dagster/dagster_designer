@@ -2,7 +2,7 @@
 
 Reads {"kind", "connect", "what", "inside"} as JSON on stdin (it holds a password, so never the command line) and prints
 {"rows": [...]} or {"error": "..."} as the last line. For watching a database, "overview" lists its tables and views with
-the size the database already knows, and "profile" looks at the data of the tables in "inside"."""
+the size the database already knows, "profile" looks at the data of the tables in "inside", and "columns_of" only names their columns."""
 import datetime as dt
 import json
 import sys
@@ -211,6 +211,9 @@ def watch(kind, connect, what, inside):
         return overview(kind, run)
     if what == "try":
         return [_answer(run, sql) for sql in inside]
+    if what == "columns_of":  # names and types only: no data is read
+        ask = "SELECT column_name, data_type FROM information_schema.columns WHERE table_schema = :s AND table_name = :t ORDER BY ordinal_position"
+        return [{"schema": t["schema"], "name": t["name"], "columns": [{"name": c, "type": str(kind_of).lower()} for c, kind_of in run(ask, {"s": t["schema"], "t": t["name"]})]} for t in inside]
     out = []
     for t in inside:
         try:
@@ -234,7 +237,7 @@ def _answer(run, sql):
 if __name__ == "__main__":
     try:
         asked = json.loads(sys.stdin.read())
-        result = {"rows": (watch if asked["what"] in ("overview", "profile", "try") else look)(**asked)}
+        result = {"rows": (watch if asked["what"] in ("overview", "profile", "try", "columns_of") else look)(**asked)}
     except Exception as e:  # noqa: BLE001 -- the caller shows it
         result = {"error": f"{type(e).__name__}: {e}"}
     print(json.dumps(result, default=str))

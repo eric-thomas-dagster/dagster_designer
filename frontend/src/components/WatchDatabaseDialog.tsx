@@ -260,8 +260,8 @@ function PickDatabase({ loading, databases, onPick, onAdd }: {
 }
 
 const SHOWN = 300;
-function PickTables({ tables, ticked, setTicked, veryLarge }: {
-  tables: WatchTable[]; ticked: Set<string>; setTicked: (next: Set<string>) => void; veryLarge: number;
+export function PickTables({ tables, ticked, setTicked, veryLarge = Infinity }: {
+  tables: WatchTable[]; ticked: Set<string>; setTicked: (next: Set<string>) => void; veryLarge?: number;
 }) {
   const [search, setSearch] = useState('');
   const groups = useMemo(() => bySchema(tables, search), [tables, search]);
