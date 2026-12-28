@@ -1,10 +1,12 @@
 import { useState } from 'react';
+import { useQueryClient } from '@tanstack/react-query';
 import { ArrowLeft, Check, Loader2 } from 'lucide-react';
 import { useProjectStore } from '@/hooks/useProject';
 import { ADDING_HINT } from '@/lib/addStep';
 import { friendlyError } from '@/lib/friendlyError';
 import { installBatch, type BatchInstallItem } from '@/lib/installViaCli';
 import { assetsOf } from '@/lib/pipelineTemplates';
+import { libraryVersionKey } from '@/lib/libraryVersion';
 import { openRunResult } from '@/lib/runResult';
 import { projectsApi } from '@/services/api';
 import { notify } from './Notifications';
@@ -71,12 +73,14 @@ export function TemplateFrame({ title, description, steps, items, show, runLabel
       notify.error(`It didn't finish. ${[f.summary, f.hint].filter(Boolean).join(' ')}`);
     }
   };
+  const queryClient = useQueryClient();
   const add = async () => {
     if (missing || saving) return;
     setSaving('Getting ready…');
     setProblem(null);
     try {
       const done = await installBatch(project.id, items, setSaving);
+      void queryClient.invalidateQueries({ queryKey: libraryVersionKey(project.id) }); // adding may have updated the library
       const failed = done.results.find((r) => !r.ok);
       if (done.rolled_back || failed) throw new Error(done.error || failed?.error || done.validation_error || "Dagster couldn't load it.");
       if (done.project) useProjectStore.getState().setCurrentProject(done.project);

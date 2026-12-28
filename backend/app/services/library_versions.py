@@ -131,12 +131,14 @@ def _summarize_pypi(payload: dict) -> dict:
     return {"latest": latest, "releases": releases}
 
 
-async def pypi_info() -> dict | None:
+async def pypi_info(at_least: str | None = None) -> dict | None:
     """{"latest": str, "releases": [{"version", "date"}...] oldest first}, cached an hour in memory and on disk.
-    Offline or PyPI down: the last value seen (possibly from disk), else None. Failures back off for five minutes."""
+    Offline or PyPI down: the last value seen (possibly from disk), else None. Failures back off for five minutes.
+    `at_least` is a version someone needs now: a cached answer that is older is looked up again, since it may just be out."""
     now = time.time()
     data = _pypi_cache.get("data")
-    if data and now - _pypi_cache.get("fetched_at", 0) < PYPI_TTL_SECONDS:
+    too_old = bool(data and at_least and is_newer(at_least, data.get("latest")))
+    if data and not too_old and now - _pypi_cache.get("fetched_at", 0) < PYPI_TTL_SECONDS:
         return data
     disk = _cache_dir() / "pypi.json"
     if data is None:

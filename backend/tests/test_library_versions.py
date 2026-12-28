@@ -172,3 +172,15 @@ def test_upgrade_requirement_keeps_an_exact_pin_pinned():
     assert lv.upgrade_requirement("<0.11", "0.10.248")[0] == "dagster-community-components>=0.10.248"
     assert lv.upgrade_requirement(None, "0.10.248")[0] == "dagster-community-components"
     assert lv.upgrade_requirement("==0.10.120", None)[0] == "dagster-community-components"
+
+
+def test_a_release_from_minutes_ago_is_found_when_it_is_needed(tmp_path, monkeypatch):
+    answer = _pypi_payload(["0.10.240"])
+    calls = _mock_network(monkeypatch, pypi=answer)
+    assert asyncio.run(lv.pypi_info("0.10.240"))["latest"] == "0.10.240"
+    answer.update(_pypi_payload(["0.10.240", "0.10.241"]))
+    calls.clear()
+    assert asyncio.run(lv.pypi_info())["latest"] == "0.10.240" and not calls
+    assert asyncio.run(lv.pypi_info("0.10.241"))["latest"] == "0.10.241" and len(calls) == 1
+    asyncio.run(lv.pypi_info("0.10.241"))
+    assert len(calls) == 1
