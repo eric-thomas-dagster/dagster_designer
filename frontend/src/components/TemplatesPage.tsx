@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useState } from 'react';
-import { ArrowRight, Clapperboard, Database, FileText, Megaphone, MessageSquare, Newspaper, Search, Sparkles, Table2, Users } from 'lucide-react';
+import { ArrowRight, Clapperboard, Database, FileText, Image, Megaphone, MessageSquare, Newspaper, Search, Sparkles, Table2, Users } from 'lucide-react';
 import { useProjectStore } from '@/hooks/useProject';
 import { useAgentTemplates, usePipelineTemplates } from '@/hooks/useAgentTemplates';
 import { categoriesOf, findTemplates, takeRequestedTemplate, TEMPLATE_EVENT, TEMPLATES, templatesWith, type Template } from '@/lib/templates';
@@ -8,7 +8,7 @@ import { CleanUpData } from './CleanUpData';
 import { PipelineSetup } from './PipelineSetup';
 import { TemplateSetup } from './TemplateSetup';
 
-const ICONS: Record<string, typeof Table2> = { 'News and research': Newspaper, 'Video and audio': Clapperboard, 'Documents and web pages': FileText, 'Messages and support': MessageSquare, 'Sales and marketing': Megaphone, 'Teams and planning': Users, 'Tables and reports': Table2, 'Copy and sync data': Database };
+const ICONS: Record<string, typeof Table2> = { 'News and research': Newspaper, 'Pictures': Image, 'Video and audio': Clapperboard, 'Documents and web pages': FileText, 'Messages and support': MessageSquare, 'Sales and marketing': Megaphone, 'Teams and planning': Users, 'Tables and reports': Table2, 'Copy and sync data': Database };
 
 /** Whole pipelines to start from: search or pick a kind, fill in a few things, and the steps are in the project. */
 export function TemplatesPage({ onShowOnMap }: { onShowOnMap: () => void }) {

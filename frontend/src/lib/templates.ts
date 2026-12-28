@@ -9,7 +9,7 @@ import { PIPELINE_TEMPLATES, type PipelineTemplate } from './pipelineTemplates';
 
 export { accountOf, openAiKeyOf } from './aiAccount';
 
-export const TEMPLATE_CATEGORIES = ['News and research', 'Documents and web pages', 'Messages and support', 'Sales and marketing', 'Teams and planning', 'Tables and reports', 'Copy and sync data', 'Video and audio'] as const;
+export const TEMPLATE_CATEGORIES = ['News and research', 'Documents and web pages', 'Messages and support', 'Sales and marketing', 'Teams and planning', 'Tables and reports', 'Copy and sync data', 'Pictures', 'Video and audio'] as const;
 
 export interface Template {
   id: string;
