@@ -11,7 +11,7 @@ export function useAgentHistory(projectId: string, agents: Record<string, string
     queryKey: ['agent-history', projectId, agents], queryFn: () => agentsApi.history(projectId, agents), enabled: Object.values(agents).some((a) => a.length > 0),
     staleTime: 60_000, refetchInterval: (q) => (q.state.data?.ready === false ? 4_000 : false),
   });
-  return { history: data?.ready ? data.agents : undefined, reading: isLoading || data?.ready === false, error };
+  return { history: data?.ready ? data.agents : undefined, reading: isLoading || data?.ready === false, starting: data?.ready === false, error };
 }
 
 export function PeriodPicker({ days, onChange }: { days: number; onChange: (days: number) => void }) {

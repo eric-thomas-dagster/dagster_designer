@@ -11,6 +11,7 @@ import { extractComponentId } from '@/lib/componentId';
 import { friendlyError } from '@/lib/friendlyError';
 import { agentsApi, projectsApi } from '@/services/api';
 import type { ComponentInstance } from '@/types';
+import { takeWantedAgent } from '@/lib/agentLink';
 import { KnowledgeBaseHealth } from './KnowledgeBaseHealth';
 import { AgentApprovals } from './AgentApprovals';
 import { askWhatGoesIn, madeBy } from './AgentRun';
@@ -34,7 +35,8 @@ export function AgentsPage({ onEdit, onShowOnMap }: { onEdit: (component: Compon
   const refresh = useQueryClient();
   const [running, setRunning] = useState<string | null>(null);
   const [days, setDays] = useState(30);
-  const [open, setOpen] = useState<string | null>(null);
+  // On Dagster+ the page below asks which one instead.
+  const [open, setOpen] = useState<string | null>(() => (currentProject?.is_dagster_plus ? null : takeWantedAgent()));
   const saves = useMemo(() => Object.fromEntries((currentProject?.components ?? []).filter((c) => isAgentFlow(c.component_type)).map((c) => [`${c.id}::${nameOf(c)}`, madeBy(c.attributes ?? {})])), [currentProject?.components]);
   const { history, reading, error: noHistory } = useAgentHistory(currentProject?.id ?? '', (currentProject as { is_dagster_plus?: boolean } | null)?.is_dagster_plus ? NOTHING : saves);
   if (!currentProject) return <div className="p-8 text-center text-sm text-gray-500">Open a project to build an agent.</div>;

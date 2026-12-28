@@ -7,6 +7,7 @@ import { agentsApi, type DeployedAgent } from '@/services/api';
 import { AgentLook } from './AgentLook';
 import { AgentAnswers } from './AgentTry';
 import type { Way } from '@/lib/agentHistory';
+import { takeWantedAgent } from '@/lib/agentLink';
 import { AgentChangeDialog } from './AgentChangeDialog';
 import { AgentDetailPage } from './AgentDetailPage';
 import { AgentLine, AgentsSummary, PeriodPicker, useAgentHistory } from './AgentStats';
@@ -46,7 +47,7 @@ const Uses = ({ agent }: { agent: DeployedAgent }) => (!agent.uses?.length ? nul
 /** The agents that run in a Dagster+ deployment, drawn from what their assets say about them. */
 export function DeployedAgents({ projectId, onShowOnMap }: { projectId: string; onShowOnMap: (assets: string[]) => void }) {
   const [days, setDays] = useState(30);
-  const [open, setOpen] = useState<string | null>(null);
+  const [open, setOpen] = useState<string | null>(takeWantedAgent);
   const [cheaper, setCheaper] = useState<Way[] | null>(null);
   const { data, isLoading, error, refetch } = useQuery({ queryKey: ['deployed-agents', projectId], queryFn: () => agentsApi.deployed(projectId), staleTime: 60_000 });
   const agents = data?.agents ?? [];
