@@ -83,6 +83,18 @@ async def look(project_id: str, request: LookRequest) -> dict[str, Any]:
     return {"tables": out}
 
 
+@router.post("/{project_id}/columns")
+async def columns(project_id: str, request: LookRequest) -> dict[str, Any]:
+    """The columns of some tables, by name and type. No data is read."""
+    project = _project(project_id)
+    await connections.learn_default_keys(project)
+    _connection(project, request.connection)
+    if len(request.tables) > MOST_AT_ONCE:
+        raise HTTPException(status_code=400, detail=f"Pick up to {MOST_AT_ONCE} tables.")
+    _, found = await _ask(project, request.connection, "columns_of", [{k: t.get(k) for k in ("schema", "name")} for t in request.tables])
+    return {"tables": found}
+
+
 class TryRequest(BaseModel):
     connection: str
     schema_name: str = ""

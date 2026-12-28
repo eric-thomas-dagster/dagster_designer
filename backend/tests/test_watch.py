@@ -168,3 +168,18 @@ def test_messages_follow_the_checks():
     assert watch.alerts_after(project, ["a:x"], ["a:x", "a:z"])["tell_me"]["checks"] == ["other:y", "a:x", "a:z"]
     assert watch.alerts_after(project, ["a:x"], [])["tell_me_2"] is None
     assert watch.alerts_after(project, ["b:q"], ["b:r"]) == {}
+
+
+def test_only_the_names_of_columns_are_read_for_an_agent(tmp_path):
+    duckdb = pytest.importorskip("duckdb")
+    con = duckdb.connect(str(tmp_path / "d.duckdb"))
+    con.execute('CREATE SCHEMA s; CREATE TABLE s.orders (id INTEGER, "Total Paid" DOUBLE)')
+    con.close()
+    import importlib.util
+    from pathlib import Path
+    spec = importlib.util.spec_from_file_location("lists", Path(__file__).resolve().parents[1] / "scripts" / "list_database.py")
+    lists = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(lists)
+    assert lists.watch("duckdb", {"database": str(tmp_path / "d.duckdb")}, "columns_of", [{"schema": "s", "name": "orders"}, {"schema": "s", "name": "gone"}]) == [
+        {"schema": "s", "name": "orders", "columns": [{"name": "id", "type": "integer"}, {"name": "Total Paid", "type": "double"}]},
+        {"schema": "s", "name": "gone", "columns": []}]

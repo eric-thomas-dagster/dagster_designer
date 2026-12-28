@@ -4523,6 +4523,9 @@ export const watchApi = {
     (await api.get(`/watch/${projectId}/tables`, { params: { connection }, timeout: 60_000 })).data,
   look: async (projectId: string, connection: string, tables: Pick<WatchTable, 'schema' | 'name' | 'rows'>[]): Promise<{ tables: LookedAt[] }> =>
     (await api.post(`/watch/${projectId}/look`, { connection, tables }, { timeout: 180_000 })).data,
+  /** The columns of some tables, by name and type. */
+  columns: async (projectId: string, connection: string, tables: Pick<WatchTable, 'schema' | 'name'>[]): Promise<{ tables: { schema: string; name: string; columns: { name: string; type: string }[] }[] }> =>
+    (await api.post(`/watch/${projectId}/columns`, { connection, tables }, { timeout: 180_000 })).data,
   save: async (projectId: string, body: { connection: string; tables: unknown[]; cron: string; timezone: string }): Promise<{ tables: number; checks: string[]; jobs: string[] }> =>
     (await api.post(`/watch/${projectId}/save`, body, { timeout: 600_000 })).data,
   /** Makes a new check and asks the database once whether it is so now. Saves nothing. */

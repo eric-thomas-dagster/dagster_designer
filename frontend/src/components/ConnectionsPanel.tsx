@@ -5,6 +5,12 @@ import { connectionsApi, projectsApi, type Connection } from '@/services/api';
 import { useProjectStore } from '@/hooks/useProject';
 import { connectTitle } from '@/lib/connectionTypes';
 import type { ComponentInstance } from '@/types';
+import { isOlder } from '@/lib/agentLookups';
+import type { AgentStarter } from '@/lib/agentStarters';
+import { agentWith, READS_TABLES, readsTables } from '@/lib/agentTables';
+import { useLibraryVersion } from '@/lib/libraryVersion';
+import { AgentPipelineBuilder } from './AgentPipelineBuilder';
+import { AgentTablesDialog } from './AgentTablesDialog';
 import { AgentToolsSection, ServerToolList } from './AgentTools';
 import { ConnectionForm } from './ConnectionForm';
 import { WatchDatabaseDialog } from './WatchDatabaseDialog';
@@ -15,13 +21,14 @@ import { confirmDialog, notify } from './Notifications';
 const words = (e: any, fallback: string) => e?.response?.data?.detail || e?.message || fallback;
 
 /** One saved account or database: whether its keys are filled in, whether it works, and who uses it. */
-function ConnectionCard({ projectId, connection, onEdit, onChanged, onUse, onWatch }: {
+function ConnectionCard({ projectId, connection, onEdit, onChanged, onUse, onWatch, onAgent }: {
   projectId: string;
   connection: Connection;
   onEdit: () => void;
   onChanged: () => void;
   onUse?: () => void;
   onWatch?: () => void;
+  onAgent?: () => void;
 }) {
   const [values, setValues] = useState<Record<string, string>>({});
   const [busy, setBusy] = useState<'test' | 'remove' | string | null>(null);
@@ -84,6 +91,9 @@ function ConnectionCard({ projectId, connection, onEdit, onChanged, onUse, onWat
           {onUse && (
             <button type="button" onClick={onUse} className="rounded-md border border-gray-300 px-2.5 py-1 text-xs text-gray-700 hover:bg-gray-50">Use in a step</button>
           )}
+          {onAgent && (
+            <button type="button" onClick={onAgent} title="Let an agent read tables you choose" className="rounded-md border border-gray-300 px-2.5 py-1 text-xs text-gray-700 hover:bg-gray-50">Use in an agent</button>
+          )}
           {connection.can_test && missing.length === 0 && (
             <button type="button" onClick={test} disabled={!!busy} className="rounded-md border border-gray-300 px-2.5 py-1 text-xs text-gray-700 hover:bg-gray-50 disabled:opacity-50">
               {busy === 'test' ? 'Testing…' : 'Test'}
@@ -143,11 +153,16 @@ export function ConnectionsPanel({ onEdit, onAddStep }: {
   const [open, setOpen] = useState<{ componentId: string; title: string; step?: string; service?: string } | null>(null);
   const [using, setUsing] = useState<Connection | null>(null);
   const [watching, setWatching] = useState<string | null>(null);
+  /** The connection whose tables an agent is being given. */
+  const [reading, setReading] = useState<string | null>(null);
+  const [newAgent, setNewAgent] = useState<AgentStarter | null>(null);
   /** The agent tool in another project whose tools are being shown. */
   const [asked, setAsked] = useState<string | null>(null);
   const [copying, setCopying] = useState<string | null>(null);
   const projectId = currentProject?.id ?? '';
   const version = currentProject?.updated_at;
+  const { data: library } = useLibraryVersion(projectId);
+  const agentsCanRead = [library?.installed, library?.latest].some((v) => !!v && !isOlder(v, READS_TABLES));
 
   const { data, isLoading, isError, refetch } = useQuery({
     queryKey: ['connections', projectId, version],
@@ -198,6 +213,7 @@ export function ConnectionsPanel({ onEdit, onAddStep }: {
                   connection={c}
                   onChanged={() => refetch()}
                   onWatch={WATCHABLE.test(c.component_type) && c.keys.every((k) => k.filled_in) ? () => setWatching(c.connection) : undefined}
+                  onAgent={agentsCanRead && WATCHABLE.test(c.component_type) && c.keys.every((k) => k.filled_in) ? () => setReading(c.connection) : undefined}
                   onUse={onAddStep && (() => setUsing(c))}
                   onEdit={() => {
                     if (c.catalog_id) return setOpen({ componentId: c.catalog_id, title: `${c.service} connection`, step: c.step });
@@ -251,9 +267,11 @@ export function ConnectionsPanel({ onEdit, onAddStep }: {
           <div className="mt-3"><ConnectionTypePicker onPick={(c) => setOpen({ componentId: c.id, title: connectTitle(c.name), service: c.service })} /></div>
         </section>
 
-        <AgentToolsSection project={currentProject} onEdit={onEdit} />
+        <AgentToolsSection project={currentProject} onEdit={(c) => (readsTables(c.attributes) ? setReading(c.attributes!.sql_resource_key) : onEdit(c))} />
       </div>
       {watching && <WatchDatabaseDialog projectId={projectId} connection={watching} onClose={() => setWatching(null)} />}
+      {reading && <AgentTablesDialog projectId={projectId} connection={reading} onClose={() => setReading(null)} onNewAgent={(tool) => { setReading(null); setNewAgent(agentWith(tool)); }} />}
+      {newAgent && <AgentPipelineBuilder startWith={newAgent} onClose={() => setNewAgent(null)} onAdded={() => window.dispatchEvent(new CustomEvent('designer:open-tab', { detail: 'agents' }))} />}
       {using && onAddStep && (
         <StepsForConnection projectId={projectId} connection={using} onClose={() => setUsing(null)} onPicked={(...step) => { setUsing(null); onAddStep(...step); }} />
       )}

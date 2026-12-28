@@ -129,6 +129,9 @@ async def offered(folder: Path | None = None) -> list[dict[str, Any]]:
 def _in_words(component: Any, form: str | None, names: dict[str, dict[str, Any]]) -> dict[str, str]:
     """What to call a server, and one line on what it is: many are the same general one, told apart only by their names."""
     a, key = component.attributes or {}, key_of(component)
+    if isinstance(a.get("tables"), list) and a.get("sql_resource_key"):
+        listed = [str(t.get("table")).split(".")[-1] for t in a["tables"] if isinstance(t, dict)]
+        return {"service": f"Tables in {a['sql_resource_key']}", "about": f"Can read {', '.join(listed[:4])}{f' and {len(listed) - 4} more' if len(listed) > 4 else ''}"}
     known = names.get(form or "") if form not in ("web_server", "program_server", "other_sign_in") else None
     notes = re.split(r"(?<=[.!?])\s", " ".join(str(a.get("instructions") or a.get("description") or "").split()))[0]
     if known:
@@ -284,7 +287,7 @@ def _keep(folder: Path, wanted: str, value: str, old: str | None) -> str:
     return name
 
 
-# A server is a program of its own, so it can't use a connection of the project.
+# "Use in an agent" on a connection sets this one up, with its tables: the form is for a database that isn't a connection here.
 _NOT_IN_A_SERVER = {"sql_resource_key"}
 # What a server can't start without, when any one of several settings will do.
 _ONE_OF = {"ContextSqlToolServerComponent": [

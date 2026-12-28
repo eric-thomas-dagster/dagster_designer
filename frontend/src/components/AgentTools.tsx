@@ -3,6 +3,7 @@ import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { AlertCircle, Loader2, Pencil, Plus, Trash2, Wrench, X } from 'lucide-react';
 import { agentToolsApi, projectsApi, type OfferedServer, type ToolServer } from '@/services/api';
 import { useProjectStore } from '@/hooks/useProject';
+import { readsTables } from '@/lib/agentTables';
 import { componentVersionNote, useLibraryVersion } from '@/lib/libraryVersion';
 import type { ComponentInstance, Project } from '@/types';
 import { ConnectionForm } from './ConnectionForm';
@@ -169,7 +170,7 @@ export function AgentToolsSection({ project, onEdit }: { project: Project; onEdi
                 </button>
                 <button
                   type="button"
-                  onClick={() => { const c = project.components.find((x) => x.id === s.step); if (s.form) setEditing(s); else if (c) onEdit(c); }}
+                  onClick={() => { const c = project.components.find((x) => x.id === s.step); if (s.form && !readsTables(c?.attributes)) setEditing(s); else if (c) onEdit(c); }}
                   aria-label={`Edit ${s.name}`} title="Edit" className="rounded p-1.5 text-gray-500 hover:bg-gray-100"
                 ><Pencil className="h-3.5 w-3.5" /></button>
                 {s.used_by.length === 0 && (
