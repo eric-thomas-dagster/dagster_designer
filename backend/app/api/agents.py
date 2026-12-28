@@ -129,6 +129,41 @@ async def last_run(project_id: str, agent: str, asset: list[str] = Query(...), i
     return {"last": last, "ready": ready}  # not ready: Dagster is still starting for this project
 
 
+class Histories(BaseModel):
+    # What to call each agent in the answer, and the assets it saves.
+    agents: dict[str, list[str]]
+
+
+@router.post("/{project_id}/history")
+async def history(project_id: str, request: Histories) -> dict[str, Any]:
+    """The last runs of these agents: what each cost, how long it took and whether it finished. Reads only."""
+    from ..services import agent_history as past
+    from ..services.dagster_plus_client import DagsterPlusError, query
+    from ..services.dagster_plus_token import project_token
+    from .projects import _run_dagster_graphql
+    project = project_service.get_project(project_id)
+    if not project:
+        raise HTTPException(status_code=404, detail="Project not found")
+    assets = list(dict.fromkeys(a for made in request.agents.values() for a in made))
+    if not assets:
+        return {"agents": {name: {"runs": [], "more": False} for name in request.agents}, "ready": True}
+    asked = [{"keys": [{"path": a.split("/")} for a in assets[i:i + 40]], "limit": past.RUNS_EACH} for i in range(0, len(assets), 40)]
+    failed: dict[str, Any] | None = None
+    if project.is_dagster_plus:
+        where = (project.dagster_plus_org or "", project.dagster_plus_deployment or "", project_token(project))
+        try:
+            parts = await asyncio.gather(*(query(*where, past.HISTORY_QUERY, values, region=project.dagster_plus_region) for values in asked))
+        except DagsterPlusError as e:
+            raise HTTPException(status_code=502, detail=str(e))
+    else:
+        *parts, failed = await asyncio.gather(*(_run_dagster_graphql(project, past.HISTORY_QUERY, values) for values in asked),
+                                              _run_dagster_graphql(project, past.RUNS_QUERY, {"limit": 100}))
+        if any(p is None for p in parts):
+            return {"agents": {}, "ready": False}  # Dagster is still starting for this project
+    nodes = [n for p in parts for n in (p.get("assetsOrError") or {}).get("nodes") or []]
+    return {"agents": past.histories(request.agents, nodes, ((failed or {}).get("runsOrError") or {}).get("results")), "ready": True}
+
+
 @router.get("/{project_id}/approvals")
 async def approvals(project_id: str) -> dict[str, Any]:
     project, folder = _project(project_id)

@@ -5,6 +5,8 @@ import { lazyComponent } from '../lib/lazyComponent';
 const SimpleMarkdown = lazyComponent(() => import('./SimpleMarkdown'), 'SimpleMarkdown');
 import type { MetadataEntry } from '@/services/api';
 import { readable } from '@/lib/agentFlow';
+import { readAnswer } from '@/lib/agentAnswer';
+import { Answer } from './AgentAnswerView';
 
 /** Renders one materialization/observation/check's typed metadata --
  *  Dagster's metadata system lets a run attach a float, int, markdown
@@ -48,6 +50,11 @@ function MetadataEntryValue({ entry }: { entry: MetadataEntry }) {
   const { type, value, description } = entry;
   if (value == null) {
     return <span className="text-gray-400 italic">{description || '—'}</span>;
+  }
+  // A step that answers in JSON keeps it as writing, cut off where it got long.
+  if ((type === 'markdown' || type === 'text') && /^\s*(```json\s*)?[[{]/.test(String(value))) {
+    const laid = readAnswer(String(value), true);
+    if (laid.kind !== 'text') return <Answer answer={laid} />;
   }
   switch (type) {
     case 'markdown':

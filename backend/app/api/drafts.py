@@ -10,6 +10,7 @@ import re
 from fastapi import APIRouter, HTTPException
 from pydantic import BaseModel
 
+from ..services import connection_form
 from ..services import drafts_service
 from ..services import promotion_service
 from ..services import plus_change
@@ -22,12 +23,21 @@ from ..services.dagster_plus_token import project_token as project_dagster_plus_
 router = APIRouter(prefix="/projects/{project_id}/drafts", tags=["drafts"])
 
 
+class DraftPiece(BaseModel):
+    """One of several library components that go together."""
+    component_id: str
+    name: str
+    attributes: dict
+
+
 class CreateDraftBody(BaseModel):
     location_name: str
     component_type: str
     attributes: str
     deployment_name: str | None = None
     component_id: str | None = None
+    title: str | None = None
+    pieces: list[DraftPiece] = []
 
 
 class UpdateDraftBody(BaseModel):
@@ -41,6 +51,13 @@ def _require_project(project_id: str):
     return project
 
 
+def _no_secrets(*settings) -> None:
+    """A draft ends up on GitHub, where everybody with access to the repository can read it."""
+    found = connection_form.typed_secrets(*settings)
+    if found:
+        raise HTTPException(status_code=400, detail=f"{' and '.join(found)} would be readable by everyone who can see the repository. Save it as a key first (Connections, then Saved keys) and choose that key here.")
+
+
 @router.get("")
 async def list_endpoint(project_id: str):
     _require_project(project_id)
@@ -50,6 +67,7 @@ async def list_endpoint(project_id: str):
 @router.post("")
 async def create_endpoint(project_id: str, body: CreateDraftBody):
     _require_project(project_id)
+    _no_secrets(body.attributes, *(p.attributes for p in body.pieces))
     draft = drafts_service.create_draft(
         project_id=project_id,
         location_name=body.location_name,
@@ -57,6 +75,8 @@ async def create_endpoint(project_id: str, body: CreateDraftBody):
         attributes=body.attributes,
         deployment_name=body.deployment_name,
         component_id=body.component_id,
+        title=body.title,
+        pieces=[p.model_dump() for p in body.pieces],
     )
     return draft.model_dump()
 
@@ -64,6 +84,7 @@ async def create_endpoint(project_id: str, body: CreateDraftBody):
 @router.patch("/{draft_id}")
 async def update_endpoint(project_id: str, draft_id: str, body: UpdateDraftBody):
     _require_project(project_id)
+    _no_secrets(body.attributes or "")
     draft = drafts_service.update_draft(
         project_id=project_id,
         draft_id=draft_id,
@@ -137,6 +158,7 @@ async def promote_endpoint(project_id: str, draft_id: str):
         raise HTTPException(status_code=404, detail="Draft not found")
     if not project.is_dagster_plus:
         raise HTTPException(status_code=400, detail="Promotion is only meaningful for Dagster+ drafts.")
+    _no_secrets(draft.attributes, *(p.get("attributes") for p in draft.pieces))
     org = project.dagster_plus_org or ""
     token = project_dagster_plus_token(project)
     try:

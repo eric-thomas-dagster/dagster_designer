@@ -7,8 +7,11 @@ import { readable, toId } from '@/lib/agentFlow';
 import { freeName, takenNames } from '@/lib/documentSources';
 import { friendlyError } from '@/lib/friendlyError';
 import { installBatch } from '@/lib/installViaCli';
-import { changedSettings, checksIn, FILE_KINDS, pieceOf, otherStarts, pipelineItems, pipelineName, runnableSteps, sayPiece, sayStart, settledFields, startersOf, startItems, startOf, whatIsWrong, type Start, type StartKind } from '@/lib/pipelines';
-import api, { communityTemplatesApi, projectsApi } from '@/services/api';
+import { changedSettings, checksIn, FILE_KINDS, inPlace, pieceOf, otherStarts, pipelineItems, pipelineName, placesOf, runnableSteps, sayPiece, sayStart, settledFields, startersOf, startItems, startOf, whatIsWrong, type Start, type StartKind } from '@/lib/pipelines';
+import { saveLivePipeline } from '@/lib/livePipeline';
+import { SANDBOX_LOCATION } from '@/lib/quickSchedule';
+import api, { authoredApi, communityTemplatesApi, projectsApi, type ComponentSchema } from '@/services/api';
+
 import { BackButton } from './BackButton';
 import { ComponentConfigModal } from './ComponentConfigModal';
 import { notify } from './Notifications';
@@ -29,18 +32,29 @@ const asKeys = (picked: Set<string>) => [...picked].map((p) => p.slice(p.indexOf
 const asPicked = (keys: string[]) => new Set(keys.map((k) => pickId({ key: k, group: '', location: '' })));
 
 /** Which steps run together, and what starts them, with a picture that follows along. With `job`, it changes one that is there. */
-export function PipelineForm({ job, startWith, steps: first = [], onDone, onAllOptions }: {
+export function PipelineForm({ job, startWith, steps: first = [], onDone, onDrafted, onAllOptions }: {
   job?: string; startWith?: Simple; steps?: string[]; onDone: () => void;
+  /** On Dagster+, once it is waiting to become a pull request. */
+  onDrafted?: () => void;
   /** The older form, with every setting and other kinds of trigger. */
   onAllOptions?: () => void;
 }) {
-  const project = useProjectStore((s) => s.currentProject)!;
+  const whole = useProjectStore((s) => s.currentProject)!;
+  const live = !!whole.is_dagster_plus;
+  // On Dagster+ a pipeline lives in one code location, so everything here is about that one.
+  const { data: sandbox } = useQuery({ queryKey: ['sandbox-steps', whole.id], enabled: live, retry: false, queryFn: async () => (await authoredApi.assets(whole.id, undefined, SANDBOX_LOCATION)).asset_keys ?? [] });
+  const places = useMemo(() => (live ? [...placesOf(whole), ...(sandbox?.length ? [SANDBOX_LOCATION] : [])] : []), [whole, live, sandbox]);
+  const [picked, setPicked] = useState(() => String((whole.graph?.nodes as any[] | undefined)?.find((n) => n.data?.asset_key === first[0])?.data?.code_location ?? ''));
+  const place = picked || places[0] || '';
+  const project = useMemo(() => (live ? inPlace(whole, place, sandbox) : whole), [whole, live, place, sandbox]);
+  const byPullRequest = live && place !== SANDBOX_LOCATION;
+  const [on, setOn] = useState(true);
   const queryClient = useQueryClient();
   const was = job ? pieceOf(project, 'job', job) : undefined;
   /** A schedule that holds its own steps: it can't go without them, only change its time. */
   const itself = was?.attributes?.schedule_name ? was : undefined;
   const had = useMemo(() => (job ? [...(itself ? [itself] : []), ...startersOf(project, job)] : []), [project, job, itself]);
-  const taken = useMemo(() => new Set([...takenNames(project), ...project.components.flatMap((c) => [c.attributes?.job_name, c.attributes?.schedule_name, c.attributes?.sensor_name].filter(Boolean).map(String))]), [project]);
+  const taken = useMemo(() => new Set([...takenNames(project), ...Object.values((whole as any).discovered_primitives ?? {}).flatMap((all) => (Array.isArray(all) ? all : []).map((p: any) => String(p.name))), ...project.components.flatMap((c) => [c.attributes?.job_name, c.attributes?.schedule_name, c.attributes?.sensor_name].filter(Boolean).map(String))]), [project, (whole as any).discovered_primitives]);
   const [name, setName] = useState(() => job ?? freeName('my_pipeline', taken));
   const [about, setAbout] = useState(String(was?.attributes?.description ?? ''));
   const [keys, setKeys] = useState<string[]>(() => (was ? (was.attributes?.asset_keys ?? []).map(String) : first));
@@ -61,6 +75,8 @@ export function PipelineForm({ job, startWith, steps: first = [], onDone, onAllO
   /** The other trigger whose settings are open: a new one, or the one at `at`. */
   const [setting, setSetting] = useState<{ component_id: string; at?: number | string } | null>(null);
   const set = setting && others.find((o) => o.component_id === setting.component_id);
+  // Nothing of it is on this computer, so its form comes from the library.
+  const { data: form, error: noForm } = useQuery({ queryKey: ['library-type', set?.component_id], enabled: live && !!set, staleTime: 15 * 60_000, queryFn: () => authoredApi.libraryType(whole.id, set!.component_id) });
   const label = (s: Start) => WAYS.find((w) => w.kind === s.kind)?.label ?? sayStart(s).title;
   const kept = had.filter((c) => !gone.includes(c.id));
   const id = job ?? toId(name);
@@ -73,7 +89,7 @@ export function PipelineForm({ job, startWith, steps: first = [], onDone, onAllO
     const other = others.find((o) => o.component_type.split('.').pop() === c.component_type.split('.').pop());
     return other ? { kind: 'other', component_id: other.component_id, title: other.title, attributes: c.attributes ?? {} } : null;
   };
-  const missing = !id ? 'Give it a name.' : !job && taken.has(id) ? 'Something in this project has this name already.'
+  const missing = live && !place ? 'Nothing in this deployment can be run.' : !id ? 'Give it a name.' : !job && taken.has(id) ? 'Something in this project has this name already.'
     : !keys.length && !checks.length ? (onlyChecks ? 'Pick at least one check.' : 'Pick at least one step.') : starts.map((s) => whatIsWrong(s, keys)).find(Boolean)
       ?? kept.map((c) => { const s = edits[c.id] ?? startOf(c); return s && (edits[c.id] || s.kind === 'after') ? whatIsWrong(s, keys) : null; }).find(Boolean) ?? null;
   const toggle = (key: string) => setKeys((all) => (all.includes(key) ? all.filter((k) => k !== key) : [...all, key]));
@@ -85,6 +101,13 @@ export function PipelineForm({ job, startWith, steps: first = [], onDone, onAllO
     try {
       // New ways to start go first: they all go in or none do, and nothing else has changed yet if they don't.
       const items = was ? startItems(id, starts, taken) : pipelineItems(id, about, keys, starts, taken);
+      if (live) {
+        const where = await saveLivePipeline({ projectId: whole.id, deployment: whole.dagster_plus_deployment, place, title: pipelineName(id), items, on, say: setSaving });
+        notify.success(where === 'draft' ? `Saved "${pipelineName(id)}" as a draft. Open its pull request when it looks right.` : `Added "${pipelineName(id)}" to your sandbox.`);
+        if (where === 'draft') onDrafted?.(); else void useProjectStore.getState().loadProject(whole.id);
+        onDone();
+        return;
+      }
       if (items.length) {
         const done = await installBatch(project.id, items, setSaving);
         const failed = done.results.find((r) => !r.ok);
@@ -151,8 +174,16 @@ export function PipelineForm({ job, startWith, steps: first = [], onDone, onAllO
   );
   return (
     <div className="flex h-full flex-col bg-gray-50">
-      {set && (
-        <ComponentConfigModal key={`${set.component_id}:${setting!.at}`} component={null} componentType={set.component_type} initialAttributes={before?.kind === 'other' ? before.attributes : undefined}
+      {set && live && !form && (
+        <div className="fixed inset-0 z-40 flex items-center justify-center bg-black/40"><div role="status" className="flex items-center gap-2 rounded-md bg-white px-4 py-3 text-sm text-gray-700">
+          {noForm ? <>Its form couldn't be loaded. <button type="button" onClick={() => setSetting(null)} className="text-primary underline">Close</button></> : <><Loader2 className="h-4 w-4 animate-spin" aria-hidden /> Opening the form…</>}
+        </div></div>
+      )}
+      {set && (!live || form) && (
+        <ComponentConfigModal key={`${set.component_id}:${setting!.at}`} component={null} componentType={form?.type ?? set.component_type} mode={live ? 'draft' : undefined} forPullRequest={byPullRequest}
+          schemaOverride={live && form ? { id: form.type, name: set.title, module: '', type: form.type, icon: '', description: set.about, category: 'sensor', attributes: {}, schema: form.schema } as unknown as ComponentSchema : undefined}
+          availableAssetsOverride={live ? steps.map((s) => s.key) : undefined}
+          initialAttributes={before?.kind === 'other' ? before.attributes : undefined}
           settled={settledFields(set.component_id)} onSave={() => {}} onClose={() => setSetting(null)}
           onKeep={(attributes) => {
             const next: Start = { kind: 'other', component_id: set.component_id, title: set.title, attributes };
@@ -168,6 +199,13 @@ export function PipelineForm({ job, startWith, steps: first = [], onDone, onAllO
             <h2 className="text-lg font-semibold text-gray-900">{job ? pipelineName(job) : 'New pipeline'}</h2>
             <p className="text-sm text-gray-500">{onlyChecks ? 'Which checks run together, and when.' : 'Pick the steps that run together, then say what starts them.'}</p>
           </div>
+          {live && places.length > 1 && (
+            <div className="max-w-md"><Field label="Which project" help="Its steps and what starts them live in one code location.">
+              <select value={place} onChange={(e) => { setPicked(e.target.value); setKeys([]); setStarts((all) => all.filter((s) => s.kind !== 'after')); }} className={INPUT}>
+                {places.map((p) => <option key={p} value={p}>{p === SANDBOX_LOCATION ? 'Sandbox on this computer' : p}</option>)}
+              </select>
+            </Field></div>
+          )}
           <div className="sticky top-2 z-10 rounded-lg shadow-sm">
           <Part title="What it does">
             {keys.length || checks.length ? <PipelinePicture project={project} shown={{ keys: [...new Set([...keys, ...checks.map(tableOf)])], starts: [...kept.map(says), ...starts.map(sayStart)] }} onPick={onlyChecks ? undefined : toggle} tallest={240} />
@@ -222,7 +260,8 @@ export function PipelineForm({ job, startWith, steps: first = [], onDone, onAllO
                   </div>
                 ))}
                 <div className="flex flex-wrap gap-2">
-                  {WAYS.map(({ kind, label, icon: Icon }) => (
+                  {/* A folder on this computer is nothing Dagster+ can look in. */}
+                  {WAYS.filter((w) => !byPullRequest || w.kind !== 'files').map(({ kind, label, icon: Icon }) => (
                     <button key={kind} type="button" onClick={() => setStarts((all) => [...all, fresh(kind)])} className="inline-flex items-center gap-1.5 rounded-md border border-gray-300 bg-white px-2.5 py-1.5 text-sm text-gray-700 hover:bg-gray-50">
                       <Icon className="h-3.5 w-3.5 text-gray-500" aria-hidden /> {label}
                     </button>
@@ -232,6 +271,7 @@ export function PipelineForm({ job, startWith, steps: first = [], onDone, onAllO
                   </button>
                 </div>
                 {choosing && <OtherStartPicker kinds={others} failed={noList} onPick={(o) => { setChoosing(false); setSetting({ component_id: o.component_id }); }} />}
+                {live && starts.length > 0 && <label className="flex items-center gap-2 text-sm text-gray-700"><input type="checkbox" checked={on} onChange={(e) => setOn(e.target.checked)} /> Turn it on as soon as it is live</label>}
                 {onAllOptions && <button type="button" onClick={onAllOptions} className="text-xs text-gray-600 underline hover:text-gray-900">Use the form with every setting</button>}
               </Part>
               <Part title="Name">
@@ -243,9 +283,9 @@ export function PipelineForm({ job, startWith, steps: first = [], onDone, onAllO
         </div>
       </fieldset>
       <div className="flex items-center justify-end gap-3 border-t border-gray-200 bg-white px-8 py-4">
-        {problem ? <span role="alert" className="mr-auto text-xs text-red-700">It wasn't saved. {problem}</span> : <span role="status" className="mr-auto text-xs text-gray-500">{saving ?? missing}</span>}
+        {problem ? <span role="alert" className="mr-auto text-xs text-red-700">It wasn't saved. {problem}</span> : <span role="status" className="mr-auto text-xs text-gray-500">{saving ?? missing ?? (byPullRequest ? "Dagster+ doesn't change yet: this becomes a pull request, and goes live when that is merged." : null)}</span>}
         <button type="button" onClick={save} disabled={!!missing || !!saving} className="inline-flex flex-shrink-0 items-center gap-1.5 rounded-md bg-primary px-4 py-2 text-sm text-primary-foreground hover:bg-accent disabled:cursor-not-allowed disabled:opacity-50">
-          {saving ? <Loader2 className="h-4 w-4 animate-spin" /> : <Check className="h-4 w-4" />} {job ? 'Save' : 'Add to my project'}
+          {saving ? <Loader2 className="h-4 w-4 animate-spin" /> : <Check className="h-4 w-4" />} {job ? 'Save' : !live ? 'Add to my project' : byPullRequest ? 'Save as a draft' : 'Add to the sandbox'}
         </button>
       </div>
     </div>

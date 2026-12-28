@@ -128,6 +128,8 @@ interface ComponentConfigModalProps {
      Designer's local registry) and the save path routes into our
      drafts/sandbox APIs instead of the local project mutation. */
   schemaOverride?: ComponentSchema | null;                  // skips the useComponent fetch
+  /** It ends up on GitHub, so a password may only be named here, never typed. */
+  forPullRequest?: boolean;
   initialAttributes?: Record<string, any>;                  // seeds formData for new authors
   /** The step a new one was dropped after: what it reads, if it reads anything. */
   reads?: string;
@@ -172,6 +174,9 @@ interface ComponentConfigModalProps {
   settled?: string[];
 }
 
+/** The backend's own list (connection_form.py): it refuses a draft with one of these typed in. */
+const HOLDS_SECRET = /(password|passphrase|secret|api_key|private_key|secret_key|access_key|access_token|auth_token|refresh_token|bearer_token|session_token|security_token|quack_token|workspace_token|integration_key)$|^token$/;
+
 export function ComponentConfigModal({
   component,
   componentType,
@@ -179,6 +184,7 @@ export function ComponentConfigModal({
   onClose,
   onOpenVisualEditor,
   schemaOverride,
+  forPullRequest = false,
   initialAttributes,
   reads,
   group,
@@ -1752,6 +1758,12 @@ export function ComponentConfigModal({
     // environment variable) or "password"/"secret" (a literal secret). Without this they were plain text inputs, so a
     // secret was shown in the clear and an env-var field didn't say it wants a name, not a value.
     const credentialWidget = String(fieldSchema?.['ui:widget'] || (/_env_var$/.test(fieldName) ? 'env_var' : '')).toLowerCase();
+    if (forPullRequest && currentProject && fieldType !== 'object' && fieldType !== 'array' && (credentialWidget === 'env_var' || credentialWidget === 'password' || credentialWidget === 'secret' || HOLDS_SECRET.test(fieldName))) {
+      const byName = credentialWidget === 'env_var';
+      const text = typeof value === 'string' ? value : '';
+      return <SavedKeyField projectId={currentProject.id} componentType={type} field={fieldName} canPaste={false} value={byName ? text : /\benv\.(\w+)/.exec(text)?.[1] ?? ''}
+        onChange={(name) => handleFieldChange(fieldName, byName || !name ? name : `{{ env.${name} }}`)} />;
+    }
     if (fieldType !== 'object' && fieldType !== 'array' && (credentialWidget === 'env_var' || credentialWidget === 'password' || credentialWidget === 'secret')) {
       const str = typeof value === 'string' ? value : '';
       if (credentialWidget === 'env_var' && mode === 'local' && currentProject && !(currentProject as any).is_dagster_plus) {

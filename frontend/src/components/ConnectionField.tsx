@@ -1,7 +1,7 @@
 import { useState } from 'react';
 import { useQuery } from '@tanstack/react-query';
 import { Plus } from 'lucide-react';
-import { communityTemplatesApi } from '@/services/api';
+import { communityTemplatesApi, connectionsApi } from '@/services/api';
 import { useProjectStore } from '@/hooks/useProject';
 import { connectionName, connectTitle } from '@/lib/connectionTypes';
 import { connectionsIn, fits, typesToSetUp } from '@/lib/connectionChoices';
@@ -40,7 +40,18 @@ export function ConnectionField({ value, onChange, wanted, service, hideSelect =
   const addable = typesToSetUp(catalog, wanted);
   const only = wanted && addable.length === 1 ? addable[0] : null;
   const kind = service ? `${service} connection` : only ? `${connectionName(only.name)} connection` : 'connection';
+  const live = !!project?.is_dagster_plus;
+  const { data: there } = useQuery({ queryKey: ['live-connections', project?.id], queryFn: () => connectionsApi.live(project!.id), enabled: live, staleTime: 5 * 60_000, retry: false });
   const known = all.some((c) => c.key === value) || value === justAdded;
+
+  // Connections of a Dagster+ project are in its code: it is named here, and a new one is a change of its own.
+  if (live && !hideSelect) return (
+    <div className="space-y-1">
+      <input list={`connections-${kind}`} value={value} onChange={(e) => onChange(e.target.value)} aria-label={kind} placeholder="The connection's name" className="w-full rounded-md border border-gray-300 px-3 py-1.5 text-sm focus:outline-none focus:ring-2 focus:ring-blue-500" />
+      <datalist id={`connections-${kind}`}>{(there?.connections ?? []).map((c) => <option key={`${c.code_location}/${c.name}`} value={c.name}>{`${c.service}, in ${c.code_location}`}</option>)}</datalist>
+      <p className="text-xs text-gray-500">It has to be in the same project. The Connections page shows them, and can add one.</p>
+    </div>
+  );
 
   return (
     <div className="space-y-1.5">

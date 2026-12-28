@@ -8,6 +8,8 @@ import re
 from pathlib import Path
 from typing import Any
 
+import yaml
+
 from . import connections
 from .connections import LookupProblem
 from .warehouse_recipe_service import read_env_file
@@ -38,6 +40,39 @@ _OPEN = re.compile(r"(^|_)(host|hosts|port|user|username|account|region|url|proj
 
 def is_secret(name: str) -> bool:
     return name.endswith("_env_var") or bool(_SECRET.match(name))
+
+
+# Wider than the form's own list: it is better to ask about one setting too many than to put a password on GitHub.
+_HOLDS_SECRET = re.compile(r"(password|passphrase|secret|api_key|private_key|secret_key|access_key|access_token|auth_token|refresh_token|bearer_token|session_token|security_token|quack_token|workspace_token|integration_key)$|^token$")
+
+
+def typed_secrets(*settings: Any) -> list[str]:
+    """The settings, in words, that hold a password or key itself where only the name of a saved one belongs."""
+    found: list[str] = []
+
+    def look(name: str, value: Any) -> None:
+        if isinstance(value, dict):
+            for k, v in value.items():
+                look(str(k), v)
+        elif isinstance(value, list):
+            for v in value:
+                look(name, v)
+        elif isinstance(value, str) and value.strip() and (is_secret(name) or _HOLDS_SECRET.search(name)) and "{{" not in value:
+            # "NAME" or "${NAME}" is where to find it. Anything else in such a setting is the thing itself.
+            if not (name.endswith("_env_var") and re.fullmatch(r"\$?\{?[A-Za-z_][A-Za-z0-9_]*\}?", value.strip())):
+                found.append(_plain(name).replace("_", " "))
+
+    for s in settings:
+        if isinstance(s, str):
+            try:
+                docs = list(yaml.safe_load_all(s))
+            except yaml.YAMLError:
+                continue
+            for d in docs:
+                look("", d)
+        else:
+            look("", s)
+    return list(dict.fromkeys(found))
 
 
 def _plain(name: str) -> str:

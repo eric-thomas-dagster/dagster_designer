@@ -58,6 +58,10 @@ class Draft(BaseModel):
     component_type: str          # fully qualified Python class path
     component_id: str            # slot key, e.g. `ScheduledJobComponent[2]`
     attributes: str              # YAML string (matches Dagster+'s shape)
+    title: str | None = None
+    # Library components that only make sense together (a job and what starts it), landing in one pull request:
+    # [{component_id, name, attributes}]. `attributes` then only shows them.
+    pieces: list[dict] = Field(default_factory=list)
     status: DraftStatus = "draft"
     # PR link once promoted (M4).
     promoted_pr_url: str | None = None
@@ -74,7 +78,7 @@ def _read(project_id: str) -> list[Draft]:
     if not p.exists():
         return []
     try:
-        raw = json.loads(p.read_text())
+        raw = json.loads(p.read_text(encoding="utf-8"))
         return [Draft(**d) for d in raw]
     except Exception as e:
         # Silently returning [] here used to mean a corrupt file (a
@@ -102,7 +106,7 @@ def _write(project_id: str, drafts: list[Draft]) -> None:
     # next save would then make that loss permanent.
     final_path = _path(project_id)
     tmp_path = final_path.with_suffix(".tmp")
-    tmp_path.write_text(json.dumps([d.model_dump() for d in drafts], indent=2))
+    tmp_path.write_text(json.dumps([d.model_dump() for d in drafts], indent=2), encoding="utf-8")
     os.replace(tmp_path, final_path)
 
 
@@ -121,6 +125,8 @@ def create_draft(
     attributes: str,
     deployment_name: str | None = None,
     component_id: str | None = None,
+    title: str | None = None,
+    pieces: list[dict] | None = None,
 ) -> Draft:
     with _lock_for(project_id):
         drafts = _read(project_id)
@@ -151,6 +157,8 @@ def create_draft(
             component_type=component_type,
             component_id=component_id,
             attributes=attributes,
+            title=title,
+            pieces=pieces or [],
         )
         drafts.append(draft)
         _write(project_id, drafts)

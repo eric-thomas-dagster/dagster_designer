@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest';
-import { asSentence, changedSettings, checksIn, pipelineOf, drawPipeline, otherStarts, sayAutomation, settledFields, pieceOf, pipelineItems, pipelineName, runnableSteps, sayStart, startersOf, startItems, startsOf, startOf, whatIsWrong, whatItDoes, type Project, type Start } from './pipelines';
+import { draftPieces } from './livePipeline';
+import { asSentence, changedSettings, checksIn, pipelineOf, drawPipeline, inPlace, otherStarts, placesOf, sayAutomation, settledFields, pieceOf, pipelineItems, pipelineName, runnableSteps, sayStart, startersOf, startItems, startsOf, startOf, whatIsWrong, whatItDoes, type Project, type Start } from './pipelines';
 
 const T = 'dagster_community_components.';
 const node = (key: string, group = 'shop', more = {}) => ({ id: key.replace(/\//g, '_'), data: { asset_key: key, group_name: group, ...more } });
@@ -116,4 +117,21 @@ describe('changing one that is there', () => {
     expect(startsOf(p, 'news_job').map((s) => s.kind)).toEqual(['schedule', 'sensor']);
   });
   it('lists the named checks', () => expect(checksIn(project([{ id: 'c', component_type: T + 'EnhancedDataQualityChecks', attributes: { assets: { 'db/orders': { table_name: 'x', null_check: [{ name: 'nothing_blank' }], row_count_check: [{ min_rows: 1 }] } } } }]))).toEqual(['db/orders:nothing_blank']));
+});
+
+describe('on Dagster+', () => {
+  const node = (key: string, code_location: string, more = {}) => ({ id: `${code_location}/${key}`, data: { asset_key: key, code_location, ...more } });
+  const live: Project = { components: [], graph: { nodes: [node('orders', 'shop'), node('sales', 'shop'), node('orders', 'lab'), node('raw', 'elsewhere', { is_external: true })], edges: [{ source: 'shop/orders', target: 'shop/sales' }, { source: 'shop/orders', target: 'lab/orders' }] } };
+  it('offers the code locations that can run something', () => expect(placesOf(live)).toEqual(['lab', 'shop']));
+  it('sees one code location at a time', () => {
+    const shop = inPlace(live, 'shop');
+    expect(runnableSteps(shop).map((s) => s.key)).toEqual(['orders', 'sales']);
+    expect(shop.graph!.edges).toHaveLength(1);
+    expect(runnableSteps(inPlace(live, '__sandbox__', ['mine'])).map((s) => s.key)).toEqual(['mine']);
+  });
+  it('leaves what starts it off when asked', () => {
+    const items = pipelineItems('shop', '', ['orders'], [files, { kind: 'time', when: { cadence: 'daily', time: '08:00', weekday: 1, cron: '' }, timezone: 'UTC' }], new Set());
+    expect(draftPieces(items, false).map((p) => p.attributes.default_status)).toEqual([undefined, 'stopped', 'STOPPED']);
+    expect(draftPieces(items, true).map((p) => p.attributes.default_status)).toEqual([undefined, 'running', 'RUNNING']);
+  });
 });

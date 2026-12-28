@@ -182,7 +182,7 @@ async def add_file_to_repo_via_pr(
     repo.git.checkout("-b", branch_name)
 
     target_path.parent.mkdir(parents=True, exist_ok=True)
-    target_path.write_text(file_content)
+    target_path.write_text(file_content, encoding="utf-8")
 
     with repo.config_writer() as cfg:
         cfg.set_value("user", "name", "Dagster Designer")
@@ -213,6 +213,8 @@ async def promote_draft(project_id: str, draft: Draft, dagster_plus_org: str, to
     base_branch = await _resolve_target_git_branch(
         dagster_plus_org, token, draft.deployment_name, home.default_branch, project.dagster_plus_region,
     )
+    if draft.pieces:
+        return await _promote_pieces(project_id, draft, home, base_branch)
     doc = _yaml.safe_load(draft.attributes) or {}
     if not isinstance(doc, dict):
         raise RuntimeError("This draft's settings can't be read. Open it and save it again.")
@@ -272,6 +274,27 @@ async def promote_draft(project_id: str, draft: Draft, dagster_plus_org: str, to
         "rewrote_type": {"from": draft.component_type, "to": rewrote_type} if rewrote_type else None,
         "resource_check": resource_check,
     }
+
+
+async def _promote_pieces(project_id: str, draft: Draft, home, base_branch: str) -> dict:
+    """Components that go together (a job and what starts it), in one pull request, so the project never has only some of them."""
+    from . import genie_service
+    known = {c["id"] for c in (await genie_service.fetch_manifest()).get("components") or [] if c.get("id")}
+    strange = [p["component_id"] for p in draft.pieces if p["component_id"] not in known]
+    if strange:
+        raise RuntimeError(f"Eric's component library has no {', '.join(strange)}.")
+    async with plus_change.GitHub(home.owner_repo) as gh:
+        taken = {p[len(home.defs_subdir) + 1:].split("/")[0] for p in await gh.files(base_branch) if p.startswith(f"{home.defs_subdir}/")}
+        steps: dict[str, tuple[str, dict]] = {}
+        for p in draft.pieces:
+            first = _sanitize_folder(p["name"])
+            name = next(n for n in (first, *(f"{first}_{i}" for i in range(2, 1000))) if n not in taken and n not in steps)
+            steps[name] = (p["component_id"], p["attributes"])
+        files = await plus_change.files_for_steps(gh, home, base_branch, steps)
+        sent = await plus_change.send(home, files, f"Add {draft.title or draft.component_id}", _pr_body(draft, list(files)), gh=gh, base=base_branch)
+    update_draft(project_id, draft.id, status="promoted", promoted_pr_url=sent["pull_request"])
+    return {"pr_url": sent["pull_request"], "branch": sent["branch"], "files_written": list(files), "owner_repo": home.owner_repo, "base_branch": base_branch,
+            "cleared_state": None, "rewrote_type": None, "resource_check": None}
 
 
 async def _library_component(component_type: str) -> str | None:

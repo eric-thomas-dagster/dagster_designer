@@ -6,6 +6,7 @@ from pathlib import Path
 from typing import Any
 
 from . import connection_form
+from .agent_history import tools_called
 
 # Settings of a component that only matter when it is a step of the project itself, not one inside an agent.
 _PROJECT_ONLY = re.compile(
@@ -86,6 +87,7 @@ def decide(project: Any, folder: Path, component: str, step_id: str, key: str, f
 
 
 AGENT_TAG = "dagster-community/agentic-pipeline"
+KEPT_TEXT = 2000  # The library keeps this much of an answer with the run. The rest is only in what the step saved.
 
 
 def is_agent(node: dict[str, Any]) -> bool:
@@ -158,15 +160,11 @@ def last_run(nodes: list[dict[str, Any]]) -> dict[str, Any] | None:
         if said.get("skipped"):
             steps[step] = {"state": "skipped"}
             continue
-        try:
-            calls = json.loads(said.get("tool_calls") or "[]")
-        except (TypeError, ValueError):
-            calls = []
         text, took = str(said.get("text") or ""), said.get("latency_ms")
         steps[step] = {
-            "state": "done", "text": text[:4000], "cut": len(text) > 4000, "cost": said.get("cost_usd"),
+            "state": "done", "text": text[:4000], "cut": len(text) > 4000 or len(text) == KEPT_TEXT, "cost": said.get("cost_usd"),
             "seconds": round(took / 1000, 1) if isinstance(took, (int, float)) else None,
-            "tools": [str(c.get("tool") or c.get("name")) for c in (calls if isinstance(calls, list) else []) if isinstance(c, dict) and (c.get("tool") or c.get("name"))],
+            "tools": tools_called(said.get("tool_calls") or said.get("tool_call_trace")),
             "picked": next((str(said[k]) for k in ("outcome", "selected_specialist", "label") if said.get(k)), None),
         }
     return {"at": float(newest["timestamp"]) / 1000, "run_id": newest["runId"], "runs": runs, "steps": steps} if steps else None

@@ -1,3 +1,8 @@
+import { ago, ownTags, tagWords } from '@/lib/catalog';
+import { openRun } from '@/lib/runLink';
+import { Few } from './Few';
+import { useQuery } from '@tanstack/react-query';
+import { onFocusOnMap, takeFocusOnMap } from '@/lib/mapFocus';
 import React, { memo, useCallback, useEffect, useRef, useState } from 'react';
 import { useSimpleMode } from '@/hooks/useSimpleMode';
 import { PageHeader } from './PageHeader';
@@ -67,7 +72,7 @@ import { useGroupByCodeLocation } from '@/hooks/useGroupByCodeLocation';
 import { GroupByLocationToggle } from './GroupByLocationToggle';
 import { SortableTh, nextSortState } from './SortableTh';
 
-type CatalogSortColumn = 'asset_key' | 'group' | 'type' | 'deps' | 'downstream' | 'checks';
+type CatalogSortColumn = 'asset_key' | 'group' | 'made' | 'checks';
 import { useProjectStore } from '@/hooks/useProject';
 import { useIsDarkMode } from '@/hooks/useIsDarkMode';
 import { projectsApi, componentsApi, partitionsApi, API_BASE } from '@/services/api';
@@ -895,6 +900,38 @@ function GraphEditorInner({ onNodeSelect, onPrimitiveClick, onAddDataSource, vie
     });
     return () => setResultViewer(null);
   }, [viewMode, getNodes, setNodes, onNodeSelect, currentProject]);
+
+  // "Show on the map", from another page: open the groups these are in and bring them into view.
+  const [toShow, setToShow] = useState<string[] | null>(null);
+  const { data: lastMade } = useQuery({
+    queryKey: ['last-made', currentProject?.id], queryFn: () => projectsApi.lastMade(currentProject!.id), enabled: viewMode === 'catalog' && !!currentProject && !lazyInfo, staleTime: 30_000,
+    refetchInterval: (q) => (q.state.data?.ready === false ? 5_000 : false),
+  });
+  const showTimer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
+  useEffect(() => {
+    const take = () => { const keys = takeFocusOnMap(); if (keys) setToShow(keys); };
+    take();
+    return onFocusOnMap(take);
+  }, []);
+  useEffect(() => {
+    if (!toShow || viewMode !== 'graph' || !nodes.length) return;
+    const wanted = new Set(toShow);
+    const found = nodes.filter((n) => wanted.has(String(n.data?.asset_key)));
+    setToShow(null);
+    if (!found.length) return;
+    const ids = new Set(found.map((n) => n.id));
+    if (collapseToGroups) for (const g of new Set(found.map((n) => mapGroup(n as any)).filter((x): x is string => !!x))) void handleExpandGroup(g);
+    setNodes((nds) => nds.map((n) => ((n.selected ?? false) === ids.has(n.id) ? n : { ...n, selected: ids.has(n.id) })));
+    // Opening a group moves everything, and the map then fits all of it. This comes after that.
+    const t = setTimeout(() => {
+      const there = getNodes().filter((n) => ids.has(n.id));
+      setHoveredNodeId(null); // what was under the pointer has moved away from it
+      if (there.length) fitView({ padding: 0.3, duration: 400, maxZoom: 1, nodes: there });
+    }, 900);
+    showTimer.current = t;
+  // eslint-disable-next-line react-hooks/exhaustive-deps -- once for each time it is asked
+  }, [toShow, viewMode, nodes.length]);
+  useEffect(() => () => clearTimeout(showTimer.current), []);
 
   // "Run to see the result" on an asset that hasn't run yet. Runs it plus only the upstream that has no result yet
   // (upstream that already ran is reused, not re-run), then opens what it made.
@@ -3396,14 +3433,7 @@ function GraphEditorInner({ onNodeSelect, onPrimitiveClick, onAddDataSource, vie
         const unsortedPrimaryAssets = allAssets.filter((n) => !n.data?.is_connection);
         const connectionAssets = allAssets.filter((n) => !!n.data?.is_connection);
 
-        // Precomputed once (not per-comparison) so sorting by Deps/
-        // Downstream stays O(n log n) instead of O(n log n * edges).
-        const depsCountById = new Map<string, number>();
-        const downstreamCountById = new Map<string, number>();
-        for (const e of edges) {
-          downstreamCountById.set(e.source, (downstreamCountById.get(e.source) || 0) + 1);
-          depsCountById.set(e.target, (depsCountById.get(e.target) || 0) + 1);
-        }
+        const madeAt = (n: Node) => lastMade?.assets[String(n.data?.asset_key)]?.at ?? 0;
         const typeRank = (n: Node): number => {
           if (n.data?.is_connection) return 3;
           if (n.data?.is_external) return 2;
@@ -3419,9 +3449,7 @@ function GraphEditorInner({ onNodeSelect, onPrimitiveClick, onAddDataSource, vie
             switch (catalogSortColumn) {
               case 'asset_key': cmp = String(a.data?.asset_key || '').localeCompare(String(b.data?.asset_key || '')); break;
               case 'group': cmp = String(a.data?.group_name || '').localeCompare(String(b.data?.group_name || '')); break;
-              case 'type': cmp = typeRank(a) - typeRank(b); break;
-              case 'deps': cmp = (depsCountById.get(a.id) || 0) - (depsCountById.get(b.id) || 0); break;
-              case 'downstream': cmp = (downstreamCountById.get(a.id) || 0) - (downstreamCountById.get(b.id) || 0); break;
+              case 'made': cmp = madeAt(a) - madeAt(b); break;
               case 'checks': cmp = ((a.data?.checks || []).length) - ((b.data?.checks || []).length); break;
             }
             return cmp * dir;
@@ -3429,6 +3457,11 @@ function GraphEditorInner({ onNodeSelect, onPrimitiveClick, onAddDataSource, vie
           return arr;
         };
         const primaryAssets = sortAssetRows(unsortedPrimaryAssets);
+        // Only the columns that say something about at least one of them.
+        const columns = {
+          owners: allAssets.some((n) => (n.data?.owners || []).length > 0),
+          tags: allAssets.some((n) => ownTags((n.data?.tags || []) as string[]).length > 0),
+        };
         // No location filter picked and the project actually spans more
         // than one code location -- break the primary table into one
         // section per location instead of one undifferentiated list,
@@ -3467,18 +3500,11 @@ function GraphEditorInner({ onNodeSelect, onPrimitiveClick, onAddDataSource, vie
 
         const renderRow = (n: Node) => {
           const key = n.data?.asset_key || '';
-          // Use raw per-asset edges here, NOT displayEdges. In
-          // collapsed mode displayEdges is aggregated to group-level
-          // ids (e.g. `__group__::analytics`) so filtering by an
-          // individual asset id returns nothing -- which is why the
-          // deps/downstream columns were showing 0 for every row.
-          const upstreamEdges = edges.filter((e) => e.target === n.id);
-          const downstreamEdges = edges.filter((e) => e.source === n.id);
           const checks = (n.data?.checks || []).length;
           const isExternal = !!n.data?.is_external;
           const isPartitioned = !!n.data?.is_partitioned;
           const owners = (n.data?.owners || []) as string[];
-          const tags = (n.data?.tags || []) as string[];
+          const made = lastMade?.assets[String(key)];
           return (
             <tr
               key={n.id}
@@ -3488,43 +3514,20 @@ function GraphEditorInner({ onNodeSelect, onPrimitiveClick, onAddDataSource, vie
               // graph pane still uses the sidebar for quick-peek.
               onClick={() => { onNodeSelect(n.id); onOpenAssetDetail?.(n.id); }}
             >
-              <td className="px-4 py-2 font-mono text-xs text-gray-900">
-                {key}
-                {isPartitioned && (
-                  <span className="ml-1.5 text-[9px] uppercase tracking-wider text-purple-600" title="Partitioned">·part</span>
-                )}
+              <td className="max-w-[380px] px-4 py-2" title={n.data?.description || undefined}>
+                <span className="flex items-baseline gap-1.5"><span className="truncate font-mono text-xs text-gray-900" title={String(key)}>{key}</span>{isPartitioned && <span className="flex-shrink-0 text-[11px] text-gray-500" title="Made in parts, such as one for each day">in parts</span>}{typeRank(n) !== 0 && <span className="flex-shrink-0 text-[10px]">{renderTypeBadge(n)}</span>}</span>
+                {n.data?.description && <span className="block truncate text-[11px] text-gray-500">{String(n.data.description).split('\n')[0]}</span>}
               </td>
-              <td className="px-4 py-2 text-xs text-gray-700">{n.data?.group_name || '—'}</td>
-              <td className="px-4 py-2 text-xs">
-                <div className="flex flex-wrap gap-1">
-                  {(n.data?.kinds || []).map((k: string) => (
-                    <span key={k} className="px-1.5 py-0.5 rounded bg-indigo-50 border border-indigo-200 text-indigo-700 text-[10px] font-mono">{k}</span>
-                  ))}
-                </div>
+              <td className="max-w-[180px] truncate px-4 py-2 text-xs text-gray-700" title={n.data?.group_name}>{n.data?.group_name || '—'}</td>
+              <td className="px-4 py-2"><Few all={n.data?.kinds || []} show={2} mono /></td>
+              <td className="whitespace-nowrap px-4 py-2 text-xs text-gray-700" title={made?.at ? new Date(made.at * 1000).toLocaleString() : undefined}>
+                {made?.at ? ago(made.at) : lastMade?.ready && typeRank(n) === 0 && !made ? <span className="text-gray-500">Not yet</span> : made ? null : <span className="text-gray-400">—</span>}
+                {made && !made.ok && <button type="button" onClick={(e) => { e.stopPropagation(); if (made.run_id) openRun(made.run_id); }} className={`text-red-700 hover:underline ${made.at ? 'ml-1.5' : ''}`}>{made.at ? '· last try failed' : 'Failed'}</button>}
               </td>
-              <td className="px-4 py-2 text-[10px]">{renderTypeBadge(n)}</td>
-              <td className="px-4 py-2 text-[11px] text-gray-700">
-                {owners.length > 0 ? owners.slice(0, 2).join(', ') + (owners.length > 2 ? ` +${owners.length - 2}` : '') : <span className="text-gray-400 italic">—</span>}
-              </td>
-              <td className="px-4 py-2 text-[10px]">
-                <div className="flex flex-wrap gap-1">
-                  {tags.slice(0, 3).map((t: string) => (
-                    <span key={t} className="px-1.5 py-0.5 rounded bg-gray-100 text-gray-700 font-mono">{t}</span>
-                  ))}
-                  {tags.length > 3 && (
-                    <span className="text-gray-500">+{tags.length - 3}</span>
-                  )}
-                </div>
-              </td>
-              <td className="px-4 py-2 text-xs text-gray-600 tabular-nums">{upstreamEdges.length}</td>
-              <td className="px-4 py-2 text-xs text-gray-600 tabular-nums">{downstreamEdges.length}</td>
-              <td className="px-4 py-2 text-xs text-gray-600 tabular-nums">
-                {checks > 0 ? <span className="text-emerald-700 font-medium">{checks}</span> : '—'}
-              </td>
-              <td className="px-4 py-2 text-[11px] text-gray-600 truncate max-w-[300px]" title={n.data?.description || ''}>
-                {n.data?.description || <span className="text-gray-400 italic">—</span>}
-              </td>
-              <td className="px-2 py-2 text-right whitespace-nowrap">
+              <td className="px-4 py-2 text-xs tabular-nums text-gray-700">{checks > 0 ? checks : <span className="text-gray-400">—</span>}</td>
+              {columns.owners && <td className="px-4 py-2"><Few all={owners} show={1} /></td>}
+              {columns.tags && <td className="px-4 py-2"><Few all={ownTags((n.data?.tags || []) as string[]).map(tagWords)} show={1} /></td>}
+              {!readOnlyMode && <td className="px-2 py-2 text-right whitespace-nowrap">
                 {/* Auto coverage per-row shortcut. Hidden when the
                     project is read-only (control-plane view). Enable
                     Cloud Dev to unlock. stopPropagation so the click
@@ -3544,7 +3547,7 @@ function GraphEditorInner({ onNodeSelect, onPrimitiveClick, onAddDataSource, vie
                     Suggest checks
                   </button>
                 )}
-              </td>
+              </td>}
             </tr>
           );
         };
@@ -3555,14 +3558,11 @@ function GraphEditorInner({ onNodeSelect, onPrimitiveClick, onAddDataSource, vie
               <SortableTh label="Name" col="asset_key" sortColumn={catalogSortColumn} sortDirection={catalogSortDirection} onSort={toggleCatalogSort} />
               <SortableTh label="Group" col="group" sortColumn={catalogSortColumn} sortDirection={catalogSortDirection} onSort={toggleCatalogSort} />
               <th className="text-left px-4 py-2 text-xs font-medium text-gray-700">Made with</th>
-              <SortableTh label="Where" col="type" sortColumn={catalogSortColumn} sortDirection={catalogSortDirection} onSort={toggleCatalogSort} />
-              <th className="text-left px-4 py-2 text-xs font-medium text-gray-700">Owners</th>
-              <th className="text-left px-4 py-2 text-xs font-medium text-gray-700">Tags</th>
-              <SortableTh label="Made from" col="deps" sortColumn={catalogSortColumn} sortDirection={catalogSortDirection} onSort={toggleCatalogSort} />
-              <SortableTh label="Used by" col="downstream" sortColumn={catalogSortColumn} sortDirection={catalogSortDirection} onSort={toggleCatalogSort} />
+              <SortableTh label="Last made" col="made" sortColumn={catalogSortColumn} sortDirection={catalogSortDirection} onSort={toggleCatalogSort} />
               <SortableTh label="Checks" col="checks" sortColumn={catalogSortColumn} sortDirection={catalogSortDirection} onSort={toggleCatalogSort} />
-              <th className="text-left px-4 py-2 text-xs font-medium text-gray-700">Description</th>
-              <th className="text-right px-2 py-2 text-xs font-medium text-gray-700">Actions</th>
+              {columns.owners && <th className="text-left px-4 py-2 text-xs font-medium text-gray-700">Owners</th>}
+              {columns.tags && <th className="text-left px-4 py-2 text-xs font-medium text-gray-700">Tags</th>}
+              {!readOnlyMode && <th className="px-2 py-2"><span className="sr-only">Actions</span></th>}
             </tr>
           </thead>
         );
@@ -3585,7 +3585,7 @@ function GraphEditorInner({ onNodeSelect, onPrimitiveClick, onAddDataSource, vie
                     <React.Fragment key={group.location ?? '__flat__'}>
                       {group.location && (
                         <tr className="bg-gray-50">
-                          <td colSpan={11} className="px-4 py-1.5 text-[11px] font-semibold text-gray-600">
+                          <td colSpan={8} className="px-4 py-1.5 text-[11px] font-semibold text-gray-600">
                             {group.location} <span className="font-normal text-gray-400">({group.rows.length})</span>
                           </td>
                         </tr>
@@ -3595,7 +3595,7 @@ function GraphEditorInner({ onNodeSelect, onPrimitiveClick, onAddDataSource, vie
                   ))}
                   {primaryAssets.length > catalogLimit && (
                     <tr>
-                      <td colSpan={11} className="px-4 py-3 text-center text-xs text-gray-600 bg-gray-50">
+                      <td colSpan={8} className="px-4 py-3 text-center text-xs text-gray-600 bg-gray-50">
                         Showing {catalogLimit.toLocaleString()} of {primaryAssets.length.toLocaleString()} assets{' · '}
                         <button className="text-blue-600 hover:underline" onClick={() => setCatalogLimit((n) => n + 500)}>Show 500 more</button>
                         {' · '}
@@ -3605,7 +3605,7 @@ function GraphEditorInner({ onNodeSelect, onPrimitiveClick, onAddDataSource, vie
                     </tr>
                   )}
                   {primaryAssets.length === 0 && (
-                    <tr><td colSpan={11} className="px-4 py-8 text-center text-xs text-gray-500 italic">No assets match the current filters.</td></tr>
+                    <tr><td colSpan={8} className="px-4 py-8 text-center text-xs text-gray-500 italic">No assets match the current filters.</td></tr>
                   )}
                 </tbody>
               </table></div>

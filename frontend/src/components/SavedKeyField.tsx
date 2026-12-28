@@ -8,12 +8,14 @@ const NAME = '__name__';
 
 /** A setting that needs a key: choose one saved in this project, or paste a new one. The setting itself only ever gets the
  *  name of the variable the key is kept in. */
-export function SavedKeyField({ projectId, componentType, field, value, onChange }: {
+export function SavedKeyField({ projectId, componentType, field, value, onChange, canPaste = true }: {
   projectId: string;
   componentType: string;
   field: string;
   value: string;
   onChange: (name: string) => void;
+  /** Off where a key is saved somewhere else, as on Dagster+. */
+  canPaste?: boolean;
 }) {
   const queryClient = useQueryClient();
   const [mode, setMode] = useState<'pick' | 'paste' | 'name'>('pick');
@@ -80,12 +82,13 @@ export function SavedKeyField({ projectId, componentType, field, value, onChange
         className={box}
       >
         <option value="">Choose a saved key…</option>
-        <option value={PASTE}>Paste a new key…</option>
+        {canPaste && <option value={PASTE}>Paste a new key…</option>}
         {value && !names.includes(value) && <option value={value}>{value}</option>}
         {names.map((n) => <option key={n} value={n}>{n}</option>)}
         <option value={NAME}>Type a variable name…</option>
       </select>
-      {empty && (
+      {!canPaste && <p className="text-xs text-gray-500">The keys saved on Dagster+. Add another on the Connections page, under Saved keys.</p>}
+      {empty && canPaste && (
         <p className="text-xs text-amber-700">
           {value} is still empty. <button type="button" onClick={() => setMode('paste')} className="underline">Paste the key</button>
         </p>

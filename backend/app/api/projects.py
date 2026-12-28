@@ -1049,6 +1049,42 @@ async def get_asset_live_status(project_id: str):
     return {"statuses": statuses}
 
 
+_LAST_MADE_QUERY = """
+query DesignerLastMade($keys: [AssetKeyInput!]!) {
+  assetsLatestInfo(assetKeys: $keys) { assetKey { path } latestRun { id status endTime } latestMaterialization { timestamp runId } }
+}
+"""
+
+
+def _last_made(infos: list[dict]) -> dict[str, dict]:
+    """{asset: {at, ok, run_id}}. `at` (seconds): when it was last made, None when it never was. `ok`: false when it was tried after that and failed."""
+    out: dict[str, dict] = {}
+    for info in infos:
+        made, run = info.get("latestMaterialization") or {}, info.get("latestRun") or {}
+        at = float(made["timestamp"]) / 1000 if made.get("timestamp") else None
+        # A run can fail after making this one: only one that didn't make it says something about it.
+        failed = run.get("status") == "FAILURE" and run.get("id") != made.get("runId")
+        if at is None and not failed:
+            continue
+        out["/".join((info.get("assetKey") or {}).get("path") or [])] = {"at": at, "ok": not failed, "run_id": run.get("id") if failed else made.get("runId")}
+    return out
+
+
+@router.get("/{project_id}/last-made")
+async def get_last_made(project_id: str):
+    """When each asset was last made, for the catalog. Not `ready`: Dagster is still starting for a project on this computer."""
+    project = project_service.get_project(project_id)
+    if not project:
+        raise HTTPException(status_code=404, detail="Project not found")
+    keys = list(dict.fromkeys(str(n.data["asset_key"]) for n in (project.graph.nodes if project.graph else []) if n.node_kind == "asset" and n.data.get("asset_key")))
+    if not keys:
+        return {"assets": {}, "ready": True}
+    parts = await asyncio.gather(*(_run_dagster_graphql(project, _LAST_MADE_QUERY, {"keys": [{"path": k.split("/")} for k in keys[i:i + 1000]]}) for i in range(0, len(keys), 1000)))
+    if any(p is None for p in parts):
+        return {"assets": {}, "ready": False}
+    return {"assets": _last_made([i for p in parts for i in p.get("assetsLatestInfo") or []]), "ready": True}
+
+
 @router.get("/{project_id}/folder")
 async def get_project_folder(project_id: str):
     """The project's folder on this machine, for "reveal in Finder" and "open in editor" in the desktop app.

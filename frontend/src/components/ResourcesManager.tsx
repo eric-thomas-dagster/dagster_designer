@@ -53,6 +53,8 @@ interface ResourcesManagerProps {
    * way to configure+create an instance instead of a dead end. */
   onComponentInstalled?: (componentType: string) => void;
   onEditComponent?: (component: ComponentInstance) => void;
+  /** Starts a new connection for a Dagster+ project. */
+  onAddLive?: () => void;
   onAddStep?: (componentType: string, category: string, attributes: Record<string, unknown>) => void;
 }
 
@@ -66,7 +68,7 @@ interface ResourcesManagerProps {
  * already has the Code tab for that, so keeping a second, narrower way to
  * write Python here was redundant rather than a real alternative.
  */
-export function ResourcesManager({ onOpenFile, onComponentInstalled, onEditComponent, onAddStep }: ResourcesManagerProps = {}) {
+export function ResourcesManager({ onOpenFile, onComponentInstalled, onEditComponent, onAddStep, onAddLive }: ResourcesManagerProps = {}) {
   const { currentProject } = useProjectStore();
   const isCloudProject = !!(currentProject as any)?.is_dagster_plus;
   const [activeTab, setActiveTab] = useState<ResourceType>('connections');
@@ -247,7 +249,7 @@ export function ResourcesManager({ onOpenFile, onComponentInstalled, onEditCompo
 
       {/* Main Content */}
       {activeTab === 'connections' && isCloudProject ? (
-        <LiveConnections projectId={currentProject!.id} deployment={currentProject!.dagster_plus_deployment} onKeys={() => setActiveTab('env_vars')} />
+        <LiveConnections projectId={currentProject!.id} deployment={currentProject!.dagster_plus_deployment} onKeys={() => setActiveTab('env_vars')} onAdd={onAddLive} />
       ) : activeTab === 'connections' ? (
         <ConnectionsPanel onEdit={(c) => onEditComponent?.(c)} onAddStep={onAddStep} />
       ) : activeTab === 'env_vars' ? (

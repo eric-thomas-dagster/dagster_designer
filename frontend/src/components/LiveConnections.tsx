@@ -1,6 +1,6 @@
 import { useState } from 'react';
 import { useQuery } from '@tanstack/react-query';
-import { KeyRound, Plug } from 'lucide-react';
+import { KeyRound, Plug, Plus } from 'lucide-react';
 import { connectionsApi, type LiveConnection } from '@/services/api';
 import { readable } from '@/lib/agentFlow';
 import { usedBy } from '@/lib/liveConnections';
@@ -35,7 +35,7 @@ function Card({ c, onKeys }: { c: LiveConnection; onKeys: () => void }) {
 }
 
 /** What a Dagster+ deployment connects to, by the project it belongs to. */
-export function LiveConnections({ projectId, deployment, onKeys }: { projectId: string; deployment?: string | null; onKeys: () => void }) {
+export function LiveConnections({ projectId, deployment, onKeys, onAdd }: { projectId: string; deployment?: string | null; onKeys: () => void; onAdd?: () => void }) {
   const [only, setOnly] = useState('');
   const { data, isLoading, isFetching, error, refetch } = useQuery({
     queryKey: ['live-connections', projectId, deployment],
@@ -49,7 +49,7 @@ export function LiveConnections({ projectId, deployment, onKeys }: { projectId: 
     <div className="flex-1 overflow-y-auto">
       <div className="max-w-5xl px-8 pb-6 pt-4">
         <div className="flex items-start justify-between gap-4">
-          <p className="text-sm text-gray-600">What {deployment ? <strong className="font-medium">{deployment}</strong> : 'this deployment'} connects to. These are set up in each project's code, so they can't be changed here.</p>
+          <p className="text-sm text-gray-600">What {deployment ? <strong className="font-medium">{deployment}</strong> : 'this deployment'} connects to. They are set up in each project's code. A new one becomes a pull request.</p>
           <div className="flex flex-shrink-0 items-center gap-2">
             {locations.length > 1 && (
               <select aria-label="Code location" value={only} onChange={(e) => setOnly(e.target.value)} className="rounded-md border border-gray-300 bg-white py-1.5 pl-2 pr-6 text-sm text-gray-700">
@@ -57,6 +57,7 @@ export function LiveConnections({ projectId, deployment, onKeys }: { projectId: 
                 {locations.map((l) => <option key={l} value={l}>{l}</option>)}
               </select>
             )}
+            {onAdd && <button type="button" onClick={onAdd} className="inline-flex items-center gap-1.5 rounded-md bg-primary px-3 py-1.5 text-sm text-primary-foreground hover:bg-accent"><Plus className="h-4 w-4" aria-hidden /> Add a connection</button>}
             <RefreshButton onClick={() => void refetch()} busy={isFetching} />
           </div>
         </div>

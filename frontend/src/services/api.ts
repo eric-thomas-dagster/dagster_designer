@@ -1,3 +1,4 @@
+import type { AgentHistory } from '@/lib/agentHistory';
 import { trackRun } from '@/lib/runningAssets';
 import axios from 'axios';
 import { notify } from '@/components/Notifications';
@@ -253,6 +254,9 @@ export const projectsApi = {
     const response = await api.get<{ statuses: Record<string, Record<string, string>> }>(`/projects/${id}/asset-live-status`);
     return response.data.statuses || {};
   },
+
+  /** When each asset was last made, for the catalog. `at`: seconds. Not `ready`: Dagster is still starting. */
+  lastMade: async (id: string): Promise<{ assets: Record<string, { at: number | null; ok: boolean; run_id?: string | null }>; ready: boolean }> => (await api.get(`/projects/${id}/last-made`, { timeout: 60_000 })).data,
 
   create: async (data: ProjectCreate) => {
     const response = await api.post<Project>('/projects', data);
@@ -3715,6 +3719,8 @@ export interface Draft {
   component_type: string;
   component_id: string;
   attributes: string;               // YAML string
+  title?: string | null;
+  pieces?: Array<{ component_id: string; name: string }>;
   status: 'draft' | 'promoted';
   promoted_pr_url: string | null;
   created_at: number;
@@ -3734,6 +3740,9 @@ export const draftsApi = {
       component_type: string;
       attributes: string;
       component_id?: string | null;
+      title?: string;
+      /** Library components that go together, in one pull request. */
+      pieces?: Array<{ component_id: string; name: string; attributes: Record<string, unknown> }>;
     },
   ): Promise<Draft> => {
     const r = await api.post(`/projects/${projectId}/drafts`, body);
@@ -4502,10 +4511,13 @@ export interface AgentLastRun { at: number; run_id: string; steps: AgentTry['ste
 
 export interface GitHubPublish { repository: string; commit: string; code_location: string; deployment: string; organization: string; region?: string; keys: SentKeys }
 
+export type { AgentHistory };
 export const agentsApi = {
   deployed: async (projectId: string): Promise<{ agents: DeployedAgent[] }> => (await api.get(`/agents/${projectId}/deployed`)).data,
   deployedLastRun: async (projectId: string, assets: string[]): Promise<AgentLastRun | null> =>
     (await api.get(`/agents/${projectId}/deployed/last-run?${new URLSearchParams(assets.map((a) => ['asset', a]))}`)).data.last,
+  /** What these agents' past runs cost and how they went. Not `ready`: Dagster is still starting. */
+  history: async (projectId: string, agents: Record<string, string[]>): Promise<{ agents: Record<string, AgentHistory>; ready: boolean }> => (await api.post(`/agents/${projectId}/history`, { agents }, { timeout: 90_000 })).data,
   lastRun: async (projectId: string, agent: string, assets: string[], inputTag?: string): Promise<{ last: AgentLastRun | null; ready: boolean }> =>
     (await api.get(`/agents/${projectId}/last-run?${new URLSearchParams([['agent', agent], ...(inputTag ? [['input_tag', inputTag]] : []), ...assets.map((a) => ['asset', a])])}`)).data,
   tryStart: async (projectId: string, attributes: Record<string, any>, text: string): Promise<string> => (await api.post(`/agents/${projectId}/try`, { attributes, text })).data.id,
