@@ -62,3 +62,11 @@ def test_a_component_with_newer_settings_updates_the_library(tmp_path, monkeypat
     too_new = cd.ensure_package_provides(project, "x", latest="0.11.2", at_least="0.12.0")
     assert calls == [] and "0.12.0" in too_new["failed"]
     assert cd.ensure_package_provides(project, "x", latest="0.11.2", at_least="0.11.0")["upgraded"] and calls == [None]
+
+
+def test_upgrading_looks_at_the_package_index_again(tmp_path, monkeypatch):
+    seen = []
+    monkeypatch.setattr(cd, "install_requirements", lambda d, reqs: (seen.append(reqs), (True, ""))[1])
+    cd.upgrade_package(tmp_path)
+    cd.upgrade_package(tmp_path, [f"{PKG}==0.11.2"])
+    assert [r[-2:] for r in seen] == [["--refresh-package", PKG]] * 2 and seen[1][0] == f"{PKG}==0.11.2"

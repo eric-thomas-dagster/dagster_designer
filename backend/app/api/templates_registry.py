@@ -979,11 +979,11 @@ async def get_library_version(project_id: str, releases: bool = False):
     return status
 
 
-async def _latest_library_release() -> str | None:
+async def _latest_library_release(at_least: str | None = None) -> str | None:
     """The newest dagster-community-components release (cached; the last one seen when offline), for moving a pin."""
     from ..services import library_versions as lv
     try:
-        return ((await lv.pypi_info()) or {}).get("latest")
+        return ((await lv.pypi_info(at_least)) or {}).get("latest")
     except Exception:
         return None
 
@@ -2319,7 +2319,9 @@ async def _install_batch_locked(request: BatchInstallRequest):
             # The class comes from the project's dagster-community-components: make sure that version has every
             # component in the plan (upgrade unless deliberately pinned -- then refuse the whole batch, like one add).
             at_least = {it.component_id: it.needs_version for it in request.items if it.needs_version}
-            latest = await _latest_library_release() if request.upgrade_package or at_least else None
+            from ..services import library_versions
+            newest = max(at_least.values(), key=library_versions.parse_version, default=None)
+            latest = await _latest_library_release(newest) if request.upgrade_package or at_least else None
             for cid in dict.fromkeys(it.component_id for it in request.items):
                 up = await asyncio.to_thread(
                     ensure_package_provides, project_dir, cid, install_mode=install_mode,
@@ -2332,8 +2334,8 @@ async def _install_batch_locked(request: BatchInstallRequest):
                     if cid in at_least or await asyncio.to_thread(package_provides, project_dir, cid) is False:
                         title = (manifest_by_id.get(cid) or {}).get("name") or cid
                         raise HTTPException(status_code=409, detail=(
-                            f'"{title}" needs a newer component library than this project has, and it could not be updated: '
-                            f"{up['failed']}. Try again when a newer version of the library is out."))
+                            f'"{title}" needs a newer component library, and the update did not work. Try again in a few minutes.\n'
+                            f"{up['failed']}"))
                     warnings.append(f"couldn't upgrade dagster-community-components for {cid}: {up['failed']}")
             _lap("package_check")
 

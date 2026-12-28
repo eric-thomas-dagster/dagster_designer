@@ -215,8 +215,10 @@ def upgrade_package(project_dir: Path, requirement: list[str] | None = None) -> 
     """Upgrade the project's dagster-community-components (`uv add`, so pyproject and uv.lock follow) and forget the
     cached class registry. `requirement` overrides the default bare upgrade, e.g. to move a `==` pin. Returns (ok, msg)."""
     from .component_type_resolver import _cache
+    # uv remembers PyPI's list of versions for a while; a release from minutes ago would be missed without the refresh.
     ok, msg = install_requirements(
-        project_dir, requirement or ["dagster-community-components", "--upgrade-package", "dagster-community-components"]
+        project_dir, [*(requirement or ["dagster-community-components", "--upgrade-package", "dagster-community-components"]),
+                      "--refresh-package", "dagster-community-components"]
     )
     _cache.clear()
     return ok, msg
