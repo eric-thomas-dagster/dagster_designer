@@ -1,5 +1,6 @@
 import { saveStep } from '@/lib/stepEdits';
 import { useMemo, useState } from 'react';
+import { useQuery } from '@tanstack/react-query';
 import { isDbtBackedType } from '@/lib/dbtUpstream';
 import {
   X, ArrowRight, Loader2, FileText, ScanText, Receipt, FileSearch, Layers, Terminal,
@@ -7,7 +8,8 @@ import {
 import { useProjectStore } from '@/hooks/useProject';
 import { BackButton } from './BackButton';
 import { notify } from './Notifications';
-import { API_BASE } from '@/services/api';
+import { API_BASE, systemTools } from '@/services/api';
+import { plainName } from '@/lib/componentGroups';
 import { PathPickerButton } from './PathPickerButton';
 import { installViaCli } from '../lib/installViaCli';
 
@@ -65,17 +67,17 @@ interface ExtractorGroup {
 }
 const EXTRACTOR_GROUPS: ExtractorGroup[] = [
   {
-    label: 'Generic OCR / text extraction',
+    label: 'All the text',
     icon: ScanText,
     options: [
-      { id: 'ocr_extractor', label: 'OCR (Tesseract)' },
-      { id: 'document_text_extractor', label: 'Document text extractor' },
-      { id: 'document_ai_extractor', label: 'Cloud Document AI (forms, tables, entities)' },
-      { id: 'vision_api_asset', label: 'Cloud Vision API (OCR + image analysis)' },
+      { id: 'ocr_extractor', label: 'Text from scans and photos, on this computer (Tesseract)' },
+      { id: 'document_text_extractor', label: 'Text from PDFs and Word files' },
+      { id: 'document_ai_extractor', label: 'Forms and tables, with Google Document AI' },
+      { id: 'vision_api_asset', label: 'Text and objects in pictures, with Google Vision' },
     ],
   },
   {
-    label: 'Structured business documents',
+    label: 'The details of one kind of document',
     icon: Receipt,
     options: [
       { id: 'structured_document_extractor', documentType: 'invoice', label: 'Invoice' },
@@ -91,26 +93,26 @@ const EXTRACTOR_GROUPS: ExtractorGroup[] = [
       { id: 'structured_document_extractor', documentType: 'resume', label: 'Resume' },
       { id: 'structured_document_extractor', documentType: 'job_posting', label: 'Job posting' },
       { id: 'structured_document_extractor', documentType: 'scientific_paper', label: 'Scientific paper' },
-      { id: 'structured_document_extractor', documentType: 'custom', label: 'Something else (custom fields)' },
+      { id: 'structured_document_extractor', documentType: 'custom', label: 'Something else: you name the details' },
     ],
   },
   {
-    label: 'Layout & structure',
+    label: 'The document in parts',
     icon: Layers,
     options: [
-      { id: 'document_layout_analyzer', label: 'Layout analyzer (text blocks, tables, figures)' },
-      { id: 'document_chunker', label: 'Chunker (for embeddings/RAG)' },
-      { id: 'document_summarizer', label: 'Summarizer' },
+      { id: 'document_layout_analyzer', label: 'Its blocks of text, tables and figures' },
+      { id: 'document_chunker', label: 'Short pieces, ready for a knowledge base' },
+      { id: 'document_summarizer', label: 'A summary' },
     ],
   },
   {
-    label: 'Other structured extraction',
+    label: 'Other ways to get details',
     icon: FileSearch,
     options: [
-      { id: 'instructor_extractor', label: 'Pydantic model extractor (Instructor)' },
-      { id: 'litellm_structured_output', label: 'Structured JSON output (any LiteLLM model)' },
-      { id: 'image_llm_extractor', label: 'Vision-LLM field extractor (GPT-4o/Claude/Gemini)' },
-      { id: 'entity_extractor', label: 'Named entity extractor' },
+      { id: 'instructor_extractor', label: 'Fields you describe, checked as they are read (Instructor)' },
+      { id: 'litellm_structured_output', label: 'Fields you describe, with any AI model' },
+      { id: 'image_llm_extractor', label: 'Details an AI sees in a picture' },
+      { id: 'entity_extractor', label: 'People, companies and places' },
     ],
   },
 ];
@@ -272,6 +274,9 @@ export function DocumentExtractionWizard({
     }
   };
 
+  const { data: how } = useQuery({ queryKey: ['system-tools', pendingSystemDeps?.formulas], enabled: !!pendingSystemDeps, queryFn: () => systemTools(pendingSystemDeps!.formulas) });
+  const names = how?.tools.map((t) => t.name).join(' and ') || pendingSystemDeps?.formulas.join(' and ') || '';
+
   const confirmInstallBrewDeps = async () => {
     if (!pendingSystemDeps) return;
     setInstallingBrewDeps(true);
@@ -282,12 +287,12 @@ export function DocumentExtractionWizard({
         body: JSON.stringify({ formulas: pendingSystemDeps.formulas }),
       });
       const body = await res.json().catch(() => ({} as any));
-      if (!res.ok) throw new Error(body.detail || 'brew install failed');
-      notify.success(`Installed ${pendingSystemDeps.formulas.join(', ')} via Homebrew.`);
+      if (!res.ok) throw new Error(body.detail || 'It could not be installed.');
+      notify.success(`${names} is installed. If Dagster is running for this project, restart it so it finds it.`);
       finishPick(pendingSystemDeps.componentType, pendingSystemDeps.initialAttributes);
     } catch (e) {
       const msg = e instanceof Error ? e.message : String(e);
-      notify.error(`Homebrew install failed: ${msg}`);
+      notify.problem(msg, { title: `${names} wasn’t installed` });
     } finally {
       setInstallingBrewDeps(false);
     }
@@ -304,21 +309,13 @@ export function DocumentExtractionWizard({
         <div className="bg-white rounded-lg shadow-xl w-full max-w-md flex flex-col">
           <div className="flex items-center gap-2 px-6 py-4 border-b border-gray-200">
             <Terminal className="w-5 h-5 text-primary" />
-            <h2 className="text-lg font-semibold">Also needs a system tool</h2>
+            <h2 className="text-lg font-semibold">One more program is needed</h2>
           </div>
-          <div className="px-6 py-4 space-y-3">
-            <p className="text-sm text-gray-600">
-              This component is installed, but it also needs{' '}
-              {pendingSystemDeps.formulas.map((f) => (
-                <code key={f} className="px-1 py-0.5 bg-gray-100 rounded text-xs mr-1">{f}</code>
-              ))}
-              on your system to actually run — not something pip/uv can install on its own.
-            </p>
-            <p className="text-xs text-gray-500">
-              Install via Homebrew now, or skip and do it yourself later
-              (<code className="bg-gray-100 px-1 rounded">brew install {pendingSystemDeps.formulas.join(' ')}</code>).
-              Either way the component is already configured and ready.
-            </p>
+          <div className="space-y-3 px-6 py-4 text-sm text-gray-700">
+            <p>The step is added. To run on this computer it also needs {how ? how.tools.map((t) => `${t.name}${t.about && `, ${t.about}`}`).join('; and ') : names}.</p>
+            {how && !how.can_install && <><p>To get it, run this in a terminal:</p>{how.commands.map((c) => <code key={c} className="block rounded bg-gray-100 px-2 py-1.5 text-xs">{c}</code>)}</>}
+            {how?.can_install && how.asks && <p>Windows may ask you to allow it.</p>}
+            <p className="text-gray-500">When you publish this project to Dagster+, it is put in there too.</p>
           </div>
           <div className="flex justify-end gap-2 px-6 py-4 border-t border-gray-200">
             <button
@@ -326,16 +323,16 @@ export function DocumentExtractionWizard({
               disabled={installingBrewDeps}
               className="px-3 py-1.5 text-sm text-gray-600 hover:bg-gray-100 rounded-md disabled:opacity-50"
             >
-              Skip for now
+              {how && !how.can_install ? 'Continue' : 'Skip for now'}
             </button>
-            <button
+            {how?.can_install && (<button
               onClick={confirmInstallBrewDeps}
               disabled={installingBrewDeps}
               className="inline-flex items-center gap-1.5 px-3 py-1.5 text-sm font-medium bg-primary text-primary-foreground rounded-md hover:bg-accent disabled:opacity-50"
             >
               {installingBrewDeps ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <Terminal className="w-3.5 h-3.5" />}
-              {installingBrewDeps ? 'Installing…' : 'Install with Homebrew'}
-            </button>
+              {installingBrewDeps ? 'Installing… this can take a few minutes' : `Install ${names}`}
+            </button>)}
           </div>
         </div>
       </div>
@@ -349,7 +346,7 @@ export function DocumentExtractionWizard({
           <div className="flex items-center gap-2">
             <FileText className="w-5 h-5 text-primary" />
             <h2 className="text-lg font-semibold">
-              {step === 1 ? 'Read documents: where are they?' : 'What do you want to extract?'}
+              {step === 1 ? 'Read documents: where are they?' : 'What do you want out of them?'}
             </h2>
           </div>
           <button onClick={onClose} aria-label="Close">
@@ -361,13 +358,12 @@ export function DocumentExtractionWizard({
           {step === 1 ? (
             <>
               <p className="text-sm text-gray-500">
-                Pick a step that lists the files — one already
-                in the graph, or connect a new one (a bucket, folder, or any fsspec location).
+                Pick the step that lists your files, or choose a new folder.
               </p>
 
               {existingSources.length > 0 && (
                 <div className="space-y-1.5">
-                  <h3 className="text-xs font-semibold text-gray-500 uppercase tracking-wider">Existing sources</h3>
+                  <h3 className="text-sm font-medium text-gray-900">Already in this project</h3>
                   {existingSources.map((s) => (
                     <button
                       key={s.assetKey}
@@ -376,7 +372,7 @@ export function DocumentExtractionWizard({
                     >
                       <div className="min-w-0 flex-1">
                         <div className="text-sm font-medium text-gray-900 truncate">{s.label}</div>
-                        {s.componentType && <div className="text-xs text-gray-400 font-mono truncate" title={s.componentType}>{s.componentType}</div>}
+                        {s.componentType && <div className="text-xs text-gray-500 truncate" title={s.componentType}>{plainName(s.componentType)}</div>}
                       </div>
                       <ArrowRight className="w-4 h-4 text-gray-300 flex-shrink-0 ml-2" />
                     </button>
@@ -385,7 +381,7 @@ export function DocumentExtractionWizard({
               )}
 
               <div className="space-y-1.5">
-                <h3 className="text-xs font-semibold text-gray-500 uppercase tracking-wider">Connect a new source</h3>
+                <h3 className="text-sm font-medium text-gray-900">Somewhere else</h3>
                 {!showNewSourceForm ? (
                   <button
                     onClick={() => setShowNewSourceForm(true)}
@@ -393,14 +389,14 @@ export function DocumentExtractionWizard({
                   >
                     <FileSearch className="w-4 h-4 text-violet-600" />
                     <div>
-                      <div className="text-sm font-medium text-gray-900">Point at a bucket or folder</div>
-                      <div className="text-xs text-gray-500">S3, GCS, ADLS, or a local path — matches a glob pattern</div>
+                      <div className="text-sm font-medium text-gray-900">Choose a folder</div>
+                      <div className="text-xs text-gray-500">On this computer, or in Amazon S3, Google Cloud or Azure storage</div>
                     </div>
                   </button>
                 ) : (
                   <div className="border border-gray-200 rounded-md p-3 space-y-2.5">
                     <div>
-                      <label className="block text-xs font-medium text-gray-700 mb-1">Path / glob</label>
+                      <label className="block text-xs font-medium text-gray-700 mb-1">Which files</label>
                       <div className="flex gap-1.5">
                         <input
                           type="text"
@@ -412,7 +408,7 @@ export function DocumentExtractionWizard({
                         <PathPickerButton mode="directory" title="Choose a folder" value={newSourcePath} onPicked={setNewSourcePath} />
                       </div>
                       <p className="text-[11px] text-gray-400 mt-0.5">
-                        Also works with gs://, abfss:// / abfs:// / az://, or a plain local path.
+                        A folder on this computer, or an address that starts with s3://, gs:// or abfss://. End it with *.pdf for only PDFs.
                       </p>
                     </div>
                     <label className="flex items-center gap-1.5 text-xs text-gray-600">
@@ -421,7 +417,7 @@ export function DocumentExtractionWizard({
                         checked={newSourceDownload}
                         onChange={(e) => setNewSourceDownload(e.target.checked)}
                       />
-                      Download files to a local cache (needed for most extractors to open them)
+                      Copy the files to this computer first (most ways of reading them need that)
                     </label>
                     <div className="flex justify-end gap-2 pt-1">
                       <button
@@ -436,7 +432,7 @@ export function DocumentExtractionWizard({
                         className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium bg-primary text-primary-foreground rounded-md hover:bg-accent disabled:opacity-50"
                       >
                         <ArrowRight className="w-3.5 h-3.5" />
-                        Use this path
+                        Use these files
                       </button>
                     </div>
                   </div>
@@ -447,15 +443,14 @@ export function DocumentExtractionWizard({
             <>
               <BackButton onClick={() => setStep(1)} />
               <p className="text-sm text-gray-500">
-                Reading from <span className="font-mono text-gray-700">{selectedSource || selectedSourcePath}</span> — pick what to extract.
-                You'll configure the specific fields next.
+                From <span className="font-medium text-gray-700">{selectedSource || selectedSourcePath}</span>. Next you choose the details.
               </p>
               <div className="space-y-4">
                 {EXTRACTOR_GROUPS.map((group) => {
                   const Icon = group.icon;
                   return (
                     <div key={group.label}>
-                      <h3 className="flex items-center gap-1.5 text-xs font-semibold text-gray-500 uppercase tracking-wider mb-1.5">
+                      <h3 className="flex items-center gap-1.5 text-sm font-medium text-gray-900 mb-1.5">
                         <Icon className="w-3.5 h-3.5" /> {group.label}
                       </h3>
                       <div className="grid grid-cols-2 gap-1.5">

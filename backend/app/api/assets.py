@@ -1028,7 +1028,7 @@ class AssetDataResponse(BaseModel):
 _LOCAL_IMAGE_EXTENSIONS = {".png", ".jpg", ".jpeg", ".gif", ".webp", ".bmp", ".tiff", ".tif"}
 _LOCAL_VIDEO_EXTENSIONS = {".mp4", ".webm", ".mov", ".m4v"}
 _LOCAL_AUDIO_EXTENSIONS = {".mp3", ".wav", ".m4a", ".ogg", ".flac", ".aac"}
-_LOCAL_MEDIA_EXTENSIONS = _LOCAL_IMAGE_EXTENSIONS | _LOCAL_VIDEO_EXTENSIONS | _LOCAL_AUDIO_EXTENSIONS
+_LOCAL_MEDIA_EXTENSIONS = _LOCAL_IMAGE_EXTENSIONS | _LOCAL_VIDEO_EXTENSIONS | _LOCAL_AUDIO_EXTENSIONS | {".pdf"}
 
 
 @router.get("/{project_id}/local-file")
@@ -1235,6 +1235,8 @@ async def preview_asset_data(
     project_dir = project_service._get_project_dir(project)
     if not project_dir.exists():
         raise HTTPException(status_code=404, detail="Project directory not found")
+
+    await project_service.wait_until_installed(project_id)
 
     # Get project module name
     project_module = project_service.get_project_root_module(project)
@@ -2949,6 +2951,28 @@ async def _run_pipeline_ops_script(project, payload: dict) -> dict:
     return out
 
 
+def _reads_its_own_file(project, asset_key: str) -> Optional[tuple[str, list]]:
+    """(component id, its operations) when this asset has never run and comes from a one-step pipeline that starts from a
+    file or a URL."""
+    import yaml as _yaml
+    from ..services.pipeline_recipe_service import describe_steps, engine_for_type, pipeline_steps
+
+    if (project_service._get_project_dir(project) / ".designer_dagster_home" / "storage").joinpath(*asset_key.split("/")).exists():
+        return None
+    for comp in project.components:
+        if (comp.attributes or {}).get("asset_name") != asset_key or not engine_for_type(comp.component_type):
+            continue
+        try:
+            parsed = _yaml.safe_load(_pipeline_defs_yaml(project, comp.id).read_text(encoding="utf-8")) or {}
+            engine = engine_for_type(parsed.get("type"))
+            _, steps = pipeline_steps(parsed.get("attributes") or {})
+            if engine and len(steps) == 1 and (steps[0].get("source") or {}).get("kind") in ("file", "url") and describe_steps(engine, steps)[0]["editable"]:
+                return comp.id, steps[0].get("operations") or []
+        except (HTTPException, OSError, ValueError, _yaml.YAMLError):
+            pass
+    return None
+
+
 async def _preview_pipeline_step(project_id: str, project, request: PipelineOpsPreviewRequest):
     """One step of a pipeline component, previewed the way a run computes it: the earlier steps it reads run in
     full, then its own source is loaded and `operations` applied."""
@@ -2974,6 +2998,15 @@ async def _preview_pipeline_step(project_id: str, project, request: PipelineOpsP
         src = steps[i].get("source") or {}
         key = src.get("upstream_asset_key") if src.get("kind", "upstream") in ("upstream", "upstream_asset") else None
         if key and key not in upstreams:
+            read = _reads_its_own_file(project, key)
+            if read:
+                # Not run yet, and it only reads a file: show that file's rows now instead of asking for a run first.
+                first = await _preview_pipeline_step(project_id, project, PipelineOpsPreviewRequest(
+                    componentId=read[0], engine=engine, operations=read[1], sampleLimit=sample_limit))
+                if not first.get("success"):
+                    return first
+                upstreams[key] = {"rows": first.get("data") or [], "columns": first.get("columns") or [], "dtypes": first.get("dtypes") or {}}
+                continue
             up = await preview_asset_data(project_id, key, sample_limit=sample_limit)
             if not up.success:
                 return up
@@ -2994,6 +3027,7 @@ async def preview_pipeline_operations(project_id: str, request: PipelineOpsPrevi
     own file or URL, an upstream asset, or earlier steps. The Transform editor uses it for a pipeline component's
     existing steps (its own new steps it previews in the browser, on top of this). A warehouse_pipeline's ops run in
     its warehouse instead."""
+    await project_service.wait_until_installed(project_id)
     if request.engine == "warehouse":
         import yaml as _yaml
         project = project_service.get_project(project_id)

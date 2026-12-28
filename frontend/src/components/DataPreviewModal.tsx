@@ -4,6 +4,7 @@ import { expectSteps } from '@/lib/stepEdits';
 import React, { useState, useMemo } from 'react';
 import * as Dialog from '@radix-ui/react-dialog';
 import * as DropdownMenu from '@radix-ui/react-dropdown-menu';
+import { useProjectStore } from '@/hooks/useProject';
 import { X, AlertCircle, Table as TableIcon, Wand2, Save, Filter, Columns3, Trash2, Eye, EyeOff, ChevronDown, ChevronRight, SortAsc, SortDesc, Sigma, Group, Calculator, ArrowDownUp, RotateCw, Play, Loader2, Plus, Package, BarChart3, Combine, } from 'lucide-react';
 import { ReturnedValue } from './AgentAnswerView';
 import { ColumnProfilePanel } from './ColumnProfilePanel';
@@ -115,6 +116,7 @@ export function DataPreviewModal({
 }: DataPreviewModalProps) {
   const [data, setData] = useState<AssetDataPreview | null>(null);
   const [loading, setLoading] = useState(false);
+  const installing = useProjectStore((s) => s.dependencyInstallStatus === 'installing');
   const [error, setError] = useState<string | null>(null);
   const [mode, setMode] = useState<'view' | 'transform' | 'profile'>(initialMode);
   const [saving, setSaving] = useState(false);
@@ -297,9 +299,7 @@ export function DataPreviewModal({
 
   // Load data when modal opens
   React.useEffect(() => {
-    if (isOpen && !data && !loading) {
-      loadData();
-    }
+    if (isOpen && !data && !loading) void loadData();
   }, [isOpen]);
 
   // Initialize selected columns when data loads. When the saved steps change the columns (editing a pipeline), a
@@ -540,15 +540,14 @@ export function DataPreviewModal({
       const result = await projectsApi.materialize(projectId, [`+${assetKey}`]);
       if (!result.success) {
         const tail = (result.stderr || result.stdout || '').split('\n').slice(-4).join(' | ');
-        notify.error(`Materialize failed: ${tail || 'unknown error'}`);
+        notify.problem(tail || 'It stopped without saying why.', { title: `${assetKey} didn’t run` });
         return;
       }
-      notify.success(`Materialized ${assetKey} + upstream. Loading data…`);
+      notify.success(`${assetKey} has run. Loading its data…`);
       // Reload the preview — the cache was just invalidated by materialize.
       await loadData();
     } catch (e) {
-      const msg = e instanceof Error ? e.message : String(e);
-      notify.error(`Materialize failed: ${msg}`);
+      notify.problem(e, { title: `${assetKey} didn’t run` });
     } finally {
       setRunningToHere(false);
     }
@@ -4215,25 +4214,23 @@ export function DataPreviewModal({
                 <div className="flex items-center justify-center h-full">
                   <div className="text-center">
                     <div className="animate-spin rounded-full h-12 w-12 border-b-2 border-blue-600 mx-auto mb-4"></div>
-                    <p className="text-gray-600">Loading asset data…</p>
+                    <p className="text-gray-600">{installing ? 'Getting this project ready…' : 'Loading the data…'}</p>
                     <p className="text-xs text-gray-400 mt-2">
-                      Runs the steps before this one to get a sample. Usually a few seconds.
+                      {installing ? 'A new project takes up to a minute the first time. The data shows here when it’s done.' : 'Runs the steps before this one to get a sample. Usually a few seconds.'}
                     </p>
                   </div>
                 </div>
               )}
 
-              {error && isNotMaterializedError && (
+              {error && isNotMaterializedError && !loading && (
                 <div className="flex items-center justify-center h-full">
                   <div className="bg-amber-50 border border-amber-200 rounded-lg p-6 max-w-xl text-center">
                     <Play className="w-8 h-8 text-amber-600 mx-auto mb-3" />
                     <h3 className="text-base font-medium text-gray-900 mb-1">
-                      No data yet for this asset
+                      No data to show yet
                     </h3>
                     <p className="text-sm text-gray-600 mb-4">
-                      This asset needs to be materialized before you can preview
-                      its output. Click below to run it (and every upstream
-                      asset it depends on).
+                      This step hasn’t run yet. Run it, and the steps before it, to see its data here.
                     </p>
                     <button
                       onClick={handleRunToHere}

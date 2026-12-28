@@ -193,3 +193,56 @@ def test_a_failed_deploy_says_what_dagster_plus_says(monkeypatch):
     now["__typename"] = "RepositoryLocation"
     assert ask("x", "abc") == {"state": "done"}
     assert gp._short("Something is off\nmore") == "Something is off"
+
+
+DOCKERFILE = "FROM uv AS builder\nRUN uv sync\n\nFROM python:3.12-slim-bookworm\nCOPY --from=builder /app /app\n"
+
+
+@pytest.fixture
+def needs_tesseract(world, monkeypatch):
+    async def manifest():
+        return {"components": [{"component_type": "lib.OcrExtractorComponent", "dependencies": {"brew": ["tesseract"]}}, {"component_type": "lib.Other", "dependencies": {"brew": ["ffmpeg"]}}]}
+    monkeypatch.setattr("app.services.genie_service.fetch_manifest", manifest)
+    quick = gp.subprocess.run
+
+    def configure(cmd, cwd, **k):
+        done = quick(cmd, cwd, **k)
+        path = Path(cwd) / gp.WORKFLOW
+        path.write_text(path.read_text(encoding="utf-8").replace("env:\n", 'env:\n  ENABLE_FAST_DEPLOYS: "true"\n'), encoding="utf-8")
+        if "--no-pex-deploy" in cmd:
+            (Path(cwd) / "Dockerfile").write_text(DOCKERFILE, encoding="utf-8")
+        return done
+    monkeypatch.setattr(gp.subprocess, "run", configure)
+    project = SimpleNamespace(id="p", name="My Demo", components=[SimpleNamespace(id="ocr", component_type="lib.OcrExtractorComponent", attributes={})])
+    return lambda: asyncio.run(gp.publish(project, "acme", "us", "mine", "prod", "my-demo", replace=True))
+
+
+def test_steps_that_need_a_program_are_sent_as_an_image_with_it(world, needs_tesseract):
+    needs_tesseract()
+    show = lambda f: world.remote.git.show(f"main:{f}")
+    assert 'ENABLE_FAST_DEPLOYS: "false"' in show(gp.WORKFLOW.as_posix()) and ".venv" in show(".dockerignore").splitlines()
+    ran = show("Dockerfile").split("FROM python")[1]
+    assert "apt-get install -y --no-install-recommends tesseract-ocr" in ran and "ffmpeg" not in ran
+    (world.root / "new.txt").write_text("x", encoding="utf-8")
+    needs_tesseract()
+    assert show("Dockerfile").count("tesseract-ocr") == 1
+
+
+def test_a_project_that_was_sent_the_quick_way_before_keeps_its_own_workflow(world, needs_tesseract):
+    world.publish()
+    path = world.root / gp.WORKFLOW
+    path.write_text(path.read_text(encoding="utf-8") + "# mine\n", encoding="utf-8")
+    needs_tesseract()
+    now = path.read_text(encoding="utf-8")
+    assert "# mine" in now and 'ENABLE_FAST_DEPLOYS: "false"' in now and (world.root / "Dockerfile").exists()
+
+
+def test_a_hybrid_deployment_is_not_sent_the_quick_way(world, monkeypatch):
+    before = dagster_plus_client.query
+
+    async def query(org, deployment, token, q, *a, **k):
+        return {"currentDeployment": {"agentType": "HYBRID"}} if q == gp._AGENT else await before(org, deployment, token, q, *a, **k)
+    monkeypatch.setattr(dagster_plus_client, "query", query)
+    with pytest.raises(gp.PublishError, match="Hybrid"):
+        world.publish()
+    assert not world.remote.heads

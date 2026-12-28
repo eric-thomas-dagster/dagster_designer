@@ -9,6 +9,7 @@ const kindOf = (path: string) => {
   if (['png', 'jpg', 'jpeg', 'gif', 'webp', 'bmp'].includes(end)) return 'picture';
   if (['mp4', 'mov', 'webm', 'm4v'].includes(end)) return 'video';
   if (['mp3', 'wav', 'm4a', 'ogg', 'flac', 'aac'].includes(end)) return 'sound';
+  if (end === 'pdf') return 'pdf';
   return null;
 };
 /** Whether a file that isn't text can be looked at here. */
@@ -49,12 +50,18 @@ function Sheet({ projectId, path }: { projectId: string; path: string }) {
   );
 }
 
+/** A PDF, in the browser's own viewer. */
+export function Pdf({ at, name }: { at: string; name?: string }) {
+  return <iframe src={at} title={name} className="h-full min-h-[320px] w-full border-0 bg-white" />;
+}
+
 /** A file that isn't text, to look at. */
 export function FilePreview({ projectId, path }: { projectId: string; path: string }) {
   const kind = kindOf(path);
   const at = `${API_BASE}/assets/${projectId}/local-file?${new URLSearchParams({ path })}`;
   const name = path.split('/').pop();
   if (kind === 'sheet') return <Sheet key={path} projectId={projectId} path={path} />;
+  if (kind === 'pdf') return <Pdf key={path} at={at} name={name} />;
   return (
     <div className="flex h-full items-center justify-center overflow-auto bg-gray-50 p-6">
       {kind === 'picture' ? <img src={at} alt={name} className="max-h-full max-w-full object-contain" /> : kind === 'video' ? <video src={at} controls className="max-h-full max-w-full" /> : <audio src={at} controls />}

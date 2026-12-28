@@ -1,3 +1,4 @@
+import { Pdf } from './FilePreview';
 import { useEffect, useMemo, useState } from 'react';
 import { useQuery } from '@tanstack/react-query';
 import { Loader2, FileText, ImageOff, ZoomIn, X } from 'lucide-react';
@@ -84,11 +85,16 @@ export function DocumentPreviewPanel({
                 <ZoomIn className="w-6 h-6 text-white opacity-0 group-hover:opacity-90 drop-shadow" />
               </div>
             </button>
+          ) : previewFile && /\.pdf$/i.test(previewFile.path) ? (
+            <div className="flex h-full w-full flex-col gap-1.5">
+              <div className="min-h-0 flex-1 overflow-hidden rounded-lg border border-gray-200"><Pdf key={previewFile.path} at={previewUrl(previewFile)} name={previewFile.name} /></div>
+              <a href={previewUrl(previewFile)} target="_blank" rel="noreferrer" className="self-center text-xs text-primary hover:underline">Open it in a tab of its own</a>
+            </div>
           ) : previewFile ? (
             <div className="flex flex-col items-center gap-1.5 text-gray-400 px-3 text-center">
               <FileText className="w-10 h-10" />
               <span className="text-xs break-all">{previewFile.name}</span>
-              <span className="text-[10px] text-gray-400">no inline preview for this file type</span>
+              <span className="text-[10px] text-gray-400">This kind of file can't be shown here.</span>
             </div>
           ) : (
             <div className="flex flex-col items-center gap-1 text-gray-300 px-3 text-center">

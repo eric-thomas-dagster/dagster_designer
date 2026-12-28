@@ -176,6 +176,13 @@ async def _warm_catalog():
 
 
 @app.on_event("startup")
+async def _keep_an_environment_ready():
+    import asyncio
+    from .services import spare_env
+    app.state.spare_env = asyncio.create_task(spare_env.keep_fresh(settings.projects_dir))
+
+
+@app.on_event("startup")
 async def _startup_telemetry():
     # Starts the same upload thread dagster-daemon uses, so queued
     # telemetry (ours + any dg dev subprocess's, sharing ~/.dagster/logs/)

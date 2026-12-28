@@ -2217,7 +2217,7 @@ function AutomationAddMenu({ onNew, onAttach }: {
                 onClick={() => { onNew(c); setOpen(false); }}
                 className="w-full text-left px-3 py-1.5 hover:bg-gray-50"
               >
-                {{ schedule: 'Schedule', sensor: 'Trigger', job: 'Pipeline', asset_check: 'Check', freshness_policy: 'How fresh it should be' }[c]}
+                {{ schedule: 'Schedule', sensor: 'Trigger', job: 'Pipeline', asset_check: 'Check', freshness_policy: 'Late-data rule' }[c]}
               </button>
             ))}
             <div className="px-3 py-1.5 text-[9px] uppercase tracking-wider text-gray-500 font-medium border-t border-b border-gray-100">Use one you have</div>
@@ -2249,6 +2249,7 @@ export function AutoCoverageModal({ assetKey, onClose }: { assetKey: string; onC
   const { currentProject, loadProject } = useProjectStore();
   const [loading, setLoading] = useState(true);
   const [applying, setApplying] = useState(false);
+  const [note, setNote] = useState<string | null>(null);
   const [suggestions, setSuggestions] = useState<any[]>([]);
   const [selected, setSelected] = useState<Set<string>>(new Set());
   const [error, setError] = useState<string | null>(null);
@@ -2261,6 +2262,7 @@ export function AutoCoverageModal({ assetKey, onClose }: { assetKey: string; onC
     assetsApi.coverageSuggest(currentProject.id, assetKey).then((r) => {
       if (cancelled) return;
       setSuggestions(r.suggestions || []);
+      setNote(r.note ?? null);
       // Pre-select high-confidence suggestions.
       const hi = new Set<string>();
       for (const s of r.suggestions || []) {
@@ -2339,11 +2341,14 @@ export function AutoCoverageModal({ assetKey, onClose }: { assetKey: string; onC
   }
   const KIND_LABEL: Record<string, string> = {
     freshness: 'Kept up to date',
-    row_count: 'The usual number of rows',
+    row_count: 'The number of rows',
     uniqueness: 'No repeats',
+    not_null: 'No blanks',
     null_ratio: 'No blanks',
+    accepted_range: 'Numbers that make sense',
+    accepted_values: 'Only known values',
   };
-  const KIND_ORDER = ['freshness', 'row_count', 'uniqueness', 'null_ratio'];
+  const KIND_ORDER = ['freshness', 'row_count', 'uniqueness', 'not_null', 'null_ratio', 'accepted_range', 'accepted_values'];
 
   return (
     <div className="fixed inset-0 z-50 bg-black/40 flex items-center justify-center p-6" onClick={onClose}>
@@ -2370,7 +2375,7 @@ export function AutoCoverageModal({ assetKey, onClose }: { assetKey: string; onC
           {loading && (
             <div className="text-center py-8 text-gray-500">
               <Loader2 className="w-6 h-6 animate-spin mx-auto mb-2" />
-              <p className="text-sm">Looking at its columns…</p>
+              <p className="text-sm">Looking at its data…</p>
             </div>
           )}
           {error && (
@@ -2385,6 +2390,7 @@ export function AutoCoverageModal({ assetKey, onClose }: { assetKey: string; onC
           )}
           {!loading && !error && suggestions.length > 0 && (
             <>
+              {note && <p className="mb-3 rounded-md bg-gray-50 px-3 py-2 text-xs text-gray-700">{note}</p>}
               <div className="flex items-center justify-between mb-3 text-xs">
                 <span className="text-gray-600">
                   {selected.size} of {suggestions.length} selected

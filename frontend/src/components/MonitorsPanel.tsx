@@ -1385,7 +1385,7 @@ function BulkAutoCoverageModal({ assetKeys, onClose }: { assetKeys: string[]; on
         </div>
 
         <div className="px-5 py-3 border-t border-gray-200 flex items-center justify-between">
-          <p className="text-[11px] text-gray-500">Each selected item becomes an EnhancedAssetCheck under <span className="font-mono">defs/monitors/</span>.</p>
+          <p className="text-[11px] text-gray-500">Suggested from what each gave last. One that never ran only gets a few.</p>
           <div className="flex items-center gap-2">
             <button onClick={onClose} className="px-3 py-1.5 text-sm text-gray-700 hover:bg-gray-100 rounded">Cancel</button>
             <button

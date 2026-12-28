@@ -13,6 +13,7 @@ from typing import Dict, Tuple, Any, List
 from app.services.primitives_service import PrimitivesService, PrimitiveCategory
 from app.core.uv_binary import venv_bin_path
 from app.core.config import settings
+from app.services import late_rules
 
 router = APIRouter(prefix="/primitives", tags=["primitives"])
 primitives_service = PrimitivesService(str(settings.projects_dir))
@@ -490,7 +491,7 @@ async def list_all_primitives(project_id: str):
                     "jobs": [_normalize_primitive_file(p, project_dir, "job") for p in cached_defs.get("jobs", [])],
                     "sensors": [_normalize_primitive_file(p, project_dir, "sensor") for p in cached_defs.get("sensors", [])],
                     "asset_checks": [_normalize_primitive_file(p, project_dir, "asset_check") for p in cached_defs.get("asset_checks", [])],
-                    "freshness_policies": list(cached_defs.get("freshness_policies", [])),
+                    "freshness_policies": [*(late_rules.listed(_cloud_project) if _cloud_project else []), *cached_defs.get("freshness_policies", [])],
                 }
 
                 # Merge freshly-parsed YAML so post-save primitives always show
@@ -526,7 +527,7 @@ async def list_all_primitives(project_id: str):
             "sensors": [_normalize_primitive_file(p, project_dir, "sensor") for p in (project.discovered_primitives.get("sensors", []) if project and project.discovered_primitives else [])],
             "jobs": [_normalize_primitive_file(p, project_dir, "job") for p in (project.discovered_primitives.get("jobs", []) if project and project.discovered_primitives else [])],
             "asset_checks": [],
-            "freshness_policies": primitives_service.list_primitives(project_id, "freshness_policy"),
+            "freshness_policies": [*(late_rules.listed(project) if project else []), *primitives_service.list_primitives(project_id, "freshness_policy")],
         }
 
         # Merge in freshly-parsed YAML so newly-saved schedules/jobs/sensors/checks

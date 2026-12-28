@@ -130,7 +130,7 @@ export interface Project {
   git_repo?: string;
   git_branch: string;
   custom_lineage?: any;
-  asset_field_overrides?: Record<string, { description?: string | null; group_name?: string | null; owners?: string[] | null; tags?: Record<string, string> | null; kinds?: string[] | null }>;
+  asset_field_overrides?: Record<string, { description?: string | null; group_name?: string | null; owners?: string[] | null; tags?: Record<string, string> | null; kinds?: string[] | null; late?: { hours?: number | null; by?: string | null; weekdays?: boolean; timezone?: string } | null }>;
   asset_post_processing_rules?: Array<{ target: string; group_name?: string | null; owners?: string[] | null; tags?: Record<string, string> | null }>;
   directory_name?: string;
   /** Real importable Python module (pyproject root_module). Use this -- not directory_name -- to build src/<module>/... paths. */

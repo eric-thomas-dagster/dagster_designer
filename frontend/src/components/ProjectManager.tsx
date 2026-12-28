@@ -3,6 +3,7 @@ import { requestTemplate } from '@/lib/templates';
 import { requestAddData, requestGenieAsk, projectNameFromAsk, type WelcomeAction } from './WelcomeScreen';
 import { OfflineCatalogNotice } from './OfflineCatalogNotice';
 import { useProjectStore } from '@/hooks/useProject';
+import { openRecipeEditor } from '@/lib/recipeEditor';
 import { codegenApi, projectsApi, filesApi, pipelinesApi, partitionsApi, type BackfillRequest, type PartitionInfoResponse } from '@/services/api';
 import { PartitionBackfill } from './PartitionBackfill';
 import { DbtCloudImportModal } from './DbtCloudImportModal';
@@ -283,9 +284,10 @@ export function ProjectManager() {
     try {
       setIsCreating(true);
       await createSampleProject(starterId);
+      if (starterId === 'clean_spreadsheet') { openRecipeEditor('contacts_clean'); return; }
       notify.info(
         starterId
-          ? 'Setting up your project… this takes a minute or two the first time. The graph will appear on its own; then open an asset and press Materialize.'
+          ? 'Setting up your project… this can take a minute the first time. The map appears on its own.'
           : 'Setting up the sample project… this takes a minute the first time. The graph will appear on its own.'
       );
     } catch (e) {
@@ -739,13 +741,14 @@ export function ProjectManager() {
       const result = await filesApi.execute(currentProject.id, 'dg scaffold build-artifacts', 60);
 
       if (result.success) {
-        notify.success('Successfully generated Dockerfile!\n\nCheck the project root directory for the generated Dockerfile.');
+        await projectsApi.dockerfileTools(currentProject.id);
+        notify.success('The Dockerfile is in the project’s main folder. The programs its steps need are in it.');
       } else {
         throw new Error(result.stderr || 'Failed to scaffold build artifacts');
       }
     } catch (error) {
       console.error('Failed to scaffold build artifacts:', error);
-      notify.error('Failed to generate Dockerfile. Check console for details.');
+      notify.problem(error, { title: 'The Dockerfile wasn’t made' });
     }
   };
 

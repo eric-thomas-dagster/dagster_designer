@@ -22,6 +22,7 @@ from ..models.project import (
     ProjectUpdate,
     ProjectListResponse,
     ProjectSummaryListResponse,
+    LateRule,
 )
 from ..core.uv_binary import venv_bin_path
 from ..services.project_service import project_service
@@ -104,7 +105,7 @@ async def _install_dependencies_and_generate_assets(project: Project):
         await asyncio.to_thread(spare_env.precompile, project_dir)
         # Whoever made this project is adding their first steps now; filling the spare would compete with that.
         await asyncio.sleep(spare_env.WAIT_BEFORE_FILLING)
-        await asyncio.to_thread(spare_env.prepare, project_service.projects_dir, project_dir)
+        await asyncio.to_thread(spare_env.freshen, project_service.projects_dir)
 
 
 def _has_definitions(project_dir: Path, module: str) -> bool:
@@ -3466,6 +3467,7 @@ async def materialize_assets(project_id: str, request: MaterializeRequest):
     if not project_path.exists():
         raise HTTPException(status_code=404, detail=f"Project directory not found: {project_path}")
 
+    await project_service.wait_until_installed(project_id)
     _materialize_started_at = time.time()
 
     try:
@@ -4202,10 +4204,11 @@ async def set_asset_field_overrides(project_id: str, asset_key: str, request: As
         )
 
     updated_overrides = dict(project.asset_field_overrides)
-    if request.description or request.group_name or request.owners or request.tags or request.kinds:
+    late = updated_overrides[asset_key].late if asset_key in updated_overrides else None  # set on its own page
+    if request.description or request.group_name or request.owners or request.tags or request.kinds or late:
         updated_overrides[asset_key] = AssetFieldOverrides(
             description=request.description, group_name=request.group_name,
-            owners=request.owners, tags=request.tags, kinds=request.kinds,
+            owners=request.owners, tags=request.tags, kinds=request.kinds, late=late,
         )
     else:
         updated_overrides.pop(asset_key, None)
@@ -4218,6 +4221,62 @@ async def set_asset_field_overrides(project_id: str, asset_key: str, request: As
 
     project_service._write_post_processing_defs_yaml(updated_project)
     return updated_project
+
+
+@router.post("/{project_id}/dockerfile-tools")
+async def add_tools_to_dockerfile(project_id: str) -> dict[str, Any]:
+    """Put the programs this project's steps need in its Dockerfile, after one was written."""
+    from ..services import github_publish
+    project = project_service.get_project(project_id)
+    path = (project_service._get_project_dir(project) / "Dockerfile") if project else None
+    if not path or not path.is_file():
+        raise HTTPException(status_code=404, detail="This project has no Dockerfile.")
+    tools = await github_publish.tools_for(project)
+    path.write_text(github_publish.with_tools(path.read_text(encoding="utf-8"), tools), encoding="utf-8", newline="\n")
+    return {"added": tools}
+
+
+class LateRuleRequest(BaseModel):
+    """`rule`: None takes it off."""
+    assets: list[str] = Field(min_length=1)
+    rule: LateRule | None = None
+
+
+@router.put("/{project_id}/late-rule")
+async def set_late_rule(project_id: str, request: LateRuleRequest) -> dict[str, Any]:
+    """Say when these tables and files count as late. If the project doesn't load that way, everything is put back."""
+    from ..models.project import AssetFieldOverrides, ProjectUpdate
+
+    rule = request.rule
+    if rule and (rule.hours is None) == (rule.by is None):
+        raise HTTPException(status_code=400, detail="Say either how old it may get, or by when it has to be updated.")
+    async with _steps_lock(project_id):
+        project = project_service.get_project(project_id)
+        if not project:
+            raise HTTPException(status_code=404, detail="Project not found")
+        if project.is_dagster_plus:
+            raise HTTPException(status_code=400, detail="On Dagster+ a late-data rule is part of the project's code.")
+        known = {n.data.get("asset_key", n.id) for n in project.graph.nodes if n.node_kind == "asset"}
+        if gone := [a for a in request.assets if a not in known]:
+            raise HTTPException(status_code=400, detail=f"These aren't in the project any more: {', '.join(gone[:5])}")
+        before = {k: v.model_copy(deep=True) for k, v in project.asset_field_overrides.items()}
+        now = {k: v.model_copy(deep=True) for k, v in before.items()}
+        for a in request.assets:
+            now[a] = now.get(a, AssetFieldOverrides()).model_copy(update={"late": rule})
+            if not now[a].model_dump(exclude_defaults=True):
+                del now[a]
+
+        def save(overrides):
+            saved = project_service.update_project(project_id, ProjectUpdate(asset_field_overrides=overrides))
+            project_service._write_post_processing_defs_yaml(saved)
+            asset_introspection_service.clear_cache(project_id)
+            return saved
+
+        ok, error = await asset_introspection_service.validate_project_defs_async(save(now))
+        if not ok:
+            save(before)
+            raise HTTPException(status_code=400, detail=f"The project doesn't load with this rule, so it was left as it was: {_safe(str(error))}")
+    return {"assets": len(request.assets)}
 
 
 class AssetPostProcessingRuleRequest(BaseModel):
@@ -8862,6 +8921,8 @@ class AutoCoverageSuggestion(BaseModel):
     max_row_count: int | None = None
     row_count_z_score: float | None = None
     max_null_ratio: float | None = None
+    min_value: float | None = None
+    accepted_values: list[str] | None = None
     # Rationale for the suggestion -- lets users understand WHY we
     # suggested it. Shows in the UI as a helper line.
     rationale: str
@@ -8873,6 +8934,8 @@ class AutoCoverageSuggestion(BaseModel):
 class AutoCoverageSuggestResponse(BaseModel):
     asset_key: str
     suggestions: list[AutoCoverageSuggestion]
+    # Why there aren't more: its data couldn't be looked at.
+    note: str | None = None
 
 
 @router.post('/{project_id}/assets/coverage-suggest', response_model=AutoCoverageSuggestResponse)
@@ -8916,6 +8979,20 @@ async def suggest_auto_coverage(project_id: str, request: dict):
     suggestions: list[AutoCoverageSuggestion] = []
     safe_name = asset_key.replace('/', '_').replace('.', '_').replace('-', '_').lower()
 
+    # ---- What its last result looks like --------------------------------
+    names = {str(c.get('name') or '') for c in existing_checks}
+    data = await _rows_of(project, asset_key, saved_only=bool(request.get('saved_only')))
+    if data:
+        from ..services import suggest_checks
+        for c in await asyncio.to_thread(suggest_checks.suggest, *data):
+            name = f"{safe_name}_{watch.slug(c['id']).lower()}"
+            if name in names or (c['check_kind'] == 'row_count' and 'row_count' in existing_kinds):
+                continue
+            suggestions.append(AutoCoverageSuggestion(
+                name=name, confidence='high' if c['on'] else 'medium', rationale=c['rationale'] or "Suggested from what it gave last.",
+                **{k: v for k, v in c.items() if k not in ('id', 'on', 'rationale')}))
+        columns = {}  # its rows say more than the names of its columns
+
     # ---- 1) Freshness ---------------------------------------------------
     # If the asset has a schedule, suggest an SLA at 2x the perceived
     # cadence. Without cron parsing we use a heuristic tiered ceiling:
@@ -8941,10 +9018,10 @@ async def suggest_auto_coverage(project_id: str, request: dict):
         suggestions.append(AutoCoverageSuggestion(
             name=f"{safe_name}_row_count_anomaly",
             check_kind='row_count',
-            description=f"Detect a sudden row-count drop or spike on {asset_key}.",
+            description="The number of rows is about what it usually is",
             row_count_z_score=3.0,
-            rationale="Row-count anomaly detection is cheap and catches most upstream data outages.",
-            confidence='high',
+            rationale="Learns what is usual from its runs, so it needs a few before it says anything.",
+            confidence='medium' if data else 'high',
         ))
 
     # ---- 3) Uniqueness on id-shaped columns ----------------------------
@@ -8986,7 +9063,28 @@ async def suggest_auto_coverage(project_id: str, request: dict):
             confidence='medium',
         ))
 
-    return AutoCoverageSuggestResponse(asset_key=asset_key, suggestions=suggestions)
+    return AutoCoverageSuggestResponse(asset_key=asset_key, suggestions=suggestions,
+                                       note=None if data or columns else "There is no table to look at yet, so this is all that can be suggested. Run it first for checks on its columns.")
+
+
+async def _rows_of(project, asset_key: str, saved_only: bool) -> tuple[list[dict], list[str], int | None] | None:
+    """(rows, columns, how many there are) of a step's last result, or None when there is no table to see. `saved_only`: don't open it now."""
+    if project.is_dagster_plus:
+        return None
+    from ..services import preview_store
+    from .assets import preview_asset_data
+    for limit in (1000, 100):
+        kept = await asyncio.to_thread(preview_store.load, project.id, asset_key, limit)
+        if kept and kept.get('data') and kept.get('columns'):
+            return kept['data'], kept['columns'], kept.get('row_count')
+    if saved_only:
+        return None
+    try:
+        seen = await preview_asset_data(project.id, asset_key, sample_limit=1000)
+    except Exception as e:  # noqa: BLE001 -- there is less to suggest, that's all
+        print(f"[checks] couldn't look at {asset_key}: {e}", flush=True)
+        return None
+    return (seen.data, seen.columns, seen.row_count) if seen.success and seen.data and seen.columns else None
 
 
 def _infer_freshness_max_age_seconds(cron: str) -> int | None:
@@ -9063,6 +9161,8 @@ async def apply_auto_coverage(project_id: str, request: ApplyCoverageRequest):
                 row_count_z_score=s.row_count_z_score,
                 column=s.target_column,
                 max_null_ratio=s.max_null_ratio,
+                min_value=s.min_value,
+                accepted_values=s.accepted_values,
                 # Uniqueness for enhanced-check uses null_ratio=0 shim
                 # on the column when we don't have first-class uniqueness
                 # in the enhanced form yet. But the add_monitor validator
@@ -9097,7 +9197,7 @@ async def suggest_auto_coverage_bulk(project_id: str, request: BulkCoverageSugge
     per_asset: list[AutoCoverageSuggestResponse] = []
     for k in request.asset_keys or []:
         try:
-            r = await suggest_auto_coverage(project_id, {"asset_key": k})
+            r = await suggest_auto_coverage(project_id, {"asset_key": k, "saved_only": True})
             per_asset.append(r)
         except HTTPException:
             # Non-fatal: skip assets we can't analyze (missing from
