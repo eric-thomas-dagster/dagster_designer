@@ -5,6 +5,7 @@ import * as Dialog from '@radix-ui/react-dialog';
 import Editor from '@monaco-editor/react';
 import { scheduleName } from '@/lib/runName';
 import { jobPiece, pieceOf, pipelineName, startersOf, startsOf, whatItDoes } from '@/lib/pipelines';
+import { AutomationHistory } from './AutomationHistory';
 import { PipelinePicture } from './PipelinePicture';
 import { RefreshButton } from './RefreshButton';
 import { Launchpad } from './Launchpad';
@@ -22,6 +23,7 @@ import { Pencil,
   FileCode,
   Timer,
   Workflow,
+  History,
   
 } from 'lucide-react';
 import { primitivesApi, pipelinesApi, projectsApi, assetsApi, type Automation, type PrimitiveCategory, type PrimitiveItem } from '@/services/api';
@@ -84,6 +86,7 @@ export function PrimitivesManager({
   const { currentProject, loadProject } = useProjectStore();
   const [activeTab, setActiveTab] = useState<PrimitiveCategory>(startOn);
   const [looking, setLooking] = useState<string | null>(null);
+  const [past, setPast] = useState<string | null>(null);
   const { simple, advanced } = useSimpleMode();
   // Nearly every schedule and trigger belongs to one pipeline, so they are shown with it, and only have lists of their own for
   // people who want them. Checks are all on the Monitors page. A live Dagster+ project can't say which belongs to which, so it keeps the lists.
@@ -423,7 +426,9 @@ export function PrimitivesManager({
     const renderRow = (primitive: PrimitiveItem & { isManaged: boolean }) => {
       const automation = automations?.find((a) => a.kind === category && a.name === primitive.name && (!isCloud || a.code_location === primitiveCodeLocation(primitive)));
       const does = whatItDoes(currentProject!, category, primitive);
+      const rowKey = `${category}::${primitiveCodeLocation(primitive) ?? ''}::${primitive.name}`;
       const starts = oneList && category === 'job' ? startsOf(currentProject!, primitive.name) : [];
+      const ran = automation ? [automation] : starts.flatMap((s) => automations?.find((a) => a.kind === s.kind && a.name === s.name) ?? []);
       const cron = automation?.cron ?? primitive.cron_schedule ?? primitive.cron;
       return (
           <div
@@ -521,6 +526,12 @@ export function PrimitivesManager({
                     <Workflow className="h-3.5 w-3.5" aria-hidden /> What it runs
                   </button>
                 )}
+                {ran.length > 0 && (
+                  <button type="button" aria-expanded={past === rowKey} onClick={() => setPast(past === rowKey ? null : rowKey)}
+                    className={`inline-flex items-center gap-1.5 rounded-md border px-2.5 py-1 text-xs ${past === rowKey ? 'border-primary bg-primary/10 text-primary' : 'border-gray-300 text-gray-700 hover:bg-gray-50'}`}>
+                    <History className="h-3.5 w-3.5" aria-hidden /> History
+                  </button>
+                )}
                 {automation && <AutomationSwitch projectId={currentProject!.id} automation={automation} live={isCloud ? (currentProject as any).dagster_plus_deployment || 'Dagster+' : undefined} />}
                 {isCloud && automation?.kind === 'schedule' && (
                   <button type="button" onClick={() => setChanging(automation)} className="p-1.5 text-gray-500 hover:bg-gray-100 hover:text-gray-900 rounded" title="Change when it runs">
@@ -582,6 +593,7 @@ export function PrimitivesManager({
                 )}
               </div>
             </div>
+            {past === rowKey && <AutomationHistory projectId={currentProject!.id} automations={ran} />}
             {does && looking === primitive.name && (
               <div className="mt-3 space-y-1.5">
                 <PipelinePicture project={currentProject!} shown={does} tallest={320} />
