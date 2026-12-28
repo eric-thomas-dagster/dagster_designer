@@ -5,7 +5,8 @@ import { ClaudeSignInButton } from './ClaudeSignInButton';
 import { notify } from './Notifications';
 import { askToInstallSkill, fetchSkillStatus, type SkillStatus } from '@/lib/expertSkill';
 
-const INSTALL_COMMAND = 'curl -fsSL https://claude.ai/install.sh | bash';
+const ON_WINDOWS = typeof navigator !== 'undefined' && /Win/i.test(navigator.platform);
+const INSTALL_COMMAND = ON_WINDOWS ? 'irm https://claude.ai/install.ps1 | iex' : 'curl -fsSL https://claude.ai/install.sh | bash';
 
 /**
  * "Use Claude Code instead of an API key". Genie plans much better with it because it works inside the project folder:
@@ -113,7 +114,7 @@ export function ClaudeCodeSettings({
 
       {!installed && (
         <div className="mt-2 text-xs text-gray-600">
-          <p>Claude Code isn't installed on this computer. To install it, run this in a terminal, then reopen Settings:</p>
+          <p>Claude Code isn't installed on this computer. To install it, run this in {ON_WINDOWS ? 'PowerShell' : 'a terminal'}, then reopen Settings:</p>
           <code className="mt-1 block rounded bg-white px-2 py-1.5 font-mono text-[11px] text-gray-800 select-all dark:bg-black/30 dark:text-gray-200">{INSTALL_COMMAND}</code>
           <a href="https://claude.com/claude-code" target="_blank" rel="noopener noreferrer" className="mt-1 inline-flex items-center gap-1 text-violet-700 hover:underline dark:text-violet-300">
             About Claude Code <ExternalLink className="h-3 w-3" />
