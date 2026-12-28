@@ -48,13 +48,15 @@ export function FolderField({ label, value, onChange }: { label: string; value: 
 }
 
 /** A template opened to be filled in: what it is, its questions, and the button that adds all its steps in one go. */
-export function TemplateFrame({ title, description, steps, items, show, runLabel, doneTitle, missing, startsItself, onBack, onShowOnMap, children }: {
+export function TemplateFrame({ title, description, steps, items, show, runLabel, doneTitle, missing, startsItself, next, onBack, onShowOnMap, children }: {
   title: string; description: string; steps: string[];
   items: BatchInstallItem[];
   /** What to open when it has run. */
   show: string;
   runLabel: string; doneTitle: string;
   missing: string | null;
+  /** What opens right after adding, instead of offering to run it all. */
+  next?: { label: string; open: () => void };
   /** A file starts it, so there is nothing to press after adding. */
   startsItself?: boolean;
   onBack: () => void; onShowOnMap: () => void;
@@ -87,9 +89,11 @@ export function TemplateFrame({ title, description, steps, items, show, runLabel
       if (done.project) useProjectStore.getState().setCurrentProject(done.project);
       else await useProjectStore.getState().loadProject(project.id);
       if (done.warnings.length) notify.problem(done.warnings.join('\n'), { title: 'Added, but not ready to run', kind: 'warning' });
+      else if (next) notify.success(`Added ${items.length} steps.`);
       else if (startsItself) notify.success(`Added ${items.length} steps. It starts by itself in about half a minute.`, { durationMs: 20_000 });
       else notify.success(`Added ${items.length} steps.`, { durationMs: 20_000, action: { label: runLabel, onClick: () => void runNow() } });
       onShowOnMap();
+      if (!done.warnings.length) next?.open();
     } catch (e: any) {
       const f = friendlyError(e?.message ?? String(e));
       setProblem([f.summary, f.hint].filter(Boolean).join(' '));
@@ -113,7 +117,7 @@ export function TemplateFrame({ title, description, steps, items, show, runLabel
         {problem ? <span role="alert" className="mr-auto text-xs text-red-700">It wasn't added. {problem}</span>
           : <span role="status" className="mr-auto text-xs text-gray-500">{saving ? `${saving} ${ADDING_HINT}` : missing}</span>}
         <button type="button" onClick={add} disabled={!!missing || !!saving} className="inline-flex flex-shrink-0 items-center gap-1.5 rounded-md bg-primary px-4 py-2 text-sm text-primary-foreground hover:bg-accent disabled:cursor-not-allowed disabled:opacity-50">
-          {saving ? <><Loader2 className="h-4 w-4 animate-spin" /> Adding…</> : <><Check className="h-4 w-4" /> Add to my project</>}
+          {saving ? <><Loader2 className="h-4 w-4 animate-spin" /> Adding…</> : <><Check className="h-4 w-4" /> {next?.label ?? 'Add to my project'}</>}
         </button>
       </div>
     </div>

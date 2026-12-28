@@ -3,6 +3,7 @@ import { useQuery } from '@tanstack/react-query';
 import { agentsApi, type AgentTry } from '@/services/api';
 import { readable } from './agentFlow';
 import { eventOf, fromTeams } from './agentTriggers';
+import { changingTools, earlierTries, onlyLooking, rememberTry, type EarlierTry } from './agentTries';
 
 type Settings = Record<string, any>;
 export const isTrying = (t: AgentTry | null | undefined) => t?.state === 'preparing' || t?.state === 'running';
@@ -26,6 +27,15 @@ export function useAgentTry(projectId?: string) {
     queryKey: ['agent-try', id], queryFn: () => agentsApi.tryStatus(id!), enabled: !!id, retry: 2,
     refetchInterval: (q) => (q.state.data && !isTrying(q.state.data) ? false : 700),
   });
+  const [look, setLook] = useState(true);
+  const [earlier, setEarlier] = useState<EarlierTry[]>([]);
+  const asked = useRef<Settings>({});
+  const kept = useRef<string | null>(null);
+  useEffect(() => {
+    if (!projectId || !id || !data || isTrying(data) || data.state === 'stopped' || kept.current === id || !Object.keys(data.steps).length) return;
+    kept.current = id;
+    setEarlier(rememberTry(projectId, asked.current, { at: new Date().toISOString(), steps: asked.current.steps ?? [], answers: data.steps, ok: data.state === 'done' }));
+  }, [projectId, id, data]);
   const current = useRef(id);
   current.current = id;
   useEffect(() => () => { if (current.current) void agentsApi.tryStop(current.current).catch(() => undefined); }, []);
@@ -36,12 +46,19 @@ export function useAgentTry(projectId?: string) {
     result: id ? data ?? null : null,
     busy: starting || (!!id && !error && (!data || isTrying(data))),
     problem: problem ?? (error ? said(error) : data?.error ?? null),
-    start: async (attributes: Settings, text: string) => {
+    /** Its tries so far, newest first. */
+    earlier,
+    recall: (attributes: Settings) => { if (projectId) setEarlier(earlierTries(projectId, attributes)); },
+    /** Leave out what could change something while trying. */
+    look, setLook,
+    /** `only`: this step alone, with what the others answered last time. */
+    start: async (attributes: Settings, text: string, only?: string) => {
       if (!projectId) return;
       setProblem(null);
       setTyped(text);
       setStarting(true);
-      try { setId(await agentsApi.tryStart(projectId, attributes, text)); } catch (e) { setId(null); setProblem(said(e)); } finally { setStarting(false); }
+      asked.current = attributes;
+      try { setId(await agentsApi.tryStart(projectId, look && changingTools(attributes).length ? onlyLooking(attributes) : attributes, text, only && id ? { only, after: id } : undefined)); } catch (e) { setId(null); setProblem(said(e)); } finally { setStarting(false); }
     },
     stop: () => (id ? agentsApi.tryStop(id).catch(() => undefined) : undefined),
   };

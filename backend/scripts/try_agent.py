@@ -19,11 +19,18 @@ PREFIX = "@@TRY "
 KEEP = ("asset_name_prefix", "steps", "personas", "agents", "policy", "context_notes", "llm_resource_key", "run_input_tag")
 _SECRET = re.compile(r"(KEY|TOKEN|SECRET|PASSW|CREDENTIAL|DSN|WEBHOOK)", re.I)
 LONGEST = 6000
+MOST_KEPT = 2_000_000
 
 
 def tell(**what):
     sys.__stdout__.write(PREFIX + json.dumps(what, default=str) + "\n")
     sys.__stdout__.flush()
+
+
+def to_keep(result):
+    """All of a step's result, unless it's too big to hold on to."""
+    text = json.dumps(result, default=str)
+    return {"kept": json.loads(text)} if len(text) <= MOST_KEPT else {}
 
 
 def without_secrets(text):
@@ -97,6 +104,9 @@ def main():
             if depth or step.get("id") not in ids:
                 return run_step(step, state, context)
             began, name, note = time.time(), step["id"], None
+            if request.get("only") and name != request["only"]:
+                state[name] = request["kept"].get(name) or {"text": "", "op": step.get("op"), "skipped": True}
+                return None
             tell(step=name, state="running")
             depth.append(name)
             try:
@@ -117,7 +127,7 @@ def main():
             spend = result.get("agentic_spend") or {}
             tell(step=name, state="skipped" if result.get("skipped") else "done", seconds=round(time.time() - began, 1), note=note,
                  text=text[:LONGEST], cut=len(text) > LONGEST, tools=tools_of(result), cost=spend.get("cost_usd"),
-                 picked=next((str(result[k]) for k in ("outcome", "selected_specialist", "label") if result.get(k)), None))
+                 picked=next((str(result[k]) for k in ("outcome", "selected_specialist", "label") if result.get(k)), None), **to_keep(result))
 
         module["_run_step"] = watched
         needed = set().union(*(a.required_resource_keys for a in assets))

@@ -1,7 +1,8 @@
 /** A scheduled Claude task as an agent: what it needs, and what it becomes. */
-import type { ClaudeTask } from '@/services/api';
+import type { ClaudeConnector, ClaudeTask } from '@/services/api';
 import type { AgentStarter } from './agentStarters';
 import { STEP_KINDS, toId } from './agentFlow';
+import { lookingOnly, WEB, withChosen, withFolder } from './claudeStep';
 import { buildCron, whenOf, type When } from './quickSchedule';
 
 export interface Need { id: string; label: string; how: string; ready: boolean }
@@ -20,6 +21,28 @@ const SERVICES: (Need & { found: RegExp })[] = [
 /** What the task uses, going by its own words: Claude attaches every connector to every task, so that list says little. */
 export const needsOf = (prompt: string): Need[] => SERVICES.filter((s) => s.found.test(prompt)).map(({ found: _, ...need }) => need);
 
+/** Who does the work: the person's own Claude, started by Dagster, or an agent of this project with its own keys. */
+export type Way = 'claude' | 'dagster';
+
+const CONNECTED: Record<string, RegExp> = { calendar: /^google calendar$/i, drive: /^google drive$/i, gmail: /^gmail$/i, notion: /^notion$/i, slack: /^slack$/i };
+/** The person's connector for a need, when it's signed in. */
+export const connectorFor = (need: Need, connectors: ClaudeConnector[] = []) => connectors.find((c) => c.state === 'ready' && CONNECTED[need.id]?.test(c.name));
+
+/** What Claude may use for it: the connectors it names, only for looking, and drafts when it writes those. The rest is the person's choice. */
+export function givenTo(prompt: string, connectors: ClaudeConnector[] = [], folder?: string | null): Record<string, any> {
+  const needs = needsOf(prompt);
+  let step: Record<string, any> = { allowed_tools: needs.some((n) => n.id === 'web') ? [...WEB] : [] };
+  for (const need of needs) {
+    const c = connectorFor(need, connectors);
+    if (!c) continue;
+    const drafts = need.id === 'gmail' && /\bdrafts?\b/i.test(prompt) ? c.tools.filter((t) => t === 'create_draft') : [];
+    step = { ...step, ...withChosen(step, c, [...lookingOnly(c), ...drafts]) };
+  }
+  // It has to be told which folder: until then the step says so.
+  const git = needs.some((n) => n.id === 'github');
+  return git || folder ? { ...step, ...withFolder(step, git ? 'git' : 'change'), ...(folder ? { working_directory: folder } : {}) } : step;
+}
+
 /** When it ran in Claude, as the choices of the schedule form. */
 export const whenItRan = (task: ClaudeTask | null): When | null => (task?.schedule ? whenOf(task.schedule) : null);
 
@@ -32,19 +55,19 @@ export const onceADay = (when: When) => /^\d+ \d+ /.test(buildCron(when));
  */
 const byDay = (timezone: string, today: string) => ({ partition_type: 'daily', partition_start: today, partition_timezone: timezone, partition_end_offset: 1 });
 
-export function agentFrom({ name, prompt, daily, when, timezone, scheduled, today }: {
-  name: string; prompt: string; daily: boolean; when: When; timezone: string; scheduled: boolean; /** YYYY-MM-DD */ today: string;
+export function agentFrom({ name, prompt, daily, when, timezone, scheduled, today, way = 'dagster', connectors, folder }: {
+  name: string; prompt: string; daily: boolean; when: When; timezone: string; scheduled: boolean; /** YYYY-MM-DD */ today: string; way?: Way; connectors?: ClaudeConnector[]; /** The folder it worked in. */ folder?: string | null;
 }): AgentStarter {
   const split = daily ? byDay(timezone, today) : {};
   return {
     id: 'claude_task', title: name.trim(), name: toId(name) || 'claude_task',
-    description: 'Your task from Claude, word for word. Give it the tools it needs, then try it.',
+    description: way === 'claude' ? 'Your task from Claude, word for word. Dagster starts your Claude and keeps the answer. Look over what it may use, then try it.' : 'Your task from Claude, word for word. Give it the tools it needs, then try it.',
     schedule: scheduled ? { cron_expression: buildCron(when), execution_timezone: timezone, default_status: 'STOPPED', ...split } : undefined,
     settings: {
       source: { kind: 'literal', text: daily ? 'Today is {partition_key}. Do the run for today.' : 'Do this run now.' },
       ...split,
       outputs: { assets: ['answer'] },
-      steps: [{
+      steps: way === 'claude' ? [{ id: 'answer', op: 'claude_code', description: STEP_KINDS.claude_code.help, source: 'source', system_prompt: prompt, ...givenTo(prompt, connectors, folder) }] : [{
         id: 'answer', op: 'tool_use_loop', description: STEP_KINDS.tool_use_loop.help, model: '', source: 'source', mcp_servers: [], system_prompt: prompt,
         // A task like this takes many lookups and may write a long document.
         max_iterations: 60, max_tokens: 16000, prompt_caching: true,

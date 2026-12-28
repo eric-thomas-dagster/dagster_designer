@@ -100,3 +100,22 @@ def test_a_connected_ai_hears_how_to_try_an_agent(helper, monkeypatch):
     monkeypatch.setattr(mcp_tools.test_run, "held_back", lambda *a: "it asks an AI")
     r = asyncio.run(mcp_tools.test_project("p"))
     assert r["ok"] is None and "try_agent with step 'helper'" in r["next"]
+
+
+def test_one_step_again_with_the_answers_of_the_others(monkeypatch, tmp_path):
+    sent = []
+    monkeypatch.setattr(agent_try.threading, "Thread", lambda target, args, daemon: C(start=lambda: sent.append(args[3])))
+    request = {"attributes": {"steps": [{"id": "find"}, {"id": "write"}, {"id": "send"}]}}
+    first = agent_try.start("one", tmp_path, tmp_path, request)
+    with pytest.raises(ValueError, match="no answers yet"):
+        agent_try.start("one", tmp_path, tmp_path, request, "write", first)
+    agent_try._tries[first]["state"] = "running"
+    for step in ("find", "write"):
+        agent_try.take(agent_try._tries[first], {"step": step, "state": "done", "text": step, "kept": {"text": step, "rows": [1]}})
+    assert "kept" not in agent_try.status(first)["steps"]["find"]  # not for the screen
+    second = agent_try.start("one", tmp_path, tmp_path, request, "write", first)
+    assert sent[-1]["only"] == "write" and sent[-1]["kept"] == {"find": {"text": "find", "rows": [1]}}
+    assert list(agent_try.status(second)["steps"]) == ["find"]
+    with pytest.raises(ValueError, match="aren't there any more"):  # the first one made way
+        agent_try.start("one", tmp_path, tmp_path, request, "write", first)
+    agent_try._tries.pop(second)

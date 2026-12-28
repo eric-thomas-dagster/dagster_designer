@@ -15,7 +15,7 @@ export function pieceHelp(p: Piece): string {
 
 /** Words people look for that aren't in the name. */
 const ALSO: Record<string, string> = {
-  llm_call: 'ai model prompt chat llm text generate', tool_use_loop: 'agent research search tools loop', plan: 'tasks agent loop', extract: 'fields parse json structured', synthesize: 'merge join together',
+  llm_call: 'ai model prompt chat llm text generate', tool_use_loop: 'agent research search tools loop', claude_code: 'claude code gmail calendar drive connectors plan subscription', plan: 'tasks agent loop', extract: 'fields parse json structured', synthesize: 'merge join together',
   route: 'switch if router branch', classify: 'switch if label branch triage', decide: 'if else condition branch switch', approve: 'human review pause ok',
   critique_loop: 'review loop repeat until good rewrite', verify: 'evidence hallucination grounding test', best_of_n: 'retry score vote loop', debate: 'pros cons judge',
   map: 'loop for each repeat iterate', reduce: 'summarize summary loop', filter: 'if where condition', group: 'by category',

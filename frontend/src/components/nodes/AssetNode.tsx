@@ -2,6 +2,8 @@ import { plainData } from '@/lib/componentGroups';
 import { memo } from 'react';
 import { Handle, Position, NodeProps } from 'reactflow';
 import { Layers, Database, Users, CheckCircle, X, Wand2, Search, Package, AlertTriangle, Zap, Clock, Play, Radar, Loader2, Eye } from 'lucide-react';
+import { useQuery } from '@tanstack/react-query';
+import { projectsApi } from '@/services/api';
 import { classifyStatus } from '@/lib/status';
 import { useIsRunning } from '@/lib/runningAssets';
 import { useProjectStore } from '@/hooks/useProject';
@@ -134,7 +136,13 @@ export const AssetNode = memo(({ data, selected, id }: NodeProps) => {
     }
   }
   const isIncomplete = incompleteFields.length > 0;
-  const running = useIsRunning(useProjectStore((s) => s.currentProject?.id), data.asset_key || data.label || id);
+  const projectId = useProjectStore((s) => s.currentProject?.id);
+  const running = useIsRunning(projectId, data.asset_key || data.label || id);
+  // Unknown until Dagster has answered: offering to run a step that already has its result starts it for nothing. The map asks for it.
+  const { data: made } = useQuery({
+    queryKey: ['last-made', projectId], queryFn: () => projectsApi.lastMade(projectId!), enabled: false,
+    select: (all) => { const it = all.assets[String(data.asset_key || data.label || id)]; return all.ready ? !!it?.at && it.ok : undefined; },
+  });
 
   // Detect if we're in pipeline builder mode (vertical layout with delete button)
   const isPipelineBuilder = !!data.onDelete;
@@ -275,7 +283,7 @@ export const AssetNode = memo(({ data, selected, id }: NodeProps) => {
 
         {/* Not run yet: one click runs it (plus only the upstream that has no result yet) and opens what it made. */}
         {data.provisional && <div role="status" className="mt-1 text-[10px] text-gray-500">Setting up…</div>}
-        {!isPipelineBuilder && !data.provisional && data.is_executable !== false && data.onRunForResult && (running || classifyStatus(data.last_run_status) !== 'success') && (
+        {!isPipelineBuilder && !data.provisional && data.is_executable !== false && data.onRunForResult && (running || (made === false && classifyStatus(data.last_run_status) !== 'success')) && (
           <button
             type="button"
             disabled={running}

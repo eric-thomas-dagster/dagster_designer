@@ -1605,6 +1605,10 @@ export const filesApi = {
     return response.data;
   },
 
+  /** The tabs of a workbook on this computer and their column names. A CSV file has one tab, without a name. */
+  tabs: async (projectId: string, path: string): Promise<{ name: string; columns: string[]; text: string[] }[]> =>
+    (await api.get(`/files/tabs/${projectId}`, { params: { path }, timeout: 60_000 })).data.tabs,
+
   /** The first rows of a spreadsheet in the project. */
   sheet: async (projectId: string, filePath: string, sheet?: string): Promise<{ sheets: string[]; sheet: string; rows: string[][]; total_rows: number; more_columns: number }> =>
     (await api.get(`/files/sheet/${projectId}/${filePath.split('/').map(encodeURIComponent).join('/')}`, { params: { sheet }, timeout: 60_000 })).data,
@@ -3052,6 +3056,8 @@ export interface AssetResult {
   last_run?: { ts: string; status: string; rows: number | null; duration_ms: number | null; metadata: MetadataEntry[]; /** The step's settings have been changed since. */ settings_changed?: boolean | null } | null;
   /** What an AI step wrote, in full. */
   text?: string | null;
+  /** It made a website: where its first page is, below API_BASE. */
+  site?: string | null;
 }
 
 /** "See the result" after a run (backend/app/api/results.py). */
@@ -4538,8 +4544,11 @@ export interface AgentLastRun { at: number; run_id: string; steps: AgentTry['ste
 export interface GitHubPublish { repository: string; commit: string; code_location: string; deployment: string; organization: string; region?: string; keys: SentKeys }
 
 /** A scheduled task from Claude that can become an agent. `schedule`: cron, on the clock of `time_zone`. */
-export interface ClaudeTask { id: string; name: string; prompt: string; description: string; schedule: string | null; time_zone: string | null; connectors: string[]; from: 'claude_code' | 'this_computer' }
+export interface ClaudeTask { id: string; name: string; prompt: string; description: string; schedule: string | null; time_zone: string | null; connectors: string[]; from: 'claude_code' | 'this_computer'; /** The side of Claude's desktop app it runs in. */ app?: 'Code' | 'Cowork' | null; /** The folder it works in. */ folder?: string | null }
+/** Something connected to the person's Claude account. `id` starts its tools' names; `late`: signed in, but it didn't answer in time. */
+export interface ClaudeConnector { id: string; name: string; state: 'ready' | 'signed_out' | 'late'; tools: string[] }
 export const claudeTasksApi = {
+  connectors: async (): Promise<ClaudeConnector[]> => (await api.get('/claude-tasks/connectors', { timeout: 60_000 })).data.connectors,
   list: async (): Promise<ClaudeTask[]> => (await api.get('/claude-tasks')).data.tasks,
   /** Asks the signed-in Claude Code for its account's scheduled tasks. */
   read: async (): Promise<{ tasks: ClaudeTask[]; found: number }> => (await api.post('/claude-tasks/read', {}, { timeout: 100_000 })).data,
@@ -4559,7 +4568,8 @@ export const agentsApi = {
   history: async (projectId: string, agents: Record<string, string[]>): Promise<{ agents: Record<string, AgentHistory>; ready: boolean }> => (await api.post(`/agents/${projectId}/history`, { agents }, { timeout: 90_000 })).data,
   lastRun: async (projectId: string, agent: string, assets: string[], inputTag?: string): Promise<{ last: AgentLastRun | null; ready: boolean }> =>
     (await api.get(`/agents/${projectId}/last-run?${new URLSearchParams([['agent', agent], ...(inputTag ? [['input_tag', inputTag]] : []), ...assets.map((a) => ['asset', a])])}`)).data,
-  tryStart: async (projectId: string, attributes: Record<string, any>, text: string): Promise<string> => (await api.post(`/agents/${projectId}/try`, { attributes, text })).data.id,
+  /** `again`: only that step, with what the others answered in the try `after`. */
+  tryStart: async (projectId: string, attributes: Record<string, any>, text: string, again?: { only: string; after: string }): Promise<string> => (await api.post(`/agents/${projectId}/try`, { attributes, text, ...again })).data.id,
   tryStatus: async (id: string): Promise<AgentTry> => (await api.get(`/agents/try/${id}`)).data,
   tryStop: async (id: string): Promise<void> => { await api.delete(`/agents/try/${id}`); },
   componentForm: async (componentId: string): Promise<{ fields?: ComponentSetting[]; problem?: string }> => (await api.get(`/agents/component-form/${componentId}`)).data,

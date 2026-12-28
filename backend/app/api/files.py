@@ -108,6 +108,23 @@ def read_sheet(project_id: str, file_path: str, sheet: str | None = None):
         raise HTTPException(status_code=400, detail=str(e))
 
 
+@router.get("/tabs/{project_id}")
+def file_tabs(project_id: str, path: str):
+    """The tabs of the spreadsheet a template will read and their columns. It may be anywhere on this computer."""
+    from ..services import sheet_preview
+    try:
+        target = file_service._get_project_path(project_id) / Path(path.strip()).expanduser()
+        if not target.is_file():
+            raise FileNotFoundError("There is no file here.")
+        return {"tabs": sheet_preview.tabs(target)}
+    except FileNotFoundError as e:
+        raise HTTPException(status_code=404, detail=str(e))
+    except PermissionError:
+        raise HTTPException(status_code=400, detail="Another program has this file open. Close it there and try again.")
+    except ValueError as e:
+        raise HTTPException(status_code=400, detail=str(e))
+
+
 def _invalidate_if_definition_file(project_id: str, file_path: str) -> None:
     """A saved/deleted source file can change whether the project validates, so
     forget cached validation/definitions -- otherwise 'Retry validation' right

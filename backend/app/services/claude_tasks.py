@@ -1,5 +1,5 @@
 """Scheduled tasks from Claude that can become agents here. They come from three places: the signed-in Claude Code, which can
-list the cloud tasks; the task files Claude keeps on this computer; and a Claude Code conversation that hands them over with the
+list the cloud tasks; the tasks Claude's desktop app runs on this computer, for Code and for Cowork; and a Claude Code conversation that hands them over with the
 `bring_claude_tasks` tool. Those from an account wait in Designer's data folder until the person brings it over or takes it off the list."""
 
 import asyncio
@@ -127,6 +127,66 @@ async def read_from_claude() -> list[dict[str, Any]]:
     raise ValueError("Claude Code couldn't read your scheduled tasks. Check that it's up to date and signed in with your Claude account.")
 
 
+CONNECTORS_SECONDS = 45
+
+
+async def connectors() -> list[dict[str, Any]]:
+    """What is connected to the signed-in Claude account. Now and then one isn't ready in time, so then it is asked once more."""
+    found = await _connected()
+    if any(c["state"] == "late" for c in found):
+        again = {c["id"]: c for c in await _connected()}
+        found = [again.get(c["id"], c) if c["state"] == "late" else c for c in found]
+    return found
+
+
+async def _connected() -> list[dict[str, Any]]:
+    """Claude Code says it when it starts; it is stopped before it does anything."""
+    path = find_claude_cli()
+    if not path:
+        raise ValueError("Claude Code isn't installed on this computer.")
+    env = {**await asyncio.to_thread(sign_in_env), "MCP_CONNECTION_NONBLOCKING": "0"}
+    proc = await asyncio.create_subprocess_exec(
+        path, "-p", "Answer only: ok", "--model", "haiku", "--tools", "ToolSearch", "--setting-sources", "", "--no-session-persistence", "--max-turns", "1",
+        "--output-format", "stream-json", "--verbose", cwd=tempfile.gettempdir(), env=env, stdin=asyncio.subprocess.DEVNULL,
+        stdout=asyncio.subprocess.PIPE, stderr=asyncio.subprocess.DEVNULL, limit=64 * 1024 * 1024,
+    )
+    try:
+        async with asyncio.timeout(CONNECTORS_SECONDS):
+            async for line in proc.stdout:
+                found = _connected_in(line)
+                if found is not None:
+                    return found
+    except TimeoutError:
+        raise ValueError("Claude took too long to answer. Try again.")
+    finally:
+        if proc.returncode is None:
+            try:
+                proc.kill()
+            except ProcessLookupError:
+                pass
+        await proc.wait()
+    raise ValueError("Claude Code couldn't say what is connected to it. Check that it's up to date and signed in with your Claude account.")
+
+
+def _connected_in(line: bytes) -> list[dict[str, Any]] | None:
+    try:
+        event = json.loads(line)
+    except ValueError:
+        return None
+    if not isinstance(event, dict) or event.get("subtype") != "init":
+        return None
+    found = []
+    for server in event.get("mcp_servers") or []:
+        name = str(server.get("name") or "")
+        if not name.startswith("claude.ai "):  # tool servers of this computer aren't the account's
+            continue
+        key = "mcp__" + re.sub(r"[^A-Za-z0-9_-]", "_", name)
+        tools = [t[len(key) + 2:] for t in event.get("tools") or [] if t.startswith(key + "__")]
+        found.append({"id": key, "name": name[len("claude.ai "):], "tools": sorted(tools),
+                      "state": "ready" if server.get("status") == "connected" and tools else "signed_out" if server.get("status") == "needs-auth" else "late"})
+    return sorted(found, key=lambda c: c["name"].lower())
+
+
 def _listed_in(line: bytes) -> list[dict[str, Any]] | None:
     """The tasks in this line of Claude Code's output, if it is the tool's answer."""
     try:
@@ -153,25 +213,69 @@ def forget(task_id: str) -> None:
     _keep([t for t in _waiting() if t["id"] != task_id])
 
 
+def _app_folders() -> list[Path]:
+    """Where Claude's desktop app may keep its own files."""
+    home = Path.home()
+    if sys.platform == "darwin":
+        return [home / "Library" / "Application Support" / "Claude"]
+    if os.name != "nt":
+        return [Path(os.environ.get("XDG_CONFIG_HOME") or home / ".config") / "Claude"]
+    local, roaming = Path(os.environ.get("LOCALAPPDATA") or home / "AppData" / "Local"), Path(os.environ.get("APPDATA") or home / "AppData" / "Roaming")
+    return [*local.glob("Claude-Data/*"), *local.glob("Packages/Claude_*/LocalCache/Roaming/Claude"), roaming / "Claude"]
+
+
+def _in_the_app() -> list[tuple[Path, str, dict[str, Any]]]:
+    """The tasks the desktop app runs on this computer, from its Code and its Cowork side: the file with what to do, and when."""
+    found = []
+    for folder in _app_folders():
+        for side, app in (("claude-code-sessions", "Code"), ("local-agent-mode-sessions", "Cowork")):
+            for file in sorted(folder.glob(f"{side}/*/*/scheduled-tasks.json")):
+                try:
+                    kept = json.loads(file.read_text(encoding="utf-8-sig"))
+                except (OSError, ValueError):
+                    continue
+                tasks = kept.get("scheduledTasks") if isinstance(kept, dict) else None
+                for t in tasks if isinstance(tasks, list) else []:
+                    where = t.get("filePath") if isinstance(t, dict) else None
+                    if isinstance(where, str) and Path(where).name.lower() == "skill.md":
+                        found.append((Path(where), app, t))
+    return found
+
+
 def _on_this_computer() -> list[dict[str, Any]]:
     home = Path(os.environ.get("CLAUDE_CONFIG_DIR") or Path.home() / ".claude")
-    found = []
-    for file in sorted(home.glob("scheduled-tasks/*/SKILL.md")):
+    # A file the app doesn't list has no known time, so that is asked.
+    alone = [(file, None, {}) for file in sorted(home.glob("scheduled-tasks/*/SKILL.md"))]
+    found, seen = [], set()
+    for file, app, task in [*_in_the_app(), *alone]:
+        key = os.path.normcase(os.path.abspath(file))
+        if key in seen:
+            continue
         try:
             text = file.read_text(encoding="utf-8-sig")
         except (OSError, UnicodeDecodeError):
             continue
+        seen.add(key)
         head = re.match(r"---\r?\n(.*?)\r?\n---\r?\n?(.*)", text, re.S)
         try:
             about = yaml.safe_load(head[1]) if head else {}
         except yaml.YAMLError:
             about = {}
         about, prompt = about if isinstance(about, dict) else {}, (head[2] if head else text).strip()
-        if prompt and len(prompt) <= LONGEST_PROMPT:
-            name = str(about.get("name") or file.parent.name)
-            # The app keeps when it runs somewhere else, so that is asked.
-            found.append({"id": f"file-{_id(file.parent.name)}", "name": name, "prompt": prompt, "description": str(about.get("description") or "")[:300],
-                          "schedule": None, "time_zone": None, "connectors": [], "from": "this_computer"})
+        if not prompt or len(prompt) > LONGEST_PROMPT:
+            continue
+        cron = " ".join(str(task.get("cronExpression") or "").split())
+        timed = len(cron.split()) == 5
+        folders = task.get("userSelectedFolders")
+        folder = task.get("cwd") or (folders[0] if isinstance(folders, list) and folders else None)
+        off = task.get("enabled") is False
+        found.append({
+            "id": f"file-{_id(key if app else file.parent.name)}", "name": str(task.get("displayName") or about.get("name") or file.parent.name)[:120], "prompt": prompt,
+            "description": "Switched off in Claude" if off else str(about.get("description") or "")[:300],
+            # The app goes by the clock of this computer.
+            "schedule": cron if timed else None, "time_zone": time_zone() if timed else None, "connectors": [], "from": "this_computer",
+            "app": app, "folder": folder if isinstance(folder, str) else None,
+        })
     return found
 
 

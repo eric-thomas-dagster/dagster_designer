@@ -482,8 +482,10 @@ export function DataPreviewModal({
   // labeled rails there, and fold away again when the window shrinks past these widths. A click opens either.
   const NARROW_FOR_CONTROLS = 1100;
   const NARROW_FOR_RECIPE = 1350;
-  const [opsSidebarCollapsed, setOpsSidebarCollapsed] = useState(() => typeof window !== 'undefined' && window.innerWidth < NARROW_FOR_CONTROLS);
-  const [recipePanelCollapsed, setRecipePanelCollapsed] = useState(() => typeof window !== 'undefined' && window.innerWidth < NARROW_FOR_RECIPE);
+  // Saved steps are what somebody comes to see: then the recipe stays, and the controls make room for it.
+  const hasSaved = !!existingPipeline?.operations.length;
+  const [opsSidebarCollapsed, setOpsSidebarCollapsed] = useState(() => typeof window !== 'undefined' && window.innerWidth < (hasSaved ? NARROW_FOR_RECIPE : NARROW_FOR_CONTROLS));
+  const [recipePanelCollapsed, setRecipePanelCollapsed] = useState(() => typeof window !== 'undefined' && !hasSaved && window.innerWidth < NARROW_FOR_RECIPE);
   React.useEffect(() => {
     let last = window.innerWidth;
     const onResize = () => {
@@ -2294,7 +2296,7 @@ export function DataPreviewModal({
                 {visibleSectionCount === 0 && (
                   <p className="px-1 mb-2 text-xs text-gray-500 leading-relaxed">
                     Add a step above, pick one from a column's <ChevronDown className="inline w-3 h-3" /> menu, or take a
-                    suggestion. Your steps show here.
+                    suggestion. {baseOps.length ? 'The steps it has are in the recipe.' : 'Your steps show here.'}
                   </p>
                 )}
                 <div className="space-y-2 flex-1">

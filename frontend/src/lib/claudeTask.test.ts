@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { agentFrom, needsOf, onceADay } from './claudeTask';
+import { agentFrom, givenTo, needsOf, onceADay } from './claudeTask';
 import { whenOf } from './quickSchedule';
 
 const task = { name: 'Prospect brief!', prompt: 'Read {this}. Use web search, the Google Calendar connector and a Gmail draft.', timezone: 'America/New_York', scheduled: true, today: '2026-12-28' };
@@ -23,6 +23,18 @@ describe('a Claude task as an agent', () => {
   it('knows what runs at most once a day', () => {
     expect(['0 7 * * *', '30 7 * * 1-5', '0 9 1 * *'].map((c) => onceADay(whenOf(c)))).toEqual([true, true, true]);
     expect(['0 * * * *', '*/15 * * * *', '0 7,19 * * *'].map((c) => onceADay(whenOf(c)))).toEqual([false, false, false]);
+  });
+  it('lets the person’s own Claude do it, with what it names and nothing that sends', () => {
+    const connectors = [
+      { id: 'mcp__claude_ai_Gmail', name: 'Gmail', state: 'ready' as const, tools: ['create_draft', 'search_threads', 'send_message', 'trash_thread'] },
+      { id: 'mcp__claude_ai_Google_Calendar', name: 'Google Calendar', state: 'ready' as const, tools: ['delete_event', 'list_events'] },
+      { id: 'mcp__claude_ai_Neon', name: 'Neon', state: 'ready' as const, tools: ['list_projects'] },
+    ];
+    const [step] = agentFrom({ ...task, daily: true, when: whenOf('0 7 * * *'), way: 'claude', connectors }).settings.steps;
+    expect(step).toMatchObject({ op: 'claude_code', system_prompt: task.prompt });
+    expect(step.allowed_tools).toEqual(['WebSearch', 'WebFetch', 'mcp__claude_ai_Google_Calendar__list_events', 'mcp__claude_ai_Gmail__search_threads', 'mcp__claude_ai_Gmail__create_draft']);
+    expect(givenTo('Tidy these files', [], 'C:/work')).toMatchObject({ working_directory: 'C:/work', allowed_tools: ['Read', 'Glob', 'Grep', 'Write', 'Edit'] });
+    expect(givenTo('Commit it to GitHub', [])).toEqual({ allowed_tools: ['Read', 'Glob', 'Grep', 'Write', 'Edit', 'Bash(git *)'] });
   });
   it('says what it uses, and what can’t be added yet', () => {
     expect(needsOf(task.prompt).map((n) => [n.id, n.ready])).toEqual([['web', true], ['calendar', false], ['gmail', false]]);

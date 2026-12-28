@@ -1,0 +1,114 @@
+import { useState } from 'react';
+import { useQuery } from '@tanstack/react-query';
+import { Loader2 } from 'lucide-react';
+import { useProjectStore } from '@/hooks/useProject';
+import { libraryProblem } from '@/lib/agentLookups';
+import type { Step } from '@/lib/agentFlow';
+import { asLooker, chosenOf, CLAUDE_STEP_SINCE, fromLooker, goneFrom, inFolder, lookingOnly, usesWeb, withChosen, withFolder, withWeb, type InFolder } from '@/lib/claudeStep';
+import { claudeTasksApi, type ClaudeConnector } from '@/services/api';
+import { Field, INPUT_CLASS } from './AgentFields';
+import { AgentLookups } from './AgentLookups';
+import { TimesField } from './AgentStepFields';
+import { PathBrowseButton } from './PathField';
+
+type Settings = Record<string, any>;
+const LEGEND = 'mb-1 text-sm font-medium text-gray-700';
+
+/** What the person's own Claude may use for a step, and where it runs. */
+export function ClaudeStepFields({ step, set }: { step: Step; set: (change: Settings) => void }) {
+  const projectId = useProjectStore((s) => s.currentProject?.id ?? '');
+  const { data: old } = useQuery({ queryKey: ['library-problem', projectId, CLAUDE_STEP_SINCE], queryFn: () => libraryProblem(projectId, CLAUDE_STEP_SINCE), enabled: !!projectId, staleTime: 60_000 });
+  const { data: connectors, isLoading, isFetching, error, refetch } = useQuery({ queryKey: ['claude-connectors'], queryFn: claudeTasksApi.connectors, staleTime: 10 * 60_000, retry: false });
+  const ready = connectors?.filter((c) => c.state === 'ready') ?? [];
+  const waiting = connectors?.filter((c) => c.state === 'signed_out') ?? [];
+  const late = connectors?.filter((c) => c.state === 'late') ?? [];
+  const gone = connectors ? goneFrom(step, [...ready, ...late]) : [];
+  const may = inFolder(step);
+  const token = 'claude_token_env_var' in step && step.claude_token_env_var !== undefined;
+
+  return (
+    <>
+      {old && <p role="status" className="rounded border border-amber-200 bg-amber-50 px-2 py-1.5 text-xs text-amber-900">{old.message}</p>}
+      <Field label="Where Claude signs in">
+        <select value={token ? 'token' : 'here'} onChange={(e) => set({ claude_token_env_var: e.target.value === 'token' ? 'CLAUDE_CODE_OAUTH_TOKEN' : undefined })} className={INPUT_CLASS}>
+          <option value="here">On the computer that runs it</option>
+          <option value="token">With a token, so it can run on Dagster+</option>
+        </select>
+      </Field>
+      {token && (
+        <p className="text-xs text-gray-600">Run <code>claude setup-token</code> in a terminal and save what it shows as the key <code>{step.claude_token_env_var}</code>. It works for a year. Your Claude connectors don’t work with it: use this project’s tools below. Dagster+ also needs a Docker image with Claude Code in it.</p>
+      )}
+      <fieldset>
+        <legend className={LEGEND}>What may it use?</legend>
+        <label className="flex items-center gap-2 text-sm text-gray-800"><input type="checkbox" checked={usesWeb(step)} onChange={(e) => set(withWeb(step, e.target.checked))} /> Search and read the web</label>
+        {!token && (
+          <div className="mt-1 space-y-1">
+            {ready.map((c) => <Connector key={c.id} connector={c} chosen={chosenOf(step, c)} onChange={(tools) => set(withChosen(step, c, tools))} />)}
+            {isLoading && <p className="flex items-center gap-1.5 text-xs text-gray-500"><Loader2 className="h-3 w-3 animate-spin" /> Asking Claude what is connected to it…</p>}
+            {error && <p className="text-xs text-gray-600">What is connected to your Claude couldn’t be read. Is Claude Code signed in on this computer?</p>}
+            {waiting.length > 0 && <p className="text-xs text-gray-500">Not signed in, so not listed: {waiting.map((c) => c.name).join(', ')}. Connect them in Claude’s own settings.</p>}
+            {late.length > 0 && <p className="text-xs text-gray-500">Didn’t answer just now: {late.map((c) => c.name).join(', ')}. <button type="button" disabled={isFetching} onClick={() => void refetch()} className="text-primary hover:underline disabled:opacity-60">{isFetching ? 'Asking…' : 'Ask again'}</button></p>}
+            {gone.length > 0 && <p role="alert" className="text-xs text-amber-700">Not connected to your Claude any more: {gone.join(', ')}.</p>}
+          </div>
+        )}
+      </fieldset>
+      <Field label="Files">
+        <select value={may} onChange={(e) => set(withFolder(step, e.target.value as InFolder))} className={INPUT_CLASS}>
+          <option value="none">It can’t see any files</option>
+          <option value="look">It may read a folder</option>
+          <option value="change">It may read and change a folder</option>
+          <option value="git">Change it, and save to GitHub with git</option>
+        </select>
+      </Field>
+      {may !== 'none' && (
+        <div className="flex gap-1.5">
+          <input aria-label="Folder it works in" value={step.working_directory ?? ''} onChange={(e) => set({ working_directory: e.target.value || undefined })} placeholder="Folder it works in" className={INPUT_CLASS} />
+          <PathBrowseButton name="working_directory" kind="directory" value={step.working_directory} onPicked={(working_directory) => set({ working_directory })} />
+        </div>
+      )}
+      <AgentLookups attributes={asLooker(step)} onChange={(c) => set(fromLooker(step, c))} />
+      <Field label="Claude model">
+        <select value={step.model ?? ''} onChange={(e) => set({ model: e.target.value || undefined })} className={INPUT_CLASS}>
+          <option value="">The one Claude picks</option>
+          {[...new Set(['opus', 'sonnet', 'haiku', ...(step.model ? [step.model] : [])])].map((m) => <option key={m} value={m}>{m[0].toUpperCase() + m.slice(1)}</option>)}
+        </select>
+      </Field>
+      <TimesField label="Stop it after this many minutes" value={Math.round((step.timeout_seconds ?? 1800) / 60)} max={240} onChange={(m) => set({ timeout_seconds: m * 60 })} />
+    </>
+  );
+}
+
+/** One thing connected to the person's Claude. Ticking it gives the tools that only look; the rest is a choice. */
+function Connector({ connector: c, chosen, onChange }: { connector: ClaudeConnector; chosen: string[]; onChange: (tools: string[]) => void }) {
+  const [open, setOpen] = useState(false);
+  const looking = lookingOnly(c);
+  const start = looking.length ? looking : c.tools;
+  const more = chosen.filter((t) => !looking.includes(t)).length;
+  return (
+    <div>
+      <label className="flex items-center gap-2 text-sm text-gray-800">
+        <input type="checkbox" checked={chosen.length > 0} onChange={(e) => onChange(e.target.checked ? start : [])} />
+        <span className="flex-1 truncate">{c.name}</span><span className="text-xs text-gray-500">Your Claude</span>
+      </label>
+      {chosen.length > 0 && (
+        <div className="mb-1 ml-6 text-xs text-gray-600">
+          {more ? `It can change things: ${more} of the ${chosen.length} tools it may use do more than look.` : 'It only looks, and changes nothing.'}{' '}
+          <button type="button" onClick={() => setOpen((o) => !o)} aria-expanded={open} className="text-primary hover:underline">{open ? 'Done' : 'Choose'}</button>
+          {open && (
+            <div className="mt-1.5 rounded border border-gray-200 p-2">
+              <div className="mb-1.5 flex gap-3">
+                {looking.length > 0 && <button type="button" onClick={() => onChange(looking)} className="text-primary hover:underline">Only looking</button>}
+                <button type="button" onClick={() => onChange(c.tools)} className="text-primary hover:underline">Everything</button>
+              </div>
+              <ul className="max-h-56 space-y-1 overflow-y-auto">
+                {c.tools.map((t) => (
+                  <li key={t}><label className="flex items-center gap-2 text-gray-900"><input type="checkbox" checked={chosen.includes(t)} disabled={chosen.length === 1 && chosen[0] === t} onChange={(e) => onChange(e.target.checked ? [...chosen, t] : chosen.filter((x) => x !== t))} /> {t.replace(/_/g, ' ')}</label></li>
+                ))}
+              </ul>
+            </div>
+          )}
+        </div>
+      )}
+    </div>
+  );
+}

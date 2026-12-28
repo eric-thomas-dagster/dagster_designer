@@ -904,7 +904,7 @@ function GraphEditorInner({ onNodeSelect, onPrimitiveClick, onAddDataSource, vie
   // "Show on the map", from another page: open the groups these are in and bring them into view.
   const [toShow, setToShow] = useState<string[] | null>(null);
   const { data: lastMade } = useQuery({
-    queryKey: ['last-made', currentProject?.id], queryFn: () => projectsApi.lastMade(currentProject!.id), enabled: viewMode === 'catalog' && !!currentProject && !lazyInfo, staleTime: 30_000,
+    queryKey: ['last-made', currentProject?.id], queryFn: () => projectsApi.lastMade(currentProject!.id), enabled: !!currentProject && !lazyInfo && (viewMode === 'catalog' || !(currentProject as any).is_dagster_plus), staleTime: 30_000,
     refetchInterval: (q) => (q.state.data?.ready === false ? 5_000 : false),
   });
   const showTimer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);

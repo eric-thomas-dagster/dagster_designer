@@ -118,3 +118,25 @@ def test_a_saved_value_that_could_run_code_is_refused(tmp_path):
     assert results.saved_text(tmp_path, "bad") is None
     assert results.saved_text(tmp_path, "../../secret") is None
     assert results.saved_text(tmp_path, "never_ran") is None
+
+
+def test_a_site_opens_with_its_pages_and_nothing_else(monkeypatch, tmp_path):
+    site = tmp_path / "site" / "build"
+    (site / "posts").mkdir(parents=True)
+    (site / "posts" / "index.html").write_text("post", encoding="utf-8")
+    (tmp_path / ".env").write_text("KEY=1", encoding="utf-8")
+    _write_defs(tmp_path, "news", "type: dagster_community_components.StaticSiteComponent\nattributes:\n  asset_name: web/news\n  output_dir: site/build\n")
+    monkeypatch.setattr(results, "_project_and_dir", lambda pid: _project(tmp_path))
+    assert asyncio.run(results.asset_result("p", "web/news")).site is None  # not made yet
+    (site / "index.html").write_text("home", encoding="utf-8")
+    assert asyncio.run(results.asset_result("p", "web/news")).site == "/results/p/site/web~news/"
+
+    page = asyncio.run(results.site_page("p", "web~news", "posts/"))
+    assert page.path == str((site / "posts" / "index.html").resolve())
+    # Its scripts must not be able to call Designer.
+    rule = page.headers["content-security-policy"]
+    assert rule.startswith("sandbox ") and "allow-same-origin" not in rule
+    for outside in ("../../.env", str(tmp_path / ".env"), "nope.html"):
+        with pytest.raises(HTTPException) as e:
+            asyncio.run(results.site_page("p", "web~news", outside))
+        assert e.value.status_code == 404

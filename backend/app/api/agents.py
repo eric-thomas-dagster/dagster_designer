@@ -33,9 +33,12 @@ async def component_form(component_id: str) -> dict[str, Any]:
 class Try(BaseModel):
     attributes: dict[str, Any]
     text: str = ""
+    # Only this step, with what the others answered in the try with the id `after`.
+    only: str | None = None
+    after: str | None = None
 
 
-async def start_try(project_id: str, attributes: dict[str, Any], text: str) -> str:
+async def start_try(project_id: str, attributes: dict[str, Any], text: str, only: str | None = None, after: str | None = None) -> str:
     """Raises ValueError, in words for the person, when there is nothing to try it with."""
     from ..services.genie_service import fetch_manifest
     project, folder = _project(project_id)
@@ -44,13 +47,13 @@ async def start_try(project_id: str, attributes: dict[str, Any], text: str) -> s
     known = [{"type": c.component_type, "attributes": dict(c.attributes or {}), "key": agent_tools.key_of(c)} for c in project.components]
     changes_rows = [c["component_type"] for c in (await fetch_manifest()).get("components", []) if c.get("category") == "transformation" and c.get("component_type")]
     return agent_try.start(project_id, project_service._get_project_python_path(project), folder,
-                           {"attributes": attributes, "source": source, "text": text, "resources": known, "components_that_run": changes_rows})
+                           {"attributes": attributes, "source": source, "text": text, "resources": known, "components_that_run": changes_rows}, only, after)
 
 
 @router.post("/{project_id}/try")
 async def try_agent(project_id: str, request: Try) -> dict[str, Any]:
     try:
-        return {"id": await start_try(project_id, request.attributes, request.text)}
+        return {"id": await start_try(project_id, request.attributes, request.text, request.only, request.after)}
     except ValueError as e:
         raise HTTPException(status_code=400, detail=str(e))
 
