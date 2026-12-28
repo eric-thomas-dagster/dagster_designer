@@ -22,7 +22,8 @@ import json
 import os
 import re
 import shutil
-from typing import AsyncIterator
+from pathlib import Path
+from typing import Any, AsyncIterator
 
 import httpx
 
@@ -162,7 +163,7 @@ def find_claude_cli() -> str | None:
     user who has it working fine in their terminal."""
     found = shutil.which(CLAUDE_BIN_NAME)
     if found:
-        return found
+        return _itself(found)
     home = os.path.expanduser("~")
     for d in (
         os.path.join(home, ".local", "bin"),
@@ -172,10 +173,34 @@ def find_claude_cli() -> str | None:
         "/opt/homebrew/bin",
         "/usr/local/bin",
     ):
-        candidate = os.path.join(d, CLAUDE_BIN_NAME)
-        if os.path.isfile(candidate) and os.access(candidate, os.X_OK):
-            return candidate
+        if candidate := shutil.which(CLAUDE_BIN_NAME, path=d):  # finds claude.exe too
+            return _itself(candidate)
     return None
+
+
+def _itself(path: str) -> str:
+    """npm on Windows puts a claude.cmd in front of the program. A .cmd only gets the first line of what it is given, so the
+    program is started directly."""
+    if not path.lower().endswith((".cmd", ".bat")):
+        return path
+    program = Path(path).parent / "node_modules" / "@anthropic-ai" / "claude-code" / "bin" / "claude.exe"
+    return str(program) if program.is_file() else path
+
+
+def prompt_to_stdin(cmd: list[str]) -> tuple[list[str], bytes]:
+    """`claude -p <prompt> ...` as (argv without the prompt, prompt bytes for stdin). Windows caps a command line at 32k
+    characters, and a .cmd drops everything after the first line."""
+    i = cmd.index("-p") + 1
+    return cmd[:i] + cmd[i + 1:], cmd[i].encode("utf-8")
+
+
+async def send_prompt(proc: Any, prompt: bytes) -> None:
+    try:
+        proc.stdin.write(prompt)
+        await proc.stdin.drain()
+        proc.stdin.close()
+    except (BrokenPipeError, ConnectionResetError):  # it exited early; its own error is reported from its output
+        pass
 
 
 def sign_in_env(env: dict[str, str] | None = None) -> dict[str, str]:
@@ -373,13 +398,16 @@ async def stream_cli_chat(question: str) -> AsyncIterator[str]:
         raise RuntimeError("Claude Code CLI not found on PATH")
 
     prompt = apply_skill_command(f"{_SKILL_LEAD}{question}", await skill_command(claude_bin))
+    argv, said = prompt_to_stdin([claude_bin, "-p", prompt, "--output-format", "stream-json", "--verbose"])
     proc = await asyncio.create_subprocess_exec(
-        claude_bin, "-p", prompt, "--output-format", "stream-json", "--verbose", env=sign_in_env(),
+        *argv, env=sign_in_env(),
+        stdin=asyncio.subprocess.PIPE,
         stdout=asyncio.subprocess.PIPE,
         stderr=asyncio.subprocess.PIPE,
     )
     assert proc.stdout is not None
     try:
+        await send_prompt(proc, said)
         async for line in proc.stdout:
             decoded = line.decode(errors="replace").rstrip("\n")
             if decoded:

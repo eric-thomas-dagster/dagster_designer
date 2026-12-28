@@ -162,9 +162,10 @@ def clear_cache():
 def _project(tmp_path, monkeypatch):
     monkeypatch.setattr(project_service, "projects_dir", tmp_path)
     project_dir = tmp_path / "project_demo"
-    for exe in ("dg", "python"):
-        (project_dir / ".venv" / "bin").mkdir(parents=True, exist_ok=True)
-        (project_dir / ".venv" / "bin" / exe).write_text("#!/bin/sh\n")
+    programs = project_dir / ".venv" / ("Scripts" if os.name == "nt" else "bin")
+    programs.mkdir(parents=True)
+    for program in ("dg", "python"):
+        (programs / (f"{program}.exe" if os.name == "nt" else program)).write_text("#!/bin/sh\n")
     return Project(id="p1", name="Demo", directory_name="project_demo"), project_dir
 
 

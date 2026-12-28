@@ -72,7 +72,11 @@ def test_nothing_is_installed_when_everything_is_present_and_failures_are_report
 def test_missing_requirements_in_a_real_venv_python(tmp_path):
     """The check really runs in the project's interpreter: use this test env's python as a stand-in 'project venv'."""
     import sys
-    (tmp_path / ".venv").symlink_to(Path(sys.prefix))      # this test env stands in for a project venv
+    if sys.platform == "win32":  # a link there needs an administrator, a junction doesn't
+        import _winapi
+        _winapi.CreateJunction(sys.prefix, str(tmp_path / ".venv"))
+    else:
+        (tmp_path / ".venv").symlink_to(Path(sys.prefix))      # this test env stands in for a project venv
     got = cd.missing_requirements(tmp_path, ["pytest>=1", "definitely-not-installed-xyz>=1", "pytest<0.0001", "colorama; sys_platform=='nonexistent'"])
     assert got == ["definitely-not-installed-xyz>=1", "pytest<0.0001"]
 

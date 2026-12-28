@@ -12,6 +12,7 @@ find adapter type duckdb!" even though the project's own venv has it
 installed.
 """
 
+import os
 import sys
 
 import pytest
@@ -25,7 +26,7 @@ def test_points_virtual_env_at_the_project_venv(tmp_path):
 
 
 def test_prepends_the_project_venv_bin_dir_to_path(tmp_path, monkeypatch):
-    monkeypatch.setenv("PATH", "/usr/bin:/bin")
+    monkeypatch.setenv("PATH", os.pathsep.join(["/usr/bin", "/bin"]))
     env = project_subprocess_env(tmp_path)
     bin_name = "Scripts" if sys.platform == "win32" else "bin"
     expected_bin = str(tmp_path / ".venv" / bin_name)

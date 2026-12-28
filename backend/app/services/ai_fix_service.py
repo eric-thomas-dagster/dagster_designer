@@ -307,14 +307,15 @@ async def stream_task(
     """Yield the CLI's stream-json lines, then a final designer event.
 
     `cli_args` replaces the mode's own arguments (the migration import builds its own: other tools, other folders)."""
+    from . import dagster_ai_service
     if cli_args is None:
-        from . import dagster_ai_service
         prompt = dagster_ai_service.apply_skill_command(prompt, await dagster_ai_service.skill_command(claude_bin))
         cli_args = build_cli_args(mode, prompt)
+    argv, said = dagster_ai_service.prompt_to_stdin([claude_bin, *cli_args])
     proc = await asyncio.create_subprocess_exec(
-        claude_bin, *cli_args,
+        *argv,
         cwd=str(project_dir), env=env,
-        stdin=asyncio.subprocess.DEVNULL,
+        stdin=asyncio.subprocess.PIPE,
         stdout=asyncio.subprocess.PIPE, stderr=asyncio.subprocess.PIPE,
     )
     assert proc.stdout is not None and proc.stderr is not None
@@ -322,6 +323,7 @@ async def stream_task(
     timed_out = False
     try:
         async with asyncio.timeout(timeout):
+            await dagster_ai_service.send_prompt(proc, said)
             async for line in iter_lines(proc.stdout):
                 decoded = line.decode(errors="replace").rstrip("\n")
                 if decoded:
