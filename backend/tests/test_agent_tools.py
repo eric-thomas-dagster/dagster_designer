@@ -181,3 +181,53 @@ def test_higgsfield_is_a_known_address_of_the_general_server(monkeypatch):
     assert agent_tools._sign_in_of("hosted_mcp_server", "https://mcp.linear.app/mcp") == "other_sign_in"
     assert agent_tools._sign_in_of("notion_mcp_server", None) == "notion_sign_in"
     assert agent_tools._sign_in_of("tavily_tool_server", None) is None
+
+
+def test_the_general_server_is_told_apart_by_its_name_and_where_it_runs():
+    names = {o["id"]: o for o in asyncio.run(agent_tools.offered())}
+
+    def words(kind="MCPServerResourceComponent", **a):
+        return asyncio.run(agent_tools.words_for(step("s", kind, **a), names))
+    assert words(resource_key="status_page", command=["C:\\p\\python.exe", "tools/care_tools.py", "status_page"]) == {
+        "service": "Status page", "about": "A program on this computer: care_tools.py"}
+    assert words(resource_key="wiki", url="https://wiki.test/mcp") == {"service": "Wiki", "about": "On the web, at wiki.test"}
+    assert words(resource_key="wiki", url="https://wiki.test/mcp", instructions="Only read. Never write.")["about"] == "Only read."
+    assert words(resource_key="gh", url=agent_tools.FORMS["github_server"]["url"])["service"] == "GitHub"
+    assert words("SentryMcpServerComponent", resource_key="errors") == {"service": "Sentry", "about": "Issues"}
+
+
+def test_a_copied_server_brings_its_program(tmp_path):
+    there, here = tmp_path / "there", tmp_path / "here"
+    for f in (there / "tools", there / ".venv", here / ".venv"):
+        f.mkdir(parents=True)
+    (there / "tools" / "care.py").write_text("x = 1", encoding="utf-8")
+    for p in (there, here):
+        (p / ".venv" / "python.exe").write_text(p.name, encoding="utf-8")
+    settings = {"command": [str(there / ".venv" / "python.exe"), "tools/care.py", "billing"], "type": "stdio"}
+    made = agent_tools.bring_files(settings, there, here)
+    assert made["command"] == [str(here.resolve() / ".venv" / "python.exe"), "tools/care.py", "billing"]
+    assert (here / "tools" / "care.py").read_text(encoding="utf-8") == "x = 1"
+    (here / "tools" / "care.py").write_text("mine", encoding="utf-8")
+    with pytest.raises(LookupProblem, match="different tools/care.py"):
+        agent_tools.bring_files(settings, there, here)
+    assert (here / "tools" / "care.py").read_text(encoding="utf-8") == "mine"
+    assert agent_tools.bring_files({"command": ["npx", "../secret", "-y"]}, there, here)["command"] == ["npx", "../secret", "-y"]
+
+
+def test_context_sql_asks_in_plain_words_and_only_for_the_chosen_database(tmp_path):
+    from app.services import connection_form
+    only = {"x-dagster-visible-when": {"field": "warehouse", "values": ["postgresql"]}}
+    schema = {"component_type": LIB + "ContextSqlToolServerComponent", "attributes": {
+        "resource_key": {"type": "string"}, "mcp_server_resource_key": {"type": "string"}, "sql_resource_key": {"type": "string"},
+        "duckdb_path": {"type": "string"}, "context_local_dir": {"type": "string"}, "context_repo": {"type": "string"},
+        "warehouse": {"type": "string", "enum": ["postgresql", "snowflake"]},
+        "postgresql_host_env_var": {"type": "string", "description": "warehouse='postgresql': env var holding the host.", **only},
+        "postgresql_password_env_var": {"type": "string", "description": "warehouse='postgresql': env var holding the password.", **only}}}
+    fields = {f["name"]: f for f in connection_form.fields(agent_tools.form_schema(schema))}
+    assert "sql_resource_key" not in fields and fields["duckdb_path"]["path"] and fields["context_local_dir"]["folder"]
+    assert fields["postgresql_host_env_var"]["help"] == "Host." and fields["postgresql_host_env_var"]["open"]
+    assert not fields["postgresql_password_env_var"]["open"]
+    with pytest.raises(LookupProblem, match="where the data is"):
+        agent_tools.library_settings(schema, "context_sql", {"context_local_dir": "ctx"}, "sql", tmp_path, None)
+    made = agent_tools.library_settings(schema, "context_sql", {"context_local_dir": "ctx", "duckdb_path": "shop.duckdb"}, "sql", tmp_path, None)
+    assert made["duckdb_path"] == "shop.duckdb" and made["mcp_server_resource_key"] == "sql"

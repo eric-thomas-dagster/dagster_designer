@@ -262,7 +262,7 @@ async def in_other_projects(project_id: str) -> dict[str, Any]:
     """Connections set up in the person's other projects that this one doesn't have."""
     here = _project(project_id)
     have = {(connections._type(c), connections.key_of(c)) for c in here.components if connections.is_connection(c)}
-    out = []
+    out, types, names = [], await agent_tools.server_types(), {o["id"]: o for o in await agent_tools.offered()}
     for row in project_service.list_projects_summary():
         rid = row.get("id") if isinstance(row, dict) else row.id
         cloud = row.get("is_dagster_plus") if isinstance(row, dict) else getattr(row, "is_dagster_plus", False)
@@ -273,8 +273,9 @@ async def in_other_projects(project_id: str) -> dict[str, Any]:
             pair = (connections._type(c), connections.key_of(c))
             if connections.is_connection(c) and pair not in have:
                 have.add(pair)
+                server = agent_tools.is_server(c, types)
                 out.append({"project_id": rid, "project": other.name, "step": c.id, "connection": pair[1], "component_type": c.component_type,
-                            "service": connections.title_of(c)})
+                            "for_agents": server, **(await agent_tools.words_for(c, names) if server else {"service": connections.title_of(c), "about": ""})})
     return {"connections": out}
 
 
@@ -304,6 +305,10 @@ async def copy_connection(project_id: str, request: CopyRequest) -> dict[str, An
     i = 2
     while name in taken:
         name, i = f"{base}_{i}", i + 1
+    try:
+        settings = agent_tools.bring_files(dict(source.attributes or {}), project_service._get_project_dir(there), folder)
+    except connections.LookupProblem as e:
+        raise HTTPException(status_code=409, detail=str(e)) from e
     # Keys first: a connection that reads one while loading would fail the check without it.
     for n, v in keys.items():
         if not ours.get(n):
@@ -312,7 +317,7 @@ async def copy_connection(project_id: str, request: CopyRequest) -> dict[str, An
             except connections.LookupProblem as e:
                 raise HTTPException(status_code=400, detail=str(e)) from e
     r = await install_components_batch(BatchInstallRequest(project_id=here.id, items=[
-        BatchInstallItem(component_id=entry["id"], instance_name=name, attributes=dict(source.attributes or {}))]))
+        BatchInstallItem(component_id=entry["id"], instance_name=name, attributes=settings)]))
     if not r.get("ok") or r.get("valid") is False:
         raise HTTPException(status_code=400, detail="The connection couldn't be added: the project stops loading with it, so it was taken out again.")
     return {"step": name}
@@ -366,7 +371,7 @@ async def connection_form_for(project_id: str, component_id: str, step: str | No
     if names_itself or _entry.get("category") != "resource":  # tools for agents work as they come: ask only for what they can't do without
         choose = sum(f["secret"] for f in fields) > 1  # with several keys, a choice says which ones are needed
         for f in fields:
-            f["more"] = f["more"] or not (f["required"] or f["secret"] or (choose and f["options"]))
+            f["more"] = not f.get("ask") and (f["more"] or not (f["required"] or f["secret"] or f["visible_when"] or (choose and f["options"])))
     current = (await _server(project, step) if names_itself or _entry.get("category") != "resource" else _step(project, step)) if step else None
     now = dict(current.attributes or {}) if current else {}
     values = {}

@@ -40,7 +40,7 @@ export const VIDEO_TEMPLATES: Template[] = [
   {
     id: 'shorts', kind: 'build', category: 'Video and audio', title: 'Make shorts from a video',
     description: 'AI finds the best moments of a long video. Each one is cut out, shaped for a phone and captioned.',
-    steps: ['Your videos', 'What is said', 'Best moments', 'Shorts'], needs: 'An OpenAI key',
+    steps: ['Your videos', 'What is said', 'Best moments', 'Shorts'], needs: 'An AI key, from any provider',
     words: 'youtube tiktok instagram reels clips captions subtitles podcast webinar crop cut',
   },
   {
@@ -107,25 +107,40 @@ export interface ShortsForm {
   title: boolean;
   outputDir: string;
   model: ModelChoice;
+  /** Who writes down what is said. */
+  listener: Listener;
   speechKey: string;
 }
+
+/** What can write down what is said, and when. Claude isn't here: it reads and writes, but takes no sound. */
+export const LISTENERS = {
+  local: { label: 'This computer', note: 'Free, needs no key, and your video stays here. The first time it downloads about 1 GB, and a long video takes a while.' },
+  openai: { label: 'OpenAI', note: 'Fast. Costs about 40 cents for an hour of video.', model: 'whisper-1', key: 'OPENAI_API_KEY' },
+  groq: { label: 'Groq', note: 'Fast. Uses your Groq key.', model: 'groq/whisper-large-v3-turbo', key: 'GROQ_API_KEY' },
+  mistral: { label: 'Mistral', note: 'Uses your Mistral key. Captions follow sentences instead of single words.', model: 'mistral/voxtral-mini-latest', key: 'MISTRAL_API_KEY' },
+} as const;
+export type Listener = keyof typeof LISTENERS;
+/** The release from which the transcript step can use Mistral. */
+export const MISTRAL_SINCE = '0.10.305';
+/** The chosen AI when it can listen too, so one key is enough; else this computer. */
+export const listenerFor = (m: ModelChoice): Listener => (m.provider === 'openai' || m.provider === 'groq' ? m.provider : 'local');
 
 export function shortsProblem(f: ShortsForm): string | null {
   if (!f.path.trim()) return f.from === 'file' ? 'Choose a video.' : 'Choose a folder.';
   if (!f.outputDir.trim()) return 'Say where to save the shorts.';
   if (!f.model.model.trim()) return 'Choose an AI model.';
-  return f.speechKey ? null : 'Add an OpenAI key, to write down what is said.';
+  return f.listener === 'local' || f.speechKey ? null : `Add a key for ${LISTENERS[f.listener].label}, to write down what is said.`;
 }
 
 export function buildShorts(f: ShortsForm, name: string, components: Components): BatchInstallItem[] {
   const [shortest, longest] = LENGTHS[f.length];
   const step = (component_id: string, end: string, attributes: Record<string, any>): BatchInstallItem => ({ component_id, instance_name: `${name}_${end}`, attributes: { asset_name: `${name}_${end}`, group_name: name, ...attributes } });
+  const heard = { upstream_asset_key: `${name}_videos`, audio_path_column: 'local_path', segments_column: 'segments', description: 'What is said in each video, and when.' };
   return [
     step('file_lister', 'videos', { path: f.from === 'file' ? f.path.trim() : videosIn(f.path, f.type), description: 'The videos to make shorts from.' }),
-    step('litellm_audio_transcription', 'transcript', {
-      upstream_asset_key: `${name}_videos`, audio_path_column: 'local_path', model: 'whisper-1', segments_column: 'segments', api_key_env_var: f.speechKey,
-      description: 'What is said in each video, and when.',
-    }),
+    f.listener === 'local'
+      ? step('audio_transcriber', 'transcript', heard)
+      : step('litellm_audio_transcription', 'transcript', { ...heard, model: LISTENERS[f.listener].model, api_key_env_var: f.speechKey }),
     step('video_moment_picker', 'moments', {
       upstream_asset_key: `${name}_transcript`, segments_column: 'segments', ...(f.lookingFor.trim() ? { looking_for: f.lookingFor.trim() } : {}),
       moments_per_video: f.count, shortest_seconds: shortest, longest_seconds: longest, model: modelName(f.model.provider, f.model.model.trim()), ...accountOf(components, f.model),

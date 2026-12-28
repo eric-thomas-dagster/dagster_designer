@@ -72,7 +72,7 @@ export function AddAgentTools({ project, offered, onClose, onAdded }: {
 /** What a server offers, asked of the server itself. `render` draws the list. */
 export function ServerToolList({ projectId, server, children }: {
   projectId: string;
-  server: ToolServer;
+  server: Pick<ToolServer, 'step' | 'missing'>;
   children?: (tools: NonNullable<Awaited<ReturnType<typeof agentToolsApi.tools>>['tools']>) => React.ReactNode;
 }) {
   const client = useQueryClient();
@@ -152,7 +152,8 @@ export function AgentToolsSection({ project, onEdit }: { project: Project; onEdi
               <div className="flex items-center gap-3">
                 <Wrench className="h-4 w-4 shrink-0 text-primary" />
                 <div className="min-w-0 flex-1">
-                  <div className="truncate text-sm text-gray-900">{s.service} <span className="text-gray-500">{s.name}</span></div>
+                  <div className="truncate text-sm text-gray-900">{s.service} {s.service.toLowerCase() !== s.name.replace(/[_-]/g, ' ').toLowerCase() && <span className="text-gray-500">{s.name}</span>}</div>
+                  {s.about && <div className="truncate text-xs text-gray-600" title={s.about}>{s.about}</div>}
                   <div className="text-xs text-gray-600">{s.used_by.length ? `Used by ${s.used_by.join(', ')}` : 'No agent uses it yet. Open an agent and tick it to use it.'}</div>
                   {s.on_dagster_plus && (
                     <div className="text-xs text-gray-600">
@@ -184,7 +185,7 @@ export function AgentToolsSection({ project, onEdit }: { project: Project; onEdi
       )}
       {publishing?.sign_in && <UseOnDagsterPlus project={project} server={publishing} onClose={() => setPublishing(null)} />}
       {adding && data && <AddAgentTools project={project} offered={data.offered} onClose={() => setAdding(false)} onAdded={(name) => { setAdding(false); setOpen(null); notify.success(`${name} is ready. Tick it in the agents that may use it.`); }} />}
-      {editing?.form && <ConnectionForm projectId={project.id} componentId={editing.form} title={`${editing.service}: ${editing.name}`} step={editing.step} onClose={() => setEditing(null)} onSaved={() => { setEditing(null); setOpen(null); }} />}
+      {editing?.form && <ConnectionForm projectId={project.id} componentId={editing.form} title={editing.service} step={editing.step} onClose={() => setEditing(null)} onSaved={() => { setEditing(null); setOpen(null); }} />}
     </section>
   );
 }

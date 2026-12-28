@@ -126,8 +126,30 @@ async def offered(folder: Path | None = None) -> list[dict[str, Any]]:
     return out
 
 
+def _in_words(component: Any, form: str | None, names: dict[str, dict[str, Any]]) -> dict[str, str]:
+    """What to call a server, and one line on what it is: many are the same general one, told apart only by their names."""
+    a, key = component.attributes or {}, key_of(component)
+    known = names.get(form or "") if form not in ("web_server", "program_server", "other_sign_in") else None
+    notes = re.split(r"(?<=[.!?])\s", " ".join(str(a.get("instructions") or a.get("description") or "").split()))[0]
+    if known:
+        return {"service": known["name"], "about": notes or known["summary"]}
+    if a.get("url"):
+        where = f"On the web, at {re.sub(r'^https?://', '', str(a['url'])).split('/')[0]}"
+    else:
+        command = [str(x) for x in a.get("command") or []]
+        script = next((x for x in command if re.search(r"\.(py|js|mjs|ts|sh)$", x)), None)
+        what = re.split(r"[\\/]", script)[-1] if script else " ".join(re.split(r"[\\/]", x)[-1] for x in command[:3] if not re.search(r"env\b|\{", x))
+        where = f"A program on this computer: {what}" if what else ""
+    return {"service": key.replace("_", " ").replace("-", " ").strip().capitalize() or key, "about": notes or where}
+
+
+async def words_for(component: Any, names: dict[str, dict[str, Any]]) -> dict[str, str]:
+    entry = await connections.catalog_entry(component) or {}
+    return _in_words(component, form_of(component) if entry.get("id") == GENERAL else _sign_in_of(entry.get("id"), (component.attributes or {}).get("url")) or entry.get("id"), names)
+
+
 async def in_project(project: Any, folder: Path | None = None) -> list[dict[str, Any]]:
-    types, titles = await server_types(), {o["id"]: o["name"] for o in await offered()}
+    types, names = await server_types(), {o["id"]: o for o in await offered()}
     latest = (await library_versions.pypi_info() or {}).get("latest")
     out = []
     for c in project.components:
@@ -137,9 +159,10 @@ async def in_project(project: Any, folder: Path | None = None) -> list[dict[str,
         if entry.get("id") in OWN_LOOKUPS:
             continue
         form = form_of(c) if entry.get("id") == GENERAL else _sign_in_of(entry.get("id"), (c.attributes or {}).get("url")) or entry.get("id")
+        words = _in_words(c, form, names)
         if entry.get("id") == "hosted_mcp_server" and (c.attributes or {}).get("token_store") == "state":
             form = None  # its login is kept by Dagster, not here
-        out.append({"step": c.id, "name": key, "service": titles.get(form, "MCP server") if form not in ("web_server", "program_server", "other_sign_in") else "MCP server", "form": form,
+        out.append({"step": c.id, "name": key, **words, "form": form,
                     # whether a project published to Dagster+ can use it; None when it has a key, which is published like any other
                     "on_dagster_plus": cloud_sign_in.state_of(c.attributes or {}, folder, latest) if entry.get("id") in _SIGN_INS else None,
                     "sign_in": {"form": _sign_in_of(entry["id"], (c.attributes or {}).get("url")), "url": (c.attributes or {}).get("url")} if entry.get("id") in _SIGN_INS else None,
@@ -261,13 +284,48 @@ def _keep(folder: Path, wanted: str, value: str, old: str | None) -> str:
     return name
 
 
+# A server is a program of its own, so it can't use a connection of the project.
+_NOT_IN_A_SERVER = {"sql_resource_key"}
+# What a server can't start without, when any one of several settings will do.
+_ONE_OF = {"ContextSqlToolServerComponent": [
+    (("context_local_dir", "context_repo"), "Say where the list of tables is: a folder or a GitHub repository, not both."),
+    (("duckdb_path", "warehouse"), "Say where the data is: a DuckDB file or a database, not both."),
+]}
+
+
 def form_schema(schema: dict[str, Any]) -> dict[str, Any]:
     """A library server's schema with one name to fill in: `library_settings` sets the other."""
-    return {**schema, "attributes": {k: v for k, v in schema["attributes"].items() if k != SELF}}
+    return {**schema, "attributes": {k: v for k, v in schema["attributes"].items() if k != SELF and not (k in _NOT_IN_A_SERVER and SELF in schema["attributes"])}}
+
+
+def bring_files(settings: dict[str, Any], there: Path, here: Path) -> dict[str, Any]:
+    """Copies the program a server runs when it lives in the project it comes from, and points the command at this project."""
+    there, here, command = there.resolve(), here.resolve(), []
+    copies: list[tuple[Path, Path]] = []
+    for part in settings.get("command") or []:
+        theirs = (there / str(part)).resolve() if str(part).strip() else there
+        if not theirs.is_file() or not theirs.is_relative_to(there):
+            command.append(part)
+            continue
+        ours = here / theirs.relative_to(there)
+        if ".venv" in ours.parts:
+            command.append(str(ours) if ours.is_file() else part)
+            continue
+        if ours.is_file() and ours.read_bytes() != theirs.read_bytes():
+            raise LookupProblem(f"This project already has a different {ours.relative_to(here).as_posix()}, so nothing was copied.")
+        copies.append((theirs, ours))
+        command.append(str(ours) if Path(str(part)).is_absolute() else part)
+    for theirs, ours in copies:
+        ours.parent.mkdir(parents=True, exist_ok=True)
+        ours.write_bytes(theirs.read_bytes())
+    return {**settings, "command": command} if command else settings
 
 
 def library_settings(schema: dict[str, Any], service: str, values: dict[str, Any], key: str, folder: Path, now: dict[str, Any] | None) -> dict[str, Any]:
     names_itself = SELF in schema["attributes"]
+    for either, say in _ONE_OF.get(str(schema.get("component_type") or "").split(".")[-1], []):
+        if sum(bool(str(values.get(n) or "").strip()) for n in either) != 1:
+            raise LookupProblem(say)
     own = str((now or {}).get("resource_key") or f"{key}_tools") if names_itself else key
     settings = connection_form.settings_from(form_schema(schema), service, {**values, "resource_key": own}, folder, now)
     return {**settings, "resource_key": own, **({SELF: key} if names_itself else {})}

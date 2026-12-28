@@ -1,10 +1,12 @@
 import { useMemo, useState } from 'react';
 import { useProjectStore } from '@/hooks/useProject';
 import { toId } from '@/lib/agentFlow';
+import { isOlder } from '@/lib/agentLookups';
+import { useLibraryVersion } from '@/lib/libraryVersion';
 import { freeName, takenNames } from '@/lib/documentSources';
 import {
-  buildNarrated, buildShorts, LENGTHS, narratedProblem, openAiKeyOf, SCENE_SECONDS, SHAPES, shortsProblem, VIDEO_TYPES, VOICES,
-  type NarratedForm, type ShortsForm, type Template,
+  accountOf, buildNarrated, buildShorts, LENGTHS, listenerFor, LISTENERS, MISTRAL_SINCE, narratedProblem, openAiKeyOf, SCENE_SECONDS, SHAPES, shortsProblem, VIDEO_TYPES, VOICES,
+  type Listener, type NarratedForm, type ShortsForm, type Template,
 } from '@/lib/templates';
 import { firstModel, ModelFields } from './KnowledgeFields';
 import { LocalFileNotice, PathBrowseButton } from './PathField';
@@ -23,8 +25,12 @@ export function TemplateSetup({ template, onBack, onShowOnMap }: { template: Tem
   const [name, setName] = useState(() => free(isShorts ? 'shorts' : 'story'));
   const [shorts, setShorts] = useState<ShortsForm>(() => ({
     from: 'file', path: '', type: 'mp4', lookingFor: '', count: 3, length: 1, shape: '9:16', fit: 'fill', captions: true, title: false, outputDir: 'shorts',
-    model: firstModel(components), speechKey: 'OPENAI_API_KEY',
+    model: firstModel(components), listener: 'local', speechKey: '',
   }));
+  /** Who listens, once picked by hand. Until then it follows the AI that picks the moments. */
+  const [listener, setListener] = useState<Listener | null>(null);
+  const { data: library } = useLibraryVersion(project.id);
+  const mistralReady = !!library?.installed && !isOlder(library.installed, MISTRAL_SINCE);
   const [story, setStory] = useState<NarratedForm>(() => ({
     from: 'text', text: '', step: '', style: '', scenes: 4, shape: '9:16', voice: 'nova', outputDir: 'story',
     model: firstModel(components), footageKey: 'GEMINI_API_KEY', speechKey: 'OPENAI_API_KEY',
@@ -32,16 +38,20 @@ export function TemplateSetup({ template, onBack, onShowOnMap }: { template: Tem
 
   const model = isShorts ? shorts.model : story.model;
   const sameKey = openAiKeyOf(components, model);
-  const speechKey = sameKey ?? (isShorts ? shorts.speechKey : story.speechKey);
+  const speechKey = sameKey ?? story.speechKey;
+  const listens = listener ?? listenerFor(shorts.model);
+  const ownKey = listens === shorts.model.provider ? accountOf(components, shorts.model).api_key_env_var : undefined;
+  const listenKey = listens === 'local' ? '' : ownKey ?? (shorts.speechKey || LISTENERS[listens].key);
+  const shortsNow: ShortsForm = { ...shorts, listener: listens, speechKey: listenKey };
   const id = toId(name);
-  const items = id ? (isShorts ? buildShorts({ ...shorts, speechKey }, id, components) : buildNarrated({ ...story, speechKey }, id)) : [];
+  const items = id ? (isShorts ? buildShorts(shortsNow, id, components) : buildNarrated({ ...story, speechKey }, id)) : [];
   const missing = !id ? 'Give it a name.'
     : items.some((i) => taken.has(i.instance_name)) ? 'Something in this project has this name already.'
-      : isShorts ? shortsProblem({ ...shorts, speechKey }) : narratedProblem({ ...story, speechKey });
+      : isShorts ? shortsProblem(shortsNow) : narratedProblem({ ...story, speechKey });
 
-  const speech = (label: string, set: (name: string) => void) => !sameKey && (
+  const keyField = (label: string, service: string, value: string, set: (name: string) => void) => (
     <div role="group" aria-label={label} className="text-xs font-medium text-gray-700">{label}
-      <div className="mt-1 font-normal"><SavedKeyField projectId={project.id} componentType="openai" field="api_key_env_var" value={speechKey} onChange={set} /></div>
+      <div className="mt-1 font-normal"><SavedKeyField key={service} projectId={project.id} componentType={service} field="api_key_env_var" value={value} onChange={set} /></div>
     </div>
   );
   return (
@@ -52,8 +62,17 @@ export function TemplateSetup({ template, onBack, onShowOnMap }: { template: Tem
         : <NarratedFields form={story} set={(c) => setStory((f) => ({ ...f, ...c }))} assets={project.graph.nodes.filter((n: any) => n.node_kind === 'asset' || n.type === 'asset').map((n: any) => String(n.data?.asset_key || n.id))} projectId={project.id} />}
       <Part title={isShorts ? 'AI that picks the moments' : 'AI that writes the script'}>
         <ModelFields value={model} onChange={(m) => (isShorts ? setShorts((f) => ({ ...f, model: m })) : setStory((f) => ({ ...f, model: m })))} />
-        {speech(isShorts ? 'OpenAI key, to write down what is said' : 'OpenAI key, for the voice', (k) => (isShorts ? setShorts((f) => ({ ...f, speechKey: k })) : setStory((f) => ({ ...f, speechKey: k }))))}
+        {!isShorts && !sameKey && keyField('OpenAI key, for the voice', 'openai', speechKey, (k) => setStory((f) => ({ ...f, speechKey: k })))}
       </Part>
+      {isShorts && (
+        <Part title="Who writes down what is said">
+          <Field label="Listens to the video"><select value={listens} onChange={(e) => { setListener(e.target.value as Listener); setShorts((f) => ({ ...f, speechKey: '' })); }} className={INPUT}>
+            {(Object.keys(LISTENERS) as Listener[]).map((k) => <option key={k} value={k} disabled={k === 'mistral' && !mistralReady}>{LISTENERS[k].label}{k === 'mistral' && !mistralReady ? ' (needs a newer library)' : ''}</option>)}
+          </select></Field>
+          <p className="text-xs text-gray-600">{LISTENERS[listens].note}</p>
+          {listens !== 'local' && !ownKey && keyField(`${LISTENERS[listens].label} key`, listens, listenKey, (k) => setShorts((f) => ({ ...f, speechKey: k })))}
+        </Part>
+      )}
       <Part title="Name">
         <input aria-label="Name" value={name} onChange={(e) => setName(e.target.value)} className={INPUT} />
       </Part>

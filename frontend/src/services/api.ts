@@ -4392,6 +4392,10 @@ export interface ConnectionField {
   options: unknown[] | null;
   /** A file on this computer. */
   path?: boolean;
+  /** The path is a folder. */
+  folder?: boolean;
+  /** Saved like a key, but nothing to hide while typing (a host or a username). */
+  open?: boolean;
   /** Rarely needed: shown under "More settings". */
   more: boolean;
   /** A secret that already has a value. The value itself is never sent here. */
@@ -4407,6 +4411,9 @@ export interface ConnectionElsewhere {
   step: string;
   connection: string;
   service: string;
+  /** What agents use it for, or where it runs. Empty for other connections. */
+  about: string;
+  for_agents: boolean;
 }
 
 /** An MCP server the project has registered: tools its agents may use. */
@@ -4415,6 +4422,8 @@ export interface ToolServer {
   /** What agents call it. */
   name: string;
   service: string;
+  /** One line on what it is. */
+  about: string;
   /** The form to change it with; null when it was written by hand. */
   form: string | null;
   used_by: string[];
