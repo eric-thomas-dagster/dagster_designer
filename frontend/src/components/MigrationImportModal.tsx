@@ -1,11 +1,15 @@
 import { useEffect, useRef, useState } from 'react';
-import { X, ArrowRightLeft, CheckCircle, AlertCircle, Loader, FolderOpen, FileUp } from 'lucide-react';
+import { X, ArrowRightLeft, CalendarClock, CheckCircle, AlertCircle, Loader, FolderOpen, FileUp } from 'lucide-react';
 import { API_BASE } from '@/services/api';
 import { pickDirectory, pickFile } from '@/services/tauri';
+import { useProjectStore } from '@/hooks/useProject';
 import { BackButton } from './BackButton';
+import { bringTask, expectTask } from '@/lib/agentLink';
+import type { From } from '@/lib/claudeTask';
 
-// File > Import from...: another orchestration or ETL tool's export becomes a Dagster project. The backend installs the
-// matching migrating-*-to-dagster skill into the person's Claude Code and runs it; this dialog streams what it is doing.
+// File > Import from...: another orchestration or ETL tool's export becomes a Dagster project. The backend has the person's
+// Claude Code follow the matching migrating-*-to-dagster-slim skill; this dialog streams what it is doing. A scheduled task from
+// an AI app goes to the Agents page's own dialog instead.
 
 interface SourceInfo {
   id: string;
@@ -14,7 +18,6 @@ interface SourceInfo {
   input_kind: 'folder' | 'file' | 'either';
   extensions: string[];
   expects: string;
-  skill_installed: boolean;
 }
 
 interface ProjectOption {
@@ -32,6 +35,13 @@ interface Props {
   currentProjectId?: string | null;
 }
 
+const TASKS: { from: From; label: string }[] = [
+  { from: 'claude', label: 'Claude scheduled tasks' },
+  { from: 'chatgpt', label: 'ChatGPT scheduled tasks' },
+  { from: 'gemini', label: 'Gemini scheduled actions' },
+  { from: 'vibe', label: 'Mistral Vibe scheduled tasks' },
+];
+
 type Step = 'source' | 'input' | 'target' | 'running' | 'done';
 
 function describeTool(name: string, input: any): string {
@@ -42,17 +52,19 @@ function describeTool(name: string, input: any): string {
     case 'Write': return `Writing ${file}`;
     case 'Glob': case 'Grep': return 'Searching the export…';
     case 'Bash': return `Running ${(input?.command || '').toString().slice(0, 90)}`;
-    case 'Skill': return 'Loading the migration skill…';
+    case 'Skill': return 'Reading the instructions…';
     default: return `${name}…`;
   }
 }
 
 export function MigrationImportModal({ isOpen, onClose, onImported, projects, currentProjectId }: Props) {
-  const [sources, setSources] = useState<SourceInfo[]>([]);
+  const [sources, setSources] = useState<SourceInfo[] | null>(null);
   const [claudeFound, setClaudeFound] = useState<boolean | null>(null);
   const [claudeReason, setClaudeReason] = useState<string | null>(null);
   const [step, setStep] = useState<Step>('source');
   const [sourceId, setSourceId] = useState('');
+  const [task, setTask] = useState<From | null>(null);
+  const [opening, setOpening] = useState(false);
   const [inputPath, setInputPath] = useState('');
   const [target, setTarget] = useState<'new' | 'existing'>('new');
   const [projectName, setProjectName] = useState('');
@@ -66,11 +78,11 @@ export function MigrationImportModal({ isOpen, onClose, onImported, projects, cu
   const abortRef = useRef<AbortController | null>(null);
 
   const localProjects = projects.filter((p) => !p.is_dagster_plus);
-  const source = sources.find((s) => s.id === sourceId);
+  const source = sources?.find((s) => s.id === sourceId);
 
   useEffect(() => {
     if (!isOpen) return;
-    fetch(`${API_BASE}/migration-import/sources`).then((r) => r.json()).then(setSources).catch(() => setSources([]));
+    fetch(`${API_BASE}/migration-import/sources`).then((r) => (r.ok ? r.json() : [])).then(setSources).catch(() => setSources([]));
     fetch(`${API_BASE}/migration-import/status`).then((r) => r.json()).then((s) => {
       setClaudeFound(!!s.claude_found);
       setClaudeReason(s.reason ?? null);
@@ -82,14 +94,33 @@ export function MigrationImportModal({ isOpen, onClose, onImported, projects, cu
   }, [currentProjectId, localProjects, projectId]);
 
   const reset = () => {
-    setStep('source'); setSourceId(''); setInputPath(''); setTarget('new'); setProjectName(''); setExtra('');
+    setStep('source'); setSourceId(''); setTask(null); setOpening(false); setInputPath(''); setTarget('new'); setProjectName(''); setExtra('');
     setStages([]); setActivity([]); setSummary(''); setCost(null); setError(null);
   };
 
   const handleClose = () => {
-    if (step === 'running') return;
+    if (step === 'running' || opening) return;
     reset();
     onClose();
+  };
+
+  const pickTask = (from: From) => {
+    setTask(from); setSourceId(''); setError(null);
+    setTarget(localProjects.some((p) => p.id === currentProjectId) ? 'existing' : 'new');
+    setProjectName((n) => n || 'My scheduled tasks');
+    setStep('target');
+  };
+  /** Opens the project, or makes it, and goes on in "Bring over a scheduled task" on its Agents page. */
+  const bring = async () => {
+    if (!task) return;
+    setOpening(true); setError(null);
+    try {
+      const { createProject, loadProject } = useProjectStore.getState();
+      expectTask(task);
+      if (target === 'new') await createProject(projectName.trim());
+      else if (projectId !== currentProjectId) await loadProject(projectId);
+      reset(); onClose(); bringTask(task);
+    } catch (e: any) { expectTask(null); setError(e?.message || String(e)); setOpening(false); }
   };
 
   const browse = async (kind: 'folder' | 'file') => {
@@ -174,7 +205,7 @@ export function MigrationImportModal({ isOpen, onClose, onImported, projects, cu
 
   const canNextInput = !!inputPath.trim();
   const canRun = target === 'new' ? !!projectName.trim() : !!projectId;
-  const steps: { key: Step; label: string }[] = [
+  const steps: { key: Step; label: string }[] = task ? [{ key: 'source', label: 'Source' }, { key: 'target', label: 'Project' }] : [
     { key: 'source', label: 'Source tool' }, { key: 'input', label: 'Export' }, { key: 'target', label: 'Project' }, { key: 'running', label: 'Import' },
   ];
   const order: Step[] = ['source', 'input', 'target', 'running', 'done'];
@@ -209,7 +240,7 @@ export function MigrationImportModal({ isOpen, onClose, onImported, projects, cu
         </div>
 
         <div className="flex-1 overflow-y-auto p-6">
-          {claudeFound === false && (
+          {claudeFound === false && !task && (
             <div className="mb-4 p-3 bg-amber-50 border border-amber-200 rounded-md text-sm text-amber-800 flex gap-2">
               <AlertCircle className="w-4 h-4 mt-0.5 flex-shrink-0" />
               <span>{claudeReason}</span>
@@ -219,14 +250,17 @@ export function MigrationImportModal({ isOpen, onClose, onImported, projects, cu
           {step === 'source' && (
             <div className="space-y-3">
               <p className="text-sm text-gray-600">
-                Pick the tool you are moving off. Designer installs that tool's migration skill from Eric's component library into
-                your Claude Code, converts the export with it, and opens the result here.
+                Pick the tool you are moving off. Your Claude Code reads its export and rewrites each job as Dagster code, using the
+                instructions for that tool from Eric's component library. The result opens here.
               </p>
+              <h3 className="text-sm font-semibold text-gray-900">Data and scheduling tools</h3>
               <div className="grid grid-cols-2 gap-2">
-                {sources.map((s) => (
+                {!sources && <p role="status" className="col-span-2 flex items-center gap-2 text-sm text-gray-500"><Loader className="h-4 w-4 animate-spin" />Loading the list…</p>}
+                {sources?.length === 0 && <p role="alert" className="col-span-2 text-sm text-red-700">The list couldn’t be loaded. Close this and open it again.</p>}
+                {sources?.map((s) => (
                   <button
                     key={s.id}
-                    onClick={() => { setSourceId(s.id); setInputPath(''); }}
+                    onClick={() => { setSourceId(s.id); setTask(null); setInputPath(''); }}
                     className={`text-left px-3 py-2 border rounded-md text-sm ${sourceId === s.id ? 'border-blue-500 bg-blue-50' : 'border-gray-200 hover:bg-gray-50'}`}
                   >
                     <div className="font-medium text-gray-900">{s.label}</div>
@@ -234,6 +268,16 @@ export function MigrationImportModal({ isOpen, onClose, onImported, projects, cu
                 ))}
               </div>
               {source && <p className="text-xs text-gray-600 bg-gray-50 p-2 rounded"><span className="font-medium">It needs:</span> {source.expects}</p>}
+              <h3 className="pt-2 text-sm font-semibold text-gray-900">Scheduled tasks from an AI app</h3>
+              <div className="grid grid-cols-2 gap-2">
+                {TASKS.map((t) => (
+                  <button key={t.from} type="button" onClick={() => pickTask(t.from)}
+                    className="flex items-center gap-1.5 rounded-md border border-gray-200 px-3 py-2 text-left text-sm font-medium text-gray-900 hover:bg-gray-50">
+                    <CalendarClock className="h-4 w-4 flex-shrink-0 text-violet-600" /> {t.label}
+                  </button>
+                ))}
+              </div>
+              <p className="text-xs text-gray-500">Each one becomes an agent in a project here.</p>
             </div>
           )}
 
@@ -264,7 +308,7 @@ export function MigrationImportModal({ isOpen, onClose, onImported, projects, cu
             </div>
           )}
 
-          {step === 'target' && source && (
+          {step === 'target' && (source || task) && (
             <div className="space-y-4">
               <div className="space-y-2">
                 <label className="flex items-center gap-2 text-sm">
@@ -295,7 +339,8 @@ export function MigrationImportModal({ isOpen, onClose, onImported, projects, cu
                   </select>
                 )}
               </div>
-              <div>
+              {error && <p role="alert" className="text-sm text-red-700">{error}</p>}
+              {source && <div>
                 <label className="block text-sm font-medium text-gray-700 mb-1">Extra instructions (optional)</label>
                 <textarea
                   value={extra}
@@ -306,12 +351,12 @@ export function MigrationImportModal({ isOpen, onClose, onImported, projects, cu
                     : source.id === 'dbt_cloud' ? 'e.g. 101=C:\\code\\analytics-dbt'
                     : 'e.g. Only convert the finance pipelines.'}
                 />
-              </div>
-              <p className="text-xs text-gray-500">
-                Runs <code>/{source.skill}</code> in your Claude Code (it installs or updates the skill in ~/.claude/skills first). It
-                can take several minutes and uses your Claude Code plan; it is capped at $10 of usage and 45 minutes. It works
-                from the copied export only and never connects to the source system.
-              </p>
+              </div>}
+              {source && <p className="text-xs text-gray-500">
+                Claude Code follows the <code>{source.skill}</code> skill: it lists every job, rewrites each one, and checks the result.
+                It can take a while and uses your Claude Code plan, up to $10 of usage and 45 minutes, so start a big export with a few
+                jobs. It works from the copied export only and never connects to {source.label}.
+              </p>}
             </div>
           )}
 
@@ -352,7 +397,7 @@ export function MigrationImportModal({ isOpen, onClose, onImported, projects, cu
         <div className="flex justify-between gap-2 p-4 border-t bg-gray-50">
           <div>
             {(step === 'input' || step === 'target') && (
-              <BackButton inFooter onClick={() => setStep(step === 'target' ? 'input' : 'source')} />
+              <BackButton inFooter onClick={() => setStep(step === 'target' && !task ? 'input' : 'source')} />
             )}
           </div>
           <div className="flex gap-2">
@@ -365,9 +410,14 @@ export function MigrationImportModal({ isOpen, onClose, onImported, projects, cu
             {step === 'input' && (
               <button disabled={!canNextInput} onClick={() => setStep('target')} className="px-4 py-2 text-sm text-white bg-blue-600 rounded-md hover:bg-blue-700 disabled:opacity-50">Next</button>
             )}
-            {step === 'target' && (
+            {step === 'target' && task && (
+              <button disabled={!canRun || opening} onClick={() => void bring()} className="inline-flex items-center gap-1.5 px-4 py-2 text-sm text-white bg-blue-600 rounded-md hover:bg-blue-700 disabled:opacity-50">
+                {opening && <Loader className="h-4 w-4 animate-spin" />}{opening && target === 'new' ? 'Making the project…' : 'Continue'}
+              </button>
+            )}
+            {step === 'target' && !task && (
               <button disabled={!canRun || claudeFound === false} onClick={run} className="px-4 py-2 text-sm text-white bg-blue-600 rounded-md hover:bg-blue-700 disabled:opacity-50">
-                Install skill and import
+                Import
               </button>
             )}
             {step === 'done' && (

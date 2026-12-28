@@ -1,4 +1,4 @@
-import { useMemo, useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import { useQueryClient } from '@tanstack/react-query';
 import { BarChart3, Bot, CalendarClock, ListOrdered, Loader2, Pencil, Play, Sparkles, Workflow } from 'lucide-react';
 import { useProjectStore } from '@/hooks/useProject';
@@ -11,7 +11,8 @@ import { extractComponentId } from '@/lib/componentId';
 import { friendlyError } from '@/lib/friendlyError';
 import { agentsApi, projectsApi } from '@/services/api';
 import type { ComponentInstance } from '@/types';
-import { takeWantedAgent } from '@/lib/agentLink';
+import { BRING_EVENT, takeWantedAgent, takeWantedTask } from '@/lib/agentLink';
+import type { From } from '@/lib/claudeTask';
 import { KnowledgeBaseHealth } from './KnowledgeBaseHealth';
 import { AgentApprovals } from './AgentApprovals';
 import { askWhatGoesIn, madeBy } from './AgentRun';
@@ -32,13 +33,18 @@ const CARD = 'rounded-lg border border-gray-200 bg-white p-4 text-left hover:bor
 export function AgentsPage({ onEdit, onShowOnMap }: { onEdit: (component: ComponentInstance) => void; onShowOnMap: (assets?: string[]) => void }) {
   const { currentProject, loadProject } = useProjectStore();
   const [starting, setStarting] = useState<AgentStarter | 'describe' | 'canvas' | null>(null);
-  const [bringing, setBringing] = useState(false);
+  const [bringing, setBringing] = useState<From | null>(takeWantedTask);
   const starters = useAgentTemplates().filter((s) => s.featured);
   const refresh = useQueryClient();
   const [running, setRunning] = useState<string | null>(null);
   const [days, setDays] = useState(30);
   // On Dagster+ the page below asks which one instead.
   const [open, setOpen] = useState<string | null>(() => (currentProject?.is_dagster_plus ? null : takeWantedAgent()));
+  useEffect(() => {
+    const bring = () => { const app = takeWantedTask(); if (app) { setOpen(null); setBringing(app); } };
+    window.addEventListener(BRING_EVENT, bring);
+    return () => window.removeEventListener(BRING_EVENT, bring);
+  }, []);
   const saves = useMemo(() => Object.fromEntries((currentProject?.components ?? []).filter((c) => isAgentFlow(c.component_type)).map((c) => [`${c.id}::${nameOf(c)}`, madeBy(c.attributes ?? {})])), [currentProject?.components]);
   const { history, reading, error: noHistory } = useAgentHistory(currentProject?.id ?? '', (currentProject as { is_dagster_plus?: boolean } | null)?.is_dagster_plus ? NOTHING : saves);
   if (!currentProject) return <div className="p-8 text-center text-sm text-gray-500">Open a project to build an agent.</div>;
@@ -142,9 +148,9 @@ export function AgentsPage({ onEdit, onShowOnMap }: { onEdit: (component: Compon
               <span className="flex items-center gap-1.5 text-sm font-medium text-gray-900"><Sparkles className="h-4 w-4 text-violet-600" /> Describe it</span>
               <span className="mt-0.5 block text-xs text-gray-500">Say what it should do in your own words, and AI sets it up.</span>
             </button>
-            <button type="button" onClick={() => setBringing(true)} className={`${CARD} sm:col-span-2 xl:col-span-4`}>
+            <button type="button" onClick={() => setBringing('claude')} className={`${CARD} sm:col-span-2 xl:col-span-4`}>
               <span className="flex items-center gap-1.5 text-sm font-medium text-gray-900"><CalendarClock className="h-4 w-4 text-violet-600" /> Bring over a scheduled task</span>
-              <span className="mt-0.5 block text-xs text-gray-500">Turn a scheduled task from Claude, ChatGPT or Mistral Vibe into an agent here: every run is kept, its answer can be checked, and you hear when it goes wrong.</span>
+              <span className="mt-0.5 block text-xs text-gray-500">Turn a scheduled task from Claude, ChatGPT, Gemini or Mistral Vibe into an agent here: every run is kept, its answer can be checked, and you hear when it goes wrong.</span>
             </button>
           </div>
         </section>
@@ -164,7 +170,7 @@ export function AgentsPage({ onEdit, onShowOnMap }: { onEdit: (component: Compon
         </section>
       </div>
 
-      {bringing && <ClaudeTaskDialog onClose={() => setBringing(false)} onReady={(starter) => { setBringing(false); setStarting(starter); }} />}
+      {bringing && <ClaudeTaskDialog from={bringing} onClose={() => setBringing(null)} onReady={(starter) => { setBringing(null); setStarting(starter); }} />}
       {starting && <AgentPipelineBuilder startWith={starting === 'describe' ? null : starting === 'canvas' ? EMPTY_AGENT : starting} onCanvas={starting === 'canvas'} onClose={() => setStarting(null)} onAdded={() => onShowOnMap()} />}
     </div>
   );

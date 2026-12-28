@@ -1,7 +1,7 @@
 """File > Import from...: turn another tool's export into a Dagster project with the matching migration skill in Claude Code.
 
 GET  /migration-import/sources   the tools Designer can import from, and what each one expects
-GET  /migration-import/status    whether Claude Code is installed (and which skills are already there)
+GET  /migration-import/status    whether Claude Code is installed
 POST /migration-import/run       newline-delimited JSON: Designer events around Claude Code's own stream-json lines
 """
 from __future__ import annotations
@@ -16,7 +16,7 @@ from fastapi import APIRouter, HTTPException
 from fastapi.responses import StreamingResponse
 from pydantic import BaseModel, Field
 
-from ..core.uv_binary import env_with_bundled_uv_on_path
+from ..services.claude_code_planner import planner_env
 from ..services import ai_fix_service, community_skill_service, dagster_ai_service
 from ..services import migration_import_service as svc
 from ..services.project_service import project_service
@@ -36,7 +36,6 @@ class SourceInfo(BaseModel):
     input_kind: str
     extensions: list[str]
     expects: str
-    skill_installed: bool
 
 
 class ImportStatus(BaseModel):
@@ -56,10 +55,7 @@ class RunRequest(BaseModel):
 @router.get("/sources", response_model=list[SourceInfo])
 async def list_sources() -> list[SourceInfo]:
     return [
-        SourceInfo(
-            id=s.id, label=s.label, skill=s.skill, input_kind=s.input_kind, extensions=list(s.extensions), expects=s.expects,
-            skill_installed=community_skill_service.installed(s.skill),
-        )
+        SourceInfo(id=s.id, label=s.label, skill=s.skill, input_kind=s.input_kind, extensions=list(s.extensions), expects=s.expects)
         for s in svc.SOURCES.values()
     ]
 
@@ -109,27 +105,26 @@ async def run_import(req: RunRequest):
     async def _gen():
         async with lock:
             work = svc.new_work_dir()
-            out = work / "project"
+            out = work / pkg  # create-dagster names the package after its folder
             yield _event(event="started", source=source.id, skill=source.skill, work_dir=str(work))
             try:
                 yield _event(event="stage", message="Copying the export into a scratch folder…")
                 staged = await asyncio.to_thread(svc.stage_input, input_path, work)
 
-                yield _event(event="stage", message=f"Installing the {source.skill} skill into Claude Code…")
-                await community_skill_service.install(source.skill, svc.SKILL_MAX_FILES)
-                skill_dir = community_skill_service.skill_dir(source.skill)
+                yield _event(event="stage", message=f"Getting the instructions for {source.label}…")
+                await community_skill_service.install(source.skill, svc.SKILL_MAX_FILES, work / ".claude" / "skills")
 
                 prompt = svc.build_prompt(
-                    source, target=req.target, input_path=staged, out=out, pkg=pkg, skill_dir=skill_dir,
+                    source, target=req.target, input_path=staged, out=out, pkg=pkg,
                     project_dir=project_dir, extra=req.extra_instructions,
                 )
-                add_dirs = [skill_dir] + ([project_dir] if project_dir else [])
-                env = await asyncio.to_thread(dagster_ai_service.sign_in_env, env_with_bundled_uv_on_path(dict(os.environ)))
-                yield _event(event="stage", message=f"Running {svc.skill_command(source)} in Claude Code…")
+                add_dirs = [project_dir] if project_dir else []
+                env = await asyncio.to_thread(dagster_ai_service.sign_in_env, planner_env(dict(os.environ)))
+                yield _event(event="stage", message="Claude Code is reading the export and rewriting it…")
                 returncode = None
                 async for line in ai_fix_service.stream_task(
                     claude_bin, work, "build", prompt, env,
-                    cli_args=svc.build_cli_args(source, prompt, add_dirs=add_dirs),
+                    cli_args=svc.build_cli_args(prompt, add_dirs=add_dirs),
                     timeout=svc.RUN_TIMEOUT_SECONDS,
                 ):
                     try:

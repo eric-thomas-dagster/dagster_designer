@@ -67,7 +67,7 @@ export function UseOnDagsterPlus({ project, server, onClose }: { project: Projec
                 </label>
                 <div>
                   <span className="mb-1 block font-medium text-gray-900">{service}</span>
-                  <SignIn projectId={project.id} form={server.sign_in!.form} url={server.sign_in!.url ?? undefined} before={false} forDagsterPlus onChange={setSignedIn} />
+                  <SignIn projectId={project.id} form={server.sign_in!.form} url={server.sign_in!.url ?? undefined} before={false} forDagsterPlus google={{ step: server.step }} onChange={setSignedIn} />
                 </div>
               </>
             )}

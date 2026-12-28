@@ -27,6 +27,7 @@ const HERE = Intl.DateTimeFormat().resolvedOptions().timeZone || 'UTC';
 const FROM: Record<From, { name: string; find: string }> = {
   claude: { name: 'Claude', find: 'Open the task in Claude, copy its instructions, and paste them here.' },
   chatgpt: { name: 'ChatGPT', find: 'In ChatGPT, open Scheduled in the sidebar, open the task, copy its instructions, and paste them here.' },
+  gemini: { name: 'Gemini', find: 'In Gemini, open Scheduled in the sidebar, choose Edit under More, copy the instructions, and paste them here.' },
   vibe: { name: 'Mistral Vibe', find: 'In Vibe, open Scheduled in the sidebar, open the task, copy its instructions, and paste them here.' },
 };
 
@@ -40,6 +41,7 @@ const OPTIONS: Record<From, Option[]> = {
     AGENT,
   ],
   chatgpt: [['codex', 'Your ChatGPT, on this computer', 'Quickest to try', `Through Codex, OpenAI’s own agent, on your ChatGPT plan. This computer has to be on when it runs. ${OWN} ChatGPT stays there.`], AGENT],
+  gemini: [AGENT],
   vibe: [['vibe', 'Your Vibe, on this computer', 'Quickest to try', `On your Vibe plan. This computer has to be on when it runs. ${OWN} Vibe stays there.`], AGENT],
 };
 
@@ -54,13 +56,13 @@ const GAINS: [string, string][] = [
 ];
 
 /** Turns a scheduled Claude task into an agent: pick or paste it, look it over, then it opens on the canvas. */
-export function ClaudeTaskDialog({ onClose, onReady }: { onClose: () => void; onReady: (starter: AgentStarter) => void }) {
+export function ClaudeTaskDialog({ from: startFrom = 'claude', onClose, onReady }: { from?: From; onClose: () => void; onReady: (starter: AgentStarter) => void }) {
   const refresh = useQueryClient();
   const { data: tasks, error } = useQuery({ queryKey: ['claude-tasks'], queryFn: claudeTasksApi.list, refetchInterval: 5000, retry: 1 });
   const { data: ai } = useQuery({ queryKey: ['ai-providers'], queryFn: () => aiApi.providers(true), staleTime: 30_000 });
   const [reading, setReading] = useState(false);
   const [said, setSaid] = useState<string | null>(null);
-  const [open, setOpen] = useState(false);
+  const [open, setOpen] = useState(startFrom !== 'claude');
   const [name, setName] = useState('');
   const [prompt, setPrompt] = useState('');
   const [scheduled, setScheduled] = useState(true);
@@ -75,7 +77,7 @@ export function ClaudeTaskDialog({ onClose, onReady }: { onClose: () => void; on
   const { data: accounts } = useClaudeAccounts();
   const account = accountIn(accounts, accountFolder);
 
-  const [from, setFrom] = useState<From>('claude');
+  const [from, setFrom] = useState<From>(startFrom);
   const look = (task: ClaudeTask | null, source: From = 'claude') => {
     setFrom(source);
     if (task) setAccountFolder(task.account ? accounts?.find((a) => a.id === task.account)?.folder : undefined);
@@ -183,15 +185,25 @@ export function ClaudeTaskDialog({ onClose, onReady }: { onClose: () => void; on
                 </section>
                 <section aria-label="Paste one">
                   <h3 className="font-semibold text-gray-900">Or paste one</h3>
-                  <p className="mt-1">ChatGPT and Mistral Vibe don’t let other programs read your tasks, so copy the instructions from there.</p>
-                  <div className="mt-2 flex flex-wrap gap-2">
-                    {(Object.keys(FROM) as From[]).map((f) => <button key={f} type="button" onClick={() => look(null, f)} className="rounded-md border border-gray-300 bg-white px-3 py-1.5 text-gray-700 hover:bg-gray-50">From {FROM[f].name}</button>)}
-                  </div>
+                  <p className="mt-1">ChatGPT, Gemini and Mistral Vibe don’t let other programs read your tasks, so copy the instructions from there.</p>
+                  <button type="button" onClick={() => look(null, 'chatgpt')} className="mt-2 rounded-md border border-gray-300 bg-white px-3 py-1.5 text-gray-700 hover:bg-gray-50">Paste a task</button>
                 </section>
               </div>
             ) : (
               <div className="space-y-5 px-6 py-5 text-sm text-gray-700">
                 <BackButton to="All tasks" onClick={() => setOpen(false)} />
+                {!picked && (
+                  <fieldset>
+                    <legend className="mb-1.5 font-medium text-gray-900">Where is it from?</legend>
+                    <div className="flex flex-wrap gap-2">
+                      {(Object.keys(FROM) as From[]).map((f) => (
+                        <label key={f} className={`cursor-pointer rounded-md border px-3 py-1.5 focus-within:ring-2 focus-within:ring-violet-400 ${from === f ? 'border-violet-500 bg-violet-50 text-violet-900' : 'border-gray-300 bg-white text-gray-700 hover:bg-gray-50'}`}>
+                          <input type="radio" name="from" className="sr-only" checked={from === f} onChange={() => { setFrom(f); setWay(null); }} />{FROM[f].name}
+                        </label>
+                      ))}
+                    </div>
+                  </fieldset>
+                )}
                 <label className="block font-medium text-gray-900">Name<input value={name} onChange={(e) => setName(e.target.value)} placeholder="Daily prospect brief" className={`${INPUT} mt-1 font-normal`} /></label>
                 <label className="block font-medium text-gray-900">Instructions
                   {!picked && <span className="block text-xs font-normal text-gray-500">{FROM[from].find}</span>}
@@ -242,7 +254,7 @@ export function ClaudeTaskDialog({ onClose, onReady }: { onClose: () => void; on
                 {GAINS.map(([what, why]) => <div key={what}><dt className="font-medium text-gray-900">{what}</dt><dd className="text-gray-600">{why}</dd></div>)}
               </dl>
               <h3 className="mb-1 mt-5 font-semibold text-gray-900">What to know first</h3>
-              <p className="text-gray-600">{open && from !== 'claude' ? `${FROM[from].name} runs its scheduled tasks on its own servers, so your computer can be off. If ${PROGRAMS[from === 'chatgpt' ? 'codex' : 'vibe'].app} does the work on this computer, it has to be on.` : <>Claude can also run scheduled tasks by itself: on its own servers, on this computer while the app is open, or on your company’s servers if an owner of a Team or Enterprise plan sets that up. Its own servers cost nothing extra, but every run counts toward your plan’s limits. If your Claude does the work on this computer, it has to be on.</>}</p>
+              <p className="text-gray-600">{open && from !== 'claude' ? `${FROM[from].name} runs its scheduled tasks on its own servers, so your computer can be off. ${isProgram(OPTIONS[from][0][0]) ? `If ${PROGRAMS[OPTIONS[from][0][0]].app} does the work on this computer, it has to be on.` : 'Here it becomes an agent of this project: for one that also runs with your computer off, publish the project to Dagster+. You can pick a Gemini model for it, with a key from Google AI Studio.'}` : <>Claude can also run scheduled tasks by itself: on its own servers, on this computer while the app is open, or on your company’s servers if an owner of a Team or Enterprise plan sets that up. Its own servers cost nothing extra, but every run counts toward your plan’s limits. If your Claude does the work on this computer, it has to be on.</>}</p>
             </aside>
           </div>
           {open && (

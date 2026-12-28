@@ -1,11 +1,11 @@
 import { useEffect, useRef, useState } from 'react';
 import { AlertCircle, CheckCircle2, Loader2, LogIn } from 'lucide-react';
-import { connectionsApi, type SignInStatus } from '@/services/api';
+import { connectionsApi, type GoogleClient, type SignInStatus } from '@/services/api';
 
 const words = (e: any, fallback: string) => e?.response?.data?.detail || e?.message || fallback;
 
 /** Signs in to a service in the browser, for servers that take a login instead of a key. */
-export function SignIn({ projectId, form, url, before, forDagsterPlus, onChange }: {
+export function SignIn({ projectId, form, url, before, forDagsterPlus, google, onChange }: {
   projectId: string;
   form: string;
   /** The server's address, when the person fills it in. */
@@ -14,6 +14,7 @@ export function SignIn({ projectId, form, url, before, forDagsterPlus, onChange 
   before: boolean;
   /** The sign-in will be kept on Dagster+, not on this computer. */
   forDagsterPlus?: boolean;
+  google?: GoogleClient;
   /** The finished sign-in, or null while there is none. */
   onChange: (id: string | null) => void;
 }) {
@@ -50,7 +51,7 @@ export function SignIn({ projectId, form, url, before, forDagsterPlus, onChange 
     setStatus(null);
     onChange(null);
     try {
-      setId((await connectionsApi.signIn(projectId, form, url, forDagsterPlus)).id);
+      setId((await connectionsApi.signIn(projectId, form, url, forDagsterPlus, google)).id);
     } catch (e) {
       setProblem(words(e, 'The sign-in could not be started.'));
     }

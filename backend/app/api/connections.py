@@ -178,6 +178,27 @@ class SignInRequest(BaseModel):
     form: str
     url: str | None = None
     for_dagster_plus: bool = False
+    # Only for Google. Left out: the client of an earlier sign-in.
+    client_id: str | None = None
+    client_secret: str | None = None
+    access: str | None = None
+    step: str | None = None  # the server this signs in again
+
+
+def _google_client(form: dict[str, Any], request: SignInRequest, step: Any) -> dict[str, Any] | None:
+    if "scopes" not in form:
+        return None
+    before = server_sign_in.google_client((step.attributes or {}).get("oauth_dir") if step else None)
+    client_id, secret = (request.client_id or "").strip(), (request.client_secret or "").strip()
+    if client_id and not client_id.endswith(".apps.googleusercontent.com"):
+        raise HTTPException(status_code=400, detail="That doesn't look like a client ID from Google. It ends in .apps.googleusercontent.com.")
+    if client_id and not secret and client_id != before.get("client_id"):
+        raise HTTPException(status_code=400, detail="Paste the client secret too.")
+    if not client_id and not before.get("client_id"):
+        raise HTTPException(status_code=400, detail="Paste the client ID and the client secret first.")
+    client = {"client_id": client_id or before["client_id"], "client_secret": secret or before.get("client_secret")}
+    asked = form["scopes"].get(request.access or "") or (before.get("scopes") if step else None)
+    return {**client, "scopes": asked or form["scopes"][agent_tools.LOOK]}
 
 
 @router.post("/{project_id}/sign-in")
@@ -188,6 +209,7 @@ async def start_sign_in(project_id: str, request: SignInRequest) -> dict[str, st
     url = form.get("sign_in") or (request.url or "").strip()
     if "sign_in" not in form or not re.match(r"https?://[^\s/]+", url):
         raise HTTPException(status_code=400, detail="The web address has to start with https:// or http://.")
+    google = _google_client(form, request, await _server(project, request.step) if request.step else None)
     folder = project_service._get_project_dir(project)
     latest = (await library_versions.pypi_info() or {}).get("latest") if request.for_dagster_plus else None
 
@@ -198,9 +220,12 @@ async def start_sign_in(project_id: str, request: SignInRequest) -> dict[str, st
         library = component_dependencies.ensure_package_provides(folder, form["component"])
         if library["blocked"] or library["failed"]:
             return library["blocked"] or f"The component library couldn't be updated: {library['failed']}"
+        since = agent_tools.SINCE.get(request.form)
+        if since and library_versions.is_newer(since, library_versions.installed_version(folder)):
+            return f"This needs dagster-community-components {since} or later. Upgrade it first, under Packages."
         failed = component_dependencies.ensure_dependencies(folder, [form["component"]], [(form["component"], {})])["failed"]
         return f"What the sign-in needs couldn't be installed: {failed}" if failed else None
-    return {"id": server_sign_in.start(project_service._get_project_python_path(project), folder, url, prepare)}
+    return {"id": server_sign_in.start(project_service._get_project_python_path(project), folder, url, prepare, google)}
 
 
 @router.get("/sign-in/{job_id}")
@@ -399,6 +424,11 @@ async def connection_form_for(project_id: str, component_id: str, step: str | No
             f["saved"] = f["secret"] and has_key
         about = agent_tools.FORMS[component_id]
         extra = {"sign_in": {"done": bool(step)}} if "sign_in" in about else {}
+        if "scopes" in about:
+            before = server_sign_in.google_client(values.pop("oauth_dir", None))
+            extra["sign_in"]["client"] = before.get("client_id")
+            extra["key_help"] = key_help.google(about["name"], about["sign_in"], server_sign_in.GOOGLE_PORT)
+            values["access"] = agent_tools.CHANGE if step and before.get("scopes") == about["scopes"][agent_tools.CHANGE] else agent_tools.LOOK
         return {**extra, "fields": fields, "values": {**{f["name"]: f["default"] for f in fields if f["default"]}, **values}}
     _entry, schema = await _schema(component_id)
     names_itself = agent_tools.SELF in schema["attributes"]

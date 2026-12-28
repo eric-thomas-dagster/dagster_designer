@@ -24,18 +24,41 @@ def folder_of(job: str) -> str:
     return f"{KEPT}/{job}"
 
 
+GOOGLE_PORT = 47821  # Google only goes back to an address the person has written down there, port included
+
+
+def _clients() -> list[Path]:
+    """The folders of the Google sign-ins on this computer, the newest first."""
+    found = [f for f in Path(KEPT).expanduser().glob("*/client_info.json") if "googleapis.com" in str(_read(f).get("token_endpoint"))]
+    return [f.parent for f in sorted(found, key=lambda f: f.stat().st_mtime, reverse=True)]
+
+
+def _read(file: Path) -> dict[str, Any]:
+    try:
+        return json.loads(file.read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return {}
+
+
+def google_client(folder: str | None = None) -> dict[str, Any]:
+    """{client_id, client_secret, scopes} of an earlier Google sign-in: that one, or the newest. Empty when there is none."""
+    where = Path(folder).expanduser() if folder else next(iter(_clients()), None)
+    known = _read(where / "client_info.json") if where else {}
+    return {k: v for k, v in {**{k: known.get(k) for k in ("client_id", "client_secret")}, "scopes": _read(where / "asked.json").get("scopes") if where else None}.items() if v}
+
+
 def _free_port() -> int:
     with socket.socket() as s:
         s.bind(("localhost", 0))
         return s.getsockname()[1]
 
 
-def start(python: Path, project_folder: Path, url: str, prepare: Callable[[], str | None]) -> str:
-    """`prepare` installs what the sign-in needs, and says what went wrong if it couldn't."""
+def start(python: Path, project_folder: Path, url: str, prepare: Callable[[], str | None], google: dict[str, Any] | None = None) -> str:
+    """`prepare` installs what the sign-in needs, and says what went wrong if it couldn't. `google` is the client to use there, and the scopes to ask for."""
     for other in [j for j in _jobs.values() if j["state"] in ("preparing", "waiting")]:  # one page at a time: the earlier one was given up on
         _stop(other, "Another sign-in was started.")
     job = uuid.uuid4().hex
-    _jobs[job] = {"id": job, "url": url, "state": "preparing", "link": None, "error": None, "tools": [], "process": None, "began": time.monotonic()}
+    _jobs[job] = {"id": job, "url": url, "state": "preparing", "link": None, "error": None, "tools": [], "process": None, "google": google, "began": time.monotonic()}
     threading.Thread(target=_run, args=(_jobs[job], python, project_folder, prepare), daemon=True).start()
     return job
 
@@ -56,7 +79,8 @@ def _sign_in(job: dict[str, Any], python: Path, project_folder: Path) -> None:
                                encoding="utf-8", errors="replace", stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL,
                                creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
     job.update(process=process, state="waiting", began=time.monotonic())
-    process.stdin.write(json.dumps({"url": job["url"], "folder": str(Path(folder_of(job["id"])).expanduser()), "port": _free_port()}))
+    google = job.get("google") or {}
+    process.stdin.write(json.dumps({"url": job["url"], "folder": str(Path(folder_of(job["id"])).expanduser()), "port": GOOGLE_PORT if google else _free_port(), **google}))
     process.stdin.close()
     for line in job["process"].stdout:
         if line.startswith("@@LINK "):

@@ -177,6 +177,8 @@ export function ProjectManager() {
           .catch((err) => notify.problem(err, { title: 'Could not create the project' }));
       } else if (detail.action === 'open') {
         setShowProjectsDialog(true);
+      } else if (detail.action === 'import') {
+        setShowMigrationImportDialog(true);
       } else if (detail.action === 'ask') {
         // "Describe what you want" on the welcome page: no naming step, the project is named from the request.
         const name = projectNameFromAsk(detail.text, useProjectStore.getState().projects.map((p) => p.name));

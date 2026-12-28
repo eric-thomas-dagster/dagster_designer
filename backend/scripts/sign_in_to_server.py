@@ -1,6 +1,7 @@
 """Signs in to an online MCP server through the browser, using the component library's own sign-in, and lists its tools.
 
-Runs in the project's own Python. The request comes in as JSON ({url, folder, port}). It prints LINK with the page to open,
+Runs in the project's own Python. The request comes in as JSON ({url, folder, port}, and for Google
+{client_id, client_secret, scopes}). It prints LINK with the page to open,
 then DONE with {tools} or {error}. Keys are written to the folder and never printed.
 """
 import asyncio
@@ -20,6 +21,7 @@ def say(prefix, value):
 
 def main():
     request = json.loads(sys.stdin.buffer.read().decode("utf-8"))
+    google = {k: request[k] for k in ("client_id", "client_secret", "scopes") if k in request}
     try:
         login = importlib.import_module("dagster_community_components.resources.mcp_oauth_login.__main__")
         opened = webbrowser.open
@@ -28,7 +30,10 @@ def main():
             say(LINK, url)
             return opened(url, *a, **k)
         login.webbrowser.open = open_page
-        about = login.sign_in(request["url"], request["folder"], redirect_port=request["port"])
+        about = login.sign_in(request["url"], request["folder"], redirect_port=request["port"], **google)
+        if google:
+            with open(os.path.join(request["folder"], "asked.json"), "w", encoding="utf-8") as f:
+                json.dump({"scopes": google["scopes"]}, f)
         tools = asyncio.run(login._hmo_list_tools_async(request["url"], request["folder"], about["metadata"]["token_endpoint"]))
         say(DONE, {"tools": sorted(tools)})
     except BaseException as e:  # noqa: BLE001 -- async code can raise groups that aren't Exceptions
