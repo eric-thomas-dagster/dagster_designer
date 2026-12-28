@@ -419,7 +419,8 @@ async def connection_form_for(project_id: str, component_id: str, step: str | No
         if step:
             values, has_key = agent_tools.values_of(component_id, (await _server(project, step)).attributes or {}, saved)
         else:
-            values, has_key = {"resource_key": _free("github", taken)} if component_id == "github_server" else {"resource_key": _free("notion", taken)} if component_id == "notion_sign_in" else {}, False
+            general = component_id in ("web_server", "program_server", "other_sign_in")
+            values, has_key = {} if general else {"resource_key": _free(re.sub(r"_(server|sign_in)$", "", component_id), taken)}, False
         for f in fields:
             f["saved"] = f["secret"] and has_key
         about = agent_tools.FORMS[component_id]

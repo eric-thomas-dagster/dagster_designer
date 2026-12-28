@@ -104,6 +104,19 @@ export function AgentsPage({ onEdit, onShowOnMap }: { onEdit: (component: Compon
               <p className="rounded-md border border-blue-200 bg-white p-3"><b className="block text-gray-900">On the map: what your project makes</b>The answers it saves, next to your tables and files. What is made from what is always the same, so Dagster can schedule it, check it and keep its history.</p>
             </div>
           </details>
+          <details className="mt-1 text-sm text-gray-600">
+            <summary className="cursor-pointer text-primary hover:underline">One step with good instructions, or several steps?</summary>
+            <div className="mt-2 rounded-md border border-gray-200 bg-white p-3">
+              <p><b className="text-gray-900">Start with one.</b> For most things it is enough, and the easiest to change. Split something off when you can say why:</p>
+              <ul className="mt-1.5 list-disc space-y-0.5 pl-5">
+                <li>It must always happen, or never without your approval. An instruction is a request; a step always runs.</li>
+                <li>It needs no AI, such as fetching, filtering or saving. Then it costs nothing and does the same thing every time.</li>
+                <li>It has to be done for many things. A step for each one doesn’t skip any.</li>
+                <li>It goes wrong often. You can see that step’s answer, and run only that one again.</li>
+                <li>It is easy. A cheaper model can do it.</li>
+              </ul>
+            </div>
+          </details>
         </div>
 
         {agents.length > 0 && <AgentsSummary agents={saves} history={history} reading={reading} days={days} />}

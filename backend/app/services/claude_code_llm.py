@@ -76,11 +76,12 @@ async def _run(prompt: str, *, system: str, schema: dict[str, Any] | None, model
         cmd += ["--system-prompt", system]
     if schema:
         cmd += ["--json-schema", json.dumps(schema)]
+    argv, said = claude_code_planner._prompt_to_stdin(cmd)
     proc = await asyncio.create_subprocess_exec(
-        *cmd, env=claude_code_planner.sign_in_env(), cwd=tempfile.gettempdir(), stdout=asyncio.subprocess.PIPE, stderr=asyncio.subprocess.PIPE, stdin=asyncio.subprocess.DEVNULL,
+        *argv, env=claude_code_planner.sign_in_env(), cwd=tempfile.gettempdir(), stdout=asyncio.subprocess.PIPE, stderr=asyncio.subprocess.PIPE, stdin=asyncio.subprocess.PIPE,
     )
     try:
-        stdout, stderr = await asyncio.wait_for(proc.communicate(), timeout=timeout)
+        stdout, stderr = await asyncio.wait_for(proc.communicate(said), timeout=timeout)
     except asyncio.TimeoutError:
         proc.kill()
         raise GenieError("Claude Code took too long to answer. Try again, or add an API key in Settings.")

@@ -1,5 +1,6 @@
 """The sandbox's `dagster-component add` shells out to a bare `uv`; a
 GUI-launched app has no uv on PATH, so the bundled one must be added."""
+import os
 from pathlib import Path
 from unittest import mock
 
@@ -22,4 +23,4 @@ def test_component_add_gets_bundled_uv_on_path(tmp_path):
          mock.patch.object(svc.subprocess, "run", side_effect=fake_run):
         svc._run_dagster_component_add(state, "shopify_ingestion")
 
-    assert captured["env"]["PATH"].split(":")[0] == str(fake_bin)
+    assert captured["env"]["PATH"].split(os.pathsep)[0] == str(fake_bin)

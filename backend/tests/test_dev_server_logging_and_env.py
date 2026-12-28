@@ -2,6 +2,7 @@
 write() after the pipe filled, leaving its run STARTED and its backfill waiting forever; (2) it runs in
 the PROJECT's environment, including DESIGNER_PROJECT_DATA_DIR -- without it every dbt run launched by
 the daemon (backfills, schedules, sensors) failed with 'Cannot open file .../.local_defs_state/data/...'."""
+import os
 import sys
 import textwrap
 
@@ -64,12 +65,13 @@ def test_the_previous_sessions_log_is_kept(tmp_path):
 
 def test_the_dev_server_env_carries_the_projects_environment(tmp_path):
     project = tmp_path / "proj"
-    (project / ".venv/bin").mkdir(parents=True)
+    programs = project / ".venv" / ("Scripts" if os.name == "nt" else "bin")
+    programs.mkdir(parents=True)
     env = dw._dev_server_env(project)
     # what lets dbt profiles resolve the real data dir from inside dbt's staged copy
     assert env["DESIGNER_PROJECT_DATA_DIR"] == str((project / "data").resolve())
     assert env["VIRTUAL_ENV"] == str((project / ".venv").resolve())
-    assert env["PATH"].startswith(str((project / ".venv/bin")))
+    assert env["PATH"].startswith(str(programs))
     assert env["DAGSTER_HOME"] == str(project.resolve() / ".designer_dagster_home")
     assert "PYTHONHOME" not in env
     assert "DAGSTER_COMMUNITY_COMPONENTS_SKIP_LIBRARY_JSON" not in env      # must advertise the full library

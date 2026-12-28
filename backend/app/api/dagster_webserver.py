@@ -1,6 +1,7 @@
 """API endpoints for Dagster webserver management."""
 
 import asyncio
+import os
 import subprocess
 from ..core.console_isolation import isolated_console_kwargs
 import psutil
@@ -204,9 +205,9 @@ def _spawn_dev_server(cmd: list[str], cwd: str, env: dict[str, str], log_path: P
             log_path.replace(log_path.with_name(log_path.name + ".1"))  # keep the previous session's log
         except OSError:
             pass
-    # Append mode (O_APPEND): the child keeps writing at the real end of file even after the backend
+    # Append mode: the child keeps writing at the real end of file even after the backend
     # trims it in place (see trim_dev_server_log), instead of at a stale offset leaving a sparse file.
-    log_file = open(log_path, "ab")
+    log_file = _open_to_append(log_path)
     try:
         return subprocess.Popen(
             cmd, cwd=cwd, env=env,
@@ -216,6 +217,18 @@ def _spawn_dev_server(cmd: list[str], cwd: str, env: dict[str, str], log_path: P
         )
     finally:
         log_file.close()  # the child holds its own descriptor
+
+
+def _open_to_append(path: Path):
+    """Opened so that whoever inherits it always writes at the end. On Windows "ab" is only a promise of this process:
+    the child writes on from the old position after a trim, which fills the gap with NUL bytes."""
+    if os.name != "nt":
+        return open(path, "ab")
+    import _winapi
+    import msvcrt
+    append_only, everyone, open_or_make = 0x0004 | 0x0080 | 0x00100000, 0x7, 4  # FILE_APPEND_DATA | FILE_READ_ATTRIBUTES | SYNCHRONIZE
+    handle = _winapi.CreateFile(str(path), append_only, everyone, 0, open_or_make, 0x80, 0)
+    return os.fdopen(msvcrt.open_osfhandle(handle, os.O_APPEND | os.O_BINARY | os.O_WRONLY), "ab", buffering=0)
 
 
 DEV_LOG_MAX_BYTES = 40 * 1024 * 1024

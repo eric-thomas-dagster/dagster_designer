@@ -26,10 +26,16 @@ export function useAgentTools(project: Project | null) {
 
 const POPULAR = [TABLES_TOOL, 'github_server', 'tavily_tool_server', 'notion_sign_in', 'google_calendar_sign_in', 'gmail_sign_in', 'google_drive_sign_in', 'higgsfield_sign_in', 'playwright_mcp_server', 'supabase_mcp_server', 'sentry_mcp_server', 'atlassian_mcp_server', 'other_sign_in', 'web_server', 'program_server'];
 
+/** What the project has of a service already: another account of it can be added next to it. */
+const haveOf = (servers: ToolServer[] | undefined, o: OfferedServer) => (servers ?? []).filter((s) => (s.form ?? s.sign_in?.form) === o.id && !GENERAL.includes(o.id)).map((s) => s.name);
+const GENERAL = ['web_server', 'program_server', 'other_sign_in', TABLES_TOOL];
+
 /** Pick a server to register, then fill in its short form. */
-export function AddAgentTools({ project, offered, onClose, onAdded, onTables }: {
+export function AddAgentTools({ project, offered, servers, onClose, onAdded, onTables }: {
   project: Project;
   offered: OfferedServer[];
+  /** The ones the project has. */
+  servers?: ToolServer[];
   onClose: () => void;
   onAdded: (name: string) => void;
   /** Go on with the tables of this connection elsewhere, instead of here. */
@@ -67,6 +73,7 @@ export function AddAgentTools({ project, offered, onClose, onAdded, onTables }: 
                   {componentVersionNote(version, o.id)?.kind === 'unreleased' && <span className="text-xs font-normal text-gray-500">Next update</span>}
                 </span>
                 <span className="mt-0.5 block text-xs text-gray-600">{o.summary}</span>
+                {haveOf(servers, o).length > 0 && <span className="mt-1 block text-xs text-violet-700">You have {haveOf(servers, o).join(', ')}. Choose it again to add another account.</span>}
               </button>
             ))}
           </div>
@@ -192,7 +199,7 @@ export function AgentToolsSection({ project, onEdit, onTables }: { project: Proj
         </ul>
       )}
       {publishing?.sign_in && <UseOnDagsterPlus project={project} server={publishing} onClose={() => setPublishing(null)} />}
-      {adding && data && <AddAgentTools project={project} offered={data.offered} onClose={() => setAdding(false)} onTables={(c) => { setAdding(false); onTables(c); }} onAdded={(name) => { setAdding(false); setOpen(null); notify.success(`${name} is ready. Tick it in the agents that may use it.`); }} />}
+      {adding && data && <AddAgentTools project={project} offered={data.offered} servers={data.servers} onClose={() => setAdding(false)} onTables={(c) => { setAdding(false); onTables(c); }} onAdded={(name) => { setAdding(false); setOpen(null); notify.success(`${name} is ready. Tick it in the agents that may use it.`); }} />}
       {editing?.form && <ConnectionForm projectId={project.id} componentId={editing.form} title={editing.service} step={editing.step} onClose={() => setEditing(null)} onSaved={() => { setEditing(null); setOpen(null); }} />}
     </section>
   );

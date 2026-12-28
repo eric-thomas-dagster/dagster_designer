@@ -22,7 +22,7 @@ from typing import Any
 
 from . import genie_service, plan_summary, project_context
 from ..core.uv_binary import env_with_bundled_uv_on_path
-from .dagster_ai_service import find_claude_cli, sign_in_env, without_keys
+from .dagster_ai_service import find_claude_cli, prompt_to_stdin as _prompt_to_stdin, send_prompt as _send_prompt, sign_in_env, without_keys
 from .genie_service import POLARS_OPS_NOTE, GenieClarifyingQuestion, GenieError, GeniePick, GeniePlan, timezone_note
 
 MODEL_ID = "claude-code"
@@ -527,22 +527,6 @@ def _has_plan(result: dict[str, Any] | None) -> bool:
         return isinstance(json.loads(result.get("result") or ""), dict)
     except (TypeError, json.JSONDecodeError):
         return False
-
-
-def _prompt_to_stdin(cmd: list[str]) -> tuple[list[str], bytes]:
-    """`claude -p <prompt> ...` as (argv without the prompt, prompt bytes for stdin). Windows caps a command line at 32k
-    characters, so a prompt carrying schemas and a data profile can't be an argument."""
-    i = cmd.index("-p") + 1
-    return cmd[:i] + cmd[i + 1:], cmd[i].encode("utf-8")
-
-
-async def _send_prompt(proc: Any, prompt: bytes) -> None:
-    try:
-        proc.stdin.write(prompt)
-        await proc.stdin.drain()
-        proc.stdin.close()
-    except (BrokenPipeError, ConnectionResetError):  # it exited early; its own error is reported from its output
-        pass
 
 
 async def _stream_run(cmd: list[str], cwd: str, deadline: float, out: dict[str, Any]):

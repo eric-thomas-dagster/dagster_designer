@@ -3,6 +3,7 @@ nothing and never touches real projects: run (stream) -> result -> undo/keep."""
 import json
 import os
 import stat
+import sys
 import textwrap
 from types import SimpleNamespace
 
@@ -19,6 +20,7 @@ FAKE_CLAUDE = textwrap.dedent('''\
     #!/usr/bin/env python3
     import json, sys, pathlib
     args = sys.argv[1:]
+    pathlib.Path(__file__).with_name("told.txt").write_bytes(sys.stdin.buffer.read())
     mode_fix = "acceptEdits" in args
     print(json.dumps({"type": "assistant", "message": {"content": [{"type": "tool_use", "name": "Read", "input": {"file_path": "x"}}]}}), flush=True)
     if mode_fix:
@@ -39,6 +41,9 @@ def env(tmp_path, monkeypatch):
     fake = tmp_path / "claude"
     fake.write_text(FAKE_CLAUDE)
     fake.chmod(fake.stat().st_mode | stat.S_IEXEC)
+    if os.name == "nt":  # doesn't look at the first line of a file to see what runs it
+        fake = tmp_path / "claude.cmd"
+        fake.write_text(f'@"{sys.executable}" "{tmp_path / "claude"}" %*\n')
 
     fake_project = SimpleNamespace(id="p1", name="P", is_dagster_plus=False, component_install_mode="as_package")
     monkeypatch.setattr(api.project_service, "get_project", lambda pid: fake_project if pid == "p1" else None)
@@ -130,3 +135,21 @@ def test_build_mode_snapshots_like_fix_and_needs_a_task(env):
     assert {x["path"] for x in res["changes"]} == {"src/mod/defs/a/defs.yaml", "src/mod/defs/created.yaml"}
     c.post(f"/api/v1/projects/p1/ai-fix/{sid}/undo")
     assert not (env.proj / "src/mod/defs/created.yaml").exists()
+
+
+def test_claude_gets_every_line_it_is_told(env):
+    """A claude.cmd (npm on Windows) only passes on the first line of an argument."""
+    _run(env, "fix")
+    told = (env.proj.parent / "told.txt").read_text(encoding="utf-8")
+    assert "boom" in told and len(told.splitlines()) > 3
+
+
+def test_npms_claude_on_windows_is_started_directly(tmp_path):
+    shim = tmp_path / "claude.cmd"
+    shim.write_text("@echo off", encoding="utf-8")
+    assert dagster_ai_service._itself(str(shim)) == str(shim)
+    program = tmp_path / "node_modules/@anthropic-ai/claude-code/bin/claude.exe"
+    program.parent.mkdir(parents=True)
+    program.write_text("", encoding="utf-8")
+    assert dagster_ai_service._itself(str(shim)) == str(program)
+    assert dagster_ai_service._itself("/usr/bin/claude") == "/usr/bin/claude"

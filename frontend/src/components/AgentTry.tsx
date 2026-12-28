@@ -6,6 +6,7 @@ import { flowProblem, readable, stepsOf } from '@/lib/agentFlow';
 import { outcomeOf, tryNeeds, type Trying } from '@/lib/agentTry';
 import { changesFrom, changingTools, costOf } from '@/lib/agentTries';
 import { ago } from '@/lib/catalog';
+import { AgentCompare } from './AgentCompare';
 import type { AgentTry } from '@/services/api';
 
 type State = AgentTry['steps'][string]['state'];
@@ -37,6 +38,7 @@ export function AgentTryPanel({ attributes, trying, onPick, brief, onUse }: { /*
   // Starting it is the real thing: Claude has no way to only look.
   const starts = steps.some((s) => s.op === 'claude_cloud_task');
   const [sure, setSure] = useState(false);
+  const [comparing, setComparing] = useState(false);
   const why = missing ?? (wants && !text.trim() ? `Type ${wants.replace(/^An? /, (m) => m.toLowerCase()).replace(/^S/, 's')} first.` : starts && !sure ? 'Tick the box below first.' : null);
   return (
     <section aria-label="Try it" className="space-y-2">
@@ -52,6 +54,10 @@ export function AgentTryPanel({ attributes, trying, onPick, brief, onUse }: { /*
           : result?.state === 'done' ? `It worked${cost ? `, for $${cost.toFixed(cost < 0.01 ? 4 : 2)}` : ''}. Nothing was saved.`
             : result?.state === 'stopped' ? 'Stopped.' : starts ? 'This starts the real task. Nothing is saved in the project.' : changing.length && trying.look ? 'It really asks the AI, but only looks: nothing is changed or saved.' : 'It really asks the AI and uses its tools, but saves nothing in the project and posts no answer.'}
       </p>
+      {!busy && !starts && !missing && steps.length > 0 && trying.projectId && (
+        <button type="button" onClick={() => setComparing(true)} className="text-xs text-primary hover:underline">Try several examples, or compare with an earlier version</button>
+      )}
+      {comparing && trying.projectId && <AgentCompare projectId={trying.projectId} attributes={attributes} earlier={trying.earlier} look={trying.look} needs={wants} onUse={onUse} onClose={() => setComparing(false)} />}
       {problem && !busy && <p role="alert" className="break-words rounded-md border border-red-200 bg-red-50 px-2.5 py-1.5 text-xs text-red-800">{problem}</p>}
       {starts && (
         <label className="flex items-start gap-2 text-xs text-gray-700">
@@ -121,7 +127,7 @@ export function AgentAnswers({ ids, answers, onPick, last, before, onAgain }: { 
   );
 }
 
-function Answer({ text, cut }: { text: string; cut?: boolean }) {
+export function Answer({ text, cut }: { text: string; cut?: boolean }) {
   const [all, setAll] = useState(false);
   const long = text.length > 280 || text.split('\n').length > 4;
   const said = readAnswer(text, cut);

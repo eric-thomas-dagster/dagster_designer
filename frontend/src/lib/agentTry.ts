@@ -41,6 +41,7 @@ export function useAgentTry(projectId?: string) {
   useEffect(() => () => { if (current.current) void agentsApi.tryStop(current.current).catch(() => undefined); }, []);
   const said = (e: any) => String(e?.response?.data?.detail ?? e?.message ?? e);
   return {
+    projectId,
     /** What was typed for the last one. */
     typed,
     result: id ? data ?? null : null,

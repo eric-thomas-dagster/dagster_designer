@@ -27,7 +27,7 @@ OWN_LOOKUPS = {"knowledge_search_server", "hybrid_knowledge_search_server", "kno
 # These only answer inside a chat thread that is being replied to.
 _CHAT_ONLY = {"slack_chat_tools", "teams_chat_tools"}
 # Earlier versions of the library can't start this one's current program.
-SINCE = {"kubernetes_mcp_server": "0.10.292", "gmail_sign_in": "0.10.310", "google_calendar_sign_in": "0.10.310", "google_drive_sign_in": "0.10.310"}
+SINCE = {"kubernetes_mcp_server": "0.10.292", "gmail_sign_in": "0.10.311", "google_calendar_sign_in": "0.10.311", "google_drive_sign_in": "0.10.311"}
 
 _NAME = {"name": "resource_key", "label": "Name", "help": "What agents call it.", "type": "string", "required": False, "secret": False, "long": False,
          "default": None, "options": None, "more": True, "visible_when": None, "label_by": None}
@@ -38,6 +38,11 @@ def _field(name: str, label: str, help: str = "", **more: Any) -> dict[str, Any]
 
 
 _CALLED = {**_NAME, "required": True, "more": False, "help": "What agents call it, such as company_wiki."}
+def _account(example: str) -> dict[str, Any]:
+    """Services people have several accounts at: the name is how an agent, and the person, tell them apart."""
+    return {**_CALLED, "help": f"What agents call it, such as {example}. For another account or workspace, add it again under another name."}
+
+
 _NOTES = _field("instructions", "Notes for agents", "Every agent that uses it follows these, such as “only read, never change anything”.", long=True, more=True)
 LOOK, CHANGE = "Only look", "Also make changes"
 _G = "https://www.googleapis.com/auth/"
@@ -47,7 +52,7 @@ def _google(name: str, summary: str, server: str, example: str, looking: list[st
     """Google doesn't let a program introduce itself, so the person makes a client there once."""
     return {"name": name, "summary": summary, "component": "hosted_mcp_server", "sign_in": f"https://{server}.googleapis.com/mcp/v1",
             "scopes": {LOOK: [_G + s for s in looking], CHANGE: [_G + s for s in looking + changing]}, "fields": [
-                {**_CALLED, "help": f"What agents call it, such as {example}. Add another one for another Google account."},
+                _account(example),
                 _field("access", "What agents may do", options=[LOOK, CHANGE], default=LOOK, required=True),
                 _field("client_id", "Client ID", "It ends in .apps.googleusercontent.com."),
                 _field("client_secret", "Client secret", secret=True), _NOTES]}
@@ -67,12 +72,12 @@ FORMS: dict[str, dict[str, Any]] = {
         _field("key", "Key", secret=True), _NOTES]},
     "github_server": {"name": "GitHub", "summary": "Read and change repositories, issues and pull requests.", "url": "https://api.githubcopilot.com/mcp/", "fields": [
         _field("key", "GitHub token", "Make one on GitHub, under Settings, Developer settings. It can do whatever the token may do.", required=True, secret=True),
-        _NAME, _NOTES]},
+        _account("work_github"), _NOTES]},
     # These take a login in the browser instead of a key.
     "notion_sign_in": {"name": "Notion", "summary": "Search and read your Notion pages. You sign in once in your browser.", "component": "notion_mcp_server",
-                       "sign_in": "https://mcp.notion.com/mcp", "fields": [_NAME, _NOTES]},
+                       "sign_in": "https://mcp.notion.com/mcp", "fields": [_account("team_notion"), _NOTES]},
     "higgsfield_sign_in": {"name": "Higgsfield", "summary": "Make pictures and videos with many AI models. You sign in once in your browser, and what it makes uses credits of your Higgsfield account.",
-                           "component": "hosted_mcp_server", "sign_in": "https://mcp.higgsfield.ai/mcp", "fields": [_NAME, _NOTES]},
+                           "component": "hosted_mcp_server", "sign_in": "https://mcp.higgsfield.ai/mcp", "fields": [_account("studio"), _NOTES]},
     "gmail_sign_in": _google("Gmail", "Search and read your mail, and write drafts if you allow it. You sign in once in your browser.", "gmailmcp", "work_mail",
                              ["gmail.readonly"], ["gmail.compose"]),
     "google_calendar_sign_in": _google("Google Calendar", "See your calendars and find a free time. You sign in once in your browser.", "calendarmcp", "work_calendar",
