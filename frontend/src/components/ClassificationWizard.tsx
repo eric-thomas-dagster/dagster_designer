@@ -296,7 +296,7 @@ export function ClassificationWizard({
           <div className="flex items-center gap-2">
             <BrainCircuit className="w-5 h-5 text-primary" />
             <h2 className="text-lg font-semibold">
-              {step === 'source' ? 'Classify or score — what are the rows?' : step === 'labels' ? 'Do you have labeled historical examples?' : 'How should each row be labeled or scored?'}
+              {step === 'source' ? 'Sort, score or predict: what are the rows?' : step === 'labels' ? 'Do you have labeled historical examples?' : 'How should each row be labeled or scored?'}
             </h2>
           </div>
           <button onClick={onClose} aria-label="Close">

@@ -69,7 +69,7 @@ import { setActiveTabGlobal } from './services/activeTab';
 import { onMenuAction, onQuitRequested, onBackendReady, confirmQuit, openExternalUrl, getPlatform, isTauri } from './services/tauri';
 import { WindowsCaptionButtons } from './components/WindowsCaptionButtons';
 import { hasUnsavedChanges } from './hooks/useUnsavedChanges';
-import { Bot, Network, Plug, FileCode, Zap, Package, ExternalLink, Settings, SlidersHorizontal, Workflow, ChevronDown, Skull, AlertTriangle, X, Loader2, CheckCircle, XCircle, PanelLeftClose, PanelLeft, Clock, Play, Radar, Timer, Download, Database, ShieldCheck, Cloud, Bell, BarChart3, Sparkles, Send, Table2, LayoutTemplate } from 'lucide-react';
+import { Bot, Network, Plug, FileCode, Zap, Package, ExternalLink, Settings, SlidersHorizontal, Workflow, ChevronDown, Skull, AlertTriangle, X, Loader2, CheckCircle, XCircle, PanelLeftClose, PanelLeft, Clock, Play, Radar, Timer, Download, Database, ShieldCheck, Cloud, Bell, BarChart3, Send, Table2, LayoutTemplate } from 'lucide-react';
 import { projectsApi as _projectsApi } from './services/api';
 import { dagsterUIApi, projectsApi, filesApi, primitivesApi, dagsterPlusOrgBaseUrl, assetsApi } from './services/api';
 import { subscribeRecipeEditor, type ExistingPipeline } from './lib/recipeEditor';
@@ -108,7 +108,6 @@ const LlmJudgeConfigStep = lazyComponent(() => import('./components/LlmJudgeConf
 const ContextEngineeringConfigStep = lazyComponent(() => import('./components/ContextEngineeringConfigStep'), 'ContextEngineeringConfigStep');
 const AgentsPage = lazyPage(() => import('./components/AgentsPage'), 'AgentsPage');
 const TemplatesPage = lazyPage(() => import('./components/TemplatesPage'), 'TemplatesPage');
-const AiMlHub = lazyPage(() => import('./components/AiMlHub'), 'AiMlHub');
 const ActivatePanel = lazyPage(() => import('./components/ActivatePanel'), 'ActivatePanel');
 const TemplateBuilder = lazyPage(() => import('./components/TemplateBuilder'), 'TemplateBuilder');
 const PrimitivesManager = lazyPage(() => import('./components/PrimitivesManager'), 'PrimitivesManager');
@@ -359,7 +358,7 @@ function StatusStrip(props: StatusStripProps) {
 }
 
 // Left-to-right order of the nav rail, for Cmd/Ctrl+Alt+Arrow section cycling. Tabs a project doesn't show are skipped.
-const SECTION_ORDER = ['assets', 'templates', 'ingestions', 'agents', 'ai-ml', 'activate', 'dbt', 'monitors', 'alerts', 'runs', 'pipelines', 'primitives', 'library', 'code', 'resources'] as const;
+const SECTION_ORDER = ['assets', 'templates', 'ingestions', 'agents', 'activate', 'dbt', 'monitors', 'alerts', 'runs', 'pipelines', 'primitives', 'library', 'code', 'resources'] as const;
 
 // A dismissed "Project validation failed" notice stays dismissed, across reloads, until the project's error changes.
 const validationDismissKey = (projectId: string) => `validationDismissed.${projectId}`;
@@ -1587,7 +1586,6 @@ function App() {
     ...(isCloudProject ? [] : [{ value: 'templates', label: 'Templates', icon: LayoutTemplate }]),
     { value: 'ingestions', label: 'Ingestions', icon: Download },
     { value: 'agents', label: 'Agents', icon: Bot },
-    { value: 'ai-ml', label: 'AI & ML', icon: Sparkles },
     { value: 'activate', label: 'Activate', icon: Send },
     { value: 'dbt', label: 'dbt', icon: Database },
     { value: 'monitors', label: 'Monitors', icon: ShieldCheck },
@@ -2213,16 +2211,8 @@ function App() {
             />
           </Tabs.Content>
 
-          {/* AI/ML Tab Content — single discoverable home for every
-              curated AI/ML builder (Agents & Pipelines, Document
-              Extraction, ...). Self-contained: manages its own builder
-              modals and ComponentConfigModal handoff. */}
-          <Tabs.Content value="ai-ml" className="flex-1 overflow-hidden">
-            <AiMlHub onOpenAgents={() => setActiveMainTab('agents')} onOpenTemplates={isCloudProject ? undefined : () => setActiveMainTab('templates')} />
-          </Tabs.Content>
-
           <Tabs.Content value="templates" className="flex-1 overflow-hidden">
-            <TemplatesPage key={currentProject.id} onShowOnMap={() => setActiveMainTab('assets')} />
+            <TemplatesPage key={currentProject.id} onOpenAgents={() => setActiveMainTab('agents')} onShowOnMap={() => setActiveMainTab('assets')} />
           </Tabs.Content>
 
           <Tabs.Content value="agents" className="flex-1 overflow-hidden">
@@ -2441,7 +2431,7 @@ function App() {
 
       {/* Component Config Modal -- editing an existing
           structured_document_extractor instance gets the same bespoke
-          config step as adding one (see AiMlHub's wizard handoff) instead
+          config step as adding one (see AiStepCards' wizard handoff) instead
           of dropping back to the raw generic form. Only gated on
           editingComponent (an existing instance, so a real upstream mode
           is already known); addingComponentType alone (e.g. dragging it

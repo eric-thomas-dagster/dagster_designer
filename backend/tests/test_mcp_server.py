@@ -259,7 +259,7 @@ def connected(monkeypatch, tmp_path):
         return {"components": [{"id": i, "component_type": f"lib.{c}", "category": g, "schema_url": i} for i, (c, g, _a) in _LIBRARY.items()]}
 
     async def schema(url):
-        return {"attributes": _LIBRARY[url][2]}
+        return {} if url.endswith("field_index.json") else {"attributes": _LIBRARY[url][2]}
 
     async def unreleased(project):
         return {"sqs_resource"}

@@ -67,7 +67,7 @@ describe('plainLabel', () => {
 });
 
 const ITEMS = [
-  'assets', 'catalog', 'templates', 'ingestions', 'agents', 'ai-ml', 'activate', 'dbt', 'monitors', 'alerts', 'runs', 'pipelines', 'primitives', 'library', 'code', 'resources',
+  'assets', 'catalog', 'templates', 'ingestions', 'agents', 'activate', 'dbt', 'monitors', 'alerts', 'runs', 'pipelines', 'primitives', 'library', 'code', 'resources',
 ].map((value) => ({ value, label: value }));
 
 describe('buildNavGroups', () => {
@@ -77,7 +77,6 @@ describe('buildNavGroups', () => {
     expect(groups[0].heading).toBe('');
     expect(groups[0].items.map((i) => i.value)).toEqual(ITEMS.map((i) => i.value));
     expect(groups[0].items.find((i) => i.value === 'primitives')!.label).toBe('Automation');
-    expect(groups[0].items.find((i) => i.value === 'ai-ml')!.label).toBe('AI & ML');
   });
   it('in Simple mode groups under plain headings and hides the advanced tabs', () => {
     const groups = buildNavGroups(ITEMS, { simple: true, showAdvanced: false });
@@ -87,7 +86,7 @@ describe('buildNavGroups', () => {
     const byGroup = Object.fromEntries(groups.map((g) => [g.id, g.items.map((i) => i.value)]));
     expect(byGroup.top).toEqual(['assets', 'catalog', 'templates']);
     expect(byGroup.sources).toEqual(['ingestions', 'resources']);
-    expect(byGroup.steps).toEqual(['agents', 'ai-ml', 'library']);
+    expect(byGroup.steps).toEqual(['agents', 'library']);
     expect(byGroup.outputs).toEqual(['activate']);
     expect(byGroup.schedule).toEqual(['pipelines', 'primitives']);
     expect(byGroup.checks).toEqual(['monitors', 'alerts']);

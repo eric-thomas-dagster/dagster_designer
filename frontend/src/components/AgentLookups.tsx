@@ -97,7 +97,7 @@ export function AgentLookups({ attributes, onChange }: {
       {adding && registered && (
         <AddAgentTools project={project} offered={registered.offered} onClose={() => setAdding(false)} onAdded={(name) => { setAdding(false); onChange(withLookup(attributes, name, true)); }} />
       )}
-      {lookups.length === 1 && <p className="mt-1 text-xs text-gray-500">Knowledge bases and graphs you make under AI &amp; ML show up here too.</p>}
+      {lookups.length === 1 && <p className="mt-1 text-xs text-gray-500">Knowledge bases and graphs you make under Templates show up here too.</p>}
       {busy && <p className="mt-1 text-xs text-gray-500">{ADDING_HINT}</p>}
       {problem && <p role="alert" className="mt-1 text-xs text-red-700 whitespace-pre-wrap break-words">{problem}</p>}
     </fieldset>
