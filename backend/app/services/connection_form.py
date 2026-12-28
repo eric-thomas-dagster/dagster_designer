@@ -24,7 +24,16 @@ _IN_PLAIN_WORDS = {"DuckDBResourceComponent": {
     "database": {"label": "Database file", "required": True, "default": None, "path": True,
                  "help": "The full path of your DuckDB file, like C:\\data\\shop.duckdb. A database on MotherDuck starts with md:"},
     "quack_token": {"more": True}, "quack_remote": {"more": True},
+}, "ContextSqlToolServerComponent": {
+    "context_local_dir": {"label": "Folder with your list of tables", "path": True, "folder": True, "more": False, "ask": True,
+                          "help": "Agents can only use the tables listed there. It holds a “tables” folder with one YAML file for each table."},
+    "context_repo": {"label": "Or a GitHub repository with that list", "more": False, "ask": True, "help": "Written as owner/repository. Leave it empty if you chose a folder."},
+    "duckdb_path": {"label": "DuckDB file", "path": True, "more": False, "ask": True, "help": "If your data is in a DuckDB file. Otherwise, choose a database below."},
+    "warehouse": {"label": "Database", "more": False, "ask": True, "help": "Agents can only read from it, never change anything."},
+    "context_github_token_env_var": {"label": "GitHub token", "more": True, "help": "Only for a private repository."},
 }}
+# Kept in .env like a key, but nothing to hide while typing.
+_OPEN = re.compile(r"(^|_)(host|hosts|port|user|username|account|region|url|project|project_id|database|email|domain)$")
 
 
 def is_secret(name: str) -> bool:
@@ -41,6 +50,7 @@ def _label(name: str, spec: dict[str, Any]) -> str:
 
 
 def _help(text: str) -> str:
+    text = re.sub(r"^\w+\s*=\s*'\w+'\s*:\s*", "", text.strip())  # the form shows it only then
     text = re.sub(r"^(name of )?(the |an? )?env(ironment)?[ -]?var(iable)?( name)?( that)?( holding| containing| contains| holds| with| for)?( the| an?)?\s+",
                   "", text.strip(), flags=re.I)
     text = re.sub(r"\b(\w+?)_env_var\b", lambda m: m[1].replace("_", " "), text)
@@ -68,7 +78,7 @@ def fields(schema: dict[str, Any]) -> list[dict[str, Any]]:
         out.append({
             "name": name, "label": "Name" if name == "resource_key" else _label(name, spec),
             "help": "What steps call this connection." if name == "resource_key" else _help(str(spec.get("description") or "")),
-            "type": kind, "required": required and name != "resource_key", "secret": secret, "long": secret and bool(_LONG.search(_plain(name))),
+            "type": kind, "required": required and name != "resource_key", "secret": secret, "open": secret and bool(_OPEN.search(_plain(name))), "long": secret and bool(_LONG.search(_plain(name))),
             "default": None if secret else spec.get("default"), "options": spec.get("enum") or None,
             "more": name == "resource_key" or not (required or usual or spec.get("x-dagster-visible-when")),
             "visible_when": spec.get("x-dagster-visible-when"), "label_by": spec.get("x-dagster-label-by"),
@@ -78,7 +88,8 @@ def fields(schema: dict[str, Any]) -> list[dict[str, Any]]:
     if all(f["more"] for f in out):
         for f in out:
             f["more"] = f["name"] == "resource_key"
-    return sorted(out, key=lambda f: (f["more"], not f["required"]))
+    told = list(clearer)
+    return sorted(out, key=lambda f: (f["more"], not f["required"], told.index(f["name"]) if f["name"] in told else len(told)))
 
 
 def _typed(field: dict[str, Any], value: Any) -> Any:

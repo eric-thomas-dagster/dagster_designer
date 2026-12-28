@@ -82,7 +82,7 @@ export function AgentLookups({ attributes, onChange }: {
               <label className="flex items-center gap-2 text-sm text-gray-800">
                 <input type="checkbox" checked={on} onChange={(e) => onChange(withLookup(attributes, s.name, e.target.checked, prefix))} />
                 <span className="flex-1 truncate" title={s.name}>{s.name}</span>
-                <span className="text-xs text-gray-500">{s.service}</span>
+                <span className="text-xs text-gray-500">{s.service.toLowerCase() === s.name.replace(/[_-]/g, ' ').toLowerCase() ? s.about : s.service}</span>
               </label>
               {on && <Limit projectId={project.id} server={s} chosen={limitOf(attributes, prefix)} onChange={(tools) => onChange(withLimit(project.components, attributes, prefix, tools))} />}
             </div>

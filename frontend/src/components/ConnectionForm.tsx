@@ -27,9 +27,9 @@ function Field({ field, value, onChange }: { field: ConnectionField; value: unkn
       ) : field.long || field.type === 'object' || field.type === 'array' ? (
         <textarea {...common} rows={3} spellCheck={false} autoComplete="off" placeholder={field.saved ? 'Saved. Paste a new one to replace it.' : ''} />
       ) : (
-        <input {...common} type={field.secret ? 'password' : 'text'} inputMode={field.type === 'integer' ? 'numeric' : undefined} autoComplete="off" placeholder={field.saved ? 'Saved. Type a new one to replace it.' : ''} />
+        <input {...common} type={field.secret && !field.open ? 'password' : 'text'} inputMode={field.type === 'integer' ? 'numeric' : undefined} autoComplete="off" placeholder={field.saved ? 'Saved. Type a new one to replace it.' : ''} />
       )}
-      {field.path && <span className="mt-1.5 block"><PathBrowseButton name="duckdb database" kind="file" compact value={value} onPicked={onChange} /></span>}
+      {field.path && <span className="mt-1.5 block"><PathBrowseButton name={field.folder ? 'folder' : 'duckdb database'} kind={field.folder ? 'directory' : 'file'} compact value={value} onPicked={onChange} /></span>}
       {field.help && <span className="mt-1 block text-xs font-normal text-gray-500">{field.help}</span>}
     </label>
   );

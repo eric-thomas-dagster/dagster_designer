@@ -5,7 +5,7 @@ import { connectionsApi, projectsApi, type Connection } from '@/services/api';
 import { useProjectStore } from '@/hooks/useProject';
 import { connectTitle } from '@/lib/connectionTypes';
 import type { ComponentInstance } from '@/types';
-import { AgentToolsSection } from './AgentTools';
+import { AgentToolsSection, ServerToolList } from './AgentTools';
 import { ConnectionForm } from './ConnectionForm';
 import { WatchDatabaseDialog } from './WatchDatabaseDialog';
 import { ConnectionTypePicker } from './ConnectionTypePicker';
@@ -143,6 +143,8 @@ export function ConnectionsPanel({ onEdit, onAddStep }: {
   const [open, setOpen] = useState<{ componentId: string; title: string; step?: string; service?: string } | null>(null);
   const [using, setUsing] = useState<Connection | null>(null);
   const [watching, setWatching] = useState<string | null>(null);
+  /** The agent tool in another project whose tools are being shown. */
+  const [asked, setAsked] = useState<string | null>(null);
   const [copying, setCopying] = useState<string | null>(null);
   const projectId = currentProject?.id ?? '';
   const version = currentProject?.updated_at;
@@ -212,22 +214,35 @@ export function ConnectionsPanel({ onEdit, onAddStep }: {
         {!!elsewhere?.connections.length && (
           <section>
             <h3 className="text-sm font-semibold text-gray-900">From your other projects</h3>
-            <p className="mt-1 text-xs text-gray-500">Copies the connection and its saved keys into this project.</p>
-            <ul className="mt-3 divide-y divide-gray-100 rounded-lg border border-gray-200 bg-white">
-              {elsewhere.connections.map((c) => {
-                const id = `${c.project_id}/${c.step}`;
-                return (
-                  <li key={id} className="flex items-center gap-3 px-4 py-2.5">
-                    <span className="min-w-0 flex-1 truncate text-sm text-gray-900">
-                      {c.service} <span className="text-gray-500">{c.connection}, in {c.project}</span>
-                    </span>
-                    <button type="button" onClick={() => copy(c.project_id, c.step)} disabled={!!copying} className="flex shrink-0 items-center gap-1.5 rounded-md border border-gray-300 px-2.5 py-1 text-xs text-gray-700 hover:bg-gray-50 disabled:opacity-50">
-                      {copying === id ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <Copy className="h-3.5 w-3.5" />} Use here
-                    </button>
-                  </li>
-                );
-              })}
-            </ul>
+            <p className="mt-1 text-xs text-gray-500">Copies one into this project, with its saved keys.</p>
+            {[elsewhere.connections.filter((c) => !c.for_agents), elsewhere.connections.filter((c) => c.for_agents)].map((list, tools) => list.length > 0 && (
+              <div key={tools} className="mt-3">
+                {!!tools && <h4 className="mb-1.5 text-xs font-medium text-gray-700">Tools for agents</h4>}
+                <ul className="divide-y divide-gray-100 rounded-lg border border-gray-200 bg-white" aria-label={tools ? 'Tools for agents in your other projects' : 'Connections in your other projects'}>
+                  {list.map((c) => {
+                    const id = `${c.project_id}/${c.step}`;
+                    const same = c.service.toLowerCase() === c.connection.replace(/[_-]/g, ' ').toLowerCase();
+                    return (
+                      <li key={id} className="px-4 py-2.5">
+                        <div className="flex items-center gap-3">
+                          <div className="min-w-0 flex-1">
+                            <div className="truncate text-sm text-gray-900">{c.service} <span className="text-gray-500">{same ? '' : `${c.connection}, `}in {c.project}</span></div>
+                            {c.about && <div className="truncate text-xs text-gray-600" title={c.about}>{c.about}</div>}
+                          </div>
+                          {c.for_agents && (
+                            <button type="button" onClick={() => setAsked(asked === id ? null : id)} aria-expanded={asked === id} className="shrink-0 rounded-md border border-gray-300 px-2.5 py-1 text-xs text-gray-700 hover:bg-gray-50">What it can do</button>
+                          )}
+                          <button type="button" onClick={() => copy(c.project_id, c.step)} disabled={!!copying} className="flex shrink-0 items-center gap-1.5 rounded-md border border-gray-300 px-2.5 py-1 text-xs text-gray-700 hover:bg-gray-50 disabled:opacity-50">
+                            {copying === id ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <Copy className="h-3.5 w-3.5" />} Use here
+                          </button>
+                        </div>
+                        {asked === id && <div className="mt-2"><ServerToolList projectId={c.project_id} server={{ step: c.step, missing: [] }} /></div>}
+                      </li>
+                    );
+                  })}
+                </ul>
+              </div>
+            ))}
           </section>
         )}
 

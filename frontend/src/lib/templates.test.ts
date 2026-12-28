@@ -1,11 +1,11 @@
 import { describe, expect, it } from 'vitest';
-import { accountOf, buildNarrated, buildShorts, categoriesOf, findTemplates, narratedProblem, openAiKeyOf, shortsProblem, TEMPLATES, templatesWith, videosIn, type NarratedForm, type ShortsForm } from './templates';
+import { accountOf, buildNarrated, buildShorts, categoriesOf, findTemplates, narratedProblem, openAiKeyOf, listenerFor, shortsProblem, TEMPLATES, templatesWith, videosIn, type NarratedForm, type ShortsForm } from './templates';
 import { flowProblem } from './agentFlow';
 import { AGENT_TEMPLATES, readAgentTemplates, startFrom } from './agentStarters';
 import { mediaIn } from './mediaFiles';
 
 const openai = { connection: '', provider: 'openai', model: 'gpt-4o-mini', apiKeyEnvVar: 'OPENAI_API_KEY' };
-const shorts: ShortsForm = { from: 'file', path: 'C:\\v\\talk.mp4', type: 'mp4', lookingFor: ' funny bits ', count: 3, length: 1, shape: '9:16', fit: 'whole', captions: true, title: true, outputDir: 'shorts', model: openai, speechKey: 'OPENAI_API_KEY' };
+const shorts: ShortsForm = { from: 'file', path: 'C:\\v\\talk.mp4', type: 'mp4', lookingFor: ' funny bits ', count: 3, length: 1, shape: '9:16', fit: 'whole', captions: true, title: true, outputDir: 'shorts', model: openai, listener: 'openai', speechKey: 'OPENAI_API_KEY' };
 const narrated: NarratedForm = { from: 'text', text: 'We shipped it.', step: '', style: '', scenes: 4, shape: '9:16', voice: 'nova', outputDir: 'out/', model: openai, footageKey: 'GEMINI_API_KEY', speechKey: 'OPENAI_API_KEY' };
 
 describe('templates', () => {
@@ -24,6 +24,18 @@ describe('templates', () => {
     expect(items[0].attributes.path).toBe('C:\\v\\talk.mp4');
     expect(items[2].attributes).toMatchObject({ looking_for: 'funny bits', moments_per_video: 3, shortest_seconds: 15, longest_seconds: 60, model: 'gpt-4o-mini', api_key_env_var: 'OPENAI_API_KEY' });
     expect(items[3].attributes).toMatchObject({ fit: 'whole', captions: true, title_seconds: 3 });
+  });
+  it('shorts need no OpenAI: this computer or another service can listen', () => {
+    const claude = { ...openai, provider: 'anthropic', model: 'claude-sonnet-5-6', apiKeyEnvVar: 'ANTHROPIC_API_KEY' };
+    expect([listenerFor(claude), listenerFor(openai)]).toEqual(['local', 'openai']);
+    const here = { ...shorts, model: claude, listener: 'local' as const, speechKey: '' };
+    expect(shortsProblem(here)).toBeNull();
+    const [, transcript, moments] = buildShorts(here, 'talk', []);
+    expect(transcript).toMatchObject({ component_id: 'audio_transcriber', attributes: { upstream_asset_key: 'talk_videos', segments_column: 'segments' } });
+    expect(JSON.stringify(buildShorts(here, 'talk', []))).not.toMatch(/OPENAI/);
+    expect(moments.attributes.api_key_env_var).toBe('ANTHROPIC_API_KEY');
+    expect(shortsProblem({ ...here, listener: 'groq' })).toMatch(/Groq/);
+    expect(buildShorts({ ...here, listener: 'mistral', speechKey: 'M' }, 'talk', [])[1].attributes).toMatchObject({ model: 'mistral/voxtral-mini-latest', api_key_env_var: 'M' });
   });
   it('takes every video in a folder, however its ending is written', () => {
     expect(videosIn('C:\\v\\', 'mp4')).toBe('C:\\v/*.[mM][pP]4');
