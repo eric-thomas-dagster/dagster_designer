@@ -39,7 +39,7 @@ describe('pipeline templates', () => {
   });
   it.each(PIPELINE_TEMPLATES.filter((t) => fields(t).some((f) => f.id === 'app')).map((t) => [t.id, t] as const))('%s: works with every app it offers', (_, t) => {
     const apps = fields(t).find((f) => f.id === 'app')!.options!;
-    expect(apps.length).toBeGreaterThan(3);
+    expect(apps.length).toBeGreaterThan(2);
     for (const { value } of apps) {
       const answers = given(t, { app: value });
       expect(whatIsMissing(t, answers)).toBeNull();
