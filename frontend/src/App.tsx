@@ -76,7 +76,7 @@ import { dagsterUIApi, projectsApi, filesApi, primitivesApi, dagsterPlusOrgBaseU
 import { subscribeRecipeEditor, type ExistingPipeline } from './lib/recipeEditor';
 import type { WarehouseDialect } from './lib/recipeOps';
 import type { ComponentInstance } from './types';
-import { API_BASE } from '@/services/api';
+import { API_BASE, type PrimitiveCategory } from '@/services/api';
 import { dbg } from '@/lib/debug';
 import { lazyComponent, lazyPage } from './lib/lazyComponent';
 import { DropImportOverlay } from './components/DropImportOverlay';
@@ -459,6 +459,8 @@ function App() {
   // the Project Components sidebar in catalog mode (it only applies to
   // the DAG view -- catalog is a searchable table with no drop zone).
   const [assetsViewMode, setAssetsViewMode] = useState<'graph' | 'catalog'>('graph');
+  // An asset opened from the list of late data goes back to that list.
+  const [backToSchedules, setBackToSchedules] = useState(false);
   // Ribbon host node -- GraphEditor portals its ribbon here so it spans
   // full width above the sidebar + graph + property panel (i.e. stops
   // shifting position when the property panel opens on the right).
@@ -467,6 +469,7 @@ function App() {
   // Triggered from catalog rows and the "View full details" button in
   // the PropertyPanel; null means the overlay is closed.
   const [detailNodeId, setDetailNodeId] = useState<string | null>(null);
+  useEffect(() => { if (!detailNodeId) setBackToSchedules(false); }, [detailNodeId]);
   // Which tab AssetDetailPage should open on -- set alongside detailNodeId
   // when a caller wants to land somewhere other than Overview (e.g.
   // drilling into an asset's Insights tab from the deployment-level
@@ -599,7 +602,7 @@ function App() {
     setTemplateBuilderTab(category);
   };
   const [pipelineForm, setPipelineForm] = useState<{ category: string; job?: string; startWith?: Exclude<StartKind, 'other'>; steps?: string[] } | null>(null);
-  const [scheduleTab, setScheduleTab] = useState<'job' | 'schedule' | 'sensor'>('job');
+  const [scheduleTab, setScheduleTab] = useState<PrimitiveCategory>('job');
   const [primitiveToOpen, setPrimitiveToOpen] = useState<{ category: string; name: string; assetKey?: string } | null>(null);
   const [addComponentOpen, setAddComponentOpen] = useState(false);
   const [quickScheduleOpen, setQuickScheduleOpen] = useState(false);
@@ -1508,6 +1511,23 @@ function App() {
   const addFromElsewhere = (componentType: string) => { setMapDrop(null); handleAddComponentType(componentType); };
 
   useEffect(() => { setPipelineForm(null); setScheduleTab('job'); }, [currentProject?.id]);
+  // Pages remember what they read by project. Another deployment has other schedules, runs and keys, so all of it is read again,
+  // and whatever was open belongs to the one that was left.
+  const deploymentRef = useRef({ id: currentProject?.id, deployment: currentProject?.dagster_plus_deployment });
+  useEffect(() => {
+    const before = deploymentRef.current;
+    deploymentRef.current = { id: currentProject?.id, deployment: currentProject?.dagster_plus_deployment };
+    if (!currentProject || before.id !== currentProject.id || before.deployment === currentProject.dagster_plus_deployment) return;
+    setDetailNodeId(null); setDetailInitialTab(undefined); setSelectedNodeId(null);
+    setRunToOpen(null); setMonitorToOpen(null); setPrimitiveToOpen(null); setPipelineForm(null);
+    void queryClient.resetQueries({ predicate: (q) => q.queryKey.includes(currentProject.id) });
+  }, [currentProject?.id, currentProject?.dagster_plus_deployment]);
+  // The lists that come from the map are read again when a newer one has arrived.
+  useEffect(() => {
+    if (!currentProject?.dagster_plus_graph_hydrated_at) return;
+    void queryClient.invalidateQueries({ queryKey: ['primitives', currentProject.id] });
+    void queryClient.invalidateQueries({ queryKey: ['definitions', currentProject.id] });
+  }, [currentProject?.id, currentProject?.dagster_plus_graph_hydrated_at]);
   const { drafts: allDrafts, refresh: refreshDrafts, refreshKey: draftsRefreshKey } = useDrafts(currentProject?.id ?? null);
 
   // ---- "+ Add → Schedule": pick what and when; deployment assets become drafts (PR), sandbox assets go to the sandbox ----
@@ -2059,7 +2079,7 @@ function App() {
 
       {/* Main content */}
       {currentProject ? (
-        <Tabs.Root value={activeMainTab} onValueChange={setActiveMainTab} className="flex-1 flex flex-col overflow-hidden">
+        <Tabs.Root key={currentProject?.dagster_plus_deployment ?? ''} value={activeMainTab} onValueChange={setActiveMainTab} className="flex-1 flex flex-col overflow-hidden">
           {/* Hidden Tabs.List to satisfy Radix a11y (real nav is the sidebar) */}
           <Tabs.List className="sr-only" aria-hidden="true">
             {navItems.map(({ value, label }) => (
@@ -2096,8 +2116,8 @@ function App() {
                 <AssetDetailPage
                   nodeId={detailNodeId}
                   initialTab={detailInitialTab}
-                  backTo={assetsViewMode === 'catalog' ? 'Catalog' : 'Map'}
-                  onClose={() => { setDetailNodeId(null); setDetailInitialTab(undefined); }}
+                  backTo={backToSchedules ? 'Schedules & triggers' : assetsViewMode === 'catalog' ? 'Catalog' : 'Map'}
+                  onClose={() => { setDetailNodeId(null); setDetailInitialTab(undefined); if (backToSchedules) setActiveMainTab('primitives'); }}
                   onNavigate={(nextNodeId) => setDetailNodeId(nextNodeId)}
                   onOpenRun={handleOpenRun}
                   onNewPrimitiveForAsset={(category, assetKey) => openNewPrimitive(category, assetKey)}
@@ -2148,7 +2168,7 @@ function App() {
                 onAddDataSource={setIngestionWizardType}
                 viewMode={assetsViewMode}
                 onViewModeChange={setAssetsViewMode}
-                onOpenAssetDetail={setDetailNodeId}
+                onOpenAssetDetail={(id, tab) => { setDetailInitialTab(tab); setDetailNodeId(id); }}
                 onDropComponent={handleAddComponentType}
                 onEditComponent={setEditingComponent}
                 ribbonHost={assetsRibbonHost}
@@ -2168,7 +2188,7 @@ function App() {
                   onConfigureComponent={setEditingComponent}
                   onOpenFile={handleOpenFile}
                   onNewPrimitiveForAsset={(category, assetKey) => openNewPrimitive(category, assetKey)}
-                  onOpenDetail={setDetailNodeId}
+                  onOpenDetail={(id, tab) => { setDetailInitialTab(tab); setDetailNodeId(id); }}
                   onOpenMonitor={handleOpenMonitor}
                   onSaveComponent={handleSaveComponent}
                 />
@@ -2317,7 +2337,7 @@ function App() {
                 onOpenFile={handleOpenFile}
                 openPrimitive={primitiveToOpen}
                 onOpenPrimitiveConsumed={() => setPrimitiveToOpen(null)}
-                onOpenAsset={(nodeId) => { setActiveMainTab('assets'); setDetailNodeId(nodeId); }}
+                onOpenAsset={(nodeId, from) => { setActiveMainTab('assets'); setDetailNodeId(nodeId); if (from) { setScheduleTab(from); setBackToSchedules(true); } }}
                 onEditComponent={(component, sourceFile) => {
                   primitiveSourceRef.current.set(component.id, {
                     sourceFile,

@@ -163,6 +163,8 @@ def _build_cloud_primitives(project) -> Dict[str, List[Dict[str, Any]]]:
             "asset_key": asset_key,
             "status": node.data.get("freshness_status"),
             "policy": policy,
+            "group": node.data.get("group_name"),
+            "last_updated": node.data.get("freshness_last_materialized"),
             "code_location": node.data.get("code_location"),
         })
     return {

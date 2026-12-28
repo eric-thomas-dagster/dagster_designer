@@ -1,3 +1,4 @@
+import { runLive } from '@/lib/liveRun';
 import { trackRun, useIsRunning } from '@/lib/runningAssets';
 import { deleteStep } from '@/lib/stepEdits';
 import { useState, useEffect, useMemo, Suspense } from 'react';
@@ -17,7 +18,7 @@ import { lazyComponent } from '../lib/lazyComponent';
 const DataPreviewModal = lazyComponent(() => import('./DataPreviewModal'), 'DataPreviewModal');
 import { notify, confirmDialog } from './Notifications';
 import { downstreamAssetLabels, summarizeNames } from '@/lib/dependents';
-import { assetsApi, projectsApi, primitivesApi, partitionsApi, API_BASE, type BackfillRequest } from '@/services/api';
+import { assetsApi, projectsApi, primitivesApi, partitionsApi, API_BASE, SANDBOX_LOCATION_NAME, type BackfillRequest } from '@/services/api';
 import type { ComponentInstance } from '@/types';
 import { ScheduleNote } from './ScheduleNote';
 import { StepSettings } from './StepSettings';
@@ -85,7 +86,7 @@ interface PropertyPanelProps {
   onOpenFile?: (filePath: string) => void;
   onNewPrimitiveForAsset?: (category: 'schedule' | 'job' | 'sensor' | 'asset_check' | 'freshness_policy', assetKey: string) => void;
   /** Opens the full-screen AssetDetailPage overlay for this node. */
-  onOpenDetail?: (nodeId: string) => void;
+  onOpenDetail?: (nodeId: string, tab?: 'partitions') => void;
   /** Jumps to this check's row in the Monitors tab (status/history), as an
    * alternative to opening its source code. */
   onOpenMonitor?: (assetKey: string, checkName: string) => void;
@@ -631,8 +632,14 @@ export function PropertyPanel({ nodeId, onConfigureComponent, onOpenFile, onNewP
       setHasEdited(true);
     };
 
+    const live = !!(currentProject as any)?.is_dagster_plus;
+    const filledElsewhere = live && (node.data as any).is_materializable === false;
     const handleMaterialize = async () => {
       if (!currentProject) return;
+      if (live) {
+        await runLive(currentProject, { ...node.data, asset_key: node.data.asset_key || node.id }, { pickPart: () => onOpenDetail?.(node.id, 'partitions'), done: () => void useProjectStore.getState().loadProject(currentProject.id) });
+        return;
+      }
 
       // isPartitioned is already kept in sync for the selected node (see
       // the effect above) -- materialize() with no partition fails
@@ -788,23 +795,23 @@ export function PropertyPanel({ nodeId, onConfigureComponent, onOpenFile, onNewP
               <DropdownMenu.Root open={showMaterializeMenu} onOpenChange={setShowMaterializeMenu}>
                 <div className="flex items-stretch">
                   <button
-                    onClick={isPartitioned ? handleOpenBackfill : handleMaterialize}
-                    disabled={isMaterializing || !!(currentProject as any)?.is_dagster_plus}
-                    title={(currentProject as any)?.is_dagster_plus ? "Not available on Dagster+ (read-only)" : undefined}
-                    className="flex items-center space-x-1 pl-3 pr-2 py-1.5 text-sm bg-emerald-600 text-white rounded-l-md hover:bg-emerald-700 disabled:bg-gray-400 disabled:cursor-not-allowed"
+                    onClick={isPartitioned && !live ? handleOpenBackfill : handleMaterialize}
+                    disabled={isMaterializing || filledElsewhere}
+                    title={filledElsewhere ? 'Filled outside Dagster, so there is nothing to run' : live ? `Runs this step in ${currentProject?.dagster_plus_deployment || 'Dagster+'}` : undefined}
+                    className={`flex items-center space-x-1 pl-3 py-1.5 text-sm bg-emerald-600 text-white ${live ? 'rounded-md pr-3' : 'rounded-l-md pr-2'} hover:bg-emerald-700 disabled:bg-gray-400 disabled:cursor-not-allowed`}
                   >
                     <Play className="w-4 h-4" />
                     <span><Plain text={isMaterializing ? 'Materializing' : 'Materialize'} />{isMaterializing ? '...' : ''}</span>
                   </button>
-                  <DropdownMenu.Trigger asChild>
+                  {!live && <DropdownMenu.Trigger asChild>
                     <button
                       aria-label="More ways to run"
-                      disabled={isMaterializing || !!(currentProject as any)?.is_dagster_plus}
+                      disabled={isMaterializing}
                       className="flex items-center px-1.5 text-white bg-emerald-600 border-l border-emerald-500 rounded-r-md hover:bg-emerald-700 disabled:bg-gray-400 disabled:cursor-not-allowed"
                     >
                       <ChevronDown className="w-3 h-3" />
                     </button>
-                  </DropdownMenu.Trigger>
+                  </DropdownMenu.Trigger>}
                 </div>
                 <DropdownMenu.Portal>
                   {/* Was a hand-rolled `absolute right-0` div with no
@@ -1947,7 +1954,8 @@ export function PropertyPanel({ nodeId, onConfigureComponent, onOpenFile, onNewP
               </FreshnessPolicySection>
 
               {/* Delete Component Instance Button - only for non-factory components */}
-              {!sourceComponent.is_asset_factory && (
+              {/* What is live on Dagster+ is taken away in its code, not from here. */}
+              {!sourceComponent.is_asset_factory && (!(currentProject as any)?.is_dagster_plus || (node.data as any).code_location === SANDBOX_LOCATION_NAME) && (
                 <div className="border-t border-red-200 pt-4 mt-4">
                   <button
                     onClick={async () => {

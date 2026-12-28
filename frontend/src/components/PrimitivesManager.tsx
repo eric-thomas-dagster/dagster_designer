@@ -1,5 +1,7 @@
 import { useState, useEffect } from 'react';
 import { freshnessWord } from '@/lib/status';
+import { AutomationTimeline } from './AutomationTimeline';
+import { LateData } from './LateData';
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
 import * as Tabs from '@radix-ui/react-tabs';
 import * as Dialog from '@radix-ui/react-dialog';
@@ -62,7 +64,7 @@ interface PrimitivesManagerProps {
   onOpenPrimitiveConsumed?: () => void;
   /** Jump to a specific asset's detail page (e.g. clicking a target asset
    *  chip on a cloud sensor/job's detail view). */
-  onOpenAsset?: (nodeId: string) => void;
+  onOpenAsset?: (nodeId: string, /** The tab to come back to. */ from?: PrimitiveCategory) => void;
   /** Opens the SAME generic ComponentConfigModal used everywhere else in
    *  the app for editing a component instance -- per explicit feedback,
    *  NOT a one-off read-only viewer built just for this panel. Schedules/
@@ -87,12 +89,15 @@ export function PrimitivesManager({
   const { currentProject, loadProject } = useProjectStore();
   const [activeTab, setActiveTab] = useState<PrimitiveCategory>(startOn);
   const [looking, setLooking] = useState<string | null>(null);
+  const [asTimeline, setAsTimeline] = useState(() => localStorage.getItem('designer:schedules-timeline') === '1');
+  const showTimeline = (on: boolean) => { setAsTimeline(on); localStorage.setItem('designer:schedules-timeline', on ? '1' : '0'); };
   const [past, setPast] = useState<string | null>(null);
   const { simple, advanced } = useSimpleMode();
   // Nearly every schedule and trigger belongs to one pipeline, so they are shown with it, and only have lists of their own for
   // people who want them. Checks are all on the Monitors page.
   const oneList = !advanced;
   const shownTab: PrimitiveCategory = oneList && activeTab !== 'freshness_policy' ? 'job' : activeTab;
+  const timelineShown = asTimeline && ['job', 'schedule', 'sensor'].includes(shownTab);
   const newWord = simple
     ? { schedule: 'schedule', job: 'pipeline', sensor: 'trigger', asset_check: 'check', freshness_policy: 'late-data rule' }[shownTab]
     : shownTab.replace(/_/g, ' ');
@@ -137,7 +142,7 @@ export function PrimitivesManager({
     staleTime: 60_000,
   });
 
-  const { data: automations, isLoading: automationsLoading, error: automationsError } = useAutomations(currentProject?.id, ['schedule', 'sensor', 'job'].includes(activeTab));
+  const { data: automations, isLoading: automationsLoading, error: automationsError } = useAutomations(currentProject?.id, !!(currentProject as any)?.is_dagster_plus || ['schedule', 'sensor', 'job'].includes(activeTab));
   const [changing, setChanging] = useState<Automation | null>(null);
 
   // Combine refetch functions
@@ -410,7 +415,7 @@ export function PrimitivesManager({
             <p className="text-sm font-medium mb-2">No {newWord}s yet</p>
             {isCloud ? (
               <p className="text-xs text-gray-600">
-                Dagster+ deployments define these in code; none are visible for the selected deployment.
+                These are set up in each project's code. This deployment has none.
               </p>
             ) : (
               <>
@@ -685,7 +690,8 @@ export function PrimitivesManager({
             { value: 'asset_check', label: simple ? 'Checks' : 'Asset Checks', Icon: CheckCircle },
             { value: 'freshness_policy', label: simple ? 'Late-data rules' : 'Freshness Policies', Icon: Timer },
           ] as const).filter(({ value }) => !oneList || value === 'job' || value === 'freshness_policy').map(({ value, label, Icon }) => {
-            const count = getMergedPrimitives(value as PrimitiveCategory).length + (oneList && value === 'job' ? onTheirOwn('schedule').length + onTheirOwn('sensor').length : 0);
+            // Which schedules belong to a pipeline isn't known on Dagster+ until they are loaded, and they would count twice.
+            const count = oneList && value === 'job' && isCloudProject && !automations ? 0 : getMergedPrimitives(value as PrimitiveCategory).length + (oneList && value === 'job' ? onTheirOwn('schedule').length + onTheirOwn('sensor').length : 0);
             return (
               <Tabs.Trigger
                 key={value}
@@ -702,6 +708,13 @@ export function PrimitivesManager({
           })}
         </Tabs.List>
           <div className="flex items-center gap-2 pr-3">
+            {['job', 'schedule', 'sensor'].includes(shownTab) && (
+              <div className="inline-flex rounded-md bg-gray-100 p-0.5" role="group" aria-label="How to show them">
+                {([[false, 'List'], [true, 'Timeline']] as const).map(([on, label]) => (
+                  <button key={label} type="button" aria-pressed={asTimeline === on} onClick={() => showTimeline(on)} className={`rounded px-2.5 py-1 text-xs ${asTimeline === on ? 'bg-white font-medium text-gray-900 shadow-sm' : 'text-gray-600'}`}>{label}</button>
+                ))}
+              </div>
+            )}
             {assetFilter && activeTab === 'asset_check' && (
               <span className="inline-flex items-center gap-1 rounded-full border border-indigo-200 bg-indigo-50 px-2.5 py-1 text-xs text-indigo-800">
                 Checks on <code className="font-mono">{assetFilter}</code>
@@ -729,7 +742,7 @@ export function PrimitivesManager({
                 ))}
               </select>
             )}
-            {isCloudProject && codeLocationOptions.length > 1 && (
+            {isCloudProject && codeLocationOptions.length > 1 && shownTab !== 'freshness_policy' && !timelineShown && (
               <GroupByLocationToggle value={groupByLocationPref} onChange={setGroupByLocationPref} />
             )}
             {(!isCloudProject || shownTab === 'job' || shownTab === 'schedule') && (
@@ -746,11 +759,17 @@ export function PrimitivesManager({
           </div>
       </div>
 
-        <Tabs.Content value="schedule" className="flex-1 overflow-y-auto">
+        {timelineShown && (
+          <div className="flex-1 overflow-y-auto">
+            {automations ? <AutomationTimeline projectId={currentProject.id} automations={automations.filter((a) => (shownTab === 'job' || a.kind === shownTab) && (!codeLocationFilter || a.code_location === codeLocationFilter))} />
+              : <p role="status" className="px-8 py-5 text-sm text-gray-500">{automationsLoading ? 'Loading the schedules and triggers…' : "The schedules and triggers couldn't be loaded. Press Refresh to try again."}</p>}
+          </div>
+        )}
+        <Tabs.Content value="schedule" className={timelineShown ? 'hidden' : 'flex-1 overflow-y-auto'}>
           {renderPrimitivesList(getMergedPrimitives('schedule'), 'schedule')}
         </Tabs.Content>
 
-        <Tabs.Content value="job" className="flex-1 overflow-y-auto">
+        <Tabs.Content value="job" className={timelineShown ? 'hidden' : 'flex-1 overflow-y-auto'}>
           {(!oneList || getMergedPrimitives('job').length > 0 || !(onTheirOwn('schedule').length + onTheirOwn('sensor').length)) && renderPrimitivesList(getMergedPrimitives('job'), 'job')}
           {oneList && isCloudProject && !automations && (
             <p className="border-t border-gray-200 px-8 py-4 text-sm text-gray-500">{automationsLoading ? 'Loading what starts them…' : automationsError ? "The schedules and triggers couldn't be loaded. Press Refresh to try again." : null}</p>
@@ -763,7 +782,7 @@ export function PrimitivesManager({
           ))}
         </Tabs.Content>
 
-        <Tabs.Content value="sensor" className="flex-1 overflow-y-auto">
+        <Tabs.Content value="sensor" className={timelineShown ? 'hidden' : 'flex-1 overflow-y-auto'}>
           {renderPrimitivesList(getMergedPrimitives('sensor'), 'sensor')}
         </Tabs.Content>
 
@@ -772,7 +791,12 @@ export function PrimitivesManager({
         </Tabs.Content>
 
         <Tabs.Content value="freshness_policy" className="flex-1 overflow-y-auto">
-          {renderPrimitivesList(getMergedPrimitives('freshness_policy'), 'freshness_policy')}
+          {isCloudProject && getMergedPrimitives('freshness_policy').length > 0
+            ? <LateData rules={getMergedPrimitives('freshness_policy')} onOpen={(key, location) => {
+                const node = currentProject.graph.nodes.find((n) => n.data?.asset_key === key && (!location || (n.data as any)?.code_location === location));
+                if (node) onOpenAsset?.(node.id, 'freshness_policy');
+              }} />
+            : renderPrimitivesList(getMergedPrimitives('freshness_policy'), 'freshness_policy')}
         </Tabs.Content>
       </Tabs.Root>
 

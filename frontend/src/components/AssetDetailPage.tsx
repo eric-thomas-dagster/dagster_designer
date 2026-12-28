@@ -13,11 +13,13 @@ import { readable } from '@/lib/agentFlow';
 import { cronToWords } from '@/lib/planSummary';
 import { scheduleName, statusWord } from '@/lib/runName';
 import { materializeFailure } from '@/lib/materializeError';
+import { runLive } from '@/lib/liveRun';
 import { seeResultAction } from '@/lib/runResult';
 import { askWhatGoesIn } from './AgentRun';
 import { startRun, useIsRunning } from '@/lib/runningAssets';
 import { BackButton } from './BackButton';
-import { notify } from './Notifications';
+import { confirmDialog, notify } from './Notifications';
+import { openRun } from '@/lib/runLink';
 import { isTauri } from '@/services/tauri';
 import { buildAssetLink } from '@/lib/deepLink';
 import { PartitionBackfill } from './PartitionBackfill';
@@ -161,6 +163,10 @@ export function AssetDetailPage({ nodeId, onClose, onNewPrimitiveForAsset, onNav
       return;
     }
     const key = assetKeyForModelQuery;
+    if ((currentProject as any).is_dagster_plus) {
+      await runLive(currentProject, { ...node?.data, asset_key: key }, { done: () => void loadProject(currentProject.id) });
+      return;
+    }
     const tags = await askWhatGoesIn(currentProject.components, [key]);
     if (tags === null) return;
     const finished = startRun(currentProject.id, key);
@@ -257,9 +263,9 @@ export function AssetDetailPage({ nodeId, onClose, onNewPrimitiveForAsset, onNav
           {madeHere ? (
             <button
               onClick={run}
-              disabled={isCloud || running}
+              disabled={running}
               className="inline-flex items-center gap-1.5 px-3 py-1.5 text-sm font-medium bg-primary text-primary-foreground rounded-md hover:bg-accent disabled:opacity-50 disabled:cursor-not-allowed"
-              title={isCloud ? 'Run it from Dagster+: this view only reads' : 'Build this again with fresh data'}
+              title={isCloud ? `Runs this step in ${currentProject.dagster_plus_deployment || 'Dagster+'}` : 'Build this again with fresh data'}
             >
               {running ? <Loader2 className="w-4 h-4 animate-spin" /> : <Play className="w-4 h-4" />}
               <Plain text={running ? 'Materializing' : 'Materialize'} />
@@ -932,11 +938,12 @@ function PartitionDetailPanel({
   });
 
   const handleMaterialize = async () => {
+    if (isCloud && !(await confirmDialog(`"${assetKey}" runs now for ${partition}, for real.`, { title: 'Run it on Dagster+?', confirmLabel: 'Run it' }))) return;
     setMaterializing(true);
     try {
       if (isCloud) {
         const r = await partitionsApi.materializePartitionCloud(projectId, assetKey, partition);
-        if (r.success) notify.success(r.message);
+        if (r.success) notify.success(r.message, r.run_id ? { action: { label: 'See the run', onClick: () => openRun(r.run_id!) }, durationMs: 8000 } : undefined);
         else notify.error(r.message);
       } else {
         const r = await projectsApi.materialize(projectId, [assetKey], undefined, undefined, partition);

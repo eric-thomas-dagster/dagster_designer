@@ -72,7 +72,7 @@ async def query(
     """Run a GraphQL query against the deployment. Returns the top-level
     `data` object or raises DagsterPlusError with a helpful message."""
     if not org or not token:
-        raise DagsterPlusError("Dagster+ connection needs both org and token.")
+        raise DagsterPlusError("You aren't signed in to Dagster+ here. Sign in under Settings, then refresh." if org else "This project doesn't say which Dagster+ organization it belongs to.")
     url = _graphql_url(org, deployment, region)
     # Handle POST redirects ourselves. httpx's follow_redirects=True
     # sometimes returns HTML from the redirect target when the POST
@@ -973,6 +973,15 @@ query DagsterPlusAssetDiffHistory($assetKey: AssetKeyInput!, $limit: Int!) {
 # instead, which needs no GraphQL mutation. Distinct from the simpler
 # LAUNCH_RUN_MUTATION above (selector-only, no partition tag / asset
 # selection support) that pipelines.py's plain "run this job" uses.
+ASSET_TO_RUN_QUERY = """
+query DesignerAssetToRun($assetKey: AssetKeyInput!) {
+  assetNodeOrError(assetKey: $assetKey) {
+    __typename
+    ... on AssetNode { isMaterializable isPartitioned jobNames repository { name location { name } } }
+  }
+}
+"""
+
 LAUNCH_PARTITION_RUN_MUTATION = """
 mutation DagsterPlusLaunchPartitionRun($executionParams: ExecutionParams!) {
   launchRun(executionParams: $executionParams) {

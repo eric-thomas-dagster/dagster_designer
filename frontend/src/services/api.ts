@@ -1947,6 +1947,8 @@ export const automationsApi = {
   list: async (projectId: string): Promise<Automation[]> => (await api.get(`/automations/${projectId}`)).data.automations,
   past: async (projectId: string, a: Automation, every = false): Promise<{ ticks: PastTick[]; looked: PastTick | null }> =>
     (await api.get(`/automations/${projectId}/past`, { params: { kind: a.kind, name: a.name, code_location: a.code_location, repository: a.repository, every } })).data,
+  /** What all of them did in the last days, by kind, code location and name. */
+  timeline: async (projectId: string, days: number): Promise<Record<string, PastTick[]>> => (await api.get(`/automations/${projectId}/timeline`, { params: { days } })).data.past,
   turn: async (projectId: string, a: Automation, on: boolean): Promise<{ on: boolean }> =>
     (await api.post(`/automations/${projectId}/turn`, { kind: a.kind, name: a.name, code_location: a.code_location, on })).data,
   changeWhen: async (projectId: string, a: Automation, cron: string, timezone: string): Promise<{ pull_request: string; number: number }> =>
@@ -2868,6 +2870,9 @@ export const partitionsApi = {
   /** Materialize one asset for one partition on Dagster+ (cloud). Local
    *  projects should use launchBackfill/materialize instead -- this
    *  fires a real launchRun mutation against the live deployment. */
+  /** Starts a real run of one asset on Dagster+, or in the project's sandbox. Answers when it has started, not when it is done. */
+  runOnDagsterPlus: async (projectId: string, assetKey: string, sandbox = false): Promise<MaterializePartitionResponse> =>
+    (await api.post<MaterializePartitionResponse>(`/projects/${projectId}/assets/${assetKey.split('/').map(encodeURIComponent).join('/')}/run`, null, { params: { sandbox } })).data,
   materializePartitionCloud: async (projectId: string, assetKey: string, partition: string): Promise<MaterializePartitionResponse> => {
     const response = await api.post<MaterializePartitionResponse>(
       `/projects/${projectId}/assets/${encodeURIComponent(assetKey)}/partitions/${encodeURIComponent(partition)}/materialize`

@@ -1,7 +1,7 @@
 """The schedules and sensors of a project, on this computer or live on Dagster+: whether each is on, turning it on or off, and when it runs."""
 from typing import Any, Literal
 
-from fastapi import APIRouter, HTTPException
+from fastapi import APIRouter, HTTPException, Query
 from pydantic import BaseModel
 
 from ..services import automations
@@ -49,6 +49,14 @@ async def listed(project_id: str) -> dict[str, Any]:
 async def past(project_id: str, kind: Literal["schedule", "sensor"], name: str, code_location: str, repository: str, every: bool = False) -> dict[str, Any]:
     try:
         return await automations.past(_project(project_id), kind, name, code_location, repository, every)
+    except automations.Unavailable as e:
+        raise HTTPException(status_code=503, detail=str(e)) from None
+
+
+@router.get("/{project_id}/timeline")
+async def timeline(project_id: str, days: int = Query(1, ge=1, le=7)) -> dict[str, Any]:
+    try:
+        return {"past": await automations.timeline(_project(project_id), days)}
     except automations.Unavailable as e:
         raise HTTPException(status_code=503, detail=str(e)) from None
 
