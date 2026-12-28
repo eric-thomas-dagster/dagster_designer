@@ -1,4 +1,5 @@
 import { useState, useEffect } from 'react';
+import { freshnessWord } from '@/lib/status';
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
 import * as Tabs from '@radix-ui/react-tabs';
 import * as Dialog from '@radix-ui/react-dialog';
@@ -89,8 +90,8 @@ export function PrimitivesManager({
   const [past, setPast] = useState<string | null>(null);
   const { simple, advanced } = useSimpleMode();
   // Nearly every schedule and trigger belongs to one pipeline, so they are shown with it, and only have lists of their own for
-  // people who want them. Checks are all on the Monitors page. A live Dagster+ project can't say which belongs to which, so it keeps the lists.
-  const oneList = !advanced && !(currentProject as any)?.is_dagster_plus;
+  // people who want them. Checks are all on the Monitors page.
+  const oneList = !advanced;
   const shownTab: PrimitiveCategory = oneList && activeTab !== 'freshness_policy' ? 'job' : activeTab;
   const newWord = simple
     ? { schedule: 'schedule', job: 'pipeline', sensor: 'trigger', asset_check: 'check', freshness_policy: 'late-data rule' }[shownTab]
@@ -136,13 +137,14 @@ export function PrimitivesManager({
     staleTime: 60_000,
   });
 
-  const { data: automations } = useAutomations(currentProject?.id, ['schedule', 'sensor', 'job'].includes(activeTab));
+  const { data: automations, isLoading: automationsLoading, error: automationsError } = useAutomations(currentProject?.id, ['schedule', 'sensor', 'job'].includes(activeTab));
   const [changing, setChanging] = useState<Automation | null>(null);
 
   // Combine refetch functions
   const refetch = () => {
     refetchPrimitives();
     refetchDefinitions();
+    void queryClient.invalidateQueries({ queryKey: ['automations'] });
   };
 
   // Fetch primitive details
@@ -436,7 +438,7 @@ export function PrimitivesManager({
       const cron = automation?.cron ?? primitive.cron_schedule ?? primitive.cron;
       return (
           <div
-            key={`${primitiveCodeLocation(primitive) ?? ''}::${primitive.name}`}
+            key={`${primitiveCodeLocation(primitive) ?? ''}::${(primitive as any).asset ?? primitive.asset_key ?? ''}::${primitive.name}`}
             className="px-8 py-4 hover:bg-gray-50 transition-colors"
           >
             <div className="flex items-start justify-between">
@@ -465,7 +467,7 @@ export function PrimitivesManager({
                   )}
                   {category === 'schedule' && cron && (
                     <span className="text-xs text-gray-500" title={cron}>
-                      {describeWhen(whenOf(cron))}{automation?.timezone && `, ${automation.timezone}`}
+                      {describeWhen(whenOf(cron))}{(automation?.timezone ?? primitive.timezone) && `, ${automation?.timezone ?? primitive.timezone}`}
                     </span>
                   )}
                   {said && <span className="text-xs text-gray-500">{[said.title, said.detail].filter(Boolean).join(', ')}</span>}
@@ -510,7 +512,7 @@ export function PrimitivesManager({
                         : primitive.status === 'WARNING' ? 'text-amber-600'
                         : 'text-gray-500'
                     }`}>
-                      {primitive.status}
+                      {freshnessWord(primitive.status)}
                     </span>
                   )}
                 </div>
@@ -523,6 +525,11 @@ export function PrimitivesManager({
                           {a && <AutomationSwitch projectId={currentProject!.id} automation={a} live={isCloud ? (currentProject as any).dagster_plus_deployment || 'Dagster+' : undefined} />}
                           <span><span className="text-gray-800">{s.title}</span> {s.detail}</span>
                           {a?.on && a.next && <span>Next: {new Date(a.next * 1000).toLocaleString([], { dateStyle: 'medium', timeStyle: 'short' })}</span>}
+                          {isCloud && a?.kind === 'schedule' && (
+                            <button type="button" onClick={() => setChanging(a)} className="rounded p-1 text-gray-500 hover:bg-gray-100 hover:text-gray-900" title="Change when it runs">
+                              <CalendarClock className="h-3.5 w-3.5" />
+                            </button>
+                          )}
                         </li>
                       );
                     })}
@@ -725,14 +732,14 @@ export function PrimitivesManager({
             {isCloudProject && codeLocationOptions.length > 1 && (
               <GroupByLocationToggle value={groupByLocationPref} onChange={setGroupByLocationPref} />
             )}
-            {!(currentProject as any)?.is_dagster_plus && (
+            {(!isCloudProject || shownTab === 'job' || shownTab === 'schedule') && (
               <button
-                onClick={() => onNewPrimitive?.(shownTab)}
+                onClick={() => onNewPrimitive?.(isCloudProject ? 'schedule' : shownTab)}
                 className="flex items-center gap-1.5 px-3 py-1.5 text-sm font-medium text-primary-foreground bg-primary rounded-md hover:bg-accent transition-colors"
-                title={`Create a new ${newWord}`}
+                title={`Create a new ${isCloudProject ? 'schedule' : newWord}`}
               >
                 <span className="text-base leading-none">+</span>
-                <span>New {newWord}</span>
+                <span>New {isCloudProject ? 'schedule' : newWord}</span>
               </button>
             )}
             <RefreshButton onClick={() => refetch()} />
@@ -745,7 +752,10 @@ export function PrimitivesManager({
 
         <Tabs.Content value="job" className="flex-1 overflow-y-auto">
           {(!oneList || getMergedPrimitives('job').length > 0 || !(onTheirOwn('schedule').length + onTheirOwn('sensor').length)) && renderPrimitivesList(getMergedPrimitives('job'), 'job')}
-          {oneList && (['schedule', 'sensor'] as const).map((kind) => onTheirOwn(kind).length > 0 && (
+          {oneList && isCloudProject && !automations && (
+            <p className="border-t border-gray-200 px-8 py-4 text-sm text-gray-500">{automationsLoading ? 'Loading what starts them…' : automationsError ? "The schedules and triggers couldn't be loaded. Press Refresh to try again." : null}</p>
+          )}
+          {oneList && (!isCloudProject || automations) && (['schedule', 'sensor'] as const).map((kind) => onTheirOwn(kind).length > 0 && (
             <section key={kind} aria-label={kind === 'schedule' ? 'Other schedules' : 'Other triggers'} className="border-t border-gray-200">
               <h3 className="bg-gray-50 px-8 py-2 text-xs font-medium text-gray-600">{kind === 'schedule' ? 'Other schedules' : 'Other triggers'}</h3>
               {renderPrimitivesList(onTheirOwn(kind), kind)}

@@ -117,6 +117,8 @@ export interface Project {
   id: string;
   name: string;
   is_dagster_plus?: boolean;
+  /** What's here was read a while ago, and is being read again. */
+  dagster_plus_refreshing?: boolean;
   dagster_plus_deployment?: string | null;
   description?: string;
   graph: PipelineGraph;

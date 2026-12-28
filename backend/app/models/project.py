@@ -132,7 +132,10 @@ class Project(BaseModel):
     # silently showing nothing.
     dagster_plus_last_error: str | None = Field(None, description="Last Dagster+ hydrate error, if any (not persisted)")
 
-    # Persisted (set + saved by _hydrate_cloud_graph). Lets callers that
+    # Set for one answer: the graph in it is the last one read, and a newer one is on its way.
+    dagster_plus_refreshing: bool = Field(False, description="The graph is being read again from Dagster+ (not persisted)")
+
+    # Persisted (set + saved by _load_cloud_graph). Lets callers that
     # don't need up-to-the-second data — e.g. navigating to the dbt tab
     # moments after the project itself was just loaded/hydrated — skip
     # re-running the expensive live GraphQL hydrate and reuse the graph

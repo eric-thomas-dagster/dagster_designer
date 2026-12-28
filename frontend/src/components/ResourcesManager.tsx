@@ -5,6 +5,7 @@ import { PageHeader } from './PageHeader';
 import { useProjectStore } from '../hooks/useProject';
 import { ConnectionsPanel } from './ConnectionsPanel';
 import { EnvVarsManager } from './EnvVarsManager';
+import { LiveConnections } from './LiveConnections';
 import { API_BASE } from '@/services/api';
 import { useSimpleMode } from '@/hooks/useSimpleMode';
 import type { ComponentInstance } from '@/types';
@@ -68,7 +69,7 @@ interface ResourcesManagerProps {
 export function ResourcesManager({ onOpenFile, onComponentInstalled, onEditComponent, onAddStep }: ResourcesManagerProps = {}) {
   const { currentProject } = useProjectStore();
   const isCloudProject = !!(currentProject as any)?.is_dagster_plus;
-  const [activeTab, setActiveTab] = useState<ResourceType>(isCloudProject ? 'io_manager' : 'connections');
+  const [activeTab, setActiveTab] = useState<ResourceType>('connections');
   const { advanced } = useSimpleMode();
   const [resourceLocationFilter, setResourceLocationFilter] = useState<string>('all');
   const [groupByLocationPref, setGroupByLocationPref] = useGroupByCodeLocation();
@@ -95,7 +96,7 @@ export function ResourcesManager({ onOpenFile, onComponentInstalled, onEditCompo
       <PageHeader title="Connections" about="Set up an account or database once, then pick it in any step that needs it." />
       <div className="flex flex-shrink-0 items-center border-y border-gray-200 bg-white px-4">
         {([
-          { value: 'connections', label: 'Connections', Icon: Plug, show: !isCloudProject },
+          { value: 'connections', label: 'Connections', Icon: Plug, show: true },
           // Resources written by hand in resources.py, and everything in a Dagster+ project, are only listed here.
           { value: 'resource', label: 'Resources', Icon: Database, show: advanced },
           { value: 'io_manager', label: 'IO Managers', Icon: HardDrive, show: advanced },
@@ -129,7 +130,7 @@ export function ResourcesManager({ onOpenFile, onComponentInstalled, onEditCompo
         const pendingCount = (installed.needs_configuration || []).filter((c) => c.category === activeTab).length;
         const chip = (item: ResourceListItem) => (
           <button
-            key={item.name}
+            key={`${item.code_location ?? ''}::${item.name}`}
             onClick={() => {
               // item.file is already the right relative path for either
               // source -- using installed.resources_file unconditionally
@@ -141,7 +142,8 @@ export function ResourcesManager({ onOpenFile, onComponentInstalled, onEditCompo
               onOpenFile(`${item.file}:${item.line_number}`);
             }}
             className="inline-flex items-center gap-1.5 px-2.5 py-1 text-xs bg-white border border-gray-200 rounded-md hover:border-primary/40 hover:bg-primary/5"
-            title={`Open ${item.file}:${item.line_number}`}
+            disabled={isCloudProject}
+            title={isCloudProject ? `In ${item.code_location}` : `Open ${item.file}:${item.line_number}`}
           >
             {item.source === 'community' ? (
               <Download className="w-3 h-3 text-indigo-400" />
@@ -244,7 +246,9 @@ export function ResourcesManager({ onOpenFile, onComponentInstalled, onEditCompo
       )}
 
       {/* Main Content */}
-      {activeTab === 'connections' ? (
+      {activeTab === 'connections' && isCloudProject ? (
+        <LiveConnections projectId={currentProject!.id} deployment={currentProject!.dagster_plus_deployment} onKeys={() => setActiveTab('env_vars')} />
+      ) : activeTab === 'connections' ? (
         <ConnectionsPanel onEdit={(c) => onEditComponent?.(c)} onAddStep={onAddStep} />
       ) : activeTab === 'env_vars' ? (
         currentProject && <EnvVarsManager projectId={currentProject.id} />

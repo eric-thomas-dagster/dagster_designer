@@ -60,6 +60,32 @@ async def list_connections(project_id: str) -> dict[str, Any]:
     return {"connections": await _describe(_project(project_id))}
 
 
+@router.get("/{project_id}/live")
+async def live_connections(project_id: str) -> dict[str, Any]:
+    """What a Dagster+ deployment connects to. They are set up in its code, so here they can only be looked at."""
+    from ..services import live_resources
+    from ..services.dagster_plus_client import SECRETS_QUERY, DagsterPlusError, query
+    from ..services.dagster_plus_token import project_token
+    from ..services.genie_service import fetch_manifest
+    project = _project(project_id)
+    if not project.is_dagster_plus:
+        raise HTTPException(status_code=400, detail="This project isn't on Dagster+.")
+    where = (project.dagster_plus_org or "", project.dagster_plus_deployment or "", project_token(project))
+    found, keys, catalog = await asyncio.gather(
+        query(*where, live_resources.CONNECTIONS_QUERY, region=project.dagster_plus_region),
+        query(*where, SECRETS_QUERY, region=project.dagster_plus_region), fetch_manifest(), return_exceptions=True)
+    if isinstance(found, BaseException):
+        if not isinstance(found, DagsterPlusError):
+            raise found
+        raise HTTPException(status_code=502, detail=f"Dagster+ didn't answer: {found}")
+    said = found.get("repositoriesOrError") or {}
+    if said.get("__typename") != "RepositoryConnection":
+        raise HTTPException(status_code=502, detail=said.get("message") or "Dagster+ didn't say what this deployment connects to.")
+    secrets = None if isinstance(keys, BaseException) else (keys.get("secretsOrError") or {}).get("secrets")
+    names = {} if isinstance(catalog, BaseException) else live_resources.service_names(catalog)
+    return {"connections": live_resources.connections(found, secrets, names)}
+
+
 @router.get("/{project_id}/keys")
 async def saved_keys(project_id: str) -> dict[str, Any]:
     """The names of the project's saved keys, never their values."""

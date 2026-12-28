@@ -18,7 +18,7 @@ import { assetsApi } from '@/services/api';
 import { notify } from './Notifications';
 import { usePageActions } from '@/hooks/usePageActions';
 import { Plain } from './Term';
-import { checkWord, classifyStatus, statusTextClass } from '@/lib/status';
+import { checkWord, classifyStatus, passedOf, statusTextClass } from '@/lib/status';
 import { useGroupByCodeLocation } from '@/hooks/useGroupByCodeLocation';
 import { GroupByLocationToggle } from './GroupByLocationToggle';
 import { SortableTh, nextSortState } from './SortableTh';
@@ -95,6 +95,21 @@ export function MonitorsPanel({ onOpenFile, onOpenRun, openMonitorQuery, onOpenM
   const [showPublishSite, setShowPublishSite] = useState(false);
   const isCloud = !!(currentProject as any)?.is_dagster_plus;
 
+  // On Dagster+ the recent runs of hundreds of checks take a while, so the list doesn't wait for them.
+  const [trendsState, setTrendsState] = useState<'ready' | 'loading' | 'failed'>('ready');
+  const loadTrends = async (id: string) => {
+    const open = () => useProjectStore.getState().currentProject?.id === id;
+    setTrendsState('loading');
+    try {
+      const trends = await projectsApi.monitorTrends(id);
+      if (!open()) return;
+      setData((d) => d && { ...d, monitors: d.monitors.map((m) => (trends[m.id] ? { ...m, recent_statuses: trends[m.id].statuses, recent_times: trends[m.id].times } : m)) });
+      setTrendsState('ready');
+    } catch {
+      if (open()) setTrendsState('failed');
+    }
+  };
+
   const refresh = async () => {
     if (!currentProject) return;
     setLoading(true);
@@ -102,6 +117,7 @@ export function MonitorsPanel({ onOpenFile, onOpenRun, openMonitorQuery, onOpenM
     try {
       const r = await projectsApi.listMonitors(currentProject.id);
       setData(r);
+      if (isCloud) void loadTrends(currentProject.id);
     } catch (e: any) {
       setError(e?.response?.data?.detail || e?.message || String(e));
     } finally {
@@ -417,7 +433,7 @@ export function MonitorsPanel({ onOpenFile, onOpenRun, openMonitorQuery, onOpenM
                 </thead>
                 <tbody>
                   {rowGroups.map((group) => (
-                    <MonitorRowGroup key={group.location ?? '__flat__'} group={group} onSelect={setSelected} />
+                    <MonitorRowGroup key={group.location ?? '__flat__'} group={group} trendsState={trendsState} onSelect={setSelected} />
                   ))}
                 </tbody>
               </table>
@@ -458,7 +474,7 @@ export function MonitorsPanel({ onOpenFile, onOpenRun, openMonitorQuery, onOpenM
   );
 }
 
-function MonitorRowGroup({ group, onSelect }: { group: { location: string | null; rows: Monitor[] }; onSelect: (m: Monitor) => void }) {
+function MonitorRowGroup({ group, trendsState, onSelect }: { group: { location: string | null; rows: Monitor[] }; trendsState: 'ready' | 'loading' | 'failed'; onSelect: (m: Monitor) => void }) {
   const { currentProject } = useProjectStore();
   // Technology kinds (snowflake, dbt, python, ...) of each asset in the graph, so a monitor row can show what it watches.
   const kindsByAsset = useMemo(() => {
@@ -535,7 +551,9 @@ function MonitorRowGroup({ group, onSelect }: { group: { location: string | null
                         </td>
                         <td className="px-4 py-2.5 w-[170px] max-w-[170px]">
                           <div className="overflow-hidden">
-                            <RowSparkline statuses={m.recent_statuses ?? []} times={m.recent_times ?? []} />
+                            {trendsState !== 'ready' && !m.recent_statuses?.length
+                              ? <span className="text-[10px] text-gray-400">{trendsState === 'loading' ? 'Loading…' : "Couldn't be loaded"}</span>
+                              : <RowSparkline statuses={m.recent_statuses ?? []} times={m.recent_times ?? []} />}
                           </div>
                         </td>
                         <td className="px-4 py-2.5 text-xs text-gray-600 truncate max-w-[200px]" title={m.source_project ?? ''}>
@@ -926,7 +944,6 @@ function RowSparkline({ statuses, times = [] }: { statuses: string[]; times?: st
   }
   const when = times.length === statuses.length ? times.slice(-SPARK_SLOTS) : [];
   const classes = recent.map(classifyStatus);
-  const passing = classes.filter((c) => c === 'success').length;
   const empty = SPARK_SLOTS - recent.length;
   return (
     <div className="flex flex-col gap-0.5">
@@ -955,7 +972,7 @@ function RowSparkline({ statuses, times = [] }: { statuses: string[]; times?: st
         })}
       </div>
       <span className="text-[10px] text-gray-500 whitespace-nowrap">
-        {passing} of {recent.length} passed{when.length > 0 && ` · ${formatRelative(when[when.length - 1])}`}
+        {passedOf(classes)}{when.length > 0 && ` · ${formatRelative(when[when.length - 1])}`}
       </span>
     </div>
   );

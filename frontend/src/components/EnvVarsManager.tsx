@@ -3,6 +3,7 @@ import { Plus, Trash2, Eye, EyeOff, Save, RefreshCw, Cloud, HardDrive, Loader2, 
 import { envVarsApi, type EnvVariable, type CloudEnvVariable, type CloudSecretScopes, API_BASE } from '@/services/api';
 import { notify, confirmDialog } from './Notifications';
 import { DagsterPlusSignIn, useDagsterPlusSession } from './DagsterPlusSignIn';
+import { useProjectStore } from '@/hooks/useProject';
 import { useUnsavedChangesStore } from '@/hooks/useUnsavedChanges';
 
 interface EnvVarsManagerProps {
@@ -54,7 +55,11 @@ const emptyScopeState: ScopeState = {
 };
 
 export function EnvVarsManager({ projectId }: EnvVarsManagerProps) {
-  const [activeScope, setActiveScope] = useState<Scope>({ kind: 'local' });
+  // A Dagster+ project has no .env file on this computer: its keys are the deployment's.
+  const plus = useProjectStore((s) => (s.currentProject?.is_dagster_plus ? s.currentProject.dagster_plus_deployment : null));
+  const [activeScope, setActiveScope] = useState<Scope>(plus ? { kind: 'plus', deployment: plus } : { kind: 'local' });
+  /** The values somebody asked to see. */
+  const [seen, setSeen] = useState<Record<string, string>>({});
   const [scopeData, setScopeData] = useState<Record<string, ScopeState>>({});
   const [maskedValues, setMaskedValues] = useState<Set<string>>(new Set());
   const [availableDeployments, setAvailableDeployments] = useState<string[]>([]);
@@ -116,6 +121,10 @@ export function EnvVarsManager({ projectId }: EnvVarsManagerProps) {
   // load fails, same as it always has. Once we know it failed AND there's
   // a real Dagster+ deployment to show instead, switch there automatically
   // rather than leaving the user parked on a tab that can only ever error.
+  useEffect(() => {
+    if (plus) setActiveScope({ kind: 'plus', deployment: plus });
+    setSeen({});
+  }, [plus]);
   useEffect(() => {
     if (activeScope.kind !== 'local') return;
     if (!scopeData['local']?.error) return;
@@ -234,6 +243,16 @@ export function EnvVarsManager({ projectId }: EnvVarsManagerProps) {
     });
   };
 
+  const see = async (variable: CloudEnvVariable) => {
+    if (seen[variable.id] !== undefined) return setSeen(({ [variable.id]: _, ...rest }) => rest);
+    try {
+      const value = await envVarsApi.cloudSecretValue(projectId, variable.id, deployment);
+      setSeen((s) => ({ ...s, [variable.id]: value }));
+    } catch (err: any) {
+      notify.error(err?.response?.data?.detail || err?.message || 'The value could not be loaded.');
+    }
+  };
+
   const handleSave = async () => {
     // Validate.
     for (const v of activeState.variables) {
@@ -257,12 +276,12 @@ export function EnvVarsManager({ projectId }: EnvVarsManagerProps) {
     }
   };
 
-  const handleCloudSecretSave = async (key: string, value: string, scopes: CloudSecretScopes, locationNames: string[]) => {
+  const handleCloudSecretSave = async (key: string, value: string | null, scopes: CloudSecretScopes, locationNames: string[]) => {
     setCloudSecretSaving(true);
     try {
       const result = cloudSecretEditor?.mode === 'edit'
         ? await envVarsApi.updateCloudSecret(projectId, cloudSecretEditor.variable.id, key, value, scopes, locationNames, deployment)
-        : await envVarsApi.createCloudSecret(projectId, key, value, scopes, locationNames, deployment);
+        : await envVarsApi.createCloudSecret(projectId, key, value ?? '', scopes, locationNames, deployment);
       updateActive({ variables: result.variables });
       // Re-mask sensitive values by default, same as the initial load does.
       setMaskedValues((prev) => {
@@ -271,6 +290,7 @@ export function EnvVarsManager({ projectId }: EnvVarsManagerProps) {
         return next;
       });
       setCloudSecretEditor(null);
+      setSeen({});
       notify.success(`Saved "${key}".`);
     } catch (err: any) {
       notify.error(err?.response?.data?.detail || err?.message || 'Failed to save secret.');
@@ -293,12 +313,13 @@ export function EnvVarsManager({ projectId }: EnvVarsManagerProps) {
 
   // Tabs to render: Local + one per deployment.
   const tabs: Scope[] = useMemo(() => {
+    if (plus) return [{ kind: 'plus', deployment: plus }];
     const t: Scope[] = [{ kind: 'local' }];
     for (const d of availableDeployments) {
       t.push({ kind: 'plus', deployment: d });
     }
     return t;
-  }, [availableDeployments]);
+  }, [availableDeployments, plus]);
 
   return (
     <div className="h-full flex flex-col bg-gray-50">
@@ -326,7 +347,7 @@ export function EnvVarsManager({ projectId }: EnvVarsManagerProps) {
             </button>
           );
         })}
-        {!dagsterPlusAuthed && (
+        {!plus && !dagsterPlusAuthed && (
           <div className="ml-auto mr-4"><DagsterPlusSignIn compact /></div>
         )}
       </div>
@@ -338,7 +359,7 @@ export function EnvVarsManager({ projectId }: EnvVarsManagerProps) {
             <>Editing <code className="bg-gray-100 px-1 rounded">.env</code> — read by <code className="bg-gray-100 px-1 rounded">dagster dev</code></>
           ) : (
             <>
-              Editing Dagster+ deployment <code className="bg-gray-100 px-1 rounded">{activeScope.deployment}</code>
+              The keys saved in Dagster+, in <code className="bg-gray-100 px-1 rounded">{activeScope.deployment}</code>
             </>
           )}
         </div>
@@ -391,15 +412,15 @@ export function EnvVarsManager({ projectId }: EnvVarsManagerProps) {
         ) : isCloudScope ? (
           <div className="bg-white rounded-lg border border-gray-200">
             <div className="grid grid-cols-12 gap-4 px-4 py-3 bg-gray-50 border-b border-gray-200 font-medium text-xs text-gray-700 uppercase tracking-wider">
-              <div className="col-span-3">Variable Name</div>
+              <div className="col-span-3">Name</div>
               <div className="col-span-4">Value</div>
-              <div className="col-span-3">Scope</div>
+              <div className="col-span-3">Used in</div>
               <div className="col-span-2 text-right">Actions</div>
             </div>
             {activeState.variables.length === 0 ? (
               <div className="p-8 text-center text-gray-500">
-                <p>No secrets in this deployment.</p>
-                <p className="text-sm mt-2">Click "New secret" to create one.</p>
+                <p>No saved keys in this deployment yet.</p>
+                <p className="text-sm mt-2">Press "New key" to add one.</p>
               </div>
             ) : (
               <div className="divide-y divide-gray-200">
@@ -409,14 +430,15 @@ export function EnvVarsManager({ projectId }: EnvVarsManagerProps) {
                     <div className="col-span-4">
                       <div className="flex items-center gap-2">
                         <span className="font-mono text-sm text-gray-700 truncate">
-                          {maskedValues.has(`${activeKey}:${variable.key}`) ? '••••••••' : variable.value}
+                          {seen[variable.id] ?? '••••••••'}
                         </span>
                         <button
-                          onClick={() => toggleMask(variable.key)}
-                          className="text-gray-400 hover:text-gray-600 flex-shrink-0"
-                          title={maskedValues.has(`${activeKey}:${variable.key}`) ? 'Show value' : 'Hide value'}
+                          onClick={() => void see(variable)}
+                          disabled={!variable.can_view}
+                          className="text-gray-400 hover:text-gray-600 flex-shrink-0 disabled:opacity-40 disabled:cursor-not-allowed"
+                          title={!variable.can_view ? "You don't have permission to see this value" : seen[variable.id] === undefined ? 'Show value' : 'Hide value'}
                         >
-                          {maskedValues.has(`${activeKey}:${variable.key}`) ? <Eye className="w-3.5 h-3.5" /> : <EyeOff className="w-3.5 h-3.5" />}
+                          {seen[variable.id] === undefined ? <Eye className="w-3.5 h-3.5" /> : <EyeOff className="w-3.5 h-3.5" />}
                         </button>
                       </div>
                     </div>
@@ -449,7 +471,7 @@ export function EnvVarsManager({ projectId }: EnvVarsManagerProps) {
                 className="flex items-center gap-1.5 px-2.5 py-1.5 text-sm text-primary hover:bg-primary/5 rounded-md transition-colors"
               >
                 <Plus className="w-4 h-4" />
-                <span>New secret</span>
+                <span>New key</span>
               </button>
             </div>
           </div>
@@ -537,8 +559,9 @@ export function EnvVarsManager({ projectId }: EnvVarsManagerProps) {
         <div className="mt-6 mb-4 p-4 bg-blue-50 border border-blue-200 rounded-md">
           <h3 className="text-sm font-medium text-blue-900 mb-2">About environment variables</h3>
           <ul className="text-sm text-blue-800 space-y-1">
+            {plus ? <li>• These are the deployment's own keys. A change here counts for everything that runs there.</li> : <>
             <li>• <strong>Local</strong> tab edits the <code className="bg-white px-1 rounded">.env</code> file at the project root (loaded by <code className="bg-white px-1 rounded">dagster dev</code> / <code className="bg-white px-1 rounded">dg dev</code>)</li>
-            <li>• Each <strong>Dagster+</strong> tab shows that deployment's env vars. Changing one place does <em>not</em> change the others.</li>
+            <li>• Each <strong>Dagster+</strong> tab shows that deployment's env vars. Changing one place does <em>not</em> change the others.</li></>}
             <li>• Sensitive keys (containing "password", "secret", "key", "token") are masked in the UI</li>
             <li>
               •{' '}
@@ -576,10 +599,10 @@ function CloudSecretEditorModal({
   initial: CloudEnvVariable | null;
   saving: boolean;
   onCancel: () => void;
-  onSave: (key: string, value: string, scopes: CloudSecretScopes, locationNames: string[]) => void;
+  onSave: (key: string, value: string | null, scopes: CloudSecretScopes, locationNames: string[]) => void;
 }) {
   const [key, setKey] = useState(initial?.key ?? '');
-  const [value, setValue] = useState(initial?.value ?? '');
+  const [value, setValue] = useState('');
   const [fullDeployment, setFullDeployment] = useState(initial?.scopes.full_deployment_scope ?? true);
   const [allBranches, setAllBranches] = useState(initial?.scopes.all_branch_deployments_scope ?? false);
   const [localDeployment, setLocalDeployment] = useState(initial?.scopes.local_deployment_scope ?? false);
@@ -597,7 +620,7 @@ function CloudSecretEditorModal({
     }
     onSave(
       key.trim(),
-      value,
+      initial && !value ? null : value,
       {
         full_deployment_scope: fullDeployment,
         all_branch_deployments_scope: allBranches,
@@ -612,7 +635,7 @@ function CloudSecretEditorModal({
     <div className="fixed inset-0 bg-black/40 z-[110] flex items-center justify-center p-4" onClick={() => !saving && onCancel()}>
       <div className="bg-white rounded-lg shadow-xl w-full max-w-md" onClick={(e) => e.stopPropagation()}>
         <div className="px-6 py-4 border-b border-gray-200 flex items-center justify-between">
-          <h3 className="text-base font-semibold text-gray-900">{initial ? 'Edit secret' : 'New secret'}</h3>
+          <h3 className="text-base font-semibold text-gray-900">{initial ? 'Change key' : 'New key'}</h3>
           <button onClick={onCancel} className="text-gray-400 hover:text-gray-600"><X className="w-4 h-4" /></button>
         </div>
         <div className="px-6 py-4 space-y-4">
@@ -632,6 +655,7 @@ function CloudSecretEditorModal({
             <input
               type="text"
               value={value}
+              placeholder={initial ? 'Leave empty to keep the value it has' : undefined}
               onChange={(e) => setValue(e.target.value)}
               className="w-full px-3 py-2 border border-gray-300 rounded-md font-mono text-sm"
             />

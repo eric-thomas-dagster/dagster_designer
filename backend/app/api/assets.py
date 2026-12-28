@@ -18,7 +18,7 @@ from typing import Any, Optional
 from ..services import preview_store
 from ..services.project_service import project_service
 from ..core.uv_binary import find_uv_binary, env_with_bundled_uv_on_path, project_subprocess_env
-from ..services.dagster_plus_client import query as dagster_plus_query, ASSET_MATERIALIZATIONS_QUERY, DagsterPlusError
+from ..services.dagster_plus_client import query as dagster_plus_query, ASSET_RUNS_QUERY, DagsterPlusError
 from ..services.dagster_plus_token import project_token as project_dagster_plus_token
 
 router = APIRouter(prefix="/assets", tags=["assets"])
@@ -251,36 +251,47 @@ async def column_lineage(project_id: str, asset_key: str):
     )
 
 
-async def _cloud_ingestion_events(project, limit: int) -> list[dict]:
-    """Reconstructs events in the same shape ingestion_history.record_event
-    writes locally, from real Dagster+ materialization history --
-    per-asset via assetMaterializations, since the frontend filters events
-    down to known ingestion asset keys (a run-level event wouldn't carry
-    one). `rows`/`bytes` have no Dagster+ GraphQL equivalent (parsed from
-    local materialize output, not a standard Dagster concept) and are
-    simply omitted; every materialization Dagster reports is inherently a
-    success (a failed step doesn't emit one), so status is always
-    "success" here."""
+CLOUD_EVENTS_PER_ASSET = 50  # an hourly one makes 720 in a month
+
+
+def _cloud_ingestion_keys(project) -> list[str]:
+    """The assets the Ingestions page lists for a Dagster+ project."""
+    tagged = set(project.manual_ingestion_asset_keys or [])
+    return [n.data["asset_key"] for n in project.graph.nodes if n.node_kind == "asset" and n.data.get("asset_key")
+            and (n.data["asset_key"] in tagged or "_ingest" in (n.data.get("component_type") or ""))]
+
+
+async def _cloud_ingestion_events(project, limit: int, asset_keys: list[str]) -> list[dict]:
+    """The last runs of these assets in Dagster+, oldest first, in the shape ingestion_history.record_event writes for local
+    projects. `bytes` and `duration_ms` have no equivalent there and are left out."""
+    from ..services.dagster_plus_client import normalize_metadata_entries
+    a_few = asyncio.Semaphore(4)
+
+    async def ask(keys: list[str]) -> list[dict]:
+        async with a_few:
+            data = await dagster_plus_query(
+                project.dagster_plus_org or "", project.dagster_plus_deployment or "", project_dagster_plus_token(project), ASSET_RUNS_QUERY,
+                variables={"keys": [{"path": k.split("/")} for k in keys], "limit": min(limit, CLOUD_EVENTS_PER_ASSET)}, region=project.dagster_plus_region,
+            )
+        found = data.get("assetsOrError") or {}
+        if found.get("__typename") != "AssetConnection":
+            raise DagsterPlusError(found.get("message") or "unexpected answer")
+        return found.get("nodes") or []
+
+    asset_keys = list(dict.fromkeys(asset_keys))
     try:
-        data = await dagster_plus_query(
-            project.dagster_plus_org or "",
-            project.dagster_plus_deployment or "",
-            project_dagster_plus_token(project),
-            ASSET_MATERIALIZATIONS_QUERY,
-            variables={"limit": min(limit, 50)},  # per-asset cap -- this is per assetNode, not a global limit
-            region=project.dagster_plus_region,
-        )
+        parts = await asyncio.gather(*(ask(asset_keys[i:i + 50]) for i in range(0, len(asset_keys), 50)))
     except DagsterPlusError as e:
         raise HTTPException(status_code=502, detail=f"Failed to fetch materialization history from Dagster+: {e}")
-    from ..services.dagster_plus_client import normalize_metadata_entries
 
     events: list[dict] = []
-    for node in (data.get("assetNodes") or []):
-        asset_key = "/".join((node.get("assetKey") or {}).get("path") or [])
-        for m in (node.get("assetMaterializations") or []):
+    for node in (n for part in parts for n in part):
+        asset_key = "/".join((node.get("key") or {}).get("path") or [])
+        for m in (node.get("assetEventHistory") or {}).get("results") or []:
             ts_millis = m.get("timestamp")
-            if not ts_millis:
-                continue
+            failed = m.get("__typename") == "FailedToMaterializeEvent"
+            if not ts_millis or (failed and m.get("materializationFailureType") != "FAILED"):
+                continue  # The others weren't tried: something before them failed.
             metadata = normalize_metadata_entries(m.get("metadataEntries"))
             # Dagster's own reserved metadata key for row counts -- if the
             # materialization reported one, use it the same way a local
@@ -293,17 +304,17 @@ async def _cloud_ingestion_events(project, limit: int) -> list[dict]:
                 "ts": datetime.fromtimestamp(int(ts_millis) / 1000, tz=timezone.utc).isoformat(),
                 "type": "materialize",
                 "asset_key": asset_key,
-                "status": "success",
+                "status": "failure" if failed else "success",
                 "run_id": m.get("runId"),
                 "rows": rows,
                 "metadata": metadata,
             })
-    events.sort(key=lambda e: e["ts"], reverse=True)
-    return events[:limit]
+    events.sort(key=lambda e: e["ts"])
+    return events[-limit:]
 
 
 @router.get("/{project_id}/ingestion-history")
-async def ingestion_history_endpoint(project_id: str, limit: int = 1000):
+async def ingestion_history_endpoint(project_id: str, limit: int = 1000, asset_key: str | None = None):
     """Read the ingestion event log — every materialize and successful
     preview is appended to a per-project JSONL file. The Ingestions tab
     computes KPIs (total rows, 24h count, success rate) and the trend
@@ -313,13 +324,10 @@ async def ingestion_history_endpoint(project_id: str, limit: int = 1000):
     project = project_service.get_project(project_id)
     if not project:
         raise HTTPException(status_code=404, detail="Project not found")
-    # Dagster+ (cloud) projects have no local ingestion log file --
-    # reconstruct an equivalent from real materialization history instead
-    # of returning empty. "Total rows" won't populate (no Dagster+
-    # equivalent for that local-only metric) but 24h count / success rate
-    # / the trend chart all work from real data.
+    # Dagster+ projects have no local log: the runs come from Dagster+, for the asset asked about or else the ingestions.
     if getattr(project, "is_dagster_plus", False):
-        return {"events": await _cloud_ingestion_events(project, limit)}
+        return {"events": await _cloud_ingestion_events(project, limit, [asset_key] if asset_key else _cloud_ingestion_keys(project)),
+                "per_asset": CLOUD_EVENTS_PER_ASSET}
     project_dir = project_service._get_project_dir(project)
     events = read_events(project_dir, limit=limit)
     return {"events": events}

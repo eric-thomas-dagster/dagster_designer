@@ -57,6 +57,31 @@ export function formatTime(time: string): string {
   return `${h12}:${String(m).padStart(2, '0')} ${suffix}`;
 }
 
+/** The other crons people write often, in words: every so many minutes or hours, some weekdays, some days of the month. */
+function otherCron(cron: string): string | null {
+  const [m, h, day, month, week, more] = cron.trim().split(/\s+/);
+  if (!week || more || month !== '*') return null;
+  const every = /^\*\/(\d{1,2})$/;
+  if (h === '*' && day === '*' && week === '*' && every.test(m) && 60 % Number(m.slice(2)) === 0) return m === '*/1' ? 'Runs every minute' : `Runs every ${m.slice(2)} minutes`;
+  if (m === '*' && h === '*' && day === '*' && week === '*') return 'Runs every minute';
+  const hours = h.match(/^(\d{1,2})-(\d{1,2})$/);
+  if (hours && day === '*' && (week === '*' || week === '1-5') && every.test(m) && 60 % Number(m.slice(2)) === 0) {
+    const step = Number(m.slice(2));
+    const at = (hour: string, minute: number) => formatTime(`${hour.padStart(2, '0')}:${String(minute).padStart(2, '0')}`);
+    return `Runs every ${step === 1 ? 'minute' : `${step} minutes`} from ${at(hours[1], 0)} to ${at(hours[2], 60 - step)}${week === '1-5' ? ', Monday to Friday' : ''}`;
+  }
+  if (!/^\d{1,2}$/.test(m)) return null;
+  if (day === '*' && week === '*' && every.test(h) && 24 % Number(h.slice(2)) === 0) return h === '*/1' ? null : `Runs every ${h.slice(2)} hours${Number(m) ? `, ${Number(m)} minutes past` : ''}`;
+  if (!/^\d{1,2}(,\d{1,2})*$/.test(h)) return null;
+  const times = h.split(',').map((x) => formatTime(`${x.padStart(2, '0')}:${m.padStart(2, '0')}`));
+  const list = (all: string[]) => (all.length > 1 ? `${all.slice(0, -1).join(', ')} and ${all[all.length - 1]}` : all[0]);
+  if (day === '*' && week === '*') return `Runs every day at ${list(times)}`;
+  if (day === '*' && week === '1-5') return `Runs Monday to Friday at ${list(times)}`;
+  if (day === '*' && /^[0-7](,[0-7])*$/.test(week)) return `Runs every ${list(week.split(',').map((d) => WEEKDAYS[Number(d) % 7]))} at ${list(times)}`;
+  if (week === '*' && /^\d{1,2}(,\d{1,2})*$/.test(day)) return `Runs every month on day ${list(day.split(','))} at ${list(times)}`;
+  return null;
+}
+
 /** "Runs every day at 6:00 AM" -- the line the dialog shows under the choices. */
 export function describeWhen(w: When): string {
   const { m } = parseTime(w.time);
@@ -65,7 +90,7 @@ export function describeWhen(w: When): string {
     case 'daily': return `Runs every day at ${formatTime(w.time)}`;
     case 'weekdays': return `Runs Monday to Friday at ${formatTime(w.time)}`;
     case 'weekly': return `Runs every ${WEEKDAYS[w.weekday] ?? 'week'} at ${formatTime(w.time)}`;
-    case 'custom': return isValidCron(w.cron) ? `Runs on the cron schedule "${buildCron(w)}"` : 'Enter a cron expression with five fields, like 0 6 * * *';
+    case 'custom': return isValidCron(w.cron) ? otherCron(buildCron(w)) ?? `Runs on the cron schedule "${buildCron(w)}"` : 'Enter a cron expression with five fields, like 0 6 * * *';
   }
 }
 

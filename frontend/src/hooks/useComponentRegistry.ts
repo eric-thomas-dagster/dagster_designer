@@ -13,7 +13,8 @@ export function useComponent(componentType: string, projectId?: string) {
   return useQuery({
     queryKey: ['component', componentType, projectId],
     queryFn: () => componentsApi.get(componentType, projectId),
-    enabled: !!componentType,
+    // What Dagster+ tells about a step has no form here: asking for one only ever finds nothing.
+    enabled: !!componentType && !componentType.startsWith('dagster_plus.'),
     staleTime: 10 * 60 * 1000, // a schema only changes when the component code does
     // A 404 here means Designer just doesn't have a schema for this
     // component type at all (e.g. a project-local custom component --

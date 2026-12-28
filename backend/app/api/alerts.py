@@ -733,8 +733,10 @@ async def _list_cloud_alerts(project) -> CloudAlertsFile:
     data, and the exact shape editing hands back)."""
     org, deployment, token, region = _dagster_plus_creds(project)
     try:
-        structured = await dagster_plus_query(org, deployment, token, ALERT_POLICIES_QUERY, region=region)
-        doc_result = await dagster_plus_query(org, deployment, token, ALERT_POLICIES_DOCUMENT_QUERY, region=region)
+        structured, doc_result = await asyncio.gather(
+            dagster_plus_query(org, deployment, token, ALERT_POLICIES_QUERY, region=region),
+            dagster_plus_query(org, deployment, token, ALERT_POLICIES_DOCUMENT_QUERY, region=region),
+        )
     except DagsterPlusError as e:
         raise HTTPException(status_code=502, detail=f"Failed to fetch alert policies from Dagster+: {e}")
     doc_wrapper = doc_result.get("alertPoliciesAsDocumentOrError") or {}

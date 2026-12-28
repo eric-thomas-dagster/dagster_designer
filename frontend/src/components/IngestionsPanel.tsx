@@ -14,6 +14,7 @@ import { KIND_META, formatRelative, type SourceKind } from './ingestionShared';
 import type { ConfigureAuthoringPayload } from './AddComponentModal';
 import { PartitionBackfill } from './PartitionBackfill';
 import type { ComponentInstance, GraphNode } from '@/types';
+import { describeWhen, whenOf } from '@/lib/quickSchedule';
 import { useGroupByCodeLocation } from '@/hooks/useGroupByCodeLocation';
 import { GroupByLocationToggle } from './GroupByLocationToggle';
 
@@ -172,15 +173,31 @@ export function IngestionsPanel({ onAddDataSource, onAddCloudDataSource, onEditC
   // pickers, date ranges, config, and shells out via partitionsApi.
   const [backfillAssetKey, setBackfillAssetKey] = useState<string | null>(null);
 
+  // "No runs yet" is only true once the runs were read.
+  const [runsState, setRunsState] = useState<'loading' | 'ready' | 'failed'>('loading');
+  const [perAsset, setPerAsset] = useState<number | null>(null);
+  const loadEvents = async () => {
+    const id = currentProject!.id;
+    const open = () => useProjectStore.getState().currentProject?.id === id;
+    try {
+      const r = await assetsApi.ingestionHistory(id, isCloud ? 20000 : 5000);
+      if (!open()) return;
+      setEvents(r.events || []);
+      setPerAsset(r.per_asset ?? null);
+      setRunsState('ready');
+    } catch {
+      if (open()) setRunsState('failed');
+    }
+  };
   useEffect(() => {
     if (!currentProject) return;
     let cancelled = false;
+    setEvents([]);
+    setRunsState('loading');
     assetsApi.knownSchemas(currentProject.id).then((s) => {
       if (!cancelled) setSchemas(s || {});
     }).catch(() => { /* empty is fine */ });
-    assetsApi.ingestionHistory(currentProject.id, 5000).then((r) => {
-      if (!cancelled) setEvents(r.events || []);
-    }).catch(() => { /* empty is fine */ });
+    void loadEvents();
     return () => { cancelled = true; };
   }, [currentProject?.id]);
 
@@ -189,7 +206,7 @@ export function IngestionsPanel({ onAddDataSource, onAddCloudDataSource, onEditC
   // schedule's target_asset_keys / asset_keys / selection includes the
   // ingestion's asset_name.
   const scheduleByAssetKey = useMemo(() => {
-    const map = new Map<string, { name: string; cron?: string; component?: ComponentInstance }[]>();
+    const map = new Map<string, { name: string; cron?: string; timezone?: string; component?: ComponentInstance }[]>();
     if (!currentProject) return map;
     for (const c of currentProject.components) {
       if (!/Schedule(Component)?$|\bschedule\b/i.test(c.component_type)) continue;
@@ -224,9 +241,9 @@ export function IngestionsPanel({ onAddDataSource, onAddCloudDataSource, onEditC
       for (const n of currentProject.graph.nodes) {
         const data = n.data as any;
         const assetKey = (data?.asset_key as string) || n.id;
-        for (const s of (data?.schedules as { name?: string; cron?: string }[] | undefined) || []) {
+        for (const s of (data?.schedules as { name?: string; cron?: string; timezone?: string }[] | undefined) || []) {
           if (!map.has(assetKey)) map.set(assetKey, []);
-          map.get(assetKey)!.push({ name: s.name || 'schedule', cron: s.cron });
+          map.get(assetKey)!.push({ name: s.name || 'schedule', cron: s.cron, timezone: s.timezone });
         }
       }
     }
@@ -593,8 +610,7 @@ export function IngestionsPanel({ onAddDataSource, onAddCloudDataSource, onEditC
         notify.success(`Materialized ${assetKeys.length} ingestion${assetKeys.length === 1 ? '' : 's'}.`);
       }
       // Refresh the event log so KPIs + sparklines reflect the new runs.
-      const fresh = await assetsApi.ingestionHistory(currentProject.id, 5000);
-      setEvents(fresh.events || []);
+      await loadEvents();
       clearSelection();
     } catch (e: any) {
       notify.error(`Bulk materialize failed: ${e?.message ?? e}`);
@@ -704,6 +720,11 @@ export function IngestionsPanel({ onAddDataSource, onAddCloudDataSource, onEditC
     return { buckets, bucketMs, bucketCount };
   }, [windowedEvents, window, now]);
 
+  const noRuns = runsState === 'loading' ? 'loading…' : runsState === 'failed' ? "couldn't be loaded" : null;
+  const runCount = (n: number) => (noRuns ? '…' : String(n));
+  // A table that runs every hour has more runs in a month than are read of it.
+  const cutOff = perAsset !== null && [...eventsByAssetKey].some(([key, e]) => ingestionAssetKeys.has(key) && e.length >= perAsset && now - Date.parse(e[0].ts) < windowMs);
+
   const handleRun = async (assetKey: string, componentId: string) => {
     if (!currentProject) return;
     // Flip to "Running…" immediately on click rather than after the
@@ -756,8 +777,7 @@ export function IngestionsPanel({ onAddDataSource, onAddCloudDataSource, onEditC
       }
       // Refresh the event log so the newly-launched runs show up in
       // sparklines and freshness columns.
-      const fresh = await assetsApi.ingestionHistory(currentProject.id, 5000);
-      setEvents(fresh.events || []);
+      await loadEvents();
     } catch (e: any) {
       notify.error(`Backfill failed: ${e?.message ?? e}`);
       throw e;
@@ -901,48 +921,52 @@ export function IngestionsPanel({ onAddDataSource, onAddCloudDataSource, onEditC
           <KpiCard
             label="Total rows ingested"
             value={isCloud
-              ? (cloudTotalRows != null ? formatCompact(cloudTotalRows) : '—')
+              ? (cloudTotalRows != null ? formatCompact(cloudTotalRows) : analytics.totalRows ? formatCompact(analytics.totalRows) : '—')
               : formatCompact(analytics.totalRows)}
             hint={isCloud
-              ? (cloudTotalRows != null ? `live from Dagster+ Insights · last ${window}` : 'not reported by Dagster+ for this window')
+              ? (cloudTotalRows != null ? `live from Dagster+ Insights · last ${window}` : noRuns ?? (analytics.totalRows ? "in each source's last run" : `no row counts in the last ${window}`))
               : (analytics.totalBytes > 0 ? `≈ ${formatBytes(analytics.totalBytes)}` : 'across all sources')}
             icon={TrendingUp}
             tone="success"
           />
           <KpiCard
             label="Active now"
-            value={String(analytics.running)}
-            hint={analytics.running > 0 ? 'currently running' : 'no runs in flight'}
+            value={runCount(analytics.running)}
+            hint={noRuns ?? (analytics.running > 0 ? 'currently running' : 'no runs in flight')}
             icon={analytics.running > 0 ? Loader2 : Activity}
             iconSpin={analytics.running > 0}
             tone={analytics.running > 0 ? 'success' : 'neutral'}
           />
           <KpiCard
             label={`Successful runs (${window})`}
-            value={String(analytics.successes)}
-            hint={
+            value={runCount(analytics.successes)}
+            hint={noRuns ?? (
               analytics.successRate !== null
-                ? `${Math.round((analytics.successRate ?? 0) * 100)}% success rate`
-                : 'no runs yet'
-            }
+                ? `${Math.round((analytics.successRate ?? 0) * 100)}% success rate${cutOff ? `, from the last ${perAsset} runs of each` : ''}`
+                : `no runs in the last ${window}`
+            )}
             icon={CheckCircle2}
             tone="success"
           />
           <KpiCard
             label={`Failed runs (${window})`}
-            value={String(analytics.failures)}
-            hint={
+            value={runCount(analytics.failures)}
+            hint={noRuns ?? (
               analytics.avgDurationMs !== null
                 ? `avg run ${(analytics.avgDurationMs / 1000).toFixed(1)}s`
                 : undefined
-            }
+            )}
             icon={XCircle}
             tone={analytics.failures > 0 ? 'warning' : 'neutral'}
           />
         </div>
 
         {/* Trend chart — successes/failures per bucket, area rows-ingested. */}
-        <TrendChart trend={trend} window={window} />
+        {runsState === 'ready' ? <TrendChart trend={trend} window={window} /> : (
+          <div className="bg-white border border-gray-200 rounded-lg p-10 flex items-center justify-center gap-2 text-sm text-gray-500">
+            {runsState === 'loading' ? <><Loader2 className="w-4 h-4 animate-spin" /> Loading the runs…</> : <>Couldn't load the runs. <button onClick={() => { setRunsState('loading'); void loadEvents(); }} className="text-indigo-700 hover:underline">Try again</button></>}
+          </div>
+        )}
 
         {/* Existing source-mix strip kept below the trend so users still
             see composition at a glance. */}
@@ -1204,7 +1228,7 @@ export function IngestionsPanel({ onAddDataSource, onAddCloudDataSource, onEditC
                             {schedules.slice(0, 2).map((s, i) => (
                               <div key={i} className="inline-flex items-center gap-1 text-gray-700" title={s.name}>
                                 <CalendarClock className="w-3 h-3 text-gray-500" />
-                                <span className="font-mono text-[11px]">{s.cron || 'scheduled'}</span>
+                                <span title={s.cron}>{s.cron ? (describeWhen(whenOf(s.cron)).replace(/^Runs (.)/, (_, c) => c.toUpperCase())) : 'On a schedule'}{s.timezone ? `, ${s.timezone}` : ''}</span>
                               </div>
                             ))}
                             {schedules.length > 2 && <span className="text-[10px] text-gray-400">+{schedules.length - 2}</span>}
@@ -1212,7 +1236,7 @@ export function IngestionsPanel({ onAddDataSource, onAddCloudDataSource, onEditC
                         ) : sensors.length > 0 ? (
                           <div className="inline-flex items-center gap-1 text-gray-700" title={sensors.map((s) => s.name).join(', ')}>
                             <Radar className="w-3 h-3 text-gray-500" />
-                            <span className="text-[11px]">sensor{sensors.length > 1 ? `s (${sensors.length})` : ''}</span>
+                            <span>{sensors.length > 1 ? `${sensors.length} triggers` : 'A trigger'}</span>
                           </div>
                         ) : (
                           <span className="text-gray-400 italic">manual</span>
@@ -1232,7 +1256,7 @@ export function IngestionsPanel({ onAddDataSource, onAddCloudDataSource, onEditC
                             )}
                           </div>
                         ) : (
-                          <span className="text-gray-400 italic">never run</span>
+                          <span className="text-gray-400 italic">{noRuns ?? 'never run'}</span>
                         )}
                       </td>
                       <td className="px-4 py-2.5">
@@ -1250,7 +1274,7 @@ export function IngestionsPanel({ onAddDataSource, onAddCloudDataSource, onEditC
                           </span>
                         ) : (
                           <span className="inline-flex items-center gap-1 px-2 py-0.5 text-[11px] rounded-full bg-gray-100 text-gray-600 border border-gray-200">
-                            <Clock className="w-3 h-3" /> Idle
+                            <Clock className="w-3 h-3" /> {noRuns ? '…' : 'Idle'}
                           </span>
                         )}
                       </td>

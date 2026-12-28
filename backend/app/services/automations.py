@@ -156,6 +156,24 @@ def _list(value: Any) -> list[str]:
     return [str(v) for v in value] if isinstance(value, list) else [v.strip() for v in str(value or "").split(",") if v.strip()]
 
 
+def _part(title: str, items: list[str], most: int = 60) -> list[str]:
+    return [f"{title} ({len(items)}):", *items[:most], *([f"(and {len(items) - most} more)"] if len(items) > most else []), ""]
+
+
+async def live_facts(project: Any) -> list[str]:
+    """What starts by itself in a Dagster+ deployment and what doesn't, for the assistant."""
+    schedules, triggers = [], []
+    for a in await found(project):
+        more = f" and {len(a['steps']) - 8} more" if len(a["steps"]) > 8 else ""
+        does = f"runs {', '.join(a['jobs'][:5])}" if a["jobs"] else f"makes {', '.join(a['steps'][:8])}{more}" if a["steps"] else "makes no step that Dagster names"
+        when = f"{a['cron']} ({a['timezone']})" if a["kind"] == "schedule" else (a.get("type") or "sensor").lower()
+        (schedules if a["kind"] == "schedule" else triggers).append(
+            f"- {a['name']} in {a['_where']['repositoryLocationName']}: {when}{'' if a['on'] else ', off until it is turned on'}; {does}")
+    by_hand = [str(n.data["asset_key"]) for n in project.graph.nodes if n.node_kind == "asset" and (n.data or {}).get("asset_key")
+               and n.data.get("is_executable") is not False and not (n.data.get("automation_condition") or n.data.get("schedules") or n.data.get("sensors"))]
+    return [*_part("SCHEDULES, as cron and time zone", schedules), *_part("TRIGGERS", triggers, 120), *_part("STEPS THAT ONLY RUN WHEN SOMEONE STARTS THEM", [f"- {k}" for k in by_hand])]
+
+
 def facts(project: Any) -> list[str]:
     """What starts by itself in a project and what doesn't, from its own files, for the assistant. Needs no Dagster running."""
     settings = [(c, c.attributes or {}) for c in project.components]
@@ -192,7 +210,5 @@ def facts(project: Any) -> list[str]:
         (by_rule if d.get("automation_condition") or d.get("schedules") or d.get("sensors") else by_hand).append(key)
     waiting = [j for j in jobs if j not in started]
 
-    def part(title: str, items: list[str], most: int = 60) -> list[str]:
-        return [f"{title} ({len(items)}):", *items[:most], *([f"(and {len(items) - most} more)"] if len(items) > most else []), ""]
-    return [*part("SCHEDULES, as cron and time zone", schedules), *part("TRIGGERS", triggers), *part("PIPELINES NOTHING STARTS", [f"- {j}" for j in waiting]),
-            *part("STEPS WITH A RULE OF THEIR OWN", [f"- {k}" for k in by_rule]), *part("STEPS THAT ONLY RUN WHEN SOMEONE STARTS THEM", [f"- {k}" for k in by_hand])]
+    return [*_part("SCHEDULES, as cron and time zone", schedules), *_part("TRIGGERS", triggers), *_part("PIPELINES NOTHING STARTS", [f"- {j}" for j in waiting]),
+            *_part("STEPS WITH A RULE OF THEIR OWN", [f"- {k}" for k in by_rule]), *_part("STEPS THAT ONLY RUN WHEN SOMEONE STARTS THEM", [f"- {k}" for k in by_hand])]
