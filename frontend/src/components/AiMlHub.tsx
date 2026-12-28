@@ -1,6 +1,6 @@
 import { useMemo, useState } from 'react';
 import { useQuery } from '@tanstack/react-query';
-import { Sparkles, FileText, BrainCircuit, Search, ShieldCheck, Film, Mic, Wand2, MessagesSquare, Share2 } from 'lucide-react';
+import { Sparkles, FileText, BrainCircuit, Search, ShieldCheck, Film, ArrowRight, LayoutTemplate, Mic, MessagesSquare, Share2 } from 'lucide-react';
 import { useProjectStore } from '@/hooks/useProject';
 import { DocumentExtractionWizard } from './DocumentExtractionWizard';
 import { DocumentExtractorConfigStep } from './DocumentExtractorConfigStep';
@@ -21,10 +21,6 @@ import { ContextEngineeringConfigStep } from './ContextEngineeringConfigStep';
 import { RagQueryConfigStep } from './RagQueryConfigStep';
 import { KnowledgeGraphConfigStep } from './KnowledgeGraphConfigStep';
 import { KnowledgeBaseHealth } from './KnowledgeBaseHealth';
-import { SqlTransformConfigStep } from './SqlTransformConfigStep';
-import { TransformSourcePicker } from './TransformSourcePicker';
-import { JoinConfigStep } from './JoinConfigStep';
-import { DataPreviewModal } from './DataPreviewModal';
 import { ComponentConfigModal } from './ComponentConfigModal';
 import { extractComponentId } from '@/lib/componentId';
 import { API_BASE } from '@/services/api';
@@ -121,14 +117,6 @@ const CARDS: HubCard[] = [
     count: 3,
     status: 'ready',
   },
-  {
-    id: 'sql_transform',
-    label: 'Clean up or combine data',
-    description: 'Filter, remove duplicates, add things up, tidy text or join two tables. The work happens inside your database.',
-    icon: Wand2,
-    count: 1,
-    status: 'ready',
-  },
 ];
 
 /**
@@ -140,8 +128,8 @@ const CARDS: HubCard[] = [
  * tab, one card per bin, each opening its own builder -- new bins get
  * added as cards here as they're built, not as new nav tabs.
  */
-export function AiMlHub({ onOpenAgents }: { onOpenAgents: () => void }) {
-  const { currentProject, loadProject } = useProjectStore();
+export function AiMlHub({ onOpenAgents, onOpenTemplates }: { onOpenAgents: () => void; onOpenTemplates?: () => void }) {
+  const { currentProject } = useProjectStore();
   const [openBuilder, setOpenBuilder] = useState<string | null>(null);
   const [pendingConfig, setPendingConfig] = useState<{ componentType: string; initialAttributes?: Record<string, any>; sourcePath?: string } | null>(null);
 
@@ -163,17 +151,6 @@ export function AiMlHub({ onOpenAgents }: { onOpenAgents: () => void }) {
     const id = extractComponentId(c.component_type);
     return id === 'context_engineering_pipeline' || id === 'context_receipt_store';
   });
-  // Transform's real "existing asset" path opens the actual DataPreviewModal
-  // (the same live-preview-driven visual builder the graph's own Transform
-  // button opens) directly against the picked asset, instead of a reduced
-  // form that can't match its capability.
-  const [transformAssetKey, setTransformAssetKey] = useState<string | null>(null);
-  // Pre-fills the Join builder's left asset when handed off from the
-  // Transform UI's "Join in another asset" prompt; left empty (undefined)
-  // when opened fresh from the Join Data card, where both sides start
-  // unpicked.
-  const [joinPrefillLeftAssetKey, setJoinPrefillLeftAssetKey] = useState<string | undefined>(undefined);
-
   if (!currentProject) {
     return (
       <div className="p-8 text-center text-sm text-gray-500">
@@ -191,6 +168,17 @@ export function AiMlHub({ onOpenAgents }: { onOpenAgents: () => void }) {
             Pick what you want AI to do. Each one asks a few questions and adds the steps for you.
           </p>
         </div>
+
+        {onOpenTemplates && (
+          <button type="button" onClick={onOpenTemplates} className="flex w-full items-center gap-3 rounded-lg border border-blue-200 bg-blue-50 px-4 py-3 text-left hover:border-blue-400">
+            <LayoutTemplate className="h-5 w-5 flex-shrink-0 text-blue-700" aria-hidden />
+            <span className="min-w-0 flex-1">
+              <span className="block text-sm font-medium text-gray-900">Want the whole thing? Start from a template</span>
+              <span className="block text-xs text-gray-600">Sum up support tickets, read invoices, follow the news, make shorts. Fill in a few things and it's ready to run.</span>
+            </span>
+            <ArrowRight className="h-4 w-4 flex-shrink-0 text-blue-700" aria-hidden />
+          </button>
+        )}
 
         <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4 gap-3">
           {cards.map((card) => {
@@ -312,70 +300,6 @@ export function AiMlHub({ onOpenAgents }: { onOpenAgents: () => void }) {
           onOpenComponentConfig={(componentType, initialAttributes) => {
             setPendingConfig({ componentType, initialAttributes });
             setOpenBuilder(null);
-          }}
-        />
-      )}
-
-      {openBuilder === 'sql_transform' && (
-        <TransformSourcePicker
-          onPickExistingAsset={(assetKey) => {
-            setTransformAssetKey(assetKey);
-            setOpenBuilder(null);
-          }}
-          onPickRawSource={() => setOpenBuilder('sql_transform_connect')}
-          onClose={() => setOpenBuilder(null)}
-        />
-      )}
-
-      {openBuilder === 'sql_transform_connect' && (
-        <SqlTransformConfigStep
-          onConnected={(assetKey) => {
-            setTransformAssetKey(assetKey);
-            setOpenBuilder(null);
-          }}
-          onClose={() => setOpenBuilder(null)}
-        />
-      )}
-
-      {/* Real Transform UI (ops left, live preview right, recipe of steps)
-          -- reused as-is, same component the graph's own Transform button
-          opens, whether the asset was already here or was just connected
-          above. onTransformerCreated only has loadProject to sync into
-          (no direct graph-node splice like GraphEditor's own mount has),
-          which is a full reload rather than a surgical patch, but correct. */}
-      {transformAssetKey && currentProject && (
-        <DataPreviewModal
-          isOpen
-          onClose={() => setTransformAssetKey(null)}
-          projectId={currentProject.id}
-          assetKey={transformAssetKey}
-          assetName={transformAssetKey}
-          initialMode="transform"
-          onTransformerCreated={() => {
-            loadProject(currentProject.id);
-          }}
-          onHandoffToAutoML={(newAssetKey) => {
-            setTransformAssetKey(null);
-            setPendingConfig({ componentType: 'automl_asset', initialAttributes: { upstream_asset_key: newAssetKey } });
-          }}
-          onHandoffToJoin={(newAssetKey) => {
-            setTransformAssetKey(null);
-            setJoinPrefillLeftAssetKey(newAssetKey);
-            setOpenBuilder('join');
-          }}
-        />
-      )}
-
-      {openBuilder === 'join' && (
-        <JoinConfigStep
-          initialLeftAssetKey={joinPrefillLeftAssetKey}
-          onDone={() => {
-            setOpenBuilder(null);
-            setJoinPrefillLeftAssetKey(undefined);
-          }}
-          onClose={() => {
-            setOpenBuilder(null);
-            setJoinPrefillLeftAssetKey(undefined);
           }}
         />
       )}

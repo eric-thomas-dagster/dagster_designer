@@ -4,6 +4,7 @@ import { useProjectStore } from '@/hooks/useProject';
 import { useAgentTemplates, usePipelineTemplates } from '@/hooks/useAgentTemplates';
 import { categoriesOf, findTemplates, takeRequestedTemplate, TEMPLATE_EVENT, TEMPLATES, templatesWith, type Template } from '@/lib/templates';
 import { AgentPipelineBuilder } from './AgentPipelineBuilder';
+import { CleanUpData } from './CleanUpData';
 import { PipelineSetup } from './PipelineSetup';
 import { TemplateSetup } from './TemplateSetup';
 
@@ -67,6 +68,7 @@ export function TemplatesPage({ onShowOnMap }: { onShowOnMap: () => void }) {
           );
         })}
       </div>
+      {open?.kind === 'clean' && <CleanUpData onClose={() => setOpen(null)} />}
       {agent && <AgentPipelineBuilder startWith={agent} onClose={() => setOpen(null)} onAdded={onShowOnMap} />}
     </div>
   );

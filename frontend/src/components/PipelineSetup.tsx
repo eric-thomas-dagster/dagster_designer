@@ -31,7 +31,7 @@ export function PipelineSetup({ template, onBack, onShowOnMap }: { template: Pip
   const [when, setWhen] = useState<When>(() => ({ cadence: 'daily', time: '08:00', weekday: 1, cron: '0 8 * * *', ...template.schedule }));
   const [timezone, setTimezone] = useState(localTimezone);
 
-  const asked = useMemo(() => askedAbout(template), [template]);
+  const asked = useMemo(() => askedAbout(template, answers), [template, answers]);
   const read = useQueries({
     queries: asked.map((id) => ({
       queryKey: ['component-details', id],

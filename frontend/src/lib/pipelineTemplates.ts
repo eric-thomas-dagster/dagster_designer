@@ -226,9 +226,9 @@ export const buildSchedule = (name: string, when: When, timezone: string, steps:
 export const assetsOf = (s: BatchInstallItem): string[] =>
   (['cron_schedule', 'asset_job', 'filesystem_monitor'].includes(s.component_id) ? [] : s.component_id === 'agentic_pipeline' ? (s.attributes.outputs?.assets ?? []).map((id: string) => `${s.attributes.asset_name_prefix}_${id}`) : [s.attributes.asset_name]);
 
-/** The components whose settings the form asks about. */
-export const askedAbout = (t: PipelineTemplate): string[] =>
-  [...new Set(fieldsOf(t).flatMap((f) => (f.setting ? t.steps.filter((s) => s.id === f.setting!.split('.')[0]).map((s) => s.component) : [])))];
+/** The components whose settings the form asks about right now: a template for many apps only needs the one picked. */
+export const askedAbout = (t: PipelineTemplate, answers: Answers): string[] =>
+  [...new Set(fieldsOf(t).filter((f) => f.setting && isShown(f.when, answers)).flatMap((f) => t.steps.filter((s) => s.id === f.setting!.split('.')[0]).map((s) => s.component)))];
 
 /** What to show for a question: what the template says, and for the rest what the component's own schema says. */
 export function shapeOf(f: TemplateField, t: PipelineTemplate, schemas: Record<string, Record<string, Json>>) {

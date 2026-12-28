@@ -18,8 +18,8 @@ export interface Template {
   category: string;
   /** The form and steps of a "pipeline". */
   pipeline?: PipelineTemplate;
-  /** pipeline: a form the component library describes. build: filled in and added here. agent: opens in the agent editor. */
-  kind: 'pipeline' | 'build' | 'agent';
+  /** pipeline: a form the component library describes. build: filled in and added here. clean: worked on with the rows in view. agent: opens in the agent editor. */
+  kind: 'pipeline' | 'build' | 'clean' | 'agent';
   /** What happens, in order. */
   steps?: string[];
   /** What the person has to have. */
@@ -51,10 +51,18 @@ export const VIDEO_TEMPLATES: Template[] = [
   },
 ];
 
+export const CLEAN_UP: Template = {
+  id: 'clean_up', kind: 'clean', category: 'Tables and reports', title: 'Clean up or combine tables',
+  description: 'Filter, remove duplicates, add things up, tidy text or join two tables, and see the rows change as you go.',
+  steps: ['A table', 'Your changes', 'A clean table'], needs: 'A table in this project or in a database',
+  words: 'transform sql join merge dedupe filter group sum trim',
+};
+
 const OTHER = 'More';
 
 export const templatesWith = (agents: AgentStarter[], pipelines: PipelineTemplate[] = PIPELINE_TEMPLATES): Template[] => [
   ...pipelines.map((p): Template => ({ id: p.id, kind: 'pipeline', category: p.category, title: p.title, description: p.description, needs: p.needs, words: p.words, steps: p.shows, pipeline: p })),
+  CLEAN_UP,
   ...VIDEO_TEMPLATES,
   ...agents.map((s): Template => ({ id: s.id, kind: 'agent', category: s.category || OTHER, title: s.title, description: s.description, needs: s.needs || 'An AI key', words: `ai agent ${s.words ?? ''}` })),
 ];
