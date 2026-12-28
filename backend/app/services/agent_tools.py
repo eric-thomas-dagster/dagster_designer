@@ -27,7 +27,7 @@ OWN_LOOKUPS = {"knowledge_search_server", "hybrid_knowledge_search_server", "kno
 # These only answer inside a chat thread that is being replied to.
 _CHAT_ONLY = {"slack_chat_tools", "teams_chat_tools"}
 # Earlier versions of the library can't start this one's current program.
-SINCE = {"kubernetes_mcp_server": "0.10.292", "gmail_sign_in": "0.10.310", "google_calendar_sign_in": "0.10.310", "google_drive_sign_in": "0.10.310"}
+SINCE = {"kubernetes_mcp_server": "0.10.292", "gmail_sign_in": "0.10.311", "google_calendar_sign_in": "0.10.311", "google_drive_sign_in": "0.10.311"}
 
 _NAME = {"name": "resource_key", "label": "Name", "help": "What agents call it.", "type": "string", "required": False, "secret": False, "long": False,
          "default": None, "options": None, "more": True, "visible_when": None, "label_by": None}
