@@ -41,7 +41,13 @@ def step(id, kind, **attributes):
     return NS(id=id, component_type=LIB + kind, attributes=attributes)
 
 
-def test_what_the_library_marks_as_a_server_is_offered():
+def test_what_the_library_marks_as_a_server_is_offered(monkeypatch):
+    async def pypi(latest):
+        return {"latest": latest}
+
+    monkeypatch.setattr(agent_tools.library_versions, "pypi_info", lambda: pypi("0.10.310"))
+    assert "gmail_sign_in" not in {o["id"] for o in asyncio.run(agent_tools.offered())}  # its sign-in came one version later
+    monkeypatch.setattr(agent_tools.library_versions, "pypi_info", lambda: pypi("0.10.311"))
     offered = {o["id"]: o["name"] for o in asyncio.run(agent_tools.offered())}
     assert offered["sentry_mcp_server"] == "Sentry" and offered["tavily_tool_server"] == "Tavily"
     assert set(offered) == {*agent_tools.FORMS, "sentry_mcp_server", "tavily_tool_server"}
