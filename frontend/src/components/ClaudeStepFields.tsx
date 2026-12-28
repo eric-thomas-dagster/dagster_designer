@@ -4,7 +4,7 @@ import { Loader2 } from 'lucide-react';
 import { useProjectStore } from '@/hooks/useProject';
 import { libraryProblem } from '@/lib/agentLookups';
 import type { Step } from '@/lib/agentFlow';
-import { asLooker, chosenOf, CLAUDE_STEP_SINCE, fromLooker, goneFrom, inFolder, lookingOnly, usesWeb, withChosen, withFolder, withWeb, type InFolder } from '@/lib/claudeStep';
+import { asLooker, chosenOf, claudeStepSince, fromLooker, goneFrom, inFolder, lookingOnly, usesWeb, withChosen, withFolder, withWeb, type InFolder } from '@/lib/claudeStep';
 import { claudeTasksApi, type ClaudeConnector } from '@/services/api';
 import { Field, INPUT_CLASS } from './AgentFields';
 import { AgentLookups } from './AgentLookups';
@@ -18,7 +18,8 @@ const LEGEND = 'mb-1 text-sm font-medium text-gray-700';
 /** What the person's own Claude may use for a step, and where it runs. */
 export function ClaudeStepFields({ step, set }: { step: Step; set: (change: Settings) => void }) {
   const projectId = useProjectStore((s) => s.currentProject?.id ?? '');
-  const { data: old } = useQuery({ queryKey: ['library-problem', projectId, CLAUDE_STEP_SINCE], queryFn: () => libraryProblem(projectId, CLAUDE_STEP_SINCE), enabled: !!projectId, staleTime: 60_000 });
+  const since = claudeStepSince(step.claude_account_folder);
+  const { data: old } = useQuery({ queryKey: ['library-problem', projectId, since], queryFn: () => libraryProblem(projectId, since), enabled: !!projectId, staleTime: 60_000 });
   const folder: string | undefined = step.claude_account_folder;
   const account = accountIn(useClaudeAccounts().data, folder);
   const { data: connectors, isLoading, isFetching, error, refetch } = useQuery({ queryKey: ['claude-connectors', account?.id ?? ''], queryFn: () => claudeTasksApi.connectors(account?.id), enabled: !folder || !!account?.signed_in, staleTime: 10 * 60_000, retry: false });
