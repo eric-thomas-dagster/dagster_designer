@@ -11,6 +11,7 @@ import { useUpgradeLibrary } from '@/lib/libraryVersion';
 import { tableId } from '@/lib/watchDatabase';
 import { extractComponentId } from '@/lib/componentId';
 import { watchApi } from '@/services/api';
+import { BackButton } from './BackButton';
 import { confirmDialog } from './Notifications';
 import { PickTables } from './WatchDatabaseDialog';
 
@@ -160,7 +161,7 @@ export function AgentTablesDialog({ projectId, connection, onClose, onNewAgent, 
 
           <div className="flex items-center justify-end gap-2 border-t border-gray-200 px-5 py-3 text-sm">
             {busy ? <span role="status" className="mr-auto text-xs text-gray-500">{busy}</span> : page === 'columns' && nothingLeft && <span className="mr-auto text-xs text-amber-700">{nothingLeft.name} has no column left to read.</span>}
-            {page === 'columns' && <button type="button" disabled={!!busy} onClick={() => { setProblem(null); setPage('tables'); }} className="rounded-md px-3 py-1.5 text-gray-700 hover:bg-gray-100 disabled:opacity-50">Back</button>}
+            {page === 'columns' && <BackButton inFooter disabled={!!busy} onClick={() => { setProblem(null); setPage('tables'); }} />}
             {page === 'tables' && <button type="button" disabled={!!busy || !chosen.length || chosen.length > MOST} onClick={look} className={MAIN}>{busy && <Loader2 className="h-3.5 w-3.5 animate-spin" />}{chosen.length > MOST ? `Pick up to ${MOST}` : chosen.length ? 'Next' : 'Pick a table'}</button>}
             {page === 'columns' && <button type="button" disabled={!!busy || !!nothingLeft} onClick={save} className={MAIN}>{busy && <Loader2 className="h-3.5 w-3.5 animate-spin" />}Save</button>}
             {page === 'agents' && <button type="button" disabled={!!busy} onClick={onClose} className={MAIN}>Done</button>}

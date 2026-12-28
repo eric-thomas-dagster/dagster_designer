@@ -5,7 +5,7 @@ import {
   type Edge, type EdgeProps, type Node, type NodeChange, type NodeProps,
 } from 'reactflow';
 import 'reactflow/dist/style.css';
-import { AlertCircle, ArrowLeft, Database, LayoutGrid, Loader2, LogIn, MessageSquare, Play, Plug, Plus, Repeat, Trash2, Undo2, Wrench, X, Zap } from 'lucide-react';
+import { AlertCircle, Database, LayoutGrid, Loader2, LogIn, MessageSquare, Play, Plug, Plus, Repeat, Trash2, Undo2, Wrench, X, Zap } from 'lucide-react';
 import { useProjectStore } from '@/hooks/useProject';
 import { addSpecialist, canUseTools, giveSpecialist, giveTool, insertStep, isSaved, joinSteps, partSteps, saveResult, takeTool, topToBottom, usesOn, drawnLast, type StepTool } from '@/lib/agentCanvas';
 import { branchesOf, branchName, flowProblem, INPUT, linesOf, mainLines, readable, readsFrom, removeFlowStep, settleBranches, stepAdvice, loopOf, STEP_KINDS, stepLabel, stepsOf, type Step } from '@/lib/agentFlow';
@@ -15,6 +15,8 @@ import { fromSlack, openSlack, readsSlack, replyWith, settleReply, slackProblem,
 import { layoutLeftToRight, nearestClearSpot } from '@/lib/graphLayout';
 import { pieceName, type Piece } from '@/lib/agentPalette';
 import { TAG, tagWidth } from '@/lib/mapUses';
+import { FoldedPanel, HidePanel, useFolded } from './SidePanel';
+import { BackButton } from './BackButton';
 import { FlowInput, FlowModel, StepFields } from './AgentFlowEditor';
 import { AgentPalette } from './AgentPalette';
 import { givenTo, useLastRun, whenItRan } from './AgentLook';
@@ -436,6 +438,7 @@ function Canvas({ attributes, onChange, onClose, onBack, action, trying }: { onB
     if (went.length) setHand((h) => ({ ...(h ?? Object.fromEntries(spots)), ...Object.fromEntries(went.map((c) => [c.id, c.position])) }));
   };
 
+  const [folded, setFolded] = useFolded('agentCanvas.settings.folded');
   const step = steps.find((s) => s.id === picked);
   const problem = flowProblem(attributes) ?? slackProblem(attributes);
   const lookups = [...lookupsIn(components), RUNS];
@@ -444,7 +447,7 @@ function Canvas({ attributes, onChange, onClose, onBack, action, trying }: { onB
   return (
     <>
       <header className="flex items-center gap-2 border-b border-gray-200 px-4 py-2.5">
-        <button type="button" onClick={onBack} className={HEAD}><ArrowLeft className="h-3.5 w-3.5" /> {action ? 'Back' : 'Back to the form'}</button>
+        <BackButton to={action ? 'Back' : 'Back to the form'} onClick={onBack} />
         <h2 className="mr-2 text-sm font-semibold text-gray-900">{readable(String(attributes.asset_name_prefix || 'New agent'))}</h2>
         <button type="button" onClick={undo} disabled={!past.current.length} className={HEAD}><Undo2 className="h-3.5 w-3.5" /> Undo</button>
         <button type="button" onClick={() => { setHand(null); fit(); }} className={HEAD}><LayoutGrid className="h-3.5 w-3.5" /> Tidy up</button>
@@ -501,7 +504,8 @@ function Canvas({ attributes, onChange, onClose, onBack, action, trying }: { onB
         )}
         </div>
 
-        <aside aria-label="Settings" className="w-80 flex-shrink-0 space-y-4 overflow-y-auto border-l border-gray-200 p-4">
+        {folded ? <FoldedPanel side="right" name="Settings" onClick={() => setFolded(false)} /> : <aside aria-label="Settings" className="relative w-80 flex-shrink-0 space-y-4 overflow-y-auto border-l border-gray-200 p-4">
+          <HidePanel side="right" className="absolute right-2 top-2" onClick={() => setFolded(true)} />
           {step ? (
             <div key={step.id} className="space-y-3">
               <p className="text-xs text-gray-500"><b className="block text-sm font-semibold text-gray-900">{stepLabel(step.op)}</b>{STEP_KINDS[step.op]?.help}</p>
@@ -525,7 +529,7 @@ function Canvas({ attributes, onChange, onClose, onBack, action, trying }: { onB
               <p className="text-xs text-gray-500">Pick a step to say what it should do. Drag from the dot on its right to another step to pass its result on.</p>
             </>
           )}
-        </aside>
+        </aside>}
       </div>
       {drag && (
         <div style={{ left: drag.x + 10, top: drag.y + 10 }} className="pointer-events-none fixed z-[56] rounded-md border border-violet-500 bg-white px-2.5 py-1.5 text-xs font-medium text-gray-900 shadow-lg">{pieceName(drag.piece)}</div>

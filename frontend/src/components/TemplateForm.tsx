@@ -1,6 +1,6 @@
 import { useState } from 'react';
 import { useQueryClient } from '@tanstack/react-query';
-import { ArrowLeft, Check, Loader2 } from 'lucide-react';
+import { Check, Loader2 } from 'lucide-react';
 import { useProjectStore } from '@/hooks/useProject';
 import { ADDING_HINT } from '@/lib/addStep';
 import { friendlyError } from '@/lib/friendlyError';
@@ -9,6 +9,7 @@ import { assetsOf } from '@/lib/pipelineTemplates';
 import { libraryVersionKey } from '@/lib/libraryVersion';
 import { openRunResult } from '@/lib/runResult';
 import { projectsApi } from '@/services/api';
+import { BackButton } from './BackButton';
 import { notify } from './Notifications';
 import { PathBrowseButton } from './PathField';
 import { Steps } from './TemplatesPage';
@@ -99,7 +100,7 @@ export function TemplateFrame({ title, description, steps, items, show, runLabel
     <div className="flex h-full flex-col bg-gray-50">
       <fieldset disabled={!!saving} className="min-h-0 min-w-0 flex-1 overflow-y-auto">
         <div className="max-w-3xl space-y-4 px-8 py-6">
-          <button type="button" onClick={onBack} className="inline-flex items-center gap-1 text-xs text-gray-600 hover:text-gray-900"><ArrowLeft className="h-3.5 w-3.5" /> All templates</button>
+          <BackButton to="All templates" onClick={onBack} />
           <div>
             <h2 className="text-lg font-semibold text-gray-900">{title}</h2>
             <p className="text-sm text-gray-500">{description}</p>

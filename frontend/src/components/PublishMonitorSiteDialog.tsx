@@ -1,8 +1,9 @@
 import { useEffect, useId, useMemo, useState } from 'react';
 import * as Dialog from '@radix-ui/react-dialog';
-import { X, Globe, Loader2, ChevronRight, ChevronLeft, Check, Play, Lock, Search, KeyRound } from 'lucide-react';
+import { X, Globe, Loader2, ChevronRight, Check, Play, Lock, Search, KeyRound } from 'lucide-react';
 import { monitorSiteApi, projectsApi, type MonitorSiteOptions, type MonitorSiteRequest, type MonitorSiteTargetField } from '@/services/api';
 import { useProjectStore } from '@/hooks/useProject';
+import { BackButton } from './BackButton';
 import { useProjectEnvVars } from './ingestion-wizard/EnvVarPicker';
 import { notify } from './Notifications';
 
@@ -549,9 +550,7 @@ export function PublishMonitorSiteDialog({ open, onOpenChange, projectId, onCrea
           <div className="px-5 py-3 border-t border-gray-200 flex items-center justify-between">
             <div>
               {step !== 'site' && step !== 'done' && (
-                <button type="button" onClick={back} className="flex items-center gap-1 px-3 py-1.5 text-sm text-gray-700 rounded-md hover:bg-gray-100">
-                  <ChevronLeft className="w-4 h-4" /> Back
-                </button>
+                <BackButton inFooter onClick={back} />
               )}
             </div>
             <div className="flex items-center gap-2">

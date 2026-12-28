@@ -1,8 +1,9 @@
 import { saveStep } from '@/lib/stepEdits';
 import { useMemo, useState } from 'react';
 import { isDbtBackedType } from '@/lib/dbtUpstream';
-import { X, ArrowLeft, ArrowRight, Loader2, BrainCircuit, MessageSquareText, Sparkles, Image as ImageIcon, Headset, FileSpreadsheet, FolderOpen, Gauge, Scale, ShieldAlert, FileSearch, FileStack, GraduationCap, Wrench } from 'lucide-react';
+import { X, ArrowRight, Loader2, BrainCircuit, MessageSquareText, Sparkles, Image as ImageIcon, Headset, FileSpreadsheet, FolderOpen, Gauge, Scale, ShieldAlert, FileSearch, FileStack, GraduationCap, Wrench } from 'lucide-react';
 import { useProjectStore } from '@/hooks/useProject';
+import { BackButton } from './BackButton';
 import { notify } from './Notifications';
 import { API_BASE } from '@/services/api';
 import { PathPickerButton } from './PathPickerButton';
@@ -412,12 +413,7 @@ export function ClassificationWizard({
             </>
           ) : step === 'labels' ? (
             <>
-              <button
-                onClick={() => setStep('source')}
-                className="inline-flex items-center gap-1 text-xs text-gray-500 hover:text-gray-700"
-              >
-                <ArrowLeft className="w-3.5 h-3.5" /> Back to source
-              </button>
+              <BackButton onClick={() => setStep('source')} />
               <p className="text-sm text-gray-500">
                 Reading from <span className="font-mono text-gray-700">{selectedSource}</span>. This is the fork that decides everything downstream — a trained model is cheap to run but needs training data; an LLM judging cold needs no training data but costs something on every row.
               </p>
@@ -456,12 +452,7 @@ export function ClassificationWizard({
             </>
           ) : (
             <>
-              <button
-                onClick={() => setStep(sourceKind === 'text' ? 'labels' : 'source')}
-                className="inline-flex items-center gap-1 text-xs text-gray-500 hover:text-gray-700"
-              >
-                <ArrowLeft className="w-3.5 h-3.5" /> Back
-              </button>
+              <BackButton onClick={() => setStep(sourceKind === 'text' ? 'labels' : 'source')} />
               <p className="text-sm text-gray-500">
                 Reading from <span className="font-mono text-gray-700">{selectedSource}</span> — pick one.
                 {sourceKind && (

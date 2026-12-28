@@ -1,9 +1,10 @@
 import { useState } from 'react';
 import { useQuery } from '@tanstack/react-query';
-import { ChevronRight, Database, Loader2, X } from 'lucide-react';
+import { ChevronRight, Database, Loader2 } from 'lucide-react';
 import { connectionsApi } from '@/services/api';
 import { connectTitle } from '@/lib/connectionTypes';
 import { DATABASES, listsTables } from '@/lib/watchDatabase';
+import { BackButton } from './BackButton';
 import { AgentTablesDialog } from './AgentTablesDialog';
 import { ConnectionForm } from './ConnectionForm';
 import { ConnectionTypePicker } from './ConnectionTypePicker';
@@ -28,9 +29,9 @@ export function AgentDatabase({ projectId, onBack, onByHand, onTables, onAdded }
   return (
     <div className="fixed inset-0 z-[60] flex items-center justify-center bg-black/50 p-4" onKeyDown={(e) => { if (e.key === 'Escape') { e.stopPropagation(); onBack(); } }}>
       <div role="dialog" aria-modal="true" aria-label="Which database?" className="flex max-h-[85vh] w-full max-w-xl flex-col rounded-lg bg-white shadow-xl">
-        <div className="flex items-center justify-between border-b border-gray-200 px-5 py-3">
+        <div className="flex items-center gap-3 border-b border-gray-200 px-5 py-3">
+          <BackButton title="Back to the list of tools" onClick={onBack} />
           <h2 className="text-base font-semibold text-gray-900">Which database?</h2>
-          <button type="button" autoFocus onClick={onBack} aria-label="Back to the list of tools" className="rounded p-1 text-gray-500 hover:bg-gray-100"><X className="h-4 w-4" /></button>
         </div>
         <div className="overflow-y-auto px-5 py-4 text-sm text-gray-900">
           <p className="mb-3 text-gray-600">Next, you tick the tables an agent may read and say what is in them.</p>

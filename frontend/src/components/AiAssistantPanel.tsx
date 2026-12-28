@@ -102,7 +102,7 @@ export function AiAssistantPanel({
   const RefIcon = refIcon;
 
   return (
-    <div className="px-4 py-3">
+    <div className="flex-shrink-0 px-8 pb-2">
     <div className="bg-gradient-to-r from-indigo-50 via-violet-50 to-fuchsia-50 border border-indigo-200 rounded-lg overflow-hidden">
       <div
         className="px-4 py-3 flex items-center justify-between cursor-pointer hover:bg-white/40"

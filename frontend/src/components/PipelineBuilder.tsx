@@ -811,9 +811,9 @@ export function PipelineBuilder() {
     <div className="h-full flex bg-gray-50">
       {/* Left Sidebar - Pipeline List (top-level, matches Assets tab layout) */}
       <aside className="w-64 bg-white border-r border-gray-200 flex flex-col flex-shrink-0">
-          <div className="h-[49px] px-4 bg-white border-b border-gray-200 flex items-center flex-shrink-0">
-            <h3 className="text-xs font-semibold text-gray-700 uppercase tracking-wider">
-              {isCloudProject ? 'Your Jobs' : 'Your Pipelines'}
+          <div className="h-[49px] pl-8 pr-4 bg-white border-y border-gray-200 flex items-center flex-shrink-0">
+            <h3 className="text-sm font-semibold text-gray-900">
+              {isCloudProject ? 'Your jobs' : 'Your pipelines'}
             </h3>
           </div>
           <div className="flex-1 overflow-y-auto">
@@ -821,16 +821,9 @@ export function PipelineBuilder() {
               <div className="p-6 text-center">
                 <Workflow className="w-8 h-8 text-gray-300 mx-auto mb-3" />
                 <p className="text-sm text-gray-600 mb-4">
-                  {isCloudProject ? 'No jobs found in this deployment.' : 'No pipelines yet. Create one to get started!'}
+                  {isCloudProject ? 'No jobs found in this deployment.' : 'No pipelines yet. Press "New pipeline" to make one.'}
                 </p>
-                {!isCloudProject && (
-                  <button
-                    onClick={handleNewPipeline}
-                    className="inline-flex items-center gap-1.5 px-3 py-1.5 text-sm font-medium text-primary-foreground bg-primary rounded-md hover:bg-accent"
-                  >
-                    <Plus className="w-4 h-4" /> New Pipeline
-                  </button>
-                )}
+                
               </div>
             ) : (
               <div className="divide-y divide-gray-200">
@@ -891,7 +884,7 @@ export function PipelineBuilder() {
       {/* Right column: header row + main content */}
       <div className="flex-1 flex flex-col min-w-0">
         {/* Header row — sits only above the main area, not the sidebar */}
-        <div className="h-[49px] bg-white border-b border-gray-200 px-4 flex items-center justify-end gap-1.5 flex-shrink-0">
+        <div className="h-[49px] bg-white border-y border-gray-200 px-8 flex items-center justify-end gap-1.5 flex-shrink-0">
           {isCloudProject ? (
             <span className="text-xs text-gray-500">
               Jobs are defined in this deployment's code — launch existing ones here, create new ones from the source repo.
@@ -919,7 +912,7 @@ export function PipelineBuilder() {
                 className="flex items-center gap-1.5 px-3 py-1.5 text-sm font-medium text-primary-foreground bg-primary rounded-md hover:bg-accent"
               >
                 <Plus className="w-4 h-4" />
-                <span>New Pipeline</span>
+                <span>New pipeline</span>
               </button>
             </>
           )}
@@ -936,7 +929,7 @@ export function PipelineBuilder() {
                 <div className="grid grid-cols-2 gap-4">
                   <div>
                     <label className="block text-sm font-medium text-gray-700 mb-1">
-                      Pipeline Name
+                      Pipeline name
                     </label>
                     <input
                       type="text"
@@ -972,20 +965,20 @@ export function PipelineBuilder() {
                         className="flex items-center space-x-1 px-2 py-1 text-sm text-blue-600 hover:bg-blue-50 rounded"
                       >
                         <Plus className="w-4 h-4" />
-                        <span>Add Trigger</span>
+                        <span>Add trigger</span>
                       </button>
 
                       {/* Add Trigger Dropdown */}
                       {showAddTriggerMenu && (
                         <div className="absolute right-0 mt-1 w-64 bg-white border border-gray-200 rounded-md shadow-lg z-10">
                           <div className="p-2 space-y-1">
-                            <div className="text-xs font-semibold text-gray-700 px-2 py-1">Create New</div>
+                            <div className="text-xs font-semibold text-gray-700 px-2 py-1">Create new</div>
                             <button
                               onClick={() => handleCreateTrigger('schedule')}
                               className="w-full flex items-center space-x-2 px-3 py-2 text-sm text-left hover:bg-gray-50 rounded"
                             >
                               <Clock className="w-4 h-4 text-blue-600" />
-                              <span>New Schedule</span>
+                              <span>New schedule</span>
                             </button>
                             <button
                               onClick={() => handleCreateTrigger('sensor')}
@@ -1140,7 +1133,7 @@ export function PipelineBuilder() {
                       className="flex items-center space-x-1 px-3 py-1.5 text-sm bg-blue-600 text-white rounded-md hover:bg-blue-700"
                     >
                       <Plus className="w-4 h-4" />
-                      <span>Create New</span>
+                      <span>Create new</span>
                     </button>
                   </div>
                 </div>

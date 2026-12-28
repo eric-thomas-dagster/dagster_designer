@@ -102,10 +102,10 @@ export function InsightsPanel({ onOpenAsset, onOpenJob }: InsightsPanelProps) {
 
   return (
     <div className="h-full overflow-y-auto bg-gray-50">
-      <div className="px-6 py-3 border-b border-gray-200 bg-white flex items-center justify-between">
+      <div className="flex items-start justify-between gap-6 px-8 pb-4 pt-6">
         <div>
-          <h2 className="text-sm font-semibold text-gray-900">Insights</h2>
-          <p className="text-xs text-gray-500">Deployment-wide usage, cost, and reliability — live from Dagster+.</p>
+          <h2 className="text-lg font-semibold text-gray-900">Insights</h2>
+          <p className="mt-1 text-sm text-gray-500">Usage, cost and reliability across this deployment, live from Dagster+.</p>
         </div>
         <div className="flex items-center gap-2 flex-shrink-0">
           {codeLocationOptions.length > 1 && (

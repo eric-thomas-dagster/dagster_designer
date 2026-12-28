@@ -2,6 +2,7 @@ import { useEffect, useRef, useState } from 'react';
 import { X, ArrowRightLeft, CheckCircle, AlertCircle, Loader, FolderOpen, FileUp } from 'lucide-react';
 import { API_BASE } from '@/services/api';
 import { pickDirectory, pickFile } from '@/services/tauri';
+import { BackButton } from './BackButton';
 
 // File > Import from...: another orchestration or ETL tool's export becomes a Dagster project. The backend installs the
 // matching migrating-*-to-dagster skill into the person's Claude Code and runs it; this dialog streams what it is doing.
@@ -351,7 +352,7 @@ export function MigrationImportModal({ isOpen, onClose, onImported, projects, cu
         <div className="flex justify-between gap-2 p-4 border-t bg-gray-50">
           <div>
             {(step === 'input' || step === 'target') && (
-              <button onClick={() => setStep(step === 'target' ? 'input' : 'source')} className="px-4 py-2 text-sm text-gray-700 hover:bg-gray-100 rounded-md">Back</button>
+              <BackButton inFooter onClick={() => setStep(step === 'target' ? 'input' : 'source')} />
             )}
           </div>
           <div className="flex gap-2">
@@ -371,7 +372,7 @@ export function MigrationImportModal({ isOpen, onClose, onImported, projects, cu
             )}
             {step === 'done' && (
               <>
-                {error && <button onClick={() => setStep('target')} className="px-4 py-2 text-sm text-gray-700 border border-gray-300 rounded-md hover:bg-gray-100">Back</button>}
+                {error && <BackButton inFooter onClick={() => setStep('target')} />}
                 <button onClick={handleClose} className="px-4 py-2 text-sm text-white bg-blue-600 rounded-md hover:bg-blue-700">Close</button>
               </>
             )}

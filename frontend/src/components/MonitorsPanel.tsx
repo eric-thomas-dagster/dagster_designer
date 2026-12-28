@@ -5,6 +5,8 @@ import {
 } from 'lucide-react';
 import { projectsApi } from '@/services/api';
 import { useProjectStore } from '@/hooks/useProject';
+import { RefreshButton } from './RefreshButton';
+import { PageHeader } from './PageHeader';
 import { AiAssistantPanel } from './AiAssistantPanel';
 import { AddMonitorDialog } from './AddMonitorDialog';
 import { MonitorDetailPage } from './MonitorDetailPage';
@@ -218,37 +220,8 @@ export function MonitorsPanel({ onOpenFile, onOpenRun, openMonitorQuery, onOpenM
 
   return (
     <div className="h-full overflow-y-auto overflow-x-hidden bg-gray-50">
-      {!isCloud && (
-        <AiAssistantPanel
-          key={currentProject.id}
-          subtitle="How your checks are doing, and what isn't checked yet."
-          suggestions={["What's failing this week?", 'Which assets have no monitors?', 'What should I add next?', 'Any monitors trending badly?']}
-          fetchInsights={async () => {
-            const r = await projectsApi.monitorFleetInsights(currentProject.id);
-            return { summary: r.summary, insights: r.insights.map((i) => ({ ...i, refs: [...i.monitor_ids, ...i.asset_keys] })) };
-          }}
-          ask={(q, h) => projectsApi.askMonitorFleet(currentProject.id, { question: q, history: h })}
-          onOpenRef={(ref) => {
-            const m = monitors.find((x) => x.id === ref);
-            if (m) setSelected(m); else onOpenAsset?.(ref);
-          }}
-          refLabel={(ref) => (monitors.some((m) => m.id === ref) ? ref.split('.').slice(-2).join('.') : ref)}
-        />
-      )}
-      {/* Slim ribbon — matches other main pages */}
-      <div className="flex-shrink-0 bg-white border-b border-gray-200 px-4 py-2 flex items-center justify-between gap-2">
-        <div className="text-xs text-gray-400">
-          Every check on your data, in one place.
-        </div>
-        <div className="flex items-center gap-2">
-          <button
-            onClick={refresh}
-            disabled={loading}
-            className="flex items-center gap-1.5 px-3 py-1.5 text-sm font-medium text-gray-700 border border-gray-300 rounded-md hover:bg-gray-50 disabled:opacity-50"
-          >
-            {loading ? <Loader2 className="w-4 h-4 animate-spin" /> : <Zap className="w-4 h-4" />}
-            Refresh
-          </button>
+      <PageHeader title="Monitors" about="Every check on your data, in one place.">
+          <RefreshButton onClick={refresh} busy={loading} />
           <button
             onClick={() => setShowPublishSite(true)}
             className="flex items-center gap-1.5 px-3 py-1.5 text-sm font-medium text-gray-700 border border-gray-300 rounded-md hover:bg-gray-50"
@@ -278,8 +251,24 @@ export function MonitorsPanel({ onOpenFile, onOpenRun, openMonitorQuery, onOpenM
           >
             <ShieldCheck className="w-4 h-4" /> New monitor
           </button>
-        </div>
-      </div>
+      </PageHeader>
+      {!isCloud && (
+        <AiAssistantPanel
+          key={currentProject.id}
+          subtitle="How your checks are doing, and what isn't checked yet."
+          suggestions={["What's failing this week?", 'Which assets have no monitors?', 'What should I add next?', 'Any monitors trending badly?']}
+          fetchInsights={async () => {
+            const r = await projectsApi.monitorFleetInsights(currentProject.id);
+            return { summary: r.summary, insights: r.insights.map((i) => ({ ...i, refs: [...i.monitor_ids, ...i.asset_keys] })) };
+          }}
+          ask={(q, h) => projectsApi.askMonitorFleet(currentProject.id, { question: q, history: h })}
+          onOpenRef={(ref) => {
+            const m = monitors.find((x) => x.id === ref);
+            if (m) setSelected(m); else onOpenAsset?.(ref);
+          }}
+          refLabel={(ref) => (monitors.some((m) => m.id === ref) ? ref.split('.').slice(-2).join('.') : ref)}
+        />
+      )}
 
       {loading && !data && (
         <div className="p-8 text-center text-sm text-gray-500 flex items-center justify-center gap-2">
@@ -409,12 +398,12 @@ export function MonitorsPanel({ onOpenFile, onOpenRun, openMonitorQuery, onOpenM
               <table className="w-full text-sm">
                 <thead className="bg-gray-50 border-b border-gray-100">
                   <tr>
-                    <th className="text-left px-4 py-2 text-xs font-medium text-gray-700 uppercase tracking-wider w-8"></th>
+                    <th className="text-left px-4 py-2 text-xs font-medium text-gray-700 w-8"></th>
                     <SortableTh label="Monitor" col="label" sortColumn={sortColumn} sortDirection={sortDirection} onSort={toggleSort} />
-                    <th className="text-left px-4 py-2 text-xs font-medium text-gray-700 uppercase tracking-wider">Target</th>
+                    <th className="text-left px-4 py-2 text-xs font-medium text-gray-700">Target</th>
                     <SortableTh label="Kind" col="kind" sortColumn={sortColumn} sortDirection={sortDirection} onSort={toggleSort} />
                     <SortableTh label="Status" col="status" sortColumn={sortColumn} sortDirection={sortDirection} onSort={toggleSort} />
-                    <th className="text-left px-4 py-2 text-xs font-medium text-gray-700 uppercase tracking-wider">Trend</th>
+                    <th className="text-left px-4 py-2 text-xs font-medium text-gray-700">Trend</th>
                     <SortableTh label="Source" col="source" sortColumn={sortColumn} sortDirection={sortDirection} onSort={toggleSort} />
                   </tr>
                 </thead>
@@ -1124,10 +1113,10 @@ function CoverageGapsSection({ monitors }: { monitors: Monitor[] }) {
                 className="w-3.5 h-3.5"
               />
             </th>
-            <th className="text-left px-3 py-1.5 text-[10px] font-medium text-gray-600 uppercase tracking-wider">Asset</th>
-            <th className="text-left px-3 py-1.5 text-[10px] font-medium text-gray-600 uppercase tracking-wider">Group</th>
-            <th className="text-left px-3 py-1.5 text-[10px] font-medium text-gray-600 uppercase tracking-wider">Kinds</th>
-            <th className="text-left px-3 py-1.5 text-[10px] font-medium text-gray-600 uppercase tracking-wider">Signals</th>
+            <th className="text-left px-3 py-1.5 text-[10px] font-medium text-gray-600">Asset</th>
+            <th className="text-left px-3 py-1.5 text-[10px] font-medium text-gray-600">Group</th>
+            <th className="text-left px-3 py-1.5 text-[10px] font-medium text-gray-600">Kinds</th>
+            <th className="text-left px-3 py-1.5 text-[10px] font-medium text-gray-600">Signals</th>
             <th className="w-32 px-3 py-1.5"></th>
           </tr>
         </thead>

@@ -61,7 +61,7 @@ export function formatTime(time: string): string {
 export function describeWhen(w: When): string {
   const { m } = parseTime(w.time);
   switch (w.cadence) {
-    case 'hourly': return `Runs every hour at :${String(m).padStart(2, '0')}`;
+    case 'hourly': return m === 0 ? 'Runs every hour, on the hour' : `Runs every hour at :${String(m).padStart(2, '0')}`;
     case 'daily': return `Runs every day at ${formatTime(w.time)}`;
     case 'weekdays': return `Runs Monday to Friday at ${formatTime(w.time)}`;
     case 'weekly': return `Runs every ${WEEKDAYS[w.weekday] ?? 'week'} at ${formatTime(w.time)}`;

@@ -1,5 +1,6 @@
 // What to call a run. Dagster names every "run these assets" run `__ASSET_JOB`, which says nothing, so name those by
 // what they made.
+import { readable } from './agentFlow';
 import { resultName } from './runResult';
 
 export interface NamedRun {
@@ -25,8 +26,12 @@ export function isGeneratedJobName(name: string | null | undefined): boolean {
   return /^__/.test(name ?? '');
 }
 
+/** A schedule in words. One that got its times written into its name, "shop_schedule_0_7_x_x_1", loses them: they are shown next to it. */
+export const scheduleName = (name: string): string => readable(name.replace(/(_schedule)(_[\dx]+){5,}$/, '$1'));
+
 export function runName(run: NamedRun): string {
   const job = run.job_name || run.pipeline_name || '';
+  if (/_schedule(_[\dx]+){0,}_job$/.test(job)) return scheduleName(job.replace(/_job$/, ''));
   if (job && !isGeneratedJobName(job)) return job;
   const keys = run.assets ?? [];
   const total = Math.max(run.asset_count ?? 0, keys.length);

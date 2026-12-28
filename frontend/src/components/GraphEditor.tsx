@@ -1,5 +1,6 @@
 import React, { memo, useCallback, useEffect, useRef, useState } from 'react';
 import { useSimpleMode } from '@/hooks/useSimpleMode';
+import { PageHeader } from './PageHeader';
 import { askWhatGoesIn } from './AgentRun';
 import { EmptyProjectGuide } from './EmptyProjectGuide';
 import { blocksOverlap, layoutLeftToRight, placeNewBoxes, nearestClearSpot } from '@/lib/graphLayout';
@@ -3602,28 +3603,23 @@ function GraphEditorInner({ onNodeSelect, onPrimitiveClick, onAddDataSource, vie
             <tr>
               <SortableTh label="Asset key" col="asset_key" sortColumn={catalogSortColumn} sortDirection={catalogSortDirection} onSort={toggleCatalogSort} />
               <SortableTh label="Group" col="group" sortColumn={catalogSortColumn} sortDirection={catalogSortDirection} onSort={toggleCatalogSort} />
-              <th className="text-left px-4 py-2 text-xs font-medium text-gray-700 uppercase tracking-wider">Kinds</th>
+              <th className="text-left px-4 py-2 text-xs font-medium text-gray-700">Kinds</th>
               <SortableTh label="Type" col="type" sortColumn={catalogSortColumn} sortDirection={catalogSortDirection} onSort={toggleCatalogSort} />
-              <th className="text-left px-4 py-2 text-xs font-medium text-gray-700 uppercase tracking-wider">Owners</th>
-              <th className="text-left px-4 py-2 text-xs font-medium text-gray-700 uppercase tracking-wider">Tags</th>
+              <th className="text-left px-4 py-2 text-xs font-medium text-gray-700">Owners</th>
+              <th className="text-left px-4 py-2 text-xs font-medium text-gray-700">Tags</th>
               <SortableTh label="Deps" col="deps" sortColumn={catalogSortColumn} sortDirection={catalogSortDirection} onSort={toggleCatalogSort} />
               <SortableTh label="Downstream" col="downstream" sortColumn={catalogSortColumn} sortDirection={catalogSortDirection} onSort={toggleCatalogSort} />
               <SortableTh label="Checks" col="checks" sortColumn={catalogSortColumn} sortDirection={catalogSortDirection} onSort={toggleCatalogSort} />
-              <th className="text-left px-4 py-2 text-xs font-medium text-gray-700 uppercase tracking-wider">Description</th>
-              <th className="text-right px-2 py-2 text-xs font-medium text-gray-700 uppercase tracking-wider">Actions</th>
+              <th className="text-left px-4 py-2 text-xs font-medium text-gray-700">Description</th>
+              <th className="text-right px-2 py-2 text-xs font-medium text-gray-700">Actions</th>
             </tr>
           </thead>
         );
 
         return (
-          <div className="flex-1 min-h-0 overflow-y-auto bg-gray-50 p-6 space-y-4">
+          <div className="flex-1 min-h-0 overflow-y-auto bg-gray-50 space-y-4 px-8 pb-6">
+            <PageHeader className="pt-6" title="Catalog" about={`Everything this project makes or reads, as a list. ${primaryAssets.length.toLocaleString()} so far.`} />
             <div className="bg-white border border-gray-200 rounded-lg overflow-hidden">
-              <div className="px-4 py-3 border-b border-gray-100 flex items-center justify-between">
-                <h2 className="text-sm font-semibold text-gray-900">Catalog</h2>
-                <span className="text-xs text-gray-500">
-                  {primaryAssets.length} asset{primaryAssets.length === 1 ? '' : 's'}
-                </span>
-              </div>
               <div className="overflow-x-auto"><table className="w-full text-sm">
                 {headerRow}
                 <tbody>
@@ -3761,7 +3757,7 @@ function GraphEditorInner({ onNodeSelect, onPrimitiveClick, onAddDataSource, vie
           />
         )}
         <Background variant={BackgroundVariant.Dots} gap={16} size={1} />
-        <Controls fitViewOptions={{ padding: 0.2, maxZoom: 1 }} />
+        <Controls position="top-left" fitViewOptions={{ padding: 0.2, maxZoom: 1 }} />
         {(uses.hasTools || uses.hasConnections) && (
           <Panel position="top-left" className="flex items-center gap-3 rounded-md border border-gray-200 bg-white/90 px-2 py-1 text-xs text-gray-600">
             {uses.hasTools && <span className="flex items-center gap-1.5"><svg width="24" height="4" aria-hidden><line x1="2" y1="2" x2="22" y2="2" stroke="#7c3aed" strokeWidth="2.5" strokeDasharray="1 6" strokeLinecap="round" /></svg><Wrench className="h-3.5 w-3.5 text-violet-700" aria-hidden /> An agent can use it</span>}

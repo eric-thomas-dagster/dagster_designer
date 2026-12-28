@@ -3,9 +3,11 @@ import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
 import * as Tabs from '@radix-ui/react-tabs';
 import * as Dialog from '@radix-ui/react-dialog';
 import Editor from '@monaco-editor/react';
+import { scheduleName } from '@/lib/runName';
+import { RefreshButton } from './RefreshButton';
 import { Launchpad } from './Launchpad';
 import { notify } from './Notifications';
-import {
+import { Pencil,
   CalendarClock,
   Clock,
   Play,
@@ -13,11 +15,11 @@ import {
   CheckCircle,
   Trash2,
   Eye,
-  RefreshCw,
+  
   X,
   FileCode,
   Timer,
-  Settings,
+  
 } from 'lucide-react';
 import { primitivesApi, pipelinesApi, assetsApi, type Automation, type PrimitiveCategory, type PrimitiveItem } from '@/services/api';
 import type { ComponentInstance } from '@/types';
@@ -368,19 +370,19 @@ export function PrimitivesManager({
       return (
         <div className="flex items-center justify-center h-64 text-gray-500">
           <div className="text-center">
-            <p className="text-sm font-medium mb-2">No {category}s found</p>
+            <p className="text-sm font-medium mb-2">No {newWord}s yet</p>
             {isCloud ? (
               <p className="text-xs text-gray-600">
-                Dagster+ deployments define {category}s in code; none are visible for the selected deployment.
+                Dagster+ deployments define these in code; none are visible for the selected deployment.
               </p>
             ) : (
               <>
-                <p className="text-xs text-gray-600 mb-4">Create a new {category} to get started</p>
+                <p className="text-xs text-gray-600 mb-4">Press the button to make one.</p>
                 <button
                   onClick={() => onNewPrimitive?.(category)}
                   className="inline-flex items-center px-3 py-2 text-sm font-medium text-white bg-primary rounded-md hover:bg-accent"
                 >
-                  New {category}
+                  New {newWord}
                 </button>
               </>
             )}
@@ -395,12 +397,12 @@ export function PrimitivesManager({
       return (
           <div
             key={`${primitiveCodeLocation(primitive) ?? ''}::${primitive.name}`}
-            className="p-4 hover:bg-gray-50 transition-colors"
+            className="px-8 py-4 hover:bg-gray-50 transition-colors"
           >
             <div className="flex items-start justify-between">
               <div className="flex-1">
                 <div className="flex items-center gap-2">
-                  <h3 className="text-sm font-semibold text-gray-900">{primitive.name}</h3>
+                  <h3 className="text-sm font-semibold text-gray-900" title={primitive.name}>{simple ? scheduleName(primitive.name) : primitive.name}</h3>
                   {!primitive.isManaged && (
                     <span className="inline-flex items-center px-2 py-0.5 rounded text-xs font-medium bg-gray-100 text-gray-600">
                       Discovered
@@ -416,7 +418,7 @@ export function PrimitivesManager({
                   <p className="text-xs text-gray-600 mt-1">{primitive.description}</p>
                 )}
                 <div className="flex items-center space-x-4 mt-2">
-                  {primitive.file && primitive.file !== 'N/A' && (
+                  {!simple && primitive.file && primitive.file !== 'N/A' && (
                     <span className="text-xs text-gray-500">
                       File: {primitive.file.split('/').pop()}
                     </span>
@@ -469,14 +471,14 @@ export function PrimitivesManager({
               <div className="flex items-center space-x-2 ml-4">
                 {automation && <AutomationSwitch projectId={currentProject!.id} automation={automation} live={isCloud ? (currentProject as any).dagster_plus_deployment || 'Dagster+' : undefined} />}
                 {isCloud && automation?.kind === 'schedule' && (
-                  <button type="button" onClick={() => setChanging(automation)} className="p-1.5 text-blue-600 hover:bg-blue-50 rounded" title="Change when it runs">
+                  <button type="button" onClick={() => setChanging(automation)} className="p-1.5 text-gray-500 hover:bg-gray-100 hover:text-gray-900 rounded" title="Change when it runs">
                     <CalendarClock className="w-4 h-4" />
                   </button>
                 )}
                 {isCloud && (
                   <button
                     onClick={() => handleViewDetails(primitive)}
-                    className="p-1.5 text-blue-600 hover:bg-blue-50 rounded"
+                    className="p-1.5 text-gray-500 hover:bg-gray-100 hover:text-gray-900 rounded"
                     title="View details"
                   >
                     <Eye className="w-4 h-4" />
@@ -485,10 +487,10 @@ export function PrimitivesManager({
                 {!isCloud && primitive.component_type && onEditComponent && (
                   <button
                     onClick={() => handleEditPrimitiveComponent(primitive, category)}
-                    className="p-1.5 text-blue-600 hover:bg-blue-50 rounded"
-                    title="Edit component"
+                    className="p-1.5 text-gray-500 hover:bg-gray-100 hover:text-gray-900 rounded"
+                    title="Edit"
                   >
-                    <Settings className="w-4 h-4" />
+                    <Pencil className="w-4 h-4" />
                   </button>
                 )}
                 {!isCloud && !primitive.component_type && (
@@ -502,7 +504,7 @@ export function PrimitivesManager({
                             undefined
                           )
                     }
-                    className="p-1.5 text-blue-600 hover:bg-blue-50 rounded"
+                    className="p-1.5 text-gray-500 hover:bg-gray-100 hover:text-gray-900 rounded"
                     title={primitive.file && primitive.file !== 'N/A' ? 'Open code' : 'Find and open source code'}
                   >
                     <FileCode className="w-4 h-4" />
@@ -511,7 +513,7 @@ export function PrimitivesManager({
                 {category === 'job' && (
                   <button
                     onClick={() => handleLaunchJob(primitive)}
-                    className="p-1.5 text-blue-600 hover:bg-blue-50 rounded transition-colors"
+                    className="p-1.5 text-gray-500 hover:bg-gray-100 hover:text-gray-900 rounded"
                     title="Launch job"
                   >
                     <Play className="w-4 h-4" />
@@ -520,7 +522,7 @@ export function PrimitivesManager({
                 {!isCloud && primitive.isManaged && (
                   <button
                     onClick={() => handleDelete(category, primitive.name)}
-                    className="p-1.5 text-red-600 hover:bg-red-50 rounded"
+                    className="p-1.5 text-gray-500 hover:bg-red-50 hover:text-red-600 rounded"
                     title="Delete"
                   >
                     <Trash2 className="w-4 h-4" />
@@ -587,7 +589,7 @@ export function PrimitivesManager({
         onValueChange={(value) => setActiveTab(value as PrimitiveCategory)}
         className="flex-1 flex flex-col overflow-hidden"
       >
-        <div className="flex items-center justify-between border-b border-gray-200 bg-white">
+        <div className="flex items-center justify-between border-y border-gray-200 bg-white px-4">
           <Tabs.List className="flex">
           {([
             { value: 'schedule', label: 'Schedules', Icon: Clock },
@@ -653,13 +655,7 @@ export function PrimitivesManager({
                 <span>New {newWord}</span>
               </button>
             )}
-            <button
-              onClick={() => refetch()}
-              className="flex items-center space-x-1 px-2 py-1.5 text-sm text-gray-600 hover:bg-gray-100 rounded"
-              title="Refresh"
-            >
-              <RefreshCw className="w-4 h-4" />
-            </button>
+            <RefreshButton onClick={() => refetch()} />
           </div>
       </div>
 

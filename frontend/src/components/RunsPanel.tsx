@@ -8,6 +8,9 @@ import {
 } from 'lucide-react';
 import { useProjectStore } from '@/hooks/useProject';
 import { runsApi, dagsterUIApi, type Run, type RunDetail } from '@/services/api';
+import { PageHeader } from './PageHeader';
+import { RefreshButton } from './RefreshButton';
+import { BackButton } from './BackButton';
 import { notify } from './Notifications';
 import { openRunResult } from '@/lib/runResult';
 import { runFor, runName, statusWord } from '@/lib/runName';
@@ -196,9 +199,10 @@ export function RunsPanel({ initialRunId, initialTag }: { initialRunId?: string;
   }
 
   return (
-    <div className="h-full flex flex-col overflow-hidden">
+    <div className="h-full flex flex-col overflow-hidden bg-gray-50">
+      <PageHeader title="Runs" about="Everything that has run, and how it went." />
       {/* Ribbon */}
-      <div className="flex-shrink-0 bg-white border-b border-gray-200 px-4 py-2 flex flex-col gap-2">
+      <div className="flex-shrink-0 bg-white border-y border-gray-200 px-8 py-2 flex flex-col gap-2">
         <div className="flex items-center justify-between gap-3">
           <div className="flex items-center gap-2 flex-wrap">
             {/* Multi-select status chips */}
@@ -276,14 +280,7 @@ export function RunsPanel({ initialRunId, initialTag }: { initialRunId?: string;
             )}
           </div>
         <div className="flex items-center gap-2">
-          <button
-            onClick={() => load(cursor)}
-            disabled={loading}
-            className="inline-flex items-center gap-1.5 px-2.5 py-1.5 text-xs text-gray-700 hover:bg-gray-100 rounded border border-gray-300"
-            title="Refresh"
-          >
-            {loading ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <RefreshCw className="w-3.5 h-3.5" />}
-          </button>
+          <RefreshButton onClick={() => load(cursor)} busy={loading} />
           <button
             onClick={goPrev}
             disabled={prevCursors.length === 0 || loading}
@@ -374,7 +371,7 @@ export function RunsPanel({ initialRunId, initialTag }: { initialRunId?: string;
       </div>
 
       {/* Body */}
-      <div className="flex-1 overflow-y-auto p-6 bg-gray-50">
+      <div className="flex-1 overflow-y-auto px-8 py-6 bg-gray-50">
         {warning && (
           <Notice
             icon={PlayCircle}
@@ -427,12 +424,12 @@ function RunsTable({ runs, onOpen }: { runs: Run[]; onOpen: (r: Run) => void }) 
       <table className="w-full text-sm">
         <thead className="bg-gray-50 border-b border-gray-100">
           <tr>
-            <th className="text-left px-3 py-2 text-[10px] font-medium text-gray-600 uppercase tracking-wider">Status</th>
-            {!simple && <th className="text-left px-3 py-2 text-[10px] font-medium text-gray-600 uppercase tracking-wider"><Term name="run">Run</Term></th>}
-            <th className="text-left px-3 py-2 text-[10px] font-medium text-gray-600 uppercase tracking-wider">{simple ? 'What ran' : <Term name="job">Job</Term>}</th>
-            <th className="text-left px-3 py-2 text-[10px] font-medium text-gray-600 uppercase tracking-wider">Started</th>
-            <th className="text-left px-3 py-2 text-[10px] font-medium text-gray-600 uppercase tracking-wider">Duration</th>
-            <th className="text-left px-3 py-2 text-[10px] font-medium text-gray-600 uppercase tracking-wider">Steps</th>
+            <th className="text-left px-3 py-2 text-[10px] font-medium text-gray-600">Status</th>
+            {!simple && <th className="text-left px-3 py-2 text-[10px] font-medium text-gray-600"><Term name="run">Run</Term></th>}
+            <th className="text-left px-3 py-2 text-[10px] font-medium text-gray-600">{simple ? 'What ran' : <Term name="job">Job</Term>}</th>
+            <th className="text-left px-3 py-2 text-[10px] font-medium text-gray-600">Started</th>
+            <th className="text-left px-3 py-2 text-[10px] font-medium text-gray-600">Duration</th>
+            <th className="text-left px-3 py-2 text-[10px] font-medium text-gray-600">Steps</th>
             <th className="w-12 px-3 py-2"></th>
           </tr>
         </thead>
@@ -611,7 +608,7 @@ function RunDetailPage({ runId, onBack }: { runId: string; onBack: () => void })
   if (error) {
     return (
       <div className="p-6">
-        <button onClick={onBack} className="inline-flex items-center gap-1 text-xs text-gray-600 hover:text-gray-900 mb-3"><ChevronLeft className="w-3.5 h-3.5" /> Back to runs</button>
+        <div className="mb-3"><BackButton to="Runs" onClick={onBack} /></div>
         <div className="p-3 bg-rose-50 border border-rose-200 rounded text-sm text-rose-800">{error}</div>
       </div>
     );
@@ -625,9 +622,7 @@ function RunDetailPage({ runId, onBack }: { runId: string; onBack: () => void })
     <div className="h-full flex flex-col overflow-hidden">
       <div className="flex-shrink-0 border-b border-gray-200 px-6 py-3 flex items-start justify-between gap-4 bg-white">
         <div className="min-w-0 flex-1">
-          <button onClick={onBack} className="inline-flex items-center gap-1 text-xs text-gray-500 hover:text-gray-800 mb-1">
-            <ChevronLeft className="w-3 h-3" /> Runs
-          </button>
+          <div className="mb-2"><BackButton to="Runs" onClick={onBack} /></div>
           <div className="flex items-center gap-3">
             <h1 className="text-lg font-bold text-gray-900 flex items-center gap-2">
               {simple
@@ -1301,10 +1296,10 @@ function StepList({ steps, onOpenStepLogs, selectedStep }: { steps: RunDetail['s
       <table className="w-full text-sm">
         <thead className="bg-gray-50">
           <tr>
-            <th className="text-left px-3 py-2 text-[10px] font-medium text-gray-600 uppercase tracking-wider">Status</th>
-            <th className="text-left px-3 py-2 text-[10px] font-medium text-gray-600 uppercase tracking-wider">Step key</th>
-            <th className="text-left px-3 py-2 text-[10px] font-medium text-gray-600 uppercase tracking-wider">Duration</th>
-            <th className="text-left px-3 py-2 text-[10px] font-medium text-gray-600 uppercase tracking-wider">Started</th>
+            <th className="text-left px-3 py-2 text-[10px] font-medium text-gray-600">Status</th>
+            <th className="text-left px-3 py-2 text-[10px] font-medium text-gray-600">Step key</th>
+            <th className="text-left px-3 py-2 text-[10px] font-medium text-gray-600">Duration</th>
+            <th className="text-left px-3 py-2 text-[10px] font-medium text-gray-600">Started</th>
             <th className="w-24 px-3 py-2"></th>
           </tr>
         </thead>
@@ -1432,10 +1427,10 @@ function RunMaterializationsTab({ detail }: { detail: RunDetail }) {
           <table className="w-full text-sm">
             <thead className="bg-gray-50">
               <tr>
-                <th className="text-left px-3 py-2 text-[10px] font-medium text-gray-600 uppercase tracking-wider">Asset key</th>
-                <th className="text-left px-3 py-2 text-[10px] font-medium text-gray-600 uppercase tracking-wider"><Term name="partition">Partition</Term></th>
-                <th className="text-left px-3 py-2 text-[10px] font-medium text-gray-600 uppercase tracking-wider"><Plain text="Materialized" /></th>
-                <th className="text-left px-3 py-2 text-[10px] font-medium text-gray-600 uppercase tracking-wider">Metadata</th>
+                <th className="text-left px-3 py-2 text-[10px] font-medium text-gray-600">Asset key</th>
+                <th className="text-left px-3 py-2 text-[10px] font-medium text-gray-600"><Term name="partition">Partition</Term></th>
+                <th className="text-left px-3 py-2 text-[10px] font-medium text-gray-600"><Plain text="Materialized" /></th>
+                <th className="text-left px-3 py-2 text-[10px] font-medium text-gray-600">Metadata</th>
               </tr>
             </thead>
             <tbody>
@@ -1559,11 +1554,11 @@ function ReexecuteMenu({ runId, status, onLaunched }: {
       <button
         onClick={() => setOpen(!open)}
         disabled={busy || !isTerminal}
-        title={isTerminal ? 'Re-execute this run' : 'Wait for the current run to finish before re-executing.'}
+        title={isTerminal ? 'Run this again' : 'Wait for this run to finish first.'}
         className="inline-flex items-center gap-1 px-2.5 py-1 text-xs font-medium text-white bg-blue-600 hover:bg-blue-700 rounded disabled:opacity-50 disabled:cursor-not-allowed"
       >
         {busy ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <Play className="w-3.5 h-3.5" />}
-        Re-execute
+        Run again
         <ChevronDownSVG className="w-3 h-3" />
       </button>
       {open && (

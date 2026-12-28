@@ -3,6 +3,7 @@ import { useQuery } from '@tanstack/react-query';
 import { Send, Plus, CheckCircle2, XCircle, Clock, AlertTriangle, Play, Loader2, TrendingUp, Activity } from 'lucide-react';
 import { useProjectStore } from '@/hooks/useProject';
 import { assetsApi, projectsApi, API_BASE } from '@/services/api';
+import { PageHeader } from './PageHeader';
 import { notify } from './Notifications';
 import { AiAssistantPanel } from './AiAssistantPanel';
 import { AddActivationDialog } from './AddActivationDialog';
@@ -152,6 +153,14 @@ export function ActivatePanel({ onAddActivationTarget, onEditComponent, onOpenAs
 
   return (
     <div className="h-full overflow-y-auto bg-gray-50">
+      <PageHeader title="Activate" about="What sends your data out to the tools your team uses, such as a CRM or a support desk.">
+        <button
+          onClick={() => setAddOpen(true)}
+          className="flex items-center gap-1.5 px-3 py-1.5 text-sm font-medium bg-primary text-primary-foreground rounded-md hover:bg-accent"
+        >
+          <Plus className="w-4 h-4" /> Add activation
+        </button>
+      </PageHeader>
       <AiAssistantPanel
         key={currentProject.id}
         subtitle="What sends data out, what fails, and what else you could send."
@@ -161,17 +170,6 @@ export function ActivatePanel({ onAddActivationTarget, onEditComponent, onOpenAs
         onOpenRef={onOpenAsset}
         refIcon={Send}
       />
-      <div className="flex-shrink-0 bg-white border-b border-gray-200 px-4 py-2 flex items-center justify-between gap-2">
-        <div className="text-xs text-gray-400">
-          Sync data out to a CRM, marketing platform, support desk, or CDP — the mirror of Ingestions.
-        </div>
-        <button
-          onClick={() => setAddOpen(true)}
-          className="flex items-center gap-1.5 px-3 py-1.5 text-sm font-medium bg-primary text-primary-foreground rounded-md hover:bg-accent"
-        >
-          <Plus className="w-4 h-4" /> Add activation
-        </button>
-      </div>
 
       <div className="px-8 py-6 space-y-4">
         <div className="flex items-center justify-between">
@@ -250,11 +248,11 @@ export function ActivatePanel({ onAddActivationTarget, onEditComponent, onOpenAs
             <table className="w-full text-sm">
               <thead className="bg-gray-50 border-b border-gray-100">
                 <tr>
-                  <th className="text-left px-4 py-2 text-xs font-medium text-gray-700 uppercase tracking-wider">Name</th>
-                  <th className="text-left px-4 py-2 text-xs font-medium text-gray-700 uppercase tracking-wider">Target</th>
-                  <th className="text-left px-4 py-2 text-xs font-medium text-gray-700 uppercase tracking-wider">Last synced</th>
-                  <th className="text-left px-4 py-2 text-xs font-medium text-gray-700 uppercase tracking-wider">Status</th>
-                  <th className="text-right px-4 py-2 text-xs font-medium text-gray-700 uppercase tracking-wider">Actions</th>
+                  <th className="text-left px-4 py-2 text-xs font-medium text-gray-700">Name</th>
+                  <th className="text-left px-4 py-2 text-xs font-medium text-gray-700">Target</th>
+                  <th className="text-left px-4 py-2 text-xs font-medium text-gray-700">Last synced</th>
+                  <th className="text-left px-4 py-2 text-xs font-medium text-gray-700">Status</th>
+                  <th className="text-right px-4 py-2 text-xs font-medium text-gray-700">Actions</th>
                 </tr>
               </thead>
               <tbody>

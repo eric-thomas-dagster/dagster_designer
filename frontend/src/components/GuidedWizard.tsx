@@ -1,5 +1,5 @@
 import { useMemo, useState, type ReactNode } from 'react';
-import { ArrowLeft, ArrowRight, Check, KeyRound, SlidersHorizontal } from 'lucide-react';
+import { ArrowRight, Check, KeyRound, SlidersHorizontal } from 'lucide-react';
 import { prettifyFieldName } from '@/lib/genericFields';
 import {
   envVarReference,
@@ -11,6 +11,7 @@ import {
   type FieldEntry,
 } from '@/lib/ingestionWizard';
 import type { WizardGroup, WizardStepDef } from '@/lib/wizardTypes';
+import { BackButton } from './BackButton';
 
 export interface GuidedWizardProps {
   componentType: string;
@@ -247,13 +248,7 @@ export function GuidedWizard({
             Cancel
           </button>
           {stepIdx > 0 && (
-            <button
-              type="button"
-              onClick={() => { setShowErrors(false); setStepIdx((i) => Math.max(i - 1, 0)); }}
-              className="inline-flex items-center gap-1 px-3 py-1.5 text-sm text-gray-700 border border-gray-300 rounded-md hover:bg-gray-50"
-            >
-              <ArrowLeft className="w-3.5 h-3.5" /> Back
-            </button>
+            <BackButton inFooter onClick={() => { setShowErrors(false); setStepIdx((i) => Math.max(i - 1, 0)); }} />
           )}
           {step !== 'review' ? (
             <button type="button" onClick={next} className="inline-flex items-center gap-1 px-4 py-1.5 text-sm bg-blue-600 text-white rounded-md hover:bg-blue-700">

@@ -2,6 +2,8 @@ import { packagesReady } from '@/lib/installViaCli';
 import { dropNewStep, deleteStep, inTurn, expectSteps, readNewStep, saveEdit, beingAdded } from '@/lib/stepEdits';
 import { showOnMap, withNewStep } from '@/lib/newStep';
 import { setUpOn } from '@/lib/componentGroups';
+import { FoldedPanel, HidePanel } from './components/SidePanel';
+import { PageHeader } from './components/PageHeader';
 import { getMapDrop, setMapDrop } from './lib/mapEdits';
 import { movesLines } from './lib/movesLines';
 import { useState, useEffect, useRef, useMemo, lazy, Suspense } from 'react';
@@ -1491,7 +1493,7 @@ function App() {
 
   // Not gated on whether any pipelines exist yet -- for local projects
   // this tab IS the entry point for creating the first one (its empty
-  // state has the "New Pipeline" button), so hiding it whenever the
+  // state has the "New pipeline" button), so hiding it whenever the
   // count is zero would remove the only way to ever get to one. Always
   // shown locally, always hidden for cloud: cloud jobs already have a
   // full home with real detail views in the Automation tab, and this
@@ -2092,6 +2094,7 @@ function App() {
                 <AssetDetailPage
                   nodeId={detailNodeId}
                   initialTab={detailInitialTab}
+                  backTo={assetsViewMode === 'catalog' ? 'Catalog' : 'Map'}
                   onClose={() => { setDetailNodeId(null); setDetailInitialTab(undefined); }}
                   onNavigate={(nextNodeId) => setDetailNodeId(nextNodeId)}
                   onOpenRun={handleOpenRun}
@@ -2108,17 +2111,10 @@ function App() {
             {assetsViewMode === 'graph' && (
             <aside
               data-sidebar
-              className={`${componentsSidebarCollapsed ? 'w-9' : 'w-72'} transition-[width] duration-150 flex-shrink-0 bg-white border-r border-gray-200 flex flex-col overflow-hidden`}
+              className={`${componentsSidebarCollapsed ? 'w-9' : 'w-72 border-r border-gray-200'} transition-[width] duration-150 flex-shrink-0 bg-white flex flex-col overflow-hidden`}
             >
               {componentsSidebarCollapsed ? (
-                <button
-                  onClick={() => setComponentsSidebarCollapsed(false)}
-                  className="flex-1 flex flex-col items-center gap-2 pt-3 text-gray-400 hover:text-gray-700 hover:bg-gray-50 transition-colors"
-                  title={simpleMode ? 'Show the list of steps' : 'Show project components'}
-                  aria-label="Show project components"
-                >
-                  <PanelLeft className="w-4 h-4" />
-                </button>
+                <FoldedPanel name="What you can add" onClick={() => setComponentsSidebarCollapsed(false)} />
               ) : (
               <>
               <div className="flex flex-shrink-0 items-center gap-1 border-b border-gray-200 bg-gray-50 px-2 py-1.5">
@@ -2128,14 +2124,7 @@ function App() {
                     {title}{id === 'steps' && isCloudProject && allDrafts.length > 0 && <span className="ml-1.5 rounded-full bg-gray-800 px-1.5 text-[11px] text-white">{allDrafts.length}</span>}
                   </button>
                 ))}
-                <button
-                  onClick={() => setComponentsSidebarCollapsed(true)}
-                  className="ml-auto rounded p-1 text-gray-400 hover:bg-gray-200 hover:text-gray-700"
-                  title="Hide this panel"
-                  aria-label="Hide this panel"
-                >
-                  <PanelLeftClose className="w-3.5 h-3.5" />
-                </button>
+                <HidePanel className="ml-auto" onClick={() => setComponentsSidebarCollapsed(true)} />
               </div>
               {sideTab === 'add' || isCloudProject ? (
                 <div className="min-h-0 flex-1"><ComponentPalette onComponentClick={handleAddComponentType} /></div>
@@ -2311,19 +2300,20 @@ function App() {
 
           {/* Pipelines Tab Content */}
           <Tabs.Content value="pipelines" className="flex-1 overflow-hidden">
-            <div className="h-full flex flex-col">
+            <div className="h-full flex flex-col bg-gray-50">
+              <PageHeader title="Pipelines" about="Steps that run together, as one. Pick them, then say when they run." />
               {/* AI Assistant strip — orphans, missing lineage, cost hints.
                   Hidden for Dagster+ (cloud) projects: they're read-only, so
                   the assistant's "add / restructure / schedule" suggestions
                   can't be acted on. */}
               {currentProject && !isCloudProject && (
                   <AiAssistantPanel
-                    subtitle="Graph shape, orphan assets, and lineage suggestions."
+                    subtitle="How your steps fit together, and what isn't used by anything yet."
                     suggestions={[
-                      'Are any assets orphaned?',
-                      "What's the shape of my pipeline?",
-                      'Where should I add automation?',
-                      'Any redundant components?',
+                      'Is anything not used?',
+                      "What does my project do, step by step?",
+                      'What should run by itself?',
+                      'Are any steps doing the same thing twice?',
                     ]}
                     fetchInsights={() => _projectsApi.pageInsights(currentProject.id, 'pipelines') as any}
                     ask={(q, h) => _projectsApi.pageAsk(currentProject.id, 'pipelines', { question: q, history: h }).then(r => ({ answer: r.answer, toolsUsed: r.tools_used }))}
@@ -2354,17 +2344,18 @@ function App() {
 
           {/* Automation (Primitives) Tab Content */}
           <Tabs.Content value="primitives" className="flex-1 overflow-hidden">
-            <div className="h-full flex flex-col overflow-y-auto">
+            <div className="h-full flex flex-col overflow-y-auto bg-gray-50">
+              <PageHeader title="Schedules & triggers" about="What starts your steps: a time, a new file, or another step finishing." />
               {/* AI Assistant strip — schedule + sensor + automation-condition coverage.
                   Hidden for cloud (read-only). */}
               {currentProject && !isCloudProject && (
                   <AiAssistantPanel
-                    subtitle="Schedule, sensor, and automation-condition coverage across your assets."
+                    subtitle="What runs by itself, and what you still have to start."
                     suggestions={[
-                      'Which assets have no automation?',
-                      'Any redundant schedules?',
+                      'What never runs by itself?',
+                      'Do any schedules overlap?',
                       'What should I schedule next?',
-                      'Are my sensors covering the right assets?',
+                      'Are my triggers watching the right things?',
                     ]}
                     fetchInsights={() => _projectsApi.pageInsights(currentProject.id, 'automation') as any}
                     ask={(q, h) => _projectsApi.pageAsk(currentProject.id, 'automation', { question: q, history: h }).then(r => ({ answer: r.answer, toolsUsed: r.tools_used }))}

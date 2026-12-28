@@ -1,8 +1,9 @@
 import { saveStep } from '@/lib/stepEdits';
 import { useMemo, useState } from 'react';
 import { isDbtBackedType } from '@/lib/dbtUpstream';
-import { X, ArrowLeft, ArrowRight, Loader2, FolderOpen } from 'lucide-react';
+import { X, ArrowRight, Loader2, FolderOpen } from 'lucide-react';
 import { useProjectStore } from '@/hooks/useProject';
+import { BackButton } from './BackButton';
 import { notify } from './Notifications';
 import { API_BASE } from '@/services/api';
 import { PathPickerButton } from './PathPickerButton';
@@ -300,9 +301,7 @@ export function SingleComponentWizard({
             </>
           ) : (
             <>
-              <button onClick={() => setStep(1)} className="inline-flex items-center gap-1 text-xs text-gray-500 hover:text-gray-700">
-                <ArrowLeft className="w-3.5 h-3.5" /> Back to source
-              </button>
+              <BackButton onClick={() => setStep(1)} />
               <p className="text-sm text-gray-500">
                 {existingOnly ? 'Waiting on' : 'Reading from'} <span className="font-mono text-gray-700">{selectedSource}</span>
               </p>

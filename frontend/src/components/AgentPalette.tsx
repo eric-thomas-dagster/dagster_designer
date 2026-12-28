@@ -4,6 +4,7 @@ import {
 } from 'lucide-react';
 import { STEP_GROUPS } from '@/lib/agentFlow';
 import { findPieces, pieceHelp, pieceName, type Piece } from '@/lib/agentPalette';
+import { FoldedPanel, HidePanel, useFolded } from './SidePanel';
 
 const ICONS: Record<string, LucideIcon> = {
   llm_call: PenLine, tool_use_loop: Search, plan: ListChecks, extract: TableProperties, synthesize: Combine,
@@ -14,8 +15,8 @@ const ICONS: Record<string, LucideIcon> = {
 };
 const TABS = ['Steps', 'Start & end', 'Tools'] as const;
 const HEADING = 'px-2 pt-1 text-[11px] font-medium leading-[14px] text-gray-500';
-/** Shorter on a low screen, so that all steps are in view: 270px is everything else, the headings included. */
-const ROW_HEIGHT = `clamp(20px, calc((100vh - 270px) / ${STEP_GROUPS.flatMap((g) => g.ops).length}), 28px)`;
+/** Shorter on a low screen, so that all steps are in view: 290px is everything else, the headings included. */
+const ROW_HEIGHT = `clamp(20px, calc((100vh - 290px) / ${STEP_GROUPS.flatMap((g) => g.ops).length}), 28px)`;
 
 /** What can be put on the canvas: a few kinds at a time, so nothing has to be scrolled for. Typing looks through all of them. */
 export function AgentPalette({ starts, ends, tools, answers, busy, button, onAddTools }: {
@@ -28,6 +29,7 @@ export function AgentPalette({ starts, ends, tools, answers, busy, button, onAdd
   button: (piece: Piece) => ButtonHTMLAttributes<HTMLButtonElement>;
   onAddTools?: () => void;
 }) {
+  const [folded, setFolded] = useFolded('agentCanvas.palette.folded');
   const [tab, setTab] = useState<(typeof TABS)[number]>('Steps');
   const [typed, setTyped] = useState('');
   const [over, setOver] = useState<Piece | null>(null);
@@ -51,9 +53,16 @@ export function AgentPalette({ starts, ends, tools, answers, busy, button, onAdd
   const quiet = (text: string) => <p className="px-2 py-1 text-xs text-gray-500">{text}</p>;
   const addTools = onAddTools && <button type="button" onClick={onAddTools} className="mt-1 inline-flex items-center gap-1 px-2 text-xs text-primary hover:underline"><Plus className="h-3 w-3" /> Add other tools</button>;
 
+  if (folded) return <FoldedPanel name="What you can add" onClick={() => setFolded(false)} />;
   return (
-    <aside aria-label="What you can add" className="flex w-60 flex-shrink-0 select-none flex-col border-r border-gray-200">
-      <div className="px-2 pt-2">
+    <aside aria-label="What you can add" className="flex w-72 flex-shrink-0 select-none flex-col border-r border-gray-200">
+      <div className="flex flex-shrink-0 items-center gap-1 border-b border-gray-200 bg-gray-50 px-2 py-1.5">
+        <div role="tablist" aria-label="Kinds" className="flex gap-1">
+          {TABS.map((t) => <button key={t} type="button" role="tab" aria-selected={!found && tab === t} onClick={() => { setTab(t); setTyped(''); }} className={`whitespace-nowrap rounded-md px-2.5 py-1.5 text-xs font-medium ${!found && tab === t ? 'bg-white text-gray-900 shadow-sm ring-1 ring-gray-200' : 'text-gray-600 hover:text-gray-900'}`}>{t}</button>)}
+        </div>
+        <HidePanel className="ml-auto" onClick={() => setFolded(true)} />
+      </div>
+      <div className="px-2 py-1.5">
         <label className="relative block">
           <Search aria-hidden className="absolute left-2 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-gray-400" />
           <input type="search" value={typed} onChange={(e) => setTyped(e.target.value)} placeholder="Find, such as loop or email" aria-label="Find something to add" autoComplete="off"
@@ -63,11 +72,6 @@ export function AgentPalette({ starts, ends, tools, answers, busy, button, onAdd
             }}
             className="h-7 w-full rounded-md border border-gray-300 pl-7 pr-2 text-xs text-gray-900 focus:border-violet-500 focus:outline-none" />
         </label>
-        {!found && (
-          <div role="tablist" aria-label="Kinds" className="mt-1.5 flex border-b border-gray-200">
-            {TABS.map((t) => <button key={t} type="button" role="tab" aria-selected={tab === t} onClick={() => setTab(t)} className={`-mb-px flex-1 whitespace-nowrap border-b-2 px-1 py-1 text-xs ${tab === t ? 'border-violet-600 font-medium text-violet-800' : 'border-transparent text-gray-600 hover:text-gray-900'}`}>{t}</button>)}
-          </div>
-        )}
       </div>
       <div role={found ? undefined : 'tabpanel'} aria-label={found ? undefined : tab} className="min-h-0 flex-1 overflow-y-auto px-1 pb-1">
         {found ? (

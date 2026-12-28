@@ -1,5 +1,6 @@
 import { useState } from 'react';
 import { Blocks, Package } from 'lucide-react';
+import { PageHeader } from './PageHeader';
 import { CommunityTemplates } from './CommunityTemplates';
 import { IntegrationCatalog } from './IntegrationCatalog';
 import { useProjectStore } from '@/hooks/useProject';
@@ -23,8 +24,9 @@ export function Library({ onComponentInstalled }: LibraryProps = {}) {
 
   return (
     <div className="h-full flex flex-col bg-white">
+      <PageHeader title="Library" about="Everything you can add to a project." className="px-8 pb-2 pt-6" />
       {/* Sub-nav — flush left to match Automation tab style */}
-      <div className="flex-shrink-0 border-b border-gray-200 flex items-center">
+      <div className="flex-shrink-0 border-b border-gray-200 flex items-center px-4">
         <button
           onClick={() => setTab('components')}
           className={`flex items-center gap-2 px-4 py-3 text-sm font-medium border-b-2 transition-colors ${

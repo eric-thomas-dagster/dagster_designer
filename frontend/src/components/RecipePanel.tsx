@@ -1,5 +1,6 @@
 import React from 'react';
-import { Filter, ArrowDownUp, SortAsc, Sigma, Trash2, RotateCw, Wand2, Group, Calculator, Columns3, Package, PackageOpen, Play, X, PanelRight, PanelRightClose, Pencil, Lock } from 'lucide-react';
+import { Filter, ArrowDownUp, SortAsc, Sigma, Trash2, RotateCw, Wand2, Group, Calculator, Columns3, Package, PackageOpen, Play, X, Pencil, Lock } from 'lucide-react';
+import { FoldedPanel, HidePanel } from './SidePanel';
 
 /**
  * Right-side "recipe" panel — shows every op currently applied to the
@@ -53,23 +54,7 @@ interface RecipePanelProps {
 }
 
 export function RecipePanel({ steps, onClearAll, previewAtStep = null, onSelectStep, collapsed = false, onToggleCollapsed }: RecipePanelProps) {
-  if (collapsed) {
-    return (
-      <div className="w-9 transition-[width] duration-150 flex-shrink-0 border-l border-gray-200 bg-gray-50 flex flex-col overflow-hidden">
-        <button
-          onClick={onToggleCollapsed}
-          className="flex-1 flex flex-col items-center gap-2 pt-3 text-gray-400 hover:text-gray-700 hover:bg-gray-100 transition-colors"
-          title="Show recipe"
-          aria-label="Show recipe"
-        >
-          <PanelRight className="w-4 h-4" />
-          <span className="text-xs font-medium tracking-wide [writing-mode:vertical-rl]">
-            Recipe{steps.length > 0 ? ` (${steps.length})` : ''}
-          </span>
-        </button>
-      </div>
-    );
-  }
+  if (collapsed) return <FoldedPanel side="right" name={`Recipe${steps.length > 0 ? ` (${steps.length})` : ''}`} onClick={() => onToggleCollapsed?.()} />;
 
   return (
     <div className="w-72 transition-[width] duration-150 flex-shrink-0 border-l border-gray-200 bg-gray-50 flex flex-col overflow-hidden">
@@ -93,14 +78,7 @@ export function RecipePanel({ steps, onClearAll, previewAtStep = null, onSelectS
             </button>
           )}
           {onToggleCollapsed && (
-            <button
-              onClick={onToggleCollapsed}
-              className="text-gray-400 hover:text-gray-700 p-0.5 rounded hover:bg-gray-200 transition-colors"
-              title="Collapse sidebar"
-              aria-label="Collapse sidebar"
-            >
-              <PanelRightClose className="w-3.5 h-3.5" />
-            </button>
+            <HidePanel side="right" onClick={onToggleCollapsed} />
           )}
         </div>
       </div>
@@ -184,7 +162,7 @@ export function RecipePanel({ steps, onClearAll, previewAtStep = null, onSelectS
             onClick={() => onSelectStep(null)}
             className="w-full mt-2 py-1 text-[11px] text-primary hover:underline"
           >
-            ← Show final result (all steps applied)
+            Show the final result
           </button>
         )}
       </div>

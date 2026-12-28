@@ -71,7 +71,7 @@ const CARDS: HubCard[] = [
   },
   {
     id: 'rag',
-    label: 'Build a Knowledge Base',
+    label: 'Build a knowledge base',
     description: 'Make your text searchable by meaning, so AI can answer from it (RAG). Combine as many sources as you want: support tickets, contracts, call transcripts.',
     icon: Search,
     count: 11,
@@ -79,7 +79,7 @@ const CARDS: HubCard[] = [
   },
   {
     id: 'rag_query',
-    label: 'Ask a Knowledge Base',
+    label: 'Ask a knowledge base',
     description: 'Answer a list of questions from a knowledge base you built. Pick it, point at the questions and choose a model.',
     icon: MessagesSquare,
     count: 1,
@@ -87,7 +87,7 @@ const CARDS: HubCard[] = [
   },
   {
     id: 'knowledge_graph',
-    label: 'Build a Knowledge Graph',
+    label: 'Build a knowledge graph',
     description: 'Find the people, companies and things your text mentions and how they connect. Saves to a file, Neo4j, FalkorDB or Postgres.',
     icon: Share2,
     count: 1,
@@ -111,7 +111,7 @@ const CARDS: HubCard[] = [
   },
   {
     id: 'audio',
-    label: 'Audio & Speech',
+    label: 'Audio and speech',
     description: 'Turn recordings into text, with or without who is speaking. Point at a folder of audio files.',
     icon: Mic,
     count: 3,
