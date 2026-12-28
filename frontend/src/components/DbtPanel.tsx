@@ -800,11 +800,11 @@ export function DbtPanel({ onOpenFile }: DbtPanelProps) {
                 <table className="w-full text-sm">
                   <thead className="bg-gray-50 border-b border-gray-100">
                     <tr>
-                      <th className="text-left px-4 py-2 text-xs font-medium text-gray-700 uppercase tracking-wider">Model</th>
-                      <th className="text-left px-4 py-2 text-xs font-medium text-gray-700 uppercase tracking-wider">Materialization</th>
-                      <th className="text-left px-4 py-2 text-xs font-medium text-gray-700 uppercase tracking-wider">Tests</th>
-                      <th className="text-left px-4 py-2 text-xs font-medium text-gray-700 uppercase tracking-wider">Last run</th>
-                      <th className="text-right px-4 py-2 text-xs font-medium text-gray-700 uppercase tracking-wider">Actions</th>
+                      <th className="text-left px-4 py-2 text-xs font-medium text-gray-700">Model</th>
+                      <th className="text-left px-4 py-2 text-xs font-medium text-gray-700">Materialization</th>
+                      <th className="text-left px-4 py-2 text-xs font-medium text-gray-700">Tests</th>
+                      <th className="text-left px-4 py-2 text-xs font-medium text-gray-700">Last run</th>
+                      <th className="text-right px-4 py-2 text-xs font-medium text-gray-700">Actions</th>
                     </tr>
                   </thead>
                   <tbody>
@@ -1395,12 +1395,12 @@ export function DbtPanel({ onOpenFile }: DbtPanelProps) {
               <table className="w-full text-sm">
                 <thead className="bg-gray-50 border-b border-gray-100">
                   <tr>
-                    <th className="text-left px-4 py-2 text-xs font-medium text-gray-700 uppercase tracking-wider">Source</th>
-                    <th className="text-left px-4 py-2 text-xs font-medium text-gray-700 uppercase tracking-wider">Schema</th>
-                    <th className="text-left px-4 py-2 text-xs font-medium text-gray-700 uppercase tracking-wider">Timestamp column</th>
-                    <th className="text-left px-4 py-2 text-xs font-medium text-gray-700 uppercase tracking-wider">Warn / Error after</th>
-                    <th className="text-left px-4 py-2 text-xs font-medium text-gray-700 uppercase tracking-wider">Last loaded</th>
-                    <th className="text-left px-4 py-2 text-xs font-medium text-gray-700 uppercase tracking-wider">Status</th>
+                    <th className="text-left px-4 py-2 text-xs font-medium text-gray-700">Source</th>
+                    <th className="text-left px-4 py-2 text-xs font-medium text-gray-700">Schema</th>
+                    <th className="text-left px-4 py-2 text-xs font-medium text-gray-700">Timestamp column</th>
+                    <th className="text-left px-4 py-2 text-xs font-medium text-gray-700">Warn / Error after</th>
+                    <th className="text-left px-4 py-2 text-xs font-medium text-gray-700">Last loaded</th>
+                    <th className="text-left px-4 py-2 text-xs font-medium text-gray-700">Status</th>
                     <th className="w-8" />
                   </tr>
                 </thead>

@@ -86,6 +86,12 @@ export function ProjectManager() {
   const [, setMaterializeAllResult] = useState<{ success: boolean; message: string } | null>(null);
   const [showProjectMenu, setShowProjectMenu] = useState(false);
   const [showActionsMenu, setShowActionsMenu] = useState(false);
+  useEffect(() => {
+    if (!showProjectMenu && !showActionsMenu) return;
+    const close = (e: KeyboardEvent) => { if (e.key === 'Escape') { setShowProjectMenu(false); setShowActionsMenu(false); } };
+    window.addEventListener('keydown', close);
+    return () => window.removeEventListener('keydown', close);
+  }, [showProjectMenu, showActionsMenu]);
   const [showGitCommitDialog, setShowGitCommitDialog] = useState(false);
   const [showPublishSite, setShowPublishSite] = useState(false);
   const [isRegeneratingLineage, setIsRegeneratingLineage] = useState(false);
@@ -794,7 +800,7 @@ export function ProjectManager() {
                   className="w-full flex items-center space-x-2 px-4 py-2 text-sm text-gray-700 hover:bg-gray-50"
                 >
                   <Plus className="w-4 h-4" />
-                  <span>New Project</span>
+                  <span>New project</span>
                 </button>
                 <button
                   onClick={() => {
@@ -805,7 +811,7 @@ export function ProjectManager() {
                   className="w-full flex items-center space-x-2 px-4 py-2 text-sm text-gray-700 hover:bg-gray-50"
                 >
                   <Download className="w-4 h-4" />
-                  <span>Import Project</span>
+                  <span>Import project</span>
                 </button>
                 <button
                   onClick={() => {
@@ -840,7 +846,7 @@ export function ProjectManager() {
                   <div className="w-4 h-4 rounded bg-gradient-to-br from-blue-500 to-cyan-500 flex items-center justify-center flex-shrink-0">
                     <Cloud className="w-2.5 h-2.5 text-white" />
                   </div>
-                  <span className="text-blue-700 group-hover:text-blue-900 font-medium">Open Dagster+ Project</span>
+                  <span className="text-blue-700 group-hover:text-blue-900 font-medium">Open Dagster+ project</span>
                 </button>
                 <button
                   onClick={() => {
@@ -851,7 +857,7 @@ export function ProjectManager() {
                   className="w-full flex items-center space-x-2 px-4 py-2 text-sm text-gray-700 hover:bg-gray-50"
                 >
                   <FolderOpen className="w-4 h-4" />
-                  <span>Open Project</span>
+                  <span>Open project</span>
                 </button>
                 <RecentProjectsMenuSection onDone={() => setShowProjectMenu(false)} />
                 {currentProject && (
@@ -945,7 +951,7 @@ export function ProjectManager() {
                     >
                       <div className="flex items-center space-x-2">
                         <Play className="w-4 h-4" />
-                        <span>Launch Job</span>
+                        <span>Launch job</span>
                       </div>
                       <ChevronDown className="w-3 h-3" />
                     </button>
@@ -1100,7 +1106,7 @@ export function ProjectManager() {
             )}
 
             <div className="flex items-center justify-between mb-4">
-              <h2 className="text-lg font-semibold">{newProjectGoal !== null ? 'Name your project' : 'New Project'}</h2>
+              <h2 className="text-lg font-semibold">{newProjectGoal !== null ? 'Name your project' : 'New project'}</h2>
               <button
                 onClick={() => {
                   setShowNewDialog(false);
@@ -1237,7 +1243,7 @@ export function ProjectManager() {
         <div className="fixed inset-0 bg-black bg-opacity-50 flex items-center justify-center z-50">
           <div className="bg-white rounded-lg shadow-xl w-full max-w-md p-6">
             <div className="flex items-center justify-between mb-4">
-              <h2 className="text-lg font-semibold">Import Project</h2>
+              <h2 className="text-lg font-semibold">Import project</h2>
               <button
                 onClick={() => setShowImportDialog(false)}
                 disabled={isImporting}
@@ -1300,7 +1306,7 @@ export function ProjectManager() {
         <div className="fixed inset-0 bg-black bg-opacity-50 flex items-center justify-center z-50">
           <div className="bg-white rounded-lg shadow-xl w-full max-w-2xl p-6">
             <div className="flex items-center justify-between mb-4">
-              <h2 className="text-lg font-semibold">Open Project</h2>
+              <h2 className="text-lg font-semibold">Open project</h2>
               <button onClick={() => setShowProjectsDialog(false)}>
                 <X className="w-5 h-5 text-gray-400 hover:text-gray-600" />
               </button>

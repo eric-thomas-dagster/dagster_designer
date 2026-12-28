@@ -1,6 +1,7 @@
 import { Fragment, useEffect, useMemo, useState } from 'react';
 import { useQuery } from '@tanstack/react-query';
-import { Download, CheckCircle2, AlertTriangle, Play, Settings, Activity, TrendingUp, Loader2, XCircle, Layers, CalendarClock, Clock, Tag, Lock, Radar } from 'lucide-react';
+import { Pencil, Download, CheckCircle2, AlertTriangle, Play, Activity, TrendingUp, Loader2, XCircle, Layers, CalendarClock, Clock, Tag, Lock, Radar } from 'lucide-react';
+import { PageHeader } from './PageHeader';
 import { SortableTh } from './SortableTh';
 import { useProjectStore } from '@/hooks/useProject';
 import { assetsApi, projectsApi, partitionsApi, type IngestionEvent, type BackfillRequest } from '@/services/api';
@@ -814,6 +815,14 @@ export function IngestionsPanel({ onAddDataSource, onAddCloudDataSource, onEditC
 
   return (
     <div className="h-full overflow-y-auto bg-gray-50">
+      <PageHeader title="Ingestions" about="What brings data in from your apps, files and databases, and how it is going.">
+        <button
+          onClick={() => setAddDataOpen(true)}
+          className="flex items-center gap-1.5 px-3 py-1.5 text-sm font-medium bg-primary text-primary-foreground rounded-md hover:bg-accent"
+        >
+          <Download className="w-4 h-4" /> Add data
+        </button>
+      </PageHeader>
       {/* AI Assistant — fleet-level insights + chat. Was hidden on cloud
         (read-only, so its old "add / restructure" ideas couldn't be
         acted on) -- now shown there too since cloud gives it live
@@ -821,7 +830,7 @@ export function IngestionsPanel({ onAddDataSource, onAddCloudDataSource, onEditC
         MCP, which is genuinely useful even for a read-only project. */}
       {currentProject && (
         <AiAssistantPanel
-          subtitle="Failure diagnosis, stale sources, and coverage across your ingestion fleet."
+          subtitle="What failed and why, and what has not been updated for a while."
           suggestions={isCloud ? [
             "What's failing right now?",
             'Why did the last run of X fail?',
@@ -830,7 +839,7 @@ export function IngestionsPanel({ onAddDataSource, onAddCloudDataSource, onEditC
           ] : [
             'What ingestions are failing?',
             "Which sources look stale?",
-            'What should I materialize next?',
+            'What should I run next?',
             'Where are we spending the most time?',
           ]}
           fetchInsights={() => projectsApi.pageInsights(currentProject.id, 'ingestions') as any}
@@ -840,19 +849,6 @@ export function IngestionsPanel({ onAddDataSource, onAddCloudDataSource, onEditC
         />
       )}
 
-      {/* Slim header ribbon — matches the asset graph: no giant title
-          (the sidebar tells you the page), just actions on the right. */}
-      <div className="flex-shrink-0 bg-white border-b border-gray-200 px-4 py-2 flex items-center justify-between gap-2">
-        <div className="text-xs text-gray-400">
-          Tip: click a row for run history · use bulk actions to materialize many at once
-        </div>
-        <button
-          onClick={() => setAddDataOpen(true)}
-          className="flex items-center gap-1.5 px-3 py-1.5 text-sm font-medium bg-primary text-primary-foreground rounded-md hover:bg-accent"
-        >
-          <Download className="w-4 h-4" /> Add data
-        </button>
-      </div>
 
       {/* Alerts strip — surfaced first because "which ingestions need my
           attention right now" is the whole reason to visit this page. */}
@@ -1121,10 +1117,10 @@ export function IngestionsPanel({ onAddDataSource, onAddCloudDataSource, onEditC
                   <SortableTh label="Name" col="name" sortColumn={sortColumn} sortDirection={sortDirection} onSort={toggleSort} />
                   <SortableTh label="Kind" col="kind" sortColumn={sortColumn} sortDirection={sortDirection} onSort={toggleSort} />
                   <SortableTh label="Cadence" col="cadence" sortColumn={sortColumn} sortDirection={sortDirection} onSort={toggleSort} />
-                  <th className="text-left px-4 py-2 text-xs font-medium text-gray-700 uppercase tracking-wider">Last 8 runs</th>
+                  <th className="text-left px-4 py-2 text-xs font-medium text-gray-700">Last 8 runs</th>
                   <SortableTh label="Freshness" col="freshness" sortColumn={sortColumn} sortDirection={sortDirection} onSort={toggleSort} />
                   <SortableTh label="Status" col="status" sortColumn={sortColumn} sortDirection={sortDirection} onSort={toggleSort} />
-                  <th className="text-right px-4 py-2 text-xs font-medium text-gray-700 uppercase tracking-wider">Actions</th>
+                  <th className="text-right px-4 py-2 text-xs font-medium text-gray-700">Actions</th>
                 </tr>
               </thead>
               <tbody>
@@ -1284,9 +1280,9 @@ export function IngestionsPanel({ onAddDataSource, onAddCloudDataSource, onEditC
                             <button
                               onClick={() => onEditComponent(component)}
                               className="inline-flex items-center gap-1 px-2 py-1 text-xs text-gray-700 hover:bg-gray-100 rounded"
-                              title="Configure this ingestion"
+                              title="Edit this ingestion"
                             >
-                              <Settings className="w-3 h-3" />
+                              <Pencil className="w-3 h-3" />
                             </button>
                           )}
                         </div>

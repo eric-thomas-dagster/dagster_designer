@@ -272,7 +272,7 @@ export function FilterSidebar({ attributes, onChange, onOpenAdvanced }: FilterSi
               }}
               className="text-[10px] text-gray-500 hover:text-gray-700"
             >
-              ← Back to builder
+              Use the simple form
             </button>
           </div>
           <textarea

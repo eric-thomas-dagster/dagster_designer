@@ -1,12 +1,14 @@
 import React, { useEffect, useMemo, useState } from 'react';
-import {
-  Bell, Plus, Trash2, X, Upload, Download, ChevronRight, ChevronLeft,
+import { Pencil,
+  Bell, Plus, Trash2, X, Upload, Download, ChevronRight, 
   Loader2, CheckCircle2, Table as TableIcon, Play,
-  FolderOpen, Clock, Activity, TrendingUp, Cloud, Info, Copy, Edit3,
+  FolderOpen, Clock, Activity, TrendingUp, Cloud, Info, Copy, 
   Code2, Target, Send, Mail, MessageSquare, PhoneCall, Webhook, Users as UsersIcon,
 } from 'lucide-react';
 import { useProjectStore } from '@/hooks/useProject';
 import { alertsApi, type AlertPolicy, type AlertPolicyType, type AlertsFile, type CloudAlertsFile, type CloudAlertPolicy } from '@/services/api';
+import { PageHeader } from './PageHeader';
+import { BackButton } from './BackButton';
 import { notify, confirmDialog } from './Notifications';
 import { Notice } from './Notice';
 import { LocalAlerts } from './LocalAlerts';
@@ -203,7 +205,8 @@ export function AlertsPanel() {
   if (isCloudProject) {
     const cloudPolicies = (state && 'is_cloud' in state) ? state.policies : [];
     return (
-      <div className="h-full flex flex-col overflow-hidden">
+      <div className="h-full flex flex-col overflow-hidden bg-gray-50">
+      <PageHeader title="Alerts" about="Be told when something needs you." />
         <div className="flex-shrink-0 px-4 py-3 border-b border-gray-200 bg-white flex items-center justify-between gap-2">
           <div className="flex items-center gap-2 min-w-0">
             <Cloud className="w-4 h-4 text-blue-500 flex-shrink-0" />
@@ -258,15 +261,15 @@ export function AlertsPanel() {
                     </button>
                     <button
                       onClick={() => setDetailFor(p)}
-                      className="p-1.5 text-blue-600 hover:bg-blue-50 rounded"
+                      className="p-1.5 text-gray-500 hover:bg-gray-100 hover:text-gray-900 rounded"
                       title={p.is_code_backed ? 'View details (defined in code -- read-only)' : 'View details / edit'}
                     >
-                      <Edit3 className="w-3.5 h-3.5" />
+                      <Pencil className="w-3.5 h-3.5" />
                     </button>
                     <button
                       onClick={() => !p.is_code_backed && handleCloudDelete(p)}
                       disabled={p.is_code_backed}
-                      className="p-1.5 text-red-600 hover:bg-red-50 rounded disabled:opacity-30 disabled:cursor-not-allowed"
+                      className="p-1.5 text-gray-500 hover:bg-red-50 hover:text-red-600 rounded disabled:opacity-30 disabled:cursor-not-allowed"
                       title={p.is_code_backed ? "Defined in code -- can't delete here" : 'Delete'}
                     >
                       <Trash2 className="w-3.5 h-3.5" />
@@ -353,14 +356,16 @@ export function AlertsPanel() {
   // editor stays for people who already keep policies in this project, or who turned on the advanced tabs.
   if (!advanced && !localState?.policies?.length) {
     return (
-      <div className="h-full overflow-y-auto bg-gray-50 p-6">
-        <LocalAlerts />
+      <div className="h-full overflow-y-auto bg-gray-50">
+        <PageHeader title="Alerts" about="Be told when something needs you." />
+        <div className="px-8 pb-6"><LocalAlerts /></div>
       </div>
     );
   }
 
   return (
-    <div className="h-full flex flex-col overflow-hidden">
+    <div className="h-full flex flex-col overflow-hidden bg-gray-50">
+      <PageHeader title="Alerts" about="Be told when something needs you." />
       {/* Slim ribbon -- matches the Automation tab: no big page title
           (the sidebar already labels this view), just contextual meta
           on the left and action buttons on the right. */}
@@ -468,11 +473,11 @@ function PoliciesTable({ policies, onEdit, onDelete, readOnly = false }: {
       <table className="w-full text-sm">
         <thead className="bg-gray-50 border-b border-gray-100">
           <tr>
-            <th className="text-left px-4 py-2 text-[10px] font-medium text-gray-600 uppercase tracking-wider">Name</th>
-            <th className="text-left px-4 py-2 text-[10px] font-medium text-gray-600 uppercase tracking-wider">Type</th>
-            <th className="text-left px-4 py-2 text-[10px] font-medium text-gray-600 uppercase tracking-wider">Trigger</th>
-            <th className="text-left px-4 py-2 text-[10px] font-medium text-gray-600 uppercase tracking-wider">Notifies</th>
-            <th className="text-left px-4 py-2 text-[10px] font-medium text-gray-600 uppercase tracking-wider">Enabled</th>
+            <th className="text-left px-4 py-2 text-[10px] font-medium text-gray-600">Name</th>
+            <th className="text-left px-4 py-2 text-[10px] font-medium text-gray-600">Type</th>
+            <th className="text-left px-4 py-2 text-[10px] font-medium text-gray-600">Trigger</th>
+            <th className="text-left px-4 py-2 text-[10px] font-medium text-gray-600">Notifies</th>
+            <th className="text-left px-4 py-2 text-[10px] font-medium text-gray-600">Enabled</th>
             <th className="w-32 px-4 py-2"></th>
           </tr>
         </thead>
@@ -495,7 +500,7 @@ function PoliciesTable({ policies, onEdit, onDelete, readOnly = false }: {
                 {!readOnly && (
                   <div className="flex items-center justify-end gap-1">
                     <button onClick={() => onEdit(p)} className="p-1.5 text-gray-500 hover:text-blue-600 hover:bg-blue-50 rounded" title="Edit">
-                      <Edit3 className="w-3.5 h-3.5" />
+                      <Pencil className="w-3.5 h-3.5" />
                     </button>
                     <button onClick={() => onDelete(p.name)} className="p-1.5 text-gray-500 hover:text-rose-600 hover:bg-rose-50 rounded" title="Delete">
                       <Trash2 className="w-3.5 h-3.5" />
@@ -623,9 +628,7 @@ function AlertWizard({ initial, onClose, onSave, isCloud }: {
           <button onClick={onClose} className="px-3 py-1.5 text-sm text-gray-700 hover:bg-gray-100 rounded">Cancel</button>
           <div className="flex items-center gap-2">
             {step > 1 && (
-              <button onClick={back} className="inline-flex items-center gap-1 px-3 py-1.5 text-sm text-gray-700 border border-gray-300 rounded hover:bg-gray-50">
-                <ChevronLeft className="w-4 h-4" /> Back
-              </button>
+              <BackButton inFooter onClick={back} />
             )}
             {step < 4 && (
               <button onClick={next} disabled={!canContinue()} className="inline-flex items-center gap-1 px-4 py-1.5 text-sm font-medium text-white bg-blue-600 hover:bg-blue-700 rounded disabled:opacity-50">
@@ -1496,7 +1499,7 @@ function CloudAlertDetailPanel({
             title={policy.is_code_backed ? "Defined in code -- can't edit here" : undefined}
             className="inline-flex items-center gap-1.5 px-2.5 py-1.5 text-xs font-medium text-blue-700 bg-blue-50 border border-blue-200 rounded hover:bg-blue-100 disabled:opacity-40 disabled:cursor-not-allowed"
           >
-            {decoding ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <Edit3 className="w-3.5 h-3.5" />} Edit
+            {decoding ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <Pencil className="w-3.5 h-3.5" />} Edit
           </button>
         </div>
       </div>

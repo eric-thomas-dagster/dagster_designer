@@ -1,5 +1,5 @@
 import { useMemo, useState } from 'react';
-import { ArrowLeft, Check, Loader2 } from 'lucide-react';
+import { Check, Loader2 } from 'lucide-react';
 import { useProjectStore } from '@/hooks/useProject';
 import { startsItself } from '@/lib/agentTriggers';
 import { ADDING_HINT, addStep } from '@/lib/addStep';
@@ -9,6 +9,7 @@ import { slackProblem, usesSlack } from '@/lib/agentSlack';
 import { startFrom, type AgentStarter } from '@/lib/agentStarters';
 import { freeName, takenNames } from '@/lib/documentSources';
 import { friendlyError } from '@/lib/friendlyError';
+import { BackButton } from './BackButton';
 import { AgentFlowEditor } from './AgentFlowEditor';
 import { useSaveSlackAgent, useSlackConnection } from './AgentSlack';
 import { firstModel } from './KnowledgeFields';
@@ -75,7 +76,7 @@ export function AgentStarterSetup({ starter, onBack, onDone, onCanvas = false }:
   return (
     <>
       <fieldset disabled={saving} className="min-h-0 min-w-0 flex-1 space-y-4 overflow-y-auto px-6 py-4">
-        <button type="button" onClick={onBack} className="inline-flex items-center gap-1 text-xs text-gray-600 hover:text-gray-900"><ArrowLeft className="h-3.5 w-3.5" /> All agents</button>
+        <BackButton to="All agents" onClick={onBack} />
         <div>
           <h3 className="text-sm font-semibold text-gray-900">{starter.title}</h3>
           <p className="text-sm text-gray-500">{starter.description}</p>

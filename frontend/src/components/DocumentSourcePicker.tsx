@@ -1,10 +1,11 @@
 import { useMemo, useState } from 'react';
-import { ArrowLeft, BookOpen, FileSpreadsheet, FileText, FolderOpen, Github, Globe, HardDrive, Layers, Loader2, Table2, type LucideIcon } from 'lucide-react';
+import { BookOpen, FileSpreadsheet, FileText, FolderOpen, Github, Globe, HardDrive, Layers, Loader2, Table2, type LucideIcon } from 'lucide-react';
 import { useProjectStore } from '@/hooks/useProject';
 import { isDbtBackedType } from '@/lib/dbtUpstream';
 import { addStep, ADDING_HINT } from '@/lib/addStep';
 import { connectionsIn, fits } from '@/lib/connectionChoices';
 import { buildSource, buildsFromText, DOCUMENT_SOURCES, initialValues, sourceProblem, takenNames, visibleFields, type DocumentSource } from '@/lib/documentSources';
+import { BackButton } from './BackButton';
 import { notify } from './Notifications';
 
 const INPUT = 'w-full mt-1 px-2.5 py-1.5 text-sm font-normal border border-gray-300 rounded-md bg-white focus:outline-none focus:ring-2 focus:ring-blue-500';
@@ -54,9 +55,7 @@ export function DocumentSourcePicker({ onPick, knowledgeBases }: {
   if (adding) {
     return (
       <div className="overflow-y-auto px-6 py-4 bg-gray-50 space-y-3">
-        <button onClick={() => setAdding(null)} disabled={saving} className="inline-flex items-center gap-1 text-xs text-gray-600 hover:text-gray-900 disabled:opacity-50">
-          <ArrowLeft className="w-3.5 h-3.5" /> All sources
-        </button>
+        <BackButton to="All sources" disabled={saving} onClick={() => setAdding(null)} />
         <h3 className="text-sm font-semibold text-gray-900">{adding.label}</h3>
         {visibleFields(adding, values).map((f) => {
           const connections = f.connection

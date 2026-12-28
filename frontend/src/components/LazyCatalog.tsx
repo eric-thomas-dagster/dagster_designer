@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from 'react';
 import { Search, Loader2 } from 'lucide-react';
 import { projectsApi } from '@/services/api';
+import { PageHeader } from './PageHeader';
 
 type Row = Awaited<ReturnType<typeof projectsApi.graphSearch>>['rows'][number];
 
@@ -61,10 +62,10 @@ export function LazyCatalog({
   };
 
   return (
-    <div className="flex-1 min-h-0 overflow-y-auto bg-gray-50 p-6" data-testid="lazy-catalog">
+    <div className="flex-1 min-h-0 overflow-y-auto bg-gray-50 px-8 pb-6" data-testid="lazy-catalog">
+      <PageHeader className="pb-4 pt-6" title="Catalog" about="Everything this project makes or reads, as a list." />
       <div className="bg-white border border-gray-200 rounded-lg overflow-hidden">
         <div className="px-4 py-3 border-b border-gray-100 flex flex-wrap items-center gap-3">
-          <h2 className="text-sm font-semibold text-gray-900">Asset catalog</h2>
           <span className="text-xs text-gray-500">
             {total.toLocaleString()} of {totalAssets.toLocaleString()} assets{q || group ? ' match' : ''}
           </span>
@@ -91,11 +92,11 @@ export function LazyCatalog({
         <div className="overflow-x-auto"><table className="w-full text-sm">
           <thead>
             <tr className="border-b border-gray-100 text-left">
-              <th className="px-4 py-2 text-xs font-medium text-gray-700 uppercase tracking-wider">Asset key</th>
-              <th className="px-4 py-2 text-xs font-medium text-gray-700 uppercase tracking-wider">Group</th>
-              <th className="px-4 py-2 text-xs font-medium text-gray-700 uppercase tracking-wider">Kinds</th>
-              <th className="px-4 py-2 text-xs font-medium text-gray-700 uppercase tracking-wider text-right">Deps</th>
-              <th className="px-4 py-2 text-xs font-medium text-gray-700 uppercase tracking-wider text-right">Checks</th>
+              <th className="px-4 py-2 text-xs font-medium text-gray-700">Asset key</th>
+              <th className="px-4 py-2 text-xs font-medium text-gray-700">Group</th>
+              <th className="px-4 py-2 text-xs font-medium text-gray-700">Kinds</th>
+              <th className="px-4 py-2 text-xs font-medium text-gray-700 text-right">Deps</th>
+              <th className="px-4 py-2 text-xs font-medium text-gray-700 text-right">Checks</th>
             </tr>
           </thead>
           <tbody>

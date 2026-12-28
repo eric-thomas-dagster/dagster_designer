@@ -191,11 +191,9 @@ export function ConnectionsPanel({ onEdit, onAddStep }: {
   };
 
   return (
-    <div className="h-full overflow-y-auto">
-      <div className="mx-auto max-w-3xl space-y-8 p-6">
-        <section>
-          <h2 className="text-base font-semibold text-gray-900">Connections</h2>
-          <p className="mt-1 text-sm text-gray-600">Set up an account or database once, then pick it in any step that needs it.</p>
+    <div className="h-full overflow-y-auto bg-gray-50">
+      <div className="max-w-5xl space-y-8 px-8 pb-6 pt-2">
+        <section aria-label="Your connections">
           {isError ? (
             <p className="mt-4 text-sm text-gray-600">
               Your connections couldn't be loaded. <button type="button" onClick={() => refetch()} className="text-primary underline">Try again</button>

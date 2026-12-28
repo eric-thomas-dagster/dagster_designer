@@ -1,8 +1,10 @@
 import { useMemo } from 'react';
 import { useQuery } from '@tanstack/react-query';
-import { ArrowLeft, ChevronRight, Play, Layers, Settings, CheckCircle2, XCircle, Loader2 } from 'lucide-react';
+import { ChevronRight, Play, Layers, Pencil, CheckCircle2, XCircle, Loader2 } from 'lucide-react';
 import { runsApi, type IngestionEvent } from '@/services/api';
 import { columnChanges, failureReason, runDetails } from '@/lib/ingestionRunDetails';
+import { describeWhen, whenOf } from '@/lib/quickSchedule';
+import { BackButton } from './BackButton';
 import { KIND_META, Fact, formatRelative, type SourceKind } from './ingestionShared';
 import { BigTimeSeriesChart, BigPassFailStrip, type NumericPoint } from './MonitorDetailPage';
 import { PartitionsTab, AutomationSection, ChecksTab } from './AssetDetailPage';
@@ -90,11 +92,8 @@ export function IngestionDetailPage({
   return (
     <div className="h-full overflow-y-auto bg-gray-50">
       {/* Breadcrumb ribbon */}
-      <div className="flex-shrink-0 bg-white border-b border-gray-200 px-4 py-2 flex items-center gap-2">
-        <button onClick={onBack} className="p-1 hover:bg-gray-100 rounded text-gray-500 hover:text-gray-900" title="Back to ingestions">
-          <ArrowLeft className="w-4 h-4" />
-        </button>
-        <button onClick={onBack} className="text-xs text-gray-500 hover:text-gray-900">Ingestions</button>
+      <div className="flex-shrink-0 bg-white border-b border-gray-200 px-8 py-2 flex items-center gap-2">
+        <BackButton to="Ingestions" onClick={onBack} />
         <ChevronRight className="w-3 h-3 text-gray-300" />
         <span className="text-xs text-gray-900 font-mono truncate max-w-[440px]" title={target.assetKey}>{target.assetKey}</span>
       </div>
@@ -142,8 +141,8 @@ export function IngestionDetailPage({
                 onClick={onEdit}
                 className="inline-flex items-center gap-1 px-2.5 py-1.5 text-xs text-gray-700 hover:bg-gray-100 rounded border border-gray-200"
               >
-                <Settings className="w-3.5 h-3.5" />
-                Configure
+                <Pencil className="w-3.5 h-3.5" />
+                Edit
               </button>
             )}
           </div>
@@ -158,13 +157,13 @@ export function IngestionDetailPage({
             <Fact label="Destination asset" value={target.assetKey} mono />
             <Fact label="Kind" value={kindMeta.label} />
             <Fact
-              label="Cadence"
+              label="When it runs"
               value={
                 target.schedules.length > 0
-                  ? target.schedules.map((s: any) => s.cron || 'scheduled').join(', ')
+                  ? target.schedules.map((s: any) => s.cron ? describeWhen(whenOf(s.cron)).replace(/^Runs /, '') : 'on a schedule').join(', ')
                   : (target.sensors as any[]).length > 0
-                    ? (target.sensors as any[]).map((s) => s.name).join(', ') + ' (sensor)'
-                    : 'manual'
+                    ? (target.sensors as any[]).map((s) => s.name).join(', ') + ' (trigger)'
+                    : 'when you run it'
               }
             />
             <Fact

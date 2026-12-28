@@ -1,9 +1,10 @@
+import { FoldedPanel, HidePanel } from './SidePanel';
 import { CellValue } from './CellValue';
 import { expectSteps } from '@/lib/stepEdits';
 import React, { useState, useMemo } from 'react';
 import * as Dialog from '@radix-ui/react-dialog';
 import * as DropdownMenu from '@radix-ui/react-dropdown-menu';
-import { X, AlertCircle, Table as TableIcon, Wand2, Save, Filter, Columns3, Trash2, Eye, EyeOff, ChevronDown, ChevronRight, SortAsc, SortDesc, Sigma, Group, Calculator, ArrowDownUp, RotateCw, Play, Loader2, Plus, Package, BarChart3, Combine, PanelLeft, PanelLeftClose } from 'lucide-react';
+import { X, AlertCircle, Table as TableIcon, Wand2, Save, Filter, Columns3, Trash2, Eye, EyeOff, ChevronDown, ChevronRight, SortAsc, SortDesc, Sigma, Group, Calculator, ArrowDownUp, RotateCw, Play, Loader2, Plus, Package, BarChart3, Combine, } from 'lucide-react';
 import { ReturnedValue } from './AgentAnswerView';
 import { ColumnProfilePanel } from './ColumnProfilePanel';
 import { assetsApi, projectsApi, partitionsApi, type AssetDataPreview } from '@/services/api';
@@ -2272,27 +2273,12 @@ export function DataPreviewModal({
           <div className="flex-1 flex overflow-hidden">
             {/* Transform Controls Sidebar */}
             {mode === 'transform' && (
-              <div className={`${opsSidebarCollapsed ? 'w-9' : 'w-80'} transition-[width] duration-150 border-r border-gray-200 flex-shrink-0 flex flex-col overflow-hidden`}>
+              <div className={`${opsSidebarCollapsed ? 'w-9' : 'w-80 border-r border-gray-200'} transition-[width] duration-150 flex-shrink-0 flex flex-col overflow-hidden`}>
               {opsSidebarCollapsed ? (
-                <button
-                  onClick={() => setOpsSidebarCollapsed(false)}
-                  className="flex-1 flex flex-col items-center gap-2 pt-3 text-gray-400 hover:text-gray-700 hover:bg-gray-50 transition-colors"
-                  title="Show transform controls"
-                  aria-label="Show transform controls"
-                >
-                  <PanelLeft className="w-4 h-4" />
-                  <span className="text-xs font-medium tracking-wide [writing-mode:vertical-rl] rotate-180">Transforms</span>
-                </button>
+                <FoldedPanel name="Change the data" onClick={() => setOpsSidebarCollapsed(false)} />
               ) : (
               <div className="flex-1 overflow-y-auto p-4 bg-gray-50 flex flex-col">
-                <button
-                  onClick={() => setOpsSidebarCollapsed(true)}
-                  className="self-end -mt-1 mb-2 p-0.5 text-gray-400 hover:text-gray-700 hover:bg-gray-200 rounded transition-colors"
-                  title="Hide transform controls (more room for the data)"
-                  aria-label="Hide transform controls"
-                >
-                  <PanelLeftClose className="w-4 h-4" />
-                </button>
+                <HidePanel className="-mt-1 mb-2 self-end" onClick={() => setOpsSidebarCollapsed(true)} />
                 {/* One searchable list of every step (library components and joins included) instead of a long
                     accordion; the sections below show only the steps in use. */}
                 <AddStepPicker onPick={pickCatalogStep} />

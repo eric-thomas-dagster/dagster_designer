@@ -7,6 +7,7 @@ import { connectTitle } from '@/lib/connectionTypes';
 import { buildCron, describeWhen, isValidCron, whenOf, type When } from '@/lib/quickSchedule';
 import { bySchema, checkCount, inBatches, isUsed, resultsInWords, rowsInWords, tableId, withAdded, withCheck } from '@/lib/watchDatabase';
 import { pipelinesApi, projectsApi, watchApi, type LookedAt, type WatchCheck, type WatchedDatabase, type WatchTable } from '@/services/api';
+import { BackButton } from './BackButton';
 import { AddCheck, OwnTime } from './AddCheck';
 import { ConnectionForm } from './ConnectionForm';
 import { ConnectionTypePicker } from './ConnectionTypePicker';
@@ -194,7 +195,7 @@ export function WatchDatabaseDialog({ projectId, connection, onClose, onSaved }:
                 {looking && <span role="status" className="text-xs text-gray-500">Looked at {looking.done} of {looking.of}</span>}
                 {saving && <span role="status" className="text-xs text-gray-500">Saving and checking that the project still loads…</span>}
                 {page !== 'done' && (
-                  <button type="button" disabled={busy} onClick={() => { setProblem(null); setPage(page === 'tables' ? 'database' : page === 'checks' ? 'tables' : 'checks'); }} className="rounded-md px-3 py-1.5 text-gray-700 hover:bg-gray-100 disabled:opacity-50">Back</button>
+                  <BackButton inFooter disabled={busy} onClick={() => { setProblem(null); setPage(page === 'tables' ? 'database' : page === 'checks' ? 'tables' : 'checks'); }} />
                 )}
                 {page === 'tables' && (
                   <Next busy={!!looking} disabled={busy || !chosen.length || chosen.length > MOST} onClick={look}>

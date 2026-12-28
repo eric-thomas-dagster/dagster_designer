@@ -1,6 +1,7 @@
 import * as Dialog from '@radix-ui/react-dialog';
 import { useEffect, useState } from 'react';
-import { ArrowLeft, ArrowRight, Check, ChevronDown, ChevronRight, Loader2, X } from 'lucide-react';
+import { ArrowRight, Check, ChevronDown, ChevronRight, Loader2, X } from 'lucide-react';
+import { BackButton } from '../BackButton';
 
 /** The frame every ingestion wizard shares: title, step bar, scrolling body, and Back / Next / finish footer. */
 export function WizardShell({
@@ -82,9 +83,7 @@ export function WizardShell({
                 <span className="max-w-[360px] text-xs text-gray-600" role="status">{savingLabel}{savingFor >= 3 ? ` (${savingFor}s)` : ''}</span>
               ) : problem && <span className="max-w-[320px] truncate text-xs text-amber-700" title={problem}>{problem}</span>}
               {stepIndex > 0 && (
-                <button type="button" onClick={() => onStep(stepIndex - 1)} className="inline-flex items-center gap-1 rounded-md border border-gray-300 px-3 py-2 text-sm hover:bg-gray-50">
-                  <ArrowLeft className="h-4 w-4" /> Back
-                </button>
+                <BackButton inFooter onClick={() => onStep(stepIndex - 1)} />
               )}
               {last ? (
                 <button type="button" disabled={!!problem || saving || loading || failed} onClick={onFinish} className="inline-flex items-center gap-1.5 rounded-md bg-blue-600 px-4 py-2 text-sm font-medium text-white disabled:opacity-50">

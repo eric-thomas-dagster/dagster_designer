@@ -1,11 +1,12 @@
 import { useEffect, useState } from 'react';
 import {
-  ArrowLeft, ChevronRight, Play, Bell, MoreVertical, Loader2, ExternalLink,
+  ChevronRight, Bell, Loader2, ExternalLink,
   ShieldCheck, TestTube2, Sparkles, CheckCircle2, XCircle, AlertTriangle, Clock,
   Trash2, FileText, Zap, Radar, Layers, Send, MinusCircle, X,
 } from 'lucide-react';
 import { projectsApi, metricsApi } from '@/services/api';
 import { classifyStatus, statusTextClass } from '@/lib/status';
+import { BackButton } from './BackButton';
 
 type Monitor = Awaited<ReturnType<typeof projectsApi.listMonitors>>['monitors'][number];
 type Status = 'passing' | 'failing' | 'warn' | 'never_run';
@@ -105,19 +106,10 @@ export function MonitorDetailPage({ monitor, projectId, isDagsterPlus = false, o
   return (
     <div className="h-full overflow-y-auto bg-gray-50">
       {/* Breadcrumb ribbon */}
-      <div className="flex-shrink-0 bg-white border-b border-gray-200 px-4 py-2 flex items-center gap-2">
-        <button onClick={onBack} className="p-1 hover:bg-gray-100 rounded text-gray-500 hover:text-gray-900" title="Back to monitors">
-          <ArrowLeft className="w-4 h-4" />
-        </button>
-        <button onClick={onBack} className="text-xs text-gray-500 hover:text-gray-900">Monitors</button>
+      <div className="flex-shrink-0 bg-white border-b border-gray-200 px-8 py-2 flex items-center gap-2">
+        <BackButton to="Monitors" onClick={onBack} />
         <ChevronRight className="w-3 h-3 text-gray-300" />
         <span className="text-xs text-gray-900 font-mono truncate max-w-[440px]" title={monitor.label}>{monitor.label}</span>
-        <div className="ml-auto flex items-center gap-1">
-          <button className="p-2 text-gray-400 hover:text-gray-700 hover:bg-gray-100 rounded" title="Edit (coming soon)"><FileText className="w-4 h-4" /></button>
-          <button className="p-2 text-gray-400 hover:text-gray-700 hover:bg-gray-100 rounded" title="Notifications (coming soon)"><Bell className="w-4 h-4" /></button>
-          <button className="p-2 text-gray-400 hover:text-gray-700 hover:bg-gray-100 rounded" title="Run now (coming soon)"><Play className="w-4 h-4" /></button>
-          <button className="p-2 text-gray-400 hover:text-gray-700 hover:bg-gray-100 rounded" title="More"><MoreVertical className="w-4 h-4" /></button>
-        </div>
       </div>
 
       {/* Header */}
@@ -399,14 +391,14 @@ export function MonitorDetailPage({ monitor, projectId, isDagsterPlus = false, o
                   <table className="w-full text-sm">
                     <thead className="bg-gray-50 border-b border-gray-100">
                       <tr>
-                        <th className="text-left px-4 py-2 text-xs font-medium text-gray-700 uppercase tracking-wider w-8"></th>
-                        <th className="text-left px-2 py-2 text-xs font-medium text-gray-700 uppercase tracking-wider">Status</th>
-                        <th className="text-left px-4 py-2 text-xs font-medium text-gray-700 uppercase tracking-wider">When</th>
-                        <th className="text-left px-4 py-2 text-xs font-medium text-gray-700 uppercase tracking-wider">Duration</th>
-                        <th className="text-left px-4 py-2 text-xs font-medium text-gray-700 uppercase tracking-wider">Failures</th>
-                        <th className="text-left px-4 py-2 text-xs font-medium text-gray-700 uppercase tracking-wider">Value</th>
-                        <th className="text-left px-4 py-2 text-xs font-medium text-gray-700 uppercase tracking-wider">Message</th>
-                        {onOpenRun && <th className="text-left px-4 py-2 text-xs font-medium text-gray-700 uppercase tracking-wider">Run</th>}
+                        <th className="text-left px-4 py-2 text-xs font-medium text-gray-700 w-8"></th>
+                        <th className="text-left px-2 py-2 text-xs font-medium text-gray-700">Status</th>
+                        <th className="text-left px-4 py-2 text-xs font-medium text-gray-700">When</th>
+                        <th className="text-left px-4 py-2 text-xs font-medium text-gray-700">Duration</th>
+                        <th className="text-left px-4 py-2 text-xs font-medium text-gray-700">Failures</th>
+                        <th className="text-left px-4 py-2 text-xs font-medium text-gray-700">Value</th>
+                        <th className="text-left px-4 py-2 text-xs font-medium text-gray-700">Message</th>
+                        {onOpenRun && <th className="text-left px-4 py-2 text-xs font-medium text-gray-700">Run</th>}
                       </tr>
                     </thead>
                     <tbody>
@@ -928,12 +920,12 @@ function DatapointSummary({ events }: { events: Event[] }) {
         <table className="w-full text-sm">
           <thead className="bg-gray-50 border-b border-gray-100">
             <tr>
-              <th className="text-left px-4 py-2 text-xs font-medium text-gray-700 uppercase tracking-wider w-8"></th>
-              <th className="text-left px-4 py-2 text-xs font-medium text-gray-700 uppercase tracking-wider">Date</th>
-              <th className="text-left px-4 py-2 text-xs font-medium text-gray-700 uppercase tracking-wider">Status</th>
-              <th className="text-left px-4 py-2 text-xs font-medium text-gray-700 uppercase tracking-wider">Value</th>
-              <th className="text-left px-4 py-2 text-xs font-medium text-gray-700 uppercase tracking-wider">Expected range</th>
-              <th className="text-left px-4 py-2 text-xs font-medium text-gray-700 uppercase tracking-wider">Notes</th>
+              <th className="text-left px-4 py-2 text-xs font-medium text-gray-700 w-8"></th>
+              <th className="text-left px-4 py-2 text-xs font-medium text-gray-700">Date</th>
+              <th className="text-left px-4 py-2 text-xs font-medium text-gray-700">Status</th>
+              <th className="text-left px-4 py-2 text-xs font-medium text-gray-700">Value</th>
+              <th className="text-left px-4 py-2 text-xs font-medium text-gray-700">Expected range</th>
+              <th className="text-left px-4 py-2 text-xs font-medium text-gray-700">Notes</th>
             </tr>
           </thead>
           <tbody>

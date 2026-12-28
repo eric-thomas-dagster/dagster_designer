@@ -16,7 +16,7 @@ export function SortableTh<T extends string>({ label, col, sortColumn, sortDirec
 }) {
   const active = sortColumn === col;
   return (
-    <th className={`px-4 py-2 text-xs font-medium text-gray-700 uppercase tracking-wider ${align === 'right' ? 'text-right' : 'text-left'}`}>
+    <th className={`px-4 py-2 text-xs font-medium text-gray-700 ${align === 'right' ? 'text-right' : 'text-left'}`}>
       <button
         onClick={() => onSort(col)}
         className={`inline-flex items-center gap-1 hover:text-gray-900 ${active ? 'text-gray-900' : ''} ${align === 'right' ? 'flex-row-reverse' : ''}`}

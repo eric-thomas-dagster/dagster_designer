@@ -1,11 +1,16 @@
 import { describe, expect, it } from 'vitest';
-import { runFor, runName, statusWord } from './runName';
+import { runFor, runName, scheduleName, statusWord } from './runName';
 
 describe('runName', () => {
   it('names a run of steps by its steps', () => {
     expect(runName({ job_name: '__ASSET_JOB', assets: ['sales_2024'], asset_count: 1 })).toBe('Sales 2024');
     expect(runName({ job_name: '__ASSET_JOB', assets: ['a', 'raw/b'], asset_count: 2 })).toBe('A and B');
     expect(runName({ job_name: '__ASSET_JOB', assets: ['a', 'b', 'c'], asset_count: 12 })).toBe('A and 11 more');
+  });
+  it('says which schedule started it, without the times in its name', () => {
+    expect(runName({ job_name: 'watch_shop_schedule_0_x_x_x_x_job' })).toBe('Watch shop schedule');
+    expect(runName({ job_name: 'news_schedule_job' })).toBe('News schedule');
+    expect(scheduleName('news_schedule_2')).toBe('News schedule 2');
   });
   it('keeps a real job name, and never shows the generated one', () => {
     expect(runName({ job_name: 'nightly', assets: ['a'], asset_count: 1 })).toBe('nightly');

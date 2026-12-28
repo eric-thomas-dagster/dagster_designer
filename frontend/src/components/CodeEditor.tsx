@@ -17,10 +17,11 @@ import {
   Sparkles,
   Edit,
   Search,
-  PanelLeft,
-  PanelLeftClose,
+  
+  
 } from 'lucide-react';
 import { filesApi, projectsApi, type FileTreeNode } from '@/services/api';
+import { FoldedPanel, HidePanel } from './SidePanel';
 import { Terminal } from './Terminal';
 import { DagsterExpertPanel } from './DagsterExpertPanel';
 import { notify, confirmDialog } from './Notifications';
@@ -991,35 +992,26 @@ export function CodeEditor({ projectId, fileToOpen, onFileOpened }: CodeEditorPr
     <div className="flex h-full bg-white relative">
       {/* File Browser - Left Sidebar */}
       {fileSidebarCollapsed ? (
-        <div className="w-9 transition-[width] duration-150 flex-shrink-0 border-r border-gray-200 flex flex-col">
-          <button
-            onClick={() => setFileSidebarCollapsed(false)}
-            className="flex-1 flex flex-col items-center gap-2 pt-3 text-gray-400 hover:text-gray-700 hover:bg-gray-50 transition-colors"
-            title="Show files"
-            aria-label="Show files"
-          >
-            <PanelLeft className="w-4 h-4" />
-          </button>
-        </div>
+        <FoldedPanel name="Files" onClick={() => setFileSidebarCollapsed(false)} />
       ) : (
       <div
         className="border-r border-gray-200 flex flex-col shrink-0 relative"
         style={{ width: `${sidebarWidth}px`, minWidth: '200px', maxWidth: '600px' }}
       >
         <div className="px-4 py-3 bg-gray-50 border-b border-gray-200 flex items-center justify-between">
-          <h3 className="text-xs font-semibold text-gray-700 uppercase tracking-wider">Files</h3>
+          <h3 className="text-sm font-semibold text-gray-900">Files</h3>
           <div className="flex items-center space-x-1">
             <button
               onClick={() => setShowNewFileModal(true)}
               className="p-1 hover:bg-gray-200 rounded"
-              title="New File"
+              title="New file"
             >
               <FilePlus className="w-4 h-4 text-gray-600" />
             </button>
             <button
               onClick={() => setShowNewFolderModal(true)}
               className="p-1 hover:bg-gray-200 rounded"
-              title="New Folder"
+              title="New folder"
             >
               <FolderPlus className="w-4 h-4 text-gray-600" />
             </button>
@@ -1030,14 +1022,7 @@ export function CodeEditor({ projectId, fileToOpen, onFileOpened }: CodeEditorPr
             >
               <RefreshCw className="w-4 h-4 text-gray-600" />
             </button>
-            <button
-              onClick={() => setFileSidebarCollapsed(true)}
-              className="p-1 hover:bg-gray-200 rounded"
-              title="Collapse sidebar"
-              aria-label="Collapse sidebar"
-            >
-              <PanelLeftClose className="w-4 h-4 text-gray-600" />
-            </button>
+            <HidePanel onClick={() => setFileSidebarCollapsed(true)} />
           </div>
         </div>
 

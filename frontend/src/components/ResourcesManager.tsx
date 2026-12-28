@@ -1,6 +1,7 @@
 import { useState } from 'react';
 import { useQuery } from '@tanstack/react-query';
 import { Database, HardDrive, Key, Plug, Download, FileCode, RefreshCw } from 'lucide-react';
+import { PageHeader } from './PageHeader';
 import { CommunityAvailableSection } from './CommunityAvailableSection';
 import { useProjectStore } from '../hooks/useProject';
 import { ConnectionsPanel } from './ConnectionsPanel';
@@ -92,8 +93,8 @@ export function ResourcesManager({ onOpenFile, onComponentInstalled, onEditCompo
 
   return (
     <div className="h-full flex flex-col bg-gray-50">
-      {/* Top-level tabs — no big page title; the app header breadcrumb covers that */}
-      <div className="flex items-center border-b border-gray-200 bg-white">
+      <PageHeader title="Connections" about="Set up an account or database once, then pick it in any step that needs it." />
+      <div className="flex flex-shrink-0 items-center border-y border-gray-200 bg-white px-4">
         {([
           { value: 'connections', label: 'Connections', Icon: Plug, show: !isCloudProject },
           // Resources written by hand in resources.py, and everything in a Dagster+ project, are only listed here.
