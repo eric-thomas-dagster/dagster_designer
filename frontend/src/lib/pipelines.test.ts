@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { drawPipeline, pieceOf, pipelineItems, pipelineName, runnableSteps, sayStart, startersOf, startItems, startsOf, startOf, whatIsWrong, whatItDoes, type Project, type Start } from './pipelines';
+import { asSentence, changedSettings, checksIn, pipelineOf, drawPipeline, otherStarts, sayAutomation, settledFields, pieceOf, pipelineItems, pipelineName, runnableSteps, sayStart, startersOf, startItems, startsOf, startOf, whatIsWrong, whatItDoes, type Project, type Start } from './pipelines';
 
 const T = 'dagster_community_components.';
 const node = (key: string, group = 'shop', more = {}) => ({ id: key.replace(/\//g, '_'), data: { asset_key: key, group_name: group, ...more } });
@@ -58,4 +58,62 @@ describe('its picture', () => {
     expect(x('step:clean')).toBeLessThan(x('step:report'));
   });
   it('is only its own steps when there is nothing to pick', () => expect(drawPipeline(project(), { keys: ['clean'], starts: [] }).boxes).toHaveLength(1));
+});
+
+describe('any other trigger', () => {
+  const entry = (id: string, name: string, type: string, more = {}) => ({ id, name, category: 'sensor', component_type: T + type, description: '', path: '', example_url: '', component_url: '', ...more });
+  const catalog = [entry('kafka_monitor', 'When a Kafka Message Arrives', 'KafkaMonitorSensorComponent', { vendor: 'Apache Kafka' }), entry('s3_monitor', 'When an Amazon S3 File Arrives', 'S3MonitorSensorComponent'),
+    entry('matillion_job_sensor', 'When a Matillion Job Finishes', 'MatillionJobSensorComponent'), entry('stripe_event_sensor', 'When a Stripe Event Happens', 'StripeEventSensorComponent'),
+    entry('webhook_inbox_sensor', 'When a Webhook Arrives', 'WebhookInboxSensorComponent'), entry('filesystem_monitor', 'When a Local File Arrives', 'FilesystemMonitorSensorComponent'), entry('failed_run_agent_sensor', 'When a Run Fails, Start an Agent', 'FailedRunAgentSensorComponent'),
+    entry('slack_agent_request_sensor', 'When Someone Messages the Slack Agent', 'SlackAgentRequestSensorComponent'), entry('asset_check_alert_sensor', 'Alert When a Check Fails', 'AssetCheckAlertSensorComponent')];
+  const kafka: Start = { kind: 'other', component_id: 'kafka_monitor', title: 'When a Kafka message arrives', attributes: { topic: 'orders', group_id: 'g', job_name: 'not this', default_status: 'stopped' } };
+
+  it('is offered by what it waits for, without alerts, agents, the ones with a button, and webhooks nothing receives', () => {
+    expect(otherStarts(catalog).map((o) => [o.group, o.title])).toEqual([['Messages and email', 'When a Kafka message arrives'], ['Files online', 'When an Amazon S3 file arrives'],
+      ['When another tool is done', 'When a Matillion job finishes'], ['Apps and websites', 'When a Stripe event happens']]);
+  });
+  it('starts the pipeline, whatever its setting for the job is called', () => {
+    const [k, m] = startItems('shop', [kafka, { kind: 'other', component_id: 'matillion_job_sensor', title: '', attributes: { job_name: 'theirs', project: 'p' } }], new Set());
+    expect(k).toMatchObject({ instance_name: 'shop_trigger', attributes: { sensor_name: 'shop_trigger', job_name: 'shop', topic: 'orders', default_status: 'running' } });
+    expect(m).toMatchObject({ instance_name: 'shop_trigger_2', attributes: { job_name: 'theirs', job_name_dagster: 'shop' } });
+    expect(settledFields('matillion_job_sensor')).not.toContain('job_name');
+  });
+  it('is read back in words', () => {
+    const p = project([...added(pipelineItems('shop', '', ['clean'], [], new Set()), TYPES), { id: 'k', component_type: T + 'KafkaMonitorSensorComponent', attributes: { sensor_name: 'k', job_name: 'shop', topic: 'orders' } }]);
+    expect(startsOf(p, 'shop', { catalog })).toEqual([{ kind: 'sensor', name: 'k', title: 'When a Kafka message arrives', detail: 'orders' }]);
+    expect(whatItDoes(p, 'sensor', { name: 'k' }, { catalog })).toMatchObject({ keys: ['clean'], starts: [{ title: 'When a Kafka message arrives' }] });
+  });
+  it('is described by what Dagster knows when the project has no settings for it', () => {
+    const live = (more: object) => ({ name: 'x', kind: 'sensor' as const, on: true, code_location: 'a', repository: 'r', ...more });
+    expect(sayAutomation(live({ type: 'ASSET', watches: ['raw/orders'] }))).toMatchObject({ title: 'After another step' });
+    expect(sayAutomation(live({ type: 'STANDARD', looks_every_seconds: 300 }))).toEqual({ title: 'When something it watches changes', detail: 'looks every 5 minutes' });
+    const automations = [live({ type: 'RUN_STATUS', jobs: ['daily'] }), live({ name: 'y', jobs: ['daily'], code_location: 'b' })];
+    expect(startsOf(project(), 'daily', { automations, location: 'a' }).map((s) => [s.name, s.title])).toEqual([['x', 'When a run ends or changes']]);
+    expect(whatItDoes(project(), 'sensor', { name: 'x' }, { automations: [live({ type: 'STANDARD', steps: ['clean'] })] })).toMatchObject({ keys: ['clean'] });
+  });
+  it('is a sentence', () => expect(asSentence('When an Azure Service Bus Message Arrives')).toBe('When an Azure Service Bus message arrives'));
+  it('keeps the names of products', () => expect(asSentence('When an Azure Event Hubs Event Arrives')).toBe('When an Azure Event Hubs event arrives'));
+});
+
+describe('changing one that is there', () => {
+  const solo = { id: 'news', component_type: T + 'CronScheduleComponent', attributes: { schedule_name: 'news', cron_expression: '0 7 * * *', execution_timezone: 'America/New_York', asset_keys: ['clean'], tags: { a: 'b' } } };
+  it('finds the pipeline behind every row, also of a schedule with its own steps', () => {
+    const p = project([solo, ...added(pipelineItems('shop', '', ['clean'], [daily, files], new Set()), TYPES)]);
+    expect([['job', 'news_job'], ['schedule', 'news'], ['job', 'shop'], ['schedule', 'shop_schedule'], ['sensor', 'shop_new_files'], ['job', 'python_one']].map(([c, n]) => pipelineOf(p, c, n))).toEqual(['news_job', 'news_job', 'shop', 'shop', 'shop', null]);
+  });
+  it('only touches what changed', () => {
+    const s = startOf(solo)!;
+    expect(changedSettings(solo, s)).toEqual({ attributes: {}, remove: [] });
+    expect(changedSettings(solo, { ...s, when: { cadence: 'daily', time: '09:30', weekday: 1, cron: '' } } as Start)).toEqual({ attributes: { cron_expression: '30 9 * * *' }, remove: [] });
+  });
+  it('takes out a setting that was cleared, never its name or its job', () => {
+    const rss = { id: 'r', component_type: T + 'RssFeedSensorComponent', attributes: { sensor_name: 'r', job_name: 'shop', default_status: 'running', feed_url: 'a', max_entries_per_tick: 5 } };
+    expect(changedSettings(rss, { kind: 'other', component_id: 'rss_feed_sensor', title: 'x', attributes: { feed_url: 'b' } })).toEqual({ attributes: { feed_url: 'b' }, remove: ['max_entries_per_tick'] });
+  });
+  it('shows a second way to start a schedule with its own steps', () => {
+    const [extra] = startItems('news_job', [files], new Set());
+    const p = project([solo, { id: extra.instance_name, component_type: T + 'FilesystemMonitorSensorComponent', attributes: extra.attributes as any }]);
+    expect(startsOf(p, 'news_job').map((s) => s.kind)).toEqual(['schedule', 'sensor']);
+  });
+  it('lists the named checks', () => expect(checksIn(project([{ id: 'c', component_type: T + 'EnhancedDataQualityChecks', attributes: { assets: { 'db/orders': { table_name: 'x', null_check: [{ name: 'nothing_blank' }], row_count_check: [{ min_rows: 1 }] } } } }]))).toEqual(['db/orders:nothing_blank']));
 });

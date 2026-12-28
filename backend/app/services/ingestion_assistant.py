@@ -282,7 +282,7 @@ async def fill(
     for _ in range(MAX_TURNS):
         data = await post({
             "model": model or (pick_provider()[1] if post is _model_post else DEFAULT_MODEL),
-            "max_tokens": 2048,
+            "max_tokens": 16000,
             "system": system,
             "tools": [FETCH_SCHEMA_TOOL, ANSWER_TOOL],
             "tool_choice": {"type": "auto"},

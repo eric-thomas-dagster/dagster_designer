@@ -594,7 +594,7 @@ function App() {
     if (assetKey) setTemplateBuilderAssetKey(assetKey);
     setTemplateBuilderTab(category);
   };
-  const [pipelineForm, setPipelineForm] = useState<{ category: string; job?: string; startWith?: StartKind; steps?: string[] } | null>(null);
+  const [pipelineForm, setPipelineForm] = useState<{ category: string; job?: string; startWith?: Exclude<StartKind, 'other'>; steps?: string[] } | null>(null);
   const [scheduleTab, setScheduleTab] = useState<'job' | 'schedule' | 'sensor'>('job');
   const [primitiveToOpen, setPrimitiveToOpen] = useState<{ category: string; name: string; assetKey?: string } | null>(null);
   const [addComponentOpen, setAddComponentOpen] = useState(false);

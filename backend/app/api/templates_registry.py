@@ -2627,6 +2627,7 @@ async def install_system_deps(request: InstallSystemDepsRequest):
 class UpdateComponentAttributesRequest(BaseModel):
     project_id: str
     attributes: dict
+    remove: list[str] = []   # settings to take out, back to how the component does it by itself
 
 
 @router.patch("/component-instance/{instance_id}/attributes")
@@ -2689,7 +2690,7 @@ async def update_component_instance_attributes(instance_id: str, request: Update
     existing_attrs = parsed.get("attributes") or {}
     if not isinstance(existing_attrs, dict):
         existing_attrs = {}
-    merged = {**existing_attrs}
+    merged = {k: v for k, v in existing_attrs.items() if k not in request.remove}
     dropped: list[str] = []
     for k, v in request.attributes.items():
         if allowed_keys is None or k in allowed_keys:

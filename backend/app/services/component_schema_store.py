@@ -56,11 +56,17 @@ def path_for(project_dir: Path, component_type: str) -> Path | None:
     return settings.data_dir / "cache" / "component_schemas" / f"{key[:32]}.json"
 
 
+def is_stand_in(schema: object) -> bool:
+    """What the library answers for a component whose packages aren't there (yet): no settings at all. Never the real answer."""
+    return isinstance(schema, dict) and schema.get("title") == "_MissingDepsAttributesModel"
+
+
 def load(path: Path | None) -> ComponentSchema | None:
     if path is None:
         return None
     try:
-        return ComponentSchema(**json.loads(path.read_text(encoding="utf-8")))
+        found = json.loads(path.read_text(encoding="utf-8"))
+        return None if is_stand_in(found.get("schema")) else ComponentSchema(**found)
     except (OSError, ValueError, TypeError):
         return None
 

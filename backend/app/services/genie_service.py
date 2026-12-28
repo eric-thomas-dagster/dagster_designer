@@ -1898,7 +1898,7 @@ async def plan(
                 except (json.JSONDecodeError, AttributeError, KeyError):
                     pass
 
-    async with httpx.AsyncClient(timeout=60.0) as client:
+    async with httpx.AsyncClient(timeout=120.0) as client:
         if is_anthropic:
             # Anthropic Messages API. Docs at
             # https://docs.claude.com/en/api/messages. system_prompt goes in
@@ -1927,7 +1927,7 @@ async def plan(
                 headers=anthropic_headers,
                 json_body={
                     "model": model,
-                    "max_tokens": 4096,
+                    "max_tokens": 16000,
                     # Block form + cache_control, not a plain string --
                     # SYSTEM_PROMPT is byte-identical on EVERY call, from
                     # EVERY user, for EVERY project (it's the component-
@@ -1962,7 +1962,6 @@ async def plan(
                             ],
                         }]
                     ),
-                    "temperature": 0.2,
                 },
             )
             if r.status_code == 429:
@@ -2732,7 +2731,7 @@ async def generate_dbt_model_sql(
         f"Models already in this project:\n{models_list}"
     )
 
-    async with httpx.AsyncClient(timeout=60.0) as client:
+    async with httpx.AsyncClient(timeout=120.0) as client:
         if use_claude_code:
             content = await claude_code_llm.complete(system_prompt, [{"role": "user", "content": task}])
         elif is_anthropic:
@@ -2750,10 +2749,9 @@ async def generate_dbt_model_sql(
                 headers=anthropic_headers,
                 json_body={
                     "model": model,
-                    "max_tokens": 2048,
+                    "max_tokens": 16000,
                     "system": system_prompt,
                     "messages": [{"role": "user", "content": task}],
-                    "temperature": 0.2,
                 },
             )
             if r.status_code == 429:
@@ -3672,7 +3670,7 @@ async def _repair_picks(
         "invent new picks or drop existing ones. Respond with ONLY the "
         "JSON object."
     )
-    async with httpx.AsyncClient(timeout=60.0) as client:
+    async with httpx.AsyncClient(timeout=120.0) as client:
         if is_anthropic:
             headers = {
                 "x-api-key": api_key,
@@ -3687,10 +3685,9 @@ async def _repair_picks(
                 headers=headers,
                 json={
                     "model": model,
-                    "max_tokens": 4096,
+                    "max_tokens": 16000,
                     "system": "You are repairing a Dagster component plan. Respond with ONLY the corrected JSON object, no prose, no fences.",
                     "messages": [{"role": "user", "content": repair_prompt}],
-                    "temperature": 0.1,
                 },
             )
             if r.status_code != 200:

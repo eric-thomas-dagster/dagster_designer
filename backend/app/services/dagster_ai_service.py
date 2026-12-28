@@ -405,7 +405,7 @@ async def fallback_chat(question: str, history: list[dict] | None = None) -> str
     messages = [{"role": h["role"], "content": h["content"]} for h in (history or [])]
     messages.append({"role": "user", "content": question})
 
-    async with httpx.AsyncClient(timeout=180.0 if use_local else 60.0) as client:
+    async with httpx.AsyncClient(timeout=180.0 if use_local else 120.0) as client:
         if use_local:
             try:
                 target = _endpoints.resolve_chat_target(_endpoints.LOCAL_PREFIX)
@@ -437,7 +437,7 @@ async def fallback_chat(question: str, history: list[dict] | None = None) -> str
                 headers=headers,
                 json={
                     "model": "claude-sonnet-5-5",
-                    "max_tokens": 1024,
+                    "max_tokens": 16000,
                     "system": system_prompt,
                     "messages": messages,
                 },

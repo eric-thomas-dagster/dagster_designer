@@ -4,13 +4,14 @@ import 'reactflow/dist/style.css';
 import {
   Play, RefreshCw, Loader2, ChevronRight, ChevronLeft, ExternalLink,
   CheckCircle2, XCircle, Clock, Ban, Search, Filter as FilterIcon,
-  Copy, Tag as TagIcon, Layers, FileText, PlayCircle, Eye,
+  Copy, Tag as TagIcon, Layers, FileText, PlayCircle, Eye, Sparkles,
 } from 'lucide-react';
 import { useProjectStore } from '@/hooks/useProject';
 import { runsApi, dagsterUIApi, type Run, type RunDetail } from '@/services/api';
 import { PageHeader } from './PageHeader';
 import { RefreshButton } from './RefreshButton';
 import { BackButton } from './BackButton';
+import { RunStory } from './RunStory';
 import { notify } from './Notifications';
 import { openRunResult } from '@/lib/runResult';
 import { runFor, runName, statusWord } from '@/lib/runName';
@@ -190,12 +191,13 @@ export function RunsPanel({ initialRunId, initialTag }: { initialRunId?: string;
     load(prev);
   };
 
-  const openRun = (run: Run) => setSelectedRunId(run.run_id);
+  const [explain, setExplain] = useState(false);
+  const openRun = (run: Run, why = false) => { setExplain(why); setSelectedRunId(run.run_id); };
 
   // Detail view replaces the list view inside the same tab -- keeps
   // the app shell (left nav, top bar) visible.
   if (selectedRunId) {
-    return <RunDetailPage runId={selectedRunId} onBack={() => setSelectedRunId(null)} />;
+    return <RunDetailPage key={selectedRunId} runId={selectedRunId} explain={explain} onBack={() => setSelectedRunId(null)} />;
   }
 
   return (
@@ -417,7 +419,7 @@ export function RunsPanel({ initialRunId, initialTag }: { initialRunId?: string;
   );
 }
 
-function RunsTable({ runs, onOpen }: { runs: Run[]; onOpen: (r: Run) => void }) {
+function RunsTable({ runs, onOpen }: { runs: Run[]; onOpen: (r: Run, why?: boolean) => void }) {
   const { simple } = useSimpleMode();
   return (
     <div className="bg-white border border-gray-200 rounded-lg overflow-hidden">
@@ -435,7 +437,7 @@ function RunsTable({ runs, onOpen }: { runs: Run[]; onOpen: (r: Run) => void }) 
         </thead>
         <tbody>
           {runs.map((run) => (
-            <RunRow key={run.run_id} run={run} onOpen={() => onOpen(run)} />
+            <RunRow key={run.run_id} run={run} onOpen={() => onOpen(run)} onExplain={() => onOpen(run, true)} />
           ))}
         </tbody>
       </table>
@@ -443,7 +445,7 @@ function RunsTable({ runs, onOpen }: { runs: Run[]; onOpen: (r: Run) => void }) 
   );
 }
 
-function RunRow({ run, onOpen }: { run: Run; onOpen: () => void }) {
+function RunRow({ run, onOpen, onExplain }: { run: Run; onOpen: () => void; onExplain: () => void }) {
   const { simple } = useSimpleMode();
   const duration = useMemo(() => formatDuration(run.start_time, run.end_time), [run.start_time, run.end_time]);
   const started = useMemo(() => formatRelativeTs(run.start_time), [run.start_time]);
@@ -465,6 +467,11 @@ function RunRow({ run, onOpen }: { run: Run; onOpen: () => void }) {
         ) : '—'}
       </td>
       <td className="px-3 py-2 text-right whitespace-nowrap">
+        {['FAILURE', 'FAILED'].includes(run.status.toUpperCase()) && (
+          <button onClick={(e) => { e.stopPropagation(); onExplain(); }} className="mr-2 inline-flex items-center gap-1 rounded border border-indigo-200 bg-indigo-50 px-2 py-0.5 align-middle text-[11px] font-medium text-indigo-700 hover:bg-indigo-100">
+            <Sparkles className="h-3 w-3" aria-hidden /> What happened?
+          </button>
+        )}
         {isSucceeded(run.status) && (run.materializations ?? 1) > 0 && <RowSeeResult runId={run.run_id} />}
         <ExternalLink className="w-3.5 h-3.5 text-gray-400 inline-block align-middle" />
       </td>
@@ -552,7 +559,8 @@ function StatusBadge({ status }: { status: string }) {
 
 type DetailTab = 'overview' | 'steps' | 'logs' | 'materializations' | 'config';
 
-function RunDetailPage({ runId, onBack }: { runId: string; onBack: () => void }) {
+function RunDetailPage({ runId, onBack, explain = false }: { runId: string; onBack: () => void; explain?: boolean }) {
+  const [telling, setTelling] = useState(explain);
   const { simple } = useSimpleMode();
   const { currentProject } = useProjectStore();
   const [detail, setDetail] = useState<RunDetail | null>(null);
@@ -652,6 +660,9 @@ function RunDetailPage({ runId, onBack }: { runId: string; onBack: () => void })
           </div>
         </div>
         <div className="flex-shrink-0 flex items-center gap-2">
+          <button onClick={() => setTelling((t) => !t)} aria-expanded={telling} className="inline-flex items-center gap-1.5 rounded-md bg-indigo-600 px-3 py-1.5 text-xs font-medium text-white hover:bg-indigo-700">
+            <Sparkles className="h-3.5 w-3.5" aria-hidden /> Explain what happened
+          </button>
           {isSucceeded(detail.status) && detail.materializations.length > 0 && (
             <SeeResultButton onClick={() => openRunResult(detail.materializations.map((m) => m.asset_key).reverse())} />
           )}
@@ -680,6 +691,8 @@ function RunDetailPage({ runId, onBack }: { runId: string; onBack: () => void })
           </button>
         </div>
       </div>
+
+      {telling && <RunStory projectId={currentProject!.id} runId={detail.run_id} onClose={() => setTelling(false)} />}
 
       {/* Tabs */}
       <div className="flex-shrink-0 border-b border-gray-200 px-6 flex items-center gap-1">
