@@ -117,6 +117,13 @@ export function MonitorsPanel({ onOpenFile, onOpenRun, openMonitorQuery, onOpenM
   useEffect(() => {
     if (!openMonitorQuery || !data) return;
     const { assetKey, checkName } = openMonitorQuery;
+    const onAsset = monitors.filter((m) => m.target_asset_keys.includes(assetKey));
+    if (!checkName && onAsset.length > 1) {
+      setSelected(null);
+      setAssetFilter(assetKey);
+      onOpenMonitorQueryConsumed?.();
+      return;
+    }
     const match = monitors.find(
       (m) => m.target_asset_keys.includes(assetKey) && m.label === checkName
     ) ?? monitors.find(
@@ -125,7 +132,7 @@ export function MonitorsPanel({ onOpenFile, onOpenRun, openMonitorQuery, onOpenM
     if (match) {
       setSelected(match);
     } else {
-      notify.info(`Couldn't find a monitor for "${checkName}" on ${assetKey} — it may not be discovered yet.`);
+      notify.info(`Couldn't find ${checkName ? `"${checkName}"` : 'a check'} on ${assetKey}. Try refreshing.`);
     }
     onOpenMonitorQueryConsumed?.();
     // eslint-disable-next-line react-hooks/exhaustive-deps

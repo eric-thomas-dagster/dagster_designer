@@ -4,9 +4,11 @@ import * as Tabs from '@radix-ui/react-tabs';
 import * as Dialog from '@radix-ui/react-dialog';
 import Editor from '@monaco-editor/react';
 import { scheduleName } from '@/lib/runName';
+import { jobPiece, pieceOf, pipelineName, startersOf, startsOf, whatItDoes } from '@/lib/pipelines';
+import { PipelinePicture } from './PipelinePicture';
 import { RefreshButton } from './RefreshButton';
 import { Launchpad } from './Launchpad';
-import { notify } from './Notifications';
+import { confirmDialog, notify } from './Notifications';
 import { Pencil,
   CalendarClock,
   Clock,
@@ -19,13 +21,13 @@ import { Pencil,
   X,
   FileCode,
   Timer,
+  Workflow,
   
 } from 'lucide-react';
-import { primitivesApi, pipelinesApi, assetsApi, type Automation, type PrimitiveCategory, type PrimitiveItem } from '@/services/api';
+import { primitivesApi, pipelinesApi, projectsApi, assetsApi, type Automation, type PrimitiveCategory, type PrimitiveItem } from '@/services/api';
 import type { ComponentInstance } from '@/types';
 import { useProjectStore } from '@/hooks/useProject';
 import { useSimpleMode } from '@/hooks/useSimpleMode';
-import { CommunityAvailableSection } from './CommunityAvailableSection';
 import { InsightMetricCard } from './InsightMetricCard';
 import { Loader2 } from 'lucide-react';
 import { useIsDarkMode } from '@/hooks/useIsDarkMode';
@@ -44,8 +46,14 @@ function isComponentDefsFile(file: string): boolean {
   return file.split(':')[0].endsWith('defs.yaml');
 }
 
+const nameOf = (category: string, name: string) => (category === 'job' ? pipelineName(name) : scheduleName(name));
+
 interface PrimitivesManagerProps {
   onNewPrimitive?: (category: string) => void;
+  /** Opens the form for a pipeline that is there. */
+  onChangePipeline?: (job: string) => void;
+  /** The tab to begin on. */
+  startOn?: PrimitiveCategory;
   onOpenFile?: (filePath: string) => void;
   openPrimitive?: { category: string; name: string; assetKey?: string } | null;
   onOpenPrimitiveConsumed?: () => void;
@@ -64,6 +72,8 @@ interface PrimitivesManagerProps {
 
 export function PrimitivesManager({
   onNewPrimitive,
+  onChangePipeline,
+  startOn = 'job',
   onOpenFile,
   openPrimitive,
   onOpenAsset,
@@ -71,12 +81,17 @@ export function PrimitivesManager({
   onEditComponent,
 }: PrimitivesManagerProps = {}) {
   const isDark = useIsDarkMode();
-  const { currentProject } = useProjectStore();
-  const [activeTab, setActiveTab] = useState<PrimitiveCategory>('schedule');
-  const { simple } = useSimpleMode();
+  const { currentProject, loadProject } = useProjectStore();
+  const [activeTab, setActiveTab] = useState<PrimitiveCategory>(startOn);
+  const [looking, setLooking] = useState<string | null>(null);
+  const { simple, advanced } = useSimpleMode();
+  // Nearly every schedule and trigger belongs to one pipeline, so they are shown with it, and only have lists of their own for
+  // people who want them. Checks are all on the Monitors page. A live Dagster+ project can't say which belongs to which, so it keeps the lists.
+  const oneList = !advanced && !(currentProject as any)?.is_dagster_plus;
+  const shownTab: PrimitiveCategory = oneList && activeTab !== 'freshness_policy' ? 'job' : activeTab;
   const newWord = simple
-    ? { schedule: 'schedule', job: 'group of steps', sensor: 'trigger', asset_check: 'check', freshness_policy: 'late-data rule' }[activeTab]
-    : activeTab.replace(/_/g, ' ');
+    ? { schedule: 'schedule', job: 'pipeline', sensor: 'trigger', asset_check: 'check', freshness_policy: 'late-data rule' }[shownTab]
+    : shownTab.replace(/_/g, ' ');
   const [selectedPrimitive, setSelectedPrimitive] = useState<PrimitiveItem | null>(null);
   const [detailsOpen, setDetailsOpen] = useState(false);
   const [showLaunchpad, setShowLaunchpad] = useState(false);
@@ -117,7 +132,7 @@ export function PrimitivesManager({
     staleTime: 60_000,
   });
 
-  const { data: automations } = useAutomations(currentProject?.id, activeTab === 'schedule' || activeTab === 'sensor');
+  const { data: automations } = useAutomations(currentProject?.id, ['schedule', 'sensor', 'job'].includes(activeTab));
   const [changing, setChanging] = useState<Automation | null>(null);
 
   // Combine refetch functions
@@ -139,13 +154,18 @@ export function PrimitivesManager({
 
   // Delete mutation
   const deleteMutation = useMutation({
-    mutationFn: ({ category, name }: { category: PrimitiveCategory; name: string }) =>
-      currentProject
-        ? primitivesApi.delete(currentProject.id, category, name)
-        : Promise.reject('No project'),
+    mutationFn: async ({ category, name, pieces }: { category: PrimitiveCategory; name: string; pieces: string[] }) => {
+      const id = currentProject!.id;
+      if (!pieces.length) return void (await primitivesApi.delete(id, category, name));
+      // A job that goes before what starts it would stop the project loading, so it is last, and that one loads the project.
+      for (const [i, piece] of pieces.entries()) await projectsApi.deleteComponentInstance(id, piece, { refresh: i === pieces.length - 1, cascade: false });
+      await loadProject(id, { silent: true });
+    },
+    onError: (e, { category, name }) => notify.problem(e, { title: `"${nameOf(category, name)}" wasn't removed` }),
     onSuccess: () => {
       queryClient.invalidateQueries({ queryKey: ['primitives', currentProject?.id] });
       queryClient.invalidateQueries({ queryKey: ['definitions', currentProject?.id] });
+      queryClient.invalidateQueries({ queryKey: ['automations'] });
       setSelectedPrimitive(null);
       setDetailsOpen(false);
     },
@@ -174,9 +194,13 @@ export function PrimitivesManager({
     onEditComponent(instance, primitive.file);
   };
 
-  const handleDelete = (category: PrimitiveCategory, name: string) => {
-    if (confirm(`Are you sure you want to delete ${category} "${name}"?`)) {
-      deleteMutation.mutate({ category, name });
+  const handleDelete = async (category: PrimitiveCategory, name: string) => {
+    const piece = currentProject ? pieceOf(currentProject, category, name) : undefined;
+    const own = category === 'job' && !!currentProject && !!piece && jobPiece(currentProject, name)?.id === piece.id;
+    const with_it = own ? startersOf(currentProject!, name) : [];
+    const also = with_it.length ? ` What starts it goes too: ${with_it.map((c) => scheduleName(c.id)).join(', ')}.` : category === 'job' && piece && !own ? ' The schedule it belongs to goes too.' : '';
+    if (await confirmDialog(`Its steps stay in the project.${also}`, { title: `Remove "${nameOf(category, name)}"?`, destructive: true, confirmLabel: 'Remove' })) {
+      deleteMutation.mutate({ category, name, pieces: piece ? [...with_it.map((c) => c.id), piece.id] : [] });
     }
   };
 
@@ -324,6 +348,11 @@ export function PrimitivesManager({
   };
 
   const isCloudProject = !!(currentProject as any)?.is_dagster_plus;
+  /** Schedules or triggers that no pipeline in the list shows. */
+  const onTheirOwn = (category: 'schedule' | 'sensor') => {
+    const shown = new Set(getMergedPrimitives('job').flatMap((j) => startsOf(currentProject!, j.name)).filter((s) => s.kind === category).map((s) => s.name));
+    return getMergedPrimitives(category).filter((p) => !shown.has(p.name));
+  };
   const codeLocationOptions = isCloudProject
     ? Array.from(new Set(
         (['schedule', 'job', 'sensor', 'asset_check', 'freshness_policy'] as const)
@@ -393,6 +422,8 @@ export function PrimitivesManager({
 
     const renderRow = (primitive: PrimitiveItem & { isManaged: boolean }) => {
       const automation = automations?.find((a) => a.kind === category && a.name === primitive.name && (!isCloud || a.code_location === primitiveCodeLocation(primitive)));
+      const does = whatItDoes(currentProject!, category, primitive);
+      const starts = oneList && category === 'job' ? startsOf(currentProject!, primitive.name) : [];
       const cron = automation?.cron ?? primitive.cron_schedule ?? primitive.cron;
       return (
           <div
@@ -402,7 +433,7 @@ export function PrimitivesManager({
             <div className="flex items-start justify-between">
               <div className="flex-1">
                 <div className="flex items-center gap-2">
-                  <h3 className="text-sm font-semibold text-gray-900" title={primitive.name}>{simple ? scheduleName(primitive.name) : primitive.name}</h3>
+                  <h3 className="text-sm font-semibold text-gray-900" title={primitive.name}>{simple ? nameOf(category, primitive.name) : primitive.name}</h3>
                   {!primitive.isManaged && (
                     <span className="inline-flex items-center px-2 py-0.5 rounded text-xs font-medium bg-gray-100 text-gray-600">
                       Discovered
@@ -428,6 +459,7 @@ export function PrimitivesManager({
                       {describeWhen(whenOf(cron))}{automation?.timezone && `, ${automation.timezone}`}
                     </span>
                   )}
+                  {category !== 'schedule' && !starts.length && does && does.starts.length > 0 && <span className="text-xs text-gray-500">{does.starts.map((s) => (s.title === 'When a file arrives' ? `${s.title} ${s.detail}` : s.title)).join(', ')}</span>}
                   {automation?.on && automation.next && (
                     <span className="text-xs text-gray-500">Next: {new Date(automation.next * 1000).toLocaleString([], { dateStyle: 'medium', timeStyle: 'short' })}</span>
                   )}
@@ -438,7 +470,7 @@ export function PrimitivesManager({
                   )}
                   {category === 'job' && jobAssetKeys(primitive).length > 0 && (
                     <span className="text-xs text-gray-500">
-                      Assets: {jobAssetKeys(primitive).length}
+                      {jobAssetKeys(primitive).length} {jobAssetKeys(primitive).length === 1 ? 'step' : 'steps'}
                     </span>
                   )}
                   {category === 'sensor' && primitive.job_name && (
@@ -467,8 +499,28 @@ export function PrimitivesManager({
                     </span>
                   )}
                 </div>
+                {starts.length > 0 && (
+                  <ul className="mt-2 space-y-1.5">
+                    {starts.map((s) => {
+                      const a = automations?.find((x) => x.kind === s.kind && x.name === s.name);
+                      return (
+                        <li key={s.name} className="flex flex-wrap items-center gap-x-3 gap-y-1 text-xs text-gray-500">
+                          {a && <AutomationSwitch projectId={currentProject!.id} automation={a} />}
+                          <span><span className="text-gray-800">{s.title}</span> {s.detail}</span>
+                          {a?.on && a.next && <span>Next: {new Date(a.next * 1000).toLocaleString([], { dateStyle: 'medium', timeStyle: 'short' })}</span>}
+                        </li>
+                      );
+                    })}
+                  </ul>
+                )}
               </div>
               <div className="flex items-center space-x-2 ml-4">
+                {does && (
+                  <button type="button" aria-expanded={looking === primitive.name} onClick={() => setLooking(looking === primitive.name ? null : primitive.name)}
+                    className={`inline-flex items-center gap-1.5 rounded-md border px-2.5 py-1 text-xs ${looking === primitive.name ? 'border-primary bg-primary/10 text-primary' : 'border-gray-300 text-gray-700 hover:bg-gray-50'}`}>
+                    <Workflow className="h-3.5 w-3.5" aria-hidden /> What it runs
+                  </button>
+                )}
                 {automation && <AutomationSwitch projectId={currentProject!.id} automation={automation} live={isCloud ? (currentProject as any).dagster_plus_deployment || 'Dagster+' : undefined} />}
                 {isCloud && automation?.kind === 'schedule' && (
                   <button type="button" onClick={() => setChanging(automation)} className="p-1.5 text-gray-500 hover:bg-gray-100 hover:text-gray-900 rounded" title="Change when it runs">
@@ -486,7 +538,7 @@ export function PrimitivesManager({
                 )}
                 {!isCloud && primitive.component_type && onEditComponent && (
                   <button
-                    onClick={() => handleEditPrimitiveComponent(primitive, category)}
+                    onClick={() => (category === 'job' && onChangePipeline && jobPiece(currentProject!, primitive.name) ? onChangePipeline(primitive.name) : handleEditPrimitiveComponent(primitive, category))}
                     className="p-1.5 text-gray-500 hover:bg-gray-100 hover:text-gray-900 rounded"
                     title="Edit"
                   >
@@ -514,7 +566,7 @@ export function PrimitivesManager({
                   <button
                     onClick={() => handleLaunchJob(primitive)}
                     className="p-1.5 text-gray-500 hover:bg-gray-100 hover:text-gray-900 rounded"
-                    title="Launch job"
+                    title="Run it now"
                   >
                     <Play className="w-4 h-4" />
                   </button>
@@ -530,6 +582,12 @@ export function PrimitivesManager({
                 )}
               </div>
             </div>
+            {does && looking === primitive.name && (
+              <div className="mt-3 space-y-1.5">
+                <PipelinePicture project={currentProject!} shown={does} tallest={320} />
+                {does.checksOnly && <p className="text-xs text-gray-500">It only checks these. Nothing makes them again.</p>}
+              </div>
+            )}
           </div>
       );
     };
@@ -585,20 +643,20 @@ export function PrimitivesManager({
   return (
     <div className="h-full flex flex-col bg-white">
       <Tabs.Root
-        value={activeTab}
+        value={shownTab}
         onValueChange={(value) => setActiveTab(value as PrimitiveCategory)}
         className="flex-1 flex flex-col overflow-hidden"
       >
         <div className="flex items-center justify-between border-y border-gray-200 bg-white px-4">
           <Tabs.List className="flex">
           {([
+            { value: 'job', label: simple ? 'Pipelines' : 'Jobs', Icon: Play },
             { value: 'schedule', label: 'Schedules', Icon: Clock },
-            { value: 'job', label: simple ? 'Groups of steps' : 'Jobs', Icon: Play },
             { value: 'sensor', label: simple ? 'Triggers' : 'Sensors', Icon: Radar },
             { value: 'asset_check', label: simple ? 'Checks' : 'Asset Checks', Icon: CheckCircle },
             { value: 'freshness_policy', label: simple ? 'Late-data rules' : 'Freshness Policies', Icon: Timer },
-          ] as const).map(({ value, label, Icon }) => {
-            const count = getMergedPrimitives(value as PrimitiveCategory).length;
+          ] as const).filter(({ value }) => !oneList || value === 'job' || value === 'freshness_policy').map(({ value, label, Icon }) => {
+            const count = getMergedPrimitives(value as PrimitiveCategory).length + (oneList && value === 'job' ? onTheirOwn('schedule').length + onTheirOwn('sensor').length : 0);
             return (
               <Tabs.Trigger
                 key={value}
@@ -647,7 +705,7 @@ export function PrimitivesManager({
             )}
             {!(currentProject as any)?.is_dagster_plus && (
               <button
-                onClick={() => onNewPrimitive?.(activeTab)}
+                onClick={() => onNewPrimitive?.(shownTab)}
                 className="flex items-center gap-1.5 px-3 py-1.5 text-sm font-medium text-primary-foreground bg-primary rounded-md hover:bg-accent transition-colors"
                 title={`Create a new ${newWord}`}
               >
@@ -661,40 +719,28 @@ export function PrimitivesManager({
 
         <Tabs.Content value="schedule" className="flex-1 overflow-y-auto">
           {renderPrimitivesList(getMergedPrimitives('schedule'), 'schedule')}
-          {/* Schedules aren't in the community manifest — this tab shows only
-              locally-created + dg-discovered schedules. */}
         </Tabs.Content>
 
         <Tabs.Content value="job" className="flex-1 overflow-y-auto">
-          {renderPrimitivesList(getMergedPrimitives('job'), 'job')}
-          {/* Community sections are for browsing / installing templates,
-              which requires local write access. Hidden for Dagster+
-              cloud projects (read-only). */}
-          {!(currentProject as any)?.is_dagster_plus && (
-            <CommunityAvailableSection categories={['jobs', 'job']} title="Jobs from Eric's component library" />
-          )}
+          {(!oneList || getMergedPrimitives('job').length > 0 || !(onTheirOwn('schedule').length + onTheirOwn('sensor').length)) && renderPrimitivesList(getMergedPrimitives('job'), 'job')}
+          {oneList && (['schedule', 'sensor'] as const).map((kind) => onTheirOwn(kind).length > 0 && (
+            <section key={kind} aria-label={kind === 'schedule' ? 'Other schedules' : 'Other triggers'} className="border-t border-gray-200">
+              <h3 className="bg-gray-50 px-8 py-2 text-xs font-medium text-gray-600">{kind === 'schedule' ? 'Other schedules' : 'Other triggers'}</h3>
+              {renderPrimitivesList(onTheirOwn(kind), kind)}
+            </section>
+          ))}
         </Tabs.Content>
 
         <Tabs.Content value="sensor" className="flex-1 overflow-y-auto">
           {renderPrimitivesList(getMergedPrimitives('sensor'), 'sensor')}
-          {!(currentProject as any)?.is_dagster_plus && (
-            <CommunityAvailableSection categories={['sensor', 'sensors', 'observation']} title="Sensors from Eric's component library" />
-          )}
         </Tabs.Content>
 
         <Tabs.Content value="asset_check" className="flex-1 overflow-y-auto">
           {renderPrimitivesList(getMergedPrimitives('asset_check'), 'asset_check')}
-          {!(currentProject as any)?.is_dagster_plus && (
-            <CommunityAvailableSection
-              categories={['check', 'checks', 'asset_check', 'asset_checks']}
-              title="Asset checks from Eric's component library"
-            />
-          )}
         </Tabs.Content>
 
         <Tabs.Content value="freshness_policy" className="flex-1 overflow-y-auto">
           {renderPrimitivesList(getMergedPrimitives('freshness_policy'), 'freshness_policy')}
-          {/* Freshness policies aren't in the community manifest either. */}
         </Tabs.Content>
       </Tabs.Root>
 

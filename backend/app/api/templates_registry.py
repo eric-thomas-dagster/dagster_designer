@@ -211,6 +211,8 @@ def coerce_to_schema(prop: dict | None, value):
             # the component takes the JSON TEXT of a structure (e.g. a list of ops) -- serialize it
             import json as _json
             return _json.dumps(value), True
+        if isinstance(value, (list, tuple)) and 'explicit key list' in (prop.get('description') or ''):
+            return list(value), True  # it also takes a list of assets, which says exactly which ones
         if isinstance(value, (list, tuple)):
             return (str(value[0]), True) if len(value) == 1 and not isinstance(value[0], (dict, list)) else (value, False)
         if isinstance(value, bool): return ('true' if value else 'false'), True

@@ -55,3 +55,9 @@ def test_structure_for_a_json_text_field_is_serialized():
     v, ok = c(prop, [{"column": "email"}])
     assert ok and json.loads(v) == [{"column": "email"}]
     assert c({'type': 'string', 'description': 'plain'}, [{"a": 1}])[1] is False   # still refused when it isn't JSON text
+
+
+def test_a_setting_that_also_takes_a_list_of_assets_keeps_the_list():
+    from app.api.templates_registry import coerce_to_schema as c
+    prop = {'type': 'string', 'description': "Asset selection to monitor: explicit key list, or '*' for everything."}
+    assert c(prop, ['a', 'b']) == (['a', 'b'], True) and c(prop, ['a']) == (['a'], True) and c(prop, '*') == ('*', True)
