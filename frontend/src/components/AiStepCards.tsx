@@ -1,6 +1,5 @@
-import { useMemo, useState } from 'react';
-import { useQuery } from '@tanstack/react-query';
-import { Sparkles, FileText, BrainCircuit, Search, ShieldCheck, Film, ArrowRight, LayoutTemplate, Mic, MessagesSquare, Share2 } from 'lucide-react';
+import { useState } from 'react';
+import { Sparkles, FileText, BrainCircuit, Search, ShieldCheck, Film, Mic, MessagesSquare, Share2, type LucideIcon } from 'lucide-react';
 import { useProjectStore } from '@/hooks/useProject';
 import { DocumentExtractionWizard } from './DocumentExtractionWizard';
 import { DocumentExtractorConfigStep } from './DocumentExtractorConfigStep';
@@ -20,201 +19,101 @@ import { LlmJudgeConfigStep } from './LlmJudgeConfigStep';
 import { ContextEngineeringConfigStep } from './ContextEngineeringConfigStep';
 import { RagQueryConfigStep } from './RagQueryConfigStep';
 import { KnowledgeGraphConfigStep } from './KnowledgeGraphConfigStep';
-import { KnowledgeBaseHealth } from './KnowledgeBaseHealth';
 import { ComponentConfigModal } from './ComponentConfigModal';
 import { extractComponentId } from '@/lib/componentId';
-import { API_BASE } from '@/services/api';
 
-interface HubCard {
+interface AiCard {
   id: string;
   label: string;
   description: string;
-  icon: any;
-  count: number;
-  status: 'ready' | 'soon';
+  icon: LucideIcon;
 }
 
-// Real component counts from the manifest's "ai" category (130 total),
-// split by natural tag groupings -- see the session notes in
-// genie_service.py's agents_pipelines_component_ids and this file's own
-// history for how these were derived. Kept as a flat list here (not
-// re-fetched from the manifest) since it only drives card copy/counts,
-// not functional filtering.
 // Cards that open one component's guided form straight away, instead of a wizard. The form picks its own source and
 // installs the component when it's added, so opening it is instant.
 const FORM_CARDS: Record<string, string> = { rag: 'context_engineering_pipeline', rag_query: 'rag_pipeline', knowledge_graph: 'knowledge_graph_builder' };
 
-const CARDS: HubCard[] = [
-  {
-    id: 'agents_pipelines',
-    label: 'Agents',
-    description: 'Have AI answer questions, sort messages, write or summarize. Start from a ready-made agent and change its steps, or describe what you want.',
-    icon: Sparkles,
-    count: 16,
-    status: 'ready',
-  },
+const CARDS: AiCard[] = [
   {
     id: 'document_extraction',
     label: 'Read documents',
     description: 'Pull the details you need out of invoices, receipts, contracts, resumes and scans.',
     icon: FileText,
-    count: 24,
-    status: 'ready',
   },
   {
     id: 'classic_ml',
     label: 'Sort, score or predict',
     description: 'Put rows into categories, score them, or learn from examples you already have. It asks what you have and suggests a way.',
     icon: BrainCircuit,
-    count: 15,
-    status: 'ready',
   },
   {
     id: 'rag',
     label: 'Build a knowledge base',
     description: 'Make your text searchable by meaning, so AI can answer from it (RAG). Combine as many sources as you want: support tickets, contracts, call transcripts.',
     icon: Search,
-    count: 11,
-    status: 'ready',
   },
   {
     id: 'rag_query',
     label: 'Ask a knowledge base',
     description: 'Answer a list of questions from a knowledge base you built. Pick it, point at the questions and choose a model.',
     icon: MessagesSquare,
-    count: 1,
-    status: 'ready',
   },
   {
     id: 'knowledge_graph',
     label: 'Build a knowledge graph',
     description: 'Find the people, companies and things your text mentions and how they connect. Saves to a file, Neo4j, FalkorDB or Postgres.',
     icon: Share2,
-    count: 1,
-    status: 'ready',
   },
   {
     id: 'video_scene',
     label: 'Video',
     description: 'Point at a folder of videos and get descriptions of the scenes, still pictures, the sound or the file details.',
     icon: Film,
-    count: 10,
-    status: 'ready',
   },
   {
     id: 'hitl',
     label: 'Human approval',
     description: 'Wait for a person to say yes, and keep a record of who approved what.',
     icon: ShieldCheck,
-    count: 5,
-    status: 'ready',
   },
   {
     id: 'audio',
     label: 'Audio and speech',
     description: 'Turn recordings into text, with or without who is speaking. Point at a folder of audio files.',
     icon: Mic,
-    count: 3,
-    status: 'ready',
   },
 ];
 
-/**
- * Single discoverable home for every curated AI/ML builder. Exists
- * because burying each one behind either the Component Palette's "ai"
- * category or its own graph-toolbar button doesn't scale past one or
- * two of these -- confirmed live with Agents & Pipelines needing a
- * dedicated toolbar button just to stop being missed entirely. One nav
- * tab, one card per bin, each opening its own builder -- new bins get
- * added as cards here as they're built, not as new nav tabs.
- */
-export function AiMlHub({ onOpenAgents, onOpenTemplates }: { onOpenAgents: () => void; onOpenTemplates?: () => void }) {
+/** One AI step at a time, each with its own short form. Sits above the templates, which are whole pipelines. */
+export function AiStepCards({ query, onOpenAgents }: { query: string; onOpenAgents: () => void }) {
   const { currentProject } = useProjectStore();
   const [openBuilder, setOpenBuilder] = useState<string | null>(null);
   const [pendingConfig, setPendingConfig] = useState<{ componentType: string; initialAttributes?: Record<string, any>; sourcePath?: string } | null>(null);
 
-  // Live component counts for the scoped builders (the static numbers above are only the fallback while the manifest
-  // can't be reached), so a card's count tracks the catalog instead of drifting.
-  const { data: builderCounts } = useQuery<{ id: string; count: number }[]>({
-    queryKey: ['genie-builders'],
-    queryFn: async () => {
-      const res = await fetch(`${API_BASE}/ai/builders`);
-      return res.ok ? res.json() : [];
-    },
-    staleTime: 10 * 60 * 1000,
-  });
-  const cards = useMemo(() => {
-    const counts = new Map((builderCounts || []).map((b) => [b.id, b.count]));
-    return CARDS.map((c) => (counts.has(c.id) && counts.get(c.id)! > 0 ? { ...c, count: counts.get(c.id)! } : c));
-  }, [builderCounts]);
-  const hasKnowledgeBase = (currentProject?.components || []).some((c) => {
-    const id = extractComponentId(c.component_type);
-    return id === 'context_engineering_pipeline' || id === 'context_receipt_store';
-  });
-  if (!currentProject) {
-    return (
-      <div className="p-8 text-center text-sm text-gray-500">
-        Open a project to use the AI/ML builders.
-      </div>
-    );
-  }
+  const words = query.toLowerCase().split(/\s+/).filter(Boolean);
+  const cards = CARDS.filter((c) => words.every((w) => `${c.label} ${c.description}`.toLowerCase().includes(w)));
+  if (!currentProject) return null;
 
   return (
-    <div className="h-full overflow-y-auto bg-gray-50">
-      <div className="px-8 py-6 space-y-6">
-        <div>
-          <h2 className="text-lg font-semibold text-gray-900">AI &amp; ML</h2>
-          <p className="text-sm text-gray-500 mt-1">
-            Pick what you want AI to do. Each one asks a few questions and adds the steps for you.
-          </p>
-        </div>
-
-        {onOpenTemplates && (
-          <button type="button" onClick={onOpenTemplates} className="flex w-full items-center gap-3 rounded-lg border border-blue-200 bg-blue-50 px-4 py-3 text-left hover:border-blue-400">
-            <LayoutTemplate className="h-5 w-5 flex-shrink-0 text-blue-700" aria-hidden />
-            <span className="min-w-0 flex-1">
-              <span className="block text-sm font-medium text-gray-900">Want the whole thing? Start from a template</span>
-              <span className="block text-xs text-gray-600">Sum up support tickets, read invoices, follow the news, make shorts. Fill in a few things and it's ready to run.</span>
-            </span>
-            <ArrowRight className="h-4 w-4 flex-shrink-0 text-blue-700" aria-hidden />
-          </button>
-        )}
-
-        <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4 gap-3">
-          {cards.map((card) => {
-            const Icon = card.icon;
-            const disabled = card.status === 'soon';
-            return (
-              <button
-                key={card.id}
-                onClick={() => !disabled && (card.id === 'agents_pipelines' ? onOpenAgents() : FORM_CARDS[card.id] ? setPendingConfig({ componentType: FORM_CARDS[card.id] }) : setOpenBuilder(card.id))}
-                disabled={disabled}
-                className={`text-left p-4 rounded-lg border flex items-start gap-3 transition-all ${
-                  disabled
-                    ? 'bg-gray-100 border-gray-200 opacity-60 cursor-not-allowed'
-                    : 'bg-white border-gray-200 hover:border-blue-300 hover:shadow-sm'
-                }`}
-              >
-                <div className={`w-9 h-9 rounded-md flex items-center justify-center flex-shrink-0 ${disabled ? 'bg-gray-200' : 'bg-violet-50 border border-violet-100'}`}>
-                  <Icon className={`w-4.5 h-4.5 ${disabled ? 'text-gray-400' : 'text-violet-600'}`} />
-                </div>
-                <div className="min-w-0">
-                  <div className="flex items-center gap-1.5">
-                    <span className="text-sm font-medium text-gray-900">{card.label}</span>
-                    <span className="text-xs text-gray-400">{card.count}</span>
-                    {disabled && (
-                      <span className="text-[10px] px-1.5 py-0.5 rounded-full bg-gray-200 text-gray-500">Coming soon</span>
-                    )}
-                  </div>
-                  <p className="text-xs text-gray-500 mt-0.5">{card.description}</p>
-                </div>
+    <>
+      {cards.length > 0 && (
+        <section aria-label="Add one AI step">
+          <h3 className="flex items-center gap-1.5 text-sm font-semibold text-gray-900"><Sparkles className="h-4 w-4 text-gray-500" aria-hidden /> Add one AI step</h3>
+          <p className="mb-2 text-xs text-gray-500">Not a whole pipeline: each asks a few questions and adds its step to the map.</p>
+          <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4">
+            {cards.map(({ id, label, description, icon: Icon }) => (
+              <button key={id} type="button" title={description} onClick={() => (FORM_CARDS[id] ? setPendingConfig({ componentType: FORM_CARDS[id] }) : setOpenBuilder(id))}
+                className="flex items-start gap-3 rounded-lg border border-gray-200 bg-white p-3 text-left hover:border-primary hover:shadow-sm">
+                <span className="flex h-8 w-8 flex-shrink-0 items-center justify-center rounded-md border border-violet-100 bg-violet-50"><Icon className="h-4 w-4 text-violet-600" aria-hidden /></span>
+                <span className="min-w-0">
+                  <span className="block text-sm font-medium text-gray-900">{label}</span>
+                  <span className="line-clamp-2 text-xs text-gray-500">{description}</span>
+                </span>
               </button>
-            );
-          })}
-        </div>
-
-        {hasKnowledgeBase && currentProject && <KnowledgeBaseHealth projectId={currentProject.id} />}
-      </div>
+            ))}
+          </div>
+        </section>
+      )}
 
       {openBuilder === 'document_extraction' && (
         <DocumentExtractionWizard
@@ -416,7 +315,7 @@ export function AiMlHub({ onOpenAgents, onOpenTemplates }: { onOpenAgents: () =>
           />
         )
       )}
-    </div>
+    </>
   );
 }
 

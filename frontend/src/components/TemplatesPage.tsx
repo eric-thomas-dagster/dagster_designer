@@ -3,6 +3,7 @@ import { ArrowRight, Clapperboard, Contact, Database, FileText, Image, Megaphone
 import { useProjectStore } from '@/hooks/useProject';
 import { useAgentTemplates, usePipelineTemplates } from '@/hooks/useAgentTemplates';
 import { categoriesOf, findTemplates, takeRequestedTemplate, TEMPLATE_EVENT, TEMPLATES, templatesWith, type Template } from '@/lib/templates';
+import { AiStepCards } from './AiStepCards';
 import { AgentPipelineBuilder } from './AgentPipelineBuilder';
 import { CleanUpData } from './CleanUpData';
 import { PipelineSetup } from './PipelineSetup';
@@ -11,7 +12,7 @@ import { TemplateSetup } from './TemplateSetup';
 const ICONS: Record<string, typeof Table2> = { 'News and research': Newspaper, 'Pictures': Image, 'Video and audio': Clapperboard, 'Documents and web pages': FileText, 'Messages and support': MessageSquare, 'Customers': Contact, 'Sales and marketing': Megaphone, 'Predictions and trends': TrendingUp, 'Teams and planning': Users, 'Tables and reports': Table2, 'Copy and sync data': Database };
 
 /** Whole pipelines to start from: search or pick a kind, fill in a few things, and the steps are in the project. */
-export function TemplatesPage({ onShowOnMap }: { onShowOnMap: () => void }) {
+export function TemplatesPage({ onShowOnMap, onOpenAgents }: { onShowOnMap: () => void; onOpenAgents: () => void }) {
   const project = useProjectStore((s) => s.currentProject);
   const [query, setQuery] = useState('');
   const [category, setCategory] = useState<string | null>(null);
@@ -49,6 +50,7 @@ export function TemplatesPage({ onShowOnMap }: { onShowOnMap: () => void }) {
           ))}
         </div>
         {found.length === 0 && <p role="status" className="text-sm text-gray-500">No template for that yet. Try another word, or describe it in the box at the top and AI will build it.</p>}
+        {!category && <AiStepCards query={query} onOpenAgents={onOpenAgents} />}
         {categories.filter((c) => found.some((t) => t.category === c)).map((c) => {
           const Icon = ICONS[c] ?? Sparkles;
           return (

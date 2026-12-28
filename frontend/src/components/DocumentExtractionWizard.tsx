@@ -349,7 +349,7 @@ export function DocumentExtractionWizard({
           <div className="flex items-center gap-2">
             <FileText className="w-5 h-5 text-primary" />
             <h2 className="text-lg font-semibold">
-              {step === 1 ? 'Document Extraction — where are your documents?' : 'What do you want to extract?'}
+              {step === 1 ? 'Read documents: where are they?' : 'What do you want to extract?'}
             </h2>
           </div>
           <button onClick={onClose} aria-label="Close">
@@ -361,7 +361,7 @@ export function DocumentExtractionWizard({
           {step === 1 ? (
             <>
               <p className="text-sm text-gray-500">
-                Extraction components read a batch of files from an upstream source — pick one already
+                Pick a step that lists the files — one already
                 in the graph, or connect a new one (a bucket, folder, or any fsspec location).
               </p>
 

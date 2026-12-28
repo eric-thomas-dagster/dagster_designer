@@ -7,9 +7,11 @@ import { useAgentTemplates } from '@/hooks/useAgentTemplates';
 import { EMPTY_AGENT, isOneAgent, ONE_AGENT, type AgentStarter } from '@/lib/agentStarters';
 import { fromSlack, openSlack } from '@/lib/agentSlack';
 import { fromTeams } from '@/lib/agentTriggers';
+import { extractComponentId } from '@/lib/componentId';
 import { friendlyError } from '@/lib/friendlyError';
 import { agentsApi, projectsApi } from '@/services/api';
 import type { ComponentInstance } from '@/types';
+import { KnowledgeBaseHealth } from './KnowledgeBaseHealth';
 import { AgentApprovals } from './AgentApprovals';
 import { askWhatGoesIn, madeBy } from './AgentRun';
 import { notify } from './Notifications';
@@ -32,6 +34,7 @@ export function AgentsPage({ onEdit, onShowOnMap }: { onEdit: (component: Compon
   if ((currentProject as { is_dagster_plus?: boolean }).is_dagster_plus) return <DeployedAgents projectId={currentProject.id} onShowOnMap={onShowOnMap} />;
 
   const agents = currentProject.components.filter((c) => isAgentFlow(c.component_type));
+  const hasKnowledgeBase = currentProject.components.some((c) => ['context_engineering_pipeline', 'context_receipt_store'].includes(extractComponentId(c.component_type)));
   /** One that answers in a chat has nothing to answer without a message there. */
   const listens = (agent: ComponentInstance) => { const view = openSlack(currentProject.components, agent.attributes ?? {}); return fromSlack(view) || fromTeams(view); };
   const run = async (agent: ComponentInstance, name: string) => {
@@ -92,6 +95,8 @@ export function AgentsPage({ onEdit, onShowOnMap }: { onEdit: (component: Compon
             </ul>
           </section>
         )}
+
+        {hasKnowledgeBase && <KnowledgeBaseHealth projectId={currentProject.id} />}
 
         <section aria-label="Start a new one">
           <h3 className="mb-2 text-sm font-semibold text-gray-900">Start a new one</h3>

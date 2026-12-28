@@ -170,11 +170,6 @@ export const NAV_META: Record<string, NavMeta> = {
     description: 'AI that works something out by itself, or an agentic pipeline: AI steps in the order you choose.',
     group: 'steps',
   },
-  'ai-ml': {
-    label: 'AI & ML',
-    description: 'Steps that use AI or machine learning: extract from documents, classify, transcribe, predict.',
-    group: 'steps',
-  },
   library: {
     label: 'Library',
     description: 'Browse ready-made building blocks and add them to the project.',
