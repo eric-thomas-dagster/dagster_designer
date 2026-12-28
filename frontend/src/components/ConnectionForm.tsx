@@ -112,8 +112,12 @@ export function ConnectionForm({ projectId, componentId, title, step, service, o
   const asked = (data?.fields ?? [])
     .filter((f) => !(service && f.name === 'service') && isFieldVisible({ 'x-dagster-visible-when': f.visible_when }, answers))
     .map((f) => ({ ...f, label: labelFor({ 'x-dagster-label-by': f.label_by }, answers, f.label) }));
+  // The client of an earlier Google sign-in is used again, unless another one is typed.
+  const client = data?.sign_in?.client;
+  const text = (name: string) => String(answers[name] ?? '').trim() || undefined;
+  const google = data?.sign_in && 'client' in data.sign_in ? { client_id: text('client_id'), client_secret: text('client_secret'), access: text('access'), step } : undefined;
   const show = (f: ConnectionField) => (
-    <Field key={f.name} field={f} value={typed[f.name] ?? data?.values[f.name]} onChange={(v) => setTyped((t) => ({ ...t, [f.name]: v }))} />
+    <Field key={f.name} field={client && f.name === 'client_id' ? { ...f, help: `Leave empty to use the one from before (${client.slice(0, 12)}…).` } : f} value={typed[f.name] ?? data?.values[f.name]} onChange={(v) => { setTyped((t) => ({ ...t, [f.name]: v })); if (google && ['access', 'client_id', 'client_secret'].includes(f.name)) setSignedIn(null); }} />
   );
   const { data: version } = useLibraryVersion(projectId);
   // Listed already, but no release of the library has it: saving could only fail.
@@ -153,7 +157,7 @@ export function ConnectionForm({ projectId, componentId, title, step, service, o
                 </div>
               )}
               {asked.filter((f) => !f.more).map(show)}
-              {data.sign_in && <SignIn key={url} projectId={projectId} form={componentId} url={'url' in answers || asked.some((f) => f.name === 'url') ? url : undefined} before={!needsSignIn && !signedIn} onChange={setSignedIn} />}
+              {data.sign_in && <SignIn key={google ? `${google.client_id}|${google.client_secret}|${google.access}` : url} google={google} projectId={projectId} form={componentId} url={'url' in answers || asked.some((f) => f.name === 'url') ? url : undefined} before={!needsSignIn && !signedIn} onChange={setSignedIn} />}
               {rare.length > 0 && (
                 <div>
                   <button type="button" onClick={() => setMore((m) => !m)} aria-expanded={more} className="flex items-center gap-1 text-sm text-gray-600 hover:text-gray-900">

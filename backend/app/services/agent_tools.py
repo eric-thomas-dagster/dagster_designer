@@ -27,7 +27,7 @@ OWN_LOOKUPS = {"knowledge_search_server", "hybrid_knowledge_search_server", "kno
 # These only answer inside a chat thread that is being replied to.
 _CHAT_ONLY = {"slack_chat_tools", "teams_chat_tools"}
 # Earlier versions of the library can't start this one's current program.
-SINCE = {"kubernetes_mcp_server": "0.10.292"}
+SINCE = {"kubernetes_mcp_server": "0.10.292", "gmail_sign_in": "0.10.310", "google_calendar_sign_in": "0.10.310", "google_drive_sign_in": "0.10.310"}
 
 _NAME = {"name": "resource_key", "label": "Name", "help": "What agents call it.", "type": "string", "required": False, "secret": False, "long": False,
          "default": None, "options": None, "more": True, "visible_when": None, "label_by": None}
@@ -39,6 +39,20 @@ def _field(name: str, label: str, help: str = "", **more: Any) -> dict[str, Any]
 
 _CALLED = {**_NAME, "required": True, "more": False, "help": "What agents call it, such as company_wiki."}
 _NOTES = _field("instructions", "Notes for agents", "Every agent that uses it follows these, such as “only read, never change anything”.", long=True, more=True)
+LOOK, CHANGE = "Only look", "Also make changes"
+_G = "https://www.googleapis.com/auth/"
+
+
+def _google(name: str, summary: str, server: str, example: str, looking: list[str], changing: list[str]) -> dict[str, Any]:
+    """Google doesn't let a program introduce itself, so the person makes a client there once."""
+    return {"name": name, "summary": summary, "component": "hosted_mcp_server", "sign_in": f"https://{server}.googleapis.com/mcp/v1",
+            "scopes": {LOOK: [_G + s for s in looking], CHANGE: [_G + s for s in looking + changing]}, "fields": [
+                {**_CALLED, "help": f"What agents call it, such as {example}. Add another one for another Google account."},
+                _field("access", "What agents may do", options=[LOOK, CHANGE], default=LOOK, required=True),
+                _field("client_id", "Client ID", "It ends in .apps.googleusercontent.com."),
+                _field("client_secret", "Client secret", secret=True), _NOTES]}
+
+
 FORMS: dict[str, dict[str, Any]] = {
     "web_server": {"name": "Another server on the web", "summary": "Any MCP server with a web address.", "fields": [
         _CALLED,
@@ -59,6 +73,12 @@ FORMS: dict[str, dict[str, Any]] = {
                        "sign_in": "https://mcp.notion.com/mcp", "fields": [_NAME, _NOTES]},
     "higgsfield_sign_in": {"name": "Higgsfield", "summary": "Make pictures and videos with many AI models. You sign in once in your browser, and what it makes uses credits of your Higgsfield account.",
                            "component": "hosted_mcp_server", "sign_in": "https://mcp.higgsfield.ai/mcp", "fields": [_NAME, _NOTES]},
+    "gmail_sign_in": _google("Gmail", "Search and read your mail, and write drafts if you allow it. You sign in once in your browser.", "gmailmcp", "work_mail",
+                             ["gmail.readonly"], ["gmail.compose"]),
+    "google_calendar_sign_in": _google("Google Calendar", "See your calendars and find a free time. You sign in once in your browser.", "calendarmcp", "work_calendar",
+                                       ["calendar.calendarlist.readonly", "calendar.events.freebusy", "calendar.events.readonly"], ["calendar.events"]),
+    "google_drive_sign_in": _google("Google Drive", "Search and read your files. You sign in once in your browser.", "drivemcp", "work_drive",
+                                    ["drive.readonly"], ["drive.file"]),
     "other_sign_in": {"name": "Another service you sign in to", "summary": "Linear, Asana and other services whose MCP server opens a sign-in page instead of asking for a key.",
                       "component": "hosted_mcp_server", "sign_in": "", "fields": [
         _CALLED, _field("url", "Web address", "The service's help pages have it, such as https://mcp.linear.app/mcp.", required=True), _NOTES]},
@@ -119,7 +139,7 @@ async def offered(folder: Path | None = None) -> list[dict[str, Any]]:
     names_itself = {i for i, fields in ((index or {}).get("components") or {}).items() if SELF in fields}
     have = library_versions.installed_version(folder) if folder else None
     too_old = {i for i, since in SINCE.items() if library_versions.is_newer(since, have or (await library_versions.pypi_info() or {}).get("latest"))}
-    out = [{"id": i, "name": f["name"], "summary": f["summary"]} for i, f in FORMS.items()]
+    out = [{"id": i, "name": f["name"], "summary": f["summary"]} for i, f in FORMS.items() if i not in too_old]
     for c in (await fetch_manifest()).get("components", []):
         cid = c["id"]
         if cid == GENERAL or cid in OWN_LOOKUPS | _CHAT_ONLY | too_old or cid in _SIGN_INS:
@@ -200,7 +220,7 @@ def values_of(form: str, a: dict[str, Any], saved: dict[str, str]) -> tuple[dict
     """(what to show in the form, whether its key is saved)"""
     out = {"resource_key": a.get("resource_key"), "instructions": a.get("instructions")}
     if "sign_in" in FORMS[form]:
-        return {k: v for k, v in {**out, "url": a.get("url")}.items() if v}, False
+        return {k: v for k, v in {**out, "url": a.get("url"), "oauth_dir": a.get("oauth_dir") if "scopes" in FORMS[form] else None}.items() if v}, False
     if form == "program_server":
         key = next(iter((a.get("env") or {}).items()), None)
         out.update(command=subprocess.list2cmdline(a.get("command") or []), key_name=key[0] if key else None)

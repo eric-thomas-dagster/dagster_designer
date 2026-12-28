@@ -1,0 +1,101 @@
+"""Signing in to Gmail, Google Calendar and Google Drive, with a client the person made at Google."""
+import json
+import sys
+from types import SimpleNamespace as NS
+
+import pytest
+from fastapi import HTTPException
+
+from app.api import connections as api
+from app.services import agent_tools, key_help, server_sign_in
+
+ID = "made-up.apps.googleusercontent.com"
+FORM = agent_tools.FORMS["gmail_sign_in"]
+
+
+@pytest.fixture
+def kept(tmp_path, monkeypatch):
+    monkeypatch.setattr(server_sign_in, "KEPT", str(tmp_path / "sign-ins"))
+
+    def keep(job, client_id=ID, scopes=None, endpoint="https://oauth2.googleapis.com/token"):
+        folder = tmp_path / "sign-ins" / job
+        folder.mkdir(parents=True)
+        (folder / "client_info.json").write_text(json.dumps({"client_id": client_id, "client_secret": "s-" + job, "token_endpoint": endpoint}), encoding="utf-8")
+        if scopes:
+            (folder / "asked.json").write_text(json.dumps({"scopes": scopes}), encoding="utf-8")
+        return NS(attributes={"oauth_dir": str(folder)})
+    return keep
+
+
+def ask(step=None, **typed):
+    return api._google_client(FORM, api.SignInRequest(form="gmail_sign_in", **typed), step)
+
+
+def test_the_first_one_needs_a_client(kept):
+    for typed in ({}, {"client_id": ID}, {"client_id": "me@example.com", "client_secret": "x"}):
+        with pytest.raises(HTTPException) as e:
+            ask(**typed)
+        assert e.value.status_code == 400
+    assert ask(client_id=ID, client_secret="x") == {"client_id": ID, "client_secret": "x", "scopes": FORM["scopes"][agent_tools.LOOK]}
+
+
+def test_the_next_one_uses_the_same_client_and_only_looks_unless_told(kept):
+    kept("linear", client_id="other", endpoint="https://linear.app/token")
+    assert server_sign_in.google_client() == {}
+    kept("mail", scopes=FORM["scopes"][agent_tools.CHANGE])
+    assert ask() == {"client_id": ID, "client_secret": "s-mail", "scopes": FORM["scopes"][agent_tools.LOOK]}
+    assert ask(access=agent_tools.CHANGE)["scopes"] == FORM["scopes"][agent_tools.CHANGE]
+
+
+def test_signing_in_again_asks_for_what_it_had(kept):
+    step = kept("mail", scopes=FORM["scopes"][agent_tools.CHANGE])
+    assert ask(step)["scopes"] == FORM["scopes"][agent_tools.CHANGE]
+    assert ask(step, access=agent_tools.LOOK)["scopes"] == FORM["scopes"][agent_tools.LOOK]
+
+
+def test_only_looking_never_asks_to_change_anything():
+    for form in ("gmail_sign_in", "google_calendar_sign_in", "google_drive_sign_in"):
+        looking, changing = (agent_tools.FORMS[form]["scopes"][k] for k in (agent_tools.LOOK, agent_tools.CHANGE))
+        assert all(s.endswith((".readonly", ".freebusy")) for s in looking)
+        assert set(looking) < set(changing)
+
+
+def test_other_services_need_no_client(kept):
+    assert api._google_client(agent_tools.FORMS["notion_sign_in"], api.SignInRequest(form="notion_sign_in"), None) is None
+
+
+def test_the_help_names_the_address_google_goes_back_to():
+    for form in ("gmail_sign_in", "google_calendar_sign_in", "google_drive_sign_in"):
+        about = agent_tools.FORMS[form]
+        said = key_help.google(about["name"], about["sign_in"], server_sign_in.GOOGLE_PORT)
+        assert any(f"http://localhost:{server_sign_in.GOOGLE_PORT}/callback" in s for s in said["steps"])
+
+
+def test_the_client_reaches_the_library_and_the_secret_is_not_told(tmp_path, monkeypatch, kept):
+    """The real script, against a stand-in for the library's sign-in."""
+    package = tmp_path / "lib" / "dagster_community_components" / "resources" / "mcp_oauth_login"
+    package.mkdir(parents=True)
+    for folder in (package, package.parent, package.parent.parent):
+        (folder / "__init__.py").write_text("", encoding="utf-8")
+    (package / "__main__.py").write_text(
+        "import json, os, webbrowser\n"
+        "def sign_in(url, folder, redirect_port, **google):\n"
+        "    os.makedirs(folder)\n"
+        "    json.dump({'port': redirect_port, **google}, open(os.path.join(folder, 'got.json'), 'w'))\n"
+        "    return {'metadata': {'token_endpoint': 't'}}\n"
+        "async def _hmo_list_tools_async(*a): return ['search']\n", encoding="utf-8")
+    import os
+    import time
+    monkeypatch.setattr(server_sign_in, "project_subprocess_env", lambda folder: {**os.environ, "PYTHONPATH": str(tmp_path / "lib")})
+    google = {"client_id": ID, "client_secret": "very-secret", "scopes": ["a"]}
+    job = server_sign_in.start(sys.executable, tmp_path, FORM["sign_in"], lambda: None, google)
+    for _ in range(100):
+        now = server_sign_in.status(job)
+        if now["state"] in ("done", "error"):
+            break
+        time.sleep(0.1)
+    assert now["state"] == "done", now
+    assert "very-secret" not in json.dumps(now)
+    folder = tmp_path / "sign-ins" / job
+    assert json.loads((folder / "got.json").read_text(encoding="utf-8")) == {"port": server_sign_in.GOOGLE_PORT, **google}
+    assert json.loads((folder / "asked.json").read_text(encoding="utf-8")) == {"scopes": ["a"]}

@@ -193,6 +193,7 @@ def build_prompt(
         f"Commands that work here: uv, uvx, python, dg, dagster-component, pytest, ls, mkdir and cp for single files. Run one at a time "
         f"and leave out `cd`: `uv run --project {out.as_posix()} --directory {out.as_posix()} dg check defs`. Other commands are refused, and "
         "nobody is there to allow them: write files with the Write tool instead.",
+        "Tests run without the retry policy: its pauses are real, and a failing step would hold the test up for minutes.",
         "If there is more than fits in this run, do the jobs others depend on first and list the rest as deferred, so what is there works.",
         "Leave every schedule and sensor stopped. Don't run anything against real systems, and never read, ask for or write real "
         "credentials or `.env` files (that includes `.env.example`): name the environment variables in README.md instead.",

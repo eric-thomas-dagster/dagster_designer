@@ -4596,6 +4596,8 @@ export const agentToolsApi = {
     (await api.post(`/connections/${projectId}/agent-tools/${encodeURIComponent(step)}/dagster-plus`, { sign_in: signIn, deployment }, { timeout: 600_000 })).data,
 };
 
+/** What a sign-in to Google needs: a client made there. Left out, the one of an earlier sign-in is used. */
+export interface GoogleClient { client_id?: string; client_secret?: string; access?: string; /** The server that is signed in again. */ step?: string }
 export interface SignInStatus { state: 'preparing' | 'waiting' | 'done' | 'error'; link: string | null; error: string | null; tools: string[] }
 /** A step from the library that can use a connection, and the setting it goes in. */
 export interface StepForConnection { id: string; name: string; summary: string; category: string; field: string }
@@ -4650,8 +4652,8 @@ export interface LiveConnection {
 export const connectionsApi = {
   live: async (projectId: string): Promise<{ connections: LiveConnection[] }> => (await api.get(`/connections/${projectId}/live`, { timeout: 90_000 })).data,
   /** Opens the service's sign-in page in the browser; ask `signInStatus` how it went. */
-  signIn: async (projectId: string, form: string, url?: string, forDagsterPlus = false): Promise<{ id: string }> =>
-    (await api.post(`/connections/${projectId}/sign-in`, { form, url, for_dagster_plus: forDagsterPlus })).data,
+  signIn: async (projectId: string, form: string, url?: string, forDagsterPlus = false, google?: GoogleClient): Promise<{ id: string }> =>
+    (await api.post(`/connections/${projectId}/sign-in`, { form, url, for_dagster_plus: forDagsterPlus, ...google })).data,
   signInStatus: async (id: string): Promise<SignInStatus> => (await api.get(`/connections/sign-in/${id}`)).data,
   cancelSignIn: async (id: string): Promise<void> => { await api.delete(`/connections/sign-in/${id}`); },
   steps: async (projectId: string, step: string): Promise<{ steps: StepForConnection[] }> => (await api.get(`/connections/${projectId}/${encodeURIComponent(step)}/steps`)).data,
@@ -4664,7 +4666,7 @@ export const connectionsApi = {
   keys: async (projectId: string): Promise<{ keys: { name: string; filled_in: boolean }[] }> => (await api.get(`/connections/${projectId}/keys`)).data,
   keepKey: async (projectId: string, body: { component_type: string; field: string; value: string }): Promise<{ name: string }> =>
     (await api.post(`/connections/${projectId}/keys`, body)).data,
-  form: async (projectId: string, componentId: string, step?: string, service?: string): Promise<{ fields: ConnectionField[]; values: Record<string, unknown>; sign_in?: { done: boolean }; key_help?: KeyHelp | null }> =>
+  form: async (projectId: string, componentId: string, step?: string, service?: string): Promise<{ fields: ConnectionField[]; values: Record<string, unknown>; sign_in?: { done: boolean; /** The Google client used before. */ client?: string | null }; key_help?: KeyHelp | null }> =>
     (await api.get(`/connections/${projectId}/form/${componentId}`, { params: { step, service } })).data,
   save: async (projectId: string, body: { component_id: string; step?: string; values: Record<string, unknown>; sign_in?: string }): Promise<{ step: string; connection: string; can_test?: boolean }> =>
     (await api.post(`/connections/${projectId}/save`, body, { timeout: 600_000 })).data,
