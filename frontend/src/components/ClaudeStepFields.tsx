@@ -8,6 +8,7 @@ import { asLooker, chosenOf, CLAUDE_STEP_SINCE, fromLooker, goneFrom, inFolder, 
 import { claudeTasksApi, type ClaudeConnector } from '@/services/api';
 import { Field, INPUT_CLASS } from './AgentFields';
 import { AgentLookups } from './AgentLookups';
+import { accountIn, ClaudeAccountPicker, useClaudeAccounts } from './ClaudeAccountPicker';
 import { TimesField } from './AgentStepFields';
 import { PathBrowseButton } from './PathField';
 
@@ -18,7 +19,9 @@ const LEGEND = 'mb-1 text-sm font-medium text-gray-700';
 export function ClaudeStepFields({ step, set }: { step: Step; set: (change: Settings) => void }) {
   const projectId = useProjectStore((s) => s.currentProject?.id ?? '');
   const { data: old } = useQuery({ queryKey: ['library-problem', projectId, CLAUDE_STEP_SINCE], queryFn: () => libraryProblem(projectId, CLAUDE_STEP_SINCE), enabled: !!projectId, staleTime: 60_000 });
-  const { data: connectors, isLoading, isFetching, error, refetch } = useQuery({ queryKey: ['claude-connectors'], queryFn: claudeTasksApi.connectors, staleTime: 10 * 60_000, retry: false });
+  const folder: string | undefined = step.claude_account_folder;
+  const account = accountIn(useClaudeAccounts().data, folder);
+  const { data: connectors, isLoading, isFetching, error, refetch } = useQuery({ queryKey: ['claude-connectors', account?.id ?? ''], queryFn: () => claudeTasksApi.connectors(account?.id), enabled: !folder || !!account?.signed_in, staleTime: 10 * 60_000, retry: false });
   const ready = connectors?.filter((c) => c.state === 'ready') ?? [];
   const waiting = connectors?.filter((c) => c.state === 'signed_out') ?? [];
   const late = connectors?.filter((c) => c.state === 'late') ?? [];
@@ -29,12 +32,8 @@ export function ClaudeStepFields({ step, set }: { step: Step; set: (change: Sett
   return (
     <>
       {old && <p role="status" className="rounded border border-amber-200 bg-amber-50 px-2 py-1.5 text-xs text-amber-900">{old.message}</p>}
-      <Field label="Where Claude signs in">
-        <select value={token ? 'token' : 'here'} onChange={(e) => set({ claude_token_env_var: e.target.value === 'token' ? 'CLAUDE_CODE_OAUTH_TOKEN' : undefined })} className={INPUT_CLASS}>
-          <option value="here">On the computer that runs it</option>
-          <option value="token">With a token, so it can run on Dagster+</option>
-        </select>
-      </Field>
+      <ClaudeAccountPicker label="Claude account" folder={folder} onChange={(f) => set({ claude_account_folder: f, claude_token_env_var: undefined })}
+        extra={{ label: 'With a token, so it can run on Dagster+', chosen: token, onChoose: () => set({ claude_token_env_var: 'CLAUDE_CODE_OAUTH_TOKEN', claude_account_folder: undefined }) }} />
       {token && (
         <p className="text-xs text-gray-600">Run <code>claude setup-token</code> in a terminal and save what it shows as the key <code>{step.claude_token_env_var}</code>. It works for a year. Your Claude connectors don’t work with it: use this project’s tools below. Dagster+ also needs a Docker image with Claude Code in it.</p>
       )}

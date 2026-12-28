@@ -40,4 +40,12 @@ describe('a Claude task as an agent', () => {
     expect(needsOf(task.prompt).map((n) => [n.id, n.ready])).toEqual([['web', true], ['calendar', false], ['gmail', false]]);
     expect(needsOf('Tidy the shared folder.')).toEqual([]);
   });
+
+  it('uses the account that was picked', () => {
+    const task = { name: 'Brief', prompt: 'Look at my calendar.', daily: false, when: whenOf('0 7 * * *'), timezone: 'UTC', scheduled: false, today: '2026-12-28' };
+    const step = (more: object) => agentFrom({ ...task, ...more }).settings.steps[0];
+    expect(step({ way: 'claude', account: '~/.dagster-designer/claude-accounts/work' }).claude_account_folder).toBe('~/.dagster-designer/claude-accounts/work');
+    expect(step({ way: 'claude' })).not.toHaveProperty('claude_account_folder');
+    expect(step({ way: 'dagster', account: 'x' })).not.toHaveProperty('claude_account_folder');
+  });
 });

@@ -26,6 +26,12 @@ def test_a_handed_over_task_waits_and_a_newer_copy_takes_its_place():
     assert claude_tasks.listed() == []
 
 
+def test_the_same_name_in_two_accounts():
+    claude_tasks.receive([{"name": "Brief", "prompt": "mine"}])
+    claude_tasks.receive([{"name": "Brief", "prompt": "of work"}], "work")
+    assert [(t["prompt"], t["account"]) for t in claude_tasks.listed()] == [("mine", None), ("of work", "work")]
+
+
 @pytest.mark.parametrize("cron, zone, expected", [
     ("0 11 * * *", None, ("0 20 * * *", "Asia/Tokyo")),
     ("0 20 * * *", "UTC", ("0 5 * * *", "Asia/Tokyo")),
@@ -123,7 +129,8 @@ def test_what_is_connected_to_the_account():
 def test_a_connector_that_was_late_is_asked_again(monkeypatch):
     answers = [[{"id": "a", "state": "ready"}, {"id": "b", "state": "late"}], [{"id": "a", "state": "late"}, {"id": "b", "state": "ready"}]]
 
-    async def next_one():
+    async def next_one(account):
+        assert account == "work"
         return answers.pop(0)
     monkeypatch.setattr(claude_tasks, "_connected", next_one)
-    assert [c["state"] for c in asyncio.run(claude_tasks.connectors())] == ["ready", "ready"]
+    assert [c["state"] for c in asyncio.run(claude_tasks.connectors("work"))] == ["ready", "ready"]

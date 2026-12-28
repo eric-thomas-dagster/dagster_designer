@@ -4544,14 +4544,20 @@ export interface AgentLastRun { at: number; run_id: string; steps: AgentTry['ste
 export interface GitHubPublish { repository: string; commit: string; code_location: string; deployment: string; organization: string; region?: string; keys: SentKeys }
 
 /** A scheduled task from Claude that can become an agent. `schedule`: cron, on the clock of `time_zone`. */
-export interface ClaudeTask { id: string; name: string; prompt: string; description: string; schedule: string | null; time_zone: string | null; connectors: string[]; from: 'claude_code' | 'this_computer'; /** The side of Claude's desktop app it runs in. */ app?: 'Code' | 'Cowork' | null; /** The folder it works in. */ folder?: string | null }
+export interface ClaudeTask { id: string; name: string; prompt: string; description: string; schedule: string | null; time_zone: string | null; connectors: string[]; from: 'claude_code' | 'this_computer'; /** The side of Claude's desktop app it runs in. */ app?: 'Code' | 'Cowork' | null; /** The folder it works in. */ folder?: string | null; /** The further account it was read from. */ account?: string | null }
+/** Another Claude account on this computer than the one it is signed in to. `folder` is how a step names it. */
+export interface ClaudeAccount { id: string; name: string; folder: string; email: string | null; signed_in: boolean | null }
 /** Something connected to the person's Claude account. `id` starts its tools' names; `late`: signed in, but it didn't answer in time. */
 export interface ClaudeConnector { id: string; name: string; state: 'ready' | 'signed_out' | 'late'; tools: string[] }
 export const claudeTasksApi = {
-  connectors: async (): Promise<ClaudeConnector[]> => (await api.get('/claude-tasks/connectors', { timeout: 60_000 })).data.connectors,
+  connectors: async (account?: string): Promise<ClaudeConnector[]> => (await api.get('/claude-tasks/connectors', { params: { account }, timeout: 100_000 })).data.connectors,
+  accounts: async (): Promise<ClaudeAccount[]> => (await api.get('/claude-tasks/accounts', { timeout: 60_000 })).data.accounts,
+  addAccount: async (name: string): Promise<{ id: string; accounts: ClaudeAccount[] }> => (await api.post('/claude-tasks/accounts', { name }, { timeout: 60_000 })).data,
+  signInAccount: async (id: string): Promise<void> => { await api.post(`/claude-tasks/accounts/${encodeURIComponent(id)}/sign-in`); },
+  removeAccount: async (id: string): Promise<ClaudeAccount[]> => (await api.delete(`/claude-tasks/accounts/${encodeURIComponent(id)}`, { timeout: 60_000 })).data.accounts,
   list: async (): Promise<ClaudeTask[]> => (await api.get('/claude-tasks')).data.tasks,
   /** Asks the signed-in Claude Code for its account's scheduled tasks. */
-  read: async (): Promise<{ tasks: ClaudeTask[]; found: number }> => (await api.post('/claude-tasks/read', {}, { timeout: 100_000 })).data,
+  read: async (account?: string): Promise<{ tasks: ClaudeTask[]; found: number }> => (await api.post('/claude-tasks/read', {}, { params: { account }, timeout: 100_000 })).data,
   forget: async (id: string): Promise<ClaudeTask[]> => (await api.delete(`/claude-tasks/${encodeURIComponent(id)}`)).data.tasks,
 };
 

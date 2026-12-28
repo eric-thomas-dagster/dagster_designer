@@ -190,7 +190,7 @@ def _read_signed_in(path: str) -> bool | None:
 _signing_in: Any = None
 
 
-def start_sign_in() -> None:
+def start_sign_in(env: dict[str, str] | None = None) -> None:
     """Open Claude's own sign-in page in the browser. Claude Code takes it from there and keeps the sign-in itself: Designer never
     sees it. A page still waiting from an earlier click is given up, so a new click always opens one."""
     import subprocess
@@ -201,7 +201,7 @@ def start_sign_in() -> None:
         raise GenieError("Claude Code isn't installed on this computer.")
     stop_sign_in()
     # Its input stays open: without one it gives up instead of waiting for the browser.
-    _signing_in = subprocess.Popen([path, "auth", "login"], stdin=subprocess.PIPE, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, env=without_keys(dict(os.environ)),
+    _signing_in = subprocess.Popen([path, "auth", "login"], stdin=subprocess.PIPE, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, env=env or without_keys(dict(os.environ)),
                                    creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
 
 
