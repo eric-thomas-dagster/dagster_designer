@@ -5,7 +5,7 @@ import {
   type Edge, type EdgeProps, type Node, type NodeChange, type NodeProps,
 } from 'reactflow';
 import 'reactflow/dist/style.css';
-import { AlertCircle, Database, LayoutGrid, Loader2, LogIn, MessageSquare, Play, Plug, Plus, Repeat, Trash2, Undo2, Wrench, X, Zap } from 'lucide-react';
+import { AlertCircle, ArrowLeft, Database, LayoutGrid, Loader2, LogIn, MessageSquare, Play, Plug, Plus, Repeat, Trash2, Undo2, Wrench, X, Zap } from 'lucide-react';
 import { useProjectStore } from '@/hooks/useProject';
 import { addSpecialist, canUseTools, giveSpecialist, giveTool, insertStep, isSaved, joinSteps, partSteps, saveResult, takeTool, topToBottom, usesOn, drawnLast, type StepTool } from '@/lib/agentCanvas';
 import { branchesOf, branchName, flowProblem, INPUT, linesOf, mainLines, readable, readsFrom, removeFlowStep, settleBranches, stepAdvice, loopOf, STEP_KINDS, stepLabel, stepsOf, type Step } from '@/lib/agentFlow';
@@ -25,6 +25,8 @@ import type { AgentTry } from '@/services/api';
 import { useLookupTool } from './AgentLookups';
 import { SlackReplyFields, useSlackConnection, withReply, withSource } from './AgentSlack';
 import { AddAgentTools, useAgentTools } from './AgentTools';
+import { confirmDialog } from './Notifications';
+import { leaveForm, usePageSpot, useWayOut } from '@/lib/drawingPage';
 
 type Settings = Record<string, any>;
 interface Spot { x: number; y: number }
@@ -144,13 +146,18 @@ export function AgentDrawing({ attributes: saved, picked, onPick, tried }: { att
 /** Where it would go: onto a step, between two, or in the open, reading the nearest step to its left. */
 type Target = { step: string; branch?: string } | { from: string; to: string; branch?: string } | { near: string; at: Spot };
 
-/** An agent as a drawing, on the whole screen. Steps are dragged in and joined, and what they can use is dropped onto them. It changes the same settings as the form. */
-export function AgentCanvas(props: { trying: Trying; attributes: Settings; onChange: (next: Settings) => void; onClose: () => void; action?: ReactNode }) {
+/** An agent as a drawing, on the whole page beside the menu. Steps are dragged in and joined, and what they can use is dropped onto them. It changes the same settings as the form. */
+export function AgentCanvas({ unsaved, ...props }: { trying: Trying; attributes: Settings; onChange: (next: Settings) => void; onClose: () => void; action?: ReactNode; /** Whether leaving loses something. */ unsaved: () => boolean }) {
+  const spot = usePageSpot();
+  const mayLeave = async () => !unsaved() || confirmDialog(props.action ? 'This agent isn’t in your project yet. If you leave now, what you drew is lost.' : 'Your changes to this agent aren’t saved yet. If you leave now, they are lost.', { title: 'Leave this agent?', confirmLabel: 'Leave', cancelLabel: 'Keep drawing', destructive: true });
+  useWayOut(mayLeave);
+  // A new agent goes back to the page it was started from, a saved one to its form, which keeps the changes.
+  const back = async () => { if (!props.action) props.onClose(); else if (await mayLeave()) leaveForm(); };
   // In the page's body, so a dialog around it can't clip it. Its clicks and keys are its own.
   const own = (e: { stopPropagation: () => void }) => e.stopPropagation();
   return createPortal(
-    <div role="dialog" aria-modal="true" aria-label="Agent canvas" className="fixed inset-0 z-[55] flex flex-col bg-white" onClick={own} onKeyDown={own} onMouseDown={own} onPointerDown={own}>
-      <ReactFlowProvider><Canvas {...props} /></ReactFlowProvider>
+    <div role="dialog" aria-label="Agent canvas" style={spot} className="fixed bottom-0 right-0 z-[55] flex flex-col bg-white" onClick={own} onKeyDown={own} onMouseDown={own} onPointerDown={own}>
+      <ReactFlowProvider><Canvas {...props} onBack={back} /></ReactFlowProvider>
     </div>,
     document.body,
   );
@@ -159,7 +166,7 @@ export function AgentCanvas(props: { trying: Trying; attributes: Settings; onCha
 const nodeTypes = { goesIn: InputBox, step: StepBox, goesOut: ReplyBox };
 const edgeTypes = { line: Line };
 
-function Canvas({ attributes, onChange, onClose, action, trying }: { trying: Trying; attributes: Settings; onChange: (next: Settings) => void; onClose: () => void; action?: ReactNode }) {
+function Canvas({ attributes, onChange, onClose, onBack, action, trying }: { onBack: () => void; trying: Trying; attributes: Settings; onChange: (next: Settings) => void; onClose: () => void; action?: ReactNode }) {
   const project = useProjectStore((s) => s.currentProject);
   const components = useMemo(() => project?.components ?? [], [project?.components]);
   const { data: registered } = useAgentTools(project);
@@ -437,12 +444,13 @@ function Canvas({ attributes, onChange, onClose, action, trying }: { trying: Try
   return (
     <>
       <header className="flex items-center gap-2 border-b border-gray-200 px-4 py-2.5">
+        <button type="button" onClick={onBack} className={HEAD}><ArrowLeft className="h-3.5 w-3.5" /> {action ? 'Back' : 'Back to the form'}</button>
         <h2 className="mr-2 text-sm font-semibold text-gray-900">{readable(String(attributes.asset_name_prefix || 'New agent'))}</h2>
         <button type="button" onClick={undo} disabled={!past.current.length} className={HEAD}><Undo2 className="h-3.5 w-3.5" /> Undo</button>
         <button type="button" onClick={() => { setHand(null); fit(); }} className={HEAD}><LayoutGrid className="h-3.5 w-3.5" /> Tidy up</button>
         <span role="status" className="ml-auto truncate text-xs text-gray-500">{busy ? `Setting up "${busy}"…` : problem ? `Still to do: ${problem}` : 'Ready to run'}</span>
         <button type="button" onClick={() => setTesting(!testing)} aria-pressed={testing} disabled={!steps.length} className={`${HEAD} ${testing ? '!border-violet-400 !bg-violet-50 text-violet-800' : ''}`}>{trying.busy ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <Play className="h-3.5 w-3.5 text-violet-600" />} Try it</button>
-        <button type="button" onClick={onClose} className={HEAD}>{action ? 'Use the form' : 'Done'}</button>
+        {action && <button type="button" onClick={onClose} className={HEAD}>Use the form</button>}
         {action}
       </header>
       <div className={`flex min-h-0 flex-1 ${drag ? 'cursor-grabbing select-none' : ''}`}>
@@ -524,7 +532,7 @@ function Canvas({ attributes, onChange, onClose, action, trying }: { trying: Try
       )}
       {adding && registered && project && (
         <AddAgentTools project={project} offered={registered.offered} onClose={() => setAdding(false)}
-          onAdded={(name) => { setAdding(false); if (step && canUseTools(step)) change(giveTool(latest.current, step.id, name)); }} />
+          onAdded={(name) => { setAdding(false); const able = steps.filter(canUseTools); const to = step ? (canUseTools(step) ? step : undefined) : able.length === 1 ? able[0] : undefined; if (to) change(giveTool(latest.current, to.id, name)); }} />
       )}
     </>
   );

@@ -27,12 +27,14 @@ const words = (e: any): string => {
 };
 
 /** Lets agents read chosen tables of a saved connection: tick tables, say what is in them, leave columns out, pick the agents. */
-export function AgentTablesDialog({ projectId, connection, onClose, onNewAgent }: {
+export function AgentTablesDialog({ projectId, connection, onClose, onNewAgent, onSaved }: {
   projectId: string;
   connection: string;
   onClose: () => void;
   /** Start an agent that has the tool with this name. */
-  onNewAgent: (tool: string) => void;
+  onNewAgent?: (tool: string) => void;
+  /** Opened from an agent, which takes the tool itself: there is no need to ask which one. */
+  onSaved?: (tool: string) => void;
 }) {
   const components = useProjectStore((s) => s.currentProject?.components) ?? [];
   const loadProject = useProjectStore((s) => s.loadProject);
@@ -82,7 +84,7 @@ export function AgentTablesDialog({ projectId, connection, onClose, onNewAgent }
     const old = await libraryProblem(projectId, READS_TABLES);
     if (old) {
       if (!old.canUpdate) throw new Error(old.message);
-      if (!(await confirmDialog(`${old.message}\n\nUpdate it now? Your other steps keep working.`, { title: 'Library update needed' }))) return;
+      if (!(await confirmDialog(`${old.message}\n\nUpdate it now? Your other steps keep working.`, { title: 'Library update needed', confirmLabel: 'Update' }))) return;
       await update.mutateAsync();
     }
     const settings = tablesTool(components, connection, tables);
@@ -90,6 +92,7 @@ export function AgentTablesDialog({ projectId, connection, onClose, onNewAgent }
     if (!r.assets_regenerated) throw new Error(r.regenerate_error || "Dagster couldn't load it.");
     if (r.dependency_warning) throw new Error(r.dependency_warning);
     await loadProject(projectId);
+    if (onSaved) return onSaved(settings.mcp_server_resource_key);
     setTool(settings.mcp_server_resource_key);
     setPage('agents');
   });
@@ -107,8 +110,8 @@ export function AgentTablesDialog({ projectId, connection, onClose, onNewAgent }
   return (
     <Dialog.Root open onOpenChange={(o) => { if (!o && !busy) onClose(); }}>
       <Dialog.Portal>
-        <Dialog.Overlay className="fixed inset-0 z-50 bg-black/50" />
-        <Dialog.Content aria-describedby={undefined} onInteractOutside={(e) => e.preventDefault()} className="fixed left-1/2 top-1/2 z-50 flex max-h-[88vh] w-[min(46rem,94vw)] -translate-x-1/2 -translate-y-1/2 flex-col rounded-lg bg-white shadow-xl">
+        <Dialog.Overlay className="fixed inset-0 z-[60] bg-black/50" />
+        <Dialog.Content aria-describedby={undefined} onInteractOutside={(e) => e.preventDefault()} className="fixed left-1/2 top-1/2 z-[60] flex max-h-[88vh] w-[min(46rem,94vw)] -translate-x-1/2 -translate-y-1/2 flex-col rounded-lg bg-white shadow-xl">
           <div className="flex items-center justify-between border-b border-gray-200 px-5 py-3">
             <div className="min-w-0">
               <Dialog.Title className="text-base font-semibold text-gray-900">{TITLES[page]}</Dialog.Title>
@@ -149,7 +152,7 @@ export function AgentTablesDialog({ projectId, connection, onClose, onNewAgent }
                     ))}
                   </ul>
                 )}
-                <button type="button" disabled={!!busy} onClick={() => onNewAgent(tool)} className="flex items-center gap-1.5 rounded-md border border-gray-300 px-3 py-1.5 hover:bg-gray-50 disabled:opacity-50"><Plus className="h-4 w-4" /> Make a new agent that uses it</button>
+                {onNewAgent && <button type="button" disabled={!!busy} onClick={() => onNewAgent(tool)} className="flex items-center gap-1.5 rounded-md border border-gray-300 px-3 py-1.5 hover:bg-gray-50 disabled:opacity-50"><Plus className="h-4 w-4" /> Make a new agent that uses it</button>}
               </>
             )}
             {problem && <p role="alert" className="mt-3 whitespace-pre-wrap break-words text-red-700">{problem}</p>}

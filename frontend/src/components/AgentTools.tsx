@@ -3,9 +3,10 @@ import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { AlertCircle, Loader2, Pencil, Plus, Trash2, Wrench, X } from 'lucide-react';
 import { agentToolsApi, projectsApi, type OfferedServer, type ToolServer } from '@/services/api';
 import { useProjectStore } from '@/hooks/useProject';
-import { readsTables } from '@/lib/agentTables';
+import { readsTables, TABLES_TOOL } from '@/lib/agentTables';
 import { componentVersionNote, useLibraryVersion } from '@/lib/libraryVersion';
 import type { ComponentInstance, Project } from '@/types';
+import { AgentDatabase } from './AgentDatabase';
 import { ConnectionForm } from './ConnectionForm';
 import { confirmDialog, notify } from './Notifications';
 import { UseOnDagsterPlus } from './UseOnDagsterPlus';
@@ -23,25 +24,31 @@ export function useAgentTools(project: Project | null) {
   });
 }
 
-const POPULAR = ['github_server', 'tavily_tool_server', 'notion_sign_in', 'higgsfield_sign_in', 'playwright_mcp_server', 'supabase_mcp_server', 'sentry_mcp_server', 'atlassian_mcp_server', 'other_sign_in', 'web_server', 'program_server'];
+const POPULAR = [TABLES_TOOL, 'github_server', 'tavily_tool_server', 'notion_sign_in', 'higgsfield_sign_in', 'playwright_mcp_server', 'supabase_mcp_server', 'sentry_mcp_server', 'atlassian_mcp_server', 'other_sign_in', 'web_server', 'program_server'];
 
 /** Pick a server to register, then fill in its short form. */
-export function AddAgentTools({ project, offered, onClose, onAdded }: {
+export function AddAgentTools({ project, offered, onClose, onAdded, onTables }: {
   project: Project;
   offered: OfferedServer[];
   onClose: () => void;
   onAdded: (name: string) => void;
+  /** Go on with the tables of this connection elsewhere, instead of here. */
+  onTables?: (connection: string) => void;
 }) {
+  const [byHand, setByHand] = useState(false);
   const [search, setSearch] = useState('');
   const [picked, setPicked] = useState<OfferedServer | null>(null);
   const { data: version } = useLibraryVersion(project.id);
   const q = search.trim().toLowerCase();
   const place = (o: OfferedServer) => (POPULAR.includes(o.id) ? POPULAR.indexOf(o.id) : POPULAR.length);
   const shown = offered
-    .filter((o) => !q || `${o.name} ${o.summary}`.toLowerCase().includes(q))
+    .filter((o) => !q || `${o.name} ${o.summary} ${o.id.replace(/_/g, ' ')}`.toLowerCase().includes(q))
     .sort((a, b) => place(a) - place(b) || a.name.localeCompare(b.name));
+  if (picked?.id === TABLES_TOOL && !byHand) {
+    return <AgentDatabase projectId={project.id} onBack={() => setPicked(null)} onByHand={() => setByHand(true)} onTables={onTables} onAdded={onAdded} />;
+  }
   if (picked) {
-    return <ConnectionForm projectId={project.id} componentId={picked.id} title={`Connect ${picked.name.replace(/^A(nother)? /, (m) => m.toLowerCase())}`} onClose={() => setPicked(null)} onSaved={onAdded} />;
+    return <ConnectionForm projectId={project.id} componentId={picked.id} title={byHand ? 'Set up a database by hand' : `Connect ${picked.name.replace(/^A(nother)? /, (m) => m.toLowerCase())}`} onClose={() => { if (byHand) setByHand(false); else setPicked(null); }} onSaved={onAdded} />;
   }
   return (
     <div className="fixed inset-0 z-[60] flex items-center justify-center bg-black/50 p-4" onKeyDown={(e) => { if (e.key === 'Escape') { e.stopPropagation(); onClose(); } }}>
@@ -111,7 +118,7 @@ export function ServerToolList({ projectId, server, children }: {
 }
 
 /** The Connections page's list of what agents can use besides the project's own data. */
-export function AgentToolsSection({ project, onEdit }: { project: Project; onEdit: (component: ComponentInstance) => void }) {
+export function AgentToolsSection({ project, onEdit, onTables }: { project: Project; onEdit: (component: ComponentInstance) => void; onTables: (connection: string) => void }) {
   const { data, isError, refetch } = useAgentTools(project);
   const [adding, setAdding] = useState(false);
   const [editing, setEditing] = useState<ToolServer | null>(null);
@@ -185,7 +192,7 @@ export function AgentToolsSection({ project, onEdit }: { project: Project; onEdi
         </ul>
       )}
       {publishing?.sign_in && <UseOnDagsterPlus project={project} server={publishing} onClose={() => setPublishing(null)} />}
-      {adding && data && <AddAgentTools project={project} offered={data.offered} onClose={() => setAdding(false)} onAdded={(name) => { setAdding(false); setOpen(null); notify.success(`${name} is ready. Tick it in the agents that may use it.`); }} />}
+      {adding && data && <AddAgentTools project={project} offered={data.offered} onClose={() => setAdding(false)} onTables={(c) => { setAdding(false); onTables(c); }} onAdded={(name) => { setAdding(false); setOpen(null); notify.success(`${name} is ready. Tick it in the agents that may use it.`); }} />}
       {editing?.form && <ConnectionForm projectId={project.id} componentId={editing.form} title={editing.service} step={editing.step} onClose={() => setEditing(null)} onSaved={() => { setEditing(null); setOpen(null); }} />}
     </section>
   );

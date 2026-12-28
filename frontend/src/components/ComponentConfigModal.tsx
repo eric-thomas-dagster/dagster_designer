@@ -3,6 +3,7 @@ import { expectSteps, saveStep } from '@/lib/stepEdits';
 import { useQuery } from '@tanstack/react-query';
 import { displayNameFor } from '@/lib/componentDisplayNames';
 import { useState, useEffect, useRef } from 'react';
+import { useLeaveForm } from '@/lib/drawingPage';
 import { usePrepareCheck } from '@/hooks/usePrepareCheck';
 import { X, Save, Download, CheckCircle, XCircle, Loader, Plus, Sparkles, Image as ImageIcon } from 'lucide-react';
 import { useComponent } from '@/hooks/useComponentRegistry';
@@ -187,6 +188,7 @@ export function ComponentConfigModal({
   onReviewExtractions,
   onInstanceCreated,
 }: ComponentConfigModalProps) {
+  useLeaveForm(onClose);
   const saveSlackAgent = useSaveSlackAgent();
   const [saving, setSaving] = useState(false);
   const [installing, setInstalling] = useState(false);

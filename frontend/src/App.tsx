@@ -1682,6 +1682,7 @@ function App() {
           has nothing behind the page to blur, so it stays the original
           always-dark-navy look there. */}
       <nav
+        data-app-frame
         className={`${navCollapsed ? (isTauri ? 'w-20' : 'w-14') : 'w-56'} transition-[width] duration-150 flex flex-col ${
           isTauri
             ? 'text-gray-700/90 dark:text-white/80 border-r border-gray-200/70 dark:border-[hsl(var(--dagster-black))] bg-white/40 dark:bg-[hsl(var(--dagster-black)/0.35)] backdrop-blur-xl'
@@ -1791,6 +1792,7 @@ function App() {
         >
           <div className={`flex items-center ${navCollapsed ? 'flex-col gap-1' : 'gap-1'}`}>
             <button
+              data-stays
               onClick={() => setNavCollapsed((v) => !v)}
               className={`p-1.5 rounded transition-colors ${
                 isTauri
@@ -1847,6 +1849,7 @@ function App() {
       {/* Right side: header + content + status strip */}
       <div className="flex-1 flex flex-col overflow-hidden bg-background">
         <header
+          data-app-frame
           className={`h-14 flex-shrink-0 bg-white border-b border-gray-200 px-5 flex items-center justify-between gap-4 ${isTauri ? 'titlebar-drag-region' : ''}`}
           {...(isTauri ? { 'data-tauri-drag-region': true } : {})}
         >

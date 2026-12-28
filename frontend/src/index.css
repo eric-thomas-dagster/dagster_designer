@@ -2,6 +2,12 @@
 @tailwind components;
 @tailwind utilities;
 
+/* While an agent is drawn, the menu and top bar stay in reach above the form it was opened from. */
+body[data-drawing] [data-app-frame] {
+  position: relative;
+  z-index: 56;
+}
+
 /* Ensure hidden Radix tabs don't take up space */
 [data-state="inactive"][role="tabpanel"] {
   display: none !important;
