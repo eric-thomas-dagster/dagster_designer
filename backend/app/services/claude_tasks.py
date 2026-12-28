@@ -79,7 +79,9 @@ def receive(tasks: list[dict[str, Any]], account: str | None = None) -> list[dic
             raise ValueError(f"The schedule of '{name}' has to be a cron expression with five fields, like 0 11 * * *, or left out.")
         cron, zone = local_schedule(given, t.get("time_zone"))
         new.append({"id": _id(f"{account}/{name}" if account else name), "account": account, "name": name[:120], "prompt": prompt, "description": str(t.get("description") or "")[:300],
-                    "schedule": cron, "time_zone": zone, "connectors": [str(c)[:80] for c in t.get("connectors") or []][:50], "from": "claude_code"})
+                    "schedule": cron, "time_zone": zone, "connectors": [str(c)[:80] for c in t.get("connectors") or []][:50], "from": "claude_code",
+                    # What starts it from outside, when it lives in Claude's cloud, and whether it has a token for that already.
+                    "cloud_id": t.get("cloud_id"), "has_token": bool(t.get("has_token"))})
     ids = {t["id"] for t in new}
     _keep([t for t in _waiting() if t["id"] not in ids] + new)
     return new
@@ -204,9 +206,11 @@ def _listed_in(line: bytes) -> list[dict[str, Any]] | None:
     for row in rows if isinstance(rows, list) else []:
         prompt = ((row.get("derived_state") or {}).get("prompt") or "").strip()
         if prompt and len(prompt) <= LONGEST_PROMPT:
+            cloud = str(row.get("id") or "")
             cron = " ".join(str(row.get("cron_expression") or "").split())
             tasks.append({"name": row.get("name") or "Claude task", "prompt": prompt, "schedule": cron if len(cron.split()) == 5 else None,
                           "description": "" if row.get("enabled", True) else "Switched off in Claude",
+                          "cloud_id": cloud if re.fullmatch(r"trig_\w+", cloud) else None, "has_token": bool(row.get("api_token_hint")),
                           "connectors": [c.get("name") for c in row.get("mcp_connections") or [] if c.get("name")]})
     return tasks
 

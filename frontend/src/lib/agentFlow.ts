@@ -1,4 +1,5 @@
 /** The settings of an agent made of steps (agentic_pipeline), read and changed the way the step editor shows them. */
+import { byTypeSafe, filesOf, isProgram } from './programStep';
 import { inFolder, WEB } from './claudeStep';
 import type { ModelChoice } from '../components/KnowledgeFields';
 import { extractComponentId } from './componentId';
@@ -13,6 +14,9 @@ export const isAgentFlow = (componentType?: string | null) => !!componentType &&
 /** What the first step reads: whatever goes into the whole agent. */
 export const INPUT = 'source';
 
+/** The id of a task in Claude's cloud, also inside the address its API trigger shows. */
+export const CLOUD_TASK = /(?:^|\/)(trig_\w+)(?:\/|$)/;
+
 /** `loop`: it goes round more than once by itself. */
 export const STEP_KINDS: Record<string, { label: string; help: string; id: string }> = {
   llm_call: { label: 'Write or answer', help: 'The model reads what comes in and writes something back.', id: 'answer' },
@@ -25,6 +29,9 @@ export const STEP_KINDS: Record<string, { label: string; help: string; id: strin
   debate: { label: 'Argue both sides, then decide', help: 'Two or more views are argued, and a judge picks the best.', id: 'decision' },
   synthesize: { label: 'Combine earlier steps', help: 'Reads several earlier steps and writes one result.', id: 'summary' },
   claude_code: { label: 'Let your Claude do it', help: 'Your own Claude does it, on your Claude plan, with what is connected to it, such as Gmail or your calendar.', id: 'claude' },
+  claude_cloud_task: { label: 'Start a Claude task', help: 'Starts one of your scheduled tasks in Claude’s own cloud, then waits for the file it saves in GitHub.', id: 'claude_task' },
+  codex: { label: 'Let your ChatGPT do it', help: 'Codex, OpenAI’s own agent, does it on this computer, on your ChatGPT plan or with an API key.', id: 'chatgpt' },
+  vibe: { label: 'Let your Vibe do it', help: 'Mistral’s own agent does it on this computer, on your Vibe plan or with an API key.', id: 'vibe' },
   plan: { label: 'Plan the work, then do it', help: 'It splits a goal into tasks, does them one by one, and plans again when one fails.', id: 'plan' },
   reduce: { label: 'Boil a long list down', help: 'Reads a long list a part at a time and keeps one summary up to date.', id: 'overview' },
   decide: { label: 'Decide what happens next', help: 'Picks one of the outcomes you name, and says why. Each outcome has its own way on.', id: 'choice' },
@@ -39,7 +46,7 @@ export const STEP_KINDS: Record<string, { label: string; help: string; id: strin
 };
 /** The kinds as they are listed, by what they are for. */
 export const STEP_GROUPS: { title: string; ops: string[] }[] = [
-  { title: 'Think and write', ops: ['llm_call', 'tool_use_loop', 'claude_code', 'plan', 'extract', 'synthesize'] },
+  { title: 'Think and write', ops: ['llm_call', 'tool_use_loop', 'claude_code', 'claude_cloud_task', 'codex', 'vibe', 'plan', 'extract', 'synthesize'] },
   { title: 'Choose a way', ops: ['route', 'classify', 'decide', 'approve'] },
   { title: 'Check and improve', ops: ['critique_loop', 'verify', 'best_of_n', 'debate'] },
   { title: 'Lists and rows', ops: ['map', 'reduce', 'filter', 'group'] },
@@ -78,8 +85,8 @@ const NOT_CONFIG = new Set(['output_schema', 'attributes', 'initial_state', 'too
 /** `change` applied to everything in the steps that runs a model: a step, or its router, specialists, critic … */
 function eachModel<T>(node: T, change: (config: Settings) => Settings): T {
   if (Array.isArray(node)) return node.map((n) => eachModel(n, change)) as T;
-  // Claude Code brings its own model and sign-in.
-  if (!node || typeof node !== 'object' || (node as Settings).op === 'claude_code') return node;
+  // Claude Code, Codex and Vibe bring their own model and sign-in, and TypeSafe is chosen for one step.
+  if (!node || typeof node !== 'object' || (node as Settings).op === 'claude_code' || isProgram((node as Settings).op) || byTypeSafe(node)) return node;
   const walked = Object.fromEntries(Object.entries(node).map(([k, v]) => [k, NOT_CONFIG.has(k) ? v : eachModel(v, change)]));
   return ('model' in walked ? change(walked) : walked) as T;
 }
@@ -147,6 +154,9 @@ export function addFlowStep(a: Settings, op: string, at = stepsOf(a).length): Se
       map: { ...llm, system_prompt: '' },
       tool_use_loop: { ...llm, system_prompt: '', mcp_servers: [] },
       claude_code: { system_prompt: '', allowed_tools: [...WEB] },
+      claude_cloud_task: { task_id: '', token_env_var: '' },
+      codex: { system_prompt: '', web_search: true },
+      vibe: { system_prompt: '', allowed_tools: ['web_search', 'web_fetch'] },
       classify: { ...llm, labels: [] },
       extract: { ...llm, output_schema: { type: 'object', properties: {}, required: [] } },
       route: { router: { ...llm }, specialists: [] },
@@ -475,6 +485,14 @@ export function flowProblem(a: Settings): string | null {
     const name = readable(step.id);
     if (step.op === 'tool_use_loop' && !looksThingsUp(step)) return `Tick at least one place where "${name}" can look things up.`;
     if (step.op === 'claude_code' && inFolder(step) !== 'none' && !step.working_directory) return `Pick the folder "${name}" works in.`;
+    if (isProgram(step.op) && filesOf(step) !== 'none' && !step.working_directory) return `Pick the folder "${name}" works in.`;
+    if ((isProgram(step.op) || byTypeSafe(step)) && step.api_key_env_var === '') return `Save the API key for "${name}".`;
+    if (step.op === 'claude_cloud_task') {
+      if (!CLOUD_TASK.test(step.task_id ?? '')) return `Say which Claude task "${name}" starts: its id begins with trig_.`;
+      if (!step.token_env_var) return `Save the token that starts the Claude task of "${name}".`;
+      if (step.result_repo && !/^[\w.-]+\/[\w.-]+$/.test(step.result_repo)) return `Write the repository of "${name}" as owner/name.`;
+      if (!!step.result_repo !== !!step.result_path) return step.result_repo ? `Say which file "${name}" waits for.` : `Say in which GitHub repository "${name}" finds its file.`;
+    }
     if (step.op === 'classify' && (step.labels ?? []).length < 2) return `List at least two categories for "${name}".`;
     if (step.op === 'extract' && !Object.keys(step.output_schema?.properties ?? {}).length) return `Name at least one detail for "${name}" to find.`;
     if (step.op === 'route') {
@@ -501,7 +519,7 @@ export function flowProblem(a: Settings): string | null {
     const way = branchFor(step, steps);
     const picker = way && steps.find((x) => x.id === way.from);
     if (picker && PICKED[picker.op] && !branchesOf(picker).includes(way.branch)) return `"${name}" waits for "${readable(way.branch)}", which "${readable(picker.id)}" doesn't have. Join it to another output.`;
-    const told = step.op === 'critique_loop' ? step.drafter?.system_prompt : ['llm_call', 'synthesize', 'map', 'tool_use_loop', 'claude_code', 'reduce', 'best_of_n'].includes(step.op) ? step.system_prompt || step.prompt_template : 'nothing to say';
+    const told = step.op === 'critique_loop' ? step.drafter?.system_prompt : ['llm_call', 'synthesize', 'map', 'tool_use_loop', 'claude_code', 'codex', 'vibe', 'reduce', 'best_of_n'].includes(step.op) ? step.system_prompt || step.prompt_template : 'nothing to say';
     if (!String(told ?? '').trim()) return `Say what "${name}" should do, in its instructions.`;
     if (step.op === 'synthesize' && !step.inputs && !(step.sources ?? []).length) return `Tick what "${name}" should combine.`;
   }

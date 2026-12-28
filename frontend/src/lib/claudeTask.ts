@@ -3,6 +3,7 @@ import type { ClaudeConnector, ClaudeTask } from '@/services/api';
 import type { AgentStarter } from './agentStarters';
 import { STEP_KINDS, toId } from './agentFlow';
 import { lookingOnly, WEB, withChosen, withFolder } from './claudeStep';
+import { isProgram, PROGRAMS, withSearch } from './programStep';
 import { buildCron, whenOf, type When } from './quickSchedule';
 
 export interface Need { id: string; label: string; how: string; ready: boolean }
@@ -21,8 +22,11 @@ const SERVICES: (Need & { found: RegExp })[] = [
 /** What the task uses, going by its own words: Claude attaches every connector to every task, so that list says little. */
 export const needsOf = (prompt: string): Need[] => SERVICES.filter((s) => s.found.test(prompt)).map(({ found: _, ...need }) => need);
 
-/** Who does the work: the person's own Claude, started by Dagster, or an agent of this project with its own keys. */
-export type Way = 'claude' | 'dagster';
+/** Who does the work: the person's own Claude on this computer, the task as it is in Claude's cloud, or an agent of this project with its own keys. */
+export type Way = 'claude' | 'cloud' | 'codex' | 'vibe' | 'dagster';
+
+/** Where a scheduled task comes from. */
+export type From = 'claude' | 'chatgpt' | 'vibe';
 
 const CONNECTED: Record<string, RegExp> = { calendar: /^google calendar$/i, drive: /^google drive$/i, gmail: /^gmail$/i, notion: /^notion$/i, slack: /^slack$/i };
 /** The person's connector for a need, when it's signed in. */
@@ -55,20 +59,20 @@ export const onceADay = (when: When) => /^\d+ \d+ /.test(buildCron(when));
  */
 const byDay = (timezone: string, today: string) => ({ partition_type: 'daily', partition_start: today, partition_timezone: timezone, partition_end_offset: 1 });
 
-export function agentFrom({ name, prompt, daily, when, timezone, scheduled, today, way = 'dagster', connectors, folder, account }: {
-  name: string; prompt: string; daily: boolean; when: When; timezone: string; scheduled: boolean; /** YYYY-MM-DD */ today: string; way?: Way; connectors?: ClaudeConnector[]; /** The folder it worked in. */ folder?: string | null; /** The folder of another Claude account than the computer's own. */ account?: string;
+export function agentFrom({ name, prompt, daily, when, timezone, scheduled, today, way = 'dagster', connectors, folder, account, cloudId }: {
+  name: string; prompt: string; daily: boolean; when: When; timezone: string; scheduled: boolean; /** YYYY-MM-DD */ today: string; way?: Way; connectors?: ClaudeConnector[]; /** The folder it worked in. */ folder?: string | null; /** The folder of another Claude account than the computer's own. */ account?: string; /** The task in Claude's cloud. */ cloudId?: string | null;
 }): AgentStarter {
   const split = daily ? byDay(timezone, today) : {};
   return {
     id: 'claude_task', title: name.trim(), name: toId(name) || 'claude_task',
-    description: way === 'claude' ? 'Your task from Claude, word for word. Dagster starts your Claude and keeps the answer. Look over what it may use, then try it.' : 'Your task from Claude, word for word. Give it the tools it needs, then try it.',
+    description: isProgram(way) ? `Your task from ${way === 'codex' ? 'ChatGPT' : 'Vibe'}, word for word. Dagster starts ${PROGRAMS[way].app} and keeps the answer. Look over what it may use, then try it.` : way === 'cloud' ? 'Your task stays in Claude’s cloud, and Dagster starts it. Save its start token, and say where it saves its result.' : way === 'claude' ? 'Your task from Claude, word for word. Dagster starts your Claude and keeps the answer. Look over what it may use, then try it.' : 'Your task, word for word. Give it the tools it needs, then try it.',
     schedule: scheduled ? { cron_expression: buildCron(when), execution_timezone: timezone, default_status: 'STOPPED', ...split } : undefined,
     settings: {
       // Only the date: "do the run for today" made a task about tomorrow look at today.
-      source: { kind: 'literal', text: !daily ? 'Do this run now.' : way === 'claude' ? 'Today is {partition_key}.' : 'Today is {partition_key}. Follow your instructions.' },
+      source: { kind: 'literal', text: !daily ? 'Do this run now.' : way !== 'dagster' ? 'Today is {partition_key}.' : 'Today is {partition_key}. Follow your instructions.' },
       ...split,
       outputs: { assets: ['answer'] },
-      steps: way === 'claude' ? [{ id: 'answer', op: 'claude_code', description: STEP_KINDS.claude_code.help, source: 'source', system_prompt: prompt, ...givenTo(prompt, connectors, folder), ...(account ? { claude_account_folder: account } : {}) }] : [{
+      steps: isProgram(way) ? [{ id: 'answer', op: way, description: STEP_KINDS[way].help, source: 'source', system_prompt: prompt, ...withSearch({ op: way, allowed_tools: [] }, needsOf(prompt).some((n) => n.id === 'web')) }] : way === 'cloud' ? [{ id: 'answer', op: 'claude_cloud_task', description: STEP_KINDS.claude_cloud_task.help, source: 'source', task_id: cloudId ?? '', token_env_var: '' }] : way === 'claude' ? [{ id: 'answer', op: 'claude_code', description: STEP_KINDS.claude_code.help, source: 'source', system_prompt: prompt, ...givenTo(prompt, connectors, folder), ...(account ? { claude_account_folder: account } : {}) }] : [{
         id: 'answer', op: 'tool_use_loop', description: STEP_KINDS.tool_use_loop.help, model: '', source: 'source', mcp_servers: [], system_prompt: prompt,
         // A task like this takes many lookups and may write a long document.
         max_iterations: 60, max_tokens: 16000, prompt_caching: true,

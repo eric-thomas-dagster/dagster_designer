@@ -34,7 +34,10 @@ export function AgentTryPanel({ attributes, trying, onPick, brief, onUse }: { /*
   const last = useRef<HTMLLIElement>(null);
   const shown = steps.filter((s) => result?.steps[s.id]);
   useEffect(() => { if (busy) last.current?.scrollIntoView({ block: 'nearest', behavior: 'smooth' }); }, [shown.length, busy]);
-  const why = missing ?? (wants && !text.trim() ? `Type ${wants.replace(/^An? /, (m) => m.toLowerCase()).replace(/^S/, 's')} first.` : null);
+  // Starting it is the real thing: Claude has no way to only look.
+  const starts = steps.some((s) => s.op === 'claude_cloud_task');
+  const [sure, setSure] = useState(false);
+  const why = missing ?? (wants && !text.trim() ? `Type ${wants.replace(/^An? /, (m) => m.toLowerCase()).replace(/^S/, 's')} first.` : starts && !sure ? 'Tick the box below first.' : null);
   return (
     <section aria-label="Try it" className="space-y-2">
       <div className="flex items-start gap-2">
@@ -47,9 +50,15 @@ export function AgentTryPanel({ attributes, trying, onPick, brief, onUse }: { /*
       <p role="status" className="text-xs text-gray-500">
         {busy ? (result?.state === 'running' ? 'Running it now.' : 'Getting ready…')
           : result?.state === 'done' ? `It worked${cost ? `, for $${cost.toFixed(cost < 0.01 ? 4 : 2)}` : ''}. Nothing was saved.`
-            : result?.state === 'stopped' ? 'Stopped.' : changing.length && trying.look ? 'It really asks the AI, but only looks: nothing is changed or saved.' : 'It really asks the AI and uses its tools, but saves nothing in the project and posts no answer.'}
+            : result?.state === 'stopped' ? 'Stopped.' : starts ? 'This starts the real task. Nothing is saved in the project.' : changing.length && trying.look ? 'It really asks the AI, but only looks: nothing is changed or saved.' : 'It really asks the AI and uses its tools, but saves nothing in the project and posts no answer.'}
       </p>
       {problem && !busy && <p role="alert" className="break-words rounded-md border border-red-200 bg-red-50 px-2.5 py-1.5 text-xs text-red-800">{problem}</p>}
+      {starts && (
+        <label className="flex items-start gap-2 text-xs text-gray-700">
+          <input type="checkbox" className="mt-0.5" checked={sure} disabled={busy} onChange={(e) => setSure(e.target.checked)} />
+          <span>Really start the task in Claude. It does everything it normally does, such as sending and saving, and counts toward your Claude plan. Stopping the try doesn’t stop it.</span>
+        </label>
+      )}
       {changing.length > 0 && (
         <label className="flex items-start gap-2 text-xs text-gray-700">
           <input type="checkbox" className="mt-0.5" checked={trying.look} disabled={busy} onChange={(e) => trying.setLook(e.target.checked)} />

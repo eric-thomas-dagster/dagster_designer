@@ -12,7 +12,8 @@ import { freeName, takenNames } from '@/lib/documentSources';
 import { friendlyError } from '@/lib/friendlyError';
 import { madeBy } from './AgentRun';
 import { BackButton } from './BackButton';
-import { claudeStepSince } from '@/lib/claudeStep';
+import { claudeStepSince, CLOUD_SINCE } from '@/lib/claudeStep';
+import { needsNewSteps, PROGRAM_SINCE } from '@/lib/programStep';
 import { AgentFlowEditor } from './AgentFlowEditor';
 import { useSaveSlackAgent, useSlackConnection } from './AgentSlack';
 import { firstModel } from './KnowledgeFields';
@@ -58,6 +59,14 @@ export function AgentStarterSetup({ starter, onBack, onDone, onCanvas = false }:
       const byClaude = stepsOf(settings).filter((s) => s.op === 'claude_code');
       if (byClaude.length) {
         const old = await libraryProblem(currentProject.id, claudeStepSince(byClaude.find((s) => s.claude_account_folder)?.claude_account_folder));
+        if (old) throw new Error(old.message);
+      }
+      if (stepsOf(settings).some((s) => s.op === 'claude_cloud_task')) {
+        const old = await libraryProblem(currentProject.id, CLOUD_SINCE);
+        if (old) throw new Error(old.message);
+      }
+      if (needsNewSteps(stepsOf(settings))) {
+        const old = await libraryProblem(currentProject.id, PROGRAM_SINCE);
         if (old) throw new Error(old.message);
       }
       const { slack_reply: _none, ...plain } = settings;
