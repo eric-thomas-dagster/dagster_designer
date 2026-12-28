@@ -1,6 +1,6 @@
 import { useEffect, useState } from 'react';
 import { Check, CheckCircle2, Copy } from 'lucide-react';
-import { mcpApi, type McpConnection } from '@/services/api';
+import { mcpApi, type AiApp, type McpConnection } from '@/services/api';
 import { notify } from './Notifications';
 
 const EXAMPLES = [
@@ -27,6 +27,37 @@ function CopyBlock({ text, label }: { text: string; label: string }) {
         {copied ? <Check className="h-4 w-4 text-green-600" /> : <Copy className="h-4 w-4" />}
       </button>
     </div>
+  );
+}
+
+/** One coding app: a button when it is on this computer, else the command for later. */
+function CodingApp({ app, onChange }: { app: AiApp; onChange: (apps: AiApp[]) => void }) {
+  const [busy, setBusy] = useState(false);
+  const change = async (connect: boolean) => {
+    setBusy(true);
+    try {
+      onChange(await mcpApi.changeApp(app.id, connect));
+      notify.success(connect ? `${app.name} can use Designer now. Start a new conversation in it to see it.` : `${app.name} no longer uses Designer.`);
+    } catch (e) {
+      notify.problem(e, { title: connect ? `Designer wasn’t added to ${app.name}` : `Designer wasn’t taken out of ${app.name}` });
+    } finally {
+      setBusy(false);
+    }
+  };
+  return (
+    <section className="rounded-lg border border-gray-200 p-4" aria-label={app.name}>
+      <div className="flex flex-wrap items-center gap-3">
+        <h3 className="font-semibold text-gray-900">{app.name}</h3>
+        {app.connected && <span className="flex items-center gap-1.5 text-green-700"><CheckCircle2 className="h-4 w-4 shrink-0" /> Connected</span>}
+        {app.found && (app.connected
+          ? <button type="button" onClick={() => change(false)} disabled={busy} className="ml-auto text-gray-600 underline hover:text-gray-900 disabled:opacity-50">{busy ? 'Disconnecting…' : 'Disconnect'}</button>
+          : <button type="button" onClick={() => change(true)} disabled={busy} className="ml-auto rounded-md bg-primary px-3 py-1.5 font-medium text-primary-foreground hover:opacity-90 disabled:opacity-50">
+              {busy ? 'Connecting…' : app.elsewhere ? 'Connect to this Designer' : 'Connect'}
+            </button>)}
+      </div>
+      {app.elsewhere && <p className="mt-1">It is connected to a Designer at another address.</p>}
+      {!app.found && <p className="mt-1">Not found on this computer. <a href={app.get} target="_blank" rel="noreferrer" className="text-primary underline">Get it</a>, then come back.</p>}
+    </section>
   );
 }
 
@@ -86,11 +117,7 @@ export function ConnectAiSettings() {
         )}
       </section>
 
-      <section className="rounded-lg border border-gray-200 p-4">
-        <h3 className="font-semibold text-gray-900">Claude Code</h3>
-        <p className="mt-1">Run this once in a terminal:</p>
-        <CopyBlock text={info.claude_code_command} label="Copy the command" />
-      </section>
+      {info.apps.map((app) => <CodingApp key={app.id} app={app} onChange={(apps) => setInfo({ ...info, apps })} />)}
 
       <section>
         <h3 className="font-semibold text-gray-900">Then try asking</h3>
@@ -103,6 +130,8 @@ export function ConnectAiSettings() {
         <summary className="cursor-pointer font-medium text-gray-900">Another AI app, and what it can do</summary>
         <p className="mt-2">Any app on this computer that supports MCP can connect to this address:</p>
         <CopyBlock text={info.address} label="Copy the address" />
+        <p className="mt-3">To connect in a terminal instead of with a button:</p>
+        {info.apps.map((a) => <CopyBlock key={a.id} text={a.command} label={`Copy the command for ${a.name}`} />)}
         <p className="mt-3">Apps that start a program instead take these settings:</p>
         <CopyBlock text={info.claude_desktop_config} label="Copy the settings" />
         <ul className="mt-3 space-y-1.5">

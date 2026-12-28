@@ -202,13 +202,15 @@ def _from_openai_response(data: dict[str, Any]) -> dict[str, Any]:
 
 
 def pick_provider() -> tuple[str, str]:
-    """(provider, default model): Claude when an Anthropic key is set, otherwise OpenAI."""
+    """(provider, default model): the person's own Claude sign-in when it's on, then Claude with a key, then OpenAI."""
+    from . import claude_code_llm
+
+    if claude_code_llm.preferred():
+        return "claude-code", "claude-code"
     if os.getenv("ANTHROPIC_API_KEY"):
         return "anthropic", os.getenv("DESIGNER_ASSISTANT_MODEL") or DEFAULT_MODEL
     if os.getenv("OPENAI_API_KEY"):
         return "openai", os.getenv("DESIGNER_ASSISTANT_MODEL") or genie_service.DEFAULT_MODEL
-    from . import claude_code_llm
-
     if claude_code_llm.available():
         return "claude-code", "claude-code"
     raise GenieError("Describe-to-fill needs an AI key. Add an Anthropic or OpenAI key (or turn on Claude Code) under AI settings, or pick a source from the list.")

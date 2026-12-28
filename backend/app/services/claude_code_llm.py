@@ -1,5 +1,5 @@
 """Claude Code as a plain model: one call in, text or a tool choice out. Used wherever Designer makes its own model call and the
-person has no API key but does have Claude Code installed and switched on in Settings.
+person switched Claude Code on in Settings. It then goes before any API key; a key answers when Claude Code can't (its plan's limit).
 
 Each call is `claude -p` with every tool disabled (it only thinks), so it takes a couple of seconds and needs nothing from the
 project. The tool-calling variant asks for a structured answer ({calls | reply}) and returns it in the Anthropic Messages shape,
@@ -30,6 +30,10 @@ NOT_AVAILABLE = (
 def available() -> bool:
     """Claude Code is installed and the person turned it on."""
     return claude_code_planner.enabled() and bool(claude_code_planner.find_claude_cli())
+
+
+def preferred() -> bool:
+    return claude_code_planner.preferred()
 
 
 def _render(content: Any) -> str:
@@ -73,7 +77,7 @@ async def _run(prompt: str, *, system: str, schema: dict[str, Any] | None, model
     if schema:
         cmd += ["--json-schema", json.dumps(schema)]
     proc = await asyncio.create_subprocess_exec(
-        *cmd, cwd=tempfile.gettempdir(), stdout=asyncio.subprocess.PIPE, stderr=asyncio.subprocess.PIPE, stdin=asyncio.subprocess.DEVNULL,
+        *cmd, env=claude_code_planner.sign_in_env(), cwd=tempfile.gettempdir(), stdout=asyncio.subprocess.PIPE, stderr=asyncio.subprocess.PIPE, stdin=asyncio.subprocess.DEVNULL,
     )
     try:
         stdout, stderr = await asyncio.wait_for(proc.communicate(), timeout=timeout)

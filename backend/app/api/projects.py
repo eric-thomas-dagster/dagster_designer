@@ -8623,17 +8623,19 @@ async def _call_llm(system_prompt: str, user_prompt: str, prior_turns: list[dict
     anthropic_key = _os.getenv("ANTHROPIC_API_KEY")
     openai_key = _os.getenv("OPENAI_API_KEY")
 
-    if not anthropic_key and not openai_key:
-        from ..services import claude_code_llm
-        from ..services.genie_service import GenieError
+    from ..services import claude_code_llm
+    from ..services.genie_service import GenieError
 
-        if claude_code_llm.available():
-            # No API key, but the person turned Claude Code on in Settings: it answers instead.
-            msgs = [t for t in (prior_turns or []) if t.get("role") in ("user", "assistant") and t.get("content")]
-            try:
-                return await claude_code_llm.complete(system_prompt, msgs + [{"role": "user", "content": user_prompt}])
-            except GenieError as e:
+    has_key = bool(anthropic_key or openai_key)
+    if await asyncio.to_thread(claude_code_llm.preferred) or (not has_key and claude_code_llm.available()):
+        msgs = [t for t in (prior_turns or []) if t.get("role") in ("user", "assistant") and t.get("content")]
+        try:
+            return await claude_code_llm.complete(system_prompt, msgs + [{"role": "user", "content": user_prompt}])
+        except GenieError as e:
+            if not has_key:
                 raise HTTPException(status_code=502, detail=str(e))
+            print(f"[ai] Claude Code could not answer, using the API key: {e}", flush=True)
+    if not has_key:
         raise HTTPException(
             status_code=400,
             detail=(
@@ -8803,12 +8805,18 @@ async def _run_mcp_tool_loop(
 
     anthropic_key = _os.getenv("ANTHROPIC_API_KEY")
     openai_key = _os.getenv("OPENAI_API_KEY")
-    if not anthropic_key and not openai_key:
-        from ..services import claude_code_llm
+    from ..services import claude_code_llm
 
-        if not claude_code_llm.available():
-            raise HTTPException(status_code=400, detail="No LLM API key configured. Add one in Settings, or turn on Claude Code there.")
-        return await _cc_mcp_tool_loop(system_prompt, user_prompt, prior_turns, mcp, tools, max_iterations)
+    has_key = bool(anthropic_key or openai_key)
+    if await asyncio.to_thread(claude_code_llm.preferred) or (not has_key and claude_code_llm.available()):
+        try:
+            return await _cc_mcp_tool_loop(system_prompt, user_prompt, prior_turns, mcp, tools, max_iterations)
+        except HTTPException as e:
+            if not has_key:
+                raise
+            print(f"[ai] Claude Code could not answer, using the API key: {e.detail}", flush=True)
+    if not has_key:
+        raise HTTPException(status_code=400, detail="No LLM API key configured. Add one in Settings, or turn on Claude Code there.")
 
     normalized: list[dict] = []
     for turn in (prior_turns or []):

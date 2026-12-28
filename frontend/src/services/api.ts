@@ -3700,6 +3700,8 @@ export const aiApi = {
     const response = await api.post<AiProvidersStatus>('/ai/claude-code', { enabled });
     return response.data;
   },
+  /** Opens Claude's sign-in page in this computer's browser. Ask `providers(true)` until it is signed in. */
+  signInToClaude: async (): Promise<AiProvidersStatus> => (await api.post('/ai/claude-code/sign-in')).data,
   // Local model servers already running on this machine (Ollama, LM Studio, ...).
   detectLocal: async (): Promise<{ servers: { name: string; base_url: string; models: string[] }[] }> => {
     const response = await api.get<{ servers: { name: string; base_url: string; models: string[] }[] }>('/ai/local/detect');
@@ -4413,9 +4415,12 @@ export const monitorSiteApi = {
 
 // ---- Connect your AI (backend/app/api/mcp_server.py) ----
 
+/** An AI coding app Designer can add itself to. `elsewhere`: added, but for a Designer at another address. */
+export interface AiApp { id: string; name: string; found: boolean; connected: boolean; elsewhere: boolean; command: string; get: string }
+
 export interface McpConnection {
   address: string;
-  claude_code_command: string;
+  apps: AiApp[];
   claude_desktop_config: string;
   claude_desktop_found: boolean;
   claude_desktop_connected: boolean;
@@ -4423,6 +4428,7 @@ export interface McpConnection {
 }
 
 export const mcpApi = {
+  changeApp: async (app: string, connect: boolean): Promise<AiApp[]> => (await api.put<{ apps: AiApp[] }>(`/mcp/apps/${app}`, { connect })).data.apps,
   connection: async (): Promise<McpConnection> => (await api.get<McpConnection>('/mcp/connection')).data,
   connectClaudeDesktop: async (): Promise<{ message: string }> => (await api.post<{ message: string }>('/mcp/connect-claude-desktop')).data,
 };
@@ -4530,6 +4536,15 @@ export interface DeployedAgent { name: string; code_location: string; assets: st
 export interface AgentLastRun { at: number; run_id: string; steps: AgentTry['steps']; input?: string | null }
 
 export interface GitHubPublish { repository: string; commit: string; code_location: string; deployment: string; organization: string; region?: string; keys: SentKeys }
+
+/** A scheduled task from Claude that can become an agent. `schedule`: cron, on the clock of `time_zone`. */
+export interface ClaudeTask { id: string; name: string; prompt: string; description: string; schedule: string | null; time_zone: string | null; connectors: string[]; from: 'claude_code' | 'this_computer' }
+export const claudeTasksApi = {
+  list: async (): Promise<ClaudeTask[]> => (await api.get('/claude-tasks')).data.tasks,
+  /** Asks the signed-in Claude Code for its account's scheduled tasks. */
+  read: async (): Promise<{ tasks: ClaudeTask[]; found: number }> => (await api.post('/claude-tasks/read', {}, { timeout: 100_000 })).data,
+  forget: async (id: string): Promise<ClaudeTask[]> => (await api.delete(`/claude-tasks/${encodeURIComponent(id)}`)).data.tasks,
+};
 
 export type { AgentHistory };
 export const agentsApi = {
