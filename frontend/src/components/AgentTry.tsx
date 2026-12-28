@@ -4,6 +4,8 @@ import { useEffect, useRef, useState, type Ref } from 'react';
 import { Check, Loader2, Minus, Play, Square, X } from 'lucide-react';
 import { flowProblem, readable, stepsOf } from '@/lib/agentFlow';
 import { outcomeOf, tryNeeds, type Trying } from '@/lib/agentTry';
+import { changesFrom, changingTools, costOf } from '@/lib/agentTries';
+import { ago } from '@/lib/catalog';
 import type { AgentTry } from '@/services/api';
 
 type State = AgentTry['steps'][string]['state'];
@@ -16,13 +18,19 @@ export function TryMark({ state }: { state: State }) {
 }
 
 /** Runs the agent as it is on screen, and shows what every step answers. */
-export function AgentTryPanel({ attributes, trying, onPick, brief }: { attributes: Record<string, any>; trying: Trying; /** A step's name was clicked. */ onPick?: (step: string) => void; /** The answers are shown somewhere else. */ brief?: boolean }) {
+export function AgentTryPanel({ attributes, trying, onPick, brief, onUse }: { /** Puts the steps of an earlier try back. */ onUse?: (steps: Record<string, any>[]) => void; attributes: Record<string, any>; trying: Trying; /** A step's name was clicked. */ onPick?: (step: string) => void; /** The answers are shown somewhere else. */ brief?: boolean }) {
   const [text, setText] = useState('');
   const steps = stepsOf(attributes);
   const { result, busy, problem } = trying;
   const wants = tryNeeds(attributes);
   const missing = flowProblem(attributes);
-  const cost = Object.values(result?.steps ?? {}).reduce((sum, s) => sum + (s.cost ?? 0), 0);
+  const cost = costOf(result?.steps ?? {});
+  const { recall } = trying;
+  const agent = attributes.asset_name_prefix;
+  useEffect(() => { recall({ asset_name_prefix: agent }); }, [agent]); // eslint-disable-line react-hooks/exhaustive-deps
+  const changing = changingTools(attributes);
+  // While it runs the newest one kept is the one before; when it's done, that is this one.
+  const before = (busy ? trying.earlier[0] : trying.earlier[1])?.answers;
   const last = useRef<HTMLLIElement>(null);
   const shown = steps.filter((s) => result?.steps[s.id]);
   useEffect(() => { if (busy) last.current?.scrollIntoView({ block: 'nearest', behavior: 'smooth' }); }, [shown.length, busy]);
@@ -39,16 +47,42 @@ export function AgentTryPanel({ attributes, trying, onPick, brief }: { attribute
       <p role="status" className="text-xs text-gray-500">
         {busy ? (result?.state === 'running' ? 'Running it now.' : 'Getting ready…')
           : result?.state === 'done' ? `It worked${cost ? `, for $${cost.toFixed(cost < 0.01 ? 4 : 2)}` : ''}. Nothing was saved.`
-            : result?.state === 'stopped' ? 'Stopped.' : 'It really asks the AI and uses its tools, but saves nothing in the project and posts no answer.'}
+            : result?.state === 'stopped' ? 'Stopped.' : changing.length && trying.look ? 'It really asks the AI, but only looks: nothing is changed or saved.' : 'It really asks the AI and uses its tools, but saves nothing in the project and posts no answer.'}
       </p>
       {problem && !busy && <p role="alert" className="break-words rounded-md border border-red-200 bg-red-50 px-2.5 py-1.5 text-xs text-red-800">{problem}</p>}
-      {!brief && <AgentAnswers ids={shown.map((s) => s.id)} answers={result?.steps ?? {}} onPick={onPick} last={last} />}
+      {changing.length > 0 && (
+        <label className="flex items-start gap-2 text-xs text-gray-700">
+          <input type="checkbox" className="mt-0.5" checked={trying.look} disabled={busy} onChange={(e) => trying.setLook(e.target.checked)} />
+          <span>Only look while trying{trying.look ? '. It tells you what it would have changed or written.' : ': off, so trying it can change files and write in the services it may use.'}</span>
+        </label>
+      )}
+      {!brief && <AgentAnswers before={before} onAgain={!busy && result && result.state !== 'stopped' && steps.length > 1 ? (id) => void trying.start(attributes, text, id) : undefined} ids={shown.map((s) => s.id)} answers={result?.steps ?? {}} onPick={onPick} last={last} />}
+      {!busy && onUse && trying.earlier.length > 0 && (
+        <details className="text-xs">
+          <summary className="cursor-pointer text-gray-600">Earlier tries ({trying.earlier.length})</summary>
+          <ul className="mt-1.5 divide-y divide-gray-200 rounded-md border border-gray-200 bg-white">
+            {trying.earlier.map((t) => {
+              const changes = changesFrom(t.steps, steps);
+              const spent = costOf(t.answers);
+              return (
+                <li key={t.at} className="flex items-start gap-3 px-2.5 py-2">
+                  <div className="min-w-0 flex-1">
+                    <p className="text-gray-900">{ago(new Date(t.at).getTime() / 1000)}{t.ok ? '' : ', didn’t work'}{spent ? `, $${spent.toFixed(spent < 0.01 ? 4 : 2)}` : ''}</p>
+                    <p className="text-gray-500">{changes.length ? `Different from now: ${changes.join('; ')}` : 'The same as now'}</p>
+                  </div>
+                  {changes.length > 0 && <button type="button" onClick={() => onUse(t.steps)} className="shrink-0 text-primary hover:underline">Use this version</button>}
+                </li>
+              );
+            })}
+          </ul>
+        </details>
+      )}
     </section>
   );
 }
 
 /** What each step came to, one under the other. */
-export function AgentAnswers({ ids, answers, onPick, last }: { ids: string[]; answers: AgentTry['steps']; onPick?: (step: string) => void; last?: Ref<HTMLLIElement> }) {
+export function AgentAnswers({ ids, answers, onPick, last, before, onAgain }: { /** What they answered the time before. */ before?: AgentTry['steps']; /** Try this step alone again. */ onAgain?: (step: string) => void; ids: string[]; answers: AgentTry['steps']; onPick?: (step: string) => void; last?: Ref<HTMLLIElement> }) {
   if (!ids.length) return null;
   return (
     <ol aria-label="What each step answered" className="space-y-1.5">
@@ -59,11 +93,18 @@ export function AgentAnswers({ ids, answers, onPick, last }: { ids: string[]; an
             <div className="flex items-center gap-1.5 text-xs">
               <TryMark state={r.state} />
               {onPick ? <button type="button" onClick={() => onPick(id)} className="font-medium text-gray-900 hover:underline">{readable(id)}</button> : <span className="font-medium text-gray-900">{readable(id)}</span>}
-              <span className="truncate text-gray-500">{outcomeOf(r)}</span>
+              <span className="min-w-0 flex-1 truncate text-gray-500">{outcomeOf(r)}</span>
+              {onAgain && r.state !== 'skipped' && <button type="button" onClick={() => onAgain(id)} title="Runs this step alone, with what the others answered" className="shrink-0 text-primary hover:underline">Try this step again</button>}
             </div>
             {r.note && <p className="mt-1 text-xs text-amber-800">{r.note}</p>}
             {r.error && <p className="mt-1 break-words text-xs text-red-700">{r.error}</p>}
             {r.text && <Answer text={r.text} cut={r.cut} />}
+            {before?.[id]?.text && r.text && before[id].text !== r.text && r.state === 'done' && (
+              <details className="mt-1 text-xs">
+                <summary className="cursor-pointer text-primary">Compare with the time before</summary>
+                <div className="mt-1 rounded border border-gray-200 bg-gray-50 px-2 py-1.5"><p className="text-gray-500">Before: {outcomeOf(before[id])}</p><Answer text={before[id].text!} cut={before[id].cut} /></div>
+              </details>
+            )}
           </li>
         );
       })}

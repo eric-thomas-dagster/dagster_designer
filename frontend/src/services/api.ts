@@ -4564,7 +4564,8 @@ export const agentsApi = {
   history: async (projectId: string, agents: Record<string, string[]>): Promise<{ agents: Record<string, AgentHistory>; ready: boolean }> => (await api.post(`/agents/${projectId}/history`, { agents }, { timeout: 90_000 })).data,
   lastRun: async (projectId: string, agent: string, assets: string[], inputTag?: string): Promise<{ last: AgentLastRun | null; ready: boolean }> =>
     (await api.get(`/agents/${projectId}/last-run?${new URLSearchParams([['agent', agent], ...(inputTag ? [['input_tag', inputTag]] : []), ...assets.map((a) => ['asset', a])])}`)).data,
-  tryStart: async (projectId: string, attributes: Record<string, any>, text: string): Promise<string> => (await api.post(`/agents/${projectId}/try`, { attributes, text })).data.id,
+  /** `again`: only that step, with what the others answered in the try `after`. */
+  tryStart: async (projectId: string, attributes: Record<string, any>, text: string, again?: { only: string; after: string }): Promise<string> => (await api.post(`/agents/${projectId}/try`, { attributes, text, ...again })).data.id,
   tryStatus: async (id: string): Promise<AgentTry> => (await api.get(`/agents/try/${id}`)).data,
   tryStop: async (id: string): Promise<void> => { await api.delete(`/agents/try/${id}`); },
   componentForm: async (componentId: string): Promise<{ fields?: ComponentSetting[]; problem?: string }> => (await api.get(`/agents/component-form/${componentId}`)).data,

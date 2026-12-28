@@ -144,7 +144,7 @@ export function AgentFlowEditor({ attributes: given, onChange: changed, startOnC
       {steps.length > 0 && !canvas && (
         <section>
           <h4 className={`${HEADING} mb-1.5`}>See what it does</h4>
-          <AgentTryPanel attributes={attributes} trying={trying} onPick={(id) => setOpen(steps.findIndex((s) => s.id === id))} />
+          <AgentTryPanel attributes={attributes} trying={trying} onUse={(s) => onChange({ ...attributes, steps: s })} onPick={(id) => setOpen(steps.findIndex((s) => s.id === id))} />
         </section>
       )}
     </div>

@@ -31,7 +31,7 @@ export function withFolder(s: Settings, may: InFolder): Settings {
 }
 
 /** Tools that only look, going by their names. */
-const looks = (tool: string) => /^(list|get|search|read|find|query|fetch|resolve|download|suggest)([_-]|$)/i.test(tool);
+export const looks = (tool: string) => /^(list|get|search|read|find|query|fetch|resolve|download|suggest)([_-]|$)/i.test(tool);
 export const lookingOnly = (c: ClaudeConnector) => c.tools.filter(looks);
 
 /** Which of a connector's tools it may use. */

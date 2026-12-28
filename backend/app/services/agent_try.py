@@ -42,12 +42,24 @@ def source_for(settings: dict[str, Any], text: str, rows: Any) -> dict[str, Any]
     raise ValueError("Type something for it to work on.")
 
 
-def start(project_id: str, python: Path, folder: Path, request: dict[str, Any]) -> str:
-    """One at a time for each project: a new one takes the place of the last."""
+def start(project_id: str, python: Path, folder: Path, request: dict[str, Any], only: str | None = None, after: str | None = None) -> str:
+    """One at a time for each project: a new one takes the place of the last. `only`: that step alone, with the answers of the try `after`."""
+    steps, kept = {}, {}
+    if only:
+        last = _tries.get(after or "")
+        if last is None or last["project"] != project_id:
+            raise ValueError("The answers of the last try aren't there any more. Try the whole agent once.")
+        ids = [s.get("id") for s in request["attributes"].get("steps") or [] if isinstance(s, dict)]
+        before = ids[:ids.index(only)] if only in ids else ids
+        if only not in ids or any(i not in last["kept"] for i in before):
+            raise ValueError("The steps before this one have no answers yet. Try the whole agent once.")
+        kept = {k: v for k, v in last["kept"].items() if k in ids and k != only}
+        steps = {k: v for k, v in last["steps"].items() if k in kept}
+        request = {**request, "only": only, "kept": kept}
     for other in [t for t in _tries.values() if t["project"] == project_id]:
         stop(other["id"])
         _tries.pop(other["id"], None)
-    job = {"id": uuid.uuid4().hex, "project": project_id, "state": "preparing", "steps": {}, "error": None, "process": None, "began": time.time()}
+    job = {"id": uuid.uuid4().hex, "project": project_id, "state": "preparing", "steps": steps, "kept": dict(kept), "error": None, "process": None, "began": time.time()}
     _tries[job["id"]] = job
     threading.Thread(target=_run, args=(job, python, folder, request), daemon=True).start()
     return job["id"]
@@ -97,7 +109,9 @@ def take(job: dict[str, Any], event: dict[str, Any]) -> None:
     if event.get("finished"):
         job.update(state="done" if event["ok"] else "failed", error=event.get("error"))
     else:
-        job["steps"][event["step"]] = {k: v for k, v in event.items() if k != "step"}
+        if "kept" in event:  # everything the step came to, for trying another one again: too much for the screen
+            job["kept"][event["step"]] = event["kept"]
+        job["steps"][event["step"]] = {k: v for k, v in event.items() if k not in ("step", "kept")}
 
 
 def _kill(process: Any) -> None:
