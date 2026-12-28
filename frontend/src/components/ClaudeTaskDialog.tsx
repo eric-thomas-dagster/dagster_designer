@@ -10,6 +10,7 @@ import { useProjectStore } from '@/hooks/useProject';
 import { describeWhen, isValidCron, whenOf, type When } from '@/lib/quickSchedule';
 import { aiApi, claudeTasksApi, type ClaudeTask } from '@/services/api';
 import { BackButton } from './BackButton';
+import { accountIn, ClaudeAccountPicker, useClaudeAccounts } from './ClaudeAccountPicker';
 import { ClaudeSignInButton } from './ClaudeSignInButton';
 import { notify } from './Notifications';
 import { openSettings } from './SettingsDialog';
@@ -47,7 +48,12 @@ export function ClaudeTaskDialog({ onClose, onReady }: { onClose: () => void; on
   const [known, setKnown] = useState(false);
   const [folder, setFolder] = useState<string | null>(null);
 
+  const [accountFolder, setAccountFolder] = useState<string | undefined>();
+  const { data: accounts } = useClaudeAccounts();
+  const account = accountIn(accounts, accountFolder);
+
   const look = (task: ClaudeTask | null) => {
+    if (task) setAccountFolder(task.account ? accounts?.find((a) => a.id === task.account)?.folder : undefined);
     const ran = whenItRan(task);
     setName(task?.name ?? '');
     setPrompt(task?.prompt ?? '');
@@ -63,17 +69,17 @@ export function ClaudeTaskDialog({ onClose, onReady }: { onClose: () => void; on
   const read = async () => {
     setReading(true); setSaid(null);
     try {
-      const { tasks: now, found } = await claudeTasksApi.read();
+      const { tasks: now, found } = await claudeTasksApi.read(account?.id);
       refresh.setQueryData(['claude-tasks'], now);
-      setSaid(found ? `Found ${found} in this account. Is one missing? It may be in another Claude account: paste it below.` : 'This account has no scheduled tasks. If yours is in another account, paste it below.');
+      setSaid(found ? `Found ${found} in this account. Is one missing? It may be in another Claude account: pick or add that one above.` : 'This account has no scheduled tasks. If yours is in another account, pick or add that one above.');
     } catch (e) { notify.problem(e, { title: 'Your tasks couldn’t be read' }); } finally { setReading(false); }
   };
   const projectId = useProjectStore((s) => s.currentProject?.id ?? '');
   const { data: old } = useQuery({ queryKey: ['library-problem', projectId, CLAUDE_STEP_SINCE], queryFn: () => libraryProblem(projectId, CLAUDE_STEP_SINCE), enabled: !!projectId, staleTime: 60_000 });
-  const signedIn = ai?.claude_code_signed_in === true;
+  const signedIn = accountFolder ? account?.signed_in === true : ai?.claude_code_signed_in === true;
   // Asked for as soon as the window opens: it takes a few seconds.
-  const { data: connectors, isLoading: asking } = useQuery({ queryKey: ['claude-connectors'], queryFn: claudeTasksApi.connectors, enabled: signedIn, staleTime: 10 * 60_000, retry: false });
-  const cannot = ai?.claude_code_installed === false ? 'Claude Code isn’t on this computer.' : ai && !signedIn ? 'Sign in to Claude Code first, under Settings.' : old?.message ?? null;
+  const { data: connectors, isLoading: asking } = useQuery({ queryKey: ['claude-connectors', account?.id ?? ''], queryFn: () => claudeTasksApi.connectors(account?.id), enabled: signedIn, staleTime: 10 * 60_000, retry: false });
+  const cannot = ai?.claude_code_installed === false ? 'Claude Code isn’t on this computer.' : ai && !signedIn ? (accountFolder ? 'Sign in to that Claude account first.' : 'Sign in to Claude Code first, under Settings.') : old?.message ?? null;
   const [picked, setWay] = useState<Way | null>(null);
   const way: Way = cannot ? 'dagster' : picked ?? 'claude';
   const needs = needsOf(prompt).map((n) => {
@@ -124,19 +130,20 @@ export function ClaudeTaskDialog({ onClose, onReady }: { onClose: () => void; on
                 {error && <p role="alert" className="text-red-700">The list couldn’t be read. You can still paste a task.</p>}
                 <section aria-label="From your Claude account">
                   <h3 className="font-semibold text-gray-900">{tasks?.length ? 'Look again' : 'Read them from your Claude account'}</h3>
+                  {ai?.claude_code_installed !== false && <div className="mt-2 max-w-md"><ClaudeAccountPicker folder={accountFolder} onChange={(f) => { setAccountFolder(f); setSaid(null); }} /></div>}
                   {ai?.claude_code_installed === false ? (
                     <p className="mt-1">Designer reads them through Claude Code, which isn’t on this computer. <button type="button" onClick={() => openSettings('ai')} className="text-primary hover:underline">How to install it</button></p>
-                  ) : ai?.claude_code_signed_in === false ? (
+                  ) : ai?.claude_code_signed_in === false && !accountFolder ? (
                     <div className="mt-1 space-y-2"><p>Sign in once with your Claude account. Designer only looks: nothing in Claude changes.</p><ClaudeSignInButton onSignedIn={() => { void refresh.invalidateQueries({ queryKey: ['ai-providers'] }); void read(); }} /></div>
                   ) : (
                     <>
                       <p className="mt-1">Designer only looks: nothing in Claude changes.</p>
-                      <button type="button" disabled={reading} onClick={() => void read()} className="mt-2 inline-flex items-center gap-1.5 rounded-md bg-primary px-3 py-1.5 text-primary-foreground hover:bg-accent disabled:opacity-60">
+                      <button type="button" disabled={reading || !signedIn} onClick={() => void read()} className="mt-2 inline-flex items-center gap-1.5 rounded-md bg-primary px-3 py-1.5 text-primary-foreground hover:bg-accent disabled:opacity-60">
                         {reading && <Loader2 className="h-4 w-4 animate-spin" />} {reading ? 'Asking Claude…' : 'Read my Claude tasks'}
                       </button>
                     </>
                   )}
-                  <p role="status" className="mt-1.5 text-xs text-gray-500">{said ?? 'Only the tasks of the account Claude Code is signed in to on this computer.'}</p>
+                  <p role="status" className="mt-1.5 text-xs text-gray-500">{said ?? 'Only the tasks of the account picked above.'}</p>
                 </section>
                 <section aria-label="Paste one">
                   <h3 className="font-semibold text-gray-900">Or paste one</h3>
@@ -165,6 +172,7 @@ export function ClaudeTaskDialog({ onClose, onReady }: { onClose: () => void; on
                     ))}
                   </div>
                 </fieldset>
+                {ai?.claude_code_installed && !old && <ClaudeAccountPicker label="Your Claude account" folder={accountFolder} onChange={setAccountFolder} />}
                 {needs.length > 0 && (
                   <section aria-label="What it uses">
                     <h3 className="mb-1.5 font-medium text-gray-900">What it seems to use</h3>
@@ -203,7 +211,7 @@ export function ClaudeTaskDialog({ onClose, onReady }: { onClose: () => void; on
           {open && (
             <div className="flex items-center justify-end gap-3 border-t border-gray-200 px-6 py-4">
               <span role="status" className="mr-auto text-xs text-gray-500">{missing ?? 'Next: look over what it may use and try it. Nothing is added yet.'}</span>
-              <button type="button" disabled={!!missing || cronWrong || (way === 'claude' && asking)} onClick={() => onReady(agentFrom({ name, prompt, daily, when, timezone, scheduled, way, connectors, folder, today: new Date().toLocaleDateString('en-CA', { timeZone: timezone }) }))}
+              <button type="button" disabled={!!missing || cronWrong || (way === 'claude' && asking)} onClick={() => onReady(agentFrom({ name, prompt, daily, when, timezone, scheduled, way, connectors, folder, account: accountFolder, today: new Date().toLocaleDateString('en-CA', { timeZone: timezone }) }))}
                 className="inline-flex items-center gap-1.5 rounded-md bg-primary px-4 py-2 text-sm text-primary-foreground hover:bg-accent disabled:cursor-not-allowed disabled:opacity-50">
                 Continue
               </button>

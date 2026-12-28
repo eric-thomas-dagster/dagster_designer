@@ -17,7 +17,8 @@ from zoneinfo import ZoneInfo
 import yaml
 
 from ..core.config import settings
-from .dagster_ai_service import find_claude_cli, sign_in_env
+from .claude_accounts import environment
+from .dagster_ai_service import find_claude_cli
 from .local_time import time_zone
 
 LONGEST_PROMPT = 200_000
@@ -64,7 +65,7 @@ def local_schedule(cron: str | None, zone: str | None) -> tuple[str | None, str 
     return f"{local.minute} {local.hour} {day} {month} {weekday}", here
 
 
-def receive(tasks: list[dict[str, Any]]) -> list[dict[str, Any]]:
+def receive(tasks: list[dict[str, Any]], account: str | None = None) -> list[dict[str, Any]]:
     """Put tasks on the list, in place of an earlier copy with the same name. Raises ValueError in words for the AI."""
     new = []
     for t in tasks:
@@ -77,7 +78,7 @@ def receive(tasks: list[dict[str, Any]]) -> list[dict[str, Any]]:
         if given and len(given.split()) != 5:
             raise ValueError(f"The schedule of '{name}' has to be a cron expression with five fields, like 0 11 * * *, or left out.")
         cron, zone = local_schedule(given, t.get("time_zone"))
-        new.append({"id": _id(name), "name": name[:120], "prompt": prompt, "description": str(t.get("description") or "")[:300],
+        new.append({"id": _id(f"{account}/{name}" if account else name), "account": account, "name": name[:120], "prompt": prompt, "description": str(t.get("description") or "")[:300],
                     "schedule": cron, "time_zone": zone, "connectors": [str(c)[:80] for c in t.get("connectors") or []][:50], "from": "claude_code"})
     ids = {t["id"] for t in new}
     _keep([t for t in _waiting() if t["id"] not in ids] + new)
@@ -93,11 +94,12 @@ print(json.dumps({"hookSpecificOutput": {"hookEventName": "PreToolUse", "permiss
 READ_SECONDS = 90
 
 
-async def read_from_claude() -> list[dict[str, Any]]:
+async def read_from_claude(account: str | None = None) -> list[dict[str, Any]]:
     """The cloud tasks of the account Claude Code is signed in to, put on the list. Raises ValueError in words for the person."""
     path = find_claude_cli()
     if not path:
         raise ValueError("Claude Code isn't installed on this computer.")
+    env = await asyncio.to_thread(environment, account)
     guard = settings.data_dir / "claude_only_list.py"
     guard.write_text(_ONLY_LIST, encoding="utf-8")
     command = f'"{Path(sys.executable).as_posix()}" "{guard.resolve().as_posix()}"'
@@ -105,7 +107,7 @@ async def read_from_claude() -> list[dict[str, Any]]:
     proc = await asyncio.create_subprocess_exec(
         path, "-p", "Call the RemoteTrigger tool once with action list. Then answer only: done.", "--model", "haiku", "--tools", "RemoteTrigger", "--settings", rules,
         "--strict-mcp-config", "--no-session-persistence", "--max-turns", "2", "--output-format", "stream-json", "--verbose",
-        cwd=tempfile.gettempdir(), env=await asyncio.to_thread(sign_in_env), stdin=asyncio.subprocess.DEVNULL, stdout=asyncio.subprocess.PIPE,
+        cwd=tempfile.gettempdir(), env=env, stdin=asyncio.subprocess.DEVNULL, stdout=asyncio.subprocess.PIPE,
         stderr=asyncio.subprocess.DEVNULL, limit=64 * 1024 * 1024,
     )
     try:
@@ -114,7 +116,7 @@ async def read_from_claude() -> list[dict[str, Any]]:
                 found = _listed_in(line)
                 if found is not None:
                     # Stopped here: what the tasks say is never read by the model.
-                    return await asyncio.to_thread(receive, found)
+                    return await asyncio.to_thread(receive, found, account)
     except TimeoutError:
         raise ValueError("Claude took too long to answer. Try again.")
     finally:
@@ -130,21 +132,21 @@ async def read_from_claude() -> list[dict[str, Any]]:
 CONNECTORS_SECONDS = 45
 
 
-async def connectors() -> list[dict[str, Any]]:
+async def connectors(account: str | None = None) -> list[dict[str, Any]]:
     """What is connected to the signed-in Claude account. Now and then one isn't ready in time, so then it is asked once more."""
-    found = await _connected()
+    found = await _connected(account)
     if any(c["state"] == "late" for c in found):
-        again = {c["id"]: c for c in await _connected()}
+        again = {c["id"]: c for c in await _connected(account)}
         found = [again.get(c["id"], c) if c["state"] == "late" else c for c in found]
     return found
 
 
-async def _connected() -> list[dict[str, Any]]:
+async def _connected(account: str | None = None) -> list[dict[str, Any]]:
     """Claude Code says it when it starts; it is stopped before it does anything."""
     path = find_claude_cli()
     if not path:
         raise ValueError("Claude Code isn't installed on this computer.")
-    env = {**await asyncio.to_thread(sign_in_env), "MCP_CONNECTION_NONBLOCKING": "0"}
+    env = {**await asyncio.to_thread(environment, account), "MCP_CONNECTION_NONBLOCKING": "0"}
     proc = await asyncio.create_subprocess_exec(
         path, "-p", "Answer only: ok", "--model", "haiku", "--tools", "ToolSearch", "--setting-sources", "", "--no-session-persistence", "--max-turns", "1",
         "--output-format", "stream-json", "--verbose", cwd=tempfile.gettempdir(), env=env, stdin=asyncio.subprocess.DEVNULL,

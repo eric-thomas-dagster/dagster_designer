@@ -55,8 +55,8 @@ export const onceADay = (when: When) => /^\d+ \d+ /.test(buildCron(when));
  */
 const byDay = (timezone: string, today: string) => ({ partition_type: 'daily', partition_start: today, partition_timezone: timezone, partition_end_offset: 1 });
 
-export function agentFrom({ name, prompt, daily, when, timezone, scheduled, today, way = 'dagster', connectors, folder }: {
-  name: string; prompt: string; daily: boolean; when: When; timezone: string; scheduled: boolean; /** YYYY-MM-DD */ today: string; way?: Way; connectors?: ClaudeConnector[]; /** The folder it worked in. */ folder?: string | null;
+export function agentFrom({ name, prompt, daily, when, timezone, scheduled, today, way = 'dagster', connectors, folder, account }: {
+  name: string; prompt: string; daily: boolean; when: When; timezone: string; scheduled: boolean; /** YYYY-MM-DD */ today: string; way?: Way; connectors?: ClaudeConnector[]; /** The folder it worked in. */ folder?: string | null; /** The folder of another Claude account than the computer's own. */ account?: string;
 }): AgentStarter {
   const split = daily ? byDay(timezone, today) : {};
   return {
@@ -67,7 +67,7 @@ export function agentFrom({ name, prompt, daily, when, timezone, scheduled, toda
       source: { kind: 'literal', text: daily ? 'Today is {partition_key}. Do the run for today.' : 'Do this run now.' },
       ...split,
       outputs: { assets: ['answer'] },
-      steps: way === 'claude' ? [{ id: 'answer', op: 'claude_code', description: STEP_KINDS.claude_code.help, source: 'source', system_prompt: prompt, ...givenTo(prompt, connectors, folder) }] : [{
+      steps: way === 'claude' ? [{ id: 'answer', op: 'claude_code', description: STEP_KINDS.claude_code.help, source: 'source', system_prompt: prompt, ...givenTo(prompt, connectors, folder), ...(account ? { claude_account_folder: account } : {}) }] : [{
         id: 'answer', op: 'tool_use_loop', description: STEP_KINDS.tool_use_loop.help, model: '', source: 'source', mcp_servers: [], system_prompt: prompt,
         // A task like this takes many lookups and may write a long document.
         max_iterations: 60, max_tokens: 16000, prompt_caching: true,
