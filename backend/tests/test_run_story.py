@@ -33,7 +33,7 @@ def test_the_reason_comes_first_and_a_check_that_did_not_pass_is_not_called_a_fa
 
 
 @pytest.fixture
-def one_run(monkeypatch):
+def one_run(monkeypatch, tmp_path):
     asked = []
 
     async def detail(*a): return _detail(tags={"dagster/schedule_name": "daily"})
@@ -47,6 +47,7 @@ def one_run(monkeypatch):
         monkeypatch.setattr(runs, name, fake)
     monkeypatch.setattr(projects, "_call_llm_with_mcp", answer)
     monkeypatch.setattr(runs.project_service, "get_project", lambda pid: SimpleNamespace(is_dagster_plus=False, components=[]))
+    monkeypatch.setattr(runs.project_service, "_get_project_dir", lambda p: tmp_path)
     monkeypatch.setattr(runs, "_explained", {})
     return asked
 

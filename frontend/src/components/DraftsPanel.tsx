@@ -404,7 +404,7 @@ export function DraftsPanel({ open, onOpenChange, projectId, refreshKey, onDraft
                 {drafts.map((d) => {
                   const expanded = expandedId === d.id;
                   // Dagster+ can only preview a location's own editable components. A library one is tried on its pull request.
-                  const fromLibrary = d.component_type.startsWith('dagster_community_components.');
+                  const fromLibrary = !!d.edit || d.component_type.startsWith('dagster_community_components.');
                   const kind = plainName(d.component_type);
                   const title = d.title || /^\s*(?:asset_name|asset_key|name):\s*["']?([^"'\n]+)/m.exec(d.attributes)?.[1].trim() || kind;
                   const locLabel = d.location_name === SANDBOX_LOCATION_NAME ? 'Sandbox' : d.location_name;
@@ -414,7 +414,7 @@ export function DraftsPanel({ open, onOpenChange, projectId, refreshKey, onDraft
                         <div className="min-w-0">
                           <div className="text-sm font-medium text-gray-900 truncate">{title}</div>
                           <div className="mt-0.5 flex flex-wrap items-center gap-x-2 text-xs text-gray-600">
-                            <span title={d.component_type}>{d.pieces?.length ? (d.pieces.length > 1 ? 'Pipeline and what starts it' : 'Pipeline') : title === kind ? 'New' : kind}, in {locLabel}</span>
+                            <span title={d.component_type}>{d.edit ? (d.component_type === 'RunFix' ? 'Fix for a failed run' : 'Change to an agent') : d.pieces?.length ? (d.pieces.length > 1 ? 'Pipeline and what starts it' : 'Pipeline') : title === kind ? 'New' : kind}, in {locLabel}</span>
                             {d.status === 'promoted' && d.promoted_pr_url && (() => {
                               const st = prStatuses[d.id]?.state;
                               const label = st === 'merged' ? 'Merged'
@@ -606,7 +606,7 @@ export function DraftsPanel({ open, onOpenChange, projectId, refreshKey, onDraft
                             onClick={() => setExpandedId(expanded ? null : d.id)}
                             className="text-[11px] px-2 py-1 rounded hover:bg-gray-200 text-gray-600"
                           >
-                            {expanded ? 'Hide settings' : 'See settings'}
+                            {d.edit ? (expanded ? 'Hide the change' : 'See the change') : expanded ? 'Hide settings' : 'See settings'}
                           </button>
                           <button
                             onClick={() => handleDelete(d.id)}

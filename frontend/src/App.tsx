@@ -605,6 +605,11 @@ function App() {
   const [addComponentOpen, setAddComponentOpen] = useState(false);
   const [addComponentProducesFilter, setAddComponentProducesFilter] = useState<any[] | undefined>(undefined);
   const [draftsPanelOpen, setDraftsPanelOpen] = useState(false);
+  useEffect(() => {
+    const show = () => { refreshDrafts(); setDraftsPanelOpen(true); };
+    window.addEventListener('designer:open-drafts', show);
+    return () => window.removeEventListener('designer:open-drafts', show);
+  });
   // Header-level "Deploy"/"Push to GitHub" — reported as hidden when
   // buried in ProjectManager's "..." Actions menu (local projects) and
   // inside the Sandbox pill's popover (Dagster+ serverless publish).

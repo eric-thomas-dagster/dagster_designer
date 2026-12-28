@@ -49,20 +49,42 @@ export function stepsIn(runs: AgentRun[]): StepTotals[] {
 }
 
 const LOTS = 20_000;
-/** Where money could be saved, dearest first. `reads`: what each step reads; `source` is what goes in. */
-export function waysToSpendLess(runs: AgentRun[], reads: (step: string) => string[]): string[] {
+/** One step made to read an earlier step, or to ask another model. */
+export interface AgentChange { step: string; reads?: string; model?: string }
+/** `change`: when Designer can make it. `does` and `why` then say it as something to do. */
+export interface Way { text: string; change?: AgentChange; does?: string; why?: string }
+/** A smaller model of the same company, so the same key works. */
+export function smaller(model: string): string | null {
+  const [, before, name] = /^(.*\/)?([^/]+)$/.exec(model) ?? [];
+  const to = /^claude-(sonnet|opus|fable)/.test(name ?? '') ? 'claude-haiku-5-5' : /^gpt-5(\.\d+)?$/.test(name ?? '') ? 'gpt-5.4-mini' : null;
+  return to && (before ?? '') + to;
+}
+/** Where money could be saved, dearest first. `reads`: what each step reads. `order`: its steps, first to last, or none when that isn't known. */
+export function waysToSpendLess(runs: AgentRun[], reads: (step: string) => string[], order: string[]): Way[] {
   const steps = stepsIn(runs).filter((s) => (s.tokens ?? 0) >= LOTS && s.usualCost !== null);
-  const out: string[] = [];
-  // Two that read the same long thing: the second can nearly always work from what the first one made of it.
-  const pair = steps.flatMap((a, i) => steps.slice(i + 1).map((b) => [a, b] as const)).find(([a, b]) => {
+  const out: Way[] = [];
+  // Two that read the same long thing: the later one can nearly always work from what the first one made of it.
+  const found = steps.flatMap((a, i) => steps.slice(i + 1).map((b) => [a, b] as const)).find(([a, b]) => {
     const [x, y] = [reads(a.id), reads(b.id)];
     return x.length > 0 && x.length === y.length && x.every((r) => y.includes(r)) && Math.min(a.tokens!, b.tokens!) / Math.max(a.tokens!, b.tokens!) > 0.75;
   });
-  if (pair) out.push(`${readable(pair[0].id)} and ${readable(pair[1].id)} both read the same thing, about ${inThousands(pair[1].tokens!)} tokens each time. If ${readable(pair[1].id)} read ${readable(pair[0].id)}’s answer instead, a run would cost about ${money(pair[1].usualCost!)} less.`);
+  if (found) {
+    const [first, later] = [...found].sort((a, b) => order.indexOf(a.id) - order.indexOf(b.id));
+    const known = order.includes(first.id) && order.includes(later.id);
+    const saved = known ? later.usualCost! : Math.min(first.usualCost!, later.usualCost!);
+    const [one, two, less] = [readable(first.id), readable(later.id), money(saved)];
+    out.push({
+      text: `${one} and ${two} both read the same thing, about ${inThousands(later.tokens!)} tokens each time. ${known ? `If ${two} read ${one}’s answer instead` : 'If the second read what the first one wrote instead'}, a run would cost about ${less} less.`,
+      change: { step: later.id, reads: first.id }, does: known ? `${two} reads ${one}’s answer` : `The second of ${one} and ${two} reads what the first one wrote`, why: `About ${less} less a run. It then only knows what the first one wrote down, so compare the answers.`,
+    });
+  }
   const most = steps[0];
-  if (most) out.push(`${readable(most.id)} uses about ${inThousands(most.tokens!)} tokens a run. Its cost goes down with that number: give it only what is new, or only the parts it needs.`);
-  const t = totalsOf(runs);
-  if (most?.models.length === 1 && (t.usualCost ?? 0) >= 0.05) out.push(`Try a smaller model than ${most.models[0].split('/').pop()} for ${readable(most.id)}, and compare the answers.`);
+  if (most) out.push({ text: `${readable(most.id)} uses about ${inThousands(most.tokens!)} tokens a run. Its cost goes down with that number: give it only what is new, or only the parts it needs.` });
+  if (most?.models.length === 1 && (totalsOf(runs).usualCost ?? 0) >= 0.05) {
+    const now = most.models[0], name = (m: string) => m.split('/').pop(), to = smaller(now);
+    if (to) out.push({ text: `Try ${name(to)} instead of ${name(now)} for ${readable(most.id)}, and compare the answers.`, change: { step: most.id, model: to }, does: `${readable(most.id)} uses ${name(to)}`, why: `A smaller, cheaper model than ${name(now)}. It may miss more, so compare the answers.` });
+    else if (!/haiku|mini|small|nano|flash|lite/i.test(now)) out.push({ text: `Try a smaller model than ${name(now)} for ${readable(most.id)}, and compare the answers.` });
+  }
   return out;
 }
 

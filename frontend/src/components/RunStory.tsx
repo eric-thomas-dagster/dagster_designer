@@ -1,14 +1,15 @@
 import { useEffect, useRef, useState } from 'react';
-import { Loader2, Radio, Send, Sparkles, X } from 'lucide-react';
+import { Code2, Loader2, Radio, Send, Sparkles, X } from 'lucide-react';
 import { friendlyError } from '@/lib/friendlyError';
 import { runsApi } from '@/services/api';
 import { openSettings } from './SettingsDialog';
 import { SimpleMarkdown } from './SimpleMarkdown';
+import { RunFix } from './RunFix';
 
-interface Turn { role: 'user' | 'assistant'; content: string; looked?: string[] }
+interface Turn { role: 'user' | 'assistant'; content: string; looked?: string[]; read?: Array<{ file: string; line: number | null; url: string | null }>; note?: string | null }
 
 /** What happened in a run, told in plain words from its log, and room to ask more about it. */
-export function RunStory({ projectId, runId, onClose }: { projectId: string; runId: string; onClose: () => void }) {
+export function RunStory({ projectId, runId, onClose, failed = false, live = false, name = 'this run' }: { projectId: string; runId: string; onClose: () => void; failed?: boolean; live?: boolean; name?: string }) {
   const [turns, setTurns] = useState<Turn[]>([]);
   const [busy, setBusy] = useState(false);
   const [problem, setProblem] = useState<{ text: string; needsAi: boolean; again?: string } | null>(null);
@@ -23,7 +24,7 @@ export function RunStory({ projectId, runId, onClose }: { projectId: string; run
     if (q) setTurns([...before, { role: 'user', content: q }]);
     try {
       const r = await runsApi.explain(projectId, runId, q, before.map(({ role, content }) => ({ role, content })));
-      if (here.current) setTurns((now) => [...now, { role: 'assistant', content: r.answer, looked: r.tools_used }]);
+      if (here.current) setTurns((now) => [...now, { role: 'assistant', content: r.answer, looked: r.tools_used, read: r.read, note: r.code_note }]);
     } catch (e: any) {
       if (!here.current) return;
       const detail = e?.response?.data?.detail ?? e?.message ?? String(e);
@@ -58,9 +59,16 @@ export function RunStory({ projectId, runId, onClose }: { projectId: string; run
             <div key={i} className="max-w-4xl rounded-lg border border-gray-200 bg-white px-4 py-3 text-sm text-gray-800">
               <SimpleMarkdown text={t.content} />
               {!!t.looked?.length && <p className="mt-2 flex items-center gap-1 text-xs text-gray-500"><Radio className="h-3 w-3 text-emerald-600" aria-hidden /> Also looked in Dagster+</p>}
+              {!!t.read?.length && (
+                <p className="mt-2 flex flex-wrap items-center gap-x-2 text-xs text-gray-500"><Code2 className="h-3 w-3" aria-hidden /> Read the code:
+                  {t.read.map((f) => { const said = `${f.file.split('/').slice(-2).join('/')}${f.line ? `, line ${f.line}` : ''}`; return f.url ? <a key={f.file} href={f.url} title={f.file} target="_blank" rel="noreferrer" className="text-indigo-700 hover:underline">{said}</a> : <span key={f.file} title={f.file}>{said}</span>; })}
+                </p>
+              )}
+              {t.note && i === 0 && <p className="mt-2 text-xs text-gray-600">{t.note.replace(/ \(Settings, GitHub\)/g, '')} <button type="button" onClick={() => openSettings('github')} className="text-indigo-700 underline">Open GitHub settings</button></p>}
             </div>
           ))}
-        {busy && <p role="status" className="flex items-center gap-2 text-sm text-gray-600"><Loader2 className="h-4 w-4 animate-spin" aria-hidden /> {turns.length ? 'Looking into it…' : "Reading the run's log…"}</p>}
+        {failed && turns.length > 0 && !busy && <RunFix projectId={projectId} runId={runId} live={live} name={name} said={turns.filter((t) => t.role === 'assistant').map((t) => t.content).join('\n\n')} signIn={!!turns[0]?.note} />}
+        {busy && <p role="status" className="flex items-center gap-2 text-sm text-gray-600"><Loader2 className="h-4 w-4 animate-spin" aria-hidden /> {turns.length ? 'Looking into it…' : "Reading the run's log and its code…"}</p>}
         {problem && (
           <p role="alert" className="text-sm text-gray-800">{problem.text}{' '}
             <button type="button" onClick={() => (problem.needsAi ? openSettings() : void ask(problem.again))} className="text-indigo-700 underline">{problem.needsAi ? 'Open Settings' : 'Try again'}</button>

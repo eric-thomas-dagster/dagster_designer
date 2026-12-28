@@ -62,6 +62,8 @@ class Draft(BaseModel):
     # Library components that only make sense together (a job and what starts it), landing in one pull request:
     # [{component_id, name, attributes}]. `attributes` then only shows them.
     pieces: list[dict] = Field(default_factory=list)
+    # A change to a file that is there already: {path, before, after}. `attributes` then shows the lines that change.
+    edit: dict | None = None
     status: DraftStatus = "draft"
     # PR link once promoted (M4).
     promoted_pr_url: str | None = None
@@ -127,6 +129,7 @@ def create_draft(
     component_id: str | None = None,
     title: str | None = None,
     pieces: list[dict] | None = None,
+    edit: dict | None = None,
 ) -> Draft:
     with _lock_for(project_id):
         drafts = _read(project_id)
@@ -159,6 +162,7 @@ def create_draft(
             attributes=attributes,
             title=title,
             pieces=pieces or [],
+            edit=edit,
         )
         drafts.append(draft)
         _write(project_id, drafts)

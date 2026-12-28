@@ -173,6 +173,12 @@ export function addFlowStep(a: Settings, op: string, at = stepsOf(a).length): Se
 /** With what it reads written down, for a step that reads what goes in by saying nothing. */
 export const explicit = (s: Step): Step => (typeof s.source === 'string' || Array.isArray(s.sources) || s.inputs ? s : { ...s, source: INPUT });
 
+/** The agent with one step reading an earlier step only, or asking another model. */
+export function withChange(a: Settings, c: { step: string; reads?: string; model?: string }): Settings {
+  const read = (s: Step): Step => (!c.reads ? s : Array.isArray(s.sources) || s.op === 'synthesize' ? { ...s, sources: [c.reads] } : { ...s, source: c.reads });
+  return { ...a, steps: stepsOf(a).map((s) => (s.id === c.step ? { ...read(s), ...(c.model ? { model: c.model } : {}) } : s)) };
+}
+
 /** One step, reading `to` where it read `from`. `data`: only what it works on, not what it is checked against. */
 export function pointed(s: Step, from: string, to: string[], data = false): Step {
   const one = (id: unknown) => (id === from ? to[0] : id);
