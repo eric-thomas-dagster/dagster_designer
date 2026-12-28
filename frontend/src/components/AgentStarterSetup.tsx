@@ -4,11 +4,13 @@ import { useProjectStore } from '@/hooks/useProject';
 import { startsItself } from '@/lib/agentTriggers';
 import { ADDING_HINT, addStep } from '@/lib/addStep';
 import { flowProblem, stepsOf, toId } from '@/lib/agentFlow';
+import { installBatch } from '@/lib/installViaCli';
 import { libraryProblem, RUNS, saveTool, toolFor, toolSettings, usesTool } from '@/lib/agentLookups';
 import { slackProblem, usesSlack } from '@/lib/agentSlack';
 import { startFrom, type AgentStarter } from '@/lib/agentStarters';
 import { freeName, takenNames } from '@/lib/documentSources';
 import { friendlyError } from '@/lib/friendlyError';
+import { madeBy } from './AgentRun';
 import { BackButton } from './BackButton';
 import { AgentFlowEditor } from './AgentFlowEditor';
 import { useSaveSlackAgent, useSlackConnection } from './AgentSlack';
@@ -35,6 +37,7 @@ export function AgentStarterSetup({ starter, onBack, onDone, onCanvas = false }:
     return { ...start, steps: stepsOf(start).map((s) => (s.op === 'tool_use_loop' ? { ...s, mcp_servers: [runs] } : s)) };
   });
   const [saving, setSaving] = useState(false);
+  const [progress, setProgress] = useState<string | null>(null);
 
   const id = toId(name);
   const outputs = stepsOf(settings).map((s) => `${id}_${s.id}`);
@@ -56,6 +59,15 @@ export function AgentStarterSetup({ starter, onBack, onDone, onCanvas = false }:
         : await addStep(currentProject.id, 'agentic_pipeline', { name: id, asset_name_prefix: id, ...plain });
       if (!saved) return;
       if (!saved.assets_regenerated) throw new Error(saved.regenerate_error || "Dagster couldn't load it.");
+      if (starter.schedule) {
+        setProgress('Adding its schedule…');
+        try {
+          const done = await installBatch(currentProject.id, [{ component_id: 'cron_schedule', instance_name: `${id}_schedule`, needs_version: '0.10.209',
+            attributes: { ...starter.schedule, schedule_name: `${id}_schedule`, asset_keys: madeBy({ asset_name_prefix: id, ...settings }) } }], setProgress);
+          const failed = done.results.find((r) => !r.ok);
+          if (done.rolled_back || failed) throw new Error(done.error || failed?.error || done.validation_error || "Dagster couldn't load it.");
+        } catch (e) { notify.problem(e, { title: 'The agent was added, but not its schedule. Add one under Schedules & triggers' }); }
+      }
       await loadProject(currentProject.id);
       if (saved.dependency_warning) notify.problem(saved.dependency_warning, { title: 'Added, but not ready to run' });
       else notify.success(settings.source?.kind === 'slack' ? `Added "${id}". While Dagster is running, it answers in Slack within a minute.` : startsItself(settings) ? `Added "${id}". While Dagster is running, it starts by itself.` : `Added "${id}". Run it to see what it says.`);
@@ -93,7 +105,7 @@ export function AgentStarterSetup({ starter, onBack, onDone, onCanvas = false }:
           )} />
       </fieldset>
       <div className="flex items-center justify-end gap-3 border-t border-gray-200 px-6 py-4">
-        <span role="status" className="mr-auto text-xs text-gray-500">{saving ? ADDING_HINT : problem}</span>
+        <span role="status" className="mr-auto text-xs text-gray-500">{saving ? progress ?? ADDING_HINT : problem}</span>
         {addButton}
       </div>
     </>

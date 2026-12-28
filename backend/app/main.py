@@ -59,7 +59,7 @@ from fastapi.middleware.cors import CORSMiddleware
 
 from .core.config import settings
 from .services.telemetry_service import log_designer_action, telemetry_uploader
-from .api import components, projects, git, codegen, dagster, files, templates, primitives, dagster_webserver, dbt_adapters, integrations, env_vars, pipelines, templates_registry, dbt_cloud, assets, dependencies, pipeline_templates, genie, alerts, runs, designer_loc, drafts, authored, promotion, preview, app_settings, about, ai_fix, knowledge_base, extraction, migration_import, monitor_site, dagster_plus_auth, live, results, mcp_server, connections, agents, automations, watch, local_files
+from .api import components, projects, git, codegen, dagster, files, templates, primitives, dagster_webserver, dbt_adapters, integrations, env_vars, pipelines, templates_registry, dbt_cloud, assets, dependencies, pipeline_templates, genie, alerts, runs, designer_loc, drafts, authored, promotion, preview, app_settings, about, ai_fix, knowledge_base, extraction, migration_import, monitor_site, dagster_plus_auth, live, results, mcp_server, connections, agents, automations, watch, local_files, claude_tasks
 from .services import project_watcher
 
 # Create FastAPI app
@@ -132,6 +132,7 @@ app.include_router(dependencies.router, prefix=settings.api_prefix)  # New: Depe
 app.include_router(pipeline_templates.router, prefix=settings.api_prefix)  # New: Pipeline templates
 app.include_router(connections.router, prefix=settings.api_prefix)
 app.include_router(watch.router, prefix=settings.api_prefix)  # Watch a database: its tables as external assets, with checks
+app.include_router(claude_tasks.router, prefix=settings.api_prefix)  # Scheduled tasks from Claude that can become agents
 app.include_router(mcp_server.router, prefix=settings.api_prefix)  # An AI app on this computer building in Designer
 app.include_router(genie.router, prefix=settings.api_prefix)  # New: Genie NL planner
 app.include_router(knowledge_base.router, prefix=settings.api_prefix)  # New: knowledge-base health from the receipt store

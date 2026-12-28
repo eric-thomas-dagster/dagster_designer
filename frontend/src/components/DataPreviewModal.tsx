@@ -27,6 +27,7 @@ import { describeOp, isEditableOp, recipeToPipelineOps, recipeToWarehouseOps, ty
 import { PipelineOpEditor } from './PipelineOpEditor';
 import { openRecipeEditor, type ExistingPipeline } from '@/lib/recipeEditor';
 import { RecipeStepSection } from './RecipeStepSection';
+import { SavedStepsNote } from './SavedStepsNote';
 import { applyStep, columnTraits, createdColumn, describeStep, isComplete, newStep, stepForColumn, STEP_KINDS, type RecipeStep as OrderedStep, type StepKind } from '@/lib/recipeSteps';
 
 interface DataPreviewModalProps {
@@ -4210,6 +4211,7 @@ export function DataPreviewModal({
 
             {/* Data Table */}
             <div className="flex-1 overflow-auto p-6">
+              {!existingPipeline && !existingComponentId && <div className="-mx-6 -mt-6 mb-4"><SavedStepsNote projectId={projectId} assetKey={assetKey} onOpen={handleClose} /></div>}
               {loading && (
                 <div className="flex items-center justify-center h-full">
                   <div className="text-center">

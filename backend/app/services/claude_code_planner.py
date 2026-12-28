@@ -22,7 +22,7 @@ from typing import Any
 
 from . import genie_service, plan_summary, project_context
 from ..core.uv_binary import env_with_bundled_uv_on_path
-from .dagster_ai_service import find_claude_cli
+from .dagster_ai_service import find_claude_cli, sign_in_env, without_keys
 from .genie_service import POLARS_OPS_NOTE, GenieClarifyingQuestion, GenieError, GeniePick, GeniePlan, timezone_note
 
 MODEL_ID = "claude-code"
@@ -178,12 +178,44 @@ def _read_signed_in(path: str) -> bool | None:
     import subprocess
 
     try:
-        out = subprocess.run([path, "auth", "status", "--json"], capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=10)
+        out = subprocess.run([path, "auth", "status", "--json"], capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=10,
+                             env=without_keys(dict(os.environ)))
         data = json.loads(out.stdout or "{}")
     except Exception:  # noqa: BLE001
         return None
     value = data.get("loggedIn") if isinstance(data, dict) else None
     return value if isinstance(value, bool) else None
+
+
+_signing_in: Any = None
+
+
+def start_sign_in() -> None:
+    """Open Claude's own sign-in page in the browser. Claude Code takes it from there and keeps the sign-in itself: Designer never
+    sees it. A page still waiting from an earlier click is given up, so a new click always opens one."""
+    import subprocess
+
+    global _signing_in
+    path = find_claude_cli()
+    if not path:
+        raise GenieError("Claude Code isn't installed on this computer.")
+    stop_sign_in()
+    # Its input stays open: without one it gives up instead of waiting for the browser.
+    _signing_in = subprocess.Popen([path, "auth", "login"], stdin=subprocess.PIPE, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, env=without_keys(dict(os.environ)),
+                                   creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
+
+
+def stop_sign_in() -> None:
+    global _signing_in
+    if _signing_in and _signing_in.poll() is None:
+        _signing_in.kill()
+    _signing_in = None
+
+
+def preferred() -> bool:
+    """The person turned it on and it is signed in, so it answers before any API key does."""
+    path = find_claude_cli() if enabled() else None
+    return bool(path) and signed_in(path) is not False
 
 
 def enabled() -> bool:
@@ -518,7 +550,7 @@ async def _stream_run(cmd: list[str], cwd: str, deadline: float, out: dict[str, 
     argv, prompt = _prompt_to_stdin(cmd)
     proc = await asyncio.create_subprocess_exec(
         *argv, cwd=cwd, stdout=asyncio.subprocess.PIPE, stderr=asyncio.subprocess.PIPE, stdin=asyncio.subprocess.PIPE,
-        env=planner_env(), limit=16 * 1024 * 1024,  # one stream-json line can hold a whole file read
+        env=sign_in_env(planner_env()), limit=16 * 1024 * 1024,  # one stream-json line can hold a whole file read
     )
     too_slow = "Claude Code took too long (over 5 minutes). Try a narrower request, or pick another model."
     try:
@@ -627,7 +659,7 @@ async def plan(
     argv, prompt = _prompt_to_stdin(cmd)
     proc = await asyncio.create_subprocess_exec(
         *argv, cwd=cwd, stdout=asyncio.subprocess.PIPE, stderr=asyncio.subprocess.PIPE, stdin=asyncio.subprocess.PIPE,
-        env=planner_env(),
+        env=sign_in_env(planner_env()),
     )
     try:
         stdout, stderr = await asyncio.wait_for(proc.communicate(prompt), timeout=TIMEOUT_SECONDS)

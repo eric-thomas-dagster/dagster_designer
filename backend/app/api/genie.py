@@ -2,12 +2,13 @@
 
 from __future__ import annotations
 
+import asyncio
 import json
 import os
 from typing import Any
 
 from dotenv import set_key, unset_key
-from fastapi import APIRouter, HTTPException
+from fastapi import APIRouter, HTTPException, Request
 from fastapi.responses import StreamingResponse
 from pydantic import BaseModel
 
@@ -168,6 +169,19 @@ async def set_claude_code(request: ClaudeCodeSettingRequest) -> AiProvidersStatu
     set_key(str(_ENV_PATH), claude_code_planner.ENV_FLAG, value)
     os.environ[claude_code_planner.ENV_FLAG] = value
     return await ai_providers_status()
+
+
+@router.post("/claude-code/sign-in", response_model=AiProvidersStatus)
+async def sign_in_to_claude_code(http: Request) -> AiProvidersStatus:
+    """Open Claude's sign-in page in this computer's browser, and turn Claude Code on. The page asks /providers?refresh=true until it is signed in."""
+    from .mcp_server import require_local
+
+    require_local(http)
+    try:
+        await asyncio.to_thread(claude_code_planner.start_sign_in)
+    except GenieError as e:
+        raise HTTPException(status_code=400, detail=str(e))
+    return await set_claude_code(ClaudeCodeSettingRequest(enabled=True))
 
 
 class LocalModelsResponse(BaseModel):

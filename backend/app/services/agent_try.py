@@ -6,7 +6,9 @@ import threading
 import time
 import uuid
 from pathlib import Path
+from datetime import datetime
 from typing import Any
+from zoneinfo import ZoneInfo
 
 from ..core.uv_binary import project_subprocess_env
 from . import component_dependencies
@@ -32,7 +34,11 @@ def source_for(settings: dict[str, Any], text: str, rows: Any) -> dict[str, Any]
             raise ValueError("That table has no saved rows to try with. Run it first, or type something to try with.")
         return {"kind": "literal", "text": json.dumps(found["rows"][:ROWS], default=str, ensure_ascii=False)}
     if kind == "literal" and str(source.get("text") or "").strip() and "{input}" not in str(source["text"]):
-        return {"kind": "literal", "text": source["text"]}
+        text = str(source["text"])
+        if settings.get("partition_type") == "daily":  # a try belongs to no day, so it is told today's
+            zone = settings.get("partition_timezone") or "UTC"
+            text = text.replace("{partition_key}", datetime.now(ZoneInfo(zone)).date().isoformat())
+        return {"kind": "literal", "text": text}
     raise ValueError("Type something for it to work on.")
 
 

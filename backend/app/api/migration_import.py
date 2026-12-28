@@ -124,7 +124,7 @@ async def run_import(req: RunRequest):
                     project_dir=project_dir, extra=req.extra_instructions,
                 )
                 add_dirs = [skill_dir] + ([project_dir] if project_dir else [])
-                env = env_with_bundled_uv_on_path(dict(os.environ))
+                env = await asyncio.to_thread(dagster_ai_service.sign_in_env, env_with_bundled_uv_on_path(dict(os.environ)))
                 yield _event(event="stage", message=f"Running {svc.skill_command(source)} in Claude Code…")
                 returncode = None
                 async for line in ai_fix_service.stream_task(

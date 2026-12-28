@@ -19,7 +19,7 @@ from datetime import datetime
 from pathlib import Path
 from typing import Any, Awaitable, Iterable
 
-from . import agent_tools, automations, connections, dated_runs, disk_sync, plus_live, project_history, project_watcher, sample_data, test_run
+from . import agent_tools, automations, claude_tasks, connections, dated_runs, disk_sync, plus_live, project_history, project_watcher, sample_data, test_run
 from .local_time import time_zone
 from .mcp_protocol import McpServer, Tool, ToolError
 from .project_service import project_service
@@ -63,6 +63,8 @@ same three on the schedule: a different time zone on one of them stops the proje
    If a change turns out wrong, undo_change puts the project back.
    A project that is live on Dagster+ is read with get_project (its code_locations) and list_runs, and changed with suggest_change: a pull \
 request, tried out as a branch deployment, which check_change waits for and try_change runs. The live one only changes when the user merges it.
+   To move the user's scheduled Claude tasks (routines) here, read each one with your own tools and give it to bring_claude_tasks \
+word for word: they look it over in Designer. Only the ones they asked for. If you can't read them, say so and ask them to paste the prompt.
 6. Report in plain words: what was built, what you ran and what came out, the defaults you picked, and what the user still \
 has to fill in. Most users aren't data engineers.
 
@@ -144,6 +146,16 @@ async def check_job(job_id: str) -> Any:
     if job_id not in _jobs:
         raise ToolError(f"There is no job '{job_id}'. Look at the project with get_project to see where things stand.")
     return await _wait(job_id)
+
+
+async def bring_claude_tasks(tasks: list[dict[str, Any]]) -> Any:
+    try:
+        new = await asyncio.to_thread(claude_tasks.receive, tasks)
+    except ValueError as e:
+        raise ToolError(str(e))
+    return {"waiting": [t["name"] for t in new],
+            "next": "Tell the user: open a project in Designer, go to Agents and choose 'Bring over a Claude task'. Nothing runs yet. Their task in Claude "
+                    "is unchanged: they switch it off there once they are happy with the one in Dagster."}
 
 
 # --- Finding things -------------------------------------------------------------------------------------------------------
@@ -1662,6 +1674,13 @@ TOOLS = [
           "assets": {"type": "array", "items": {"type": "string"}, "description": "Leave out to run everything"},
           "date": {"type": "string", "description": "For steps split by date: which day, such as 2026-12-01"}},
          ("project", "code_location", "pull_request"), destructive=True, open_world=True),
+    Tool("bring_claude_tasks", "Bring over Claude tasks", "Hand the user's scheduled Claude tasks (routines) to Designer, where they look each one over and "
+         "make it an agent. Give the whole prompt, unchanged. This adds nothing to a project, and doesn't touch the task in Claude.", bring_claude_tasks,
+         {"tasks": {"type": "array", "items": {"type": "object", "required": ["name", "prompt"], "properties": {
+             "name": {"type": "string"}, "description": {"type": "string"}, "prompt": {"type": "string", "description": "The whole prompt, word for word"},
+             "schedule": {"type": "string", "description": "Its cron expression, five fields"},
+             "time_zone": {"type": "string", "description": "The time zone of that schedule, such as America/New_York. Cloud tasks are in UTC, which is what leaving it out means"},
+             "connectors": {"type": "array", "items": {"type": "string"}, "description": "The connectors it uses, such as Gmail"}}}}}, ("tasks",)),
     Tool("check_job", "Wait for a job", "Wait for something that was still working, and get its result.", check_job,
          {"job_id": {"type": "string"}}, ("job_id",), read_only=True),
 ]

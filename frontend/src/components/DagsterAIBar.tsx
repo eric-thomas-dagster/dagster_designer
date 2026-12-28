@@ -14,6 +14,7 @@ import { AiFixPanel } from './AiFixPanel';
 import { DetectedLocalModel } from './DetectedLocalModel';
 import { openSettings, onAiProvidersChanged } from './SettingsDialog';
 import { applyGeniePicks, resolveComponentIdFromCurrentProject } from '@/lib/applyGeniePicks';
+import { ClaudeSignInButton } from './ClaudeSignInButton';
 import { availableModels as filterModels, claudeCodeNeedsSignIn } from '@/lib/aiModels';
 import { UseClaudeCodeButton } from './UseClaudeCodeButton';
 
@@ -191,10 +192,11 @@ export function DagsterAIBar() {
   };
 
   const [model, setModel] = useState(MODEL_OPTIONS[0].value);
-  // Once providers load, snap `model` to a supported one if the default isn't.
+  const chosen = useRef(false);
+  // Until the person picks one: the first that works, which is their own Claude sign-in when that's on.
   useEffect(() => {
     if (!providers || availableModels.length === 0) return;
-    if (!availableModels.find((m) => m.value === model)) {
+    if (!chosen.current || !availableModels.find((m) => m.value === model)) {
       setModel(availableModels[0].value);
     }
   }, [providers, availableModels, model]);
@@ -228,7 +230,7 @@ export function DagsterAIBar() {
           const loaded = await aiApi.providers();
           setProviders(loaded);
           const usable = filterModels(MODEL_OPTIONS, loaded);
-          if (usable.length > 0 && !usable.find((m) => m.value === useModel)) {
+          if (usable.length > 0 && (!chosen.current || !usable.find((m) => m.value === useModel))) {
             useModel = usable[0].value;
             setModel(useModel);
           }
@@ -538,15 +540,14 @@ export function DagsterAIBar() {
               <div className="font-semibold text-gray-900 mb-1">Sign in to Claude Code to use the AI planner</div>
               <div className="text-xs text-gray-600 space-y-2">
                 <div>
-                  Claude Code is installed but not signed in. Open a terminal, run{' '}
-                  <code className="px-1 py-0.5 rounded bg-gray-100 font-mono text-[11px] select-all">claude auth login</code>
-                  {' '}and finish signing in in your browser, then come back here. Or add an API key instead.
+                  Claude Code is on this computer but not signed in. Sign in with your Claude account in your browser, or add an API key instead.
                 </div>
                 <div className="flex flex-wrap gap-2">
+                  <ClaudeSignInButton onSignedIn={setProviders} />
                   <button
                     onClick={recheckSignIn}
                     disabled={recheckingSignIn}
-                    className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium bg-primary text-primary-foreground rounded-md hover:bg-accent disabled:opacity-60"
+                    className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium border border-gray-300 rounded-md hover:bg-gray-50 disabled:opacity-60"
                   >
                     {recheckingSignIn ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <Check className="w-3.5 h-3.5" />}
                     I've signed in, check again
@@ -667,6 +668,7 @@ ANTHROPIC_API_KEY=sk-ant-...`}
                       <button
                         key={m.value}
                         onClick={() => {
+                          chosen.current = true;
                           setModel(m.value);
                           setShowModelMenu(false);
                         }}

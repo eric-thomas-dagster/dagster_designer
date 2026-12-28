@@ -3,8 +3,10 @@
 - POST /mcp                          the MCP endpoint, for programs on this computer only
 - GET  /mcp/connection               what the "Connect your AI" screen shows
 - POST /mcp/connect-claude-desktop   adds Designer to Claude Desktop's settings, when the user presses the button
+- PUT  /mcp/apps/{app}               adds Designer to Claude Code, Codex or Mistral Vibe, or takes it out
 """
 
+import asyncio
 import json
 import os
 import shutil
@@ -14,15 +16,16 @@ from urllib.parse import urlsplit
 
 from fastapi import APIRouter, HTTPException, Request
 from fastapi.responses import JSONResponse, Response
+from pydantic import BaseModel
 
 from ..core.config import settings
-from ..services import mcp_bridge
+from ..services import ai_apps, mcp_bridge
 from ..services.mcp_tools import server
 
 router = APIRouter(prefix="/mcp", tags=["mcp"])
 
 _LOCAL = {"localhost", "127.0.0.1", "::1"}
-NAME = "dagster-designer"
+NAME = ai_apps.NAME
 
 
 def _host(value: str) -> str | None:
@@ -106,12 +109,28 @@ async def connection(request: Request):
 
     return {
         "address": _address(request),
-        "claude_code_command": f"claude mcp add --transport http --scope user {NAME} {_address(request)}",
+        "apps": ai_apps.listed(_address(request)),
         "claude_desktop_config": json.dumps({"mcpServers": {NAME: entry}}, indent=2),
         "claude_desktop_found": bool(folders),
         "claude_desktop_connected": bool(folders) and all(added(f) for f in folders),
         "tools": [{"title": t.title, "description": t.description} for t in server.tools.values() if t.name != "check_job"],
     }
+
+
+class AppChange(BaseModel):
+    connect: bool
+
+
+@router.put("/apps/{app}")
+async def change_app(app: str, body: AppChange, request: Request):
+    require_local(request)
+    if app not in ai_apps.APPS:
+        raise HTTPException(status_code=404, detail="Designer doesn't know that app.")
+    try:
+        await asyncio.to_thread(ai_apps.change, app, _address(request), body.connect)
+    except ValueError as e:
+        raise HTTPException(status_code=409, detail=str(e))
+    return {"apps": ai_apps.listed(_address(request))}
 
 
 @router.post("/connect-claude-desktop")

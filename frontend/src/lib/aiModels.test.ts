@@ -47,6 +47,12 @@ describe('anyProviderConfigured', () => {
 });
 
 describe('Claude Code sign-in', () => {
+  it('goes before a key once it is switched on', () => {
+    const both = [{ value: 'claude-sonnet-5-5', label: 'Sonnet' }, { value: 'claude-code', label: 'Claude Code' }];
+    const flags = { ...none, anthropic_available: true, claude_code_installed: true, claude_code_signed_in: true };
+    expect(availableModels(both, { ...flags, claude_code_enabled: true })[0].value).toBe('claude-code');
+    expect(availableModels(both, { ...flags, claude_code_enabled: false }).map((m) => m.value)).toEqual(['claude-sonnet-5-5']);
+  });
   const cc = [{ value: 'claude-code', label: 'Claude Code' }];
   const on = { ...none, claude_code_installed: true, claude_code_enabled: true };
   it('is offered when signed in or when the sign-in is unknown', () => {

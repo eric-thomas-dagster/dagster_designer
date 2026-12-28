@@ -19,6 +19,8 @@ export interface AgentStarter {
   featured?: boolean;
   /** It can look at what ran in this project from the start. */
   runs?: boolean;
+  /** Added with it: what the schedule needs besides its name and what it runs. */
+  schedule?: Settings;
   settings: Settings;
 }
 

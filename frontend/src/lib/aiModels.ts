@@ -42,6 +42,8 @@ export function availableModels(options: ModelOption[], providers: ProviderFlags
     if (m.value === 'claude-code') return claudeCodeReady(providers);
     return m.value.startsWith('claude') ? providers.anthropic_available : providers.openai_available;
   });
+  // Switched on means "use my Claude plan", so it goes before a key.
+  hosted.sort((a, b) => Number(b.value === 'claude-code') - Number(a.value === 'claude-code'));
   const local = localModelOption(providers);
   return local ? [...hosted, local] : hosted;
 }

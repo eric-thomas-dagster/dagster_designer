@@ -2,6 +2,7 @@
 dagster-expert skill (see services/ai_fix_service.py for the safety model)."""
 from __future__ import annotations
 
+import asyncio
 import json
 import os
 from pathlib import Path
@@ -89,7 +90,7 @@ async def ai_fix_run(project_id: str, req: AiFixRunRequest):
 
     # `dg` must resolve to the project's own venv; NOT fast_load -- the agent runs
     # `dg check defs`, which needs the whole component registry.
-    env = env_with_bundled_uv_on_path(project_subprocess_env(project_dir))
+    env = await asyncio.to_thread(dagster_ai_service.sign_in_env, env_with_bundled_uv_on_path(project_subprocess_env(project_dir)))
     env["DAGSTER_HOME"] = str(project_dir / ".designer_dagster_home")
     prompt = svc.build_prompt(
         req.mode, req.error_text, project.name,

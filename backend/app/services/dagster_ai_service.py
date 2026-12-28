@@ -178,6 +178,20 @@ def find_claude_cli() -> str | None:
     return None
 
 
+def sign_in_env(env: dict[str, str] | None = None) -> dict[str, str]:
+    """The environment to start Claude Code in. It puts a key from the environment before its own sign-in, so with a key saved in
+    Designer it would bill that key and leave out the person's connectors. Someone who is signed in means their Claude plan."""
+    from .claude_code_planner import signed_in
+
+    env = dict(os.environ if env is None else env)
+    path = find_claude_cli()
+    return without_keys(env) if path and signed_in(path) else env
+
+
+def without_keys(env: dict[str, str]) -> dict[str, str]:
+    return {k: v for k, v in env.items() if k.upper() not in ("ANTHROPIC_API_KEY", "ANTHROPIC_AUTH_TOKEN")}
+
+
 async def _run(cmd: list[str], timeout: float = 30.0) -> tuple[int, str, str]:
     proc = await asyncio.create_subprocess_exec(
         *cmd, stdout=asyncio.subprocess.PIPE, stderr=asyncio.subprocess.PIPE,
@@ -360,7 +374,7 @@ async def stream_cli_chat(question: str) -> AsyncIterator[str]:
 
     prompt = apply_skill_command(f"{_SKILL_LEAD}{question}", await skill_command(claude_bin))
     proc = await asyncio.create_subprocess_exec(
-        claude_bin, "-p", prompt, "--output-format", "stream-json", "--verbose",
+        claude_bin, "-p", prompt, "--output-format", "stream-json", "--verbose", env=sign_in_env(),
         stdout=asyncio.subprocess.PIPE,
         stderr=asyncio.subprocess.PIPE,
     )
