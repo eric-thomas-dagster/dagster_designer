@@ -1,3 +1,4 @@
+import { CellValue } from './CellValue';
 import { expectSteps } from '@/lib/stepEdits';
 import React, { useState, useMemo } from 'react';
 import * as Dialog from '@radix-ui/react-dialog';
@@ -4653,9 +4654,7 @@ export function DataPreviewModal({
                                 className="px-4 py-3 text-sm text-gray-900 whitespace-nowrap"
                                 onMouseUp={mode === 'transform' && row[col] !== null && row[col] !== undefined ? (e) => handleCellMouseUp(e, col, String(row[col])) : undefined}
                               >
-                                {row[col] === null || row[col] === undefined
-                                  ? <span className="text-gray-400 italic">null</span>
-                                  : String(row[col])}
+                                <CellValue value={row[col]} column={col} longText={mode !== 'transform'} />
                               </td>
                             ))}
                           </tr>

@@ -1,3 +1,4 @@
+import { CellValue } from './CellValue';
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { useQuery } from '@tanstack/react-query';
 import { X, FileText, CheckCircle2, Wand2, Maximize2, ChevronRight, Table as TableIcon, Play, Loader2, AlertCircle, BarChart3 } from 'lucide-react';
@@ -543,13 +544,8 @@ function PreviewTable({
                   <td
                     key={c}
                     className="px-2 py-1 border-b border-gray-100 text-gray-800 max-w-xs truncate"
-                    title={String(v ?? '')}
                   >
-                    {v === null || v === undefined ? (
-                      <span className="text-gray-400 italic">null</span>
-                    ) : (
-                      String(v)
-                    )}
+                    <CellValue value={v} column={c} />
                   </td>
                 );
               })}

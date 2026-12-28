@@ -10,12 +10,12 @@ const narrated: NarratedForm = { from: 'text', text: 'We shipped it.', step: '',
 
 describe('templates', () => {
   it('are found by what they are for', () => {
-    expect(TEMPLATES[0].id).toBe('shorts');
+    expect(TEMPLATES.length).toBeGreaterThan(50);
     expect(findTemplates('podcast captions', null).map((t) => t.id)).toEqual(['shorts']);
-    expect(findTemplates('', 'Tables and reports')).toHaveLength(4);
+    expect(findTemplates('clean spreadsheet', null).map((t) => t.kind)).toContain('pipeline');
     expect(findTemplates('video', 'Documents and web pages')).toEqual([]);
-    expect(findTemplates('cv', null).map((t) => t.id)).toEqual(['resume']);
-    expect(new Set(TEMPLATES.map((t) => t.id)).size).toBe(TEMPLATES.length);
+    expect(findTemplates('cv', null).map((t) => t.id)).toEqual(['resumes', 'resume']);
+    expect(new Set(TEMPLATES.map((t) => `${t.kind}-${t.id}`)).size).toBe(TEMPLATES.length);
   });
   it('shorts: each step reads the one before it', () => {
     const items = buildShorts(shorts, 'talk', []);

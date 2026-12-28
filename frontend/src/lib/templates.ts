@@ -1,19 +1,25 @@
 /** Templates: whole pipelines to start from. The video ones are filled in on the Templates page and added in one go. */
 import type { ModelChoice } from '@/components/KnowledgeFields';
 import { withModel } from './agentFlow';
+import { accountOf, type Components } from './aiAccount';
 import type { BatchInstallItem } from './installViaCli';
 import { modelName } from './knowledgeStores';
 import { AGENT_TEMPLATES, type AgentStarter } from './agentStarters';
+import { PIPELINE_TEMPLATES, type PipelineTemplate } from './pipelineTemplates';
 
-export const TEMPLATE_CATEGORIES = ['Video and audio', 'Documents and web pages', 'Messages and support', 'Sales and marketing', 'Teams and planning', 'Tables and reports'] as const;
+export { accountOf, openAiKeyOf } from './aiAccount';
+
+export const TEMPLATE_CATEGORIES = ['News and research', 'Documents and web pages', 'Messages and support', 'Sales and marketing', 'Teams and planning', 'Tables and reports', 'Copy and sync data', 'Video and audio'] as const;
 
 export interface Template {
   id: string;
   title: string;
   description: string;
   category: string;
-  /** build: filled in and added here. agent: opens in the agent editor. project: makes a project of its own. */
-  kind: 'build' | 'agent' | 'project';
+  /** The form and steps of a "pipeline". */
+  pipeline?: PipelineTemplate;
+  /** pipeline: a form the component library describes. build: filled in and added here. agent: opens in the agent editor. */
+  kind: 'pipeline' | 'build' | 'agent';
   /** What happens, in order. */
   steps?: string[];
   /** What the person has to have. */
@@ -22,7 +28,7 @@ export interface Template {
   words?: string;
 }
 
-/** Ids match backend/app/services/starter_templates_service.py. Each reads its sample data from a public URL, so it runs here and deploys to Dagster+ as is. */
+/** Whole small projects for when there is none yet. Ids match backend/app/services/starter_templates_service.py. Each reads its sample data from a public URL, so it runs here and deploys to Dagster+ as is. */
 export const PROJECT_STARTERS = [
   { id: 'daily_sales_summary', title: 'Daily sales summary', body: 'Orders, units and revenue per day, refreshed every morning.' },
   { id: 'clean_spreadsheet', title: 'Clean up a spreadsheet', body: 'Trim spaces, fix capitals, remove duplicates and blank rows.' },
@@ -45,13 +51,12 @@ export const VIDEO_TEMPLATES: Template[] = [
   },
 ];
 
-const PROJECT_TEMPLATES = PROJECT_STARTERS.map((s): Template => ({ id: s.id, kind: 'project', category: 'Tables and reports', title: s.title, description: s.body, needs: 'Nothing: sample data is included', words: 'csv excel sheet' }));
 const OTHER = 'More';
 
-export const templatesWith = (agents: AgentStarter[]): Template[] => [
+export const templatesWith = (agents: AgentStarter[], pipelines: PipelineTemplate[] = PIPELINE_TEMPLATES): Template[] => [
+  ...pipelines.map((p): Template => ({ id: p.id, kind: 'pipeline', category: p.category, title: p.title, description: p.description, needs: p.needs, words: p.words, steps: p.shows, pipeline: p })),
   ...VIDEO_TEMPLATES,
   ...agents.map((s): Template => ({ id: s.id, kind: 'agent', category: s.category || OTHER, title: s.title, description: s.description, needs: s.needs || 'An AI key', words: `ai agent ${s.words ?? ''}` })),
-  ...PROJECT_TEMPLATES,
 ];
 export const TEMPLATES = templatesWith(AGENT_TEMPLATES);
 
@@ -65,21 +70,6 @@ export function findTemplates(query: string, category: string | null, all = TEMP
     const text = [t.title, t.description, t.category, t.needs, t.words, ...(t.steps ?? [])].join(' ').toLowerCase();
     return (!category || t.category === category) && words.every((w) => text.includes(w));
   });
-}
-
-type Components = { component_type?: string; attributes?: Record<string, any> }[];
-
-/** How the video steps reach an AI model: through a LiteLLM connection as it is, or with the key any other connection keeps. */
-export function accountOf(components: Components, m: ModelChoice): Record<string, string> {
-  const connection = m.connection ? components.find((c) => c.attributes?.resource_key === m.connection) : undefined;
-  if (connection && /LiteLLMResource/.test(connection.component_type ?? '')) return { resource_key: m.connection };
-  const key = connection?.attributes?.api_key_env_var || m.apiKeyEnvVar.trim();
-  return key ? { api_key_env_var: String(key) } : {};
-}
-
-/** The key the chosen model already uses, when it's OpenAI's: then the voice steps need no other. */
-export function openAiKeyOf(components: Components, m: ModelChoice): string | undefined {
-  return m.provider === 'openai' ? accountOf(components, m).api_key_env_var : undefined;
 }
 
 export const SHAPES = [

@@ -169,3 +169,15 @@ def test_the_steps_that_can_use_a_connection(monkeypatch):
     assert ids(step("p", "ServiceLoginResourceComponent", service="PayPal")) == [("mcp_tool_call", "resource_key")]
     assert ids(step("p", "ServiceLoginResourceComponent", service="Stripe")) == []
     assert ids(step("s", "SlackResourceComponent")) == [("checkpoint", "slack")]
+
+
+def test_higgsfield_is_a_known_address_of_the_general_server(monkeypatch):
+    from app.services import server_sign_in
+    url = agent_tools.FORMS["higgsfield_sign_in"]["sign_in"]
+    monkeypatch.setattr(server_sign_in, "_jobs", {"j1": {"id": "j1", "url": url, "state": "done", "tools": ["make_video"]}})
+    made = agent_tools.signed_in_settings("higgsfield_sign_in", {}, "studio", "j1")
+    assert made == {"resource_key": "studio", "url": url, "oauth_dir": "~/.dagster-designer/sign-ins/j1", "allow": ["make_video"]}
+    assert agent_tools._sign_in_of("hosted_mcp_server", url) == "higgsfield_sign_in"
+    assert agent_tools._sign_in_of("hosted_mcp_server", "https://mcp.linear.app/mcp") == "other_sign_in"
+    assert agent_tools._sign_in_of("notion_mcp_server", None) == "notion_sign_in"
+    assert agent_tools._sign_in_of("tavily_tool_server", None) is None

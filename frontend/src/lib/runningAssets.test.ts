@@ -20,6 +20,15 @@ describe('runningAssets', () => {
     expect(isRunning('p', 'orders')).toBe(false);
   });
 
+  it('lets another asset run meanwhile', () => {
+    const first = startRun('p', 'orders')!;
+    const second = startRun('p', 'customers');
+    expect(second).not.toBeNull();
+    first();
+    expect(isRunning('p', 'customers')).toBe(true);
+    second!();
+  });
+
   it('counts "run all" for every asset, in that project only', () => {
     const done = trackRun('p');
     expect(isRunning('p', 'anything')).toBe(true);

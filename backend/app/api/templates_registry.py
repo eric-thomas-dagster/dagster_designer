@@ -1243,28 +1243,40 @@ async def _fetch_manifest_uncached() -> TemplateManifest:
         )
 
 
-AGENT_TEMPLATES_URL = "https://raw.githubusercontent.com/eric-thomas-dagster/dagster-component-templates/main/designer_templates/agents.json"
-_agent_templates: dict = {"file": None, "until": 0.0}
+DESIGNER_TEMPLATES_URL = "https://raw.githubusercontent.com/eric-thomas-dagster/dagster-component-templates/main/designer_templates/"
+_designer_templates: dict = {}
 
 
-@router.get("/agents")
-async def get_agent_templates():
-    """The ready-made agents the component library has now. Empty when they can't be read: Designer has a copy of its own."""
-    if time.monotonic() < _agent_templates["until"]:
-        return _agent_templates["file"] or {"templates": []}
+async def _read_designer_templates(name: str) -> dict:
+    """A file of ready-made templates as the component library has it now. Empty when it can't be read: Designer has a copy of its own."""
+    kept = _designer_templates.setdefault(name, {"file": None, "until": 0.0})
+    if time.monotonic() < kept["until"]:
+        return kept["file"] or {"templates": []}
     found = None
     try:
         async with httpx.AsyncClient(timeout=5.0) as client:
-            response = await client.get(AGENT_TEMPLATES_URL)
+            response = await client.get(f"{DESIGNER_TEMPLATES_URL}{name}.json")
         response.raise_for_status()
         found = response.json()
         if not isinstance(found, dict) or not isinstance(found.get("templates"), list):
             found = None
     except (httpx.HTTPError, ValueError) as e:
-        print(f"[Agent templates] Could not read them: {type(e).__name__}", flush=True)
+        print(f"[Templates] Could not read {name}: {type(e).__name__}", flush=True)
     # Without a connection, what was read before is still right; look again soon.
-    _agent_templates.update(file=found or _agent_templates["file"], until=time.monotonic() + (600 if found else 60))
-    return _agent_templates["file"] or {"templates": []}
+    kept.update(file=found or kept["file"], until=time.monotonic() + (600 if found else 60))
+    return kept["file"] or {"templates": []}
+
+
+@router.get("/agents")
+async def get_agent_templates():
+    """The ready-made agents."""
+    return await _read_designer_templates("agents")
+
+
+@router.get("/pipelines")
+async def get_pipeline_templates():
+    """The ready-made pipelines, each with a form of its own."""
+    return await _read_designer_templates("pipelines")
 
 
 @router.get("/catalog-status")
@@ -2180,6 +2192,8 @@ class BatchInstallItem(BaseModel):
     component_id: str
     instance_name: Optional[str] = None
     attributes: dict = {}
+    # The library version that has these settings, when older ones have the component without them.
+    needs_version: Optional[str] = None
 
 
 class BatchInstallRequest(BaseModel):
@@ -2304,17 +2318,18 @@ async def _install_batch_locked(request: BatchInstallRequest):
         async with _install_lock_for(request.project_id):
             # The class comes from the project's dagster-community-components: make sure that version has every
             # component in the plan (upgrade unless deliberately pinned -- then refuse the whole batch, like one add).
-            latest = await _latest_library_release() if request.upgrade_package else None
+            at_least = {it.component_id: it.needs_version for it in request.items if it.needs_version}
+            latest = await _latest_library_release() if request.upgrade_package or at_least else None
             for cid in dict.fromkeys(it.component_id for it in request.items):
                 up = await asyncio.to_thread(
                     ensure_package_provides, project_dir, cid, install_mode=install_mode,
-                    allow_pinned_upgrade=request.upgrade_package, latest=latest,
+                    allow_pinned_upgrade=request.upgrade_package, latest=latest, at_least=at_least.get(cid),
                 )
                 if up["blocked"]:
                     raise HTTPException(status_code=409, detail={"code": "component_requires_package_upgrade", "message": up["blocked"]})
                 if up["failed"]:
                     # Without the class the project can't load, so nothing is written and the reason is said as it is.
-                    if await asyncio.to_thread(package_provides, project_dir, cid) is False:
+                    if cid in at_least or await asyncio.to_thread(package_provides, project_dir, cid) is False:
                         title = (manifest_by_id.get(cid) or {}).get("name") or cid
                         raise HTTPException(status_code=409, detail=(
                             f'"{title}" needs a newer component library than this project has, and it could not be updated: '

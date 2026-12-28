@@ -68,20 +68,52 @@ def _pid_alive(pid: int, since: float | None) -> bool:
     `since` (the run's start/creation epoch) guards against PID reuse: a
     process that started after the run did can't be the run's own."""
     import os
+    import sys
 
-    try:
-        os.kill(pid, 0)
-    except ProcessLookupError:
-        return False
-    except PermissionError:
-        # The pid exists but belongs to another user (e.g. a root-owned system
-        # process that reused it) -- still subject to the start-time check below.
-        pass
+    if sys.platform == "win32":
+        # os.kill(pid, 0) doesn't ask anything there: signal 0 is Ctrl+C, and for an ended process it raises WinError 87.
+        if not _windows_process(pid)[0]:
+            return False
+    else:
+        try:
+            os.kill(pid, 0)
+        except ProcessLookupError:
+            return False
+        except PermissionError:
+            # The pid exists but belongs to another user (e.g. a root-owned system
+            # process that reused it) -- still subject to the start-time check below.
+            pass
     if since is None:
         return True
     created = _process_start_time(pid)
     # Unknown start time -> assume alive rather than wrongly failing a live run.
     return created is None or created <= since + 5
+
+
+def _windows_process(pid: int) -> tuple[bool, float | None]:
+    """(is it running, when it started), asked from Windows itself: psutil may not be in the project's venv."""
+    import ctypes
+    from ctypes import wintypes
+
+    k = ctypes.WinDLL("kernel32", use_last_error=True)
+    k.OpenProcess.restype = wintypes.HANDLE
+    k.OpenProcess.argtypes = [wintypes.DWORD, wintypes.BOOL, wintypes.DWORD]
+    k.GetExitCodeProcess.argtypes = [wintypes.HANDLE, ctypes.POINTER(wintypes.DWORD)]
+    k.GetProcessTimes.argtypes = [wintypes.HANDLE] + [ctypes.POINTER(wintypes.FILETIME)] * 4
+    k.CloseHandle.argtypes = [wintypes.HANDLE]
+    handle = k.OpenProcess(0x1000, False, pid)  # PROCESS_QUERY_LIMITED_INFORMATION
+    if not handle:
+        return ctypes.get_last_error() != 87, None  # 87: no such process. Anything else: it exists, but isn't ours to look at.
+    try:
+        code = wintypes.DWORD()
+        if k.GetExitCodeProcess(handle, ctypes.byref(code)) and code.value != 259:  # STILL_ACTIVE
+            return False, None
+        times = [wintypes.FILETIME() for _ in range(4)]
+        if not k.GetProcessTimes(handle, *map(ctypes.byref, times)):
+            return True, None
+        return True, ((times[0].dwHighDateTime << 32) + times[0].dwLowDateTime) / 1e7 - 11644473600
+    finally:
+        k.CloseHandle(handle)
 
 
 def _process_start_time(pid: int) -> float | None:
@@ -93,6 +125,13 @@ def _process_start_time(pid: int) -> float | None:
         return psutil.Process(pid).create_time()
     except Exception:
         pass
+    try:
+        import sys
+
+        if sys.platform == "win32":
+            return _windows_process(pid)[1]
+    except Exception:
+        return None
     try:
         import os
         import subprocess

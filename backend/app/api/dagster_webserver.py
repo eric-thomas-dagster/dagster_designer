@@ -5,6 +5,7 @@ import subprocess
 from ..core.console_isolation import isolated_console_kwargs
 import psutil
 import socket
+import threading
 import re
 import time
 from pathlib import Path
@@ -31,7 +32,24 @@ class DagsterUIStatus(BaseModel):
     pid: int | None = None
 
 
-def find_available_port(start_port: int = 3000, max_attempts: int = 10) -> int:
+# {port: (project, when)}: given to a project whose server isn't listening on it yet. Without this, two projects opened
+# within a few seconds got the same port, and the second one's server stopped right after it started.
+_promised_ports: dict[int, tuple[str, float]] = {}
+_promise_lock = threading.Lock()
+PROMISE_SECONDS = 180
+
+
+def port_for(project_id: str) -> int:
+    """A free port that no other project is about to use."""
+    with _promise_lock:
+        now = time.monotonic()
+        others = {p for p, (who, when) in _promised_ports.items() if who != project_id and now - when < PROMISE_SECONDS}
+        port = find_available_port(start_port=3000, max_attempts=10 + len(others), skip=others)
+        _promised_ports[port] = (project_id, now)
+        return port
+
+
+def find_available_port(start_port: int = 3000, max_attempts: int = 10, skip: set[int] | None = None) -> int:
     """Find an available port starting from start_port.
 
     Args:
@@ -45,6 +63,8 @@ def find_available_port(start_port: int = 3000, max_attempts: int = 10) -> int:
         RuntimeError: If no available port found
     """
     for port in range(start_port, start_port + max_attempts):
+        if skip and port in skip:
+            continue
         try:
             with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as s:
                 s.bind(('', port))
@@ -621,7 +641,7 @@ async def start_dagster_ui(project_id: str):
 
         # Find an available port
         try:
-            port = await asyncio.to_thread(find_available_port, start_port=3000)
+            port = await asyncio.to_thread(port_for, project_id)
         except RuntimeError as e:
             raise HTTPException(status_code=500, detail=str(e))
 

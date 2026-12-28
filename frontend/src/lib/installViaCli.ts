@@ -93,6 +93,8 @@ export interface BatchInstallItem {
   component_id: string;
   instance_name: string;
   attributes: Record<string, any>;
+  /** The library version that has these settings, when older ones don't. */
+  needs_version?: string;
 }
 
 export interface BatchInstallResult {
