@@ -1,3 +1,4 @@
+import { cellText } from '@/lib/cellText';
 import { useEffect, useMemo, useState } from 'react';
 import { ChevronDown, ChevronRight } from 'lucide-react';
 
@@ -201,7 +202,7 @@ export function computeProfile(rows: Array<Record<string, any>>, column: string,
     }
     nonNull++;
     values.push(v);
-    const key = String(v);
+    const key = cellText(v);
     seen.set(key, (seen.get(key) ?? 0) + 1);
   }
 

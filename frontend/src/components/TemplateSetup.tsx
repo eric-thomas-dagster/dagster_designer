@@ -1,44 +1,17 @@
 import { useMemo, useState } from 'react';
-import { ArrowLeft, Check, Loader2 } from 'lucide-react';
 import { useProjectStore } from '@/hooks/useProject';
 import { toId } from '@/lib/agentFlow';
-import { ADDING_HINT } from '@/lib/addStep';
 import { freeName, takenNames } from '@/lib/documentSources';
-import { friendlyError } from '@/lib/friendlyError';
-import { installBatch } from '@/lib/installViaCli';
-import { openRunResult } from '@/lib/runResult';
 import {
   buildNarrated, buildShorts, LENGTHS, narratedProblem, openAiKeyOf, SCENE_SECONDS, SHAPES, shortsProblem, VIDEO_TYPES, VOICES,
   type NarratedForm, type ShortsForm, type Template,
 } from '@/lib/templates';
-import { projectsApi } from '@/services/api';
 import { firstModel, ModelFields } from './KnowledgeFields';
-import { notify } from './Notifications';
 import { LocalFileNotice, PathBrowseButton } from './PathField';
 import { SavedKeyField } from './SavedKeyField';
-import { Steps } from './TemplatesPage';
+import { Choice, Field, FolderField, INPUT, Part, TemplateFrame, Tick } from './TemplateForm';
 
-const INPUT = 'w-full rounded-md border border-gray-300 bg-white px-2.5 py-1.5 text-sm font-normal text-gray-900 focus:outline-none focus:ring-2 focus:ring-blue-500';
 const IDEAS = ['The funniest moments', 'Useful tips that stand on their own', 'Strong opinions', 'The best questions and answers'];
-
-const Field = ({ label, children, help }: { label: string; children: React.ReactNode; help?: string }) => (
-  <div>
-    <label className="block space-y-1 text-xs font-medium text-gray-700"><span className="block">{label}</span>{children}</label>
-    {help && <p className="mt-1 text-xs text-gray-500">{help}</p>}
-  </div>
-);
-const Part = ({ title, children }: { title: string; children: React.ReactNode }) => (
-  <section aria-label={title} className="space-y-3 rounded-lg border border-gray-200 bg-white p-4">
-    <h3 className="text-sm font-semibold text-gray-900">{title}</h3>
-    {children}
-  </section>
-);
-const Choice = ({ on, onPick, children }: { on: boolean; onPick: () => void; children: React.ReactNode }) => (
-  <button type="button" aria-pressed={on} onClick={onPick} className={`rounded-md border px-3 py-1.5 text-sm ${on ? 'border-primary bg-primary/10 text-primary' : 'border-gray-300 text-gray-700 hover:bg-gray-50'}`}>{children}</button>
-);
-const Tick = ({ on, onChange, children }: { on: boolean; onChange: (on: boolean) => void; children: React.ReactNode }) => (
-  <label className="flex items-center gap-2 text-sm text-gray-700"><input type="checkbox" checked={on} onChange={(e) => onChange(e.target.checked)} /> {children}</label>
-);
 
 /** A template opened to be filled in. Adds all its steps in one go. */
 export function TemplateSetup({ template, onBack, onShowOnMap }: { template: Template; onBack: () => void; onShowOnMap: () => void }) {
@@ -56,8 +29,6 @@ export function TemplateSetup({ template, onBack, onShowOnMap }: { template: Tem
     from: 'text', text: '', step: '', style: '', scenes: 4, shape: '9:16', voice: 'nova', outputDir: 'story',
     model: firstModel(components), footageKey: 'GEMINI_API_KEY', speechKey: 'OPENAI_API_KEY',
   }));
-  const [saving, setSaving] = useState<string | null>(null);
-  const [problem, setProblem] = useState<string | null>(null);
 
   const model = isShorts ? shorts.model : story.model;
   const sameKey = openAiKeyOf(components, model);
@@ -65,39 +36,8 @@ export function TemplateSetup({ template, onBack, onShowOnMap }: { template: Tem
   const id = toId(name);
   const items = id ? (isShorts ? buildShorts({ ...shorts, speechKey }, id, components) : buildNarrated({ ...story, speechKey }, id)) : [];
   const missing = !id ? 'Give it a name.'
-    : !saving && items.some((i) => taken.has(i.instance_name)) ? 'Something in this project has this name already.'
+    : items.some((i) => taken.has(i.instance_name)) ? 'Something in this project has this name already.'
       : isShorts ? shortsProblem({ ...shorts, speechKey }) : narratedProblem({ ...story, speechKey });
-
-  const runNow = async () => {
-    const keys = items.map((i) => i.instance_name);
-    try {
-      const r = await projectsApi.materialize(project.id, keys);
-      if (!r.success) throw new Error(r.message || r.stderr);
-      openRunResult([keys[keys.length - 1]], { title: isShorts ? 'Your shorts are ready' : 'Your video is ready', popup: true });
-    } catch (e: any) {
-      const f = friendlyError(e?.message ?? String(e));
-      notify.error(`It didn't finish. ${[f.summary, f.hint].filter(Boolean).join(' ')}`);
-    }
-  };
-  const add = async () => {
-    if (missing || saving) return;
-    setSaving('Getting ready…');
-    setProblem(null);
-    try {
-      const done = await installBatch(project.id, items, setSaving);
-      const failed = done.results.find((r) => !r.ok);
-      if (done.rolled_back || failed) throw new Error(done.error || failed?.error || done.validation_error || "Dagster couldn't load it.");
-      if (done.project) useProjectStore.getState().setCurrentProject(done.project);
-      else await useProjectStore.getState().loadProject(project.id);
-      if (done.warnings.length) notify.problem(done.warnings.join('\n'), { title: 'Added, but not ready to run', kind: 'warning' });
-      else notify.success(`Added ${items.length} steps.`, { durationMs: 20_000, action: { label: isShorts ? 'Make the shorts now' : 'Make the video now', onClick: () => void runNow() } });
-      onShowOnMap();
-    } catch (e: any) {
-      const f = friendlyError(e?.message ?? String(e));
-      setProblem([f.summary, f.hint].filter(Boolean).join(' '));
-      setSaving(null);
-    }
-  };
 
   const speech = (label: string, set: (name: string) => void) => !sameKey && (
     <div role="group" aria-label={label} className="text-xs font-medium text-gray-700">{label}
@@ -105,47 +45,19 @@ export function TemplateSetup({ template, onBack, onShowOnMap }: { template: Tem
     </div>
   );
   return (
-    <div className="flex h-full flex-col bg-gray-50">
-      <fieldset disabled={!!saving} className="min-h-0 min-w-0 flex-1 overflow-y-auto">
-        <div className="max-w-3xl space-y-4 px-8 py-6">
-          <button type="button" onClick={onBack} className="inline-flex items-center gap-1 text-xs text-gray-600 hover:text-gray-900"><ArrowLeft className="h-3.5 w-3.5" /> All templates</button>
-          <div>
-            <h2 className="text-lg font-semibold text-gray-900">{template.title}</h2>
-            <p className="text-sm text-gray-500">{template.description}</p>
-            <Steps steps={template.steps ?? []} />
-          </div>
-          {isShorts
-            ? <ShortsFields form={shorts} set={(c) => setShorts((f) => ({ ...f, ...c }))} />
-            : <NarratedFields form={story} set={(c) => setStory((f) => ({ ...f, ...c }))} assets={project.graph.nodes.filter((n: any) => n.node_kind === 'asset' || n.type === 'asset').map((n: any) => String(n.data?.asset_key || n.id))} projectId={project.id} />}
-          <Part title={isShorts ? 'AI that picks the moments' : 'AI that writes the script'}>
-            <ModelFields value={model} onChange={(m) => (isShorts ? setShorts((f) => ({ ...f, model: m })) : setStory((f) => ({ ...f, model: m })))} />
-            {speech(isShorts ? 'OpenAI key, to write down what is said' : 'OpenAI key, for the voice', (k) => (isShorts ? setShorts((f) => ({ ...f, speechKey: k })) : setStory((f) => ({ ...f, speechKey: k }))))}
-          </Part>
-          <Part title="Name">
-            <input aria-label="Name" value={name} onChange={(e) => setName(e.target.value)} className={INPUT} />
-          </Part>
-        </div>
-      </fieldset>
-      <div className="flex items-center justify-end gap-3 border-t border-gray-200 bg-white px-8 py-4">
-        {problem ? <span role="alert" className="mr-auto text-xs text-red-700">It wasn't added. {problem}</span>
-          : <span role="status" className="mr-auto text-xs text-gray-500">{saving ? `${saving} ${ADDING_HINT}` : missing}</span>}
-        <button type="button" onClick={add} disabled={!!missing || !!saving} className="inline-flex flex-shrink-0 items-center gap-1.5 rounded-md bg-primary px-4 py-2 text-sm text-primary-foreground hover:bg-accent disabled:cursor-not-allowed disabled:opacity-50">
-          {saving ? <><Loader2 className="h-4 w-4 animate-spin" /> Adding…</> : <><Check className="h-4 w-4" /> Add to my project</>}
-        </button>
-      </div>
-    </div>
-  );
-}
-
-function FolderField({ label, value, onChange }: { label: string; value: string; onChange: (v: string) => void }) {
-  return (
-    <div>
-      <div className="flex items-end gap-2">
-        <div className="min-w-0 flex-1"><Field label={label}><input value={value} onChange={(e) => onChange(e.target.value)} className={INPUT} /></Field></div>
-        <PathBrowseButton name="folder" kind="directory" value={value} onPicked={onChange} />
-      </div>
-      <p className="mt-1 text-xs text-gray-500">A name on its own is a folder in this project.</p>
-    </div>
+    <TemplateFrame title={template.title} description={template.description} steps={template.steps ?? []} items={items} show={items[items.length - 1]?.instance_name ?? ''} missing={missing} onBack={onBack} onShowOnMap={onShowOnMap}
+      runLabel={isShorts ? 'Make the shorts now' : 'Make the video now'} doneTitle={isShorts ? 'Your shorts are ready' : 'Your video is ready'}>
+      {isShorts
+        ? <ShortsFields form={shorts} set={(c) => setShorts((f) => ({ ...f, ...c }))} />
+        : <NarratedFields form={story} set={(c) => setStory((f) => ({ ...f, ...c }))} assets={project.graph.nodes.filter((n: any) => n.node_kind === 'asset' || n.type === 'asset').map((n: any) => String(n.data?.asset_key || n.id))} projectId={project.id} />}
+      <Part title={isShorts ? 'AI that picks the moments' : 'AI that writes the script'}>
+        <ModelFields value={model} onChange={(m) => (isShorts ? setShorts((f) => ({ ...f, model: m })) : setStory((f) => ({ ...f, model: m })))} />
+        {speech(isShorts ? 'OpenAI key, to write down what is said' : 'OpenAI key, for the voice', (k) => (isShorts ? setShorts((f) => ({ ...f, speechKey: k })) : setStory((f) => ({ ...f, speechKey: k }))))}
+      </Part>
+      <Part title="Name">
+        <input aria-label="Name" value={name} onChange={(e) => setName(e.target.value)} className={INPUT} />
+      </Part>
+    </TemplateFrame>
   );
 }
 

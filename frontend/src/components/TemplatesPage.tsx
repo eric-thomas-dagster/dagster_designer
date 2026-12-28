@@ -1,14 +1,13 @@
 import { useEffect, useMemo, useState } from 'react';
-import { ArrowRight, Clapperboard, FileText, FolderPlus, Megaphone, MessageSquare, Search, Sparkles, Table2, Users } from 'lucide-react';
+import { ArrowRight, Clapperboard, Database, FileText, Megaphone, MessageSquare, Newspaper, Search, Sparkles, Table2, Users } from 'lucide-react';
 import { useProjectStore } from '@/hooks/useProject';
-import { useAgentTemplates } from '@/hooks/useAgentTemplates';
+import { useAgentTemplates, usePipelineTemplates } from '@/hooks/useAgentTemplates';
 import { categoriesOf, findTemplates, takeRequestedTemplate, TEMPLATE_EVENT, TEMPLATES, templatesWith, type Template } from '@/lib/templates';
 import { AgentPipelineBuilder } from './AgentPipelineBuilder';
-import { confirmDialog } from './Notifications';
+import { PipelineSetup } from './PipelineSetup';
 import { TemplateSetup } from './TemplateSetup';
-import { startWelcomeAction } from './WelcomeScreen';
 
-const ICONS: Record<string, typeof Table2> = { 'Video and audio': Clapperboard, 'Documents and web pages': FileText, 'Messages and support': MessageSquare, 'Sales and marketing': Megaphone, 'Teams and planning': Users, 'Tables and reports': Table2 };
+const ICONS: Record<string, typeof Table2> = { 'News and research': Newspaper, 'Video and audio': Clapperboard, 'Documents and web pages': FileText, 'Messages and support': MessageSquare, 'Sales and marketing': Megaphone, 'Teams and planning': Users, 'Tables and reports': Table2, 'Copy and sync data': Database };
 
 /** Whole pipelines to start from: search or pick a kind, fill in a few things, and the steps are in the project. */
 export function TemplatesPage({ onShowOnMap }: { onShowOnMap: () => void }) {
@@ -17,7 +16,8 @@ export function TemplatesPage({ onShowOnMap }: { onShowOnMap: () => void }) {
   const [category, setCategory] = useState<string | null>(null);
   const [open, setOpen] = useState<Template | null>(null);
   const agents = useAgentTemplates();
-  const all = useMemo(() => templatesWith(agents), [agents]);
+  const pipelines = usePipelineTemplates();
+  const all = useMemo(() => templatesWith(agents, pipelines), [agents, pipelines]);
   const categories = useMemo(() => categoriesOf(all), [all]);
   useEffect(() => {
     const take = () => { const id = takeRequestedTemplate(); if (id) setOpen(TEMPLATES.find((t) => t.id === id) ?? null); };
@@ -26,20 +26,17 @@ export function TemplatesPage({ onShowOnMap }: { onShowOnMap: () => void }) {
     return () => window.removeEventListener(TEMPLATE_EVENT, take);
   }, []);
   if (!project) return null;
+  if (open?.pipeline) return <PipelineSetup key={open.id} template={open.pipeline} onBack={() => setOpen(null)} onShowOnMap={onShowOnMap} />;
   if (open?.kind === 'build') return <TemplateSetup template={open} onBack={() => setOpen(null)} onShowOnMap={onShowOnMap} />;
 
-  const pick = async (t: Template) => {
-    if (t.kind !== 'project') return setOpen(t);
-    if (await confirmDialog(`"${t.title}" comes as a project of its own, with sample data. This one stays as it is.`, { title: 'Make a new project?', confirmLabel: 'Make it' })) startWelcomeAction({ action: 'starter', id: t.id });
-  };
   const found = findTemplates(query, category, all);
-  const agent = open && agents.find((s) => s.id === open.id);
+  const agent = open?.kind === 'agent' && agents.find((s) => s.id === open.id);
   return (
     <div className="h-full overflow-y-auto bg-gray-50 [scrollbar-gutter:stable]">
       <div className="space-y-5 px-8 py-6">
         <div>
           <h2 className="text-lg font-semibold text-gray-900">Templates</h2>
-          <p className="mt-1 text-sm text-gray-500">Whole pipelines to start from. Fill in a few things, then change any step you like.</p>
+          <p className="mt-1 text-sm text-gray-500">Whole pipelines to start from. Fill in a few things, then change any step you like. {all.length} so far.</p>
         </div>
         <div className="flex flex-wrap items-center gap-2">
           <label className="relative w-72 max-w-full">
@@ -58,14 +55,11 @@ export function TemplatesPage({ onShowOnMap }: { onShowOnMap: () => void }) {
               <h3 className="mb-2 flex items-center gap-1.5 text-sm font-semibold text-gray-900"><Icon className="h-4 w-4 text-gray-500" /> {c}</h3>
               <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 xl:grid-cols-3">
                 {found.filter((t) => t.category === c).map((t) => (
-                  <button key={t.id} type="button" onClick={() => void pick(t)} className="flex flex-col items-start rounded-lg border border-gray-200 bg-white p-4 text-left hover:border-primary hover:shadow-sm">
+                  <button key={`${t.kind}-${t.id}`} type="button" onClick={() => setOpen(t)} className="flex flex-col items-start rounded-lg border border-gray-200 bg-white p-4 text-left hover:border-primary hover:shadow-sm">
                     <span className="text-sm font-medium text-gray-900">{t.title}</span>
                     <span className="mt-0.5 text-xs text-gray-500">{t.description}</span>
                     {t.steps && <Steps steps={t.steps} />}
-                    <span className="mt-auto flex w-full items-center gap-1.5 pt-3 text-xs text-gray-500">
-                      <span className="mr-auto">Needs: {t.needs}</span>
-                      {t.kind === 'project' && <span className="inline-flex items-center gap-1 whitespace-nowrap"><FolderPlus className="h-3.5 w-3.5" /> New project</span>}
-                    </span>
+                    <span className="mt-auto pt-3 text-xs text-gray-500">Needs: {t.needs}</span>
                   </button>
                 ))}
               </div>

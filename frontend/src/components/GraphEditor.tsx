@@ -55,7 +55,7 @@ import { DagsterAIBar } from './DagsterAIBar';
 import { AddDataDialog } from './AddDataDialog';
 import type { IngestionPrefill } from '../lib/ingestionWizardFlow';
 import { notify, confirmDialog } from './Notifications';
-import { startRun } from '@/lib/runningAssets';
+import { startRun, useAnyRunning } from '@/lib/runningAssets';
 import { announceRan, seeResultAction, openRunResult, assetsToRunForResult, setResultViewer } from '@/lib/runResult';
 import { classifyStatus } from '@/lib/status';
 import { materializeFailure } from '@/lib/materializeError';
@@ -742,7 +742,6 @@ function GraphEditorInner({ onNodeSelect, onPrimitiveClick, onAddDataSource, vie
   const edgesRef = useRef(edges);
   edgesRef.current = edges;
   const [selectedAssets, setSelectedAssets] = useState<string[]>([]);
-  const [isMaterializing, setIsMaterializing] = useState(false);
   const [, setSchemasLoaded] = useState(false);
   const isInitialLoad = useRef(true);
   const hasTriggeredRegeneration = useRef(false);
@@ -2175,18 +2174,14 @@ function GraphEditorInner({ onNodeSelect, onPrimitiveClick, onAddDataSource, vie
     [setEdges, setNodes, nodes, edges, currentProject, isValidConnection, history, drawLine, keyOf]
   );
 
+  const selectedKeys = selectedAssets.map((id) => nodes.find((n) => n.id === id)?.data?.asset_key || id);
+  const isMaterializing = useAnyRunning(currentProject?.id, selectedKeys);
   const handleMaterializeSelected = async () => {
     if (!currentProject || selectedAssets.length === 0) return;
 
-    setIsMaterializing(true);
     try {
       // Get asset keys for selected assets
-      const assetKeys = selectedAssets
-        .map((id) => {
-          const node = nodes.find((n) => n.id === id);
-          return node?.data?.asset_key || id;
-        })
-        .filter(Boolean);
+      const assetKeys = selectedKeys.filter(Boolean);
 
       // `dg launch` fails outright for a partitioned asset with no
       // `--partition` -- confirmed live: materializing customer_rfm_segments
@@ -2252,8 +2247,6 @@ function GraphEditorInner({ onNodeSelect, onPrimitiveClick, onAddDataSource, vie
     } catch (error: any) {
       console.error('Materialize selected failed:', error);
       notify.problem(error, { title: 'Materialization failed' });
-    } finally {
-      setIsMaterializing(false);
     }
   };
 

@@ -57,11 +57,19 @@ FORMS: dict[str, dict[str, Any]] = {
     # These take a login in the browser instead of a key.
     "notion_sign_in": {"name": "Notion", "summary": "Search and read your Notion pages. You sign in once in your browser.", "component": "notion_mcp_server",
                        "sign_in": "https://mcp.notion.com/mcp", "fields": [_NAME, _NOTES]},
+    "higgsfield_sign_in": {"name": "Higgsfield", "summary": "Make pictures and videos with many AI models. You sign in once in your browser, and what it makes uses credits of your Higgsfield account.",
+                           "component": "hosted_mcp_server", "sign_in": "https://mcp.higgsfield.ai/mcp", "fields": [_NAME, _NOTES]},
     "other_sign_in": {"name": "Another service you sign in to", "summary": "Linear, Asana and other services whose MCP server opens a sign-in page instead of asking for a key.",
                       "component": "hosted_mcp_server", "sign_in": "", "fields": [
         _CALLED, _field("url", "Web address", "The service's help pages have it, such as https://mcp.linear.app/mcp.", required=True), _NOTES]},
 }
-_SIGN_INS = {f["component"]: i for i, f in FORMS.items() if "sign_in" in f}
+_SIGN_INS = {f["component"]: i for i, f in FORMS.items() if "sign_in" in f}  # the last one for a component is its general form
+
+
+def _sign_in_of(component_id: str | None, url: Any) -> str | None:
+    """The form a server with a login was made with."""
+    known = (i for i, f in FORMS.items() if f.get("component") == component_id and f.get("sign_in") and f["sign_in"] == url)
+    return next(known, _SIGN_INS.get(component_id))
 
 
 def family(component_type: str | None) -> str:
@@ -97,7 +105,7 @@ def signs_in(component_id: str) -> bool:
 
 async def sign_in_form(component: Any) -> dict[str, Any] | None:
     """The short form of a server that uses a sign-in."""
-    return FORMS.get(_SIGN_INS.get((await connections.catalog_entry(component) or {}).get("id")))
+    return FORMS.get(_sign_in_of((await connections.catalog_entry(component) or {}).get("id"), (component.attributes or {}).get("url")))
 
 
 async def offered(folder: Path | None = None) -> list[dict[str, Any]]:
@@ -128,13 +136,13 @@ async def in_project(project: Any, folder: Path | None = None) -> list[dict[str,
         entry, key = await connections.catalog_entry(c) or {}, key_of(c)
         if entry.get("id") in OWN_LOOKUPS:
             continue
-        form = form_of(c) if entry.get("id") == GENERAL else _SIGN_INS.get(entry.get("id"), entry.get("id"))
-        if form == "other_sign_in" and (c.attributes or {}).get("token_store") == "state":
+        form = form_of(c) if entry.get("id") == GENERAL else _sign_in_of(entry.get("id"), (c.attributes or {}).get("url")) or entry.get("id")
+        if entry.get("id") == "hosted_mcp_server" and (c.attributes or {}).get("token_store") == "state":
             form = None  # its login is kept by Dagster, not here
         out.append({"step": c.id, "name": key, "service": titles.get(form, "MCP server") if form not in ("web_server", "program_server", "other_sign_in") else "MCP server", "form": form,
                     # whether a project published to Dagster+ can use it; None when it has a key, which is published like any other
                     "on_dagster_plus": cloud_sign_in.state_of(c.attributes or {}, folder, latest) if entry.get("id") in _SIGN_INS else None,
-                    "sign_in": {"form": _SIGN_INS[entry["id"]], "url": (c.attributes or {}).get("url")} if entry.get("id") in _SIGN_INS else None,
+                    "sign_in": {"form": _sign_in_of(entry["id"], (c.attributes or {}).get("url")), "url": (c.attributes or {}).get("url")} if entry.get("id") in _SIGN_INS else None,
                     "renewer": getattr(cloud_sign_in.renewer_of(project, (c.attributes or {}).get("state_key")), "id", None),
                     "used_by": [s.id for s in project.components if s.id != c.id and connections._mentions(s.attributes, key)]})
     return out
@@ -186,11 +194,12 @@ def signed_in_settings(form: str, values: dict[str, Any], key: str, job_id: str 
     job = server_sign_in.finished(job_id, url) if job_id else None
     if job is None and (not now.get("oauth_dir") or (not fixed and url != now.get("url"))):
         raise LookupProblem("Sign in first.")
-    if not fixed:
+    any_service = FORMS[form]["component"] == "hosted_mcp_server"  # it has to be told where, and what may be used
+    if any_service:
         out["url"] = url
     if job:
         out["oauth_dir"] = server_sign_in.folder_of(job["id"])
-        if not fixed:
+        if any_service:
             out["allow"] = job["tools"]
     return out
 

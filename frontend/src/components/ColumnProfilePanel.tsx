@@ -1,3 +1,4 @@
+import { cellText } from '@/lib/cellText';
 import { useMemo, useState } from 'react';
 
 interface ColumnProfilePanelProps {
@@ -367,7 +368,7 @@ function computeProfile(rows: Array<Record<string, any>>, column: string, dtypeH
     // Rough memory estimate — pandas-profiling reports 8 bytes per numeric
     // cell and len(str) per string cell. Not exact, useful as a signal.
     memoryBytes += typeof v === 'string' ? v.length : 8;
-    const key = String(v);
+    const key = cellText(v);
     seen.set(key, (seen.get(key) ?? 0) + 1);
 
     if (isNumericHint || (!isBoolHint && !isDateHint && typeof v === 'number')) {

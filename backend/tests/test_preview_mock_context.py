@@ -70,3 +70,12 @@ def test_a_preview_looks_for_files_where_a_run_does(tmp_path, monkeypatch, capsy
         pass
     capsys.readouterr()
     assert Path(os.getcwd()).resolve() == project.resolve()
+
+
+def test_a_table_with_notes_about_it_is_the_table():
+    from dagster import AssetKey, Output
+    mod = _mod()
+    key = AssetKey(["a"])
+    assert mod.call_step(key, lambda up: Output([up], metadata={"rows": 1}), None, {"up": 7}) == [7]
+    empty = mod.call_step(key, lambda: Output(None, metadata={"rows": 1}), None, {})
+    assert type(empty).__name__ == "Output"  # its notes are all there is to show

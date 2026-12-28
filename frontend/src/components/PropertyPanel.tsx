@@ -1,3 +1,4 @@
+import { trackRun, useIsRunning } from '@/lib/runningAssets';
 import { deleteStep } from '@/lib/stepEdits';
 import { useState, useEffect, useMemo, Suspense } from 'react';
 import { useSimpleMode } from '@/hooks/useSimpleMode';
@@ -414,9 +415,10 @@ export function PropertyPanel({ nodeId, onConfigureComponent, onOpenFile, onNewP
   const [, setFormData] = useState<Record<string, any>>({});
   const [, setLabel] = useState('');
   const [, setTranslation] = useState<Record<string, any>>({});
-  const [isMaterializing, setIsMaterializing] = useState(false);
+  // Only this step: another one can be run while the first is still going.
+  const isMaterializing = useIsRunning(currentProject?.id, (currentProject?.graph.nodes.find((n) => n.id === nodeId)?.data as any)?.asset_key || nodeId || '');
   const [isSaving, setIsSaving] = useState(false);
-  const [materializeResult, setMaterializeResult] = useState<{ success: boolean; message: string } | null>(null);
+  const [materializeResult, setMaterializeResult] = useState<{ of: string | null; success: boolean; message: string } | null>(null);
   const [saveResult, setSaveResult] = useState<{ success: boolean; message: string } | null>(null);
   const [showMaterializeMenu, setShowMaterializeMenu] = useState(false);
   const [showLaunchpad, setShowLaunchpad] = useState(false);
@@ -644,7 +646,6 @@ export function PropertyPanel({ nodeId, onConfigureComponent, onOpenFile, onNewP
 
       const tags = await askWhatGoesIn(currentProject.components, [node.data.asset_key || node.id]);
       if (tags === null) return;
-      setIsMaterializing(true);
       setMaterializeResult(null);
 
       try {
@@ -652,6 +653,7 @@ export function PropertyPanel({ nodeId, onConfigureComponent, onOpenFile, onNewP
         const result = await projectsApi.materialize(currentProject.id, [assetKey], undefined, tags);
 
         setMaterializeResult({
+          of: nodeId,
           success: result.success,
           message: result.message,
         });
@@ -664,11 +666,10 @@ export function PropertyPanel({ nodeId, onConfigureComponent, onOpenFile, onNewP
       } catch (error) {
         console.error('Materialize failed:', error);
         setMaterializeResult({
+          of: nodeId,
           success: false,
           message: 'Failed to materialize asset. Check console for details.',
         });
-      } finally {
-        setIsMaterializing(false);
       }
     };
 
@@ -700,7 +701,6 @@ export function PropertyPanel({ nodeId, onConfigureComponent, onOpenFile, onNewP
     const handleLaunchpadSubmit = async (config?: Record<string, any>, tags?: Record<string, string>, partition?: string) => {
       if (!currentProject) return;
 
-      setIsMaterializing(true);
       setMaterializeResult(null);
 
       try {
@@ -708,6 +708,7 @@ export function PropertyPanel({ nodeId, onConfigureComponent, onOpenFile, onNewP
         const result = await projectsApi.materialize(currentProject.id, [assetKey], config, tags, partition);
 
         setMaterializeResult({
+          of: nodeId,
           success: result.success,
           message: result.message,
         });
@@ -720,12 +721,11 @@ export function PropertyPanel({ nodeId, onConfigureComponent, onOpenFile, onNewP
       } catch (error) {
         console.error('Materialize failed:', error);
         setMaterializeResult({
+          of: nodeId,
           success: false,
           message: 'Failed to materialize asset. Check console for details.',
         });
         throw error;
-      } finally {
-        setIsMaterializing(false);
       }
     };
 
@@ -737,13 +737,14 @@ export function PropertyPanel({ nodeId, onConfigureComponent, onOpenFile, onNewP
     const handleBackfillSubmit = async (request: BackfillRequest) => {
       if (!currentProject) return;
 
-      setIsMaterializing(true);
       setMaterializeResult(null);
 
       try {
-        const result = await partitionsApi.launchBackfill(currentProject.id, request);
+        const finished = trackRun(currentProject.id, [node.data.asset_key || node.id]);
+        const result = await partitionsApi.launchBackfill(currentProject.id, request).finally(finished);
 
         setMaterializeResult({
+          of: nodeId,
           success: result.success,
           message: result.message,
         });
@@ -756,12 +757,11 @@ export function PropertyPanel({ nodeId, onConfigureComponent, onOpenFile, onNewP
       } catch (error) {
         console.error('Backfill failed:', error);
         setMaterializeResult({
+          of: nodeId,
           success: false,
           message: 'Failed to launch backfill. Check console for details.',
         });
         throw error;
-      } finally {
-        setIsMaterializing(false);
       }
     };
 
@@ -949,7 +949,7 @@ export function PropertyPanel({ nodeId, onConfigureComponent, onOpenFile, onNewP
               )}
             </div>
           </div>
-          {materializeResult && (
+          {materializeResult && materializeResult.of === nodeId && (
             <div className={`text-xs px-3 py-2 rounded-md ${materializeResult.success ? 'bg-green-50 text-green-800 border border-green-200' : 'bg-red-50 text-red-800 border border-red-200'}`}>
               {materializeResult.message}
             </div>

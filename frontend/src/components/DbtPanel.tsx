@@ -1,3 +1,4 @@
+import { CellValue } from './CellValue';
 import { useEffect, useMemo, useState } from 'react';
 import { useQuery } from '@tanstack/react-query';
 import { FileCode, Play, Loader2, CheckCircle2, XCircle, AlertTriangle, TestTube2, Book, FileText, Search, Layers, GitCommit, GitCompare, Clock, Eye, DollarSign, X, Network, Filter, Share2, ExternalLink, Sparkles, Plus, Trash2, Sigma, Copy, Tags } from 'lucide-react';
@@ -2549,8 +2550,8 @@ function PreviewModal({
                       {preview.columns.map((c) => {
                         const v = row[c];
                         return (
-                          <td key={c} className="px-3 py-1.5 text-gray-800 border-b border-gray-100 max-w-xs truncate" title={String(v ?? '')}>
-                            {v === null || v === undefined ? <span className="italic text-gray-400">null</span> : String(v)}
+                          <td key={c} className="px-3 py-1.5 text-gray-800 border-b border-gray-100 max-w-xs truncate">
+                            <CellValue value={v} column={c} />
                           </td>
                         );
                       })}

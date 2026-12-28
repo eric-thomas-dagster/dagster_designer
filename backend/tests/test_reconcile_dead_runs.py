@@ -7,6 +7,8 @@ import subprocess
 import sys
 import time
 
+import pytest
+
 from scripts import query_local_runs as q
 
 
@@ -39,6 +41,7 @@ def test_unknown_start_time_is_assumed_alive(monkeypatch):
     assert q._pid_alive(os.getpid(), since=time.time() - 3 * 86400) is True
 
 
+@pytest.mark.skipif(sys.platform == "win32", reason="asks Windows itself")
 def test_permission_error_still_gets_the_start_time_check(monkeypatch):
     def deny(pid, sig):
         raise PermissionError
@@ -105,3 +108,17 @@ def test_finished_runs_and_missing_pids_are_left_alone():
     assert gone("SUCCESS", start_time=time.time() - 300, pid=999999) is False
     assert gone("FAILURE", start_time=time.time() - 300, pid=999999) is False
     assert gone("STARTED", start_time=time.time() - 300, pid=None) is False
+
+
+@pytest.mark.skipif(sys.platform != "win32", reason="Windows only")
+def test_windows_is_asked_without_sending_a_signal(monkeypatch):
+    monkeypatch.setattr(os, "kill", lambda *a: pytest.fail("signal 0 is Ctrl+C on Windows"))
+    p = subprocess.Popen([sys.executable, "-c", "input()"], stdin=subprocess.PIPE)
+    try:
+        alive, started = q._windows_process(p.pid)
+        assert alive and abs(started - time.time()) < 30
+        assert q._pid_alive(p.pid, since=time.time()) is True
+    finally:
+        p.communicate(b"\n")
+    assert q._pid_alive(p.pid, since=time.time()) is False
+    assert q._windows_process(4)[0] is True  # the system's own process: it exists, whatever we may see of it

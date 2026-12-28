@@ -679,7 +679,9 @@ def call_step(key, func, context, kwargs):
     first = params[0] if params else None
     asks = first is not None and (first.name not in kwargs or first.name.strip("_") == "context") and first.kind is not inspect.Parameter.VAR_KEYWORD
     try:
-        return func(context, **kwargs) if asks else func(**kwargs)
+        out = func(context, **kwargs) if asks else func(**kwargs)
+        # Dagster's Output is the rows with notes about them.
+        return out.value if type(out).__name__ == "Output" and out.value is not None else out
     except Exception as e:
         if _guard and BLOCKED in f"{e} {e.__cause__} {e.__context__}":
             return saved_result(key)

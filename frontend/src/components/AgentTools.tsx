@@ -22,7 +22,7 @@ export function useAgentTools(project: Project | null) {
   });
 }
 
-const POPULAR = ['github_server', 'tavily_tool_server', 'notion_sign_in', 'playwright_mcp_server', 'supabase_mcp_server', 'sentry_mcp_server', 'atlassian_mcp_server', 'other_sign_in', 'web_server', 'program_server'];
+const POPULAR = ['github_server', 'tavily_tool_server', 'notion_sign_in', 'higgsfield_sign_in', 'playwright_mcp_server', 'supabase_mcp_server', 'sentry_mcp_server', 'atlassian_mcp_server', 'other_sign_in', 'web_server', 'program_server'];
 
 /** Pick a server to register, then fill in its short form. */
 export function AddAgentTools({ project, offered, onClose, onAdded }: {

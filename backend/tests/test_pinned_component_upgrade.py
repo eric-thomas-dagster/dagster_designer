@@ -50,3 +50,15 @@ def test_pin_still_blocks_without_the_users_agreement(tmp_path, monkeypatch):
     calls = _fake(monkeypatch)
     out = cd.ensure_package_provides(_project(tmp_path, "==0.10.120"), "x", latest="0.11.2")
     assert calls == [] and out["blocked"]
+
+
+def test_a_component_with_newer_settings_updates_the_library(tmp_path, monkeypatch):
+    from app.services import library_versions as lv
+    calls = _fake(monkeypatch)
+    monkeypatch.setattr(cd, "package_provides", lambda d, c: True)
+    monkeypatch.setattr(lv, "installed_version", lambda d: "0.11.2" if calls else "0.10.9")
+    project = _project(tmp_path, "")
+    assert cd.ensure_package_provides(project, "x", at_least="0.10.9") == {"upgraded": False, "blocked": None, "failed": None}
+    too_new = cd.ensure_package_provides(project, "x", latest="0.11.2", at_least="0.12.0")
+    assert calls == [] and "0.12.0" in too_new["failed"]
+    assert cd.ensure_package_provides(project, "x", latest="0.11.2", at_least="0.11.0")["upgraded"] and calls == [None]

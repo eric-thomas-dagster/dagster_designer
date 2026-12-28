@@ -42,6 +42,11 @@ export function startRun(projectId: string, assetKey: string): (() => void) | nu
   return isRunning(projectId, assetKey) ? null : trackRun(projectId, [assetKey]);
 }
 
+/** Whether any of these is running. Others may run meanwhile: a project can do several runs at once. */
+export function useAnyRunning(projectId: string | undefined, assetKeys: string[]): boolean {
+  return useRunning((s) => !!projectId && (!!s.counts[idFor(projectId, ALL)] || assetKeys.some((k) => !!s.counts[idFor(projectId, k)])));
+}
+
 export function useIsRunning(projectId: string | undefined, assetKey: string): boolean {
   return useRunning((s) => !!projectId && (!!s.counts[idFor(projectId, assetKey)] || !!s.counts[idFor(projectId, ALL)]));
 }
