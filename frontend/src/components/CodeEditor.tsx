@@ -20,6 +20,7 @@ import {
   
   
 } from 'lucide-react';
+import { FilePreview, canPreview } from './FilePreview';
 import { filesApi, projectsApi, type FileTreeNode } from '@/services/api';
 import { FoldedPanel, HidePanel } from './SidePanel';
 import { Terminal } from './Terminal';
@@ -160,6 +161,8 @@ interface OpenFile {
   path: string;
   content: string;
   isDirty: boolean;
+  /** It isn't text: something to look at. */
+  preview?: boolean;
 }
 
 export function CodeEditor({ projectId, fileToOpen, onFileOpened }: CodeEditorProps) {
@@ -338,8 +341,9 @@ export function CodeEditor({ projectId, fileToOpen, onFileOpened }: CodeEditorPr
       notify.error(`Failed to open file: ${error?.response?.data?.detail || error?.message || 'Unknown error'}`);
     },
     onSuccess: (data, variables) => {
-      if (data.is_binary) {
-        notify.error('Cannot open binary file');
+      const preview = !!data.is_binary && canPreview(variables.filePath);
+      if (data.is_binary && !preview) {
+        notify.info('This file isn’t text, so it can’t be shown here. Open it in the program it was made with.');
         return;
       }
 
@@ -358,6 +362,7 @@ export function CodeEditor({ projectId, fileToOpen, onFileOpened }: CodeEditorPr
           path: variables.filePath,
           content: data.content || '',
           isDirty: false,
+          preview,
         },
       ]);
       setActiveFilePath(variables.filePath);
@@ -376,6 +381,7 @@ export function CodeEditor({ projectId, fileToOpen, onFileOpened }: CodeEditorPr
       if (changedProject !== projectId) return;
       queryClient.invalidateQueries({ queryKey: ['files', projectId] });
       const { reload, conflicts, deleted } = openFileImpact(openFilesRef.current, changes);
+      void queryClient.invalidateQueries({ queryKey: ['file-preview', projectId] });
       for (const path of reload) {
         filesApi
           .read(projectId, path)
@@ -1120,14 +1126,14 @@ export function CodeEditor({ projectId, fileToOpen, onFileOpened }: CodeEditorPr
               </div>
             </div>
             <div className="flex items-center space-x-2">
-              <button
+              {!activeFile.preview && <button
                 onClick={handleSaveFile}
                 disabled={!activeFile.isDirty || writeFileMutation.isPending}
                 className="flex items-center space-x-2 px-4 py-2 text-sm bg-blue-600 text-white rounded-md disabled:opacity-50 disabled:cursor-not-allowed hover:bg-blue-700"
               >
                 <Save className="w-4 h-4" />
                 <span>Save</span>
-              </button>
+              </button>}
               <button
                 onClick={() => {
                   if (hasSelection) {
@@ -1165,7 +1171,7 @@ export function CodeEditor({ projectId, fileToOpen, onFileOpened }: CodeEditorPr
 
         {/* Monaco Editor */}
         <div className={terminalOpen ? 'flex-1 min-h-0' : 'flex-1'}>
-          {activeFile ? (
+          {activeFile?.preview ? <FilePreview projectId={projectId} path={activeFile.path} /> : activeFile ? (
             <Editor
               height="100%"
               language={getLanguageFromPath(activeFile.path)}

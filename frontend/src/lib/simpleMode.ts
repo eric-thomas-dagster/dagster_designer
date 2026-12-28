@@ -144,6 +144,11 @@ interface NavMeta {
 
 /** Every sidebar tab, keyed by its (unchanged) tab id. */
 export const NAV_META: Record<string, NavMeta> = {
+  home: {
+    label: 'Insights',
+    description: 'What needs a look in this project, and what could be better.',
+    group: 'top',
+  },
   assets: {
     label: 'Assets',
     simpleLabel: 'Map',
@@ -207,7 +212,7 @@ export const NAV_META: Record<string, NavMeta> = {
     group: 'runs',
   },
   insights: {
-    label: 'Insights',
+    label: 'Usage',
     description: 'Cost, usage and reliability over time, from Dagster+.',
     group: 'advanced',
   },

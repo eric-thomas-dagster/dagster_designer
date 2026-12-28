@@ -1,0 +1,50 @@
+"""Showing a spreadsheet in the code editor."""
+import datetime as dt
+
+import pytest
+from fastapi.testclient import TestClient
+from openpyxl import Workbook
+
+from app.api import files
+from app.main import app
+from app.services import sheet_preview
+
+
+@pytest.fixture
+def book(tmp_path):
+    b = Workbook()
+    b.active.title = "Orders"
+    for row in (["id", "day", "total"], [1, dt.datetime(2026, 12, 1), 5.0], [2, None, 7.25], [None, None, None]):
+        b.active.append(row)
+    b.create_sheet("Empty")
+    long = b.create_sheet("Long")
+    for i in range(300):
+        long.append([i] * 70)
+    b.save(tmp_path / "shop.xlsx")
+    return tmp_path / "shop.xlsx"
+
+
+def test_the_first_sheet_and_another(book):
+    first = sheet_preview.preview(book)
+    assert first["sheets"] == ["Orders", "Empty", "Long"] and first["total_rows"] == 3
+    assert first["rows"] == [["id", "day", "total"], ["1", "2026-12-01", "5"], ["2", "", "7.25"]]
+    assert sheet_preview.preview(book, "Empty")["rows"] == []
+    long = sheet_preview.preview(book, "Long")
+    assert len(long["rows"]) == 200 and long["total_rows"] == 300 and long["more_columns"] == 10
+
+
+def test_what_cannot_be_shown(tmp_path):
+    (tmp_path / "broken.xlsx").write_bytes(b"no")
+    with pytest.raises(ValueError, match="couldn't be read"):
+        sheet_preview.preview(tmp_path / "broken.xlsx")
+    with pytest.raises(ValueError, match="can't be shown"):
+        sheet_preview.preview(tmp_path / "a.xls")
+
+
+def test_only_files_of_the_project(book, monkeypatch):
+    (book.parent / "p").mkdir()
+    monkeypatch.setattr(files.file_service, "_get_project_path", lambda i: book.parent if i == "all" else book.parent / "p")
+    web = TestClient(app)
+    assert web.get("/api/v1/files/sheet/all/shop.xlsx", params={"sheet": "Long"}).json()["sheet"] == "Long"
+    assert web.get("/api/v1/files/sheet/p/..%2Fshop.xlsx").status_code in (400, 404)
+    assert web.get("/api/v1/files/sheet/all/none.xlsx").status_code == 404

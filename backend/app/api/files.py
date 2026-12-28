@@ -90,6 +90,24 @@ async def read_file(project_id: str, file_path: str):
         raise HTTPException(status_code=500, detail=f"Failed to read file: {str(e)}")
 
 
+@router.get("/sheet/{project_id}/{file_path:path}")
+def read_sheet(project_id: str, file_path: str, sheet: str | None = None):
+    """The first rows of a spreadsheet in the project, to look at in the code editor."""
+    from ..services import sheet_preview
+    try:
+        folder = file_service._get_project_path(project_id)
+        target = folder / file_path
+        if not file_service._is_safe_path(folder, target):
+            raise ValueError("This file isn't in the project.")
+        if not target.is_file():
+            raise FileNotFoundError("This file isn't there any more.")
+        return sheet_preview.preview(target, sheet)
+    except FileNotFoundError as e:
+        raise HTTPException(status_code=404, detail=str(e))
+    except ValueError as e:
+        raise HTTPException(status_code=400, detail=str(e))
+
+
 def _invalidate_if_definition_file(project_id: str, file_path: str) -> None:
     """A saved/deleted source file can change whether the project validates, so
     forget cached validation/definitions -- otherwise 'Retry validation' right

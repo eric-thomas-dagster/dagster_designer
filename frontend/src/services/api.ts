@@ -1596,6 +1596,10 @@ export const filesApi = {
     return response.data;
   },
 
+  /** The first rows of a spreadsheet in the project. */
+  sheet: async (projectId: string, filePath: string, sheet?: string): Promise<{ sheets: string[]; sheet: string; rows: string[][]; total_rows: number; more_columns: number }> =>
+    (await api.get(`/files/sheet/${projectId}/${filePath.split('/').map(encodeURIComponent).join('/')}`, { params: { sheet }, timeout: 60_000 })).data,
+
   read: async (projectId: string, filePath: string): Promise<FileReadResponse> => {
     const response = await api.get<FileReadResponse>(`/files/read/${projectId}/${filePath}`);
     return response.data;

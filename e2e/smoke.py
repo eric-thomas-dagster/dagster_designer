@@ -37,7 +37,7 @@ BACKEND_PYTHON = os.environ.get("SMOKE_BACKEND_PYTHON") or (str(_venv_py) if _ve
 
 # A fresh browser starts in Simple mode (plain labels, grouped sidebar). The run turns on its Advanced switch so the
 # developer tabs (Code, Resources, dbt) are covered too. Tabs are found by role, so a group heading never matches.
-TABS = ["Monitors", "Runs", "Schedules & triggers", "Code", "Connections", "Alerts", "dbt", "Map", "Catalog", "Templates", "Library"]
+TABS = ["Insights", "Monitors", "Runs", "Schedules & triggers", "Code", "Connections", "Alerts", "dbt", "Map", "Catalog", "Templates", "Library"]
 ASSETS = ["raw_orders", "clean_orders", "order_totals", "lonely_asset"]
 # Requests that must never be made for a local project (they 400 and just add noise / load).
 FORBIDDEN_REQUESTS = ("/preview/status",)
@@ -51,6 +51,12 @@ def check(ok: bool, what: str) -> None:
         failures.append(what)
 
 
+def show_map(pg) -> None:
+    """A project opens on what needs a look, or on its map when it was made just now. Go to the map either way."""
+    pg.wait_for_timeout(2000)
+    pg.locator("nav[data-app-frame]").get_by_text("Map", exact=True).click()
+
+
 def open_project(pg) -> None:
     pg.reload()
     pg.wait_for_timeout(2000)
@@ -58,6 +64,7 @@ def open_project(pg) -> None:
     pg.get_by_text("Open project", exact=True).click()
     pg.wait_for_timeout(800)
     pg.get_by_text("smoke-fixture", exact=False).first.click()
+    show_map(pg)
     pg.wait_for_selector(".react-flow__node-asset", timeout=30000)
     pg.wait_for_timeout(2500)
 
@@ -267,6 +274,7 @@ def run(lazy: bool) -> int:
             pg.get_by_text("Open project", exact=True).click()
             pg.wait_for_timeout(800)
             pg.get_by_text("smoke-fixture", exact=False).first.click()
+            show_map(pg)
             try:
                 pg.wait_for_selector(".react-flow__node", timeout=30000)
                 check(True, "graph renders nodes after opening the project")
@@ -340,6 +348,7 @@ def run(lazy: bool) -> int:
                     pg.get_by_text("Open project", exact=True).click()
                     pg.wait_for_timeout(800)
                     pg.get_by_text("smoke-fixture", exact=False).first.click()
+                    show_map(pg)
                     pg.wait_for_selector(".react-flow__node", timeout=30000)
                     box = pg.get_by_placeholder("Ask Dagster AI to build a pipeline", exact=False)
                     box.fill("add a domain column from email")

@@ -7,7 +7,7 @@ import { FoldedPanel, HidePanel } from './components/SidePanel';
 import { PageHeader } from './components/PageHeader';
 import { getMapDrop, setMapDrop } from './lib/mapEdits';
 import { movesLines } from './lib/movesLines';
-import { useState, useEffect, useRef, lazy, Suspense } from 'react';
+import { useMemo, useState, useEffect, useRef, lazy, Suspense } from 'react';
 import * as Tabs from '@radix-ui/react-tabs';
 import * as DropdownMenu from '@radix-ui/react-dropdown-menu';
 import * as Tooltip from '@radix-ui/react-tooltip';
@@ -69,7 +69,7 @@ import { setActiveTabGlobal } from './services/activeTab';
 import { onMenuAction, onQuitRequested, onBackendReady, confirmQuit, openExternalUrl, getPlatform, isTauri } from './services/tauri';
 import { WindowsCaptionButtons } from './components/WindowsCaptionButtons';
 import { hasUnsavedChanges } from './hooks/useUnsavedChanges';
-import { Bot, Network, Plug, FileCode, Zap, Package, ExternalLink, Settings, SlidersHorizontal, ChevronDown, Skull, AlertTriangle, X, Loader2, CheckCircle, XCircle, PanelLeftClose, PanelLeft, Clock, Play, Radar, Timer, Download, Database, ShieldCheck, Cloud, Bell, BarChart3, Send, Table2, LayoutTemplate } from 'lucide-react';
+import { Bot, Network, Plug, FileCode, Zap, Package, ExternalLink, Settings, SlidersHorizontal, ChevronDown, Skull, AlertTriangle, X, Loader2, CheckCircle, XCircle, PanelLeftClose, PanelLeft, Clock, Play, Radar, Timer, Download, Database, ShieldCheck, Cloud, Bell, BarChart3, Lightbulb, Send, Table2, LayoutTemplate } from 'lucide-react';
 import { projectsApi as _projectsApi } from './services/api';
 import { dagsterUIApi, projectsApi, filesApi, primitivesApi, dagsterPlusOrgBaseUrl, assetsApi } from './services/api';
 import { subscribeRecipeEditor, type ExistingPipeline } from './lib/recipeEditor';
@@ -123,6 +123,7 @@ const AddMonitorDialog = lazyComponent(() => import('./components/AddMonitorDial
 const AddComponentModal = lazyComponent(() => import('./components/AddComponentModal'), 'AddComponentModal');
 const DraftsPanel = lazyComponent(() => import('./components/DraftsPanel'), 'DraftsPanel');
 const IngestionsPanel = lazyPage(() => import('./components/IngestionsPanel'), 'IngestionsPanel');
+const HomePage = lazyPage(() => import('./components/HomePage'), 'HomePage');
 const InsightsPanel = lazyPage(() => import('./components/InsightsPanel'), 'InsightsPanel');
 const DbtPanel = lazyPage(() => import('./components/DbtPanel'), 'DbtPanel');
 const MonitorsPanel = lazyPage(() => import('./components/MonitorsPanel'), 'MonitorsPanel');
@@ -519,7 +520,7 @@ function App() {
   // a materialization starts) -- see lib/runLink.ts.
   useEffect(() => registerRunOpener(handleOpenRun), []); // eslint-disable-line react-hooks/exhaustive-deps
   useEffect(() => {
-    const open = (e: Event) => setActiveMainTab((e as CustomEvent<string>).detail);
+    const open = (e: Event) => { const to = (e as CustomEvent<string>).detail; if (to === 'catalog') openFromMenu(to); else setActiveMainTab(to); };
     const openTemplates = () => setActiveMainTab('templates');
     window.addEventListener('designer:open-tab', open);
     window.addEventListener(TEMPLATE_EVENT, openTemplates);
@@ -1531,7 +1532,20 @@ function App() {
   }, [currentProject?.id, currentProject?.dagster_plus_graph_hydrated_at]);
   const { drafts: allDrafts, refresh: refreshDrafts, refreshKey: draftsRefreshKey } = useDrafts(currentProject?.id ?? null);
 
+  const draftsToSend = useMemo(() => allDrafts.filter((d) => d.status === 'draft').map((d) => d.title || d.component_id), [allDrafts]);
+  // A project opens on what needs a look. One that is empty or was made just now opens on its map, to see it take shape.
+  useEffect(() => {
+    const p = useProjectStore.getState().currentProject;
+    if (!p) return;
+    const made = Date.parse(p.created_at ?? '');
+    const known = p.graph.nodes.length > 0 && !(Date.now() - made < 3_600_000);
+    if (known) setActiveMainTab('home');
+    else if (activeMainTabRef.current === 'home') setActiveMainTab('assets');
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- once for each project that is opened
+  }, [currentProject?.id]);
+
   const navItems = [
+    { value: 'home', label: 'Insights', icon: Lightbulb },
     { value: 'assets', label: 'Assets', icon: Network },
     { value: 'catalog', label: 'Catalog', icon: Table2 },
     // Everything on it adds to the project, which a Dagster+ one doesn't allow.
@@ -2181,6 +2195,10 @@ function App() {
 
           {/* dbt Tab Content — model catalog + docs + one-click runs
               over any dbt project (local or cloned) in this project. */}
+          <Tabs.Content value="home" className="flex-1 overflow-hidden">
+            {currentProject && <HomePage key={currentProject.id + (currentProject.dagster_plus_deployment ?? '')} drafts={draftsToSend} onOpenLate={() => { setScheduleTab('freshness_policy'); setActiveMainTab('primitives'); }} />}
+          </Tabs.Content>
+
           <Tabs.Content value="dbt" className="flex-1 overflow-hidden">
             <DbtPanel onOpenFile={handleOpenFile} />
           </Tabs.Content>
