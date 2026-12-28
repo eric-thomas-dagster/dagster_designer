@@ -143,8 +143,8 @@ export function AgentsPage({ onEdit, onShowOnMap }: { onEdit: (component: Compon
               <span className="mt-0.5 block text-xs text-gray-500">Say what it should do in your own words, and AI sets it up.</span>
             </button>
             <button type="button" onClick={() => setBringing(true)} className={`${CARD} sm:col-span-2 xl:col-span-4`}>
-              <span className="flex items-center gap-1.5 text-sm font-medium text-gray-900"><CalendarClock className="h-4 w-4 text-violet-600" /> Bring over a Claude task</span>
-              <span className="mt-0.5 block text-xs text-gray-500">Turn a scheduled task from Claude into an agent here: every run is kept, its answer can be checked, and you hear when it goes wrong.</span>
+              <span className="flex items-center gap-1.5 text-sm font-medium text-gray-900"><CalendarClock className="h-4 w-4 text-violet-600" /> Bring over a scheduled task</span>
+              <span className="mt-0.5 block text-xs text-gray-500">Turn a scheduled task from Claude, ChatGPT or Mistral Vibe into an agent here: every run is kept, its answer can be checked, and you hear when it goes wrong.</span>
             </button>
           </div>
         </section>

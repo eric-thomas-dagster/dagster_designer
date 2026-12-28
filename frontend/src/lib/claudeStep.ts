@@ -7,6 +7,8 @@ type Settings = Record<string, any>;
 const STEP_SINCE = '0.10.307';
 /** And the first one that can use another Claude account than the computer's own. */
 const ACCOUNT_SINCE = '0.10.308';
+/** And the first one that can start a task in Claude's own cloud. */
+export const CLOUD_SINCE = '0.10.310';
 export const claudeStepSince = (accountFolder?: string | null) => (accountFolder ? ACCOUNT_SINCE : STEP_SINCE);
 export const WEB = ['WebSearch', 'WebFetch'];
 const LOOK = ['Read', 'Glob', 'Grep'];

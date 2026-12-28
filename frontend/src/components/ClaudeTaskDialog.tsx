@@ -4,8 +4,9 @@ import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { ArrowRight, Check, CircleAlert, Clock, Loader2, Trash2, X } from 'lucide-react';
 import type { AgentStarter } from '@/lib/agentStarters';
 import { libraryProblem } from '@/lib/agentLookups';
-import { claudeStepSince } from '@/lib/claudeStep';
-import { agentFrom, connectorFor, needsOf, onceADay, whenItRan, type Way } from '@/lib/claudeTask';
+import { claudeStepSince, CLOUD_SINCE } from '@/lib/claudeStep';
+import { agentFrom, connectorFor, needsOf, onceADay, whenItRan, type From, type Way } from '@/lib/claudeTask';
+import { isProgram, PROGRAMS } from '@/lib/programStep';
 import { useProjectStore } from '@/hooks/useProject';
 import { describeWhen, isValidCron, whenOf, type When } from '@/lib/quickSchedule';
 import { aiApi, claudeTasksApi, type ClaudeTask } from '@/services/api';
@@ -13,6 +14,7 @@ import { BackButton } from './BackButton';
 import { accountIn, ClaudeAccountPicker, useClaudeAccounts } from './ClaudeAccountPicker';
 import { ClaudeSignInButton } from './ClaudeSignInButton';
 import { notify } from './Notifications';
+import { useAiApps } from './ProgramStepFields';
 import { openSettings } from './SettingsDialog';
 import { WhenPicker } from './WhenPicker';
 
@@ -20,6 +22,26 @@ import { WhenPicker } from './WhenPicker';
 const OFF = 'Switched off in Claude';
 const INPUT = 'w-full rounded-md border border-gray-300 bg-white px-2.5 py-1.5 text-sm focus:outline-none focus:ring-2 focus:ring-blue-500';
 const HERE = Intl.DateTimeFormat().resolvedOptions().timeZone || 'UTC';
+
+/** Where a task is found in each app. Only Claude lets another program read them. */
+const FROM: Record<From, { name: string; find: string }> = {
+  claude: { name: 'Claude', find: 'Open the task in Claude, copy its instructions, and paste them here.' },
+  chatgpt: { name: 'ChatGPT', find: 'In ChatGPT, open Scheduled in the sidebar, open the task, copy its instructions, and paste them here.' },
+  vibe: { name: 'Mistral Vibe', find: 'In Vibe, open Scheduled in the sidebar, open the task, copy its instructions, and paste them here.' },
+};
+
+type Option = [id: Way, title: string, tag: string, about: string];
+const OWN = 'It gets what this project gives it: what is connected to';
+const AGENT: Option = ['dagster', 'An agent in this project', 'Fully moved over', 'With any AI model, and an API key for it. You connect each service here once. It runs anywhere, also on Dagster+, and every step, tool and cost is kept.'];
+const OPTIONS: Record<From, Option[]> = {
+  claude: [
+    ['claude', 'Your Claude, on this computer', 'Quickest to try', 'On your Claude plan, with what is already connected to it. This computer has to be on when it runs.'],
+    ['cloud', 'Your Claude, in its own cloud', 'Works on Dagster+', 'The task stays as it is in Claude, and Dagster starts it and waits for the file it saves in GitHub. You make a start token in Claude once. Claude doesn’t report what a run cost or which tools it used.'],
+    AGENT,
+  ],
+  chatgpt: [['codex', 'Your ChatGPT, on this computer', 'Quickest to try', `Through Codex, OpenAI’s own agent, on your ChatGPT plan. This computer has to be on when it runs. ${OWN} ChatGPT stays there.`], AGENT],
+  vibe: [['vibe', 'Your Vibe, on this computer', 'Quickest to try', `On your Vibe plan. This computer has to be on when it runs. ${OWN} Vibe stays there.`], AGENT],
+};
 
 const GAINS: [string, string][] = [
   ['Every run is kept', 'What it answered, which tools it used, how long it took and what it cost, one for every day. A bad day can be done again.'],
@@ -47,12 +69,15 @@ export function ClaudeTaskDialog({ onClose, onReady }: { onClose: () => void; on
   const [timezone, setTimezone] = useState(HERE);
   const [known, setKnown] = useState(false);
   const [folder, setFolder] = useState<string | null>(null);
+  const [picked, setPicked] = useState<ClaudeTask | null>(null);
 
   const [accountFolder, setAccountFolder] = useState<string | undefined>();
   const { data: accounts } = useClaudeAccounts();
   const account = accountIn(accounts, accountFolder);
 
-  const look = (task: ClaudeTask | null) => {
+  const [from, setFrom] = useState<From>('claude');
+  const look = (task: ClaudeTask | null, source: From = 'claude') => {
+    setFrom(source);
     if (task) setAccountFolder(task.account ? accounts?.find((a) => a.id === task.account)?.folder : undefined);
     const ran = whenItRan(task);
     setName(task?.name ?? '');
@@ -61,6 +86,8 @@ export function ClaudeTaskDialog({ onClose, onReady }: { onClose: () => void; on
     setTimezone((ran && task?.time_zone) || HERE);
     setKnown(!!ran);
     setFolder(task?.folder ?? null);
+    setPicked(task);
+    setWay(null);
     setOpen(true);
   };
   const forget = async (task: ClaudeTask) => {
@@ -81,11 +108,19 @@ export function ClaudeTaskDialog({ onClose, onReady }: { onClose: () => void; on
   // Asked for as soon as the window opens: it takes a few seconds.
   const { data: connectors, isLoading: asking } = useQuery({ queryKey: ['claude-connectors', account?.id ?? ''], queryFn: () => claudeTasksApi.connectors(account?.id), enabled: signedIn, staleTime: 10 * 60_000, retry: false });
   const cannot = ai?.claude_code_installed === false ? 'Claude Code isn’t on this computer.' : ai && !signedIn ? (accountFolder ? 'Sign in to that Claude account first.' : 'Sign in to Claude Code first, under Settings.') : old?.message ?? null;
-  const [picked, setWay] = useState<Way | null>(null);
-  const way: Way = cannot ? 'dagster' : picked ?? 'claude';
+  const { data: oldForCloud } = useQuery({ queryKey: ['library-problem', projectId, CLOUD_SINCE], queryFn: () => libraryProblem(projectId, CLOUD_SINCE), enabled: !!projectId, staleTime: 60_000 });
+  const noCloud = picked?.from === 'this_computer' ? 'This task runs on this computer, so it isn’t in Claude’s cloud. Make a cloud task of it in Claude first.' : oldForCloud?.message ?? null;
+  const apps = useAiApps();
+  const notHere = (op: string) => apps?.find((a) => a.id === op && !a.found);
+  const absent = (op: string) => (notHere(op) ? `${PROGRAMS[op].app} isn’t on this computer. Install it first, then open this again.` : oldForCloud?.message ?? null);
+  const problems: Record<Way, string | null> = { claude: cannot, cloud: noCloud, codex: absent('codex'), vibe: absent('vibe'), dagster: null };
+  const [chosen, setWay] = useState<Way | null>(null);
+  const way: Way = chosen && !problems[chosen] ? chosen : problems[OPTIONS[from][0][0]] ? 'dagster' : OPTIONS[from][0][0];
   const needs = needsOf(prompt).map((n) => {
     if (way === 'dagster') return n;
-    if (n.id === 'web') return { ...n, ready: true, how: 'Claude does this by itself.' };
+    if (way === 'cloud') return { ...n, ready: true, how: 'As it is in Claude today.' };
+    if (n.id === 'web') return { ...n, ready: true, how: `${isProgram(way) ? PROGRAMS[way].app : 'Claude'} does this by itself.` };
+    if (isProgram(way)) return n;
     if (n.id === 'github') return { ...n, ready: true, how: folder ? `Claude works in ${folder} and saves with git.` : 'On the next page, pick the folder on this computer that holds the repository. Claude works there and saves with git.' };
     const c = connectorFor(n, connectors);
     return c ? { ...n, ready: true, how: `Connected to your Claude. It may look${n.id === 'gmail' && /\bdrafts?\b/i.test(prompt) ? ' and write drafts' : ''}; you can allow more on the next page.` }
@@ -94,7 +129,7 @@ export function ClaudeTaskDialog({ onClose, onReady }: { onClose: () => void; on
   const possible = !scheduled || onceADay(when);
   const daily = split && possible;
   const cronWrong = scheduled && when.cadence === 'custom' && !isValidCron(when.cron);
-  const missing = !name.trim() ? 'Give it a name.' : !prompt.trim() ? 'Paste the prompt.' : null;
+  const missing = !name.trim() ? 'Give it a name.' : way !== 'cloud' && !prompt.trim() ? 'Paste the prompt.' : null;
 
   return (
     <Dialog.Root open onOpenChange={(o) => { if (!o) onClose(); }}>
@@ -102,7 +137,7 @@ export function ClaudeTaskDialog({ onClose, onReady }: { onClose: () => void; on
         <Dialog.Overlay className="fixed inset-0 z-50 bg-black/40" />
         <Dialog.Content aria-describedby={undefined} className="fixed left-1/2 top-1/2 z-50 flex max-h-[90vh] w-[980px] max-w-[95vw] -translate-x-1/2 -translate-y-1/2 flex-col rounded-lg bg-white shadow-xl">
           <div className="flex items-center justify-between border-b border-gray-200 px-6 py-4">
-            <Dialog.Title className="text-lg font-semibold text-gray-900">Bring over a Claude task</Dialog.Title>
+            <Dialog.Title className="text-lg font-semibold text-gray-900">Bring over a scheduled task</Dialog.Title>
             <Dialog.Close aria-label="Close" className="rounded p-1 text-gray-500 hover:bg-gray-100"><X className="h-4 w-4" /></Dialog.Close>
           </div>
           <div className="grid min-h-0 flex-1 grid-cols-1 overflow-y-auto md:grid-cols-[1fr_320px]">
@@ -148,8 +183,10 @@ export function ClaudeTaskDialog({ onClose, onReady }: { onClose: () => void; on
                 </section>
                 <section aria-label="Paste one">
                   <h3 className="font-semibold text-gray-900">Or paste one</h3>
-                  <p className="mt-1">Open the task in Claude, copy its instructions, and paste them on the next page.</p>
-                  <button type="button" onClick={() => look(null)} className="mt-2 rounded-md border border-gray-300 bg-white px-3 py-1.5 text-gray-700 hover:bg-gray-50">Paste a task</button>
+                  <p className="mt-1">ChatGPT and Mistral Vibe don’t let other programs read your tasks, so copy the instructions from there.</p>
+                  <div className="mt-2 flex flex-wrap gap-2">
+                    {(Object.keys(FROM) as From[]).map((f) => <button key={f} type="button" onClick={() => look(null, f)} className="rounded-md border border-gray-300 bg-white px-3 py-1.5 text-gray-700 hover:bg-gray-50">From {FROM[f].name}</button>)}
+                  </div>
                 </section>
               </div>
             ) : (
@@ -157,23 +194,22 @@ export function ClaudeTaskDialog({ onClose, onReady }: { onClose: () => void; on
                 <BackButton to="All tasks" onClick={() => setOpen(false)} />
                 <label className="block font-medium text-gray-900">Name<input value={name} onChange={(e) => setName(e.target.value)} placeholder="Daily prospect brief" className={`${INPUT} mt-1 font-normal`} /></label>
                 <label className="block font-medium text-gray-900">Instructions
-                  <textarea rows={12} value={prompt} onChange={(e) => setPrompt(e.target.value)} placeholder="Paste the whole prompt" className={`${INPUT} mt-1 font-normal leading-relaxed`} />
+                  {!picked && <span className="block text-xs font-normal text-gray-500">{FROM[from].find}</span>}
+                  <textarea rows={12} value={prompt} onChange={(e) => setPrompt(e.target.value)} readOnly={way === 'cloud'} placeholder="Paste the whole prompt" className={`${INPUT} mt-1 font-normal leading-relaxed ${way === 'cloud' ? 'text-gray-500' : ''}`} />
+                  {way === 'cloud' && <span className="mt-1 block text-xs font-normal text-gray-500">These stay in Claude. Change them there.</span>}
                 </label>
                 <fieldset>
                   <legend className="mb-1.5 font-medium text-gray-900">Who does the work?</legend>
                   <div className="space-y-2">
-                    {([
-                      ['claude', 'Your Claude, started by Dagster', cannot ?? 'On your Claude plan, with what is already connected to it. It runs on a computer where Claude Code is signed in, such as this one.'],
-                      ['dagster', 'An agent in this project', 'With any AI model, and an API key for it. You connect each service here once. It runs anywhere, also on Dagster+.'],
-                    ] as [Way, string, string][]).map(([id, title, about]) => (
-                      <label key={id} className={`flex items-start gap-2 rounded-md border p-3 ${way === id ? 'border-violet-500 bg-violet-50' : 'border-gray-200'} ${id === 'claude' && cannot ? 'opacity-70' : 'cursor-pointer'}`}>
-                        <input type="radio" name="way" className="mt-0.5" checked={way === id} disabled={id === 'claude' && !!cannot} onChange={() => setWay(id)} />
-                        <span><span className="block font-medium text-gray-900">{title}</span>{about}</span>
+                    {OPTIONS[from].map(([id, title, tag, about]) => (
+                      <label key={id} className={`flex items-start gap-2 rounded-md border p-3 ${way === id ? 'border-violet-500 bg-violet-50' : 'border-gray-200'} ${problems[id] ? 'opacity-70' : 'cursor-pointer'}`}>
+                        <input type="radio" name="way" className="mt-0.5" checked={way === id} disabled={!!problems[id]} onChange={() => setWay(id)} />
+                        <span><span className="block font-medium text-gray-900">{title} <span className="ml-1 rounded bg-gray-100 px-1.5 py-0.5 text-xs font-normal text-gray-700">{tag}</span></span>{problems[id] ?? about}{isProgram(id) && notHere(id) && <> <a href={notHere(id)!.get} target="_blank" rel="noreferrer" className="text-primary hover:underline">How to install it</a></>}</span>
                       </label>
                     ))}
                   </div>
                 </fieldset>
-                {ai?.claude_code_installed && (!old || accountFolder) && <ClaudeAccountPicker label="Your Claude account" folder={accountFolder} onChange={setAccountFolder} />}
+                {way === 'claude' && ai?.claude_code_installed && (!old || accountFolder) && <ClaudeAccountPicker label="Your Claude account" folder={accountFolder} onChange={setAccountFolder} />}
                 {needs.length > 0 && (
                   <section aria-label="What it uses">
                     <h3 className="mb-1.5 font-medium text-gray-900">What it seems to use</h3>
@@ -190,7 +226,7 @@ export function ClaudeTaskDialog({ onClose, onReady }: { onClose: () => void; on
                 <section aria-label="When it runs">
                   <label className="mb-2 flex items-center gap-2 font-medium text-gray-900"><input type="checkbox" checked={scheduled} onChange={(e) => setScheduled(e.target.checked)} /> Run it by itself{known ? ', like in Claude' : ''}</label>
                   {scheduled && <WhenPicker when={when} setWhen={(next) => setWhen(next)} timezone={timezone} setTimezone={setTimezone} />}
-                  {scheduled && <p className="mt-2 flex items-start gap-1.5 text-xs text-gray-500"><Clock className="mt-px h-3.5 w-3.5 shrink-0" /> The schedule starts switched off, so it doesn’t run twice. When you’re happy with it, switch it on under Schedules &amp; triggers and pause the one in Claude.</p>}
+                  {scheduled && <p className="mt-2 flex items-start gap-1.5 text-xs text-gray-500"><Clock className="mt-px h-3.5 w-3.5 shrink-0" /> The schedule starts switched off, so it doesn’t run twice. When you’re happy with it, switch it on under Schedules &amp; triggers {' '}{way === 'cloud' ? 'and take only the schedule away in Claude: a paused task can’t be started.' : `and pause the one in ${FROM[from].name}.`}</p>}
                 </section>
                 <section aria-label="One result a day">
                   <label className="flex items-start gap-2"><input type="checkbox" className="mt-0.5" checked={daily} disabled={!possible} onChange={(e) => setSplit(e.target.checked)} />
@@ -206,13 +242,13 @@ export function ClaudeTaskDialog({ onClose, onReady }: { onClose: () => void; on
                 {GAINS.map(([what, why]) => <div key={what}><dt className="font-medium text-gray-900">{what}</dt><dd className="text-gray-600">{why}</dd></div>)}
               </dl>
               <h3 className="mb-1 mt-5 font-semibold text-gray-900">What to know first</h3>
-              <p className="text-gray-600">Claude can also run scheduled tasks by itself: on its own servers, on this computer while the app is open, or on your company’s servers if an owner of a Team or Enterprise plan sets that up. Its own servers cost nothing extra, but every run counts toward your plan’s limits. If your Claude does the work here, this computer has to be on.</p>
+              <p className="text-gray-600">{open && from !== 'claude' ? `${FROM[from].name} runs its scheduled tasks on its own servers, so your computer can be off. If ${PROGRAMS[from === 'chatgpt' ? 'codex' : 'vibe'].app} does the work on this computer, it has to be on.` : <>Claude can also run scheduled tasks by itself: on its own servers, on this computer while the app is open, or on your company’s servers if an owner of a Team or Enterprise plan sets that up. Its own servers cost nothing extra, but every run counts toward your plan’s limits. If your Claude does the work on this computer, it has to be on.</>}</p>
             </aside>
           </div>
           {open && (
             <div className="flex items-center justify-end gap-3 border-t border-gray-200 px-6 py-4">
               <span role="status" className="mr-auto text-xs text-gray-500">{missing ?? 'Next: look over what it may use and try it. Nothing is added yet.'}</span>
-              <button type="button" disabled={!!missing || cronWrong || (way === 'claude' && asking)} onClick={() => onReady(agentFrom({ name, prompt, daily, when, timezone, scheduled, way, connectors, folder, account: accountFolder, today: new Date().toLocaleDateString('en-CA', { timeZone: timezone }) }))}
+              <button type="button" disabled={!!missing || cronWrong || (way === 'claude' && asking)} onClick={() => onReady(agentFrom({ name, prompt, daily, when, timezone, scheduled, way, connectors, folder, account: accountFolder, cloudId: picked?.cloud_id, today: new Date().toLocaleDateString('en-CA', { timeZone: timezone }) }))}
                 className="inline-flex items-center gap-1.5 rounded-md bg-primary px-4 py-2 text-sm text-primary-foreground hover:bg-accent disabled:cursor-not-allowed disabled:opacity-50">
                 Continue
               </button>

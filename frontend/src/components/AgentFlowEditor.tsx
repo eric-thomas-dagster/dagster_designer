@@ -13,6 +13,9 @@ import { connectionsIn, fits } from '@/lib/connectionChoices';
 import { EventFields, FlowOutput, SlackInFields, useSlackConnection, withSource } from './AgentSlack';
 import { Field, HEADING, INPUT_CLASS, Instructions, LINK, NameInput, Raw } from './AgentFields';
 import { ApprovalFields, ComponentFields, OutcomeFields, PythonFields, RuleFields, TimesField, ToolFields } from './AgentStepFields';
+import { ClaudeCloudTaskFields } from './ClaudeCloudTaskFields';
+import { ProgramStepFields, WhoDecides } from './ProgramStepFields';
+import { CAN_TYPESAFE, isProgram } from '@/lib/programStep';
 import { ClaudeStepFields } from './ClaudeStepFields';
 import { FlowPicture } from './FlowPicture';
 import { AgentTryPanel } from './AgentTry';
@@ -334,6 +337,8 @@ export function StepFields({ attributes, step, index, onChange, specialist }: { 
         </>
       )}
       {step.op === 'claude_code' && <ClaudeStepFields step={step} set={set} />}
+      {step.op === 'claude_cloud_task' && <ClaudeCloudTaskFields key={step.id} step={step} set={set} />}
+      {isProgram(step.op) && <ProgramStepFields key={step.id} step={step} set={set} />}
       {step.op === 'plan' && (
         <>
           <Instructions label="What should it achieve?" value={goalOf(step)} onChange={(v) => set(withGoal(v))} />
@@ -361,8 +366,9 @@ export function StepFields({ attributes, step, index, onChange, specialist }: { 
       {step.op === 'handoff' && <PythonFields attributes={attributes} step={step} set={set} />}
       {step.op === 'invoke_component' && <ComponentFields step={step} set={set} />}
       {step.op === 'mcp_call' && <ToolFields step={step} set={set} />}
+      {CAN_TYPESAFE.includes(step.op) && <WhoDecides step={step} set={set} own={{ model: modelOf(attributes).model, key: attributes.llm_resource_key ? undefined : modelOf(attributes).apiKeyEnvVar }} />}
       {/* The rest have one set of instructions, when they run a model at all. */}
-      {(step.op === 'claude_code' || ('model' in step && !['plan', 'decide', 'verify'].includes(step.op))) && (
+      {(step.op === 'claude_code' || isProgram(step.op) || ('model' in step && !['plan', 'decide', 'verify'].includes(step.op))) && (
         <Instructions label={['classify', 'extract'].includes(step.op) ? 'Instructions (optional)' : 'Instructions'} value={step.system_prompt} onChange={(v) => set({ system_prompt: v || undefined })} />
       )}
 
