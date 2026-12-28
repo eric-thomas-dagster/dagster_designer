@@ -88,8 +88,18 @@ async def live_connections(project_id: str) -> dict[str, Any]:
 
 @router.get("/{project_id}/keys")
 async def saved_keys(project_id: str) -> dict[str, Any]:
-    """The names of the project's saved keys, never their values."""
-    saved = read_env_file(project_service._get_project_dir(_project(project_id)))
+    """The names of the project's saved keys, never their values. On Dagster+, the ones its code can read there."""
+    project = _project(project_id)
+    if project.is_dagster_plus:
+        from ..services.dagster_plus_client import SECRETS_QUERY, DagsterPlusError, query
+        from ..services.dagster_plus_token import project_token
+        try:
+            said = (await query(project.dagster_plus_org or "", project.dagster_plus_deployment or "", project_token(project), SECRETS_QUERY,
+                                region=project.dagster_plus_region)).get("secretsOrError") or {}
+        except DagsterPlusError as e:
+            raise HTTPException(status_code=502, detail=f"Dagster+ didn't say which keys are saved: {e}")
+        return {"keys": [{"name": n, "filled_in": True} for n in sorted({s["secretName"] for s in said.get("secrets") or []})]}
+    saved = read_env_file(project_service._get_project_dir(project))
     return {"keys": [{"name": n, "filled_in": connections.has_value(saved, n)} for n in sorted(saved)]}
 
 

@@ -1,11 +1,14 @@
-import { useMemo } from 'react';
+import { useMemo, useState } from 'react';
 import { useQuery } from '@tanstack/react-query';
-import { Loader2, Plug, Workflow } from 'lucide-react';
+import { BarChart3, Loader2, Plug, Workflow } from 'lucide-react';
 import { friendlyError } from '@/lib/friendlyError';
-import { readable } from '@/lib/agentFlow';
+import { readable, type Step } from '@/lib/agentFlow';
 import { agentsApi, type DeployedAgent } from '@/services/api';
 import { AgentLook } from './AgentLook';
 import { AgentAnswers } from './AgentTry';
+import { AgentDetailPage } from './AgentDetailPage';
+import { AgentLine, AgentsSummary, PeriodPicker, useAgentHistory } from './AgentStats';
+import { PageHeader } from './PageHeader';
 
 /** The agent's picture, with what each step did the last time it ran. */
 function Drawing({ agent, projectId }: { agent: DeployedAgent; projectId: string }) {
@@ -31,17 +34,35 @@ function Drawing({ agent, projectId }: { agent: DeployedAgent; projectId: string
   );
 }
 
+const idOf = (a: DeployedAgent) => `${a.code_location}::${a.name}`;
+const Uses = ({ agent }: { agent: DeployedAgent }) => (!agent.uses?.length ? null : (
+  <ul aria-label="Connections it uses" className="mb-2 flex flex-wrap gap-1.5">
+    {agent.uses.map((name) => <li key={name} title={`Uses ${name}`} className="inline-flex items-center gap-1 rounded-full border border-teal-300 bg-teal-50 px-2 py-0.5 text-[11px] text-teal-800"><Plug className="h-3 w-3" aria-hidden />{name}</li>)}
+  </ul>
+));
+
 /** The agents that run in a Dagster+ deployment, drawn from what their assets say about them. */
-export function DeployedAgents({ projectId, onShowOnMap }: { projectId: string; onShowOnMap: () => void }) {
+export function DeployedAgents({ projectId, onShowOnMap }: { projectId: string; onShowOnMap: (assets: string[]) => void }) {
+  const [days, setDays] = useState(30);
+  const [open, setOpen] = useState<string | null>(null);
   const { data, isLoading, error, refetch } = useQuery({ queryKey: ['deployed-agents', projectId], queryFn: () => agentsApi.deployed(projectId), staleTime: 60_000 });
   const agents = data?.agents ?? [];
+  const saves = useMemo(() => Object.fromEntries((data?.agents ?? []).map((a) => [idOf(a), a.assets])), [data]);
+  const { history, reading, error: noHistory } = useAgentHistory(projectId, saves);
+  const onMap = (a: DeployedAgent) => <button type="button" onClick={() => onShowOnMap(a.assets)} className="inline-flex items-center gap-1.5 whitespace-nowrap rounded-md border border-gray-300 bg-white px-2.5 py-1 text-xs text-gray-700 hover:bg-gray-50"><Workflow className="h-3.5 w-3.5" /> Show on the map</button>;
+  const one = agents.find((a) => idOf(a) === open);
+  if (one) return (
+    <AgentDetailPage name={readable(one.name)} about={`Agent with ${one.steps.length} step${one.steps.length === 1 ? '' : 's'}, in ${one.code_location}`} steps={one.steps as Step[]} history={history?.[idOf(one)]} reading={reading}
+      problem={noHistory ? friendlyError((noHistory as Error).message).summary : undefined} days={days} onDays={setDays} onBack={() => setOpen(null)} actions={onMap(one)}>
+      <Uses agent={one} />
+      <Drawing agent={one} projectId={projectId} />
+    </AgentDetailPage>
+  );
   return (
     <div className="h-full overflow-y-auto bg-gray-50 [scrollbar-gutter:stable]">
       <div className="space-y-4 px-8 py-6">
-        <div>
-          <h2 className="text-lg font-semibold text-gray-900">Agents</h2>
-          <p className="mt-1 text-sm text-gray-500">The agents running in this Dagster+ deployment. Each box below is one agent, separate from the others.</p>
-        </div>
+        <PageHeader title="Agents" about="The agents running in this Dagster+ deployment. Each box below is one agent, separate from the others." className="">{agents.length > 0 && <PeriodPicker days={days} onChange={setDays} />}</PageHeader>
+        {agents.length > 0 && <AgentsSummary agents={saves} history={history} reading={reading} days={days} />}
         {isLoading && <p className="flex items-center gap-2 text-sm text-gray-500"><Loader2 className="h-4 w-4 animate-spin" /> Asking Dagster+…</p>}
         {error && <p role="alert" className="text-sm text-red-700">{friendlyError((error as Error).message).summary} <button type="button" onClick={() => void refetch()} className="text-primary underline">Try again</button></p>}
         {data && !agents.length && <p className="rounded-lg border border-gray-200 bg-white p-4 text-sm text-gray-600">There are no agents in this deployment yet. Build one in a project on this computer, then choose “Publish to Dagster+”.</p>}
@@ -50,16 +71,13 @@ export function DeployedAgents({ projectId, onShowOnMap }: { projectId: string; 
             <li key={`${a.code_location}/${a.name}`} className="rounded-lg border border-gray-200 bg-white p-4">
               <div className="mb-3 flex items-center gap-2">
                 <div className="min-w-0 flex-1">
-                  <h3 className="truncate text-sm font-medium text-gray-900">{readable(a.name)}</h3>
-                  <p className="truncate text-xs text-gray-500">Agent with {a.steps.length} step{a.steps.length === 1 ? '' : 's'}, in {a.code_location}</p>
+                  <h3 className="truncate text-sm font-medium text-gray-900"><button type="button" onClick={() => setOpen(idOf(a))} className="hover:underline">{readable(a.name)}</button></h3>
+                  <p className="truncate text-xs text-gray-500">Agent with {a.steps.length} step{a.steps.length === 1 ? '' : 's'}, in {a.code_location}{history && <> · <AgentLine history={history[idOf(a)]} days={days} /></>}</p>
                 </div>
-                <button type="button" onClick={onShowOnMap} className="inline-flex items-center gap-1.5 rounded-md border border-gray-300 px-2.5 py-1 text-xs text-gray-700 hover:bg-gray-50"><Workflow className="h-3.5 w-3.5" /> Show on the map</button>
+                <button type="button" onClick={() => setOpen(idOf(a))} aria-label={`Details of ${readable(a.name)}`} className="inline-flex items-center gap-1.5 whitespace-nowrap rounded-md border border-gray-300 px-2.5 py-1 text-xs text-gray-700 hover:bg-gray-50"><BarChart3 className="h-3.5 w-3.5" /> Details</button>
+                {onMap(a)}
               </div>
-              {!!a.uses?.length && (
-                <ul aria-label="Connections it uses" className="mb-2 flex flex-wrap gap-1.5">
-                  {a.uses.map((name) => <li key={name} title={`Uses ${name}`} className="inline-flex items-center gap-1 rounded-full border border-teal-300 bg-teal-50 px-2 py-0.5 text-[11px] text-teal-800"><Plug className="h-3 w-3" aria-hidden />{name}</li>)}
-                </ul>
-              )}
+              <Uses agent={a} />
               <Drawing agent={a} projectId={projectId} />
               {!a.complete && <p className="mt-2 text-xs text-gray-500">Only the steps that save a result are shown. Upgrade its component library and publish it again to see every step, choice and tool.</p>}
             </li>

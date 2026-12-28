@@ -1,0 +1,153 @@
+import { useState, type ReactNode } from 'react';
+import { Lightbulb, PiggyBank } from 'lucide-react';
+import { readable, readsFrom, stepLabel, type Step } from '@/lib/agentFlow';
+import { howLong, isPartOf, money, standsOut, stepsIn, waysToSpendLess, within, type AgentHistory, type AgentRun } from '@/lib/agentHistory';
+import { openRun } from '@/lib/runLink';
+import { AgentCards, PeriodPicker } from './AgentStats';
+import { BackButton } from './BackButton';
+import { PageHeader } from './PageHeader';
+
+const PART = 'rounded-lg border border-gray-200 bg-white p-4';
+const when = (at: number) => new Date(at * 1000).toLocaleString([], { dateStyle: 'medium', timeStyle: 'short' });
+const day = (at: number) => new Date(at * 1000).toLocaleDateString([], { month: 'short', day: 'numeric' });
+const TH = 'px-3 py-2 text-left text-xs font-medium text-gray-500';
+const TD = 'px-3 py-2 align-top';
+
+/** Everything about one agent: how its runs went, what they cost, what it is made of and what it said last. */
+export function AgentDetailPage({ name, about, steps, history, reading, problem, days, onDays, actions, onBack, children }: {
+  name: string;
+  about?: string;
+  /** Its steps, for what each of them does. */
+  steps: Step[];
+  history?: AgentHistory;
+  reading: boolean;
+  problem?: string;
+  days: number;
+  onDays: (days: number) => void;
+  actions: ReactNode;
+  onBack: () => void;
+  /** Its picture and last answers. */
+  children: ReactNode;
+}) {
+  const runs = within(history, days);
+  const [all, setAll] = useState(false);
+  const spent = stepsIn(runs);
+  const whole = spent.reduce((n, s) => n + (s.cost ?? 0), 0);
+  const notes = standsOut(runs);
+  const ways = waysToSpendLess(runs, (id) => { const s = steps.find((x) => x.id === id); return s ? readsFrom(s) : []; });
+  const tools = spent.flatMap((s) => s.tools).reduce((m, t) => m.set(t.name, (m.get(t.name) ?? 0) + t.times), new Map<string, number>());
+  return (
+    <div className="h-full overflow-y-auto bg-gray-50 [scrollbar-gutter:stable]">
+      <div className="px-8 pt-6"><BackButton to="Agents" onClick={onBack} /></div>
+      <PageHeader title={name} about={about} className="px-8 pb-4 pt-4"><PeriodPicker days={days} onChange={onDays} />{actions}</PageHeader>
+      <div className="space-y-4 px-8 pb-8">
+        {problem && <p role="alert" className="text-sm text-red-700">Its past runs couldn’t be read. {problem}</p>}
+        {reading && <p role="status" className="text-sm text-gray-500">Reading its past runs…</p>}
+        {history && <AgentCards runs={runs} days={days} part={isPartOf(history, days)} />}
+        {notes.length > 0 && (
+          <section aria-label="What stands out" className={`${PART} flex gap-3`}>
+            <Lightbulb className="mt-0.5 h-4 w-4 flex-shrink-0 text-amber-500" aria-hidden />
+            <ul className="space-y-1 text-sm text-gray-800">{notes.map((n) => <li key={n}>{n}</li>)}</ul>
+          </section>
+        )}
+        {ways.length > 0 && (
+          <section aria-label="Ways to spend less" className={`${PART} flex gap-3`}>
+            <PiggyBank className="mt-0.5 h-4 w-4 flex-shrink-0 text-emerald-600" aria-hidden />
+            <div><h3 className="mb-1 text-sm font-semibold text-gray-900">Ways to spend less</h3><ul className="list-disc space-y-1 pl-4 text-sm text-gray-800">{ways.map((n) => <li key={n}>{n}</li>)}</ul></div>
+          </section>
+        )}
+        <section aria-label="How it works" className={PART}>
+          <h3 className="mb-3 text-sm font-semibold text-gray-900">How it works, and what it said last</h3>
+          {children}
+        </section>
+        {runs.length > 1 && <RunBars runs={runs} />}
+        {spent.length > 0 && (
+          <section aria-label="Its steps" className={`${PART} overflow-x-auto`}>
+            <h3 className="text-sm font-semibold text-gray-900">Where the time and money go</h3>
+            <p className="mb-2 text-xs text-gray-500">Steps that save their answer, over {runs.length} run{runs.length === 1 ? '' : 's'}.</p>
+            <table className="w-full text-sm">
+              <thead><tr className="border-b border-gray-200">{['Step', 'What it does', 'Model', 'Usual time', 'Usual cost', 'Share of the cost'].map((h) => <th key={h} scope="col" className={TH}>{h}</th>)}</tr></thead>
+              <tbody className="divide-y divide-gray-100">
+                {spent.map((s) => {
+                  const op = steps.find((x) => x.id === s.id)?.op;
+                  const share = whole > 0 && s.cost !== null ? s.cost / whole : null;
+                  return (
+                    <tr key={s.id}>
+                      <td className={`${TD} font-medium text-gray-900`}>{readable(s.id)}</td>
+                      <td className={`${TD} text-gray-600`}>{op ? stepLabel(op) : ''}</td>
+                      <td className={`${TD} text-gray-600`}>{s.models.map((m) => m.split('/').pop()).join(', ')}</td>
+                      <td className={`${TD} tabular-nums text-gray-700`}>{s.seconds === null ? '—' : howLong(s.seconds)}</td>
+                      <td className={`${TD} tabular-nums text-gray-700`}>{s.usualCost === null ? '—' : money(s.usualCost)}</td>
+                      <td className={TD}>{share !== null && <span className="flex items-center gap-2"><span className="h-1.5 w-24 overflow-hidden rounded bg-gray-100" aria-hidden><span className="block h-full rounded bg-violet-500" style={{ width: `${share * 100}%` }} /></span><span className="tabular-nums text-gray-700">{Math.round(share * 100)}%</span></span>}</td>
+                    </tr>
+                  );
+                })}
+              </tbody>
+            </table>
+            {tools.size > 0 && <p className="mt-3 text-xs text-gray-600">Tools it used: {[...tools].sort((a, b) => b[1] - a[1]).map(([t, n]) => `${readable(t.replace(/^mcp__/, ''))} (${n}×)`).join(', ')}</p>}
+          </section>
+        )}
+        {runs.length > 0 && (
+          <section aria-label="Its runs" className={`${PART} overflow-x-auto`}>
+            <h3 className="mb-2 text-sm font-semibold text-gray-900">Runs</h3>
+            <table className="w-full text-sm">
+              <thead><tr className="border-b border-gray-200">{['When', 'How it went', 'Time', 'Cost', 'Tokens', ''].map((h, i) => <th key={i} scope="col" className={TH}>{h}</th>)}</tr></thead>
+              <tbody className="divide-y divide-gray-100">
+                {(all ? runs : runs.slice(0, 10)).map((r) => (
+                  <tr key={r.run_id}>
+                    <td className={`${TD} whitespace-nowrap text-gray-900`}>{when(r.at)}</td>
+                    <td className={`${TD} ${r.ok ? 'text-emerald-700' : 'text-red-700'}`}>{r.ok ? 'Finished' : 'Failed'}</td>
+                    <td className={`${TD} tabular-nums text-gray-700`}>{r.seconds === null ? '—' : howLong(r.seconds)}</td>
+                    <td className={`${TD} tabular-nums text-gray-700`}>{r.cost === null ? '—' : `${money(r.cost)}${r.cost_known ? '' : ' or more'}`}</td>
+                    <td className={`${TD} tabular-nums text-gray-700`}>{r.tokens === null ? '—' : r.tokens.toLocaleString()}</td>
+                    <td className={`${TD} text-right`}><button type="button" onClick={() => openRun(r.run_id)} className="whitespace-nowrap text-xs text-primary hover:underline">See the run</button></td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+            {runs.length > 10 && <button type="button" onClick={() => setAll(!all)} className="mt-2 text-xs text-primary hover:underline">{all ? 'Show fewer' : `Show all ${runs.length}`}</button>}
+          </section>
+        )}
+        {history && runs.length === 0 && <p className={`${PART} text-sm text-gray-600`}>It didn’t run in the last {days} days{history.runs.length ? `. The last time was ${when(history.runs[0].at)}` : ''}.</p>}
+      </div>
+    </div>
+  );
+}
+
+/** A bar for each run, oldest first: what it cost, or how long it took when no price is known. */
+function RunBars({ runs }: { runs: AgentRun[] }) {
+  const priced = runs.some((r) => r.cost);
+  const [what, setWhat] = useState<'cost' | 'seconds'>(priced ? 'cost' : 'seconds');
+  const shown = priced ? what : 'seconds';
+  const say = shown === 'cost' ? money : howLong;
+  const top = Math.max(...runs.map((r) => r[shown] ?? 0));
+  const old = [...runs].reverse();
+  if (!top) return null;
+  return (
+    <section aria-label="Run by run" className={PART}>
+      <div className="mb-3 flex items-center justify-between gap-2">
+        <h3 className="text-sm font-semibold text-gray-900">{shown === 'cost' ? 'What each run cost' : 'How long each run took'}</h3>
+        {priced && <div role="group" aria-label="Show" className="inline-flex rounded-md bg-gray-100 p-0.5">{([['cost', 'Cost'], ['seconds', 'Time']] as const).map(([k, label]) => <button key={k} type="button" aria-pressed={what === k} onClick={() => setWhat(k)} className={`rounded px-2 py-1 text-xs ${what === k ? 'bg-white font-medium text-gray-900 shadow-sm' : 'text-gray-600'}`}>{label}</button>)}</div>}
+      </div>
+      <div style={{ maxWidth: Math.max(360, old.length * 30 + 48) }}>
+      <div className="flex gap-2">
+        <div className="flex h-32 flex-col justify-between text-right text-[11px] tabular-nums text-gray-500" aria-hidden><span>{say(top)}</span><span>0</span></div>
+        <div className="flex h-32 flex-1 items-end gap-0.5 border-b border-gray-300">
+          {old.map((r) => {
+            const v = r[shown];
+            return (
+              <button key={r.run_id} type="button" onClick={() => openRun(r.run_id)} title={`${when(r.at)}\n${r.ok ? (v === null ? 'Not known' : say(v)) : `Failed${v === null ? '' : `, ${say(v)}`}`}`} aria-label={`${when(r.at)}: ${r.ok ? (v === null ? 'not known' : say(v)) : 'failed'}`}
+                className="group flex h-full max-w-[28px] flex-1 flex-col items-center justify-end">
+                {!r.ok && <span className="text-[11px] leading-none text-red-700" aria-hidden>×</span>}
+                <span className={`block w-full rounded-t ${r.ok ? 'bg-violet-500 group-hover:bg-violet-700' : 'bg-red-600'}`} style={{ height: `${Math.max(2, ((v ?? 0) / top) * 88)}%` }} />
+              </button>
+            );
+          })}
+        </div>
+      </div>
+      <div className="mt-1 flex justify-between pl-10 text-[11px] text-gray-500"><span>{day(old[0].at)}</span><span>{day(runs[0].at)}</span></div>
+      </div>
+      {runs.some((r) => !r.ok) && <p className="mt-1 text-[11px] text-gray-500">× and red: the run failed.</p>}
+    </section>
+  );
+}

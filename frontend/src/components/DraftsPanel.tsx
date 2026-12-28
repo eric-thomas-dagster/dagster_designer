@@ -406,7 +406,7 @@ export function DraftsPanel({ open, onOpenChange, projectId, refreshKey, onDraft
                   // Dagster+ can only preview a location's own editable components. A library one is tried on its pull request.
                   const fromLibrary = d.component_type.startsWith('dagster_community_components.');
                   const kind = plainName(d.component_type);
-                  const title = /^\s*(?:asset_name|asset_key|name):\s*["']?([^"'\n]+)/m.exec(d.attributes)?.[1].trim() || kind;
+                  const title = d.title || /^\s*(?:asset_name|asset_key|name):\s*["']?([^"'\n]+)/m.exec(d.attributes)?.[1].trim() || kind;
                   const locLabel = d.location_name === SANDBOX_LOCATION_NAME ? 'Sandbox' : d.location_name;
                   return (
                     <li key={d.id} className="px-4 py-3 hover:bg-gray-50">
@@ -414,7 +414,7 @@ export function DraftsPanel({ open, onOpenChange, projectId, refreshKey, onDraft
                         <div className="min-w-0">
                           <div className="text-sm font-medium text-gray-900 truncate">{title}</div>
                           <div className="mt-0.5 flex flex-wrap items-center gap-x-2 text-xs text-gray-600">
-                            <span title={d.component_type}>{title === kind ? 'New' : kind}, in {locLabel}</span>
+                            <span title={d.component_type}>{d.pieces?.length ? (d.pieces.length > 1 ? 'Pipeline and what starts it' : 'Pipeline') : title === kind ? 'New' : kind}, in {locLabel}</span>
                             {d.status === 'promoted' && d.promoted_pr_url && (() => {
                               const st = prStatuses[d.id]?.state;
                               const label = st === 'merged' ? 'Merged'

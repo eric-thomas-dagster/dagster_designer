@@ -745,14 +745,14 @@ export function PrimitivesManager({
             {isCloudProject && codeLocationOptions.length > 1 && shownTab !== 'freshness_policy' && !timelineShown && (
               <GroupByLocationToggle value={groupByLocationPref} onChange={setGroupByLocationPref} />
             )}
-            {(!isCloudProject || shownTab === 'job' || shownTab === 'schedule') && (
+            {(!isCloudProject || ['job', 'schedule', 'sensor'].includes(shownTab)) && (
               <button
-                onClick={() => onNewPrimitive?.(isCloudProject ? 'schedule' : shownTab)}
+                onClick={() => onNewPrimitive?.(shownTab)}
                 className="flex items-center gap-1.5 px-3 py-1.5 text-sm font-medium text-primary-foreground bg-primary rounded-md hover:bg-accent transition-colors"
-                title={`Create a new ${isCloudProject ? 'schedule' : newWord}`}
+                title={`Create a new ${newWord}`}
               >
                 <span className="text-base leading-none">+</span>
-                <span>New {isCloudProject ? 'schedule' : newWord}</span>
+                <span>New {newWord}</span>
               </button>
             )}
             <RefreshButton onClick={() => refetch()} />

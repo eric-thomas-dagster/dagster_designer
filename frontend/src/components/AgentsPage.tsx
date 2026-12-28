@@ -1,6 +1,6 @@
-import { useState } from 'react';
+import { useMemo, useState } from 'react';
 import { useQueryClient } from '@tanstack/react-query';
-import { Bot, ListOrdered, Loader2, Pencil, Play, Sparkles, Workflow } from 'lucide-react';
+import { BarChart3, Bot, ListOrdered, Loader2, Pencil, Play, Sparkles, Workflow } from 'lucide-react';
 import { useProjectStore } from '@/hooks/useProject';
 import { isAgentFlow, readable, stepsOf } from '@/lib/agentFlow';
 import { useAgentTemplates } from '@/hooks/useAgentTemplates';
@@ -18,18 +18,25 @@ import { notify } from './Notifications';
 import { DeployedAgents } from './DeployedAgents';
 import { AgentPipelineBuilder } from './AgentPipelineBuilder';
 import { AgentLook, useLastRun } from './AgentLook';
+import { AgentDetailPage } from './AgentDetailPage';
+import { AgentLine, AgentsSummary, PeriodPicker, useAgentHistory } from './AgentStats';
 
 const NOTHING = {};
+const nameOf = (agent: ComponentInstance) => readable(String(agent.attributes?.asset_name_prefix || agent.label || agent.id));
 function Look({ projectId, attributes }: { projectId: string; attributes: Record<string, any> }) { return <AgentLook attributes={attributes} last={useLastRun(projectId, attributes)} />; }
 const CARD = 'rounded-lg border border-gray-200 bg-white p-4 text-left hover:border-violet-300 hover:shadow-sm';
 
 /** The agents in this project, each with a picture of its steps, and the ready-made ones to start from. */
-export function AgentsPage({ onEdit, onShowOnMap }: { onEdit: (component: ComponentInstance) => void; onShowOnMap: () => void }) {
+export function AgentsPage({ onEdit, onShowOnMap }: { onEdit: (component: ComponentInstance) => void; onShowOnMap: (assets?: string[]) => void }) {
   const { currentProject, loadProject } = useProjectStore();
   const [starting, setStarting] = useState<AgentStarter | 'describe' | 'canvas' | null>(null);
   const starters = useAgentTemplates().filter((s) => s.featured);
   const refresh = useQueryClient();
   const [running, setRunning] = useState<string | null>(null);
+  const [days, setDays] = useState(30);
+  const [open, setOpen] = useState<string | null>(null);
+  const saves = useMemo(() => Object.fromEntries((currentProject?.components ?? []).filter((c) => isAgentFlow(c.component_type)).map((c) => [`${c.id}::${nameOf(c)}`, madeBy(c.attributes ?? {})])), [currentProject?.components]);
+  const { history, reading, error: noHistory } = useAgentHistory(currentProject?.id ?? '', (currentProject as { is_dagster_plus?: boolean } | null)?.is_dagster_plus ? NOTHING : saves);
   if (!currentProject) return <div className="p-8 text-center text-sm text-gray-500">Open a project to build an agent.</div>;
   if ((currentProject as { is_dagster_plus?: boolean }).is_dagster_plus) return <DeployedAgents projectId={currentProject.id} onShowOnMap={onShowOnMap} />;
 
@@ -47,9 +54,10 @@ export function AgentsPage({ onEdit, onShowOnMap }: { onEdit: (component: Compon
       if (!r.success) throw new Error(r.message || r.stderr);
       const [asked] = await Promise.all([agentsApi.approvals(currentProject.id).catch(() => null), loadProject(currentProject.id, { silent: true })]);
       void refresh.invalidateQueries({ queryKey: ['agent-last-run', currentProject.id] });
+      void refresh.invalidateQueries({ queryKey: ['agent-history', currentProject.id] });
       if (asked) refresh.setQueryData(['agent-approvals', currentProject.id], asked);
       if (asked?.approvals.some((a) => a.component === agent.id)) notify.info(`"${name}" is waiting for your yes or no, at the top of the Agents page.`);
-      else notify.success(`"${name}" is done.`, { action: { label: 'See the answer', onClick: onShowOnMap } });
+      else notify.success(`"${name}" is done.`, { action: { label: 'See the answer', onClick: () => onShowOnMap(keys) } });
     } catch (e: any) {
       const f = friendlyError(e?.message ?? String(e));
       notify.error(`"${name}" didn't finish. ${[f.summary, f.hint].filter(Boolean).join(' ')}`);
@@ -57,11 +65,26 @@ export function AgentsPage({ onEdit, onShowOnMap }: { onEdit: (component: Compon
       setRunning(null);
     }
   };
+  const buttons = (agent: ComponentInstance, name: string) => (
+    <>
+      {!listens(agent) && <button type="button" disabled={running !== null} onClick={() => void run(agent, name)} className="inline-flex items-center gap-1.5 whitespace-nowrap rounded-md border border-violet-300 bg-violet-50 px-2.5 py-1 text-xs text-violet-800 hover:bg-violet-100 disabled:opacity-50">{running === agent.id ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <Play className="h-3.5 w-3.5" />} Run</button>}
+      {!open && <button type="button" onClick={() => setOpen(agent.id)} aria-label={`Details of ${name}`} className="inline-flex items-center gap-1.5 whitespace-nowrap rounded-md border border-gray-300 bg-white px-2.5 py-1 text-xs text-gray-700 hover:bg-gray-50"><BarChart3 className="h-3.5 w-3.5" /> Details</button>}
+      <button type="button" onClick={() => onShowOnMap(madeBy(agent.attributes ?? {}))} className="inline-flex items-center gap-1.5 whitespace-nowrap rounded-md border border-gray-300 bg-white px-2.5 py-1 text-xs text-gray-700 hover:bg-gray-50"><Workflow className="h-3.5 w-3.5" /> Show on the map</button>
+      <button type="button" onClick={() => onEdit(agent)} aria-label={`Edit ${name}`} className="inline-flex items-center gap-1.5 whitespace-nowrap rounded-md border border-gray-300 bg-white px-2.5 py-1 text-xs text-gray-700 hover:bg-gray-50"><Pencil className="h-3.5 w-3.5" /> Edit</button>
+    </>
+  );
+  const one = agents.find((a) => a.id === open);
+  if (one) return (
+    <AgentDetailPage name={nameOf(one)} about={`Agent with ${stepsOf(one.attributes ?? {}).length} step${stepsOf(one.attributes ?? {}).length === 1 ? '' : 's'}`} steps={stepsOf(one.attributes ?? {})} history={history?.[`${one.id}::${nameOf(one)}`]} reading={reading}
+      problem={noHistory ? friendlyError((noHistory as Error).message).summary : undefined} days={days} onDays={setDays} onBack={() => setOpen(null)} actions={buttons(one, nameOf(one))}>
+      <Look projectId={currentProject.id} attributes={one.attributes ?? NOTHING} />
+    </AgentDetailPage>
+  );
   return (
     <div className="h-full overflow-y-auto bg-gray-50 [scrollbar-gutter:stable]">
       <div className="space-y-6 px-8 py-6">
         <div>
-          <h2 className="text-lg font-semibold text-gray-900">Agents</h2>
+          <div className="flex items-center justify-between gap-3"><h2 className="text-lg font-semibold text-gray-900">Agents</h2>{agents.length > 0 && <PeriodPicker days={days} onChange={setDays} />}</div>
           <p className="mt-1 text-sm text-gray-500">Let one agent work it out by itself, or set the steps and their order (an agentic pipeline). Either can read what's in this project, and every answer is saved.</p>
           <details className="mt-2 max-w-3xl text-sm text-gray-600">
             <summary className="cursor-pointer text-primary hover:underline">Why do agents have a picture here and boxes on the map too?</summary>
@@ -72,6 +95,7 @@ export function AgentsPage({ onEdit, onShowOnMap }: { onEdit: (component: Compon
           </details>
         </div>
 
+        {agents.length > 0 && <AgentsSummary agents={saves} history={history} reading={reading} days={days} />}
         <AgentApprovals projectId={currentProject.id} />
 
         {agents.length > 0 && (
@@ -79,14 +103,12 @@ export function AgentsPage({ onEdit, onShowOnMap }: { onEdit: (component: Compon
             <h3 className="mb-2 text-sm font-semibold text-gray-900">In this project</h3>
             <ul className="space-y-3">
               {agents.map((agent) => {
-                const name = readable(String(agent.attributes?.asset_name_prefix || agent.label || agent.id));
+                const name = nameOf(agent);
                 return (
                   <li key={agent.id} className="rounded-lg border border-gray-200 bg-white p-4">
                     <div className="mb-3 flex items-center gap-2">
-                      <span className="min-w-0 flex-1 truncate text-sm font-medium text-gray-900">{name}</span>
-                      {!listens(agent) && <button type="button" disabled={running !== null} onClick={() => void run(agent, name)} className="inline-flex items-center gap-1.5 whitespace-nowrap rounded-md border border-violet-300 bg-violet-50 px-2.5 py-1 text-xs text-violet-800 hover:bg-violet-100 disabled:opacity-50">{running === agent.id ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <Play className="h-3.5 w-3.5" />} Run</button>}
-                      <button type="button" onClick={onShowOnMap} className="inline-flex items-center gap-1.5 rounded-md border border-gray-300 px-2.5 py-1 text-xs text-gray-700 hover:bg-gray-50"><Workflow className="h-3.5 w-3.5" /> Show on the map</button>
-                      <button type="button" onClick={() => onEdit(agent)} aria-label={`Edit ${name}`} className="inline-flex items-center gap-1.5 rounded-md border border-gray-300 px-2.5 py-1 text-xs text-gray-700 hover:bg-gray-50"><Pencil className="h-3.5 w-3.5" /> Edit</button>
+                      <span className="min-w-0 flex-1 truncate text-xs text-gray-500"><button type="button" onClick={() => setOpen(agent.id)} className="mr-2 text-sm font-medium text-gray-900 hover:underline">{name}</button><AgentLine history={history?.[`${agent.id}::${name}`]} days={days} /></span>
+                      {buttons(agent, name)}
                     </div>
                     <Look projectId={currentProject.id} attributes={agent.attributes ?? NOTHING} />
                   </li>
@@ -133,7 +155,7 @@ export function AgentsPage({ onEdit, onShowOnMap }: { onEdit: (component: Compon
         </section>
       </div>
 
-      {starting && <AgentPipelineBuilder startWith={starting === 'describe' ? null : starting === 'canvas' ? EMPTY_AGENT : starting} onCanvas={starting === 'canvas'} onClose={() => setStarting(null)} onAdded={onShowOnMap} />}
+      {starting && <AgentPipelineBuilder startWith={starting === 'describe' ? null : starting === 'canvas' ? EMPTY_AGENT : starting} onCanvas={starting === 'canvas'} onClose={() => setStarting(null)} onAdded={() => onShowOnMap()} />}
     </div>
   );
 }

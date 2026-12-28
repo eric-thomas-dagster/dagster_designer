@@ -9,7 +9,7 @@ import { readable } from './agentFlow';
 import { resultName } from './runResult';
 import { layoutLeftToRight } from './graphLayout';
 import type { Automation, CommunityTemplate } from '@/services/api';
-import { buildCron, describeWhen, isValidCron, whenOf, type PickableAsset, type When } from './quickSchedule';
+import { buildCron, describeWhen, isValidCron, SANDBOX_LOCATION, whenOf, type PickableAsset, type When } from './quickSchedule';
 
 export type Start =
   | { kind: 'time'; when: When; timezone: string }
@@ -268,6 +268,21 @@ export function whatItDoes(project: Project, category: string, item: { name: str
   if (byJob.length) return keys.length ? { starts: byJob.map(sayAutomation), keys, checksOnly: false, after: byJob.flatMap((a) => a.watches ?? []) } : null;
   const cron = item.cron_schedule ?? item.cron;
   return keys.length ? { starts: cron ? [sayStart({ kind: 'time', when: whenOf(String(cron)), timezone: String(item.timezone ?? 'UTC') })] : [], keys, checksOnly: false, after: [] } : null;
+}
+
+const locationOf = (n: any): string => String(n.data?.code_location || n.data?.location_name || '');
+
+/** On Dagster+, the code locations with something to run. A pipeline lives in one of them. */
+export const placesOf = (project: Project): string[] =>
+  [...new Set((project.graph?.nodes ?? []).filter((n) => n.data?.asset_key && n.data?.is_materializable !== false && !n.data?.is_external).map(locationOf))].filter((l) => l && l !== SANDBOX_LOCATION).sort();
+
+/** The project as one code location sees it. The sandbox's steps aren't on the map, so they come from outside. */
+export function inPlace<P extends Project>(project: P, place: string, sandbox: string[] = []): P {
+  const nodes = place === SANDBOX_LOCATION
+    ? sandbox.map((key) => ({ id: `${SANDBOX_LOCATION}::${key}`, node_kind: 'asset', data: { asset_key: key, label: key, group_name: 'sandbox', code_location: SANDBOX_LOCATION } }))
+    : (project.graph?.nodes ?? []).filter((n) => locationOf(n) === place && n.data?.is_materializable !== false && !n.data?.is_external);
+  const ids = new Set(nodes.map((n) => n.id));
+  return { ...project, graph: { ...project.graph, nodes, edges: (project.graph?.edges ?? []).filter((e) => ids.has(e.source) && ids.has(e.target)) } };
 }
 
 /** Everything in the project that can be run, for picking. */

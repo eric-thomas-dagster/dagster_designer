@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { readAnswer } from './agentAnswer';
+import { closeJson, readAnswer } from './agentAnswer';
 
 describe('readAnswer', () => {
   it('keeps writing as it is, also when it starts with a bracket', () => {
@@ -38,4 +38,18 @@ describe('readAnswer', () => {
       { about: 'Broken', tag: null, failed: true, answer: { kind: 'text', text: 'Timed out' } },
     ] });
   });
+});
+
+describe('a report in JSON', () => {
+  const report = { title: 'Brief', summary: 'Nothing big happened.', headline_metrics: [{ label: 'Watch', value: '2', tone: 'warning' }], sections: [{ heading: 'New', bullets: ['One', 'Two'] }, { heading: 'Caveat', body: 'No dates.' }], sources: ['a.com'] };
+  it('is laid out as one', () => expect(readAnswer(JSON.stringify(report))).toEqual({
+    kind: 'document', title: 'Brief', lead: 'Nothing big happened.', figures: [{ name: 'Watch', value: '2' }], details: [],
+    sections: [{ heading: 'New', text: '- One\n- Two' }, { heading: 'Caveat', text: 'No dates.' }, { heading: 'Sources', text: '- a.com' }] }));
+  it('is still readable wherever it was cut off', () => {
+    const text = JSON.stringify(report, null, 2);
+    for (let i = 30; i < text.length; i++) expect(readAnswer(text.slice(0, i), true).kind, text.slice(0, i)).not.toBe('text');
+    expect(closeJson('{"a": "say \\"hi')).toEqual({ a: 'say "hi…' });
+    expect(readAnswer(text.slice(0, 60)).kind).toBe('text');
+  });
+  it('shows a list of records part by part', () => expect(readAnswer('[{"scene": 1, "caption": "Hi"}]')).toMatchObject({ kind: 'document', sections: [{ heading: '1', text: '**Scene:** 1\n\n**Caption:** Hi' }] }));
 });

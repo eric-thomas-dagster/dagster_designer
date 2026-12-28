@@ -1,3 +1,5 @@
+import { readAnswer } from '@/lib/agentAnswer';
+import { Answer as Laid } from './AgentAnswerView';
 import { useEffect, useRef, useState, type Ref } from 'react';
 import { Check, Loader2, Minus, Play, Square, X } from 'lucide-react';
 import { flowProblem, readable, stepsOf } from '@/lib/agentFlow';
@@ -72,9 +74,12 @@ export function AgentAnswers({ ids, answers, onPick, last }: { ids: string[]; an
 function Answer({ text, cut }: { text: string; cut?: boolean }) {
   const [all, setAll] = useState(false);
   const long = text.length > 280 || text.split('\n').length > 4;
+  const said = readAnswer(text, cut);
   return (
     <div className="mt-1">
-      <p className={`whitespace-pre-wrap break-words text-sm text-gray-800 ${long && !all ? 'line-clamp-4' : ''}`}>{text}{all && cut ? '…' : ''}</p>
+      {said.kind === 'text'
+        ? <p className={`whitespace-pre-wrap break-words text-sm text-gray-800 ${long && !all ? 'line-clamp-4' : ''}`}>{text}{all && cut ? '…' : ''}</p>
+        : <div className={long && !all ? 'max-h-24 overflow-hidden' : ''}><Laid answer={said} />{all && cut && <p className="mt-2 text-xs text-gray-500">This is only the start of it.</p>}</div>}
       {long && <button type="button" onClick={() => setAll(!all)} className="mt-0.5 text-xs text-primary hover:underline">{all ? 'Show less' : 'Show all'}</button>}
     </div>
   );

@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from 'react';
 import { Search, Loader2 } from 'lucide-react';
 import { projectsApi } from '@/services/api';
+import { Few } from './Few';
 import { PageHeader } from './PageHeader';
 
 type Row = Awaited<ReturnType<typeof projectsApi.graphSearch>>['rows'][number];
@@ -95,7 +96,6 @@ export function LazyCatalog({
               <th className="px-4 py-2 text-xs font-medium text-gray-700">Name</th>
               <th className="px-4 py-2 text-xs font-medium text-gray-700">Group</th>
               <th className="px-4 py-2 text-xs font-medium text-gray-700">Made with</th>
-              <th className="px-4 py-2 text-xs font-medium text-gray-700 text-right">Made from</th>
               <th className="px-4 py-2 text-xs font-medium text-gray-700 text-right">Checks</th>
             </tr>
           </thead>
@@ -114,19 +114,12 @@ export function LazyCatalog({
                   {opening === r.id && <Loader2 className="inline w-3 h-3 ml-2 animate-spin text-gray-400" />}
                 </td>
                 <td className="px-4 py-2 text-xs text-gray-700">{r.group_name}</td>
-                <td className="px-4 py-2 text-xs">
-                  <div className="flex flex-wrap gap-1">
-                    {r.kinds.map((k) => (
-                      <span key={k} className="px-1.5 py-0.5 rounded bg-indigo-50 border border-indigo-200 text-indigo-700 text-[10px] font-mono">{k}</span>
-                    ))}
-                  </div>
-                </td>
-                <td className="px-4 py-2 text-xs text-gray-700 text-right">{r.deps}</td>
+                <td className="px-4 py-2"><Few all={r.kinds} show={2} mono /></td>
                 <td className="px-4 py-2 text-xs text-gray-700 text-right">{r.checks}</td>
               </tr>
             ))}
             {rows.length === 0 && !loading && (
-              <tr><td colSpan={5} className="px-4 py-8 text-center text-xs text-gray-500 italic">No assets match.</td></tr>
+              <tr><td colSpan={4} className="px-4 py-8 text-center text-xs text-gray-500 italic">No assets match.</td></tr>
             )}
           </tbody>
         </table></div>

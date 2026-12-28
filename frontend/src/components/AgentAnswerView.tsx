@@ -40,7 +40,7 @@ export const ReturnedValue = ({ value }: { value: unknown }) => <AnswerText text
 /** What a step wrote, laid out to read. */
 export function AnswerText({ text, cut }: { text: string; /** There was more than is shown. */ cut?: boolean }) {
   const [copied, setCopied] = useState(false);
-  const answer = readAnswer(text);
+  const answer = readAnswer(text, cut);
   return (
     <div className="mx-auto max-w-3xl p-4">
       <div className="mb-2 flex items-center gap-2 text-[11px] text-gray-500">
@@ -59,8 +59,23 @@ export function AnswerText({ text, cut }: { text: string; /** There was more tha
   );
 }
 
-function Answer({ answer }: { answer: AgentAnswer }) {
+export function Answer({ answer }: { answer: AgentAnswer }) {
   if (answer.kind === 'text') return <SimpleMarkdown text={answer.text} />;
+  if (answer.kind === 'document') {
+    return (
+      <div className="space-y-3 text-sm text-gray-800">
+        {answer.title && <h4 className="text-sm font-semibold text-gray-900">{answer.title}</h4>}
+        {answer.lead && <SimpleMarkdown text={answer.lead} />}
+        {answer.figures.length > 0 && (
+          <dl className="flex flex-wrap gap-2">
+            {answer.figures.map((f, i) => <div key={i} className="rounded-md border border-gray-200 bg-white px-3 py-1.5"><dd className="text-base font-semibold text-gray-900">{f.value}</dd><dt className="text-[11px] text-gray-500">{f.name}</dt></div>)}
+          </dl>
+        )}
+        {answer.details.length > 0 && <Answer answer={{ kind: 'details', details: answer.details }} />}
+        {answer.sections.map((s, i) => <section key={i}>{s.heading && <h5 className="mb-1 text-xs font-semibold text-gray-900">{s.heading}</h5>}<SimpleMarkdown text={s.text} /></section>)}
+      </div>
+    );
+  }
   if (answer.kind === 'details') {
     return (
       <dl className="grid grid-cols-[max-content_1fr] gap-x-4 gap-y-1 text-xs">

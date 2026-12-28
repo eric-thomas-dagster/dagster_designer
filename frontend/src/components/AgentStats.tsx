@@ -1,0 +1,64 @@
+import { useQuery } from '@tanstack/react-query';
+import { Bot, CheckCircle2, Clock, Coins, Loader2, Play, TrendingUp } from 'lucide-react';
+import { readable } from '@/lib/agentFlow';
+import { DAYS, howLong, inThousands, isPartOf, money, totalsOf, within, type AgentHistory, type AgentRun } from '@/lib/agentHistory';
+import { agentsApi } from '@/services/api';
+import { KpiCard } from './KpiCard';
+
+/** The past runs of these agents. `agents`: what each one saves, by a name of its own. */
+export function useAgentHistory(projectId: string, agents: Record<string, string[]>) {
+  const { data, isLoading, error } = useQuery({
+    queryKey: ['agent-history', projectId, agents], queryFn: () => agentsApi.history(projectId, agents), enabled: Object.values(agents).some((a) => a.length > 0),
+    staleTime: 60_000, refetchInterval: (q) => (q.state.data?.ready === false ? 4_000 : false),
+  });
+  return { history: data?.ready ? data.agents : undefined, reading: isLoading || data?.ready === false, error };
+}
+
+export function PeriodPicker({ days, onChange }: { days: number; onChange: (days: number) => void }) {
+  return (
+    <div role="group" aria-label="Period" className="inline-flex rounded-md bg-gray-100 p-0.5">
+      {DAYS.map((d) => <button key={d} type="button" aria-pressed={d === days} onClick={() => onChange(d)} className={`rounded px-2 py-1 text-xs ${d === days ? 'bg-white font-medium text-gray-900 shadow-sm' : 'text-gray-600'}`}>{d} days</button>)}
+    </div>
+  );
+}
+
+const went = (runs: number, failed: number) => (runs ? (failed ? `${failed} failed` : 'all finished') : undefined);
+
+/** All agents together. */
+export function AgentsSummary({ agents, history, reading, days }: { agents: Record<string, string[]>; history?: Record<string, AgentHistory>; reading: boolean; days: number }) {
+  const each = Object.keys(agents).map((id) => ({ name: readable(id.split('::').pop()!), runs: within(history?.[id], days), part: isPartOf(history?.[id], days) }));
+  const all = totalsOf(each.flatMap((a) => a.runs));
+  const dearest = each.map((a) => ({ name: a.name, cost: totalsOf(a.runs).cost ?? 0 })).sort((a, b) => b.cost - a.cost)[0];
+  const ran = each.filter((a) => a.runs.length).length;
+  const n = (v: string | number) => (history ? v : '—');
+  const waiting = reading ? 'reading…' : undefined;
+  return (
+    <div className="grid grid-cols-2 gap-4 xl:grid-cols-4">
+      <KpiCard label="Agents" value={each.length} hint={history ? `${ran} ran in ${days} days` : waiting} icon={reading ? Loader2 : Bot} iconSpin={reading} tone="neutral" />
+      <KpiCard label={`Runs (${days} days)`} value={n(all.runs)} hint={history ? went(all.runs, all.failed) : waiting} icon={Play} tone={all.failed ? 'warning' : 'success'} />
+      <KpiCard label={`Spent (${days} days)`} value={n(all.cost === null ? '—' : money(all.cost))} hint={history ? (all.cost === null ? 'no prices known' : each.some((a) => a.part) ? 'from the last 50 runs of each' : `${inThousands(all.tokens ?? 0)} tokens`) : waiting} icon={Coins} tone="neutral" />
+      <KpiCard label="Costs the most" value={n(dearest?.cost ? money(dearest.cost) : '—')} hint={dearest?.cost ? dearest.name : waiting} icon={TrendingUp} tone="neutral" />
+    </div>
+  );
+}
+
+/** One agent, in the same four numbers. */
+export function AgentCards({ runs, days, part }: { runs: AgentRun[]; days: number; part: boolean }) {
+  const t = totalsOf(runs);
+  return (
+    <div className="grid grid-cols-2 gap-4 xl:grid-cols-4">
+      <KpiCard label={`Runs (${days} days)`} value={part ? `${t.runs}+` : t.runs} hint={went(t.runs, t.failed)} icon={t.failed ? Play : CheckCircle2} tone={t.failed ? 'warning' : 'success'} />
+      <KpiCard label="Spent" value={t.cost === null ? '—' : money(t.cost)} hint={t.usualCost !== null ? `usually ${money(t.usualCost)} a run` : undefined} icon={Coins} tone="neutral" />
+      <KpiCard label="Usual time" value={t.seconds === null ? '—' : howLong(t.seconds)} hint={t.seconds === null ? undefined : 'a run'} icon={Clock} tone="neutral" />
+      <KpiCard label="Tokens" value={t.tokens === null ? '—' : inThousands(t.tokens)} hint={t.tokens && t.runs ? `${inThousands(t.tokens / t.runs)} a run` : undefined} icon={TrendingUp} tone="neutral" />
+    </div>
+  );
+}
+
+/** The line under an agent's name in the list. */
+export function AgentLine({ history, days }: { history?: AgentHistory; days: number }) {
+  if (!history) return null;
+  const t = totalsOf(within(history, days));
+  if (!t.runs) return <span>Didn’t run in the last {days} days</span>;
+  return <span>{[`${t.runs}${isPartOf(history, days) ? '+' : ''} run${t.runs === 1 ? '' : 's'} in ${days} days`, t.cost !== null && money(t.cost), t.seconds !== null && `usually ${howLong(t.seconds)}`].filter(Boolean).join(' · ')}{t.failed > 0 && <span className="text-red-700"> · {t.failed} failed</span>}</span>;
+}
