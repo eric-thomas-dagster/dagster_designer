@@ -75,7 +75,7 @@ import { dagsterUIApi, projectsApi, filesApi, primitivesApi, dagsterPlusOrgBaseU
 import { subscribeRecipeEditor, type ExistingPipeline } from './lib/recipeEditor';
 import type { WarehouseDialect } from './lib/recipeOps';
 import type { ComponentInstance } from './types';
-import { API_BASE, type PrimitiveCategory } from '@/services/api';
+import { API_BASE, type LateRule, type PrimitiveCategory } from '@/services/api';
 import { dbg } from '@/lib/debug';
 import { lazyComponent, lazyPage } from './lib/lazyComponent';
 import { DropImportOverlay } from './components/DropImportOverlay';
@@ -113,6 +113,7 @@ const TemplateBuilder = lazyPage(() => import('./components/TemplateBuilder'), '
 const PrimitivesManager = lazyPage(() => import('./components/PrimitivesManager'), 'PrimitivesManager');
 const ResourcesManager = lazyPage(() => import('./components/ResourcesManager'), 'ResourcesManager');
 const PipelineForm = lazyPage(() => import('./components/PipelineForm'), 'PipelineForm');
+const LateRuleForm = lazyPage(() => import('./components/LateRuleForm'), 'LateRuleForm');
 const AssetDetailPage = lazyPage(() => import('./components/AssetDetailPage'), 'AssetDetailPage');
 const AlertsPanel = lazyPage(() => import('./components/AlertsPanel'), 'AlertsPanel');
 const RunsPanel = lazyPage(() => import('./components/RunsPanel'), 'RunsPanel');
@@ -589,12 +590,16 @@ function App() {
       return;
     }
     if (['job', 'schedule', 'sensor'].includes(category)) {
+      setLateForm(null);
       setPipelineForm({ category, startWith: category === 'schedule' ? 'time' : category === 'sensor' && !isCloudProject ? 'files' : undefined, steps: assetKey ? [assetKey] : [] });
       setActiveMainTab('primitives');
       return;
     }
+    if (category === 'freshness_policy' && !isCloudProject) { openLateRule(assetKey ? [assetKey] : []); return; }
     openAllOptions(category, assetKey);
   };
+  const [lateForm, setLateForm] = useState<{ first: string[]; rule?: LateRule } | null>(null);
+  const openLateRule = (first: string[], rule?: LateRule) => { setPipelineForm(null); setLateForm({ first, rule }); setScheduleTab('freshness_policy'); setActiveMainTab('primitives'); };
   const openAllOptions = (category: string, assetKey?: string) => {
     if (isCloudProject) { setAddComponentProducesFilter([category]); setAddComponentOpen(true); return; }
     if (assetKey) setTemplateBuilderAssetKey(assetKey);
@@ -1512,7 +1517,7 @@ function App() {
   /** Added from a page that isn't the map, so nothing dropped earlier is meant. */
   const addFromElsewhere = (componentType: string) => { setMapDrop(null); handleAddComponentType(componentType); };
 
-  useEffect(() => { setPipelineForm(null); setScheduleTab('job'); }, [currentProject?.id]);
+  useEffect(() => { setPipelineForm(null); setLateForm(null); setScheduleTab('job'); }, [currentProject?.id]);
   // Pages remember what they read by project. Another deployment has other schedules, runs and keys, so all of it is read again,
   // and whatever was open belongs to the one that was left.
   const deploymentRef = useRef({ id: currentProject?.id, deployment: currentProject?.dagster_plus_deployment });
@@ -2251,7 +2256,9 @@ function App() {
 
           {/* Automation (Primitives) Tab Content */}
           <Tabs.Content value="primitives" className="flex-1 overflow-hidden">
-            {pipelineForm ? (
+            {lateForm ? (
+              <LateRuleForm key={lateForm.first.join()} first={lateForm.first} rule={lateForm.rule} onDone={() => { setScheduleTab('freshness_policy'); setLateForm(null); }} />
+            ) : pipelineForm ? (
               <PipelineForm key={`${pipelineForm.job}:${pipelineForm.category}`} job={pipelineForm.job} startWith={pipelineForm.startWith} steps={pipelineForm.steps}
                 onDone={() => { setScheduleTab(pipelineForm.category as typeof scheduleTab); setPipelineForm(null); }}
                 onDrafted={() => { refreshDrafts(); setDraftsPanelOpen(true); }}
@@ -2277,6 +2284,7 @@ function App() {
               <PrimitivesManager
                 onNewPrimitive={(category) => openNewPrimitive(category)}
                 onChangePipeline={(job) => setPipelineForm({ category: 'job', job })}
+                onChangeRule={(r) => openLateRule([r.asset_key], r.rule)}
                 startOn={scheduleTab}
                 onOpenFile={handleOpenFile}
                 openPrimitive={primitiveToOpen}

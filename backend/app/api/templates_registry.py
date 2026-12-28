@@ -17,6 +17,7 @@ from ..services.project_service import project_service
 from ..core.uv_binary import find_uv_binary, env_with_bundled_uv_on_path, project_subprocess_env
 from ..services.genie_service import fetch_manifest
 from ..core import offline_bundle
+from ..services import system_tools
 
 router = APIRouter(prefix="/templates", tags=["templates"])
 
@@ -1699,13 +1700,12 @@ async def _install_component_via_cli_locked(
             print(f"[CLI Install] {component_id} already installed ({install_mode}) for project {request.project_id}, skipping re-install")
             missing_system_deps: list[str] = []
             try:
-                import shutil as _sh2
                 manifest_entry = next(
                     (c for c in (await fetch_manifest()).get("components", []) if c.get("id") == component_id),
                     None,
                 )
                 brew_formulas = ((manifest_entry or {}).get("dependencies") or {}).get("brew") or []
-                missing_system_deps = [f for f in brew_formulas if _sh2.which(f) is None]
+                missing_system_deps = system_tools.missing(brew_formulas)
             except Exception as e:
                 print(f"[CLI Install] Warning: could not check system dependencies: {e}")
             from ..services.component_dependencies import ensure_dependencies as _ensure_deps, ensure_package_provides as _ensure_pkg
@@ -1852,13 +1852,12 @@ async def _install_component_via_cli_locked(
     # just a project-local venv package.
     missing_system_deps: list[str] = []
     try:
-        import shutil as _sh2
         manifest_entry = next(
             (c for c in (await fetch_manifest()).get("components", []) if c.get("id") == component_id),
             None,
         )
         brew_formulas = ((manifest_entry or {}).get("dependencies") or {}).get("brew") or []
-        missing_system_deps = [f for f in brew_formulas if _sh2.which(f) is None]
+        missing_system_deps = system_tools.missing(brew_formulas)
     except Exception as e:
         print(f"[CLI Install] Warning: could not check system dependencies: {e}")
 
@@ -2502,7 +2501,7 @@ async def _install_batch_locked(request: BatchInstallRequest):
         for r in results:
             if r.get("ok"):
                 brew = ((manifest_by_id.get(r["component_id"]) or {}).get("dependencies") or {}).get("brew") or []
-                missing_system_deps += [f for f in brew if _sh.which(f) is None and f not in missing_system_deps]
+                missing_system_deps += [f for f in system_tools.missing(brew) if f not in missing_system_deps]
     except Exception as e:
         print(f"[Install Batch] Warning: could not check system dependencies: {e}")
 
@@ -2563,21 +2562,18 @@ class InstallSystemDepsRequest(BaseModel):
     formulas: List[str]
 
 
+@router.get("/system-tools")
+async def about_system_tools(names: str):
+    """What these programs are, and how to get them on this kind of computer."""
+    return system_tools.how([n for n in names.split(",") if re.fullmatch(r"[a-z0-9@._+-]+", n)])
+
+
 @router.post("/install-system-deps")
 async def install_system_deps(request: InstallSystemDepsRequest):
-    """Install missing system-level (non-pip) binary dependencies via
-    Homebrew, e.g. `tesseract` for ocr_extractor or `ffmpeg` for
-    audio_transcriber -- see missing_system_deps on install-via-cli's
-    response. Deliberately a SEPARATE, explicit call the frontend only
-    makes after the user confirms: unlike the pip-dependency safety net
-    (which lands in an isolated project venv), this modifies the host
-    system itself, so it isn't run silently as part of installing a
-    component.
-    """
-    import shutil as _sh3
-
+    """Install programs a component needs that aren't Python packages (missing_system_deps in the answer to install-via-cli).
+    Only after someone said yes: it changes the computer, not just the project."""
     if not request.formulas:
-        raise HTTPException(status_code=400, detail="No formulas given")
+        raise HTTPException(status_code=400, detail="Nothing to install was named.")
 
     # Allowlist: only formulas some component in the manifest actually
     # declares under dependencies.brew -- this endpoint takes a plain
@@ -2601,26 +2597,10 @@ async def install_system_deps(request: InstallSystemDepsRequest):
             detail=f"Not a known component dependency, refusing to install: {not_allowed}",
         )
 
-    if _sh3.which("brew") is None:
-        raise HTTPException(
-            status_code=500,
-            detail="Homebrew isn't installed. Install it from https://brew.sh, then try again.",
-        )
-
     try:
-        result = subprocess.run(
-            ["brew", "install", *request.formulas],
-            capture_output=True,
-            text=True, encoding="utf-8", errors="replace",
-            timeout=600,
-        )
-    except subprocess.TimeoutExpired:
-        raise HTTPException(status_code=504, detail="brew install timed out after 10 minutes")
-
-    if result.returncode != 0:
-        detail = (result.stderr or result.stdout or "unknown error").strip().splitlines()
-        raise HTTPException(status_code=500, detail=f"brew install failed: {' | '.join(detail[-5:])}")
-
+        await asyncio.to_thread(system_tools.install, request.formulas)
+    except ValueError as e:
+        raise HTTPException(status_code=400, detail=str(e))
     return {"success": True, "installed": request.formulas}
 
 

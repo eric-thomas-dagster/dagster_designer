@@ -1,4 +1,5 @@
 import { useEffect, useMemo, useState } from 'react';
+import { Pencil, Trash2 } from 'lucide-react';
 import { readable } from '@/lib/agentFlow';
 import { byGroup, howLong, judge, ruleWords, stateWords, worstFirst, type Judged, type LateState } from '@/lib/lateData';
 import type { PrimitiveItem } from '@/services/api';
@@ -21,7 +22,11 @@ function colour(j: Judged, now: number): string {
 const title = (rule: PrimitiveItem) => readable((rule.asset_key || rule.name).split('/').pop()!);
 
 /** Which data is late, which is about to be, and where: a square for every rule, then the ones to look at in words. */
-export function LateData({ rules, onOpen }: { rules: PrimitiveItem[]; onOpen: (assetKey: string, codeLocation?: string) => void }) {
+export function LateData({ rules, onOpen, onChange, onRemove }: {
+  rules: PrimitiveItem[]; onOpen: (assetKey: string, codeLocation?: string) => void;
+  /** Only for rules made here. */
+  onChange?: (rule: PrimitiveItem) => void; onRemove?: (rule: PrimitiveItem) => void;
+}) {
   const [now, setNow] = useState(() => Date.now() / 1000);
   useEffect(() => { const t = setInterval(() => setNow(Date.now() / 1000), 60_000); return () => clearInterval(t); }, []);
   const all = useMemo(() => rules.map((r) => judge(r, now)).sort(worstFirst), [rules, now]);
@@ -81,8 +86,8 @@ export function LateData({ rules, onOpen }: { rules: PrimitiveItem[]; onOpen: (a
         {shown.length === 0 ? <p className="text-sm text-gray-500">None right now.</p> : (
           <ul className="divide-y divide-gray-200 rounded-lg border border-gray-200">
             {shown.slice(0, most).map((j) => (
-              <li key={`${j.rule.code_location}:${j.rule.name}`}>
-                <button type="button" onClick={() => open(j)} title={j.rule.asset_key} className="flex w-full items-center gap-4 px-4 py-2.5 text-left hover:bg-gray-50">
+              <li key={`${j.rule.code_location}:${j.rule.name}`} className="flex items-center">
+                <button type="button" onClick={() => open(j)} title={j.rule.asset_key} className="flex min-w-0 flex-1 items-center gap-4 px-4 py-2.5 text-left hover:bg-gray-50">
                   <span className={`h-2.5 w-2.5 shrink-0 rounded-sm ${colour(j, now)}`} aria-hidden />
                   <span className="min-w-0 flex-1">
                     <span className="block truncate text-sm font-medium text-gray-900">{title(j.rule)}</span>
@@ -92,6 +97,12 @@ export function LateData({ rules, onOpen }: { rules: PrimitiveItem[]; onOpen: (a
                   <span className="hidden w-40 shrink-0 text-xs text-gray-600 lg:block">{j.rule.last_updated ? `Updated ${howLong(now - j.rule.last_updated)} ago` : 'Never updated'}</span>
                   <span className={`w-32 shrink-0 text-right text-xs font-medium ${j.state === 'late' ? 'text-red-700' : j.state === 'danger' ? 'text-amber-700' : 'text-gray-700'}`}>{stateWords(j, now)}</span>
                 </button>
+                {j.rule.rule && onChange && onRemove && (
+                  <span className="flex shrink-0 gap-1 pr-3">
+                    <button type="button" aria-label={`Change the rule for ${title(j.rule)}`} title="Change" onClick={() => onChange(j.rule)} className="rounded p-1 text-gray-500 hover:bg-gray-100 hover:text-gray-900"><Pencil className="h-4 w-4" /></button>
+                    <button type="button" aria-label={`Remove the rule for ${title(j.rule)}`} title="Remove" onClick={() => onRemove(j.rule)} className="rounded p-1 text-gray-500 hover:bg-gray-100 hover:text-gray-900"><Trash2 className="h-4 w-4" /></button>
+                  </span>
+                )}
               </li>
             ))}
           </ul>

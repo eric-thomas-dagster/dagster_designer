@@ -26,7 +26,8 @@ DATA_BASE_URL = os.environ.get(
 ).rstrip("/")
 
 # What every starter needs on top of dagster itself. fsspec + aiohttp are how pandas_pipeline reads an https:// source.
-PACKAGES = ["dagster-community-components", "pandas", "duckdb", "fsspec", "aiohttp"]
+# aws-encryption-sdk is what pandas_pipeline lists for encrypted files: left out, it was installed on its own a moment later.
+PACKAGES = ["dagster-community-components", "pandas", "duckdb", "fsspec", "aiohttp", "aws-encryption-sdk"]
 
 PANDAS_PIPELINE = "dagster_community_components.PandasPipelineComponent"
 CRON_SCHEDULE = "dagster_community_components.CronScheduleComponent"

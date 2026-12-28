@@ -11,6 +11,7 @@ import sys
 import venv
 import yaml
 import asyncio
+import time
 from pathlib import Path
 from datetime import datetime
 from typing import Dict, Tuple
@@ -23,6 +24,7 @@ from ..models.partition import PartitionConfig
 from ..models.freshness import FreshnessPolicy
 from .component_registry import component_registry
 from .partition_service import partition_service
+from . import late_rules
 from .freshness_service import freshness_service
 from .dependency_manager import dependency_manager
 
@@ -1463,6 +1465,8 @@ class ProjectService:
                 attrs["tags"] = overrides.tags
             if overrides.kinds:
                 attrs["kinds"] = overrides.kinds
+            if overrides.late:
+                attrs["freshness_policy"] = late_rules.reference(overrides.late)
             if not attrs:
                 continue
             target_to_attributes.setdefault(asset_key, {}).update(attrs)
@@ -1500,6 +1504,13 @@ class ProjectService:
             target = rule.target if (":" in rule.target or rule.target.strip() == "*") else f"key:{rule.target}"
             rule_entries.append({"target": target, "attributes": attrs})
 
+        rules_module = defs_dir / f"{late_rules.MODULE}.py"
+        ruled = any("freshness_policy" in a for a in target_to_attributes.values())
+        if ruled:
+            rules_module.write_text(late_rules.CODE, encoding="utf-8")
+        else:
+            rules_module.unlink(missing_ok=True)
+
         if not target_to_attributes and not rule_entries:
             if dbt_targets:
                 print(f"⚠️  Cannot add dependencies to dbt models (define in dbt schema.yml): "
@@ -1525,6 +1536,7 @@ class ProjectService:
         # than the only thing preventing a crash.
         defs_yaml_content = {
             "type": "dagster.DefsFolderComponent",
+            **({"template_vars_module": f".{late_rules.MODULE}"} if ruled else {}),
             "post_processing": {
                 "assets": [
                     {"target": f"key:{target}", "attributes": attrs}
@@ -3873,6 +3885,11 @@ defs = dg.load_from_defs_folder(path_within_project=Path(__file__).parent)
         project_dir = self._get_project_dir(project)
         if not (project_dir / ".venv").exists():
             raise RuntimeError("Project has no virtual environment yet — open it in Designer first so dependencies install.")
+
+        from . import github_publish, system_tools
+        if tools := await github_publish.tools_for(project):
+            names = " and ".join(t["name"] for t in system_tools.how(tools)["tools"])
+            raise RuntimeError(f"This project's steps need {names}, which this quick way can't send along. Publish through GitHub instead: that builds an image with it.")
 
         loc_name = location_name or f"designer-{project.directory_name}"
         module_name = project.directory_name.replace("-", "_")

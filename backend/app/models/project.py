@@ -11,6 +11,14 @@ class CustomLineageEdge(BaseModel):
     target: str = Field(..., description="Target asset key")
 
 
+class LateRule(BaseModel):
+    """When a table or file counts as late: older than `hours`, or not updated `by` a time of day."""
+    hours: float | None = Field(None, gt=0, le=24 * 400)
+    by: str | None = Field(None, pattern=r"^([01]\d|2[0-3]):[0-5]\d$")
+    weekdays: bool = False
+    timezone: str = Field("UTC", pattern=r"^[A-Za-z0-9_+/-]+$")
+
+
 class AssetFieldOverrides(BaseModel):
     """description/group_name/owners/tags overrides for one asset, applied
     via the same defs.yaml post_processing mechanism as custom_lineage
@@ -40,6 +48,7 @@ class AssetFieldOverrides(BaseModel):
     owners: list[str] | None = None
     tags: dict[str, str] | None = None
     kinds: list[str] | None = None
+    late: LateRule | None = None
 
 
 class AssetPostProcessingRule(BaseModel):

@@ -16,6 +16,7 @@ import httpx
 
 from ..core.console_isolation import isolated_console_kwargs
 from ..core.uv_binary import project_subprocess_env, venv_bin_path
+from . import system_tools
 
 SECRET = "DAGSTER_CLOUD_API_TOKEN"
 WORKFLOW = Path(".github/workflows/dagster-plus-deploy.yml")
@@ -26,6 +27,9 @@ _NOT_ALLOWED = ("This GitHub sign-in may not set up automatic deploys (it needs 
 CREATE_TOKEN = """
 mutation CreateAgentToken($description: String) { createAgentToken(description: $description) { ... on DagsterCloudAgentToken { token } } }
 """
+
+
+_AGENT = "query DagsterPlusAgentType { currentDeployment { agentType } }"
 
 
 class PublishError(RuntimeError):
@@ -63,8 +67,57 @@ def prepare_pyproject(root: Path, location: str | None = None) -> None:
     path.write_text(text, encoding="utf-8")
 
 
-def write_workflow(root: Path, org: str, region: str, deployment: str, branch: str) -> None:
-    """Dagster's own workflow, unless the project has one for this deployment already (somebody may have changed it)."""
+async def tools_for(project: Any) -> list[str]:
+    """Programs its steps need that aren't Python packages, by the names components use."""
+    from .genie_service import fetch_manifest
+    if not project.components:
+        return []
+    kinds = {str(c.component_type).rsplit(".", 1)[-1] for c in project.components}
+    needs = [f for c in (await fetch_manifest()).get("components", []) if str(c.get("component_type")).rsplit(".", 1)[-1] in kinds
+             for f in ((c.get("dependencies") or {}).get("brew") or [])]
+    return sorted(set(needs))
+
+
+def with_tools(dockerfile: str, tools: list[str]) -> str:
+    """The Dockerfile, with these programs in the image that runs. What is in it already isn't added again."""
+    packages = [p for t in tools if not re.search(rf"\b{re.escape(p := system_tools.TOOLS[t][4] if t in system_tools.TOOLS else t)}(?![\w-])", dockerfile)]
+    if not packages:
+        return dockerfile
+    last = list(re.finditer(r"(?mi)^FROM .*$", dockerfile))
+    if not last:
+        raise PublishError("The project's Dockerfile has no FROM line, so what its steps need couldn't be added.")
+    add = f"\n# Programs the steps need\nRUN apt-get update && apt-get install -y --no-install-recommends {' '.join(packages)} && rm -rf /var/lib/apt/lists/*"
+    return dockerfile[:last[-1].end()] + add + dockerfile[last[-1].end():]
+
+
+def _set_fast(workflow: str, fast: bool) -> str:
+    return re.sub(r'(?m)^(\s*ENABLE_FAST_DEPLOYS:\s*).*$', rf'\g<1>"{"true" if fast else "false"}"', workflow, count=1)
+
+
+def write_docker_build(root: Path, org: str, region: str, deployment: str, branch: str, tools: list[str]) -> None:
+    """Build an image instead of the quick way, which can only hold Python packages."""
+    path, dockerfile, ignore = root / WORKFLOW, root / "Dockerfile", root / ".dockerignore"
+    before = path.read_text(encoding="utf-8") if path.exists() else None
+    if not dockerfile.exists():
+        path.unlink(missing_ok=True)
+        write_workflow(root, org, region, deployment, branch, fast=False)
+        if not dockerfile.exists():
+            raise PublishError("Setting up the image for Dagster+ failed: Dagster wrote no Dockerfile.")
+        if before and f'DAGSTER_CLOUD_ORGANIZATION: "{org}"' in before and f'deployment: "{deployment}"' in before:
+            path.write_text(before, encoding="utf-8")  # somebody may have changed it
+    else:
+        write_workflow(root, org, region, deployment, branch)
+    path.write_text(_set_fast(path.read_text(encoding="utf-8"), False), encoding="utf-8")
+    dockerfile.write_text(with_tools(dockerfile.read_text(encoding="utf-8"), tools), encoding="utf-8", newline="\n")
+    # The build makes its own. The one next to it is for another computer, and would be copied over it.
+    skipped = ignore.read_text(encoding="utf-8").splitlines() if ignore.exists() else []
+    if ".venv" not in skipped:
+        ignore.write_text("\n".join([*skipped, ".venv"]) + "\n", encoding="utf-8", newline="\n")
+
+
+def write_workflow(root: Path, org: str, region: str, deployment: str, branch: str, fast: bool = True) -> None:
+    """Dagster's own workflow, unless the project has one for this deployment already (somebody may have changed it).
+    `fast`: Python packages only, ready in a minute or two. Otherwise it also writes a Dockerfile."""
     path = root / WORKFLOW
     if path.exists():
         now = path.read_text(encoding="utf-8")
@@ -76,7 +129,7 @@ def write_workflow(root: Path, org: str, region: str, deployment: str, branch: s
     from .serverless_publish_service import detect_python_version
     python = detect_python_version(root)
     cmd = [str(dg), "plus", "deploy", "configure", "serverless", "--git-provider", "github", "--organization", org, "--deployment", deployment,
-           "--python-version", python, "--git-root", str(root), "--pex-deploy", "--yes"]
+           "--python-version", python, "--git-root", str(root), "--pex-deploy" if fast else "--no-pex-deploy", "--yes"]
     if region == "eu":
         cmd += ["--url", f"https://{org}.eu.dagster.cloud"]
     done = subprocess.run(cmd, cwd=root, capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=120,
@@ -149,6 +202,15 @@ async def publish(target: Any, org: str, region: str, token: str, deployment: st
     if location in there and not replace and not (root / WORKFLOW).exists():
         raise LocationTaken(f"'{deployment}' already has a code location called '{location}'. Publishing replaces it.")
 
+    try:
+        kind = ((await query(org, deployment, token, _AGENT, region=region)).get("currentDeployment") or {}).get("agentType")
+    except DagsterPlusError:
+        kind = None  # it is told again when the deploy runs
+    if kind == "HYBRID":
+        raise PublishError(f"'{deployment}' is a Hybrid deployment: its code runs on your own servers, from a Docker image in your own registry. "
+                           "Designer can only publish to Serverless so far.")
+    tools = await tools_for(target)
+
     async def deploy_token() -> str:
         """One of its own, so that the workflow doesn't act as a person. Only an admin may make one; anybody else's own is used."""
         try:
@@ -167,11 +229,14 @@ async def publish(target: Any, org: str, region: str, token: str, deployment: st
                 raise PublishError("This project is saved somewhere other than GitHub, so GitHub can't deploy it.")
             await _give_secret(http, github, name, deploy_token)
             prepare_pyproject(root, location)
-            await asyncio.to_thread(write_workflow, root, org, region, deployment, repo.active_branch.name)
+            if tools:
+                await asyncio.to_thread(write_docker_build, root, org, region, deployment, repo.active_branch.name, tools)
+            else:
+                await asyncio.to_thread(write_workflow, root, org, region, deployment, repo.active_branch.name)
             # Before the push: the deploy it starts reads them.
             keys.update(await plus_keys.send(target, org, region, token, deployment, location, wanted=send_keys))
 
-        sent = await mcp_tools.send_to_github(target, "Publish to Dagster+", before=before, undo=[WORKFLOW, Path("pyproject.toml")])
+        sent = await mcp_tools.send_to_github(target, "Publish to Dagster+", before=before, undo=[WORKFLOW, *map(Path, ("pyproject.toml", "Dockerfile", "build.yaml", ".dockerignore"))])
     return {"repository": sent["repository"], "commit": sent["commit"], "code_location": location, "deployment": deployment, "organization": org,
             "region": region, "keys": keys}
 

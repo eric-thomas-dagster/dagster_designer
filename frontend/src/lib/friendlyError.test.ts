@@ -121,6 +121,7 @@ describe('friendlyError', () => {
     expect(friendlyError('Installation of dagster-snowflake timed out after 5 minutes').kind).toBe('timeout');
     expect(friendlyError(new Error('Network Error')).kind).toBe('network');
     expect(friendlyError(new TypeError('Failed to fetch')).kind).toBe('network');
+    expect(friendlyError(new Error('Request failed with status code 502')).summary).toBe("Designer isn't responding.");
     expect(friendlyError('requests.exceptions.ConnectionError: Max retries exceeded with url').kind).toBe('network');
   });
 

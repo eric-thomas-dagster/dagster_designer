@@ -31,6 +31,10 @@ export function judge(rule: PrimitiveItem, now: number): Judged {
   return said;
 }
 
+/** On this computer, when each was last updated is read apart from the rules. */
+export const withLastMade = (rules: PrimitiveItem[], made?: Record<string, { at: number | null }>): PrimitiveItem[] =>
+  rules.map((r) => (r.last_updated || !r.asset_key ? r : { ...r, last_updated: made?.[r.asset_key]?.at ?? undefined }));
+
 /** "2 days", "5 hours", "12 minutes": one unit is enough to know how bad it is. */
 export function howLong(seconds: number): string {
   const s = Math.abs(seconds);

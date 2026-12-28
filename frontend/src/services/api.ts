@@ -208,6 +208,9 @@ export function dagsterPlusOrgBaseUrl(project: { dagster_plus_org?: string | nul
   return `https://${org}.${suffix}`;
 }
 
+/** Late when older than `hours`, or not updated `by` a time of day. */
+export interface LateRule { hours?: number | null; by?: string | null; weekdays?: boolean; timezone?: string }
+
 export const projectsApi = {
   list: async () => {
     // Use /projects/summary for faster list loading (only loads minimal metadata)
@@ -1121,6 +1124,12 @@ export const projectsApi = {
   /** How the last runs of a Dagster+ project's checks went, by monitor id. */
   monitorTrends: async (projectId: string): Promise<Record<string, { statuses: string[]; times: string[] }>> =>
     (await api.get(`/projects/${projectId}/monitors/trends`, { timeout: 120_000 })).data.trends,
+
+  /** Put the programs the steps need in the project's Dockerfile. */
+  dockerfileTools: async (projectId: string): Promise<void> => { await api.post(`/projects/${projectId}/dockerfile-tools`); },
+
+  /** When these tables and files count as late. null takes the rule off. */
+  setLateRule: async (projectId: string, assets: string[], rule: LateRule | null): Promise<void> => { await api.put(`/projects/${projectId}/late-rule`, { assets, rule }, { timeout: 180_000 }); },
 
   listMonitors: async (
     projectId: string,
@@ -3289,6 +3298,7 @@ export const assetsApi = {
       rationale: string;
       confidence: string;
     }>;
+    note?: string | null;
   }> => {
     const response = await api.post(`/projects/${projectId}/assets/coverage-suggest`, {
       asset_key: assetKey,
@@ -4642,3 +4652,7 @@ export interface LocalListing { path: string; parent: string | null; places: Loc
 export const localFilesApi = {
   list: async (path?: string): Promise<LocalListing> => (await api.get('/local-files', { params: { path } })).data,
 };
+
+/** Programs a step needs besides Python packages, and how to get them on this computer. */
+export const systemTools = async (names: string[]): Promise<{ tools: Array<{ id: string; name: string; about: string }>; commands: string[]; can_install: boolean; asks: boolean }> =>
+  (await api.get('/templates/system-tools', { params: { names: names.join(',') } })).data;

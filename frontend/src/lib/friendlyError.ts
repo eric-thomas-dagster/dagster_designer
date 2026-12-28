@@ -261,8 +261,9 @@ const RULES: Rule[] = [
   },
   {
     // What the browser says when Designer's own server, on this computer, doesn't answer. No network is involved.
+    // A bare status code is the same thing: Designer's server always says more when something else didn't answer.
     kind: 'network',
-    test: /^(?:\w*Error:\s*)?(?:Network Error|Failed to fetch|NetworkError when attempting to fetch resource\.?|Load failed)$/i,
+    test: /^(?:\w*Error:\s*)?(?:Network Error|Failed to fetch|NetworkError when attempting to fetch resource\.?|Load failed|Request failed with status code 50[234])$/i,
     build: () => ({
       summary: "Designer isn't responding.",
       hint: 'It may be restarting. Wait a few seconds and try again. If it keeps happening, close Designer and open it again.',

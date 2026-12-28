@@ -101,7 +101,8 @@ def project_subprocess_env(project_dir: Path, fast_load: bool = False) -> dict[s
         if app_settings.get("fast_local_loading"):
             env["DAGSTER_COMMUNITY_COMPONENTS_SKIP_LIBRARY_JSON"] = "1"
     env["VIRTUAL_ENV"] = str(venv_dir.resolve())
-    env["PATH"] = f"{bin_dir}{os.pathsep}{env.get('PATH', '')}"
+    from ..services import system_tools
+    env["PATH"] = f"{bin_dir}{os.pathsep}{system_tools.with_folders(env.get('PATH', ''))}"
     env.pop("PYTHONHOME", None)
     # Windows pipes default to the ANSI code page (cp1252), so a description with an em dash came back as byte 0x97,
     # failed the UTF-8 decode of `dg list defs --json` and showed as "Project validation failed". Make the project's

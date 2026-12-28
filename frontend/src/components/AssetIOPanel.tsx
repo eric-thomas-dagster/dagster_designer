@@ -247,6 +247,7 @@ function PreviewTable({
   const [running, setRunning] = useState(false);
   const [statsExpanded, setStatsExpanded] = useColumnStatsExpanded();
   const [materializeError, setMaterializeError] = useState<string | null>(null);
+  const installing = useProjectStore((s) => s.dependencyInstallStatus === 'installing');
 
   // Set just before a refetch that must skip the backend's preview cache (after a run, the cached answer is stale).
   const skipServerCache = useRef(false);
@@ -409,7 +410,7 @@ function PreviewTable({
     return (
       <div className="flex items-center justify-center py-8 text-gray-500 text-xs gap-2">
         <Loader2 className="w-4 h-4 animate-spin" />
-        {view === 'picture' ? 'Getting the picture…' : 'Getting the rows…'}
+        {installing ? 'Getting this new project ready, up to a minute the first time…' : view === 'picture' ? 'Getting the picture…' : 'Getting the rows…'}
       </div>
     );
   }

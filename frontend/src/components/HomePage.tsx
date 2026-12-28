@@ -6,7 +6,7 @@ import { isAgentFlow, readable, readsFrom, stepsOf, type Step } from '@/lib/agen
 import { money, totalsOf, within } from '@/lib/agentHistory';
 import { openAgent } from '@/lib/agentLink';
 import { byLevel, fromAgents, fromChecks, fromDrafts, fromMade, fromRuns, fromSchedules, type AgentHere, type Go, type Insight } from '@/lib/insights';
-import { judge } from '@/lib/lateData';
+import { judge, withLastMade } from '@/lib/lateData';
 import { openMonitor, openRun, openRunsList } from '@/lib/runLink';
 import { agentsApi, primitivesApi, projectsApi, runsApi } from '@/services/api';
 import { useAgentHistory } from './AgentStats';
@@ -55,7 +55,7 @@ export function HomePage({ onOpenLate, drafts }: { onOpenLate: () => void; draft
 
   const all = useMemo<Insight[]>(() => [
     ...(runs.data ? fromRuns(runs.data.runs, now) : []),
-    ...(parts.data ? fromSchedules(parts.data.primitives.schedules, parts.data.primitives.sensors, parts.data.primitives.freshness_policies ?? [], now) : []),
+    ...(parts.data ? fromSchedules(parts.data.primitives.schedules, parts.data.primitives.sensors, withLastMade(parts.data.primitives.freshness_policies ?? [], made.data?.assets), now) : []),
     ...(checks.data ? fromChecks(checks.data.monitors, now) : []),
     ...(history ? fromAgents(agents, history, now) : []),
     ...(made.data ? fromMade(made.data.assets) : []),

@@ -182,7 +182,7 @@ def run(lazy: bool) -> int:
     (work / "projects").mkdir()
     api_port, ui_port = free_port(), free_port()
     base = f"http://127.0.0.1:{api_port}/api/v1"
-    env = {**os.environ, "DATA_DIR": str(work / "data"), "PROJECTS_DIR": str(work / "projects")}
+    env = {**os.environ, "DATA_DIR": str(work / "data"), "PROJECTS_DIR": str(work / "projects"), "DESIGNER_NO_SPARE_ENV": "1"}
     if lazy:
         env["DESIGNER_LAZY_THRESHOLD"] = "2"
     procs: list[subprocess.Popen] = []
