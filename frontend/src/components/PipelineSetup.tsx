@@ -7,7 +7,8 @@ import {
   askedAbout, buildSchedule, buildWatch, firstAnswers, isPerFile, isShown, resultOf, shapeOf, usesAi, watchedPlace, whatIsMissing,
   type PipelineTemplate, type TemplateField,
 } from '@/lib/pipelineTemplates';
-import { aboutAColumn, buildForTabs, isWorkbook, tableField, unknownColumns, type FileTab } from '@/lib/fileTabs';
+import { openRecipeEditor } from '@/lib/recipeEditor';
+import { aboutAColumn, buildForTabs, opensRecipe, isWorkbook, tableField, unknownColumns, type FileTab } from '@/lib/fileTabs';
 import { describeWhen, isValidCron, type When } from '@/lib/quickSchedule';
 import api, { filesApi } from '@/services/api';
 import { ConnectionField } from './ConnectionField';
@@ -26,7 +27,7 @@ export function PipelineSetup({ template, onBack, onShowOnMap }: { template: Pip
   const project = useProjectStore((s) => s.currentProject)!;
   const components = project.components;
   const taken = useMemo(() => takenNames(project), [project]);
-  const [name, setName] = useState(() => freeName(template.name, new Set([...taken].flatMap((t) => [t, t.replace(/_[^_]+$/, '')]))));
+  const [name, setName] = useState(() => freeName(template.name, new Set([...taken].flatMap((t) => t.split('_').map((_, i, words) => words.slice(0, i + 1).join('_'))))));
   const [answers, setAnswers] = useState(() => firstAnswers(template, name));
   const [model, setModel] = useState(() => firstModel(components));
   const [starts, setStarts] = useState<'me' | 'schedule' | 'file'>(template.watch?.folder ? 'file' : 'me');
@@ -67,10 +68,18 @@ export function PipelineSetup({ template, onBack, onShowOnMap }: { template: Pip
       ?? (usesAi(template) && !modelIsReady(model) ? 'Choose an AI model.'
         : scheduled && when.cadence === 'custom' && !isValidCron(when.cron) ? describeWhen(when)
           : items.some((i) => taken.has(i.instance_name)) ? 'Something in this project has this name already.' : null);
+  const recipes = opensRecipe(template) && columns.length > 0 ? steps.filter((s) => s.component_id === 'pandas_pipeline') : [];
+  const next = recipes.length ? {
+    label: 'Add and open the steps',
+    open: () => {
+      const made = useProjectStore.getState().currentProject?.components.find((c) => c.attributes?.asset_name === recipes[0].attributes.asset_name);
+      if (made) openRecipeEditor(made.id);
+    },
+  } : undefined;
   const set = (field: string, value: unknown) => setAnswers((a) => ({ ...a, [field]: value }));
 
   return (
-    <TemplateFrame title={template.title} description={template.description} steps={template.shows} items={items} show={resultOf(steps, id)} missing={missing} startsItself={watching} onBack={onBack} onShowOnMap={onShowOnMap} runLabel="Run it now" doneTitle="Here is the result">
+    <TemplateFrame title={template.title} description={template.description} steps={template.shows} items={items} show={resultOf(steps, id)} missing={missing} startsItself={watching} next={next} onBack={onBack} onShowOnMap={onShowOnMap} runLabel="Run it now" doneTitle="Here is the result">
       {template.form.map((part) => {
         const fields = part.fields.filter((f) => isShown(f.when, answers));
         return fields.length > 0 && (
@@ -81,6 +90,7 @@ export function PipelineSetup({ template, onBack, onShowOnMap }: { template: Pip
                 {f.id === table?.id && tabs.length > 1 && <Tabs tabs={tabs} picked={picked} several={template.tabs === 'each'} onPick={(names) => setChosen({ file, tabs: names })} />}
               </Question>
             ))}
+            {next && part.title === 'What to fix' && <p className="rounded-md bg-violet-50 px-3 py-2 text-xs text-violet-900">These are only the first steps. Next you see your rows, and can add, change or remove any step.{recipes.length > 1 && ' It opens the first tab. For the others, pick their clean table on the map and choose Edit steps.'}</p>}
           </Part>
         );
       })}

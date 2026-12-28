@@ -132,7 +132,7 @@ const withPy = (name: string, code: string): PipelineOp => ({ op: 'with_columns'
 
 const PUNCTUATION = String.raw`[^\w\s]|_`;
 
-function stringOpExpr(e: PipelineEngine, column: string, operation: string): string | null {
+export function stringOpExpr(e: PipelineEngine, column: string, operation: string): string | null {
   const s = strCol(e, column);
   const polars: Record<string, string> = {
     upper: `${s}.str.to_uppercase()`, lower: `${s}.str.to_lowercase()`, title: `${s}.str.to_titlecase()`,
@@ -795,7 +795,7 @@ export type OpIcon = 'filter' | 'sort' | 'rank' | 'sigma' | 'rotate' | 'wand' | 
  *  code as the detail. */
 export function friendlyStringStep(column: string, code: string): string | null {
   const c = code.replace(/\s+/g, '');
-  const q = column.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+  const q = column.replace(/\s+/g, '').replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
   // The expression must read this same column, so a derived column ("a" from "b") keeps its code.
   if (!new RegExp(`(pl\\.col|df\\[)\\(?["']${q}["']`).test(c)) return null;
   if (/concat_str\(\[.*slice\(0,1\)\.str\.to_uppercase\(\).*slice\(1\)\.str\.to_lowercase\(\)/.test(c) || /\.str\[:1\]\.str\.upper\(\)\+.*\.str\[1:\]\.str\.lower\(\)$/.test(c)) return `Sentence case ${column}`;
@@ -811,7 +811,8 @@ export function friendlyStringStep(column: string, code: string): string | null 
 export function describeOp(op: PipelineOp): { label: string; detail?: string; icon: OpIcon } {
   const kind = String(op?.op ?? '?').toLowerCase();
   switch (kind) {
-    case 'filter': return { label: 'Filter', detail: op.predicate, icon: 'filter' };
+    case 'filter': if (/^"(?:[^"]|"")+" IS NOT NULL(?: OR "(?:[^"]|"")+" IS NOT NULL)*$/.test(String(op.predicate))) return { label: String(op.predicate).includes(' OR ') ? 'Drop empty rows' : `Drop rows without ${String(op.predicate).slice(1, -13)}`, icon: 'filter' };
+      return { label: 'Filter', detail: op.predicate, icon: 'filter' };
     case 'with_columns': {
       const all = { ...(op.expressions || {}), ...(op.python_expressions || {}) };
       const names = Object.keys(all);

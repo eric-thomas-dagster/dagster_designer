@@ -1606,7 +1606,7 @@ export const filesApi = {
   },
 
   /** The tabs of a workbook on this computer and their column names. A CSV file has one tab, without a name. */
-  tabs: async (projectId: string, path: string): Promise<{ name: string; columns: string[] }[]> =>
+  tabs: async (projectId: string, path: string): Promise<{ name: string; columns: string[]; text: string[] }[]> =>
     (await api.get(`/files/tabs/${projectId}`, { params: { path }, timeout: 60_000 })).data.tabs,
 
   /** The first rows of a spreadsheet in the project. */

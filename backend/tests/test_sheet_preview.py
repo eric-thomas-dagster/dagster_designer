@@ -56,8 +56,8 @@ def test_the_tabs_and_columns_a_template_can_use(book, monkeypatch, tmp_path):
     client = TestClient(app)
     ask = lambda path: client.get("/api/v1/files/tabs/p", params={"path": str(path)})  # noqa: E731
     tabs = ask(book).json()["tabs"]  # anywhere on this computer
-    assert [t["name"] for t in tabs] == ["Orders", "Empty", "Long"] and tabs[0]["columns"] == ["id", "day", "total"] and tabs[1]["columns"] == []
-    assert ask("people.csv").json()["tabs"] == [{"name": "", "columns": ["Name", "E-mail"]}]
+    assert [t["name"] for t in tabs] == ["Orders", "Empty", "Long"] and tabs[0]["columns"] == ["id", "day", "total"] and tabs[1]["columns"] == [] and tabs[0]["text"] == []
+    assert ask("people.csv").json()["tabs"] == [{"name": "", "columns": ["Name", "E-mail"], "text": ["Name", "E-mail"]}]
     assert ask("gone.xlsx").status_code == 404
     (tmp_path / "broken.xlsx").write_bytes(b"no")
     assert ask("broken.xlsx").status_code == 400

@@ -1,5 +1,7 @@
 """The first rows of a spreadsheet, as they look in it."""
+import csv
 import datetime as dt
+import itertools
 import zipfile
 from pathlib import Path
 from typing import Any
@@ -57,20 +59,35 @@ def preview(path: Path, sheet: str | None = None) -> dict[str, Any]:
         book.close()
 
 
+def _tab(name: str, rows) -> dict[str, Any]:
+    """The column names, and which of them hold text in the first rows."""
+    rows = iter(rows)
+    named = [(i, _shown(v)) for i, v in enumerate(next(rows, ())) if v not in (None, "")][:COLUMNS * 5]
+    text = set()
+    for row in itertools.islice(rows, ROWS):
+        text.update(i for i, _ in named if i < len(row) and isinstance(row[i], str) and not _number(row[i]))
+    return {"name": name, "columns": [c for _, c in named], "text": [c for i, c in named if i in text]}
+
+
+def _number(text: str) -> bool:
+    try:
+        float(text or 0)
+        return True
+    except ValueError:
+        return False
+
+
 def tabs(path: Path) -> list[dict[str, Any]]:
     """Each tab with its column names: the first row, as the steps read it. A CSV file is one tab without a name."""
     if path.suffix.lower() in (".csv", ".tsv"):
-        import csv
         with open(path, encoding="utf-8-sig", errors="replace", newline="") as f:
-            first = next(csv.reader(f, delimiter="\t" if path.suffix.lower() == ".tsv" else ","), [])
-        return [{"name": "", "columns": [c for c in first if c][:COLUMNS * 5]}]
+            return [_tab("", csv.reader(f, delimiter="\t" if path.suffix.lower() == ".tsv" else ","))]
     book = _open(path)
     try:
         found = []
         for page in book.worksheets:
             page.reset_dimensions()
-            first = next(page.iter_rows(max_row=1, values_only=True), ())
-            found.append({"name": page.title, "columns": [_shown(v) for v in first if v is not None][:COLUMNS * 5]})
+            found.append(_tab(page.title, page.iter_rows(max_row=ROWS + 1, values_only=True)))
         return found
     finally:
         book.close()
