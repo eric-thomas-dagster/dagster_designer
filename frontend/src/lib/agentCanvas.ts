@@ -1,4 +1,5 @@
 /** What can be done to an agent on its canvas: adding, joining and parting steps. The settings are the ones the form edits. */
+import { asLooker, fromLooker } from './claudeStep';
 import { addFlowStep, explicit, INPUT, linesOf, modelOf, pointed, reading, readsFrom, refsOf, settleBranches, STEP_KINDS, stepsOf, usesAgentModel, type FlowLine, type Step } from './agentFlow';
 import { lookupsIn, RUNS, toolSettings, withLookup } from './agentLookups';
 import { connectionsIn } from './connectionChoices';
@@ -106,20 +107,20 @@ export function saveResult(a: Settings, id: string, on: boolean): Settings {
 // ── What a step can use ───────────────────────────────────────────
 
 /** Steps that can use tools as they are. One that only writes becomes one that looks things up first: it has the same settings. */
-export const canUseTools = (s: Step) => ['tool_use_loop', 'llm_call', 'plan', 'mcp_call'].includes(s.op);
+export const canUseTools = (s: Step) => ['tool_use_loop', 'llm_call', 'claude_code', 'plan', 'mcp_call'].includes(s.op);
 
 /** One specialist of a step can use it. */
 export const giveSpecialist = (a: Settings, id: string, name: string, tool: string, prefix = tool): Settings =>
   change(a, id, (s) => ({ ...s, specialists: (s.specialists ?? []).map((x: Settings) => (x.name === name ? { ...x, ...withLookup(x, tool, true, prefix) } : x)) }));
 
 export function giveTool(a: Settings, id: string, tool: string, prefix = tool): Settings {
-  return change(a, id, (s) => (s.op === 'plan' ? { ...s, executor: { ...s.executor, ...withLookup(s.executor ?? {}, tool, true, prefix) } } : s.op === 'mcp_call' ? withServer(s, tool) : {
+  return change(a, id, (s) => (s.op === 'plan' ? { ...s, executor: { ...s.executor, ...withLookup(s.executor ?? {}, tool, true, prefix) } } : s.op === 'mcp_call' ? withServer(s, tool) : s.op === 'claude_code' ? { ...s, ...fromLooker(s, withLookup(asLooker(s), tool, true, prefix)) } : {
     ...s, ...withLookup(s, tool, true, prefix), op: 'tool_use_loop',
     ...(s.description === STEP_KINDS.llm_call.help ? { description: STEP_KINDS.tool_use_loop.help } : {}),
   }));
 }
 export const takeTool = (a: Settings, id: string, tool: string, prefix = tool): Settings => change(a, id, (s) => (
-  s.op === 'plan' ? { ...s, executor: { ...s.executor, ...withLookup(s.executor ?? {}, tool, false, prefix) } } : s.op === 'mcp_call' ? withServer(s, null) : { ...s, ...withLookup(s, tool, false, prefix) }));
+  s.op === 'plan' ? { ...s, executor: { ...s.executor, ...withLookup(s.executor ?? {}, tool, false, prefix) } } : s.op === 'mcp_call' ? withServer(s, null) : s.op === 'claude_code' ? { ...s, ...fromLooker(s, withLookup(asLooker(s), tool, false, prefix)) } : { ...s, ...withLookup(s, tool, false, prefix) }));
 /** The service a "use one tool" step calls. Another service has other tools. */
 export const withServer = (s: Step, tool: string | null): Step =>
   (s.server?.server_resource_key === tool ? s : { ...s, server: tool ? { server_resource_key: tool } : {}, mcp_tool_name: '', tool_args: {} });

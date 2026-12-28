@@ -27,9 +27,11 @@ import sys
 from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any
+from urllib.parse import quote
 
 import yaml
 from fastapi import APIRouter, HTTPException
+from fastapi.responses import FileResponse
 from pydantic import BaseModel
 
 from ..services import step_settings
@@ -81,6 +83,8 @@ class AssetResultResponse(BaseModel):
     # metadata it reported. For a step that makes no table -- sends a message, calls an API, returns nothing --
     # this is the whole result.
     last_run: LastRun | None = None
+    # It made a website: the address of its first page here, below this API.
+    site: str | None = None
     # What an AI step wrote, in full. (Its run records only the first 2,000 characters.)
     text: str | None = None
 
@@ -259,6 +263,23 @@ def read_table(p: Path, limit: int) -> ResultTable:
         return ResultTable(columns=[], rows=[], row_count=None, source_path=str(p), error=str(e)[:500])
 
 
+def site_folder(project, project_dir: Path, asset_key: str) -> Path | None:
+    """The folder of the website this step makes, once there is one."""
+    for _type, attrs in _component_configs(project, project_dir, asset_key):
+        # A site that is published to a folder is there as well.
+        made = attrs.get("output_dir") or (attrs.get("dest_dir") if attrs.get("target") == "local" else None)
+        folder = _resolve(made, project_dir) if made else None
+        if folder and (folder / "index.html").is_file():
+            return folder.resolve()
+    return None
+
+
+# The pages can hold anything, from the project's data or written by an AI. Shown walled off: their scripts run, but as a
+# site of their own that can't call Designer.
+_WALLED_OFF = {"Content-Security-Policy": "sandbox allow-scripts allow-popups allow-popups-to-escape-sandbox allow-forms allow-downloads",
+               "Access-Control-Allow-Origin": "*", "Cache-Control": "no-cache", "X-Content-Type-Options": "nosniff"}
+
+
 def _project_and_dir(project_id: str):
     project = project_service.get_project(project_id)
     if not project:
@@ -286,8 +307,24 @@ async def asset_result(project_id: str, asset_key: str, limit: int = 50):
             import asyncio
             table = await asyncio.to_thread(read_table, p, limit)
             break
-    return AssetResultResponse(asset_key=asset_key, files=files, table=table, last_run=latest_run(project_dir, asset_key, step_settings.fingerprint(project, asset_key)),
+    return AssetResultResponse(asset_key=asset_key, files=files, table=table, site=f"/results/{project_id}/site/{quote(asset_key.replace('/', '~'))}/" if site_folder(project, project_dir, asset_key) else None,
+                               last_run=latest_run(project_dir, asset_key, step_settings.fingerprint(project, asset_key)),
                                text=saved_text(project_dir, asset_key))
+
+
+@router.get("/{project_id}/site/{asset}/{path:path}")
+async def site_page(project_id: str, asset: str, path: str):
+    """One file of the website a step made, so its links work. `asset`: its key, with ~ for each slash."""
+    project, project_dir = _project_and_dir(project_id)
+    root = site_folder(project, project_dir, asset.replace("~", "/"))
+    if root is None:
+        raise HTTPException(status_code=404, detail="This step hasn't made a site yet. Run it first.")
+    p = (root / path).resolve()
+    if p.is_dir():
+        p = p / "index.html"
+    if not p.is_relative_to(root) or not p.is_file():
+        raise HTTPException(status_code=404, detail="The site has no such page")
+    return FileResponse(str(p), headers=_WALLED_OFF)
 
 
 @router.post("/{project_id}/open")

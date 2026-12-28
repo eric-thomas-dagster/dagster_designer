@@ -13,6 +13,7 @@ import { connectionsIn, fits } from '@/lib/connectionChoices';
 import { EventFields, FlowOutput, SlackInFields, useSlackConnection, withSource } from './AgentSlack';
 import { Field, HEADING, INPUT_CLASS, Instructions, LINK, NameInput, Raw } from './AgentFields';
 import { ApprovalFields, ComponentFields, OutcomeFields, PythonFields, RuleFields, TimesField, ToolFields } from './AgentStepFields';
+import { ClaudeStepFields } from './ClaudeStepFields';
 import { FlowPicture } from './FlowPicture';
 import { AgentTryPanel } from './AgentTry';
 import { useAgentTry } from '@/lib/agentTry';
@@ -332,6 +333,7 @@ export function StepFields({ attributes, step, index, onChange, specialist }: { 
           <TimesField label="Rounds of looking things up, at most" value={step.max_iterations ?? 10} max={50} onChange={(max_iterations) => set({ max_iterations })} />
         </>
       )}
+      {step.op === 'claude_code' && <ClaudeStepFields step={step} set={set} />}
       {step.op === 'plan' && (
         <>
           <Instructions label="What should it achieve?" value={goalOf(step)} onChange={(v) => set(withGoal(v))} />
@@ -360,7 +362,7 @@ export function StepFields({ attributes, step, index, onChange, specialist }: { 
       {step.op === 'invoke_component' && <ComponentFields step={step} set={set} />}
       {step.op === 'mcp_call' && <ToolFields step={step} set={set} />}
       {/* The rest have one set of instructions, when they run a model at all. */}
-      {'model' in step && !['plan', 'decide', 'verify'].includes(step.op) && (
+      {(step.op === 'claude_code' || ('model' in step && !['plan', 'decide', 'verify'].includes(step.op))) && (
         <Instructions label={['classify', 'extract'].includes(step.op) ? 'Instructions (optional)' : 'Instructions'} value={step.system_prompt} onChange={(v) => set({ system_prompt: v || undefined })} />
       )}
 

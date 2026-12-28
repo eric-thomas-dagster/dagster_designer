@@ -2,6 +2,7 @@ import { CellValue } from './CellValue';
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { useQuery } from '@tanstack/react-query';
 import { X, FileText, CheckCircle2, Wand2, Maximize2, ChevronRight, Table as TableIcon, Play, Loader2, AlertCircle, BarChart3 } from 'lucide-react';
+import { SiteView } from './SiteView';
 import { assetsApi, projectsApi, partitionsApi, resultsApi, type AssetDataPreview } from '@/services/api';
 import { notify } from './Notifications';
 import { ColumnHeaderSummary, ColumnProfileStrip, ColumnStatsToggle, useColumnStatsExpanded } from './ColumnProfileStrip';
@@ -405,6 +406,8 @@ function PreviewTable({
   if (view === 'knowledge') return <KnowledgeBaseView projectId={projectId} assetKey={assetKey} empty={runPrompt} />;
   if (view === 'answer') return <AgentAnswerView projectId={projectId} assetKey={assetKey} empty={runPrompt} />;
   if (view === 'picture' && picture && picture.nodes.length > 0) return <GraphPictureView picture={picture} title={assetKey} />;
+
+  if (result?.site && (view === 'table' || view === 'profile')) return <SiteView address={result.site} name={assetKey} madeAt={result.last_run?.ts} />;
 
   if (isLoading || (view === 'picture' && pictureLoading)) {
     return (

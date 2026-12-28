@@ -3,7 +3,10 @@ import * as Dialog from '@radix-ui/react-dialog';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { ArrowRight, Check, CircleAlert, Clock, Loader2, Trash2, X } from 'lucide-react';
 import type { AgentStarter } from '@/lib/agentStarters';
-import { agentFrom, needsOf, onceADay, whenItRan } from '@/lib/claudeTask';
+import { libraryProblem } from '@/lib/agentLookups';
+import { CLAUDE_STEP_SINCE } from '@/lib/claudeStep';
+import { agentFrom, connectorFor, needsOf, onceADay, whenItRan, type Way } from '@/lib/claudeTask';
+import { useProjectStore } from '@/hooks/useProject';
 import { describeWhen, isValidCron, whenOf, type When } from '@/lib/quickSchedule';
 import { aiApi, claudeTasksApi, type ClaudeTask } from '@/services/api';
 import { BackButton } from './BackButton';
@@ -23,8 +26,8 @@ const GAINS: [string, string][] = [
   ['Its answer is checked', 'Add a check, such as “every section is filled in”. A bad answer stops there and isn’t sent on.'],
   ['Its answer is used', 'Other steps can read it: save it in a table, build a page, or start the next agent when it’s done.'],
   ['It starts when there is work', 'At a set time, when a file arrives, or after another step. Not only by the clock.'],
-  ['You choose the AI', 'Claude, GPT, Mistral or another for each step, so the easy steps can use a cheaper one.'],
-  ['Your team can see it', 'On Dagster+ it runs without this computer. Colleagues see it, and changes go through GitHub.'],
+  ['It runs where your company wants', 'On this computer, on Dagster+, or on your own servers (a Hybrid deployment), next to databases that can’t be reached from outside.'],
+  ['Your team can see it', 'Colleagues see what runs, what it costs and what failed, and changes go through GitHub.'],
 ];
 
 /** Turns a scheduled Claude task into an agent: pick or paste it, look it over, then it opens on the canvas. */
@@ -42,6 +45,7 @@ export function ClaudeTaskDialog({ onClose, onReady }: { onClose: () => void; on
   const [when, setWhen] = useState<When>(() => whenOf('0 7 * * *'));
   const [timezone, setTimezone] = useState(HERE);
   const [known, setKnown] = useState(false);
+  const [folder, setFolder] = useState<string | null>(null);
 
   const look = (task: ClaudeTask | null) => {
     const ran = whenItRan(task);
@@ -50,6 +54,7 @@ export function ClaudeTaskDialog({ onClose, onReady }: { onClose: () => void; on
     setWhen(ran ?? whenOf('0 7 * * *'));
     setTimezone((ran && task?.time_zone) || HERE);
     setKnown(!!ran);
+    setFolder(task?.folder ?? null);
     setOpen(true);
   };
   const forget = async (task: ClaudeTask) => {
@@ -63,7 +68,22 @@ export function ClaudeTaskDialog({ onClose, onReady }: { onClose: () => void; on
       setSaid(found ? `Found ${found} in this account. Is one missing? It may be in another Claude account: paste it below.` : 'This account has no scheduled tasks. If yours is in another account, paste it below.');
     } catch (e) { notify.problem(e, { title: 'Your tasks couldn’t be read' }); } finally { setReading(false); }
   };
-  const needs = needsOf(prompt);
+  const projectId = useProjectStore((s) => s.currentProject?.id ?? '');
+  const { data: old } = useQuery({ queryKey: ['library-problem', projectId, CLAUDE_STEP_SINCE], queryFn: () => libraryProblem(projectId, CLAUDE_STEP_SINCE), enabled: !!projectId, staleTime: 60_000 });
+  const signedIn = ai?.claude_code_signed_in === true;
+  // Asked for as soon as the window opens: it takes a few seconds.
+  const { data: connectors, isLoading: asking } = useQuery({ queryKey: ['claude-connectors'], queryFn: claudeTasksApi.connectors, enabled: signedIn, staleTime: 10 * 60_000, retry: false });
+  const cannot = ai?.claude_code_installed === false ? 'Claude Code isn’t on this computer.' : ai && !signedIn ? 'Sign in to Claude Code first, under Settings.' : old?.message ?? null;
+  const [picked, setWay] = useState<Way | null>(null);
+  const way: Way = cannot ? 'dagster' : picked ?? 'claude';
+  const needs = needsOf(prompt).map((n) => {
+    if (way === 'dagster') return n;
+    if (n.id === 'web') return { ...n, ready: true, how: 'Claude does this by itself.' };
+    if (n.id === 'github') return { ...n, ready: true, how: folder ? `Claude works in ${folder} and saves with git.` : 'On the next page, pick the folder on this computer that holds the repository. Claude works there and saves with git.' };
+    const c = connectorFor(n, connectors);
+    return c ? { ...n, ready: true, how: `Connected to your Claude. It may look${n.id === 'gmail' && /\bdrafts?\b/i.test(prompt) ? ' and write drafts' : ''}; you can allow more on the next page.` }
+      : { ...n, ready: false, how: asking ? 'Asking Claude whether it’s connected…' : 'Not connected to your Claude. Connect it in Claude’s settings, then open this again.' };
+  });
   const possible = !scheduled || onceADay(when);
   const daily = split && possible;
   const cronWrong = scheduled && when.cadence === 'custom' && !isValidCron(when.cron);
@@ -91,7 +111,7 @@ export function ClaudeTaskDialog({ onClose, onReady }: { onClose: () => void; on
                           <li key={t.id} className="flex items-center gap-2 px-3 py-2.5">
                             <button type="button" onClick={() => look(t)} className="group min-w-0 flex-1 text-left">
                               <span className="block font-medium text-gray-900 group-hover:underline">{t.name}</span>
-                              <span className="block truncate text-xs text-gray-500">{ran ? describeWhen(ran) + (t.time_zone && t.time_zone !== HERE ? ` (${t.time_zone})` : '') + (t.description === OFF ? `. ${OFF}.` : '') : t.description || t.prompt}</span>
+                              <span className="block truncate text-xs text-gray-500">{t.app ? `${t.app === 'Cowork' ? 'Cowork' : 'Claude app'}, on this computer. ` : ''}{ran ? describeWhen(ran) + (t.time_zone && t.time_zone !== HERE ? ` (${t.time_zone})` : '') + (t.description === OFF ? `. ${OFF}.` : '') : t.description || t.prompt}</span>
                             </button>
                             {t.from === 'claude_code' && <button type="button" onClick={() => void forget(t)} aria-label={`Take ${t.name} off the list`} title="Take it off this list" className="rounded p-1.5 text-gray-400 hover:bg-gray-100 hover:text-gray-700"><Trash2 className="h-4 w-4" /></button>}
                             <button type="button" onClick={() => look(t)} aria-label={`Look at ${t.name}`} className="rounded p-1.5 text-gray-500 hover:bg-gray-100"><ArrowRight className="h-4 w-4" /></button>
@@ -131,6 +151,20 @@ export function ClaudeTaskDialog({ onClose, onReady }: { onClose: () => void; on
                 <label className="block font-medium text-gray-900">Instructions
                   <textarea rows={12} value={prompt} onChange={(e) => setPrompt(e.target.value)} placeholder="Paste the whole prompt" className={`${INPUT} mt-1 font-normal leading-relaxed`} />
                 </label>
+                <fieldset>
+                  <legend className="mb-1.5 font-medium text-gray-900">Who does the work?</legend>
+                  <div className="space-y-2">
+                    {([
+                      ['claude', 'Your Claude, started by Dagster', cannot ?? 'On your Claude plan, with what is already connected to it. It runs on a computer where Claude Code is signed in, such as this one.'],
+                      ['dagster', 'An agent in this project', 'With any AI model, and an API key for it. You connect each service here once. It runs anywhere, also on Dagster+.'],
+                    ] as [Way, string, string][]).map(([id, title, about]) => (
+                      <label key={id} className={`flex items-start gap-2 rounded-md border p-3 ${way === id ? 'border-violet-500 bg-violet-50' : 'border-gray-200'} ${id === 'claude' && cannot ? 'opacity-70' : 'cursor-pointer'}`}>
+                        <input type="radio" name="way" className="mt-0.5" checked={way === id} disabled={id === 'claude' && !!cannot} onChange={() => setWay(id)} />
+                        <span><span className="block font-medium text-gray-900">{title}</span>{about}</span>
+                      </label>
+                    ))}
+                  </div>
+                </fieldset>
                 {needs.length > 0 && (
                   <section aria-label="What it uses">
                     <h3 className="mb-1.5 font-medium text-gray-900">What it seems to use</h3>
@@ -163,13 +197,13 @@ export function ClaudeTaskDialog({ onClose, onReady }: { onClose: () => void; on
                 {GAINS.map(([what, why]) => <div key={what}><dt className="font-medium text-gray-900">{what}</dt><dd className="text-gray-600">{why}</dd></div>)}
               </dl>
               <h3 className="mb-1 mt-5 font-semibold text-gray-900">What to know first</h3>
-              <p className="text-gray-600">Your Claude connectors don’t come along: you connect each service here once. The AI is paid for with an API key, not with your Claude plan.</p>
+              <p className="text-gray-600">Claude can also run scheduled tasks by itself: on its own servers, on this computer while the app is open, or on your company’s servers if an owner of a Team or Enterprise plan sets that up. Its own servers cost nothing extra, but every run counts toward your plan’s limits. If your Claude does the work here, this computer has to be on.</p>
             </aside>
           </div>
           {open && (
             <div className="flex items-center justify-end gap-3 border-t border-gray-200 px-6 py-4">
-              <span role="status" className="mr-auto text-xs text-gray-500">{missing ?? 'Next: give it its tools and try it. Nothing is added yet.'}</span>
-              <button type="button" disabled={!!missing || cronWrong} onClick={() => onReady(agentFrom({ name, prompt, daily, when, timezone, scheduled, today: new Date().toLocaleDateString('en-CA', { timeZone: timezone }) }))}
+              <span role="status" className="mr-auto text-xs text-gray-500">{missing ?? 'Next: look over what it may use and try it. Nothing is added yet.'}</span>
+              <button type="button" disabled={!!missing || cronWrong || (way === 'claude' && asking)} onClick={() => onReady(agentFrom({ name, prompt, daily, when, timezone, scheduled, way, connectors, folder, today: new Date().toLocaleDateString('en-CA', { timeZone: timezone }) }))}
                 className="inline-flex items-center gap-1.5 rounded-md bg-primary px-4 py-2 text-sm text-primary-foreground hover:bg-accent disabled:cursor-not-allowed disabled:opacity-50">
                 Continue
               </button>

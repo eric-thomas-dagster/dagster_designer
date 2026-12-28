@@ -12,6 +12,7 @@ def place(tmp_path, monkeypatch):
     monkeypatch.setattr(claude_tasks.settings, "data_dir", tmp_path)
     monkeypatch.setenv("CLAUDE_CONFIG_DIR", str(tmp_path / "claude"))
     monkeypatch.setattr(claude_tasks, "time_zone", lambda: "Asia/Tokyo")  # nine hours ahead all year
+    monkeypatch.setattr(claude_tasks, "_app_folders", lambda: [])
     return tmp_path
 
 
@@ -45,6 +46,23 @@ def test_task_files_on_this_computer(place):
         (folder / "SKILL.md").write_text(text, encoding="utf-8")
     found = claude_tasks.listed()
     assert [(t["name"], t["prompt"]) for t in found] == [("Prospect brief", "Prepare {the} brief."), ("plain", "Just do it.")]
+
+
+def test_tasks_of_the_desktop_app(place, monkeypatch):
+    monkeypatch.setattr(claude_tasks, "_app_folders", lambda: [place / "app"])
+    monkeypatch.setattr(claude_tasks, "time_zone", lambda: "Europe/Paris")
+    for side, name, more in (("claude-code-sessions", "brief", {"cronExpression": "0 7 * * 1-5", "cwd": "C:/work", "enabled": True}),
+                             ("local-agent-mode-sessions", "inbox", {"displayName": "Tidy my inbox", "fireAt": 1, "enabled": False, "userSelectedFolders": ["C:/mail"]})):
+        file = place / "claude" / "scheduled-tasks" / name / "SKILL.md"
+        file.parent.mkdir(parents=True)
+        file.write_text("---\nname: " + name + "\ndescription: d\n---\nDo it.", encoding="utf-8")
+        kept = place / "app" / side / "a" / "b" / "scheduled-tasks.json"
+        kept.parent.mkdir(parents=True)
+        kept.write_text(json.dumps({"scheduledTasks": [{"id": name, "filePath": str(file), **more}, {"id": "x", "filePath": str(place / "secret.txt")}, "odd"]}), encoding="utf-8")
+    found = [{k: t[k] for k in ("name", "description", "schedule", "time_zone", "app", "folder")} for t in claude_tasks.listed()]
+    assert found == [  # each once, though its file is also in the folder of task files
+        {"name": "brief", "description": "d", "schedule": "0 7 * * 1-5", "time_zone": "Europe/Paris", "app": "Code", "folder": "C:/work"},
+        {"name": "Tidy my inbox", "description": "Switched off in Claude", "schedule": None, "time_zone": None, "app": "Cowork", "folder": "C:/mail"}]
 
 
 def test_a_broken_list_is_an_empty_one(place):
@@ -91,3 +109,21 @@ def test_without_claude_code_it_says_so(monkeypatch):
     monkeypatch.setattr(claude_tasks, "find_claude_cli", lambda: None)
     with pytest.raises(ValueError, match="isn't installed"):
         asyncio.run(claude_tasks.read_from_claude())
+
+
+def test_what_is_connected_to_the_account():
+    line = json.dumps({"type": "system", "subtype": "init", "tools": ["ToolSearch", "mcp__claude_ai_Google_Drive__read_file", "mcp__local__x"], "mcp_servers": [
+        {"name": "local", "status": "connected"}, {"name": "claude.ai Notion", "status": "needs-auth"}, {"name": "claude.ai Google Drive", "status": "connected"}]}).encode()
+    assert claude_tasks._connected_in(line) == [
+        {"id": "mcp__claude_ai_Google_Drive", "name": "Google Drive", "state": "ready", "tools": ["read_file"]},
+        {"id": "mcp__claude_ai_Notion", "name": "Notion", "state": "signed_out", "tools": []}]
+    assert claude_tasks._connected_in(b'{"type":"assistant"}') is None and claude_tasks._connected_in(b"oops") is None
+
+
+def test_a_connector_that_was_late_is_asked_again(monkeypatch):
+    answers = [[{"id": "a", "state": "ready"}, {"id": "b", "state": "late"}], [{"id": "a", "state": "late"}, {"id": "b", "state": "ready"}]]
+
+    async def next_one():
+        return answers.pop(0)
+    monkeypatch.setattr(claude_tasks, "_connected", next_one)
+    assert [c["state"] for c in asyncio.run(claude_tasks.connectors())] == ["ready", "ready"]

@@ -12,6 +12,7 @@ import { freeName, takenNames } from '@/lib/documentSources';
 import { friendlyError } from '@/lib/friendlyError';
 import { madeBy } from './AgentRun';
 import { BackButton } from './BackButton';
+import { CLAUDE_STEP_SINCE } from '@/lib/claudeStep';
 import { AgentFlowEditor } from './AgentFlowEditor';
 import { useSaveSlackAgent, useSlackConnection } from './AgentSlack';
 import { firstModel } from './KnowledgeFields';
@@ -53,6 +54,10 @@ export function AgentStarterSetup({ starter, onBack, onDone, onCanvas = false }:
         const old = await libraryProblem(currentProject.id);
         if (old) throw new Error(old.message);
         await saveTool(currentProject.id, components, RUNS);
+      }
+      if (stepsOf(settings).some((s) => s.op === 'claude_code')) {
+        const old = await libraryProblem(currentProject.id, CLAUDE_STEP_SINCE);
+        if (old) throw new Error(old.message);
       }
       const { slack_reply: _none, ...plain } = settings;
       const saved = usesSlack(settings) ? await saveSlackAgent(id, { asset_name_prefix: id, ...settings })

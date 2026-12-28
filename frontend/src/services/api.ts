@@ -3052,6 +3052,8 @@ export interface AssetResult {
   last_run?: { ts: string; status: string; rows: number | null; duration_ms: number | null; metadata: MetadataEntry[]; /** The step's settings have been changed since. */ settings_changed?: boolean | null } | null;
   /** What an AI step wrote, in full. */
   text?: string | null;
+  /** It made a website: where its first page is, below API_BASE. */
+  site?: string | null;
 }
 
 /** "See the result" after a run (backend/app/api/results.py). */
@@ -4538,8 +4540,11 @@ export interface AgentLastRun { at: number; run_id: string; steps: AgentTry['ste
 export interface GitHubPublish { repository: string; commit: string; code_location: string; deployment: string; organization: string; region?: string; keys: SentKeys }
 
 /** A scheduled task from Claude that can become an agent. `schedule`: cron, on the clock of `time_zone`. */
-export interface ClaudeTask { id: string; name: string; prompt: string; description: string; schedule: string | null; time_zone: string | null; connectors: string[]; from: 'claude_code' | 'this_computer' }
+export interface ClaudeTask { id: string; name: string; prompt: string; description: string; schedule: string | null; time_zone: string | null; connectors: string[]; from: 'claude_code' | 'this_computer'; /** The side of Claude's desktop app it runs in. */ app?: 'Code' | 'Cowork' | null; /** The folder it works in. */ folder?: string | null }
+/** Something connected to the person's Claude account. `id` starts its tools' names; `late`: signed in, but it didn't answer in time. */
+export interface ClaudeConnector { id: string; name: string; state: 'ready' | 'signed_out' | 'late'; tools: string[] }
 export const claudeTasksApi = {
+  connectors: async (): Promise<ClaudeConnector[]> => (await api.get('/claude-tasks/connectors', { timeout: 60_000 })).data.connectors,
   list: async (): Promise<ClaudeTask[]> => (await api.get('/claude-tasks')).data.tasks,
   /** Asks the signed-in Claude Code for its account's scheduled tasks. */
   read: async (): Promise<{ tasks: ClaudeTask[]; found: number }> => (await api.post('/claude-tasks/read', {}, { timeout: 100_000 })).data,

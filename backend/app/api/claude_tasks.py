@@ -24,6 +24,16 @@ async def read(request: Request) -> dict:
     return {"tasks": claude_tasks.listed(), "found": len(found)}
 
 
+@router.get("/connectors")
+async def connectors(request: Request) -> dict:
+    """What is connected to the signed-in Claude account, with its tools."""
+    require_local(request)
+    try:
+        return {"connectors": await claude_tasks.connectors()}
+    except ValueError as e:
+        raise HTTPException(status_code=400, detail=str(e))
+
+
 @router.delete("/{task_id}")
 def forget(task_id: str, request: Request) -> dict:
     require_local(request)
