@@ -7,6 +7,7 @@
 
 from __future__ import annotations
 
+import asyncio
 import json
 from pathlib import Path
 
@@ -28,7 +29,7 @@ def _sse(event: str, data) -> str:
 
 @router.get("/{project_id}/watch")
 async def watch_project(project_id: str, request: Request):
-    """Stream outside changes to the project's files. Events: `ready` once watching, `changes` ({"changes": [{kind, path}]}),
+    """Stream outside changes to the project's files. Events: `ready` once watching, `changes` ({"changes": [{kind, path}]}; first what was added while the project was closed),
     `agent` while a connected AI builds or tries one (project_watcher.show_agent),
     `unavailable` if the folder can't be watched; a comment line every few seconds keeps the connection alive."""
     project = project_service.get_project(project_id)
@@ -43,6 +44,8 @@ async def watch_project(project_id: str, request: Request):
     async def stream():
         yield _sse("ready", {"path": str(root)})
         try:
+            if changes := await asyncio.to_thread(disk_sync.missed, project_service, project):
+                yield _sse("changes", {"changes": changes})
             async for batch in project_watcher.watch_project(project_id, root, request.is_disconnected):
                 if batch is None:
                     yield ": keep-alive\n\n"

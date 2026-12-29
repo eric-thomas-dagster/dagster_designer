@@ -48,6 +48,23 @@ def _uses_attributes_shape(project_dir, component_id: str) -> bool:
     return False
 
 
+def _found_on_disk(project_service, project) -> dict:
+    scratch = project.model_copy(deep=True)
+    scratch.components = []
+    project_service._discover_components(scratch)
+    return {c.id: c for c in scratch.components}
+
+
+def missed(project_service, project) -> list[dict]:
+    """What was added while nobody had the project open (by hand, `git pull`, another program), as a change batch."""
+    root = project_service._get_project_dir(project)
+    known = {c.id for c in project.components}
+    paths = {p.parent.name: p.relative_to(root).as_posix() for pattern in ("*/defs/*/defs.yaml", "src/*/defs/*/defs.yaml") for p in root.glob(pattern)}
+    if not set(paths) - known:
+        return []
+    return [{"kind": "added", "path": paths[cid]} for cid in sorted(set(paths) & set(_found_on_disk(project_service, project)) - known)]
+
+
 def sync_components(project_service, project_id: str, changes: list[dict]):
     """Apply a change batch to the stored project. Returns (project, summary) or (None, None) when there is no such project."""
     project = project_service.get_project(project_id)
@@ -62,12 +79,7 @@ def sync_components(project_service, project_id: str, changes: list[dict]):
         return project, summary
 
     project_dir = project_service._get_project_dir(project)
-    on_disk = {}
-    if touched:
-        scratch = project.model_copy(deep=True)
-        scratch.components = []
-        project_service._discover_components(scratch)
-        on_disk = {c.id: c for c in scratch.components}
+    on_disk = _found_on_disk(project_service, project) if touched else {}
 
     by_id = {c.id: c for c in project.components}
     for cid in sorted(touched):

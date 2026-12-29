@@ -219,9 +219,11 @@ export function ConnectionsPanel({ onEdit, onAddStep }: {
               ))}
             </ul>
           ) : (
-            <p className="mt-4 rounded-lg border border-dashed border-gray-300 p-4 text-sm text-gray-500">No connections in this project yet. Add one below.</p>
+            <p className="mt-4 rounded-lg border border-dashed border-gray-300 p-4 text-sm text-gray-500">No accounts or databases in this project yet. Add one below.</p>
           )}
         </section>
+
+        <AgentToolsSection project={currentProject} onTables={setReading} onEdit={(c) => (readsTables(c.attributes) ? setReading(c.attributes!.sql_resource_key) : onEdit(c))} />
 
         {!!elsewhere?.connections.length && (
           <section>
@@ -263,7 +265,6 @@ export function ConnectionsPanel({ onEdit, onAddStep }: {
           <div className="mt-3"><ConnectionTypePicker onPick={(c) => setOpen({ componentId: c.id, title: connectTitle(c.name), service: c.service })} /></div>
         </section>
 
-        <AgentToolsSection project={currentProject} onTables={setReading} onEdit={(c) => (readsTables(c.attributes) ? setReading(c.attributes!.sql_resource_key) : onEdit(c))} />
       </div>
       {watching && <WatchDatabaseDialog projectId={projectId} connection={watching} onClose={() => setWatching(null)} />}
       {reading && <AgentTablesDialog projectId={projectId} connection={reading} onClose={() => setReading(null)} onNewAgent={(tool) => { setReading(null); setNewAgent(agentWith(tool)); }} />}
