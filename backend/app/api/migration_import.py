@@ -111,15 +111,18 @@ async def run_import(req: RunRequest):
                 yield _event(event="stage", message="Copying the export into a scratch folder…")
                 staged = await asyncio.to_thread(svc.stage_input, input_path, work)
 
-                yield _event(event="stage", message=f"Getting the instructions for {source.label}…")
-                await community_skill_service.install(source.skill, svc.SKILL_MAX_FILES, work / ".claude" / "skills")
+                yield _event(event="stage", message=f"Getting the instructions for {source.label}, and an empty project ready…")
+                env = svc.run_env(await asyncio.to_thread(dagster_ai_service.sign_in_env, planner_env(dict(os.environ))))
+                _, before = await asyncio.gather(
+                    community_skill_service.install(source.skill, svc.SKILL_MAX_FILES, work / ".claude" / "skills"),
+                    asyncio.to_thread(svc.prepare_project, out, planner_env(dict(os.environ))),
+                )
 
                 prompt = svc.build_prompt(
                     source, target=req.target, input_path=staged, out=out, pkg=pkg,
-                    project_dir=project_dir, extra=req.extra_instructions,
+                    project_dir=project_dir, extra=req.extra_instructions, prepared=before is not None,
                 )
                 add_dirs = [project_dir] if project_dir else []
-                env = await asyncio.to_thread(dagster_ai_service.sign_in_env, planner_env(dict(os.environ)))
                 yield _event(event="stage", message="Claude Code is reading the export and rewriting it…")
                 returncode = None
                 async for line in ai_fix_service.stream_task(
@@ -139,7 +142,7 @@ async def run_import(req: RunRequest):
                     yield _event(event="imported", project_id=project.id, target="existing")
                     return
                 root = svc.find_project_root(out)
-                if root is None:
+                if root is None or not svc.was_written(out, before):
                     yield json.dumps({
                         "type": "designer_error",
                         "detail": "Claude Code finished without writing a Dagster project"

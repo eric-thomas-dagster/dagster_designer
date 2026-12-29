@@ -1,7 +1,7 @@
 import { PathBrowseButton } from './PathField';
 import { useEffect, useState } from 'react';
 import { useQuery } from '@tanstack/react-query';
-import { ChevronRight, ExternalLink, Loader2, X } from 'lucide-react';
+import { ChevronRight, ExternalLink, FileJson, Loader2, X } from 'lucide-react';
 import { API_BASE, connectionsApi, type ConnectionField } from '@/services/api';
 import { useProjectStore } from '@/hooks/useProject';
 import { isFieldVisible, labelFor } from '@/lib/fieldVisibility';
@@ -9,6 +9,7 @@ import { openExternalUrl } from '@/services/tauri';
 import { notify } from './Notifications';
 import { SignIn } from './SignIn';
 import { componentVersionNote, useLibraryVersion } from '@/lib/libraryVersion';
+import { googleClientFrom } from '../lib/googleClient';
 
 const words = (e: any, fallback: string) => e?.response?.data?.detail || e?.message || fallback;
 
@@ -116,6 +117,17 @@ export function ConnectionForm({ projectId, componentId, title, step, service, s
     .map((f) => ({ ...f, label: labelFor({ 'x-dagster-label-by': f.label_by }, answers, f.label) }));
   // The client of an earlier Google sign-in is used again, unless another one is typed.
   const client = data?.sign_in?.client;
+  const [otherClient, setOtherClient] = useState(false);
+  const [fileProblem, setFileProblem] = useState('');
+  const knownClient = !!client && !otherClient;
+  const readClient = async (file?: File) => {
+    if (!file) return;
+    const found = googleClientFrom(await file.text());
+    if ('problem' in found) return setFileProblem(found.problem);
+    setFileProblem('');
+    setSignedIn(null);
+    setTyped((t) => ({ ...t, ...found }));
+  };
   const text = (name: string) => String(answers[name] ?? '').trim() || undefined;
   const google = data?.sign_in && 'client' in data.sign_in ? { client_id: text('client_id'), client_secret: text('client_secret'), access: text('access'), step } : undefined;
   const show = (f: ConnectionField) => (
@@ -149,7 +161,14 @@ export function ConnectionForm({ projectId, componentId, title, step, service, s
             <p className="flex items-center gap-2 text-sm text-gray-500"><Loader2 className="h-4 w-4 animate-spin" /> Loading…</p>
           ) : (
             <>
-              {data.key_help && !step && (
+              {data.key_help && !step && knownClient && (
+                <p className="text-sm text-gray-600">
+                  Uses the Google setup you made before, so you only have to sign in.{' '}
+                  <button type="button" onClick={() => setOtherClient(true)} className="text-primary underline">Use another one</button>
+                  <span className="mt-1 block text-xs text-gray-500">First time with this Google service? <button type="button" onClick={() => openExternalUrl(data.key_help!.url)} className="text-primary underline">{data.key_help.label}</button>, the same one as before.</span>
+                </p>
+              )}
+              {data.key_help && !step && !knownClient && (
                 <div className="rounded-md border border-violet-200 bg-violet-50 px-3 py-2.5">
                   <button type="button" onClick={() => openExternalUrl(data.key_help!.url)} className="inline-flex items-center gap-1.5 text-sm font-medium text-violet-800 hover:underline">
                     {data.key_help.label} <ExternalLink className="h-3.5 w-3.5" />
@@ -159,7 +178,16 @@ export function ConnectionForm({ projectId, componentId, title, step, service, s
                   </ol>
                 </div>
               )}
-              {asked.filter((f) => !f.more).map(show)}
+              {google && !knownClient && (
+                <div>
+                  <label className="inline-flex cursor-pointer items-center gap-1.5 rounded-md border border-gray-300 px-3 py-1.5 text-sm font-medium text-gray-700 focus-within:ring-2 focus-within:ring-primary hover:bg-gray-50">
+                    <FileJson className="h-4 w-4" /> Choose the file from Google
+                    <input type="file" accept=".json,application/json" className="sr-only" onChange={(e) => { readClient(e.target.files?.[0]); e.target.value = ''; }} />
+                  </label>
+                  <p role={fileProblem ? 'alert' : undefined} className={`mt-1 text-xs ${fileProblem ? 'text-red-600' : 'text-gray-500'}`}>{fileProblem || 'It fills in the two fields below. You can also paste them.'}</p>
+                </div>
+              )}
+              {asked.filter((f) => !f.more && !(google && knownClient && ['client_id', 'client_secret'].includes(f.name))).map(show)}
               {data.sign_in && <SignIn key={google ? `${google.client_id}|${google.client_secret}|${google.access}` : url} google={google} projectId={projectId} form={componentId} url={'url' in answers || asked.some((f) => f.name === 'url') ? url : undefined} before={!needsSignIn && !signedIn} onChange={setSignedIn} />}
               {rare.length > 0 && (
                 <div>
