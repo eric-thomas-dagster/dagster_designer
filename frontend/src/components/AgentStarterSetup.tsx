@@ -12,6 +12,7 @@ import { freeName, takenNames } from '@/lib/documentSources';
 import { friendlyError } from '@/lib/friendlyError';
 import { madeBy } from './AgentRun';
 import { BackButton } from './BackButton';
+import { ENVIRONMENT_SINCE, needsEnvironment } from '@/lib/agentEnvironment';
 import { claudeStepSince, CLOUD_SINCE } from '@/lib/claudeStep';
 import { needsNewSteps, PROGRAM_SINCE } from '@/lib/programStep';
 import { AgentFlowEditor } from './AgentFlowEditor';
@@ -59,6 +60,10 @@ export function AgentStarterSetup({ starter, onBack, onDone, onCanvas = false }:
       const byClaude = stepsOf(settings).filter((s) => s.op === 'claude_code');
       if (byClaude.length) {
         const old = await libraryProblem(currentProject.id, claudeStepSince(byClaude.find((s) => s.claude_account_folder)?.claude_account_folder));
+        if (old) throw new Error(old.message);
+      }
+      if (stepsOf(settings).some((s) => needsEnvironment(s) || s.repository !== undefined)) {
+        const old = await libraryProblem(currentProject.id, ENVIRONMENT_SINCE);
         if (old) throw new Error(old.message);
       }
       if (stepsOf(settings).some((s) => s.op === 'claude_cloud_task')) {
