@@ -40,7 +40,7 @@ describe('a Claude task as an agent', () => {
     expect(givenTo('Run ./scripts/deploy.sh with DEPLOY_TOKEN and commit it to GitHub', [], null, 'acme/demos')).toMatchObject({ env_vars: ['DEPLOY_TOKEN'], timeout_seconds: 7200, allowed_tools: ['Read', 'Glob', 'Grep', 'Write', 'Edit', 'Bash(git *)', 'Bash(./scripts/*)'] });
   });
   it('says what it uses, and what can’t be added yet', () => {
-    expect(needsOf(task.prompt).map((n) => [n.id, n.ready])).toEqual([['web', true], ['calendar', false], ['gmail', false]]);
+    expect(needsOf(task.prompt).map((n) => [n.id, n.ready])).toEqual([['web', true], ['calendar', true], ['gmail', true]]);
     expect(needsOf('Tidy the shared folder.')).toEqual([]);
   });
 

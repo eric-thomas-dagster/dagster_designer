@@ -16,6 +16,8 @@ import { ApprovalFields, ComponentFields, OutcomeFields, PythonFields, RuleField
 import { ClaudeCloudTaskFields } from './ClaudeCloudTaskFields';
 import { ProgramStepFields, WhoDecides } from './ProgramStepFields';
 import { CAN_TYPESAFE, isProgram } from '@/lib/programStep';
+import { canChangeDoer } from '@/lib/doneBy';
+import { WhoDoesIt } from './WhoDoesIt';
 import { ClaudeStepFields } from './ClaudeStepFields';
 import { FlowPicture } from './FlowPicture';
 import { AgentTryPanel } from './AgentTry';
@@ -278,6 +280,7 @@ export function StepFields({ attributes, step, index, onChange, specialist }: { 
   return (
     <>
       <Field label="Name"><NameInput label="Name" value={step.id} onChange={(id) => onChange(renameFlowStep(attributes, step.id, id))} /></Field>
+      {canChangeDoer(step) && <WhoDoesIt key={`who:${step.id}`} step={step} onChange={(next) => onChange({ ...latest.current, steps: stepsOf(latest.current).map((s) => (s.id === step.id ? next : s)) })} />}
 
       {step.inputs ? <p className="text-xs text-gray-600">Reads: {reads.map(nameOf).join(', ')}</p>
         : step.op === 'synthesize' ? (

@@ -104,14 +104,18 @@ async def saved_keys(project_id: str) -> dict[str, Any]:
 
 
 class NewKeyRequest(BaseModel):
-    component_type: str
-    field: str
+    component_type: str = ""
+    field: str = ""
     value: str
+    name: str | None = None  # the very name it is kept under, for a key that something else reads
 
 
 @router.post("/{project_id}/keys")
 async def keep_key(project_id: str, request: NewKeyRequest) -> dict[str, Any]:
     try:
+        if request.name:
+            connections.save_key(project_service._get_project_dir(_project(project_id)), request.name, connections.one_line(request.value.strip()))
+            return {"name": request.name}
         return {"name": connection_form.keep_secret(project_service._get_project_dir(_project(project_id)), request.component_type,
                                                     request.field, request.value)}
     except connections.LookupProblem as e:
