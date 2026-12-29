@@ -97,7 +97,7 @@ class _Repository:
 async def _look(where: Any, wrong: list[str], keys: list[str], module: str) -> tuple[str, list[dict[str, Any]]]:
     paths = await where.files()
     if not paths and where.url("x"):
-        raise plus_change.ChangeError(f"Your GitHub sign-in can't open {where.gh.repo}.")
+        raise plus_change.ChangeError(f"The code is in {plus_change.closed(where.gh.repo)}")
     out, read = [], []
     seen: set[tuple[str, int]] = set()
     for frame in reversed(wrong):

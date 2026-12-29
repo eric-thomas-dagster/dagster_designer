@@ -21,6 +21,7 @@ import { DeployedAgents } from './DeployedAgents';
 import { AgentPipelineBuilder } from './AgentPipelineBuilder';
 import { ClaudeTaskDialog } from './ClaudeTaskDialog';
 import { AgentLook, useLastRun } from './AgentLook';
+import { AgentAdviceCard } from './AgentAdviceCard';
 import { AgentDetailPage } from './AgentDetailPage';
 import { ChangeAnswer } from './ChangeAnswer';
 import { AgentLine, AgentsSummary, PeriodPicker, useAgentHistory } from './AgentStats';
@@ -88,7 +89,9 @@ export function AgentsPage({ onEdit, onShowOnMap }: { onEdit: (component: Compon
   if (one) return (
     <AgentDetailPage name={nameOf(one)} about={`Agent with ${stepsOf(one.attributes ?? {}).length} step${stepsOf(one.attributes ?? {}).length === 1 ? '' : 's'}`} steps={stepsOf(one.attributes ?? {})} history={history?.[`${one.id}::${nameOf(one)}`]} reading={reading}
       problem={noHistory ? friendlyError((noHistory as Error).message).summary : undefined} days={days} onDays={setDays} onBack={() => setOpen(null)} actions={buttons(one, nameOf(one))}
-      onSpendLess={{ label: 'Open it with this change', run: ({ change }) => onEdit({ ...one, attributes: withChange(one.attributes ?? {}, change!) }) }}>
+      onSpendLess={{ label: 'Open it with this change', run: ({ change }) => onEdit({ ...one, attributes: withChange(one.attributes ?? {}, change!) }) }}
+      better={<AgentAdviceCard key={one.id} projectId={currentProject.id} of={{ component: one.id }} assets={madeBy(one.attributes ?? {})} label={(n) => (n === 1 ? 'Open it with this change' : `Open it with these ${n} changes`)}
+        onUse={(picked) => onEdit({ ...one, attributes: picked.reduce((a, s) => withChange(a, s), one.attributes ?? {}) })} />}>
       <Look openLast projectId={currentProject.id} attributes={one.attributes ?? NOTHING}
         under={(step, last) => <ChangeAnswer key={step} projectId={currentProject.id} component={one.id} attributes={one.attributes ?? NOTHING} step={step} last={last} onKeep={(attributes) => onEdit({ ...one, attributes })} />} />
     </AgentDetailPage>

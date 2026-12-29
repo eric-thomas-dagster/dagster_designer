@@ -49,8 +49,10 @@ export function stepsIn(runs: AgentRun[]): StepTotals[] {
 }
 
 const LOTS = 20_000;
-/** One step made to read an earlier step, or to ask another model. */
-export interface AgentChange { step: string; reads?: string; model?: string }
+/** Other words in one field of a step. No `find`: added at the end. */
+export interface WordEdit { field: string; find: string; replace: string }
+/** One step made to read an earlier step, to ask another model, or with other words in its instructions. */
+export interface AgentChange { step: string; reads?: string; model?: string; edits?: WordEdit[] }
 /** `change`: when Designer can make it. `does` and `why` then say it as something to do. */
 export interface Way { text: string; change?: AgentChange; does?: string; why?: string }
 /** A smaller model of the same company, so the same key works. */

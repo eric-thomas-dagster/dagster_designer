@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { mainLines, addFlowStep, branchesOf, branchName, conditionOf, detailsOf, flowPicture, flowProblem, goalOf, INPUT, modelOf, modelsIn, moveFlowStep, readsFrom, removeFlowStep, renameFlowStep, rulesOf, settleBranches, STEP_GROUPS, STEP_KINDS, stepsOf, toId, withGoal, withDetails, withModel } from './agentFlow';
+import { mainLines, addFlowStep, branchesOf, branchName, conditionOf, detailsOf, flowPicture, flowProblem, goalOf, INPUT, modelOf, modelsIn, moveFlowStep, readsFrom, removeFlowStep, renameFlowStep, rulesOf, settleBranches, STEP_GROUPS, STEP_KINDS, stepsOf, toId, withGoal, withDetails, withModel, withChange } from './agentFlow';
 import { AGENT_STARTERS, EMPTY_AGENT, isOneAgent, ONE_AGENT, startFrom } from './agentStarters';
 import { movesLines } from './movesLines';
 
@@ -217,4 +217,16 @@ it('leaves out a line that only repeats a longer way, but never a choice', () =>
   // Every step after a choice carries it, so without this each would have its own line from the choice.
   const way = mainLines([line('sort', 'look', 'bad'), line('sort', 'cause', 'bad'), line('sort', 'fix', 'bad'), line('look', 'cause'), line('cause', 'fix'), line('sort', 'ticket', 'minor')]);
   expect(way.map((l) => l.id)).toEqual(['sort>look', 'look>cause', 'cause>fix', 'sort>ticket']);
+});
+
+describe('other words in a step’s instructions', () => {
+  const a = { steps: [{ id: 'x', op: 'claude_code', system_prompt: 'Read it.\nBe kind.' }, { id: 'y', op: 'llm_call', system_prompt: 'Read it.' }] };
+  it('changes only that step, one edit after the other, and adds at the end', () => {
+    const b = withChange(a, { step: 'x', edits: [{ field: 'system_prompt', find: 'Read it.', replace: 'Read it once.' }, { field: 'system_prompt', find: '', replace: 'Be brief.' }] });
+    expect(b.steps[0].system_prompt).toBe('Read it once.\nBe kind.\nBe brief.');
+    expect(b.steps[1]).toEqual(a.steps[1]);
+  });
+  it('leaves out what isn’t there any more', () => {
+    expect(withChange(a, { step: 'x', edits: [{ field: 'system_prompt', find: 'gone', replace: 'z' }] })).toEqual(a);
+  });
 });

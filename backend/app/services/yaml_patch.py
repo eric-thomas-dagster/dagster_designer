@@ -1,4 +1,5 @@
 """Change settings in a YAML file and leave every other line as it was written, so a pull request shows only the change."""
+import re
 from typing import Any
 
 import yaml
@@ -10,6 +11,18 @@ def _text(value: Any, column: int) -> str:
     if said.endswith("\n..."):
         said = said[:-4]
     return said.replace("\n", "\n" + " " * column)
+
+
+def _block(written: str, value: str) -> str | None:
+    """`value` as a text block (after a |) laid out like `written`, so the lines that stay are the same lines. None when it can't be."""
+    head = re.match(r"\|[-+]?([ \t]*(?:#[^\n]*)?)\n", written)
+    first = next((x for x in written.split("\n")[1:] if x.strip()), "")
+    lines = value.rstrip("\n").split("\n")
+    ends = len(value) - len(value.rstrip("\n"))
+    if not head or not first or ends > 1 or not lines[0].strip() or lines[0][0] in " \t":
+        return None
+    indent = first[: len(first) - len(first.lstrip(" "))]
+    return "|" + ("" if ends else "-") + head[1] + "".join("\n" + (indent + x if x.strip() else x) for x in lines)
 
 
 def _edits(node: yaml.Node, old: Any, new: Any, text: str) -> list[tuple[int, int, str]]:
@@ -26,6 +39,8 @@ def _edits(node: yaml.Node, old: Any, new: Any, text: str) -> list[tuple[int, in
         return out
     if isinstance(node, yaml.SequenceNode) and not node.flow_style and isinstance(new, list) and len(new) == len(old):
         return [e for n, a, b in zip(node.value, old, new) for e in _edits(n, a, b, text)]
+    if isinstance(node, yaml.ScalarNode) and node.style == "|" and isinstance(new, str) and (block := _block(text[node.start_mark.index:end], new)):
+        return [(node.start_mark.index, end, block)]
     return [(node.start_mark.index, end, _text(new, column))]
 
 
