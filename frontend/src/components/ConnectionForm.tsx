@@ -119,7 +119,8 @@ export function ConnectionForm({ projectId, componentId, title, step, service, s
   const client = data?.sign_in?.client;
   const [otherClient, setOtherClient] = useState(false);
   const [fileProblem, setFileProblem] = useState('');
-  const knownClient = !!client && !otherClient;
+  const builtIn = data?.sign_in?.built_in;
+  const knownClient = (!!builtIn || !!client) && !otherClient;
   const readClient = async (file?: File) => {
     if (!file) return;
     const found = googleClientFrom(await file.text());
@@ -129,7 +130,7 @@ export function ConnectionForm({ projectId, componentId, title, step, service, s
     setTyped((t) => ({ ...t, ...found }));
   };
   const text = (name: string) => String(answers[name] ?? '').trim() || undefined;
-  const google = data?.sign_in && 'client' in data.sign_in ? { client_id: text('client_id'), client_secret: text('client_secret'), access: text('access'), step } : undefined;
+  const google = data?.sign_in && 'client' in data.sign_in ? { client_id: text('client_id'), client_secret: text('client_secret'), access: text('access'), own_client: otherClient || undefined, step } : undefined;
   const show = (f: ConnectionField) => (
     <Field key={f.name} field={client && f.name === 'client_id' ? { ...f, help: `Leave empty to use the one from before (${client.slice(0, 12)}…).` } : f} value={typed[f.name] ?? data?.values[f.name]} onChange={(v) => { setTyped((t) => ({ ...t, [f.name]: v })); if (google && ['access', 'client_id', 'client_secret'].includes(f.name)) setSignedIn(null); }} />
   );
@@ -161,7 +162,13 @@ export function ConnectionForm({ projectId, componentId, title, step, service, s
             <p className="flex items-center gap-2 text-sm text-gray-500"><Loader2 className="h-4 w-4 animate-spin" /> Loading…</p>
           ) : (
             <>
-              {data.key_help && !step && knownClient && (
+              {builtIn && knownClient && (
+                <p className="text-sm text-gray-600">
+                  Sign in with your Google account, and tick everything Google asks for.{!builtIn.verified && ' Google may say it hasn’t verified Dagster Designer yet: choose Advanced, then Go to Dagster Designer.'}
+                  {!step && <span className="mt-1 block text-xs text-gray-500">Does your company block it? <button type="button" onClick={() => setOtherClient(true)} className="text-primary underline">Use a Google client of your own</button></span>}
+                </p>
+              )}
+              {data.key_help && !step && knownClient && !builtIn && (
                 <p className="text-sm text-gray-600">
                   Uses the Google setup you made before, so you only have to sign in.{' '}
                   <button type="button" onClick={() => setOtherClient(true)} className="text-primary underline">Use another one</button>
@@ -187,8 +194,8 @@ export function ConnectionForm({ projectId, componentId, title, step, service, s
                   <p role={fileProblem ? 'alert' : undefined} className={`mt-1 text-xs ${fileProblem ? 'text-red-600' : 'text-gray-500'}`}>{fileProblem || 'It fills in the two fields below. You can also paste them.'}</p>
                 </div>
               )}
-              {asked.filter((f) => !f.more && !(google && knownClient && ['client_id', 'client_secret'].includes(f.name))).map(show)}
-              {data.sign_in && <SignIn key={google ? `${google.client_id}|${google.client_secret}|${google.access}` : url} google={google} projectId={projectId} form={componentId} url={'url' in answers || asked.some((f) => f.name === 'url') ? url : undefined} before={!needsSignIn && !signedIn} onChange={setSignedIn} />}
+              {asked.filter((f) => !f.more && !(google && knownClient && (!step || builtIn) && ['client_id', 'client_secret'].includes(f.name))).map(show)}
+              {data.sign_in && <SignIn key={google ? `${google.client_id}|${google.client_secret}|${google.access}|${otherClient}` : url} google={google} projectId={projectId} form={componentId} url={'url' in answers || asked.some((f) => f.name === 'url') ? url : undefined} before={!needsSignIn && !signedIn} onChange={setSignedIn} />}
               {rare.length > 0 && (
                 <div>
                   <button type="button" onClick={() => setMore((m) => !m)} aria-expanded={more} className="flex items-center gap-1 text-sm text-gray-600 hover:text-gray-900">

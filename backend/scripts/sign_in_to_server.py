@@ -1,7 +1,7 @@
 """Signs in to an online MCP server through the browser, using the component library's own sign-in, and lists its tools.
 
 Runs in the project's own Python. The request comes in as JSON ({url, folder, port}, and for Google
-{client_id, client_secret, scopes}). It prints LINK with the page to open,
+{client_id, client_secret, scopes, built_in}). It prints LINK with the page to open,
 then DONE with {tools} or {error}. Keys are written to the folder and never printed.
 """
 import asyncio
@@ -33,7 +33,7 @@ def main():
         about = login.sign_in(request["url"], request["folder"], redirect_port=request["port"], **google)
         if google:
             with open(os.path.join(request["folder"], "asked.json"), "w", encoding="utf-8") as f:
-                json.dump({"scopes": google["scopes"]}, f)
+                json.dump({"scopes": google["scopes"], **({"built_in": True} if request.get("built_in") else {})}, f)
         tools = asyncio.run(login._hmo_list_tools_async(request["url"], request["folder"], about["metadata"]["token_endpoint"]))
         say(DONE, {"tools": sorted(tools)})
     except BaseException as e:  # noqa: BLE001 -- async code can raise groups that aren't Exceptions

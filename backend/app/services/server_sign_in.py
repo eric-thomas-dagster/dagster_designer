@@ -33,8 +33,9 @@ GOOGLE_PORT = 47821  # Google only goes back to an address the person has writte
 
 
 def _clients() -> list[Path]:
-    """The folders of the Google sign-ins on this computer, the newest first."""
-    found = [f for f in Path(KEPT).expanduser().glob("*/client_info.json") if "googleapis.com" in str(_read(f).get("token_endpoint"))]
+    """The folders of the Google sign-ins with a client of the person's own, the newest first."""
+    found = [f for f in Path(KEPT).expanduser().glob("*/client_info.json")
+             if "googleapis.com" in str(_read(f).get("token_endpoint")) and not _read(f.parent / "asked.json").get("built_in")]
     return [f.parent for f in sorted(found, key=lambda f: f.stat().st_mtime, reverse=True)]
 
 
@@ -46,10 +47,12 @@ def _read(file: Path) -> dict[str, Any]:
 
 
 def google_client(folder: str | None = None) -> dict[str, Any]:
-    """{client_id, client_secret, scopes} of an earlier Google sign-in: that one, or the newest. Empty when there is none."""
+    """{client_id, client_secret, scopes, built_in} of an earlier Google sign-in: that one, or the newest with the person's own
+    client. Empty when there is none. `built_in`: it was made with Designer's own app."""
     where = Path(folder).expanduser() if folder else next(iter(_clients()), None)
     known = _read(where / "client_info.json") if where else {}
-    return {k: v for k, v in {**{k: known.get(k) for k in ("client_id", "client_secret")}, "scopes": _read(where / "asked.json").get("scopes") if where else None}.items() if v}
+    asked = _read(where / "asked.json") if where else {}
+    return {k: v for k, v in {**{k: known.get(k) for k in ("client_id", "client_secret")}, **{k: asked.get(k) for k in ("scopes", "built_in")}}.items() if v}
 
 
 def _free_port() -> int:
