@@ -117,4 +117,17 @@ describe('pipeline templates', () => {
     expect(readPipelineTemplates({ templates: [base, base, { ...base, id: 'b', use: [{ part: 'gone' }] }, { ...base, id: 'c', form: [{ title: 'x', fields: [{ id: 'q', label: 'q', type: 'colour' as any }] }] }] }).map((t) => t.id)).toEqual(['a']);
     expect(readPipelineTemplates(null)).toEqual([]);
   });
+
+  it('takes several accounts, and says how many are still needed', () => {
+    const t = get('calendars_in_step');
+    const first = firstAnswers(t, 'calendars');
+    expect(first.accounts).toEqual([]);
+    expect(whatIsMissing(t, first)).toBe('Still to fill in: Which calendars.');
+    expect(whatIsMissing(t, { ...first, accounts: ['home'] })).toBe('Which calendars: choose at least 2.');
+    expect(whatIsMissing(t, { ...first, accounts: ['home', 'work'] })).toBeNull();
+    expect(buildPipeline(t, { ...first, accounts: ['home', 'work'] }, 'calendars', openai, [])[0].attributes).toMatchObject({ connections: ['home', 'work'], show: 'busy', demo_mode: true });
+    const look = buildPipeline(get('all_inboxes'), { ...firstAnswers(get('all_inboxes'), 'inboxes'), accounts: ['home', 'work'] }, 'inboxes', openai, [])[0].attributes.steps[0];
+    expect(look.mcp_servers).toEqual([{ server_resource_key: 'home' }, { server_resource_key: 'work' }]);
+    expect(look.required_tool_calls).toEqual(['home__*search*', 'work__*search*']);
+  });
 });

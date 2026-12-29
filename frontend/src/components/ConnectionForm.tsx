@@ -36,7 +36,7 @@ function Field({ field, value, onChange }: { field: ConnectionField; value: unkn
 }
 
 /** Set up a connection, or change one: paste the key, and Designer stores it and wires it up. */
-export function ConnectionForm({ projectId, componentId, title, step, service, onClose, onSaved }: {
+export function ConnectionForm({ projectId, componentId, title, step, service, start, onClose, onSaved }: {
   projectId: string;
   componentId: string;
   title: string;
@@ -44,6 +44,8 @@ export function ConnectionForm({ projectId, componentId, title, step, service, o
   step?: string;
   /** What a new general login is for, when the step already says. */
   service?: string;
+  /** What to fill in already. */
+  start?: Record<string, unknown>;
   onClose: () => void;
   onSaved: (connection: string) => void;
 }) {
@@ -54,7 +56,7 @@ export function ConnectionForm({ projectId, componentId, title, step, service, o
     gcTime: 0,
     refetchOnWindowFocus: false,
   });
-  const [typed, setTyped] = useState<Record<string, unknown>>({});
+  const [typed, setTyped] = useState<Record<string, unknown>>(start ?? {});
   const [more, setMore] = useState(false);
   const [signedIn, setSignedIn] = useState<string | null>(null);
   const [saving, setSaving] = useState(false);

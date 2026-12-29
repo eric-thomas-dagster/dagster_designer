@@ -14,7 +14,7 @@ type Json = any;
 type Answers = Record<string, any>;
 type Conditions = Record<string, unknown>;
 
-export const FIELD_TYPES = ['text', 'long_text', 'number', 'yes_no', 'choice', 'list', 'file', 'folder', 'key', 'connection'] as const;
+export const FIELD_TYPES = ['text', 'long_text', 'number', 'yes_no', 'choice', 'list', 'file', 'folder', 'key', 'connection', 'accounts'] as const;
 export type FieldType = (typeof FIELD_TYPES)[number];
 
 export interface TemplateField {
@@ -32,6 +32,10 @@ export interface TemplateField {
   /** Takes the ID out of a pasted link. */
   find?: string;
   service?: string;
+  /** For accounts: the sign-in they are (google_calendar_sign_in), how many it takes, and whether it has to be able to change things. */
+  sign_in?: string;
+  at_least?: number;
+  changes?: boolean;
 }
 export interface TemplatePart { title: string; fields: TemplateField[] }
 interface TemplateStep { id: string; component: string; when?: Conditions; ai?: boolean; /** Only when everything before it worked. */ last?: boolean; settings: Json }
@@ -136,7 +140,7 @@ const fieldsOf = (t: PipelineTemplate) => t.form.flatMap((p) => p.fields);
 
 /** What the form starts with. */
 export const firstAnswers = (t: PipelineTemplate, name: string): Answers =>
-  Object.fromEntries(fieldsOf(t).map((f) => [f.id, isEmpty(f.default) ? (f.type === 'list' ? [] : '') : fillIn(f.default, { name })]));
+  Object.fromEntries(fieldsOf(t).map((f) => [f.id, isEmpty(f.default) ? (f.type === 'list' || f.type === 'accounts' ? [] : '') : fillIn(f.default, { name })]));
 
 /** An answer as the steps get it: without empty lines and spaces around it, and only the ID of a pasted link. */
 function clean(f: TemplateField, v: unknown): unknown {
@@ -151,6 +155,8 @@ function clean(f: TemplateField, v: unknown): unknown {
 export function whatIsMissing(t: PipelineTemplate, answers: Answers): string | null {
   const f = fieldsOf(t).find((x) => x.required && isShown(x.when, answers) && isEmpty(clean(x, answers[x.id])));
   if (f) return `Still to fill in: ${f.label.replace(/[?:]$/, '')}.`;
+  const few = fieldsOf(t).find((x) => x.at_least && isShown(x.when, answers) && answers[x.id]?.length > 0 && answers[x.id].length < x.at_least);
+  if (few) return `${few.label.replace(/[?:]$/, '')}: choose at least ${few.at_least}.`;
   return isPerFile(t, answers) && !watchedPlace(t, answers) ? 'Choose a folder on this computer.' : null;
 }
 
