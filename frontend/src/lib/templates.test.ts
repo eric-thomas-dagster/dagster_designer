@@ -93,4 +93,11 @@ describe('templates from the component library', () => {
     expect(categoriesOf(all).slice(-2)).toEqual(['Games', 'More']);
     expect(findTemplates('', 'Games', all).map((t) => t.id)).toEqual(['a']);
   });
+
+  it('finds a template in the words people type', () => {
+    expect(findTemplates('hack my website', null).map((t) => t.id)).toContain('website_check');
+    expect(findTemplates('sync my calendars?', null).map((t) => t.id)).toContain('calendars_in_step');
+    expect(findTemplates('hack my toaster', null)).toEqual([]);
+    expect(findTemplates('my', null).length).toBeGreaterThan(0);
+  });
 });
