@@ -171,3 +171,31 @@ def test_signing_in_again_takes_todays_app(kept, tmp_path):
     assert calendar(step)["client_id"] == "newer.apps.googleusercontent.com"
     (tmp_path / "google-client.json").write_text("not json", encoding="utf-8")
     assert calendar(step)["client_id"] == "designer.apps.googleusercontent.com"
+
+
+def test_an_api_that_is_off_is_named(tmp_path, monkeypatch):
+    import importlib.util
+    from pathlib import Path
+    spec = importlib.util.spec_from_file_location("sign_in_script", Path(server_sign_in.__file__).parents[2] / "scripts" / "sign_in_to_server.py")
+    script = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(script)
+    (tmp_path / "tokens.json").write_text('{"access_token": "k"}', encoding="utf-8")
+    tools = [{"name": "create_event", "inputSchema": {"required": ["start"]}}, {"name": "list_calendars", "annotations": {"readOnlyHint": True}}]
+    off = ("Calendar MCP API has not been used in project 123 before or it is disabled. Enable it by visiting "
+           "https://console.developers.google.com/apis/api/calendarmcp.googleapis.com/overview?project=123 then retry.")
+    said = {"text": off, "status": 403}
+
+    def ask(url, key, method, params):
+        if method == "tools/list":
+            return said["status"], {"result": {"tools": tools}}
+        assert params["name"] == "list_calendars"
+        return 403, {"result": {"isError": True, "content": [{"text": said["text"]}]}}
+    monkeypatch.setattr(script, "ask", ask)
+    reason = script.googles_reason("https://x", str(tmp_path))
+    assert "Calendar MCP API isn't turned on" in reason
+    assert "https://console.cloud.google.com/apis/library/calendarmcp.googleapis.com?project=123" in reason
+    said["text"] = "Something else"
+    assert script.googles_reason("https://x", str(tmp_path)) == "Something else"
+    said["status"] = 200
+    assert script.googles_reason("https://x", str(tmp_path)) is None
+    assert script.googles_reason("https://x", str(tmp_path / "gone")) is None
