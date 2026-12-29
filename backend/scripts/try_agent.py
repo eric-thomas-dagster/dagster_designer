@@ -93,6 +93,53 @@ def answered(step, talk):
     return {**{k: v for k, v in step.items() if k not in gone}, "source": "source", "system_prompt": AGAIN, "working_directory": talk["folder"]}
 
 
+MOST_FILES, FILE_TEXT = 12, 8_000
+
+
+def only_here(copy_class):
+    """Trying never changes the repository on GitHub: what it did is looked at, and its pull request is only played."""
+    def changed(self, text):
+        try:
+            with open(os.path.join(self.folder, ".git", "config"), "wb") as f:
+                f.write(self._settings)  # as it was, whatever the step did to it
+            base = getattr(self, "start", None) or self.before[getattr(self, "main", None) or self.branch]
+            self._run("add", "--all", cwd=self.folder)
+            rows = [r.split("\t", 2) for r in self._run("diff", "--cached", "--numstat", "--no-renames", "-z", base, cwd=self.folder).stdout.split("\0") if r]
+            files = []
+            for added, removed, path in rows:
+                here = self._run("show", f":{path}", cwd=self.folder, check=False) if added != "-" and len(files) < MOST_FILES else None
+                files.append({"path": path, "added": int(added) if added != "-" else None, "removed": int(removed) if removed != "-" else None,
+                              "text": without_secrets(here.stdout)[:FILE_TEXT] if here is not None and not here.returncode else None})
+            pull = getattr(self, "pull", None)
+            return {"tried_files": files, **({"pull_request_state": pull["state"]} if pull else {})}
+        except Exception:  # noqa: BLE001 -- its answer is still worth showing
+            return {}
+
+    def opened(self, title, body="", branch=None):
+        branch = branch or self.chosen or self._run("branch", "--show-current", cwd=self.folder).stdout.strip()
+        if self.chosen and branch != self.chosen:
+            raise ValueError(f"Only branch {self.chosen} may be saved.")
+        if not branch or branch == self.main:
+            raise ValueError(f"Commit on a branch of its own first, not on {self.main}.")
+        if branch not in self._heads():
+            raise ValueError(f"There is no pushed branch {branch!r}. Commit, then: git push origin {branch}")
+        self.pull = {"number": 0, "url": f"https://github.com/{self.repo}/pull/0", "state": "open", "branch": branch, "title": title}
+        return f"This is a try, so nothing is on GitHub. Go on as if the pull request is open, at {self.pull['url']}"
+
+    def merged(self):
+        if not self.pull:
+            raise ValueError("Open the pull request first, with open_pull_request.")
+        self.pull["state"] = "merged"
+        ref = f"refs/heads/{self.main}"
+        if not self._run("merge-base", "--is-ancestor", ref, f"refs/heads/{self.pull['branch']}", cwd=self.hub, check=False).returncode:
+            self._run("update-ref", ref, f"refs/heads/{self.pull['branch']}", cwd=self.hub)  # so that it can pull it
+        return f"This is a try, so nothing is on GitHub. Go on as if it is merged into {self.main}."
+
+    copy_class.save = changed
+    if hasattr(copy_class, "open_pull_request"):
+        copy_class.open_pull_request, copy_class.merge_pull_request = opened, merged
+
+
 def module_of(cls):
     """The names the component's own code uses."""
     module = sys.modules.get(cls.__module__)
@@ -140,7 +187,7 @@ def main():
         run_step, source_text, depth = module["_run_step"], module["_get_source_text"], []
         talks = keep_talking(module, request, steps)
         if "_GitHubCopy" in module:
-            module["_GitHubCopy"].save = lambda self, text: {}  # trying never changes the repository
+            only_here(module["_GitHubCopy"])
 
         def watched(step, state, context):
             if depth or step.get("id") not in ids:
@@ -165,12 +212,14 @@ def main():
             finally:
                 depth.pop()
             result = state.get(name) or {}
+            files = result.pop("tried_files", None)
             if step.get("repository"):
-                note = "It worked on a copy. Nothing was saved to GitHub: only a real run does that."
+                pull = {"open": " It would have opened a pull request", "merged": " It would have opened a pull request and merged it"}.get(result.get("pull_request_state"))
+                note = f"It worked on a copy. Nothing was saved to GitHub: only a real run does that.{f'{pull}.' if pull else ''}"
             text = without_secrets(str(result.get("text") or ""))
             spend = result.get("agentic_spend") or {}
             tell(step=name, state="skipped" if result.get("skipped") else "done", seconds=round(time.time() - began, 1), note=note,
-                 text=text[:LONGEST], cut=len(text) > LONGEST, tools=tools_of(result), cost=spend.get("cost_usd"),
+                 text=text[:LONGEST], cut=len(text) > LONGEST, tools=tools_of(result), files=files, cost=spend.get("cost_usd"),
                  picked=next((str(result[k]) for k in ("outcome", "selected_specialist", "label") if result.get(k)), None), talk=talks.get(name), **to_keep(result))
 
         module["_run_step"] = watched
