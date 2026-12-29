@@ -551,7 +551,7 @@ function ReplyBox({ data }: NodeProps<{ text: string; inThread: boolean; picked:
     <div style={{ width: W, height: H }} className={`relative cursor-pointer rounded-lg border bg-emerald-50 px-3 py-2 ${ring(data.picked, data.lit)}`}>
       <Handle type="target" position={Position.Left} style={DOT} />
       <span className="flex items-center gap-1.5 text-sm font-medium text-gray-900"><MessageSquare className="h-3.5 w-3.5 text-emerald-600" aria-hidden /> {data.inThread ? 'Reply in Slack' : 'Post in Slack'}</span>
-      <span className="mt-0.5 line-clamp-2 break-words text-xs leading-tight text-gray-500">{data.text}</span>
+      <span className="mt-0.5 line-clamp-2 break-words text-xs leading-tight text-gray-500">{data.text.split('{partition_key}').join('(the day)')}</span>
     </div>
   );
 }
@@ -560,7 +560,7 @@ function InputBox({ data }: NodeProps<{ text: string; starts?: string; slack: bo
   return (
     <div data-canvas-step={INPUT} style={{ width: W, height: H }} className={`relative cursor-pointer rounded-lg border ${data.starts ? 'bg-emerald-50' : 'bg-gray-100'} px-3 py-2 ${ring(data.picked, data.lit)}`}>
       <span className="flex items-center gap-1.5 text-sm font-medium text-gray-900">{data.starts ? <>{data.slack ? <MessageSquare className="h-3.5 w-3.5 flex-shrink-0 text-emerald-600" aria-hidden /> : <Zap className="h-3.5 w-3.5 flex-shrink-0 text-emerald-600" aria-hidden />}<span className="truncate">{data.starts}</span></> : <><LogIn className="h-3.5 w-3.5 text-gray-500" aria-hidden /> What goes in</>}</span>
-      <span className="mt-0.5 line-clamp-2 break-words text-xs leading-tight text-gray-500">{data.text}</span>
+      <span className="mt-0.5 line-clamp-2 break-words text-xs leading-tight text-gray-500">{data.text.split('{partition_key}').join('(the day)')}</span>
       <Handle type="source" position={Position.Right} style={DOT} />
     </div>
   );

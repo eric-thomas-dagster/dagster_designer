@@ -1,4 +1,5 @@
 // @vitest-environment jsdom
+import { isKept, keepTold } from './agentTry';
 import { beforeEach, describe, expect, it } from 'vitest';
 import { changesFrom, changingTools, earlierTries, onlyLooking, rememberTry } from './agentTries';
 
@@ -27,4 +28,16 @@ it('can be tried without changing anything', () => {
   expect(changingTools(a)).toEqual(['Edit', 'Bash(git *)', 'mcp__claude_ai_Gmail__create_draft', 'mcp__claude_ai_Notion']);
   expect(onlyLooking(a).steps[0].system_prompt).toContain('show in full what you would have written');
   expect(onlyLooking(a).steps[0].allowed_tools).toEqual(['WebSearch', 'Read', 'mcp__claude_ai_Gmail__search_threads', 'mcp__shop__*']);
+});
+
+describe('what was said to a step', () => {
+  it('goes at the end of its instructions, once it is kept', () => {
+    const steps = [{ id: 'write', system_prompt: 'Write it.\n' }, { id: 'send' }];
+    const told = { step: 'write', words: 'At most 80 words.' };
+    expect(isKept(steps, told)).toBe(false);
+    const after = keepTold(steps, told);
+    expect(after).toEqual([{ id: 'write', system_prompt: 'Write it.\n\nAt most 80 words.' }, { id: 'send' }]);
+    expect(isKept(after, told)).toBe(true);
+    expect(keepTold(steps, { step: 'send', words: 'Politely.' })[1].system_prompt).toBe('Politely.');
+  });
 });

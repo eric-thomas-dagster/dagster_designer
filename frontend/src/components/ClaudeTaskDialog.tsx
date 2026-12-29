@@ -123,7 +123,7 @@ export function ClaudeTaskDialog({ from: startFrom = 'claude', onClose, onReady 
     if (way === 'cloud') return { ...n, ready: true, how: 'As it is in Claude today.' };
     if (n.id === 'web') return { ...n, ready: true, how: `${isProgram(way) ? PROGRAMS[way].app : 'Claude'} does this by itself.` };
     if (isProgram(way)) return n;
-    if (n.id === 'github') return { ...n, ready: true, how: folder ? `Claude works in ${folder} and saves with git.` : 'On the next page, pick the folder on this computer that holds the repository. Claude works there and saves with git.' };
+    if (n.id === 'github') return { ...n, ready: true, how: folder ? `Claude works in ${folder} and saves with git.` : picked?.repository ? `On the next page, pick a GitHub connection that may change ${picked.repository}. Claude gets a fresh copy, and what it changes is saved there.` : 'On the next page, fill in the GitHub repository. Claude gets a fresh copy, and what it changes is saved there.' };
     const c = connectorFor(n, connectors);
     return c ? { ...n, ready: true, how: `Connected to your Claude. It may look${n.id === 'gmail' && /\bdrafts?\b/i.test(prompt) ? ' and write drafts' : ''}; you can allow more on the next page.` }
       : { ...n, ready: false, how: asking ? 'Asking Claude whether it’s connected…' : 'Not connected to your Claude. Connect it in Claude’s settings, then open this again.' };
@@ -260,7 +260,7 @@ export function ClaudeTaskDialog({ from: startFrom = 'claude', onClose, onReady 
           {open && (
             <div className="flex items-center justify-end gap-3 border-t border-gray-200 px-6 py-4">
               <span role="status" className="mr-auto text-xs text-gray-500">{missing ?? 'Next: look over what it may use and try it. Nothing is added yet.'}</span>
-              <button type="button" disabled={!!missing || cronWrong || (way === 'claude' && asking)} onClick={() => onReady(agentFrom({ name, prompt, daily, when, timezone, scheduled, way, connectors, folder, account: accountFolder, cloudId: picked?.cloud_id, today: new Date().toLocaleDateString('en-CA', { timeZone: timezone }) }))}
+              <button type="button" disabled={!!missing || cronWrong || (way === 'claude' && asking)} onClick={() => onReady(agentFrom({ name, prompt, daily, when, timezone, scheduled, way, connectors, folder, account: accountFolder, cloudId: picked?.cloud_id, repository: picked?.repository, today: new Date().toLocaleDateString('en-CA', { timeZone: timezone }) }))}
                 className="inline-flex items-center gap-1.5 rounded-md bg-primary px-4 py-2 text-sm text-primary-foreground hover:bg-accent disabled:cursor-not-allowed disabled:opacity-50">
                 Continue
               </button>

@@ -40,7 +40,7 @@ def _uses_attributes_shape(project_dir, component_id: str) -> bool:
 
     for defs_yaml in list(project_dir.glob(f"src/*/defs/{component_id}/defs.yaml")) + list(project_dir.glob(f"*/defs/{component_id}/defs.yaml")):
         try:
-            with open(defs_yaml) as f:
+            with open(defs_yaml, encoding="utf-8") as f:
                 data = yaml.safe_load(f) or {}
         except Exception:
             return False

@@ -10,7 +10,7 @@ import { Field, INPUT_CLASS } from './AgentFields';
 import { AgentLookups } from './AgentLookups';
 import { accountIn, ClaudeAccountPicker, useClaudeAccounts } from './ClaudeAccountPicker';
 import { TimesField } from './AgentStepFields';
-import { PathBrowseButton } from './PathField';
+import { WorkPlace } from './WorkPlace';
 
 type Settings = Record<string, any>;
 const LEGEND = 'mb-1 text-sm font-medium text-gray-700';
@@ -55,16 +55,16 @@ export function ClaudeStepFields({ step, set }: { step: Step; set: (change: Sett
       <Field label="Files">
         <select value={may} onChange={(e) => set(withFolder(step, e.target.value as InFolder))} className={INPUT_CLASS}>
           <option value="none">It can’t see any files</option>
-          <option value="look">It may read a folder</option>
-          <option value="change">It may read and change a folder</option>
-          <option value="git">Change it, and save to GitHub with git</option>
+          <option value="look">It may read files</option>
+          <option value="change">It may read and change files</option>
+          <option value="git">It may change files and use git itself</option>
         </select>
       </Field>
+      {may !== 'none' && <WorkPlace step={step} set={set} changes={may !== 'look'} />}
       {may !== 'none' && (
-        <div className="flex gap-1.5">
-          <input aria-label="Folder it works in" value={step.working_directory ?? ''} onChange={(e) => set({ working_directory: e.target.value || undefined })} placeholder="Folder it works in" className={INPUT_CLASS} />
-          <PathBrowseButton name="working_directory" kind="directory" value={step.working_directory} onPicked={(working_directory) => set({ working_directory })} />
-        </div>
+        <label className="flex items-start gap-2 text-sm text-gray-800"><input type="checkbox" className="mt-1" checked={!!step.use_project_settings} onChange={(e) => set({ use_project_settings: e.target.checked || undefined })} />
+          <span>Follow the folder’s own CLAUDE.md and Claude settings<span className="block text-xs text-gray-500">As Claude does when it works in that folder. Only for a folder you trust: its settings can start programs.</span></span>
+        </label>
       )}
       <AgentLookups attributes={asLooker(step)} onChange={(c) => set(fromLooker(step, c))} />
       <Field label="Claude model">

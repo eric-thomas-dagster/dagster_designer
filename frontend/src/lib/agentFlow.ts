@@ -1,6 +1,7 @@
 /** The settings of an agent made of steps (agentic_pipeline), read and changed the way the step editor shows them. */
 import { byTypeSafe, filesOf, isProgram } from './programStep';
 import { inFolder, WEB } from './claudeStep';
+import { placeProblem } from './workPlace';
 import type { ModelChoice } from '../components/KnowledgeFields';
 import { extractComponentId } from './componentId';
 import { modelName } from './knowledgeStores';
@@ -484,8 +485,9 @@ export function flowProblem(a: Settings): string | null {
   for (const step of steps) {
     const name = readable(step.id);
     if (step.op === 'tool_use_loop' && !looksThingsUp(step)) return `Tick at least one place where "${name}" can look things up.`;
-    if (step.op === 'claude_code' && inFolder(step) !== 'none' && !step.working_directory) return `Pick the folder "${name}" works in.`;
-    if (isProgram(step.op) && filesOf(step) !== 'none' && !step.working_directory) return `Pick the folder "${name}" works in.`;
+    const files = step.op === 'claude_code' ? inFolder(step) : isProgram(step.op) ? filesOf(step) : 'none';
+    const place = files === 'none' ? null : placeProblem(step, name);
+    if (place) return place;
     if ((isProgram(step.op) || byTypeSafe(step)) && step.api_key_env_var === '') return `Save the API key for "${name}".`;
     if (step.op === 'claude_cloud_task') {
       if (!CLOUD_TASK.test(step.task_id ?? '')) return `Say which Claude task "${name}" starts: its id begins with trig_.`;

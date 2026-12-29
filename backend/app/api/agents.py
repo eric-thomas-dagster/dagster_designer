@@ -36,24 +36,26 @@ class Try(BaseModel):
     # Only this step, with what the others answered in the try with the id `after`.
     only: str | None = None
     after: str | None = None
+    # What to say to that step: it carries on from what it did, instead of starting over.
+    reply: str | None = None
 
 
-async def start_try(project_id: str, attributes: dict[str, Any], text: str, only: str | None = None, after: str | None = None) -> str:
+async def start_try(project_id: str, attributes: dict[str, Any], text: str, only: str | None = None, after: str | None = None, reply: str | None = None) -> str:
     """Raises ValueError, in words for the person, when there is nothing to try it with."""
     from ..services.genie_service import fetch_manifest
     project, folder = _project(project_id)
-    source = agent_try.source_for(attributes, text, lambda asset: test_run.saved_rows(project_id, asset))
+    source = {"kind": "literal", "text": reply} if reply else agent_try.source_for(attributes, text, lambda asset: test_run.saved_rows(project_id, asset))
     await connections.learn_default_keys(project)
     known = [{"type": c.component_type, "attributes": dict(c.attributes or {}), "key": agent_tools.key_of(c)} for c in project.components]
     changes_rows = [c["component_type"] for c in (await fetch_manifest()).get("components", []) if c.get("category") == "transformation" and c.get("component_type")]
     return agent_try.start(project_id, project_service._get_project_python_path(project), folder,
-                           {"attributes": attributes, "source": source, "text": text, "resources": known, "components_that_run": changes_rows}, only, after)
+                           {"attributes": attributes, "source": source, "text": text, "resources": known, "components_that_run": changes_rows}, only, after, reply)
 
 
 @router.post("/{project_id}/try")
 async def try_agent(project_id: str, request: Try) -> dict[str, Any]:
     try:
-        return {"id": await start_try(project_id, request.attributes, request.text, request.only, request.after)}
+        return {"id": await start_try(project_id, request.attributes, request.text, request.only, request.after, (request.reply or "").strip() or None)}
     except ValueError as e:
         raise HTTPException(status_code=400, detail=str(e))
 
@@ -130,6 +132,30 @@ async def last_run(project_id: str, agent: str, asset: list[str] = Query(...), i
         if text and len(text) > len(step["text"]):
             step.update(text=text[:20_000], cut=len(text) > 20_000)
     return {"last": last, "ready": ready}  # not ready: Dagster is still starting for this project
+
+
+class Change(BaseModel):
+    component: str
+    step: str
+    # What to change, in the person's own words.
+    words: str
+
+
+@router.post("/{project_id}/change")
+async def change(project_id: str, request: Change) -> dict[str, Any]:
+    """What a run needs to change the last answer of a step instead of making it again. Starts nothing."""
+    from .results import saved_text
+    project, folder = _project(project_id)
+    agent = next((c for c in project.components if c.id == request.component), None)
+    if agent is None or not request.words.strip():
+        raise HTTPException(status_code=404, detail="That agent isn't in this project any more." if agent is None else "Say what has to change.")
+    attributes = agent.attributes or {}
+    prefix = attributes.get("asset_name_prefix")
+    saved = [str(s["id"]) for s in attributes.get("steps") or [] if s.get("id")]
+    try:
+        return {"config": agent_steps.change_config(attributes, request.step, request.words.strip(), {i: saved_text(folder, f"{prefix}_{i}") or "" for i in saved})}
+    except ValueError as e:
+        raise HTTPException(status_code=409, detail=str(e))
 
 
 class Histories(BaseModel):

@@ -155,9 +155,9 @@ def _sign_in(tmp_path, monkeypatch, script, prepare=lambda: None):
 
 
 def test_a_sign_in_reports_its_page_and_how_it_went(tmp_path, monkeypatch):
-    said = "print('@@LINK \"https://x.example/authorize\"', flush=True)\n"
+    said = "print('@@LINK \"https://x.example/authorize\"', flush=True)\nprint('@@SIGNED true', flush=True)\n"
     now = _sign_in(tmp_path, monkeypatch, said + "print('@@DONE {\"tools\": [\"find\"]}', flush=True)")
-    assert now == {"state": "done", "link": "https://x.example/authorize", "error": None, "tools": ["find"]}
+    assert now == {"state": "done", "link": "https://x.example/authorize", "signed": True, "error": None, "tools": ["find"]}
     assert _sign_in(tmp_path, monkeypatch, "print('@@DONE {\"error\": \"No.\"}', flush=True)")["error"] == "No."
     assert "stopped" in _sign_in(tmp_path, monkeypatch, "pass")["error"]
     assert _sign_in(tmp_path, monkeypatch, "pass", lambda: "No internet.")["error"] == "No internet."

@@ -1,5 +1,6 @@
 /** A step done by the person's own Claude Code: what it may use, as rules in `allowed_tools`. */
 import type { ClaudeConnector } from '@/services/api';
+import { NOWHERE } from './workPlace';
 
 type Settings = Record<string, any>;
 
@@ -32,7 +33,7 @@ export function inFolder(s: Settings): InFolder {
 }
 export function withFolder(s: Settings, may: InFolder): Settings {
   const given = { none: [], look: LOOK, change: [...LOOK, ...CHANGE], git: [...LOOK, ...CHANGE, ...GIT] }[may];
-  return { allowed_tools: [...without(rulesOf(s), [...LOOK, ...CHANGE, ...GIT]), ...given], ...(may === 'none' ? { working_directory: undefined } : {}) };
+  return { allowed_tools: [...without(rulesOf(s), [...LOOK, ...CHANGE, ...GIT]), ...given], ...(may === 'none' ? { ...NOWHERE, use_project_settings: undefined } : {}) };
 }
 
 /** Tools that only look, going by their names. */

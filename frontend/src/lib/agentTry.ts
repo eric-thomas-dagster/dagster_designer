@@ -18,6 +18,12 @@ export function tryNeeds(a: Settings): string | null {
 }
 
 /** One run of the agent as it is on screen, before it's added. Leaving the screen stops it. */
+/** Something said to a step after it answered. */
+export interface Told { step: string; words: string }
+/** The steps with that added to its instructions, so it holds for every run. */
+export const keepTold = (steps: Settings[], { step, words }: Told): Settings[] => steps.map((s) => (s.id === step ? { ...s, system_prompt: [String(s.system_prompt ?? '').trimEnd(), words].filter(Boolean).join('\n\n') } : s));
+export const isKept = (steps: Settings[], { step, words }: Told) => !!steps.find((s) => s.id === step && String(s.system_prompt ?? '').includes(words));
+
 export function useAgentTry(projectId?: string) {
   const [id, setId] = useState<string | null>(null);
   const [starting, setStarting] = useState(false);
@@ -30,6 +36,8 @@ export function useAgentTry(projectId?: string) {
   const [look, setLook] = useState(true);
   const [earlier, setEarlier] = useState<EarlierTry[]>([]);
   const asked = useRef<Settings>({});
+  /** What was said to each step after its first answer. */
+  const [told, setTold] = useState<Told[]>([]);
   const kept = useRef<string | null>(null);
   useEffect(() => {
     if (!projectId || !id || !data || isTrying(data) || data.state === 'stopped' || kept.current === id || !Object.keys(data.steps).length) return;
@@ -53,13 +61,16 @@ export function useAgentTry(projectId?: string) {
     /** Leave out what could change something while trying. */
     look, setLook,
     /** `only`: this step alone, with what the others answered last time. */
-    start: async (attributes: Settings, text: string, only?: string) => {
+    told,
+    /** `reply`: what that step should change. It carries on from its last answer. */
+    start: async (attributes: Settings, text: string, only?: string, reply?: string) => {
       if (!projectId) return;
       setProblem(null);
       setTyped(text);
       setStarting(true);
       asked.current = attributes;
-      try { setId(await agentsApi.tryStart(projectId, look && changingTools(attributes).length ? onlyLooking(attributes) : attributes, text, only && id ? { only, after: id } : undefined)); } catch (e) { setId(null); setProblem(said(e)); } finally { setStarting(false); }
+      setTold((was) => (reply && only ? [...was, { step: only, words: reply }] : only ? was.filter((t) => t.step !== only) : []));
+      try { setId(await agentsApi.tryStart(projectId, look && changingTools(attributes).length ? onlyLooking(attributes) : attributes, text, only && id ? { only, after: id, reply } : undefined)); } catch (e) { setId(null); setProblem(said(e)); } finally { setStarting(false); }
     },
     stop: () => (id ? agentsApi.tryStop(id).catch(() => undefined) : undefined),
   };

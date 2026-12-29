@@ -61,7 +61,7 @@ export function smaller(model: string): string | null {
 }
 /** Where money could be saved, dearest first. `reads`: what each step reads. `order`: its steps, first to last, or none when that isn't known. */
 export function waysToSpendLess(runs: AgentRun[], reads: (step: string) => string[], order: string[]): Way[] {
-  const steps = stepsIn(runs).filter((s) => (s.tokens ?? 0) >= LOTS && s.usualCost !== null);
+  const steps = stepsIn(runs).filter((s) => (s.tokens ?? 0) >= LOTS && !!s.usualCost); // on a plan of the person's own, a run costs nothing extra
   const out: Way[] = [];
   // Two that read the same long thing: the later one can nearly always work from what the first one made of it.
   const found = steps.flatMap((a, i) => steps.slice(i + 1).map((b) => [a, b] as const)).find(([a, b]) => {

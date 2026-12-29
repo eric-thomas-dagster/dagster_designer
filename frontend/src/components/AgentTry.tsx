@@ -3,7 +3,7 @@ import { Answer as Laid } from './AgentAnswerView';
 import { useEffect, useRef, useState, type Ref } from 'react';
 import { Check, Loader2, Minus, Play, Square, X } from 'lucide-react';
 import { flowProblem, readable, stepsOf } from '@/lib/agentFlow';
-import { outcomeOf, tryNeeds, type Trying } from '@/lib/agentTry';
+import { isKept, keepTold, outcomeOf, tryNeeds, type Told, type Trying } from '@/lib/agentTry';
 import { changesFrom, changingTools, costOf } from '@/lib/agentTries';
 import { ago } from '@/lib/catalog';
 import { AgentCompare } from './AgentCompare';
@@ -71,7 +71,9 @@ export function AgentTryPanel({ attributes, trying, onPick, brief, onUse }: { /*
           <span>Only look while trying{trying.look ? '. It tells you what it would have changed or written.' : ': off, so trying it can change files and write in the services it may use.'}</span>
         </label>
       )}
-      {!brief && <AgentAnswers before={before} onAgain={!busy && result && result.state !== 'stopped' && steps.length > 1 ? (id) => void trying.start(attributes, text, id) : undefined} ids={shown.map((s) => s.id)} answers={result?.steps ?? {}} onPick={onPick} last={last} />}
+      {!brief && <AgentAnswers before={before} onAgain={!busy && result && result.state !== 'stopped' && steps.length > 1 ? (id) => void trying.start(attributes, text, id) : undefined}
+        onReply={!busy && result ? (id, words) => void trying.start(attributes, text, id, words) : undefined} told={trying.told} kept={(t) => isKept(steps, t)} onKeep={onUse ? (t) => onUse(keepTold(steps, t)) : undefined}
+        ids={shown.map((s) => s.id)} answers={result?.steps ?? {}} onPick={onPick} last={last} />}
       {!busy && onUse && trying.earlier.length > 0 && (
         <details className="text-xs">
           <summary className="cursor-pointer text-gray-600">Earlier tries ({trying.earlier.length})</summary>
@@ -97,7 +99,7 @@ export function AgentTryPanel({ attributes, trying, onPick, brief, onUse }: { /*
 }
 
 /** What each step came to, one under the other. */
-export function AgentAnswers({ ids, answers, onPick, last, before, onAgain }: { /** What they answered the time before. */ before?: AgentTry['steps']; /** Try this step alone again. */ onAgain?: (step: string) => void; ids: string[]; answers: AgentTry['steps']; onPick?: (step: string) => void; last?: Ref<HTMLLIElement> }) {
+export function AgentAnswers({ ids, answers, onPick, last, before, onAgain, onReply, told = [], kept, onKeep }: { /** Tell a step what to change. */ onReply?: (step: string, words: string) => void; told?: Told[]; kept?: (t: Told) => boolean; onKeep?: (t: Told) => void; /** What they answered the time before. */ before?: AgentTry['steps']; /** Try this step alone again. */ onAgain?: (step: string) => void; ids: string[]; answers: AgentTry['steps']; onPick?: (step: string) => void; last?: Ref<HTMLLIElement> }) {
   if (!ids.length) return null;
   return (
     <ol aria-label="What each step answered" className="space-y-1.5">
@@ -114,6 +116,13 @@ export function AgentAnswers({ ids, answers, onPick, last, before, onAgain }: { 
             {r.note && <p className="mt-1 text-xs text-amber-800">{r.note}</p>}
             {r.error && <p className="mt-1 break-words text-xs text-red-700">{r.error}</p>}
             {r.text && <Answer text={r.text} cut={r.cut} />}
+            {told.filter((t) => t.step === id).map((t, n) => (
+              <p key={n} className="mt-1.5 flex items-start gap-2 rounded bg-gray-50 px-2 py-1 text-xs text-gray-700">
+                <span className="min-w-0 flex-1 break-words">You asked: {t.words}</span>
+                {onKeep && (kept?.(t) ? <span className="shrink-0 text-gray-500">In its instructions</span> : <button type="button" onClick={() => onKeep(t)} className="shrink-0 text-primary hover:underline">Add to its instructions</button>)}
+              </p>
+            ))}
+            {onReply && r.can_reply && <Reply onSend={(words) => onReply(id, words)} />}
             {before?.[id]?.text && r.text && before[id].text !== r.text && r.state === 'done' && (
               <details className="mt-1 text-xs">
                 <summary className="cursor-pointer text-primary">Compare with the time before</summary>
@@ -124,6 +133,21 @@ export function AgentAnswers({ ids, answers, onPick, last, before, onAgain }: { 
         );
       })}
     </ol>
+  );
+}
+
+/** Something to change in an answer, without all the work before it again. */
+function Reply({ onSend }: { onSend: (words: string) => void }) {
+  const [words, setWords] = useState('');
+  return (
+    <form className="mt-1.5" onSubmit={(e) => { e.preventDefault(); if (words.trim()) onSend(words.trim()); }}>
+      <div className="flex items-end gap-2">
+        <textarea aria-label="What it should change" rows={2} value={words} onChange={(e) => setWords(e.target.value)} placeholder="What should it change? For example: make it half as long"
+          className="min-w-0 flex-1 rounded-md border border-gray-300 bg-white px-2 py-1.5 text-sm focus:outline-none focus:ring-2 focus:ring-blue-500" />
+        <button type="submit" disabled={!words.trim()} className="shrink-0 rounded-md border border-gray-300 bg-white px-3 py-1.5 text-sm text-gray-700 hover:bg-gray-50 disabled:cursor-not-allowed disabled:opacity-50">Ask for this</button>
+      </div>
+      <p className="mt-0.5 text-xs text-gray-500">It carries on from what it already found, so this is much quicker than starting over.</p>
+    </form>
   );
 }
 
