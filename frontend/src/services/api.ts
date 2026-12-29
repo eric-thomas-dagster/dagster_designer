@@ -4555,6 +4555,8 @@ export interface ClaudeAccount { id: string; name: string; folder: string; email
 /** Something connected to the person's Claude account. `id` starts its tools' names; `late`: signed in, but it didn't answer in time. */
 export interface ClaudeConnector { id: string; name: string; state: 'ready' | 'signed_out' | 'late'; tools: string[] }
 export const claudeTasksApi = {
+  /** Which of these programs are on this computer. */
+  programs: async (names: string[]): Promise<Record<string, boolean>> => (await api.get('/claude-tasks/programs', { params: { names: names.join(',') } })).data.found,
   connectors: async (account?: string): Promise<ClaudeConnector[]> => (await api.get('/claude-tasks/connectors', { params: { account }, timeout: 100_000 })).data.connectors,
   accounts: async (): Promise<ClaudeAccount[]> => (await api.get('/claude-tasks/accounts', { timeout: 60_000 })).data.accounts,
   addAccount: async (name: string): Promise<{ id: string; accounts: ClaudeAccount[] }> => (await api.post('/claude-tasks/accounts', { name }, { timeout: 60_000 })).data,
@@ -4673,7 +4675,7 @@ export const connectionsApi = {
   },
   /** Names of the saved keys; their values never come here. */
   keys: async (projectId: string): Promise<{ keys: { name: string; filled_in: boolean }[] }> => (await api.get(`/connections/${projectId}/keys`)).data,
-  keepKey: async (projectId: string, body: { component_type: string; field: string; value: string }): Promise<{ name: string }> =>
+  keepKey: async (projectId: string, body: { component_type: string; field: string; value: string } | { /** Under this very name. */ name: string; value: string }): Promise<{ name: string }> =>
     (await api.post(`/connections/${projectId}/keys`, body)).data,
   form: async (projectId: string, componentId: string, step?: string, service?: string): Promise<{ fields: ConnectionField[]; values: Record<string, unknown>; sign_in?: { done: boolean; /** Every tool it has, also those left out. */ tools?: string[]; /** The Google client used before. */ client?: string | null; /** Designer's own app at Google does for this one. */ built_in?: { verified: boolean } }; key_help?: KeyHelp | null }> =>
     (await api.get(`/connections/${projectId}/form/${componentId}`, { params: { step, service } })).data,

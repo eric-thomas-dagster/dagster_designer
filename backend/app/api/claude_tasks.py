@@ -1,4 +1,7 @@
 """Claude's scheduled tasks that can be brought over (see services/claude_tasks.py)."""
+import re
+import shutil
+
 from fastapi import APIRouter, HTTPException, Request
 from pydantic import BaseModel
 
@@ -24,6 +27,14 @@ async def read(request: Request, account: str | None = None) -> dict:
     except ValueError as e:
         raise HTTPException(status_code=400, detail=str(e))
     return {"tasks": claude_tasks.listed(), "found": len(found)}
+
+
+@router.get("/programs")
+def programs(request: Request, names: str) -> dict:
+    """Which of these programs are on this computer, so that what a task runs can be installed first."""
+    require_local(request)
+    asked = [n for n in names.split(",")[:30] if re.fullmatch(r"[A-Za-z0-9_-]+", n)]
+    return {"found": {n: shutil.which(n) is not None for n in asked}}
 
 
 @router.get("/connectors")

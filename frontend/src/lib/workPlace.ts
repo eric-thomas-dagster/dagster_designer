@@ -4,9 +4,12 @@ type Settings = Record<string, any>;
 /** The first version of the component library that takes a repository. */
 export const REPOSITORY_SINCE = '0.10.315';
 
+/** And the first one that can open and merge pull requests. */
+export const PULLS_SINCE = '0.10.318';
+
 export const inRepository = (s: Settings) => s.repository !== undefined;
 /** Everything about the place, for when it gets no files at all. */
-export const NOWHERE: Settings = { working_directory: undefined, repository: undefined, repository_branch: undefined, github_resource_key: undefined, github_token_env_var: undefined };
+export const NOWHERE: Settings = { working_directory: undefined, repository: undefined, repository_branch: undefined, repository_pull_requests: undefined, github_resource_key: undefined, github_token_env_var: undefined };
 export const inPlace = (place: 'folder' | 'github'): Settings => ({ ...NOWHERE, ...(place === 'github' ? { repository: '', github_resource_key: '' } : { working_directory: '' }) });
 
 /** owner/name, also from the address in the browser. */

@@ -10,19 +10,29 @@ import { buildCron, whenOf, type When } from './quickSchedule';
 
 export interface Need { id: string; label: string; how: string; ready: boolean }
 
-const NOT_YET = 'Designer can’t give an agent this one yet. Without it, the parts that use it won’t work.';
+const SIGN_IN = 'On the next page, sign in to it once.';
 const SERVICES: (Need & { found: RegExp })[] = [
-  { id: 'web', label: 'Search the web', found: /\b(web ?search|search the web|web fetch|look (it |this )?up online|browse the web|google it)\b|\bsearch and fetch\b/i, ready: true, how: 'Add Tavily under its tools. It needs a Tavily key.' },
-  { id: 'github', label: 'GitHub', found: /\bgithub\b|\bpull requests?\b|\bcommit\b/i, ready: true, how: 'Add GitHub under its tools, with a token that can write to the repository.' },
-  { id: 'notion', label: 'Notion', found: /\bnotion\b/i, ready: true, how: 'Add Notion under its tools and sign in.' },
+  { id: 'web', label: 'Search the web', found: /\b(web ?search|search the web|web fetch|look (it |this )?up online|browse the web|google it)\b|\bsearch and fetch\b/i, ready: true, how: 'On the next page, add Tavily. It needs a Tavily key.' },
+  { id: 'github', label: 'GitHub', found: /\bgithub\b|\bpull requests?\b|\bcommit\b/i, ready: true, how: 'On the next page, connect GitHub with a token that can write to the repository.' },
+  { id: 'notion', label: 'Notion', found: /\bnotion\b/i, ready: true, how: SIGN_IN },
   { id: 'slack', label: 'Slack', found: /\bslack\b/i, ready: true, how: 'Add a step after it that posts its answer in Slack.' },
-  { id: 'calendar', label: 'Google Calendar', found: /\bcalendars?\b/i, ready: false, how: NOT_YET },
-  { id: 'drive', label: 'Google Drive', found: /\b(google drive|drive (search|connector|activity|url)|google docs?)\b/i, ready: false, how: NOT_YET },
-  { id: 'gmail', label: 'Gmail', found: /\bgmail\b|\binbox\b/i, ready: false, how: NOT_YET },
+  { id: 'calendar', label: 'Google Calendar', found: /\bcalendars?\b/i, ready: true, how: SIGN_IN },
+  { id: 'drive', label: 'Google Drive', found: /\b(google drive|drive (search|connector|activity|url)|google docs?)\b/i, ready: true, how: SIGN_IN },
+  { id: 'gmail', label: 'Gmail', found: /\bgmail\b|\binbox\b/i, ready: true, how: SIGN_IN },
 ];
 
 /** What the task uses, going by its own words: Claude attaches every connector to every task, so that list says little. */
 export const needsOf = (prompt: string): Need[] => SERVICES.filter((s) => s.found.test(prompt)).map(({ found: _, ...need }) => need);
+
+/** Whether it opens pull requests, or also merges them, going by its own words. */
+export const mergesIn = (said: string): 'open' | 'merge' | null => {
+  const prompt = said.replace(/\b(do not|don['’]t|never) (open|merge)\b/gi, '');
+  return !/\bpull requests?\b|\bPRs?\b/.test(prompt) ? null : /\bmerge\b[^.\n]{0,40}\b(it|PR|pull request|to main|into main)\b/i.test(prompt) ? 'merge' : /\bopen(s|ing)? (a |an |the )?(PR|pull request)\b/i.test(prompt) ? 'open' : null;
+};
+
+/** Whether it changes things in a service, and doesn't only look. */
+export const writesTo = (id: string, prompt: string): boolean =>
+  (id === 'gmail' ? /\bdrafts?\b/i.test(prompt) : id === 'calendar' && /\b(creat|add|delet|remov|updat|block|sync|mov)\w*\b[^.\n]{0,60}\b(events?|calendars?|invites?|appointments?|blocks?)\b/i.test(prompt));
 
 /** Who does the work: the person's own Claude on this computer, the task as it is in Claude's cloud, or an agent of this project with its own keys. */
 export type Way = 'claude' | 'cloud' | 'codex' | 'vibe' | 'dagster';
@@ -47,7 +57,8 @@ export function givenTo(prompt: string, connectors: ClaudeConnector[] = [], fold
   // It has to be told which folder or repository: until then the step says so.
   const git = needs.some((n) => n.id === 'github');
   // In Claude it follows the CLAUDE.md of the repository it works in, so here too.
-  const place = folder ? { working_directory: folder } : repository ? { ...inPlace('github'), repository } : {};
+  const pulls = mergesIn(prompt);
+  const place = folder ? { working_directory: folder } : repository || pulls ? { ...inPlace('github'), repository: repository ?? '', ...(pulls ? { repository_pull_requests: pulls } : {}) } : {};
   if (git || folder || repository) step = { ...step, ...withFolder(step, git ? 'git' : 'change'), use_project_settings: true, ...place };
   const { keys, commands } = environmentIn(prompt);
   // Something that runs commands should see the keys it names, and no others.

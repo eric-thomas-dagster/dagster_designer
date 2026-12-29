@@ -6,7 +6,7 @@ import type { AgentStarter } from '@/lib/agentStarters';
 import { libraryProblem } from '@/lib/agentLookups';
 import { claudeStepSince, CLOUD_SINCE } from '@/lib/claudeStep';
 import { environmentIn } from '@/lib/agentEnvironment';
-import { agentFrom, connectorFor, needsOf, onceADay, whenItRan, type From, type Way } from '@/lib/claudeTask';
+import { agentFrom, connectorFor, mergesIn, needsOf, onceADay, whenItRan, type From, type Way } from '@/lib/claudeTask';
 import { isProgram, PROGRAMS } from '@/lib/programStep';
 import { useProjectStore } from '@/hooks/useProject';
 import { describeWhen, isValidCron, whenOf, type When } from '@/lib/quickSchedule';
@@ -52,6 +52,7 @@ const GAINS: [string, string][] = [
   ['Its answer is checked', 'Add a check, such as “every section is filled in”. A bad answer stops there and isn’t sent on.'],
   ['Its answer is used', 'Other steps can read it: save it in a table, build a page, or start the next agent when it’s done.'],
   ['It starts when there is work', 'At a set time, when a file arrives, or after another step. Not only by the clock.'],
+  ['You can change AI', 'From Claude to ChatGPT, Mistral or an open model, and back. The instructions, tools and schedule stay.'],
   ['It runs where your company wants', 'On this computer, on Dagster+, or on your own servers (a Hybrid deployment), next to databases that can’t be reached from outside.'],
   ['Your team can see it', 'Colleagues see what runs, what it costs and what failed, and changes go through GitHub.'],
 ];
@@ -124,15 +125,15 @@ export function ClaudeTaskDialog({ from: startFrom = 'claude', onClose, onReady 
     if (way === 'cloud') return { ...n, ready: true, how: 'As it is in Claude today.' };
     if (n.id === 'web') return { ...n, ready: true, how: `${isProgram(way) ? PROGRAMS[way].app : 'Claude'} does this by itself.` };
     if (isProgram(way)) return n;
-    if (n.id === 'github') return { ...n, ready: true, how: folder ? `Claude works in ${folder} and saves with git.` : picked?.repository ? `On the next page, pick a GitHub connection that may change ${picked.repository}. Claude gets a fresh copy, and what it changes is saved there.` : 'On the next page, fill in the GitHub repository. Claude gets a fresh copy, and what it changes is saved there.' };
+    if (n.id === 'github') return { ...n, ready: true, how: folder ? `Claude works in ${folder} and saves with git.` : picked?.repository ? `On the next page, pick a GitHub connection that may change ${picked.repository}. Claude gets a fresh copy, and what it changes is saved there.${mergesIn(prompt) ? ` It may ${mergesIn(prompt) === 'merge' ? 'open pull requests and merge its own' : 'open pull requests'}, as its instructions say.` : ''}` : 'On the next page, fill in the GitHub repository. Claude gets a fresh copy, and what it changes is saved there.' };
     const c = connectorFor(n, connectors);
     return c ? { ...n, ready: true, how: `Connected to your Claude. It may look${n.id === 'gmail' && /\bdrafts?\b/i.test(prompt) ? ' and write drafts' : ''}; you can allow more on the next page.` }
-      : { ...n, ready: false, how: asking ? 'Asking Claude whether it’s connected…' : 'Not connected to your Claude. Connect it in Claude’s settings, then open this again.' };
+      : { ...n, ready: false, how: asking ? 'Asking Claude whether it’s connected…' : 'Not connected to your Claude. On the next page, sign in to it for this project, or connect it in Claude’s settings and open this again.' };
   });
   const { keys, commands } = environmentIn(prompt);
   if (way === 'claude' && commands.length) {
-    needs.push({ id: 'commands', label: 'Running commands', ready: true, how: `It may run ${commands.join(', ')}. Look that over on the next page, under Environment. What they need, such as uv, has to be on the computer it runs on.` });
-    if (keys.length) needs.push({ id: 'keys', label: keys.length === 1 ? 'A key' : 'Keys', ready: false, how: `Claude doesn’t hand over their values. Save ${keys.join(', ')} on the Connections page, under Saved keys, or take ${keys.length === 1 ? 'it' : 'them'} away on the next page.` });
+    needs.push({ id: 'commands', label: 'Running commands', ready: true, how: `It may run ${commands.join(', ')}. The next page says which programs are missing.` });
+    if (keys.length) needs.push({ id: 'keys', label: keys.length === 1 ? 'A key' : 'Keys', ready: false, how: `Claude doesn’t hand over their values. Paste ${keys.join(', ')} on the next page.` });
   }
   const possible = !scheduled || onceADay(when);
   const daily = split && possible;
@@ -265,7 +266,7 @@ export function ClaudeTaskDialog({ from: startFrom = 'claude', onClose, onReady 
           </div>
           {open && (
             <div className="flex items-center justify-end gap-3 border-t border-gray-200 px-6 py-4">
-              <span role="status" className="mr-auto text-xs text-gray-500">{missing ?? 'Next: look over what it may use and try it. Nothing is added yet.'}</span>
+              <span role="status" className="mr-auto text-xs text-gray-500">{missing ?? 'Next: set up what it needs, and try it. Nothing is added yet.'}</span>
               <button type="button" disabled={!!missing || cronWrong || (way === 'claude' && asking)} onClick={() => onReady(agentFrom({ name, prompt, daily, when, timezone, scheduled, way, connectors, folder, account: accountFolder, cloudId: picked?.cloud_id, repository: picked?.repository, today: new Date().toLocaleDateString('en-CA', { timeZone: timezone }) }))}
                 className="inline-flex items-center gap-1.5 rounded-md bg-primary px-4 py-2 text-sm text-primary-foreground hover:bg-accent disabled:cursor-not-allowed disabled:opacity-50">
                 Continue

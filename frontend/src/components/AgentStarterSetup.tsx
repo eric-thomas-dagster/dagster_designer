@@ -3,7 +3,8 @@ import { Check, Loader2 } from 'lucide-react';
 import { useProjectStore } from '@/hooks/useProject';
 import { startsItself } from '@/lib/agentTriggers';
 import { ADDING_HINT, addStep } from '@/lib/addStep';
-import { flowProblem, stepsOf, toId } from '@/lib/agentFlow';
+import { canChangeDoer } from '@/lib/doneBy';
+import { changeFlowStep, flowProblem, stepsOf, toId } from '@/lib/agentFlow';
 import { installBatch } from '@/lib/installViaCli';
 import { libraryProblem, RUNS, saveTool, toolFor, toolSettings, usesTool } from '@/lib/agentLookups';
 import { slackProblem, usesSlack } from '@/lib/agentSlack';
@@ -15,9 +16,11 @@ import { BackButton } from './BackButton';
 import { ENVIRONMENT_SINCE, needsEnvironment } from '@/lib/agentEnvironment';
 import { claudeStepSince, CLOUD_SINCE } from '@/lib/claudeStep';
 import { needsNewSteps, PROGRAM_SINCE } from '@/lib/programStep';
+import { PULLS_SINCE } from '@/lib/workPlace';
 import { AgentFlowEditor } from './AgentFlowEditor';
 import { useSaveSlackAgent, useSlackConnection } from './AgentSlack';
 import { firstModel } from './KnowledgeFields';
+import { TaskSetup } from './TaskSetup';
 import { notify } from './Notifications';
 
 /** A ready-made agent, open for changes before it's added. */
@@ -63,7 +66,7 @@ export function AgentStarterSetup({ starter, onBack, onDone, onCanvas = false }:
         if (old) throw new Error(old.message);
       }
       if (stepsOf(settings).some((s) => needsEnvironment(s) || s.repository !== undefined)) {
-        const old = await libraryProblem(currentProject.id, ENVIRONMENT_SINCE);
+        const old = await libraryProblem(currentProject.id, stepsOf(settings).some((s) => s.repository_pull_requests) ? PULLS_SINCE : ENVIRONMENT_SINCE);
         if (old) throw new Error(old.message);
       }
       if (stepsOf(settings).some((s) => s.op === 'claude_cloud_task')) {
@@ -116,6 +119,7 @@ export function AgentStarterSetup({ starter, onBack, onDone, onCanvas = false }:
         <label className="block text-xs font-semibold text-gray-700">Name
           <input value={name} onChange={(e) => setName(e.target.value)} className="mt-1 w-full rounded-md border border-gray-300 px-2 py-1.5 text-sm font-normal focus:outline-none focus:ring-2 focus:ring-blue-500" />
         </label>
+        {starter.id === 'claude_task' && stepsOf(settings)[0] && canChangeDoer(stepsOf(settings)[0]) && <TaskSetup step={stepsOf(settings)[0]} set={(change) => setSettings((now) => changeFlowStep(now, stepsOf(now)[0].id, change))} />}
         <AgentFlowEditor attributes={{ asset_name_prefix: id, ...settings }} onChange={({ asset_name_prefix: _own, ...next }) => setSettings(next)} startOnCanvas={onCanvas}
           canvasAction={(
             <>
