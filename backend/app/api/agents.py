@@ -193,11 +193,70 @@ async def history(project_id: str, request: Histories) -> dict[str, Any]:
     return {"agents": past.histories(request.agents, nodes, ((failed or {}).get("runsOrError") or {}).get("results")), "ready": True}
 
 
+class Advice(BaseModel):
+    """`component`: an agent in this project. `code_location` and `agent`: one that is live on Dagster+. `assets`: what it saves."""
+    component: str | None = None
+    code_location: str = ""
+    agent: str = ""
+    assets: list[str]
+    # What goes wrong, in the person's own words.
+    says: str = ""
+    # False: only what counting shows, which asks no AI.
+    ask: bool = False
+
+
+@router.post("/{project_id}/advice")
+async def advice(project_id: str, request: Advice) -> dict[str, Any]:
+    """What an agent's last runs wasted or got wrong, and with `ask` how its instructions could be better. Changes nothing."""
+    from ..services import agent_advice
+    from ..services.dagster_plus_client import DagsterPlusError, query
+    from ..services.dagster_plus_token import project_token
+    from .projects import _run_dagster_graphql
+    project = project_service.get_project(project_id)
+    if not project:
+        raise HTTPException(status_code=404, detail="Project not found")
+    values = {"keys": [{"path": a.split("/")} for a in request.assets], "limit": agent_advice.RUNS}
+    try:
+        if project.is_dagster_plus:
+            said = await query(project.dagster_plus_org or "", project.dagster_plus_deployment or "", project_token(project), agent_advice.QUERY, values, region=project.dagster_plus_region)
+        else:
+            said = await _run_dagster_graphql(project, agent_advice.QUERY, values)
+        if said is None:
+            return {"found": [], "runs": 0, "suggestions": None, "ready": False}  # Dagster is still starting for this project
+        runs = agent_advice.runs_of((said.get("assetsOrError") or {}).get("nodes") or [])
+        found = agent_advice.found(runs)
+        out = {"found": found, "runs": max((len(r) for r in runs.values()), default=0), "suggestions": None, "ready": True}
+        if not request.ask:
+            return out
+        if project.is_dagster_plus:
+            attributes = await agent_change.settings_of(project, request.code_location, request.agent)
+        else:
+            attributes = next((c.attributes or {} for c in project.components if c.id == request.component), None)
+        if attributes is None:
+            raise HTTPException(status_code=404, detail="That agent isn't in this project any more.")
+        if not agent_advice.instructions(attributes):
+            raise HTTPException(status_code=409, detail="None of its steps has instructions to improve.")
+        if not runs and not request.says.strip():
+            raise HTTPException(status_code=409, detail="It hasn't saved a run yet. Run it first, or say what goes wrong.")
+        return {**out, "suggestions": await agent_advice.suggest(attributes, runs, found, request.says)}
+    except DagsterPlusError as e:
+        raise HTTPException(status_code=502, detail=str(e))
+    except plus_change.ChangeError as e:
+        raise HTTPException(status_code=409, detail=str(e))
+
+
+class Edit(BaseModel):
+    field: str
+    find: str = ""
+    replace: str = ""
+
+
 class StepChange(BaseModel):
-    """`reads`: an earlier step to read instead. `model`: another model to ask."""
+    """`reads`: an earlier step to read instead. `model`: another model to ask. `edits`: other words in its instructions."""
     step: str
     reads: str | None = None
     model: str | None = None
+    edits: list[Edit] | None = None
 
 
 class AgentChange(BaseModel):

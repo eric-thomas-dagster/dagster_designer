@@ -1,4 +1,4 @@
-import type { AgentChange, AgentHistory } from '@/lib/agentHistory';
+import type { AgentChange, AgentHistory, WordEdit } from '@/lib/agentHistory';
 import { trackRun } from '@/lib/runningAssets';
 import axios from 'axios';
 import { notify } from '@/components/Notifications';
@@ -4542,6 +4542,10 @@ export interface DeployedAgent { name: string; code_location: string; assets: st
 /** What an agent's steps did the last time it ran. `at`: seconds. `input`: what was typed in for it. */
 export interface AgentLastRun { at: number; run_id: string; steps: AgentTry['steps']; input?: string | null; /** The day it ran for. */ partition?: string | null }
 
+/** `rules`: sentences with a rule in them that a suggestion takes out or rewrites. No `edits`: something to set by hand. */
+export interface AgentSuggestion { step: string; title: string; why: string; helps: string[]; edits: WordEdit[]; rules: string[] }
+export interface AgentAdvice { found: Array<{ step: string; kind: string; text: string }>; runs: number; suggestions: AgentSuggestion[] | null; ready: boolean }
+
 export interface GitHubPublish { repository: string; commit: string; code_location: string; deployment: string; organization: string; region?: string; keys: SentKeys }
 
 /** A scheduled task from Claude that can become an agent. `schedule`: cron, on the clock of `time_zone`. */
@@ -4575,6 +4579,8 @@ export const agentsApi = {
   history: async (projectId: string, agents: Record<string, string[]>): Promise<{ agents: Record<string, AgentHistory>; ready: boolean }> => (await api.post(`/agents/${projectId}/history`, { agents }, { timeout: 90_000 })).data,
   lastRun: async (projectId: string, agent: string, assets: string[], inputTag?: string): Promise<{ last: AgentLastRun | null; ready: boolean }> =>
     (await api.get(`/agents/${projectId}/last-run?${new URLSearchParams([['agent', agent], ...(inputTag ? [['input_tag', inputTag]] : []), ...assets.map((a) => ['asset', a])])}`)).data,
+  /** What its last runs wasted or got wrong. With `ask`, AI also words changes to its instructions. Changes nothing. */
+  advice: async (projectId: string, body: { component?: string; code_location?: string; agent?: string; assets: string[]; says?: string; ask?: boolean }): Promise<AgentAdvice> => (await api.post(`/agents/${projectId}/advice`, body, { timeout: 300_000 })).data,
   /** What a run needs to change the last answer of a step. It starts nothing. */
   change: async (projectId: string, component: string, step: string, words: string): Promise<{ config: Record<string, any> }> => (await api.post(`/agents/${projectId}/change`, { component, step, words })).data,
   /** `again`: only that step, with what the others answered in the try `after`. */

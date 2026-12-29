@@ -9,6 +9,7 @@ import { AgentAnswers } from './AgentTry';
 import type { Way } from '@/lib/agentHistory';
 import { takeWantedAgent } from '@/lib/agentLink';
 import { AgentChangeDialog } from './AgentChangeDialog';
+import { AgentAdviceCard } from './AgentAdviceCard';
 import { AgentDetailPage } from './AgentDetailPage';
 import { AgentLine, AgentsSummary, PeriodPicker, useAgentHistory } from './AgentStats';
 import { PageHeader } from './PageHeader';
@@ -49,6 +50,7 @@ export function DeployedAgents({ projectId, onShowOnMap }: { projectId: string; 
   const [days, setDays] = useState(30);
   const [open, setOpen] = useState<string | null>(takeWantedAgent);
   const [cheaper, setCheaper] = useState<Way[] | null>(null);
+  const [reworded, setReworded] = useState<Way[] | null>(null);
   const { data, isLoading, error, refetch } = useQuery({ queryKey: ['deployed-agents', projectId], queryFn: () => agentsApi.deployed(projectId), staleTime: 60_000 });
   const agents = data?.agents ?? [];
   const saves = useMemo(() => Object.fromEntries((data?.agents ?? []).map((a) => [idOf(a), a.assets])), [data]);
@@ -58,7 +60,10 @@ export function DeployedAgents({ projectId, onShowOnMap }: { projectId: string; 
   if (one) return (
     <AgentDetailPage name={readable(one.name)} about={`Agent with ${one.steps.length} step${one.steps.length === 1 ? '' : 's'}, in ${one.code_location}`} steps={one.steps as Step[]} history={history?.[idOf(one)]} reading={reading}
       problem={noHistory ? friendlyError((noHistory as Error).message).summary : undefined} days={days} onDays={setDays} onBack={() => setOpen(null)} inOrder={one.complete} actions={onMap(one)}
-      onSpendLess={{ label: 'Draft this change', run: (way, all) => setCheaper([way, ...all.filter((w) => w !== way)]) }}>
+      onSpendLess={{ label: 'Draft this change', run: (way, all) => setCheaper([way, ...all.filter((w) => w !== way)]) }}
+      better={<AgentAdviceCard key={idOf(one)} projectId={projectId} of={{ code_location: one.code_location, agent: one.name }} assets={one.assets} label={(n) => (n === 1 ? 'Draft this change' : `Draft these ${n} changes`)}
+        onUse={(picked) => setReworded(picked.map((s) => ({ text: s.title, change: { step: s.step, edits: s.edits }, does: s.title, why: s.why })))} />}>
+      {reworded && <AgentChangeDialog better projectId={projectId} location={one.code_location} agent={one.name} name={readable(one.name)} ways={reworded} onClose={() => setReworded(null)} />}
       {cheaper && <AgentChangeDialog projectId={projectId} location={one.code_location} agent={one.name} name={readable(one.name)} ways={cheaper} onClose={() => setCheaper(null)} />}
       <Uses agent={one} />
       <Drawing agent={one} projectId={projectId} />

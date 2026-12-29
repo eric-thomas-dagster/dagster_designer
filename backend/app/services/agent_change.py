@@ -31,8 +31,9 @@ def _attributes(doc: Any) -> dict[str, Any]:
     return (doc.get("attributes") or {}) if isinstance(doc, dict) and isinstance(doc.get("attributes"), dict) else {}
 
 
-def changed(attributes: dict[str, Any], changes: list[dict[str, str]]) -> dict[str, Any]:
-    """The agent's settings with some steps reading another step, or asking another model."""
+def changed(attributes: dict[str, Any], changes: list[dict[str, Any]]) -> dict[str, Any]:
+    """The agent's settings with some steps reading another step, asking another model, or with other words in their instructions."""
+    from .agent_advice import edited
     steps = [dict(s) for s in attributes.get("steps") or []]
     ids = [str(s.get("id")) for s in steps]
     for c in changes:
@@ -54,6 +55,8 @@ def changed(attributes: dict[str, Any], changes: list[dict[str, str]]) -> dict[s
                 step["source"] = c["reads"]
         if c.get("model"):
             step["model"] = c["model"]
+        if c.get("edits"):
+            step = steps[at] = edited(step, c["edits"])
     return {**attributes, "steps": steps}
 
 
@@ -128,7 +131,12 @@ def for_sandbox(files: dict[str, str], paths: list[str], catalog: dict[str, str]
     return {"pieces": pieces}
 
 
-async def plan(project: Any, code_location: str, agent: str, changes: list[dict[str, str]]) -> dict[str, Any]:
+async def settings_of(project: Any, code_location: str, agent: str) -> dict[str, Any]:
+    """The agent's settings as its repository has them: what it says about itself on Dagster+ leaves its instructions out."""
+    return (await plan(project, code_location, agent, []))["settings"]
+
+
+async def plan(project: Any, code_location: str, agent: str, changes: list[dict[str, Any]]) -> dict[str, Any]:
     """What would change in the repository, and what the sandbox needs to try it. Nothing is sent."""
     from .genie_service import fetch_manifest
     from .dagster_plus_token import project_token
@@ -147,5 +155,5 @@ async def plan(project: Any, code_location: str, agent: str, changes: list[dict[
                 new = (new[0].replace("\n", "\r\n"), *new[1:])
             catalog = {_class(c.get("component_type")): c["id"] for c in (await fetch_manifest()).get("components") or [] if c.get("id") and c.get("component_type")}
             return {"repository": home.owner_repo, "path": path, "url": f"https://github.com/{home.owner_repo}/blob/{ref}/{path}",
-                    "before": text, "after": new[0], "difference": difference(text, new[0]), "sandbox": for_sandbox(texts, paths, catalog, agent, new[2])}
+                    "before": text, "after": new[0], "difference": difference(text, new[0]), "sandbox": for_sandbox(texts, paths, catalog, agent, new[2]), "settings": new[1]}
     raise plus_change.ChangeError(f"No file in {home.owner_repo} sets up '{agent}' on its own, so it's probably written in Python. Change it there: https://github.com/{home.owner_repo}")

@@ -190,9 +190,20 @@ export function addFlowStep(a: Settings, op: string, at = stepsOf(a).length): Se
 export const explicit = (s: Step): Step => (typeof s.source === 'string' || Array.isArray(s.sources) || s.inputs ? s : { ...s, source: INPUT });
 
 /** The agent with one step reading an earlier step only, or asking another model. */
-export function withChange(a: Settings, c: { step: string; reads?: string; model?: string }): Settings {
+export function withChange(a: Settings, c: { step: string; reads?: string; model?: string; edits?: Array<{ field: string; find: string; replace: string }> }): Settings {
   const read = (s: Step): Step => (!c.reads ? s : Array.isArray(s.sources) || s.op === 'synthesize' ? { ...s, sources: [c.reads] } : { ...s, source: c.reads });
-  return { ...a, steps: stepsOf(a).map((s) => (s.id === c.step ? { ...read(s), ...(c.model ? { model: c.model } : {}) } : s)) };
+  return { ...a, steps: stepsOf(a).map((s) => (s.id === c.step ? { ...read(s), ...(c.model ? { model: c.model } : {}), ...reworded(s, c.edits ?? []) } : s)) };
+}
+
+/** The fields of a step that these edits change. One whose text isn't there any more is left out. */
+function reworded(s: Step, edits: Array<{ field: string; find: string; replace: string }>): Settings {
+  const out: Settings = {};
+  for (const { field, find, replace } of edits) {
+    const now = String(out[field] ?? s[field] ?? '').replace(/\r\n/g, '\n');
+    if (!find) out[field] = `${now.trimEnd()}\n${replace.trim()}${now.endsWith('\n') ? '\n' : ''}`;
+    else if (now.split(find).length === 2) out[field] = now.split(find).join(replace);
+  }
+  return out;
 }
 
 /** One step, reading `to` where it read `from`. `data`: only what it works on, not what it is checked against. */

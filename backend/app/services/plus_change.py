@@ -61,6 +61,15 @@ async def locations(project: Any, deployment: str | None = None) -> dict[str, di
     return out
 
 
+def closed(repo: str) -> str:
+    """What to do when the GitHub sign-in doesn't show a repository. GitHub doesn't say whether it's the account or the app."""
+    who = promotion_config.load()
+    out = f"{repo}, which {who.github_login or 'your GitHub sign-in'} can't open. Sign in to GitHub with an account that can (Settings, GitHub)."
+    if who.github_token_source == "github_app":
+        out += f" If {who.github_login or 'this'} is the right account, Designer's GitHub app also has to be allowed for that repository, on GitHub under Settings, Applications."
+    return out
+
+
 class GitHub:
     """The few calls a change needs, on one repository."""
 
@@ -134,7 +143,7 @@ async def home_of(project: Any, location: str, deployment: str | None = None) ->
     async with GitHub(about["repository"]) as gh:
         info = await gh.call("GET", "")
         if info is None:
-            raise ChangeError(f"'{location}' comes from {about['repository']}, which your GitHub sign-in can't open.")
+            raise ChangeError(f"'{location}' comes from {closed(about['repository'])}")
         folder = defs_folder(await gh.files(info["default_branch"]), about["module"])
     if not folder:
         raise ChangeError(f"{about['repository']} has no defs folder for '{location}', so its steps are written in Python and can't be changed from here.")
