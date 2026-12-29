@@ -1343,6 +1343,13 @@ async def list_all_definitions(project_id: str):
         # Use the asset introspection service's async method with locking
         try:
             print(f"[Definitions] Calling asset_introspection_service._run_dg_list_defs_async for project {project_id}...", file=sys.stderr, flush=True)
+            # A save loads the project once it's written. A load begun halfway through one holds the save up and has to be
+            # done again, so wait for it: the files are then the ones it read, and its answer is used.
+            from .templates_registry import _install_endpoint_locks
+            saving = _install_endpoint_locks.get(project_id)
+            if saving and saving.locked():
+                async with saving:
+                    pass
             defs = await asset_introspection_service._run_dg_list_defs_async(project, project_path)
             print(f"[Definitions] Successfully got definitions from asset introspection service", file=sys.stderr, flush=True)
         except Exception as e:

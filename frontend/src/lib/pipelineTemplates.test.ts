@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import {
-  askedAbout, assetsOf, buildPipeline, buildSchedule, buildWatch, fillIn, firstAnswers, isShown, PIPELINE_TEMPLATES, readPipelineTemplates, resultOf, shapeOf, watchedPlace, whatIsMissing,
+  askedAbout, assetsOf, buildPipeline, buildSchedule, buildWatch, fillIn, firstAnswers, isShown, PIPELINE_TEMPLATES, readPipelineTemplates, resultOf, shapeOf, watchedPlace, waysOf, whatIsMissing,
   type PipelineTemplate, type TemplateField,
 } from './pipelineTemplates';
 
@@ -118,6 +118,17 @@ describe('pipeline templates', () => {
     expect(readPipelineTemplates(null)).toEqual([]);
   });
 
+  it('copies both ways between accounts, or only one way', () => {
+    const t = get('calendars_in_step');
+    const way = t.form.flatMap((p) => p.fields).find((f) => f.id === 'way')!;
+    const made = (more: Record<string, unknown>) => buildPipeline(t, { ...firstAnswers(t, 'calendars'), accounts: ['home', 'work'], ...more }, 'calendars', openai, [])[0].attributes;
+    expect(waysOf(way, { accounts: ['home'] })).toEqual([]);
+    expect(waysOf(way, { accounts: ['home', 'work'] }).map((w) => w.label)).toEqual(['Both ways', 'Only from work to home', 'Only from home to work']);
+    expect(waysOf(way, { accounts: ['a', 'b', 'c'] })[1]).toEqual({ value: ['a'], label: 'Only from the others to a' });
+    expect(made({})).not.toHaveProperty('copy_into');
+    expect(made({ way: ['work'] }).copy_into).toEqual(['work']);
+    expect(made({ way: ['gone'] })).not.toHaveProperty('copy_into');
+  });
   it('takes several accounts, and says how many are still needed', () => {
     const t = get('calendars_in_step');
     const first = firstAnswers(t, 'calendars');

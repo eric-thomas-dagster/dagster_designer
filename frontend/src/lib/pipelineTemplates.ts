@@ -14,7 +14,7 @@ type Json = any;
 type Answers = Record<string, any>;
 type Conditions = Record<string, unknown>;
 
-export const FIELD_TYPES = ['text', 'long_text', 'number', 'yes_no', 'choice', 'list', 'file', 'folder', 'key', 'connection', 'accounts'] as const;
+export const FIELD_TYPES = ['text', 'long_text', 'number', 'yes_no', 'choice', 'list', 'file', 'folder', 'key', 'connection', 'accounts', 'one_way'] as const;
 export type FieldType = (typeof FIELD_TYPES)[number];
 
 export interface TemplateField {
@@ -36,6 +36,8 @@ export interface TemplateField {
   sign_in?: string;
   at_least?: number;
   changes?: boolean;
+  /** For one_way, where copies go: the accounts question it is about. */
+  of?: string;
 }
 export interface TemplatePart { title: string; fields: TemplateField[] }
 interface TemplateStep { id: string; component: string; when?: Conditions; ai?: boolean; /** Only when everything before it worked. */ last?: boolean; settings: Json }
@@ -140,7 +142,7 @@ const fieldsOf = (t: PipelineTemplate) => t.form.flatMap((p) => p.fields);
 
 /** What the form starts with. */
 export const firstAnswers = (t: PipelineTemplate, name: string): Answers =>
-  Object.fromEntries(fieldsOf(t).map((f) => [f.id, isEmpty(f.default) ? (f.type === 'list' || f.type === 'accounts' ? [] : '') : fillIn(f.default, { name })]));
+  Object.fromEntries(fieldsOf(t).map((f) => [f.id, isEmpty(f.default) ? (['list', 'accounts', 'one_way'].includes(f.type ?? '') ? [] : '') : fillIn(f.default, { name })]));
 
 /** An answer as the steps get it: without empty lines and spaces around it, and only the ID of a pasted link. */
 function clean(f: TemplateField, v: unknown): unknown {
@@ -160,8 +162,19 @@ export function whatIsMissing(t: PipelineTemplate, answers: Answers): string | n
   return isPerFile(t, answers) && !watchedPlace(t, answers) ? 'Choose a folder on this computer.' : null;
 }
 
+/** Which way copies go: the one account that gets them, or nothing for both ways. One that isn't ticked any more doesn't count. */
+export const wayOf = (f: TemplateField, answers: Answers): string[] => (answers[f.id] ?? []).filter((n: string) => (answers[f.of ?? ''] ?? []).includes(n));
+/** Its choices, once there are two accounts to choose between. */
+export function waysOf(f: TemplateField, answers: Answers): { value: string[]; label: string }[] {
+  const names: string[] = answers[f.of ?? ''] ?? [];
+  if (names.length < 2) return [];
+  return [{ value: [], label: 'Both ways' }, ...names.map((to) => ({
+    value: [to], label: `Only from ${names.length === 2 ? names.find((n) => n !== to) : 'the others'} to ${to}`,
+  }))];
+}
+
 const knownFrom = (t: PipelineTemplate, answers: Answers, name: string): Answers =>
-  ({ name, ...Object.fromEntries(fieldsOf(t).map((f) => [f.id, isShown(f.when, answers) ? clean(f, answers[f.id]) : null])) });
+  ({ name, ...Object.fromEntries(fieldsOf(t).map((f) => [f.id, isShown(f.when, answers) ? clean(f, f.type === 'one_way' ? wayOf(f, answers) : answers[f.id]) : null])) });
 
 /** Whether every file gets a run of its own. Those steps only ever run for a file. */
 export const isPerFile = (t: PipelineTemplate, answers: Answers) => !!t.watch?.each && isShown(t.watch.when, answers);
