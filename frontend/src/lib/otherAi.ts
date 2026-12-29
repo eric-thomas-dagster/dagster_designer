@@ -11,10 +11,12 @@ type Settings = Record<string, any>;
 export const OTHER_MODEL = 'model';
 const CLAUDES: [string, string][] = [['opus', 'Claude Opus'], ['sonnet', 'Claude Sonnet'], ['haiku', 'Claude Haiku']];
 const byAPerson = (s: Settings) => canChangeDoer(s as Step) && s.op !== 'tool_use_loop';
+/** Whether its AI can be changed: a step that only writes counts when it's the whole agent. */
+const can = (a: Settings, s: Step) => canChangeDoer(s, stepsOf(a).length === 1);
 
 /** Who else could do it. An agent whose steps all ask a model can only get another model. */
 export function othersFor(a: Settings): { id: string; label: string }[] {
-  const doers = stepsOf(a).filter((s) => canChangeDoer(s));
+  const doers = stepsOf(a).filter((s) => can(a, s));
   if (!doers.length) return stepsOf(a).length ? [{ id: OTHER_MODEL, label: 'Another AI model, with a key' }] : [];
   const claude = doers.every((s) => s.op === 'claude_code') ? doers[0].model : null;
   return [
@@ -32,7 +34,7 @@ export function withOther(a: Settings, id: string, model?: ModelChoice): { attri
   const [op, claude] = id === OTHER_MODEL ? ['tool_use_loop'] : id.split(':');
   const left = new Set<string>();
   const steps = stepsOf(a).map((s) => {
-    if (id === OTHER_MODEL ? !byAPerson(s) : !canChangeDoer(s)) return s;
+    if (id === OTHER_MODEL ? !byAPerson(s) : !can(a, s)) return s;
     const next = doneBy(s, op);
     next.left.filter((l) => l !== 'the model that was chosen').forEach((l) => left.add(l)); // choosing another one is the point
     return claude ? { ...next.step, model: claude } : next.step;

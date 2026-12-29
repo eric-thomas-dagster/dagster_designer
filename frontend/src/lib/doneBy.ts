@@ -13,7 +13,17 @@ export const DOERS: Record<string, { label: string; note: string }> = {
   vibe: { label: 'Mistral, through Vibe', note: 'On your Vibe plan, or with a Mistral key.' },
   tool_use_loop: { label: 'Any AI model, with a key', note: 'OpenAI, Claude, Gemini, Mistral, NVIDIA and others. It uses the tools of this project, and has no files or commands.' },
 };
-export const canChangeDoer = (step: Settings) => step.op in DOERS;
+/** `alone`: its only step. One that only writes, among others, is part of a drawn pipeline and stays what it is. */
+export const canChangeDoer = (step: Settings, alone = false) => step.op in DOERS || (alone && step.op === 'llm_call');
+/** Who does it now. Any AI model answers straight away while it has no tools: the step that looks things up refuses to run without one. */
+export const doerOf = (step: Settings): string => (step.op === 'llm_call' ? 'tool_use_loop' : step.op);
+/** The step of any AI model after its tools changed: with none it only answers. */
+export function withTicked(step: Step, change: Settings): Step {
+  const { mcp_servers, allowed_tools, max_iterations, op: _op, ...rest } = { ...step, ...change } as Settings;
+  const kind = STEP_KINDS[step.op]?.help, op = mcp_servers?.length ? 'tool_use_loop' : 'llm_call';
+  const described = !rest.description || rest.description === kind ? { description: STEP_KINDS[op].help } : {};
+  return { ...rest, ...described, op, ...(op === 'tool_use_loop' ? { mcp_servers, max_iterations: max_iterations ?? 60, ...(allowed_tools?.length ? { allowed_tools } : {}) } : {}) } as Step;
+}
 
 /** What every one of them takes as it is. */
 const SHARED = ['id', 'source', 'inputs', 'when', 'policy', 'persona', 'version', 'prompt_template', 'system_prompt'];
@@ -26,10 +36,10 @@ export const withLooker = (s: Settings, changed: Settings): Settings => (s.op ==
 
 /** The step as somebody else does it, and what couldn't come along, in words. */
 export function doneBy(step: Step, op: string): { step: Step; left: string[] } {
-  if (step.op === op) return { step, left: [] };
+  if (doerOf(step) === op) return { step, left: [] };
   const claude = step.op === 'claude_code', program = isProgram(step.op), goes = op !== 'tool_use_loop';
   const files = claude ? { none: 'none', look: 'read', change: 'change', git: 'change' }[inFolder(step)] as 'none' | 'read' | 'change' : program ? filesOf(step) : 'none';
-  const web = claude ? usesWeb(step) : program ? searchesWeb(step) : true;
+  const web = claude ? usesWeb(step) : program ? searchesWeb(step) : step.op === 'tool_use_loop';
   const commands = claude ? commandsOf(step) : [];
   const ours = lookerOf(step);
   const left: string[] = [];
@@ -59,5 +69,6 @@ export function doneBy(step: Step, op: string): { step: Step; left: string[] } {
     if (op === 'vibe' && step.use_project_settings) next.use_project_settings = true;
   }
   if (ours.mcp_servers?.length) next = { ...next, ...withLooker(next, ours) };
+  if (!goes) next = withTicked(next as Step, {});
   return { step: Object.fromEntries(Object.entries(next).filter(([, v]) => v !== undefined)) as Step, left };
 }

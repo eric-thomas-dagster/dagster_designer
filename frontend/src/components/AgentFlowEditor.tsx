@@ -16,7 +16,7 @@ import { ApprovalFields, ComponentFields, OutcomeFields, PythonFields, RuleField
 import { ClaudeCloudTaskFields } from './ClaudeCloudTaskFields';
 import { ProgramStepFields, WhoDecides } from './ProgramStepFields';
 import { CAN_TYPESAFE, isProgram } from '@/lib/programStep';
-import { canChangeDoer } from '@/lib/doneBy';
+import { canChangeDoer, withTicked } from '@/lib/doneBy';
 import { WhoDoesIt } from './WhoDoesIt';
 import { ClaudeStepFields } from './ClaudeStepFields';
 import { FlowPicture } from './FlowPicture';
@@ -274,13 +274,14 @@ export function StepFields({ attributes, step, index, onChange, specialist }: { 
   const earlier = [INPUT, ...stepsOf(attributes).slice(0, index).map((s) => s.id)];
   const reads = readsFrom(step);
   const way = branchFor(step, stepsOf(attributes));
+  const alone = stepsOf(attributes).length === 1;
   const advice = stepAdvice(step, stepsOf(attributes));
   const nameOf = (id: string) => (id === INPUT ? 'What goes in' : readable(id));
 
   return (
     <>
       <Field label="Name"><NameInput label="Name" value={step.id} onChange={(id) => onChange(renameFlowStep(attributes, step.id, id))} /></Field>
-      {canChangeDoer(step) && <WhoDoesIt key={`who:${step.id}`} step={step} onChange={(next) => onChange({ ...latest.current, steps: stepsOf(latest.current).map((s) => (s.id === step.id ? next : s)) })} />}
+      {canChangeDoer(step, alone) && <WhoDoesIt key={`who:${step.id}`} step={step} onChange={(next) => onChange({ ...latest.current, steps: stepsOf(latest.current).map((s) => (s.id === step.id ? next : s)) })} />}
 
       {step.inputs ? <p className="text-xs text-gray-600">Reads: {reads.map(nameOf).join(', ')}</p>
         : step.op === 'synthesize' ? (
@@ -333,10 +334,10 @@ export function StepFields({ attributes, step, index, onChange, specialist }: { 
           <Instructions rows={3} label="The judge" value={step.arbitrator?.system_prompt} onChange={(v) => part('arbitrator', { system_prompt: v })} />
         </>
       )}
-      {step.op === 'tool_use_loop' && (
+      {(step.op === 'tool_use_loop' || (alone && step.op === 'llm_call')) && (
         <>
-          <AgentLookups attributes={step} onChange={set} />
-          <TimesField label="Rounds of looking things up, at most" value={step.max_iterations ?? 10} max={50} onChange={(max_iterations) => set({ max_iterations })} />
+          <AgentLookups attributes={step} onChange={alone ? (c) => onChange({ ...latest.current, steps: stepsOf(latest.current).map((s) => (s.id === step.id ? withTicked(s, c) : s)) }) : set} />
+          {step.op === 'tool_use_loop' && <TimesField label="Rounds of looking things up, at most" value={step.max_iterations ?? 10} max={50} onChange={(max_iterations) => set({ max_iterations })} />}
         </>
       )}
       {step.op === 'claude_code' && <ClaudeStepFields step={step} set={set} />}

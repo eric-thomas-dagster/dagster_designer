@@ -3,7 +3,8 @@ import { environmentIn, withCommands } from './agentEnvironment';
 import { inPlace } from './workPlace';
 import type { ClaudeConnector, ClaudeTask } from '@/services/api';
 import type { AgentStarter } from './agentStarters';
-import { STEP_KINDS, toId } from './agentFlow';
+import { STEP_KINDS, toId, type Step } from './agentFlow';
+import { withTicked } from './doneBy';
 import { lookingOnly, WEB, withChosen, withFolder } from './claudeStep';
 import { isProgram, PROGRAMS, withSearch } from './programStep';
 import { buildCron, whenOf, type When } from './quickSchedule';
@@ -65,6 +66,9 @@ export function givenTo(prompt: string, connectors: ClaudeConnector[] = [], fold
   return commands.length ? { ...step, ...withCommands(step, commands), env_vars: keys, timeout_seconds: 7200 } : step;
 }
 
+/** A task that names no service only needs a model; the step that looks things up refuses to run without a tool. */
+const withoutTools = (needs: Need[], step: Step): Step => (needs.length ? step : withTicked(step, {}));
+
 /** When it ran in Claude, as the choices of the schedule form. */
 export const whenItRan = (task: ClaudeTask | null): When | null => (task?.schedule ? whenOf(task.schedule) : null);
 
@@ -90,11 +94,11 @@ export function agentFrom({ name, prompt, daily, when, timezone, scheduled, toda
       source: { kind: 'literal', text: !daily ? 'Do this run now.' : way !== 'dagster' ? 'Today is {partition_key}.' : 'Today is {partition_key}. Follow your instructions.' },
       ...split,
       outputs: { assets: ['answer'] },
-      steps: isProgram(way) ? [{ id: 'answer', op: way, description: STEP_KINDS[way].help, source: 'source', system_prompt: prompt, ...withSearch({ op: way, allowed_tools: [] }, needsOf(prompt).some((n) => n.id === 'web')) }] : way === 'cloud' ? [{ id: 'answer', op: 'claude_cloud_task', description: STEP_KINDS.claude_cloud_task.help, source: 'source', task_id: cloudId ?? '', token_env_var: '' }] : way === 'claude' ? [{ id: 'answer', op: 'claude_code', description: STEP_KINDS.claude_code.help, source: 'source', system_prompt: prompt, ...givenTo(prompt, connectors, folder, repository), ...(account ? { claude_account_folder: account } : {}) }] : [{
+      steps: isProgram(way) ? [{ id: 'answer', op: way, description: STEP_KINDS[way].help, source: 'source', system_prompt: prompt, ...withSearch({ op: way, allowed_tools: [] }, needsOf(prompt).some((n) => n.id === 'web')) }] : way === 'cloud' ? [{ id: 'answer', op: 'claude_cloud_task', description: STEP_KINDS.claude_cloud_task.help, source: 'source', task_id: cloudId ?? '', token_env_var: '' }] : way === 'claude' ? [{ id: 'answer', op: 'claude_code', description: STEP_KINDS.claude_code.help, source: 'source', system_prompt: prompt, ...givenTo(prompt, connectors, folder, repository), ...(account ? { claude_account_folder: account } : {}) }] : [withoutTools(needsOf(prompt), {
         id: 'answer', op: 'tool_use_loop', description: STEP_KINDS.tool_use_loop.help, model: '', source: 'source', mcp_servers: [], system_prompt: prompt,
         // A task like this takes many lookups and may write a long document.
         max_iterations: 60, max_tokens: 16000, prompt_caching: true,
-      }],
+      })],
     },
   };
 }

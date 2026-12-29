@@ -14,7 +14,7 @@ it('may run the scripts that come with it', () => {
 });
 it('is done by any model when Claude Code isn’t here, and gets no folder then', () => {
   const step = agentFromSkill({ skill, asked: false, claude: false }).settings.steps[0];
-  expect(step).toMatchObject({ op: 'tool_use_loop', system_prompt: skill.prompt });
+  expect(step).toMatchObject({ op: 'llm_call', system_prompt: skill.prompt });
   expect(step.working_directory).toBeUndefined();
 });
 it('needs no folder when it is only words', () => {
