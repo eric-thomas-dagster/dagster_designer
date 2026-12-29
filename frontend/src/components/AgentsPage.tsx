@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useState, type ComponentProps } from 'react';
 import { useQueryClient } from '@tanstack/react-query';
-import { BarChart3, Bot, CalendarClock, ListOrdered, Loader2, Pencil, Play, Sparkles, Workflow } from 'lucide-react';
+import { BarChart3, BookOpenCheck, Bot, CalendarClock, ListOrdered, Loader2, Pencil, Play, Sparkles, Workflow } from 'lucide-react';
 import { useProjectStore } from '@/hooks/useProject';
 import { isAgentFlow, readable, stepsOf, withChange } from '@/lib/agentFlow';
 import { useAgentTemplates } from '@/hooks/useAgentTemplates';
@@ -20,6 +20,7 @@ import { notify } from './Notifications';
 import { DeployedAgents } from './DeployedAgents';
 import { AgentPipelineBuilder } from './AgentPipelineBuilder';
 import { ClaudeTaskDialog } from './ClaudeTaskDialog';
+import { SkillDialog } from './SkillDialog';
 import { AgentLook, useLastRun } from './AgentLook';
 import { AgentAdviceCard } from './AgentAdviceCard';
 import { AgentDetailPage } from './AgentDetailPage';
@@ -35,6 +36,7 @@ const CARD = 'rounded-lg border border-gray-200 bg-white p-4 text-left hover:bor
 export function AgentsPage({ onEdit, onShowOnMap }: { onEdit: (component: ComponentInstance) => void; onShowOnMap: (assets?: string[]) => void }) {
   const { currentProject, loadProject } = useProjectStore();
   const [starting, setStarting] = useState<AgentStarter | 'describe' | 'canvas' | null>(null);
+  const [skill, setSkill] = useState(false);
   const [bringing, setBringing] = useState<From | null>(takeWantedTask);
   const starters = useAgentTemplates().filter((s) => s.featured);
   const refresh = useQueryClient();
@@ -166,9 +168,13 @@ export function AgentsPage({ onEdit, onShowOnMap }: { onEdit: (component: Compon
               <span className="flex items-center gap-1.5 text-sm font-medium text-gray-900"><Sparkles className="h-4 w-4 text-violet-600" /> Describe it</span>
               <span className="mt-0.5 block text-xs text-gray-500">Say what it should do in your own words, and AI sets it up.</span>
             </button>
-            <button type="button" onClick={() => setBringing('claude')} className={`${CARD} sm:col-span-2 xl:col-span-4`}>
+            <button type="button" onClick={() => setBringing('claude')} className={`${CARD} xl:col-span-2`}>
               <span className="flex items-center gap-1.5 text-sm font-medium text-gray-900"><CalendarClock className="h-4 w-4 text-violet-600" /> Bring over a scheduled task</span>
               <span className="mt-0.5 block text-xs text-gray-500">Turn a scheduled task from Claude, ChatGPT, Gemini or Mistral Vibe into an agent here: every run is kept, its answer can be checked, and you hear when it goes wrong.</span>
+            </button>
+            <button type="button" onClick={() => setSkill(true)} className={`${CARD} xl:col-span-2`}>
+              <span className="flex items-center gap-1.5 text-sm font-medium text-gray-900"><BookOpenCheck className="h-4 w-4 text-violet-600" /> Bring over a skill</span>
+              <span className="mt-0.5 block text-xs text-gray-500">Turn a skill you wrote for Claude into an agent here: try it on examples, improve it, compare AIs, and run it by itself.</span>
             </button>
           </div>
         </section>
@@ -188,6 +194,7 @@ export function AgentsPage({ onEdit, onShowOnMap }: { onEdit: (component: Compon
         </section>
       </div>
 
+      {skill && <SkillDialog onClose={() => setSkill(false)} onReady={(starter) => { setSkill(false); setStarting(starter); }} />}
       {bringing && <ClaudeTaskDialog from={bringing} onClose={() => setBringing(null)} onReady={(starter) => { setBringing(null); setStarting(starter); }} />}
       {starting && <AgentPipelineBuilder startWith={starting === 'describe' ? null : starting === 'canvas' ? EMPTY_AGENT : starting} onCanvas={starting === 'canvas'} onClose={() => setStarting(null)} onAdded={() => onShowOnMap()} />}
     </div>

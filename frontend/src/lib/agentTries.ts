@@ -45,14 +45,25 @@ export function changesFrom(then: Settings[], now: Settings[]): string[] {
 }
 
 const CHANGES = /^(Write|Edit|NotebookEdit|Bash)\b/;
-/** Tools with which the person's own Claude could change something: files, or what is connected to it. */
-export function changingTools(a: Settings): string[] {
-  return stepsOf(a).filter((s) => s.op === 'claude_code').flatMap((s) => (Array.isArray(s.allowed_tools) ? s.allowed_tools : []))
-    .filter((r: string) => CHANGES.test(r) || (r.startsWith('mcp__claude_ai_') && !looks(r.split('__')[2] ?? '')));
-}
-const A_TRY = 'This is a try. The tools that write, send, save or change something are left out on purpose. Do the rest, and where you would use one of them, show in full what you would have written or changed.';
+/** In a repository it works on a copy that is thrown away after a try, so there it may change files and use git. */
+const IN_A_COPY = /^(Write|Edit|NotebookEdit)$|^Bash\(git\b/;
+const PROGRAM_CHANGES = ['write_file', 'edit'];
+/** Tools with which a person's own Claude, Codex or Vibe could change something: files, or what is connected to it. */
+const changingIn = (s: Settings): string[] => {
+  const rules: string[] = Array.isArray(s.allowed_tools) ? s.allowed_tools : [], copy = s.repository !== undefined;
+  if (s.op === 'claude_code') return rules.filter((r) => (CHANGES.test(r) && !(copy && IN_A_COPY.test(r))) || (r.startsWith('mcp__claude_ai_') && !looks(r.split('__')[2] ?? '')));
+  if (s.op === 'codex') return s.file_access === 'change' && !copy ? ['file_access'] : [];
+  return s.op === 'vibe' && !copy ? rules.filter((r) => PROGRAM_CHANGES.includes(r)) : [];
+};
+export const changingTools = (a: Settings): string[] => stepsOf(a).flatMap(changingIn);
+export const A_TRY = 'This is a try. The tools that write, send, save or change something are left out on purpose. Do the rest, and where you would use one of them, show in full what you would have written or changed.';
 /** The same agent without them, to try it without changing anything. */
 export function onlyLooking(a: Settings): Settings {
-  const gone = new Set(changingTools(a));
-  return gone.size ? { ...a, steps: stepsOf(a).map((s) => (s.op === 'claude_code' && s.allowed_tools?.some((r: string) => gone.has(r)) ? { ...s, system_prompt: `${s.system_prompt ?? ''}\n\n${A_TRY}`.trim(), allowed_tools: s.allowed_tools.filter((r: string) => !gone.has(r)) } : s)) } : a;
+  if (!changingTools(a).length) return a;
+  return { ...a, steps: stepsOf(a).map((s) => {
+    const gone = changingIn(s);
+    if (!gone.length) return s;
+    const told = { ...s, system_prompt: `${s.system_prompt ?? ''}\n\n${A_TRY}`.trim() };
+    return s.op === 'codex' ? { ...told, file_access: undefined } : { ...told, allowed_tools: s.allowed_tools.filter((r: string) => !gone.includes(r)) };
+  }) };
 }

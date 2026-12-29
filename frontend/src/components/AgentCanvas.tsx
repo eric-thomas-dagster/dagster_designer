@@ -494,7 +494,7 @@ function Canvas({ attributes, onChange, onClose, onBack, action, trying }: { onB
         {testing && (
           <div className={`flex-shrink-0 overflow-y-auto border-t border-gray-200 bg-white p-3 ${previews ? '' : 'max-h-[45%]'}`}>
             <button type="button" aria-label="Close" onClick={() => setTesting(false)} className="float-right -mt-1 ml-2 p-1 text-gray-400 hover:text-gray-600"><X className="h-4 w-4" /></button>
-            <AgentTryPanel attributes={attributes} trying={trying} onUse={(s) => onChange({ ...attributes, steps: s })} brief={previews} onPick={(id) => { setPicked(id); setWho(undefined); }} />
+            <AgentTryPanel attributes={attributes} trying={trying} onUse={(s, more) => onChange({ ...attributes, ...more, steps: s })} brief={previews} onPick={(id) => { setPicked(id); setWho(undefined); }} />
           </div>
         )}
         {previews && (
