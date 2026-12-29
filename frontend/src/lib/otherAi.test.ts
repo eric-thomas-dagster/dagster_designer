@@ -12,7 +12,8 @@ describe('the same agent with another AI', () => {
   it('offers who else could do it', () => {
     expect(othersFor(agent).map((o) => o.id)).toEqual(['claude_code:opus', 'claude_code:sonnet', 'claude_code:haiku', 'codex', 'vibe', 'model']);
     expect(othersFor({ steps: [{ ...claude, model: 'haiku' }] }).map((o) => o.id)).not.toContain('claude_code:haiku');
-    expect(othersFor({ steps: [{ id: 'x', op: 'llm_call' }] }).map((o) => o.id)).toEqual(['model']);
+    expect(othersFor({ steps: [{ id: 'x', op: 'llm_call' }, { id: 'y', op: 'llm_call' }] }).map((o) => o.id)).toEqual(['model']);
+    expect(othersFor({ steps: [{ id: 'x', op: 'llm_call' }] }).map((o) => o.id)).toContain('claude_code:opus');
     expect(othersFor({ steps: [] })).toEqual([]);
     expect([nameOfOther('claude_code:haiku'), nameOfOther('codex'), nameOfOther('model', mistral)]).toEqual(['Claude Haiku', 'ChatGPT', 'mistral-large-latest']);
   });

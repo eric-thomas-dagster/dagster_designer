@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import type { Step } from './agentFlow';
-import { doneBy, DOERS } from './doneBy';
+import { DOERS, canChangeDoer, doerOf, doneBy, withTicked } from './doneBy';
 
 const step = {
   id: 'answer', op: 'claude_code', source: 'source', system_prompt: 'Build it.', when: { step: 'x' }, model: 'opus', use_project_settings: true, allowed_domains: ['pypi.org'],
@@ -40,5 +40,26 @@ describe('who does it', () => {
       expect(next.allowed_tools ?? []).toEqual([]);
       expect(next.working_directory).toBeUndefined();
     }
+  });
+});
+
+describe('any AI model without tools', () => {
+  const task = { id: 'answer', op: 'claude_code', source: 'source', system_prompt: 'Write the note.', allowed_tools: [] } as any;
+  it('asks the model straight away, and can go back to Claude', () => {
+    const { step: next } = doneBy(task, 'tool_use_loop');
+    expect(next).toMatchObject({ op: 'llm_call', system_prompt: 'Write the note.', source: 'source' });
+    expect(next).not.toHaveProperty('mcp_servers');
+    expect(next).not.toHaveProperty('max_iterations');
+    expect(doerOf(next)).toBe('tool_use_loop');
+    expect(doneBy(next, 'claude_code')).toMatchObject({ step: { op: 'claude_code', system_prompt: 'Write the note.', allowed_tools: [] }, left: [] });
+  });
+  it('looks things up once a tool is ticked, and not after the last one is taken away', () => {
+    const on = withTicked(doneBy(task, 'tool_use_loop').step, { mcp_servers: [{ server_resource_key: 'runs' }] });
+    expect(on).toMatchObject({ op: 'tool_use_loop', max_iterations: 60, mcp_servers: [{ server_resource_key: 'runs' }] });
+    expect(withTicked(on, { mcp_servers: [] }).op).toBe('llm_call');
+  });
+  it('only a step that is the whole agent can be handed over', () => {
+    const writes = { id: 'a', op: 'llm_call' } as any;
+    expect([canChangeDoer(writes), canChangeDoer(writes, true)]).toEqual([false, true]);
   });
 });
