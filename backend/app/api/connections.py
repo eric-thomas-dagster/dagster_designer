@@ -423,14 +423,15 @@ async def connection_form_for(project_id: str, component_id: str, step: str | No
     if component_id in agent_tools.FORMS:
         fields = [dict(f) for f in agent_tools.FORMS[component_id]["fields"]]
         if step:
-            values, has_key = agent_tools.values_of(component_id, (await _server(project, step)).attributes or {}, saved)
+            now = (await _server(project, step)).attributes or {}
+            values, has_key = agent_tools.values_of(component_id, now, saved)
         else:
             general = component_id in ("web_server", "program_server", "other_sign_in")
             values, has_key = {} if general else {"resource_key": _free(re.sub(r"_(server|sign_in)$", "", component_id), taken)}, False
         for f in fields:
             f["saved"] = f["secret"] and has_key
         about = agent_tools.FORMS[component_id]
-        extra = {"sign_in": {"done": bool(step)}} if "sign_in" in about else {}
+        extra = {"sign_in": {"done": bool(step), "tools": server_sign_in.tools_of(now.get("oauth_dir")) or now.get("allow") or [] if step else []}} if "sign_in" in about else {}
         if "scopes" in about:
             before = server_sign_in.google_client(values.pop("oauth_dir", None))
             ours = google_app.client(component_id)

@@ -15,8 +15,8 @@ export function SignIn({ projectId, form, url, before, forDagsterPlus, google, o
   /** The sign-in will be kept on Dagster+, not on this computer. */
   forDagsterPlus?: boolean;
   google?: GoogleClient;
-  /** The finished sign-in, or null while there is none. */
-  onChange: (id: string | null) => void;
+  /** The finished sign-in and what the service offers, or null while there is none. */
+  onChange: (id: string | null, tools?: string[]) => void;
 }) {
   const [id, setId] = useState<string | null>(null);
   const [status, setStatus] = useState<SignInStatus | null>(null);
@@ -33,7 +33,7 @@ export function SignIn({ projectId, form, url, before, forDagsterPlus, google, o
         const now = await connectionsApi.signInStatus(id);
         if (over) return;
         setStatus(now);
-        if (now.state === 'done') report.current(id);
+        if (now.state === 'done') report.current(id, now.tools);
         if (now.state === 'error') setProblem(now.error || 'The sign-in did not work.');
       } catch (e: any) {
         if (!over && e?.response) setProblem(words(e, 'The sign-in stopped.'));

@@ -10,6 +10,8 @@ import { notify } from './Notifications';
 import { SignIn } from './SignIn';
 import { componentVersionNote, useLibraryVersion } from '@/lib/libraryVersion';
 import { googleClientFrom } from '../lib/googleClient';
+import { toolsAfterSignIn } from '../lib/toolChoice';
+import { ToolChoice } from './ToolChoice';
 
 const words = (e: any, fallback: string) => e?.response?.data?.detail || e?.message || fallback;
 
@@ -141,6 +143,19 @@ export function ConnectionForm({ projectId, componentId, title, step, service, s
   // Another permission is only given by signing in again.
   const needsSignIn = !!data?.sign_in && !signedIn && !(data.sign_in.done && url === String(data.values.url ?? '') && answers.access === data.values.access);
   const rare = asked.filter((f) => f.more);
+  // What agents may use of a service you sign in to: everything it offers, unless some are left out.
+  const [offered, setOffered] = useState<string[] | null>(null);
+  const allTools = offered ?? (data?.values.tools ? data.sign_in?.tools ?? [] : []);
+  const chosenTools = (answers.tools as string[] | undefined) ?? allTools;
+  const signedInAs = (id: string | null, tools: string[] = []) => {
+    setSignedIn(id);
+    if (!id) return;
+    // Signing in again keeps what was left out before.
+    setTyped((t) => ({ ...t, tools: toolsAfterSignIn(tools, allTools, chosenTools) }));
+    setOffered(tools);
+  };
+
+  const noTools = !!allTools.length && !chosenTools.length;
 
   return (
     <div className="fixed inset-0 z-[60] flex items-center justify-center bg-black/50 p-4">
@@ -148,7 +163,7 @@ export function ConnectionForm({ projectId, componentId, title, step, service, s
         role="dialog"
         aria-modal="true"
         aria-label={title}
-        onSubmit={(e) => { e.preventDefault(); e.stopPropagation(); if (data && !saving && !unreleased && !needsSignIn) save(); }}
+        onSubmit={(e) => { e.preventDefault(); e.stopPropagation(); if (data && !saving && !unreleased && !needsSignIn && !noTools) save(); }}
         className="flex max-h-[85vh] w-full max-w-md flex-col rounded-lg bg-white shadow-xl"
       >
         <div className="flex items-center justify-between border-b border-gray-200 px-5 py-3">
@@ -195,7 +210,8 @@ export function ConnectionForm({ projectId, componentId, title, step, service, s
                 </div>
               )}
               {asked.filter((f) => !f.more && !(google && knownClient && (!step || builtIn) && ['client_id', 'client_secret'].includes(f.name))).map(show)}
-              {data.sign_in && <SignIn key={google ? `${google.client_id}|${google.client_secret}|${google.access}|${otherClient}` : url} google={google} projectId={projectId} form={componentId} url={'url' in answers || asked.some((f) => f.name === 'url') ? url : undefined} before={!needsSignIn && !signedIn} onChange={setSignedIn} />}
+              {data.sign_in && <SignIn key={google ? `${google.client_id}|${google.client_secret}|${google.access}|${otherClient}` : url} google={google} projectId={projectId} form={componentId} url={'url' in answers || asked.some((f) => f.name === 'url') ? url : undefined} before={!needsSignIn && !signedIn} onChange={signedInAs} />}
+              {data.sign_in && !needsSignIn && allTools.length > 1 && <ToolChoice all={allTools} chosen={chosenTools} onChange={(tools) => setTyped((t) => ({ ...t, tools }))} />}
               {rare.length > 0 && (
                 <div>
                   <button type="button" onClick={() => setMore((m) => !m)} aria-expanded={more} className="flex items-center gap-1 text-sm text-gray-600 hover:text-gray-900">
@@ -217,7 +233,7 @@ export function ConnectionForm({ projectId, componentId, title, step, service, s
         )}
         <div className={`flex items-center justify-end gap-2 px-5 py-3 ${saving && (checking || !(step || made)) ? '' : 'border-t border-gray-200'}`}>
           <button type="button" onClick={() => (made ? onSaved(made.connection) : onClose())} disabled={saving} className="rounded-md px-3 py-1.5 text-sm text-gray-700 hover:bg-gray-100 disabled:opacity-50">{made ? 'Keep it anyway' : 'Cancel'}</button>
-          <button type="submit" disabled={!data || saving || unreleased || needsSignIn} className="flex items-center gap-1.5 rounded-md bg-primary px-4 py-1.5 text-sm text-primary-foreground hover:opacity-90 disabled:opacity-50">
+          <button type="submit" disabled={!data || saving || unreleased || needsSignIn || noTools} className="flex items-center gap-1.5 rounded-md bg-primary px-4 py-1.5 text-sm text-primary-foreground hover:opacity-90 disabled:opacity-50">
             {saving && <Loader2 className="h-3.5 w-3.5 animate-spin" />}
             {saving ? (checking ? 'Checking…' : 'Saving…') : made ? 'Try again' : 'Save'}
           </button>

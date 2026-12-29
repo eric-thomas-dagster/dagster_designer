@@ -134,6 +134,16 @@ def test_a_server_with_a_login_needs_one_that_worked_for_its_address(monkeypatch
     with pytest.raises(LookupProblem, match="Sign in first"):
         agent_tools.signed_in_settings("other_sign_in", {"url": "https://other.example/mcp"}, "linear", "j1")
     made = agent_tools.signed_in_settings("other_sign_in", {"url": url}, "linear", "j1")
+    fewer = agent_tools.signed_in_settings("other_sign_in", {"url": url, "tools": ["find", "gone"]}, "linear", "j1")
+    assert fewer["allow"] == ["find"]
+    # Later: only what was allowed is known, unless the sign-in kept the whole list.
+    more = {"url": url, "tools": ["find", "make"]}
+    assert agent_tools.signed_in_settings("other_sign_in", more, "linear", None, fewer)["allow"] == ["find"]
+    monkeypatch.setattr(server_sign_in, "tools_of", lambda folder: ["find", "make"])
+    assert agent_tools.signed_in_settings("other_sign_in", more, "linear", None, fewer)["allow"] == ["find", "make"]
+    assert agent_tools.signed_in_settings("other_sign_in", {"url": url}, "linear", None, fewer)["allow"] == ["find"]
+    with pytest.raises(LookupProblem, match="at least one"):
+        agent_tools.signed_in_settings("other_sign_in", {"url": url, "tools": []}, "linear", "j1")
     assert made == {"resource_key": "linear", "url": url, "oauth_dir": "~/.dagster-designer/sign-ins/j1", "allow": ["find", "make"]}
     assert agent_tools.signed_in_settings("other_sign_in", {"url": url, "instructions": "Be brief"}, "linear", None, made) == made | {"instructions": "Be brief"}
     with pytest.raises(LookupProblem, match="Sign in first"):

@@ -232,7 +232,8 @@ def values_of(form: str, a: dict[str, Any], saved: dict[str, str]) -> tuple[dict
     """(what to show in the form, whether its key is saved)"""
     out = {"resource_key": a.get("resource_key"), "instructions": a.get("instructions")}
     if "sign_in" in FORMS[form]:
-        return {k: v for k, v in {**out, "url": a.get("url"), "oauth_dir": a.get("oauth_dir") if "scopes" in FORMS[form] else None}.items() if v}, False
+        return {k: v for k, v in {**out, "url": a.get("url"), "oauth_dir": a.get("oauth_dir") if "scopes" in FORMS[form] else None,
+                                  "tools": a.get("allow")}.items() if v}, False
     if form == "program_server":
         key = next(iter((a.get("env") or {}).items()), None)
         out.update(command=subprocess.list2cmdline(a.get("command") or []), key_name=key[0] if key else None)
@@ -245,7 +246,7 @@ def values_of(form: str, a: dict[str, Any], saved: dict[str, str]) -> tuple[dict
 
 
 def signed_in_settings(form: str, values: dict[str, Any], key: str, job_id: str | None, now: dict[str, Any] | None = None) -> dict[str, Any]:
-    """Settings for a server with a login: where the login is, and which tools may be used at all (every one it has now)."""
+    """Settings for a server with a login: where the login is, and which tools may be used at all (every one it has now, or the ones in `tools`)."""
     now, fixed = now or {}, FORMS[form]["sign_in"]
     url = fixed or str(values.get("url") or "").strip()
     if not re.match(r"https?://[^\s/]+", url):
@@ -261,8 +262,12 @@ def signed_in_settings(form: str, values: dict[str, Any], key: str, job_id: str 
         out["url"] = url
     if job:
         out["oauth_dir"] = server_sign_in.folder_of(job["id"])
-        if any_service:
-            out["allow"] = job["tools"]
+    wanted = values.get("tools")
+    if any_service and (job or wanted is not None):
+        there = job["tools"] if job else server_sign_in.tools_of(now.get("oauth_dir")) or now.get("allow") or []
+        out["allow"] = there if wanted is None else [t for t in there if t in wanted]
+        if there and not out["allow"]:
+            raise LookupProblem("Choose at least one tool.")
     return out
 
 
