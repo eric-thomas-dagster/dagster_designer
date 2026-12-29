@@ -4510,7 +4510,7 @@ export interface ToolServer {
   missing: string[];
   /** Whether a project published to Dagster+ can use its sign-in; null when it has no sign-in. */
   on_dagster_plus: 'kept' | 'possible' | 'next_update' | null;
-  sign_in: { form: string; url: string | null } | null;
+  sign_in: { form: string; url: string | null; /** Whether it was allowed to change things too; null when that isn't known. */ may_change?: boolean | null } | null;
   /** The step that renews its sign-in on Dagster+. */
   renewer: string | null;
 }

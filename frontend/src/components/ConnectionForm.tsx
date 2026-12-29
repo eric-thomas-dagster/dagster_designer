@@ -125,7 +125,8 @@ export function ConnectionForm({ projectId, componentId, title, step, service, s
   // Listed already, but no release of the library has it: saving could only fail.
   const unreleased = !step && componentVersionNote(version, componentId)?.kind === 'unreleased';
   const url = String(answers.url ?? '').trim();
-  const needsSignIn = !!data?.sign_in && !signedIn && !(data.sign_in.done && url === String(data.values.url ?? ''));
+  // Another permission is only given by signing in again.
+  const needsSignIn = !!data?.sign_in && !signedIn && !(data.sign_in.done && url === String(data.values.url ?? '') && answers.access === data.values.access);
   const rare = asked.filter((f) => f.more);
 
   return (

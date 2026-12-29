@@ -114,6 +114,9 @@ def _backfill_from_schema_json(properties: dict, json_attrs: dict) -> None:
         for rule_key in ("x-dagster-required-unless", "x-dagster-required-when", "x-dagster-visible-when", "x-dagster-resource-type", "x-dagster-resource-service", "x-dagster-label-by"):
             if rule_key not in field_schema and rule_key in json_field:
                 field_schema[rule_key] = json_field[rule_key]
+        # A list of connections says it on its items.
+        if isinstance(field_schema.get("items"), dict) and isinstance(json_field.get("items"), dict):
+            field_schema["items"] = {**{k: v for k, v in json_field["items"].items() if k.startswith("x-dagster-resource-")}, **field_schema["items"]}
         # schema.json's own per-field `required: true`, kept apart from the standard JSON-schema `required`
         # list (which would make the full form demand a conditionally-visible field such as an archive
         # folder). Only the ingestion wizard reads this one.

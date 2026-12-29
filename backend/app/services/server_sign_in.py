@@ -24,6 +24,11 @@ def folder_of(job: str) -> str:
     return f"{KEPT}/{job}"
 
 
+def asked_for(folder: str | None) -> list[str] | None:
+    """What a sign-in may do, as it was asked for. None when that isn't known."""
+    return _read(Path(folder).expanduser() / "asked.json").get("scopes") if folder else None
+
+
 GOOGLE_PORT = 47821  # Google only goes back to an address the person has written down there, port included
 
 

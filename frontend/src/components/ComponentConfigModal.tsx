@@ -11,10 +11,11 @@ import { TranslationEditor } from './TranslationEditor';
 import { EnhancedDataQualityChecksBuilder } from './EnhancedDataQualityChecksBuilder';
 import { useProjectStore } from '@/hooks/useProject';
 import { keyHelp, keyLabel, savedTwinShown } from '@/lib/savedKeys';
-import { CONNECTION_HELP, connectionLabel, connectionsIn, DATABASES, wantedService, wantedTypes } from '@/lib/connectionChoices';
+import { CONNECTION_HELP, connectionLabel, connectionsIn, DATABASES, severalOf, wantedService, wantedTypes } from '@/lib/connectionChoices';
 import { FieldHelp } from './FieldHelp';
 import { saveGuided } from '@/lib/addStep';
 import { optionLabel } from '@/lib/fieldHelp';
+import { AccountsField } from './AccountsField';
 import { ConnectionField, useConnectionCatalog } from './ConnectionField';
 import { LookupPicker } from './LookupPicker';
 import { lookupFor } from '@/lib/serviceLookups';
@@ -1826,6 +1827,9 @@ export function ComponentConfigModal({
         <ConnectionField value={value || ''} onChange={(key) => handleFieldChange(fieldName, key)} wanted={wantedTypes(fieldSchema)} service={wantedService(fieldSchema)} />
       );
     }
+
+    const several = severalOf(fieldSchema);
+    if (several) return <AccountsField {...several} value={Array.isArray(value) ? value : []} onChange={(v) => handleFieldChange(fieldName, v)} />;
 
     // With a connection chosen, its channels, databases or repositories can be picked by name.
     const lookup = isResourceComponentType ? null : lookupFor(fieldName, componentSchema?.schema?.properties, formData);

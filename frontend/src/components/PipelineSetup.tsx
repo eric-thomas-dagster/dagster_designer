@@ -162,7 +162,7 @@ function Question({ field, shape, value, onChange, projectId, columns, children 
   const { type, options, help } = shape;
   const label = field.required ? field.label : `${field.label}${/optional/i.test(help) || !['text', 'long_text', 'list'].includes(type) ? '' : ' (optional)'}`;
   const text = { value: value ?? '', onChange: (e: { target: { value: string } }) => onChange(e.target.value), placeholder: exampleOf(field), className: INPUT };
-  if (type === 'accounts') return <AccountsField field={field} value={value ?? []} onChange={onChange} help={help} />;
+  if (type === 'accounts') return <AccountsField label={field.label} signIn={field.sign_in} atLeast={field.at_least} changes={field.changes} value={value ?? []} onChange={onChange} help={help} />;
   if (type === 'connection' || type === 'key') {
     return (
       <div role="group" aria-label={field.label} className="text-xs font-medium text-gray-700">{field.label}
