@@ -42,6 +42,10 @@ def googles_reason(url, folder):
         status, answer = ask(url, key, "tools/list", {})
         if status < 400:
             return None
+        if status == 401:  # the key is a minute old, so it's the app Google turns away and not the key
+            return ("Google signed you in, but won't let this app use the account, because the app isn't marked as one for AI agents. "
+                    "Its owner can fix that at https://console.cloud.google.com/auth/clients: open the client, "
+                    "tick \"Use this client for an AI-powered agent\" and save. Then sign in again.")
         look = next(t["name"] for t in answer["result"]["tools"]
                     if (t.get("annotations") or {}).get("readOnlyHint") and not (t.get("inputSchema") or {}).get("required"))
         _, answer = ask(url, key, "tools/call", {"name": look, "arguments": {}})

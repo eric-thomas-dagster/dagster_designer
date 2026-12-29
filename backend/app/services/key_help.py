@@ -54,6 +54,6 @@ def google(name: str, server: str, port: int) -> dict[str, Any]:
         "Pick or make a project there and choose Enable.",
         "Open Google Auth Platform. The first time, choose Get started, give it any name and pick External.",
         "Under Audience, choose Publish app. Otherwise Google ends every sign-in after 7 days.",
-        f"Under Clients, choose Create client and pick Web application. Under Authorized redirect URIs, add http://localhost:{port}/callback",
+        f"Under Clients, choose Create client and pick Web application. Under Authorized redirect URIs, add http://localhost:{port}/callback. Tick Use this client for an AI-powered agent: without it, Google turns accounts away.",
         "Download the JSON file Google offers, and choose it below. You do this once: it works for all your accounts and Google’s other services.",
         "When you sign in, Google may say it hasn’t verified the app. That app is your own: choose Advanced, then Go to it."]}

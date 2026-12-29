@@ -67,6 +67,10 @@ def test_other_services_need_no_client(kept):
     assert api._google_client(agent_tools.FORMS["notion_sign_in"], api.SignInRequest(form="notion_sign_in"), None) is None
 
 
+def test_the_help_says_to_mark_the_client_as_an_agent():
+    assert any("AI-powered agent" in s for s in key_help.google("Gmail", "https://gmailmcp.googleapis.com/mcp/v1", 47821)["steps"])
+
+
 def test_the_help_names_the_address_google_goes_back_to():
     for form in ("gmail_sign_in", "google_calendar_sign_in", "google_drive_sign_in"):
         about = agent_tools.FORMS[form]
@@ -194,6 +198,9 @@ def test_an_api_that_is_off_is_named(tmp_path, monkeypatch):
     reason = script.googles_reason("https://x", str(tmp_path))
     assert "Calendar MCP API isn't turned on" in reason
     assert "https://console.cloud.google.com/apis/library/calendarmcp.googleapis.com?project=123" in reason
+    said["status"] = 401
+    assert "Use this client for an AI-powered agent" in script.googles_reason("https://x", str(tmp_path))
+    said["status"] = 403
     said["text"] = "Something else"
     assert script.googles_reason("https://x", str(tmp_path)) == "Something else"
     said["status"] = 200
