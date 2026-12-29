@@ -71,9 +71,13 @@ export const TEMPLATES = templatesWith(AGENT_TEMPLATES);
 /** The kinds there are, the ones the library added last. */
 export const categoriesOf = (all: Template[]): string[] => [...new Set([...TEMPLATE_CATEGORIES, ...all.map((t) => t.category).sort((a, b) => Number(a === OTHER) - Number(b === OTHER))])];
 
-/** Every word has to be somewhere in it. */
+const FILLER = new Set('a an and at can do every for from how i in into is it me my of on or our please so that the to want when with you your'.split(' '));
+
+/** Every word that says something has to be somewhere in it. */
 export function findTemplates(query: string, category: string | null, all = TEMPLATES): Template[] {
-  const words = query.toLowerCase().split(/\s+/).filter(Boolean);
+  const typed = query.toLowerCase().split(/[\s,.?!]+/).filter(Boolean);
+  const telling = typed.filter((w) => !FILLER.has(w));
+  const words = telling.length ? telling : typed;
   return all.filter((t) => {
     const text = [t.title, t.description, t.category, t.needs, t.words, ...(t.steps ?? [])].join(' ').toLowerCase();
     return (!category || t.category === category) && words.every((w) => text.includes(w));
