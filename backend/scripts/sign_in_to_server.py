@@ -2,6 +2,7 @@
 
 Runs in the project's own Python. The request comes in as JSON ({url, folder, port}, and for Google
 {client_id, client_secret, scopes, built_in}). It prints LINK with the page to open,
+SIGNED when the person is through,
 then DONE with {tools} or {error}. Keys are written to the folder and never printed.
 """
 import asyncio
@@ -14,7 +15,7 @@ import urllib.error
 import urllib.request
 import webbrowser
 
-LINK, DONE = "@@LINK ", "@@DONE "
+LINK, SIGNED, DONE = "@@LINK ", "@@SIGNED ", "@@DONE "
 
 
 def say(prefix, value):
@@ -75,6 +76,7 @@ def main():
             return opened(url, *a, **k)
         login.webbrowser.open = open_page
         about = login.sign_in(request["url"], request["folder"], redirect_port=request["port"], **google)
+        say(SIGNED, True)
         if google:
             with open(os.path.join(request["folder"], "asked.json"), "w", encoding="utf-8") as f:
                 json.dump({"scopes": google["scopes"], **({"built_in": True} if request.get("built_in") else {})}, f)

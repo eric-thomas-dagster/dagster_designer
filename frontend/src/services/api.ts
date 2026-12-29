@@ -366,7 +366,8 @@ export const projectsApi = {
     try {
       const response = await api.post<MaterializeResponse>(
         `/projects/${projectId}/materialize`,
-        { asset_keys: assetKeys, config, tags, partition }
+        { asset_keys: assetKeys, config, tags, partition },
+        { timeout: 0 }, // a run takes as long as it takes: an agent can need most of an hour
       );
       return response.data;
     } finally {
@@ -4533,18 +4534,18 @@ export interface AgentTry {
   id: string;
   state: 'preparing' | 'running' | 'done' | 'failed' | 'stopped';
   error: string | null;
-  steps: Record<string, { state: 'running' | 'done' | 'skipped' | 'failed'; text?: string; cut?: boolean; tools?: string[]; cost?: number | null; seconds?: number; note?: string | null; picked?: string | null; error?: string | null }>;
+  steps: Record<string, { state: 'running' | 'done' | 'skipped' | 'failed'; text?: string; cut?: boolean; tools?: string[]; cost?: number | null; seconds?: number; note?: string | null; picked?: string | null; error?: string | null; /** It can be told what to change, and carries on from what it found. */ can_reply?: boolean }>;
 }
 /** An agent in a Dagster+ deployment. Not `complete`: steps that save nothing are missing. */
 export interface DeployedAgent { name: string; code_location: string; assets: string[]; steps: Record<string, any>[]; source?: Record<string, any>; complete: boolean; /** The connections it uses besides the tools on its steps. */ uses?: string[] }
 
 /** What an agent's steps did the last time it ran. `at`: seconds. `input`: what was typed in for it. */
-export interface AgentLastRun { at: number; run_id: string; steps: AgentTry['steps']; input?: string | null }
+export interface AgentLastRun { at: number; run_id: string; steps: AgentTry['steps']; input?: string | null; /** The day it ran for. */ partition?: string | null }
 
 export interface GitHubPublish { repository: string; commit: string; code_location: string; deployment: string; organization: string; region?: string; keys: SentKeys }
 
 /** A scheduled task from Claude that can become an agent. `schedule`: cron, on the clock of `time_zone`. */
-export interface ClaudeTask { id: string; name: string; prompt: string; description: string; schedule: string | null; time_zone: string | null; connectors: string[]; from: 'claude_code' | 'this_computer'; /** What starts it from outside, when it runs in Claude's cloud. */ cloud_id?: string | null; /** It has a token for that already; Claude showed it once. */ has_token?: boolean; /** The side of Claude's desktop app it runs in. */ app?: 'Code' | 'Cowork' | null; /** The folder it works in. */ folder?: string | null; /** The further account it was read from. */ account?: string | null }
+export interface ClaudeTask { id: string; name: string; prompt: string; description: string; schedule: string | null; time_zone: string | null; connectors: string[]; from: 'claude_code' | 'this_computer'; /** What starts it from outside, when it runs in Claude's cloud. */ cloud_id?: string | null; /** It has a token for that already; Claude showed it once. */ has_token?: boolean; /** The side of Claude's desktop app it runs in. */ app?: 'Code' | 'Cowork' | null; /** The folder it works in. */ folder?: string | null; /** The GitHub repository it works in, owner/name. */ repository?: string | null; /** The further account it was read from. */ account?: string | null }
 /** Another Claude account on this computer than the one it is signed in to. `folder` is how a step names it. */
 export interface ClaudeAccount { id: string; name: string; folder: string; email: string | null; signed_in: boolean | null }
 /** Something connected to the person's Claude account. `id` starts its tools' names; `late`: signed in, but it didn't answer in time. */
@@ -4574,8 +4575,10 @@ export const agentsApi = {
   history: async (projectId: string, agents: Record<string, string[]>): Promise<{ agents: Record<string, AgentHistory>; ready: boolean }> => (await api.post(`/agents/${projectId}/history`, { agents }, { timeout: 90_000 })).data,
   lastRun: async (projectId: string, agent: string, assets: string[], inputTag?: string): Promise<{ last: AgentLastRun | null; ready: boolean }> =>
     (await api.get(`/agents/${projectId}/last-run?${new URLSearchParams([['agent', agent], ...(inputTag ? [['input_tag', inputTag]] : []), ...assets.map((a) => ['asset', a])])}`)).data,
+  /** What a run needs to change the last answer of a step. It starts nothing. */
+  change: async (projectId: string, component: string, step: string, words: string): Promise<{ config: Record<string, any> }> => (await api.post(`/agents/${projectId}/change`, { component, step, words })).data,
   /** `again`: only that step, with what the others answered in the try `after`. */
-  tryStart: async (projectId: string, attributes: Record<string, any>, text: string, again?: { only: string; after: string }): Promise<string> => (await api.post(`/agents/${projectId}/try`, { attributes, text, ...again })).data.id,
+  tryStart: async (projectId: string, attributes: Record<string, any>, text: string, again?: { only: string; after: string; /** What to say to it: it carries on from what it did. */ reply?: string }): Promise<string> => (await api.post(`/agents/${projectId}/try`, { attributes, text, ...again })).data.id,
   tryStatus: async (id: string): Promise<AgentTry> => (await api.get(`/agents/try/${id}`)).data,
   tryStop: async (id: string): Promise<void> => { await api.delete(`/agents/try/${id}`); },
   componentForm: async (componentId: string): Promise<{ fields?: ComponentSetting[]; problem?: string }> => (await api.get(`/agents/component-form/${componentId}`)).data,
@@ -4598,7 +4601,7 @@ export const agentToolsApi = {
 
 /** What a sign-in to Google needs: a client made there. Left out, the one of an earlier sign-in is used. */
 export interface GoogleClient { client_id?: string; client_secret?: string; access?: string; /** Not Designer's own app at Google. */ own_client?: boolean; /** The server that is signed in again. */ step?: string }
-export interface SignInStatus { state: 'preparing' | 'waiting' | 'done' | 'error'; link: string | null; error: string | null; tools: string[] }
+export interface SignInStatus { state: 'preparing' | 'waiting' | 'done' | 'error'; link: string | null; /** The person is through; what the service offers is still being asked. */ signed?: boolean; error: string | null; tools: string[] }
 /** A step from the library that can use a connection, and the setting it goes in. */
 export interface StepForConnection { id: string; name: string; summary: string; category: string; field: string }
 

@@ -25,7 +25,7 @@ def test_what_it_works_on():
 
 
 def test_steps_are_followed_until_it_ends_or_is_stopped():
-    job = {"state": "running", "steps": {}, "error": None, "process": None}
+    job = {"state": "running", "steps": {}, "error": None, "process": None, "talks": {}}
     agent_try.take(job, {"step": "sort", "state": "running"})
     agent_try.take(job, {"step": "sort", "state": "done", "text": "refund"})
     assert job["steps"] == {"sort": {"state": "done", "text": "refund"}}
@@ -119,3 +119,64 @@ def test_one_step_again_with_the_answers_of_the_others(monkeypatch, tmp_path):
     with pytest.raises(ValueError, match="aren't there any more"):  # the first one made way
         agent_try.start("one", tmp_path, tmp_path, request, "write", first)
     agent_try._tries.pop(second)
+
+
+def test_a_step_is_answered_instead_of_started_over(monkeypatch, tmp_path):
+    sent = []
+    monkeypatch.setattr(agent_try.threading, "Thread", lambda target, args, daemon: C(start=lambda: sent.append(args[3])))
+    monkeypatch.setenv("CLAUDE_CONFIG_DIR", str(tmp_path / "claude"))
+    request = {"attributes": {"steps": [{"id": "find"}, {"id": "write", "op": "claude_code"}]}}
+    made = tmp_path / "made"
+    session = "e35d27dc-258f-44d5-a3a2-5ab240e8f71b"
+    talk = {"session": session, "folder": str(made), "made": str(made), "account": None}
+    conversation = tmp_path / "claude" / "projects" / "made" / f"{session}.jsonl"
+    conversation.parent.mkdir(parents=True)
+    conversation.write_text("{}", encoding="utf-8")
+    made.mkdir()
+
+    first = agent_try.start("talk", tmp_path, tmp_path, request)
+    job = agent_try._tries[first]
+    job["state"] = "running"
+    agent_try.take(job, {"step": "find", "state": "done", "text": "found", "kept": {"text": "found"}})
+    agent_try.take(job, {"step": "write", "state": "running", "talk": talk})
+    assert "can_reply" not in job["steps"]["write"]
+    agent_try.take(job, {"step": "write", "state": "done", "text": "long", "kept": {"text": "long"}, "talk": talk})
+    assert agent_try.status(first)["steps"]["write"] == {"state": "done", "text": "long", "can_reply": True}
+
+    second = agent_try.start("talk", tmp_path, tmp_path, request, "write", first, "shorter")
+    assert sent[-1]["reply"] == "shorter" and sent[-1]["talk"] == talk and sent[-1]["kept"] == {"find": {"text": "found"}}
+    job = agent_try._tries[second]
+    job["state"] = "running"
+    agent_try.take(job, {"step": "write", "state": "running"})
+    agent_try.stop(second)  # what it said before still stands, and it can be asked again
+    assert agent_try.status(second)["steps"]["write"]["text"] == "long"
+    third = agent_try.start("talk", tmp_path, tmp_path, request, "write", second, "politely")
+    assert conversation.exists() and made.exists()
+
+    fourth = agent_try.start("talk", tmp_path, tmp_path, request)  # starting over: nothing of it stays behind
+    assert not conversation.exists() and not made.exists() and third not in agent_try._tries
+    agent_try._tries[fourth]["kept"] = {"find": {}}
+    with pytest.raises(ValueError, match="Try it once more"):
+        agent_try.start("talk", tmp_path, tmp_path, request, "write", fourth, "shorter")
+    agent_try._tries.pop(fourth)
+
+
+def test_a_program_gets_the_time_its_step_allows():
+    assert agent_try.longest({"steps": [{"op": "generate"}]}) == agent_try.LONGEST
+    assert agent_try.longest({"steps": [{"op": "claude_code", "timeout_seconds": 2400}]}) == 2460
+    assert agent_try.longest({"steps": [{"op": "claude_code"}, {"op": "codex"}]}) == 3720
+
+
+def test_what_a_run_needs_to_change_an_earlier_answer():
+    from app.services.agent_steps import change_config
+    agent = {"asset_name_prefix": "brief", "steps": [{"id": "find", "op": "tool_use_loop"}, {"id": "rows", "op": "extract"}, {"id": "write", "op": "claude_code"},
+                                                     {"id": "title", "op": "llm_call"}]}
+    said = {"find": "found", "rows": "[1]", "write": "old", "title": "t"}
+    # rows and fields aren't in the text, so that step runs again; what comes after always does
+    assert change_config(agent, "write", "shorter", said) == {"ops": {"brief_pipeline": {"config": {"change": {
+        "step": "write", "words": "shorter", "answers": {"find": "found", "write": "old"}}}}}}
+    for step, words in (("rows", "Only a step"), ("gone", "isn't in this agent")):
+        with pytest.raises(ValueError, match=words):
+            change_config(agent, step, "x", said)
+    with pytest.raises(ValueError, match="isn't there any more"):
+        change_config(agent, "write", "x", {})

@@ -81,7 +81,7 @@ def receive(tasks: list[dict[str, Any]], account: str | None = None) -> list[dic
         new.append({"id": _id(f"{account}/{name}" if account else name), "account": account, "name": name[:120], "prompt": prompt, "description": str(t.get("description") or "")[:300],
                     "schedule": cron, "time_zone": zone, "connectors": [str(c)[:80] for c in t.get("connectors") or []][:50], "from": "claude_code",
                     # What starts it from outside, when it lives in Claude's cloud, and whether it has a token for that already.
-                    "cloud_id": t.get("cloud_id"), "has_token": bool(t.get("has_token"))})
+                    "cloud_id": t.get("cloud_id"), "has_token": bool(t.get("has_token")), "repository": t.get("repository")})
     ids = {t["id"] for t in new}
     _keep([t for t in _waiting() if t["id"] not in ids] + new)
     return new
@@ -191,6 +191,17 @@ def _connected_in(line: bytes) -> list[dict[str, Any]] | None:
     return sorted(found, key=lambda c: c["name"].lower())
 
 
+def _repository_in(task: Any) -> str | None:
+    """The first GitHub repository a task works in, as owner/name, wherever its settings keep it."""
+    if isinstance(task, dict):
+        found = task.get("git_repository")
+        address = re.fullmatch(r"(?:https://)?github\.com/([\w.-]+/[\w.-]+?)(?:\.git)?/?", str(found.get("url") or "")) if isinstance(found, dict) else None
+        if address:
+            return address[1]
+    inside = task.values() if isinstance(task, dict) else task if isinstance(task, list) else ()
+    return next((r for r in map(_repository_in, inside) if r), None)
+
+
 def _listed_in(line: bytes) -> list[dict[str, Any]] | None:
     """The tasks in this line of Claude Code's output, if it is the tool's answer."""
     try:
@@ -210,7 +221,7 @@ def _listed_in(line: bytes) -> list[dict[str, Any]] | None:
             cron = " ".join(str(row.get("cron_expression") or "").split())
             tasks.append({"name": row.get("name") or "Claude task", "prompt": prompt, "schedule": cron if len(cron.split()) == 5 else None,
                           "description": "" if row.get("enabled", True) else "Switched off in Claude",
-                          "cloud_id": cloud if re.fullmatch(r"trig_\w+", cloud) else None, "has_token": bool(row.get("api_token_hint")),
+                          "cloud_id": cloud if re.fullmatch(r"trig_\w+", cloud) else None, "has_token": bool(row.get("api_token_hint")), "repository": _repository_in(row),
                           "connectors": [c.get("name") for c in row.get("mcp_connections") or [] if c.get("name")]})
     return tasks
 

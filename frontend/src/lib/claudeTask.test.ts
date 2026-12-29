@@ -34,8 +34,9 @@ describe('a Claude task as an agent', () => {
     const [step] = agentFrom({ ...task, daily: true, when: whenOf('0 7 * * *'), way: 'claude', connectors }).settings.steps;
     expect(step).toMatchObject({ op: 'claude_code', system_prompt: task.prompt });
     expect(step.allowed_tools).toEqual(['WebSearch', 'WebFetch', 'mcp__claude_ai_Google_Calendar__list_events', 'mcp__claude_ai_Gmail__search_threads', 'mcp__claude_ai_Gmail__create_draft']);
-    expect(givenTo('Tidy these files', [], 'C:/work')).toMatchObject({ working_directory: 'C:/work', allowed_tools: ['Read', 'Glob', 'Grep', 'Write', 'Edit'] });
-    expect(givenTo('Commit it to GitHub', [])).toEqual({ allowed_tools: ['Read', 'Glob', 'Grep', 'Write', 'Edit', 'Bash(git *)'] });
+    expect(givenTo('Tidy these files', [], 'C:/work')).toMatchObject({ working_directory: 'C:/work', use_project_settings: true, allowed_tools: ['Read', 'Glob', 'Grep', 'Write', 'Edit'] });
+    expect(givenTo('Commit it to GitHub', [], null, 'acme/briefs')).toMatchObject({ repository: 'acme/briefs', github_resource_key: '', use_project_settings: true });
+    expect(givenTo('Commit it to GitHub', [])).toEqual({ allowed_tools: ['Read', 'Glob', 'Grep', 'Write', 'Edit', 'Bash(git *)'], use_project_settings: true });
   });
   it('says what it uses, and what can’t be added yet', () => {
     expect(needsOf(task.prompt).map((n) => [n.id, n.ready])).toEqual([['web', true], ['calendar', false], ['gmail', false]]);

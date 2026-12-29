@@ -7,7 +7,7 @@ import { mcpApi } from '@/services/api';
 import { Field, INPUT_CLASS } from './AgentFields';
 import { AgentLookups } from './AgentLookups';
 import { TimesField } from './AgentStepFields';
-import { PathBrowseButton } from './PathField';
+import { WorkPlace } from './WorkPlace';
 import { SavedKeyField } from './SavedKeyField';
 
 type Settings = Record<string, any>;
@@ -56,17 +56,12 @@ export function ProgramStepFields({ step, set }: { step: Step; set: (change: Set
       </fieldset>
       <Field label="Files">
         <select value={files} onChange={(e) => set(withFiles(step, e.target.value as Files))} className={INPUT_CLASS}>
-          <option value="none">It gets no folder</option>
-          <option value="read">It may read a folder</option>
-          <option value="change">It may read and change a folder</option>
+          <option value="none">It gets no files</option>
+          <option value="read">It may read files</option>
+          <option value="change">It may read and change files</option>
         </select>
       </Field>
-      {files !== 'none' && (
-        <div className="flex gap-1.5">
-          <input aria-label="Folder it works in" value={step.working_directory ?? ''} onChange={(e) => set({ working_directory: e.target.value })} placeholder="Folder it works in" className={INPUT_CLASS} />
-          <PathBrowseButton name="working_directory" kind="directory" value={step.working_directory} onPicked={(working_directory) => set({ working_directory })} />
-        </div>
-      )}
+      {files !== 'none' && <WorkPlace step={step} set={set} changes={files === 'change'} />}
       {step.op === 'codex' && <p className={NOTE}>{files === 'change' ? 'Codex can’t change files on Windows unless you set that up in Codex itself. On a Mac or Linux it works as it is.' : 'Codex can run commands that read files anywhere on this computer. It changes nothing.'}</p>}
       <AgentLookups attributes={toolsOf(step)} onChange={(c) => set(withTools(step, c))} />
       <TimesField label="Stop it after this many minutes" value={Math.round((step.timeout_seconds ?? 1800) / 60)} max={240} onChange={(m) => set({ timeout_seconds: m * 60 })} />

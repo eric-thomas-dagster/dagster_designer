@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useState, type ReactNode } from 'react';
 import { useQuery } from '@tanstack/react-query';
 import { INPUT, stepsOf } from '@/lib/agentFlow';
 import { isSaved } from '@/lib/agentCanvas';
@@ -32,9 +32,11 @@ export function useLastRun(projectId: string | undefined, attributes: Settings, 
   return data?.last ?? null;
 }
 
-/** An agent's picture. A click on a step shows what it read and what it answered, underneath. */
-export function AgentLook({ attributes, last }: { attributes: Settings; last: AgentLastRun | null }) {
-  const [picked, setPicked] = useState<string | null>(null);
+/** An agent's picture. A click on a step shows what it read and what it answered, underneath. `openLast`: its last answer is there to begin with. `under`: shown below the picked step. */
+export function AgentLook({ attributes, last, openLast, under }: { attributes: Settings; last: AgentLastRun | null; openLast?: boolean; under?: (step: string, last: AgentLastRun) => ReactNode }) {
+  const [chosen, setPicked] = useState<string | null>();
+  const said = openLast ? stepsOf(attributes).filter((s) => last?.steps[s.id]?.text).pop()?.id : undefined;
+  const picked = chosen === undefined ? said ?? null : chosen;
   const there = picked === INPUT || stepsOf(attributes).some((s) => s.id === picked);
   return (
     <>
@@ -45,6 +47,7 @@ export function AgentLook({ attributes, last }: { attributes: Settings; last: Ag
             missing={(id) => (!last ? 'It hasn’t run yet. Run it to see what this step says.' : isSaved(attributes, id) || !attributes.outputs ? 'This step didn’t run in the last run.' : 'This step’s answer isn’t saved when it runs. Open it with Edit to save it, or to try the agent and see every step.')} />
         </div>
       )}
+      {under && last && picked && there && picked !== INPUT && under(picked, last)}
     </>
   );
 }

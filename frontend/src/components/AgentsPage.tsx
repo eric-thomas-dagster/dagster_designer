@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from 'react';
+import { useEffect, useMemo, useState, type ComponentProps } from 'react';
 import { useQueryClient } from '@tanstack/react-query';
 import { BarChart3, Bot, CalendarClock, ListOrdered, Loader2, Pencil, Play, Sparkles, Workflow } from 'lucide-react';
 import { useProjectStore } from '@/hooks/useProject';
@@ -22,11 +22,12 @@ import { AgentPipelineBuilder } from './AgentPipelineBuilder';
 import { ClaudeTaskDialog } from './ClaudeTaskDialog';
 import { AgentLook, useLastRun } from './AgentLook';
 import { AgentDetailPage } from './AgentDetailPage';
+import { ChangeAnswer } from './ChangeAnswer';
 import { AgentLine, AgentsSummary, PeriodPicker, useAgentHistory } from './AgentStats';
 
 const NOTHING = {};
 const nameOf = (agent: ComponentInstance) => readable(String(agent.attributes?.asset_name_prefix || agent.label || agent.id));
-function Look({ projectId, attributes }: { projectId: string; attributes: Record<string, any> }) { return <AgentLook attributes={attributes} last={useLastRun(projectId, attributes)} />; }
+function Look({ projectId, attributes, openLast, under }: { projectId: string; attributes: Record<string, any>; openLast?: boolean; under?: ComponentProps<typeof AgentLook>['under'] }) { return <AgentLook openLast={openLast} under={under} attributes={attributes} last={useLastRun(projectId, attributes)} />; }
 const CARD = 'rounded-lg border border-gray-200 bg-white p-4 text-left hover:border-violet-300 hover:shadow-sm';
 
 /** The agents in this project, each with a picture of its steps, and the ready-made ones to start from. */
@@ -88,7 +89,8 @@ export function AgentsPage({ onEdit, onShowOnMap }: { onEdit: (component: Compon
     <AgentDetailPage name={nameOf(one)} about={`Agent with ${stepsOf(one.attributes ?? {}).length} step${stepsOf(one.attributes ?? {}).length === 1 ? '' : 's'}`} steps={stepsOf(one.attributes ?? {})} history={history?.[`${one.id}::${nameOf(one)}`]} reading={reading}
       problem={noHistory ? friendlyError((noHistory as Error).message).summary : undefined} days={days} onDays={setDays} onBack={() => setOpen(null)} actions={buttons(one, nameOf(one))}
       onSpendLess={{ label: 'Open it with this change', run: ({ change }) => onEdit({ ...one, attributes: withChange(one.attributes ?? {}, change!) }) }}>
-      <Look projectId={currentProject.id} attributes={one.attributes ?? NOTHING} />
+      <Look openLast projectId={currentProject.id} attributes={one.attributes ?? NOTHING}
+        under={(step, last) => <ChangeAnswer key={step} projectId={currentProject.id} component={one.id} attributes={one.attributes ?? NOTHING} step={step} last={last} onKeep={(attributes) => onEdit({ ...one, attributes })} />} />
     </AgentDetailPage>
   );
   return (

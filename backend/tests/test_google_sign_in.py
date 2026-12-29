@@ -151,8 +151,14 @@ def test_designers_own_app_needs_nothing_from_the_person(kept, tmp_path):
     assert google_app.client("google_calendar_sign_in")["verified"] is True
 
 
+def test_an_app_of_the_persons_own_does_for_every_google_service(kept, tmp_path):
+    ours(tmp_path)
+    assert all(google_app.client(f"{s}_sign_in") for s in ("gmail", "google_drive", "google_calendar")) and google_app.client("notion_sign_in") is None
+
+
 def test_designers_own_app_is_never_used_for_mail(kept, tmp_path):
     ours(tmp_path)
+    (tmp_path / "google-client.json").rename(tmp_path / "none.json")  # the one that ships
     built_in(kept, tmp_path, "cal")  # an earlier calendar sign-in must not lend its client to Gmail
     assert google_app.client("gmail_sign_in") is None and server_sign_in.google_client() == {}
     with pytest.raises(HTTPException):

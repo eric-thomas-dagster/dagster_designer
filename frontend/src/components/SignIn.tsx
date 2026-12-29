@@ -72,7 +72,7 @@ export function SignIn({ projectId, form, url, before, forDagsterPlus, google, o
       </div>
       {busy && (
         <p role="status" className="text-xs text-gray-600">
-          {status?.link
+          {status?.signed ? 'You’re signed in. Asking it what it can do. This can take a minute…' : status?.link
             ? <>Finish signing in in your browser, then come back here. With several accounts or workspaces, check there that it’s the right one. <a href={status.link} target="_blank" rel="noreferrer" className="text-primary underline">Open the page again</a></>
             : 'Getting ready. The first time can take a minute.'}
         </p>

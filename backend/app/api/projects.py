@@ -3363,6 +3363,10 @@ def _extract_failing_components(error_lines: list[str]) -> list[str]:
     return found
 
 
+# Seconds Designer waits for a run. An agent that does research can take most of an hour, a big dbt project longer.
+RUN_LIMIT = 6 * 3600
+
+
 class MaterializeRequest(BaseModel):
     """Request to materialize assets."""
     asset_keys: list[str] | None = None  # If None, materialize all assets
@@ -3574,7 +3578,7 @@ async def materialize_assets(project_id: str, request: MaterializeRequest):
             env=env,
             capture_output=True,
             text=True, encoding="utf-8", errors="replace",
-            timeout=300,  # 5 minute timeout
+            timeout=RUN_LIMIT,
             **isolated_console_kwargs(),
         )
 
@@ -3705,7 +3709,7 @@ async def materialize_assets(project_id: str, request: MaterializeRequest):
                 os.unlink(config_file_path)
             except:
                 pass
-        raise HTTPException(status_code=408, detail="Materialization timed out after 5 minutes")
+        raise HTTPException(status_code=408, detail=f"It ran for more than {RUN_LIMIT // 3600} hours, so Designer stopped waiting. See the Runs page for how it went.")
     except Exception as e:
         # Clean up config file on error
         if config_file_path:

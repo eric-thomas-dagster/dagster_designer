@@ -19,6 +19,7 @@ from app.services.dagster_plus_client import (
     DagsterPlusError,
 )
 from ..services.dagster_plus_token import project_token as project_dagster_plus_token
+from .projects import RUN_LIMIT
 
 router = APIRouter(prefix="/pipelines", tags=["pipelines"])
 
@@ -1075,7 +1076,7 @@ async def _run_job_launch_in_background(project_id: str, project_path: Path, job
                     env=env,
                     capture_output=True,
                     text=True, encoding="utf-8", errors="replace",
-                    timeout=300,  # 5 minute timeout
+                    timeout=RUN_LIMIT,
                     **isolated_console_kwargs(),
                 )
 
@@ -1133,7 +1134,7 @@ async def _run_job_launch_in_background(project_id: str, project_path: Path, job
                 print(f"[launch_job] Warning: Failed to delete temp config file: {e}")
 
     except subprocess.TimeoutExpired:
-        print(f"[launch_job] project={project_id} job={job_name} timed out after 5 minutes", flush=True)
+        print(f"[launch_job] project={project_id} job={job_name} was still running after {RUN_LIMIT // 3600} hours", flush=True)
         if config_file_path:
             try:
                 import os

@@ -66,7 +66,7 @@ def start(python: Path, project_folder: Path, url: str, prepare: Callable[[], st
     for other in [j for j in _jobs.values() if j["state"] in ("preparing", "waiting")]:  # one page at a time: the earlier one was given up on
         _stop(other, "Another sign-in was started.")
     job = uuid.uuid4().hex
-    _jobs[job] = {"id": job, "url": url, "state": "preparing", "link": None, "error": None, "tools": [], "process": None, "google": google, "began": time.monotonic()}
+    _jobs[job] = {"id": job, "url": url, "state": "preparing", "link": None, "signed": False, "error": None, "tools": [], "process": None, "google": google, "began": time.monotonic()}
     threading.Thread(target=_run, args=(_jobs[job], python, project_folder, prepare), daemon=True).start()
     return job
 
@@ -93,6 +93,8 @@ def _sign_in(job: dict[str, Any], python: Path, project_folder: Path) -> None:
     for line in job["process"].stdout:
         if line.startswith("@@LINK "):
             job["link"] = json.loads(line[7:])
+        elif line.startswith("@@SIGNED "):
+            job.update(signed=True, began=time.monotonic())
         elif line.startswith("@@DONE ") and job["state"] == "waiting":
             answer = json.loads(line[7:])
             job.update(error=answer.get("error"), tools=answer.get("tools") or [], state="error" if answer.get("error") else "done")
@@ -112,8 +114,8 @@ def status(job_id: str) -> dict[str, Any] | None:
     if job is None:
         return None
     if job["state"] == "waiting" and time.monotonic() - job["began"] > _LONGEST:
-        _stop(job, "Nobody signed in for five minutes.")
-    return {k: job[k] for k in ("state", "link", "error", "tools")}
+        _stop(job, "The service didn't say what it offers. Try again." if job["signed"] else "Nobody signed in for five minutes.")
+    return {k: job[k] for k in ("state", "link", "signed", "error", "tools")}
 
 
 def cancel(job_id: str) -> None:

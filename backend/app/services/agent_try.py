@@ -1,7 +1,10 @@
 """Trying an agent out before it's added: one run with the settings on screen, followed step by step (scripts/try_agent.py does the run)."""
+import atexit
 import json
 import os
+import shutil
 import subprocess
+import tempfile
 import threading
 import time
 import uuid
@@ -16,6 +19,9 @@ from .warehouse_recipe_service import read_env_file
 
 SCRIPT = Path(__file__).resolve().parents[2] / "scripts" / "try_agent.py"
 LONGEST = 900.0
+# How long a step waits for a program such as Claude Code, unless it says so itself.
+PROGRAM = 1800.0
+PROGRAMS = ("claude_code", "claude_cloud_task", "codex", "opencode", "vibe")
 ROWS = 5
 _tries: dict[str, dict[str, Any]] = {}
 
@@ -42,9 +48,50 @@ def source_for(settings: dict[str, Any], text: str, rows: Any) -> dict[str, Any]
     raise ValueError("Type something for it to work on.")
 
 
-def start(project_id: str, python: Path, folder: Path, request: dict[str, Any], only: str | None = None, after: str | None = None) -> str:
-    """One at a time for each project: a new one takes the place of the last. `only`: that step alone, with the answers of the try `after`."""
-    steps, kept = {}, {}
+def longest(attributes: dict[str, Any]) -> float:
+    """Seconds a try may take: a program that does research can need far more than a few questions to a model."""
+    steps = [s for s in attributes.get("steps") or [] if isinstance(s, dict)]
+    return max(LONGEST, sum(float(s.get("timeout_seconds") or PROGRAM) + 60 for s in steps if s.get("op") in PROGRAMS))
+
+
+def _forget(talk: dict[str, Any]) -> None:
+    """Takes away what Claude Code kept of a conversation. Only files named after it, and the folder that was made for it."""
+    if talk.get("session"):
+        config = Path(talk.get("account") or os.environ.get("CLAUDE_CONFIG_DIR") or "~/.claude").expanduser()
+        for found in config.glob(f"projects/*/{uuid.UUID(talk['session'])}*"):
+            shutil.rmtree(found, ignore_errors=True) if found.is_dir() else found.unlink(missing_ok=True)
+            if talk.get("made"):
+                for empty in (found.parent / "memory", found.parent):
+                    try:
+                        empty.rmdir()
+                    except OSError:
+                        pass  # not there, or something else is in it
+
+
+def _tidy(gone: list[dict[str, Any]]) -> None:
+    """After these tries: the conversations and folders that no other try still needs."""
+    needed = [t for job in _tries.values() for t in job["talks"].values()]
+    for talk in [t for job in gone for t in job["talks"].values()]:
+        if not any(t["session"] == talk["session"] for t in needed):
+            _forget(talk)
+    for made in {m for job in gone for m in [job.get("made"), *(t.get("made") for t in job["talks"].values())] if m}:
+        if not any(t.get("made") == made for t in needed):
+            shutil.rmtree(made, ignore_errors=True)
+
+
+def _forget_all() -> None:
+    gone = list(_tries.values())
+    _tries.clear()
+    _tidy(gone)
+
+
+atexit.register(_forget_all)
+
+
+def start(project_id: str, python: Path, folder: Path, request: dict[str, Any], only: str | None = None, after: str | None = None, reply: str | None = None) -> str:
+    """One at a time for each project: a new one takes the place of the last. `only`: that step alone, with the answers of the try `after`.
+    `reply`: what to say to that step, which carries on from what it did instead of starting over."""
+    steps, kept, talks, said = {}, {}, {}, None
     if only:
         last = _tries.get(after or "")
         if last is None or last["project"] != project_id:
@@ -55,12 +102,22 @@ def start(project_id: str, python: Path, folder: Path, request: dict[str, Any], 
             raise ValueError("The steps before this one have no answers yet. Try the whole agent once.")
         kept = {k: v for k, v in last["kept"].items() if k in ids and k != only}
         steps = {k: v for k, v in last["steps"].items() if k in kept}
+        talks = {k: v for k, v in last["talks"].items() if k in ids}
         request = {**request, "only": only, "kept": kept}
+        if reply:
+            if only not in talks:
+                raise ValueError("What it did isn't kept any more, so it can't carry on from there. Try it once more first.")
+            request = {**request, "reply": reply, "talk": talks[only]}
+            said = last["steps"].get(only)
+    gone: list[dict[str, Any]] = []
     for other in [t for t in _tries.values() if t["project"] == project_id]:
         stop(other["id"])
-        _tries.pop(other["id"], None)
-    job = {"id": uuid.uuid4().hex, "project": project_id, "state": "preparing", "steps": steps, "kept": dict(kept), "error": None, "process": None, "began": time.time()}
+        gone.append(_tries.pop(other["id"], other))
+    job = {"id": uuid.uuid4().hex, "project": project_id, "state": "preparing", "steps": steps, "kept": dict(kept), "error": None, "process": None, "began": time.time(),
+           # What each program step can carry on from, and what the one that is being answered said before.
+           "talks": talks, "replying": only if said else None, "said": said, "longest": longest(request["attributes"])}
     _tries[job["id"]] = job
+    _tidy(gone)
     threading.Thread(target=_run, args=(job, python, folder, request), daemon=True).start()
     return job["id"]
 
@@ -82,12 +139,15 @@ def _run(job: dict[str, Any], python: Path, folder: Path, request: dict[str, Any
             _kill(process)
             return
         job["state"] = "running"
-        clock = threading.Timer(LONGEST, lambda: _end(job, f"It took more than {int(LONGEST // 60)} minutes, so it was stopped."))
+        clock = threading.Timer(job["longest"], lambda: _end(job, f"It took more than {int(job['longest'] // 60)} minutes, so it was stopped."))
         clock.daemon = True
         clock.start()
         said: list[str] = []
         listener = threading.Thread(target=lambda: said.extend(process.stderr), daemon=True)
         listener.start()
+        if any(isinstance(s, dict) and s.get("op") == "claude_code" and not s.get("working_directory") and not s.get("repository") for s in request["attributes"].get("steps") or []) and not request.get("reply"):
+            job["made"] = tempfile.mkdtemp(prefix="designer_try_")  # Claude Code finds a conversation back by the folder it was in
+            request = {**request, "talk_folder": job["made"]}
         process.stdin.write(json.dumps(request, default=str))
         process.stdin.close()
         for line in process.stdout:
@@ -111,7 +171,12 @@ def take(job: dict[str, Any], event: dict[str, Any]) -> None:
     else:
         if "kept" in event:  # everything the step came to, for trying another one again: too much for the screen
             job["kept"][event["step"]] = event["kept"]
-        job["steps"][event["step"]] = {k: v for k, v in event.items() if k not in ("step", "kept")}
+        if event.get("talk"):
+            old = job["talks"].get(event["step"])
+            job["talks"][event["step"]] = event["talk"]
+            if old and old["session"] != event["talk"]["session"]:
+                _tidy([{"talks": {event["step"]: old}}])
+        job["steps"][event["step"]] = {**{k: v for k, v in event.items() if k not in ("step", "kept", "talk")}, **({"can_reply": True} if event["step"] in job["talks"] and event.get("state") == "done" else {})}
 
 
 def _kill(process: Any) -> None:
@@ -127,6 +192,8 @@ def _kill(process: Any) -> None:
 def _end(job: dict[str, Any], why: str | None) -> None:
     if job["state"] in ("preparing", "running"):
         job.update(state="failed" if why else "stopped", error=why)
+        if job.get("said"):  # it was only being answered: what it said before still stands
+            job["steps"][job["replying"]] = job["said"]
         _kill(job["process"])
 
 

@@ -179,10 +179,31 @@ async def read_last_run(ask: Any, assets: list[str], input_tag: str) -> dict[str
             tags = ((await ask(_RUN_TAGS, {"id": run}) or {}).get("runOrError") or {}).get("tags") or []
         except Exception:  # noqa: BLE001 -- the answers are worth showing without it
             break
+        last["partition"] = last.get("partition") or next((t["value"] for t in tags if t["key"] == "dagster/partition"), None)
         last["input"] = next((t["value"] for t in tags if t["key"] == input_tag), None)
         if last["input"]:
             break
     return last
+
+
+# Steps whose answer is all there is to them. Another one may hold rows or fields too, so it runs again.
+_FOLLOWS = {"llm_call", "synthesize", "tool_use_loop", "claude_code", "opencode", "codex", "vibe"}  # by instructions of its own
+_WRITES = _FOLLOWS | {"critique_loop", "debate"}
+
+
+def change_config(attributes: dict[str, Any], step: str, words: str, answers: dict[str, str]) -> dict[str, Any]:
+    """Run config to have an earlier answer changed. `answers`: what every step said in that run."""
+    steps = attributes.get("steps") or []
+    ids = [s.get("id") for s in steps]
+    mine = next((s for s in steps if s.get("id") == step), None)
+    if mine is None:
+        raise ValueError("That step isn't in this agent any more.")
+    if mine.get("op") not in _FOLLOWS:
+        raise ValueError("Only a step that writes its answer can change it.")
+    if not answers.get(step):
+        raise ValueError("Its last answer isn't there any more. Run it once first.")
+    keep = {s["id"]: answers[s["id"]] for s in steps[:ids.index(step) + 1] if s.get("op") in _WRITES and answers.get(s["id"])}
+    return {"ops": {f"{attributes.get('asset_name_prefix')}_pipeline": {"config": {"change": {"step": step, "words": words, "answers": keep}}}}}
 
 
 _RUN_TAGS = "query DesignerRunTags($id: ID!) { runOrError(runId: $id) { ... on Run { tags { key value } } } }"

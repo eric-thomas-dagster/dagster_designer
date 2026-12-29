@@ -1,4 +1,6 @@
 /** Steps done by OpenAI's Codex or Mistral's Vibe on this computer: what they may use. */
+import { inRepository, NOWHERE } from './workPlace';
+
 type Settings = Record<string, any>;
 
 /** The first version of the library that has these steps, and TypeSafe in the ones that check and choose. */
@@ -22,11 +24,11 @@ export const withSearch = (s: Settings, on: boolean): Settings =>
 
 export type Files = 'none' | 'read' | 'change';
 export function filesOf(s: Settings): Files {
-  if (s.op === 'codex') return s.file_access === 'change' ? 'change' : s.working_directory !== undefined ? 'read' : 'none';
+  if (s.op === 'codex') return s.file_access === 'change' ? 'change' : s.working_directory !== undefined || inRepository(s) ? 'read' : 'none';
   return CHANGE.some((t) => rulesOf(s).includes(t)) ? 'change' : rulesOf(s).includes('read_file') ? 'read' : 'none';
 }
 export function withFiles(s: Settings, may: Files): Settings {
-  const folder = { working_directory: may === 'none' ? undefined : s.working_directory ?? '' };
+  const folder: Settings = may === 'none' ? NOWHERE : inRepository(s) ? {} : { working_directory: s.working_directory ?? '' };
   if (s.op === 'codex') return { ...folder, file_access: may === 'change' ? 'change' : undefined };
   return { ...folder, allowed_tools: [...rulesOf(s).filter((r) => ![...READ, ...CHANGE].includes(r)), ...(may === 'none' ? [] : may === 'read' ? READ : [...READ, ...CHANGE])] };
 }

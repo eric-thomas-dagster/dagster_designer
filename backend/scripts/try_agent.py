@@ -10,6 +10,7 @@ import os
 import re
 import sys
 import time
+import uuid
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
@@ -18,8 +19,9 @@ from read_knowledge_base import fill_env, library_class  # noqa: E402
 PREFIX = "@@TRY "
 KEEP = ("asset_name_prefix", "steps", "personas", "agents", "policy", "context_notes", "llm_resource_key", "run_input_tag")
 _SECRET = re.compile(r"(KEY|TOKEN|SECRET|PASSW|CREDENTIAL|DSN|WEBHOOK)", re.I)
-LONGEST = 6000
+LONGEST = 40_000
 MOST_KEPT = 2_000_000
+AGAIN = "Carry on from your last answer. Use what you already found, and look things up again only when this needs it. Then give the whole answer again, not only what changed."
 
 
 def tell(**what):
@@ -58,6 +60,39 @@ def tools_of(result):
     return [str(c["tool_name"]) for c in calls if isinstance(c, dict) and c.get("tool_name") and not str(c.get("phase")).startswith("finalize")]
 
 
+def keep_talking(module, request, steps):
+    """Has Claude Code keep its conversation, so a step can be answered instead of started over. What each step's one is, by its id."""
+    talks = {}
+    command = module.get("_claude_code_command")
+    if command is None or "--no-session-persistence" not in inspect.getsource(command):
+        return talks
+    folders = {s["id"]: s for s in steps if s.get("op") == "claude_code" and not s.get("repository")}
+
+    def kept(step, *args, **more):
+        cmd, name = command(step, *args, **more), step.get("id")
+        if name not in folders:
+            return cmd
+        cmd = [c for c in cmd if c != "--no-session-persistence"]
+        if request.get("reply") and name == request["only"]:
+            return cmd + ["--resume", request["talk"]["session"]]
+        made = request.get("talk_folder")
+        folder = folders[name]["working_directory"]
+        talks[name] = {"session": str(uuid.uuid4()), "folder": folder, "made": made if folder == made else None, "account": step.get("claude_account_folder")}
+        tell(step=name, state="running", talk=talks[name])  # now, so that a stopped try is tidied up too
+        return cmd + ["--session-id", talks[name]["session"]]
+
+    module["_claude_code_command"] = kept
+    if request.get("reply"):
+        talks[request["only"]] = request["talk"]
+    return talks
+
+
+def answered(step, talk):
+    """The same step, told only what the person says: it knows the rest."""
+    gone = ("prompt_template", "inputs", "when")
+    return {**{k: v for k, v in step.items() if k not in gone}, "source": "source", "system_prompt": AGAIN, "working_directory": talk["folder"]}
+
+
 def module_of(cls):
     """The names the component's own code uses."""
     module = sys.modules.get(cls.__module__)
@@ -92,13 +127,20 @@ def main():
         cls = library_class("AgenticPipelineComponent")
         attributes = {k: v for k, v in fill_env(request["attributes"]).items() if k in KEEP and k in cls.model_fields and v not in (None, "")}
         steps = [{**s, "mode": "wait", "wait_seconds": 0} if s.get("op") == "approve" else s for s in attributes["steps"]]
+        if request.get("talk_folder"):
+            steps = [{**s, "working_directory": request["talk_folder"]} if s.get("op") == "claude_code" and not s.get("working_directory") and not s.get("repository") else s for s in steps]
+        if request.get("reply"):
+            steps = [answered(s, request["talk"]) if s["id"] == request["only"] else s for s in steps]
         ids = [s["id"] for s in steps]
-        attributes.update(steps=steps, outputs={"assets": ids}, source=request["source"])
+        attributes.update(steps=steps, outputs={"assets": ids}, source={"kind": "literal", "text": request["reply"]} if request.get("reply") else request["source"])
         defs = cls(**attributes).build_defs(None)
         assets = [a for a in defs.assets or [] if isinstance(a, dg.AssetsDefinition)]
 
         module = module_of(cls)
         run_step, source_text, depth = module["_run_step"], module["_get_source_text"], []
+        talks = keep_talking(module, request, steps)
+        if "_GitHubCopy" in module:
+            module["_GitHubCopy"].save = lambda self, text: {}  # trying never changes the repository
 
         def watched(step, state, context):
             if depth or step.get("id") not in ids:
@@ -123,11 +165,13 @@ def main():
             finally:
                 depth.pop()
             result = state.get(name) or {}
+            if step.get("repository"):
+                note = "It worked on a copy. Nothing was saved to GitHub: only a real run does that."
             text = without_secrets(str(result.get("text") or ""))
             spend = result.get("agentic_spend") or {}
             tell(step=name, state="skipped" if result.get("skipped") else "done", seconds=round(time.time() - began, 1), note=note,
                  text=text[:LONGEST], cut=len(text) > LONGEST, tools=tools_of(result), cost=spend.get("cost_usd"),
-                 picked=next((str(result[k]) for k in ("outcome", "selected_specialist", "label") if result.get(k)), None), **to_keep(result))
+                 picked=next((str(result[k]) for k in ("outcome", "selected_specialist", "label") if result.get(k)), None), talk=talks.get(name), **to_keep(result))
 
         module["_run_step"] = watched
         needed = set().union(*(a.required_resource_keys for a in assets))
