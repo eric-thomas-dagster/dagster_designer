@@ -6,7 +6,7 @@ from typing import Any
 from fastapi import APIRouter, HTTPException
 from pydantic import BaseModel
 
-from ..services import agent_tools, cloud_sign_in, component_dependencies, connection_form, connections, key_help, library_versions, server_sign_in
+from ..services import agent_tools, cloud_sign_in, component_dependencies, connection_form, connections, google_app, key_help, library_versions, server_sign_in
 from ..services.mcp_tools import env_names
 from ..services.project_service import project_service
 from ..services.warehouse_recipe_service import read_env_file
@@ -182,6 +182,7 @@ class SignInRequest(BaseModel):
     client_id: str | None = None
     client_secret: str | None = None
     access: str | None = None
+    own_client: bool = False  # not Designer's own app, though there is one
     step: str | None = None  # the server this signs in again
 
 
@@ -194,11 +195,16 @@ def _google_client(form: dict[str, Any], request: SignInRequest, step: Any) -> d
         raise HTTPException(status_code=400, detail="That doesn't look like a client ID from Google. It ends in .apps.googleusercontent.com.")
     if client_id and not secret and client_id != before.get("client_id"):
         raise HTTPException(status_code=400, detail="Paste the client secret too.")
+    ours = google_app.client(request.form)
+    # Signing in again keeps the client it had: Google ties what was allowed to it.
+    built_in = ours and not client_id and not request.own_client and (before.get("built_in") if step else True)
+    if built_in:
+        before = {**before, **ours}
     if not client_id and not before.get("client_id"):
         raise HTTPException(status_code=400, detail="Paste the client ID and the client secret first.")
     client = {"client_id": client_id or before["client_id"], "client_secret": secret or before.get("client_secret")}
     asked = form["scopes"].get(request.access or "") or (before.get("scopes") if step else None)
-    return {**client, "scopes": asked or form["scopes"][agent_tools.LOOK]}
+    return {**client, "scopes": asked or form["scopes"][agent_tools.LOOK], **({"built_in": True} if built_in else {})}
 
 
 @router.post("/{project_id}/sign-in")
@@ -427,7 +433,10 @@ async def connection_form_for(project_id: str, component_id: str, step: str | No
         extra = {"sign_in": {"done": bool(step)}} if "sign_in" in about else {}
         if "scopes" in about:
             before = server_sign_in.google_client(values.pop("oauth_dir", None))
-            extra["sign_in"]["client"] = before.get("client_id")
+            ours = google_app.client(component_id)
+            if ours and (before.get("built_in") if step else True):
+                extra["sign_in"]["built_in"] = {"verified": ours["verified"]}
+            extra["sign_in"]["client"] = None if before.get("built_in") else before.get("client_id")
             extra["key_help"] = key_help.google(about["name"], about["sign_in"], server_sign_in.GOOGLE_PORT)
             values["access"] = agent_tools.CHANGE if step and before.get("scopes") == about["scopes"][agent_tools.CHANGE] else agent_tools.LOOK
         return {**extra, "fields": fields, "values": {**{f["name"]: f["default"] for f in fields if f["default"]}, **values}}

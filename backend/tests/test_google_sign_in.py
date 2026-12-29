@@ -7,7 +7,7 @@ import pytest
 from fastapi import HTTPException
 
 from app.api import connections as api
-from app.services import agent_tools, key_help, server_sign_in
+from app.services import agent_tools, google_app, key_help, server_sign_in
 
 ID = "made-up.apps.googleusercontent.com"
 FORM = agent_tools.FORMS["gmail_sign_in"]
@@ -16,6 +16,9 @@ FORM = agent_tools.FORMS["gmail_sign_in"]
 @pytest.fixture
 def kept(tmp_path, monkeypatch):
     monkeypatch.setattr(server_sign_in, "KEPT", str(tmp_path / "sign-ins"))
+    monkeypatch.delenv("DESIGNER_GOOGLE_CLIENT", raising=False)
+    monkeypatch.setattr(google_app, "OWN", str(tmp_path / "google-client.json"))
+    monkeypatch.setattr(google_app, "SHIPPED", tmp_path / "none.json")
 
     def keep(job, client_id=ID, scopes=None, endpoint="https://oauth2.googleapis.com/token"):
         folder = tmp_path / "sign-ins" / job
@@ -115,3 +118,56 @@ def test_a_sign_in_that_may_only_look_is_known(kept):
         assert agent_tools._may_change(form, kept(form + "_change", scopes=scopes[agent_tools.CHANGE]).attributes) is True
     assert agent_tools._may_change("gmail_sign_in", kept("older").attributes) is None
     assert agent_tools._may_change("notion_sign_in", kept("wiki", scopes=["x"]).attributes) is None
+
+
+CALENDAR = agent_tools.FORMS["google_calendar_sign_in"]
+
+
+def calendar(step=None, **typed):
+    return api._google_client(CALENDAR, api.SignInRequest(form="google_calendar_sign_in", **typed), step)
+
+
+def ours(tmp_path, client_id="designer.apps.googleusercontent.com", **more):
+    (tmp_path / "google-client.json").write_text(json.dumps({"installed": {"client_id": client_id, "client_secret": "d"}, **more}), encoding="utf-8")
+
+
+def built_in(kept, tmp_path, job):
+    step = kept(job, client_id="designer.apps.googleusercontent.com")
+    (tmp_path / "sign-ins" / job / "asked.json").write_text(json.dumps({"scopes": CALENDAR["scopes"][agent_tools.LOOK], "built_in": True}), encoding="utf-8")
+    return step
+
+
+def test_designers_own_app_needs_nothing_from_the_person(kept, tmp_path):
+    with pytest.raises(HTTPException):
+        calendar()
+    ours(tmp_path)
+    assert calendar() == {"client_id": "designer.apps.googleusercontent.com", "client_secret": "d", "scopes": CALENDAR["scopes"][agent_tools.LOOK], "built_in": True}
+    assert google_app.client("google_calendar_sign_in")["verified"] is False
+    ours(tmp_path, verified=True)
+    assert google_app.client("google_calendar_sign_in")["verified"] is True
+
+
+def test_designers_own_app_is_never_used_for_mail(kept, tmp_path):
+    ours(tmp_path)
+    built_in(kept, tmp_path, "cal")  # an earlier calendar sign-in must not lend its client to Gmail
+    assert google_app.client("gmail_sign_in") is None and server_sign_in.google_client() == {}
+    with pytest.raises(HTTPException):
+        ask()
+
+
+def test_a_client_of_ones_own_still_works(kept, tmp_path):
+    ours(tmp_path)
+    assert calendar(client_id=ID, client_secret="x") == {"client_id": ID, "client_secret": "x", "scopes": CALENDAR["scopes"][agent_tools.LOOK]}
+    with pytest.raises(HTTPException):
+        calendar(own_client=True)
+    step = kept("mail", scopes=CALENDAR["scopes"][agent_tools.LOOK])
+    assert calendar(own_client=True)["client_id"] == ID
+    assert "built_in" not in calendar(step) and calendar(step)["client_id"] == ID  # signing in again keeps its client
+
+
+def test_signing_in_again_takes_todays_app(kept, tmp_path):
+    step = built_in(kept, tmp_path, "cal")
+    ours(tmp_path, client_id="newer.apps.googleusercontent.com")
+    assert calendar(step)["client_id"] == "newer.apps.googleusercontent.com"
+    (tmp_path / "google-client.json").write_text("not json", encoding="utf-8")
+    assert calendar(step)["client_id"] == "designer.apps.googleusercontent.com"

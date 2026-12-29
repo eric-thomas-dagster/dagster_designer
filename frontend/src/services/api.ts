@@ -4597,7 +4597,7 @@ export const agentToolsApi = {
 };
 
 /** What a sign-in to Google needs: a client made there. Left out, the one of an earlier sign-in is used. */
-export interface GoogleClient { client_id?: string; client_secret?: string; access?: string; /** The server that is signed in again. */ step?: string }
+export interface GoogleClient { client_id?: string; client_secret?: string; access?: string; /** Not Designer's own app at Google. */ own_client?: boolean; /** The server that is signed in again. */ step?: string }
 export interface SignInStatus { state: 'preparing' | 'waiting' | 'done' | 'error'; link: string | null; error: string | null; tools: string[] }
 /** A step from the library that can use a connection, and the setting it goes in. */
 export interface StepForConnection { id: string; name: string; summary: string; category: string; field: string }
@@ -4666,7 +4666,7 @@ export const connectionsApi = {
   keys: async (projectId: string): Promise<{ keys: { name: string; filled_in: boolean }[] }> => (await api.get(`/connections/${projectId}/keys`)).data,
   keepKey: async (projectId: string, body: { component_type: string; field: string; value: string }): Promise<{ name: string }> =>
     (await api.post(`/connections/${projectId}/keys`, body)).data,
-  form: async (projectId: string, componentId: string, step?: string, service?: string): Promise<{ fields: ConnectionField[]; values: Record<string, unknown>; sign_in?: { done: boolean; /** The Google client used before. */ client?: string | null }; key_help?: KeyHelp | null }> =>
+  form: async (projectId: string, componentId: string, step?: string, service?: string): Promise<{ fields: ConnectionField[]; values: Record<string, unknown>; sign_in?: { done: boolean; /** The Google client used before. */ client?: string | null; /** Designer's own app at Google does for this one. */ built_in?: { verified: boolean } }; key_help?: KeyHelp | null }> =>
     (await api.get(`/connections/${projectId}/form/${componentId}`, { params: { step, service } })).data,
   save: async (projectId: string, body: { component_id: string; step?: string; values: Record<string, unknown>; sign_in?: string }): Promise<{ step: string; connection: string; can_test?: boolean }> =>
     (await api.post(`/connections/${projectId}/save`, body, { timeout: 600_000 })).data,
