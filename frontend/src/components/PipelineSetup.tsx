@@ -4,7 +4,7 @@ import { useProjectStore } from '@/hooks/useProject';
 import { toId } from '@/lib/agentFlow';
 import { freeName, takenNames } from '@/lib/documentSources';
 import {
-  askedAbout, buildSchedule, buildWatch, firstAnswers, isPerFile, isShown, resultOf, shapeOf, usesAi, watchedPlace, whatIsMissing,
+  askedAbout, buildSchedule, buildWatch, firstAnswers, isPerFile, isShown, resultOf, shapeOf, usesAi, watchedPlace, wayOf, waysOf, whatIsMissing,
   type PipelineTemplate, type TemplateField,
 } from '@/lib/pipelineTemplates';
 import { openRecipeEditor } from '@/lib/recipeEditor';
@@ -82,10 +82,10 @@ export function PipelineSetup({ template, onBack, onShowOnMap }: { template: Pip
   return (
     <TemplateFrame title={template.title} description={template.description} steps={template.shows} items={items} show={resultOf(steps, id)} missing={missing} startsItself={watching} next={next} onBack={onBack} onShowOnMap={onShowOnMap} runLabel="Run it now" doneTitle="Here is the result">
       {template.form.map((part) => {
-        const fields = part.fields.filter((f) => isShown(f.when, answers));
+        const fields = part.fields.filter((f) => isShown(f.when, answers) && (f.type !== 'one_way' || waysOf(f, answers).length > 0));
         return fields.length > 0 && (
           <Part key={part.title} title={part.title}>
-            {fields.map((f) => (
+            {fields.map((f) => f.type === 'one_way' ? <Way key={f.id} field={f} answers={answers} onChange={(v) => set(f.id, v)} /> : (
               <Question key={f.id} field={f} shape={shapeOf(f, template, schemas)} value={answers[f.id]} onChange={(v) => set(f.id, v)} projectId={project.id} columns={aboutAColumn(f.label) ? columns : undefined}>
                 {f.id === table?.id && unread && isWorkbook(file) && <p role="alert" className="mt-1 text-xs text-amber-800">{(unread as any)?.response?.data?.detail ?? 'This file couldn’t be opened.'}</p>}
                 {f.id === table?.id && tabs.length > 1 && <Tabs tabs={tabs} picked={picked} several={template.tabs === 'each'} onPick={(names) => setChosen({ file, tabs: names })} />}
@@ -117,6 +117,19 @@ export function PipelineSetup({ template, onBack, onShowOnMap }: { template: Pip
         <input aria-label="Name" value={name} onChange={(e) => setName(e.target.value)} className={INPUT} />
       </Part>
     </TemplateFrame>
+  );
+}
+
+/** Which way copies go between accounts. */
+function Way({ field, answers, onChange }: { field: TemplateField; answers: Record<string, any>; onChange: (v: string[]) => void }) {
+  const ways = waysOf(field, answers);
+  const to = wayOf(field, answers)[0];
+  return (
+    <Field label={field.label} help={field.help}>
+      <select value={ways.findIndex((w) => w.value[0] === to)} onChange={(e) => onChange(ways[Number(e.target.value)].value)} className={INPUT}>
+        {ways.map((w, i) => <option key={w.label} value={i}>{w.label}</option>)}
+      </select>
+    </Field>
   );
 }
 
