@@ -4,7 +4,7 @@ import { flowProblem } from './agentFlow';
 import { AGENT_TEMPLATES, readAgentTemplates, startFrom } from './agentStarters';
 import { mediaIn } from './mediaFiles';
 
-const openai = { connection: '', provider: 'openai', model: 'gpt-4o-mini', apiKeyEnvVar: 'OPENAI_API_KEY' };
+const openai = { connection: '', provider: 'openai', model: 'gpt-5.4-mini', apiKeyEnvVar: 'OPENAI_API_KEY' };
 const shorts: ShortsForm = { from: 'file', path: 'C:\\v\\talk.mp4', type: 'mp4', lookingFor: ' funny bits ', count: 3, length: 1, shape: '9:16', fit: 'whole', captions: true, title: true, outputDir: 'shorts', model: openai, listener: 'openai', speechKey: 'OPENAI_API_KEY' };
 const narrated: NarratedForm = { from: 'text', text: 'We shipped it.', step: '', style: '', scenes: 4, shape: '9:16', voice: 'nova', outputDir: 'out/', model: openai, footageKey: 'GEMINI_API_KEY', speechKey: 'OPENAI_API_KEY' };
 
@@ -22,7 +22,7 @@ describe('templates', () => {
     expect(items.map((i) => i.component_id)).toEqual(['file_lister', 'litellm_audio_transcription', 'video_moment_picker', 'video_clip_maker']);
     items.slice(1).forEach((item, i) => expect(item.attributes.upstream_asset_key).toBe(items[i].attributes.asset_name));
     expect(items[0].attributes.path).toBe('C:\\v\\talk.mp4');
-    expect(items[2].attributes).toMatchObject({ looking_for: 'funny bits', moments_per_video: 3, shortest_seconds: 15, longest_seconds: 60, model: 'gpt-4o-mini', api_key_env_var: 'OPENAI_API_KEY' });
+    expect(items[2].attributes).toMatchObject({ looking_for: 'funny bits', moments_per_video: 3, shortest_seconds: 15, longest_seconds: 60, model: 'gpt-5.4-mini', api_key_env_var: 'OPENAI_API_KEY' });
     expect(items[3].attributes).toMatchObject({ fit: 'whole', captions: true, title_seconds: 3 });
   });
   it('shorts need no OpenAI: this computer or another service can listen', () => {

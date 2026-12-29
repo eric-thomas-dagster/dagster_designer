@@ -73,7 +73,7 @@ export function deriveKnowledgeBases(components: KnowledgeBaseSource[]): {
 export const collectionFor = (assetName: string) => `${assetName.trim().replace(/_kb$/, '')}_kb`;
 
 export const ANSWER_PROVIDERS: Record<string, { label: string; model: string; apiKeyEnvVar: string }> = {
-  openai: { label: 'OpenAI', model: 'gpt-4o-mini', apiKeyEnvVar: 'OPENAI_API_KEY' },
+  openai: { label: 'OpenAI', model: 'gpt-5.4-mini', apiKeyEnvVar: 'OPENAI_API_KEY' },
   anthropic: { label: 'Anthropic', model: 'claude-haiku-4-5-20251001', apiKeyEnvVar: 'ANTHROPIC_API_KEY' },
   gemini: { label: 'Google Gemini', model: 'gemini/gemini-2.5-flash', apiKeyEnvVar: 'GEMINI_API_KEY' },
   mistral: { label: 'Mistral', model: 'mistral/mistral-small-latest', apiKeyEnvVar: 'MISTRAL_API_KEY' },

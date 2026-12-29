@@ -810,7 +810,7 @@ export function ContextEngineeringConfigStep({
                               type="text"
                               value={classifyModel}
                               onChange={(e) => setClassifyModel(e.target.value)}
-                              placeholder="gpt-4o-mini"
+                              placeholder="gpt-5.4-mini"
                               className="w-full px-2.5 py-1.5 text-sm border border-gray-300 rounded-md focus:outline-none focus:ring-2 focus:ring-blue-500 font-mono"
                             />
                           </div>

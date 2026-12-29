@@ -95,7 +95,7 @@ export function DocumentExtractorConfigStep({
   );
   const [outputFields, setOutputFields] = useState<string[]>(seedAttrs.output_fields || PRESET_FIELDS[initialDocType] || []);
   const [newField, setNewField] = useState('');
-  const [model, setModel] = useState(seedAttrs.model || 'gpt-4o');
+  const [model, setModel] = useState(seedAttrs.model || 'gpt-5.4-mini');
   const [apiKeyEnvVar, setApiKeyEnvVar] = useState(seedAttrs.api_key_env_var || 'OPENAI_API_KEY');
   // For a local / self-hosted model (e.g. OLLAMA_API_BASE with model 'ollama/llava'); empty = the provider's default endpoint.
   const [apiBaseEnvVar, setApiBaseEnvVar] = useState<string>(seedAttrs.api_base_env_var || '');
@@ -368,7 +368,7 @@ export function DocumentExtractorConfigStep({
                   onChange={(e) => setModel(e.target.value)}
                   className="w-full px-2.5 py-1.5 text-sm border border-gray-300 rounded-md focus:outline-none focus:ring-2 focus:ring-blue-500 font-mono"
                 />
-                <p className="text-[10px] text-gray-400 mt-0.5">litellm format, e.g. gpt-4o, claude-3-5-sonnet-20241022</p>
+                <p className="text-[10px] text-gray-400 mt-0.5">litellm format, e.g. gpt-5.4-mini, claude-sonnet-5-5</p>
               </div>
               <div>
                 <label className="block text-xs font-medium text-gray-700 mb-1">API key env var</label>

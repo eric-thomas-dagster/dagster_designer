@@ -44,7 +44,7 @@ export function VideoSceneConfigStep({
   );
   const [sceneThreshold, setSceneThreshold] = useState<number>(seedAttrs.scene_threshold ?? 0.4);
   const [maxScenes, setMaxScenes] = useState<number>(seedAttrs.max_scenes_per_video ?? 10);
-  const [model, setModel] = useState<string>(seedAttrs.model || 'gpt-4o');
+  const [model, setModel] = useState<string>(seedAttrs.model || 'gpt-5.4-mini');
   const [apiKeyEnvVar, setApiKeyEnvVar] = useState<string>(seedAttrs.api_key_env_var || 'OPENAI_API_KEY');
   const [summaryPrompt, setSummaryPrompt] = useState<string>(
     seedAttrs.summary_prompt || "Describe what's happening in this video frame in one or two sentences. Be specific about action, setting, and any visible text.",
@@ -187,7 +187,7 @@ export function VideoSceneConfigStep({
                   onChange={(e) => setModel(e.target.value)}
                   className="w-full px-2.5 py-1.5 text-sm border border-gray-300 rounded-md focus:outline-none focus:ring-2 focus:ring-blue-500 font-mono"
                 />
-                <p className="text-[10px] text-gray-400 mt-0.5">Vision-capable — gpt-4o, claude-3-5-sonnet, gemini-1.5-pro.</p>
+                <p className="text-[10px] text-gray-400 mt-0.5">Vision-capable — gpt-5.4-mini, claude-sonnet-5-5, gemini-2.5-flash.</p>
               </div>
               <div>
                 <label className="block text-xs font-medium text-gray-700 mb-1">API key env var</label>

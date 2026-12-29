@@ -2,7 +2,7 @@ import { describe, it, expect } from 'vitest';
 import { buildKnowledgeGraphConfig, passagesIn } from './knowledgeGraph';
 
 const form = {
-  assetName: 'tickets_graph', upstreamAssetKey: 'tickets', idColumn: 'id', textColumn: 'body', provider: 'openai', model: 'gpt-4o-mini',
+  assetName: 'tickets_graph', upstreamAssetKey: 'tickets', idColumn: 'id', textColumn: 'body', provider: 'openai', model: 'gpt-5.4-mini',
   apiKeyEnvVar: 'OPENAI_API_KEY', entityTypes: '',
 };
 

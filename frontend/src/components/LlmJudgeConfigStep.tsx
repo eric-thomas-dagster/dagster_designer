@@ -51,7 +51,7 @@ export function LlmJudgeConfigStep({
   const [criteria, setCriteria] = useState<string[]>(seedAttrs.criteria || []);
   const [newCriterion, setNewCriterion] = useState('');
   const [rubric, setRubric] = useState<string>(seedAttrs.rubric || '');
-  const [modelId, setModelId] = useState<string>(seedAttrs.model || 'gpt-4o');
+  const [modelId, setModelId] = useState<string>(seedAttrs.model || 'gpt-5.4-mini');
   const [apiKeyEnvVar, setApiKeyEnvVar] = useState<string>(seedAttrs.api_key_env_var || '');
   const [saving, setSaving] = useState(false);
 
@@ -77,7 +77,7 @@ export function LlmJudgeConfigStep({
         upstream_asset_key: upstreamAssetKey,
         response_column: responseColumn.trim(),
         criteria,
-        model: modelId.trim() || 'gpt-4o',
+        model: modelId.trim() || 'gpt-5.4-mini',
       };
       if (referenceColumn.trim()) config.reference_column = referenceColumn.trim();
       if (rubric.trim()) config.rubric = rubric.trim();
