@@ -37,6 +37,7 @@ describe('a Claude task as an agent', () => {
     expect(givenTo('Tidy these files', [], 'C:/work')).toMatchObject({ working_directory: 'C:/work', use_project_settings: true, allowed_tools: ['Read', 'Glob', 'Grep', 'Write', 'Edit'] });
     expect(givenTo('Commit it to GitHub', [], null, 'acme/briefs')).toMatchObject({ repository: 'acme/briefs', github_resource_key: '', use_project_settings: true });
     expect(givenTo('Commit it to GitHub', [])).toEqual({ allowed_tools: ['Read', 'Glob', 'Grep', 'Write', 'Edit', 'Bash(git *)'], use_project_settings: true });
+    expect(givenTo('Run ./scripts/deploy.sh with DEPLOY_TOKEN and commit it to GitHub', [], null, 'acme/demos')).toMatchObject({ env_vars: ['DEPLOY_TOKEN'], timeout_seconds: 7200, allowed_tools: ['Read', 'Glob', 'Grep', 'Write', 'Edit', 'Bash(git *)', 'Bash(./scripts/*)'] });
   });
   it('says what it uses, and what can’t be added yet', () => {
     expect(needsOf(task.prompt).map((n) => [n.id, n.ready])).toEqual([['web', true], ['calendar', false], ['gmail', false]]);

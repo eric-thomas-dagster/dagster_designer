@@ -223,6 +223,19 @@ def test_a_deleted_file_that_is_back_is_not_removed(service, tmp_path):
     assert summary["removed"] == []
 
 
+def test_what_was_added_while_the_project_was_closed_is_found_on_opening(service, tmp_path):
+    known = ComponentInstance(id="orders", component_type="pkg.Orders", label="Orders", attributes={})
+    project, defs_dir = _project(service, tmp_path, [known])
+    _write_component(defs_dir, "orders", "type: pkg.Orders\nattributes: {}\n")
+    assert disk_sync.missed(service, project) == []
+    _write_component(defs_dir, "calendar", "type: pkg.Server\nattributes:\n  url: x\n")
+    _write_component(defs_dir, "half_written", "attributes: [")
+    missed = disk_sync.missed(service, project)
+    assert missed == [{"kind": "added", "path": "src/proj/defs/calendar/defs.yaml"}]
+    project, summary = disk_sync.sync_components(service, project.id, missed)
+    assert summary["added"] == ["calendar"] and disk_sync.missed(service, project) == []
+
+
 # ---------------------------------------------------------------- which project a folder is
 
 def _meta(projects_dir: Path, pid: str, name: str, directory_name: str, **extra):

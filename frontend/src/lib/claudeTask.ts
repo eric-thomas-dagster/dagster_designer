@@ -1,4 +1,5 @@
 /** A scheduled Claude task as an agent: what it needs, and what it becomes. */
+import { environmentIn, withCommands } from './agentEnvironment';
 import { inPlace } from './workPlace';
 import type { ClaudeConnector, ClaudeTask } from '@/services/api';
 import type { AgentStarter } from './agentStarters';
@@ -47,7 +48,10 @@ export function givenTo(prompt: string, connectors: ClaudeConnector[] = [], fold
   const git = needs.some((n) => n.id === 'github');
   // In Claude it follows the CLAUDE.md of the repository it works in, so here too.
   const place = folder ? { working_directory: folder } : repository ? { ...inPlace('github'), repository } : {};
-  return git || folder || repository ? { ...step, ...withFolder(step, git ? 'git' : 'change'), use_project_settings: true, ...place } : step;
+  if (git || folder || repository) step = { ...step, ...withFolder(step, git ? 'git' : 'change'), use_project_settings: true, ...place };
+  const { keys, commands } = environmentIn(prompt);
+  // Something that runs commands should see the keys it names, and no others.
+  return commands.length ? { ...step, ...withCommands(step, commands), env_vars: keys, timeout_seconds: 7200 } : step;
 }
 
 /** When it ran in Claude, as the choices of the schedule form. */

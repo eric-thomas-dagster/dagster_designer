@@ -5,6 +5,7 @@ import { ArrowRight, Check, CircleAlert, Clock, Loader2, Trash2, X } from 'lucid
 import type { AgentStarter } from '@/lib/agentStarters';
 import { libraryProblem } from '@/lib/agentLookups';
 import { claudeStepSince, CLOUD_SINCE } from '@/lib/claudeStep';
+import { environmentIn } from '@/lib/agentEnvironment';
 import { agentFrom, connectorFor, needsOf, onceADay, whenItRan, type From, type Way } from '@/lib/claudeTask';
 import { isProgram, PROGRAMS } from '@/lib/programStep';
 import { useProjectStore } from '@/hooks/useProject';
@@ -128,6 +129,11 @@ export function ClaudeTaskDialog({ from: startFrom = 'claude', onClose, onReady 
     return c ? { ...n, ready: true, how: `Connected to your Claude. It may look${n.id === 'gmail' && /\bdrafts?\b/i.test(prompt) ? ' and write drafts' : ''}; you can allow more on the next page.` }
       : { ...n, ready: false, how: asking ? 'Asking Claude whether it’s connected…' : 'Not connected to your Claude. Connect it in Claude’s settings, then open this again.' };
   });
+  const { keys, commands } = environmentIn(prompt);
+  if (way === 'claude' && commands.length) {
+    needs.push({ id: 'commands', label: 'Running commands', ready: true, how: `It may run ${commands.join(', ')}. Look that over on the next page, under Environment. What they need, such as uv, has to be on the computer it runs on.` });
+    if (keys.length) needs.push({ id: 'keys', label: keys.length === 1 ? 'A key' : 'Keys', ready: false, how: `Claude doesn’t hand over their values. Save ${keys.join(', ')} on the Connections page, under Saved keys, or take ${keys.length === 1 ? 'it' : 'them'} away on the next page.` });
+  }
   const possible = !scheduled || onceADay(when);
   const daily = split && possible;
   const cronWrong = scheduled && when.cadence === 'custom' && !isValidCron(when.cron);

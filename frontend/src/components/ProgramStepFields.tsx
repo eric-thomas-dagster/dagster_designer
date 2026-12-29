@@ -6,7 +6,7 @@ import { byTypeSafe, filesOf, PROGRAM_SINCE, PROGRAMS, searchesWeb, toolsOf, TYP
 import { mcpApi } from '@/services/api';
 import { Field, INPUT_CLASS } from './AgentFields';
 import { AgentLookups } from './AgentLookups';
-import { TimesField } from './AgentStepFields';
+import { AgentEnvironment } from './AgentEnvironment';
 import { WorkPlace } from './WorkPlace';
 import { SavedKeyField } from './SavedKeyField';
 
@@ -64,7 +64,7 @@ export function ProgramStepFields({ step, set }: { step: Step; set: (change: Set
       {files !== 'none' && <WorkPlace step={step} set={set} changes={files === 'change'} />}
       {step.op === 'codex' && <p className={NOTE}>{files === 'change' ? 'Codex can’t change files on Windows unless you set that up in Codex itself. On a Mac or Linux it works as it is.' : 'Codex can run commands that read files anywhere on this computer. It changes nothing.'}</p>}
       <AgentLookups attributes={toolsOf(step)} onChange={(c) => set(withTools(step, c))} />
-      <TimesField label="Stop it after this many minutes" value={Math.round((step.timeout_seconds ?? 1800) / 60)} max={240} onChange={(m) => set({ timeout_seconds: m * 60 })} />
+      <AgentEnvironment key={step.id} step={step} set={set} app={p.app} />
     </>
   );
 }

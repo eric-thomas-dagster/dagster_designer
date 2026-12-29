@@ -9,7 +9,7 @@ import { claudeTasksApi, type ClaudeConnector } from '@/services/api';
 import { Field, INPUT_CLASS } from './AgentFields';
 import { AgentLookups } from './AgentLookups';
 import { accountIn, ClaudeAccountPicker, useClaudeAccounts } from './ClaudeAccountPicker';
-import { TimesField } from './AgentStepFields';
+import { AgentEnvironment } from './AgentEnvironment';
 import { WorkPlace } from './WorkPlace';
 
 type Settings = Record<string, any>;
@@ -73,7 +73,7 @@ export function ClaudeStepFields({ step, set }: { step: Step; set: (change: Sett
           {[...new Set(['opus', 'sonnet', 'haiku', ...(step.model ? [step.model] : [])])].map((m) => <option key={m} value={m}>{m[0].toUpperCase() + m.slice(1)}</option>)}
         </select>
       </Field>
-      <TimesField label="Stop it after this many minutes" value={Math.round((step.timeout_seconds ?? 1800) / 60)} max={240} onChange={(m) => set({ timeout_seconds: m * 60 })} />
+      <AgentEnvironment key={step.id} step={step} set={set} app="Claude" />
     </>
   );
 }
