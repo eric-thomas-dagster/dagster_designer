@@ -5,7 +5,7 @@ import shutil
 from fastapi import APIRouter, HTTPException, Request
 from pydantic import BaseModel
 
-from ..services import claude_accounts, claude_tasks
+from ..services import claude_accounts, claude_tasks, skills
 from ..services.genie_service import GenieError
 from .mcp_server import require_local
 
@@ -35,6 +35,22 @@ def programs(request: Request, names: str) -> dict:
     require_local(request)
     asked = [n for n in names.split(",")[:30] if re.fullmatch(r"[A-Za-z0-9_-]+", n)]
     return {"found": {n: shutil.which(n) is not None for n in asked}}
+
+
+@router.get("/skills")
+def list_skills(request: Request) -> dict:
+    """The skills Claude Code has on this computer."""
+    require_local(request)
+    return {"skills": skills.found()}
+
+
+@router.get("/skill")
+def read_skill(request: Request, path: str) -> dict:
+    require_local(request)
+    try:
+        return skills.read(path)
+    except (ValueError, OSError) as e:
+        raise HTTPException(status_code=400, detail=str(e) if isinstance(e, ValueError) else "It couldn't be read.")
 
 
 @router.get("/connectors")

@@ -19,7 +19,7 @@ export function TryMark({ state }: { state: State }) {
 }
 
 /** Runs the agent as it is on screen, and shows what every step answers. */
-export function AgentTryPanel({ attributes, trying, onPick, brief, onUse }: { /** Puts the steps of an earlier try back. */ onUse?: (steps: Record<string, any>[]) => void; attributes: Record<string, any>; trying: Trying; /** A step's name was clicked. */ onPick?: (step: string) => void; /** The answers are shown somewhere else. */ brief?: boolean }) {
+export function AgentTryPanel({ attributes, trying, onPick, brief, onUse }: { /** Puts the steps of an earlier try back. */ onUse?: (steps: Record<string, any>[], more?: Record<string, any>) => void; attributes: Record<string, any>; trying: Trying; /** A step's name was clicked. */ onPick?: (step: string) => void; /** The answers are shown somewhere else. */ brief?: boolean }) {
   const [text, setText] = useState('');
   const steps = stepsOf(attributes);
   const { result, busy, problem } = trying;
@@ -55,9 +55,9 @@ export function AgentTryPanel({ attributes, trying, onPick, brief, onUse }: { /*
             : result?.state === 'stopped' ? 'Stopped.' : starts ? 'This starts the real task. Nothing is saved in the project.' : changing.length && trying.look ? 'It really asks the AI, but only looks: nothing is changed or saved.' : 'It really asks the AI and uses its tools, but saves nothing in the project and posts no answer.'}
       </p>
       {!busy && !starts && !missing && steps.length > 0 && trying.projectId && (
-        <button type="button" onClick={() => setComparing(true)} className="text-xs text-primary hover:underline">Try several examples, or compare with an earlier version</button>
+        <button type="button" onClick={() => setComparing(true)} className="text-xs text-primary hover:underline">Compare with another AI or an earlier version, on several examples</button>
       )}
-      {comparing && trying.projectId && <AgentCompare projectId={trying.projectId} attributes={attributes} earlier={trying.earlier} look={trying.look} needs={wants} onUse={onUse} onClose={() => setComparing(false)} />}
+      {comparing && trying.projectId && <AgentCompare projectId={trying.projectId} attributes={attributes} earlier={trying.earlier} look={trying.look} needs={wants} typed={text} onUse={onUse} onClose={() => setComparing(false)} />}
       {problem && !busy && <p role="alert" className="break-words rounded-md border border-red-200 bg-red-50 px-2.5 py-1.5 text-xs text-red-800">{problem}</p>}
       {starts && (
         <label className="flex items-start gap-2 text-xs text-gray-700">

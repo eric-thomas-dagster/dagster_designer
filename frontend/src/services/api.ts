@@ -4534,7 +4534,7 @@ export interface AgentTry {
   id: string;
   state: 'preparing' | 'running' | 'done' | 'failed' | 'stopped';
   error: string | null;
-  steps: Record<string, { state: 'running' | 'done' | 'skipped' | 'failed'; text?: string; cut?: boolean; tools?: string[]; cost?: number | null; seconds?: number; note?: string | null; picked?: string | null; error?: string | null; /** It can be told what to change, and carries on from what it found. */ can_reply?: boolean }>;
+  steps: Record<string, { state: 'running' | 'done' | 'skipped' | 'failed'; text?: string; cut?: boolean; tools?: string[]; cost?: number | null; /** Nothing was billed for it: it ran on a plan. `price`: what it would have cost with a key. */ plan?: boolean; price?: number | null; tokens?: number | null; /** What it made or changed in its copy of a repository. */ files?: { path: string; added: number | null; removed: number | null; text: string | null }[] | null; seconds?: number; note?: string | null; picked?: string | null; error?: string | null; /** It can be told what to change, and carries on from what it found. */ can_reply?: boolean }>;
 }
 /** An agent in a Dagster+ deployment. Not `complete`: steps that save nothing are missing. */
 export interface DeployedAgent { name: string; code_location: string; assets: string[]; steps: Record<string, any>[]; source?: Record<string, any>; complete: boolean; /** The connections it uses besides the tools on its steps. */ uses?: string[] }
@@ -4554,6 +4554,13 @@ export interface ClaudeTask { id: string; name: string; prompt: string; descript
 export interface ClaudeAccount { id: string; name: string; folder: string; email: string | null; signed_in: boolean | null }
 /** Something connected to the person's Claude account. `id` starts its tools' names; `late`: signed in, but it didn't answer in time. */
 export interface ClaudeConnector { id: string; name: string; state: 'ready' | 'signed_out' | 'late'; tools: string[] }
+/** A folder with SKILL.md: instructions, and often files that go with them. */
+export interface Skill { name: string; description: string; prompt: string; folder: string | null; files: string[] }
+export const skillsApi = {
+  list: async (): Promise<{ name: string; description: string; folder: string; files: number }[]> => (await api.get('/claude-tasks/skills')).data.skills,
+  /** `path`: its folder, its SKILL.md, or the zip it came as. */
+  read: async (path: string): Promise<Skill> => (await api.get('/claude-tasks/skill', { params: { path } })).data,
+};
 export const claudeTasksApi = {
   /** Which of these programs are on this computer. */
   programs: async (names: string[]): Promise<Record<string, boolean>> => (await api.get('/claude-tasks/programs', { params: { names: names.join(',') } })).data.found,

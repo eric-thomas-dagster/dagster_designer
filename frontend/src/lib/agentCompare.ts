@@ -18,15 +18,18 @@ export function keepExamples(projectId: string, a: Settings, examples: string[])
   try { localStorage.setItem(place(projectId, a), JSON.stringify(examples)); } catch { /* no room: they are only a convenience */ }
 }
 
-export interface Outcome { state: 'waiting' | 'running' | 'done' | 'failed' | 'stopped'; text?: string; cut?: boolean; cost?: number; seconds?: number; error?: string }
+export interface Outcome { state: 'waiting' | 'running' | 'done' | 'failed' | 'stopped'; text?: string; cut?: boolean; cost?: number; /** It ran on a plan. */ plan?: boolean; /** What it cost, or would have cost with a key. */ price?: number; tokens?: number; tools?: string[]; files?: string[]; seconds?: number; error?: string }
 
 /** What a try came to: what the last step that said something answered. */
 export function outcomeOfTry(t: AgentTry, a: Settings): Outcome {
   const said = stepsOf(a).map((s) => t.steps[s.id]).filter((s) => s?.text).pop();
+  const all = Object.values(t.steps), sum = (of: (s: (typeof all)[number]) => number | null | undefined) => all.reduce((n, s) => n + (of(s) ?? 0), 0);
+  const plan = all.some((s) => s.plan), priced = all.every((s) => !s.plan || s.price);
   const seconds = Object.values(t.steps).reduce((sum, s) => sum + (s.seconds ?? 0), 0);
   return {
     state: t.state === 'done' || t.state === 'stopped' ? t.state : 'failed',
-    text: said?.text, cut: said?.cut, cost: costOf(t.steps) || undefined, seconds: seconds ? Math.round(seconds * 10) / 10 : undefined,
+    text: said?.text, cut: said?.cut, cost: costOf(t.steps) || undefined, ...(plan ? { plan } : {}), price: (priced && sum((s) => (s.plan ? s.price : s.cost))) || undefined,
+    tokens: sum((s) => s.tokens) || undefined, tools: all.flatMap((s) => s.tools ?? []), files: all.flatMap((s) => (s.files ?? []).map((f) => f.path)), seconds: seconds ? Math.round(seconds * 10) / 10 : undefined,
     error: t.state === 'failed' ? t.error ?? 'It didn’t work.' : undefined,
   };
 }

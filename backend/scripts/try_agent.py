@@ -60,6 +60,12 @@ def tools_of(result):
     return [str(c["tool_name"]) for c in calls if isinstance(c, dict) and c.get("tool_name") and not str(c.get("phase")).startswith("finalize")]
 
 
+def on_a_plan(step, result):
+    """What it used when nothing was billed for it: a Claude, ChatGPT or Vibe plan. The price is what it would have been with a key, when that is told."""
+    plan = result.get("on_claude_plan") if step.get("op") == "claude_code" else step.get("op") in ("codex", "vibe") and not step.get("api_key_env_var")
+    return {"plan": True, "price": result.get("price_without_plan_usd")} if plan and not result.get("skipped") else {}
+
+
 def keep_talking(module, request, steps):
     """Has Claude Code keep its conversation, so a step can be answered instead of started over. What each step's one is, by its id."""
     talks = {}
@@ -219,7 +225,7 @@ def main():
             text = without_secrets(str(result.get("text") or ""))
             spend = result.get("agentic_spend") or {}
             tell(step=name, state="skipped" if result.get("skipped") else "done", seconds=round(time.time() - began, 1), note=note,
-                 text=text[:LONGEST], cut=len(text) > LONGEST, tools=tools_of(result), files=files, cost=spend.get("cost_usd"),
+                 text=text[:LONGEST], cut=len(text) > LONGEST, tools=tools_of(result), files=files, cost=spend.get("cost_usd"), tokens=spend.get("tokens") or None, **on_a_plan(step, result),
                  picked=next((str(result[k]) for k in ("outcome", "selected_specialist", "label") if result.get(k)), None), talk=talks.get(name), **to_keep(result))
 
         module["_run_step"] = watched
