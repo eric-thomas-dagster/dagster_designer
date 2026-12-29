@@ -55,6 +55,12 @@ def google_client(folder: str | None = None) -> dict[str, Any]:
     return {k: v for k, v in {**{k: known.get(k) for k in ("client_id", "client_secret")}, **{k: asked.get(k) for k in ("scopes", "built_in")}}.items() if v}
 
 
+def tools_of(folder: str | None) -> list[str]:
+    """Every tool the service had at that sign-in, also those that were left out. Empty for sign-ins from before this was kept."""
+    known = _read(Path(folder).expanduser() / "tools.json") if folder else []
+    return [str(t) for t in known] if isinstance(known, list) else []
+
+
 def _free_port() -> int:
     with socket.socket() as s:
         s.bind(("localhost", 0))

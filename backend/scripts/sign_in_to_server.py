@@ -87,6 +87,8 @@ def main():
             if not reason:
                 raise
             raise RuntimeError(reason) from None
+        with open(os.path.join(request["folder"], "tools.json"), "w", encoding="utf-8") as f:
+            json.dump(sorted(tools), f)
         say(DONE, {"tools": sorted(tools)})
     except BaseException as e:  # noqa: BLE001 -- async code can raise groups that aren't Exceptions
         while getattr(e, "exceptions", None):

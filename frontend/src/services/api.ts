@@ -4669,7 +4669,7 @@ export const connectionsApi = {
   keys: async (projectId: string): Promise<{ keys: { name: string; filled_in: boolean }[] }> => (await api.get(`/connections/${projectId}/keys`)).data,
   keepKey: async (projectId: string, body: { component_type: string; field: string; value: string }): Promise<{ name: string }> =>
     (await api.post(`/connections/${projectId}/keys`, body)).data,
-  form: async (projectId: string, componentId: string, step?: string, service?: string): Promise<{ fields: ConnectionField[]; values: Record<string, unknown>; sign_in?: { done: boolean; /** The Google client used before. */ client?: string | null; /** Designer's own app at Google does for this one. */ built_in?: { verified: boolean } }; key_help?: KeyHelp | null }> =>
+  form: async (projectId: string, componentId: string, step?: string, service?: string): Promise<{ fields: ConnectionField[]; values: Record<string, unknown>; sign_in?: { done: boolean; /** Every tool it has, also those left out. */ tools?: string[]; /** The Google client used before. */ client?: string | null; /** Designer's own app at Google does for this one. */ built_in?: { verified: boolean } }; key_help?: KeyHelp | null }> =>
     (await api.get(`/connections/${projectId}/form/${componentId}`, { params: { step, service } })).data,
   save: async (projectId: string, body: { component_id: string; step?: string; values: Record<string, unknown>; sign_in?: string }): Promise<{ step: string; connection: string; can_test?: boolean }> =>
     (await api.post(`/connections/${projectId}/save`, body, { timeout: 600_000 })).data,
