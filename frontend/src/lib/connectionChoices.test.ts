@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { connectionLabel, connectionsIn, fits, isOfType, typesToSetUp, wantedService, wantedTypes } from './connectionChoices';
+import { connectionLabel, severalOf, connectionsIn, fits, isOfType, typesToSetUp, wantedService, wantedTypes } from './connectionChoices';
 
 const project = [
   { component_type: 'dagster_community_components.SlackResourceComponent', attributes: { resource_key: 'team_slack' } },
@@ -38,5 +38,12 @@ describe('which connections a step can use', () => {
     expect(connectionLabel({ 'x-dagster-resource-type': ['SlackResource', 'PostgresResource'] }, catalog)).toBe('Connection');
     expect(connectionLabel({}, catalog)).toBeUndefined();
     expect(typesToSetUp(catalog, ['SlackResource']).map((c) => c.id)).toEqual(['slack_resource']);
+  });
+
+  it('reads a list of accounts from its items', () => {
+    const items = { type: 'string', 'x-dagster-resource-type': ['HostedMcpServer'], 'x-dagster-resource-service': 'Google Calendar', 'x-dagster-resource-access': 'change' };
+    expect(severalOf({ type: 'array', items })).toEqual({ service: 'Google Calendar', changes: true });
+    expect(severalOf({ type: 'array', items: { type: 'string' } })).toBeNull();
+    expect(severalOf({ type: 'string', 'x-dagster-resource-type': ['SlackResource'] })).toBeNull();
   });
 });

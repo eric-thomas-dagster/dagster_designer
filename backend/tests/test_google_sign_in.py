@@ -106,3 +106,12 @@ def test_every_sign_in_asks_for_a_name_of_its_own():
         if "sign_in" in about or form == "github_server":
             name = next(f for f in about["fields"] if f["name"] == "resource_key")
             assert name["required"] and not name["more"], form
+
+
+def test_a_sign_in_that_may_only_look_is_known(kept):
+    for form in ("gmail_sign_in", "google_calendar_sign_in", "google_drive_sign_in"):
+        scopes = agent_tools.FORMS[form]["scopes"]
+        assert agent_tools._may_change(form, kept(form + "_look", scopes=scopes[agent_tools.LOOK]).attributes) is False
+        assert agent_tools._may_change(form, kept(form + "_change", scopes=scopes[agent_tools.CHANGE]).attributes) is True
+    assert agent_tools._may_change("gmail_sign_in", kept("older").attributes) is None
+    assert agent_tools._may_change("notion_sign_in", kept("wiki", scopes=["x"]).attributes) is None

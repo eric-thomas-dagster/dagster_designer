@@ -25,6 +25,12 @@ export function isOfType(componentType: string, wanted: string): boolean {
   return cls.toLowerCase() === wanted.toLowerCase();
 }
 
+/** A list that takes several accounts of one service, such as Google calendars. */
+export function severalOf(field: any): { service: string; changes: boolean } | null {
+  const items = field?.items, service = wantedService(items);
+  return service && wantedTypes(items) ? { service, changes: items['x-dagster-resource-access'] === 'change' } : null;
+}
+
 export const fits = (r: { type: string; service?: string }, wanted: string[], service?: string) =>
   wanted.some((w) => isOfType(r.type, w)) && (!service || r.service === service);
 

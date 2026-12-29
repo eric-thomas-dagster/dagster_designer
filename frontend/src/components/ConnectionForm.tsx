@@ -36,7 +36,7 @@ function Field({ field, value, onChange }: { field: ConnectionField; value: unkn
 }
 
 /** Set up a connection, or change one: paste the key, and Designer stores it and wires it up. */
-export function ConnectionForm({ projectId, componentId, title, step, service, onClose, onSaved }: {
+export function ConnectionForm({ projectId, componentId, title, step, service, start, onClose, onSaved }: {
   projectId: string;
   componentId: string;
   title: string;
@@ -44,6 +44,8 @@ export function ConnectionForm({ projectId, componentId, title, step, service, o
   step?: string;
   /** What a new general login is for, when the step already says. */
   service?: string;
+  /** What to fill in already. */
+  start?: Record<string, unknown>;
   onClose: () => void;
   onSaved: (connection: string) => void;
 }) {
@@ -54,7 +56,7 @@ export function ConnectionForm({ projectId, componentId, title, step, service, o
     gcTime: 0,
     refetchOnWindowFocus: false,
   });
-  const [typed, setTyped] = useState<Record<string, unknown>>({});
+  const [typed, setTyped] = useState<Record<string, unknown>>(start ?? {});
   const [more, setMore] = useState(false);
   const [signedIn, setSignedIn] = useState<string | null>(null);
   const [saving, setSaving] = useState(false);
@@ -123,7 +125,8 @@ export function ConnectionForm({ projectId, componentId, title, step, service, o
   // Listed already, but no release of the library has it: saving could only fail.
   const unreleased = !step && componentVersionNote(version, componentId)?.kind === 'unreleased';
   const url = String(answers.url ?? '').trim();
-  const needsSignIn = !!data?.sign_in && !signedIn && !(data.sign_in.done && url === String(data.values.url ?? ''));
+  // Another permission is only given by signing in again.
+  const needsSignIn = !!data?.sign_in && !signedIn && !(data.sign_in.done && url === String(data.values.url ?? '') && answers.access === data.values.access);
   const rare = asked.filter((f) => f.more);
 
   return (

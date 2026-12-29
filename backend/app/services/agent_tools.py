@@ -91,6 +91,12 @@ FORMS: dict[str, dict[str, Any]] = {
 _SIGN_INS = {f["component"]: i for i, f in FORMS.items() if "sign_in" in f}  # the last one for a component is its general form
 
 
+def _may_change(form: str | None, attributes: dict[str, Any]) -> bool | None:
+    """Whether a sign-in was allowed to change things too. None when it isn't known, or the service doesn't ask."""
+    scopes, asked = FORMS.get(form or "", {}).get("scopes"), server_sign_in.asked_for(attributes.get("oauth_dir"))
+    return set(scopes[CHANGE]) <= set(asked) if scopes and asked else None
+
+
 def _sign_in_of(component_id: str | None, url: Any) -> str | None:
     """The form a server with a login was made with."""
     known = (i for i, f in FORMS.items() if f.get("component") == component_id and f.get("sign_in") and f["sign_in"] == url)
@@ -197,7 +203,8 @@ async def in_project(project: Any, folder: Path | None = None) -> list[dict[str,
         out.append({"step": c.id, "name": key, **words, "form": form,
                     # whether a project published to Dagster+ can use it; None when it has a key, which is published like any other
                     "on_dagster_plus": cloud_sign_in.state_of(c.attributes or {}, folder, latest) if entry.get("id") in _SIGN_INS else None,
-                    "sign_in": {"form": _sign_in_of(entry["id"], (c.attributes or {}).get("url")), "url": (c.attributes or {}).get("url")} if entry.get("id") in _SIGN_INS else None,
+                    "sign_in": {"form": _sign_in_of(entry["id"], (c.attributes or {}).get("url")), "url": (c.attributes or {}).get("url"),
+                                "may_change": _may_change(_sign_in_of(entry["id"], (c.attributes or {}).get("url")), c.attributes or {})} if entry.get("id") in _SIGN_INS else None,
                     "renewer": getattr(cloud_sign_in.renewer_of(project, (c.attributes or {}).get("state_key")), "id", None),
                     "used_by": [s.id for s in project.components if s.id != c.id and connections._mentions(s.attributes, key)]})
     return out
