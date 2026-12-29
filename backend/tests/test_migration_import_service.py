@@ -117,3 +117,43 @@ def test_find_project_root(tmp_path):
     assert svc.find_project_root(out) == out / "nested"
     (out / "pyproject.toml").write_text("[project]\nname='x'\n")
     assert svc.find_project_root(out) == out
+
+
+def test_prompt_when_the_project_is_already_there():
+    p = svc.build_prompt(svc.get_source("airflow"), target="new", input_path=Path("/w/dags"), out=Path("/w/project"), pkg="project", prepared=True)
+    assert "don't create it again" in p and "uvx create-dagster" not in p
+    assert "--directory /w/project pytest -q" in p
+
+
+def test_prepare_project(tmp_path, monkeypatch):
+    ran = []
+
+    def run(cmd, **kw):
+        ran.append((cmd[1], kw["cwd"], kw["env"]))
+        if cmd[1] == "create-dagster":
+            (tmp_path / "shop" / "src" / "shop" / "defs").mkdir(parents=True)
+            (tmp_path / "shop" / "src" / "shop" / "definitions.py").write_text("x", encoding="utf-8")
+            (tmp_path / "shop" / "pyproject.toml").write_text('[project]\nname = "shop"\n', encoding="utf-8")
+
+    monkeypatch.setattr(svc.subprocess, "run", run)
+    out = tmp_path / "shop"
+    before = svc.prepare_project(out, {"VIRTUAL_ENV": "x", "UV_COMPILE_BYTECODE": "1"})
+    assert [r[:2] for r in ran] == [("create-dagster", str(tmp_path)), ("add", str(out))]
+    assert "VIRTUAL_ENV" not in ran[0][2] and ran[0][2]["UV_COMPILE_BYTECODE"] == "0"
+    import tomllib
+    assert tomllib.loads((out / "pyproject.toml").read_text(encoding="utf-8"))["tool"]["pytest"]["ini_options"]["timeout"] == 60
+    compile((out / "tests" / "conftest.py").read_text(encoding="utf-8"), "conftest.py", "exec")
+    assert svc.was_written(out, before) is False  # an untouched project is no import
+    (out / "src" / "shop" / "defs" / "orders.py").write_text("y", encoding="utf-8")
+    assert svc.was_written(out, before) is True
+
+
+def test_prepare_project_leaves_it_to_claude_code_when_it_cannot(tmp_path, monkeypatch):
+    def run(cmd, **kw):
+        (tmp_path / "shop").mkdir()
+        raise svc.subprocess.CalledProcessError(1, cmd)
+
+    monkeypatch.setattr(svc.subprocess, "run", run)
+    assert svc.prepare_project(tmp_path / "shop", {}) is None
+    assert not (tmp_path / "shop").exists()
+    assert svc.was_written(tmp_path / "shop", None) is True

@@ -1,6 +1,7 @@
 import { useState } from 'react';
-import { Plus } from 'lucide-react';
+import { Loader2, Plus } from 'lucide-react';
 import { useProjectStore } from '@/hooks/useProject';
+import { useLibraryVersion, useUpgradeLibrary } from '@/lib/libraryVersion';
 import { useAgentTools } from './AgentTools';
 import { ConnectionForm } from './ConnectionForm';
 
@@ -19,6 +20,8 @@ export function AccountsField({ label, signIn, service, atLeast = 1, changes, va
 }) {
   const project = useProjectStore((s) => s.currentProject);
   const { data, isError, refetch } = useAgentTools(project);
+  const { data: version } = useLibraryVersion(project?.id);
+  const update = useUpgradeLibrary(project?.id);
   const [adding, setAdding] = useState(false);
   const [allowing, setAllowing] = useState<{ step: string; name: string } | null>(null);
   const offer = data?.offered.find((o) => o.id === signIn || (!signIn && o.name === service));
@@ -48,7 +51,14 @@ export function AccountsField({ label, signIn, service, atLeast = 1, changes, va
           <Plus className="h-3 w-3" /> {names.length ? 'Sign in to another account' : 'Sign in to an account'}
         </button>
       )}
-      {data && !offer && <p className="mt-2 text-gray-500">Signing in needs a newer version of the component library.</p>}
+      {data && !offer && (
+        <p className="mt-2 text-gray-500">
+          Signing in needs a newer version of the component library.{' '}
+          {update.isPending ? <span role="status" className="inline-flex items-center gap-1"><Loader2 className="h-3 w-3 animate-spin" /> Updating it. This takes about a minute…</span>
+            : version?.upgrade_available && <button type="button" onClick={() => update.mutate(undefined, { onSuccess: () => void refetch() })} className="text-primary underline">Update it</button>}
+          {update.isError && <span role="alert" className="mt-1 block text-red-600">It couldn’t be updated: {(update.error as Error).message}</span>}
+        </p>
+      )}
       {value.length > 0 && value.length < atLeast && <p className="mt-1 text-gray-500">Choose {atLeast - value.length} more.</p>}
       {help && <p className="mt-1 text-gray-500">{help}</p>}
       {allowing && project && offer && (

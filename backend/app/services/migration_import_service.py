@@ -11,12 +11,14 @@ Everything here that decides WHAT runs (the source table, the prompt, the CLI ar
 from __future__ import annotations
 
 import re
+import subprocess
 import uuid
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Literal
 
 from ..core.config import settings
+from ..core.uv_binary import find_uv_binary
 
 Target = Literal["new", "existing"]
 
@@ -170,15 +172,80 @@ def stage_input(src: Path, work_dir: Path) -> Path:
     return dest
 
 
+# A test that waits for something stops the import for minutes. This makes it say so.
+_TEST_LIMIT = "\n[tool.pytest.ini_options]\n# Seconds one test may take before it is stopped and shows where it was waiting.\ntimeout = 60\n"
+
+
+# The most common wait: a step's real retry pause, often 5 minutes.
+_CONFTEST = '''import pytest
+
+
+@pytest.fixture(autouse=True)
+def retries_do_not_wait(monkeypatch):
+    """In tests a step that failed is tried again at once, instead of after the pause in its retry policy."""
+    try:
+        from dagster._core.execution.plan.active import ActiveExecution
+
+        retry = ActiveExecution.mark_up_for_retry
+    except (ImportError, AttributeError):  # another Dagster version: retries then take their real time
+        return
+    monkeypatch.setattr(ActiveExecution, "mark_up_for_retry", lambda self, step_key, at_time=None: retry(self, step_key))
+'''
+
+
+def run_env(env: dict[str, str]) -> dict[str, str]:
+    """For the import only: `uv run` recompiles every package each time when bytecode is asked for, and a command sent to
+    the background is one Claude Code then sits waiting for."""
+    return {**env, "UV_COMPILE_BYTECODE": "0", "CLAUDE_CODE_DISABLE_BACKGROUND_TASKS": "1", "BASH_DEFAULT_TIMEOUT_MS": "300000"}
+
+
+def prepare_project(out: Path, env: dict[str, str]) -> dict[Path, int] | None:
+    """The empty project with its test tools installed, so Claude Code starts on the rewrite. Returns its files, for
+    `was_written`, or None when it couldn't be made: Claude Code then makes the project itself."""
+    import shutil
+
+    env = {k: v for k, v in run_env(env).items() if k != "VIRTUAL_ENV"}
+    try:
+        for cmd, cwd in (
+            ([find_uv_binary("uvx"), "create-dagster", "project", "--no-uv-sync", str(out)], out.parent),
+            ([find_uv_binary("uv"), "add", "--dev", "pytest", "pytest-timeout"], out),
+        ):
+            subprocess.run(cmd, cwd=str(cwd), env=env, stdin=subprocess.DEVNULL, capture_output=True, timeout=600, check=True,
+                           creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
+        with open(out / "pyproject.toml", "a", encoding="utf-8") as f:
+            f.write(_TEST_LIMIT)
+        (out / "tests").mkdir(exist_ok=True)
+        (out / "tests" / "conftest.py").write_text(_CONFTEST, encoding="utf-8")
+        return _source_files(out)
+    except (OSError, subprocess.SubprocessError) as e:
+        print(f"[Import] Couldn't make the project ahead of time ({e}); Claude Code will", flush=True)
+        shutil.rmtree(out, ignore_errors=True)
+        return None
+
+
+def _source_files(out: Path) -> dict[Path, int]:
+    return {f: f.stat().st_mtime_ns for f in (out / "src").rglob("*") if f.is_file() and "__pycache__" not in f.parts}
+
+
+def was_written(out: Path, before: dict[Path, int] | None) -> bool:
+    """Whether Claude Code put anything in the project that was made for it."""
+    return before is None or _source_files(out) != before
+
+
 def skill_command(source: Source) -> str:
     return f"/{source.skill}"
 
 
 def build_prompt(
     source: Source, *, target: Target, input_path: Path, out: Path, pkg: str,
-    project_dir: Path | None = None, extra: str = "",
+    project_dir: Path | None = None, extra: str = "", prepared: bool = False,
 ) -> str:
     """The message for `claude -p`. Starts with the skill's slash command so Claude Code loads it."""
+    make = (
+        "The project is already there, empty, with its environment, pytest and pytest-timeout installed: don't create it again or look through it. It holds pyproject.toml, README.md, "
+        f"src/{pkg}/definitions.py (which loads everything under src/{pkg}/defs) and tests/conftest.py, where retries are made not to wait"
+        if prepared else f"Create the project with `uvx create-dagster project --uv-sync {out.as_posix()}`"
+    )
     lines = [
         f"{skill_command(source)} Migrate this {source.label} export to Dagster, unattended: nobody can answer questions during "
         "this run, so make the reasonable default choice wherever the skill would ask, and record it for the summary.",
@@ -186,14 +253,26 @@ def build_prompt(
         f"Export to read (a copy of the person's export; don't change it): {input_path.as_posix()}",
         f"Write the converted Dagster project to: {out.as_posix()} (Python package `{pkg}`)",
         "",
-        f"Go through the skill's whole workflow without stopping for a go-ahead: inventory, spec, rewrite, checks. Create the project "
-        f"with `uvx create-dagster project --uv-sync {out.as_posix()}`, use components where the skill says to (the "
+        f"Go through the skill's whole workflow without stopping for a go-ahead: inventory, spec, rewrite, checks. {make}, "
+        "use components where the skill says to (the "
         "`dagster-component` command works here), and finish with `dg check defs` and the tests passing. If the dagster-expert "
         "skill isn't installed, look names up with `dg --help` and in the installed source.",
         f"Commands that work here: uv, uvx, python, dg, dagster-component, pytest, ls, mkdir and cp for single files. Run one at a time "
         f"and leave out `cd`: `uv run --project {out.as_posix()} --directory {out.as_posix()} dg check defs`. Other commands are refused, and "
         "nobody is there to allow them: write files with the Write tool instead.",
-        "Tests run without the retry policy: its pauses are real, and a failing step would hold the test up for minutes.",
+        f"Tests: `uv run --project {out.as_posix()} --directory {out.as_posix()} pytest -q`."
+        + ("" if prepared else " They run without the retry policy: its pauses are real, and a failing step would hold the test up for minutes."),
+        "The component library isn't installed. Look for a component only where the job talks to an outside service or runs dbt, SQL or a "
+        "notebook. Plain Python becomes `@dg.asset` functions straight away.",
+        "Names that work in this Dagster, so you needn't look them up: `defs.resolve_job_def(name)`, `defs.resolve_schedule_def(name)`, "
+        "`defs.resolve_sensor_def(name)`, `defs.resolve_all_asset_keys()`; on the result of `dg.materialize(...)`: `success`, "
+        "`asset_value(key)`, `get_asset_materialization_events()`, `get_asset_check_evaluations()`, `get_failed_step_keys()`, "
+        "`get_step_skipped_events()`. In a new project `definitions.py` has a function `defs`: tests call it, `defs()`.",
+        "Signatures: `dg.RetryPolicy(max_retries=, delay=, backoff=dg.Backoff.EXPONENTIAL)`, `dg.DailyPartitionsDefinition(start_date=, "
+        "end_date=, timezone=, end_offset=)`, `dg.ScheduleDefinition(name=, job=, cron_schedule=, execution_timezone=)`, "
+        "`dg.build_schedule_from_partitioned_job(job, name=, hour_of_day=, minute_of_hour=)`, `dg.define_asset_job(name, selection=, "
+        "partitions_def=)`, `dg.materialize(assets, partition_key=, resources=, raise_on_error=)`.",
+        "Put independent lookups and new files in one message, so they run together.",
         "If there is more than fits in this run, do the jobs others depend on first and list the rest as deferred, so what is there works.",
         "Leave every schedule and sensor stopped. Don't run anything against real systems, and never read, ask for or write real "
         "credentials or `.env` files (that includes `.env.example`): name the environment variables in README.md instead.",
@@ -236,6 +315,7 @@ def build_cli_args(prompt: str, *, add_dirs: list[Path]) -> list[str]:
         "--output-format", "stream-json", "--verbose",
         "--no-session-persistence",
         "--max-budget-usd", MAX_BUDGET_USD,
+        "--effort", "medium",  # what it writes is loaded and tested, so more thinking mostly adds minutes
         "--setting-sources", "user,project",  # project: the scratch folder, where the skill is
         "--permission-mode", "acceptEdits",
     ]

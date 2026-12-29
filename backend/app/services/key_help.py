@@ -52,6 +52,8 @@ def google(name: str, server: str, port: int) -> dict[str, Any]:
     api = {"gmailmcp": "gmail", "calendarmcp": "calendar-json", "drivemcp": "drive"}[program]
     return {"url": f"https://console.cloud.google.com/flows/enableapi?apiid={api}.googleapis.com,{program}.googleapis.com", "label": f"Turn on {name} for a Google project", "steps": [
         "Pick or make a project there and choose Enable.",
-        "Open Google Auth Platform, then Clients, and choose Create client. Pick Web application.",
-        f"Under Authorized redirect URIs, add http://localhost:{port}/callback",
-        "Copy the client ID and the client secret, and paste them here. The same client also works for Google’s other services."]}
+        "Open Google Auth Platform. The first time, choose Get started, give it any name and pick External.",
+        "Under Audience, choose Publish app. Otherwise Google ends every sign-in after 7 days.",
+        f"Under Clients, choose Create client and pick Web application. Under Authorized redirect URIs, add http://localhost:{port}/callback",
+        "Download the JSON file Google offers, and choose it below. You do this once: it works for all your accounts and Google’s other services.",
+        "When you sign in, Google may say it hasn’t verified the app. That app is your own: choose Advanced, then Go to it."]}
