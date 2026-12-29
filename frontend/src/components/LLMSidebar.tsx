@@ -39,7 +39,7 @@ const PROVIDERS: Provider[] = [
   {
     id: 'litellm',
     label: 'LiteLLM',
-    models: ['gpt-4o-mini', 'claude-haiku-4-5', 'gemini/gemini-2.5-flash', 'mistral/mistral-large-latest', 'mistral/mistral-small-latest', 'nvidia_nim/nvidia/nemotron-3.5-super-vl-120b-a12b', 'nvidia_nim/openai/gpt-oss-20b'],
+    models: ['gpt-5.4-mini', 'claude-haiku-4-5', 'gemini/gemini-2.5-flash', 'mistral/mistral-large-latest', 'mistral/mistral-small-latest', 'nvidia_nim/nvidia/nemotron-3.5-super-vl-120b-a12b', 'nvidia_nim/openai/gpt-oss-20b'],
     match: (t) => /litellm/i.test(t),
     docsUrl: 'https://docs.litellm.ai/docs/providers',
   },
@@ -71,9 +71,6 @@ const PROVIDERS: Provider[] = [
     label: 'OpenAI',
     models: [
       'gpt-5.5', 'gpt-5.4-mini', 'gpt-5', 'gpt-5-mini',
-      'gpt-4o', 'gpt-4o-mini',
-      'gpt-4-turbo',
-      'o3-mini',
     ],
     match: (t) => /openai|gpt-|gpt_/i.test(t),
     docsUrl: 'https://platform.openai.com/docs/models',

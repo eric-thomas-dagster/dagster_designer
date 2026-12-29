@@ -61,7 +61,7 @@ const EXAMPLE_TASKS: { label: string; task: string }[] = [
     // (tool_use_loop: one agent, three real tools, iterating freely
     // until it has enough evidence -- not a forced single call).
     label: 'Pipeline incident triage',
-    task: 'When something breaks in one of our pipelines, I want an assistant that pulls together the vendor status page, recent deploys, and anything we know from past incidents, figures out the likely root cause, and tells me whether to just wait it out or start actually debugging. Use gpt-4o-mini.',
+    task: 'When something breaks in one of our pipelines, I want an assistant that pulls together the vendor status page, recent deploys, and anything we know from past incidents, figures out the likely root cause, and tells me whether to just wait it out or start actually debugging. Use gpt-5.4-mini.',
   },
   {
     // Matches the officially-bundled oncall_escalation_simulator example
@@ -69,7 +69,7 @@ const EXAMPLE_TASKS: { label: string; task: string }[] = [
     // THEN a genuine semantic delegate pick of which on-call team owns
     // it -- no required_capabilities lookup table, real judgment call).
     label: 'On-call escalation',
-    task: 'When an incident needs to be escalated, look at the vendor status, recent deploys, and our runbooks to figure out what\'s actually going on, then decide which on-call team -- infra, data, or payments -- should own it, and draft them a message explaining why. Use gpt-4o-mini.',
+    task: 'When an incident needs to be escalated, look at the vendor status, recent deploys, and our runbooks to figure out what\'s actually going on, then decide which on-call team -- infra, data, or payments -- should own it, and draft them a message explaining why. Use gpt-5.4-mini.',
   },
   {
     // Matches the officially-bundled pr_review_bot example, including
@@ -77,7 +77,7 @@ const EXAMPLE_TASKS: { label: string; task: string }[] = [
     // (dagster-io/dagster#31999) so this is runnable as-is, not just
     // illustrative.
     label: 'PR review bot',
-    task: 'When a pull request comes in, pull its real diff from GitHub, have a security reviewer, a style reviewer, and a test-coverage reviewer each look it over from their own angle, then combine their feedback into one review. Use dagster-io/dagster#31999 as the pull request to review, and gpt-4o-mini for all three reviewers.',
+    task: 'When a pull request comes in, pull its real diff from GitHub, have a security reviewer, a style reviewer, and a test-coverage reviewer each look it over from their own angle, then combine their feedback into one review. Use dagster-io/dagster#31999 as the pull request to review, and gpt-5.4-mini for all three reviewers.',
   },
   {
     // Matches the officially-bundled support_fleet_mission_control
@@ -86,7 +86,7 @@ const EXAMPLE_TASKS: { label: string; task: string }[] = [
     // each incoming item routed to whichever one genuinely fits,
     // digested into one summary via synthesize).
     label: 'Specialist fleet routing',
-    task: 'We have a roster of six specialists -- billing, technical, security, refunds, legal, and enterprise -- and a stream of incoming support tickets. For each ticket, route it to whichever specialist on the roster actually fits, then give me one daily digest summarizing what got routed where and why. Use gpt-4o-mini.',
+    task: 'We have a roster of six specialists -- billing, technical, security, refunds, legal, and enterprise -- and a stream of incoming support tickets. For each ticket, route it to whichever specialist on the roster actually fits, then give me one daily digest summarizing what got routed where and why. Use gpt-5.4-mini.',
   },
 ];
 
@@ -282,10 +282,8 @@ const MODEL_OPTIONS = [
   { value: 'claude-opus-5-5', label: 'Claude Opus 5.5 (highest quality)' },
   { value: 'gpt-5.4-mini', label: 'GPT-5.4 mini (recommended)' },
   { value: 'gpt-5.5', label: 'GPT-5.5 (highest quality, slower)' },
-  { value: 'gpt-4o', label: 'GPT-4o' },
   { value: 'gpt-5-mini', label: 'GPT-5 mini' },
   { value: 'gpt-4.1-mini', label: 'GPT-4.1 mini' },
-  { value: 'gpt-4o-mini', label: 'GPT-4o mini (fast, cheap)' },
   { value: 'claude-haiku-5-5', label: 'Claude Haiku 5.5 (fastest)' },
   // Your own Claude Code install (no API key needed; turned on in Settings). Slower, but it reads the project.
   { value: 'claude-code', label: 'Claude Code (no API key, ~1 min)' },
@@ -355,7 +353,7 @@ export function AgentPipelineBuilder({
   // The banner above only checked `any_available` (true if EITHER
   // provider has a key), but the actual /ai/plan request never included a
   // `model` field at all -- it silently fell through to the backend's
-  // DEFAULT_MODEL ("gpt-4o"), which only works if OPENAI_API_KEY is set.
+  // DEFAULT_MODEL ("gpt-5.4-mini"), which only works if OPENAI_API_KEY is set.
   // Configuring only an Anthropic key passed the banner check but still
   // hit "OPENAI_API_KEY is not set on the backend", confirmed live.
   // Mirrors DagsterAIBar's provider-aware model selection so a configured

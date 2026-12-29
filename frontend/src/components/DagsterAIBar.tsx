@@ -57,10 +57,8 @@ const MODEL_OPTIONS = [
   { value: 'claude-opus-5-5', label: 'Claude Opus 5.5 (highest quality)' },
   { value: 'gpt-5.4-mini', label: 'GPT-5.4 mini (recommended)' },
   { value: 'gpt-5.5', label: 'GPT-5.5 (highest quality, slower)' },
-  { value: 'gpt-4o', label: 'GPT-4o' },
   { value: 'gpt-5-mini', label: 'GPT-5 mini' },
   { value: 'gpt-4.1-mini', label: 'GPT-4.1 mini' },
-  { value: 'gpt-4o-mini', label: 'GPT-4o mini (fast, cheap)' },
   { value: 'claude-haiku-5-5', label: 'Claude Haiku 5.5 (fastest)' },
   // Runs the person's own Claude Code install inside the project folder: slower (~1 min) but reads the real project.
   { value: 'claude-code', label: 'Claude Code (reads your project, ~1 min)' },

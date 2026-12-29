@@ -4,7 +4,7 @@ import {
   type PipelineTemplate, type TemplateField,
 } from './pipelineTemplates';
 
-const openai = { connection: '', provider: 'openai', model: 'gpt-4o-mini', apiKeyEnvVar: 'OPENAI_API_KEY' };
+const openai = { connection: '', provider: 'openai', model: 'gpt-5.4-mini', apiKeyEnvVar: 'OPENAI_API_KEY' };
 const get = (id: string) => PIPELINE_TEMPLATES.find((t) => t.id === id)!;
 const fields = (t: PipelineTemplate) => t.form.flatMap((p) => p.fields);
 const given = (t: PipelineTemplate, more: Record<string, unknown> = {}) => ({

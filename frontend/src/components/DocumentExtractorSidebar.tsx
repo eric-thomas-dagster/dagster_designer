@@ -210,12 +210,11 @@ export function DocumentExtractorSidebar({
             value={model}
             onChange={(e) => onChange('model', e.target.value)}
             list="doc-extractor-models"
-            placeholder="gpt-4o-mini"
+            placeholder="gpt-5.4-mini"
             className="w-full px-2 py-1.5 text-xs font-mono border border-gray-300 rounded focus:outline-none focus:ring-2 focus:ring-blue-500"
           />
           <datalist id="doc-extractor-models">
-            <option value="gpt-4o-mini" />
-            <option value="gpt-4o" />
+            <option value="gpt-5.4-mini" />
             <option value="claude-3-5-sonnet-20241022" />
             <option value="claude-3-5-haiku-20241022" />
             <option value="gemini-2.5-flash" />

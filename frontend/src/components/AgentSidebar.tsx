@@ -46,8 +46,8 @@ const PROVIDERS: Provider[] = [
     match: (t) => /gemini|google/i.test(t),
     hasThinkingBudget: true,
   },
-  { id: 'litellm', label: 'LiteLLM', models: ['openai/gpt-4o-mini', 'anthropic/claude-haiku-4-5', 'gemini/gemini-2.5-flash', 'mistral/mistral-large-latest', 'mistral/mistral-small-latest', 'nvidia_nim/nvidia/nemotron-3.5-super-vl-120b-a12b', 'nvidia_nim/openai/gpt-oss-20b'], match: (t) => /litellm/i.test(t) },
-  { id: 'openai', label: 'OpenAI', models: ['gpt-4o-mini', 'gpt-4o'], match: (t) => /openai/i.test(t) },
+  { id: 'litellm', label: 'LiteLLM', models: ['openai/gpt-5.4-mini', 'anthropic/claude-haiku-4-5', 'gemini/gemini-2.5-flash', 'mistral/mistral-large-latest', 'mistral/mistral-small-latest', 'nvidia_nim/nvidia/nemotron-3.5-super-vl-120b-a12b', 'nvidia_nim/openai/gpt-oss-20b'], match: (t) => /litellm/i.test(t) },
+  { id: 'openai', label: 'OpenAI', models: ['gpt-5.4-mini', 'gpt-5.5'], match: (t) => /openai/i.test(t) },
 ];
 const KEY_VARIABLES: Record<string, string> = { anthropic: 'ANTHROPIC_API_KEY', gemini: 'GOOGLE_API_KEY' };
 function detectProvider(t: string): Provider {

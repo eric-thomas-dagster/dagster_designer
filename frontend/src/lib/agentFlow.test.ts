@@ -3,7 +3,7 @@ import { mainLines, addFlowStep, branchesOf, branchName, conditionOf, detailsOf,
 import { AGENT_STARTERS, EMPTY_AGENT, isOneAgent, ONE_AGENT, startFrom } from './agentStarters';
 import { movesLines } from './movesLines';
 
-const openai = { connection: '', provider: 'openai', model: 'gpt-4o-mini', apiKeyEnvVar: 'OPENAI_API_KEY' };
+const openai = { connection: '', provider: 'openai', model: 'gpt-5.4-mini', apiKeyEnvVar: 'OPENAI_API_KEY' };
 const claude = { connection: 'ai', provider: 'anthropic', model: 'claude-haiku', apiKeyEnvVar: '' };
 const starter = (id: string) => AGENT_STARTERS.find((s) => s.id === id)!;
 
@@ -32,7 +32,7 @@ describe('ready-made agents', () => {
 describe('the model', () => {
   it('is the same everywhere a model runs, with the key only when there is no connection', () => {
     const a = startFrom(starter('inbox'), openai);
-    expect([a.steps[0].router.api_key_env_var, a.steps[0].specialists[2].model, a.steps[0].model]).toEqual(['OPENAI_API_KEY', 'gpt-4o-mini', undefined]);
+    expect([a.steps[0].router.api_key_env_var, a.steps[0].specialists[2].model, a.steps[0].model]).toEqual(['OPENAI_API_KEY', 'gpt-5.4-mini', undefined]);
     const b = withModel(a, claude);
     expect(JSON.stringify(b)).not.toContain('api_key_env_var');
     expect([b.llm_resource_key, ...modelsIn(b)]).toEqual(['ai', 'anthropic/claude-haiku']);
@@ -53,7 +53,7 @@ describe('changing steps', () => {
     const added = stepsOf(a)[2];
     expect(readsFrom(added)).toContain('to_do');
     expect(a.outputs.assets).toHaveLength(3);
-    expect(modelsIn(a)).toEqual(['gpt-4o-mini']);
+    expect(modelsIn(a)).toEqual(['gpt-5.4-mini']);
     expect(modelOf(a).apiKeyEnvVar).toBe('OPENAI_API_KEY');
     // NVIDIA's own model names have a slash in them, which is not the provider.
     const nvidia = withModel(a, { connection: '', provider: 'nvidia_nim', model: 'meta/llama-3.1-70b-instruct', apiKeyEnvVar: 'NVIDIA_NIM_API_KEY' });

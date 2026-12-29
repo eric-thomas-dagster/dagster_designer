@@ -20,7 +20,7 @@ class TryExtractionRequest(BaseModel):
     # Names the extraction so results are scored against its golden set (values a person confirmed). Optional.
     asset_name: str | None = None
     document_type: str = "custom"
-    model: str = "gpt-4o"
+    model: str = "gpt-5.4-mini"
     api_key_env_var: str | None = "OPENAI_API_KEY"
     # For a local/self-hosted model (e.g. OLLAMA_API_BASE with model "ollama/llava").
     api_base_env_var: str | None = None
