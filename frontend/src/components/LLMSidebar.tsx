@@ -5,6 +5,8 @@ import { assetsApi } from '@/services/api';
 import { useProjectStore } from '@/hooks/useProject';
 import { useIsDarkMode } from '@/hooks/useIsDarkMode';
 import { parseUpstreamAssetKeys } from '@/lib/upstreamAssetKeys';
+import { GEMINI_MODELS, LITELLM_GEMINI } from '@/lib/aiModels';
+import { RetiredModelHint } from './RetiredModelHint';
 
 interface LLMSidebarProps {
   attributes: Record<string, any>;
@@ -39,7 +41,7 @@ const PROVIDERS: Provider[] = [
   {
     id: 'litellm',
     label: 'LiteLLM',
-    models: ['gpt-5.4-mini', 'claude-haiku-5-5', 'gemini/gemini-2.5-flash', 'mistral/mistral-large-latest', 'mistral/mistral-small-latest', 'nvidia_nim/nvidia/nemotron-3.5-super-vl-120b-a12b', 'nvidia_nim/openai/gpt-oss-20b'],
+    models: ['gpt-5.4-mini', 'claude-haiku-5-5', LITELLM_GEMINI, 'mistral/mistral-large-latest', 'mistral/mistral-small-latest', 'nvidia_nim/nvidia/nemotron-3.5-super-vl-120b-a12b', 'nvidia_nim/openai/gpt-oss-20b'],
     match: (t) => /litellm/i.test(t),
     docsUrl: 'https://docs.litellm.ai/docs/providers',
   },
@@ -75,14 +77,9 @@ const PROVIDERS: Provider[] = [
   {
     id: 'gemini',
     label: 'Google Gemini',
-    models: [
-      'gemini-2.5-pro',
-      'gemini-2.5-flash',
-      'gemini-2.0-flash',
-      'gemini-1.5-pro',
-    ],
+    models: GEMINI_MODELS,
     match: (t) => /gemini|google/i.test(t),
-    docsUrl: 'https://ai.google.dev/gemini-api/docs/models',
+    docsUrl: 'https://aistudio.google.com/docs/models',
   },
   {
     id: 'groq',
@@ -224,6 +221,7 @@ export function LLMSidebar({ attributes, onChange, onOpenAdvanced, componentType
           <datalist id={`models-${provider.id}`}>
             {provider.models.map((m) => <option key={m} value={m} />)}
           </datalist>
+          <RetiredModelHint model={model} />
           {provider.docsUrl && (
             <a
               href={provider.docsUrl}

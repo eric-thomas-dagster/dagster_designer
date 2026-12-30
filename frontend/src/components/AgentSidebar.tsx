@@ -4,7 +4,9 @@ import { Bot, Plus, X, Server, Sparkles } from 'lucide-react';
 import { useIsDarkMode } from '@/hooks/useIsDarkMode';
 import { isAgent } from '@/lib/agentLookups';
 import { ANSWER_PROVIDERS } from '@/lib/ragQuery';
+import { GEMINI_MODELS, LITELLM_GEMINI } from '@/lib/aiModels';
 import { AgentLookups } from './AgentLookups';
+import { RetiredModelHint } from './RetiredModelHint';
 
 interface AgentSidebarProps {
   attributes: Record<string, any>;
@@ -42,11 +44,11 @@ const PROVIDERS: Provider[] = [
   {
     id: 'gemini',
     label: 'Google Gemini',
-    models: ['gemini-2.5-pro', 'gemini-2.5-flash', 'gemini-2.0-flash'],
+    models: GEMINI_MODELS,
     match: (t) => /gemini|google/i.test(t),
     hasThinkingBudget: true,
   },
-  { id: 'litellm', label: 'LiteLLM', models: ['openai/gpt-5.4-mini', 'anthropic/claude-haiku-5-5', 'gemini/gemini-2.5-flash', 'mistral/mistral-large-latest', 'mistral/mistral-small-latest', 'nvidia_nim/nvidia/nemotron-3.5-super-vl-120b-a12b', 'nvidia_nim/openai/gpt-oss-20b'], match: (t) => /litellm/i.test(t) },
+  { id: 'litellm', label: 'LiteLLM', models: ['openai/gpt-5.4-mini', 'anthropic/claude-haiku-5-5', LITELLM_GEMINI, 'mistral/mistral-large-latest', 'mistral/mistral-small-latest', 'nvidia_nim/nvidia/nemotron-3.5-super-vl-120b-a12b', 'nvidia_nim/openai/gpt-oss-20b'], match: (t) => /litellm/i.test(t) },
   { id: 'openai', label: 'OpenAI', models: ['gpt-5.4-mini', 'gpt-5.5'], match: (t) => /openai/i.test(t) },
 ];
 const KEY_VARIABLES: Record<string, string> = { anthropic: 'ANTHROPIC_API_KEY', gemini: 'GOOGLE_API_KEY' };
@@ -134,6 +136,7 @@ export function AgentSidebar({ attributes, onChange, onOpenAdvanced, componentTy
           <datalist id={`agent-models-${provider.id}`}>
             {provider.models.map((m) => <option key={m} value={m} />)}
           </datalist>
+          <RetiredModelHint model={model} />
         </div>
         <div>
           <label className="text-[10px] uppercase tracking-wider text-gray-500 mb-1 block">API key env var</label>

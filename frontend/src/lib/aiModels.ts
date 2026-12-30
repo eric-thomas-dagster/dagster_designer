@@ -21,6 +21,21 @@ export interface ProviderFlags {
   other_programs?: AiProgram[];
 }
 
+/** Google's current Gemini models, the one to start with first (https://aistudio.google.com/docs/models, read 2026-12-29).
+ * The backend has its own first choice in agent_facts.py; change both together. */
+export const GEMINI_MODELS = ['gemini-3.8-flash', 'gemini-3.5-flash-lite', 'gemini-3.6-flash', 'gemini-4-carbon', 'gemini-4-neon'];
+/** The same for LiteLLM, which takes a name without `gemini/` for Google Cloud's Vertex AI. */
+export const LITELLM_GEMINI = `gemini/${GEMINI_MODELS[0]}`;
+
+// On Google's deprecations page as shut down or sent on to another model. 2.5 Flash-Lite and the image and voice models are not.
+const RETIRED_GEMINI = /^(gemini\/|google\/|models\/)?gemini-(1\.\d.*|2\.0-.*|pro|pro-vision|2\.5-(pro|flash)|2\.5-flash-preview-09-2025|3-pro-preview|3\.1-flash-lite-preview|4-argon)$/;
+
+/** The model to use in place of a Gemini one that Google has retired, written the same way; null when nothing is wrong. */
+export function retiredGemini(model: string | null | undefined): string | null {
+  const found = RETIRED_GEMINI.exec((model ?? '').trim());
+  return found && `${found[1] ?? ''}${GEMINI_MODELS[0]}`;
+}
+
 /** Hosted models that speak the same language as a local server, so its settings reach them too. */
 export const HOSTED_MODELS = [
   { label: 'Mistral', url: 'https://api.mistral.ai/v1', model: 'mistral-large-latest' },
