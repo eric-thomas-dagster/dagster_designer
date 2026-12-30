@@ -53,3 +53,11 @@ def test_quotes_work_in_the_terminal(client, folder):
         assert r.status_code == 400 and "quotation mark" in r.json()["detail"]
 
 
+def test_a_link_that_leads_nowhere_does_not_hide_the_other_files(client, folder):
+    (folder / "orders.csv").write_text("a")
+    (folder / "gone.csv").symlink_to(folder / "nowhere.csv")
+    (folder / "round").symlink_to(folder)
+    children = client.get("/api/v1/files/list/p").json()["tree"]["children"]
+    assert [(c["name"], c.get("size"), c.get("children")) for c in children] == [("gone.csv", 0, None), ("orders.csv", 1, None), ("round", None, [])]
+
+

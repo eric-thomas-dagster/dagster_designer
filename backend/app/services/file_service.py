@@ -95,7 +95,9 @@ class FileService:
                                 "name": item.name,
                                 "path": relative_path,
                                 "type": "directory",
-                                "children": build_tree(item, relative_to)["children"],
+                                # A link back to a folder it is in would go round and round.
+                                "children": [] if item.is_symlink() and dir_path.resolve().is_relative_to(item.resolve())
+                                else build_tree(item, relative_to)["children"],
                             }
                         )
                     else:
@@ -104,7 +106,7 @@ class FileService:
                                 "name": item.name,
                                 "path": relative_path,
                                 "type": "file",
-                                "size": item.stat().st_size,
+                                "size": item.stat().st_size if item.exists() else 0,  # a link can lead nowhere
                             }
                         )
             except PermissionError:
