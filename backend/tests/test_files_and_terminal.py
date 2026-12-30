@@ -1,0 +1,46 @@
+"""The file list and the terminal of a project."""
+import asyncio
+import os
+import sys
+
+import pytest
+from fastapi.testclient import TestClient
+
+from app.api import files
+from app.main import app
+from app.models.project import Project
+from app.services.project_service import project_service
+
+
+@pytest.fixture
+def folder(tmp_path, monkeypatch):
+    monkeypatch.setattr(files.file_service, "projects_dir", tmp_path)
+    monkeypatch.setattr(project_service, "get_project", lambda pid: Project(id="p", name="Shop", directory_name="shop"))
+    (tmp_path / "shop").mkdir()
+    return tmp_path / "shop"
+
+
+@pytest.fixture
+def client(folder):
+    return TestClient(app, raise_server_exceptions=False)
+
+
+@pytest.mark.skipif(sys.platform == "win32", reason="Windows stops it another way")
+def test_stopping_a_command_stops_only_that_command(folder, monkeypatch):
+    """The signal went to Designer's own group of processes, so Ctrl+C in the terminal stopped Designer."""
+    (folder / "log.txt").write_text("started\n")
+    stopped = []
+    real = os.killpg
+    monkeypatch.setattr(os, "killpg", lambda group, sig: stopped.append(group) or (group != os.getpgrp() and real(group, sig)))
+
+    class Page:
+        async def is_disconnected(self): return False
+
+    async def go():
+        stream = (await files.execute_command_stream("p", "tail -f log.txt", Page())).body_iterator
+        assert "started" in await anext(stream)
+        await stream.aclose()  # the page went away
+    asyncio.run(go())
+    assert stopped and os.getpgrp() not in stopped
+
+

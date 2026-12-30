@@ -387,6 +387,8 @@ async def execute_command_stream(project_id: str, command: str, request: Request
                 cwd=str(project_path.absolute()),
                 stdout=asyncio.subprocess.PIPE,
                 stderr=asyncio.subprocess.STDOUT,
+                start_new_session=True,  # its own group: stopping the group below must not stop Designer too
+                limit=16 * 1024 * 1024,  # one long line, such as a JSON file's
             )
 
             assert proc.stdout is not None
