@@ -140,3 +140,50 @@ def test_a_site_opens_with_its_pages_and_nothing_else(monkeypatch, tmp_path):
         with pytest.raises(HTTPException) as e:
             asyncio.run(results.site_page("p", "web~news", outside))
         assert e.value.status_code == 404
+
+
+def _saved(tmp_path, key, value, ran, day=None):
+    """A step's saved result, and Dagster's note of when it last ran."""
+    import json
+    import pickle
+    import sqlite3
+    home = tmp_path / ".designer_dagster_home"
+    p = home / "storage" / key / day if day else home / "storage" / key
+    p.parent.mkdir(parents=True, exist_ok=True)
+    p.write_bytes(pickle.dumps(value))
+    (home / "history" / "runs").mkdir(parents=True, exist_ok=True)
+    db = sqlite3.connect(home / "history" / "runs" / "index.db")
+    db.execute("create table if not exists asset_keys (asset_key text, last_materialization_timestamp text)")
+    db.execute("insert into asset_keys values (?, ?)", (json.dumps(key.split("/")), ran.strftime("%Y-%m-%d %H:%M:%S.%f")))
+    db.commit()
+    db.close()
+    return p
+
+
+def _ask(monkeypatch, tmp_path, key, kinds=()):
+    import sys
+    from pathlib import Path
+    node = SimpleNamespace(id=key, data={"asset_key": key, "kinds": list(kinds)})
+    monkeypatch.setattr(results, "_project_and_dir", lambda pid: _project(tmp_path, [node]))
+    monkeypatch.setattr(results.project_service, "_get_project_python_path", lambda project: Path(sys.executable))
+    monkeypatch.setattr(results, "remember_schema", lambda *a: None)
+    return asyncio.run(results.saved_result("p", key, limit=2))
+
+
+def test_the_last_result_is_read_from_its_file_without_loading_the_project(monkeypatch, tmp_path):
+    from datetime import datetime, timezone
+    now = datetime.now(timezone.utc)
+    _saved(tmp_path, "note", "**Backpack** first.", now, day="2026-12-29")
+    assert _ask(monkeypatch, tmp_path, "note", ["agent"])["value"] == "**Backpack** first."
+    _saved(tmp_path, "shop/orders", [{"id": 1}, {"id": 2}, {"id": 3}], now)
+    r = _ask(monkeypatch, tmp_path, "shop/orders")
+    assert r["success"] and r["data"] == [{"id": 1}, {"id": 2}] and r["row_count"] == 3
+
+
+def test_a_result_the_last_run_didnt_save_is_left_to_the_preview(monkeypatch, tmp_path):
+    from datetime import datetime, timedelta, timezone
+    now = datetime.now(timezone.utc)
+    _saved(tmp_path, "old", "from before it saved to a database", now + timedelta(hours=1))
+    _saved(tmp_path, "nothing", None, now)
+    for key in ("old", "nothing", "never_ran", "../../secret"):
+        assert _ask(monkeypatch, tmp_path, key) == {"success": False}
