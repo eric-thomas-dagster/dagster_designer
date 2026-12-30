@@ -2799,6 +2799,8 @@ export interface BackfillRequest {
   } | null;
   /** Several ranges -- one launch each, however many partitions they span. */
   partition_ranges?: { start: string; end: string }[] | null;
+  /** Steps that need only some of the partitions asked for, and which. */
+  asset_ranges?: Record<string, { start: string; end: string }[]> | null;
   config?: Record<string, any> | null;
   tags?: Record<string, string> | null;
 }

@@ -1,5 +1,5 @@
 import { runLive } from '@/lib/liveRun';
-import { leftOutNote, stepsForPart } from '@/lib/partRun';
+import { leftOutNote, rangesOf, stepsForPart, stepsForParts } from '@/lib/partRun';
 import { trackRun, useIsRunning } from '@/lib/runningAssets';
 import { deleteStep } from '@/lib/stepEdits';
 import { useState, useEffect, useMemo, Suspense } from 'react';
@@ -752,8 +752,11 @@ export function PropertyPanel({ nodeId, onConfigureComponent, onOpenFile, onNewP
       setMaterializeResult(null);
 
       try {
-        const finished = trackRun(currentProject.id, [node.data.asset_key || node.id]);
-        const result = await partitionsApi.launchBackfill(currentProject.id, request).finally(finished);
+        const assetKey = node.data.asset_key || node.id;
+        const { keys, leftOut, only } = await stepsForParts(currentProject.id, currentProject.graph, assetKey, rangesOf(request), 'missing');
+        if (leftOut.length) notify.info(leftOutNote(leftOut, assetKey));
+        const finished = trackRun(currentProject.id, keys);
+        const result = await partitionsApi.launchBackfill(currentProject.id, { ...request, asset_keys: keys, asset_ranges: only }).finally(finished);
 
         setMaterializeResult({
           of: nodeId,
