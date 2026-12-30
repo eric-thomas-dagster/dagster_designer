@@ -92,6 +92,10 @@ def argument_problems(tool: Tool, args: dict[str, Any]) -> list[str]:
             continue
         if not isinstance(v, want) or (isinstance(v, bool) and bool not in want):
             out.append(f"'{k}' must be {'an' if spec['type'][0] in 'aeiou' else 'a'} {spec['type']}")
+            continue
+        inside = (spec.get("items") or {}).get("type", "") if isinstance(v, list) else ""
+        if inside in _JSON_TYPES and not all(isinstance(x, _JSON_TYPES[inside]) for x in v):
+            out.append(f"'{k}' must be a list of {inside}s")
     return out
 
 

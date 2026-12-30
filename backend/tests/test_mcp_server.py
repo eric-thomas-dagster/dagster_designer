@@ -68,6 +68,13 @@ def test_a_wrong_argument_comes_back_as_something_to_fix(client):
     assert r["isError"] and "'component_id' is required" in r["content"][0]["text"]
 
 
+def test_a_list_with_the_wrong_things_in_it_comes_back_as_something_to_fix(client):
+    for tool, args, says in [("run_project", {"project": "x", "assets": [{"asset": "orders"}]}, "'assets' must be a list of strings"),
+                             ("bring_claude_tasks", {"tasks": ["Morning note"]}, "'tasks' must be a list of objects")]:
+        r = rpc(client, "tools/call", {"name": tool, "arguments": args}).json()["result"]
+        assert r["isError"] and says in r["content"][0]["text"]
+
+
 def test_the_rarer_word_decides_the_search():
     items = [{"id": "salesforce_ingestion", "name": "Salesforce Ingestion", "description": "Load data"},
              {"id": "load_data", "name": "Load Data", "description": "Load data from anywhere"},
