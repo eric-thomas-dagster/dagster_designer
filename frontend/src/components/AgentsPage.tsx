@@ -29,6 +29,7 @@ import { AgentLook, givenTo, useLastRun } from './AgentLook';
 import { AgentAdviceCard } from './AgentAdviceCard';
 import { AgentRules } from './AgentRules';
 import { AgentDetailPage } from './AgentDetailPage';
+import { ShareAgent } from './ShareAgent';
 import { AgentTests, testFrom } from './AgentTests';
 import { WhatIfButton } from './WhatIf';
 import { ChangeAnswer } from './ChangeAnswer';
@@ -103,7 +104,8 @@ export function AgentsPage({ onEdit, onShowOnMap, onOpenAsset, onAddKnowledge }:
   const one = agents.find((a) => a.id === open);
   if (one) return (
     <AgentDetailPage name={nameOf(one)} about={`Agent with ${stepsOf(one.attributes ?? {}).length} step${stepsOf(one.attributes ?? {}).length === 1 ? '' : 's'}`} steps={stepsOf(one.attributes ?? {})} history={history?.[`${one.id}::${nameOf(one)}`]} reading={reading}
-      problem={noHistory ? friendlyError((noHistory as Error).message).summary : undefined} days={days} onDays={setDays} onBack={() => setOpen(null)} actions={buttons(one, nameOf(one))}
+      problem={noHistory ? friendlyError((noHistory as Error).message).summary : undefined} days={days} onDays={setDays} onBack={() => setOpen(null)} 
+      actions={<><ShareAgent limits projectId={currentProject.id} name={nameOf(one)} attributes={one.attributes ?? NOTHING} components={currentProject.components} assets={madeBy(one.attributes ?? {})} history={history?.[`${one.id}::${nameOf(one)}`]} days={days} readLast={async () => (await agentsApi.lastRun(currentProject.id, one.attributes?.asset_name_prefix ?? nameOf(one), madeBy(one.attributes ?? {}), one.attributes?.run_input_tag)).last} />{buttons(one, nameOf(one))}</>}
       receipts={{ projectId: currentProject.id, assets: madeBy(one.attributes ?? {}), inputTag: one.attributes?.run_input_tag, given: givenTo(one.attributes ?? {}),
         more: (r, close) => <button type="button" onClick={() => { setMaking(testFrom(r)); close(); }} className="rounded-md border border-gray-300 px-3 py-1.5 text-sm text-gray-700 hover:bg-gray-50">Make a test of it</button> }}
       onSpendLess={{ label: 'Open it with this change', run: ({ change }) => onEdit({ ...one, attributes: withChange(one.attributes ?? {}, change!) }) }}
