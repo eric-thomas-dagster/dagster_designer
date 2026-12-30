@@ -4,7 +4,7 @@ Ollama, LM Studio, vLLM and llama.cpp all serve `/v1/chat/completions`, so suppo
 model name -- not a new protocol. A model id of the form ``local:<name>`` (what the UI's model picker sends for the local entry)
 selects the local server; ``local:`` alone means "the default model from Settings". Anything else keeps meaning OpenAI.
 
-Configuration lives in env vars (set from Settings -> AI Providers, same as the hosted keys, applied without a restart):
+Configuration lives in env vars (set from Settings -> Designer’s AI, same as the hosted keys, applied without a restart):
   LOCAL_LLM_BASE_URL   e.g. http://localhost:11434 (Ollama) or http://localhost:1234/v1 (LM Studio); "/v1" is added if missing
   LOCAL_LLM_MODEL      default model name when the request names none
   LOCAL_LLM_API_KEY    optional; most local servers ignore it
@@ -70,10 +70,10 @@ def resolve_chat_target(model: str) -> ChatTarget:
     if is_local_model(model):
         base = local_base_url()
         if not base:
-            raise EndpointNotConfigured("No local model server is configured. Add its URL in Settings -> AI Providers, then try again.")
+            raise EndpointNotConfigured("No local model server is configured. Add its URL in Settings -> Designer’s AI, then try again.")
         name = model[len(LOCAL_PREFIX):].strip() or local_default_model()
         if not name:
-            raise EndpointNotConfigured("Pick a model name for your local server in Settings -> AI Providers (e.g. llama3.1:70b).")
+            raise EndpointNotConfigured("Pick a model name for your local server in Settings -> Designer’s AI (e.g. llama3.1:70b).")
         headers = {"Content-Type": "application/json"}
         key = os.getenv("LOCAL_LLM_API_KEY", "").strip()
         if key:
@@ -81,7 +81,7 @@ def resolve_chat_target(model: str) -> ChatTarget:
         return ChatTarget(f"{base}/chat/completions", headers, name, "The model in Settings", True)
     key = os.getenv("OPENAI_API_KEY")
     if not key:
-        raise EndpointNotConfigured("OPENAI_API_KEY is not set on the backend. Set it in Settings -> AI Providers, then try again.")
+        raise EndpointNotConfigured("OPENAI_API_KEY is not set on the backend. Set it in Settings -> Designer’s AI, then try again.")
     return ChatTarget(OPENAI_URL, {"Authorization": f"Bearer {key}", "Content-Type": "application/json"}, model, "OpenAI", False)
 
 
@@ -93,10 +93,10 @@ def json_mode_rejected(status_code: int, body: str) -> bool:
 
 def unreachable_message(target: ChatTarget, error: Exception) -> str:
     if type(error).__name__ == "ReadTimeout":
-        return f"{target.model} took too long to answer. Try again, or choose a faster model in Settings -> AI Providers."
+        return f"{target.model} took too long to answer. Try again, or choose a faster model in Settings -> Designer’s AI."
     return (
         f"Couldn't reach the model server at {target.url.rsplit('/chat/completions', 1)[0]} ({type(error).__name__}). "
-        "If it's on this computer, is it running? Is the address right in Settings -> AI Providers?"
+        "If it's on this computer, is it running? Is the address right in Settings -> Designer’s AI?"
     )
 
 

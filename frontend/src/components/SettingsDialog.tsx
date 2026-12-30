@@ -10,7 +10,8 @@ import { PromotionSettingsModal } from './PromotionSettingsModal';
 import { ConnectAiSettings } from './ConnectAiSettings';
 import { ClaudeCodeSettings } from './ClaudeCodeSettings';
 import { OtherProgramsSettings } from './OtherProgramsSettings';
-import { HOSTED_MODELS, hostedAt } from '@/lib/aiModels';
+import { hostedAt } from '@/lib/aiModels';
+import { HERE, isSaved, KEY_CHOICES, keyIsForAnother, missing, sharedChoice, startFrom } from '@/lib/keyChoice';
 import { DetectedLocalModel } from './DetectedLocalModel';
 import { REPO_APP, REPO_DESKTOP } from './HelpHost';
 import { DagsterPlusSignIn } from './DagsterPlusSignIn';
@@ -48,14 +49,17 @@ type SettingsTab = 'ai' | 'connect-ai' | 'dagster-plus' | 'projects' | 'performa
 // Each section of settings gets its own tab, so the dialog stays one screen tall however many sections it grows.
 // Only the AI tab has a Save button (the others apply as you change them).
 const SETTINGS_TABS: Array<{ id: SettingsTab; label: string; desktopOnly?: boolean }> = [
-  { id: 'ai', label: 'AI keys' },
-  { id: 'connect-ai', label: 'Connect your AI' },
+  { id: 'ai', label: 'Designer’s AI' },
+  { id: 'connect-ai', label: 'Use from Claude or Codex' },
   { id: 'dagster-plus', label: 'Dagster+' },
   { id: 'projects', label: 'Projects folder', desktopOnly: true },
   { id: 'performance', label: 'Performance' },
   { id: 'github', label: 'GitHub' },
   { id: 'about', label: 'About' },
 ];
+
+const FIELD = 'flex-1 min-w-0 px-3 py-2 border border-gray-300 rounded-md focus:outline-none focus:ring-2 focus:ring-blue-500 disabled:opacity-50 text-sm';
+const CLEAR = 'px-3 py-2 text-sm text-red-600 border border-gray-300 rounded-md hover:bg-red-50 disabled:opacity-50';
 
 const PROVIDERS_CHANGED_EVENT = 'dagster-ai-providers-changed';
 
@@ -148,6 +152,40 @@ function SettingsDialog({ onClose }: { onClose: () => void }) {
     setLocalPrefer(!!status.local_prefer);
   }, [status]);
 
+  // Only the clicked service's fields show, and looking at another one drops what wasn't saved.
+  const [picked, setPicked] = useState<string | null>(null);
+  const shared = !!picked && picked !== 'OpenAI' && picked !== 'Claude';
+  const pick = (choice: string | null) => {
+    const start = startFrom(choice, status);
+    setPicked(choice);
+    setOpenaiKey(''); setAnthropicKey(''); setAnthropicWorkspaceId(''); setLocalKey(''); setLocalNote(null); setLocalModels([]);
+    setLocalUrl(start.url); setLocalModel(start.model); setLocalPrefer(!!status?.local_prefer);
+  };
+  const removeShared = async () => {
+    setSaving(true);
+    try {
+      setStatus(await saveKeys({ local_api_key: '', local_base_url: '', local_model: '', local_prefer: false }, keyDeps));
+      notify.success(`${picked} removed.`);
+      window.dispatchEvent(new Event(PROVIDERS_CHANGED_EVENT));
+      setPicked(null);
+    } catch (e: any) {
+      notify.error(e?.response?.data?.detail || 'Could not remove it.');
+    } finally {
+      setSaving(false);
+    }
+  };
+  const keyInput = (
+    <input
+      type="password"
+      aria-label={`${picked} API key`}
+      value={localKey}
+      onChange={(e) => setLocalKey(e.target.value)}
+      placeholder={status?.local_api_key_configured && !keyIsForAnother(localUrl, status) ? '••••••••  (enter a new key to replace)' : picked === HERE ? 'API key, usually not needed' : `Paste your ${picked} key`}
+      disabled={saving}
+      className={FIELD}
+    />
+  );
+
   const hasChanges = !!(openaiKey.trim() || anthropicKey.trim() || anthropicWorkspaceId.trim() || localKey.trim())
     || localUrl.trim() !== (status?.local_base_url || '') || localModel.trim() !== (status?.local_model || '') || localPrefer !== !!status?.local_prefer;
   const detectLocalModels = async () => {
@@ -168,6 +206,46 @@ function SettingsDialog({ onClose }: { onClose: () => void }) {
     }
   };
 
+  const address = (
+    <div className="space-y-2">
+      <div className="flex gap-2">
+        <input
+          type="text"
+          aria-label="Address"
+          value={localUrl}
+          onChange={(e) => setLocalUrl(e.target.value)}
+          placeholder="http://localhost:11434"
+          disabled={saving}
+          className={`${FIELD} font-mono`}
+        />
+        <button
+          type="button"
+          onClick={detectLocalModels}
+          disabled={saving || detecting || !localUrl.trim()}
+          className="px-3 py-2 text-sm border border-gray-300 rounded-md hover:bg-gray-50 disabled:opacity-50"
+        >
+          {detecting ? 'Checking…' : 'Find models'}
+        </button>
+      </div>
+      {localNote && <p className={`text-xs ${localNote.ok ? 'text-emerald-700' : 'text-amber-700'}`}>{localNote.text}</p>}
+      <div className="flex">
+        <input
+          type="text"
+          aria-label="Model"
+          list="local-model-options"
+          value={localModel}
+          onChange={(e) => setLocalModel(e.target.value)}
+          placeholder="Model, e.g. llama3.1:70b"
+          disabled={saving}
+          className={`${FIELD} font-mono`}
+        />
+      </div>
+      <datalist id="local-model-options">
+        {localModels.map((m) => <option key={m} value={m} />)}
+      </datalist>
+    </div>
+  );
+
   const save = async () => {
     // Only send fields the user actually typed something into -- an empty
     // field means "leave this key alone", not "clear it". Clearing is a
@@ -181,6 +259,7 @@ function SettingsDialog({ onClose }: { onClose: () => void }) {
     if (localUrl.trim() !== (status?.local_base_url || '')) body.local_base_url = localUrl.trim();
     if (localModel.trim() !== (status?.local_model || '')) body.local_model = localModel.trim();
     if (localKey.trim()) body.local_api_key = localKey.trim();
+    else if (keyIsForAnother(localUrl, status)) body.local_api_key = ''; // one service's key must not go to another
     if (localPrefer !== !!status?.local_prefer) body.local_prefer = localPrefer;
     if (Object.keys(body).length === 0) {
       onClose();
@@ -250,143 +329,88 @@ function SettingsDialog({ onClose }: { onClose: () => void }) {
 
         <div className="flex-1 min-h-0 overflow-y-auto px-6 py-4">
         {tab === 'ai' && (<>
-        <ClaudeCodeSettings onConnect={() => setTab('connect-ai')} status={status} onChange={setStatus} />
-        <OtherProgramsSettings status={status} onChange={setStatus} />
-        <p className="text-sm text-gray-500 mb-4">
-          Or add an API key. Used by the AI assistant across every project. Saved keys apply immediately — no restart needed.
-          {isTauri && keychain === true && ' API keys are kept in your computer’s keychain, not in a file.'}
-          {isTauri && keychain === false && ' No keychain was found on this machine, so API keys are saved in a file in the app’s data folder.'}
-        </p>
-        <div className="space-y-4">
-          <ProviderField
-            label="OpenAI"
-            configured={status?.openai_available ?? false}
-            value={openaiKey}
-            onChange={setOpenaiKey}
-            onClear={() => clearKey('openai')}
-            placeholder="sk-..."
-            getKeyUrl="https://platform.openai.com/api-keys"
-            disabled={saving}
-          />
-          <ProviderField
-            label="Anthropic"
-            configured={status?.anthropic_available ?? false}
-            value={anthropicKey}
-            onChange={setAnthropicKey}
-            onClear={() => clearKey('anthropic')}
-            placeholder="sk-ant-..."
-            getKeyUrl="https://console.anthropic.com/settings/keys"
-            disabled={saving}
-          />
-
-          <div>
-            <div className="flex items-center justify-between mb-1">
-              <label className="text-sm font-medium text-gray-700">
-                Anthropic workspace ID <span className="text-gray-400 font-normal">(optional)</span>
-              </label>
-              {status?.anthropic_workspace_id_configured && (
-                <span className="inline-flex items-center gap-1 text-xs text-emerald-700">
-                  <CheckCircle2 className="w-3.5 h-3.5" /> Configured
-                </span>
-              )}
-            </div>
-            <div className="flex gap-2">
-              <input
-                type="text"
-                value={anthropicWorkspaceId}
-                onChange={(e) => setAnthropicWorkspaceId(e.target.value)}
-                placeholder={status?.anthropic_workspace_id_configured ? '••••••••••••  (enter a new ID to replace)' : 'wrkspc_...'}
-                disabled={saving}
-                className="flex-1 min-w-0 px-3 py-2 border border-gray-300 rounded-md focus:outline-none focus:ring-2 focus:ring-blue-500 disabled:opacity-50"
-              />
-              {status?.anthropic_workspace_id_configured && (
-                <button
-                  onClick={() => clearKey('anthropic_workspace')}
-                  disabled={saving}
-                  className="px-3 py-2 text-sm text-red-600 border border-gray-300 rounded-md hover:bg-red-50 disabled:opacity-50"
-                >
-                  Clear
-                </button>
-              )}
-            </div>
-            <p className="text-xs text-gray-500 mt-1">
-              Only needed if your Anthropic key isn't scoped to a workspace — you'll see an error like
-              "must include the anthropic-workspace-id header" if so. Find it in the Anthropic console under
-              Settings → Workspaces.
-            </p>
-          </div>
-
-          <div className="border-t border-gray-200 pt-4 space-y-2">
-            <div className="flex items-center justify-between">
-              <label className="text-sm font-medium text-gray-700">
-                Another model <span className="text-gray-400 font-normal">(Gemini, Mistral, NVIDIA, Grok, or one on this computer: Ollama, LM Studio, vLLM…)</span>
-              </label>
-              {status?.local_available && (
-                <span className="inline-flex items-center gap-1 text-xs text-emerald-700">
-                  <CheckCircle2 className="w-3.5 h-3.5" /> Configured
-                </span>
-              )}
-            </div>
-            {!status?.local_available && <DetectedLocalModel />}
-            <div className="flex items-center gap-2 text-xs text-gray-600">
-              Fill in for
-              {HOSTED_MODELS.map((h) => (
-                <button key={h.label} type="button" disabled={saving} onClick={() => { setLocalUrl(h.url); setLocalModel(h.model); }}
-                  className="px-2 py-1 border border-gray-300 rounded-md hover:bg-gray-50 disabled:opacity-50">{h.label}</button>
-              ))}
-            </div>
-            {hostedAt(localUrl)?.note && <p className="text-xs text-gray-600">{hostedAt(localUrl)?.note}</p>}
-            <div className="flex gap-2">
-              <input
-                type="text"
-                value={localUrl}
-                onChange={(e) => setLocalUrl(e.target.value)}
-                placeholder="http://localhost:11434"
-                disabled={saving}
-                className="flex-1 min-w-0 px-3 py-2 border border-gray-300 rounded-md focus:outline-none focus:ring-2 focus:ring-blue-500 disabled:opacity-50 font-mono text-sm"
-              />
-              <button
-                onClick={detectLocalModels}
-                disabled={saving || detecting || !localUrl.trim()}
-                className="px-3 py-2 text-sm border border-gray-300 rounded-md hover:bg-gray-50 disabled:opacity-50"
-              >
-                {detecting ? 'Checking…' : 'Detect models'}
+        <p className="mb-4 text-sm text-gray-700">Choose the AI that works for you inside Designer. One is enough.</p>
+        <section className="mb-5 rounded-lg border border-gray-200 p-4">
+          <h3 className="text-sm font-semibold text-gray-900">With an API key</h3>
+          <div className="mt-2 flex flex-wrap gap-2">
+            {KEY_CHOICES.map((c) => (
+              <button key={c} type="button" aria-pressed={picked === c} disabled={saving} onClick={() => pick(picked === c ? null : c)}
+                className={`inline-flex items-center gap-1 rounded-md border px-2.5 py-1 text-sm disabled:opacity-50 ${picked === c ? 'border-primary bg-primary/10 font-medium text-primary' : 'border-gray-300 hover:bg-gray-50'}`}>
+                {isSaved(c, status) && <CheckCircle2 className="h-3.5 w-3.5 text-emerald-700" aria-label="Saved" />}{c}
               </button>
-            </div>
-            {localNote && <p className={`text-xs ${localNote.ok ? 'text-emerald-700' : 'text-amber-700'}`}>{localNote.text}</p>}
-            <input
-              type="text"
-              list="local-model-options"
-              value={localModel}
-              onChange={(e) => setLocalModel(e.target.value)}
-              placeholder="Default model, e.g. llama3.1:70b"
-              disabled={saving}
-              className="w-full px-3 py-2 border border-gray-300 rounded-md focus:outline-none focus:ring-2 focus:ring-blue-500 disabled:opacity-50 font-mono text-sm"
-            />
-            <datalist id="local-model-options">
-              {localModels.map((m) => <option key={m} value={m} />)}
-            </datalist>
-            <input
-              type="password"
-              value={localKey}
-              onChange={(e) => setLocalKey(e.target.value)}
-              placeholder={status?.local_api_key_configured ? '••••••••  (enter a new key to replace)' : 'API key (needed for Gemini, Mistral, NVIDIA and Grok, usually not on this computer)'}
-              disabled={saving}
-              className="w-full px-3 py-2 border border-gray-300 rounded-md focus:outline-none focus:ring-2 focus:ring-blue-500 disabled:opacity-50 text-sm"
-            />
-            <label className="flex items-start gap-2 text-xs text-gray-700">
-              <input type="checkbox" checked={localPrefer} onChange={(e) => setLocalPrefer(e.target.checked)} className="mt-0.5" />
-              <span>Use this model for Dagster AI chat even when a hosted key is also set</span>
-            </label>
-            <p className="text-xs text-gray-500">
-              It then shows up in the model picker by its name. The planner sends a long prompt and needs strictly valid JSON, so
-              use a large model with a big context window (roughly 70B-class, 16k+ tokens). Smaller models work for chat and extraction but
-              often fail at planning. In Ollama, raise the context size (<span className="font-mono">num_ctx</span>) — its default silently truncates.
-              Document extraction uses its own <span className="font-mono">API base env var</span> field.
-            </p>
+            ))}
           </div>
-        </div>
-
+          {!picked && !status?.local_available && <div className="mt-3"><DetectedLocalModel /></div>}
+          {picked && <div className="mt-3 space-y-2">
+            {picked === 'OpenAI' && <ProviderField
+              label="OpenAI"
+              configured={status?.openai_available ?? false}
+              value={openaiKey}
+              onChange={setOpenaiKey}
+              onClear={() => clearKey('openai')}
+              placeholder="sk-..."
+              getKeyUrl="https://platform.openai.com/api-keys"
+              disabled={saving}
+            />}
+            {picked === 'Claude' && <>
+              <ProviderField
+                label="Anthropic"
+                configured={status?.anthropic_available ?? false}
+                value={anthropicKey}
+                onChange={setAnthropicKey}
+                onClear={() => clearKey('anthropic')}
+                placeholder="sk-ant-..."
+                getKeyUrl="https://console.anthropic.com/settings/keys"
+                disabled={saving}
+              />
+              <details open={status?.anthropic_workspace_id_configured}>
+                <summary className="cursor-pointer text-xs text-gray-600">Workspace ID, only if Anthropic asks for one</summary>
+                <div className="mt-2 flex gap-2">
+                  <input
+                    type="text"
+                    aria-label="Anthropic workspace ID"
+                    value={anthropicWorkspaceId}
+                    onChange={(e) => setAnthropicWorkspaceId(e.target.value)}
+                    placeholder={status?.anthropic_workspace_id_configured ? '••••••••••••  (enter a new ID to replace)' : 'wrkspc_...'}
+                    disabled={saving}
+                    className={FIELD}
+                  />
+                  {status?.anthropic_workspace_id_configured && <button type="button" onClick={() => clearKey('anthropic_workspace')} disabled={saving} className={CLEAR}>Clear</button>}
+                </div>
+                <p className="mt-1 text-xs text-gray-500">It is in the Anthropic console under Settings → Workspaces.</p>
+              </details>
+            </>}
+            {shared && <>
+              {sharedChoice(status) && sharedChoice(status) !== picked && (
+                <p className="text-xs text-amber-700">Saving this replaces {sharedChoice(status) === HERE ? 'the model on this computer' : sharedChoice(status)}. Designer keeps one of these at a time.</p>
+              )}
+              {picked === HERE && !status?.local_available && <DetectedLocalModel />}
+              {picked === HERE ? address : (
+                <div>
+                  <div className="flex gap-2">{keyInput}{isSaved(picked, status) && <button type="button" onClick={() => void removeShared()} disabled={saving} className={CLEAR}>Clear</button>}</div>
+                  {hostedAt(localUrl) && <a href={hostedAt(localUrl)!.getKey} target="_blank" rel="noreferrer" className="mt-1 inline-flex items-center gap-1 text-xs text-primary hover:underline">Get a {picked} key <ExternalLink className="h-3 w-3" /></a>}
+                  {hostedAt(localUrl)?.note && <p className="mt-1 text-xs text-gray-600">{hostedAt(localUrl)?.note}</p>}
+                </div>
+              )}
+              <details>
+                <summary className="cursor-pointer text-xs text-gray-600">More options</summary>
+                <div className="mt-2 space-y-2">
+                  {picked === HERE ? <div className="flex gap-2">{keyInput}{isSaved(picked, status) && <button type="button" onClick={() => void removeShared()} disabled={saving} className={CLEAR}>Clear</button>}</div> : address}
+                  <label className="flex items-start gap-2 text-xs text-gray-700">
+                    <input type="checkbox" checked={localPrefer} onChange={(e) => setLocalPrefer(e.target.checked)} className="mt-0.5" />
+                    <span>Answer Dagster questions with this one, even if an OpenAI or Claude key is saved too</span>
+                  </label>
+                  {picked === HERE && <p className="text-xs text-gray-500">Planning needs a large model (about 70B, 16k tokens of context or more). Small ones are fine for chat. In Ollama, raise the context size (<span className="font-mono">num_ctx</span>).</p>}
+                </div>
+              </details>
+            </>}
+            {isTauri && keychain === true && <p className="text-xs text-gray-500">Keys are kept in your computer’s keychain, not in a file.</p>}
+            {isTauri && keychain === false && <p className="text-xs text-gray-500">This computer has no keychain, so keys are saved in a file in the app’s data folder.</p>}
+          </div>}
+        </section>
+        <OtherProgramsSettings status={status} onChange={setStatus}>
+          <ClaudeCodeSettings onConnect={() => setTab('connect-ai')} status={status} onChange={setStatus} />
+        </OtherProgramsSettings>
         </>)}
 
         {tab === 'dagster-plus' && (
@@ -415,7 +439,7 @@ function SettingsDialog({ onClose }: { onClose: () => void }) {
           </button>
           {tab === 'ai' && <button
             onClick={save}
-            disabled={saving || !hasChanges}
+            disabled={saving || !hasChanges || !!missing(picked, localUrl, localKey, status)}
             className="px-4 py-2 text-sm bg-primary text-primary-foreground rounded-md hover:bg-accent disabled:opacity-50 disabled:cursor-not-allowed"
           >
             {saving ? 'Saving…' : 'Save'}

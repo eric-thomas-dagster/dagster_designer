@@ -1,15 +1,14 @@
-import { useState } from 'react';
+import { useState, type ReactNode } from 'react';
 import { CheckCircle2, ExternalLink } from 'lucide-react';
 import { aiApi, type AiProgram, type AiProvidersStatus } from '@/services/api';
 import { notify } from './Notifications';
 import { ProgramSignInButton } from './ProgramSignInButton';
 import { programState, PLAN_OF } from '@/lib/aiPrograms';
 
-/** Another AI program in Claude Code's place. Turning one on turns the others off: Designer uses one at a time. */
-export function OtherProgramsSettings({ status, onChange }: { status: AiProvidersStatus | null; onChange: (next: AiProvidersStatus) => void }) {
+/** The AI programs on this computer, Claude Code first. Turning one on turns the others off: Designer uses one at a time. */
+export function OtherProgramsSettings({ status, onChange, children }: { status: AiProvidersStatus | null; onChange: (next: AiProvidersStatus) => void; /** Claude Code's row. */ children?: ReactNode }) {
   const [busy, setBusy] = useState<string | null>(null);
   const programs = status?.other_programs ?? [];
-  if (!programs.length) return null;
 
   const toggle = async (p: AiProgram) => {
     setBusy(p.id);
@@ -25,11 +24,12 @@ export function OtherProgramsSettings({ status, onChange }: { status: AiProvider
 
   return (
     <div className="mb-5 rounded-lg border border-gray-200 p-4">
-      <h3 className="text-sm font-semibold text-gray-900">Or use another AI program on this computer</h3>
+      <h3 className="text-sm font-semibold text-gray-900">With a plan you already have, no key needed</h3>
       <p className="mt-1 text-xs text-gray-500">
-        Designer uses one at a time. They do what Claude Code does here: plan pipelines, answer questions, explain and fix problems, and import from other tools.
+        Uses an AI program on this computer. One at a time.
       </p>
-      <ul className="mt-3 divide-y divide-gray-100">
+      <ul className="mt-2 divide-y divide-gray-100">
+        {children}
         {programs.map((p) => {
           const state = programState(p);
           return (

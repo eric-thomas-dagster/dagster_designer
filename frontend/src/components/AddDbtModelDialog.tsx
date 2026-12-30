@@ -371,7 +371,7 @@ export function AddDbtModelDialog({ open, onOpenChange, projectId, onCreated }: 
               <div className="space-y-2">
                 {availableAiModels.length === 0 ? (
                   <p className="text-xs text-amber-700 bg-amber-50 border border-amber-200 rounded p-2">
-                    No AI provider configured — add an Anthropic or OpenAI key in Settings → AI Providers to use this.
+                    No AI provider configured — add an Anthropic or OpenAI key in Settings → Designer’s AI to use this.
                   </p>
                 ) : (
                   <div className="flex items-center justify-end">

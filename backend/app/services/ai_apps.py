@@ -43,7 +43,7 @@ APPS = {
     "vibe": {"name": "Mistral Vibe", "url": _vibe_url, "get": "https://docs.mistral.ai/vibe/code/cli",
              "add": lambda at: ["mcp", "add", NAME, "--url", at, "--no-login"],
              "remove": ["mcp", "remove", NAME]},
-    # Only for Designer's own AI so far (ai_program): these aren't offered under "Connect your AI", so they have no "add".
+    # Only for Designer's own AI so far (ai_program): these aren't offered under "Use from Claude or Codex", so they have no "add".
     "opencode": {"name": "OpenCode", "get": "https://opencode.ai/docs"},
     "agy": {"name": "Antigravity", "get": "https://antigravity.google/docs/install"},
     "pi": {"name": "Pi", "get": "https://pi.dev"},

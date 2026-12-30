@@ -53,3 +53,19 @@ def test_a_field_that_may_be_one_of_several_types():
     schema = {"attributes": {"limit": {"type": ["integer", "null"], "required": True}}}
     assert genie_service._render_schema_fields(schema) == "limit(integer|null,required)"
     assert genie_service._type_mismatches(schema, {"limit": 5}) == []
+
+
+def test_a_saved_key_never_goes_to_another_address(monkeypatch):
+    monkeypatch.setenv("LOCAL_LLM_BASE_URL", GOOGLE)
+    monkeypatch.setenv("LOCAL_LLM_API_KEY", "googles-key")
+    sent = []
+    real = httpx.AsyncClient
+
+    def handle(request):
+        sent.append(request.headers.get("authorization"))
+        return httpx.Response(200, json={"data": []})
+
+    monkeypatch.setattr(httpx, "AsyncClient", lambda **k: real(transport=httpx.MockTransport(handle)))
+    for url in (GOOGLE, "https://api.mistral.ai/v1"):
+        TestClient(app).get("/api/v1/ai/local/models", params={"base_url": url})
+    assert sent == ["Bearer googles-key", None]

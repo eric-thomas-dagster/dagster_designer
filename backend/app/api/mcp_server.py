@@ -1,7 +1,7 @@
 """Lets an AI app build in Designer over the Model Context Protocol (see services/mcp_tools.py for what it can do).
 
 - POST /mcp                          the MCP endpoint, for programs on this computer only
-- GET  /mcp/connection               what the "Connect your AI" screen shows
+- GET  /mcp/connection               what the "Use from Claude or Codex" screen shows
 - POST /mcp/connect-claude-desktop   adds Designer to Claude Desktop's settings, when the user presses the button
 - PUT  /mcp/apps/{app}               adds Designer to Claude Code, Codex or Mistral Vibe, or takes it out
 """
