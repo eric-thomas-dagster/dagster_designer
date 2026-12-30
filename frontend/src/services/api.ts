@@ -4572,7 +4572,7 @@ export interface ComponentSetting {
   text_items: boolean;
 }
 /** What an agent stopped for, until a person answers. */
-export interface Approval { component: string; agent: string; step: string; key: string; asked_at: string | null; summary: string; preview: string; fingerprint: string; resumes: boolean; /** It was approved before, but the agent couldn't carry on. */ again?: boolean }
+export interface Approval { component: string; agent: string; step: string; key: string; asked_at: string | null; summary: string; preview: string; fingerprint: string; resumes: boolean; /** It was approved before, but the agent couldn't carry on. */ again?: boolean; /** Asked by an agent that keeps its questions in cloud storage, such as one on Dagster+. */ cloud?: boolean; }
 /** A try of an agent: what each step has come to so far. */
 export interface AgentTry {
   id: string;
@@ -4689,7 +4689,7 @@ export const agentsApi = {
   tryStatus: async (id: string): Promise<AgentTry> => (await api.get(`/agents/try/${id}`)).data,
   tryStop: async (id: string): Promise<void> => { await api.delete(`/agents/try/${id}`); },
   componentForm: async (componentId: string): Promise<{ fields?: ComponentSetting[]; problem?: string }> => (await api.get(`/agents/component-form/${componentId}`)).data,
-  approvals: async (projectId: string): Promise<{ approvals: Approval[] }> => (await api.get(`/agents/${projectId}/approvals`)).data,
+  approvals: async (projectId: string): Promise<{ approvals: Approval[]; /** Agents whose questions are in storage that can't be read from here. */ problems?: { agent: string; text: string }[] }> => (await api.get(`/agents/${projectId}/approvals`)).data,
   decide: async (projectId: string, a: Approval, approved: boolean, reason = ''): Promise<void> => {
     await api.post(`/agents/${projectId}/approvals`, { component: a.component, step: a.step, key: a.key, fingerprint: a.fingerprint, approved, reason });
   },
