@@ -1,5 +1,6 @@
 import { useState, useEffect, useRef } from 'react';
 import { requestTemplate } from '@/lib/templates';
+import { useEscape } from '@/hooks/useEscape';
 import { requestAddData, requestGenieAsk, projectNameFromAsk, type WelcomeAction } from './WelcomeScreen';
 import { OfflineCatalogNotice } from './OfflineCatalogNotice';
 import { useProjectStore } from '@/hooks/useProject';
@@ -72,7 +73,7 @@ export function ProjectManager() {
   const [codePreview, setCodePreview] = useState<Record<string, string>>({});
   const [isCreating, setIsCreating] = useState(false);
   // Set by a welcome-screen card: open Add data with this search once the new project exists. Cleared by closeAllDialogs.
-  const afterCreateAddDataRef = useRef<string | null>(null);
+  const afterCreateAddDataRef = useRef<{ addData: string; pick?: string } | null>(null);
   // Same goal as state, so the dialog can show only what that goal needs: a name. A Git field and a list of example
   // projects read as odd right after picking "Load a spreadsheet". null = the full New Project dialog.
   const [newProjectGoal, setNewProjectGoal] = useState<string | null>(null);
@@ -162,7 +163,7 @@ export function ProjectManager() {
       if (!detail) return;
       closeAllDialogs();
       if (detail.action === 'new') {
-        afterCreateAddDataRef.current = detail.then ? detail.then.addData : null;
+        afterCreateAddDataRef.current = detail.then ?? null;
         setNewProjectGoal(detail.then ? detail.then.addData : null);
         setNewProjectGitRepo('');
         setSelectedTemplate(null);
@@ -299,6 +300,13 @@ export function ProjectManager() {
     }
   };
 
+  const closeNewDialog = () => {
+    setShowNewDialog(false);
+    setSelectedTemplate(null);
+    setNewProjectGoal(null);
+  };
+  useEscape(closeNewDialog, showNewDialog && !isCreating);
+
   const handleCreateProject = async () => {
     if (!newProjectName.trim()) return;
 
@@ -330,7 +338,7 @@ export function ProjectManager() {
       setSelectedTemplate(null);
       setShowNewDialog(false);
       if (afterCreateAddDataRef.current !== null && !newProjectGitRepo && !selectedTemplate) {
-        requestAddData(afterCreateAddDataRef.current);
+        requestAddData(afterCreateAddDataRef.current.addData, afterCreateAddDataRef.current.pick);
       }
       afterCreateAddDataRef.current = null;
       setNewProjectGoal(null);
@@ -1112,12 +1120,9 @@ export function ProjectManager() {
             <div className="flex items-center justify-between mb-4">
               <h2 className="text-lg font-semibold">{newProjectGoal !== null ? 'Name your project' : 'New project'}</h2>
               <button
-                onClick={() => {
-                  setShowNewDialog(false);
-                  setSelectedTemplate(null);
-                  setNewProjectGoal(null);
-                }}
+                onClick={closeNewDialog}
                 disabled={isCreating}
+                aria-label="Close"
               >
                 <X className="w-5 h-5 text-gray-400 hover:text-gray-600" />
               </button>
@@ -1134,7 +1139,7 @@ export function ProjectManager() {
               )}
               <div>
                 <label className="block text-sm font-medium text-gray-700 mb-1">
-                  Project Name
+                  Project name
                 </label>
                 <input
                   type="text"
@@ -1220,10 +1225,7 @@ export function ProjectManager() {
 
               <div className="flex justify-end space-x-2">
                 <button
-                  onClick={() => {
-                    setShowNewDialog(false);
-                    setSelectedTemplate(null);
-                  }}
+                  onClick={closeNewDialog}
                   disabled={isCreating}
                   className="px-4 py-2 text-sm text-gray-700 hover:bg-gray-100 rounded-md disabled:opacity-50 disabled:cursor-not-allowed"
                 >
@@ -1231,7 +1233,8 @@ export function ProjectManager() {
                 </button>
                 <button
                   onClick={handleCreateProject}
-                  disabled={isCreating}
+                  disabled={isCreating || !newProjectName.trim()}
+                  title={newProjectName.trim() ? undefined : 'Give the project a name first'}
                   className="px-4 py-2 text-sm bg-blue-600 text-white rounded-md hover:bg-blue-700 disabled:opacity-50 disabled:cursor-not-allowed"
                 >
                   {newProjectGoal !== null ? 'Next' : 'Create'}

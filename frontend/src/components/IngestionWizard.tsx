@@ -15,8 +15,8 @@ import { ATHENA_DESTINATIONS, FILE_TYPES, BUCKET_DESTINATIONS, DEFAULT_DESTINATI
 import { FILE_SOURCES, componentIdFromType } from '@/lib/ingestionSources';
 import {
   PARTITION_KINDS, NO_PARTITIONS, applyPrefill, type IngestionPrefill, assembleDestinationUrl, buildAttributes, defaultAssetName, envVarCounterpart,
-  fieldsReplacedBy, groupFields, isRequired, isResourceField, projectResources, isSecretValueField, isTimePartition, isVisible, labelFor, missingDestinationFields, missingRequiredNames, partitionProblem, splitConnectFields,
-  newSecret, referencedEnvVars, sanitizeAssetName, suggestEnvName, typingAssetName, type ComponentSchemaShape, type DestinationOption,
+  fieldsReplacedBy, groupFields, isRequired, isResourceField, projectResources, isSecretValueField, isTimePartition, isVisible, isWhatItReads, labelFor, missingDestinationFields, missingRequiredNames, partitionProblem, splitConnectFields,
+  newSecret, nothingToRead, referencedEnvVars, sanitizeAssetName, suggestEnvName, typingAssetName, type ComponentSchemaShape, type DestinationOption,
   type FieldSchema, type WizardState,
 } from '@/lib/ingestionWizardFlow';
 
@@ -57,7 +57,7 @@ export function IngestionWizard({ componentType, onClose, onSave, onUseFullForm,
   const [saving, setSaving] = useState(false);
   // The name the person picked this source by ("CSV File"), when Add data recorded one.
   const pickedName = displayNameFor(componentType);
-  const friendlyDefault = pickedName ? sanitizeAssetName(pickedName.toLowerCase().replace(/[^a-z0-9]+/g, '_')) : '';
+  const friendlyDefault = pickedName ? sanitizeAssetName(pickedName.replace(/\(.*\)/, '').toLowerCase().replace(/[^a-z0-9]+/g, '_')) : '';
   const [state, setState] = useState<WizardState>(() => ({
     assetName: friendlyDefault || defaultAssetName(componentType),
     values: {},
@@ -112,6 +112,7 @@ export function IngestionWizard({ componentType, onClose, onSave, onUseFullForm,
     if (id === 'connect') {
       if (!assetNameOk) return 'Give the asset a name using lowercase letters, digits and underscores.';
       if (missingOnConnect.length) return `Still needed: ${missingOnConnect.join(', ')}`;
+      return nothingToRead(props, attributes);
     }
     if (id === 'destination' && state.destination.kind) {
       const d = state.destination;
@@ -154,7 +155,10 @@ export function IngestionWizard({ componentType, onClose, onSave, onUseFullForm,
 
   const renderFields = (names: string[]) =>
     names.filter((n) => isVisible(props, attributes, n)).map((name) => {
-      const f = props[name];
+      // The library describes it for programmers ("fsspec URI").
+      const f = name === 'file_path' && /fsspec/i.test(props[name].description ?? '')
+        ? { ...props[name], label: 'File', description: 'A file on this computer, or its address on the web or in cloud storage (https://…, s3://…, gs://… or abfss://…).' }
+        : props[name];
       return (
         <SchemaField
           key={name}
@@ -197,6 +201,8 @@ export function IngestionWizard({ componentType, onClose, onSave, onUseFullForm,
           <p className="mt-1.5 pl-6 text-xs text-blue-800">Check each value below. Credentials are never filled in; you'll choose a variable for them.</p>
         </div>
       )}
+      {/* The file names the data, so it comes first. */}
+      {renderFields(connectRequired.filter(isWhatItReads))}
       <FieldShell label="Name" required description="What to call this data. You'll see it on the canvas and use it in later steps. Lowercase letters, numbers and underscores.">
         <input
           className={inputClass}
@@ -205,7 +211,7 @@ export function IngestionWizard({ componentType, onClose, onSave, onUseFullForm,
           onBlur={() => setState((s) => ({ ...s, assetName: sanitizeAssetName(s.assetName) }))}
         />
       </FieldShell>
-      {renderFields(connectRequired)}
+      {renderFields(connectRequired.filter((n) => !isWhatItReads(n)))}
       {connectOptional.length > 0 && (
         <Collapsible open={showOptional} onToggle={() => setShowOptional((v) => !v)} label={`Optional settings (${connectOptional.length})`}>
           <div className="space-y-5">{renderFields(connectOptional)}</div>

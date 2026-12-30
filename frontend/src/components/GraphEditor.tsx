@@ -469,12 +469,14 @@ function GraphEditorInner({ onNodeSelect, onPrimitiveClick, onAddDataSource, vie
   const { advanced: advancedView } = useSimpleMode();
   const [addDataOpen, setAddDataOpen] = useState(false);
   const [addDataQuery, setAddDataQuery] = useState<string | undefined>(undefined);
+  const [addDataPick, setAddDataPick] = useState<string | undefined>(undefined);
   // The welcome screen asks for Add data right after it creates a project; this canvas may mount after that request.
   useEffect(() => {
     const take = () => {
-      const q = takePendingAddData();
-      if (q === null) return;
-      setAddDataQuery(q);
+      const asked = takePendingAddData();
+      if (asked === null) return;
+      setAddDataQuery(asked.query);
+      setAddDataPick(asked.pick);
       setAddDataOpen(true);
     };
     take();
@@ -3840,8 +3842,9 @@ function GraphEditorInner({ onNodeSelect, onPrimitiveClick, onAddDataSource, vie
           uses so the config modal opens right after install. */}
       <AddDataDialog
         open={addDataOpen}
-        onOpenChange={(o) => { setAddDataOpen(o); if (!o) setAddDataQuery(undefined); }}
+        onOpenChange={(o) => { setAddDataOpen(o); if (!o) { setAddDataQuery(undefined); setAddDataPick(undefined); } }}
         initialQuery={addDataQuery}
+        pick={addDataPick}
         onSourcePicked={(componentType, prefill) => {
           onAddDataSource?.(componentType, prefill);
         }}

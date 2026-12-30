@@ -7,6 +7,7 @@ import { BackButton } from './BackButton';
 import { bringTask, expectTask } from '@/lib/agentLink';
 import type { From } from '@/lib/claudeTask';
 import { examplePath } from '@/lib/platform';
+import { useEscape } from '@/hooks/useEscape';
 
 // File > Import from...: another orchestration or ETL tool's export becomes a Dagster project. The backend has the person's
 // Claude Code follow the matching migrating-*-to-dagster-slim skill; this dialog streams what it is doing. A scheduled task from
@@ -107,6 +108,7 @@ export function MigrationImportModal({ isOpen, onClose, onImported, projects, cu
     reset();
     onClose();
   };
+  useEscape(handleClose, isOpen);
 
   const pickTask = (from: From) => {
     setTask(from); setSourceId(''); setError(null);

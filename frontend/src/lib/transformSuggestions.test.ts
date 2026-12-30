@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { computeColumnSuggestions, computeSelectionSuggestions, dominantCasing } from './transformSuggestions';
+import { computeColumnSuggestions, computeStepSuggestions, computeSelectionSuggestions, dominantCasing } from './transformSuggestions';
 
 describe('computeColumnSuggestions', () => {
   it('suggests trimming whitespace', () => {
@@ -81,8 +81,8 @@ describe('computeColumnSuggestions', () => {
   });
 
   it('suggests forward-fill for a label column with a moderate null rate', () => {
-    const rows = [{ team: 'Red' }, { team: null }, { team: 'Blue' }, { team: 'Blue' }];
-    const suggestions = computeColumnSuggestions(rows, ['team']);
+    const rows = [{ id: 1, team: 'Red' }, { id: 2, team: null }, { id: 3, team: 'Blue' }, { id: 4, team: 'Blue' }];
+    const suggestions = computeColumnSuggestions(rows, ['id', 'team']);
     expect(suggestions.some((s) => s.action.type === 'fillDirectionOp' && s.action.direction === 'ffill')).toBe(true);
   });
 
@@ -90,6 +90,23 @@ describe('computeColumnSuggestions', () => {
     const rows = [{ price: '10' }, { price: null }, { price: '30' }, { price: '40' }];
     const suggestions = computeColumnSuggestions(rows, ['price'], { price: 'float' });
     expect(suggestions.some((s) => s.action.type === 'fillDirectionOp')).toBe(false);
+  });
+
+  it('never suggests removing the punctuation of amounts, emails or addresses (55.25 would become 5525)', () => {
+    for (const values of [['1,200.50', '80', '55.25'], ['$1,200.50', 'unknown'], ['1.200,50 €', '80,00 €'], ['ana@example.com', 'none given'], ['https://example.com/a', 'n/a']]) {
+      const suggestions = computeColumnSuggestions(values.map((v) => ({ v })), ['v']);
+      expect(suggestions.some((s) => s.action.type === 'stringOp' && s.action.operation === 'remove_punctuation')).toBe(false);
+    }
+  });
+
+  it('offers to make amounts with commas numbers instead', () => {
+    const rows = [{ amount: '1,200.50' }, { amount: '80' }, { amount: '55.25' }];
+    expect(computeStepSuggestions(rows, ['amount'], []).map((s) => s.action)).toEqual([{ type: 'orderedStep', step: { kind: 'cast', column: 'amount', to: 'decimal' } }]);
+  });
+
+  it('does not fill an empty row from the row above (it would invent a record)', () => {
+    const rows = [{ id: 1, name: 'Ana' }, { id: 2, name: 'Bo' }, { id: null, name: null }];
+    expect(computeColumnSuggestions(rows, ['id', 'name']).some((s) => s.action.type === 'fillDirectionOp')).toBe(false);
   });
 
   it('suggests dropping duplicate rows when exact duplicates exist', () => {

@@ -129,7 +129,7 @@ describe('validation helpers', () => {
 });
 
 import { componentIdFromType } from './ingestionSources';
-import { isVisible, isRequired, missingRequiredNames, splitConnectFields } from './ingestionWizardFlow';
+import { nothingToRead, isVisible, isRequired, missingRequiredNames, splitConnectFields } from './ingestionWizardFlow';
 
 // SFTP's schema as shipped in dagster-community-components 0.10.202: the rules live in schema.json.
 const sftp: ComponentSchemaShape = {
@@ -337,4 +337,26 @@ it('asks for the username, not the saved connection, when either would do', () =
   } } as any;
   expect(missingRequired(schema, {})).toEqual(['Username']);
   expect(missingRequired(schema, { resource_key: 'sf' })).toEqual([]);
+});
+
+describe('a file that can be anywhere', () => {
+  const props = {
+    file_path: { type: 'string', description: 'Path to the file' },
+    from_upstream: { type: 'object' },
+    azure_account_name_env_var: { type: 'string', description: 'Only used when file_path is an abfs://.../abfss://... URI.' },
+    http_auth_token_env_var: { type: 'string', description: "Required for http_auth_type='bearer'." },
+    api_key_env_var: { type: 'string', description: 'Holds the API key.' },
+  };
+  const upFront = (attrs: Record<string, unknown>) => splitConnectFields({ properties: props }, attrs, Object.keys(props)).primary;
+  it('asks for a sign-in only when the address needs it', () => {
+    expect(upFront({ file_path: '/Users/ana/sales.csv' })).toEqual(['file_path', 'api_key_env_var']);
+    expect(upFront({ file_path: 'abfss://box@acct/sales.csv' })).toContain('azure_account_name_env_var');
+    expect(upFront({ http_auth_token_env_var: 'TOKEN' })).toContain('http_auth_token_env_var');
+  });
+  it('asks for the file unless another step gives it', () => {
+    expect(nothingToRead(props, {})).toBe('Choose the file.');
+    expect(nothingToRead(props, { file_path: 'a.csv' })).toBeNull();
+    expect(nothingToRead(props, { from_upstream: { asset: 'x' } })).toBeNull();
+    expect(nothingToRead({ file_path: props.file_path }, {})).toBeNull();
+  });
 });

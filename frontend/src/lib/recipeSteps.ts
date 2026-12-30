@@ -57,7 +57,17 @@ function best(columns: string[], score: (c: string) => number, min = 0.5): strin
   return pick;
 }
 
-const looksNumericText = (v: any) => typeof v === 'string' && v.trim() !== '' && isFinite(Number(v.trim()));
+// How people write amounts: "$1,200.50". The same rules run on the preview here and in the saved pipeline (`castExpr`): a
+// currency sign in front goes, then each comma that has exactly three digits after it. "1.200,50" fits neither, so it stays text.
+const CURRENCY = '^([-+]?)[$€£¥] *';
+const GROUP_COMMA = '^([-+]?[0-9]+),([0-9]{3})\\b';
+const GROUPS = 4; // up to trillions
+export const plainNumber = (v: any): string => {
+  let t = String(v).trim().replace(new RegExp(CURRENCY), '$1');
+  for (let i = 0; i < GROUPS; i++) t = t.replace(new RegExp(GROUP_COMMA), '$1$2');
+  return t;
+};
+export const looksNumericText = (v: any) => typeof v === 'string' && v.trim() !== '' && isFinite(Number(plainNumber(v)));
 
 /**
  * A new step of `kind`, with defaults read off the data: Parse Dates picks the column (and format) that parses best,
@@ -171,7 +181,7 @@ export function stepForColumn(kind: StepKind, column: string, columns: string[],
   const t = columnTraits(column, rows);
   switch (kind) {
     case 'cast':
-      if (t.numericText) return { kind, column, to: share(sample, column, (v) => Number.isInteger(Number(String(v).trim()))) === 1 ? 'integer' : 'decimal' };
+      if (t.numericText) return { kind, column, to: share(sample, column, (v) => Number.isInteger(Number(plainNumber(v)))) === 1 ? 'integer' : 'decimal' };
       if (share(sample, column, (v) => typeof v === 'string' && castValue(v, 'boolean') !== null) >= 0.9) return { kind, column, to: 'boolean' };
       return { kind, column, to: t.numbers ? 'text' : 'decimal' };
     case 'parseDate':
@@ -231,10 +241,11 @@ export function castValue(v: any, to: CastTarget): any {
     const w = String(v).trim().toLowerCase();
     return TRUE_WORDS.has(w) ? true : FALSE_WORDS.has(w) ? false : null;
   }
-  const t = String(v).trim();
+  const t = plainNumber(v);
   const n = t === '' ? NaN : Number(t);
   if (!isFinite(n)) return null;
-  return to === 'integer' ? Math.round(n) : n;
+  // A half goes to the even number, as pandas and polars do it: 2.5 -> 2, 3.5 -> 4.
+  return to === 'integer' ? (Math.abs(n % 1) === 0.5 ? 2 * Math.round(n / 2) : Math.round(n)) : n;
 }
 
 const pad = (n: number, w = 2) => String(n).padStart(w, '0');
@@ -336,20 +347,23 @@ const pyBoolMap = () =>
   `{${[...[...TRUE_WORDS].map((w) => `${py(w)}: True`), ...[...FALSE_WORDS].map((w) => `${py(w)}: False`)].join(', ')}}`;
 
 function castExpr(e: PipelineEngine, c: string, to: CastTarget): string {
+  const plain = e === 'polars'
+    ? `.str.strip_chars().str.replace(${py(CURRENCY)}, "${'${1}'}")${`.str.replace(${py(GROUP_COMMA)}, "${'${1}${2}'}")`.repeat(GROUPS)}`
+    : `.str.strip().str.replace(${py(CURRENCY)}, ${py('\\1')}, regex=True)${`.str.replace(${py(GROUP_COMMA)}, ${py('\\1\\2')}, regex=True)`.repeat(GROUPS)}`;
   if (e === 'polars') {
     const s = `pl.col(${py(c)}).cast(pl.String)`;
     switch (to) {
       case 'text': return s;
-      case 'decimal': return `${s}.str.strip_chars().cast(pl.Float64, strict=False)`;
-      case 'integer': return `${s}.str.strip_chars().cast(pl.Float64, strict=False).round(0).cast(pl.Int64, strict=False)`;
+      case 'decimal': return `${s}${plain}.cast(pl.Float64, strict=False)`;
+      case 'integer': return `${s}${plain}.cast(pl.Float64, strict=False).round(0).cast(pl.Int64, strict=False)`;
       case 'boolean': return `${s}.str.strip_chars().str.to_lowercase().replace_strict(${pyBoolMap()}, default=None, return_dtype=pl.Boolean)`;
     }
   }
   const s = `df[${py(c)}].astype('string')`;
   switch (to) {
     case 'text': return s;
-    case 'decimal': return `pd.to_numeric(${s}.str.strip(), errors='coerce').astype('float64')`;
-    case 'integer': return `pd.to_numeric(${s}.str.strip(), errors='coerce').round(0).astype('Int64')`;
+    case 'decimal': return `pd.to_numeric(${s}${plain}, errors='coerce').astype('float64')`;
+    case 'integer': return `pd.to_numeric(${s}${plain}, errors='coerce').round(0).astype('Int64')`;
     case 'boolean': return `${s}.str.strip().str.lower().map(${pyBoolMap()}).astype('boolean')`;
   }
 }

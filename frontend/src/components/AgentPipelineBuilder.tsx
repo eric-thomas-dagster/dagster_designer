@@ -3,7 +3,7 @@ import { Sparkles, X, Loader2, Check, User, ChevronDown, ChevronRight, DollarSig
 import { useProjectStore } from '@/hooks/useProject';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { notify } from './Notifications';
-import { openSettings, onAiProvidersChanged } from './SettingsDialog';
+import { onAiProvidersChanged } from './SettingsDialog';
 import { API_BASE, assetsApi, aiApi, type AiProvidersStatus } from '@/services/api';
 import { pickFile } from '@/services/tauri';
 import { applyGeniePicks, resolveComponentIdFromCurrentProject, type GeniePickLike } from '@/lib/applyGeniePicks';
@@ -623,14 +623,7 @@ export function AgentPipelineBuilder({
                   </div>
                   <div className="mb-2"><DetectedLocalModel /></div>
                   <div className="flex flex-wrap items-center gap-2">
-                  <AiProgramButtons ai={providers} onChange={setProviders} />
-                  <button
-                    onClick={openSettings}
-                    className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium bg-primary text-primary-foreground rounded-md hover:bg-accent"
-                  >
-                    <Sparkles className="w-3.5 h-3.5" />
-                    Add API key…
-                  </button>
+                    <AiProgramButtons ai={providers} onChange={setProviders} />
                   </div>
                 </div>
               </div>

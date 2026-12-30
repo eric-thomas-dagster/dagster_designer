@@ -1,5 +1,5 @@
 import { computeProfile } from '@/components/ColumnProfileStrip';
-import { columnTraits, newStep, type RecipeStep } from '@/lib/recipeSteps';
+import { columnTraits, looksNumericText, newStep, plainNumber, type RecipeStep } from '@/lib/recipeSteps';
 
 /**
  * Trifacta/Dataprep-style transform suggestions -- two sources:
@@ -121,6 +121,8 @@ export function computeColumnSuggestions(
     'excludeValues', 'splitOp', 'stringOp', 'dateExtractOp', 'numericOp', 'fillDirectionOp',
   ];
 
+  const isEmpty = (v: any) => v == null || String(v).trim() === '';
+  const notEmptyRows = rows.filter((r) => columns.some((c) => !isEmpty(r[c])));
   for (const col of columns) {
     const profile = computeProfile(rows, col, dtypes?.[col]);
     if (profile.total === 0 || profile.nonNull === 0) continue;
@@ -193,7 +195,9 @@ export function computeColumnSuggestions(
     // the hyphen/etc. IS the meaningful content, not noise).
     // Not for dates: the "-" and ":" in "2026-11-02 08:30" are structure, not stray punctuation.
     const allDates = values.length > 0 && values.every((v) => recognizeTimestamp(v) !== null);
-    if (profile.kind === 'string' && !allDates && values.some((v) => v.length > 6 && PUNCTUATION_RE.test(v))) {
+    // Nor for amounts, emails and web addresses: without its "." "55.25" is 5525.
+    const meansSomething = values.some((v) => looksNumericText(v) || /[0-9][.,][0-9]/.test(v) || EMAIL_RE.test(v.trim()) || /:\/\//.test(v));
+    if (profile.kind === 'string' && !allDates && !meansSomething && values.some((v) => v.length > 6 && PUNCTUATION_RE.test(v))) {
       candidates.push({
         id: `punct-${col}`,
         column: col,
@@ -255,12 +259,14 @@ export function computeColumnSuggestions(
     // blanket drop-every-row-with-any-null flag.
     // Not for numbers: copying the previous row's amount into a blank invents a value. It fits labels left blank
     // under the row above (a spreadsheet's merged cells), which is where it's offered.
-    if (profile.kind !== 'numeric' && profile.nullFrac > 0.05 && profile.nullFrac < 1) {
+    // An empty row isn't a blank under a label: filling it makes up a record.
+    const missing = notEmptyRows.filter((r) => isEmpty(r[col])).length / (notEmptyRows.length || 1);
+    if (profile.kind !== 'numeric' && !values.some(looksNumericText) && missing > 0.05 && missing < 1) {
       candidates.push({
         id: `ffill-${col}`,
         column: col,
         title: `Forward-fill missing values in "${col}"`,
-        description: `${Math.round(profile.nullFrac * 100)}% of sampled rows are missing a value here.`,
+        description: `${Math.round(missing * 100)}% of sampled rows are missing a value here.`,
         action: { type: 'fillDirectionOp', column: col, direction: 'ffill' },
       });
     }
@@ -603,7 +609,7 @@ export function computeStepSuggestions(
         id: `step-cast-${col}`, column: col,
         title: `Make "${col}" a number column`,
         description: 'These values are numbers stored as text, so sorting and math treat them as text.',
-        action: { type: 'orderedStep', step: { kind: 'cast', column: col, to: rows.every((r) => r[col] == null || Number.isInteger(Number(String(r[col]).trim()))) ? 'integer' : 'decimal' } },
+        action: { type: 'orderedStep', step: { kind: 'cast', column: col, to: rows.every((r) => r[col] == null || Number.isInteger(Number(plainNumber(r[col])))) ? 'integer' : 'decimal' } },
       });
     } else if (t.dateText && t.dateText !== '%Y-%m-%d' && t.dateText !== '%Y-%m-%d %H:%M:%S' && !has('parseDate', col)) {
       out.push({

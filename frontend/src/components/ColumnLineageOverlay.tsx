@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { X, Sparkles, ArrowRight, Loader2 } from 'lucide-react';
 import { assetsApi } from '@/services/api';
+import { useEscape } from '@/hooks/useEscape';
 
 interface ColumnLineageOverlayProps {
   projectId: string;
@@ -21,6 +22,7 @@ interface ColumnLineageOverlayProps {
  * without any per-component instrumentation.
  */
 export function ColumnLineageOverlay({ projectId, assetKey, onClose }: ColumnLineageOverlayProps) {
+  useEscape(onClose);
   const [data, setData] = useState<Awaited<ReturnType<typeof assetsApi.columnLineage>> | null>(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);

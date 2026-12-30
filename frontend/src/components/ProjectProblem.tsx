@@ -1,6 +1,7 @@
 import type { ReactNode } from 'react';
 import { Loader2, RefreshCw, X } from 'lucide-react';
 import { conciseValidationReason } from '@/lib/validationReason';
+import { useEscape } from '@/hooks/useEscape';
 
 export interface CheckResult {
   /** null: not known yet. */
@@ -41,6 +42,7 @@ const Output = ({ title, text }: { title: string; text: string }) => (
 
 /** Why the project doesn't load, in one sentence, with what to do about it. The raw output is there for who wants it, folded. */
 export function ProjectProblem({ result, steps, checking, deleting, onCheck, onOpenStep, onDelete, onClose, children }: Props) {
+  useEscape(onClose);
   const failing = result.failing_components ?? [];
   const full = result.details?.stderr || result.details?.validation_error || '';
   const known = conciseValidationReason(full);

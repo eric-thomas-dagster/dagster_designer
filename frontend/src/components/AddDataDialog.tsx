@@ -54,6 +54,8 @@ interface AddDataDialogProps {
   onCloudSourcePicked?: (payload: ConfigureAuthoringPayload) => void;
   /** Search to start with when the dialog opens (the welcome screen's "Load a spreadsheet" passes "csv"). */
   initialQuery?: string;
+  /** A source to set up right away, without choosing one from the list. The list shows if that doesn't work. */
+  pick?: string;
 }
 
 // Only ingestion-shaped categories from the community manifest — we want
@@ -137,7 +139,7 @@ function classify(comp: ManifestComponent): Group {
   return { key: `bin:${bin.id}`, label: bin.label, icon: bin.icon };
 }
 
-export function AddDataDialog({ open, onOpenChange, onSourcePicked, onCloudSourcePicked, initialQuery }: AddDataDialogProps) {
+export function AddDataDialog({ open, onOpenChange, onSourcePicked, onCloudSourcePicked, initialQuery, pick }: AddDataDialogProps) {
   // The install-mode footer is a power-user choice: shown only with advanced features on (always outside Simple mode).
   const { advanced } = useSimpleMode();
   // The picked card's name, handed to the setup form so its title matches what the person clicked.
@@ -261,6 +263,14 @@ export function AddDataDialog({ open, onOpenChange, onSourcePicked, onCloudSourc
     onError: (e: Error) => notify.error(`Install failed: ${e.message}`),
     onSettled: () => setInstallingId(null),
   });
+
+  const picked = pick ? manifest?.components.find((c) => c.id === pick) : undefined;
+  useEffect(() => {
+    if (!open || !picked) return;
+    pickedNameRef.current = picked.name;
+    install.mutate(picked.id);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [open, picked]);
 
   /** Describe it in a sentence: the assistant picks the component and pre-fills what it can, then the wizard opens. */
   const describe = async () => {
