@@ -50,7 +50,7 @@ type SettingsTab = 'ai' | 'connect-ai' | 'dagster-plus' | 'projects' | 'performa
 // Only the AI tab has a Save button (the others apply as you change them).
 const SETTINGS_TABS: Array<{ id: SettingsTab; label: string; desktopOnly?: boolean }> = [
   { id: 'ai', label: 'Designer’s AI' },
-  { id: 'connect-ai', label: 'Use from Claude or Codex' },
+  { id: 'connect-ai', label: 'Use from other AI apps' },
   { id: 'dagster-plus', label: 'Dagster+' },
   { id: 'projects', label: 'Projects folder', desktopOnly: true },
   { id: 'performance', label: 'Performance' },

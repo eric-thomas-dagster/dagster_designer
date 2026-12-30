@@ -45,7 +45,7 @@ function CodingApp({ app, onChange }: { app: AiApp; onChange: (apps: AiApp[]) =>
     }
   };
   return (
-    <section className="rounded-lg border border-gray-200 p-4" aria-label={app.name}>
+    <section className="px-4 py-3" aria-label={app.name}>
       <div className="flex flex-wrap items-center gap-3">
         <h3 className="font-semibold text-gray-900">{app.name}</h3>
         {app.connected && <span className="flex items-center gap-1.5 text-green-700"><CheckCircle2 className="h-4 w-4 shrink-0" /> Connected</span>}
@@ -61,7 +61,7 @@ function CodingApp({ app, onChange }: { app: AiApp; onChange: (apps: AiApp[]) =>
   );
 }
 
-/** Settings > Use from Claude or Codex: let Claude (or another AI app on this computer) build in Designer. */
+/** Settings > Use from other AI apps: let Claude (or another AI app on this computer) build in Designer. */
 export function ConnectAiSettings() {
   const [info, setInfo] = useState<McpConnection | null>(null);
   const [failed, setFailed] = useState(false);
@@ -90,7 +90,7 @@ export function ConnectAiSettings() {
   return (
     <div className="space-y-5 text-sm text-gray-700">
       <p>
-        This is the other way round: you chat in Claude or Codex, and it builds here. Keep Designer open while it works.
+        This is the other way round: you chat in Claude, Codex or another AI app, and it builds here. Keep Designer open while it works.
       </p>
 
       <section className="rounded-lg border border-gray-200 p-4">
@@ -116,7 +116,9 @@ export function ConnectAiSettings() {
         )}
       </section>
 
-      {info.apps.map((app) => <CodingApp key={app.id} app={app} onChange={(apps) => setInfo({ ...info, apps })} />)}
+      <div className="divide-y divide-gray-200 rounded-lg border border-gray-200">
+        {info.apps.map((app) => <CodingApp key={app.id} app={app} onChange={(apps) => setInfo({ ...info, apps })} />)}
+      </div>
 
       <section>
         <h3 className="font-semibold text-gray-900">Then try asking</h3>
@@ -126,7 +128,7 @@ export function ConnectAiSettings() {
       </section>
 
       <details>
-        <summary className="cursor-pointer font-medium text-gray-900">Another AI app, and what it can do</summary>
+        <summary className="cursor-pointer font-medium text-gray-900">An app that isn’t here, and what they can do</summary>
         <p className="mt-2">Any app on this computer that supports MCP can connect to this address:</p>
         <CopyBlock text={info.address} label="Copy the address" />
         <p className="mt-3">To connect in a terminal instead of with a button:</p>
