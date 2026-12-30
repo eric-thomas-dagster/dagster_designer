@@ -65,8 +65,12 @@ jobs:
       - uses: actions/setup-python@v6
         with:
           python-version: "3.12"
+      # The versions in uv.lock, as on our own machines: newer ones hid a test that failed everywhere else. `--locked` stops
+      # here when pyproject.toml changed and uv.lock didn't; run `uv lock` in backend/ then.
       - name: Install the backend and its dev dependencies
-        run: uv pip install --system -r backend/pyproject.toml --extra dev
+        run: |
+          uv export --project backend --locked --extra dev --no-emit-project -o "$RUNNER_TEMP/backend.txt" --quiet
+          uv pip install --system -r "$RUNNER_TEMP/backend.txt"
       - name: Run the backend tests
         working-directory: backend
         run: python -m pytest -q
@@ -93,7 +97,8 @@ jobs:
           cache-dependency-path: frontend/package-lock.json
       - name: Install backend, frontend and browser
         run: |
-          uv pip install --system -r backend/pyproject.toml
+          uv export --project backend --locked --no-emit-project -o "$RUNNER_TEMP/backend.txt" --quiet
+          uv pip install --system -r "$RUNNER_TEMP/backend.txt"
           uv pip install --system playwright psutil
           (cd frontend && npm ci)
           python -m playwright install --with-deps chromium
