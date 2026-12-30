@@ -23,9 +23,9 @@ function loop(now,cx,cy,k,all){ // six white pills around one sentence, joined b
  g.textAlign='center';g.fillStyle='#fff';font(25,700,-.3);g.fillText('Everything is kept in one Dagster project',cx,cy-4);font(19,500);g.fillStyle='#c9c3ff';g.fillText('every run  ·  every version  ·  every answer',cx,cy+30);g.textAlign='left';g.restore()}
 function card(t,end){ // the chapter card, and the last picture
  bg();const T=end?t-D.out:t,k=ease(T/.8);g.globalAlpha=k;const x=130-(1-k)*30;
- rr(x,250,end?250:212,44,22);g.fillStyle='rgba(255,255,255,.13)';g.fill();g.fillStyle=AMBER;font(19,700,1.2);g.fillText(end?'THE WHOLE LOOP':`CHAPTER ${D.n} OF 6`,x+26,279);
- g.fillStyle='#fff';font(66,800,-2.2);let y=375;for(const l of wrap(end?'Start with one small task':D.title,640)){g.fillText(l,x,y);y+=76}
- y+=8;font(27,400);const L=wrap(end?'Bring it in, teach it, set its limits, prove it works, and let it run. Every step you saw is in Dagster Designer.':D.lead,590);g.fillStyle=AMBER;g.fillRect(x,y-26,5,L.length*40+2);g.fillStyle='#dcd8ff';for(const l of L){g.fillText(l,x+28,y+3);y+=40}
+ const K0=end?D.bye[0]:D.kicker;font(19,700,1.2);rr(x,250,g.measureText(K0).width+52,44,22);g.fillStyle='rgba(255,255,255,.13)';g.fill();g.fillStyle=AMBER;font(19,700,1.2);g.fillText(K0,x+26,279);
+ g.fillStyle='#fff';font(66,800,-2.2);let y=375;for(const l of wrap(end?D.bye[1]:D.title,640)){g.fillText(l,x,y);y+=76}
+ y+=8;font(27,400);const L=wrap(end?D.bye[2]:D.lead,590);g.fillStyle=AMBER;g.fillRect(x,y-26,5,L.length*40+2);g.fillStyle='#dcd8ff';for(const l of L){g.fillText(l,x+28,y+3);y+=40}
  g.globalAlpha=1;loop(D.n,1330,500,ease((T-.35)/.8),end)}
 function pointer(x,y,s=1){g.save();g.translate(x,y);g.scale(1.55*s,1.55*s);g.shadowColor='rgba(0,0,0,.35)';g.shadowBlur=7;g.shadowOffsetY=3;g.beginPath();g.moveTo(0,0);g.lineTo(0,19);g.lineTo(4.6,14.8);g.lineTo(7.6,21.6);g.lineTo(10.8,20.2);g.lineTo(7.9,13.6);g.lineTo(14,13.2);g.closePath();g.fillStyle='#14102e';g.fill();g.shadowColor='transparent';g.lineWidth=1.5;g.strokeStyle='#fff';g.lineJoin='round';g.stroke();g.restore()}
 const last=(a)=>a.at(-1);

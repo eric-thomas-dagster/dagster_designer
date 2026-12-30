@@ -55,7 +55,7 @@ def test_a_connected_ai_tries_one_and_the_page_follows(helper, monkeypatch):
     monkeypatch.setattr(agents, "start_try", start)
     monkeypatch.setattr(agent_try, "status", lambda job: {"state": "done", "error": None, "steps": {"answer": {"state": "done", "text": "x" * 9000, "cost": 0.002, "note": None}}})
     r = asyncio.run(mcp_tools.try_agent("p", "helper", "hi"))
-    assert r["ok"] and len(r["steps"]["answer"]["text"]) == mcp_tools._TRIED_CHARS and r["steps"]["answer"]["cut"] is True and r["cost_usd"] == 0.002 and "note" not in r["steps"]["answer"]
+    assert r["ok"] and len(r["steps"]["answer"]["text"]) == mcp_tools._TRIED_CHARS and r["steps"]["answer"]["shortened"].startswith(f"Only the first {mcp_tools._TRIED_CHARS} of ") and "read" not in r and r["cost_usd"] == 0.002 and "note" not in r["steps"]["answer"]
     assert [(e["kind"], e["state"], e["job"]) for e in helper] == [("agent", "trying", "job")]
     assert "sk-secret-value" not in str(helper)
     with pytest.raises(ToolError, match="Pass text"):
@@ -285,3 +285,17 @@ def test_a_table_that_ran_but_was_never_looked_at_is_read_first(monkeypatch):
         asyncio.run(agents._rows_of_the_last_run("p", {"kind": "upstream_asset", "upstream_asset_key": "reviews"}))
     asyncio.run(agents._rows_of_the_last_run("p", {"kind": "literal", "text": "hello"}))
     assert looked == ["reviews"]
+
+
+def test_a_connected_ai_hears_that_a_try_reads_only_the_first_rows(helper, monkeypatch):
+    """It took the five rows of a try for all there were, and told the person that messages were missing."""
+    from app.api import agents
+
+    async def start(project, settings, text):
+        return "job"
+
+    monkeypatch.setattr(agents, "start_try", start)
+    monkeypatch.setattr(agent_try, "status", lambda job: {"state": "done", "error": None, "steps": {"answer": {"state": "done", "text": "Fine"}}})
+    mcp_tools._project("p").components[0].attributes["source"] = {"kind": "upstream_asset", "upstream_asset_key": "messages"}
+    assert asyncio.run(mcp_tools.try_agent("p", "helper"))["read"].startswith("The first 5 rows of messages")
+    assert "read" not in asyncio.run(mcp_tools.try_agent("p", "helper", "hi"))

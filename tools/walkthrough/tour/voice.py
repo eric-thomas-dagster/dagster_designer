@@ -9,7 +9,7 @@ try: made=json.load(open("made.json"))
 except Exception: made={}
 sp=KPipeline(lang_code="a",repo_id="hexgrad/Kokoro-82M")
 for k,s in P:
-    said=re.sub(r"A\.I\. (?=[A-Z])|A\.I\.$","AI. ",s).strip().replace("A.I.","AI").replace("I read it, and","I [read](/ɹˈid/) it, and").replace("press: use in","press: [use](/jˈuz/) in").replace("DuckDB","Duck D B").replace("ChatGPT","Chat G P T")
+    said=re.sub(r"A\.I\. (?=[A-Z])|A\.I\.$","AI. ",s).strip().replace("A.I.","AI").replace("I read it, and","I [read](/ɹˈid/) it, and").replace("press: use in","press: [use](/jˈuz/) in").replace("use from other","[use](/jˈuz/) from other").replace("DuckDB","Duck D B").replace("ChatGPT","Chat G P T")
     m=hashlib.sha256(said.encode()).hexdigest()[:12]
     if made.get(k,{}).get("m")==m: continue
     x=numpy.concatenate([p.audio for p in sp(said,voice="am_adam",speed=0.9)])

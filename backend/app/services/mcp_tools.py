@@ -1038,10 +1038,12 @@ async def try_agent(project: str, step: str, text: str = "") -> Any:
         steps = {k: {a: b[:_TRIED_CHARS] if a == "text" else b for a, b in v.items() if b not in (None, "", [], False)} for k, v in now["steps"].items()}
         for k, v in now["steps"].items():
             if len(v.get("text") or "") > _TRIED_CHARS:
-                steps[k]["cut"] = True  # there is more on screen than here
+                steps[k]["shortened"] = f"Only the first {_TRIED_CHARS} of {len(v['text'])} characters are shown here. The agent wrote all of it."
         error = now["error"] or ("The try was stopped before it finished." if now["state"] == "stopped" else None)
         costs = [v["cost"] for v in now["steps"].values() if v.get("cost") is not None]
+        rows = not text.strip() and (settings.get("source") or {}).get("upstream_asset_key")
         return {"ok": now["state"] == "done", **({"error": error} if error else {}), "steps": steps, **({"cost_usd": round(sum(costs), 6)} if costs else {}),
+                **({"read": f"The first {agent_try.ROWS} rows of {rows}, or all if there are fewer. A real run reads every row."} if rows else {}),
                 "note": "It really asked the AI and used the agent's tools. Nothing was saved in the project, and approvals were taken as given."}
 
     return await _wait(_start(f"Trying {found.id}", None, work()))

@@ -132,10 +132,15 @@ export function sayAutomation(a: Automation): { title: string; detail: string } 
 
 const ENDING: Record<StartKind, string> = { time: 'schedule', files: 'new_files', after: 'after', other: 'trigger' };
 
+/** A schedule that keeps a result for each day or week runs on the clock of those, and ignores its other time zone. */
+const zoneField = (a: Settings) => (a.partition_type ? 'partition_timezone' : 'execution_timezone');
+
 /** The settings to change on a schedule or trigger that is there already, and the ones to take out. Only what the form shows: the rest stays as it was. */
 export function changedSettings(c: Piece, s: Start): { attributes: Settings; remove: string[] } {
   const all = startItem(s, '', '').attributes as Settings;
-  const shown = { time: ['cron_expression', 'execution_timezone'], files: ['directory_path', 'file_pattern'], after: ['monitored_selection'], other: Object.keys(all).filter((k) => !settledFields(s.kind === 'other' ? s.component_id : '').includes(k)) }[s.kind];
+  const zone = zoneField(c.attributes ?? {});
+  if (s.kind === 'time') all[zone] = all.execution_timezone;
+  const shown = { time: ['cron_expression', zone], files: ['directory_path', 'file_pattern'], after: ['monitored_selection'], other: Object.keys(all).filter((k) => !settledFields(s.kind === 'other' ? s.component_id : '').includes(k)) }[s.kind];
   const now = c.attributes ?? {};
   return {
     attributes: Object.fromEntries(shown.filter((k) => JSON.stringify(all[k]) !== JSON.stringify(now[k])).map((k) => [k, all[k]])),
@@ -175,7 +180,7 @@ const startsJob = (c: Piece): string | null => {
 export function startOf(c: Piece): Start | null {
   const a = c.attributes ?? {};
   switch (kindOf(c)) {
-    case 'cron_schedule': return a.cron_expression ? { kind: 'time', when: whenOf(String(a.cron_expression)), timezone: String(a.execution_timezone || a.timezone || 'UTC') } : null;
+    case 'cron_schedule': return a.cron_expression ? { kind: 'time', when: whenOf(String(a.cron_expression)), timezone: String(a[zoneField(a)] || a.timezone || 'UTC') } : null;
     case 'filesystem_monitor': return { kind: 'files', folder: String(a.directory_path ?? ''), files: String(a.file_pattern ?? '.*') };
     case 'asset_to_job_trigger_sensor': {
       // One step may be saved as its name. Anything else in words picks steps by a rule.

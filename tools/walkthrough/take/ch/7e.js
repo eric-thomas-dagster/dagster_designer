@@ -1,0 +1,3 @@
+await beat('g-wide','Map'); await js("[...document.querySelectorAll('button')].filter(b=>/^Hide this panel$/.test(b.ariaLabel||b.title||'')&&b.offsetParent)[0]?.classList.add('hidemap')"); await press('/./','.hidemap',{after:900}).catch(()=>console.log('no hide button')); await js("[...document.querySelectorAll('.react-flow__controls-fitview,button[title*=\"fit\" i],button[aria-label*=\"fit\" i]')][0]?.classList.add('fitmap')"); await press('/./','.fitmap',{after:1200}).catch(()=>console.log('no fit')); await show(300);
+await beat('g-box','Map'); await press('/inbox_checked/','.react-flow__node',{rest:1,after:1800}); await show(900);
+console.log(await js("document.body.innerText.slice(-1500)"));

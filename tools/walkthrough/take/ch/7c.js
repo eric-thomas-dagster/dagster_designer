@@ -1,0 +1,4 @@
+await open1('/^Agents$/'); await js("[...document.querySelectorAll('h2,h3')].find(e=>/^In this project/.test(e.innerText))?.scrollIntoView()"); await sleep(400); await js("window.__c=[...document.querySelectorAll('li')].find(l=>/^Inbox/.test(l.innerText.trim())||/Inbox\\d* runs?|Inbox\\n/.test(l.innerText));[...__c.querySelectorAll('button')].forEach(b=>{if(/^Run$/.test(b.innerText.trim()))b.classList.add('runinbox');if(/^Details$/.test(b.innerText.trim()))b.classList.add('detinbox')})");
+await beat('w-run','Agents'); await press('/Run/','.runinbox',{rest:1,after:1800}); await until("/Waiting for you/.test(document.body.innerText)",170000);
+await js("[...document.querySelectorAll('button')].filter(b=>/^Dismiss$/.test(b.ariaLabel||'')).forEach(b=>b.click())"); await show(500);
+console.log(await js("document.body.innerText.slice(0,6000)"));
