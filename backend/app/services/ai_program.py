@@ -243,7 +243,8 @@ _PI_OFF = ("--no-tools", "--no-extensions", "--no-mcp", "--no-skills", "--no-pro
 
 
 def _pi_answer(instructions: str) -> list[str]:
-    return [*command("pi"), "--mode", "json", "--no-session", *_PI_OFF, "--system-prompt", instructions]
+    # Some models think for minutes otherwise: Grok took 187 seconds for one step of a plan.
+    return [*command("pi"), "--mode", "json", "--no-session", "--thinking", "low", *_PI_OFF, "--system-prompt", instructions]
 
 
 _OPENCODE_AGENT = "dagster-designer-answers"

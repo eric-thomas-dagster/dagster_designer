@@ -150,7 +150,7 @@ say({'type': 'agent_settled'})""")
     data = asyncio.run(ai_program.answer("pi", "Why?", system="Be brief ✓"))
     asked, system, keys, argv = json.loads(data["result"])
     assert (asked, system, keys) == ("Why?", "Be brief ✓", []) and data["usage"] == {"input_tokens": 6, "cache_read_input_tokens": 4, "output_tokens": 2}
-    assert {"--no-tools", "--no-extensions", "--no-mcp", "--no-skills", "--no-context-files", "--no-approve", "--no-session"} <= set(argv)
+    assert {"--no-tools", "--no-extensions", "--no-mcp", "--no-skills", "--no-context-files", "--no-approve", "--no-session"} <= set(argv) and argv[argv.index("--thinking") + 1] == "low"
 
 
 @pytest.mark.parametrize("lists, expected", [("provider  model\ngoogle  gemini-4", True), ("No models available. Use /login", False)])
