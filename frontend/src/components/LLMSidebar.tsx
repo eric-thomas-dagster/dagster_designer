@@ -5,7 +5,7 @@ import { assetsApi } from '@/services/api';
 import { useProjectStore } from '@/hooks/useProject';
 import { useIsDarkMode } from '@/hooks/useIsDarkMode';
 import { parseUpstreamAssetKeys } from '@/lib/upstreamAssetKeys';
-import { GEMINI_MODELS, LITELLM_GEMINI } from '@/lib/aiModels';
+import { GEMINI_MODELS, GROK_MODEL, LITELLM_GEMINI } from '@/lib/aiModels';
 import { RetiredModelHint } from './RetiredModelHint';
 
 interface LLMSidebarProps {
@@ -41,7 +41,7 @@ const PROVIDERS: Provider[] = [
   {
     id: 'litellm',
     label: 'LiteLLM',
-    models: ['gpt-5.4-mini', 'claude-haiku-5-5', LITELLM_GEMINI, 'mistral/mistral-large-latest', 'mistral/mistral-small-latest', 'nvidia_nim/nvidia/nemotron-3.5-super-vl-120b-a12b', 'nvidia_nim/openai/gpt-oss-20b'],
+    models: ['gpt-5.4-mini', 'claude-haiku-5-5', LITELLM_GEMINI, 'mistral/mistral-large-latest', 'mistral/mistral-small-latest', 'nvidia_nim/nvidia/nemotron-3.5-super-vl-120b-a12b', 'nvidia_nim/openai/gpt-oss-20b', `xai/${GROK_MODEL}`],
     match: (t) => /litellm/i.test(t),
     docsUrl: 'https://docs.litellm.ai/docs/providers',
   },

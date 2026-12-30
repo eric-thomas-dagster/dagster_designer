@@ -280,6 +280,11 @@ async def _nvidia_models(http, token, _):
     return [{"name": f"nvidia_nim/{m['id']}"} for m in d["data"]]
 
 
+async def _xai_models(http, token, _):
+    d = await _get(http, "GET", "https://api.grok.com/v1/models", headers={"Authorization": f"Bearer {token}"})
+    return [{"name": f"xai/{m['id']}"} for m in d["data"]]
+
+
 class Service:
     def __init__(self, label: str, component: str, env: list[str], read: Callable, inside: str = ""):
         self.label, self.component, self.env, self.read, self.inside = label, component, env, read, inside
@@ -299,6 +304,7 @@ SERVICES: dict[str, Service] = {
     "anthropic_models": Service("Anthropic models", "Anthropic", ["ANTHROPIC_API_KEY"], _anthropic_models),
     "mistral_models": Service("Mistral models", "Mistral", ["MISTRAL_API_KEY"], _mistral_models),
     "nvidia_models": Service("NVIDIA models", "NVIDIA", ["NVIDIA_NIM_API_KEY", "NVIDIA_API_KEY"], _nvidia_models),
+    "xai_models": Service("Grok models", "xAI", ["XAI_API_KEY"], _xai_models),
 }
 DATABASE = {"tables": "tables in a database", "columns": "columns of a table"}
 _DATABASES = {"Postgres": "postgresql", "Redshift": "postgresql", "MySQL": "mysql", "Mssql": "mssql", "Snowflake": "snowflake",

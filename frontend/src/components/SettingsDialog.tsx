@@ -319,7 +319,7 @@ function SettingsDialog({ onClose }: { onClose: () => void }) {
           <div className="border-t border-gray-200 pt-4 space-y-2">
             <div className="flex items-center justify-between">
               <label className="text-sm font-medium text-gray-700">
-                Another model <span className="text-gray-400 font-normal">(Mistral, NVIDIA, or one on this computer: Ollama, LM Studio, vLLM…)</span>
+                Another model <span className="text-gray-400 font-normal">(Mistral, NVIDIA, Grok, or one on this computer: Ollama, LM Studio, vLLM…)</span>
               </label>
               {status?.local_available && (
                 <span className="inline-flex items-center gap-1 text-xs text-emerald-700">
@@ -369,7 +369,7 @@ function SettingsDialog({ onClose }: { onClose: () => void }) {
               type="password"
               value={localKey}
               onChange={(e) => setLocalKey(e.target.value)}
-              placeholder={status?.local_api_key_configured ? '••••••••  (enter a new key to replace)' : 'API key (needed for Mistral and NVIDIA, usually not on this computer)'}
+              placeholder={status?.local_api_key_configured ? '••••••••  (enter a new key to replace)' : 'API key (needed for Mistral, NVIDIA and Grok, usually not on this computer)'}
               disabled={saving}
               className="w-full px-3 py-2 border border-gray-300 rounded-md focus:outline-none focus:ring-2 focus:ring-blue-500 disabled:opacity-50 text-sm"
             />

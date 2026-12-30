@@ -1,4 +1,4 @@
-import { LITELLM_GEMINI } from './aiModels';
+import { GROK_MODEL, LITELLM_GEMINI } from './aiModels';
 import { KNOWLEDGE_GROUP } from './documentSources';
 import { extractComponentId } from './componentId';
 
@@ -79,6 +79,7 @@ export const ANSWER_PROVIDERS: Record<string, { label: string; model: string; ap
   gemini: { label: 'Google Gemini', model: LITELLM_GEMINI, apiKeyEnvVar: 'GEMINI_API_KEY' },
   mistral: { label: 'Mistral', model: 'mistral/mistral-small-latest', apiKeyEnvVar: 'MISTRAL_API_KEY' },
   nvidia_nim: { label: 'NVIDIA', model: 'nvidia_nim/nvidia/nemotron-3.5-super-vl-120b-a12b', apiKeyEnvVar: 'NVIDIA_NIM_API_KEY' },
+  xai: { label: 'Grok (xAI)', model: `xai/${GROK_MODEL}`, apiKeyEnvVar: 'XAI_API_KEY' },
 };
 
 export interface RagQueryForm {

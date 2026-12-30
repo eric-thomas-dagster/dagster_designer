@@ -11,13 +11,13 @@ import yaml
 # A saved key, and the model to start with when no step in the project names one yet.
 FIRST_MODELS = {
     "ANTHROPIC_API_KEY": "claude-opus-5-6", "OPENAI_API_KEY": "gpt-5.4-mini", "GEMINI_API_KEY": "gemini/gemini-3.8-flash",
-    "MISTRAL_API_KEY": "mistral/mistral-large-latest",
+    "MISTRAL_API_KEY": "mistral/mistral-large-latest", "XAI_API_KEY": "xai/grok-4.7",
 }
 # Gemini names Google has shut down or sends on to another model; the same list as RETIRED_GEMINI in frontend/src/lib/aiModels.ts.
 _RETIRED_GEMINI = re.compile(
     r"(gemini/|google/|models/)?gemini-(1\.\d.*|2\.0-.*|pro|pro-vision|2\.5-(pro|flash)|2\.5-flash-preview-09-2025|3-pro-preview|3\.1-flash-lite-preview|4-argon)")
 # The choices when a plan has to ask.
-AI_CHOICES = ["Claude (Anthropic)", "GPT-5.4 mini (OpenAI)", "Mistral", "Gemini (Google)", "Something else"]
+AI_CHOICES = ["Claude (Anthropic)", "GPT-5.4 mini (OpenAI)", "Mistral", "Gemini (Google)", "Grok (xAI)", "Something else"]
 _APPROVAL = re.compile(
     r"\b(approv\w*|sign[- ]?off|human in the loop|(check|review|confirm|ok(ay)?) (it|them|each|every\w*|this) (first|before)"
     r"|(ask|wait for) (me|us|a person|someone|somebody)|before (it|they|anything) (is|are|goes?|gets?) (sent|out|posted|published))\b", re.I)
