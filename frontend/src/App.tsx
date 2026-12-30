@@ -1,5 +1,8 @@
 import { expectsTask } from './lib/agentLink';
 import { focusOnMap } from './lib/mapFocus';
+import { SearchBox } from './components/SearchBox';
+import { IS_MAC } from './lib/platform';
+import { keyParts } from './lib/shortcuts';
 import { packagesReady } from '@/lib/installViaCli';
 import { dropNewStep, deleteStep, inTurn, expectSteps, readNewStep, saveEdit, beingAdded } from '@/lib/stepEdits';
 import { showOnMap, withNewStep } from '@/lib/newStep';
@@ -69,10 +72,10 @@ import { Term } from './components/Term';
 import { buildNavGroups, navDescription } from './lib/simpleMode';
 import { TEMPLATE_EVENT } from './lib/templates';
 import { setActiveTabGlobal } from './services/activeTab';
-import { onMenuAction, onQuitRequested, onBackendReady, confirmQuit, openExternalUrl, getPlatform, isTauri } from './services/tauri';
+import { emitMenuAction, onMenuAction, onQuitRequested, onBackendReady, confirmQuit, openExternalUrl, getPlatform, isTauri } from './services/tauri';
 import { WindowsCaptionButtons } from './components/WindowsCaptionButtons';
 import { hasUnsavedChanges } from './hooks/useUnsavedChanges';
-import { Bot, Network, Plug, FileCode, Zap, Package, ExternalLink, Settings, SlidersHorizontal, ChevronDown, Skull, AlertTriangle, X, Loader2, CheckCircle, XCircle, PanelLeftClose, PanelLeft, Clock, Play, Radar, Timer, Download, Database, ShieldCheck, Cloud, Bell, BarChart3, Sun, Send, Table2, LayoutTemplate } from 'lucide-react';
+import { Bot, Network, Plug, FileCode, Zap, Package, ExternalLink, Settings, SlidersHorizontal, ChevronDown, Skull, AlertTriangle, X, Loader2, CheckCircle, XCircle, PanelLeftClose, PanelLeft, Clock, Play, Radar, Timer, Download, Database, ShieldCheck, Cloud, Bell, BarChart3, Sun, Send, Table2, LayoutTemplate, Search } from 'lucide-react';
 import { projectsApi as _projectsApi } from './services/api';
 import { dagsterUIApi, projectsApi, filesApi, primitivesApi, dagsterPlusOrgBaseUrl, assetsApi } from './services/api';
 import { subscribeRecipeEditor, type ExistingPipeline } from './lib/recipeEditor';
@@ -493,6 +496,7 @@ function App() {
   const usualViewRef = useRef<'graph' | 'catalog'>(usualView);
   usualViewRef.current = usualView;
   useEffect(() => { setAssetsViewMode(usualView); }, [projectId, usualView]);
+  const [searching, setSearching] = useState(false);
   const setActiveMainTab = (tab: string) => {
     if (tab === 'assets' && activeMainTabRef.current !== 'assets') setAssetsViewMode(usualViewRef.current);
     setActiveMainTabState(tab);
@@ -506,6 +510,8 @@ function App() {
     setActiveMainTab('assets');
     setAssetsViewMode(value === 'catalog' ? 'catalog' : 'graph');
   };
+  /** A page picked in the search box, also one that only shows with Advanced on. */
+  const openPage = (value: string) => { if (!navRef.current.visible.includes(value)) setShowAdvancedPref(true); openFromMenu(value); };
   /** The map itself, also where the catalog is what opens first, with these assets in view. */
   const openMap = (assets: string[] = []) => { openFromMenu('assets'); if (assets.length) focusOnMap(assets); };
   // Deep-link into the Runs tab from elsewhere (e.g. a materialization
@@ -815,6 +821,7 @@ function App() {
         }
         return;
       }
+      if (id === 'app:search') { setSearching(true); return; }
       if (id === 'ai:focus') {
         // The AI bar lives on the Assets canvas: get there first, then let it mount before focusing.
         setActiveMainTab('assets');
@@ -1700,6 +1707,16 @@ function App() {
         {currentProject && (
           <Tabs.Root value={shownInMenu} onValueChange={openFromMenu} orientation="vertical" className="flex-1 flex flex-col overflow-hidden">
             <Tooltip.Provider delayDuration={200}>
+              <button
+                type="button"
+                onClick={() => setSearching(true)}
+                aria-label="Search"
+                title={navCollapsed ? 'Search' : undefined}
+                className={`mx-2 mt-3 flex items-center gap-2 rounded-md border py-1.5 text-sm ${navCollapsed ? 'justify-center px-2' : 'px-3'} ${isTauri ? 'border-gray-300/70 text-gray-500 hover:bg-black/5 dark:border-white/15 dark:text-white/60 dark:hover:bg-white/5' : 'border-white/15 text-white/60 hover:bg-white/5 hover:text-white'}`}
+              >
+                <Search className="h-4 w-4 flex-shrink-0" />
+                {!navCollapsed && <><span className="flex-1 text-left">Search</span><kbd className="font-sans text-xs opacity-70">{keyParts('mod+k', IS_MAC).join(IS_MAC ? '' : '+')}</kbd></>}
+              </button>
               <Tabs.List className="flex-1 flex flex-col gap-0.5 px-2 py-3 overflow-y-auto" aria-label="Main navigation">
                 {navGroups.map((group, gi) => (
                   <div key={group.id} role="presentation" className={`flex flex-col gap-0.5 ${gi > 0 && simpleMode ? (navCollapsed ? 'mt-1 pt-1 border-t border-current/10' : 'mt-3') : ''}`}>
@@ -2996,6 +3013,7 @@ function App() {
       <NotificationHost />
       <SettingsHost />
       <HelpHost />
+      {searching && <SearchBox onClose={() => setSearching(false)} pages={currentProject ? navItems.map((n) => ({ ...n, label: visibleNavItems.find((v) => v.value === n.value)?.label ?? n.label })) : []} go={openPage} onMap={openMap} act={emitMenuAction} />}
       <TourHost />
       <DropImportOverlay />
       <DeepLinkHost onOpenAsset={(nodeId) => { setActiveMainTab('assets'); setDetailNodeId(nodeId); }} />

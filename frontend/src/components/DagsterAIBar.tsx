@@ -1,3 +1,4 @@
+import { takeAskAi } from '@/lib/askAi';
 import { takePendingGenieAsk, GENIE_ASK_EVENT } from './WelcomeScreen';
 import { useState, useRef, useEffect, useMemo } from 'react';
 import { createPortal } from 'react-dom';
@@ -128,9 +129,9 @@ export function DagsterAIBar() {
   const [history, setHistory] = useState<{ role: 'user' | 'assistant'; content: string }[]>([]);
   const [showModelMenu, setShowModelMenu] = useState(false);
   const inputRef = useRef<HTMLTextAreaElement | null>(null);
-  // Cmd/Ctrl+K (see lib/shortcuts.ts) jumps here.
+  // Cmd/Ctrl+J (see lib/shortcuts.ts) jumps here, and so does the search box, with what was typed there.
   useEffect(() => {
-    const focus = () => inputRef.current?.focus();
+    const focus = () => { const asked = takeAskAi(); if (asked) setTask(asked); inputRef.current?.focus(); };
     window.addEventListener('designer:focus-ai', focus);
     // The guided tour types a sample request here, letter by letter, without submitting it.
     let typer: number | undefined;
