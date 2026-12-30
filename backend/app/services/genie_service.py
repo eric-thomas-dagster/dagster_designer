@@ -1665,15 +1665,19 @@ def _friendly_provider_error(provider: str, status_code: int, response_text: str
 
     billing_page = (
         "console.anthropic.com -> Plans & Billing" if provider == "Anthropic"
+        else "aistudio.google.com/billing" if "aistudio.google.com" in message
+        else "its billing page" if provider != "OpenAI"
         else "platform.openai.com -> Billing"
     )
     is_billing = (
-        "credit balance" in message.lower()
+        status_code == 402
+        or "credit balance" in message.lower()
         or err_code == "insufficient_quota"
         or "quota" in err_type.lower()
     )
     if is_billing:
-        return f"{provider} account is out of credits. Add credits or upgrade your plan at {billing_page}, then try again."
+        whose = f"{provider} account" if provider in ("Anthropic", "OpenAI") else "The account behind this API key"
+        return f"{whose} is out of credits. Add credits or upgrade your plan at {billing_page}, then try again."
 
     is_auth = "authentication" in err_type.lower() or err_code == "invalid_api_key" or any(s in message.lower() for s in ("api key not valid", "valid api key", "incorrect api key"))
     if is_auth:
@@ -2886,7 +2890,8 @@ async def _fetch_schemas_bulk(urls: dict[str, str], max_concurrent: int = 15) ->
 
 
 def _format_field_spec(name: str, spec: dict[str, Any]) -> str:
-    bits = [spec.get("type") or "any"]
+    kind = spec.get("type") or "any"
+    bits = ["|".join(map(str, kind)) if isinstance(kind, list) else str(kind)]  # JSON Schema allows a list: ["string", "null"]
     enum = spec.get("enum")
     if isinstance(enum, list) and enum:
         bits.append(f"enum=[{','.join(str(v) for v in enum[:12])}]")
@@ -3012,7 +3017,7 @@ def _type_mismatches(schema: dict[str, Any], config: dict[str, Any]) -> list[str
         if not isinstance(spec, dict):
             continue
         schema_type = spec.get("type")
-        expected = _SCHEMA_TYPE_TO_PYTHON.get(schema_type)
+        expected = _SCHEMA_TYPE_TO_PYTHON.get(schema_type) if isinstance(schema_type, str) else None
         if expected is None:
             continue
         if value is None:
