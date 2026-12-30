@@ -1,4 +1,4 @@
-import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 const problem = vi.hoisted(() => vi.fn());
 vi.mock('@/components/Notifications', () => ({ notify: { problem, success: vi.fn() } }));
@@ -73,4 +73,36 @@ it('an older read of a project never replaces a newer one', async () => {
   await useProjectStore.getState().loadProject('a');
   old.done(project('a', { name: 'old' })); await first;
   expect(useProjectStore.getState().currentProject?.name).toBe('new');
+});
+
+describe('changes on the map', () => {
+  const step = (x: number, owner = 'me') => [{ id: 's', type: 'asset', node_kind: 'asset', position: { x, y: 0 }, data: { label: 's', owner } }] as any;
+  const save = () => vi.advanceTimersByTimeAsync(1600);
+  beforeEach(() => { vi.useFakeTimers(); useProjectStore.setState({ currentProject: project('a', { graph: { nodes: step(0), edges: [] } }) }); });
+  afterEach(async () => { await save(); vi.useRealTimers(); });
+
+  it('saves the last one when another project is opened right after it', async () => {
+    void useProjectStore.getState().updateGraph(step(50), []);
+    await useProjectStore.getState().loadProject('b', { open: true });
+    expect(on.update).toHaveBeenCalledTimes(1);
+    expect(on.update.mock.calls[0][0]).toBe('a');
+    expect(on.update.mock.calls[0][1].graph.nodes[0].position.x).toBe(50);
+  });
+
+  it('puts back every change the project does not load with, not only the first', async () => {
+    void useProjectStore.getState().updateGraph(step(0, 'fine'), []);
+    await save();
+    on.validate.mockResolvedValue({ valid: false, error: 'Bad' });
+    void useProjectStore.getState().updateGraph(step(0, 'wrong'), []);
+    await save();
+    await vi.waitFor(() => expect((useProjectStore.getState().currentProject!.graph.nodes[0].data as any).owner).toBe('fine'));
+    expect(on.update.mock.lastCall?.[1].graph.nodes[0].data.owner).toBe('fine');
+  });
+
+  it('says when a change could not be saved', async () => {
+    on.update.mockRejectedValue(new Error('Network Error'));
+    void useProjectStore.getState().updateGraph(step(70), []);
+    await save();
+    await vi.waitFor(() => expect(problem).toHaveBeenCalledWith(expect.anything(), { title: 'Your last change on the map was not saved' }));
+  });
 });

@@ -130,6 +130,10 @@ const LAZY_ASSET_THRESHOLD = 5000;
 // without this, arranging + reloading loses the arrangement.
 let _graphSaveTimer: ReturnType<typeof setTimeout> | null = null;
 const GRAPH_SAVE_DELAY_MS = 1500;
+/** The save that is waiting, for when the project is left before its time. */
+let _graphSaveNow: (() => Promise<void>) | null = null;
+/** Counts edits, so a check that took a while can tell there was a newer one. */
+let _graphEdits = 0;
 // Snapshot of the graph as it was before the CURRENT burst of edits began
 // (captured once, on the first call of a burst -- not on every keystroke/
 // drag event, which would otherwise make it chase its own tail and always
@@ -183,6 +187,7 @@ export const useProjectStore = create<ProjectStore>((set, get) => ({
     // especially confusing right after a fresh Dagster+ connect.
     const prev = get().currentProject;
     if (!prev || prev.id !== id) {
+      void _graphSaveNow?.();
       _lazyBaseline.clear();
       set({
         currentProject: null, openingId: id, isLoading: true, error: null, lazySlices: {},
@@ -495,12 +500,14 @@ export const useProjectStore = create<ProjectStore>((set, get) => ({
     // silently dropping the pending save.
     if (_graphSaveTimer) clearTimeout(_graphSaveTimer);
     useUnsavedChangesStore.getState().setDirty('graph', true);
-    _graphSaveTimer = setTimeout(async () => {
-      const latest = get().currentProject;
-      if (!latest || latest.id !== updatedProject.id) {
-        useUnsavedChangesStore.getState().setDirty('graph', false);
-        return;
-      }
+    const edit = ++_graphEdits;
+    const save = async () => {
+      if (_graphSaveTimer) clearTimeout(_graphSaveTimer);
+      _graphSaveTimer = null;
+      _graphSaveNow = null;
+      const open = get().currentProject;
+      // Another project may be on screen by now; what was changed here is still saved.
+      const latest = open?.id === updatedProject.id ? open : updatedProject;
       const graphBeforeBurst = _graphBeforeBurst;
       _graphBeforeBurst = null;
       try {
@@ -567,23 +574,36 @@ export const useProjectStore = create<ProjectStore>((set, get) => ({
         // Nor does a box that only moved: loading a project takes seconds.
         if (graphBeforeBurst && !(latest as any).is_dagster_plus && !onlyMoved(graphBeforeBurst.nodes, latest.graph.nodes)) {
           const { validateProjectOrRollback } = await import('@/lib/validateProjectOrRollback');
+          let typedOn = false;
           const result = await validateProjectOrRollback(latest.id, async () => {
+            if (edit !== _graphEdits && get().currentProject?.id === latest.id) {
+              // Still being changed: that is saved and checked next, and goes back to this same start if it is wrong.
+              typedOn = true;
+              if (_graphSaveTimer) _graphBeforeBurst = graphBeforeBurst;
+              return;
+            }
             await projectsApi.update(latest.id, { graph: graphBeforeBurst });
             const stillCurrent = get().currentProject;
             if (stillCurrent && stillCurrent.id === latest.id) {
               set({ currentProject: { ...stillCurrent, graph: graphBeforeBurst } });
             }
           });
-          if (!result.ok) {
+          if (!result.ok && !typedOn && get().currentProject?.id === latest.id) {
             set({ validationStatus: 'error', validationError: result.error || 'Validation failed' });
           }
         }
       } catch (e) {
         console.warn('[useProject] Failed to auto-save graph:', e);
+        if (get().currentProject?.id === latest.id) {
+          const { notify } = await import('@/components/Notifications');
+          notify.problem(e, { title: 'Your last change on the map was not saved' });
+        }
       } finally {
-        useUnsavedChangesStore.getState().setDirty('graph', false);
+        if (!_graphSaveTimer) useUnsavedChangesStore.getState().setDirty('graph', false);
       }
-    }, GRAPH_SAVE_DELAY_MS);
+    };
+    _graphSaveNow = save;
+    _graphSaveTimer = setTimeout(() => void save(), GRAPH_SAVE_DELAY_MS);
   },
 
   updateComponents: async (components: ComponentInstance[]) => {
