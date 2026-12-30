@@ -1,4 +1,4 @@
-import { expectsSkill, expectsTask } from './lib/agentLink';
+import { expectsTask } from './lib/agentLink';
 import { focusOnMap } from './lib/mapFocus';
 import { packagesReady } from '@/lib/installViaCli';
 import { dropNewStep, deleteStep, inTurn, expectSteps, readNewStep, saveEdit, beingAdded } from '@/lib/stepEdits';
@@ -57,7 +57,6 @@ import { friendlyError } from '@/lib/friendlyError';
 import { SettingsHost, openSettings } from './components/SettingsDialog';
 import { HelpHost, HelpMenuButton } from './components/HelpHost';
 import { TourHost } from './components/TourHost';
-import { WalkthroughHost } from './components/WalkthroughHost';
 import { pickTourAsset } from './lib/tour';
 import { cycleTab } from './lib/shortcuts';
 import { LocalFilePickerHost } from './components/LocalFilePicker';
@@ -1561,7 +1560,7 @@ function App() {
     if (!p) return;
     const made = Date.parse(p.created_at ?? '');
     const known = p.graph.nodes.length > 0 && !(Date.now() - made < 3_600_000);
-    if (expectsTask() || expectsSkill()) setActiveMainTab('agents');
+    if (expectsTask()) setActiveMainTab('agents');
     else if (known) setActiveMainTab('home');
     else if (activeMainTabRef.current === 'home') setActiveMainTab('assets');
     // eslint-disable-next-line react-hooks/exhaustive-deps -- once for each project that is opened
@@ -2998,7 +2997,6 @@ function App() {
       <SettingsHost />
       <HelpHost />
       <TourHost />
-      <WalkthroughHost />
       <DropImportOverlay />
       <DeepLinkHost onOpenAsset={(nodeId) => { setActiveMainTab('assets'); setDetailNodeId(nodeId); }} />
       <OpenFromOsHost />

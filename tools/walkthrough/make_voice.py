@@ -11,7 +11,7 @@ import sys
 import tempfile
 from pathlib import Path
 
-FILM = Path(__file__).resolve().parents[2] / "frontend/public/walkthrough"
+FILM = Path(__file__).resolve().parent / "film"
 SPELLED = {"A.I.": "AI", "M.C.P.": "MCP.", "V.S.": "V. S."}
 
 

@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useState, type ComponentProps } from 'react';
 import { useQueryClient } from '@tanstack/react-query';
-import { BarChart3, BookOpenCheck, Bot, CalendarClock, ListOrdered, Loader2, Pencil, Play, Sparkles, Workflow, PlayCircle } from 'lucide-react';
+import { BarChart3, BookOpenCheck, Bot, CalendarClock, ListOrdered, Loader2, Pencil, Play, Sparkles, Workflow } from 'lucide-react';
 import { useProjectStore } from '@/hooks/useProject';
 import { isAgentFlow, readable, stepsOf, withChange } from '@/lib/agentFlow';
 import { useAgentTemplates } from '@/hooks/useAgentTemplates';
@@ -11,8 +11,7 @@ import { friendlyError } from '@/lib/friendlyError';
 import { extractMaterializeErrorMessage } from '@/lib/materializeError';
 import api, { agentsApi, partitionsApi, projectsApi } from '@/services/api';
 import type { ComponentInstance } from '@/types';
-import { BRING_EVENT, SKILL_EVENT, takeWantedAgent, takeWantedSkill, takeWantedTask } from '@/lib/agentLink';
-import { startWalkthrough } from './WalkthroughHost';
+import { BRING_EVENT, takeWantedAgent, takeWantedTask } from '@/lib/agentLink';
 import type { From } from '@/lib/claudeTask';
 import { RateAnswer, useRatings } from './RateAnswer';
 import { WhatAgentsKnow } from './WhatAgentsKnow';
@@ -40,7 +39,7 @@ const CARD = 'rounded-lg border border-gray-200 bg-white p-4 text-left hover:bor
 export function AgentsPage({ onEdit, onShowOnMap, onOpenAsset, onAddKnowledge }: { onEdit: (component: ComponentInstance, inPicture?: boolean) => void; onShowOnMap: (assets?: string[]) => void; onOpenAsset: (key: string) => void; onAddKnowledge: () => void }) {
   const { currentProject, loadProject } = useProjectStore();
   const [starting, setStarting] = useState<AgentStarter | 'describe' | 'canvas' | null>(null);
-  const [skill, setSkill] = useState(takeWantedSkill);
+  const [skill, setSkill] = useState(false);
   const [bringing, setBringing] = useState<From | null>(takeWantedTask);
   const starters = useAgentTemplates().filter((s) => s.featured);
   const refresh = useQueryClient();
@@ -52,10 +51,8 @@ export function AgentsPage({ onEdit, onShowOnMap, onOpenAsset, onAddKnowledge }:
   const [open, setOpen] = useState<string | null>(() => (currentProject?.is_dagster_plus ? null : takeWantedAgent()));
   useEffect(() => {
     const bring = () => { const app = takeWantedTask(); if (app) { setOpen(null); setBringing(app); } };
-    const bringSkill = () => { if (takeWantedSkill()) { setOpen(null); setSkill(true); } };
     window.addEventListener(BRING_EVENT, bring);
-    window.addEventListener(SKILL_EVENT, bringSkill);
-    return () => { window.removeEventListener(BRING_EVENT, bring); window.removeEventListener(SKILL_EVENT, bringSkill); };
+    return () => window.removeEventListener(BRING_EVENT, bring);
   }, []);
   const saves = useMemo(() => Object.fromEntries((currentProject?.components ?? []).filter((c) => isAgentFlow(c.component_type)).map((c) => [`${c.id}::${nameOf(c)}`, madeBy(c.attributes ?? {})])), [currentProject?.components]);
   const { history, reading, error: noHistory } = useAgentHistory(currentProject?.id ?? '', (currentProject as { is_dagster_plus?: boolean } | null)?.is_dagster_plus ? NOTHING : saves);
@@ -123,7 +120,6 @@ export function AgentsPage({ onEdit, onShowOnMap, onOpenAsset, onAddKnowledge }:
         <div>
           <div className="flex items-center justify-between gap-3"><h2 className="text-lg font-semibold text-gray-900">Agents</h2>{agents.length > 0 && <PeriodPicker days={days} onChange={setDays} />}</div>
           <p className="mt-1 text-sm text-gray-500">Let one agent work it out by itself, or set the steps and their order (an agentic pipeline). Either can read what's in this project, and every answer is saved.</p>
-          <button type="button" onClick={startWalkthrough} className="mt-2 flex items-center gap-1.5 text-sm text-primary hover:underline"><PlayCircle className="h-4 w-4" aria-hidden /> Watch how a skill becomes an agent your team can count on (4 minutes)</button>
           <details className="mt-2 max-w-3xl text-sm text-gray-600">
             <summary className="cursor-pointer text-primary hover:underline">Why do agents have a picture here and boxes on the map too?</summary>
             <div className="mt-2 grid gap-3 sm:grid-cols-2">
