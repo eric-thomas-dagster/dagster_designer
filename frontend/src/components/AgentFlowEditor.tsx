@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useRef, useState, type PointerEvent, type ReactNode } from 'react';
 import { ArrowDown, ArrowUp, ChevronDown, ChevronRight, Plus, Trash2, Workflow, X } from 'lucide-react';
 import { useProjectStore } from '@/hooks/useProject';
+import { useStepKey } from '../hooks/useStepKey';
 import {
   addFlowStep, branchesOf, branchName, branchFor, changeFlowStep, DETAIL_TYPES, detailsOf, goalOf, INPUT, modelOf, modelsIn, moveFlowStep, readable, reading, readsFrom, removeFlowStep, renameFlowStep,
   settleBranches, stepAdvice, STEP_GROUPS, STEP_KINDS, stepLabel, stepsOf, withDetails, withDoer, withGoal, withModel, type Step,
@@ -277,13 +278,14 @@ export function StepFields({ attributes, step, index, onChange, specialist }: { 
   const reads = readsFrom(step);
   const way = branchFor(step, stepsOf(attributes));
   const alone = stepsOf(attributes).length === 1;
+  const key = useStepKey(step, stepsOf(attributes));
   const advice = stepAdvice(step, stepsOf(attributes));
   const nameOf = (id: string) => (id === INPUT ? 'What goes in' : readable(id));
 
   return (
     <>
       <Field label="Name"><NameInput label="Name" value={step.id} onChange={(id) => onChange(renameFlowStep(attributes, step.id, id))} /></Field>
-      {canChangeDoer(step, alone) && <WhoDoesIt key={`who:${step.id}`} step={step} onChange={(next) => onChange(withDoer(latest.current, next, firstModel(useProjectStore.getState().currentProject?.components ?? [])))} />}
+      {canChangeDoer(step, alone) && <WhoDoesIt key={`who:${key}`} step={step} onChange={(next) => onChange(withDoer(latest.current, next, firstModel(useProjectStore.getState().currentProject?.components ?? [])))} />}
 
       {step.inputs ? <p className="text-xs text-gray-600">Reads: {reads.map(nameOf).join(', ')}</p>
         : step.op === 'synthesize' ? (
@@ -343,8 +345,8 @@ export function StepFields({ attributes, step, index, onChange, specialist }: { 
         </>
       )}
       {step.op === 'claude_code' && <ClaudeStepFields step={step} set={set} />}
-      {step.op === 'claude_cloud_task' && <ClaudeCloudTaskFields key={step.id} step={step} set={set} />}
-      {isProgram(step.op) && <ProgramStepFields key={step.id} step={step} set={set} />}
+      {step.op === 'claude_cloud_task' && <ClaudeCloudTaskFields key={key} step={step} set={set} />}
+      {isProgram(step.op) && <ProgramStepFields key={key} step={step} set={set} />}
       {step.op === 'plan' && (
         <>
           <Instructions label="What should it achieve?" value={goalOf(step)} onChange={(v) => set(withGoal(v))} />
@@ -401,7 +403,7 @@ function Details({ schema, onChange }: { schema?: Settings; onChange: (schema: S
   const change = (i: number, c: Partial<(typeof details)[number]>) => set(details.map((d, j) => (j === i ? { ...d, ...c } : d)));
   const add = () => { let n = 'detail'; for (let i = 2; details.some((d) => d.name === n); i++) n = `detail_${i}`; set([...details, { name: n, type: 'string', description: '', schema: {} }]); };
   return (
-    <fieldset className="space-y-2">
+    <fieldset className="min-w-0 space-y-2">
       <legend className="text-xs font-medium text-gray-700">Details to find</legend>
       {details.map((d, i) => (
         <div key={i} className="space-y-1 rounded border border-gray-200 bg-gray-50 p-2">
@@ -433,7 +435,7 @@ function Specialists({ step, set, model, shown }: { step: Step; set: (change: Se
   });
   const add = () => set({ specialists: [...list, { name: '', description: '', model: model.model, ...(!model.connection && model.apiKeyEnvVar ? { api_key_env_var: model.apiKeyEnvVar } : {}), system_prompt: '' }] });
   return (
-    <fieldset className="space-y-2">
+    <fieldset className="min-w-0 space-y-2">
       <legend className="text-xs font-medium text-gray-700">Specialists</legend>
       <label className="flex items-center gap-2 text-sm text-gray-800">
         <input type="checkbox" checked={!!step.per_item} onChange={(e) => set({ per_item: e.target.checked || undefined, output_join: e.target.checked ? 'records' : undefined })} />

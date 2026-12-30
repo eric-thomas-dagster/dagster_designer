@@ -62,7 +62,7 @@ export function AgentLookups({ attributes, onChange }: {
   };
 
   return (
-    <fieldset disabled={!!busy}>
+    <fieldset disabled={!!busy} className="min-w-0">
       <legend className="text-sm font-medium text-gray-700 mb-1">What can it look things up in, or use?</legend>
       <div className="space-y-1">
           {lookups.map((l) => (

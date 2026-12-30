@@ -142,3 +142,24 @@ def test_an_agent_with_tools_keeps_what_it_waits_for(service, tmp_path):
     written = {k: yaml.safe_load((defs_dir / k / "defs.yaml").read_text(encoding="utf-8"))["attributes"] for k in agents}
     assert written["with_tools"] == {"asset_name": "with_tools", "mcp_servers": tools, "deps": ["docs"]}
     assert "deps" not in written["without"]
+
+
+def test_reading_a_project_and_saving_it_again_leaves_its_paths_as_they_were(service, tmp_path):
+    """Reading fills in {{ project_root }} and keeps the original next to it. Written back, that stopped the whole
+    project from loading."""
+    project_dir = tmp_path / "my_proj"
+    defs_dir = project_dir / "src" / "my_proj" / "defs"
+    defs_dir.mkdir(parents=True)
+    here = str(project_dir.resolve())
+    said = "{{ project_root }}/kb"
+
+    def saved(**attributes):
+        kind = "dagster_community_components.KnowledgeSearchServerComponent"
+        project = Project(id="proj1", name="My Proj", directory_name="my_proj", components=[
+            ComponentInstance(id="look", component_type=kind, label="look", attributes=attributes)])
+        service._generate_component_yaml_files(project)
+        return yaml.safe_load((defs_dir / "look" / "defs.yaml").read_text())["attributes"]
+
+    assert saved(path=f"{here}/kb", path_display=said) == {"path": said}
+    assert saved(path="/elsewhere/kb", path_display=said) == {"path": "/elsewhere/kb"}
+    assert saved(path="kb", sign_display="yes") == {"path": "kb", "sign_display": "yes"}

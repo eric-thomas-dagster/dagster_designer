@@ -8,6 +8,7 @@ import 'reactflow/dist/style.css';
 import { AlertCircle, Database, LayoutGrid, Loader2, LogIn, MessageSquare, Play, Plug, Plus, Repeat, Trash2, Undo2, Wrench, X, Zap } from 'lucide-react';
 import { useProjectStore } from '@/hooks/useProject';
 import { addSpecialist, canUseTools, giveSpecialist, giveTool, insertStep, isSaved, joinSteps, partSteps, saveResult, takeTool, topToBottom, usesOn, drawnLast, type StepTool } from '@/lib/agentCanvas';
+import { useStepKey } from '../hooks/useStepKey';
 import { branchesOf, branchName, flowProblem, INPUT, linesOf, mainLines, readable, readsFrom, removeFlowStep, settleBranches, stepAdvice, loopOf, STEP_KINDS, stepLabel, stepsOf, type Step } from '@/lib/agentFlow';
 import { lookupsIn, prefixOf, RUNS } from '@/lib/agentLookups';
 import { EVENTS, eventOf, fromTeams } from '@/lib/agentTriggers';
@@ -440,6 +441,7 @@ function Canvas({ attributes, onChange, onClose, onBack, action, trying }: { onB
 
   const [folded, setFolded] = useFolded('agentCanvas.settings.folded');
   const step = steps.find((s) => s.id === picked);
+  const stepKey = useStepKey(step, steps);
   const problem = flowProblem(attributes) ?? slackProblem(attributes);
   const lookups = [...lookupsIn(components), RUNS];
   const said = note ?? toolProblem;
@@ -507,7 +509,7 @@ function Canvas({ attributes, onChange, onClose, onBack, action, trying }: { onB
         {folded ? <FoldedPanel side="right" name="Settings" onClick={() => setFolded(false)} /> : <aside aria-label="Settings" className="relative w-80 flex-shrink-0 space-y-4 overflow-y-auto border-l border-gray-200 p-4">
           <HidePanel side="right" className="absolute right-2 top-2" onClick={() => setFolded(true)} />
           {step ? (
-            <div key={step.id} className="space-y-3">
+            <div key={stepKey} className="space-y-3">
               <p className="text-xs text-gray-500"><b className="block text-sm font-semibold text-gray-900">{stepLabel(step.op)}</b>{STEP_KINDS[step.op]?.help}</p>
               <StepFields attributes={attributes} step={step} index={steps.indexOf(step)} onChange={change} specialist={who} />
               <label className="flex items-start gap-2 text-sm text-gray-800">
