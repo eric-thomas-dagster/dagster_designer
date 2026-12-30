@@ -77,6 +77,11 @@ describe('extractMaterializeErrorMessage', () => {
     expect(message).toBe('unknown error');
   });
 
+  it('gives the limit that stopped an agent, not the traceback after it', () => {
+    const line = 'component.PolicyViolation: [policy:budget] policy.budget.max_cost_usd=0.05 exceeded (spent 0.0612)';
+    expect(extractMaterializeErrorMessage('', `Traceback\n${line}\n  for user_event in _step_output_error_checked(\nError: run failed`)).toBe(line);
+  });
+
   it('handles undefined stdout/stderr without throwing', () => {
     expect(() => extractMaterializeErrorMessage(undefined, undefined)).not.toThrow();
   });

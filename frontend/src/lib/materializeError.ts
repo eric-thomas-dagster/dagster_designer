@@ -43,6 +43,9 @@ export function extractMaterializeErrorMessage(stdout: string | undefined, stder
 
   const combined = stripAnsi([stdout, stderr].filter(Boolean).join('\n'));
   const lines = combined.split('\n');
+  // A limit set for an agent: its own line says it all, and the traceback around it hides it.
+  const limit = lines.find((l) => /PolicyViolation.*\[policy:\w+\]/.test(l));
+  if (limit) return limit.trim();
   const dbtLines = lines.filter((l) =>
     /catalog error|compilation error|runtime error|ERROR creating|ERROR reverting/i.test(l)
   );

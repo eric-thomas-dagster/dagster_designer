@@ -7,6 +7,7 @@ import { stepsOf } from '@/lib/agentFlow';
 import { isKept, keepTold, type Told } from '@/lib/agentTry';
 import { CHANGE_SINCE, followsInstructions } from '@/lib/changeAnswer';
 import { friendlyError } from '@/lib/friendlyError';
+import { extractMaterializeErrorMessage } from '@/lib/materializeError';
 import { useLibraryVersion, useUpgradeLibrary } from '@/lib/libraryVersion';
 import { INPUT_TAG } from '@/lib/agentTriggers';
 import { agentsApi, projectsApi, type AgentLastRun } from '@/services/api';
@@ -44,7 +45,7 @@ export function ChangeAnswer({ projectId, component, attributes, step, last, onK
     try {
       const { config } = await agentsApi.change(projectId, component, step, told.words);
       const r = await projectsApi.materialize(projectId, madeBy(attributes), config, last.input ? { [attributes.run_input_tag || INPUT_TAG]: last.input } : undefined, last.partition ?? undefined);
-      if (!r.success) throw new Error(r.message || r.stderr);
+      if (!r.success) throw new Error(extractMaterializeErrorMessage(r.stdout, r.stderr) || r.message);
       setDone(told); setWords('');
       void refresh.invalidateQueries({ queryKey: ['agent-last-run', projectId] });
       void refresh.invalidateQueries({ queryKey: ['agent-history', projectId] });
