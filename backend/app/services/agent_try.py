@@ -3,6 +3,7 @@ import atexit
 import json
 import os
 import shutil
+import signal
 import subprocess
 import tempfile
 import threading
@@ -81,6 +82,8 @@ def _tidy(gone: list[dict[str, Any]]) -> None:
 
 def _forget_all() -> None:
     gone = list(_tries.values())
+    for job in gone:  # nobody would hear what it says any more
+        _end(job, None)
     _tries.clear()
     _tidy(gone)
 
@@ -133,7 +136,7 @@ def _run(job: dict[str, Any], python: Path, folder: Path, request: dict[str, Any
         saved = {k: v for k, v in read_env_file(folder).items() if v}
         process = subprocess.Popen([str(python), str(SCRIPT)], cwd=str(folder), env={**project_subprocess_env(folder), **saved}, text=True, encoding="utf-8",
                                    errors="replace", stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
-                                   creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
+                                   creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0), start_new_session=True)  # so all of it can be ended at once
         job["process"] = process
         if job["state"] != "preparing":  # stopped while it was starting
             _kill(process)
@@ -186,7 +189,10 @@ def _kill(process: Any) -> None:
     if os.name == "nt":
         subprocess.run(["taskkill", "/F", "/T", "/PID", str(process.pid)], capture_output=True, creationflags=subprocess.CREATE_NO_WINDOW)
     else:
-        process.kill()
+        try:
+            os.killpg(process.pid, signal.SIGKILL)
+        except (ProcessLookupError, PermissionError):
+            process.kill()
 
 
 def _end(job: dict[str, Any], why: str | None) -> None:

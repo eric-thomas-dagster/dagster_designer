@@ -180,3 +180,32 @@ def test_what_a_run_needs_to_change_an_earlier_answer():
             change_config(agent, step, "x", said)
     with pytest.raises(ValueError, match="isn't there any more"):
         change_config(agent, "write", "x", {})
+
+
+@pytest.mark.skipif(agent_try.os.name == "nt", reason="Windows ends the whole tree by itself")
+def test_stopping_a_try_ends_what_it_started(monkeypatch, tmp_path):
+    import sys
+    import time
+    script = tmp_path / "try.py"
+    script.write_text("import subprocess, sys, time\nsys.stdin.read()\nchild = subprocess.Popen([sys.executable, '-c', 'import time; time.sleep(60)'])\n"
+                      "print('@@TRY {\"step\": \"a\", \"state\": \"running\", \"text\": \"%d\"}' % child.pid, flush=True)\ntime.sleep(60)\n", encoding="utf-8")
+    monkeypatch.setattr(agent_try, "SCRIPT", script)
+    monkeypatch.setattr(agent_try.component_dependencies, "ensure_dependencies", lambda *a: {"failed": None})
+
+    def gone(pid):
+        for _ in range(50):
+            if agent_try.subprocess.run(["ps", "-o", "stat=", "-p", str(pid)], capture_output=True, text=True).stdout.strip()[:1] in ("", "Z"):
+                return True
+            time.sleep(0.1)
+        agent_try.os.kill(pid, 9)
+        return False
+
+    for end in (agent_try.stop, lambda _job: agent_try._forget_all()):  # by the person, and when Designer closes
+        job = agent_try.start("tree", agent_try.Path(sys.executable), tmp_path, {"attributes": {"steps": []}})
+        while not agent_try.status(job)["steps"]:
+            assert agent_try.status(job)["state"] != "failed", agent_try.status(job)["error"]
+            time.sleep(0.05)
+        child = int(agent_try.status(job)["steps"]["a"]["text"])
+        end(job)
+        assert gone(child)
+    agent_try._tries.clear()
