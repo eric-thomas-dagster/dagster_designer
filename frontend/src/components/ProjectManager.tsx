@@ -187,7 +187,7 @@ export function ProjectManager() {
           .then(() => requestGenieAsk(detail.text))
           .catch((err) => notify.problem(err, { title: 'Could not create the project' }));
       } else if (detail.action === 'continue') {
-        loadProject(detail.id).catch((err) => notify.problem(err, { title: 'Could not open the project' }));
+        void loadProject(detail.id, { open: true });
       }
     };
     window.addEventListener('designer:welcome', onWelcome);
@@ -1381,7 +1381,7 @@ export function ProjectManager() {
                 >
                   <button
                     onClick={() => {
-                      loadProject(project.id);
+                      loadProject(project.id, { open: true });
                       setShowProjectsDialog(false);
                     }}
                     className="flex-1 text-left"
@@ -1590,7 +1590,7 @@ export function ProjectManager() {
         onClose={() => setShowDbtCloudImportDialog(false)}
         onSuccess={(projectId) => {
           // Load the newly created project
-          loadProject(projectId);
+          loadProject(projectId, { open: true });
           setShowDbtCloudImportDialog(false);
         }}
       />
@@ -1603,7 +1603,7 @@ export function ProjectManager() {
         onImported={async (projectId) => {
           // The backend has created (or added to) the project; discover its assets, then open it in the graph.
           await loadProjects();
-          await loadProject(projectId);
+          await loadProject(projectId, { open: true });
           projectsApi.regenerateAssets(projectId, true)
             .then(() => loadProject(projectId))
             .catch((e: any) => notify.problem(e, { title: 'Imported, but its assets could not be loaded yet' }));
@@ -1617,7 +1617,7 @@ export function ProjectManager() {
         onConnected={(proj) => {
           // Reload project list + open the new cloud connection.
           loadProjects();
-          loadProject(proj.id);
+          loadProject(proj.id, { open: true });
         }}
       />
 

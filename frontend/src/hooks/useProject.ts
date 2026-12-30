@@ -29,8 +29,11 @@ interface ProjectStore {
   devServerStartError: string | null;
 
   // Actions
-  /** `silent` = background refresh of the SAME project: don't raise isLoading (no spinner/placeholder flash). */
-  loadProject: (id: string, opts?: { silent?: boolean; refreshed?: boolean }) => Promise<void>;
+  /** The project being opened, until it is on screen. */
+  openingId: string | null;
+  /** Reads the open project again. Only `open` switches to another one: work that finishes after the person has moved on
+   *  must not bring them back. `silent` = don't raise isLoading (no spinner/placeholder flash). */
+  loadProject: (id: string, opts?: { open?: boolean; silent?: boolean; refreshed?: boolean }) => Promise<void>;
   /** Brings an open Dagster+ project up to date behind what is on screen. */
   refreshFromPlus: (id: string) => Promise<void>;
   loadProjects: () => Promise<void>;
@@ -137,10 +140,24 @@ const GRAPH_SAVE_DELAY_MS = 1500;
 // per debounced flush catches all of them without validating per-keystroke.
 let _graphBeforeBurst: { nodes: GraphNode[]; edges: GraphEdge[] } | null = null;
 
+/** How the project that was left is doing says nothing about the one that is opened. */
+const NOTHING_GOING_ON = {
+  dependencyInstallStatus: 'idle', dependencyInstallError: null, dependencyInstallOutput: '',
+  assetGenerationStatus: 'idle', assetGenerationError: null,
+  validationStatus: 'idle', validationError: null,
+  devServerStartStatus: 'idle', devServerStartError: null,
+} as const;
+
 const _plusRefreshes = new Set<string>();
+/** Projects whose install or first read is being watched already. */
+const _watched = new Set<string>();
+/** Loads can overtake each other: what an older one read never replaces what a newer one did. */
+let _loadSeq = 0;
+let _loadShown = 0;
 
 export const useProjectStore = create<ProjectStore>((set, get) => ({
   currentProject: null,
+  openingId: null,
   projects: [],
   isLoading: false,
   error: null,
@@ -155,7 +172,10 @@ export const useProjectStore = create<ProjectStore>((set, get) => ({
   devServerStartError: null,
   lazySlices: {},
 
-  loadProject: async (id: string, opts?: { silent?: boolean; refreshed?: boolean }) => {
+  loadProject: async (id, opts) => {
+    const wanted = () => (get().openingId ?? get().currentProject?.id) === id;
+    if (!opts?.open && !wanted()) return;
+    const seq = ++_loadSeq;
     // Clear currentProject when switching to a different project so
     // the loading placeholder actually shows during the fetch.
     // Otherwise the UI keeps rendering the previous project's data
@@ -164,7 +184,10 @@ export const useProjectStore = create<ProjectStore>((set, get) => ({
     const prev = get().currentProject;
     if (!prev || prev.id !== id) {
       _lazyBaseline.clear();
-      set({ currentProject: null, isLoading: true, error: null, lazySlices: {} });
+      set({
+        currentProject: null, openingId: id, isLoading: true, error: null, lazySlices: {},
+        ...NOTHING_GOING_ON,
+      });
     } else if (!opts?.silent) {
       // Refreshing the project that's already open happens behind the scenes: `isLoading` puts a box over the whole app.
       set({ error: null });
@@ -174,6 +197,7 @@ export const useProjectStore = create<ProjectStore>((set, get) => ({
       // them right after, below. Dagster+ projects hydrate their graph server-side, so they load as before.
       const prevForLive = get().currentProject;
       let project = await projectsApi.get(id, { live: false, lazy: true });
+      if (!wanted()) return;
       rememberLastProject(project.id, project.name);
       let keptSlices: Record<string, LazySlice> = {};
       if (project.graph.lazy) {
@@ -201,9 +225,12 @@ export const useProjectStore = create<ProjectStore>((set, get) => ({
       // project.graph can silently be stale/empty with no indication why.
       // Surface the specific reason via the existing `error` banner state
       // instead of just showing an empty graph.
+      if (!wanted() || seq < _loadShown) return;
+      _loadShown = seq;
       const cloudError = (project as any).is_dagster_plus && (project as any).dagster_plus_last_error;
       set({
         currentProject: project,
+        openingId: null,
         lazySlices: keptSlices,
         isLoading: false,
         error: cloudError ? `Couldn't load data from Dagster+: ${cloudError}` : null,
@@ -221,6 +248,7 @@ export const useProjectStore = create<ProjectStore>((set, get) => ({
       // 2-second validation timer fires while deps are still installing.
       try {
         const { status, error, output } = await projectsApi.dependencyStatus(id) as any;
+        if (!wanted()) return;
         if (status === 'installing') {
           set({ dependencyInstallStatus: 'installing', dependencyInstallError: null, dependencyInstallOutput: output || '' });
           get().pollDependencyStatus(id);
@@ -232,7 +260,13 @@ export const useProjectStore = create<ProjectStore>((set, get) => ({
         // Non-fatal; validation will just run on its normal timer
       }
     } catch (error) {
-      set({ error: 'Failed to load project', isLoading: false });
+      if (!wanted()) return;
+      const opening = get().openingId === id;
+      set({ error: 'Failed to load project', isLoading: false, ...(opening ? { openingId: null } : {}) });
+      if (opening) {
+        const { notify } = await import('@/components/Notifications');
+        notify.problem(error, { title: 'Could not open the project' });
+      }
       void get().closeIfDeleted();
     }
   },
@@ -338,6 +372,8 @@ export const useProjectStore = create<ProjectStore>((set, get) => ({
       // Set as current project and navigate (canvas will show loading state)
       set({
         currentProject: project,
+        openingId: null,
+        ...NOTHING_GOING_ON,
         projects: [project, ...get().projects],
         isLoading: false,
       });
@@ -361,7 +397,7 @@ export const useProjectStore = create<ProjectStore>((set, get) => ({
       const project = starterId
         ? await projectsApi.createStarter(starterId, Intl.DateTimeFormat().resolvedOptions().timeZone)
         : await projectsApi.createSample();
-      set({ currentProject: project, projects: [project, ...get().projects], isLoading: false });
+      set({ currentProject: project, openingId: null, ...NOTHING_GOING_ON, projects: [project, ...get().projects], isLoading: false });
       set({ dependencyInstallStatus: 'installing', dependencyInstallError: null });
       get().pollDependencyStatus(project.id);
       return project;
@@ -378,6 +414,8 @@ export const useProjectStore = create<ProjectStore>((set, get) => ({
       const project = await projectsApi.import(path);
       set({
         currentProject: project,
+        openingId: null,
+        ...NOTHING_GOING_ON,
         projects: [project, ...get().projects],
         isLoading: false,
       });
@@ -387,6 +425,7 @@ export const useProjectStore = create<ProjectStore>((set, get) => ({
       set({ assetGenerationStatus: 'generating', assetGenerationError: null });
 
       projectsApi.regenerateAssets(project.id, true).then(() => {
+        if (get().currentProject?.id !== project.id) return;
         dbg('✅ Assets generated successfully');
         set({ assetGenerationStatus: 'success', assetGenerationError: null });
         // Reload the project to get the updated graph with assets
@@ -399,6 +438,7 @@ export const useProjectStore = create<ProjectStore>((set, get) => ({
         }, 3000);
       }).catch(error => {
         console.error('⚠️  Asset generation failed:', error);
+        if (get().currentProject?.id !== project.id) return;
         const errorMessage = error?.response?.data?.detail || error?.message || 'Unknown error';
         set({
           assetGenerationStatus: 'error',
@@ -578,6 +618,8 @@ export const useProjectStore = create<ProjectStore>((set, get) => ({
     dbg('[useProject] setCurrentProject called');
     // Endpoints that return the whole project (update, regenerate, delete...) send every asset. For a very large
     // project, don't install that into the UI -- fetch it in pieces instead.
+    // An answer about a project that was left meanwhile has nothing to show here.
+    if ((get().openingId ?? get().currentProject?.id ?? project.id) !== project.id) return;
     if (!project.graph.lazy && project.graph.nodes.filter((n) => n.node_kind === 'asset').length > LAZY_ASSET_THRESHOLD) {
       void get().loadProject(project.id, { silent: true });
       return;
@@ -631,13 +673,18 @@ export const useProjectStore = create<ProjectStore>((set, get) => ({
   },
 
   pollDependencyStatus: async (projectId: string) => {
-    // Poll dependency status until it's done (success or error)
+    // Poll dependency status until it's done (success or error). Another project may be opened meanwhile: this one is
+    // still watched, but only says so while it is on screen.
+    if (_watched.has(projectId)) return;
+    _watched.add(projectId);
+    const onScreen = () => (get().openingId ?? get().currentProject?.id) === projectId;
+    const say = (now: Partial<ProjectStore>) => { if (onScreen()) set(now); };
     const poll = async () => {
       try {
         const response = await api.get(`/projects/${projectId}/dependency-status`);
         const { status, error, output } = response.data;
 
-        set({
+        say({
           dependencyInstallStatus: status,
           dependencyInstallError: error,
           dependencyInstallOutput: output || ''
@@ -653,12 +700,12 @@ export const useProjectStore = create<ProjectStore>((set, get) => ({
           // Auto-dismiss dependency success after 2 seconds
           setTimeout(() => {
             if (get().dependencyInstallStatus === 'success') {
-              set({ dependencyInstallStatus: 'idle' });
+              say({ dependencyInstallStatus: 'idle' });
             }
           }, 2000);
 
           // Poll for assets to be ready (backend generates them automatically)
-          set({ assetGenerationStatus: 'generating', assetGenerationError: null });
+          say({ assetGenerationStatus: 'generating', assetGenerationError: null });
 
           // Poll the backend's own asset-generation status instead of
           // guessing from the saved project (node count, whether
@@ -679,6 +726,8 @@ export const useProjectStore = create<ProjectStore>((set, get) => ({
           const checkAssets = async (attempts = 0) => {
             try {
               const { data: genStatus } = await api.get(`/projects/${projectId}/asset-generation-status`);
+              if (attempts < 180 && (genStatus.status === 'generating' || (genStatus.status === 'idle' && attempts < 2))) say({ assetGenerationStatus: 'generating', assetGenerationError: null });
+              else _watched.delete(projectId);
 
               if (genStatus.status === 'success' || (genStatus.status === 'idle' && attempts >= 2)) {
                 // 'idle' on the first couple of attempts can just mean the
@@ -689,16 +738,16 @@ export const useProjectStore = create<ProjectStore>((set, get) => ({
                 // restarted mid-generation and lost its in-memory status)
                 // and falling back to whatever's on disk.
                 dbg(`✅ Asset generation ${genStatus.status} (${genStatus.node_count ?? '?'} nodes)`);
-                set({ assetGenerationStatus: 'success', assetGenerationError: null });
+                say({ assetGenerationStatus: 'success', assetGenerationError: null });
                 get().loadProject(projectId);
                 setTimeout(() => {
                   if (get().assetGenerationStatus === 'success') {
-                    set({ assetGenerationStatus: 'idle' });
+                    say({ assetGenerationStatus: 'idle' });
                   }
                 }, 3000);
               } else if (genStatus.status === 'error') {
                 console.warn('⚠️  Asset generation failed:', genStatus.error);
-                set({ assetGenerationStatus: 'error', assetGenerationError: genStatus.error || 'Asset generation failed' });
+                say({ assetGenerationStatus: 'error', assetGenerationError: genStatus.error || 'Asset generation failed' });
                 get().loadProject(projectId);
               } else if (attempts < 180) {
                 // status === 'generating' -- keep polling. 180 attempts at
@@ -711,7 +760,7 @@ export const useProjectStore = create<ProjectStore>((set, get) => ({
                 setTimeout(() => checkAssets(attempts + 1), 1000);
               } else {
                 console.warn('⚠️  Asset generation timed out');
-                set({
+                say({
                   assetGenerationStatus: 'error',
                   assetGenerationError: 'Asset generation timed out'
                 });
@@ -720,14 +769,18 @@ export const useProjectStore = create<ProjectStore>((set, get) => ({
               }
             } catch (error) {
               console.error('⚠️  Failed to check for assets:', error);
+              _watched.delete(projectId);
               // Still load the project even on error
               get().loadProject(projectId);
             }
           };
 
           checkAssets();
+        } else {
+          _watched.delete(projectId);
         }
       } catch (error) {
+        _watched.delete(projectId);
         console.error('Failed to poll dependency status:', error);
         // Don't set error state, just stop polling
       }

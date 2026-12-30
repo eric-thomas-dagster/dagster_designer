@@ -898,10 +898,12 @@ function App() {
       // Claim the one-shot only when the timer actually fires, so a
       // status change that cancels this timer doesn't burn the attempt.
       autoStartedProjectRef.current = projectId;
+      // It can take a minute, and another project may be on screen by then.
+      const say = (now: Partial<ReturnType<typeof useProjectStore.getState>>) => { if (useProjectStore.getState().currentProject?.id === projectId) useProjectStore.setState(now); };
       try {
         const status = await dagsterUIApi.getStatus(projectId);
         if (status.running) return;
-        useProjectStore.setState({ devServerStartStatus: 'starting', devServerStartError: null });
+        say({ devServerStartStatus: 'starting', devServerStartError: null });
         try {
           await dagsterUIApi.start(projectId);
         } catch (startErr: any) {
@@ -915,7 +917,7 @@ function App() {
           }
           if (!up) throw startErr;
         }
-        useProjectStore.setState({ devServerStartStatus: 'success' });
+        say({ devServerStartStatus: 'success' });
         // Auto-dismiss like the other success messages in the strip.
         setTimeout(() => {
           if (useProjectStore.getState().devServerStartStatus === 'success') {
@@ -925,7 +927,7 @@ function App() {
       } catch (e: any) {
         const detail = e?.response?.data?.detail;
         const message = typeof detail === 'string' ? detail : detail?.message || detail?.error || e?.message;
-        useProjectStore.setState({ devServerStartStatus: 'error', devServerStartError: message || 'Failed to auto-start dg dev.' });
+        say({ devServerStartStatus: 'error', devServerStartError: message || 'Failed to auto-start dg dev.' });
       }
     }, 1500);
     return () => clearTimeout(timer);
@@ -1525,7 +1527,13 @@ function App() {
   /** Added from a page that isn't the map, so nothing dropped earlier is meant. */
   const addFromElsewhere = (componentType: string) => { setMapDrop(null); handleAddComponentType(componentType); };
 
-  useEffect(() => { setPipelineForm(null); setLateForm(null); setScheduleTab('job'); }, [currentProject?.id]);
+  // What was open belongs to the project that was left.
+  useEffect(() => {
+    setPipelineForm(null); setLateForm(null); setScheduleTab('job');
+    setDetailNodeId(null); setDetailInitialTab(undefined); setSelectedNodeId(null);
+    setRunToOpen(null); setRunsFilter(null); setMonitorToOpen(null); setPrimitiveToOpen(null); setFileToOpen(null);
+    setShowValidationDialog(false); setValidationResult(null);
+  }, [currentProject?.id]);
   // Pages remember what they read by project. Another deployment has other schedules, runs and keys, so all of it is read again,
   // and whatever was open belongs to the one that was left.
   const deploymentRef = useRef({ id: currentProject?.id, deployment: currentProject?.dagster_plus_deployment });
