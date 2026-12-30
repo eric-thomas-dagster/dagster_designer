@@ -3,6 +3,7 @@ import * as Dialog from '@radix-ui/react-dialog';
 import { useQuery } from '@tanstack/react-query';
 import { X, FileEdit, Trash2, Loader2, Layers, ExternalLink, GitPullRequest, Settings, Play, Cloud, RefreshCw, Radio, Square } from 'lucide-react';
 import { draftsApi, previewApi, promotionApi, SANDBOX_LOCATION_NAME, type Draft } from '@/services/api';
+import { CopyCompare } from './CopyCompare';
 import { notify } from './Notifications';
 import { PromotionSettingsModal } from './PromotionSettingsModal';
 import { PromoteTargetDialog } from './PromoteTargetDialog';
@@ -29,7 +30,7 @@ interface DraftsPanelProps {
 }
 
 /** Whether the pull request's own copy on Dagster+ is ready to try. Asks again while it is being built. */
-function BranchCopy({ projectId, draftId, pullRequest }: { projectId: string; draftId: string; pullRequest: string }) {
+function BranchCopy({ projectId, draftId, pullRequest, agent }: { projectId: string; draftId: string; pullRequest: string; /** It changes an agent, which can be run there from here. */ agent?: boolean }) {
   const { data, error } = useQuery({
     queryKey: ['draft-progress', projectId, draftId, pullRequest],
     queryFn: () => draftsApi.progress(projectId, draftId),
@@ -38,7 +39,7 @@ function BranchCopy({ projectId, draftId, pullRequest }: { projectId: string; dr
   if (error) return <p className="mt-2 text-xs text-gray-500">Could not ask Dagster+ how this is going: {(error as Error).message}</p>;
   if (!data || data.state === 'merged' || data.state === 'closed') return null;
   const link = 'underline text-primary';
-  if (data.state === 'ready') return <p className="mt-2 text-xs text-emerald-800">It runs. <a className={link} href={data.open} target="_blank" rel="noreferrer">Try it on Dagster+</a>, then merge the pull request to make it live.</p>;
+  if (data.state === 'ready') return <><p className="mt-2 text-xs text-emerald-800">It runs. <a className={link} href={data.open} target="_blank" rel="noreferrer">Try it on Dagster+</a>, then merge the pull request to make it live.</p>{agent && <CopyCompare projectId={projectId} draftId={draftId} />}</>;
   if (data.state === 'failed') {
     return (
       <div className="mt-2 text-xs text-red-700">
@@ -618,7 +619,7 @@ export function DraftsPanel({ open, onOpenChange, projectId, refreshKey, onDraft
                         </div>
                       </div>
                       {d.status === 'promoted' && d.promoted_pr_url && prStatuses[d.id]?.state !== 'closed' && prStatuses[d.id]?.state !== 'deleted' && (
-                        <BranchCopy projectId={projectId} draftId={d.id} pullRequest={d.promoted_pr_url} />
+                        <BranchCopy projectId={projectId} draftId={d.id} pullRequest={d.promoted_pr_url} agent={!!d.edit && d.component_type === 'AgenticPipelineComponent'} />
                       )}
                       {expanded && (
                         <pre className="mt-2 max-h-72 overflow-auto bg-gray-50 border border-gray-200 rounded p-2 text-[11px] leading-snug font-mono whitespace-pre-wrap">

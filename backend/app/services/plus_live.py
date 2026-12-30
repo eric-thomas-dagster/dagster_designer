@@ -382,7 +382,7 @@ async def _launch(project: Any, deployment: str, params: dict[str, Any]) -> str:
     return started["run"]["runId"]
 
 
-async def try_out(project: Any, code_location: str, pull_request: int, assets: list[str] | None, date: str | None) -> dict[str, Any]:
+async def try_out(project: Any, code_location: str, pull_request: int, assets: list[str] | None, date: str | None, with_tags: dict[str, str] | None = None) -> dict[str, Any]:
     """Run a suggested change in its branch deployment, and what came out. Never the live one: the deployment is the pull request's own."""
     now = await _copy(project, code_location, pull_request)
     if now["state"] != "ready":
@@ -409,7 +409,7 @@ async def try_out(project: Any, code_location: str, pull_request: int, assets: l
             raise ToolError(f"{split[0]} is split by date, so say which: {', '.join(nodes[split[0]]['partitionKeys'][-7:])}.")
         if wrong := next((k for k in split if date not in nodes[k]["partitionKeys"]), None):
             raise ToolError(f"{wrong} has nothing for {date}. Its newest: {', '.join(nodes[wrong]['partitionKeys'][-7:])}.")
-        tags = [{"key": "dagster/partition", "value": date}] if split else []
+        tags = [*([{"key": "dagster/partition", "value": date}] if split else []), *({"key": k, "value": v} for k, v in (with_tags or {}).items())]
         params = {
             "selector": {"repositoryLocationName": code_location, "repositoryName": nodes[keys[0]]["repository"]["name"], "pipelineName": "__ASSET_JOB",
                          "assetSelection": [{"path": k.split("/")} for k in keys]},
