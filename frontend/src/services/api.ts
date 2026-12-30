@@ -1976,7 +1976,7 @@ export const automationsApi = {
     (await api.get(`/automations/${projectId}/past`, { params: { kind: a.kind, name: a.name, code_location: a.code_location, repository: a.repository, every } })).data,
   /** What all of them did in the last days, by kind, code location and name. */
   timeline: async (projectId: string, days: number): Promise<Record<string, PastTick[]>> => (await api.get(`/automations/${projectId}/timeline`, { params: { days } })).data.past,
-  turn: async (projectId: string, a: Automation, on: boolean): Promise<{ on: boolean }> =>
+  turn: async (projectId: string, a: Pick<Automation, 'kind' | 'name' | 'code_location'>, on: boolean): Promise<{ on: boolean }> =>
     (await api.post(`/automations/${projectId}/turn`, { kind: a.kind, name: a.name, code_location: a.code_location, on })).data,
   changeWhen: async (projectId: string, a: Automation, cron: string, timezone: string): Promise<{ pull_request: string; number: number }> =>
     (await api.post(`/automations/${projectId}/when`, { name: a.name, code_location: a.code_location, now: a.cron, cron, timezone })).data,
@@ -3092,6 +3092,19 @@ export interface KnowledgeAnswer {
   error?: string;
   passages?: KnowledgePassage[];
   total?: number;
+}
+/** What a deployment says about its knowledge bases. `sensors`: by code location, the one that counts. */
+export interface DeployedKnowledgeUse { knowledge: DeployedKnowledge[]; sensors: Record<string, { name: string; on: boolean }> }
+export interface DeployedKnowledge {
+  asset: string; code_location: string; passages: number | null; built: boolean; lookups: number; ratings: number; last: number | null;
+  /** When the counting starts, if that is later than the days asked for. */
+  since: number | null;
+  /** Whether anything was ever counted, and whether this is all there ever was and not only the days asked for. */
+  counted: boolean; all: boolean;
+  /** The last ratings, newest first. null: the library there is too old to say them one by one. */
+  recent: Array<{ at: string; good: boolean; passages: string[] }> | null;
+  /** Passages that were part of answers rated badly. */
+  wrong: Array<{ passage: string; says: string; rated: number }>;
 }
 /** How much a knowledge base was used, by the receipts of its lookups. */
 export interface KnowledgeUse {
@@ -4678,6 +4691,8 @@ export const agentsApi = {
   runDeployed: async (projectId: string, of: { code_location: string; agent: string; input: string; input_tag?: string }): Promise<string> => (await api.post(`/agents/${projectId}/deployed/run`, of, { timeout: 200_000 })).data.run_id,
   /** Whether a code location has a receipt store, and whether ratings given here reach it. */
   deployedReceipts: async (projectId: string, code_location: string): Promise<{ store: boolean; connected: boolean }> => (await api.get(`/agents/${projectId}/deployed/receipts`, { params: { code_location } })).data,
+  deployedKnowledge: async (projectId: string, days: number): Promise<DeployedKnowledgeUse> => (await api.get(`/agents/${projectId}/deployed/knowledge`, { params: { days } })).data,
+  countKnowledge: async (projectId: string, code_location: string): Promise<Draft> => (await api.post(`/agents/${projectId}/deployed/knowledge`, null, { params: { code_location }, timeout: 90_000 })).data,
   connectReceipts: async (projectId: string, code_location: string): Promise<Draft> => (await api.post(`/agents/${projectId}/deployed/receipts`, null, { params: { code_location }, timeout: 90_000 })).data,
   compareInCopy: async (projectId: string, draftId: string): Promise<CopyComparison> => (await api.post(`/agents/${projectId}/drafts/${draftId}/compare`)).data,
   comparison: async (projectId: string, draftId: string): Promise<CopyComparison> => (await api.get(`/agents/${projectId}/drafts/${draftId}/compare`)).data,

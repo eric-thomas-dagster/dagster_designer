@@ -16,6 +16,7 @@ import { AgentAdviceCard } from './AgentAdviceCard';
 import { AgentDetailPage } from './AgentDetailPage';
 import { AgentLine, AgentsSummary, PeriodPicker, useAgentHistory } from './AgentStats';
 import { DeployedRules, ReceiptsLink, RunDeployed } from './DeployedParts';
+import { DeployedKnowledge } from './DeployedKnowledge';
 import { PageHeader } from './PageHeader';
 import { ShareAgent } from './ShareAgent';
 
@@ -112,6 +113,7 @@ export function DeployedAgents({ projectId, onShowOnMap }: { projectId: string; 
             </li>
           ))}
         </ul>
+        <DeployedKnowledge projectId={projectId} days={days} />
       </div>
     </div>
   );

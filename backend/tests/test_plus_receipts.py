@@ -4,8 +4,9 @@ from types import SimpleNamespace
 
 import dagster as dg
 import pytest
+import yaml
 
-from app.services import plus_change, plus_receipts
+from app.services import plus_change, plus_knowledge, plus_receipts
 
 
 class Store:
@@ -105,15 +106,6 @@ def test_what_it_said_about_a_run_is_read_back(monkeypatch):
     assert asyncio.run(plus_receipts.told(None, ["inbox"], "other")) == {"lookups": [], "receipts": []}
 
 
-def test_only_a_store_that_lasts_will_do():
-    kind = "dagster_community_components.ContextReceiptStoreComponent"
-    with pytest.raises(plus_change.ChangeError, match="no receipt store"):
-        plus_receipts._store([{"type": "x"}], "me/shop")
-    with pytest.raises(plus_change.ChangeError, match="is a file"):
-        plus_receipts._store([{"type": kind, "attributes": {"resource_key": "r"}}], "me/shop")
-    assert plus_receipts._store([{"type": kind, "attributes": {"resource_key": "r", "backend": "sql"}}], "me/shop") == "r"
-
-
 def test_connecting_is_one_new_file_in_a_pull_request(monkeypatch):
     from app.services import dagster_plus_token, plus_live, promotion_service
     from app.services.drafts_service import Draft
@@ -137,7 +129,7 @@ def test_connecting_is_one_new_file_in_a_pull_request(monkeypatch):
     async def steps(gh, folder, ref):
         # The store shares its file with another step, so the file as a whole isn't one document.
         shared = "type: x.Kb\nattributes: {asset_name: docs_kb}\n---\ntype: x.ContextReceiptStoreComponent\nattributes: {resource_key: context_receipts, backend: sql}\n"
-        return {"docs_kb": {"doc": None, "text": shared}, "broken": {"doc": None, "text": "a: ["}}
+        return {"docs_kb": {"path": "src/shop/defs/docs_kb/defs.yaml", "doc": None, "text": shared}, "broken": {"path": "b", "doc": None, "text": "a: ["}}
 
     async def send(home, files, title, body, **kw):
         sent.append(files)
@@ -153,6 +145,15 @@ def test_connecting_is_one_new_file_in_a_pull_request(monkeypatch):
     monkeypatch.setattr(promotion_service, "update_draft", lambda *a, **k: None)
     monkeypatch.setattr(dagster_plus_token, "project_token", lambda p: "t")
     project = SimpleNamespace(dagster_plus_org="o", dagster_plus_deployment="prod", dagster_plus_region=None)
+    for text, why in (("type: x.Kb\n", "no receipt store"), ("type: x.ContextReceiptStoreComponent\nattributes: {resource_key: r}\n", "is a file")):
+        only = {"it": {"path": "it", "text": text}}
+        with monkeypatch.context() as m, pytest.raises(plus_change.ChangeError, match=why):
+            m.setattr(plus_live, "_steps", lambda *a: same(only))
+            asyncio.run(plus_receipts.plan(project, "shop"))
+    # Its own sensor is turned on where the store is set up, and the step beside it stays as it was.
+    on = asyncio.run(plus_knowledge.plan(project, "shop"))
+    assert on["path"] == "src/shop/defs/docs_kb/defs.yaml" and on["after"].startswith(on["before"].split("---")[0] + "---\n")
+    assert list(yaml.safe_load_all(on["after"]))[1]["attributes"] == {"resource_key": "context_receipts", "backend": "sql", "usage_sensor_enabled": True}
     edit = asyncio.run(plus_receipts.plan(project, "shop"))
     assert edit["path"] == "src/shop/defs/designer_receipts.py" and 'STORE = "context_receipts"' in edit["after"]
     draft = Draft(project_id="p", location_name="shop", component_type="Sensor", component_id="s", attributes="+", edit=edit)
