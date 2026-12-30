@@ -3,8 +3,11 @@ import csv
 import datetime as dt
 import itertools
 import zipfile
+import zlib
+from contextlib import contextmanager
 from pathlib import Path
 from typing import Any
+from xml.etree.ElementTree import ParseError
 
 ROWS, COLUMNS, CHARS = 200, 60, 500
 
@@ -26,12 +29,24 @@ def _open(path: Path):
     from openpyxl.utils.exceptions import InvalidFileException
     try:
         return load_workbook(path, read_only=True, data_only=True)  # what the formulas came to
-    except (InvalidFileException, zipfile.BadZipFile, KeyError, ValueError) as e:
+    except (InvalidFileException, zipfile.BadZipFile, KeyError, ValueError, TypeError, ParseError, EOFError, zlib.error) as e:
         raise ValueError("This file couldn't be read as a spreadsheet. It may be damaged, or protected with a password.") from e
     except PermissionError as e:
         raise ValueError("Another program has this file open. Close it there and try again.") from e
 
 
+@contextmanager
+def _readable():
+    """Damage that only shows while reading the cells, in the same words as damage that shows at once."""
+    try:
+        yield
+    except csv.Error as e:
+        raise ValueError("This file couldn't be read as a table. A quotation mark may be missing somewhere in it.") from e
+    except (ParseError, KeyError, EOFError, zlib.error, zipfile.BadZipFile) as e:
+        raise ValueError("This file couldn't be read as a spreadsheet. It may be damaged.") from e
+
+
+@_readable()
 def preview(path: Path, sheet: str | None = None) -> dict[str, Any]:
     """{sheets, sheet, rows, total_rows, more_columns}. ValueError says why it can't be shown."""
     book = _open(path)
@@ -77,6 +92,7 @@ def _number(text: str) -> bool:
         return False
 
 
+@_readable()
 def tabs(path: Path) -> list[dict[str, Any]]:
     """Each tab with its column names: the first row, as the steps read it. A CSV file is one tab without a name."""
     if path.suffix.lower() in (".csv", ".tsv"):

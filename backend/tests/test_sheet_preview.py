@@ -61,3 +61,16 @@ def test_the_tabs_and_columns_a_template_can_use(book, monkeypatch, tmp_path):
     assert ask("gone.xlsx").status_code == 404
     (tmp_path / "broken.xlsx").write_bytes(b"no")
     assert ask("broken.xlsx").status_code == 400
+
+
+def test_damage_inside_a_file_is_said_in_plain_words(book, tmp_path):
+    """Each of these was an "Internal Server Error"."""
+    import zipfile
+    broken = tmp_path / "cut.xlsx"
+    with zipfile.ZipFile(book) as old, zipfile.ZipFile(broken, "w") as new:
+        for name in old.namelist():
+            new.writestr(name, old.read(name)[:-40] if name.endswith("sheet1.xml") else old.read(name))
+    (tmp_path / "quote.csv").write_text('id,note\n1,"starts here\n' + "2,ok\n" * 50_000, encoding="utf-8")
+    for read, name in ((sheet_preview.preview, "cut.xlsx"), (sheet_preview.tabs, "cut.xlsx"), (sheet_preview.tabs, "quote.csv")):
+        with pytest.raises(ValueError, match="couldn't be read"):
+            read(tmp_path / name)
