@@ -873,8 +873,12 @@ async def run_project(project: str, assets: list[str] | None = None, first_date:
     every = _assets(target)
     if not every:
         raise ToolError("There is nothing to run yet. Add steps first.")
-    known = {a["asset"] for a in every}
+    known = {a["asset"] for a in every if not a.get("note")}
     keys = _named(every, assets)
+    if elsewhere := [k for k in keys if k not in known]:
+        raise ToolError(f"Nothing in this project makes {', '.join(elsewhere)}, so it can't be run here. These can: {', '.join(sorted(known)) or 'none'}.")
+    if not known:
+        raise ToolError("Everything here is made somewhere else, so there is nothing to run. Add a step that makes something first.")
     if first_date or last_date:
         first, last = first_date or last_date, last_date or first_date
         return await _wait(_start(f"Running {first} to {last}", target.id, dated_runs.run(target, keys or sorted(known), first, last)))

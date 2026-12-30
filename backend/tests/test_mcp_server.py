@@ -481,3 +481,24 @@ def test_projects_that_only_differ_in_case_can_both_be_opened(monkeypatch):
         mcp_tools._project("SALES")
     with pytest.raises(mcp_tools.ToolError, match="needs a name"):
         asyncio.run(mcp_tools.create_project("  "))
+
+
+def test_running_everything_only_names_what_the_project_makes(connected, monkeypatch):
+    from app.api import projects
+    asked = []
+
+    async def run(project_id, request):
+        asked.append(request.asset_keys)
+        return SimpleNamespace(success=True, message="Done", stdout="", stderr="")
+
+    async def dated(project, keys, first, last):
+        return {"keys": keys}
+    monkeypatch.setattr(projects, "materialize_assets", run)
+    monkeypatch.setattr(mcp_tools.dated_runs, "run", dated)
+    node = lambda name, **data: SimpleNamespace(id=name, node_kind="asset", data={"asset_key": name, **data})  # noqa: E731
+    here = mcp_tools.project_service.get_project("here")
+    here.graph = SimpleNamespace(nodes=[node("raw", is_external=True), node("clean", component_id="clean")], edges=[])
+    assert asyncio.run(mcp_tools.run_project("here"))["ran"] == ["clean"] and asked == [None]
+    assert asyncio.run(mcp_tools.run_project("here", first_date="2026-12-01")) == {"keys": ["clean"]}
+    with pytest.raises(mcp_tools.ToolError, match="Nothing in this project makes raw"):
+        asyncio.run(mcp_tools.run_project("here", ["raw"]))

@@ -3493,8 +3493,8 @@ async def materialize_assets(project_id: str, request: MaterializeRequest):
         if request.asset_keys:
             cmd.extend(["--assets", ",".join(request.asset_keys)])
         else:
-            # Materialize all assets - get all asset keys from project
-            asset_keys = [node.data.get("asset_key", node.id) for node in project.graph.nodes if node.node_kind == "asset"]
+            # Everything this project can make. With one that is made elsewhere, Dagster refuses the whole run.
+            asset_keys = [node.data.get("asset_key", node.id) for node in project.graph.nodes if node.node_kind == "asset" and not node.data.get("is_external")]
             if asset_keys:
                 cmd.extend(["--assets", ",".join(asset_keys)])
             else:
