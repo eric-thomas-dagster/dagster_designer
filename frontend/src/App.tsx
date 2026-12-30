@@ -72,7 +72,7 @@ import { setActiveTabGlobal } from './services/activeTab';
 import { onMenuAction, onQuitRequested, onBackendReady, confirmQuit, openExternalUrl, getPlatform, isTauri } from './services/tauri';
 import { WindowsCaptionButtons } from './components/WindowsCaptionButtons';
 import { hasUnsavedChanges } from './hooks/useUnsavedChanges';
-import { Bot, Network, Plug, FileCode, Zap, Package, ExternalLink, Settings, SlidersHorizontal, ChevronDown, Skull, AlertTriangle, X, Loader2, CheckCircle, XCircle, PanelLeftClose, PanelLeft, Clock, Play, Radar, Timer, Download, Database, ShieldCheck, Cloud, Bell, BarChart3, Lightbulb, Send, Table2, LayoutTemplate } from 'lucide-react';
+import { Bot, Network, Plug, FileCode, Zap, Package, ExternalLink, Settings, SlidersHorizontal, ChevronDown, Skull, AlertTriangle, X, Loader2, CheckCircle, XCircle, PanelLeftClose, PanelLeft, Clock, Play, Radar, Timer, Download, Database, ShieldCheck, Cloud, Bell, BarChart3, Sun, Send, Table2, LayoutTemplate } from 'lucide-react';
 import { projectsApi as _projectsApi } from './services/api';
 import { dagsterUIApi, projectsApi, filesApi, primitivesApi, dagsterPlusOrgBaseUrl, assetsApi } from './services/api';
 import { subscribeRecipeEditor, type ExistingPipeline } from './lib/recipeEditor';
@@ -1567,7 +1567,7 @@ function App() {
   }, [currentProject?.id]);
 
   const navItems = [
-    { value: 'home', label: 'Insights', icon: Lightbulb },
+    { value: 'home', label: 'Today', icon: Sun },
     { value: 'assets', label: 'Assets', icon: Network },
     { value: 'catalog', label: 'Catalog', icon: Table2 },
     // Everything on it adds to the project, which a Dagster+ one doesn't allow.

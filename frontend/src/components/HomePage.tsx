@@ -1,4 +1,4 @@
-import { useMemo, useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { Bot, CheckCircle2, Clock, Coins, EyeOff, FileEdit, Loader2, Play, ShieldCheck, Table2, Zap } from 'lucide-react';
 import { useProjectStore } from '@/hooks/useProject';
@@ -7,13 +7,16 @@ import { money, totalsOf, within } from '@/lib/agentHistory';
 import { openAgent } from '@/lib/agentLink';
 import { byLevel, fromAgents, fromChecks, fromDrafts, fromMade, fromRuns, fromSchedules, type AgentHere, type Go, type Insight } from '@/lib/insights';
 import { judge, withLastMade } from '@/lib/lateData';
+import { comingUp, happened } from '@/lib/today';
 import { openMonitor, openRun, openRunsList } from '@/lib/runLink';
 import { agentsApi, primitivesApi, projectsApi, runsApi } from '@/services/api';
+import { AgentApprovals } from './AgentApprovals';
 import { useAgentHistory } from './AgentStats';
 import { madeBy } from './AgentRun';
 import { KpiCard } from './KpiCard';
 import { PageHeader } from './PageHeader';
 import { RefreshButton } from './RefreshButton';
+import { TodayStory } from './TodayStory';
 
 const ICONS = { runs: Play, late: Clock, checks: ShieldCheck, schedules: Zap, agents: Bot, catalog: Table2, drafts: FileEdit };
 const HEADS = { now: 'Needs a look', look: 'Worth checking', idea: 'Could be better' };
@@ -28,12 +31,13 @@ function useHidden(projectId: string) {
   return { hidden, hide: (id: string) => save([...hidden, id]), showAll: () => save([]) };
 }
 
-/** The first page of a project: what needs a look, and what could be better, each with the way there. */
+/** The first page of a project: what waits for you, what happened, what needs a look, and what could be better, each with the way there. */
 export function HomePage({ onOpenLate, drafts }: { onOpenLate: () => void; drafts: string[] }) {
   const project = useProjectStore((s) => s.currentProject)!;
   const id = project.id, live = !!project.is_dagster_plus;
   const cache = useQueryClient();
-  const [now] = useState(() => Date.now() / 1000);
+  const [now, setNow] = useState(() => Date.now() / 1000);
+  useEffect(() => { const every = setInterval(() => setNow(Date.now() / 1000), 60_000); return () => clearInterval(every); }, []);
   const { hidden, hide, showAll } = useHidden(`${id}:${project.dagster_plus_deployment ?? ''}`);
 
   const runs = useQuery({ queryKey: ['home-runs', id], queryFn: () => runsApi.query(id, { limit: 100 }), staleTime: 30_000 });
@@ -52,6 +56,10 @@ export function HomePage({ onOpenLate, drafts }: { onOpenLate: () => void; draft
   }, [live, deployed.data, project.components]);
   const saves = useMemo(() => (agents.length ? Object.fromEntries(agents.map((a) => [a.id, a.saves])) : NONE), [agents]);
   const { history, reading, starting } = useAgentHistory(id, saves);
+
+  const asked = useQuery({ queryKey: ['agent-approvals', id], queryFn: () => agentsApi.approvals(id), enabled: !live && agents.length > 0, refetchInterval: 15_000 });
+  const lately = useMemo(() => happened(runs.data?.runs ?? [], agents, history, now), [runs.data, agents, history, now]);
+  const next = useMemo(() => comingUp(parts.data?.primitives.schedules ?? [], now), [parts.data, now]);
 
   const all = useMemo<Insight[]>(() => [
     ...(runs.data ? fromRuns(runs.data.runs, now) : []),
@@ -84,19 +92,22 @@ export function HomePage({ onOpenLate, drafts }: { onOpenLate: () => void; draft
     else if (to.to === 'catalog') tab('catalog');
     else window.dispatchEvent(new CustomEvent('designer:open-drafts'));
   };
-  const refresh = () => { for (const key of ['home-runs', 'home-checks', 'home-schedules', 'last-made', 'deployed-agents', 'agent-history']) void cache.invalidateQueries({ queryKey: [key, id] }); };
+  const refresh = () => { setNow(Date.now() / 1000); for (const key of ['home-runs', 'home-checks', 'home-schedules', 'last-made', 'deployed-agents', 'agent-history', 'agent-approvals']) void cache.invalidateQueries({ queryKey: [key, id] }); };
   const dash = (known: unknown, v: string | number) => (known ? v : '—');
 
   return (
     <div className="h-full overflow-y-auto bg-gray-50 [scrollbar-gutter:stable]">
-      <PageHeader title="Insights" about={`What needs a look in ${project.name}, and what could be better. From its runs, checks, schedules and agents.`}><RefreshButton onClick={refresh} busy={runs.isFetching || parts.isFetching || checks.isFetching} /></PageHeader>
+      <PageHeader title="Today" about={`What happened in ${project.name}, what waits for you, and what needs a look.`}><RefreshButton onClick={refresh} busy={runs.isFetching || parts.isFetching || checks.isFetching} /></PageHeader>
       <div className="space-y-6 px-8 pb-8">
+        {!live && agents.length > 0 && <AgentApprovals projectId={id} />}
         <div className="grid grid-cols-2 gap-4 xl:grid-cols-4">
           <KpiCard label="Runs (7 days)" value={dash(runs.data, week.length >= 100 ? '100+' : week.length)} hint={runs.data ? (!week.length ? undefined : `${failed || 'none'}${week.length >= 100 ? ' of the last 100' : ''} failed`) : undefined} icon={Play} tone={failed ? 'warning' : 'neutral'} />
           <KpiCard label="Late" value={dash(parts.data, late)} hint={parts.data ? (rules.length ? `of ${rules.length.toLocaleString()} with a rule` : 'no rules yet') : undefined} icon={Clock} tone={late ? 'warning' : 'neutral'} />
           <KpiCard label="Checks to look at" value={dash(checks.data, bad)} hint={checks.data ? (checks.data.monitors.length ? `of ${checks.data.monitors.length.toLocaleString()}` : 'no checks yet') : undefined} icon={ShieldCheck} tone={bad ? 'warning' : 'neutral'} />
           <KpiCard label="Spent on agents (30 days)" value={spent === null ? '—' : money(spent)} hint={agents.length ? `${agents.length} agent${agents.length === 1 ? '' : 's'}` : deployed.isLoading ? undefined : 'no agents yet'} icon={Coins} tone="neutral" />
         </div>
+
+        <TodayStory projectId={id} days={lately.days} items={lately.items} agents={agents} waiting={(asked.data?.approvals ?? []).map((a) => a.component)} next={next} now={now} answers={!live} />
 
         {byLevel(shown).map(({ level, items }) => (
           <section key={level} aria-label={HEADS[level]}>

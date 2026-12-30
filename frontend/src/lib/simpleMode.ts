@@ -145,8 +145,8 @@ interface NavMeta {
 /** Every sidebar tab, keyed by its (unchanged) tab id. */
 export const NAV_META: Record<string, NavMeta> = {
   home: {
-    label: 'Insights',
-    description: 'What needs a look in this project, and what could be better.',
+    label: 'Today',
+    description: 'What happened in this project, what waits for you, and what needs a look.',
     group: 'top',
   },
   assets: {
