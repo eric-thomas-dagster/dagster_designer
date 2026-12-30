@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { STEP_GROUPS, STEP_KINDS } from './agentFlow';
+import { COMMON_STEPS, STEP_GROUPS, STEP_KINDS } from './agentFlow';
 import { EVENTS } from './agentTriggers';
 import { findPieces, pieceHelp, pieceName, type Piece } from './agentPalette';
 
@@ -13,6 +13,7 @@ const names = (typed: string) => findPieces(pieces, typed).map(pieceName);
 describe('what can be put on the canvas', () => {
   it('lists every kind of step in one group', () => {
     expect(STEP_GROUPS.flatMap((g) => g.ops).sort()).toEqual(Object.keys(STEP_KINDS).sort());
+    expect(COMMON_STEPS.every((op) => op in STEP_KINDS)).toBe(true);
   });
   it('is found by the words people use for it', () => {
     expect(names('loop')).toContain('Do the same for each item');

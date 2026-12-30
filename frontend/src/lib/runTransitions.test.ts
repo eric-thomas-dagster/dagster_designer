@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { describeChecks, describeFinishedRun, detectFinishedRuns, worthAnAlert } from './runTransitions';
+import { describeApproval, describeChecks, describeFinishedRun, detectFinishedRuns, worthAnAlert } from './runTransitions';
 
 const run = (id: string, status: string, job: string | null = 'daily') => ({ run_id: id, status, job_name: job });
 
@@ -73,4 +73,25 @@ it('worthAnAlert: a check that did not pass counts, though its run worked', () =
   expect(worthAnAlert('FAILURE', [], 'failures')).toBe(true);
   expect(worthAnAlert('SUCCESS', [], 'all')).toBe(true);
   expect(worthAnAlert('FAILURE', check, 'off')).toBe(false);
+});
+
+describe('describeApproval', () => {
+  const at = (s: number) => new Date(s * 1000).toISOString();
+  const ran = (job: string, assets: string[] = []) => ({ run_id: 'a', status: 'SUCCESS', job_name: job, assets, start_time: 100, end_time: 160 });
+  const asked = [{ agent: 'inbox', asked_at: at(150) }];
+  it('says an agent waits, instead of that it finished', () => {
+    expect(describeApproval(ran('__ASSET_JOB', ['inbox_replies']), asked)).toMatchObject({ waits: true, title: 'Inbox waits for your yes or no' });
+    expect(describeApproval(ran('inbox_approval_resume_job'), asked)).toMatchObject({ waits: true });
+  });
+  it('is not fooled by another agent, or by a question from before', () => {
+    expect(describeApproval(ran('__ASSET_JOB', ['orders']), asked)).toBeNull();
+    expect(describeApproval(ran('__ASSET_JOB', ['inbox_replies']), [{ agent: 'inbox', asked_at: at(20) }])).toBeNull();
+  });
+  it('says it carried on, and is quiet about just looking', () => {
+    expect(describeApproval(ran('inbox_approval_resume_job'), [])).toMatchObject({ waits: false, quiet: false, title: 'Inbox carried on after your answer' });
+    expect(describeApproval(ran('inbox_pending_approvals_job'), asked)?.quiet).toBe(true);
+  });
+  it('leaves a failure alone', () => {
+    expect(describeApproval({ ...ran('inbox_approval_resume_job'), status: 'FAILURE' }, asked)).toBeNull();
+  });
 });

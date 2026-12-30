@@ -1,12 +1,13 @@
 import { useEffect, useRef } from 'react';
-import { runsApi } from '@/services/api';
+import { agentsApi, runsApi } from '@/services/api';
 import { sendNativeNotification } from '@/services/tauri';
 import { notify } from '@/components/Notifications';
 import { getRunNotifications } from '@/lib/runNotificationsPref';
 import { isRunning } from '@/lib/runningAssets';
 import { justAnnounced } from '@/lib/runResult';
 import { openMonitor, openRun } from '@/lib/runLink';
-import { describeChecks, describeFinishedRun, detectFinishedRuns, worthAnAlert } from '@/lib/runTransitions';
+import { stepsOf } from '@/lib/agentFlow';
+import { describeApproval, describeChecks, describeFinishedRun, detectFinishedRuns, worthAnAlert } from '@/lib/runTransitions';
 import { useProjectStore } from './useProject';
 
 const POLL_MS = 15000;
@@ -52,6 +53,20 @@ export function useRunNotifications() {
             const open = showName ? undefined : () => openMonitor(first.asset, first.check);
             notify.warning(`${found.title}. ${found.body.replace(/\n/g, ', ')}`, 10_000, open && { label: 'Open', onClick: open });
             if (alert) sendNativeNotification(found.title, found.body, { id: finished.runId, onClick: open });
+            continue;
+          }
+          const run = runs.find((r) => r.run_id === finished.runId)!;
+          const asks = !showName && useProjectStore.getState().currentProject?.components.some((c) => stepsOf(c.attributes ?? {}).some((s) => s.op === 'approve'));
+          const asked = asks && finished.status === 'SUCCESS' ? (await agentsApi.approvals(projectId).catch(() => ({ approvals: [] }))).approvals : [];
+          if (cancelled) return;
+          const approval = describeApproval(run, asked);
+          if (approval?.quiet) continue;
+          if (approval) {
+            const open = () => window.dispatchEvent(new CustomEvent('designer:open-tab', { detail: approval.waits ? 'home' : 'agents' }));
+            const button = showName ? undefined : { label: approval.waits ? 'Answer' : 'Open', onClick: open };
+            if (approval.waits) notify.info(`${approval.title}.`, { durationMs: 15_000, action: button }); else notify.success(`${approval.title}.`, { action: button });
+            // Somebody is needed, so this one comes too when only problems are asked for.
+            if (alert || (approval.waits && getRunNotifications() !== 'off')) sendNativeNotification(approval.title, projectName ?? '', { id: finished.runId, onClick: showName ? undefined : open });
             continue;
           }
           const { title, body } = describeFinishedRun(finished, showName ? projectName : undefined);

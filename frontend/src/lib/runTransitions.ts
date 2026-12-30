@@ -1,4 +1,5 @@
-import { runName } from './runName';
+import { readable, toId } from './agentFlow';
+import { approvalRun, runName } from './runName';
 import type { RunNotifications } from './runNotificationsPref';
 
 const TERMINAL = new Set(['SUCCESS', 'FAILURE', 'CANCELED']);
@@ -11,6 +12,7 @@ export interface WatchedRun {
   assets?: string[] | null;
   asset_count?: number | null;
   /** Seconds since 1970. */
+  start_time?: number | null;
   end_time?: number | null;
 }
 
@@ -47,6 +49,25 @@ const TITLES: Record<FinishedRun['status'], string> = { SUCCESS: 'Run succeeded'
 /** Native notification text. Names the project, since a notification from a background app has no other context. */
 export function describeFinishedRun(run: FinishedRun, projectName?: string): { title: string; body: string } {
   return { title: TITLES[run.status], body: projectName ? `${run.label} · ${projectName}` : run.label };
+}
+
+/** A question an agent asks before it goes on. */
+export interface Asked { agent: string; asked_at: string | null }
+
+/**
+ * What to say about a run that worked and has to do with an approval, null for any other run. `waits`: an agent stopped in it to
+ * ask somebody. `quiet`: only Dagster looking whether anything is waiting, which nobody has to hear about.
+ */
+export function describeApproval(run: WatchedRun, asked: Asked[]): { waits: boolean; quiet: boolean; title: string } | null {
+  if (run.status.toUpperCase() !== 'SUCCESS') return null;
+  const about = approvalRun(run);
+  if (about?.does === 'look') return { waits: false, quiet: true, title: '' };
+  const its = (agent: string) => about?.agent === readable(agent) || (run.assets ?? []).some((a) => a.split('/').pop()!.startsWith(`${toId(agent)}_`));
+  // Asked while this run was going; a second to spare for clocks that round.
+  const during = (at: number) => run.start_time != null && at >= run.start_time - 1 && at <= (run.end_time ?? Infinity) + 1;
+  const now = asked.find((a) => a.asked_at && during(Date.parse(a.asked_at) / 1000) && its(a.agent));
+  if (now) return { waits: true, quiet: false, title: `${readable(now.agent)} waits for your yes or no` };
+  return about && { waits: false, quiet: false, title: `${about.agent} carried on after your answer` };
 }
 
 export interface CheckResult {

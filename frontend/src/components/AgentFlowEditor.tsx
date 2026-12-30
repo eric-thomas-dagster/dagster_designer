@@ -3,9 +3,10 @@ import { ArrowDown, ArrowUp, ChevronDown, ChevronRight, Plus, Trash2, Workflow, 
 import { useProjectStore } from '@/hooks/useProject';
 import { useStepKey } from '../hooks/useStepKey';
 import {
-  addFlowStep, branchesOf, branchName, branchFor, changeFlowStep, DETAIL_TYPES, detailsOf, goalOf, INPUT, modelOf, modelsIn, moveFlowStep, readable, reading, readsFrom, removeFlowStep, renameFlowStep,
+  addFlowStep, COMMON_STEPS, branchesOf, branchName, branchFor, changeFlowStep, DETAIL_TYPES, detailsOf, goalOf, INPUT, modelOf, modelsIn, moveFlowStep, readable, reading, readsFrom, removeFlowStep, renameFlowStep,
   settleBranches, stepAdvice, STEP_GROUPS, STEP_KINDS, stepLabel, stepsOf, withDetails, withDoer, withGoal, withModel, type Step,
 } from '@/lib/agentFlow';
+import { useFolded } from './SidePanel';
 import { AgentCanvas } from './AgentCanvas';
 import { openSlack, settleReply } from '@/lib/agentSlack';
 import { AgentLookups } from './AgentLookups';
@@ -159,6 +160,13 @@ export function AgentFlowEditor({ attributes: given, onChange: changed, startOnC
 }
 
 function StepKinds({ onPick, onClose }: { onPick: (op: string) => void; onClose: () => void }) {
+  const [all, setAll] = useFolded('agentSteps.all');
+  const kind = (op: string) => (
+    <button key={op} type="button" onClick={() => onPick(op)} className="block w-full border-t border-gray-100 px-2.5 py-1.5 text-left hover:bg-gray-50">
+      <span className="block text-sm text-gray-900">{STEP_KINDS[op].label}</span>
+      <span className="block text-xs text-gray-500">{STEP_KINDS[op].help}</span>
+    </button>
+  );
   return (
     <div role="group" aria-label="Add a step" className="my-2 rounded-md border border-violet-300 bg-white">
       <div className="flex items-center justify-between px-2.5 py-1.5">
@@ -166,18 +174,14 @@ function StepKinds({ onPick, onClose }: { onPick: (op: string) => void; onClose:
         <button type="button" onClick={onClose} aria-label="Close" className="text-gray-400 hover:text-gray-600"><X className="h-4 w-4" /></button>
       </div>
       <div className="max-h-96 overflow-y-auto">
-        {STEP_GROUPS.map((g) => (
+        {all ? STEP_GROUPS.map((g) => (
           <section key={g.title} aria-label={g.title}>
             <h5 className="border-t border-gray-100 bg-gray-50 px-2.5 py-1 text-xs font-medium text-gray-500">{g.title}</h5>
-            {g.ops.map((op) => (
-              <button key={op} type="button" onClick={() => onPick(op)} className="block w-full border-t border-gray-100 px-2.5 py-1.5 text-left hover:bg-gray-50">
-                <span className="block text-sm text-gray-900">{STEP_KINDS[op].label}</span>
-                <span className="block text-xs text-gray-500">{STEP_KINDS[op].help}</span>
-              </button>
-            ))}
+            {g.ops.map(kind)}
           </section>
-        ))}
+        )) : COMMON_STEPS.map(kind)}
       </div>
+      <button type="button" onClick={() => setAll(!all)} className={`${LINK} w-full border-t border-gray-100 px-2.5 py-2`}>{all ? 'Show fewer' : `${Object.keys(STEP_KINDS).length - COMMON_STEPS.length} more kinds of steps`}</button>
     </div>
   );
 }

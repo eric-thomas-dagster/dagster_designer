@@ -29,8 +29,16 @@ export function isGeneratedJobName(name: string | null | undefined): boolean {
 /** A schedule in words. One that got its times written into its name, "shop_schedule_0_7_x_x_1", loses them: they are shown next to it. */
 export const scheduleName = (name: string): string => readable(name.replace(/(_schedule)(_[\dx]+){5,}$/, '$1'));
 
+/** The agent a run belongs to that Dagster started to look after its approvals, and what that run does. */
+export function approvalRun(run: NamedRun): { agent: string; does: 'look' | 'carry on' } | null {
+  const m = /^(.+)_(pending_approvals|approval_resume)_job$/.exec(run.job_name || run.pipeline_name || '');
+  return m && { agent: readable(m[1]), does: m[2] === 'approval_resume' ? 'carry on' : 'look' };
+}
+
 export function runName(run: NamedRun): string {
   const job = run.job_name || run.pipeline_name || '';
+  const approval = approvalRun(run);
+  if (approval) return approval.does === 'look' ? `${approval.agent}: is anything waiting for you?` : `${approval.agent}, after your answer`;
   if (/_schedule(_[\dx]+){0,}_job$/.test(job)) return scheduleName(job.replace(/_job$/, ''));
   if (job && !isGeneratedJobName(job)) return job;
   const keys = run.assets ?? [];
