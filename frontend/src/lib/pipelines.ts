@@ -191,14 +191,18 @@ export const startersOf = (project: Project, job: string): Piece[] => project.co
 export const jobPiece = (project: Project, job: string): Piece | undefined =>
   project.components.find((c) => kindOf(c) === 'asset_job' && c.attributes?.job_name === job);
 
+const madeJob = (c: Piece): string | null => (kindOf(c) === 'cron_schedule' && !c.attributes?.existing_job_name && c.attributes?.schedule_name
+  ? String(c.attributes.job_name || `${c.attributes.schedule_name}_job`) : null);
+/** The jobs that schedules with steps of their own make. The project's files say so, long before Dagster has loaded them. */
+export const jobsOfSchedules = (project: Project): string[] => project.components.flatMap((c) => madeJob(c) ?? []);
+
 /** The component behind a row in the list: what to change, or remove. */
 export function pieceOf(project: Project, category: string, name: string): Piece | undefined {
   if (category === 'schedule') return project.components.find((c) => c.attributes?.schedule_name === name);
   if (category === 'sensor') return project.components.find((c) => c.attributes?.sensor_name === name);
   if (category !== 'job') return undefined;
   // A schedule with steps of its own makes the job it runs.
-  return jobPiece(project, name) ?? project.components.find((c) => kindOf(c) === 'cron_schedule' && !c.attributes?.existing_job_name
-    && (c.attributes?.job_name || `${c.attributes?.schedule_name}_job`) === name);
+  return jobPiece(project, name) ?? project.components.find((c) => madeJob(c) === name);
 }
 
 /** A pipeline in words. A schedule's own job is called after the schedule. */
@@ -236,7 +240,7 @@ export function pipelineOf(project: Project, category: string, name: string): st
   if (category === 'job') return name;
   const job = startsJob(piece);
   if (job) return jobPiece(project, job) ? job : null;
-  return kindOf(piece) === 'cron_schedule' ? String(piece.attributes?.job_name || `${piece.attributes?.schedule_name}_job`) : null;
+  return madeJob(piece);
 }
 
 /** Every named check in the project, as "table:check". */
