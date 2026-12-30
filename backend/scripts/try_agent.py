@@ -154,10 +154,21 @@ def module_of(cls):
     return inspect.unwrap(cls.build_defs).__globals__
 
 
+def where_steps_are():
+    """What a tool gets to find the project's saved connections with: some look one up by its name in the files next to them."""
+    from types import SimpleNamespace
+    folders = sorted(p for p in Path.cwd().glob("src/*/defs") if p.is_dir()) or sorted(p for p in Path.cwd().glob("*/defs") if p.is_dir())
+    return SimpleNamespace(path=folders[0]) if folders else None
+
+
 def resources_for(needed, components):
     """Only the connections and tools the agent names, so the rest of the project needn't load."""
     from importlib import import_module
-    made = {}
+    made, here = {}, where_steps_are()
+    needed, before = set(needed), None
+    while before != needed:  # a tool can name a connection of its own, such as the database whose tables it reads
+        before = set(needed)
+        needed |= {v for c in components if c["key"] in before for k, v in c["attributes"].items() if k.endswith("_resource_key") and isinstance(v, str)}
     for c in components:
         if c["key"] not in needed:
             continue
@@ -167,7 +178,7 @@ def resources_for(needed, components):
             module, _, name = c["type"].rpartition(".")
             cls = getattr(import_module(module), name)
         given = {k: v for k, v in fill_env(c["attributes"]).items() if k in cls.model_fields and v not in (None, "")}
-        made.update(cls(**given).build_defs(None).resources or {})
+        made.update(cls(**given).build_defs(here).resources or {})
     return made
 
 

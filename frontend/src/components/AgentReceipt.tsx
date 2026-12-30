@@ -40,7 +40,8 @@ export function AgentReceipt({ projectId, name, runId, assets, inputTag, given, 
   }, [onClose]);
   const r = data?.receipt;
   const last = r ? answerOf(r.steps) : null;
-  const input = r?.input || given;
+  // The day of the run, and not the name that stands for it.
+  const input = (r?.input || given)?.split('{partition_key}').join(r?.partition || '{partition_key}');
   return createPortal(
     <div className="fixed inset-0 z-[60] flex items-center justify-center bg-black/50 p-4" onMouseDown={(e) => { if (e.target === e.currentTarget) onClose(); }}>
       <div role="dialog" aria-modal="true" aria-label={`Receipt of ${name}`} className="flex max-h-[90vh] w-full max-w-2xl flex-col rounded-lg bg-white shadow-xl">

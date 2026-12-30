@@ -4,6 +4,10 @@ import { Hand, Loader2 } from 'lucide-react';
 import { readable } from '@/lib/agentFlow';
 import { agentsApi, type Approval } from '@/services/api';
 import { notify } from './Notifications';
+import { SimpleMarkdown } from './SimpleMarkdown';
+
+/** The summary is often the start of the answer, cut off as "… [+135 chars]": then the answer alone is enough. */
+export const sameText = (summary: string, preview?: string | null) => !!preview && preview.trim().startsWith(summary.replace(/(…|\.\.\.)\s*\[\+\d+ chars\]\s*$/, '').trim());
 
 /** What the project's agents wait for a person to say yes or no to. Nothing when there is nothing. */
 export function AgentApprovals({ projectId }: { projectId: string }) {
@@ -37,8 +41,8 @@ function Asked({ projectId, asked }: { projectId: string; asked: Approval }) {
     <li className="rounded-lg border border-amber-200 bg-white p-4">
       <p className="text-sm font-medium text-gray-900">{readable(asked.agent)}: {readable(asked.step)}</p>
       {asked.again && <p className="mt-1 text-sm text-amber-800">You already approved this, but the agent couldn't carry on. See what went wrong under Runs, then approve it again to retry.</p>}
-      {asked.summary && asked.summary.trim() !== asked.preview?.trim() && <p className="mt-1 whitespace-pre-wrap break-words text-sm text-gray-700">{asked.summary}</p>}
-      {asked.preview && <div className="mt-2 max-h-56 overflow-y-auto whitespace-pre-wrap break-words rounded-md border border-gray-200 bg-gray-50 px-3 py-2 text-sm text-gray-800">{asked.preview}</div>}
+      {asked.summary && !sameText(asked.summary, asked.preview) && <p className="mt-1 whitespace-pre-wrap break-words text-sm text-gray-700">{asked.summary}</p>}
+      {asked.preview && <div className="mt-2 max-h-56 overflow-y-auto break-words rounded-md border border-gray-200 bg-gray-50 px-3 py-2 text-sm text-gray-800"><SimpleMarkdown text={asked.preview.replace(/([^\n])\n(?!\n)/g, '$1  \n')} /></div>}
       <div className="mt-3 flex flex-wrap items-center gap-2">
         <input aria-label="Why (optional)" placeholder="Why (optional)" value={why} disabled={sending} onChange={(e) => setWhy(e.target.value)} className="min-w-[12rem] flex-1 rounded-md border border-gray-300 px-2 py-1.5 text-sm focus:outline-none focus:ring-2 focus:ring-blue-500" />
         {sending && <Loader2 className="h-4 w-4 animate-spin text-gray-400" />}

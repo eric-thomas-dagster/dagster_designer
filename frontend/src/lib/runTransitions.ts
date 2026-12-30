@@ -63,7 +63,9 @@ const inWords = (c: CheckResult) => `${c.asset.split('/').pop()}: ${c.text || c.
  * Notification text for the checks of a run. A check that ran and didn't pass isn't a failed run, so it says "didn't pass"; one
  * that couldn't run says so. Null when every check passed.
  */
-export function describeChecks(checks: CheckResult[], projectName?: string): { title: string; body: string } | null {
+export function describeChecks(all: CheckResult[], projectName?: string): { title: string; body: string } | null {
+  // An agent that waits for a yes or no is said on its own; nothing went wrong.
+  const checks = all.filter((c) => c.check !== 'pending_approvals');
   if (!checks.length) return null;
   const found = checks.filter((c) => c.result !== 'error');
   const shown = found.length ? found : checks;

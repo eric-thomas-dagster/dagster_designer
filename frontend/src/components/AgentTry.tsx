@@ -58,6 +58,7 @@ export function AgentTryPanel({ attributes, trying, onPick, brief, onUse }: { /*
       </div>
       <p role="status" className="text-xs text-gray-500">
         {busy ? (result?.state === 'running' ? 'Running it now.' : 'Getting ready…')
+          : missing && steps.length ? missing
           : result?.state === 'done' ? `It worked${cost ? `, for $${cost.toFixed(cost < 0.01 ? 4 : 2)}` : ''}. Nothing was saved.`
             : result?.state === 'stopped' ? 'Stopped.' : starts ? 'This starts the real task. Nothing is saved in the project.' : changing.length && trying.look ? 'It really asks the AI, but only looks: nothing is changed or saved.' : 'It really asks the AI and uses its tools, but saves nothing in the project and posts no answer.'}
       </p>

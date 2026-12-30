@@ -243,3 +243,45 @@ def test_stopping_a_try_ends_what_it_started(monkeypatch, tmp_path):
         end(job)
         assert gone(child)
     agent_try._tries.clear()
+
+
+def test_a_tool_finds_the_saved_connection_it_reads(monkeypatch, tmp_path):
+    """Tables of a saved database: the tool looks its connection up in the project's files, so it has to hear where they are."""
+    from types import SimpleNamespace
+
+    monkeypatch.syspath_prepend(str(agent_try.SCRIPT.parent))
+    import try_agent
+
+    (tmp_path / "src" / "shop" / "defs").mkdir(parents=True)
+    monkeypatch.chdir(tmp_path)
+
+    class Tables:
+        model_fields = {"name": None, "sql_resource_key": None}
+
+        def __init__(self, name, sql_resource_key=None):
+            self.name = name
+
+        def build_defs(self, context):
+            return SimpleNamespace(resources={self.name: context.path})
+
+    monkeypatch.setattr(try_agent, "library_class", lambda name: Tables)
+    made = try_agent.resources_for({"tables"}, [{"key": "tables", "type": "x.Tables", "attributes": {"name": "tables", "sql_resource_key": "shop_db"}},
+                                                {"key": "shop_db", "type": "x.Tables", "attributes": {"name": "shop_db"}}, {"key": "other", "type": "x.Tables", "attributes": {"name": "other"}}])
+    assert made == dict.fromkeys(("tables", "shop_db"), tmp_path / "src" / "shop" / "defs")
+
+
+def test_a_table_that_ran_but_was_never_looked_at_is_read_first(monkeypatch):
+    """Trying an agent said "Run it first" about a table that had just run, because nobody had opened its rows yet."""
+    from app.api import agents, assets
+    kept, looked = {}, []
+
+    async def look(project, asset):
+        looked.append(asset)
+        kept[asset] = {"rows": [{"id": 1}]}
+
+    monkeypatch.setattr(agents.test_run, "saved_rows", lambda project, asset: kept.get(asset))
+    monkeypatch.setattr(assets, "preview_asset_data", look)
+    for _ in range(2):
+        asyncio.run(agents._rows_of_the_last_run("p", {"kind": "upstream_asset", "upstream_asset_key": "reviews"}))
+    asyncio.run(agents._rows_of_the_last_run("p", {"kind": "literal", "text": "hello"}))
+    assert looked == ["reviews"]

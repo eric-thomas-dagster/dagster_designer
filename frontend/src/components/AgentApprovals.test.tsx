@@ -22,3 +22,11 @@ it('does not say so the first time', async () => {
   await show(asked);
   expect(screen.queryByText(/You already approved this/)).toBeNull();
 });
+
+it('shows the answer once, and not its start again', async () => {
+  vi.spyOn(agentsApi, 'approvals').mockResolvedValue({ approvals: [{ ...asked, summary: '**Sales**\n12 orders... [+15 chars]', preview: '**Sales**\n12 orders and one refund' }] });
+  render(<QueryClientProvider client={new QueryClient()}><AgentApprovals projectId="p" /></QueryClientProvider>);
+  expect((await screen.findByText('Sales')).tagName).toBe('STRONG');
+  expect(screen.getAllByText(/12 orders/)).toHaveLength(1);
+  expect(screen.queryByText(/chars\]/)).toBeNull();
+});
