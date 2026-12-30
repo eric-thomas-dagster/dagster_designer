@@ -36,6 +36,8 @@ type Sidebar = React.ComponentType<{
    *  (e.g. LLMSidebar picking Anthropic vs OpenAI vs Gemini) can
    *  adapt without a separate registration entry per provider. */
   componentType?: string;
+  /** The step's own settings, by name, for a panel that covers steps which name them differently. */
+  properties?: Record<string, any>;
 }>;
 
 // Engine prefixes we accept in front of each transform kind. Written
@@ -102,14 +104,15 @@ const MATCHERS: Array<{ test: (componentType: string) => boolean; Sidebar: Sideb
   },
   {
     // Per-row LLM enrichment — anthropic_llm, openai_llm, gemini_llm,
-    // groq_llm, huggingface_chat_completion. All share the same shape
+    // groq_llm. All share the same shape
     // (model + system + user_prompt_template + input/output columns +
     // sampling knobs) so one sidebar covers them. The sidebar itself
     // detects which provider based on component_type and swaps the
-    // model list + docs link accordingly.
+    // model list + docs link accordingly. huggingface_chat_completion has
+    // one prompt and no columns, so it gets the ordinary form.
     test: (t) => {
-      const id = /(?:^|\.)([a-z_]+_llm|[a-z_]*chat_completion)(?:$|\.)/i.test(t);
-      const cls = /\.(?:Anthropic|Openai|OpenAI|Gemini|Groq|Huggingface|HuggingFace)?(?:LLM|ChatCompletion)Component$/i.test(t);
+      const id = /(?:^|\.)[a-z_]+_llm(?:$|\.)/i.test(t);
+      const cls = /\.(?:Anthropic|Openai|OpenAI|Gemini|Groq|Mistral|OpenRouter)?LLMComponent$/i.test(t);
       return id || cls;
     },
     Sidebar: LLMSidebar,

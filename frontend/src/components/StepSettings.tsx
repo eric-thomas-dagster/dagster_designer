@@ -81,7 +81,7 @@ export function StepSettings({
         <fieldset disabled={saving} className="min-w-0 rounded-md border border-gray-200 p-3">
           {Specialized ? (
             <Suspense fallback={<div className="text-xs text-gray-500">Loading…</div>}>
-              <Specialized attributes={values} onChange={change} onOpenAdvanced={onOpenAll} componentType={component.component_type} />
+              <Specialized attributes={values} onChange={change} onOpenAdvanced={onOpenAll} componentType={component.component_type} properties={schema?.properties} />
             </Suspense>
           ) : <InlineAttributesForm
             properties={schema!.properties!}
