@@ -12,18 +12,18 @@ import { INPUT_CLASS } from './AgentFields';
 const number = (typed: string) => { const n = Number(typed); return typed.trim() && Number.isFinite(n) && n > 0 ? n : undefined; };
 const list = (names: string[]) => names.join(', ');
 
-/** What an agent may spend, reach and do by itself. `onSave` keeps the new `policy`; `onPicture` opens its picture, where steps and tools are changed. */
-export function AgentRules({ components, agent, onSave, onPicture }: { components: ComponentInstance[]; agent: ComponentInstance; onSave: (policy: Record<string, any>) => Promise<void>; onPicture: () => void }) {
+/** What an agent may spend, reach and do by itself. `onSave` keeps the new `policy`; `onPicture` opens its picture, where steps and tools are changed. Without them it only shows. */
+export function AgentRules({ components, agent, onSave, onPicture }: { components: ComponentInstance[]; agent: ComponentInstance; onSave?: (policy: Record<string, any>) => Promise<void>; onPicture?: () => void }) {
   const attributes = agent.attributes ?? {};
   const now = rulesOf(attributes);
   const [draft, setDraft] = useState<{ spend: string; asks: string; minutes: string; sites: string; anySite: boolean; ownKeys: boolean; carryOn: boolean } | null>(null);
-  const save = useMutation({ mutationFn: (r: Rules) => onSave(withRules(attributes, r)), onSuccess: () => setDraft(null) });
+  const save = useMutation({ mutationFn: (r: Rules) => onSave!(withRules(attributes, r)), onSuccess: () => setDraft(null) });
   const keys = keysOf(attributes);
   const people = approvalsOf(attributes);
   const tools = [...new Set(stepsOf(attributes).flatMap((s) => toolsOn(components, s).map((t) => t.name)))];
   const can = [...onComputer(attributes), ...tools.map(readable)];
   const [itsKeys, itsSites] = [heldTo(attributes, 'env_vars'), heldTo(attributes, 'allowed_domains')];
-  const change = <button type="button" onClick={onPicture} className="whitespace-nowrap text-xs font-medium text-primary hover:underline">Change it in the picture</button>;
+  const change = onPicture && <button type="button" onClick={onPicture} className="whitespace-nowrap text-xs font-medium text-primary hover:underline">Change it in the picture</button>;
   const edit = () => setDraft({ spend: String(now.spend ?? ''), asks: String(now.asks ?? ''), minutes: String(now.minutes ?? ''), sites: (now.sites ?? []).join('\n'), anySite: !now.sites, ownKeys: !!now.ownKeys, carryOn: !!now.carryOn });
   const put = (next: Partial<NonNullable<typeof draft>>) => setDraft((d) => d && { ...d, ...next });
   const bad = draft && [draft.spend, draft.asks, draft.minutes].some((v) => v.trim() && number(v) === undefined);
@@ -40,7 +40,7 @@ export function AgentRules({ components, agent, onSave, onPicture }: { component
       <div className="min-w-0 flex-1 text-sm">
         <div className="mb-2 flex items-center justify-between gap-3">
           <div><h3 className="font-semibold text-gray-900">What it’s allowed to do</h3><p className="text-xs text-gray-500">Instructions are requests. These are limits: the run checks them itself, whatever the AI answers.</p></div>
-          {!draft && <button type="button" onClick={edit} className="whitespace-nowrap rounded-md border border-gray-300 bg-white px-2.5 py-1 text-xs text-gray-700 hover:bg-gray-50">Set limits</button>}
+          {!draft && onSave && <button type="button" onClick={edit} className="whitespace-nowrap rounded-md border border-gray-300 bg-white px-2.5 py-1 text-xs text-gray-700 hover:bg-gray-50">Set limits</button>}
         </div>
         <dl className="divide-y divide-gray-100">
           <Row label="A person has to approve">{people.length ? <>{people.map((p) => (p.before.length ? `${list(p.before)}, at “${p.name}”` : p.name)).join('; ')}</> : <Free>Nothing</Free>} {change}</Row>

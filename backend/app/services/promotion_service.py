@@ -279,11 +279,11 @@ async def promote_draft(project_id: str, draft: Draft, dagster_plus_org: str, to
 
 
 async def _promote_edit(project_id: str, draft: Draft, home, base_branch: str) -> dict:
-    """A change to a file that is there already. Never over what somebody else wrote in it since."""
+    """A change to a file, or a new one where `before` is empty. Never over what somebody else wrote in it since."""
     path, before, after = draft.edit["path"], draft.edit["before"], draft.edit["after"]
     async with plus_change.GitHub(home.owner_repo) as gh:
         now = await gh.read(path, base_branch)
-        if now is None or now.replace("\r\n", "\n") != before.replace("\r\n", "\n"):
+        if (now is None and before) or (now or "").replace("\r\n", "\n") != before.replace("\r\n", "\n"):
             raise RuntimeError(f"{path} was changed on GitHub since you made this draft. Delete the draft and make it again.")
         sent = await plus_change.send(home, {path: after}, draft.title or f"Change {draft.component_id}",
                                       (f"{draft.edit['why']}\n\n" if draft.edit.get("why") else "") + f"```diff\n{draft.attributes}\n```\n\nSuggested with Dagster Designer. Dagster+ builds it as a branch deployment to try; merging makes it live.", gh=gh, base=base_branch)

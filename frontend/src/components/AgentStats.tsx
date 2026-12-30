@@ -51,7 +51,7 @@ export function AgentCards({ runs, days, part, rated }: { runs: AgentRun[]; days
       <KpiCard label={`Runs (${days} days)`} value={part ? `${t.runs}+` : t.runs} hint={went(t.runs, t.failed)} icon={t.failed ? Play : CheckCircle2} tone={t.failed ? 'warning' : 'success'} />
       <KpiCard label="Spent" value={t.cost === null ? '—' : money(t.cost)} hint={t.usualCost !== null ? `usually ${money(t.usualCost)} a run` : undefined} icon={Coins} tone="neutral" />
       <KpiCard label="Usual time" value={t.seconds === null ? '—' : howLong(t.seconds)} hint={t.seconds === null ? undefined : 'a run'} icon={Clock} tone="neutral" />
-      {rated.of > 0 ? <KpiCard label="Good answers" value={outOf(rated)} hint="you rated" icon={ThumbsUp} tone={rated.good < rated.of / 2 ? 'warning' : 'success'} /> : <KpiCard label="Tokens" value={t.tokens === null ? '—' : inThousands(t.tokens)} hint={t.tokens && t.runs ? `${inThousands(t.tokens / t.runs)} a run` : undefined} icon={TrendingUp} tone="neutral" />}
+      {rated.of > 0 ? <KpiCard label="Good answers" value={outOf(rated)} hint="rated" icon={ThumbsUp} tone={rated.good < rated.of / 2 ? 'warning' : 'success'} /> : <KpiCard label="Tokens" value={t.tokens === null ? '—' : inThousands(t.tokens)} hint={t.tokens && t.runs ? `${inThousands(t.tokens / t.runs)} a run` : undefined} icon={TrendingUp} tone="neutral" />}
     </div>
   );
 }

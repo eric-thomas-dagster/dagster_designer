@@ -1,6 +1,7 @@
 import { useState } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { ThumbsDown, ThumbsUp } from 'lucide-react';
+import { readable } from '@/lib/agentFlow';
 import { friendlyError } from '@/lib/friendlyError';
 import { agentsApi, type AgentRating, type AgentRatings } from '@/services/api';
 
@@ -11,11 +12,13 @@ export function useRatings(projectId: string | undefined) {
 const BUTTON = 'inline-flex items-center gap-1 rounded-md border px-2 py-1 text-xs disabled:opacity-50';
 
 /** Whether a run did its job: yes or no, and for a no what was wrong. A second click takes it back. */
-export function RateAnswer({ projectId, runId, asset, version, rating, small }: {
+export function RateAnswer({ projectId, runId, asset, assets, version, rating, small }: {
   projectId: string;
   runId: string;
   /** The agent, by the first thing it saves. */
   asset: string;
+  /** All it saves, for one on Dagster+. */
+  assets?: string[];
   version?: string | null;
   rating?: AgentRating | null;
   /** Only the two buttons, for in a table. */
@@ -24,7 +27,7 @@ export function RateAnswer({ projectId, runId, asset, version, rating, small }: 
   const refresh = useQueryClient();
   const [note, setNote] = useState<string | null>(null);
   const save = useMutation({
-    mutationFn: (r: { good: boolean | null; note?: string }) => agentsApi.rate(projectId, { run_id: runId, asset, version, ...r }),
+    mutationFn: (r: { good: boolean | null; note?: string }) => agentsApi.rate(projectId, { run_id: runId, asset, assets, version, ...r }),
     onSuccess: (_, r) => {
       refresh.setQueryData<AgentRatings>(['agent-ratings', projectId], (all) => {
         const { [runId]: _gone, ...rest } = all?.[asset] ?? {};
@@ -45,6 +48,7 @@ export function RateAnswer({ projectId, runId, asset, version, rating, small }: 
         <button type="button" disabled={save.isPending} aria-pressed={rating?.good === false} aria-label="No, not good" title={rating?.good === false ? `You said no${rating.note ? `: ${rating.note}` : ''}. Click to take it back` : 'No, not good'} onClick={() => give(false)}
           className={`${BUTTON} ${rating?.good === false ? 'border-red-600 bg-red-50 text-red-800' : 'border-gray-300 text-gray-600 hover:bg-gray-50'}`}><ThumbsDown className="h-3.5 w-3.5" />{!small && ' No'}</button>
       </div>
+      {!small && rating?.from && <p className="mt-1 text-xs text-gray-500">Said in {readable(rating.from.replace(/_reaction$/, ''))}. Your answer here replaces it.</p>}
       {!small && rating?.good === false && (
         <form className="mt-2 flex flex-wrap gap-2" onSubmit={(e) => { e.preventDefault(); save.mutate({ good: false, note: typed.trim() }); }}>
           <input value={typed} onChange={(e) => setNote(e.target.value)} disabled={save.isPending} aria-label="What was wrong?" placeholder="What was wrong? (optional)" maxLength={2000} className="min-w-[14rem] flex-1 rounded-md border border-gray-300 px-2.5 py-1.5 text-sm" />

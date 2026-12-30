@@ -1,0 +1,52 @@
+// @vitest-environment jsdom
+import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
+import { afterEach, beforeEach, expect, it, vi } from 'vitest';
+import { agentsApi, type DeployedAgent } from '@/services/api';
+import { DeployedRules, ReceiptsLink, RunDeployed } from './DeployedParts';
+
+const agent = { name: 'inbox', code_location: 'shop', assets: ['inbox_answer'], steps: [], complete: true } as unknown as DeployedAgent;
+const show = (ui: React.ReactNode) => render(<QueryClientProvider client={new QueryClient()}>{ui}</QueryClientProvider>);
+beforeEach(() => vi.restoreAllMocks());
+afterEach(cleanup);
+
+it('runs a live agent only after saying what that does, on what was typed', async () => {
+  vi.spyOn(agentsApi, 'deployedSettings').mockResolvedValue({ source: { kind: 'literal', text: '{input}' }, steps: [] });
+  const run = vi.spyOn(agentsApi, 'runDeployed').mockResolvedValue('r1');
+  show(<RunDeployed projectId="p" agent={agent} />);
+  fireEvent.click(await screen.findByRole('button', { name: 'Run it' }));
+  expect(screen.getByText(/This is the live agent/)).toBeTruthy();
+  expect(run).not.toHaveBeenCalled();
+  fireEvent.change(screen.getByLabelText('What should it work on?'), { target: { value: ' A late order ' } });
+  fireEvent.submit(screen.getByRole('form'));
+  await waitFor(() => expect(run).toHaveBeenCalledWith('p', { code_location: 'shop', agent: 'inbox', input: 'A late order', input_tag: 'agentic/input' }));
+  expect(await screen.findByText(/running on Dagster\+/)).toBeTruthy();
+});
+
+it('leaves an agent that Slack starts to Slack', async () => {
+  const read = vi.spyOn(agentsApi, 'deployedSettings').mockResolvedValue({ source: { kind: 'literal', text: 'From {tag.slack/user}' }, steps: [] });
+  show(<RunDeployed projectId="p" agent={agent} />);
+  await waitFor(() => expect(read).toHaveBeenCalled());
+  await new Promise((r) => setTimeout(r, 20));
+  expect(screen.queryByRole('button')).toBeNull();
+});
+
+it('shows the limits without a way to change them here', async () => {
+  vi.spyOn(agentsApi, 'deployedSettings').mockResolvedValue({ steps: [], policy: { budget: {} } });
+  show(<DeployedRules projectId="p" agent={agent} />);
+  expect(await screen.findByText('Most one run may spend')).toBeTruthy();
+  expect(screen.queryByRole('button')).toBeNull();
+});
+
+it('offers to connect a receipt store, and is silent without one', async () => {
+  const state = vi.spyOn(agentsApi, 'deployedReceipts').mockResolvedValue({ store: true, connected: false });
+  const draft = vi.spyOn(agentsApi, 'connectReceipts').mockResolvedValue({} as any);
+  const { unmount } = show(<ReceiptsLink projectId="p" location="shop" />);
+  fireEvent.click(await screen.findByRole('button', { name: /Draft this change/ }));
+  await waitFor(() => expect(draft).toHaveBeenCalledWith('p', 'shop'));
+  unmount();
+  state.mockResolvedValue({ store: false, connected: false });
+  const { container } = show(<ReceiptsLink projectId="p" location="shop" />);
+  await waitFor(() => expect(state).toHaveBeenCalledTimes(2));
+  expect(container.textContent).toBe('');
+});

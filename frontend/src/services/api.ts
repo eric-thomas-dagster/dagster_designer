@@ -4607,7 +4607,8 @@ export interface AgentTests {
 }
 
 /** Whether a run did its job, in somebody's own opinion. */
-export interface AgentRating { good: boolean; note: string; at: string }
+/** `from`: where it was said, when not in Designer. */
+export interface AgentRating { good: boolean; note: string; at: string; from?: string }
 /** By agent (the first asset it saves), then by run. */
 export type AgentRatings = Record<string, Record<string, AgentRating>>;
 export interface ReceiptCall { tool: string; asked?: string; /** The start of what it gave back. */ gave?: string; more?: boolean; error?: string }
@@ -4673,6 +4674,11 @@ export const agentsApi = {
   deployedSettings: async (projectId: string, code_location: string, agent: string): Promise<Record<string, any>> => (await api.get(`/agents/${projectId}/deployed/settings`, { params: { code_location, agent } })).data.attributes,
   /** Has a live agent change its last answer, in a run on Dagster+. Gives the run. */
   changeDeployed: async (projectId: string, of: { code_location: string; agent: string; step: string; words: string }): Promise<string> => (await api.post(`/agents/${projectId}/deployed/change`, of, { timeout: 200_000 })).data.run_id,
+  /** Runs a live agent on Dagster+, on what was typed. Gives the run. */
+  runDeployed: async (projectId: string, of: { code_location: string; agent: string; input: string; input_tag?: string }): Promise<string> => (await api.post(`/agents/${projectId}/deployed/run`, of, { timeout: 200_000 })).data.run_id,
+  /** Whether a code location has a receipt store, and whether ratings given here reach it. */
+  deployedReceipts: async (projectId: string, code_location: string): Promise<{ store: boolean; connected: boolean }> => (await api.get(`/agents/${projectId}/deployed/receipts`, { params: { code_location } })).data,
+  connectReceipts: async (projectId: string, code_location: string): Promise<Draft> => (await api.post(`/agents/${projectId}/deployed/receipts`, null, { params: { code_location }, timeout: 90_000 })).data,
   compareInCopy: async (projectId: string, draftId: string): Promise<CopyComparison> => (await api.post(`/agents/${projectId}/drafts/${draftId}/compare`)).data,
   comparison: async (projectId: string, draftId: string): Promise<CopyComparison> => (await api.get(`/agents/${projectId}/drafts/${draftId}/compare`)).data,
   /** What these agents' past runs cost and how they went. Not `ready`: Dagster is still starting. */
@@ -4685,7 +4691,7 @@ export const agentsApi = {
     (await api.get(`/agents/${projectId}/receipt?${new URLSearchParams([['run_id', runId], ...(inputTag ? [['input_tag', inputTag]] : []), ...assets.map((a) => ['asset', a])])}`)).data,
   ratings: async (projectId: string): Promise<AgentRatings> => (await api.get(`/agents/${projectId}/ratings`)).data.ratings,
   /** `good` null takes it back. */
-  rate: async (projectId: string, r: { run_id: string; asset: string; good: boolean | null; note?: string; version?: string | null }): Promise<void> => { await api.post(`/agents/${projectId}/ratings`, r); },
+  rate: async (projectId: string, r: { run_id: string; asset: string; assets?: string[]; good: boolean | null; note?: string; version?: string | null }): Promise<void> => { await api.post(`/agents/${projectId}/ratings`, r); },
   tests: async (projectId: string, component: string): Promise<AgentTests> => (await api.get(`/agents/${projectId}/tests/${encodeURIComponent(component)}`)).data,
   saveTests: async (projectId: string, component: string, tests: (Omit<AgentTest, 'id'> & { id?: string })[]): Promise<AgentTests> => (await api.put(`/agents/${projectId}/tests/${encodeURIComponent(component)}`, { tests })).data,
   /** `attributes`: what to try, without the tools that change something. `only`: these tests. */

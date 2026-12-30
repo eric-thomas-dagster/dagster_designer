@@ -31,7 +31,7 @@ export function PlusAnswer({ projectId, agent, step, last, rating, onRuns, onWay
   const [asking, setAsking] = useState(false);
   const op = agent.steps.find((s) => s.id === step)?.op;
   const answer = last.steps[step];
-  const rate = <><RateAnswer projectId={projectId} runId={last.run_id} asset={agent.assets[0]} rating={rating} /><p className="mt-1 text-xs text-gray-500">Kept on Dagster+, where your team sees it too.</p></>;
+  const rate = <><RateAnswer projectId={projectId} runId={last.run_id} asset={agent.assets[0]} assets={agent.assets} rating={rating} /><p className="mt-1 text-xs text-gray-500">Kept on Dagster+, where your team sees it too.</p></>;
   if (!followsInstructions(op) || answer?.state !== 'done') return <div className="mt-3">{rate}</div>;
   const can = agent.complete && !answer.cut;
   const send = async () => {
