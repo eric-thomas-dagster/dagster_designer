@@ -18,7 +18,9 @@ import { useAgentTemplates } from '@/hooks/useAgentTemplates';
 import { EMPTY_AGENT, ONE_AGENT, type AgentStarter } from '@/lib/agentStarters';
 import { useLeaveForm } from '@/lib/drawingPage';
 import { AgentStarterSetup } from './AgentStarterSetup';
+import { ClaudeSignInButton } from './ClaudeSignInButton';
 import { UseClaudeCodeButton } from './UseClaudeCodeButton';
+import { claudeSignedOut } from '@/lib/aiStatus';
 
 interface AgentPick extends GeniePickLike {
   reason: string;
@@ -615,16 +617,17 @@ export function AgentPipelineBuilder({
                 <Sparkles className="w-5 h-5 text-amber-500 flex-shrink-0 mt-0.5" />
                 <div className="flex-1 min-w-0 text-sm">
                   <div className="font-semibold text-gray-900 mb-1">
-                    {providers.claude_code_installed ? 'Turn on the AI planner' : 'Dagster AI needs an API key'}
+                    {claudeSignedOut(providers) ? 'Sign in to Claude Code' : providers.claude_code_installed ? 'Turn on the AI planner' : 'Dagster AI needs an API key'}
                   </div>
                   <div className="text-xs text-gray-600 mb-2">
-                    {providers.claude_code_installed
+                    {claudeSignedOut(providers) ? 'Claude Code is on, but not signed in on this computer yet. Or add an OpenAI or Anthropic key instead.'
+                      : providers.claude_code_installed
                       ? 'Claude Code is installed on this computer, so the planner can use it. No API key needed. Or add an OpenAI or Anthropic key instead.'
                       : 'Add an OpenAI or Anthropic key, and it can plan agents for you.'}
                   </div>
                   <div className="mb-2"><DetectedLocalModel /></div>
                   <div className="flex flex-wrap items-center gap-2">
-                  {providers.claude_code_installed && <UseClaudeCodeButton onEnabled={setProviders} />}
+                  {claudeSignedOut(providers) ? <ClaudeSignInButton onSignedIn={setProviders} /> : providers.claude_code_installed && <UseClaudeCodeButton onEnabled={setProviders} />}
                   <button
                     onClick={openSettings}
                     className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium bg-primary text-primary-foreground rounded-md hover:bg-accent"
