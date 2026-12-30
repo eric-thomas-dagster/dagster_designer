@@ -1,4 +1,4 @@
-import { useEffect, useRef } from 'react';
+import { useEffect, useRef, type MouseEvent } from 'react';
 
 // Pop-ups open now that close on Esc, the newest last: only that one closes.
 const open: Array<{ close: () => void }> = [];
@@ -23,3 +23,8 @@ export function useEscape(onClose: () => void, active = true): void {
     };
   }, [active]);
 }
+
+/** For the dark area behind a pop-up: a press there closes it. Letting go there does not, so selecting text in a field and ending outside keeps the pop-up. */
+export const pressOutside = (onClose: () => void) => ({
+  onMouseDown: (e: MouseEvent) => { if (e.target === e.currentTarget) onClose(); },
+});

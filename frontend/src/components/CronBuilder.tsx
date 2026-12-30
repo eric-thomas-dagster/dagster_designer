@@ -88,9 +88,9 @@ export function CronBuilder({ value, onChange }: CronBuilderProps) {
     if (min === '*' && hr === '*') {
       desc += 'every minute';
     } else if (min.startsWith('*/')) {
-      desc += `every ${min.slice(2)} minutes`;
+      desc += min === '*/1' ? 'every minute' : `every ${min.slice(2)} minutes`;
     } else if (hr === '*') {
-      desc += `every hour at ${min} minutes past`;
+      desc += `every hour at ${min} minute${min === '1' ? '' : 's'} past`;
     } else {
       desc += `at ${hr.padStart(2, '0')}:${min.padStart(2, '0')}`;
     }

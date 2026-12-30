@@ -3,7 +3,7 @@ import { requestTemplate } from '@/lib/templates';
 import { useEscape } from '@/hooks/useEscape';
 import { requestAddData, requestGenieAsk, projectNameFromAsk, type WelcomeAction } from './WelcomeScreen';
 import { OfflineCatalogNotice } from './OfflineCatalogNotice';
-import { useProjectStore } from '@/hooks/useProject';
+import { sayAbout, useProjectStore } from '@/hooks/useProject';
 import { openRecipeEditor } from '@/lib/recipeEditor';
 import { codegenApi, projectsApi, filesApi, pipelinesApi, partitionsApi, type BackfillRequest, type PartitionInfoResponse } from '@/services/api';
 import { PartitionBackfill } from './PartitionBackfill';
@@ -187,7 +187,7 @@ export function ProjectManager() {
           .then(() => requestGenieAsk(detail.text))
           .catch((err) => notify.problem(err, { title: 'Could not create the project' }));
       } else if (detail.action === 'continue') {
-        loadProject(detail.id).catch((err) => notify.problem(err, { title: 'Could not open the project' }));
+        void loadProject(detail.id, { open: true });
       }
     };
     window.addEventListener('designer:welcome', onWelcome);
@@ -633,14 +633,14 @@ export function ProjectManager() {
     // validationStatus for why: Zustand only notifies subscribers on
     // setState, so a direct mutation changes the value but the banner
     // keeps rendering whatever it last saw.
-    useProjectStore.setState({ assetGenerationStatus: 'generating', assetGenerationError: null });
+    sayAbout(currentProject.id, { assetGenerationStatus: 'generating', assetGenerationError: null });
 
     try {
       // Regenerate with layout recalculation to keep the graph beautiful
       await projectsApi.regenerateAssets(currentProject.id);
 
       // Update status to success immediately after API call completes
-      useProjectStore.setState({ assetGenerationStatus: 'success', assetGenerationError: null });
+      sayAbout(currentProject.id, { assetGenerationStatus: 'success', assetGenerationError: null });
 
       // Reload project to get updated graph (with timeout protection)
       const loadPromise = loadProject(currentProject.id);
@@ -665,7 +665,7 @@ export function ProjectManager() {
       const errorMessage = error?.response?.data?.detail || error?.message || 'Unknown error';
 
       // Update status to error
-      useProjectStore.setState({ assetGenerationStatus: 'error', assetGenerationError: errorMessage });
+      sayAbout(currentProject.id, { assetGenerationStatus: 'error', assetGenerationError: errorMessage });
 
       // Auto-dismiss error banner after 5 seconds
       setTimeout(() => {
@@ -690,10 +690,10 @@ export function ProjectManager() {
       // Reload project to get updated components
       await loadProject(currentProject.id);
 
-      notify.success(`Components discovered successfully! Found ${updatedProject.components.length} component(s).`);
+      notify.success(`Found ${updatedProject.components.length} component${updatedProject.components.length === 1 ? '' : 's'}.`);
     } catch (error) {
       console.error('Failed to discover components:', error);
-      notify.error('Failed to discover components. Check console for details.');
+      notify.problem(error, { title: 'Could not look for components' });
     } finally {
       setIsDiscoveringComponents(false);
     }
@@ -711,10 +711,12 @@ export function ProjectManager() {
     // which showed up as the banner getting stuck on a stale "failed"
     // result even after a later check (e.g. from clicking into the
     // validation dialog) had already succeeded.
-    useProjectStore.setState({ validationStatus: 'validating', validationError: null });
+    sayAbout(currentProject.id, { validationStatus: 'validating', validationError: null });
 
     try {
       const result = await projectsApi.validate(currentProject.id);
+      // Another project was opened meanwhile: this answer isn't about it.
+      if (useProjectStore.getState().currentProject?.id !== currentProject.id) return;
       setValidationResult(result);
       closeAllDialogs();
       setShowValidationDialog(true);
@@ -722,9 +724,9 @@ export function ProjectManager() {
       // Update status based on validation result
       if (result.pending) {
         // Deps still installing — don't show a false "Validation failed" banner
-        useProjectStore.setState({ validationStatus: 'idle', validationError: null });
+        sayAbout(currentProject.id, { validationStatus: 'idle', validationError: null });
       } else if (result.valid) {
-        useProjectStore.setState({ validationStatus: 'success', validationError: null });
+        sayAbout(currentProject.id, { validationStatus: 'success', validationError: null });
         // Auto-dismiss success banner after 3 seconds
         setTimeout(() => {
           const currentStatus = useProjectStore.getState().validationStatus;
@@ -733,12 +735,12 @@ export function ProjectManager() {
           }
         }, 3000);
       } else {
-        useProjectStore.setState({ validationStatus: 'error', validationError: result.error || 'Validation failed' });
+        sayAbout(currentProject.id, { validationStatus: 'error', validationError: result.error || 'Validation failed' });
       }
     } catch (error: any) {
       console.error('Failed to validate project:', error);
       const errorMessage = error?.response?.data?.detail || error?.message || 'Failed to validate project';
-      useProjectStore.setState({ validationStatus: 'error', validationError: errorMessage });
+      sayAbout(currentProject.id, { validationStatus: 'error', validationError: errorMessage });
     } finally {
       setIsValidating(false);
     }
@@ -1381,7 +1383,7 @@ export function ProjectManager() {
                 >
                   <button
                     onClick={() => {
-                      loadProject(project.id);
+                      loadProject(project.id, { open: true });
                       setShowProjectsDialog(false);
                     }}
                     className="flex-1 text-left"
@@ -1590,7 +1592,7 @@ export function ProjectManager() {
         onClose={() => setShowDbtCloudImportDialog(false)}
         onSuccess={(projectId) => {
           // Load the newly created project
-          loadProject(projectId);
+          loadProject(projectId, { open: true });
           setShowDbtCloudImportDialog(false);
         }}
       />
@@ -1603,7 +1605,7 @@ export function ProjectManager() {
         onImported={async (projectId) => {
           // The backend has created (or added to) the project; discover its assets, then open it in the graph.
           await loadProjects();
-          await loadProject(projectId);
+          await loadProject(projectId, { open: true });
           projectsApi.regenerateAssets(projectId, true)
             .then(() => loadProject(projectId))
             .catch((e: any) => notify.problem(e, { title: 'Imported, but its assets could not be loaded yet' }));
@@ -1617,7 +1619,7 @@ export function ProjectManager() {
         onConnected={(proj) => {
           // Reload project list + open the new cloud connection.
           loadProjects();
-          loadProject(proj.id);
+          loadProject(proj.id, { open: true });
         }}
       />
 

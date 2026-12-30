@@ -1,6 +1,7 @@
 import { useEffect, useState } from 'react';
 import { createPortal } from 'react-dom';
 import { BookOpen, Check, Pencil, Plus, Trash2, X } from 'lucide-react';
+import { useEscape } from '@/hooks/useEscape';
 import { aiApi, type ProjectNote } from '@/services/api';
 import { notify } from './Notifications';
 
@@ -19,6 +20,7 @@ export function ProjectNotesDialog({ projectId, projectName, onClose, onChanged 
   const [editing, setEditing] = useState<{ id: string; text: string } | null>(null);
   const [busy, setBusy] = useState(false);
 
+  useEscape(() => { if (!draft.trim() && !editing) onClose(); });
   useEffect(() => {
     aiApi.projectNotes(projectId).then(setNotes).catch(() => setNotes((cur) => cur ?? []));
   }, [projectId]);

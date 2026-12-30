@@ -44,7 +44,7 @@ export async function openProjectFolder(path: string): Promise<void> {
       notify.success(`Imported "${target.name}".`);
       return;
     }
-    await store.loadProject(target.project_id!);
+    await store.loadProject(target.project_id!, { open: true });
     if (target.status === 'imported') {
       notify.info(`Opened "${target.name}", Designer's copy of ${target.path} (imported earlier). Edits here don't change the original folder.`, {
         durationMs: 8000,

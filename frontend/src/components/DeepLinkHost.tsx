@@ -40,7 +40,7 @@ export function DeepLinkHost({ onOpenAsset }: { onOpenAsset: (nodeId: string) =>
           return;
         }
         if (useProjectStore.getState().currentProject?.id !== project.id) {
-          await useProjectStore.getState().loadProject(project.id);
+          await useProjectStore.getState().loadProject(project.id, { open: true });
         }
         if (link.kind !== 'asset') return;
         const nodes = useProjectStore.getState().currentProject?.graph?.nodes ?? [];

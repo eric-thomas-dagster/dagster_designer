@@ -1,5 +1,6 @@
 import { useMemo, useState } from 'react';
 import { X, ArrowRight, FileSpreadsheet, Database, Wand2 } from 'lucide-react';
+import { useEscape } from '@/hooks/useEscape';
 import { useProjectStore } from '@/hooks/useProject';
 
 /**
@@ -24,6 +25,7 @@ export function TransformSourcePicker({
   const { currentProject } = useProjectStore();
   const [showAssetList, setShowAssetList] = useState(false);
 
+  useEscape(onClose);
   const existingAssets = useMemo(() => {
     if (!currentProject) return [];
     return currentProject.graph.nodes

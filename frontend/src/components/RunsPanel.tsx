@@ -7,12 +7,13 @@ import {
   Copy, Tag as TagIcon, Layers, FileText, PlayCircle, Eye, Sparkles,
 } from 'lucide-react';
 import { useProjectStore } from '@/hooks/useProject';
+import { startOfDay } from '@/lib/startOfDay';
 import { runsApi, dagsterUIApi, type Run, type RunDetail } from '@/services/api';
 import { PageHeader } from './PageHeader';
 import { RefreshButton } from './RefreshButton';
 import { BackButton } from './BackButton';
 import { RunStory } from './RunStory';
-import { notify } from './Notifications';
+import { notify, confirmDialog } from './Notifications';
 import { openRunResult } from '@/lib/runResult';
 import { runFor, runName, scheduleName, statusWord } from '@/lib/runName';
 import { readable } from '@/lib/agentFlow';
@@ -102,11 +103,6 @@ export function RunsPanel({ initialRunId, initialTag }: { initialRunId?: string;
     try {
       const tags: Array<{ key: string; value: string }> = [];
       if (tagKey.trim()) tags.push({ key: tagKey.trim(), value: tagValue.trim() });
-      const toEpoch = (yyyyMmDd: string): number | null => {
-        if (!yyyyMmDd) return null;
-        const d = new Date(yyyyMmDd);
-        return isNaN(d.getTime()) ? null : d.getTime() / 1000;
-      };
       const r = await runsApi.query(currentProject.id, {
         limit,
         cursor: c,
@@ -114,8 +110,8 @@ export function RunsPanel({ initialRunId, initialTag }: { initialRunId?: string;
         job_name: jobFilter.trim() || null,
         code_location: codeLocation.trim() || null,
         tags: tags.length ? tags : null,
-        created_after: toEpoch(dateFrom),
-        created_before: toEpoch(dateTo),
+        created_after: startOfDay(dateFrom),
+        created_before: startOfDay(dateTo, 1),
       });
       setRuns(r.runs);
       setSource(r.source);
@@ -1617,7 +1613,7 @@ function TerminateButton({ runId, onDone }: { runId: string; onDone: () => void 
   const [busy, setBusy] = useState(false);
   const terminate = async () => {
     if (!currentProject) return;
-    if (!confirm('Request termination of this run? Dagster will try to stop workers gracefully.')) return;
+    if (!(await confirmDialog('Stop this run? What has already finished stays.', { title: 'Stop run', destructive: true, confirmLabel: 'Stop it', cancelLabel: 'Keep running' }))) return;
     setBusy(true);
     try {
       const r = await runsApi.terminate(currentProject.id, runId);

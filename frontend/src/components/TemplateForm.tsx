@@ -89,9 +89,9 @@ export function TemplateFrame({ title, description, steps, items, show, runLabel
       if (done.project) useProjectStore.getState().setCurrentProject(done.project);
       else await useProjectStore.getState().loadProject(project.id);
       if (done.warnings.length) notify.problem(done.warnings.join('\n'), { title: 'Added, but not ready to run', kind: 'warning' });
-      else if (next) notify.success(`Added ${items.length} steps.`);
-      else if (startsItself) notify.success(`Added ${items.length} steps. It starts by itself in about half a minute.`, { durationMs: 20_000 });
-      else notify.success(`Added ${items.length} steps.`, { durationMs: 20_000, action: { label: runLabel, onClick: () => void runNow() } });
+      else if (next) notify.success(`Added ${items.length} step${items.length === 1 ? '' : 's'}.`);
+      else if (startsItself) notify.success(`Added ${items.length} step${items.length === 1 ? '' : 's'}. It starts by itself in about half a minute.`, { durationMs: 20_000 });
+      else notify.success(`Added ${items.length} step${items.length === 1 ? '' : 's'}.`, { durationMs: 20_000, action: { label: runLabel, onClick: () => void runNow() } });
       onShowOnMap();
       if (!done.warnings.length) next?.open();
     } catch (e: any) {

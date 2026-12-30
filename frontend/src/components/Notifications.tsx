@@ -1,7 +1,9 @@
 import { Suspense, lazy, useEffect, useRef, useState } from 'react';
+import * as Dialog from '@radix-ui/react-dialog';
 import { CheckCircle, AlertCircle, AlertTriangle, Info, X, ChevronDown, ChevronRight, Copy, Check, Sparkles } from 'lucide-react';
 import { friendlyError } from '@/lib/friendlyError';
 import { useProjectStore } from '@/hooks/useProject';
+import { useEscape } from '@/hooks/useEscape';
 import { currentRunResult, subscribeRunResult } from '@/lib/runResult';
 
 // Lazy so the toast host doesn't pull the AI-fix panel (and its import of `notify`) into every bundle that shows a toast.
@@ -65,7 +67,9 @@ interface ConfirmRequest {
   destructive: boolean;
   confirmLabel?: string;
   cancelLabel?: string;
-  resolve: (ok: boolean) => void;
+  /** Set when it asks for a line of text: what is in the box to start with. */
+  input?: string;
+  resolve: (ok: boolean, text?: string) => void;
 }
 
 type ToastListener = (toasts: Toast[]) => void;
@@ -208,6 +212,7 @@ function ExplainErrorDialog() {
     explainListeners.push(l);
     return () => { explainListeners = explainListeners.filter((x) => x !== l); };
   }, []);
+  useEscape(closeExplainError, !!text && !!project);
   if (!text || !project) return null;
   return (
     <div className="fixed inset-0 bg-black/40 z-[105] flex items-center justify-center p-4" onClick={closeExplainError}>
@@ -326,6 +331,23 @@ export function confirmDialog(
   });
 }
 
+/** Asks for one line of text; null when the person cancels. The browser's own `prompt` does nothing in the desktop app. */
+export function promptDialog(message: string, opts: { title: string; value?: string; confirmLabel?: string }): Promise<string | null> {
+  return new Promise((resolve) => {
+    activeConfirm?.resolve(false);
+    activeConfirm = {
+      id: ++confirmSeq,
+      message,
+      title: opts.title,
+      destructive: false,
+      confirmLabel: opts.confirmLabel ?? 'OK',
+      input: opts.value ?? '',
+      resolve: (ok, text) => resolve(ok ? text ?? '' : null),
+    };
+    emitConfirm();
+  });
+}
+
 const toastStyles: Record<ToastKind, { icon: typeof CheckCircle; bg: string; border: string; iconColor: string; textColor: string }> = {
   success: {
     icon: CheckCircle,
@@ -360,6 +382,8 @@ const toastStyles: Record<ToastKind, { icon: typeof CheckCircle; bg: string; bor
 export function NotificationHost() {
   const [items, setItems] = useState<Toast[]>(toasts);
   const [confirm, setConfirm] = useState<ConfirmRequest | null>(activeConfirm);
+  const inputRef = useRef<HTMLInputElement>(null);
+  const contentRef = useRef<HTMLDivElement>(null);
 
   useEffect(() => {
     const tl: ToastListener = (next) => setItems(next);
@@ -376,7 +400,7 @@ export function NotificationHost() {
 
   const respond = (ok: boolean) => {
     if (!activeConfirm) return;
-    activeConfirm.resolve(ok);
+    activeConfirm.resolve(ok, inputRef.current?.value);
     activeConfirm = null;
     emitConfirm();
   };
@@ -392,22 +416,31 @@ export function NotificationHost() {
       <ExplainErrorDialog />
       <RunResultHost />
 
-      {confirm && (
-        // pointer-events-auto + data-confirm-dialog: a confirm can open over a Radix modal, which sets
-        // pointer-events:none on <body> and treats clicks outside its content as "close" (see DataPreviewModal).
-        <div
-          data-confirm-dialog
-          className="fixed inset-0 bg-black/40 z-[110] flex items-center justify-center p-4 pointer-events-auto"
-          onClick={() => respond(false)}
-        >
-          <div
-            className="bg-white rounded-lg shadow-xl w-full max-w-md"
-            onClick={(e) => e.stopPropagation()}
-          >
+      {/* A dialog of its own kind, so that over another one Esc closes only this and typing stays here. data-confirm-dialog:
+          the one below must not take a click in here for a click outside itself (see DataPreviewModal). */}
+      <Dialog.Root open={!!confirm} onOpenChange={(open) => { if (!open) respond(false); }}>
+        {confirm && (
+          <Dialog.Portal>
+            <Dialog.Overlay data-confirm-dialog className="fixed inset-0 bg-black/40 z-[110]" />
+            <Dialog.Content
+              key={confirm.id}
+              ref={contentRef}
+              data-confirm-dialog
+              className="fixed left-1/2 top-1/2 z-[110] flex max-h-[calc(100vh-2rem)] w-[calc(100vw-2rem)] max-w-md -translate-x-1/2 -translate-y-1/2 flex-col rounded-lg bg-white shadow-xl outline-none"
+              // Nothing is chosen until the person chooses it: Enter right after opening must not delete anything.
+              onOpenAutoFocus={(e) => { e.preventDefault(); if (inputRef.current) inputRef.current.select(); else contentRef.current?.focus(); }}
+            >
             <div className="px-6 py-4 border-b border-gray-200">
-              <h3 className="text-base font-semibold text-gray-900">{confirm.title}</h3>
+              <Dialog.Title className="text-base font-semibold text-gray-900">{confirm.title}</Dialog.Title>
             </div>
-            <div className="px-6 py-4 text-sm text-gray-700 whitespace-pre-wrap">{confirm.message}</div>
+            <Dialog.Description className="overflow-y-auto px-6 py-4 text-sm text-gray-700 whitespace-pre-wrap break-words">{confirm.message}</Dialog.Description>
+            {confirm.input !== undefined && (
+              <div className="px-6 pb-4">
+                <input ref={inputRef} defaultValue={confirm.input} aria-label={confirm.message}
+                  onKeyDown={(e) => { if (e.key === 'Enter' && !e.nativeEvent.isComposing) { e.preventDefault(); respond(true); } }}
+                  className="w-full rounded-md border border-gray-300 bg-white px-3 py-2 text-sm text-gray-900" />
+              </div>
+            )}
             <div className="px-6 py-3 border-t border-gray-200 flex justify-end gap-2">
               <button
                 onClick={() => respond(false)}
@@ -426,9 +459,10 @@ export function NotificationHost() {
                 {confirm.confirmLabel ?? (confirm.destructive ? 'Delete' : 'Confirm')}
               </button>
             </div>
-          </div>
-        </div>
-      )}
+            </Dialog.Content>
+          </Dialog.Portal>
+        )}
+      </Dialog.Root>
     </>
   );
 }

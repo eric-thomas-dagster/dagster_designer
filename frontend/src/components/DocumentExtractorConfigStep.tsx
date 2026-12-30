@@ -355,7 +355,7 @@ export function DocumentExtractorConfigStep({
                 title={!previewImageUrl ? 'Needs an image preview' : outputFields.length === 0 ? 'Add a field first' : undefined}
               >
                 <Crosshair className="w-3.5 h-3.5" />
-                {Object.keys(fieldRegions).length > 0 ? `${Object.keys(fieldRegions).length} field location(s) marked — edit` : 'Mark where these fields appear (optional)'}
+                {Object.keys(fieldRegions).length > 0 ? `${Object.keys(fieldRegions).length} field location${Object.keys(fieldRegions).length === 1 ? '' : 's'} marked — edit` : 'Mark where these fields appear (optional)'}
               </button>
             </div>
 

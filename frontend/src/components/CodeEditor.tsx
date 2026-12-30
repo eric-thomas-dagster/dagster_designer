@@ -163,17 +163,23 @@ interface OpenFile {
   isDirty: boolean;
   /** It isn't text: something to look at. */
   preview?: boolean;
+  /** What the file held when it was last read or saved. */
+  onDisk: string;
 }
+
+/** The files that were open in a project. The editor is taken away when another page is picked, and what was typed must not go with it. */
+const keptFiles = new Map<string, { files: OpenFile[]; active: string | null }>();
 
 export function CodeEditor({ projectId, fileToOpen, onFileOpened }: CodeEditorProps) {
   const isDark = useIsDarkMode();
-  const [openFiles, setOpenFiles] = useState<OpenFile[]>([]);
-  const [activeFilePath, setActiveFilePath] = useState<string | null>(null);
+  const [openFiles, setOpenFiles] = useState<OpenFile[]>(() => keptFiles.get(projectId)?.files ?? []);
+  const [activeFilePath, setActiveFilePath] = useState<string | null>(() => keptFiles.get(projectId)?.active ?? null);
+  useEffect(() => { keptFiles.set(projectId, { files: openFiles, active: activeFilePath }); }, [projectId, openFiles, activeFilePath]);
   const setDirty = useUnsavedChangesStore((s) => s.setDirty);
   useEffect(() => {
-    setDirty('codeEditor', openFiles.some((f) => f.isDirty));
-  }, [openFiles, setDirty]);
-  useEffect(() => () => setDirty('codeEditor', false), [setDirty]);
+    // Also what waits in a project that isn't open now: closing Designer would lose it.
+    setDirty('codeEditor', openFiles.some((f) => f.isDirty) || [...keptFiles].some(([id, kept]) => id !== projectId && kept.files.some((f) => f.isDirty)));
+  }, [openFiles, setDirty, projectId]);
   const [expandedDirs, setExpandedDirs] = useState<Set<string>>(new Set(['/']));
   const [terminalOpen, setTerminalOpen] = useState(false);
   const [showNewFileModal, setShowNewFileModal] = useState(false);
@@ -363,6 +369,7 @@ export function CodeEditor({ projectId, fileToOpen, onFileOpened }: CodeEditorPr
           content: data.content || '',
           isDirty: false,
           preview,
+          onDisk: data.content || '',
         },
       ]);
       setActiveFilePath(variables.filePath);
@@ -375,6 +382,23 @@ export function CodeEditor({ projectId, fileToOpen, onFileOpened }: CodeEditorPr
   const openFilesRef = useRef(openFiles);
   openFilesRef.current = openFiles;
   const warnedConflicts = useRef(new Set<string>());
+  // Files that were open before another page was picked may have changed since.
+  useEffect(() => {
+    for (const { path, preview } of openFilesRef.current) {
+      if (preview) continue;
+      filesApi.read(projectId, path).then((data) => {
+        const now = data.content || '';
+        const file = openFilesRef.current.find((f) => f.path === path);
+        if (!file || data.is_binary || now === file.onDisk) return;
+        if (!file.isDirty) setOpenFiles((prev) => prev.map((f) => (f.path === path && !f.isDirty ? { ...f, content: now, onDisk: now } : f)));
+        else if (!warnedConflicts.current.has(path)) {
+          warnedConflicts.current.add(path);
+          notify.warning(`${path} changed on disk while you have unsaved edits here. Saving will overwrite the newer version on disk.`, 10_000);
+        }
+      }).catch(() => { /* moved or deleted since: saving creates it again */ });
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- once, when the editor comes back
+  }, [projectId]);
   useEffect(() => {
     const onChanged = (event: Event) => {
       const { projectId: changedProject, changes } = (event as CustomEvent<FilesChangedDetail>).detail;
@@ -387,7 +411,7 @@ export function CodeEditor({ projectId, fileToOpen, onFileOpened }: CodeEditorPr
           .read(projectId, path)
           .then((data) => {
             if (data.is_binary) return;
-            setOpenFiles((prev) => prev.map((f) => (f.path === path && !f.isDirty ? { ...f, content: data.content || '' } : f)));
+            setOpenFiles((prev) => prev.map((f) => (f.path === path && !f.isDirty ? { ...f, content: data.content || '', onDisk: data.content || '' } : f)));
           })
           .catch(() => {});
       }
@@ -415,11 +439,13 @@ export function CodeEditor({ projectId, fileToOpen, onFileOpened }: CodeEditorPr
       filePath: string;
       content: string;
     }) => filesApi.write(projectId, filePath, content),
+    onError: (error, variables) => notify.problem(error, { title: `Could not save ${variables.filePath.split('/').pop()}` }),
     onSuccess: (_, variables) => {
       // Mark file as clean
       warnedConflicts.current.delete(variables.filePath);
       setOpenFiles((prev) =>
-        prev.map((f) => (f.path === variables.filePath ? { ...f, isDirty: false } : f))
+        // Typed on while it was being saved: that part isn't saved yet.
+        prev.map((f) => (f.path === variables.filePath ? { ...f, isDirty: f.content !== variables.content, onDisk: variables.content } : f))
       );
       refetchFileTree();
       // The project's validation status is polled once a minute, so a freshly
@@ -490,6 +516,7 @@ export function CodeEditor({ projectId, fileToOpen, onFileOpened }: CodeEditorPr
       setShowNewFileModal(false);
       setNewFileName('');
     },
+    onError: (error) => notify.problem(error, { title: 'Could not create the file' }),
   });
 
   // Create folder mutation
@@ -501,12 +528,14 @@ export function CodeEditor({ projectId, fileToOpen, onFileOpened }: CodeEditorPr
       setShowNewFolderModal(false);
       setNewFolderName('');
     },
+    onError: (error) => notify.problem(error, { title: 'Could not create the folder' }),
   });
 
   // Delete file mutation
   const deleteFileMutation = useMutation({
     mutationFn: ({ projectId, filePath }: { projectId: string; filePath: string }) =>
       filesApi.delete(projectId, filePath),
+    onError: (error) => notify.problem(error, { title: 'Could not delete the file' }),
     onSuccess: (_, variables) => {
       // Close the file if it's open
       handleCloseFile(variables.filePath);
@@ -518,6 +547,7 @@ export function CodeEditor({ projectId, fileToOpen, onFileOpened }: CodeEditorPr
   const deleteDirectoryMutation = useMutation({
     mutationFn: ({ projectId, dirPath }: { projectId: string; dirPath: string }) =>
       filesApi.deleteDirectory(projectId, dirPath),
+    onError: (error) => notify.problem(error, { title: 'Could not delete the folder' }),
     onSuccess: (_, variables) => {
       // Close any files in that directory
       const dirPrefix = variables.dirPath + '/';

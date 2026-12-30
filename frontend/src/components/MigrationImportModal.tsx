@@ -124,7 +124,7 @@ export function MigrationImportModal({ isOpen, onClose, onImported, projects, cu
       const { createProject, loadProject } = useProjectStore.getState();
       expectTask(task);
       if (target === 'new') await createProject(projectName.trim());
-      else if (projectId !== currentProjectId) await loadProject(projectId);
+      else if (projectId !== currentProjectId) await loadProject(projectId, { open: true });
       reset(); onClose(); bringTask(task);
     } catch (e: any) { expectTask(null); setError(e?.message || String(e)); setOpening(false); }
   };

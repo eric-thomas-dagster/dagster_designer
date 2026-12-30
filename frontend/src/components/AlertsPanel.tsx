@@ -5,6 +5,7 @@ import { Pencil,
   FolderOpen, Clock, Activity, TrendingUp, Cloud, Info, Copy, 
   Code2, Target, Send, Mail, MessageSquare, PhoneCall, Webhook, Users as UsersIcon,
 } from 'lucide-react';
+import { pressOutside, useEscape } from '@/hooks/useEscape';
 import { useProjectStore } from '@/hooks/useProject';
 import { alertsApi, type AlertPolicy, type AlertPolicyType, type AlertsFile, type CloudAlertsFile, type CloudAlertPolicy } from '@/services/api';
 import { PageHeader } from './PageHeader';
@@ -37,7 +38,7 @@ export function AlertsPanel() {
   // use instead (see handleCloudWizardSave) -- decoding an existing
   // document back into a wizard draft is a separate piece not built yet,
   // so editing stays on this raw editor for now.
-  const [cloudEditorFor, setCloudEditorFor] = useState<{ isNew: boolean; text: string } | null>(null);
+  const [cloudEditorFor, setCloudEditorFor] = useState<{ isNew: boolean; text: string; was?: string } | null>(null);
   const [cloudSaving, setCloudSaving] = useState(false);
   const [mutingId, setMutingId] = useState<string | null>(null);
   // Clicking a policy used to jump straight into the raw JSON editor --
@@ -45,6 +46,13 @@ export function AlertsPanel() {
   // does. This shows a parsed, readable summary first; "Edit as JSON"
   // inside it drops into the same raw editor as before.
   const [detailFor, setDetailFor] = useState<CloudAlertPolicy | null>(null);
+
+  const closeCloudEditor = async () => {
+    if (cloudSaving || !cloudEditorFor) return;
+    if (cloudEditorFor.was !== undefined && cloudEditorFor.was !== cloudEditorFor.text && !(await askToDrop())) return;
+    setCloudEditorFor(null);
+  };
+  useEscape(() => void closeCloudEditor(), !!cloudEditorFor);
 
   const isCloudProject = !!(currentProject as any)?.is_dagster_plus;
 
@@ -93,7 +101,7 @@ export function AlertsPanel() {
 
   const handleDelete = async (name: string) => {
     if (!currentProject) return;
-    if (!confirm(`Delete alert policy "${name}"? This only updates the local YAML -- run Sync to push to Dagster+.`)) return;
+    if (!(await confirmDialog(`Delete the alert "${name}"? It is removed here. Run Sync to remove it from Dagster+ too.`, { title: 'Delete alert', destructive: true }))) return;
     try {
       const r = await alertsApi.remove(currentProject.id, name);
       setState(r);
@@ -305,11 +313,11 @@ export function AlertsPanel() {
         )}
 
         {cloudEditorFor && (
-          <div className="fixed inset-0 bg-black/40 z-[110] flex items-center justify-center p-4" onClick={() => !cloudSaving && setCloudEditorFor(null)}>
+          <div className="fixed inset-0 bg-black/40 z-[110] flex items-center justify-center p-4" {...pressOutside(() => void closeCloudEditor())}>
             <div className="bg-white rounded-lg shadow-xl w-full max-w-2xl max-h-[85vh] flex flex-col" onClick={(e) => e.stopPropagation()}>
               <div className="px-6 py-4 border-b border-gray-200 flex items-center justify-between">
                 <h3 className="text-base font-semibold text-gray-900">{cloudEditorFor.isNew ? 'New alert policy' : 'Edit alert policy'}</h3>
-                <button onClick={() => setCloudEditorFor(null)} className="text-gray-400 hover:text-gray-600"><X className="w-4 h-4" /></button>
+                <button onClick={() => void closeCloudEditor()} aria-label="Close" className="text-gray-400 hover:text-gray-600"><X className="w-4 h-4" /></button>
               </div>
               <div className="px-6 py-4 flex-1 overflow-y-auto">
                 <p className="text-xs text-gray-500 mb-2">
@@ -317,13 +325,13 @@ export function AlertsPanel() {
                 </p>
                 <textarea
                   value={cloudEditorFor.text}
-                  onChange={(e) => setCloudEditorFor({ ...cloudEditorFor, text: e.target.value })}
+                  onChange={(e) => setCloudEditorFor({ ...cloudEditorFor, text: e.target.value, was: cloudEditorFor.was ?? cloudEditorFor.text })}
                   className="w-full h-80 font-mono text-xs border border-gray-300 rounded p-3 focus:outline-none focus:ring-2 focus:ring-primary/30"
                   spellCheck={false}
                 />
               </div>
               <div className="px-6 py-3 border-t border-gray-200 flex justify-end gap-2">
-                <button onClick={() => setCloudEditorFor(null)} disabled={cloudSaving} className="px-4 py-2 text-sm font-medium text-gray-700 hover:bg-gray-100 rounded-md disabled:opacity-50">
+                <button onClick={() => void closeCloudEditor()} disabled={cloudSaving} className="px-4 py-2 text-sm font-medium text-gray-700 hover:bg-gray-100 rounded-md disabled:opacity-50">
                   Cancel
                 </button>
                 <button onClick={handleCloudSave} disabled={cloudSaving} className="px-4 py-2 text-sm font-medium text-white bg-blue-600 hover:bg-blue-700 rounded-md disabled:opacity-50 flex items-center gap-1.5">
@@ -572,10 +580,12 @@ function notificationSummary(p: AlertPolicy): string {
 
 type WizardStep = 1 | 2 | 3 | 4;
 
+const askToDrop = () => confirmDialog("This alert isn't saved yet. Close it and lose what you filled in?", { title: 'Not saved yet', destructive: true, confirmLabel: 'Close' });
+
 function AlertWizard({ initial, onClose, onSave, isCloud }: {
   initial: AlertPolicy | null;
   onClose: () => void;
-  onSave: (p: AlertPolicy) => void;
+  onSave: (p: AlertPolicy) => Promise<void>;
   // Cloud mode saves straight to Dagster+ via a document mutation, not a
   // local YAML file -- Step4Review's preview needs to know this so it
   // doesn't show a "YAML preview" for something that was never going to
@@ -584,6 +594,19 @@ function AlertWizard({ initial, onClose, onSave, isCloud }: {
 }) {
   const [step, setStep] = useState<WizardStep>(initial ? 2 : 1);
   const [draft, setDraft] = useState<AlertPolicy>(() => initial ? deepClone(initial) : blankPolicy('asset'));
+
+  const [saving, setSaving] = useState(false);
+  const [start] = useState(draft);
+  const close = async () => {
+    if (saving || (JSON.stringify(draft) !== JSON.stringify(start) && !(await askToDrop()))) return;
+    onClose();
+  };
+  useEscape(() => void close());
+  const save = async () => {
+    if (saving) return;
+    setSaving(true);
+    try { await onSave(draft); } finally { setSaving(false); }
+  };
 
   const canContinue = (): boolean => {
     if (step === 1) return !!draft.type;
@@ -597,14 +620,14 @@ function AlertWizard({ initial, onClose, onSave, isCloud }: {
   const back = () => setStep((s) => (Math.max(1, s - 1) as WizardStep));
 
   return (
-    <div className="fixed inset-0 z-50 bg-black/50 flex items-center justify-center p-6" onClick={onClose}>
-      <div className="bg-white rounded-lg shadow-2xl w-full max-w-3xl max-h-[90vh] flex flex-col" onClick={(e) => e.stopPropagation()}>
+    <div className="fixed inset-0 z-50 bg-black/50 flex items-center justify-center p-6" {...pressOutside(() => void close())}>
+      <div className="bg-white rounded-lg shadow-2xl w-full max-w-3xl max-h-[90vh] flex flex-col">
         <div className="px-5 py-4 border-b border-gray-200 flex items-center justify-between">
           <div>
             <div className="text-xs text-gray-500">{initial ? 'Edit alert policy' : 'Alert policies / Create alert policy'}</div>
             <h2 className="text-base font-semibold text-gray-900">{initial ? `Edit "${initial.name}"` : 'Create a new alert policy'}</h2>
           </div>
-          <button onClick={onClose} className="p-1 text-gray-400 hover:text-gray-700 rounded"><X className="w-5 h-5" /></button>
+          <button onClick={() => void close()} aria-label="Close" className="p-1 text-gray-400 hover:text-gray-700 rounded"><X className="w-5 h-5" /></button>
         </div>
 
         {/* Stepper */}
@@ -625,7 +648,7 @@ function AlertWizard({ initial, onClose, onSave, isCloud }: {
 
         {/* Footer */}
         <div className="px-5 py-3 border-t border-gray-200 flex items-center justify-between">
-          <button onClick={onClose} className="px-3 py-1.5 text-sm text-gray-700 hover:bg-gray-100 rounded">Cancel</button>
+          <button onClick={() => void close()} className="px-3 py-1.5 text-sm text-gray-700 hover:bg-gray-100 rounded">Cancel</button>
           <div className="flex items-center gap-2">
             {step > 1 && (
               <BackButton inFooter onClick={back} />
@@ -636,8 +659,8 @@ function AlertWizard({ initial, onClose, onSave, isCloud }: {
               </button>
             )}
             {step === 4 && (
-              <button onClick={() => onSave(draft)} disabled={!canContinue()} className="inline-flex items-center gap-1 px-4 py-1.5 text-sm font-medium text-white bg-blue-600 hover:bg-blue-700 rounded disabled:opacity-50">
-                <CheckCircle2 className="w-4 h-4" /> Save policy
+              <button onClick={() => void save()} disabled={!canContinue() || saving} className="inline-flex items-center gap-1 px-4 py-1.5 text-sm font-medium text-white bg-blue-600 hover:bg-blue-700 rounded disabled:opacity-50">
+                {saving ? <Loader2 className="w-4 h-4 animate-spin" /> : <CheckCircle2 className="w-4 h-4" />} Save policy
               </button>
             )}
           </div>
@@ -1159,15 +1182,18 @@ function SyncDialog({ onClose, onDone }: { onClose: () => void; onDone: () => vo
     }
   };
 
+  const close = () => { if (!busy) onClose(); };
+  useEscape(close);
+
   return (
-    <div className="fixed inset-0 z-50 bg-black/50 flex items-center justify-center p-6" onClick={onClose}>
+    <div className="fixed inset-0 z-50 bg-black/50 flex items-center justify-center p-6" {...pressOutside(close)}>
       <div className="bg-white rounded-lg shadow-2xl w-full max-w-lg" onClick={(e) => e.stopPropagation()}>
         <div className="px-5 py-4 border-b border-gray-200 flex items-center justify-between">
           <h2 className="text-base font-semibold text-gray-900 flex items-center gap-2">
             <Cloud className="w-4 h-4 text-blue-600" />
             Sync alerts with Dagster+
           </h2>
-          <button onClick={onClose} className="p-1 text-gray-400 hover:text-gray-700"><X className="w-5 h-5" /></button>
+          <button onClick={onClose} aria-label="Close" className="p-1 text-gray-400 hover:text-gray-700"><X className="w-5 h-5" /></button>
         </div>
         <div className="p-5 space-y-4">
           <Notice>
@@ -1391,6 +1417,7 @@ function CloudAlertDetailPanel({
   muting: boolean;
   decoding: boolean;
 }) {
+  useEscape(onClose);
   const doc = policy.document || {};
   const isMuted = !!policy.muted_until && policy.muted_until * 1000 > Date.now();
   const svc = (doc.notification_service || {}) as Record<string, any>;

@@ -6,6 +6,7 @@ import {
   ExternalLink, Copy, Link2, GitBranch, Tag as TagIcon, Pencil, X, Check, Loader2, 
   History, Calendar, ArrowUpRight, ArrowDownRight, Ban, Download, BarChart3, MinusCircle,
 } from 'lucide-react';
+import { pressOutside, useEscape } from '@/hooks/useEscape';
 import { useProjectStore } from '@/hooks/useProject';
 import { projectsApi, assetsApi, partitionsApi, primitivesApi, dagsterPlusOrgBaseUrl, type BackfillRequest, type AssetChangeEntry } from '@/services/api';
 import { checkWord, classifyStatus, freshnessWord, statusTextClass } from '@/lib/status';
@@ -101,7 +102,8 @@ export function AssetDetailPage({ nodeId, onClose, onNewPrimitiveForAsset, onNav
   const [activeTab, setActiveTab] = useState<Tab>(initialTab || 'overview');
 
   const node: GraphNode | undefined = useMemo(
-    () => currentProject?.graph.nodes.find((n) => n.id === nodeId) as GraphNode | undefined,
+    // Lists that aren't drawn from the map know it by its name, which isn't always its id there.
+    () => (currentProject?.graph.nodes.find((n) => n.id === nodeId) ?? currentProject?.graph.nodes.find((n) => n.data?.asset_key === nodeId)) as GraphNode | undefined,
     [currentProject, nodeId],
   );
   // `is_partitioned` is only reliable when the graph came from a live
@@ -189,7 +191,14 @@ export function AssetDetailPage({ nodeId, onClose, onNewPrimitiveForAsset, onNav
     }
   };
 
-  if (!currentProject || !node) return null;
+  if (!currentProject) return null;
+  if (!node) return (
+    <div className="h-full w-full bg-white p-6">
+      <BackButton to={backTo} onClick={onClose} />
+      <p className="mt-6 text-sm text-gray-700"><span className="break-all font-medium text-gray-900">{nodeId}</span> isn't on this project's map.</p>
+      <p className="mt-1 text-sm text-gray-500">{currentProject.graph.lazy ? 'Open its group on the map first.' : 'It may have been renamed or removed.'}</p>
+    </div>
+  );
 
   // Cast to `any` here -- our runtime asset-node data carries a lot of
   // fields (is_materializable, columns, tags, is_connection, etc.) that
@@ -2278,6 +2287,8 @@ export function AutoCoverageModal({ assetKey, onClose }: { assetKey: string; onC
     return () => { cancelled = true; };
   }, [currentProject?.id, assetKey]);
 
+  const close = () => { if (!applying) onClose(); };
+  useEscape(close);
   const toggle = (name: string) => {
     setSelected((prev) => {
       const next = new Set(prev);
@@ -2351,7 +2362,7 @@ export function AutoCoverageModal({ assetKey, onClose }: { assetKey: string; onC
   const KIND_ORDER = ['freshness', 'row_count', 'uniqueness', 'not_null', 'null_ratio', 'accepted_range', 'accepted_values'];
 
   return (
-    <div className="fixed inset-0 z-50 bg-black/40 flex items-center justify-center p-6" onClick={onClose}>
+    <div className="fixed inset-0 z-50 bg-black/40 flex items-center justify-center p-6" {...pressOutside(close)}>
       <div
         className="bg-white rounded-lg shadow-2xl w-full max-w-2xl max-h-[85vh] flex flex-col"
         onClick={(e) => e.stopPropagation()}

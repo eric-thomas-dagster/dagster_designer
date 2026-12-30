@@ -159,7 +159,7 @@ export function DraftsPanel({ open, onOpenChange, projectId, refreshKey, onDraft
         const gaps = r.resource_check.missing!.map((m) => m.service).join(', ');
         bits.push(
           `⚠ Environment check: target location doesn't appear to have resource${r.resource_check.missing!.length === 1 ? '' : 's'} for [${gaps}]. ` +
-          `The PR will still open, but the location may fail to load until the required resource(s) are configured on the deployment.`,
+          `The PR will still open, but the location may fail to load until the required ${r.resource_check.missing!.length === 1 ? 'resource is' : 'resources are'} configured on the deployment.`,
         );
       }
       notify.success(bits.join(' · '));
@@ -264,7 +264,7 @@ export function DraftsPanel({ open, onOpenChange, projectId, refreshKey, onDraft
     notify.info('Booting Dagster+ preview…');
     try {
       const state = await previewApi.bootRemote(projectId, d.deployment_name, d.location_name);
-      const bits = [`Preview ready — opening ${state.bd_name.slice(0, 12)}… (${state.drafts_applied.length} draft(s) applied)`];
+      const bits = [`Preview ready — opening ${state.bd_name.slice(0, 12)}… (${state.drafts_applied.length} draft${state.drafts_applied.length === 1 ? '' : 's'} applied)`];
       _addInstallerToastLines(state.installer_actions, bits);
       notify.success(bits.join(' · '));
       window.open(state.webserver_url, '_blank');
@@ -282,7 +282,7 @@ export function DraftsPanel({ open, onOpenChange, projectId, refreshKey, onDraft
     setSyncingKey(key);
     try {
       const state = await previewApi.syncRemote(projectId, d.deployment_name, d.location_name);
-      const bits = [`Synced ${state.drafts_applied.length} draft(s) to ${state.bd_name.slice(0, 12)}…`];
+      const bits = [`Synced ${state.drafts_applied.length} draft${state.drafts_applied.length === 1 ? '' : 's'} to ${state.bd_name.slice(0, 12)}…`];
       _addInstallerToastLines(state.installer_actions, bits);
       notify.success(bits.join(' · '));
       refreshRemotePreviews();

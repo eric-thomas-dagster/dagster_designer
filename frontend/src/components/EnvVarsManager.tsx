@@ -1,5 +1,6 @@
 import { useState, useEffect, useMemo } from 'react';
 import { Plus, Trash2, Eye, EyeOff, Save, RefreshCw, Cloud, HardDrive, Loader2, Upload, Edit3, X } from 'lucide-react';
+import { pressOutside, useEscape } from '@/hooks/useEscape';
 import { envVarsApi, type EnvVariable, type CloudEnvVariable, type CloudSecretScopes, API_BASE } from '@/services/api';
 import { notify, confirmDialog } from './Notifications';
 import { DagsterPlusSignIn, useDagsterPlusSession } from './DagsterPlusSignIn';
@@ -43,6 +44,8 @@ interface ScopeState {
   hasChanges: boolean;
   error: string | null;
   variables: EnvVariable[];
+  /** The names that were in the file when it was read. */
+  read?: string[];
 }
 
 const emptyScopeState: ScopeState = {
@@ -54,13 +57,16 @@ const emptyScopeState: ScopeState = {
   variables: [],
 };
 
+/** Local keys that were changed and not saved yet, by project: picking another page takes this one away. */
+const unsavedKeys = new Map<string, ScopeState>();
+
 export function EnvVarsManager({ projectId }: EnvVarsManagerProps) {
   // A Dagster+ project has no .env file on this computer: its keys are the deployment's.
   const plus = useProjectStore((s) => (s.currentProject?.is_dagster_plus ? s.currentProject.dagster_plus_deployment : null));
   const [activeScope, setActiveScope] = useState<Scope>(plus ? { kind: 'plus', deployment: plus } : { kind: 'local' });
   /** The values somebody asked to see. */
   const [seen, setSeen] = useState<Record<string, string>>({});
-  const [scopeData, setScopeData] = useState<Record<string, ScopeState>>({});
+  const [scopeData, setScopeData] = useState<Record<string, ScopeState>>(() => { const kept = unsavedKeys.get(projectId); return (kept ? { local: kept } : {}) as Record<string, ScopeState>; });
   const [maskedValues, setMaskedValues] = useState<Set<string>>(new Set());
   const [availableDeployments, setAvailableDeployments] = useState<string[]>([]);
   const [dagsterPlusAuthed, setDagsterPlusAuthed] = useState<boolean>(false);
@@ -79,9 +85,10 @@ export function EnvVarsManager({ projectId }: EnvVarsManagerProps) {
   const [cloudSecretSaving, setCloudSecretSaving] = useState(false);
   const setDirty = useUnsavedChangesStore((s) => s.setDirty);
   useEffect(() => {
-    setDirty('envVars', Object.values(scopeData).some((s) => s.hasChanges));
-  }, [scopeData, setDirty]);
-  useEffect(() => () => setDirty('envVars', false), [setDirty]);
+    if (scopeData.local?.hasChanges) unsavedKeys.set(projectId, { ...scopeData.local, saving: false, loading: false });
+    else unsavedKeys.delete(projectId);
+    setDirty('envVars', unsavedKeys.size > 0);
+  }, [scopeData, setDirty, projectId]);
 
   const activeKey = scopeKey(activeScope);
   const activeState = scopeData[activeKey] ?? emptyScopeState;
@@ -153,6 +160,20 @@ export function EnvVarsManager({ projectId }: EnvVarsManagerProps) {
     }
   };
 
+  // Back on this page with unsaved changes: keys another page has added to the file meanwhile belong in the list, or saving
+  // would take them out.
+  useEffect(() => {
+    const kept = unsavedKeys.get(projectId);
+    if (!kept) return;
+    envVarsApi.get(projectId).then(({ variables }) => {
+      setScopeData((prev) => {
+        const have = new Set([...prev.local.variables.map((v) => v.key), ...(kept.read ?? [])]);
+        const added = variables.filter((v) => !have.has(v.key));
+        return added.length ? { ...prev, local: { ...prev.local, variables: [...prev.local.variables, ...added], read: [...(kept.read ?? []), ...added.map((v) => v.key)] } } : prev;
+      });
+    }).catch(() => { /* the list still shows what was typed */ });
+  }, [projectId]);
+
   // Load whichever scope is active if it hasn't been loaded yet.
   useEffect(() => {
     if (activeState.loaded || activeState.loading) return;
@@ -199,6 +220,7 @@ export function EnvVarsManager({ projectId }: EnvVarsManagerProps) {
           loading: false,
           loaded: true,
           variables: vars,
+          read: vars.map((v) => v.key),
         },
       }));
     } catch (err: any) {
@@ -211,6 +233,11 @@ export function EnvVarsManager({ projectId }: EnvVarsManagerProps) {
         },
       }));
     }
+  };
+
+  const handleReload = async () => {
+    if (activeState.hasChanges && !(await confirmDialog("What you changed here isn't saved yet. Reload and lose it?", { title: 'Not saved yet', destructive: true, confirmLabel: 'Reload' }))) return;
+    await loadScope(activeScope);
   };
 
   const handleAddVariable = () => {
@@ -266,7 +293,8 @@ export function EnvVarsManager({ projectId }: EnvVarsManagerProps) {
     try {
       await envVarsApi.update(projectId, activeState.variables);
       notify.success('Local .env saved');
-      updateActive({ hasChanges: false, saving: false });
+      // Typed on while it was being saved: that part still has to be.
+      setScopeData((prev) => ({ ...prev, local: { ...prev.local, saving: false, hasChanges: prev.local.variables !== activeState.variables } }));
     } catch (err: any) {
       updateActive({
         saving: false,
@@ -365,7 +393,7 @@ export function EnvVarsManager({ projectId }: EnvVarsManagerProps) {
         </div>
         <div className="flex items-center gap-1.5">
           <button
-            onClick={() => loadScope(activeScope)}
+            onClick={() => void handleReload()}
             disabled={activeState.loading}
             className="flex items-center gap-1.5 px-2.5 py-1.5 text-sm text-gray-700 hover:bg-gray-100 rounded disabled:opacity-50"
           >
@@ -609,6 +637,9 @@ function CloudSecretEditorModal({
   const [specificBranch, setSpecificBranch] = useState(initial?.scopes.specific_branch_deployment_scope ?? '');
   const [locations, setLocations] = useState(initial?.location_names.join(', ') ?? '');
 
+  const close = () => { if (!saving) onCancel(); };
+  useEscape(close);
+
   const handleSubmit = () => {
     if (!key.trim()) {
       notify.error('Name is required.');
@@ -632,11 +663,11 @@ function CloudSecretEditorModal({
   };
 
   return (
-    <div className="fixed inset-0 bg-black/40 z-[110] flex items-center justify-center p-4" onClick={() => !saving && onCancel()}>
+    <div className="fixed inset-0 bg-black/40 z-[110] flex items-center justify-center p-4" {...pressOutside(close)}>
       <div className="bg-white rounded-lg shadow-xl w-full max-w-md" onClick={(e) => e.stopPropagation()}>
         <div className="px-6 py-4 border-b border-gray-200 flex items-center justify-between">
           <h3 className="text-base font-semibold text-gray-900">{initial ? 'Change key' : 'New key'}</h3>
-          <button onClick={onCancel} className="text-gray-400 hover:text-gray-600"><X className="w-4 h-4" /></button>
+          <button onClick={onCancel} aria-label="Close" className="text-gray-400 hover:text-gray-600"><X className="w-4 h-4" /></button>
         </div>
         <div className="px-6 py-4 space-y-4">
           <div>
