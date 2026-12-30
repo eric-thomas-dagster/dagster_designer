@@ -44,3 +44,12 @@ def test_stopping_a_command_stops_only_that_command(folder, monkeypatch):
     assert stopped and os.getpgrp() not in stopped
 
 
+@pytest.mark.skipif(sys.platform == "win32", reason="cat")
+def test_quotes_work_in_the_terminal(client, folder):
+    (folder / "My file.csv").write_text("a,b")
+    assert client.post("/api/v1/files/execute/p", json={"command": 'cat "My file.csv"'}).json()["stdout"] == "a,b"
+    assert "a,b" in client.get("/api/v1/files/execute-stream/p", params={"command": "cat 'My file.csv'"}).text
+    for r in (client.post("/api/v1/files/execute/p", json={"command": 'cat "My file.csv'}), client.get("/api/v1/files/execute-stream/p", params={"command": "echo it's"})):
+        assert r.status_code == 400 and "quotation mark" in r.json()["detail"]
+
+

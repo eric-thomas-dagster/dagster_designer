@@ -1,12 +1,22 @@
 """Service for file operations within Dagster projects."""
 
 import os
+import shlex
 import subprocess
 import sys
 from pathlib import Path
 from typing import Any
 
 from ..core.uv_binary import venv_bin_path
+
+
+def split_command(command: str) -> list[str]:
+    """A typed command as its words, with "My file.csv" as one of them."""
+    try:
+        words = shlex.split(command, posix=sys.platform != "win32")  # a Windows path keeps its backslashes
+    except ValueError:
+        raise ValueError("A quotation mark is missing in the command.") from None
+    return [w[1:-1] if sys.platform == "win32" and len(w) > 1 and w[0] == w[-1] and w[0] in "\"'" else w for w in words]
 
 
 class FileService:
@@ -325,7 +335,7 @@ class FileService:
             "env", "printenv", "set",
         ]
 
-        command_parts = command.strip().split()
+        command_parts = split_command(command)
         if not command_parts or command_parts[0] not in allowed_commands:
             raise ValueError(
                 f"Command not allowed. Allowed commands: {', '.join(allowed_commands)}"
@@ -339,7 +349,7 @@ class FileService:
         # Use project's virtual environment for dg/dagster/python commands
         # Build command as list for subprocess, not shell string
         cmd_list = command_parts.copy()
-        if command_parts[0] in ["dg", "dagster", "python", "pip"]:
+        if command_parts[0] in ["dg", "dagster", "python", "python3", "pip", "pip3"]:
             venv_cmd = venv_bin_path(project_path / ".venv", command_parts[0])
             if venv_cmd.exists():
                 # Use absolute path to venv command
