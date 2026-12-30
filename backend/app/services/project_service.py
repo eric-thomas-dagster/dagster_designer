@@ -625,7 +625,7 @@ class ProjectService:
         print(f"{'='*60}")
 
         # Validate path
-        source_path = Path(project_path).resolve()
+        source_path = Path(project_path.strip().strip("'\"")).expanduser().resolve()  # as it is often pasted
         if not source_path.exists():
             raise ValueError(f"Path does not exist: {project_path}")
 
@@ -667,17 +667,13 @@ class ProjectService:
         print(f"📁 Copying project to: {dest_path}")
 
         try:
-            # Copy the entire project directory
-            shutil.copytree(source_path, dest_path, symlinks=False, ignore=shutil.ignore_patterns('.git', '__pycache__', '*.pyc'))
+            # Not its environment: that only works where it was made, is big, and its links often lead to a Python that is gone.
+            shutil.copytree(source_path, dest_path, symlinks=False, ignore_dangling_symlinks=True,
+                            ignore=shutil.ignore_patterns('.git', '.venv', '__pycache__', '*.pyc'))
             print(f"✅ Project files copied")
         except Exception as e:
+            self._remove_unfinished(project_id)
             raise ValueError(f"Failed to copy project: {e}")
-
-        # Check if virtualenv exists in the copied project
-        venv_dir = dest_path / ".venv"
-        if venv_dir.exists():
-            print(f"🔄 Removing existing virtual environment...")
-            shutil.rmtree(venv_dir)
 
         # Install dependencies with uv
         print(f"📥 Installing project dependencies with uv...")

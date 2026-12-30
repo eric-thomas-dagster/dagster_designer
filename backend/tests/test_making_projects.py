@@ -66,3 +66,30 @@ def test_any_name_gives_a_folder_whose_packages_can_be_installed(service, name):
     assert project.directory_name.isidentifier() and len(project.directory_name) < 100
     # What uv accepts as a package name; create-dagster names the package after the folder.
     assert re.fullmatch(r"[a-z0-9]([a-z0-9._-]*[a-z0-9])?", project.directory_name)
+
+
+@pytest.fixture
+def elsewhere(tmp_path, service, monkeypatch):
+    """A Dagster project somewhere else on this computer."""
+    folder = tmp_path / "home" / "my project"
+    defs = folder / "src" / "shop" / "defs"
+    defs.mkdir(parents=True)
+    (folder / "pyproject.toml").write_text('[project]\nname = "shop"\n[tool.dg.project]\nroot_module = "shop"\n', encoding="utf-8")
+    monkeypatch.setattr(service, "_install_dependencies_with_uv", lambda project: "")
+    return folder
+
+
+def test_a_project_whose_python_is_gone_can_be_imported(service, elsewhere):
+    (elsewhere / ".venv" / "bin").mkdir(parents=True)
+    (elsewhere / ".venv" / "bin" / "python").symlink_to("/opt/python-that-was-removed/bin/python")
+    (elsewhere / "latest.csv").symlink_to(elsewhere / "moved-away.csv")
+    project = service.import_project(str(elsewhere))
+    assert not (service._get_project_dir(project) / ".venv").exists()
+    assert (service._get_project_dir(project) / "src" / "shop" / "defs").is_dir()
+
+
+@pytest.mark.parametrize("typed", ["~/my project", "'{path}'", '"{path}"', " {path} "])
+def test_a_pasted_folder_is_found(service, elsewhere, monkeypatch, typed):
+    monkeypatch.setenv("HOME", str(elsewhere.parent))
+    monkeypatch.setenv("USERPROFILE", str(elsewhere.parent))
+    assert service.import_project(typed.format(path=elsewhere)).name == "shop"
