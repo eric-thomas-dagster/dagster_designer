@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState } from 'react';
 import { Loader2, LogIn } from 'lucide-react';
 import { aiApi, type AiProvidersStatus } from '@/services/api';
-import { PLAN_OF, TERMINAL_SIGN_IN, programsOf, type Program } from '@/lib/aiPrograms';
+import { PLAN_OF, TERMINAL_SIGN_IN, THEN_TYPE, programsOf, type Program } from '@/lib/aiPrograms';
 import { notify } from './Notifications';
 import { notifyAiProvidersChanged } from './SettingsDialog';
 
@@ -14,7 +14,7 @@ export function ProgramSignInButton({ program, onSignedIn }: { program: Program[
   const here = useRef(true);
   useEffect(() => { here.current = true; return () => { here.current = false; }; }, []);
   const command = TERMINAL_SIGN_IN[program];
-  if (command) return <span className="text-xs text-gray-600">{program === 'opencode' ? 'To connect a provider' : 'To sign in'}, run <code className="select-all rounded bg-gray-100 px-1 py-0.5">{command}</code> in a terminal, then come back.</span>;
+  if (command) return <span className="text-xs text-gray-600">{program === 'opencode' ? 'To connect a provider' : 'To sign in'}, run <code className="select-all rounded bg-gray-100 px-1 py-0.5">{command}</code> in a terminal{THEN_TYPE[program] && <>, type <code className="select-all rounded bg-gray-100 px-1 py-0.5">{THEN_TYPE[program]}</code></>}, then come back.</span>;
 
   const signIn = async () => {
     setWaiting(true);

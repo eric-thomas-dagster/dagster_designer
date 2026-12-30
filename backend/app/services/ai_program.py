@@ -1,4 +1,4 @@
-"""The AI program Designer's own AI uses instead of an API key: Claude Code, Codex, Mistral Vibe, OpenCode or Google's Antigravity. One saved choice.
+"""The AI program Designer's own AI uses instead of an API key: Claude Code, Codex, Mistral Vibe, OpenCode, Google's Antigravity or Pi. One saved choice.
 
 Claude Code keeps its own modules (claude_code_planner, claude_code_llm). This starts the others and returns what they say in the
 shape `claude -p --output-format json` has ({"result", "structured_output", "usage"}), so the code that reads it stays as it is."""
@@ -17,7 +17,7 @@ from . import ai_apps, claude_code_planner
 from .genie_service import GenieError
 
 CHOICE = "DESIGNER_AI_PROGRAM"
-OTHERS = ("codex", "vibe", "opencode", "agy")
+OTHERS = ("codex", "vibe", "opencode", "agy", "pi")
 # These would change what Vibe may do in a run of ours.
 _VIBE_ENV = ("VIBE_ENABLED_TOOLS", "VIBE_DISABLED_TOOLS", "VIBE_DEFAULT_AGENT", "VIBE_DEFAULT_APPROVAL_POLICY", "VIBE_CWD", "VIBE_SESSION")
 # And these what OpenCode may do.
@@ -92,7 +92,7 @@ def signed_in(program: str, refresh: bool = False) -> bool | None:
     known = _SIGNED_IN.get(program)
     if known and not refresh and time.monotonic() - known[0] < _SIGNED_IN_TTL:
         return known[1]
-    answer = {"codex": _codex_signed_in, "vibe": _vibe_signed_in, "opencode": _opencode_signed_in, "agy": _agy_signed_in}[program]()
+    answer = {"codex": _codex_signed_in, "vibe": _vibe_signed_in, "opencode": _opencode_signed_in, "agy": _agy_signed_in, "pi": _pi_signed_in}[program]()
     _SIGNED_IN[program] = (time.monotonic(), answer)
     return answer
 
@@ -128,6 +128,18 @@ def _agy_signed_in() -> bool | None:
     return {0: True, 1: False}.get(out.returncode)
 
 
+def _pi_signed_in() -> bool | None:
+    """It lists the models it can use: a line of headings and one for each, or a sentence when there are none."""
+    try:
+        out = subprocess.run([*command("pi"), *_PI_OFF, "--list-models"], capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=15,
+                             stdin=subprocess.DEVNULL, env=_environment("pi"), cwd=tempfile.gettempdir(), creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
+    except (GenieError, OSError, subprocess.SubprocessError):
+        return None
+    if out.returncode != 0:
+        return None
+    return out.stdout.lstrip().startswith("provider ")
+
+
 def _opencode_signed_in() -> bool | None:
     """It has a model to use: from a sign-in, a key, or a model server the person set up in it. `auth list` leaves out the last."""
     try:
@@ -157,7 +169,7 @@ def only_free(program: str) -> bool:
     return program in _ONLY_FREE
 
 
-_SIGN_IN = {"vibe": "vibe --setup", "opencode": "opencode auth login"}  # in a terminal; Codex and Antigravity open a page themselves
+_SIGN_IN = {"vibe": "vibe --setup", "opencode": "opencode auth login", "pi": "pi"}  # in a terminal; Codex and Antigravity open a page themselves
 _signing_in: Any = None
 
 
@@ -165,7 +177,7 @@ def start_sign_in(program: str) -> None:
     """Open the program's own sign-in page in the browser. It keeps the sign-in itself: Designer never sees it."""
     global _signing_in
     if program in _SIGN_IN:
-        raise GenieError(f"{name(program)} signs in from a terminal. Run `{_SIGN_IN[program]}` there.")
+        raise GenieError(f"{name(program)} signs in from a terminal. Run `{_SIGN_IN[program]}` there{', then type /login' if program == 'pi' else ''}.")
     argv = command(program)
     if _signing_in and _signing_in.poll() is None:  # a page still waiting from an earlier click
         _signing_in.kill()
@@ -203,6 +215,9 @@ def _environment(program: str) -> dict[str, str]:
         return {**{k: v for k, v in env.items() if k.upper() not in _VIBE_ENV}, "VIBE_MCP_SERVERS": "[]"}
     if program == "agy":  # it takes a Gemini key only when the person told it to
         return env
+    if program == "pi":
+        # Keys saved in Designer are for Designer's own calls, and Anthropic doesn't let other programs use a Claude plan's sign-in.
+        return {k: v for k, v in env.items() if k.upper() not in ("OPENAI_API_KEY", "ANTHROPIC_API_KEY", "ANTHROPIC_AUTH_TOKEN", "ANTHROPIC_OAUTH_TOKEN")}
     if program == "opencode":
         # Signed out it would answer with free models of its own, which the person never chose to send their project to.
         kept = {k: v for k, v in env.items() if k.upper() not in ("OPENAI_API_KEY", "ANTHROPIC_API_KEY", *_OPENCODE_ENV)}
@@ -221,6 +236,15 @@ def _codex_answer(model: str | None) -> list[str]:
 
 def _opencode_answer() -> list[str]:
     return [*command("opencode"), "run", "--standalone", "--format", "json", "--title", "Dagster Designer", "--archived", "--agent", _OPENCODE_AGENT]
+
+
+# Pi never asks before it runs a tool, so all of them are off, and everything that could bring one along.
+_PI_OFF = ("--no-tools", "--no-extensions", "--no-mcp", "--no-skills", "--no-prompt-templates", "--no-context-files", "--no-themes", "--no-approve", "--offline")
+
+
+def _pi_answer(instructions: str) -> list[str]:
+    # Some models think for minutes otherwise: Grok took 187 seconds for one step of a plan.
+    return [*command("pi"), "--mode", "json", "--no-session", "--thinking", "low", *_PI_OFF, "--system-prompt", instructions]
 
 
 _OPENCODE_AGENT = "dagster-designer-answers"
@@ -274,6 +298,19 @@ def read_event(program: str, event: dict[str, Any], seen: dict[str, Any]) -> Non
             if text.strip():
                 seen["result"] = text
         return
+    if program == "pi":
+        said = event.get("message") or {}
+        if kind == "message_end" and said.get("role") == "assistant":
+            if said.get("stopReason") == "error":  # it may try again by itself
+                seen["problem"] = str(said.get("errorMessage") or "it didn't say why")
+                return
+            seen.pop("problem", None)
+            seen["result"] = "\n\n".join(str(c.get("text") or "") for c in said.get("content") or [] if c.get("type") == "text")
+            used = said.get("usage") or {}
+            seen["usage"] = {"input_tokens": int(used.get("input") or 0), "cache_read_input_tokens": int(used.get("cacheRead") or 0), "output_tokens": int(used.get("output") or 0)}
+        elif kind == "agent_settled":
+            seen["ended"] = True
+        return
     if program == "opencode":
         part = event.get("part") or {}
         if kind == "step_start":  # what it said before trying a tool isn't the answer
@@ -318,15 +355,16 @@ def _read_vibe_report(folder: str, seen: dict[str, Any], one_turn: bool) -> None
 
 
 def _plain(problem: str) -> str:
-    """Codex passes on the service's own answer as JSON."""
+    """Codex and Pi pass on the service's own answer as JSON, Pi with another one inside."""
     try:
         said = json.loads(problem)
-        return str((said.get("error") or {}).get("message") or problem)
+        inner = str((said.get("error") or {}).get("message") or "")
+        return _plain(inner) if inner else problem
     except (ValueError, AttributeError):
         return problem
 
 
-_SIGNED_OUT = ("mistral_api_key", "401", "not logged in", "not signed in", "authentication required", "no model is available", "api key not valid")
+_SIGNED_OUT = ("mistral_api_key", "401", "not logged in", "not signed in", "authentication required", "no model is available", "api key not valid", "no api key found")
 
 
 def trouble(program: str, problem: str, signed_out: bool = False) -> GenieError:
@@ -360,6 +398,10 @@ async def _ask(program: str, prompt: str, *, system: str, model: str | None, tim
             instructions = Path(folder) / "instructions.md"
             instructions.write_text(f"{_VIBE_RULE}\n\n{system}".strip(), encoding="utf-8")
             argv, said = _vibe_answer(model, str(report), str(instructions), thinking, turns), prompt
+        elif program == "pi":
+            instructions = Path(folder) / "instructions.md"
+            instructions.write_text(system or "Answer the question.", encoding="utf-8")
+            argv, said = _pi_answer(str(instructions)), prompt
         elif program == "opencode":
             argv, said = _opencode_answer(), prompt
             env["OPENCODE_CONFIG_CONTENT"] = _opencode_settings(system)
@@ -394,7 +436,8 @@ async def _ask(program: str, prompt: str, *, system: str, model: str | None, tim
     if program == "vibe" and thinking and ("reasoning_effort" in problem or "thinking" in problem.lower()):
         # Not every model knows the level: then as the person has it set up.
         return await _ask(program, prompt, system=system, model=model, timeout=max(ends - time.monotonic(), 1.0), thinking=None, turns=turns)
-    raise trouble(program, problem, "MISTRAL_API_KEY" in complaint)
+    # Pi says it first, and then where to read more, at length.
+    raise trouble(program, problem, "MISTRAL_API_KEY" in complaint or "No API key found" in complaint)
 
 
 def _first_object(text: str) -> dict[str, Any] | None:

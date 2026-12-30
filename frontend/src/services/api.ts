@@ -3672,7 +3672,7 @@ export interface AiProvidersStatus {
 }
 
 export interface AiProgram {
-  id: 'codex' | 'vibe' | 'opencode' | 'agy';
+  id: 'codex' | 'vibe' | 'opencode' | 'agy' | 'pi';
   name: string;
   found: boolean;
   /** Where to get it. */

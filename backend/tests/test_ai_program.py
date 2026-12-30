@@ -31,7 +31,7 @@ CODEX_SAYS = "say({'type': 'item.completed', 'item': {'type': 'agent_message', '
 
 def test_only_one_is_chosen(monkeypatch):
     assert ai_program.chosen() is None
-    for program in ("claude", "codex", "vibe", "opencode", "agy", None):
+    for program in ("claude", "codex", "vibe", "opencode", "agy", "pi", None):
         for key, value in ai_program.settings_for(program).items():
             monkeypatch.setenv(key, value)
         assert ai_program.chosen() == program
@@ -136,6 +136,39 @@ def test_opencode_without_a_working_sign_in_says_so(monkeypatch, tmp_path, probl
         asyncio.run(ai_program.answer("opencode", "Why?"))
 
 
+def test_pi_answers_without_any_tools_or_keys_of_designer(monkeypatch, tmp_path):
+    for key in ("OPENAI_API_KEY", "ANTHROPIC_API_KEY", "ANTHROPIC_OAUTH_TOKEN"):
+        monkeypatch.setenv(key, "made-up")
+    _program(monkeypatch, tmp_path, """
+end = lambda **m: say({'type': 'message_end', 'message': {'role': 'assistant', **m}})
+say({'type': 'message_end', 'message': {'role': 'user', 'content': [{'type': 'text', 'text': asked}]}})
+end(content=[], stopReason='error', errorMessage='busy')  # it tries again by itself
+system = open(sys.argv[sys.argv.index('--system-prompt') + 1], encoding='utf-8').read()
+keys = [k for k in os.environ if k.startswith(('OPENAI_', 'ANTHROPIC_')) and k.endswith(('_KEY', '_TOKEN'))]
+end(content=[{'type': 'thinking', 'thinking': 'hm'}, {'type': 'text', 'text': json.dumps([asked, system, keys, sys.argv])}], stopReason='stop', usage={'input': 6, 'output': 2, 'cacheRead': 4})
+say({'type': 'agent_settled'})""")
+    data = asyncio.run(ai_program.answer("pi", "Why?", system="Be brief ✓"))
+    asked, system, keys, argv = json.loads(data["result"])
+    assert (asked, system, keys) == ("Why?", "Be brief ✓", []) and data["usage"] == {"input_tokens": 6, "cache_read_input_tokens": 4, "output_tokens": 2}
+    assert {"--no-tools", "--no-extensions", "--no-mcp", "--no-skills", "--no-context-files", "--no-approve", "--no-session"} <= set(argv) and argv[argv.index("--thinking") + 1] == "low"
+
+
+@pytest.mark.parametrize("lists, expected", [("provider  model\ngoogle  gemini-4", True), ("No models available. Use /login", False)])
+def test_pi_is_ready_when_it_has_a_model(monkeypatch, tmp_path, lists, expected):
+    _program(monkeypatch, tmp_path, f"print({lists!r})")
+    assert ai_program.signed_in("pi") is expected
+
+
+@pytest.mark.parametrize("body", [
+    "print('No API key found for the selected model.\\n\\nUse /login. See:\\n' + '/a/long/path/to/the/docs.md\\n' * 20, file=sys.stderr); sys.exit(1)",
+    """say({'type': 'message_end', 'message': {'role': 'assistant', 'stopReason': 'error', 'errorMessage': json.dumps({'error': {'message': json.dumps({'error': {'message': 'API key not valid.'}})}})}}); say({'type': 'agent_settled'})""",
+])
+def test_pi_without_a_working_sign_in_says_so(monkeypatch, tmp_path, body):
+    _program(monkeypatch, tmp_path, body)
+    with pytest.raises(GenieError, match="Pi isn't signed in"):
+        asyncio.run(ai_program.answer("pi", "Why?"))
+
+
 def test_a_tool_call_is_read_from_the_reply_and_asked_for_again(monkeypatch, tmp_path):
     monkeypatch.setenv(ai_program.CHOICE, "codex")
     right = {"calls": [{"tool": "look", "input": {"x": 1}}], "reply": ""}
@@ -198,7 +231,7 @@ def test_choosing_is_saved_and_shown(monkeypatch, tmp_path):
         monkeypatch.setenv(key, "")  # put back after the test
     client = TestClient(app)
     on = client.post("/api/v1/ai/program", json={"program": "codex"}).json()
-    assert [(p["id"], p["on"]) for p in on["other_programs"]] == [("codex", True), ("vibe", False), ("opencode", False), ("agy", False)] and on["claude_code_enabled"] is False
+    assert [(p["id"], p["on"]) for p in on["other_programs"]] == [("codex", True), ("vibe", False), ("opencode", False), ("agy", False), ("pi", False)] and on["claude_code_enabled"] is False
     assert "DESIGNER_AI_PROGRAM='codex'" in (tmp_path / ".env").read_text(encoding="utf-8")
     monkeypatch.setattr(ai_apps, "find", lambda app: "/bin/codex")
     monkeypatch.setattr(ai_program, "signed_in", lambda program, refresh=False: True)

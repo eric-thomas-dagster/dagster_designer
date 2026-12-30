@@ -46,6 +46,7 @@ APPS = {
     # Only for Designer's own AI so far (ai_program): these aren't offered under "Connect your AI", so they have no "add".
     "opencode": {"name": "OpenCode", "get": "https://opencode.ai/docs"},
     "agy": {"name": "Antigravity", "get": "https://antigravity.google/docs/install"},
+    "pi": {"name": "Pi", "get": "https://pi.dev"},
 }
 
 
