@@ -9,6 +9,7 @@ import { checkWord, classifyStatus, outOfRange, resultOf, statusTextClass } from
 import { readable } from '@/lib/agentFlow';
 import { cronToWords } from '@/lib/planSummary';
 import { BackButton } from './BackButton';
+import { notify, confirmDialog } from './Notifications';
 
 type Monitor = Awaited<ReturnType<typeof projectsApi.listMonitors>>['monitors'][number];
 type Status = 'passing' | 'failing' | 'warn' | 'never_run';
@@ -75,12 +76,11 @@ export function MonitorDetailPage({ monitor, projectId, isDagsterPlus = false, o
 
   const name = nameOf(monitor);
   const handleDelete = async () => {
-    if (!window.confirm(
-      monitor.kind === 'asset_check'
-        ? "This check is written in the project's Python code, so it can't be removed here. Open its file and delete it there."
-        : `Delete the monitor "${name}"? The table it watches stays as it is.`
-    )) return;
-    if (monitor.kind === 'asset_check') return;
+    if (monitor.kind === 'asset_check') {
+      notify.info("This check is written in the project's Python code, so it can't be removed here. Open its file and delete it there.", { durationMs: 10_000 });
+      return;
+    }
+    if (!(await confirmDialog(`Delete the monitor "${name}"? The table it watches stays as it is.`, { title: 'Delete monitor', destructive: true }))) return;
     setDeleting(true);
     try {
       await projectsApi.deleteMonitor(projectId, {
@@ -91,8 +91,7 @@ export function MonitorDetailPage({ monitor, projectId, isDagsterPlus = false, o
       onDeleted?.();
       onBack();
     } catch (e: any) {
-      const detail = e?.response?.data?.detail;
-      alert(detail || e?.message || 'Failed to delete monitor.');
+      notify.problem(e, { title: 'Could not delete the monitor' });
     } finally { setDeleting(false); }
   };
 

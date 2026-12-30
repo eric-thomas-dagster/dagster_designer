@@ -23,7 +23,7 @@ import { CommunityTemplates } from './CommunityTemplates';
 import { PipelineTemplates } from './PipelineTemplates';
 import { CronBuilder } from './CronBuilder';
 import { EnhancedDataQualityChecksBuilder } from './EnhancedDataQualityChecksBuilder';
-import { notify } from './Notifications';
+import { notify, confirmDialog } from './Notifications';
 import {
   templatesApi,
   type PythonAssetParams,
@@ -412,9 +412,9 @@ ${generateYamlAttributes(communityAssetCheckAttributes, 1)}`;
     return yaml;
   };
 
-  const handleTabChange = (newTab: string) => {
+  const handleTabChange = async (newTab: string) => {
     if (generatedCode && newTab !== activeTab) {
-      if (confirm('You have unsaved generated code. Do you want to discard it and switch tabs?')) {
+      if (await confirmDialog("The code made here isn't saved yet. Discard it and switch?", { title: 'Not saved yet', destructive: true, confirmLabel: 'Discard' })) {
         setGeneratedCode('');
         setActiveTab(newTab);
       }

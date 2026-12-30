@@ -9,7 +9,7 @@ import { X, AlertCircle, Table as TableIcon, Wand2, Save, Filter, Columns3, Tras
 import { ReturnedValue } from './AgentAnswerView';
 import { ColumnProfilePanel } from './ColumnProfilePanel';
 import { assetsApi, projectsApi, partitionsApi, type AssetDataPreview } from '@/services/api';
-import { notify, confirmDialog } from './Notifications';
+import { notify, confirmDialog, promptDialog } from './Notifications';
 import { useLibraryVersion, useUpgradeLibrary } from '@/lib/libraryVersion';
 import { CommunityTransformPicker } from './CommunityTransformPicker';
 import { ColumnHeaderSummary, ColumnProfileStrip, ColumnStatsToggle, computeProfile, useColumnStatsExpanded } from './ColumnProfileStrip';
@@ -1339,12 +1339,12 @@ export function DataPreviewModal({
     setOpenColumnMenu(null);
   };
 
-  const handleRenameColumn = (oldName: string) => {
-    const newName = prompt(`Rename column "${oldName}" to:`, oldName);
-    if (newName && newName !== oldName) {
-      setColumnRenames({ ...columnRenames, [oldName]: newName });
-    }
+  const handleRenameColumn = async (oldName: string) => {
     setOpenColumnMenu(null);
+    const newName = (await promptDialog('New name', { title: `Rename "${oldName}"`, value: oldName, confirmLabel: 'Rename' }))?.trim();
+    if (newName && newName !== oldName) {
+      setColumnRenames((now) => ({ ...now, [oldName]: newName }));
+    }
   };
 
   const handleDropColumn = (column: string) => {
@@ -2187,10 +2187,10 @@ export function DataPreviewModal({
                         <select
                           aria-label="Step to edit"
                           value={existingPipeline.stepIndex}
-                          onChange={(e) => {
+                          onChange={async (e) => {
                             const next = Number(e.target.value);
                             const unsaved = recipeSteps.filter((st) => !st.saved).length;
-                            if (unsaved > 0 && !window.confirm(`Switch steps? The ${unsaved} step(s) you added here aren't saved yet.`)) return;
+                            if (unsaved > 0 && !(await confirmDialog(`Switch steps? ${unsaved === 1 ? 'The change you added here isn\'t' : `The ${unsaved} changes you added here aren't`} saved yet.`, { title: 'Not saved yet', destructive: true, confirmLabel: 'Switch' }))) return;
                             openRecipeEditor(existingPipeline.componentId, next);
                           }}
                           className="border border-gray-300 rounded px-1.5 py-0.5 text-sm bg-white"

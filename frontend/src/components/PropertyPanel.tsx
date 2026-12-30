@@ -17,7 +17,7 @@ import { Plain } from './Term';
 import { lazyComponent } from '../lib/lazyComponent';
 // Loaded the first time it is shown, not at startup.
 const DataPreviewModal = lazyComponent(() => import('./DataPreviewModal'), 'DataPreviewModal');
-import { notify, confirmDialog } from './Notifications';
+import { notify, confirmDialog, promptDialog } from './Notifications';
 import { downstreamAssetLabels, summarizeNames } from '@/lib/dependents';
 import { assetsApi, projectsApi, primitivesApi, partitionsApi, API_BASE, SANDBOX_LOCATION_NAME, type BackfillRequest } from '@/services/api';
 import type { ComponentInstance } from '@/types';
@@ -615,13 +615,10 @@ export function PropertyPanel({ nodeId, onConfigureComponent, onOpenFile, onNewP
       }
     };
 
-    const handleAddOwner = () => {
-      const owner = prompt('Enter owner email or team name:');
+    const handleAddOwner = async () => {
+      const owner = await promptDialog('Email or team name', { title: 'Add an owner', confirmLabel: 'Add' });
       if (owner && owner.trim()) {
-        setEditableMetadata({
-          ...editableMetadata,
-          owners: [...editableMetadata.owners, owner.trim()],
-        });
+        setEditableMetadata((now) => ({ ...now, owners: [...now.owners, owner.trim()] }));
         setHasEdited(true);
       }
     };

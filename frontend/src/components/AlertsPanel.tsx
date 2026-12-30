@@ -93,7 +93,7 @@ export function AlertsPanel() {
 
   const handleDelete = async (name: string) => {
     if (!currentProject) return;
-    if (!confirm(`Delete alert policy "${name}"? This only updates the local YAML -- run Sync to push to Dagster+.`)) return;
+    if (!(await confirmDialog(`Delete the alert "${name}"? It is removed here. Run Sync to remove it from Dagster+ too.`, { title: 'Delete alert', destructive: true }))) return;
     try {
       const r = await alertsApi.remove(currentProject.id, name);
       setState(r);

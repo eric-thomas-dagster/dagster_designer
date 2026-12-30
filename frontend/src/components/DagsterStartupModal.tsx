@@ -3,7 +3,7 @@ import { X, Terminal, CheckCircle, XCircle, Loader } from 'lucide-react';
 import { API_BASE, waitForDagsterUI } from '@/services/api';
 import { dbg } from '@/lib/debug';
 import { friendlyError, type FriendlyError } from '@/lib/friendlyError';
-import { ExplainErrorButton } from './Notifications';
+import { ExplainErrorButton, confirmDialog } from './Notifications';
 
 interface DagsterStartupModalProps {
   projectId: string;
@@ -266,9 +266,9 @@ export function DagsterStartupModal({ projectId, onClose, onSuccess }: DagsterSt
     }
   };
 
-  const handleClose = () => {
+  const handleClose = async () => {
     if (status === 'starting') {
-      if (!confirm('Dagster is still starting. Are you sure you want to close?')) {
+      if (!(await confirmDialog('Dagster is still starting. Close this window?', { title: 'Still starting', confirmLabel: 'Close' }))) {
         return;
       }
     }

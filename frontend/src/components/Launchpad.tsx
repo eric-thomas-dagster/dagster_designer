@@ -7,6 +7,7 @@ import yaml from 'js-yaml';
 import { partitionsApi, type PartitionDef } from '@/services/api';
 import { useIsDarkMode } from '@/hooks/useIsDarkMode';
 import { canRunPart, partQuestion } from '@/lib/whichPart';
+import { promptDialog } from './Notifications';
 
 interface LaunchpadProps {
   open: boolean;
@@ -307,12 +308,12 @@ export function Launchpad({
                   </div>
                 ))}
                 <button
-                  onClick={() => {
-                    const key = prompt('Tag key:');
+                  onClick={async () => {
+                    const key = (await promptDialog('Tag name', { title: 'Add a tag', confirmLabel: 'Next' }))?.trim();
                     if (key) {
-                      const value = prompt('Tag value:');
+                      const value = await promptDialog(`Value for ${key}`, { title: 'Add a tag', confirmLabel: 'Add' });
                       if (value !== null) {
-                        setTags({ ...tags, [key]: value });
+                        setTags((now) => ({ ...now, [key]: value }));
                       }
                     }
                   }}

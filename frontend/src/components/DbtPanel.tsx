@@ -260,7 +260,7 @@ export function DbtPanel({ onOpenFile }: DbtPanelProps) {
     doIt: () => Promise<void>,
     onSuccess?: () => void,
   ) => {
-    if (!window.confirm(`Remove ${what}? This edits the yaml on disk.`)) return;
+    if (!(await confirmDialog(`Remove ${what}? This changes the project's files.`, { title: 'Remove', destructive: true, confirmLabel: 'Remove' }))) return;
     try {
       await doIt();
       notify.success(`Removed ${what}`);
@@ -366,7 +366,7 @@ export function DbtPanel({ onOpenFile }: DbtPanelProps) {
   // Refresh the models list so the drawer reflects reality.
   const handleDeleteTest = async (testUniqueId: string) => {
     if (!currentProject || !data?.dbt_project_relative_path) return;
-    if (!window.confirm('Remove this test? It will be stripped from schema.yml or deleted from tests/.')) return;
+    if (!(await confirmDialog("Remove this test? This changes the project's files.", { title: 'Remove test', destructive: true, confirmLabel: 'Remove' }))) return;
     try {
       const r = await projectsApi.deleteDbtTest(currentProject.id, {
         dbt_relative_path: data.dbt_project_relative_path,
