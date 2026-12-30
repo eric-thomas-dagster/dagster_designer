@@ -127,12 +127,25 @@ def _runnable_agents(plan: Any, comps: list[Any]) -> None:
         if isinstance(outputs, dict) and not cfg.get("partition_type") and not cfg.get("partition_dimensions"):
             cfg["outputs"] = {k: [_without_partition(s) for s in v] if k in ("text_sinks", "json_sinks") and isinstance(v, list) else v
                               for k, v in outputs.items()}
+        if isinstance(cfg.get("steps"), list):
+            cfg["steps"] = [_no_files_without_a_folder(s) for s in cfg["steps"]]
         models = _values(cfg.get("steps"), "model") | _values(cfg.get("personas"), "model")
         if not cfg.get("llm_resource_key") and models:
             fits = [key for kind, key in _ai_connections(comps) if all(m.startswith(_AI_CONNECTIONS[kind]) for m in models)]
             if len(fits) == 1:
                 cfg.update({k: _without_keys(cfg[k]) for k in ("steps", "personas") if cfg.get(k)})
                 cfg["llm_resource_key"] = fits[0]
+
+
+def _no_files_without_a_folder(step: Any) -> Any:
+    """Claude Code that may read files, with no folder to read them in: there is nothing to read, and the form asks for a folder."""
+    looks = {"Read", "Glob", "Grep"}
+    if not isinstance(step, dict) or step.get("op") != "claude_code" or step.get("working_directory") or step.get("repository"):
+        return step
+    allowed = step.get("allowed_tools")
+    if not isinstance(allowed, list) or not looks & {str(t) for t in allowed} or any(str(t).startswith(("Write", "Edit", "Bash")) for t in allowed):
+        return step
+    return {**{k: v for k, v in step.items() if k != "use_project_settings"}, "allowed_tools": [t for t in allowed if str(t) not in looks]}
 
 
 def _without_partition(sink: Any) -> Any:

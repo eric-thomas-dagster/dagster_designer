@@ -136,3 +136,11 @@ def test_agent_uses_the_connection_that_can_run_its_models():
     for connections in ([("AnthropicResource", "claude")], [], [("OpenAIResource", "gpt"), ("LiteLLMResource", "any")]):
         kept = _agent_plan({"source": source, "steps": _steps()}, connections).picks[0].config
         assert "llm_resource_key" not in kept and "api_key_env_var" in str(kept)
+
+
+def test_claude_gets_no_file_tools_without_a_folder():
+    """An agent that reads its reviews from the project was allowed to read files too, so its form asked for a folder and it couldn't be tried."""
+    step = {"id": "draft", "op": "claude_code", "allowed_tools": ["Read", "Glob", "Grep", "WebSearch"], "use_project_settings": True}
+    assert fixes._no_files_without_a_folder(step) == {"id": "draft", "op": "claude_code", "allowed_tools": ["WebSearch"]}
+    for kept in ({**step, "working_directory": "/shop"}, {**step, "repository": "me/shop"}, {**step, "allowed_tools": ["Read", "Edit"]}, {"id": "a", "op": "approve"}):
+        assert fixes._no_files_without_a_folder(kept) == kept

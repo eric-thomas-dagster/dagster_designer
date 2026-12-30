@@ -54,6 +54,7 @@ describe('runs that finish between two looks', () => {
 describe('describeChecks', () => {
   const c = (check: string, result: 'fail' | 'warn' | 'error' = 'fail', text?: string) => ({ asset: 'shop_db/sales/orders', check, result, text });
   it('says nothing when all passed', () => expect(describeChecks([])).toBeNull());
+  it('does not call waiting for a yes a check that did not pass', () => expect(describeChecks([c('pending_approvals', 'warn')])).toBeNull());
   it('says a check did not pass, not that it failed to run', () => {
     expect(describeChecks([c('x', 'fail', 'amount is never negative')])).toEqual({ title: "A check didn't pass", body: 'orders: amount is never negative' });
     expect(describeChecks([c('nothing_blank', 'error')])).toEqual({ title: "A check couldn't run", body: 'orders: nothing blank' });

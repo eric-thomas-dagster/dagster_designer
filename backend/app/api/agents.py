@@ -41,10 +41,24 @@ class Try(BaseModel):
     reply: str | None = None
 
 
+async def _rows_of_the_last_run(project_id: str, source: dict[str, Any]) -> None:
+    """A table that ran but was never looked at has no copy of its rows here yet: looking at it makes one."""
+    asset = str(source.get("upstream_asset_key") or "")
+    if source.get("kind") != "upstream_asset" or not asset or await asyncio.to_thread(test_run.saved_rows, project_id, asset):
+        return
+    from .assets import preview_asset_data
+    try:
+        await preview_asset_data(project_id, asset)
+    except HTTPException:
+        pass  # there is nothing to show, which the try itself says
+
+
 async def start_try(project_id: str, attributes: dict[str, Any], text: str, only: str | None = None, after: str | None = None, reply: str | None = None) -> str:
     """Raises ValueError, in words for the person, when there is nothing to try it with."""
     from ..services.genie_service import fetch_manifest
     project, folder = _project(project_id)
+    if not reply and not text.strip():
+        await _rows_of_the_last_run(project_id, attributes.get("source") or {})
     source = {"kind": "literal", "text": reply} if reply else agent_try.source_for(attributes, text, lambda asset: test_run.saved_rows(project_id, asset))
     await connections.learn_default_keys(project)
     known = [{"type": c.component_type, "attributes": dict(c.attributes or {}), "key": agent_tools.key_of(c)} for c in project.components]
