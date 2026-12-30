@@ -160,7 +160,7 @@ def test_pi_is_ready_when_it_has_a_model(monkeypatch, tmp_path, lists, expected)
 
 
 @pytest.mark.parametrize("body", [
-    "print('No API key found for the selected model.', file=sys.stderr); sys.exit(1)",
+    "print('No API key found for the selected model.\\n\\nUse /login. See:\\n' + '/a/long/path/to/the/docs.md\\n' * 20, file=sys.stderr); sys.exit(1)",
     """say({'type': 'message_end', 'message': {'role': 'assistant', 'stopReason': 'error', 'errorMessage': json.dumps({'error': {'message': json.dumps({'error': {'message': 'API key not valid.'}})}})}}); say({'type': 'agent_settled'})""",
 ])
 def test_pi_without_a_working_sign_in_says_so(monkeypatch, tmp_path, body):

@@ -435,7 +435,8 @@ async def _ask(program: str, prompt: str, *, system: str, model: str | None, tim
     if program == "vibe" and thinking and ("reasoning_effort" in problem or "thinking" in problem.lower()):
         # Not every model knows the level: then as the person has it set up.
         return await _ask(program, prompt, system=system, model=model, timeout=max(ends - time.monotonic(), 1.0), thinking=None, turns=turns)
-    raise trouble(program, problem, "MISTRAL_API_KEY" in complaint)
+    # Pi says it first, and then where to read more, at length.
+    raise trouble(program, problem, "MISTRAL_API_KEY" in complaint or "No API key found" in complaint)
 
 
 def _first_object(text: str) -> dict[str, Any] | None:
