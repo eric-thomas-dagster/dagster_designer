@@ -7,6 +7,7 @@ import {
   Copy, Tag as TagIcon, Layers, FileText, PlayCircle, Eye, Sparkles,
 } from 'lucide-react';
 import { useProjectStore } from '@/hooks/useProject';
+import { startOfDay } from '@/lib/startOfDay';
 import { runsApi, dagsterUIApi, type Run, type RunDetail } from '@/services/api';
 import { PageHeader } from './PageHeader';
 import { RefreshButton } from './RefreshButton';
@@ -102,11 +103,6 @@ export function RunsPanel({ initialRunId, initialTag }: { initialRunId?: string;
     try {
       const tags: Array<{ key: string; value: string }> = [];
       if (tagKey.trim()) tags.push({ key: tagKey.trim(), value: tagValue.trim() });
-      const toEpoch = (yyyyMmDd: string): number | null => {
-        if (!yyyyMmDd) return null;
-        const d = new Date(yyyyMmDd);
-        return isNaN(d.getTime()) ? null : d.getTime() / 1000;
-      };
       const r = await runsApi.query(currentProject.id, {
         limit,
         cursor: c,
@@ -114,8 +110,8 @@ export function RunsPanel({ initialRunId, initialTag }: { initialRunId?: string;
         job_name: jobFilter.trim() || null,
         code_location: codeLocation.trim() || null,
         tags: tags.length ? tags : null,
-        created_after: toEpoch(dateFrom),
-        created_before: toEpoch(dateTo),
+        created_after: startOfDay(dateFrom),
+        created_before: startOfDay(dateTo, 1),
       });
       setRuns(r.runs);
       setSource(r.source);
