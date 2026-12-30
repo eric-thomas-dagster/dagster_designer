@@ -19,7 +19,7 @@ from typing import Any, Callable
 
 import httpx
 
-from . import genie_playbooks, genie_scout, plan_summary
+from . import agent_facts, genie_playbooks, genie_scout, plan_summary
 
 MANIFEST_URL = (
     "https://raw.githubusercontent.com/eric-thomas-dagster/dagster-component-templates/"
@@ -1040,7 +1040,7 @@ SYSTEM_PROMPT = (
     "  just the first one you write) and ask ONE `clarifying_question` "
     "  for the whole pipeline: \"Which LLM provider/model should this "
     "  pipeline use? (applies to every step)\", options [\"Claude "
-    "  (Anthropic)\", \"GPT-4o (OpenAI)\", \"Gemini (Google)\", "
+    "  (Anthropic)\", \"GPT-5.4 mini (OpenAI)\", \"Mistral\", \"Gemini (Google)\", "
     "  \"Something else\"]. Once answered, apply the SAME real model "
     "  name + the matching provider's `api_key_env_var` "
     "  (`ANTHROPIC_API_KEY` for Claude, `OPENAI_API_KEY` for GPT, "
@@ -1051,16 +1051,16 @@ SYSTEM_PROMPT = (
     "  DOES already name a provider or model (\"use Claude\", "
     "  \"gpt-5.4-mini\"), skip the question and fill it in directly "
     "  everywhere -- don't ask what you already know. For \"Claude "
-    "  (Anthropic)\" specifically, use exactly `claude-sonnet-5` -- NOT "
+    "  (Anthropic)\" specifically, use exactly `claude-opus-5-6` -- NOT "
     "  a dated snapshot id like `claude-3-5-sonnet-20241022`. Confirmed "
     "  live: a dated Claude snapshot from your own training data got "
     "  picked, Anthropic had since retired it, and every materialize "
     "  failed with an opaque 404 from api.anthropic.com -- dated "
-    "  snapshots age out; `claude-sonnet-5` is the current alias and "
+    "  snapshots age out; `claude-opus-5-6` is the current name and "
     "  won't go stale the same way. For GPT, use `gpt-5.4-mini` (OpenAI "
     "  keeps this as a live alias to their current snapshot, not a "
     "  dated one, so it doesn't have this problem). For Gemini, prefer "
-    "  a plain, non-dated name (e.g. `gemini-2.0-flash`) over a dated "
+    "  a plain, non-dated name (e.g. `gemini/gemini-2.5-flash`) over a dated "
     "  or preview-suffixed one for the same reason.\n"
     "- CROSS-PICK COORDINATION (critical): when your plan contains "
     "  multiple picks whose configs reference each other (e.g. one "
@@ -2582,7 +2582,7 @@ async def plan(
         clarifying_question = GenieClarifyingQuestion(
             question="Which LLM provider/model should this pipeline use? "
             "(applies to every step)",
-            options=["Claude (Anthropic)", "GPT-4o (OpenAI)", "Gemini (Google)", "Something else"],
+            options=agent_facts.AI_CHOICES,
         )
 
     # Deterministic backstop for the SYSTEM_PROMPT's "ASK RATHER THAN
@@ -3209,6 +3209,7 @@ _WHOLE_PIPELINE_ONLY_OPS = {
     "route", "conditional_route", "debate", "synthesize", "critique_loop",
     "self_reflect", "map", "reduce", "handoff", "tool_use_loop",
     "agent_call", "delegate", "sub_pipeline", "invoke_component",
+    "approve",  # nothing else can wait for a person
 }
 
 

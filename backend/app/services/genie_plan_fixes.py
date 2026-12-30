@@ -12,6 +12,7 @@ import re
 from pathlib import Path
 from typing import Any
 
+from . import agent_facts
 from .claude_code_planner import resolve_component_id
 from .genie_service import fetch_manifest
 
@@ -26,6 +27,8 @@ async def fix_picks(plan: Any, existing_assets: list[dict[str, Any]], project_id
     try:
         await _fix_picks(plan, existing_assets, project_id)
         _pandas_for_dashboards(plan)
+        agent_facts.fill_ai(plan, _folder(project_id))
+        agent_facts.same_days(plan, _folder(project_id))
         _runnable_agents(plan, _components(project_id))
         await _hold_back_incomplete(plan, project_id)
     except Exception as e:
@@ -78,6 +81,14 @@ def _components(project_id: str | None) -> list[Any]:
     except Exception:
         return []
     return list(getattr(project, "components", None) or [])
+
+
+def _folder(project_id: str | None) -> Path | None:
+    from ..core.config import settings
+    from .project_service import project_service
+
+    project = project_service.get_project(project_id) if project_id else None
+    return settings.projects_dir / (project.directory_name or project.id) if project else None
 
 
 def _pandas_for_dashboards(plan: Any) -> None:
