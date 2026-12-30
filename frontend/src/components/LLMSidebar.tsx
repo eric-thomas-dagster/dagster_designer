@@ -6,7 +6,9 @@ import { useProjectStore } from '@/hooks/useProject';
 import { useIsDarkMode } from '@/hooks/useIsDarkMode';
 import { parseUpstreamAssetKeys } from '@/lib/upstreamAssetKeys';
 import { GEMINI_MODELS, GROK_MODEL, LITELLM_GEMINI } from '@/lib/aiModels';
+import { repairs, settingNames } from '@/lib/llmSettings';
 import { RetiredModelHint } from './RetiredModelHint';
+import { SavedKeyField } from './SavedKeyField';
 
 interface LLMSidebarProps {
   attributes: Record<string, any>;
@@ -15,6 +17,8 @@ interface LLMSidebarProps {
   /** component_type from the graph node — used to pick model presets
    *  and title. Same key that ended up in defs.yaml. */
   componentType?: string;
+  /** The step's own settings: which names it uses, and what they are when empty. */
+  properties?: Record<string, any>;
 }
 
 /**
@@ -110,7 +114,7 @@ function detectProvider(componentType: string): Provider {
   return PROVIDERS.find((p) => p.match(componentType)) ?? PROVIDERS[0];
 }
 
-export function LLMSidebar({ attributes, onChange, onOpenAdvanced, componentType }: LLMSidebarProps) {
+export function LLMSidebar({ attributes, onChange, onOpenAdvanced, componentType, properties }: LLMSidebarProps) {
   const isDark = useIsDarkMode();
   const provider = useMemo(() => detectProvider(componentType || ''), [componentType]);
   const { currentProject } = useProjectStore();
@@ -146,13 +150,15 @@ export function LLMSidebar({ attributes, onChange, onOpenAdvanced, componentType
   const [previewRowIdx, setPreviewRowIdx] = useState(0);
   const sampleRow = previewRows[previewRowIdx] ?? {};
 
-  const model = (attributes.model as string) ?? '';
+  const names = settingNames(properties, attributes);
+  const repair = repairs(properties, attributes);
+  const model = (attributes[names.model] as string) ?? '';
   const systemPrompt = (attributes.system_prompt as string) ?? '';
   const userPromptTemplate = (attributes.user_prompt_template as string) ?? '';
   const inputColumn = (attributes.input_column as string) ?? '';
   const outputColumn = (attributes.output_column as string) ?? '';
-  const temperature = numeric(attributes.temperature, 0.7);
-  const maxTokens = numeric(attributes.max_tokens, 1024);
+  const temperature = numeric(attributes.temperature ?? properties?.temperature?.default, 0.7);
+  const maxTokens = numeric(attributes[names.maxTokens] ?? properties?.[names.maxTokens]?.default, 1024);
   const topP = numeric(attributes.top_p, 1.0);
   const stream = !!attributes.stream;
 
@@ -179,7 +185,13 @@ export function LLMSidebar({ attributes, onChange, onOpenAdvanced, componentType
     return out;
   }, [userPromptTemplate, sampleRow]);
 
-  const ApiKeyField = () => (
+  const ApiKeyField = () => names.key === 'api_key_env_var' ? (
+    <div role="group" aria-label="API key">
+      <span className="text-[10px] uppercase tracking-wider text-gray-500 mb-1 block">API key</span>
+      <SavedKeyField projectId={currentProject?.id ?? ''} componentType={componentType || ''} field={names.key}
+        value={(attributes[names.key] ?? properties?.[names.key]?.default ?? '') as string} onChange={(name) => onChange(names.key, name)} />
+    </div>
+  ) : (
     <div>
       <label className="text-[10px] uppercase tracking-wider text-gray-500 mb-1 block">API key</label>
       <input
@@ -207,6 +219,13 @@ export function LLMSidebar({ attributes, onChange, onOpenAdvanced, componentType
         </p>
       </div>
 
+      {repair && (
+        <div role="alert" className="rounded-md border border-amber-200 bg-amber-50 p-2 text-xs text-amber-900">
+          This step has settings it doesn’t know: {Object.keys(repair).filter((n) => repair[n] === undefined).join(', ')}. The project can’t load until that’s fixed.{' '}
+          <button type="button" onClick={() => Object.entries(repair).forEach(([n, v]) => onChange(n, v))} className="font-medium text-primary hover:underline">Fix it</button>
+        </div>
+      )}
+
       {/* Model picker */}
       <section className="grid grid-cols-2 gap-2">
         <div>
@@ -214,8 +233,8 @@ export function LLMSidebar({ attributes, onChange, onOpenAdvanced, componentType
           <input
             list={`models-${provider.id}`}
             value={model}
-            onChange={(e) => onChange('model', e.target.value)}
-            placeholder={provider.models[0]}
+            onChange={(e) => onChange(names.model, e.target.value)}
+            placeholder={properties?.[names.model]?.default || provider.models[0]}
             className="w-full px-2 py-1.5 text-xs font-mono border border-gray-300 rounded focus:outline-none focus:ring-2 focus:ring-blue-500"
           />
           <datalist id={`models-${provider.id}`}>
@@ -233,7 +252,7 @@ export function LLMSidebar({ attributes, onChange, onOpenAdvanced, componentType
             </a>
           )}
         </div>
-        <ApiKeyField />
+        {ApiKeyField()}
       </section>
 
       {/* Prompts — the meat of the config */}
@@ -361,12 +380,12 @@ export function LLMSidebar({ attributes, onChange, onOpenAdvanced, componentType
                 type="number"
                 min={1}
                 value={maxTokens}
-                onChange={(e) => onChange('max_tokens', Number(e.target.value))}
+                onChange={(e) => onChange(names.maxTokens, Number(e.target.value))}
                 className="w-20 px-1.5 py-0.5 text-xs font-mono border border-gray-300 rounded focus:outline-none focus:ring-2 focus:ring-blue-500"
               />
             </div>
           </div>
-          <label className="flex items-center gap-2 text-[11px] text-gray-700 cursor-pointer">
+          {(!properties || properties.stream) && <label className="flex items-center gap-2 text-[11px] text-gray-700 cursor-pointer">
             <input
               type="checkbox"
               checked={stream}
@@ -374,7 +393,7 @@ export function LLMSidebar({ attributes, onChange, onOpenAdvanced, componentType
               className="w-3.5 h-3.5"
             />
             Stream tokens as they arrive
-          </label>
+          </label>}
         </div>
       </section>
 

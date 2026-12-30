@@ -1444,6 +1444,7 @@ export function PropertyPanel({ nodeId, onConfigureComponent, onOpenFile, onNewP
                         }}
                         onOpenAdvanced={() => onConfigureComponent(sourceComponent)}
                         componentType={sourceComponent.component_type}
+                        properties={sourceComponentSchema.schema.properties}
                       />
                     </Suspense>
                   ) : (
