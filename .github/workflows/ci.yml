@@ -105,7 +105,7 @@ jobs:
       - name: Run the UI smoke test
         run: python e2e/smoke.py
 
-  # The script people on Windows start Designer with: from another folder, in a checkout with nothing installed yet.
+  # The scripts people on Windows start Designer with: from another folder, in a checkout with nothing installed yet.
   windows-start:
     runs-on: windows-latest
     timeout-minutes: 15
@@ -141,6 +141,29 @@ jobs:
           # Exactly what uv.lock says: nothing to add, change or remove.
           uv sync --project backend --locked --check
           exit $LASTEXITCODE
+      - uses: actions/setup-node@v5
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: frontend/package-lock.json
+      - name: The frontend installs its packages and the page opens
+        shell: pwsh
+        run: |
+          $log = "$env:RUNNER_TEMP\page.txt"; $err = "$env:RUNNER_TEMP\page-errors.txt"
+          $p = Start-Process "$env:GITHUB_WORKSPACE\start-frontend.bat" -WorkingDirectory C:\ -PassThru -NoNewWindow -RedirectStandardOutput $log -RedirectStandardError $err
+          $page = ""; $code = 0
+          foreach ($i in 1..150) {
+            try {
+              $page = (Invoke-WebRequest http://localhost:5173/ -TimeoutSec 5).Content
+              $code = (Invoke-WebRequest http://localhost:5173/src/main.tsx -TimeoutSec 30).StatusCode
+            } catch { }
+            if ($code -eq 200 -or $p.HasExited) { break }
+            Start-Sleep 2
+          }
+          taskkill /T /F /PID $p.Id | Out-Null
+          Get-Content $log, $err -Tail 40
+          if ($code -ne 200 -or $page -notmatch 'src/main.tsx') { Write-Error "The page did not open."; exit 1 }
+          exit 0
 
   # These two guard against the exact bug classes that broke the Windows
   # build repeatedly this session -- both are silent at runtime until

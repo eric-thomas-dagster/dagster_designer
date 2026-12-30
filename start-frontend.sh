@@ -4,12 +4,12 @@
 
 echo "Starting Dagster Designer Frontend..."
 
-cd frontend
+cd "$(dirname "$0")/frontend" || exit 1
 
 # Check if node_modules exists
 if [ ! -d "node_modules" ]; then
     echo "Installing dependencies..."
-    npm install
+    npm install || exit 1
 fi
 
 # Start the dev server
