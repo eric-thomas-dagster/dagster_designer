@@ -137,6 +137,17 @@ def test_a_problem_is_said_and_the_work_ends(project, replies):
     assert _go([Folder("", project)], timeout=0)[-1]["timed_out"]
 
 
+def test_one_slow_answer_does_not_end_the_work(project, replies):
+    left, asked = replies
+    slow = ai_program.TooSlow("Codex took too long to answer.")
+    left[:] = [slow, [("finish", {"summary": "Fixed."})]]
+    lines = _go([Folder("", project, True)])
+    assert len(asked) == 2 and lines[-1]["returncode"] == 0
+    left[:] = [slow]
+    lines = _go([Folder("", project, True)])
+    assert len(asked) == 4 and lines[-1]["returncode"] == 1 and "too long" in lines[-1]["stderr"]
+
+
 def test_old_lookups_make_room():
     messages = [{"role": "user", "content": [{"type": "tool_result", "tool_use_id": str(n), "content": "x" * 100_000}]} for n in range(5)]
     program_worker._make_room(messages)

@@ -125,11 +125,15 @@ def _tool_schema(tool_names: list[str], force: bool) -> dict[str, Any]:
     return {"type": "object", "properties": props, "required": required}
 
 
-def _tools_prompt(tools: list[dict[str, Any]], force: bool) -> str:
+def _tools_prompt(tools: list[dict[str, Any]], force: bool, program: str | None = None) -> str:
     listing = "\n".join(
         f"- {t['name']}: {t.get('description', '')}\n  input schema: {json.dumps(t.get('input_schema') or {})}" for t in tools
     )
     how = "You must call at least one tool." if force else "Call tools when you need them; otherwise put your answer in `reply` and leave `calls` empty."
+    if program == "vibe":  # it takes "call a tool" for its own functions, which are switched off
+        how = "Ask for at least one." if force else "Ask when you need it; otherwise put your answer in `reply` and leave `calls` empty."
+        return (f"\n\nWhat the app can do for you. {how} Put each one in `calls` of your JSON reply, with its name as `tool` and an `input` that follows its input schema. "
+                f"Every reply takes time, so ask for all you can already foresee in one reply: every file you want to read, every change you want to make.\n{listing}")
     return f"\n\nYou can call these tools. {how} Tool inputs must follow the input schema.\n{listing}"
 
 
@@ -146,7 +150,7 @@ async def messages_response(body: dict[str, Any], *, model: str | None = None, t
 
     force = bool(body.get("tool_choice")) and (body["tool_choice"] if isinstance(body["tool_choice"], str) else body["tool_choice"].get("type")) in ("required", "any", "tool")
     names = [t["name"] for t in tools]
-    data = await _run(transcript(messages), system=system + _tools_prompt(tools, force), schema=_tool_schema(names, force), model=model, timeout=timeout)
+    data = await _run(transcript(messages), system=system + _tools_prompt(tools, force, model if model in ai_program.OTHERS else ai_program.chosen()), schema=_tool_schema(names, force), model=model, timeout=timeout)
     out = data.get("structured_output")
     if not isinstance(out, dict):
         raise GenieError(f"{ai_program.name(model if model in ai_program.OTHERS else None)} didn't return a usable answer. Try again.")

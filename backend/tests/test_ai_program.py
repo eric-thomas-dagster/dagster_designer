@@ -71,6 +71,31 @@ assert sys.argv[sys.argv.index('--enabled-tools') + 1] == 'nothing_at_all' and o
     assert data["result"] == "Because." and data["usage"]["input_tokens"] == 3
 
 
+def test_vibe_gets_designers_instructions_and_a_level_its_model_knows(monkeypatch, tmp_path):
+    _program(monkeypatch, tmp_path, """
+if '--thinking' in sys.argv:
+    assert sys.argv[sys.argv.index('--thinking') + 1] == 'low'
+    sys.stderr.write('API error: reasoning_effort low is not supported for this model'); sys.exit(1)
+told = open(sys.argv[sys.argv.index('--system-prompt-file') + 1], encoding='utf-8').read()
+say({'type': 'message', 'role': 'assistant', 'content': [{'type': 'text', 'text': json.dumps([asked, told])}]})""")
+    asked, told = json.loads(asyncio.run(ai_program.answer("vibe", "Why?", system="Be brief ✓"))["result"])
+    assert asked == "Why?" and told.endswith("Be brief ✓") and "are switched off" in told
+
+
+def test_what_vibe_tried_itself_becomes_a_call_of_designers_tool(monkeypatch, tmp_path):
+    monkeypatch.setenv(ai_program.CHOICE, "vibe")
+    _program(monkeypatch, tmp_path, """
+assert sys.argv[sys.argv.index('--max-turns') + 1] == '1'
+say({'type': 'message', 'role': 'assistant', 'content': [{'type': 'text', 'text': 'I will write it.'}]})
+for tool, given in (('file_system.write_file', {'filePath': 'a.txt', 'content': 'hi'}), ('bash', {'command': 'ls'}), ('file_system.edit', {'filePath': 'b', 'oldString': 'x', 'newString': 'y'})):
+    say({'type': 'effect', 'detail': {'toolName': tool, 'input': given}, 'state': {'status': 'failed'}})
+folder = sys.argv[sys.argv.index('--output-dir') + 1]
+open(os.path.join(folder, 'export.json'), 'w').write(json.dumps({'outcome': 'turn_limit', 'usage': {}})); sys.exit(3)""")
+    tools = [{"name": name, "input_schema": {}} for name in ("write_file", "edit_file")]
+    out = asyncio.run(claude_code_llm.messages_response({"messages": [{"role": "user", "content": "go"}], "tools": tools}))
+    assert [(b["name"], b["input"]) for b in out["content"]] == [("write_file", {"path": "a.txt", "content": "hi"}), ("edit_file", {"path": "b", "old": "x", "new": "y"})]
+
+
 def test_a_tool_call_is_read_from_the_reply_and_asked_for_again(monkeypatch, tmp_path):
     monkeypatch.setenv(ai_program.CHOICE, "codex")
     right = {"calls": [{"tool": "look", "input": {"x": 1}}], "reply": ""}

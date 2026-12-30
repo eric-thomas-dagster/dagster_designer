@@ -77,6 +77,7 @@ export function MigrationImportModal({ isOpen, onClose, onImported, projects, cu
   const [summary, setSummary] = useState('');
   const [cost, setCost] = useState<number | null>(null);
   const [error, setError] = useState<string | null>(null);
+  const [unfinished, setUnfinished] = useState<string | null>(null); // why the work broke off, when a project was made all the same
   const abortRef = useRef<AbortController | null>(null);
 
   const localProjects = projects.filter((p) => !p.is_dagster_plus);
@@ -200,6 +201,7 @@ export function MigrationImportModal({ isOpen, onClose, onImported, projects, cu
       fatal = e?.name === 'AbortError' ? 'Stopped.' : (e?.message || String(e));
     }
     if (fatal && !imported) setError(fatal);
+    setUnfinished(imported ? fatal : null);
     setStep('done');
     if (imported) onImported(imported.id, imported.target);
   };
@@ -390,7 +392,13 @@ export function MigrationImportModal({ isOpen, onClose, onImported, projects, cu
                   <AlertCircle className="w-4 h-4 mt-0.5 flex-shrink-0" /><span className="whitespace-pre-wrap">{error}</span>
                 </div>
               )}
-              {step === 'done' && !error && (
+              {step === 'done' && unfinished && (
+                <div role="alert" className="flex gap-2 rounded-md border border-amber-200 bg-amber-50 p-3 text-sm text-amber-900">
+                  <AlertCircle className="mt-0.5 h-4 w-4 flex-shrink-0" />
+                  <span className="whitespace-pre-wrap">The project is there, but it isn't finished, so parts may be missing or unchecked. Look through it before you use it, or delete it and import again.{'\n'}Why it stopped: {unfinished}</span>
+                </div>
+              )}
+              {step === 'done' && !error && !unfinished && (
                 <p className="text-sm text-green-700 flex items-center gap-2"><CheckCircle className="w-4 h-4" />Imported. Opening it in the graph…</p>
               )}
             </div>
