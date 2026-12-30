@@ -199,6 +199,12 @@ export async function saveTool(projectId: string, components: Step[], lookup: Lo
   return settings.mcp_server_resource_key;
 }
 
+/** Whether its search tool is there but set up the old way, so that what gets used isn't written down, or an agent looks in the wrong folder. */
+export function outdated(components: Step[], lookup: Lookup): boolean {
+  const had = toolFor(components, lookup);
+  return !!had && Object.entries(toolSettings(components, lookup)).some(([k, v]) => !['name', 'inspection_asset_name'].includes(k) && v !== null && had[k] !== v);
+}
+
 /** After a knowledge base was changed: its search tool has to look in the same place, the same way. */
 export async function refreshTool(projectId: string, components: Step[], assetName: string): Promise<void> {
   const lookup = lookupsIn(components).find((l) => l.assetName === assetName);
