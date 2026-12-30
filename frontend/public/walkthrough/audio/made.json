@@ -1,0 +1,150 @@
+{
+ "open-1": {
+  "mark": "325615c7d998b498",
+  "seconds": 6.7
+ },
+ "open-2": {
+  "mark": "bfbb0a3ebea7cd05",
+  "seconds": 4.47
+ },
+ "skill-1": {
+  "mark": "57bf27e015eea406",
+  "seconds": 6.14
+ },
+ "skill-2": {
+  "mark": "c5a27438519ac32b",
+  "seconds": 9.07
+ },
+ "bring-1": {
+  "mark": "5f6162e22efe2a75",
+  "seconds": 4.5
+ },
+ "bring-2": {
+  "mark": "e95a58d28429a0a9",
+  "seconds": 1.4
+ },
+ "bring-3": {
+  "mark": "a85e7f0a41bb4215",
+  "seconds": 5.44
+ },
+ "rules-1": {
+  "mark": "b395414945bd4552",
+  "seconds": 3.46
+ },
+ "rules-2": {
+  "mark": "3113f3da7b5e956e",
+  "seconds": 2.33
+ },
+ "rules-3": {
+  "mark": "74ebe01bb193321c",
+  "seconds": 2.58
+ },
+ "rules-4": {
+  "mark": "0916b79396b5a324",
+  "seconds": 3.32
+ },
+ "rules-5": {
+  "mark": "23bfce03bef550f3",
+  "seconds": 6.55
+ },
+ "try-1": {
+  "mark": "5d460dfe4107e5a9",
+  "seconds": 5.49
+ },
+ "try-2": {
+  "mark": "d6e8fc98bdad3611",
+  "seconds": 4.82
+ },
+ "try-3": {
+  "mark": "e423725af37f98c8",
+  "seconds": 4.29
+ },
+ "try-4": {
+  "mark": "0d7869a0864d3319",
+  "seconds": 9.0
+ },
+ "limit-1": {
+  "mark": "c83cb96c206fc76f",
+  "seconds": 6.29
+ },
+ "live-1": {
+  "mark": "4bd268ea2f96634b",
+  "seconds": 8.44
+ },
+ "live-2": {
+  "mark": "136f5c0927b94c4f",
+  "seconds": 6.46
+ },
+ "live-3": {
+  "mark": "3b475e16535acfce",
+  "seconds": 4.51
+ },
+ "live-4": {
+  "mark": "f15f6f9a9e7cbcde",
+  "seconds": 9.48
+ },
+ "map-1": {
+  "mark": "4f321dd0fdc0b44c",
+  "seconds": 9.15
+ },
+ "map-2": {
+  "mark": "f5aac43aa67ab29b",
+  "seconds": 3.92
+ },
+ "know-1": {
+  "mark": "ee9adc3728bfaeb1",
+  "seconds": 7.87
+ },
+ "test-1": {
+  "mark": "3fb5b1f7cf684a42",
+  "seconds": 4.71
+ },
+ "test-2": {
+  "mark": "e811a9f090f73580",
+  "seconds": 8.78
+ },
+ "test-3": {
+  "mark": "c29658a78479ed47",
+  "seconds": 4.92
+ },
+ "rec-1": {
+  "mark": "32df2c6badf31a8a",
+  "seconds": 6.37
+ },
+ "rec-2": {
+  "mark": "e2bcb01ab3604f7e",
+  "seconds": 7.07
+ },
+ "why-1": {
+  "mark": "680bdfd38ddf270f",
+  "seconds": 7.12
+ },
+ "why-2": {
+  "mark": "1913f2780a96b011",
+  "seconds": 13.43
+ },
+ "why-3": {
+  "mark": "ef3d03ac2fcd70d9",
+  "seconds": 12.81
+ },
+ "sched-1": {
+  "mark": "c071e06d3a1a9757",
+  "seconds": 6.63
+ },
+ "sched-2": {
+  "mark": "08b3edeb39482028",
+  "seconds": 5.74
+ },
+ "pub-1": {
+  "mark": "0f43568f0970b544",
+  "seconds": 4.95
+ },
+ "end-1": {
+  "mark": "fd165fcce65776f5",
+  "seconds": 4.64
+ },
+ "end-2": {
+  "mark": "aeb5f5df689c0d06",
+  "seconds": 6.77
+ }
+}

@@ -1,6 +1,6 @@
 """Records the walkthrough's narration with the open voice "Adam" (Kokoro, am_adam), on this computer.
 
-    pip install kokoro soundfile      # downloads the voice the first time, about 330 MB
+    pip install kokoro soundfile "torch==2.8.0"      # downloads the voice the first time, about 330 MB; torch 2.16 doesn't work with it
     python tools/walkthrough/make_voice.py
 
 Without recordings the film is read by the computer's own voice. Only lines that changed are recorded again."""
@@ -12,7 +12,7 @@ import tempfile
 from pathlib import Path
 
 FILM = Path(__file__).resolve().parents[2] / "frontend/public/walkthrough"
-SPELLED = {"A.I.": "AI", "M.C.P.": "MCP.", "V.S.": "VS", "SKILL.md": "skill file"}
+SPELLED = {"A.I.": "AI", "M.C.P.": "MCP.", "V.S.": "V. S."}
 
 
 def lines() -> list[dict]:
@@ -20,7 +20,7 @@ def lines() -> list[dict]:
     return [line for chapter in json.loads(text) for line in chapter["lines"]]
 
 
-def main(voice: str = "am_adam", speed: float = 1.0) -> None:
+def main(voice: str = "am_adam", speed: float = 0.88) -> None:
     import numpy
     import soundfile
     from kokoro import KPipeline
@@ -28,7 +28,7 @@ def main(voice: str = "am_adam", speed: float = 1.0) -> None:
     folder = FILM / "audio"
     notes = folder / "made.json"
     made = json.loads(notes.read_text()) if notes.exists() else {}
-    speak = KPipeline(lang_code="a")
+    speak = KPipeline(lang_code="a", repo_id="hexgrad/Kokoro-82M")
     now = {}
     for line in lines():
         said = line["say"]
@@ -40,6 +40,11 @@ def main(voice: str = "am_adam", speed: float = 1.0) -> None:
             now[line["id"]] = made[line["id"]]
             continue
         sound = numpy.concatenate([part.audio for part in speak(said, voice=voice, speed=speed)])
+        # Without the silence around it, and every line as loud as the others.
+        heard = numpy.flatnonzero(numpy.abs(sound) > 0.01)
+        sound = sound[max(0, heard[0] - 1200) : heard[-1] + 3600]
+        loud = numpy.sqrt(numpy.mean(sound[numpy.abs(sound) > 0.01] ** 2))
+        sound = sound * min(0.12 / loud, 0.95 / numpy.abs(sound).max())
         with tempfile.TemporaryDirectory() as temporary:
             wav = Path(temporary) / "line.wav"
             soundfile.write(wav, sound, 24000)

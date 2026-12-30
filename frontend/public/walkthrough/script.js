@@ -4,7 +4,7 @@
 window.WALKTHROUGH = [
   {"chapter": "A good prompt", "lines": [
     {"id": "open-1", "card": "title", "step": 1, "say": "Somewhere on your computer is a prompt that works. You run it by hand. You trust it. And nobody else can use it."},
-    {"id": "open-2", "card": "title", "step": 2, "say": "In the next five minutes, we turn one into something a whole team can count on."},
+    {"id": "open-2", "card": "title", "step": 2, "say": "In the next few minutes, we turn one into something a whole team can count on."},
     {"id": "skill-1", "card": "skill", "step": 1, "say": "This is a Claude skill. It answers refund requests for a small kettle shop, called Copper and Clay."},
     {"id": "skill-2", "card": "skill", "step": 2, "say": "It has house rules, a list of orders, and a little script to look them up. And one line that really matters: above a hundred euros, a colleague decides."}
   ]},

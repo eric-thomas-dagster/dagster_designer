@@ -12,7 +12,7 @@
 
   // How long a line takes: as long as its recording, or about as long as a voice needs for it.
   const lasts = (l) => audio[l.id] || Math.max(2.4, l.say.split(/\s+/).length / 2.55 + 0.5);
-  const GAP = 0.45;
+  const GAP = 0.65;
   const starts = []; let total = 0;
   for (const l of lines) { starts.push(total); total += lasts(l) + GAP; }
   const clock = (s) => `${Math.floor(s / 60)}:${String(Math.floor(s % 60)).padStart(2, '0')}`;
@@ -130,7 +130,7 @@
       const l = lines[now], long = lasts(l), then = l.then || [];
       while (fired < then.length && spent >= then[fired].at * long) apply(then[fired++]);
       along(l, spent / long);
-      const over = quiet || !stopVoice.hold ? spent >= long + GAP : (voiceDone && spent >= Math.min(long, 1.2)) || spent > long * 1.7 + 2;
+      const over = quiet || !stopVoice.hold ? spent >= long + GAP : (voiceDone && spent >= (audio[l.id] ? long + GAP : 1.2)) || spent > long * 1.7 + 2;
       if (over) { while (fired < then.length) apply(then[fired++]); if (now + 1 < lines.length) show(now + 1); else set(false); }
       draw();
     }

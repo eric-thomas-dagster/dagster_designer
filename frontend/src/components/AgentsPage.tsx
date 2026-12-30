@@ -123,7 +123,7 @@ export function AgentsPage({ onEdit, onShowOnMap, onOpenAsset, onAddKnowledge }:
         <div>
           <div className="flex items-center justify-between gap-3"><h2 className="text-lg font-semibold text-gray-900">Agents</h2>{agents.length > 0 && <PeriodPicker days={days} onChange={setDays} />}</div>
           <p className="mt-1 text-sm text-gray-500">Let one agent work it out by itself, or set the steps and their order (an agentic pipeline). Either can read what's in this project, and every answer is saved.</p>
-          <button type="button" onClick={startWalkthrough} className="mt-2 flex items-center gap-1.5 text-sm text-primary hover:underline"><PlayCircle className="h-4 w-4" aria-hidden /> Watch how a skill becomes an agent your team can count on (5 minutes)</button>
+          <button type="button" onClick={startWalkthrough} className="mt-2 flex items-center gap-1.5 text-sm text-primary hover:underline"><PlayCircle className="h-4 w-4" aria-hidden /> Watch how a skill becomes an agent your team can count on (4 minutes)</button>
           <details className="mt-2 max-w-3xl text-sm text-gray-600">
             <summary className="cursor-pointer text-primary hover:underline">Why do agents have a picture here and boxes on the map too?</summary>
             <div className="mt-2 grid gap-3 sm:grid-cols-2">
