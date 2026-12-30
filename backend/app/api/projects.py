@@ -3477,6 +3477,7 @@ async def materialize_assets(project_id: str, request: MaterializeRequest):
 
     await project_service.wait_until_installed(project_id)
     _materialize_started_at = time.time()
+    config_file_path = None
 
     try:
         # Build dg launch command using project's venv
@@ -3513,7 +3514,6 @@ async def materialize_assets(project_id: str, request: MaterializeRequest):
             cmd.extend(["--partition", request.partition])
 
         # Add config if provided
-        config_file_path = None
         if request.config:
             import yaml
             import tempfile
@@ -3714,6 +3714,8 @@ async def materialize_assets(project_id: str, request: MaterializeRequest):
             except:
                 pass
         raise HTTPException(status_code=408, detail=f"It ran for more than {RUN_LIMIT // 3600} hours, so Designer stopped waiting. See the Runs page for how it went.")
+    except HTTPException:
+        raise
     except Exception as e:
         # Clean up config file on error
         if config_file_path:

@@ -23,6 +23,11 @@ def client(tmp_path, monkeypatch):
     return TestClient(app, raise_server_exceptions=False)
 
 
+def test_a_project_without_its_environment_says_so(client):
+    r = client.post("/api/v1/projects/p/materialize", json={"asset_keys": ["orders"]})
+    assert "environment not found" in r.json()["detail"]  # the page offers to set it up when it reads this
+
+
 @pytest.mark.parametrize("config", [None, {"ops": {}}])
 def test_a_pipeline_started_with_tags_runs_with_them(client, tmp_path, monkeypatch, config):
     dg = tmp_path / "shop" / ".venv" / ("Scripts/dg.exe" if os.name == "nt" else "bin/dg")
