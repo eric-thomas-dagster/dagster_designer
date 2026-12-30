@@ -1,0 +1,3 @@
+await open1('/^Agents$/'); await click('/^Details$/'); await sleep(2500); await tidy();
+await beat('g-wait','Agents › Morning shop brief'); await press('/^Run$/',null,{after:1500}); await press('/^Agents$/','button',{after:1500}).catch(()=>{}); await until("/Waiting for you/.test(document.body.innerText)",75000); await tidy(); await js("[...document.querySelectorAll('button')].filter(b=>/^Dismiss$/.test(b.ariaLabel||'')).forEach(b=>b.click())"); await show(600);
+await beat('g-yes','Agents'); await scroll('/^Waiting for you/',90); await press('/^Approve$/',null,{rest:1,after:2500}); await show(300);

@@ -1,0 +1,1 @@
+await beat('k-model','Templates › Build a knowledge graph'); await choose('/OpenAI.Anthropic/','/^Anthropic/'); await sleep(500); await show(200); rest(); await press('/^Add$/',null,{rest:1,after:1500}); await until("!document.querySelector('[role=dialog]')",80000); await sleep(3000); await show(300);

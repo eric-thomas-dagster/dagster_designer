@@ -1,0 +1,4 @@
+await js("[...document.querySelectorAll('[role=dialog] input')].filter(e=>/What is in it/.test(e.placeholder)).at(-1).setAttribute('aria-label','aboutorders')");
+await beat('s-columns','Connections › What agents may read'); await ring('/^card_number$/','[role=dialog] label',{ms:3500}).catch(()=>{}); await press('/^aboutorders$/','[role=dialog] input',{after:300}); await write('One row for each order, amounts in euros'); 
+await beat('s-save','Connections › What agents may read'); await press('/^Save$/','[role=dialog] button',{rest:1,after:1500}); await until("/Which agent may use it/.test(document.querySelector('[role=dialog]')?.innerText||'')||/problem|error|couldn/i.test(document.querySelector('[role=dialog]')?.innerText||'')",80000); await show(300);
+console.log(await js("document.querySelector('[role=dialog]').innerText.slice(0,1500)"));

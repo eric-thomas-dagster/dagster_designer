@@ -1,0 +1,3 @@
+await js("document.querySelector('[role=dialog] input').setAttribute('aria-label','dbfile')");
+await beat('s-file','Connections › DuckDB'); await press('/^dbfile$/','[role=dialog] input',{after:300}); await write('data/shop.duckdb'); await press('/^Save$/','[role=dialog] button',{rest:1,after:1500}); await until("!document.querySelector('[role=dialog]')||/agent/i.test(document.querySelector('[role=dialog]').innerText)",50000); await sleep(1500); await tidy(); await show(300);
+console.log(await js("(document.querySelector('[role=dialog]')||document.querySelector('main')).innerText.slice(0,1500)"));
