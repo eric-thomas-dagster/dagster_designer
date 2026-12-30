@@ -1,5 +1,6 @@
 import { describe, it, expect } from 'vitest';
-import { anyProviderConfigured, availableModels, localModelOption } from './aiModels';
+import { anyProviderConfigured, availableModels, GEMINI_MODELS, LITELLM_GEMINI, localModelOption, retiredGemini } from './aiModels';
+import { ANSWER_PROVIDERS } from './ragQuery';
 
 const OPTIONS = [
   { value: 'claude-sonnet-4-5', label: 'Claude' },
@@ -74,4 +75,22 @@ describe('Codex and Vibe', () => {
     expect(values({ signed_in: false })).toEqual(['gpt-4o']);
   });
   it('stays out of pickers that take no program', () => expect(values({}, OPTIONS)).toEqual(['gpt-4o']));
+});
+
+describe('Gemini names', () => {
+  it('names what to use in place of a retired one, written the same way', () => {
+    for (const old of ['gemini-1.5-pro', 'gemini-2.0-flash', 'gemini-2.5-pro', 'gemini-2.5-flash', 'gemini-4-argon']) expect(retiredGemini(old)).toBe('gemini-3.8-flash');
+    expect(retiredGemini('gemini/gemini-2.5-flash')).toBe('gemini/gemini-3.8-flash');
+    expect(retiredGemini(' google/gemini-2.0-flash-001 ')).toBe('google/gemini-3.8-flash');
+  });
+  it('says nothing about the others', () => {
+    for (const m of [...GEMINI_MODELS, LITELLM_GEMINI, 'gemini-2.5-flash-lite', 'gemini-2.5-flash-image', 'gemini-omni-1.2-flash', 'vertex_ai/gemini-2.5-flash', 'gpt-5.5', '', undefined]) expect(retiredGemini(m)).toBeNull();
+  });
+  it('never starts an answer with a retired one', () => expect(ANSWER_PROVIDERS.gemini.model).toBe(LITELLM_GEMINI));
+  it('offers no retired name anywhere in the app', () => {
+    const files = import.meta.glob(['../**/*.{ts,tsx,json}', '!../**/*.test.*'], { query: '?raw', import: 'default', eager: true }) as Record<string, string>;
+    expect(Object.keys(files).length).toBeGreaterThan(100);
+    const found = Object.entries(files).flatMap(([f, text]) => (text.match(/(?:gemini\/)?gemini-\d[\w.-]*\w/g) ?? []).filter(retiredGemini).map((m) => `${f}: ${m}`));
+    expect(found).toEqual([]);
+  });
 });

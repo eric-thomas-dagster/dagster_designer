@@ -10,9 +10,12 @@ import yaml
 
 # A saved key, and the model to start with when no step in the project names one yet.
 FIRST_MODELS = {
-    "ANTHROPIC_API_KEY": "claude-opus-5-6", "OPENAI_API_KEY": "gpt-5.4-mini", "GEMINI_API_KEY": "gemini/gemini-2.5-flash",
+    "ANTHROPIC_API_KEY": "claude-opus-5-6", "OPENAI_API_KEY": "gpt-5.4-mini", "GEMINI_API_KEY": "gemini/gemini-3.8-flash",
     "MISTRAL_API_KEY": "mistral/mistral-large-latest",
 }
+# Gemini names Google has shut down or sends on to another model; the same list as RETIRED_GEMINI in frontend/src/lib/aiModels.ts.
+_RETIRED_GEMINI = re.compile(
+    r"(gemini/|google/|models/)?gemini-(1\.\d.*|2\.0-.*|pro|pro-vision|2\.5-(pro|flash)|2\.5-flash-preview-09-2025|3-pro-preview|3\.1-flash-lite-preview|4-argon)")
 # The choices when a plan has to ask.
 AI_CHOICES = ["Claude (Anthropic)", "GPT-5.4 mini (OpenAI)", "Mistral", "Gemini (Google)", "Something else"]
 _APPROVAL = re.compile(
@@ -57,11 +60,18 @@ def saved_keys(project_dir: Path | None) -> set[str]:
     return {m.group(1) for m in found if m and m.group(2).strip().strip("'\"")}
 
 
+def current_model(model: str) -> str:
+    """The same model, or the one to use now when Google has retired it. For new steps only: the ones there keep theirs."""
+    retired = _RETIRED_GEMINI.fullmatch(model.strip())
+    return (retired.group(1) or "") + FIRST_MODELS["GEMINI_API_KEY"].removeprefix("gemini/") if retired else model
+
+
 def project_ai(project_dir: Path | None) -> tuple[str, str] | None:
     """(model, key name) this project's steps use most, else the one AI whose key is saved. None: it has to be asked."""
     used = [pair for doc in _definitions(project_dir) for pair in _pairs(doc["attributes"])]
     if used:
-        return max(dict.fromkeys(used), key=used.count)
+        model, key = max(dict.fromkeys(used), key=used.count)
+        return current_model(model), key
     keys = [k for k in FIRST_MODELS if k in saved_keys(project_dir)]
     return (FIRST_MODELS[keys[0]], keys[0]) if len(keys) == 1 else None
 

@@ -2,6 +2,8 @@ import { useEffect, useMemo, useState } from 'react';
 import { FileText, Plus, X, Sparkles } from 'lucide-react';
 import { assetsApi } from '@/services/api';
 import { useProjectStore } from '@/hooks/useProject';
+import { LITELLM_GEMINI } from '@/lib/aiModels';
+import { RetiredModelHint } from './RetiredModelHint';
 
 interface DocumentExtractorSidebarProps {
   attributes: Record<string, any>;
@@ -217,8 +219,9 @@ export function DocumentExtractorSidebar({
             <option value="gpt-5.4-mini" />
             <option value="claude-sonnet-5-6" />
             <option value="claude-haiku-5-5" />
-            <option value="gemini-2.5-flash" />
+            <option value={LITELLM_GEMINI} />
           </datalist>
+          <RetiredModelHint model={model} />
         </div>
         <div>
           <label className="text-[10px] uppercase tracking-wider text-gray-500 mb-1 block">API key env var</label>
