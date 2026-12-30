@@ -36,6 +36,7 @@ function Asked({ projectId, asked }: { projectId: string; asked: Approval }) {
   return (
     <li className="rounded-lg border border-amber-200 bg-white p-4">
       <p className="text-sm font-medium text-gray-900">{readable(asked.agent)}: {readable(asked.step)}</p>
+      {asked.again && <p className="mt-1 text-sm text-amber-800">You already approved this, but the agent couldn't carry on. See what went wrong under Runs, then approve it again to retry.</p>}
       {asked.summary && asked.summary.trim() !== asked.preview?.trim() && <p className="mt-1 whitespace-pre-wrap break-words text-sm text-gray-700">{asked.summary}</p>}
       {asked.preview && <div className="mt-2 max-h-56 overflow-y-auto whitespace-pre-wrap break-words rounded-md border border-gray-200 bg-gray-50 px-3 py-2 text-sm text-gray-800">{asked.preview}</div>}
       <div className="mt-3 flex flex-wrap items-center gap-2">
