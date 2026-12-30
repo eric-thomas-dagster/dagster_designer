@@ -22,7 +22,7 @@ def between(keys: list[str], first: str, last: str) -> list[str]:
     """The keys from first to last. Dates may lie outside what there is; other names have to be there."""
     if first in keys and last in keys:
         return keys[keys.index(first):keys.index(last) + 1]
-    return [k for k in keys if first <= k <= last] if all(k[:4].isdigit() for k in keys) else []
+    return [k for k in keys if first <= k and (k <= last or k.startswith(last))] if all(k[:4].isdigit() for k in keys) else []
 
 
 async def run(project: Any, asset_keys: list[str], first: str, last: str) -> dict[str, Any]:
