@@ -243,6 +243,9 @@ class FileService:
         if not target_dir.is_dir():
             raise ValueError(f"Not a directory: {dir_path}")
 
+        if target_dir.resolve() == project_path.resolve():
+            raise ValueError("That is the whole project. Delete it from the list of projects instead.")
+
         # Use shutil.rmtree to recursively delete directory and contents
         shutil.rmtree(target_dir)
 
@@ -280,7 +283,7 @@ class FileService:
         if not old_target.exists():
             raise FileNotFoundError(f"File or directory not found: {old_path}")
 
-        if new_target.exists():
+        if new_target.exists() and not (new_target.samefile(old_target) and new_path.lower() == old_path.lower()):
             raise ValueError(f"Target path already exists: {new_path}")
 
         # Create parent directories if they don't exist

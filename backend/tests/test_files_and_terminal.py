@@ -61,3 +61,15 @@ def test_a_link_that_leads_nowhere_does_not_hide_the_other_files(client, folder)
     assert [(c["name"], c.get("size"), c.get("children")) for c in children] == [("gone.csv", 0, None), ("orders.csv", 1, None), ("round", None, [])]
 
 
+def test_only_the_capitals_of_a_name_can_change(client, folder):
+    (folder / "Report.csv").write_text("a")
+    (folder / "other.csv").write_text("b")
+    rename = lambda new: client.post("/api/v1/files/rename/p/Report.csv", json={"new_path": new})  # noqa: E731
+    assert rename("other.csv").status_code == 400
+    assert rename("report.csv").status_code == 200
+    assert sorted(f.name for f in folder.iterdir()) == ["other.csv", "report.csv"]
+
+
+def test_the_whole_project_is_not_deleted_as_a_folder(client, folder):
+    assert client.delete("/api/v1/files/rmdir/p/").status_code == 400
+    assert folder.exists()
