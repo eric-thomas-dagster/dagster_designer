@@ -1,7 +1,7 @@
 """Lets an AI app build in Designer over the Model Context Protocol (see services/mcp_tools.py for what it can do).
 
 - POST /mcp                          the MCP endpoint, for programs on this computer only
-- GET  /mcp/connection               what the "Use from Claude or Codex" screen shows
+- GET  /mcp/connection               what the "Use from other AI apps" screen shows
 - POST /mcp/connect-claude-desktop   adds Designer to Claude Desktop's settings, when the user presses the button
 - PUT  /mcp/apps/{app}               adds Designer to Claude Code, Codex or Mistral Vibe, or takes it out
 """
@@ -124,7 +124,7 @@ class AppChange(BaseModel):
 @router.put("/apps/{app}")
 async def change_app(app: str, body: AppChange, request: Request):
     require_local(request)
-    if "add" not in ai_apps.APPS.get(app, {}):
+    if app not in ai_apps.APPS:
         raise HTTPException(status_code=404, detail="Designer doesn't know that app.")
     try:
         await asyncio.to_thread(ai_apps.change, app, _address(request), body.connect)
