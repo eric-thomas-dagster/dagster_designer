@@ -32,9 +32,9 @@ def _project(project_id: str) -> Any:
     return project
 
 
-async def _found(project: Any) -> list[dict[str, Any]]:
+async def _found(project: Any, as_loaded: bool = False) -> list[dict[str, Any]]:
     try:
-        return await automations.found(project)
+        return await automations.found(project, as_loaded)
     except automations.Unavailable as e:
         raise HTTPException(status_code=503, detail=str(e)) from None
 
@@ -64,8 +64,12 @@ async def timeline(project_id: str, days: int = Query(1, ge=1, le=7)) -> dict[st
 @router.post("/{project_id}/turn")
 async def turn(project_id: str, body: Turn) -> dict[str, bool]:
     project = _project(project_id)
-    one = next((r for r in await _found(project) if (r["kind"], r["name"]) == (body.kind, body.name)
-                and body.code_location in (None, r["_where"]["repositoryLocationName"])), None)
+    one = None
+    for as_loaded in (True, False):  # Dagster mostly knows it already, also while it is still loading a change to it
+        one = next((r for r in await _found(project, as_loaded) if (r["kind"], r["name"]) == (body.kind, body.name)
+                    and body.code_location in (None, r["_where"]["repositoryLocationName"])), None)
+        if one:
+            break
     if one is None:
         raise HTTPException(status_code=404, detail=f"There is no {body.kind} called '{body.name}' any more.")
     try:

@@ -387,14 +387,10 @@ class AssetIntrospectionService:
             # session), so keep the TAIL, not the head.
             lines = str(e).strip().splitlines()
             error_tail = "\n".join(lines if tail_lines is None else lines[-tail_lines:])
-            return False, error_tail
-        finally:
-            # Don't leave a validation run's result cached as if it were
-            # a normal introspection -- the next real
-            # get_assets_for_project_async call should re-run fresh too,
-            # since this method's purpose is pre-flight checking, not
-            # populating the UI's own asset list.
             self.clear_cache(project.id)
+            return False, error_tail
+        # What this read is kept: it only counts while the project's files are the ones it was read from, and the page
+        # that asks next would otherwise load the whole project once more.
 
     def _is_running(self, project_id: str) -> bool:
         """Check if asset introspection is currently running for a project."""
