@@ -133,7 +133,7 @@ def _tools_prompt(tools: list[dict[str, Any]], force: bool) -> str:
     return f"\n\nYou can call these tools. {how} Tool inputs must follow the input schema.\n{listing}"
 
 
-async def messages_response(body: dict[str, Any], *, timeout: float = TIMEOUT_SECONDS) -> dict[str, Any]:
+async def messages_response(body: dict[str, Any], *, model: str | None = None, timeout: float = TIMEOUT_SECONDS) -> dict[str, Any]:
     """Answer an Anthropic Messages request (`system`, `messages`, optional `tools`) and return the Messages response shape:
     {"content": [text | tool_use blocks], "stop_reason": ...}."""
     system = body.get("system") or ""
@@ -142,14 +142,14 @@ async def messages_response(body: dict[str, Any], *, timeout: float = TIMEOUT_SE
     tools = body.get("tools") or []
     messages = body.get("messages") or []
     if not tools:
-        return {"content": [{"type": "text", "text": await complete(system, messages, timeout=timeout)}], "stop_reason": "end_turn"}
+        return {"content": [{"type": "text", "text": await complete(system, messages, model=model, timeout=timeout)}], "stop_reason": "end_turn"}
 
     force = bool(body.get("tool_choice")) and (body["tool_choice"] if isinstance(body["tool_choice"], str) else body["tool_choice"].get("type")) in ("required", "any", "tool")
     names = [t["name"] for t in tools]
-    data = await _run(transcript(messages), system=system + _tools_prompt(tools, force), schema=_tool_schema(names, force), model=None, timeout=timeout)
+    data = await _run(transcript(messages), system=system + _tools_prompt(tools, force), schema=_tool_schema(names, force), model=model, timeout=timeout)
     out = data.get("structured_output")
     if not isinstance(out, dict):
-        raise GenieError(f"{ai_program.name()} didn't return a usable answer. Try again.")
+        raise GenieError(f"{ai_program.name(model if model in ai_program.OTHERS else None)} didn't return a usable answer. Try again.")
     blocks: list[dict[str, Any]] = []
     reply = (out.get("reply") or "").strip()
     if reply:
@@ -158,4 +158,4 @@ async def messages_response(body: dict[str, Any], *, timeout: float = TIMEOUT_SE
         if isinstance(c, dict) and c.get("tool") in names:
             blocks.append({"type": "tool_use", "id": f"cc_{uuid.uuid4().hex[:12]}", "name": c["tool"], "input": c.get("input") or {}})
     has_call = any(b["type"] == "tool_use" for b in blocks)
-    return {"content": blocks, "stop_reason": "tool_use" if has_call else "end_turn"}
+    return {"content": blocks, "stop_reason": "tool_use" if has_call else "end_turn", "usage": data.get("usage") or {}}
