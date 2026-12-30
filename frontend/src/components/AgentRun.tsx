@@ -12,6 +12,17 @@ const useAsking = create<{ asking: Asking | null }>(() => ({ asking: null }));
 /** What an agent makes, as Dagster names it. */
 export const madeBy = (a: Record<string, any>): string[] => (a.outputs?.assets ?? stepsOf(a).map((s) => s.id)).map((id: string) => `${a.asset_name_prefix}_${id}`);
 
+const BY_TIME = ['hourly', 'daily', 'weekly', 'monthly', 'cron'];
+/**
+ * The day (or hour, week, month) to run an agent for that keeps each of them apart: the newest. undefined when it doesn't,
+ * null when only a person can say which one, such as a customer.
+ */
+export async function newestPart(attributes: Record<string, any>, partsOf: (key: string) => Promise<{ keys: { key: string }[] }>): Promise<string | undefined | null> {
+  if (!attributes.partition_type || attributes.partition_type === 'none') return undefined;
+  if (!BY_TIME.includes(attributes.partition_type)) return null;
+  return (await partsOf(madeBy(attributes)[0])).keys.slice(-1)[0]?.key ?? null;
+}
+
 /**
  * Asks what an agent should work on, when one of these is made by an agent that waits for something. The answer goes on the run
  * as tags; undefined when nothing has to be asked, null when the person changed their mind.
