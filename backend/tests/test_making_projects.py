@@ -23,6 +23,7 @@ def service(tmp_path, monkeypatch):
         return ps.subprocess.CompletedProcess(cmd, 0, "", "")
     monkeypatch.setattr(ps.subprocess, "run", create_dagster)
     monkeypatch.setattr("app.services.git_service.git_service.init_repo", lambda *a, **k: None)
+    monkeypatch.setattr("app.services.telemetry_service.log_designer_action", lambda *a, **k: None)
     return svc
 
 
@@ -93,3 +94,10 @@ def test_a_pasted_folder_is_found(service, elsewhere, monkeypatch, typed):
     monkeypatch.setenv("HOME", str(elsewhere.parent))
     monkeypatch.setenv("USERPROFILE", str(elsewhere.parent))
     assert service.import_project(typed.format(path=elsewhere)).name == "shop"
+
+
+def test_a_default_in_an_example_env_file_is_taken_without_its_remark(service, elsewhere):
+    from dotenv import dotenv_values
+    (elsewhere / ".env.example").write_text("# BRANCH=main -- optional, defaults to 'main'\n# HOST=my--host\n# KEY=your_key\nREGION=eu\n", encoding="utf-8")
+    service._ensure_env_file_from_example(elsewhere)
+    assert dict(dotenv_values(elsewhere / ".env")) == {"BRANCH": "main", "HOST": "my--host", "REGION": "eu"}

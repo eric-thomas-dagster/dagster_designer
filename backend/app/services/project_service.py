@@ -1932,7 +1932,7 @@ class ProjectService:
                 stripped = line.strip()
                 match = re.match(r"^#\s*([A-Za-z_][A-Za-z0-9_]*)\s*=\s*(.+)$", stripped)
                 if match:
-                    key, value = match.group(1), match.group(2).strip()
+                    key, value = match.group(1), re.split(r"\s+(?:--|–|—)\s", match.group(2))[0].strip()  # not the remark after it
                     if value and not any(m in value.lower() for m in placeholder_markers):
                         out_lines.append(f"{key}={value}")
                         activated.append(key)
