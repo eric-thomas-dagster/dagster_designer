@@ -118,6 +118,9 @@ html.tauri body {
 .dark .bg-white { @apply bg-[#0a0f24]; }
 .dark .bg-gray-50 { @apply bg-[#0a0f24]; }
 .dark .bg-gray-100 { @apply bg-[#10152e]; }
+.dark .bg-gray-200 { @apply bg-[#1c2242]; }
+.dark .bg-gray-300 { @apply bg-[#3a4270]; }
+.dark .bg-white\/90 { background-color: rgb(10 15 36 / 0.9); }
 .dark .text-gray-900 { @apply text-[#f5f5ff]; }
 .dark .text-gray-800 { @apply text-[#e4e4f5]; }
 .dark .text-gray-700 { @apply text-[#c7c7e3]; }
@@ -127,6 +130,10 @@ html.tauri body {
 .dark .border-gray-100 { @apply border-[#141a33]; }
 .dark .border-gray-200 { @apply border-[#1c2242]; }
 .dark .border-gray-300 { @apply border-[#262d52]; }
+.dark .border-gray-400 { @apply border-[#3a4270]; }
+.dark .divide-gray-50 > :not([hidden]) ~ :not([hidden]),
+.dark .divide-gray-100 > :not([hidden]) ~ :not([hidden]) { border-color: #141a33; }
+.dark .divide-gray-200 > :not([hidden]) ~ :not([hidden]) { border-color: #1c2242; }
 .dark .hover\:bg-gray-50:hover { @apply bg-[#141a38]; }
 .dark .hover\:bg-gray-100:hover { @apply bg-[#141a38]; }
 /* hover:text-gray-* (used ~110 times across the app for icon buttons, tab
@@ -400,7 +407,19 @@ html.tauri body {
 .dark .to-teal-50 { --tw-gradient-stops: hsl(173 35% 11%); }
 .dark .to-yellow-50 { --tw-gradient-stops: hsl(48 35% 11%); }
 
+/* Without a background of their own, fields get the browser's grey, which sits brown on the navy. :where() keeps this
+   weaker than any class, so a field that sets a background still wins. */
+@layer base {
+  :where(.dark) :where(input:not([type='checkbox'], [type='radio'], [type='range'], [type='color']), textarea, select) { background-color: #0a0f24; }
+}
+
 /* React Flow overrides */
+.dark .react-flow__minimap { background-color: #10152e; }
+.dark .react-flow__minimap-mask { fill: rgb(4 7 20 / 0.6); }
+.dark .react-flow__minimap-node[fill='#e2e2e2'] { fill: #4b5380; }
+.dark .react-flow__controls-button { background-color: #10152e; border-bottom-color: #262d52; fill: #c7c7e3; }
+.dark .react-flow__controls-button:hover { background-color: #1c2242; }
+
 .react-flow__node {
   @apply cursor-pointer;
 }
