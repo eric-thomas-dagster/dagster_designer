@@ -14,6 +14,7 @@ describe('programState', () => {
   });
   it('names the command of each one that signs in from a terminal', () => {
     expect(programState({ ...codex, id: 'opencode', signed_in: null }).text).toContain('opencode auth login');
+    expect(programState({ ...codex, id: 'pi', signed_in: null }).text).toContain('run pi in a terminal and type /login first');
   });
   it('tells free models only from not signed in', () => {
     const free = { ...codex, id: 'opencode' as const, name: 'OpenCode', on: true, signed_in: false, only_free: true };
