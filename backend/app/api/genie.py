@@ -77,7 +77,8 @@ def _providers_status(refresh: bool = False) -> AiProvidersStatus:
     return AiProvidersStatus(
         openai_available=openai,
         anthropic_available=anthropic,
-        any_available=openai or anthropic or local or (cc["installed"] and cc["enabled"] and cc["signed_in"] is not False),
+        any_available=openai or anthropic or local or (cc["installed"] and cc["enabled"] and cc["signed_in"] is not False)
+        or (not cc["enabled"] and ai_program.preferred()),
         claude_code_installed=cc["installed"],
         claude_code_version=cc["version"],
         claude_code_enabled=cc["enabled"],
@@ -352,7 +353,7 @@ async def genie_plan(req: GeniePlanRequest) -> GeniePlanResponse:
             print(f"[genie] couldn't read source columns: {e}")
 
     try:
-        if claude_code_planner.is_claude_code_model(req.model):
+        if claude_code_planner.is_program_model(req.model):
             project = project_service.get_project(req.project_id) if req.project_id else None
             project_dir = None
             if project:
@@ -456,10 +457,10 @@ async def delete_project_note(project_id: str, note_id: str) -> ProjectNotesResp
 
 @router.post("/plan-stream")
 async def genie_plan_stream(req: GeniePlanRequest):
-    """Claude Code planning with live progress. Newline-delimited JSON: {"type":"status","text"} lines while it works,
-    then {"type":"plan","plan":{...}} (or {"type":"error","detail"}). Only for the Claude Code model."""
-    if not claude_code_planner.is_claude_code_model(req.model):
-        raise HTTPException(status_code=400, detail="Streaming progress is only available for the Claude Code model.")
+    """Planning by an AI program on this computer, with live progress. Newline-delimited JSON: {"type":"status","text"} lines while it works,
+    then {"type":"plan","plan":{...}} (or {"type":"error","detail"}). Only for Claude Code, Codex and Mistral Vibe."""
+    if not claude_code_planner.is_program_model(req.model):
+        raise HTTPException(status_code=400, detail="Streaming progress is only available for Claude Code, Codex and Mistral Vibe.")
     existing = list(req.existing_assets or [])
     project_dir = None
     if req.project_id:

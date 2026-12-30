@@ -14,9 +14,9 @@ import { AiFixPanel } from './AiFixPanel';
 import { DetectedLocalModel } from './DetectedLocalModel';
 import { openSettings, onAiProvidersChanged } from './SettingsDialog';
 import { applyGeniePicks, resolveComponentIdFromCurrentProject } from '@/lib/applyGeniePicks';
-import { ClaudeSignInButton } from './ClaudeSignInButton';
-import { availableModels as filterModels, claudeCodeNeedsSignIn } from '@/lib/aiModels';
-import { UseClaudeCodeButton } from './UseClaudeCodeButton';
+import { AiProgramButtons } from './AiProgramButtons';
+import { availableModels as filterModels } from '@/lib/aiModels';
+import { isProgramModel, programName, programsOf, setupText, signedOutProgram } from '@/lib/aiPrograms';
 
 interface AIPick {
   component_type: string;
@@ -154,18 +154,12 @@ export function DagsterAIBar() {
   // Which LLM providers have API keys? Filter the model dropdown and show
   // setup guidance rather than letting the user pick a model that'll 400.
   const [providers, setProviders] = useState<AiProvidersStatus | null>(null);
-  // Whether Claude Code CLI is available (used by Dagster AI in Code Editor).
-  const [cliAvailable, setCliAvailable] = useState(false);
   useEffect(() => {
     let cancelled = false;
     const load = () => {
       aiApi.providers()
         .then((d) => { if (!cancelled) setProviders(d); })
         .catch(() => { if (!cancelled) setProviders({ openai_available: false, anthropic_available: false, any_available: false, anthropic_workspace_id_configured: false, claude_code_installed: false, claude_code_version: null, claude_code_enabled: false }); });
-      fetch(`${API_BASE}/ai/dagster-expert/status`)
-        .then((r) => r.json())
-        .then((d) => { if (!cancelled) setCliAvailable(!!d?.cli_available); })
-        .catch(() => {});
     };
     load();
     // Refetch right after a key is saved/cleared in Settings so this banner
@@ -175,15 +169,17 @@ export function DagsterAIBar() {
   }, []);
 
   const availableModels = useMemo(() => filterModels(MODEL_OPTIONS, providers), [providers]);
+  const hasProgram = !!providers && programsOf(providers).some((p) => p.found);
   const [recheckingSignIn, setRecheckingSignIn] = useState(false);
   const recheckSignIn = async () => {
     setRecheckingSignIn(true);
     try {
       const next = await aiApi.providers(true);
       setProviders(next);
-      if (claudeCodeNeedsSignIn(next)) notify.warning('Claude Code still isn\'t signed in.');
+      const out = signedOutProgram(next);
+      if (out) notify.warning(`${out.name} still isn’t signed in.`);
     } catch {
-      notify.error('Could not check Claude Code right now.');
+      notify.error('Could not check the sign-in right now.');
     } finally {
       setRecheckingSignIn(false);
     }
@@ -273,8 +269,8 @@ export function DagsterAIBar() {
         history: thisTurnHistory,
       };
 
-      const streaming = useModel === 'claude-code';
-      if (streaming) setProgress('Starting Claude Code…');
+      const streaming = isProgramModel(useModel);
+      if (streaming) setProgress(`Starting ${programName(useModel)}…`);
       const res = await fetch(`${API_BASE}/ai/${streaming ? 'plan-stream' : 'plan'}`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
@@ -297,9 +293,9 @@ export function DagsterAIBar() {
           setPlan(null);
         } else {
           // The notes say why (off-topic, no clear data task, nothing to change). Offering to hand the same request
-          // to Claude Code only makes sense when Claude Code wasn't the one that just answered.
+          // to Claude Code only makes sense when a planner that knows the project wasn't the one that just answered.
           notify.info(data.notes.map((n) => n.replace(/^(Note|Assumption):\s*/, '')).join('\n'), { durationMs: 12000 });
-          if (useModel !== 'claude-code') void offerClaude(taskText, data.notes.join('\n'));
+          if (!isProgramModel(useModel)) void offerClaude(taskText, data.notes.join('\n'));
           setPlan(null);
         }
       }
@@ -529,19 +525,19 @@ export function DagsterAIBar() {
       )}
 
       <div className="bg-white border border-gray-200 rounded-2xl shadow-lg pointer-events-auto">
-        {providers && !providers.any_available && claudeCodeNeedsSignIn(providers) ? (
-          // Claude Code is the only planner and it is signed out: say so before the person types a request, instead of
+        {providers && !providers.any_available && signedOutProgram(providers) ? (
+          // The chosen program is the only planner and it is signed out: say so before the person types a request, instead of
           // failing a minute later with the CLI's "Not logged in · Please run /login".
           <div className="flex items-start gap-3 px-4 py-3">
             <Sparkles className="w-5 h-5 text-gray-400 flex-shrink-0 mt-0.5" />
             <div className="flex-1 min-w-0 text-sm">
-              <div className="font-semibold text-gray-900 mb-1">Sign in to Claude Code to use the AI planner</div>
+              <div className="font-semibold text-gray-900 mb-1">{setupText(providers).title} to use the AI planner</div>
               <div className="text-xs text-gray-600 space-y-2">
                 <div>
-                  Claude Code is on this computer but not signed in. Sign in with your Claude account in your browser, or add an API key instead.
+                  {setupText(providers).text} Or add an API key instead.
                 </div>
                 <div className="flex flex-wrap gap-2">
-                  <ClaudeSignInButton onSignedIn={setProviders} />
+                  <AiProgramButtons ai={providers} onChange={setProviders} />
                   <button
                     onClick={recheckSignIn}
                     disabled={recheckingSignIn}
@@ -567,28 +563,16 @@ export function DagsterAIBar() {
             <Sparkles className="w-5 h-5 text-gray-400 flex-shrink-0 mt-0.5" />
             <div className="flex-1 min-w-0 text-sm">
               <div className="font-semibold text-gray-900 mb-1">
-                {providers.claude_code_installed ? 'Turn on the AI planner' : 'Dagster AI canvas planner needs an API key'}
+                {hasProgram ? 'Turn on the AI planner' : 'Set up the AI planner'}
               </div>
               <div className="text-xs text-gray-600 space-y-2">
-                {providers.claude_code_installed ? (
-                  <div>
-                    Claude Code is installed on this computer, so the planner can use it. No API key needed. Or add an
-                    {' '}OpenAI or Anthropic key instead.
-                  </div>
-                ) : cliAvailable ? (
-                  <div>
-                    The canvas planner generates structured pipeline plans and needs a direct OpenAI or Anthropic key.
-                    {' '}For free-form Dagster Q&amp;A, try <strong>Dagster AI</strong> in the Code Editor — it works via your Claude Code login.
-                  </div>
-                ) : (
-                  <div>Add an OpenAI or Anthropic key to unlock the AI canvas planner — takes effect immediately, no restart needed.</div>
-                )}
+                <div>{setupText(providers).text}</div>
                 <DetectedLocalModel />
                 <div className="flex flex-wrap items-center gap-2">
-                  {providers.claude_code_installed && <UseClaudeCodeButton onEnabled={setProviders} />}
+                  <AiProgramButtons ai={providers} onChange={setProviders} />
                   <button
                     onClick={openSettings}
-                    className={providers.claude_code_installed
+                    className={hasProgram
                       ? 'inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium border border-gray-300 rounded-md hover:bg-gray-50'
                       : 'inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium bg-primary text-primary-foreground rounded-md hover:bg-accent'}
                   >
@@ -657,7 +641,7 @@ ANTHROPIC_API_KEY=sk-ant-...`}
                   className="flex items-center gap-1 px-2 py-1 text-xs text-gray-500 hover:text-gray-900 rounded"
                   title="Choose model"
                 >
-                  {model}
+                  {availableModels.find((m) => m.value === model)?.label.split(' (')[0] ?? model}
                   <ChevronDown className="w-3 h-3" />
                 </button>
                 {showModelMenu && (

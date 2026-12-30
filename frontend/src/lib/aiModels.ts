@@ -1,4 +1,5 @@
 /** Which models the pickers offer, given which providers are configured. */
+import type { AiProgram } from '@/services/api';
 
 export interface ModelOption {
   value: string;
@@ -16,6 +17,8 @@ export interface ProviderFlags {
   claude_code_enabled?: boolean;
   /** false = installed but not signed in; null/undefined = unknown (still offered). */
   claude_code_signed_in?: boolean | null;
+  /** Codex and Mistral Vibe, which can take Claude Code's place. */
+  other_programs?: AiProgram[];
 }
 
 /** Hosted models that speak the same language as a local server, so its settings reach them too. */
@@ -44,6 +47,9 @@ export function availableModels(options: ModelOption[], providers: ProviderFlags
   });
   // Switched on means "use my Claude plan", so it goes before a key.
   hosted.sort((a, b) => Number(b.value === 'claude-code') - Number(a.value === 'claude-code'));
+  // The same goes for Codex and Vibe, in the pickers that offer Claude Code.
+  const program = options.some((m) => m.value === 'claude-code') && providers.other_programs?.find((p) => p.on && p.found && p.signed_in !== false);
+  if (program) hosted.unshift({ value: program.id, label: `${program.name} (no API key)` });
   const local = localModelOption(providers);
   return local ? [...hosted, local] : hosted;
 }
@@ -51,11 +57,6 @@ export function availableModels(options: ModelOption[], providers: ProviderFlags
 /** Claude Code is installed, switched on, and not known to be signed out. */
 export function claudeCodeReady(p: ProviderFlags): boolean {
   return !!p.claude_code_installed && !!p.claude_code_enabled && p.claude_code_signed_in !== false;
-}
-
-/** Installed and switched on, but `claude auth status` says it isn't signed in. */
-export function claudeCodeNeedsSignIn(p: ProviderFlags | null | undefined): boolean {
-  return !!p && !!p.claude_code_installed && !!p.claude_code_enabled && p.claude_code_signed_in === false;
 }
 
 /** True when anything at all can answer: a hosted key or a local server. */

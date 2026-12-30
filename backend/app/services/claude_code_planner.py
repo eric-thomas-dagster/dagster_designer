@@ -226,6 +226,22 @@ def is_claude_code_model(model: str | None) -> bool:
     return bool(model) and model.split(":", 1)[0] == MODEL_ID
 
 
+def _other_program(model: str | None) -> str | None:
+    """Codex or Vibe, when that is the model to plan with."""
+    from . import ai_program  # lazy: it imports this module
+
+    return model if model in ai_program.OTHERS else None
+
+
+def is_program_model(model: str | None) -> bool:
+    """Claude Code, Codex or Vibe: planned here, with progress as it goes."""
+    return is_claude_code_model(model) or bool(_other_program(model))
+
+
+def _parts_of_usage(usage: Any) -> dict[str, int]:
+    return {k: v for k, v in (usage or {}).items() if isinstance(v, int)}
+
+
 def _describe_assets(existing: list[dict[str, Any]]) -> str:
     lines = []
     for a in existing[:80]:
@@ -583,10 +599,14 @@ async def plan_stream(
     """Like plan(), but an async generator of events: {"type": "status", "text"} while Claude Code works, then one
     {"type": "plan", "plan": GeniePlan}. If Claude Code stops without returning a plan it is retried once. Failures are
     raised as GenieError with the reason."""
-    claude = find_claude_cli()
-    if not claude:
+    other = _other_program(model)
+    claude = None if other else find_claude_cli()
+    if not claude and not other:
         raise GenieError("Claude Code isn't installed. Install it from https://claude.com/claude-code, or choose another model.")
-    yield {"type": "status", "text": "Starting Claude Code…"}
+    from . import ai_program
+
+    called = ai_program.name(other or "claude")
+    yield {"type": "status", "text": f"Starting {called}…"}
     manifest = await genie_service.fetch_manifest()
     components = [c for c in manifest.get("components", []) if c.get("id")]
     by_id = {c["id"]: c for c in components}
@@ -596,6 +616,13 @@ async def plan_stream(
     candidates = candidate_lines(task, components, existing=existing_assets)
     yield {"type": "status", "text": "Looking at your data…"}
     extra = scope_note + timezone_note(timezone) + await project_context.gather_context(task, project_dir, project_id, existing_assets) + await _prompt_facts(task, components, existing_assets, project_dir, project_id) + _skill_extra()
+    if other:
+        from . import program_planner
+
+        prompt = build_prompt(task, existing_assets or [], history, overview, candidates, extra)
+        async for ev in program_planner.events(other, prompt, components, project_dir, timeout=TIMEOUT_SECONDS):
+            yield {"type": "plan", "plan": to_plan(ev, task, by_id, called)} if ev["type"] == "result" else ev
+        return
     deadline = asyncio.get_event_loop().time() + TIMEOUT_SECONDS
 
     out: dict[str, Any] = {}
@@ -627,6 +654,11 @@ async def plan(
     scope: str | None = None,
     timezone: str | None = None,
 ) -> GeniePlan:
+    if _other_program(model):
+        async for ev in plan_stream(task, existing_assets, project_dir, history=history, model=model, project_id=project_id, scope=scope, timezone=timezone):
+            if ev["type"] == "plan":
+                return ev["plan"]
+        raise GenieError("The planner stopped without a plan. Try again.")
     claude = find_claude_cli()
     if not claude:
         raise GenieError("Claude Code isn't installed. Install it from https://claude.com/claude-code, or choose another model.")

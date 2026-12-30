@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest';
-import { anyProviderConfigured, availableModels, claudeCodeNeedsSignIn, localModelOption } from './aiModels';
+import { anyProviderConfigured, availableModels, localModelOption } from './aiModels';
 
 const OPTIONS = [
   { value: 'claude-sonnet-4-5', label: 'Claude' },
@@ -59,10 +59,19 @@ describe('Claude Code sign-in', () => {
     expect(availableModels(cc, { ...on, claude_code_signed_in: true })).toEqual(cc);
     expect(availableModels(cc, on)).toEqual(cc);
   });
-  it('is not offered when signed out, and says it needs a sign-in', () => {
+  it('is not offered when signed out', () => {
     expect(availableModels(cc, { ...on, claude_code_signed_in: false })).toEqual([]);
-    expect(claudeCodeNeedsSignIn({ ...on, claude_code_signed_in: false })).toBe(true);
-    expect(claudeCodeNeedsSignIn({ ...on, claude_code_signed_in: null })).toBe(false);
-    expect(claudeCodeNeedsSignIn({ ...none, claude_code_signed_in: false })).toBe(false);
   });
+});
+
+describe('Codex and Vibe', () => {
+  const codex = { id: 'codex' as const, name: 'Codex', found: true, get: '', on: true, signed_in: true };
+  const values = (p: typeof codex | Record<string, unknown>, options = [...OPTIONS, { value: 'claude-code', label: 'Claude Code' }]) =>
+    availableModels(options, { ...none, openai_available: true, other_programs: [{ ...codex, ...p }] }).map((m) => m.value);
+  it('goes before a key when chosen and signed in', () => {
+    expect(values({})).toEqual(['codex', 'gpt-4o']);
+    expect(values({ on: false })).toEqual(['gpt-4o']);
+    expect(values({ signed_in: false })).toEqual(['gpt-4o']);
+  });
+  it('stays out of pickers that take no program', () => expect(values({}, OPTIONS)).toEqual(['gpt-4o']));
 });

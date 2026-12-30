@@ -1,12 +1,41 @@
-import type { AiProgram } from '@/services/api';
+import type { AiProgram, AiProvidersStatus } from '@/services/api';
+
+/** An AI program on this computer that Designer can use without an API key. At most one is on. */
+export interface Program { id: 'claude' | AiProgram['id']; name: string; found: boolean; on: boolean; signedIn: boolean | null }
+
+type Flags = Partial<Pick<AiProvidersStatus, 'claude_code_installed' | 'claude_code_enabled' | 'claude_code_signed_in' | 'other_programs'>>;
 
 /** Whose plan each one uses. */
-export const PLAN_OF: Record<AiProgram['id'], string> = { codex: 'your ChatGPT plan', vibe: 'your Mistral plan' };
+export const PLAN_OF: Record<Program['id'], string> = { claude: 'your Claude plan', codex: 'your ChatGPT plan', vibe: 'your Mistral plan' };
+
+export function programsOf(ai: Flags): Program[] {
+  return [
+    { id: 'claude', name: 'Claude Code', found: !!ai.claude_code_installed, on: !!ai.claude_code_enabled, signedIn: ai.claude_code_signed_in ?? null },
+    ...(ai.other_programs ?? []).map((p): Program => ({ id: p.id, name: p.name, found: p.found, on: p.on, signedIn: p.signed_in })),
+  ];
+}
+
+/** The chosen one, when only its sign-in is missing. */
+export const signedOutProgram = (ai: Flags | null | undefined) => (ai ? programsOf(ai).find((p) => p.found && p.on && p.signedIn === false) : undefined);
+
+/** The model a picker sends for a program, and back. */
+export const isProgramModel = (model: string) => ['claude-code', 'codex', 'vibe'].includes(model);
+export const programName = (model: string) => ({ codex: 'Codex', vibe: 'Mistral Vibe' })[model] ?? 'Claude Code';
+
+/** What to say where AI is off: what is here already, and what it takes. */
+export function setupText(ai: Flags): { title: string; text: string } {
+  const out = signedOutProgram(ai);
+  if (out) return { title: `Sign in to ${out.name}`, text: `${out.name} is on, but not signed in on this computer yet.` };
+  const here = programsOf(ai).filter((p) => p.found).map((p) => p.name);
+  if (!here.length) return { title: 'Set up AI', text: 'Set up an AI first: Claude Code, Codex or Mistral Vibe, an OpenAI or Anthropic key, or a model on this computer.' };
+  if (here.length === 1) return { title: 'Turn on AI', text: `${here[0]} is on this computer, so AI can use it. No key needed.` };
+  return { title: 'Turn on AI', text: `${here.slice(0, -1).join(', ')} and ${here[here.length - 1]} are on this computer, so AI can use one of them. No key needed.` };
+}
 
 /** Where a program stands, in one line. */
 export function programState(p: AiProgram): { ready: boolean; text: string } {
   if (!p.found) return { ready: false, text: 'Not on this computer.' };
-  if (p.signed_in === false) return { ready: false, text: p.id === 'vibe' ? 'Not signed in yet. Run vibe --setup in a terminal, then come back.' : 'Found, not signed in yet.' };
+  if (p.signed_in === false) return { ready: false, text: 'Found, not signed in yet.' };
   // Vibe can keep its sign-in where only a real question shows it.
   if (p.signed_in == null) return { ready: p.on, text: p.on ? 'On.' : `Found. If you haven’t signed in yet, run ${p.id === 'vibe' ? 'vibe --setup' : 'codex login'} in a terminal first.` };
   return { ready: true, text: p.on ? 'Signed in and on.' : 'Signed in. Switch it on to use it.' };
