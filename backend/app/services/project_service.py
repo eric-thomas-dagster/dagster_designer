@@ -16,6 +16,7 @@ from pathlib import Path
 from datetime import datetime
 from typing import Dict, Tuple
 
+from .saved_paths import for_file
 from ..core.config import settings
 from ..core.uv_binary import find_uv_binary, env_with_bundled_uv_on_path, venv_bin_path, project_subprocess_env
 from ..core import offline_bundle
@@ -3084,7 +3085,10 @@ class ProjectService:
                     print(f"[YAML Generation] Error checking/removing directory {existing_dir}: {e}", flush=True)
 
         # Process all components (base dbt + non-dbt)
-        all_components_to_process = base_dbt_components + non_dbt_components
+        all_components_to_process = [
+            c.model_copy(update={"attributes": for_file(c.attributes, project_dir)})
+            for c in base_dbt_components + non_dbt_components
+        ]
 
         for component in all_components_to_process:
             component_type = component.component_type

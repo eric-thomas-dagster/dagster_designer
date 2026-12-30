@@ -38,7 +38,7 @@ export function OutcomeFields({ value, onChange }: { value: Record<string, strin
   };
   const add = () => { let n = rows.length + 1; while (`outcome_${n}` in value) n++; put([...rows, [`outcome_${n}`, '']]); };
   return (
-    <fieldset className="space-y-2">
+    <fieldset className="min-w-0 space-y-2">
       <legend className="text-xs font-medium text-gray-700">What can it decide?</legend>
       {rows.map(([name, when], i) => (
         <div key={i} className="space-y-1 rounded border border-gray-200 bg-gray-50 p-2">
@@ -103,7 +103,7 @@ export function RuleFields({ attributes, step, set, grouping = false }: { attrib
   const put = (next: Rule[], any = now.any) => { setDraft({ rules: next, any }); set({ condition: conditionOf(next, any) }); };
   const change = (i: number, c: Partial<Rule>) => put(rules.map((r, j) => (j === i ? { ...r, ...c } : r)));
   return (
-    <fieldset className="space-y-2">
+    <fieldset className="min-w-0 space-y-2">
       <legend className="text-xs font-medium text-gray-700">Keep rows where</legend>
       {known}
       {rules.map((r, i) => (

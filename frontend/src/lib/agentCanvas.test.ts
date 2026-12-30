@@ -28,6 +28,15 @@ describe('an agent on its canvas', () => {
     expect(reads(settings, 'a')).toEqual([id]);
   });
 
+  it('goes on from every answer when each specialist handles a share of a list, whichever was picked', () => {
+    const after = (perItem: boolean) => {
+      const team = { steps: [{ id: 'replies', op: 'route', source: INPUT, model: 'm', per_item: perItem, specialists: [{ name: 'orders' }, { name: 'billing' }] }], outputs: { assets: ['replies'] } };
+      const { settings, id } = insertStep(team, 'llm_call', 'replies', undefined, 'orders');
+      return branchFor(stepsOf(settings).find((s) => s.id === id)!, stepsOf(settings))?.branch;
+    };
+    expect([after(true), after(false)]).toEqual([undefined, 'orders']);
+  });
+
   it('joins steps: one that combines reads one more, any other reads that instead', () => {
     const branch = insertStep(two, 'synthesize', 'answer').settings;
     const both = joinSteps(branch, 'category', 'summary') as Settings;

@@ -2672,7 +2672,8 @@ async def update_component_instance_attributes(instance_id: str, request: Update
         existing_attrs = {}
     merged = {k: v for k, v in existing_attrs.items() if k not in request.remove}
     dropped: list[str] = []
-    for k, v in request.attributes.items():
+    from ..services.saved_paths import for_file
+    for k, v in for_file(request.attributes, project_dir).items():
         if allowed_keys is None or k in allowed_keys:
             v, type_ok = coerce_to_schema(schema_props.get(k), v)
             if not type_ok:

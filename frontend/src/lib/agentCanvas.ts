@@ -1,7 +1,7 @@
 /** What can be done to an agent on its canvas: adding, joining and parting steps. The settings are the ones the form edits. */
 import { isProgram, toolsOf, withTools } from './programStep';
 import { asLooker, fromLooker } from './claudeStep';
-import { addFlowStep, explicit, INPUT, linesOf, modelOf, pointed, reading, readsFrom, refsOf, settleBranches, STEP_KINDS, stepsOf, usesAgentModel, type FlowLine, type Step } from './agentFlow';
+import { addFlowStep, branchesOf, explicit, INPUT, linesOf, modelOf, pointed, reading, readsFrom, refsOf, settleBranches, STEP_KINDS, stepsOf, usesAgentModel, type FlowLine, type Step } from './agentFlow';
 import { lookupsIn, RUNS, toolSettings, withLookup } from './agentLookups';
 import { connectionsIn } from './connectionChoices';
 import { connectionsUsed, usedThrough } from './mapUses';
@@ -57,7 +57,9 @@ export function partSteps(a: Settings, from: string, to: string): Settings | nul
 }
 
 /** A new step that reads `from`, on one of its ways on when it has several. With `before`, it goes in between: that step reads the new one instead. */
-export function insertStep(a: Settings, op: string, from: string, before?: string, branch?: string): { settings: Settings; id: string } {
+export function insertStep(a: Settings, op: string, from: string, before?: string, way?: string): { settings: Settings; id: string } {
+  // A specialist that handles its share of a list is no way on: what comes after gets every answer.
+  const branch = way !== undefined && branchesOf(stepsOf(a).find((s) => s.id === from)).includes(way) ? way : undefined;
   const next = addFlowStep(a, op);
   const steps = stepsOf(next);
   const id = steps[steps.length - 1].id;
