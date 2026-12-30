@@ -85,3 +85,8 @@ def test_validate_waits_for_an_in_flight_check_instead_of_returning_pending(tmp_
     assert r["details"]["validation_error"] == LONG
     ais._last_run_result.pop("w1", None)
     ais._introspection_locks.pop("w1", None)
+
+
+def test_the_step_dagster_names_is_found_and_no_other():
+    said = ["ComponentTreeException: Error while building definitions for contacts_by_city[0]:", "├── contacts_clean (loaded)", "│   └── defs.yaml (PandasPipelineComponent) (loaded)"]
+    assert projects_api._extract_failing_components(said) == ["contacts_by_city"]

@@ -3281,6 +3281,7 @@ _VALIDATION_HEADLINE = "Project validation failed. Component definitions have er
 _FAILING_COMPONENT_PATTERNS = [
     re.compile(r"defs[/\\]([^/\\]+)[/\\]defs\.ya?ml"),
     re.compile(r"defs[/\\]([^/\\]+):"),
+    re.compile(r"Error while (?:building definitions for|loading component) ([\w\-]+)"),
     re.compile(r"component_id[:\s]+['\"]?([\w\-]+)['\"]?"),
 ]
 
