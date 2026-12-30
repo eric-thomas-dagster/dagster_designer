@@ -1666,6 +1666,7 @@ def _friendly_provider_error(provider: str, status_code: int, response_text: str
     billing_page = (
         "console.anthropic.com -> Plans & Billing" if provider == "Anthropic"
         else "aistudio.google.com/billing" if "aistudio.google.com" in message
+        else "openrouter.ai/credits" if "openrouter.ai" in message
         else "its billing page" if provider != "OpenAI"
         else "platform.openai.com -> Billing"
     )
@@ -1679,7 +1680,7 @@ def _friendly_provider_error(provider: str, status_code: int, response_text: str
         whose = f"{provider} account" if provider in ("Anthropic", "OpenAI") else "The account behind this API key"
         return f"{whose} is out of credits. Add credits or upgrade your plan at {billing_page}, then try again."
 
-    is_auth = "authentication" in err_type.lower() or err_code == "invalid_api_key" or any(s in message.lower() for s in ("api key not valid", "valid api key", "incorrect api key"))
+    is_auth = status_code == 401 or "authentication" in err_type.lower() or err_code == "invalid_api_key" or any(s in message.lower() for s in ("api key not valid", "valid api key", "incorrect api key"))
     if is_auth:
         return f"{provider} rejected this API key as invalid. Check the key in Settings → Designer’s AI."
 
