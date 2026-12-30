@@ -4552,7 +4552,7 @@ export interface ComponentSetting {
   text_items: boolean;
 }
 /** What an agent stopped for, until a person answers. */
-export interface Approval { component: string; agent: string; step: string; key: string; asked_at: string | null; summary: string; preview: string; fingerprint: string; resumes: boolean }
+export interface Approval { component: string; agent: string; step: string; key: string; asked_at: string | null; summary: string; preview: string; fingerprint: string; resumes: boolean; /** It was approved before, but the agent couldn't carry on. */ again?: boolean }
 /** A try of an agent: what each step has come to so far. */
 export interface AgentTry {
   id: string;

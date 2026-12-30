@@ -23,6 +23,7 @@ import { FlowPicture } from './FlowPicture';
 import { AgentTryPanel } from './AgentTry';
 import { useAgentTry } from '@/lib/agentTry';
 import { firstModel, ModelFields } from './KnowledgeFields';
+import { RetiredModelHint } from './RetiredModelHint';
 import { LocalFileNotice, PathBrowseButton } from './PathField';
 
 type Settings = Record<string, any>;
@@ -255,12 +256,13 @@ export function FlowModel({ attributes, onChange }: { attributes: Settings; onCh
   return (
     <section aria-label="AI model">
       <h4 className={`${HEADING} mb-1.5`}>Who does the thinking</h4>
-      {models.length > 1 ? (
+      {models.length > 1 ? (<>
         <p className="text-xs text-gray-600">
           Its steps use different models: {models.join(', ')}.{' '}
           <button type="button" onClick={() => onChange(withModel(attributes, modelOf(attributes)))} className="text-primary hover:underline">Use {models[0]} for all</button>
         </p>
-      ) : <ModelFields value={modelOf(attributes)} onChange={(m) => onChange(withModel(attributes, m))} />}
+        {models.map((m) => <RetiredModelHint key={m} model={m} />)}
+      </>) : <ModelFields value={modelOf(attributes)} onChange={(m) => onChange(withModel(attributes, m))} />}
     </section>
   );
 }

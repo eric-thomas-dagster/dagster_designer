@@ -3,6 +3,7 @@ import { useProjectStore } from '@/hooks/useProject';
 import { ANSWER_PROVIDERS } from '@/lib/ragQuery';
 import { AI_MODELS, choicesIn, defaultChoice, typesOf, type Choice } from '@/lib/knowledgeStores';
 import { ConnectionField } from './ConnectionField';
+import { RetiredModelHint } from './RetiredModelHint';
 import { SavedKeyField } from './SavedKeyField';
 
 const INPUT = 'w-full mt-1 px-2.5 py-1.5 text-sm font-normal border border-gray-300 rounded-md bg-white focus:outline-none focus:ring-2 focus:ring-blue-500';
@@ -87,6 +88,7 @@ export function ModelFields({ value, onChange }: { value: ModelChoice; onChange:
         )}
         <label className="block text-xs font-medium text-gray-700">Model
           <input value={value.model} onChange={(e) => onChange({ ...value, model: e.target.value })} className={`${INPUT} font-mono`} />
+          <RetiredModelHint model={value.model} />
         </label>
         {!value.connection && (
           <div role="group" aria-label="API key" className="text-xs font-medium text-gray-700">API key

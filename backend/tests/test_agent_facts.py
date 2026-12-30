@@ -8,6 +8,7 @@ from app.services.genie_service import GenieClarifyingQuestion, GeniePick, _per_
 
 
 def project(tmp_path, env="", defs=""):
+    tmp_path.mkdir(exist_ok=True)
     (tmp_path / ".env").write_text(env, encoding="utf-8")
     if defs:
         d = tmp_path / "src/shop/defs/note"
@@ -41,6 +42,29 @@ def test_the_one_saved_key_else_it_has_to_ask(tmp_path):
     assert agent_facts.project_ai(project(tmp_path, "# notes\nANTHROPIC_API_KEY='k'\nOPENAI_API_KEY=\n")) == ("claude-opus-5-6", "ANTHROPIC_API_KEY")
     assert agent_facts.project_ai(project(tmp_path, "ANTHROPIC_API_KEY=k\nOPENAI_API_KEY=k\n")) is None
     assert agent_facts.project_ai(None) is None
+
+
+def test_a_new_step_never_gets_a_retired_gemini(tmp_path):
+    assert agent_facts.project_ai(project(tmp_path / "a", "GEMINI_API_KEY=k\n")) == ("gemini/gemini-3.8-flash", "GEMINI_API_KEY")
+    old = NOTE.replace("mistral/mistral-large-latest", "gemini/gemini-2.5-flash").replace("MISTRAL", "GEMINI")
+    folder = project(tmp_path / "b", defs=old)
+    assert agent_facts.project_ai(folder) == ("gemini/gemini-3.8-flash", "GEMINI_API_KEY")
+    assert (folder / "src/shop/defs/note/defs.yaml").read_text(encoding="utf-8") == old
+
+
+@pytest.mark.parametrize("model, now", [
+    ("gemini-1.5-pro", "gemini-3.8-flash"), ("google/gemini-2.0-flash", "google/gemini-3.8-flash"), ("gemini-2.5-flash-lite", "gemini-2.5-flash-lite"),
+    ("vertex_ai/gemini-2.5-flash", "vertex_ai/gemini-2.5-flash"), ("gemini/gemini-4-neon", "gemini/gemini-4-neon"), ("gpt-5.5", "gpt-5.5")])
+def test_the_current_name_of_a_model(model, now):
+    assert agent_facts.current_model(model) == now
+
+
+def test_the_app_names_no_retired_gemini():
+    import re
+    from pathlib import Path
+    app = Path(agent_facts.__file__).parents[1]
+    named = {m for f in app.rglob("*.py") for m in re.findall(r"(?:gemini/)?gemini-\d[\w.-]*\w", f.read_text(encoding="utf-8"))}
+    assert "gemini/gemini-3.8-flash" in named and not [m for m in named if agent_facts.current_model(m) != m]
 
 
 def test_the_note_never_holds_a_key(tmp_path):
