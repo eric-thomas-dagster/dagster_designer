@@ -28,8 +28,10 @@ def test_geminis_models_are_listed_by_the_names_a_question_needs(monkeypatch):
     assert said["models"] == ["gemini-3.8-flash", "gemini-4-neon"] and asked == [f"{GOOGLE}/models"]
 
 
-def test_google_without_a_key_asks_for_one(monkeypatch):
-    _answers(monkeypatch, 400, {"error": {"code": 400, "message": "Please pass a valid API key", "status": "INVALID_ARGUMENT"}})
+@pytest.mark.parametrize("status, message", [(400, "Please pass a valid API key"), (404, "Requested entity was not found.")])
+def test_google_without_a_good_key_asks_for_one(monkeypatch, status, message):
+    monkeypatch.delenv("LOCAL_LLM_API_KEY", raising=False)
+    _answers(monkeypatch, status, {"error": {"code": status, "message": message}})
     assert "needs an API key" in TestClient(app).get("/api/v1/ai/local/models", params={"base_url": GOOGLE}).json()["error"]
 
 
