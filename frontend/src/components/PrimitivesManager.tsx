@@ -8,7 +8,7 @@ import * as Tabs from '@radix-ui/react-tabs';
 import * as Dialog from '@radix-ui/react-dialog';
 import Editor from '@monaco-editor/react';
 import { scheduleName } from '@/lib/runName';
-import { jobPiece, pieceOf, pipelineName, pipelineOf, sayAutomation, startersOf, startsOf, whatItDoes } from '@/lib/pipelines';
+import { jobPiece, pieceOf, startOf, pipelineName, pipelineOf, sayAutomation, startersOf, startsOf, whatItDoes } from '@/lib/pipelines';
 import { AutomationHistory } from './AutomationHistory';
 import { PipelinePicture } from './PipelinePicture';
 import { RefreshButton } from './RefreshButton';
@@ -457,6 +457,12 @@ export function PrimitivesManager({
       const starts = oneList && category === 'job' ? startsOf(currentProject!, primitive.name, known(primitive)) : [];
       const ran = automation ? [automation] : starts.flatMap((s) => automations?.find((a) => a.kind === s.kind && a.name === s.name && (!isCloud || a.code_location === primitiveCodeLocation(primitive))) ?? []);
       const cron = automation?.cron ?? primitive.cron_schedule ?? primitive.cron;
+      const piece = isCloud ? undefined : pieceOf(currentProject!, category, primitive.name);
+      const written = piece ? startOf(piece) : null;
+      const zone = automation?.timezone ?? (written?.kind === 'time' ? written.timezone : primitive.timezone);
+      // The job a schedule makes for its own steps is that schedule, to the person who made it.
+      const itsSchedule = category === 'job' && !primitive.component_type && piece?.attributes?.schedule_name
+        ? getRawMergedPrimitives('schedule').find((s) => s.name === piece.attributes!.schedule_name && s.component_type) : undefined;
       return (
           <div
             key={`${primitiveCodeLocation(primitive) ?? ''}::${(primitive as any).asset ?? primitive.asset_key ?? ''}::${primitive.name}`}
@@ -466,7 +472,7 @@ export function PrimitivesManager({
               <div className="flex-1">
                 <div className="flex items-center gap-2">
                   <h3 className="text-sm font-semibold text-gray-900" title={primitive.name}>{simple ? nameOf(category, primitive.name) : primitive.name}</h3>
-                  {!primitive.isManaged && (
+                  {!primitive.isManaged && !itsSchedule && (
                     <span className="inline-flex items-center px-2 py-0.5 rounded text-xs font-medium bg-gray-100 text-gray-600">
                       Discovered
                     </span>
@@ -488,7 +494,7 @@ export function PrimitivesManager({
                   )}
                   {category === 'schedule' && cron && (
                     <span className="text-xs text-gray-500" title={cron}>
-                      {describeWhen(whenOf(cron))}{(automation?.timezone ?? primitive.timezone) && `, ${automation?.timezone ?? primitive.timezone}`}
+                      {describeWhen(whenOf(cron))}{zone && `, ${zone}`}
                     </span>
                   )}
                   {said && <span className="text-xs text-gray-500">{[said.title, said.detail].filter(Boolean).join(', ')}</span>}
@@ -585,16 +591,17 @@ export function PrimitivesManager({
                     <Eye className="w-4 h-4" />
                   </button>
                 )}
-                {!isCloud && primitive.component_type && onEditComponent && (
+                {!isCloud && !automations && automationsLoading && (category === 'schedule' || category === 'sensor') && <span role="status" className="text-xs text-gray-500">Checking if it’s on…</span>}
+                {!isCloud && (primitive.component_type || itsSchedule) && onEditComponent && (
                   <button
-                    onClick={() => { const job = onChangePipeline ? pipelineOf(currentProject!, category, primitive.name) : null; if (job) onChangePipeline!(job); else handleEditPrimitiveComponent(primitive, category); }}
+                    onClick={() => { const job = onChangePipeline ? pipelineOf(currentProject!, category, primitive.name) : null; if (job) onChangePipeline!(job); else if (itsSchedule) handleEditPrimitiveComponent(itsSchedule, 'schedule'); else handleEditPrimitiveComponent(primitive, category); }}
                     className="p-1.5 text-gray-500 hover:bg-gray-100 hover:text-gray-900 rounded"
                     title="Edit"
                   >
                     <Pencil className="w-4 h-4" />
                   </button>
                 )}
-                {!isCloud && !primitive.component_type && (
+                {!isCloud && !primitive.component_type && !itsSchedule && (
                   <button
                     onClick={() =>
                       primitive.file && primitive.file !== 'N/A'
@@ -620,7 +627,7 @@ export function PrimitivesManager({
                     <Play className="w-4 h-4" />
                   </button>
                 )}
-                {!isCloud && primitive.isManaged && (
+                {!isCloud && (primitive.isManaged || itsSchedule) && (
                   <button
                     onClick={() => handleDelete(category, primitive.name)}
                     className="p-1.5 text-gray-500 hover:bg-red-50 hover:text-red-600 rounded"
