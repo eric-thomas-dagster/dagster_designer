@@ -1,7 +1,7 @@
 """What the steps of an agent need beyond their settings: a library component's own settings, and the approvals they wait for."""
 import json
 import re
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from typing import Any
 
@@ -62,6 +62,24 @@ def _stalled(folder: Path, step: dict[str, Any], kept: Path, asked: dict[str, An
         return bool(at)
 
 
+def _too_old(step: dict[str, Any], decided: dict[str, Any]) -> bool:
+    """The step only takes answers of its last so many hours, and this one is older."""
+    try:
+        given = datetime.fromisoformat(str(decided.get("approved_at")).replace("Z", "+00:00"))
+        return datetime.now(timezone.utc) - (given if given.tzinfo else given.replace(tzinfo=timezone.utc)) > timedelta(hours=float(step["max_age_hours"]))
+    except (KeyError, ValueError, TypeError):
+        return False
+
+
+def _answered(folder: Path, step: dict[str, Any], kept: Path, asked: dict[str, Any], key: str) -> tuple[bool, bool]:
+    """Whether what is asked has an answer the agent still has to pick up, and whether it's asked again because an earlier yes led nowhere."""
+    decided = _read(kept / f"{key}.json")
+    if not decided or decided.get("fingerprint") != asked["fingerprint"]:
+        return False, False
+    again = _stalled(folder, step, kept, asked, decided)
+    return not (decided.get("consumed_at") or again or _too_old(step, decided)), again
+
+
 def waiting(project: Any, folder: Path) -> list[dict[str, Any]]:
     """What the project's agents wait for a person to approve, newest first."""
     out = []
@@ -71,9 +89,8 @@ def waiting(project: Any, folder: Path) -> list[dict[str, Any]]:
             asked = _read(path)
             if not asked or not asked.get("fingerprint"):
                 continue
-            decided = _read(kept / path.name)
-            again = bool(decided) and decided.get("fingerprint") == asked["fingerprint"] and _stalled(folder, step, kept, asked, decided)
-            if decided and decided.get("fingerprint") == asked["fingerprint"] and not decided.get("consumed_at") and not again:
+            answered, again = _answered(folder, step, kept, asked, path.stem)
+            if answered:
                 continue  # answered; the agent hasn't picked it up yet
             out.append({"component": component.id, "agent": str((component.attributes or {}).get("asset_name_prefix") or component.label or component.id),
                         "step": step["id"], "key": path.stem, "asked_at": asked.get("requested_at"),
@@ -93,6 +110,8 @@ def decide(project: Any, folder: Path, component: str, step_id: str, key: str, f
         raise LookupError("That request isn't there any more.")
     if asked.get("fingerprint") != fingerprint:
         raise LookupError("It changed since you opened it. Read it again before you decide.")
+    if _answered(folder, step, kept, asked, key)[0]:
+        raise LookupError("This was already answered. The agent picks that answer up the next time it looks.")
     ready = (asked.get("approve_by_writing") or {}).get("json") or {}
     (kept / f"{key}.json").write_text(json.dumps({
         **ready, "approved": approved, "approver": "Dagster Designer", "reason": reason, "fingerprint": fingerprint,

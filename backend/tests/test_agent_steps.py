@@ -49,6 +49,27 @@ def test_an_approval_that_led_nowhere_is_asked_again(tmp_path):
     assert agent_steps.waiting(_project(), tmp_path) == []
 
 
+def test_a_second_answer_does_not_replace_the_first(tmp_path):
+    _ask(tmp_path)
+    agent_steps.decide(_project(), tmp_path, "a1", "ok", "ok", "f1", False, "Too long")
+    with pytest.raises(LookupError, match="already"):  # the same page, still open somewhere else
+        agent_steps.decide(_project(), tmp_path, "a1", "ok", "ok", "f1", True)
+    assert json.loads((tmp_path / "data/ok/ok.json").read_text(encoding="utf-8"))["approved"] is False
+
+
+def test_an_answer_that_is_too_old_to_count_is_asked_again(tmp_path):
+    project = _project()
+    project.components[0].attributes["steps"][0]["max_age_hours"] = 24
+    _ask(tmp_path)
+    agent_steps.decide(project, tmp_path, "a1", "ok", "ok", "f1", True)
+    assert agent_steps.waiting(project, tmp_path) == []
+    given = tmp_path / "data/ok/ok.json"
+    given.write_text(json.dumps({**json.loads(given.read_text(encoding="utf-8")), "approved_at": "2026-01-01T00:00:00Z"}), encoding="utf-8")
+    assert len(agent_steps.waiting(project, tmp_path)) == 1  # the library doesn't take it any more either
+    agent_steps.decide(project, tmp_path, "a1", "ok", "ok", "f1", True)
+    assert agent_steps.waiting(project, tmp_path) == []
+
+
 @pytest.mark.parametrize("change", [{"fingerprint": "old"}, {"key": "../ok"}, {"step_id": "other"}, {"key": "gone"}])
 def test_an_answer_to_something_else_is_refused(tmp_path, change):
     _ask(tmp_path)
