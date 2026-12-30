@@ -13,7 +13,7 @@ from app.api import knowledge_base
 from app.services import receipt_health_service as health
 
 DDL = """
-CREATE TABLE context_receipts (receipt_id TEXT PRIMARY KEY, created_at TEXT NOT NULL, context_name TEXT NOT NULL);
+CREATE TABLE context_receipts (receipt_id TEXT PRIMARY KEY, created_at TEXT NOT NULL, context_name TEXT NOT NULL, dagster_asset_key TEXT);
 CREATE TABLE context_receipt_items (receipt_id TEXT NOT NULL, item_id TEXT NOT NULL, source_asset_key TEXT, source_code_version TEXT,
     rank INTEGER, PRIMARY KEY (receipt_id, item_id, rank));
 CREATE TABLE context_receipt_excluded (receipt_id TEXT NOT NULL, item_id TEXT NOT NULL, reason TEXT NOT NULL, source_asset_key TEXT,
@@ -34,7 +34,7 @@ class Db:
         self.n += 1
         rid = f"r{self.n}"
         ts = (datetime.now(timezone.utc) - timedelta(days=age_days)).isoformat()
-        self.conn.execute("INSERT INTO context_receipts VALUES (?,?,?)", (rid, ts, asset))
+        self.conn.execute("INSERT INTO context_receipts VALUES (?,?,?,NULL)", (rid, ts, asset))
         for rank, item in enumerate(items):
             self.conn.execute("INSERT INTO context_receipt_items VALUES (?,?,?,?,?)", (rid, item, asset, code_version, rank))
         for i, (value, ref) in enumerate(outcomes):
@@ -151,7 +151,7 @@ def _store(**attrs):
 
 def test_endpoint_reports_missing_store_and_unknown_project(monkeypatch, tmp_path):
     client = _client(monkeypatch, tmp_path, [])
-    assert client.get("/api/projects/p1/knowledge-base/health").json()["status"] == "no_store"
+    assert client.get("/api/projects/p1/knowledge-base/health").json()["status"] == "empty"  # nothing looked up yet
     assert client.get("/api/projects/nope/knowledge-base/health").status_code == 404
 
 

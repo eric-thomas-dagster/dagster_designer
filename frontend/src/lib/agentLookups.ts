@@ -30,7 +30,17 @@ const GRAPHS = ['networkx', 'postgres', 'neo4j', 'falkordb', 'memgraph', 'arcade
 /** Only the settings that are filled in. */
 const filled = (settings: Attributes) => Object.fromEntries(Object.entries(settings).filter(([, v]) => v !== undefined && v !== null && v !== ''));
 
-function knowledge(a: Attributes): Lookup | null {
+/** Where a store that is a folder on this computer is, from the project's own folder: an agent such as Claude Code works in another
+ *  one, and would look for it there. Undefined for a store that is somewhere else. */
+const LOCAL: Record<string, (name: string) => string> = { chromadb: () => 'chroma_db', faiss: (name) => `${name}.faiss`, lancedb: () => 'lancedb_data' };
+const inProject = (path: string) => (/^([\\/~]|[A-Za-z]:|\{\{|[a-z0-9]+:\/\/)/i.test(path) ? path : `{{ project_root }}/${path.replace(/^\.[\\/]/, '')}`);
+/** The folder of a saved Chroma connection that has no server. */
+const chromaFolder = (components: Step[], key?: string) => {
+  const c = components.find((x) => extractComponentId(x.component_type) === 'chroma_resource' && (x.attributes?.resource_key ?? 'chroma_resource') === key)?.attributes;
+  return c && !c.host ? c.local_path || 'chroma_db' : undefined;
+};
+
+function knowledge(a: Attributes, components: Step[]): Lookup | null {
   const steps: Attributes[] = Array.isArray(a.steps) ? a.steps : [];
   const write = steps.find((s) => s?.op === 'write_vector_store');
   const embed = steps.find((s) => s?.op === 'embed') ?? {};
@@ -38,12 +48,15 @@ function knowledge(a: Attributes): Lookup | null {
   const provider = write.provider || 'chromadb';
   const embedProvider = embed.provider || 'sentence_transformers';
   if (!STORES.includes(provider) || !EMBEDDINGS.includes(embedProvider)) return null;
-  const connection = a.vector_store_resource_key;
+  const folder = provider === 'chromadb' ? chromaFolder(components, a.vector_store_resource_key) : undefined;
+  const connection = folder ? undefined : a.vector_store_resource_key;
+  const collection = write.collection_name || `${a.asset_name}_kb`;
+  const at = folder ?? write.connection_string ?? LOCAL[provider]?.(collection);
   return {
     kind: 'knowledge', assetName: a.asset_name, tool: 'knowledge_search_server',
     settings: filled({
-      knowledge_base: a.asset_name, provider, collection_name: write.collection_name || `${a.asset_name}_kb`,
-      ...(connection ? { vector_store_resource_key: connection } : { connection_string: write.connection_string, api_key_env_var: write.api_key_env_var }),
+      knowledge_base: a.asset_name, provider, collection_name: collection,
+      ...(connection ? { vector_store_resource_key: connection } : { connection_string: at && LOCAL[provider] ? inProject(at) : at, api_key_env_var: write.api_key_env_var }),
       embed_provider: embedProvider, embed_model: embed.model, embed_api_key_env_var: embed.api_key_env_var, embedding_resource_key: a.embedding_resource_key,
     }),
   };
@@ -60,7 +73,7 @@ function graph(a: Attributes): Lookup | null {
     kind: 'graph', assetName: a.asset_name, tool: 'knowledge_graph_search_server',
     settings: filled({
       provider, graph_name: write.graph_name || 'knowledge_graph', database: write.database, table_prefix: write.table_prefix,
-      ...(connection ? { graph_resource_key: connection } : login),
+      ...(connection ? { graph_resource_key: connection } : provider === 'networkx' ? { ...login, path: inProject(write.path || `${write.graph_name || 'knowledge_graph'}.json`) } : login),
     }),
   };
 }
@@ -71,7 +84,7 @@ export const RUNS: Lookup = { kind: 'runs', assetName: "This project's runs", to
 export function lookupsIn(components: Step[]): Lookup[] {
   return components.flatMap((c) => {
     const id = extractComponentId(c.component_type);
-    const found = id === 'context_engineering_pipeline' ? knowledge(c.attributes ?? {}) : id === 'knowledge_graph_builder' ? graph(c.attributes ?? {}) : null;
+    const found = id === 'context_engineering_pipeline' ? knowledge(c.attributes ?? {}, components) : id === 'knowledge_graph_builder' ? graph(c.attributes ?? {}) : null;
     return found ? [found] : [];
   });
 }
@@ -84,6 +97,12 @@ const suffix = '_lookup';
 const madeFor = (lookup: Lookup) => `Lets agents look things up in ${lookup.assetName}.`;
 export const toolFor = (components: Step[], lookup: Lookup): Attributes | undefined =>
   components.find((c) => extractComponentId(c.component_type) === lookup.tool && c.attributes?.mcp_server_resource_key && (lookup.kind === 'runs' || c.attributes.description === madeFor(lookup)))?.attributes;
+
+/** Where a search tool writes down which passages it gave, for the receipts: the project's own store, or the one Designer keeps while it runs here. */
+const receiptsAt = (components: Step[]) => {
+  const store = components.find((c) => extractComponentId(c.component_type) === 'context_receipt_store')?.attributes;
+  return store?.database_path && (store.backend ?? 'sqlite') === 'sqlite' ? inProject(store.database_path) : '{{ env.DESIGNER_RECEIPTS }}';
+};
 
 export function toolSettings(components: Step[], lookup: Lookup): Attributes & { mcp_server_resource_key: string } {
   const had = toolFor(components, lookup);
@@ -99,6 +118,7 @@ export function toolSettings(components: Step[], lookup: Lookup): Attributes & {
     name, resource_key: `${name}_search`, mcp_server_resource_key: name, ...lookup.settings,
     // The tool shows up as part of the agents that use it, not as a step of its own.
     inspection_asset_name: null, description: madeFor(lookup),
+    ...(lookup.kind === 'knowledge' ? { receipts_db_path: had?.receipts_db_path || receiptsAt(components) } : {}),
   };
 }
 

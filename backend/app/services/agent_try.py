@@ -149,7 +149,8 @@ def _run(job: dict[str, Any], python: Path, folder: Path, request: dict[str, Any
         if job["state"] != "preparing":
             return
         saved = {k: v for k, v in read_env_file(folder).items() if v}
-        process = subprocess.Popen([str(python), str(SCRIPT)], cwd=str(folder), env={**project_subprocess_env(folder), **saved}, text=True, encoding="utf-8",
+        # What a try looks up says nothing about how much the knowledge is used.
+        process = subprocess.Popen([str(python), str(SCRIPT)], cwd=str(folder), env={**project_subprocess_env(folder), **saved, "DESIGNER_RECEIPTS": ""}, text=True, encoding="utf-8",
                                    errors="replace", stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
                                    creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0), start_new_session=True)  # so all of it can be ended at once
         job["process"] = process

@@ -1,8 +1,9 @@
 import { useQuery } from '@tanstack/react-query';
-import { Bot, CheckCircle2, Clock, Coins, Loader2, Play, TrendingUp } from 'lucide-react';
+import { Bot, CheckCircle2, Clock, Coins, Loader2, Play, ThumbsUp, TrendingUp } from 'lucide-react';
 import { readable } from '@/lib/agentFlow';
 import { DAYS, howLong, inThousands, isPartOf, money, totalsOf, within, type AgentHistory, type AgentRun } from '@/lib/agentHistory';
-import { agentsApi } from '@/services/api';
+import { outOf, ratedIn, type Rated } from '@/lib/agentReceipts';
+import { agentsApi, type AgentRating } from '@/services/api';
 import { KpiCard } from './KpiCard';
 
 /** The past runs of these agents. `agents`: what each one saves, by a name of its own. */
@@ -43,22 +44,22 @@ export function AgentsSummary({ agents, history, reading, days }: { agents: Reco
 }
 
 /** One agent, in the same four numbers. */
-export function AgentCards({ runs, days, part }: { runs: AgentRun[]; days: number; part: boolean }) {
+export function AgentCards({ runs, days, part, rated }: { runs: AgentRun[]; days: number; part: boolean; /** What people thought of its answers. */ rated: Rated }) {
   const t = totalsOf(runs);
   return (
     <div className="grid grid-cols-2 gap-4 xl:grid-cols-4">
       <KpiCard label={`Runs (${days} days)`} value={part ? `${t.runs}+` : t.runs} hint={went(t.runs, t.failed)} icon={t.failed ? Play : CheckCircle2} tone={t.failed ? 'warning' : 'success'} />
       <KpiCard label="Spent" value={t.cost === null ? '—' : money(t.cost)} hint={t.usualCost !== null ? `usually ${money(t.usualCost)} a run` : undefined} icon={Coins} tone="neutral" />
       <KpiCard label="Usual time" value={t.seconds === null ? '—' : howLong(t.seconds)} hint={t.seconds === null ? undefined : 'a run'} icon={Clock} tone="neutral" />
-      <KpiCard label="Tokens" value={t.tokens === null ? '—' : inThousands(t.tokens)} hint={t.tokens && t.runs ? `${inThousands(t.tokens / t.runs)} a run` : undefined} icon={TrendingUp} tone="neutral" />
+      {rated.of > 0 ? <KpiCard label="Good answers" value={outOf(rated)} hint="you rated" icon={ThumbsUp} tone={rated.good < rated.of / 2 ? 'warning' : 'success'} /> : <KpiCard label="Tokens" value={t.tokens === null ? '—' : inThousands(t.tokens)} hint={t.tokens && t.runs ? `${inThousands(t.tokens / t.runs)} a run` : undefined} icon={TrendingUp} tone="neutral" />}
     </div>
   );
 }
 
 /** The line under an agent's name in the list. */
-export function AgentLine({ history, days }: { history?: AgentHistory; days: number }) {
+export function AgentLine({ history, days, ratings }: { history?: AgentHistory; days: number; /** By run. */ ratings?: Record<string, AgentRating> }) {
   if (!history) return null;
-  const t = totalsOf(within(history, days));
+  const runs = within(history, days), t = totalsOf(runs), rated = ratedIn(runs, ratings);
   if (!t.runs) return <span>Didn’t run in the last {days} days</span>;
-  return <span>{[`${t.runs}${isPartOf(history, days) ? '+' : ''} run${t.runs === 1 ? '' : 's'} in ${days} days`, t.cost !== null && money(t.cost), t.seconds !== null && `usually ${howLong(t.seconds)}`].filter(Boolean).join(' · ')}{t.failed > 0 && <span className="text-red-700"> · {t.failed} failed</span>}</span>;
+  return <span>{[`${t.runs}${isPartOf(history, days) ? '+' : ''} run${t.runs === 1 ? '' : 's'} in ${days} days`, t.cost !== null && money(t.cost), t.seconds !== null && `usually ${howLong(t.seconds)}`, rated.of > 0 && `${outOf(rated)} good`].filter(Boolean).join(' · ')}{t.failed > 0 && <span className="text-red-700"> · {t.failed} failed</span>}</span>;
 }

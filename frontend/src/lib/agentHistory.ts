@@ -3,7 +3,7 @@ import { readable } from './agentFlow';
 
 export interface AgentStepRun { cost: number | null; seconds: number | null; tokens: number | null; model: string | null; tools: string[] }
 /** `at`: seconds. `cost_known`: false when a model without a known price was asked too, so it cost more than this. */
-export interface AgentRun { run_id: string; at: number; ok: boolean; cost: number | null; seconds: number | null; tokens: number | null; cost_known: boolean; steps: Record<string, AgentStepRun> }
+export interface AgentRun { run_id: string; at: number; ok: boolean; cost: number | null; seconds: number | null; tokens: number | null; cost_known: boolean; steps: Record<string, AgentStepRun>; /** Which wording of its instructions it went by. */ version?: string | null }
 /** Newest run first. `more`: there are older ones. */
 export interface AgentHistory { runs: AgentRun[]; more: boolean }
 

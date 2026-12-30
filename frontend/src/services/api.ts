@@ -4568,6 +4568,19 @@ export interface DeployedAgent { name: string; code_location: string; assets: st
 /** What an agent's steps did the last time it ran. `at`: seconds. `input`: what was typed in for it. */
 export interface AgentLastRun { at: number; run_id: string; steps: AgentTry['steps']; input?: string | null; /** The day it ran for. */ partition?: string | null }
 
+/** Whether a run did its job, in somebody's own opinion. */
+export interface AgentRating { good: boolean; note: string; at: string }
+/** By agent (the first asset it saves), then by run. */
+export type AgentRatings = Record<string, Record<string, AgentRating>>;
+export interface ReceiptCall { tool: string; asked?: string; /** The start of what it gave back. */ gave?: string; more?: boolean; error?: string }
+export interface ReceiptStep { id: string; asset: string; op?: string; state: 'done' | 'skipped'; text?: string; cut?: boolean; model?: string; cost: number | null; plan?: boolean; seconds?: number; tokens?: number; calls?: ReceiptCall[]; more_calls?: number; picked?: string; decided?: { yes: boolean; by?: string | null; why?: string | null } }
+/** One run of an agent. `lookups`: what it looked up in the project's knowledge; `passages` are ids, the closest first. */
+export interface AgentReceipt {
+  run_id: string; status: string; at: number | null; started_by: string; input: string | null; partition: string | null; steps: ReceiptStep[];
+  cost: number | null; cost_known: boolean; tokens: number | null; seconds: number | null; version: string | null;
+  lookups: Array<{ knowledge: string; at: string; passages: string[] }>; rating: AgentRating | null;
+}
+
 /** `rules`: sentences with a rule in them that a suggestion takes out or rewrites. No `edits`: something to set by hand. */
 export interface AgentSuggestion { step: string; title: string; why: string; helps: string[]; edits: WordEdit[]; rules: string[] }
 export interface AgentAdvice { found: Array<{ step: string; kind: string; text: string }>; runs: number; suggestions: AgentSuggestion[] | null; ready: boolean }
@@ -4614,6 +4627,12 @@ export const agentsApi = {
   history: async (projectId: string, agents: Record<string, string[]>): Promise<{ agents: Record<string, AgentHistory>; ready: boolean }> => (await api.post(`/agents/${projectId}/history`, { agents }, { timeout: 90_000 })).data,
   lastRun: async (projectId: string, agent: string, assets: string[], inputTag?: string): Promise<{ last: AgentLastRun | null; ready: boolean }> =>
     (await api.get(`/agents/${projectId}/last-run?${new URLSearchParams([['agent', agent], ...(inputTag ? [['input_tag', inputTag]] : []), ...assets.map((a) => ['asset', a])])}`)).data,
+  /** `ready` is false while Dagster is still starting. */
+  receipt: async (projectId: string, runId: string, assets: string[], inputTag?: string): Promise<{ receipt: AgentReceipt | null; ready: boolean }> =>
+    (await api.get(`/agents/${projectId}/receipt?${new URLSearchParams([['run_id', runId], ...(inputTag ? [['input_tag', inputTag]] : []), ...assets.map((a) => ['asset', a])])}`)).data,
+  ratings: async (projectId: string): Promise<AgentRatings> => (await api.get(`/agents/${projectId}/ratings`)).data.ratings,
+  /** `good` null takes it back. */
+  rate: async (projectId: string, r: { run_id: string; asset: string; good: boolean | null; note?: string; version?: string | null }): Promise<void> => { await api.post(`/agents/${projectId}/ratings`, r); },
   /** What its last runs wasted or got wrong. With `ask`, AI also words changes to its instructions. Changes nothing. */
   advice: async (projectId: string, body: { component?: string; code_location?: string; agent?: string; assets: string[]; says?: string; ask?: boolean }): Promise<AgentAdvice> => (await api.post(`/agents/${projectId}/advice`, body, { timeout: 300_000 })).data,
   /** What a run needs to change the last answer of a step. It starts nothing. */
