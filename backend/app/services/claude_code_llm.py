@@ -1,5 +1,5 @@
 """Claude Code as a plain model: one call in, text or a tool choice out. Used wherever Designer makes its own model call and the
-person switched Claude Code on in Settings. It then goes before any API key; a key answers when Claude Code can't (its plan's limit).
+person switched Claude Code on in Settings, or Codex or Vibe (see ai_program, which answers in the same shape). It then goes before any API key; a key answers when Claude Code can't (its plan's limit).
 
 Each call is `claude -p` with every tool disabled (it only thinks), so it takes a couple of seconds and needs nothing from the
 project. The tool-calling variant asks for a structured answer ({calls | reply}) and returns it in the Anthropic Messages shape,
@@ -15,25 +15,25 @@ import tempfile
 import uuid
 from typing import Any
 
-from . import claude_code_planner
+from . import ai_program, claude_code_planner
 from .genie_service import GenieError
 
 TIMEOUT_SECONDS = 180.0
 MODEL_ENV = "DESIGNER_CLAUDE_CODE_MODEL"  # optional alias for `--model` (e.g. "sonnet"); default is Claude Code's own
 
 NOT_AVAILABLE = (
-    "No AI provider is configured. Add an API key or a local model in Settings, or turn on Claude Code there "
-    "(it needs no key)."
+    "No AI provider is configured. Add an API key or a local model in Settings, or turn on Claude Code, "
+    "Codex or Mistral Vibe there (they need no key)."
 )
 
 
 def available() -> bool:
-    """Claude Code is installed and the person turned it on."""
-    return claude_code_planner.enabled() and bool(claude_code_planner.find_claude_cli())
+    """An AI program is installed and the person turned it on."""
+    return ai_program.available()
 
 
 def preferred() -> bool:
-    return claude_code_planner.preferred()
+    return ai_program.preferred()
 
 
 def _render(content: Any) -> str:
@@ -65,6 +65,9 @@ def transcript(messages: list[dict[str, Any]]) -> str:
 
 
 async def _run(prompt: str, *, system: str, schema: dict[str, Any] | None, model: str | None, timeout: float) -> dict[str, Any]:
+    program = model if model in ai_program.OTHERS else ai_program.chosen()
+    if program in ai_program.OTHERS:
+        return await ai_program.answer(program, prompt, system=system, schema=schema, timeout=timeout)
     claude = claude_code_planner.find_claude_cli()
     if not claude:
         raise GenieError("Claude Code isn't installed. Install it from https://claude.com/claude-code, or add an API key in Settings.")
@@ -146,7 +149,7 @@ async def messages_response(body: dict[str, Any], *, timeout: float = TIMEOUT_SE
     data = await _run(transcript(messages), system=system + _tools_prompt(tools, force), schema=_tool_schema(names, force), model=None, timeout=timeout)
     out = data.get("structured_output")
     if not isinstance(out, dict):
-        raise GenieError("Claude Code didn't return a usable answer. Try again.")
+        raise GenieError(f"{ai_program.name()} didn't return a usable answer. Try again.")
     blocks: list[dict[str, Any]] = []
     reply = (out.get("reply") or "").strip()
     if reply:

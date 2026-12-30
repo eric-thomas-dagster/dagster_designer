@@ -31,7 +31,7 @@ export function RunStory({ projectId, runId, onClose, failed = false, live = fal
       const needsAi = e?.response?.status === 400 && /API key/i.test(String(detail));
       setTurns(before);
       if (q) setQuestion(q);
-      setProblem({ text: needsAi ? 'This needs an AI model. Add a key in Settings, or turn on Claude Code there.' : friendlyError(detail).summary, needsAi, again: q });
+      setProblem({ text: needsAi ? 'This needs an AI model. Add a key in Settings, or turn on Claude Code, Codex or Mistral Vibe there.' : friendlyError(detail).summary, needsAi, again: q });
     } finally {
       if (here.current) setBusy(false);
     }

@@ -5,7 +5,7 @@ from __future__ import annotations
 import asyncio
 import json
 import os
-from typing import Any
+from typing import Any, Literal
 
 from dotenv import set_key, unset_key
 from fastapi import APIRouter, HTTPException, Request
@@ -21,7 +21,7 @@ from ..services.genie_service import (
     fetch_manifest,
     plan,
 )
-from ..services import claude_code_planner, dagster_ai_service, genie_plan_fixes, ingestion_assistant, llm_endpoints, project_context
+from ..services import ai_program, claude_code_planner, dagster_ai_service, genie_plan_fixes, ingestion_assistant, llm_endpoints, project_context
 from ..services.project_service import project_service
 from .assets import get_known_schemas
 
@@ -65,6 +65,8 @@ class AiProvidersStatus(BaseModel):
     local_model: str = ""
     local_api_key_configured: bool = False
     local_prefer: bool = False
+    # Codex and Mistral Vibe, which can take Claude Code's place. At most one of the three is on.
+    other_programs: list[dict[str, Any]] = []
 
 
 def _providers_status(refresh: bool = False) -> AiProvidersStatus:
@@ -86,6 +88,7 @@ def _providers_status(refresh: bool = False) -> AiProvidersStatus:
         local_model=llm_endpoints.local_default_model(),
         local_api_key_configured=bool(os.getenv("LOCAL_LLM_API_KEY", "").strip()),
         local_prefer=llm_endpoints.prefers_local(),
+        other_programs=ai_program.status(refresh),
     )
 
 
@@ -163,12 +166,39 @@ class ClaudeCodeSettingRequest(BaseModel):
 @router.post("/claude-code", response_model=AiProvidersStatus)
 async def set_claude_code(request: ClaudeCodeSettingRequest) -> AiProvidersStatus:
     """Turn "plan with my Claude Code install" on or off (saved with the API keys, applied immediately)."""
+    return await _choose_program("claude" if request.enabled else None)
+
+
+async def _choose_program(program: str | None) -> AiProvidersStatus:
     _ENV_PATH.parent.mkdir(parents=True, exist_ok=True)
     _ENV_PATH.touch(exist_ok=True)
-    value = "1" if request.enabled else "0"
-    set_key(str(_ENV_PATH), claude_code_planner.ENV_FLAG, value)
-    os.environ[claude_code_planner.ENV_FLAG] = value
+    for key, value in ai_program.settings_for(program).items():
+        set_key(str(_ENV_PATH), key, value)
+        os.environ[key] = value
     return await ai_providers_status()
+
+
+class AiProgramRequest(BaseModel):
+    program: Literal["claude", "codex", "vibe"] | None = None
+
+
+@router.post("/program", response_model=AiProvidersStatus)
+async def set_ai_program(request: AiProgramRequest) -> AiProvidersStatus:
+    """Which AI program Designer's own AI uses: Claude Code, Codex, Mistral Vibe or none. Saved, and used right away."""
+    return await _choose_program(request.program)
+
+
+@router.post("/program/{program}/sign-in", response_model=AiProvidersStatus)
+async def sign_in_to_ai_program(program: Literal["codex", "vibe"], http: Request) -> AiProvidersStatus:
+    """Open the program's own sign-in page in this computer's browser and choose it. The page asks /providers?refresh=true until it is signed in."""
+    from .mcp_server import require_local
+
+    require_local(http)
+    try:
+        await asyncio.to_thread(ai_program.start_sign_in, program)
+    except GenieError as e:
+        raise HTTPException(status_code=400, detail=str(e))
+    return await _choose_program(program)
 
 
 @router.post("/claude-code/sign-in", response_model=AiProvidersStatus)
@@ -513,6 +543,8 @@ async def genie_builders() -> list[BuilderInfo]:
 
 class DagsterAiStatusResponse(BaseModel):
     cli_available: bool
+    # Codex or Mistral Vibe, when the person chose it and it answers.
+    other_program: str | None = None
     dagster_expert_installed: bool
     community_skill_installed: bool = False
     openai_available: bool
@@ -565,7 +597,7 @@ async def dagster_expert_chat_stream(req: DagsterExpertChatRequest):
 
     async def _gen():
         try:
-            async for line in dagster_ai_service.stream_cli_chat(req.question):
+            async for line in dagster_ai_service.stream_cli_chat(req.question, req.history):
                 yield line + "\n"
         except RuntimeError as e:
             yield json.dumps({"type": "designer_error", "detail": str(e)}) + "\n"

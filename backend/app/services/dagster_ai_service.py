@@ -29,7 +29,7 @@ import httpx
 
 from .genie_service import _openai_modern_params
 from . import llm_endpoints as _endpoints
-from . import community_skill_service
+from . import ai_apps, community_skill_service
 
 CLAUDE_BIN_NAME = "claude"
 DAGSTER_SKILLS_MARKETPLACE = "dagster-io/skills"
@@ -333,11 +333,22 @@ async def dagster_expert_installed(claude_bin: str) -> bool:
     )
 
 
+def _other_program() -> str | None:
+    """Codex or Vibe, when that is what the person chose and it can answer."""
+    from . import ai_program  # lazy: it imports this module
+
+    program = ai_program.chosen()
+    return program if program in ai_program.OTHERS and ai_program.preferred() else None
+
+
 async def status() -> dict:
     claude_bin = find_claude_cli()
+    other = await asyncio.to_thread(_other_program)
     installed = await dagster_expert_installed(claude_bin) if claude_bin else False
     return {
         "cli_available": bool(claude_bin),
+        # Codex or Vibe answers instead of Claude Code, with the reference docs in its question and no skill to install.
+        "other_program": ai_apps.APPS[other]["name"] if other else None,
         "dagster_expert_installed": installed,
         "community_skill_installed": community_skill_service.installed(),
         "openai_available": bool(os.getenv("OPENAI_API_KEY")),
@@ -386,13 +397,24 @@ async def ensure_dagster_expert_installed() -> dict:
     return {"already_installed": False, "install_output": stdout.strip()}
 
 
-async def stream_cli_chat(question: str) -> AsyncIterator[str]:
+async def stream_cli_chat(question: str, history: list[dict] | None = None) -> AsyncIterator[str]:
     """Yield raw stream-json lines from a headless `claude -p
     "/dagster-expert <question>"` invocation as they arrive. Caller
     (the API endpoint) forwards each line straight to the client --
     parsing into displayable text happens on the frontend, which
     already needs to distinguish event types (assistant text vs. the
     final result vs. rate-limit info)."""
+    if other := await asyncio.to_thread(_other_program):
+        from . import claude_code_llm
+        from .genie_service import GenieError
+
+        said = [{"role": h["role"], "content": h["content"]} for h in (history or [])]
+        try:
+            text = await claude_code_llm.complete(_select_reference_context(question) or FALLBACK_SYSTEM_PROMPT, [*said, {"role": "user", "content": question}], model=other)
+        except GenieError as e:
+            raise RuntimeError(str(e)) from e
+        yield json.dumps({"type": "assistant", "message": {"content": [{"type": "text", "text": text}]}})
+        return
     claude_bin = find_claude_cli()
     if not claude_bin:
         raise RuntimeError("Claude Code CLI not found on PATH")

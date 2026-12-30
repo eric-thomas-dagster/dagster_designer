@@ -1,4 +1,10 @@
+import os
+import tempfile
+
 import pytest
+
+# Before the app is imported: a data folder of the tests' own, so they never use the keys and choices saved on this computer.
+os.environ["DATA_DIR"] = tempfile.mkdtemp(prefix="designer-tests-")
 
 
 @pytest.fixture(autouse=True)

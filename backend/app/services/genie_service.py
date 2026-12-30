@@ -2687,11 +2687,11 @@ async def generate_dbt_model_sql(
     if not task or not task.strip():
         raise GenieError("Empty description")
 
-    from . import claude_code_llm, claude_code_planner  # lazy: both import this module
+    from . import ai_program, claude_code_llm, claude_code_planner  # lazy: they import this module
 
-    use_claude_code = claude_code_planner.is_claude_code_model(model)
-    is_anthropic = model.lower().startswith("claude") and not use_claude_code
-    if use_claude_code:
+    use_program = claude_code_planner.is_claude_code_model(model) or model in ai_program.OTHERS
+    is_anthropic = model.lower().startswith("claude") and not use_program
+    if use_program:
         api_key = ""
     elif is_anthropic:
         api_key = os.getenv("ANTHROPIC_API_KEY")
@@ -2732,8 +2732,8 @@ async def generate_dbt_model_sql(
     )
 
     async with httpx.AsyncClient(timeout=120.0) as client:
-        if use_claude_code:
-            content = await claude_code_llm.complete(system_prompt, [{"role": "user", "content": task}])
+        if use_program:
+            content = await claude_code_llm.complete(system_prompt, [{"role": "user", "content": task}], model=model if model in ai_program.OTHERS else None)
         elif is_anthropic:
             anthropic_headers = {
                 "x-api-key": api_key,
