@@ -9,13 +9,5 @@ if [ -n "$PIDS" ]; then
     sleep 1
 fi
 
-# Activate virtual environment
-source venv/bin/activate
-
-# Start the backend without auto-reload
-# Auto-reload is disabled to prevent interrupting async background tasks (dependency installation)
-# For development: manually restart the server when you change backend code
-echo "Starting FastAPI backend on http://localhost:8000..."
-uvicorn app.main:app \
-    --host 0.0.0.0 \
-    --port 8000
+# Install what uv.lock says and start, the same way as from the project folder
+exec env PORT=8000 "$(dirname "$0")/../start-backend.sh"
