@@ -5,7 +5,9 @@ import { useProjectStore } from '@/hooks/useProject';
 import { lastProject } from '@/lib/lastProject';
 import { PROJECT_STARTERS, VIDEO_TEMPLATES } from '@/lib/templates';
 import { onAiProvidersChanged, openSettings } from './SettingsDialog';
+import { ClaudeSignInButton } from './ClaudeSignInButton';
 import { UseClaudeCodeButton } from './UseClaudeCodeButton';
+import { claudeSignedOut } from '@/lib/aiStatus';
 
 /**
  * What a person sees with no project open. It used to say only "No project selected / Create or open a project to get
@@ -235,8 +237,8 @@ function AskBox() {
       </div>
       {off ? (
         <div className="mt-2 flex flex-wrap items-center gap-2 border-t border-gray-100 pt-2 text-xs text-gray-600">
-          <span className="mr-auto">{ai.claude_code_installed ? 'Claude Code is on this computer, so AI can use it. No key needed.' : 'Set up an AI first: Claude Code, an OpenAI or Anthropic key, or a model on this computer.'}</span>
-          {ai.claude_code_installed && <UseClaudeCodeButton onEnabled={setAi} />}
+          <span className="mr-auto">{claudeSignedOut(ai) ? 'Claude Code is on, but not signed in on this computer yet.' : ai.claude_code_installed ? 'Claude Code is on this computer, so AI can use it. No key needed.' : 'Set up an AI first: Claude Code, an OpenAI or Anthropic key, or a model on this computer.'}</span>
+          {claudeSignedOut(ai) ? <ClaudeSignInButton onSignedIn={setAi} /> : ai.claude_code_installed && <UseClaudeCodeButton onEnabled={setAi} />}
           <button type="button" onClick={() => openSettings()} className="rounded-md border border-gray-300 px-3 py-1.5 font-medium text-gray-700 hover:bg-gray-50">{ai.claude_code_installed ? 'Use a key instead' : 'Set up AI'}</button>
         </div>
       ) : (
