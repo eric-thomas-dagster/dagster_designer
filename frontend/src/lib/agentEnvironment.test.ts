@@ -25,7 +25,7 @@ describe('an agent’s environment', () => {
   });
   it('finds the keys and commands a task names', () => {
     const task = 'Run ./scripts/deploy.sh <slug>, then:\n  uv sync\n  dg check defs\npython scripts/gen.py x\nCheck GH_TOKEN first. Never print DAGSTER_CLOUD_API_TOKEN or GH_TOKEN.';
-    expect(environmentIn(task)).toEqual({ keys: ['GH_TOKEN', 'DAGSTER_CLOUD_API_TOKEN'], commands: ['./scripts/*', 'uv *', 'dg *', 'python *'] });
+    expect(environmentIn(task)).toEqual({ keys: ['GH_TOKEN', 'DAGSTER_CLOUD_API_TOKEN'], commands: ['./scripts/*', 'uv *', 'dg *', 'python *', 'python3 *'] });
     expect(environmentIn('Look at my calendar and make sure to write a brief in Python or npm terms.')).toEqual({ keys: [], commands: [] });
   });
 });

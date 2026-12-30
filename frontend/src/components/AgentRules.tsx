@@ -4,7 +4,7 @@ import { Loader2, ShieldCheck } from 'lucide-react';
 import { readable, stepsOf } from '@/lib/agentFlow';
 import { toolsOn } from '@/lib/agentCanvas';
 import { money } from '@/lib/agentHistory';
-import { approvalsOf, keysOf, knowsItsKeys, rulesOf, siteOf, withRules, type Rules } from '@/lib/agentRules';
+import { approvalsOf, heldTo, keysOf, knowsItsKeys, onComputer, rulesOf, siteOf, withRules, type Rules } from '@/lib/agentRules';
 import { friendlyError } from '@/lib/friendlyError';
 import type { ComponentInstance } from '@/types';
 import { INPUT_CLASS } from './AgentFields';
@@ -21,6 +21,8 @@ export function AgentRules({ components, agent, onSave, onPicture }: { component
   const keys = keysOf(attributes);
   const people = approvalsOf(attributes);
   const tools = [...new Set(stepsOf(attributes).flatMap((s) => toolsOn(components, s).map((t) => t.name)))];
+  const can = [...onComputer(attributes), ...tools.map(readable)];
+  const [itsKeys, itsSites] = [heldTo(attributes, 'env_vars'), heldTo(attributes, 'allowed_domains')];
   const change = <button type="button" onClick={onPicture} className="whitespace-nowrap text-xs font-medium text-primary hover:underline">Change it in the picture</button>;
   const edit = () => setDraft({ spend: String(now.spend ?? ''), asks: String(now.asks ?? ''), minutes: String(now.minutes ?? ''), sites: (now.sites ?? []).join('\n'), anySite: !now.sites, ownKeys: !!now.ownKeys, carryOn: !!now.carryOn });
   const put = (next: Partial<NonNullable<typeof draft>>) => setDraft((d) => d && { ...d, ...next });
@@ -42,7 +44,7 @@ export function AgentRules({ components, agent, onSave, onPicture }: { component
         </div>
         <dl className="divide-y divide-gray-100">
           <Row label="A person has to approve">{people.length ? <>{people.map((p) => (p.before.length ? `${list(p.before)}, at “${p.name}”` : p.name)).join('; ')}</> : <Free>Nothing</Free>} {change}</Row>
-          <Row label="Tools it can use">{tools.length ? list(tools.map(readable)) : 'None. It only reads what goes in, and answers.'} {change}</Row>
+          <Row label="What it can do and use">{can.length ? can.join('. ') : 'None. It only reads what goes in, and answers.'} {change}</Row>
           <Row label="Most one run may spend">{draft ? box('Most one run may spend, in dollars', 'spend', '$') : now.spend !== undefined ? money(now.spend) : <Free>No limit</Free>}</Row>
           <Row label="Most times it may ask an AI">{draft ? box('Most times one run may ask an AI', 'asks') : now.asks ?? <Free>No limit</Free>}</Row>
           <Row label="Asks nothing more after">{draft ? box('Asks nothing more after this many minutes', 'minutes', '', 'minutes') : now.minutes !== undefined ? `${Math.round(now.minutes * 10) / 10} minute${now.minutes === 1 ? '' : 's'}` : <Free>No limit</Free>}</Row>
@@ -52,11 +54,11 @@ export function AgentRules({ components, agent, onSave, onPicture }: { component
                 <label className="flex items-center gap-2"><input type="checkbox" checked={!draft.anySite} onChange={(e) => put({ anySite: !e.target.checked })} /> Only these</label>
                 {!draft.anySite && <textarea aria-label="Only these websites, one on each line" rows={2} value={draft.sites} placeholder={'api.example.com\nEmpty: none at all'} onChange={(e) => put({ sites: e.target.value })} className={INPUT_CLASS} />}
               </span>
-            ) : now.sites ? (now.sites.length ? list(now.sites) : 'None') : <Free>Any</Free>}
+            ) : now.sites ? (now.sites.length ? list(now.sites) : 'None') : itsSites ? `Its commands: ${itsSites.length ? list(itsSites) : 'none'}` : <Free>Any</Free>}
           </Row>
           <Row label="Keys it can read">
             {draft && (knowsItsKeys(attributes) || now.ownKeys) ? <label className="flex items-center gap-2"><input type="checkbox" checked={draft.ownKeys} onChange={(e) => put({ ownKeys: e.target.checked })} /> Only the ones its steps use: {list(keys)}</label>
-              : now.ownKeys ? `Only ${list(attributes.policy.env.allow)}` : <Free>Every key in this project</Free>}
+              : now.ownKeys ? `Only ${list(attributes.policy.env.allow)}` : itsKeys ? (itsKeys.length ? `Only ${list(itsKeys)}` : 'None') : <Free>Every key in this project</Free>}
           </Row>
           <Row label="When it reaches a limit">
             {draft ? (

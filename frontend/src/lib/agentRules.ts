@@ -1,4 +1,6 @@
 /** What an agent is allowed to do: its component's `policy`, in the words of the Agents page. */
+import { commandsOf } from './agentEnvironment';
+import { inFolder, usesWeb } from './claudeStep';
 import { readsFrom, readable, stepsOf, type Step } from './agentFlow';
 
 type Settings = Record<string, any>;
@@ -79,3 +81,24 @@ export const approvalsOf = (attributes: Settings): { id: string; name: string; b
   const steps: Step[] = stepsOf(attributes);
   return steps.filter((s) => s.op === 'approve').map((s) => ({ id: s.id, name: readable(s.id), before: steps.filter((x) => readsFrom(x).includes(s.id)).map((x) => readable(x.id)) }));
 };
+
+/** What its Claude steps may do on the computer they run on, besides the tools they are given. */
+export function onComputer(attributes: Settings): string[] {
+  const can = new Set<string>();
+  for (const s of stepsOf(attributes)) {
+    if (s.op !== 'claude_code') continue;
+    const files = inFolder(s);
+    if (files !== 'none') can.add(files === 'look' ? 'Read the files in its folder' : files === 'change' ? 'Read and change the files in its folder' : 'Change the files in its folder, and use git');
+    const commands = commandsOf(s);
+    if (commands === 'any') can.add('Run any command');
+    else if (commands.length) can.add(`Run only ${commands.map((c) => c.replace(/ \*$/, '')).join(', ')}`);
+    if (usesWeb(s)) can.add('Search and read the web');
+  }
+  return [...can];
+}
+
+/** The keys or websites its steps are held to by their own settings. Null when one of them isn't. */
+export function heldTo(attributes: Settings, what: 'env_vars' | 'allowed_domains'): string[] | null {
+  const steps = stepsOf(attributes);
+  return steps.length && steps.every((s) => s.op === 'claude_code' && Array.isArray(s[what])) ? [...new Set(steps.flatMap((s) => s[what] as string[]))] : null;
+}

@@ -47,6 +47,9 @@ export function environmentProblem(s: Settings, name: string): string | null {
   return wrong ? `"${wrong}" isn’t a website "${name}" can be kept to. Write it like example.com or *.example.com.` : null;
 }
 
+/** On a Mac it is called python3, in most instructions just python. Claude finds out which one is there. */
+export const PYTHON = ['python *', 'python3 *'];
+
 const KEY = /\b[A-Z][A-Z0-9]*(?:_[A-Z0-9]+)*_(?:TOKEN|KEY|SECRET|PASSWORD)\b/g;
 const TOOLS: [string, RegExp][] = [
   ['uv', /\buv (run|sync|add|pip|venv|tool|build)\b/], ['uvx', /\buvx (--from|[a-z])/], ['dg', /\bdg (check|list|launch|api|utils|dev|scaffold|plus)\b/],
@@ -56,5 +59,5 @@ const TOOLS: [string, RegExp][] = [
 /** The keys and commands a task names in its own words. Its websites and the values of its keys stay behind in Claude. */
 export function environmentIn(prompt: string): { keys: string[]; commands: string[] } {
   const scripts = [...prompt.matchAll(/(?:^|[\s`(])\.\/([\w./-]*?)[\w-]+\.(?:sh|py)\b/gm)].map((m) => `./${m[1]}*`);
-  return { keys: [...new Set(prompt.match(KEY) ?? [])], commands: [...new Set([...scripts, ...TOOLS.filter(([, found]) => found.test(prompt)).map(([tool]) => `${tool} *`)])] };
+  return { keys: [...new Set(prompt.match(KEY) ?? [])], commands: [...new Set([...scripts, ...TOOLS.filter(([, found]) => found.test(prompt)).flatMap(([tool]) => (tool === 'python' ? PYTHON : [`${tool} *`]))])] };
 }
