@@ -2,7 +2,7 @@
 import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
-import { agentsApi, type DeployedAgent } from '@/services/api';
+import { agentsApi, automationsApi, type DeployedAgent } from '@/services/api';
 import { DeployedRules, ReceiptsLink, RunDeployed } from './DeployedParts';
 
 const agent = { name: 'inbox', code_location: 'shop', assets: ['inbox_answer'], steps: [], complete: true } as unknown as DeployedAgent;
@@ -38,15 +38,22 @@ it('shows the limits without a way to change them here', async () => {
   expect(screen.queryByRole('button')).toBeNull();
 });
 
-it('offers to connect a receipt store, and is silent without one', async () => {
-  const state = vi.spyOn(agentsApi, 'deployedReceipts').mockResolvedValue({ store: true, connected: false });
-  const draft = vi.spyOn(agentsApi, 'connectReceipts').mockResolvedValue({} as any);
-  const { unmount } = show(<ReceiptsLink projectId="p" location="shop" />);
+it('drafts what ratings need, turns the sensor on where it is off, and says when all is there', async () => {
+  const state = vi.spyOn(agentsApi, 'deployedReceipts').mockResolvedValue({ sensor: null, receipts: false, rates: false });
+  const draft = vi.spyOn(agentsApi, 'setUpReceipts').mockResolvedValue({} as any);
+  const turn = vi.spyOn(automationsApi, 'turn').mockResolvedValue({ on: true });
+  show(<ReceiptsLink projectId="p" agent={agent} />);
   fireEvent.click(await screen.findByRole('button', { name: /Draft this change/ }));
-  await waitFor(() => expect(draft).toHaveBeenCalledWith('p', 'shop'));
-  unmount();
-  state.mockResolvedValue({ store: false, connected: false });
-  const { container } = show(<ReceiptsLink projectId="p" location="shop" />);
-  await waitFor(() => expect(state).toHaveBeenCalledTimes(2));
-  expect(container.textContent).toBe('');
+  await waitFor(() => expect(draft).toHaveBeenCalledWith('p', 'shop', 'inbox'));
+  expect(state).toHaveBeenCalledWith('p', 'shop', ['inbox_answer']);
+  cleanup();
+  state.mockResolvedValue({ sensor: { name: 's_usage_sensor', on: false }, receipts: true, rates: true });
+  show(<ReceiptsLink projectId="p" agent={agent} />);
+  fireEvent.click(await screen.findByRole('button', { name: /Turn it on/ }));
+  await waitFor(() => expect(turn).toHaveBeenCalledWith('p', { kind: 'sensor', name: 's_usage_sensor', code_location: 'shop' }, true));
+  cleanup();
+  state.mockResolvedValue({ sensor: { name: 's_usage_sensor', on: true }, receipts: true, rates: true });
+  show(<ReceiptsLink projectId="p" agent={agent} />);
+  expect(await screen.findByText(/Its answers can be rated/)).toBeTruthy();
+  expect(screen.queryByRole('button')).toBeNull();
 });

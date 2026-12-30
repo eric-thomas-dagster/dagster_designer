@@ -35,7 +35,7 @@ it('shows the last ratings and the passages that go wrong', async () => {
 
 it('turns the sensor on where it is off, and drafts it where there is none', async () => {
   const turn = vi.spyOn(automationsApi, 'turn').mockResolvedValue({ on: true });
-  const draft = vi.spyOn(agentsApi, 'countKnowledge').mockResolvedValue({} as any);
+  const draft = vi.spyOn(agentsApi, 'setUpReceipts').mockResolvedValue({} as any);
   const opened = vi.fn();
   window.addEventListener('designer:open-drafts', opened, { once: true });
   show({ shop: { name: 'context_receipts_usage_sensor', on: false } }, known(), known({ asset: 'faq', code_location: 'web' }));

@@ -4621,7 +4621,7 @@ export interface AgentTests {
 
 /** Whether a run did its job, in somebody's own opinion. */
 /** `from`: where it was said, when not in Designer. */
-export interface AgentRating { good: boolean; note: string; at: string; from?: string }
+export interface AgentRating { good: boolean; note: string; at: string; /** Somebody said it outside Designer, like in Slack. */ elsewhere?: boolean }
 /** By agent (the first asset it saves), then by run. */
 export type AgentRatings = Record<string, Record<string, AgentRating>>;
 export interface ReceiptCall { tool: string; asked?: string; /** The start of what it gave back. */ gave?: string; more?: boolean; error?: string }
@@ -4690,10 +4690,12 @@ export const agentsApi = {
   /** Runs a live agent on Dagster+, on what was typed. Gives the run. */
   runDeployed: async (projectId: string, of: { code_location: string; agent: string; input: string; input_tag?: string }): Promise<string> => (await api.post(`/agents/${projectId}/deployed/run`, of, { timeout: 200_000 })).data.run_id,
   /** Whether a code location has a receipt store, and whether ratings given here reach it. */
-  deployedReceipts: async (projectId: string, code_location: string): Promise<{ store: boolean; connected: boolean }> => (await api.get(`/agents/${projectId}/deployed/receipts`, { params: { code_location } })).data,
+  /** `sensor`: the receipt store's own. `receipts`: this agent writes them. `rates`: something there can keep a rating. */
+  deployedReceipts: async (projectId: string, code_location: string, assets: string[]): Promise<{ sensor: { name: string; on: boolean } | null; receipts: boolean; rates: boolean }> =>
+    (await api.get(`/agents/${projectId}/deployed/receipts?${new URLSearchParams([['code_location', code_location], ...assets.map((a) => ['asset', a])])}`)).data,
   deployedKnowledge: async (projectId: string, days: number): Promise<DeployedKnowledgeUse> => (await api.get(`/agents/${projectId}/deployed/knowledge`, { params: { days } })).data,
-  countKnowledge: async (projectId: string, code_location: string): Promise<Draft> => (await api.post(`/agents/${projectId}/deployed/knowledge`, null, { params: { code_location }, timeout: 90_000 })).data,
-  connectReceipts: async (projectId: string, code_location: string): Promise<Draft> => (await api.post(`/agents/${projectId}/deployed/receipts`, null, { params: { code_location }, timeout: 90_000 })).data,
+  /** Drafts the library parts that receipts and ratings need. Without `agent`, only the store's own sensor. */
+  setUpReceipts: async (projectId: string, code_location: string, agent?: string): Promise<Draft> => (await api.post(`/agents/${projectId}/deployed/receipts`, null, { params: { code_location, agent }, timeout: 90_000 })).data,
   compareInCopy: async (projectId: string, draftId: string): Promise<CopyComparison> => (await api.post(`/agents/${projectId}/drafts/${draftId}/compare`)).data,
   comparison: async (projectId: string, draftId: string): Promise<CopyComparison> => (await api.get(`/agents/${projectId}/drafts/${draftId}/compare`)).data,
   /** What these agents' past runs cost and how they went. Not `ready`: Dagster is still starting. */
@@ -4706,7 +4708,7 @@ export const agentsApi = {
     (await api.get(`/agents/${projectId}/receipt?${new URLSearchParams([['run_id', runId], ...(inputTag ? [['input_tag', inputTag]] : []), ...assets.map((a) => ['asset', a])])}`)).data,
   ratings: async (projectId: string): Promise<AgentRatings> => (await api.get(`/agents/${projectId}/ratings`)).data.ratings,
   /** `good` null takes it back. */
-  rate: async (projectId: string, r: { run_id: string; asset: string; assets?: string[]; good: boolean | null; note?: string; version?: string | null }): Promise<void> => { await api.post(`/agents/${projectId}/ratings`, r); },
+  rate: async (projectId: string, r: { run_id: string; asset: string; good: boolean | null; note?: string; version?: string | null }): Promise<void> => { await api.post(`/agents/${projectId}/ratings`, r); },
   tests: async (projectId: string, component: string): Promise<AgentTests> => (await api.get(`/agents/${projectId}/tests/${encodeURIComponent(component)}`)).data,
   saveTests: async (projectId: string, component: string, tests: (Omit<AgentTest, 'id'> & { id?: string })[]): Promise<AgentTests> => (await api.put(`/agents/${projectId}/tests/${encodeURIComponent(component)}`, { tests })).data,
   /** `attributes`: what to try, without the tools that change something. `only`: these tests. */

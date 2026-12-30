@@ -1,51 +1,94 @@
 import asyncio
+import json
 from types import SimpleNamespace
 
-import httpx
 import pytest
 
-from app.services import dagster_plus_client as client
-from app.services import dagster_plus_token, plus_change, plus_ratings
+from app.services import plus_change, plus_live, plus_ratings
 
-PROJECT = SimpleNamespace(dagster_plus_org="acme", dagster_plus_deployment="prod", dagster_plus_region="eu")
-
-
-def _seen(at, run, good, note=None):
-    return {"timestamp": str(at), "metadataEntries": [{"label": k, "text": v} for k, v in (("designer/run", run), ("designer/good", good), ("designer/note", note)) if v]}
+PROJECT = SimpleNamespace(id="p", dagster_plus_org="acme", dagster_plus_deployment="prod", dagster_plus_region="eu")
+RUN = "355b0f4d-3aa4-481e-98d4-54909e1cef28"
 
 
-def test_a_rating_is_an_event_on_the_agents_asset(monkeypatch):
-    sent = []
-
-    def answer(request):
-        sent.append(request)
-        return httpx.Response(status, json={})
-    real = httpx.AsyncClient
-    monkeypatch.setattr(client.httpx, "AsyncClient", lambda **kw: real(transport=httpx.MockTransport(answer)))
-    monkeypatch.setattr(dagster_plus_token, "project_token", lambda p: "t")
-    status = 200
-    asyncio.run(plus_ratings.rate(PROJECT, "12345678-9", "shop/inbox", False, " Too long ", "v1", "01RECEIPT"))
-    import json
-    assert str(sent[0].url) == "https://acme.eu.dagster.cloud/prod/report_asset_observation/"
-    assert json.loads(sent[0].content) == {"asset_key": ["shop", "inbox"], "description": "Didn't do its job in run 12345678: Too long",
-                                           "metadata": {"designer/run": "12345678-9", "designer/good": "no", "designer/note": "Too long", "designer/agent_version": "v1", "designer/receipt_id": "01RECEIPT"}}
-    status = 401
-    with pytest.raises(client.DagsterPlusError, match="not record anything"):
-        asyncio.run(plus_ratings.rate(PROJECT, "1", "inbox", True))
+@pytest.fixture(autouse=True)
+def fresh():
+    plus_ratings._going.clear()
 
 
-def test_the_last_word_counts_and_older_ratings_from_here_stay(monkeypatch):
+def _tool(name, location, tool="record_feedback"):
+    return {"assetKey": {"path": [name]}, "tags": [{"key": "dagster-community/mcp-tool", "value": tool}], "repository": {"name": "__repository__", "location": {"name": location}},
+            "partitionDefinition": {"dimensionTypes": [{"name": "receipt", "dynamicPartitionsDefinitionName": "context_receipts"}, {"name": "signal", "dynamicPartitionsDefinitionName": None}]}}
+
+
+def _made(run, receipt):
+    return {"assetMaterializations": [{"runId": run, "metadataEntries": [{"label": "other"}, {"label": "receipt_id", "text": receipt}]}]}
+
+
+def _seen(*ratings):
+    return {"metadataEntries": [{"label": "context_receipts/outcomes"}, {"label": "context_receipts/recent_ratings", "jsonString": json.dumps({"schema_version": 1, "ratings": list(ratings)})}]}
+
+
+def _r(receipt, at, value, who, run=RUN):
+    return {"receipt_id": receipt, "occurred_at": f"2999-01-01T00:00:0{at}+00:00", "signal": "s", "value": value, "outcome_ref": who, "item_ids": [f"inbox:{run}"]}
+
+
+def test_a_rating_is_a_run_of_the_librarys_asset_for_that_receipt(monkeypatch):
+    asked, ran = [], []
+
     async def ask(project, gql, deployment=None, variables=None, timeout=30):
-        return {"assetNodes": [{"assetKey": {"path": ["inbox"]}, "assetObservations": [  # the newest first, as Dagster gives them
-            _seen(4000, "r2", "taken back"), _seen(3000, "r1", "no", "wrong"), _seen(2000, "r1", "yes"), {"timestamp": "1000", "metadataEntries": []}]},
-            {"assetKey": {"path": ["inbox_sent"]}, "assetObservations": [_seen(5000, "r3", "yes"), _seen(1500, "r1", "yes")]}]}
+        asked.append(variables)
+        if "addDynamicPartition" in gql:
+            return {"addDynamicPartition": {"__typename": answer}}
+        inbox = {**_tool("inbox", "shop"), "tags": [], "partitionDefinition": None}
+        return {"assetNodes": [_tool("other", "elsewhere"), _tool("ratings", "shop"), _tool("x", "shop", "search_knowledge"), inbox] if there else [inbox]}
+
+    async def launch(project, deployment, params):
+        ran.append((deployment, params))
+        return "r"
     monkeypatch.setattr(plus_change, "_ask", ask)
-    here = {"inbox": {"r2": {"good": True, "note": "", "at": "x"}, "r0": {"good": True, "note": "", "at": "x"}}}
-    assert asyncio.run(plus_ratings.ratings(PROJECT, [["inbox", "inbox_sent"], ["other"]], here)) == {"inbox": {"r0": here["inbox"]["r0"], "r1": {"good": False, "note": "wrong", "at": "1970-01-01T00:00:03+00:00"}, "r3": {"good": True, "note": "", "at": "1970-01-01T00:00:05+00:00"}}}
+    monkeypatch.setattr(plus_live, "_launch", launch)
+    answer, there = "DuplicateDynamicPartitionError", True  # rated before: the partition is there already
+    asyncio.run(plus_ratings.rate(PROJECT, _made(RUN, "01R"), RUN, "inbox", False))
+    assert asked[-1] == {"where": {"repositoryName": "__repository__", "repositoryLocationName": "shop"}, "name": "context_receipts", "key": "01R"}
+    assert ran[0][0] == "prod" and ran[0][1]["selector"]["assetSelection"] == [{"path": ["ratings"]}]
+    assert {t["key"]: t["value"] for t in ran[0][1]["executionMetadata"]["tags"]} == {
+        "dagster/partition": "01R|thumbs_down", "dagster/partition/receipt": "01R", "dagster/partition/signal": "thumbs_down"}
+    with pytest.raises(plus_ratings.NotSetUp, match="no receipt"):
+        asyncio.run(plus_ratings.rate(PROJECT, _made(RUN, "unrecorded"), RUN, "inbox", True))
+    with pytest.raises(plus_ratings.NotSetUp, match="not taken back"):
+        asyncio.run(plus_ratings.rate(PROJECT, _made(RUN, "01R"), RUN, "inbox", None))
+    there = False
+    with pytest.raises(plus_ratings.NotSetUp, match="Set up ratings"):
+        asyncio.run(plus_ratings.rate(PROJECT, _made(RUN, "01R"), RUN, "inbox", True))
+    assert len(ran) == 1
 
 
-def test_a_run_names_its_receipt_when_it_has_one():
-    def run(text):
-        return {"assetMaterializations": [{"metadataEntries": [{"label": "other"}]}, {"metadataEntries": [{"label": "receipt_id", "text": text}]}]}
-    assert plus_ratings.receipt_of(run("01R")) == "01R"
-    assert plus_ratings.receipt_of(run("unrecorded")) is None and plus_ratings.receipt_of(None) is None
+def test_the_last_word_of_people_counts_wherever_it_was_said(monkeypatch):
+    said = [_seen(_r("01A", 3, 1, "dagster"), _r("01A", 1, -1, "dagster")), _seen(_r("01A", 1, -1, "dagster"), _r("01B", 2, -1, "slack:1", "2026-12-30"), _r("01C", 2, 1, "auto:judge", "other"))]
+
+    async def ask(project, gql, deployment=None, variables=None, timeout=30):
+        if "assetObservations" in gql:
+            return {"assetNodes": [{"assetKey": {"path": ["inbox"]}, "assetObservations": said}]}
+        return {"assetNodes": [_made("run-of-b", "01B")]}  # an agent for each day: its receipt names the day
+    monkeypatch.setattr(plus_change, "_ask", ask)
+    assert asyncio.run(plus_ratings.ratings(PROJECT, [["inbox", "inbox_sent"], ["other"]])) == {"inbox": {
+        RUN: {"good": True, "note": "", "at": "2999-01-01T00:00:03+00:00"}, "run-of-b": {"good": False, "note": "", "at": "2999-01-01T00:00:02+00:00", "elsewhere": True}}}
+
+
+def test_a_rating_shows_until_the_deployment_says_it_itself(monkeypatch):
+    from datetime import datetime, timezone
+    said = []
+
+    async def ask(project, gql, deployment=None, variables=None, timeout=30):
+        return {"assetNodes": [{"assetKey": {"path": ["inbox"]}, "assetObservations": said}]}
+    monkeypatch.setattr(plus_change, "_ask", ask)
+    plus_ratings._going["p"] = {RUN: {"asset": "inbox", "good": False, "note": "", "at": datetime.now(timezone.utc).isoformat()}}
+    assert asyncio.run(plus_ratings.ratings(PROJECT, [["inbox"]]))["inbox"][RUN]["good"] is False
+    said.append(_seen(_r("01A", 3, 1, "dagster")))
+    assert asyncio.run(plus_ratings.ratings(PROJECT, [["inbox"]]))["inbox"][RUN]["good"] is True and not plus_ratings._going["p"]
+
+
+def test_the_receipts_of_a_run_are_its_own_and_those_of_its_lookups():
+    trace = json.dumps([{"tool_result_preview": '{"chunks": [], "receipt_id": "01L"}'}, {"tool_result_preview": None}])
+    run = {"assetMaterializations": [{"metadataEntries": [{"label": "answer__tool_call_trace", "jsonString": trace}, {"label": "receipt_id", "text": "01R"}]}]}
+    assert plus_ratings.receipts_of(run) == ["01R", "01L"] and plus_ratings.receipts_of(None) == []

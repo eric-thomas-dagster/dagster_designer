@@ -1,7 +1,7 @@
 import { useState } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { ThumbsDown, ThumbsUp } from 'lucide-react';
-import { readable } from '@/lib/agentFlow';
+import { useProjectStore } from '@/hooks/useProject';
 import { friendlyError } from '@/lib/friendlyError';
 import { agentsApi, type AgentRating, type AgentRatings } from '@/services/api';
 
@@ -12,22 +12,22 @@ export function useRatings(projectId: string | undefined) {
 const BUTTON = 'inline-flex items-center gap-1 rounded-md border px-2 py-1 text-xs disabled:opacity-50';
 
 /** Whether a run did its job: yes or no, and for a no what was wrong. A second click takes it back. */
-export function RateAnswer({ projectId, runId, asset, assets, version, rating, small }: {
+export function RateAnswer({ projectId, runId, asset, version, rating, small }: {
   projectId: string;
   runId: string;
   /** The agent, by the first thing it saves. */
   asset: string;
-  /** All it saves, for one on Dagster+. */
-  assets?: string[];
   version?: string | null;
   rating?: AgentRating | null;
   /** Only the two buttons, for in a table. */
   small?: boolean;
 }) {
   const refresh = useQueryClient();
+  // The receipt store of a deployment takes the other rating instead, but none back, and has no place for words.
+  const live = useProjectStore((s) => !!s.currentProject?.is_dagster_plus);
   const [note, setNote] = useState<string | null>(null);
   const save = useMutation({
-    mutationFn: (r: { good: boolean | null; note?: string }) => agentsApi.rate(projectId, { run_id: runId, asset, assets, version, ...r }),
+    mutationFn: (r: { good: boolean | null; note?: string }) => agentsApi.rate(projectId, { run_id: runId, asset, version, ...r }),
     onSuccess: (_, r) => {
       refresh.setQueryData<AgentRatings>(['agent-ratings', projectId], (all) => {
         const { [runId]: _gone, ...rest } = all?.[asset] ?? {};
@@ -37,19 +37,19 @@ export function RateAnswer({ projectId, runId, asset, assets, version, rating, s
       setNote(null);
     },
   });
-  const give = (good: boolean) => save.mutate({ good: rating?.good === good ? null : good });
+  const give = (good: boolean) => { if (!live || rating?.good !== good) save.mutate({ good: rating?.good === good ? null : good }); };
   const typed = note ?? rating?.note ?? '';
   return (
     <div className={small ? 'flex items-center gap-1' : ''} onClick={(e) => e.stopPropagation()}>
       <div role="group" aria-label="Did it do its job?" className="flex items-center gap-1.5">
         {!small && <span className="mr-1 text-sm font-medium text-gray-900">Did it do its job?</span>}
-        <button type="button" disabled={save.isPending} aria-pressed={rating?.good === true} aria-label="Yes, good answer" title={rating?.good === true ? 'You said yes. Click to take it back' : 'Yes, good answer'} onClick={() => give(true)}
+        <button type="button" disabled={save.isPending} aria-pressed={rating?.good === true} aria-label="Yes, good answer" title={rating?.good === true ? (live ? 'Rated good' : 'You said yes. Click to take it back') : 'Yes, good answer'} onClick={() => give(true)}
           className={`${BUTTON} ${rating?.good === true ? 'border-emerald-600 bg-emerald-50 text-emerald-800' : 'border-gray-300 text-gray-600 hover:bg-gray-50'}`}><ThumbsUp className="h-3.5 w-3.5" />{!small && ' Yes'}</button>
-        <button type="button" disabled={save.isPending} aria-pressed={rating?.good === false} aria-label="No, not good" title={rating?.good === false ? `You said no${rating.note ? `: ${rating.note}` : ''}. Click to take it back` : 'No, not good'} onClick={() => give(false)}
+        <button type="button" disabled={save.isPending} aria-pressed={rating?.good === false} aria-label="No, not good" title={rating?.good === false ? (live ? 'Rated not good' : `You said no${rating.note ? `: ${rating.note}` : ''}. Click to take it back`) : 'No, not good'} onClick={() => give(false)}
           className={`${BUTTON} ${rating?.good === false ? 'border-red-600 bg-red-50 text-red-800' : 'border-gray-300 text-gray-600 hover:bg-gray-50'}`}><ThumbsDown className="h-3.5 w-3.5" />{!small && ' No'}</button>
       </div>
-      {!small && rating?.from && <p className="mt-1 text-xs text-gray-500">Said in {readable(rating.from.replace(/_reaction$/, ''))}. Your answer here replaces it.</p>}
-      {!small && rating?.good === false && (
+      {!small && rating?.elsewhere && <p className="mt-1 text-xs text-gray-500">Somebody said this outside Designer, like in Slack. Your answer counts next to it.</p>}
+      {!small && !live && rating?.good === false && (
         <form className="mt-2 flex flex-wrap gap-2" onSubmit={(e) => { e.preventDefault(); save.mutate({ good: false, note: typed.trim() }); }}>
           <input value={typed} onChange={(e) => setNote(e.target.value)} disabled={save.isPending} aria-label="What was wrong?" placeholder="What was wrong? (optional)" maxLength={2000} className="min-w-[14rem] flex-1 rounded-md border border-gray-300 px-2.5 py-1.5 text-sm" />
           {typed.trim() !== rating.note && <button type="submit" disabled={save.isPending} className="rounded-md border border-gray-300 bg-white px-3 py-1.5 text-sm text-gray-700 hover:bg-gray-50 disabled:opacity-50">Save</button>}
