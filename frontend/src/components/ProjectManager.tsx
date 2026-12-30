@@ -42,6 +42,7 @@ import {
   ArrowRightLeft,
   Globe, Loader2 } from 'lucide-react';
 import { dbg } from '@/lib/debug';
+import { watchLaunch } from '@/lib/launchWatch';
 
 export function ProjectManager() {
   const {
@@ -603,7 +604,8 @@ export function ProjectManager() {
 
         if (result.success) {
           dbg('Job launch output:', result.stdout);
-          notify.success('Job launched successfully!');
+          notify.success(`${selectedJobName} is starting. You can follow it under Runs.`);
+          void watchLaunch(currentProject.id, result.launch_id, selectedJobName);
         } else {
           console.error('Job launch failed:', result.stderr);
           const { excerpt, details } = materializeFailure(result);

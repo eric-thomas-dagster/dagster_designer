@@ -2,6 +2,7 @@ import { useState } from 'react';
 import { useMutation } from '@tanstack/react-query';
 import { X, Cloud, CheckCircle, AlertCircle, Loader } from 'lucide-react';
 import { API_BASE } from '@/services/api';
+import { CloseOnEsc } from './CloseOnEsc';
 
 interface DbtCloudProject {
   id: number;
@@ -151,6 +152,7 @@ export function DbtCloudImportModal({ isOpen, onClose, onSuccess }: DbtCloudImpo
 
   return (
     <div className="fixed inset-0 bg-black bg-opacity-50 flex items-center justify-center z-50 p-4">
+      <CloseOnEsc onClose={onClose} />
       <div className="bg-white rounded-lg shadow-xl max-w-2xl w-full max-h-[90vh] overflow-hidden flex flex-col">
         {/* Header */}
         <div className="flex items-center justify-between p-6 border-b">

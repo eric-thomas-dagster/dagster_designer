@@ -1250,6 +1250,8 @@ class ProjectService:
         if result:
             repo_dir, repo_name = result
             print(f"Successfully cloned repository to {repo_dir}")
+        else:
+            raise RuntimeError(f"{git_repo} couldn't be downloaded. Check the address and the branch ({git_branch}), and that you may read it.")
 
         self._save_project(project)
         return project, repo_name

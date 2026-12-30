@@ -3,6 +3,7 @@ import { X, Loader2, Sparkles, Database } from 'lucide-react';
 import { useProjectStore } from '@/hooks/useProject';
 import { assetsApi, projectsApi, API_BASE } from '@/services/api';
 import { notify } from './Notifications';
+import { CloseOnEsc } from './CloseOnEsc';
 
 /**
  * Just "connect to a source" -- a resource or a bare connection string,
@@ -83,6 +84,7 @@ export function SqlTransformConfigStep({
 
   return (
     <div className="fixed inset-0 bg-black bg-opacity-50 flex items-center justify-center z-50">
+      <CloseOnEsc onClose={onClose} />
       <div className="bg-white rounded-lg shadow-xl w-full max-w-lg max-h-[90vh] flex flex-col">
         <div className="flex items-center justify-between px-6 py-4 border-b border-gray-200">
           <div className="flex items-center gap-2">

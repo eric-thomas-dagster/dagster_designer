@@ -2,6 +2,7 @@ import { useMemo, useState } from 'react';
 import { useQuery } from '@tanstack/react-query';
 import { X, Loader2, AlertCircle, ImageOff, RefreshCw } from 'lucide-react';
 import { assetsApi, API_BASE } from '@/services/api';
+import { CloseOnEsc } from './CloseOnEsc';
 
 // Columns that came from the SOURCE (file_lister's own output shape),
 // not from extraction -- excluded from the "extracted fields" side of
@@ -58,6 +59,7 @@ export function DocumentExtractionReview({
 
   return (
     <div className="fixed inset-0 bg-black bg-opacity-50 flex items-center justify-center z-50">
+      <CloseOnEsc onClose={onClose} />
       <div className="bg-white rounded-lg shadow-xl w-full max-w-4xl h-[85vh] flex flex-col">
         <div className="flex items-center justify-between px-6 py-4 border-b border-gray-200">
           <div>

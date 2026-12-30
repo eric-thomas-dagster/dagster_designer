@@ -83,7 +83,9 @@ def receive(tasks: list[dict[str, Any]], account: str | None = None) -> list[dic
         if given and len(given.split()) != 5:
             raise ValueError(f"The schedule of '{name}' has to be a cron expression with five fields, like 0 11 * * *, or left out.")
         cron, zone = local_schedule(given, t.get("time_zone"))
-        new.append({"id": _id(f"{account}/{name}" if account else name), "account": account, "name": name[:120], "prompt": prompt, "description": str(t.get("description") or "")[:300],
+        # Two tasks may have the same name. The first keeps the id it always had, so it still replaces its earlier copy.
+        same = sum(t["name"].strip().lower() == name[:120].strip().lower() for t in new)
+        new.append({"id": _id((f"{account}/{name}" if account else name) + (f"/{same + 1}" if same else "")), "account": account, "name": name[:120], "prompt": prompt, "description": str(t.get("description") or "")[:300],
                     "schedule": cron, "time_zone": zone, "connectors": [str(c)[:80] for c in t.get("connectors") or []][:50], "from": "claude_code", "model": _model(t.get("model")),
                     # What starts it from outside, when it lives in Claude's cloud, and whether it has a token for that already.
                     "cloud_id": t.get("cloud_id"), "has_token": bool(t.get("has_token")), "repository": t.get("repository")})

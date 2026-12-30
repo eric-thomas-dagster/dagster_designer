@@ -12,6 +12,7 @@ import { API_BASE, systemTools } from '@/services/api';
 import { plainName } from '@/lib/componentGroups';
 import { PathPickerButton } from './PathPickerButton';
 import { installViaCli } from '../lib/installViaCli';
+import { CloseOnEsc } from './CloseOnEsc';
 
 // Same lenient substring check as ComponentConfigModal's isDataFrameType --
 // community components phrase x-dagster-io.outputs.type by hand (not a
@@ -341,6 +342,7 @@ export function DocumentExtractionWizard({
 
   return (
     <div className="fixed inset-0 bg-black bg-opacity-50 flex items-center justify-center z-50">
+      <CloseOnEsc onClose={onClose} />
       <div className="bg-white rounded-lg shadow-xl w-full max-w-2xl max-h-[85vh] flex flex-col">
         <div className="flex items-center justify-between px-6 py-4 border-b border-gray-200">
           <div className="flex items-center gap-2">

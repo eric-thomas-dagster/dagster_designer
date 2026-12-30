@@ -6,6 +6,7 @@ import { assetsApi, projectsApi } from '@/services/api';
 import { notify } from './Notifications';
 import { MultiColumnSelect } from './MultiColumnSelect';
 import { computeJoinPreview, type JoinHow } from '@/lib/joinPreview';
+import { CloseOnEsc } from './CloseOnEsc';
 
 const HOW_OPTIONS: { id: JoinHow; label: string; description: string }[] = [
   { id: 'inner', label: 'Inner', description: 'Only rows that match on both sides' },
@@ -231,6 +232,7 @@ export function JoinConfigStep({
 
   return (
     <div className="fixed inset-0 bg-black bg-opacity-50 flex items-center justify-center z-[60]">
+      <CloseOnEsc onClose={onClose} />
       <div className="bg-white rounded-lg shadow-xl w-full max-w-6xl h-[90vh] flex flex-col">
         <div className="flex items-center justify-between px-6 py-4 border-b border-gray-200">
           <div className="flex items-center gap-2">

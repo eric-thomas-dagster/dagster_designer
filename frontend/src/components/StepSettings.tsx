@@ -1,4 +1,4 @@
-import { Suspense, useEffect, useMemo, useState } from 'react';
+import { Suspense, useEffect, useMemo, useRef, useState } from 'react';
 import { Loader2, Settings } from 'lucide-react';
 import type { ComponentInstance } from '@/types';
 import { isAgentFlow } from '@/lib/agentFlow';
@@ -6,6 +6,7 @@ import { openSlack, slackProblem, touchesSlack } from '@/lib/agentSlack';
 import { friendlyError } from '@/lib/friendlyError';
 import { usePrepareCheck } from '@/hooks/usePrepareCheck';
 import { useProjectStore } from '@/hooks/useProject';
+import { useUnsavedChangesStore } from '@/hooks/useUnsavedChanges';
 import { essentialSettings, settingsToSave } from '@/lib/stepSettings';
 import { useSaveSlackAgent } from './AgentSlack';
 import { notify } from './Notifications';
@@ -25,20 +26,33 @@ interface StepSettingsProps {
   availableAssets?: string[];
 }
 
+/** Settings that were changed and not saved yet, by step: clicking another step takes this one off the screen. */
+const unsaved = new Map<string, { from: string; values: Record<string, any> }>();
+
 /** What this step reads or does, right where you click it: its main settings, with the full form one click away. */
 export function StepSettings({
   component, schema, unreadable, canOpenAll = true, onOpenAll, onSave, knownSchemas, availableAssets,
 }: StepSettingsProps) {
-  usePrepareCheck(useProjectStore((s) => s.currentProject?.id), component.id);
+  const projectId = useProjectStore((s) => s.currentProject?.id);
+  usePrepareCheck(projectId, component.id);
   // By content: the project is reloaded while someone is typing, and that must not undo what they typed.
+  const mine = `${projectId}/${component.id}`;
   const savedText = JSON.stringify(component.attributes || {});
   const saved = useMemo<Record<string, any>>(() => JSON.parse(savedText), [savedText]);
-  const [values, setValues] = useState<Record<string, any>>(saved);
+  const [values, setValues] = useState<Record<string, any>>(() => { const kept = unsaved.get(mine); return kept?.from === savedText ? kept.values : saved; });
   const [saving, setSaving] = useState(false);
   const saveSlackAgent = useSaveSlackAgent();
   const dirty = JSON.stringify(settingsToSave(values, saved)) !== JSON.stringify(saved);
 
-  useEffect(() => { setValues(saved); }, [component.id, saved]);
+  const setDirty = useUnsavedChangesStore((s) => s.setDirty);
+
+  const shown = useRef(savedText);
+  useEffect(() => { if (shown.current !== savedText) { shown.current = savedText; setValues(saved); } }, [saved, savedText]);
+  useEffect(() => {
+    if (dirty) unsaved.set(mine, { from: savedText, values });
+    else unsaved.delete(mine);
+    setDirty('stepSettings', unsaved.size > 0);
+  }, [dirty, mine, savedText, values, setDirty]);
 
   // Joins, filters and the like have an editor made for them.
   const Specialized = unreadable ? null : pickSpecializedSidebar(component.component_type);

@@ -12,6 +12,7 @@ import { componentVersionNote, useLibraryVersion } from '@/lib/libraryVersion';
 import { googleClientFrom } from '../lib/googleClient';
 import { toolsAfterSignIn } from '../lib/toolChoice';
 import { ToolChoice } from './ToolChoice';
+import { useEscape } from '@/hooks/useEscape';
 
 const words = (e: any, fallback: string) => e?.response?.data?.detail || e?.message || fallback;
 
@@ -81,11 +82,7 @@ export function ConnectionForm({ projectId, componentId, title, step, service, s
     return () => clearInterval(timer);
   }, [saving, checking, made, step, projectId]);
 
-  useEffect(() => {
-    const onKey = (e: KeyboardEvent) => { if (e.key === 'Escape' && !saving) onClose(); };
-    window.addEventListener('keydown', onKey);
-    return () => window.removeEventListener('keydown', onKey);
-  }, [saving, onClose]);
+  useEscape(() => { if (!saving) onClose(); });
 
   const save = async () => {
     setSaving(true);

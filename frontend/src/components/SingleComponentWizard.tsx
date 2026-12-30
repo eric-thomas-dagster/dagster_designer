@@ -8,6 +8,7 @@ import { notify } from './Notifications';
 import { API_BASE } from '@/services/api';
 import { PathPickerButton } from './PathPickerButton';
 import { installViaCli } from '../lib/installViaCli';
+import { CloseOnEsc } from './CloseOnEsc';
 
 // Same lenient substring check used by every other wizard here --
 // community components phrase x-dagster-io's outputs.type by hand, not a
@@ -196,6 +197,7 @@ export function SingleComponentWizard({
 
   return (
     <div className="fixed inset-0 bg-black bg-opacity-50 flex items-center justify-center z-50">
+      <CloseOnEsc onClose={onClose} />
       <div className="bg-white rounded-lg shadow-xl w-full max-w-2xl max-h-[85vh] flex flex-col">
         <div className="flex items-center justify-between px-6 py-4 border-b border-gray-200">
           <div className="flex items-center gap-2">

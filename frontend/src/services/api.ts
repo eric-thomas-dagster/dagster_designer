@@ -2368,6 +2368,8 @@ export interface LaunchJobRequest {
 }
 
 export interface LaunchJobResponse {
+  /** Ask with it how it went (`pipelinesApi.launched`). */
+  launch_id?: string | null;
   success: boolean;
   message: string;
   stdout: string;
@@ -2701,6 +2703,9 @@ export const runsApi = {
 };
 
 export const pipelinesApi = {
+  /** How a run that was started in the background is doing. `started` is false when it never got as far as a run. */
+  launched: async (projectId: string, launchId: string): Promise<{ state: 'running' | 'ok' | 'failed'; started: boolean; stdout: string; stderr: string }> =>
+    (await api.get(`/pipelines/${projectId}/launches/${launchId}`)).data,
   create: async (projectId: string, pipeline: PipelineCreateRequest): Promise<PipelineResponse> => {
     const response = await api.post<PipelineResponse>(
       `/pipelines/create/${projectId}`,

@@ -4,6 +4,7 @@ import { useQuery } from '@tanstack/react-query';
 import { Loader2, FileText, ImageOff, ZoomIn, X } from 'lucide-react';
 import { useProjectStore } from '@/hooks/useProject';
 import { assetsApi, API_BASE } from '@/services/api';
+import { CloseOnEsc } from './CloseOnEsc';
 
 const IMAGE_EXTENSIONS = /\.(png|jpe?g|gif|webp|bmp|tiff?)$/i;
 
@@ -133,6 +134,7 @@ export function DocumentPreviewPanel({
           className="fixed inset-0 bg-black/80 flex items-center justify-center z-[60] p-8"
           onClick={() => setZoomed(false)}
         >
+          <CloseOnEsc onClose={() => setZoomed(false)} />
           <button onClick={() => setZoomed(false)} className="absolute top-4 right-4 text-white/70 hover:text-white" aria-label="Close zoom">
             <X className="w-6 h-6" />
           </button>

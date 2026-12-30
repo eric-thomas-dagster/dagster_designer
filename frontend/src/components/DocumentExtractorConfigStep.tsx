@@ -15,6 +15,7 @@ import {
 } from '@/lib/extractionFreeze';
 import { createWatchAutomation } from '@/lib/extractionAutomation';
 import type { ComponentInstance } from '@/types';
+import { CloseOnEsc } from './CloseOnEsc';
 
 // Mirrors structured_document_extractor's own `_PRESET_FIELDS` (see that
 // component's README "Presets" table) -- duplicated here purely as
@@ -246,6 +247,7 @@ export function DocumentExtractorConfigStep({
 
   return (
     <div className="fixed inset-0 bg-black bg-opacity-50 flex items-center justify-center z-50">
+      <CloseOnEsc onClose={onClose} />
       <div className="bg-white rounded-lg shadow-xl w-full max-w-6xl h-[90vh] flex flex-col">
         <div className="flex items-center justify-between px-6 py-4 border-b border-gray-200">
           <div className="flex items-center gap-2">

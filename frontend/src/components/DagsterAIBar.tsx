@@ -18,6 +18,7 @@ import { applyGeniePicks, resolveComponentIdFromCurrentProject } from '@/lib/app
 import { AiProgramButtons } from './AiProgramButtons';
 import { availableModels as filterModels } from '@/lib/aiModels';
 import { isProgramModel, programName, programsOf, setupText, signedOutProgram } from '@/lib/aiPrograms';
+import { CloseOnEsc } from './CloseOnEsc';
 
 interface AIPick {
   component_type: string;
@@ -671,6 +672,7 @@ export function DagsterAIBar() {
 
       {claudeOffer && currentProject && createPortal(
         <div className="fixed inset-0 z-[70] bg-black/40 flex items-center justify-center p-4">
+          <CloseOnEsc onClose={() => setClaudeOffer(null)} />
           <div className="bg-white rounded-lg shadow-xl w-full max-w-xl max-h-[90vh] overflow-y-auto p-4">
             <div className="flex items-start justify-between gap-3 mb-2">
               <p className="text-sm text-gray-700 min-w-0">
