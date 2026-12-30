@@ -334,7 +334,6 @@ function PreviewTable({
     setMaterializeError(null);
     try {
       if (await partitionsApi.isPartitioned(projectId, assetKey)) {
-        notify.info(`${assetKey} is partitioned -- pick a partition to run.`);
         onOpenLaunchpad(assetKey);
         return;
       }

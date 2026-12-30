@@ -779,6 +779,8 @@ function GraphEditorInner({ onNodeSelect, onPrimitiveClick, onAddDataSource, vie
 
   // Launchpad state
   const [showLaunchpad, setShowLaunchpad] = useState(false);
+  // What the person said goes into this run, kept while they pick the day.
+  const launchTagsRef = useRef<Record<string, string> | undefined>(undefined);
   const [launchpadAssetKey, setLaunchpadAssetKey] = useState<string>('');
   // Stable array reference for Launchpad's assetKeys prop -- passing a
   // fresh `[launchpadAssetKey]` literal inline recreates the array on
@@ -855,8 +857,8 @@ function GraphEditorInner({ onNodeSelect, onPrimitiveClick, onAddDataSource, vie
       try {
         const info = await partitionsApi.getPartitionInfo(currentProject.id, assetKey);
         if (info.is_partitioned) {
-          notify.info(`${assetKey} is partitioned -- pick a partition to run.`);
           finished();
+          launchTagsRef.current = tags;
           setLaunchpadAssetKey(assetKey);
           setShowLaunchpad(true);
           return;
@@ -955,8 +957,8 @@ function GraphEditorInner({ onNodeSelect, onPrimitiveClick, onAddDataSource, vie
       try {
         const info = await partitionsApi.getPartitionInfo(currentProject.id, assetKey);
         if (info.is_partitioned) {
-          notify.info(`${assetKey} is partitioned -- pick a partition to run.`);
           finished();
+          launchTagsRef.current = tags;
           setLaunchpadAssetKey(assetKey);
           setShowLaunchpad(true);
           return;
@@ -998,8 +1000,8 @@ function GraphEditorInner({ onNodeSelect, onPrimitiveClick, onAddDataSource, vie
     try {
       const info = await partitionsApi.getPartitionInfo(currentProject.id, assetKey);
       if (info.is_partitioned) {
-        notify.info(`${assetKey} is partitioned -- pick a partition to run.`);
         finished();
+        launchTagsRef.current = tags;
         setLaunchpadAssetKey(assetKey);
         setShowLaunchpad(true);
         return;
@@ -1031,6 +1033,7 @@ function GraphEditorInner({ onNodeSelect, onPrimitiveClick, onAddDataSource, vie
   }, [currentProject, loadProject, beginRun]);
 
   const handleOpenLaunchpad = useCallback((assetKey: string) => {
+    launchTagsRef.current = undefined;
     setLaunchpadAssetKey(assetKey);
     setShowLaunchpad(true);
   }, []);
@@ -1038,9 +1041,9 @@ function GraphEditorInner({ onNodeSelect, onPrimitiveClick, onAddDataSource, vie
   const handleLaunchpadSubmit = useCallback(async (config?: Record<string, any>, tags?: Record<string, string>, partition?: string) => {
     if (!currentProject || !launchpadAssetKey) return;
     try {
-      const result = await projectsApi.materialize(currentProject.id, [launchpadAssetKey], config, tags, partition);
+      const result = await projectsApi.materialize(currentProject.id, [launchpadAssetKey], config, { ...launchTagsRef.current, ...tags }, partition);
       if (result.success) {
-        const partitionMsg = partition ? ` (partition: ${partition})` : '';
+        const partitionMsg = partition ? ` (${partition})` : '';
         notify.success(`Done: ${launchpadAssetKey}${partitionMsg} ran successfully.`, { action: seeResultAction([launchpadAssetKey]), durationMs: 10000 });
         await loadProject(currentProject.id);
       } else {
@@ -2267,7 +2270,7 @@ function GraphEditorInner({ onNodeSelect, onPrimitiveClick, onAddDataSource, vie
       // list), so this only applies when there's nothing else in the
       // selection to lose by redirecting instead of materializing.
       if (assetKeys.length === 1 && partitioned.length === 1) {
-        notify.info(`${partitioned[0]} is partitioned -- pick a partition to run.`);
+        launchTagsRef.current = undefined;
         setLaunchpadAssetKey(partitioned[0]);
         setShowLaunchpad(true);
         return;
@@ -3786,6 +3789,7 @@ function GraphEditorInner({ onNodeSelect, onPrimitiveClick, onAddDataSource, vie
           onOpenChange={setShowLaunchpad}
           projectId={currentProject.id}
           mode="materialize"
+          simple
           assetKeys={launchpadAssetKeys}
           onLaunch={handleLaunchpadSubmit}
           defaultConfig={{}}

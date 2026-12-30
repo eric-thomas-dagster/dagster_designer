@@ -740,7 +740,7 @@ export function IngestionsPanel({ onAddDataSource, onAddCloudDataSource, onEditC
     // (handleBackfillLaunch below) built exactly for partitioned assets,
     // so route there instead of failing blind.
     if (await partitionsApi.isPartitioned(currentProject.id, assetKey)) {
-      notify.info(`${assetKey} is partitioned -- pick partitions to backfill.`);
+      notify.info(`${assetKey} runs one part at a time, such as a day. Choose which to run.`);
       setBackfillAssetKey(assetKey);
       setRunningId(null);
       return;

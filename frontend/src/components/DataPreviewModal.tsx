@@ -531,10 +531,9 @@ export function DataPreviewModal({
   const handleRunToHere = async () => {
     if (await partitionsApi.isPartitioned(projectId, assetKey)) {
       if (onOpenLaunchpad) {
-        notify.info(`${assetKey} is partitioned -- pick a partition to run.`);
         onOpenLaunchpad(assetKey);
       } else {
-        notify.error(`${assetKey} is partitioned -- use "Run to here" on the graph node instead, which can pick a partition.`);
+        notify.info(`${assetKey} runs one part at a time, such as a day. Run it from the map, where you can choose which.`);
       }
       return;
     }
