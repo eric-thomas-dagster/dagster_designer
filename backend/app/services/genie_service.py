@@ -1681,7 +1681,7 @@ def _friendly_provider_error(provider: str, status_code: int, response_text: str
 
     is_auth = "authentication" in err_type.lower() or err_code == "invalid_api_key" or any(s in message.lower() for s in ("api key not valid", "valid api key", "incorrect api key"))
     if is_auth:
-        return f"{provider} rejected this API key as invalid. Check the key in Settings → AI Providers."
+        return f"{provider} rejected this API key as invalid. Check the key in Settings → Designer’s AI."
 
     if message:
         return f"{provider} error {status_code}: {message}"
@@ -2710,7 +2710,7 @@ async def generate_dbt_model_sql(
         api_key = os.getenv("ANTHROPIC_API_KEY")
         if not api_key:
             raise GenieError(
-                "ANTHROPIC_API_KEY is not set on the backend. Set it in Settings -> AI Providers, then try again."
+                "ANTHROPIC_API_KEY is not set on the backend. Set it in Settings -> Designer’s AI, then try again."
             )
     else:
         _chat_target_or_error(model)

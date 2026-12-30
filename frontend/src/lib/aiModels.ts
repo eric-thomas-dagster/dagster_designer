@@ -40,13 +40,13 @@ export function retiredGemini(model: string | null | undefined): string | null {
 export const GROK_MODEL = 'grok-4.7';
 
 /** Hosted models that speak the same language as a local server, so its settings reach them too. */
-export const HOSTED_MODELS: { label: string; url: string; model: string; note?: string }[] = [
-  { label: 'Gemini', url: 'https://generativelanguage.googleapis.com/v1beta/openai', model: GEMINI_MODELS[0],
+export const HOSTED_MODELS: { label: string; url: string; model: string; getKey: string; note?: string }[] = [
+  { label: 'Gemini', url: 'https://generativelanguage.googleapis.com/v1beta/openai', model: GEMINI_MODELS[0], getKey: 'https://aistudio.google.com/apikey',
     // https://aistudio.google.com/docs/terms, read 2026-12-30.
-    note: 'With a free Gemini key, Google may use what you send to improve its products, and people there may read it. With a paid one it doesn’t. Get a key at aistudio.google.com/apikey.' },
-  { label: 'Mistral', url: 'https://api.mistral.ai/v1', model: 'mistral-large-latest' },
-  { label: 'NVIDIA', url: 'https://integrate.api.nvidia.com/v1', model: 'nvidia/nemotron-3.5-super-vl-120b-a12b' },
-  { label: 'Grok', url: 'https://api.grok.com/v1', model: GROK_MODEL },
+    note: 'With a free Gemini key, Google may use what you send to improve its products, and people there may read it. With a paid one it doesn’t.' },
+  { label: 'Mistral', url: 'https://api.mistral.ai/v1', model: 'mistral-large-latest', getKey: 'https://console.mistral.ai/api-keys' },
+  { label: 'NVIDIA', url: 'https://integrate.api.nvidia.com/v1', model: 'nvidia/nemotron-3.5-super-vl-120b-a12b', getKey: 'https://build.nvidia.com/settings/api-keys' },
+  { label: 'Grok', url: 'https://api.grok.com/v1', model: GROK_MODEL, getKey: 'https://console.x.ai' },
 ];
 
 /** The hosted model at this address, if it is one of ours. */

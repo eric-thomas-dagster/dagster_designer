@@ -230,7 +230,9 @@ async def local_models(base_url: str | None = None) -> LocalModelsResponse:
     if not base:
         return LocalModelsResponse(error="Enter your local server's URL first.")
     headers = {}
-    key = os.getenv("LOCAL_LLM_API_KEY", "").strip()
+    # The saved key belongs to the saved address: never send it to another one that is only being tried.
+    same = httpx.URL(base).host == httpx.URL(llm_endpoints.local_base_url() or base).host
+    key = os.getenv("LOCAL_LLM_API_KEY", "").strip() if same else ""
     if key:
         headers["Authorization"] = f"Bearer {key}"
     try:

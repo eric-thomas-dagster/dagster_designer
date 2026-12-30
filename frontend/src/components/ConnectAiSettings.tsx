@@ -61,7 +61,7 @@ function CodingApp({ app, onChange }: { app: AiApp; onChange: (apps: AiApp[]) =>
   );
 }
 
-/** Settings > Connect your AI: let Claude (or another AI app on this computer) build in Designer. */
+/** Settings > Use from Claude or Codex: let Claude (or another AI app on this computer) build in Designer. */
 export function ConnectAiSettings() {
   const [info, setInfo] = useState<McpConnection | null>(null);
   const [failed, setFailed] = useState(false);
@@ -90,8 +90,7 @@ export function ConnectAiSettings() {
   return (
     <div className="space-y-5 text-sm text-gray-700">
       <p>
-        Connect Claude, then tell it what you want. It finds the right components, builds the project here, runs it, and fixes what breaks.
-        You see each step appear on the canvas. Keep Designer open while it works.
+        This is the other way round: you chat in Claude or Codex, and it builds here. Keep Designer open while it works.
       </p>
 
       <section className="rounded-lg border border-gray-200 p-4">
