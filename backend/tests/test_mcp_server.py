@@ -406,3 +406,28 @@ def test_claude_is_told_where_the_project_is(connected, monkeypatch, tmp_path):
     here = mcp_tools.project_service.get_project("here")
     here.graph = SimpleNamespace(nodes=[], edges=[])
     assert mcp_tools.describe(here)["folder"] == (tmp_path / here.id).as_posix()
+
+
+def test_an_agents_runs_say_what_each_cost_and_took(monkeypatch):
+    from app.api import agents, runs
+    agent = SimpleNamespace(id="note", label="Morning note", component_type="x.AgenticPipelineComponent",
+                            attributes={"asset_name_prefix": "note", "steps": [{"id": "answer"}], "policy": {"budget": {"max_cost_usd": 0.05}}})
+    monkeypatch.setattr(mcp_tools, "_project", lambda *a, **k: SimpleNamespace(id="p", is_dagster_plus=False, components=[agent]))
+
+    async def history(project, asked):
+        assert asked.agents == {"note": ["note_answer"]}
+        return {"ready": True, "agents": {"note": {"more": False, "runs": [
+            {"run_id": "b", "at": 100.0, "ok": False, "cost": None, "seconds": None, "tokens": None, "steps": {}},
+            {"run_id": "a", "at": 50.0, "ok": True, "cost": 0.0007, "seconds": 1.6, "tokens": 476, "steps": {"answer": {"cost": 0.0007, "seconds": 1.6, "model": "m", "tools": []}}}]}}}
+
+    async def query(project, params):
+        return SimpleNamespace(runs=[runs.Run(run_id="a", status="SUCCESS", start_time=10, end_time=50.04, partition="2026-12-29")])
+    monkeypatch.setattr(agents, "history", history)
+    monkeypatch.setattr(runs, "query_runs", query)
+    said = asyncio.run(mcp_tools.list_runs("Shop", agent="morning note"))
+    assert said["limits"] == {"budget": {"max_cost_usd": 0.05}}
+    assert said["runs"][0].items() >= {"run_id": "b", "finished": False, "steps": {}}.items() and "cost_usd" not in said["runs"][0]
+    assert said["runs"][1].items() >= {"for": "2026-12-29", "seconds_whole_run": 40.0, "seconds_agent": 1.6, "cost_usd": 0.0007}.items()
+    assert said["runs"][1]["steps"]["answer"] == {"cost": 0.0007, "seconds": 1.6, "model": "m"}
+    with pytest.raises(mcp_tools.ToolError, match="Agents: note"):
+        asyncio.run(mcp_tools.list_runs("Shop", agent="other"))
