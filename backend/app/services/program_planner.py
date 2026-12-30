@@ -68,29 +68,34 @@ async def events(program: str, prompt: str, components: list[dict[str, Any]], pr
     """{"type": "status", "text"} while it works, then one {"type": "result", ...} in the shape Claude Code's last event has."""
     ends, usage = time.monotonic() + timeout, {}
     messages: list[dict[str, Any]] = [{"role": "user", "content": prompt}]
-    for turn in range(MAX_TURNS):
-        left = ends - time.monotonic()
-        if left <= 0:
-            break
-        yield {"type": "status", "text": f"{ai_program.name(program)} is working on the plan…"}
-        tools = [_PLAN] if turn == MAX_TURNS - 1 else [_SEARCH, _FIELDS, _READ, _PLAN]
-        said = await claude_code_llm.messages_response({"system": rules(), "messages": messages, "tools": tools, "tool_choice": {"type": "any"}}, model=program, timeout=left)
-        for key, count in _parts_of_usage(said.get("usage")).items():
-            usage[key] = usage.get(key, 0) + count
-        calls = [b for b in said["content"] if b["type"] == "tool_use"]
-        results = []
-        for call in calls:
-            if call["name"] == "return_plan":
-                wrong = ai_program.mismatch(call["input"], PLAN_SCHEMA, "the plan")
-                if not wrong:
-                    yield {"type": "status", "text": "Writing up the plan"}
-                    yield {"type": "result", "structured_output": call["input"], "usage": usage}
-                    return
-                found = f"The plan can't be used: {wrong}. Call return_plan again."
-            else:
-                doing, found = await _look_up(call["name"], call["input"], components, project_dir)
-                yield {"type": "status", "text": doing}
-            results.append({"type": "tool_result", "tool_use_id": call["id"], "content": found})
-        messages += [{"role": "assistant", "content": said["content"] or json.dumps({"calls": []})},
-                     {"role": "user", "content": results or "You called no tool. Look something up, or call return_plan."}]
+    talk: dict[str, Any] = {}
+    turns = MAX_TURNS * 4 if program == "agy" else MAX_TURNS  # it looks things up one at a time, in one conversation
+    try:
+        for turn in range(turns):
+            left = ends - time.monotonic()
+            if left <= 0:
+                break
+            yield {"type": "status", "text": f"{ai_program.name(program)} is working on the plan…"}
+            tools = [_PLAN] if turn == turns - 1 else [_SEARCH, _FIELDS, _READ, _PLAN]
+            said = await claude_code_llm.messages_response({"system": rules(), "messages": messages, "tools": tools, "tool_choice": {"type": "any"}, "talk": talk}, model=program, timeout=left)
+            for key, count in _parts_of_usage(said.get("usage")).items():
+                usage[key] = usage.get(key, 0) + count
+            calls = [b for b in said["content"] if b["type"] == "tool_use"]
+            results = []
+            for call in calls:
+                if call["name"] == "return_plan":
+                    wrong = ai_program.mismatch(call["input"], PLAN_SCHEMA, "the plan")
+                    if not wrong:
+                        yield {"type": "status", "text": "Writing up the plan"}
+                        yield {"type": "result", "structured_output": call["input"], "usage": usage}
+                        return
+                    found = f"The plan can't be used: {wrong}. Call return_plan again."
+                else:
+                    doing, found = await _look_up(call["name"], call["input"], components, project_dir)
+                    yield {"type": "status", "text": doing}
+                results.append({"type": "tool_result", "tool_use_id": call["id"], "content": found})
+            messages += [{"role": "assistant", "content": said["content"] or json.dumps({"calls": []})},
+                         {"role": "user", "content": results or "You called no tool. Look something up, or call return_plan."}]
+    finally:
+        await claude_code_llm.done(talk)
     raise GenieError(f"{ai_program.name(program)} didn't finish the plan. Try a narrower request, or choose another model.")

@@ -6,7 +6,7 @@ import { notify } from './Notifications';
 import { notifyAiProvidersChanged } from './SettingsDialog';
 
 const LONGEST = 5 * 60_000;
-const ACCOUNT: Partial<Record<Program['id'], string>> = { claude: 'Claude', codex: 'ChatGPT' };
+const ACCOUNT: Partial<Record<Program['id'], string>> = { claude: 'Claude', codex: 'ChatGPT', agy: 'Google' };
 
 /** Opens the program's own sign-in page in the browser and waits until it's done. The sign-in stays with the program. */
 export function ProgramSignInButton({ program, onSignedIn }: { program: Program['id']; onSignedIn: (next: AiProvidersStatus) => void }) {

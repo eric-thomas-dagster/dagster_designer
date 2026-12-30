@@ -6,7 +6,7 @@ export interface Program { id: 'claude' | AiProgram['id']; name: string; found: 
 type Flags = Partial<Pick<AiProvidersStatus, 'claude_code_installed' | 'claude_code_enabled' | 'claude_code_signed_in' | 'other_programs'>>;
 
 /** Whose plan each one uses. */
-export const PLAN_OF: Record<Program['id'], string> = { claude: 'your Claude plan', codex: 'your ChatGPT plan', vibe: 'your Mistral plan', opencode: 'the model you chose in it' };
+export const PLAN_OF: Record<Program['id'], string> = { claude: 'your Claude plan', codex: 'your ChatGPT plan', vibe: 'your Mistral plan', opencode: 'the model you chose in it', agy: 'your Google plan' };
 
 /** Those that sign in from a terminal, and how. */
 export const TERMINAL_SIGN_IN: Partial<Record<Program['id'], string>> = { vibe: 'vibe --setup', opencode: 'opencode auth login' };
@@ -28,8 +28,8 @@ export function bestProgram(ai: Flags): Program | undefined {
 }
 
 /** The model a picker sends for a program, and back. */
-export const isProgramModel = (model: string) => ['claude-code', 'codex', 'vibe', 'opencode'].includes(model);
-export const programName = (model: string) => ({ codex: 'Codex', vibe: 'Mistral Vibe', opencode: 'OpenCode' })[model] ?? 'Claude Code';
+export const isProgramModel = (model: string) => ['claude-code', 'codex', 'vibe', 'opencode', 'agy'].includes(model);
+export const programName = (model: string) => ({ codex: 'Codex', vibe: 'Mistral Vibe', opencode: 'OpenCode', agy: 'Antigravity' })[model] ?? 'Claude Code';
 
 const ONLY_FREE = 'Signed in, but only with free models. Designer leaves those off, because some train on what you send.';
 
@@ -49,6 +49,6 @@ export function programState(p: AiProgram): { ready: boolean; text: string } {
   if (p.only_free) return { ready: false, text: ONLY_FREE };
   if (p.signed_in === false) return { ready: false, text: 'Found, not signed in yet.' };
   // Vibe can keep its sign-in where only a real question shows it.
-  if (p.signed_in == null) return { ready: p.on, text: p.on ? 'On.' : `Found. If you haven’t signed in yet, run ${TERMINAL_SIGN_IN[p.id] ?? 'codex login'} in a terminal first.` };
+  if (p.signed_in == null) return { ready: p.on, text: p.on ? 'On.' : `Found. If you haven’t signed in yet, run ${TERMINAL_SIGN_IN[p.id] ?? (p.id === 'agy' ? 'agy login' : 'codex login')} in a terminal first.` };
   return { ready: true, text: p.on ? 'Signed in and on.' : 'Signed in. Switch it on to use it.' };
 }

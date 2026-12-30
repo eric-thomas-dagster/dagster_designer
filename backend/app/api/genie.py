@@ -180,7 +180,7 @@ async def _choose_program(program: str | None) -> AiProvidersStatus:
 
 
 class AiProgramRequest(BaseModel):
-    program: Literal["claude", "codex", "vibe", "opencode"] | None = None
+    program: Literal["claude", "codex", "vibe", "opencode", "agy"] | None = None
 
 
 @router.post("/program", response_model=AiProvidersStatus)
@@ -190,7 +190,7 @@ async def set_ai_program(request: AiProgramRequest) -> AiProvidersStatus:
 
 
 @router.post("/program/{program}/sign-in", response_model=AiProvidersStatus)
-async def sign_in_to_ai_program(program: Literal["codex", "vibe", "opencode"], http: Request) -> AiProvidersStatus:
+async def sign_in_to_ai_program(program: Literal["codex", "vibe", "opencode", "agy"], http: Request) -> AiProvidersStatus:
     """Open the program's own sign-in page in this computer's browser and choose it. The page asks /providers?refresh=true until it is signed in."""
     from .mcp_server import require_local
 

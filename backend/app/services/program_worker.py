@@ -200,6 +200,9 @@ async def stream(program: str, prompt: str, folders: list[Folder], *, change: bo
     own = {"list_files": files.list_files, "find_text": files.find_text, "read_file": files.read_file,
            "edit_file": files.edit_file, "write_file": files.write_file, "delete_file": files.delete_file}
     messages: list[dict[str, Any]] = [{"role": "user", "content": prompt}]
+    talk: dict[str, Any] = {}
+    if program == "agy":  # it asks for one thing at a time, and isn't asked anew for each
+        turns *= 4
     ends, usage, unchecked, sent_back = time.monotonic() + timeout, {}, False, 0
 
     async def do(name: str, args: dict[str, Any]) -> str:
@@ -228,7 +231,7 @@ async def stream(program: str, prompt: str, folders: list[Folder], *, change: bo
                 break
             _make_room(messages)
             last = turn == turns - 1
-            asked = {"system": f"{_SYSTEM}\n\n{system}".strip(), "messages": messages, "tools": [_FINISH] if last else tools, "tool_choice": {"type": "any"}}
+            asked = {"system": f"{_SYSTEM}\n\n{system}".strip(), "messages": messages, "tools": [_FINISH] if last else tools, "tool_choice": {"type": "any"}, "talk": talk}
             try:
                 said = await claude_code_llm.messages_response(asked, model=program, timeout=min(left, ONE_ANSWER))
             except ai_program.TooSlow:  # one slow answer mustn't throw away the work so far
@@ -263,6 +266,8 @@ async def stream(program: str, prompt: str, folders: list[Folder], *, change: bo
                          {"role": "user", "content": results or "You called no tool. Go on with the work, or call finish."}]
     except GenieError as e:
         problem = str(e)
+    finally:
+        await claude_code_llm.done(talk)
     if not timed_out:
         yield _line(type="result", is_error=True, result=problem, usage=usage)
     yield _line(type="designer", event="finished", returncode=1, timed_out=timed_out, stderr=problem)
