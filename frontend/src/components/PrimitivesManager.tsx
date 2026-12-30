@@ -8,7 +8,7 @@ import * as Tabs from '@radix-ui/react-tabs';
 import * as Dialog from '@radix-ui/react-dialog';
 import Editor from '@monaco-editor/react';
 import { scheduleName } from '@/lib/runName';
-import { jobPiece, pieceOf, startOf, pipelineName, pipelineOf, sayAutomation, startersOf, startsOf, whatItDoes } from '@/lib/pipelines';
+import { jobsOfSchedules, jobPiece, pieceOf, startOf, pipelineName, pipelineOf, sayAutomation, startersOf, startsOf, whatItDoes } from '@/lib/pipelines';
 import { AutomationHistory } from './AutomationHistory';
 import { PipelinePicture } from './PipelinePicture';
 import { RefreshButton } from './RefreshButton';
@@ -334,7 +334,10 @@ export function PrimitivesManager({
 
     // For other categories (jobs, schedules, sensors), merge with definitions if available
     const templatePrimitives = primitives;
-    const definitionPrimitives = allDefinitions?.[categoryKey] || [];
+    // Until Dagster has loaded the project, a schedule's own job comes from the files: the row would otherwise change under the pointer,
+    // with Run where the pencil was.
+    const definitionPrimitives: Array<{ name: string }> = allDefinitions?.[categoryKey]
+      ?? (category === 'job' && currentProject && !(currentProject as any).is_dagster_plus ? jobsOfSchedules(currentProject).map((name) => ({ name })) : []);
 
     // Mark template primitives as managed
     const managed = templatePrimitives.map(p => ({ ...p, isManaged: true }));

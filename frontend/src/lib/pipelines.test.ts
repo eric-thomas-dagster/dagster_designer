@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { draftPieces } from './livePipeline';
-import { asSentence, changedSettings, checksIn, pipelineOf, drawPipeline, inPlace, otherStarts, placesOf, sayAutomation, settledFields, pieceOf, pipelineItems, pipelineName, runnableSteps, sayStart, startersOf, startItems, startsOf, startOf, whatIsWrong, whatItDoes, type Project, type Start } from './pipelines';
+import { asSentence, jobsOfSchedules, changedSettings, checksIn, pipelineOf, drawPipeline, inPlace, otherStarts, placesOf, sayAutomation, settledFields, pieceOf, pipelineItems, pipelineName, runnableSteps, sayStart, startersOf, startItems, startsOf, startOf, whatIsWrong, whatItDoes, type Project, type Start } from './pipelines';
 
 const T = 'dagster_community_components.';
 const node = (key: string, group = 'shop', more = {}) => ({ id: key.replace(/\//g, '_'), data: { asset_key: key, group_name: group, ...more } });
@@ -47,6 +47,17 @@ describe('a pipeline', () => {
     expect(whatIsWrong({ ...files, folder: '' } as Start, [])).toContain('folder');
   });
   it('offers only what can run', () => expect(runnableSteps(project()).map((a) => a.key)).toEqual(['clean', 'raw/orders', 'report']));
+});
+
+describe('a schedule with steps of its own', () => {
+  it('makes a job that is known from the files, under the name Dagster gives it', () => {
+    const cron = (id: string, attributes: Record<string, unknown>) => ({ id, component_type: 'dagster_community_components.CronScheduleComponent', attributes });
+    const project = { components: [cron('a', { schedule_name: 'morning', asset_keys: ['x'] }), cron('b', { schedule_name: 'night', job_name: 'tidy', asset_keys: ['x'] }),
+      cron('c', { schedule_name: 'noon', existing_job_name: 'shop' })] } as unknown as Project;
+    expect(jobsOfSchedules(project)).toEqual(['morning_job', 'tidy']);
+    expect(pieceOf(project, 'job', 'morning_job')?.id).toBe('a');
+    expect(pipelineOf(project, 'schedule', 'morning')).toBe('morning_job');
+  });
 });
 
 describe('its picture', () => {
