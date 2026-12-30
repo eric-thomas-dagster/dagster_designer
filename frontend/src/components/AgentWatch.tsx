@@ -1,3 +1,4 @@
+import { SimpleMarkdown } from './SimpleMarkdown';
 import { useEffect, useState } from 'react';
 import { useQuery } from '@tanstack/react-query';
 import { Check, Loader2, Sparkles, X } from 'lucide-react';
@@ -54,7 +55,7 @@ export function AgentWatch({ onOpen }: { onOpen: () => void }) {
         {answer?.text && (
           <div className="mt-3 text-sm">
             <p className="flex items-center gap-1.5 text-xs text-gray-500"><TryMark state={answer.state} /><b className="font-medium text-gray-900">{readable(latest!.id)}</b> {outcomeOf(answer)}</p>
-            <p className="mt-1 line-clamp-3 whitespace-pre-wrap break-words text-gray-800">{answer.text}</p>
+            <div className="mt-1 max-h-28 overflow-y-auto break-words"><SimpleMarkdown large text={answer.text} /></div>
           </div>
         )}
         {tried?.error && <p className="mt-2 break-words text-xs text-red-700">{tried.error}</p>}

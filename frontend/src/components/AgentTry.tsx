@@ -7,6 +7,7 @@ import { isKept, keepTold, outcomeOf, tryNeeds, type Told, type Trying } from '@
 import { changesFrom, changingTools, costOf } from '@/lib/agentTries';
 import { ago } from '@/lib/catalog';
 import { AgentCompare } from './AgentCompare';
+import { SimpleMarkdown } from './SimpleMarkdown';
 import type { AgentTry } from '@/services/api';
 
 type State = AgentTry['steps'][string]['state'];
@@ -35,13 +36,19 @@ export function AgentTryPanel({ attributes, trying, onPick, brief, onUse }: { /*
   const last = useRef<HTMLLIElement>(null);
   const shown = steps.filter((s) => result?.steps[s.id]);
   useEffect(() => { if (busy) last.current?.scrollIntoView({ block: 'nearest', behavior: 'smooth' }); }, [shown.length, busy]);
+  // When it's done, the answer is what to look at: it is often below the edge.
+  const wasBusy = useRef(busy);
+  useEffect(() => {
+    if (wasBusy.current && !busy) last.current?.scrollIntoView({ block: 'start', behavior: 'smooth' });
+    wasBusy.current = busy;
+  }, [busy]);
   // Starting it is the real thing: Claude has no way to only look.
   const starts = steps.some((s) => s.op === 'claude_cloud_task');
   const [sure, setSure] = useState(false);
   const [comparing, setComparing] = useState(false);
   const why = missing ?? (wants && !text.trim() ? `Type ${wants.replace(/^An? /, (m) => m.toLowerCase()).replace(/^S/, 's')} first.` : starts && !sure ? 'Tick the box below first.' : null);
   return (
-    <section aria-label="Try it" className="space-y-2">
+    <section aria-label="Try it" data-not-kept className="space-y-2">
       <div className="flex items-start gap-2">
         <textarea aria-label="What to try it with" rows={2} value={text} onChange={(e) => setText(e.target.value)} placeholder={wants ?? 'Leave this empty to use what goes in, or type something else to try'}
           className="min-w-0 flex-1 rounded-md border border-gray-300 bg-white px-2 py-1.5 text-sm focus:outline-none focus:ring-2 focus:ring-blue-500" />
@@ -115,7 +122,7 @@ export function AgentAnswers({ ids, answers, onPick, last, before, onAgain, onRe
             </div>
             {r.note && <p className="mt-1 text-xs text-amber-800">{r.note}</p>}
             {r.error && <p className="mt-1 break-words text-xs text-red-700">{r.error}</p>}
-            {r.text && <Answer text={r.text} cut={r.cut} />}
+            {r.text && <Answer key={r.state} text={r.text} cut={r.cut} open={i === ids.length - 1 && r.state === 'done' && r.text.length < 3000} />}
             {told.filter((t) => t.step === id).map((t, n) => (
               <p key={n} className="mt-1.5 flex items-start gap-2 rounded bg-gray-50 px-2 py-1 text-xs text-gray-700">
                 <span className="min-w-0 flex-1 break-words">You asked: {t.words}</span>
@@ -151,14 +158,15 @@ function Reply({ onSend }: { onSend: (words: string) => void }) {
   );
 }
 
-export function Answer({ text, cut }: { text: string; cut?: boolean }) {
-  const [all, setAll] = useState(false);
+export function Answer({ text, cut, open }: { text: string; cut?: boolean; /** Not shortened: it is what somebody asked for. */ open?: boolean }) {
+  const [all, setAll] = useState(!!open);
   const long = text.length > 280 || text.split('\n').length > 4;
   const said = readAnswer(text, cut);
   return (
     <div className="mt-1">
       {said.kind === 'text'
-        ? <p className={`whitespace-pre-wrap break-words text-sm text-gray-800 ${long && !all ? 'line-clamp-4' : ''}`}>{text}{all && cut ? '…' : ''}</p>
+        // A line that ends is a line that ends, also where Markdown would run it on.
+        ? <div className={`break-words ${long && !all ? 'relative max-h-24 overflow-hidden' : ''}`}><SimpleMarkdown large text={text.replace(/([^\n])\n(?!\n)/g, '$1  \n') + (all && cut ? '…' : '')} /></div>
         : <div className={long && !all ? 'max-h-24 overflow-hidden' : ''}><Laid answer={said} />{all && cut && <p className="mt-2 text-xs text-gray-500">This is only the start of it.</p>}</div>}
       {long && <button type="button" onClick={() => setAll(!all)} className="mt-0.5 text-xs text-primary hover:underline">{all ? 'Show less' : 'Show all'}</button>}
     </div>

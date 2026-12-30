@@ -9,19 +9,20 @@ import remarkGfm from 'remark-gfm';
  * Shared across pages rather than duplicated per-caller since any surface
  * that renders LLM output benefits from this the same way.
  */
-export function SimpleMarkdown({ text }: { text: string }) {
+export function SimpleMarkdown({ text, large }: { text: string; /** To read, not to glance at. */ large?: boolean }) {
+  const size = large ? 'text-sm' : 'text-xs';
   return (
-    <div className="text-xs text-gray-700 leading-relaxed dbt-markdown">
+    <div className={`${size} text-gray-700 leading-relaxed dbt-markdown`}>
       <ReactMarkdown
         remarkPlugins={[remarkGfm]}
         components={{
           h1: ({ children }) => <h1 className="text-base font-semibold text-gray-900 mt-4 mb-2">{children}</h1>,
           h2: ({ children }) => <h2 className="text-sm font-semibold text-gray-900 mt-3 mb-2">{children}</h2>,
           h3: ({ children }) => <h3 className="text-xs font-semibold text-gray-900 uppercase tracking-wider mt-3 mb-1.5">{children}</h3>,
-          p: ({ children }) => <p className="text-xs text-gray-700 mb-2 last:mb-0">{children}</p>,
+          p: ({ children }) => <p className={`${size} text-gray-700 mb-2 last:mb-0`}>{children}</p>,
           ul: ({ children }) => <ul className="list-disc pl-5 mb-2 space-y-0.5">{children}</ul>,
           ol: ({ children }) => <ol className="list-decimal pl-5 mb-2 space-y-0.5">{children}</ol>,
-          li: ({ children }) => <li className="text-xs text-gray-700">{children}</li>,
+          li: ({ children }) => <li className={`${size} text-gray-700`}>{children}</li>,
           strong: ({ children }) => <strong className="font-semibold text-gray-900">{children}</strong>,
           em: ({ children }) => <em className="italic">{children}</em>,
           code: ({ children, className }) => {

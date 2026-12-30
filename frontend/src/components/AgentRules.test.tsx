@@ -23,3 +23,12 @@ it('shows what has no limit, and saves the limits a person sets', async () => {
   await waitFor(() => screen.getByRole('button', { name: 'Set limits' }));
   expect(onSave).toHaveBeenCalledWith({ budget: { max_cost_usd: 0.05 }, network: { allow_hosts: [] }, env: { allow: ['OPENAI_API_KEY'] } });
 });
+
+it('says what a Claude step may do on this computer', () => {
+  const step = { id: 'answer', op: 'claude_code', allowed_tools: ['Read', 'Glob', 'Grep', 'Bash(python *)', 'Bash(python3 *)'], working_directory: '/shop', env_vars: [], allowed_domains: [] };
+  const agent: any = { id: 'r', component_type: 'dagster_community_components.AgenticPipelineComponent', attributes: { asset_name_prefix: 'refund', steps: [step] } };
+  render(<QueryClientProvider client={new QueryClient()}><AgentRules components={[agent]} agent={agent} onSave={vi.fn()} onPicture={() => undefined} /></QueryClientProvider>);
+  screen.getByText(/Read the files in its folder\. Run only python, python3/);
+  screen.getByText('Its commands: none');
+  screen.getByText('None');
+});

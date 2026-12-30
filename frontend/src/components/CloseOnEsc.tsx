@@ -10,8 +10,8 @@ export function CloseOnEsc({ onClose, active = true }: { onClose: () => void; ac
   useEffect(() => {
     const popup = here.current?.parentElement;
     if (!popup) return;
-    // A search box is not something to lose.
-    const typed = (e: Event) => { if ((e.target as HTMLInputElement | null)?.type !== 'search') filledIn.current = true; };
+    // A search box, or something to try it with, is not something to lose.
+    const typed = (e: Event) => { const field = e.target as HTMLInputElement | null; if (field?.type !== 'search' && !field?.closest('[data-not-kept]')) filledIn.current = true; };
     popup.addEventListener('input', typed);
     return () => popup.removeEventListener('input', typed);
   }, []);

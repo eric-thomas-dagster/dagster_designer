@@ -1,6 +1,6 @@
 /** A skill as an agent: its instructions, the files that go with them, and what it seems to need. */
 import type { ClaudeConnector, Skill } from '@/services/api';
-import { environmentIn, withCommands } from './agentEnvironment';
+import { environmentIn, PYTHON, withCommands } from './agentEnvironment';
 import { STEP_KINDS, toId, type Step } from './agentFlow';
 import type { AgentStarter } from './agentStarters';
 import { BEST_CLAUDE } from './claudeModels';
@@ -10,7 +10,7 @@ import { doneBy } from './doneBy';
 import { inRepository } from './workPlace';
 
 /** The programs its own scripts are run with. */
-const RUNS: [RegExp, string][] = [[/\.py$/i, 'python *'], [/\.(js|mjs)$/i, 'node *'], [/\.sh$/i, 'bash *']];
+const RUNS: [RegExp, string][] = [[/\.py$/i, PYTHON[0]], [/\.py$/i, PYTHON[1]], [/\.(js|mjs)$/i, 'node *'], [/\.sh$/i, 'bash *']];
 
 export function agentFromSkill({ skill, asked, claude, connectors }: {
   skill: Skill;
