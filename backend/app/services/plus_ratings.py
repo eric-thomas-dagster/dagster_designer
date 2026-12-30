@@ -10,6 +10,8 @@ from .dagster_plus_client import report_observation
 RUN, GOOD, NOTE, VERSION = "designer/run", "designer/good", "designer/note", "designer/agent_version"
 # The run's receipt in the deployment's own receipt store, for an agent that has `receipts` on.
 RECEIPT = "designer/receipt_id"
+# Where it was said, when not here: the sensor of plus_receipts tells what the receipt store has from Slack and the like.
+FROM = "designer/from"
 EACH = 200
 _QUERY = """
 query DesignerRatings($keys: [AssetKeyInput!], $limit: Int) {
@@ -39,13 +41,21 @@ def read(nodes: list[dict[str, Any]]) -> dict[str, dict[str, dict[str, Any]]]:
         for o in sorted(n.get("assetObservations") or [], key=lambda o: float(o["timestamp"])):
             says = {e["label"]: e.get("text") for e in o.get("metadataEntries") or []}
             if says.get(RUN) and says.get(GOOD):
-                out.setdefault("/".join(n["assetKey"]["path"]), {})[says[RUN]] = {"good": {"yes": True, "no": False}.get(says[GOOD]), "note": says.get(NOTE) or "", "at": datetime.fromtimestamp(float(o["timestamp"]) / 1000, timezone.utc).isoformat()}
+                out.setdefault("/".join(n["assetKey"]["path"]), {})[says[RUN]] = {"good": {"yes": True, "no": False}.get(says[GOOD]), "note": says.get(NOTE) or "", "at": datetime.fromtimestamp(float(o["timestamp"]) / 1000, timezone.utc).isoformat(), **({"from": says[FROM]} if says.get(FROM) else {})}
     return out
 
 
-async def ratings(project: Any, assets: list[str], here: dict[str, dict[str, dict[str, Any]]]) -> dict[str, dict[str, dict[str, Any]]]:
-    """`here`: what was rated on this computer before ratings went to Dagster+. What Dagster+ has about a run counts more."""
+async def ratings(project: Any, agents: list[list[str]], here: dict[str, dict[str, dict[str, Any]]]) -> dict[str, dict[str, dict[str, Any]]]:
+    """By the first asset of each agent. `agents`: what each saves; a rating can be on any of it. `here`: what was rated on this computer before
+    ratings went to Dagster+. What Dagster+ has about a run counts more."""
+    assets = [a for saves in agents for a in saves]
     parts = await asyncio.gather(*(plus_change._ask(project, _QUERY, None, {"keys": [{"path": a.split("/")} for a in assets[i:i + 20]], "limit": EACH}) for i in range(0, len(assets), 20)))
     there = read([n for p in parts for n in p.get("assetNodes") or []])
-    both = {a: {**here.get(a, {}), **there.get(a, {})} for a in {*here, *there}}
-    return {a: kept for a, of in both.items() if (kept := {r: s for r, s in of.items() if s["good"] is not None})}
+    out = {}
+    for saves in agents:
+        of = dict(here.get(saves[0], {}))
+        for run, said in sorted((x for a in saves for x in there.get(a, {}).items()), key=lambda x: x[1]["at"]):
+            of[run] = said
+        if kept := {r: s for r, s in of.items() if s["good"] is not None}:
+            out[saves[0]] = kept
+    return out

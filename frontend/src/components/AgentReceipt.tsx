@@ -79,7 +79,7 @@ export function AgentReceipt({ projectId, name, runId, assets, inputTag, given, 
         </div>
         {r && (
           <div className="flex flex-wrap items-start justify-between gap-3 border-t border-gray-200 px-5 py-3">
-            {assets[0] && r.steps.length > 0 ? <div className="min-w-0 flex-1"><RateAnswer projectId={projectId} runId={runId} asset={assets[0]} version={r.version} rating={(ratings ? ratings[assets[0]]?.[runId] : r.rating) ?? null} /></div> : <span />}
+            {assets[0] && r.steps.length > 0 ? <div className="min-w-0 flex-1"><RateAnswer projectId={projectId} runId={runId} asset={assets[0]} assets={assets} version={r.version} rating={(ratings ? ratings[assets[0]]?.[runId] : r.rating) ?? null} /></div> : <span />}
             <div className="flex flex-wrap items-center gap-2">{more?.({ ...r, rating: (ratings ? ratings[assets[0]]?.[runId] : r.rating) ?? null })}<button type="button" onClick={() => { onClose(); openRun(runId); }} className="rounded-md border border-gray-300 px-3 py-1.5 text-sm text-gray-700 hover:bg-gray-50">See the run</button></div>
           </div>
         )}
@@ -130,14 +130,16 @@ function LookedUp({ projectId, lookups }: { projectId: string; lookups: Receipt[
 /** The passages of a knowledge base with these ids, to read. */
 export function Passages({ projectId, knowledge, ids, say }: { projectId: string; knowledge: string; ids: string[]; /** Next to each one. */ say?: (id: string) => ReactNode }) {
   const { data, isLoading } = useQuery({ queryKey: ['knowledge-passages', projectId, knowledge], queryFn: () => knowledgeApi.read(projectId, knowledge, 'passages'), staleTime: 60_000, retry: false });
+  const none = !isLoading && !data?.passages?.length;
   const by = new Map((data?.passages ?? []).map((p) => [p.id, p]));
   return (
     <div className="rounded-md border border-gray-200">
       <p className="flex items-center gap-1.5 border-b border-gray-100 px-3 py-1.5 font-medium text-gray-900"><BookOpen className="h-3.5 w-3.5 text-violet-600" /> {readable(knowledge)} <span className="font-normal text-gray-500">{ids.length} {ids.length === 1 ? 'passage' : 'passages'}</span>{isLoading && <Loader2 className="h-3 w-3 animate-spin text-gray-400" />}</p>
+      {none && <p className="border-b border-gray-100 px-3 py-1.5 text-xs text-gray-500">Only their names are known here, not what they say.</p>}
       <ul className="max-h-72 divide-y divide-gray-100 overflow-y-auto">
         {ids.map((id) => {
           const p = by.get(id);
-          return <li key={id} className="px-3 py-2 text-xs"><p className="flex justify-between gap-2 text-gray-500"><span className="min-w-0 truncate">{p?.title ?? id}</span>{say?.(id)}</p>{p ? <details><summary className="line-clamp-2 cursor-pointer break-words text-gray-800">{p.text.replace(/\s+/g, ' ').trim()}</summary><p className="mt-1 whitespace-pre-wrap break-words rounded bg-gray-50 p-2 text-gray-800">{p.text}</p></details> : !isLoading && <p className="text-gray-500">This passage isn’t in it any more, or can’t be shown here.</p>}</li>;
+          return <li key={id} className="px-3 py-2 text-xs"><p className="flex justify-between gap-2 text-gray-500"><span className="min-w-0 truncate">{p?.title ?? id}</span>{say?.(id)}</p>{p ? <details><summary className="line-clamp-2 cursor-pointer break-words text-gray-800">{p.text.replace(/\s+/g, ' ').trim()}</summary><p className="mt-1 whitespace-pre-wrap break-words rounded bg-gray-50 p-2 text-gray-800">{p.text}</p></details> : !isLoading && !none && <p className="text-gray-500">This passage isn’t in it any more, or can’t be shown here.</p>}</li>;
         })}
       </ul>
     </div>

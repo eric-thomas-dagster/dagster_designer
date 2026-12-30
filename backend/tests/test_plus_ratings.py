@@ -37,10 +37,11 @@ def test_a_rating_is_an_event_on_the_agents_asset(monkeypatch):
 def test_the_last_word_counts_and_older_ratings_from_here_stay(monkeypatch):
     async def ask(project, gql, deployment=None, variables=None, timeout=30):
         return {"assetNodes": [{"assetKey": {"path": ["inbox"]}, "assetObservations": [  # the newest first, as Dagster gives them
-            _seen(4000, "r2", "taken back"), _seen(3000, "r1", "no", "wrong"), _seen(2000, "r1", "yes"), {"timestamp": "1000", "metadataEntries": []}]}]}
+            _seen(4000, "r2", "taken back"), _seen(3000, "r1", "no", "wrong"), _seen(2000, "r1", "yes"), {"timestamp": "1000", "metadataEntries": []}]},
+            {"assetKey": {"path": ["inbox_sent"]}, "assetObservations": [_seen(5000, "r3", "yes"), _seen(1500, "r1", "yes")]}]}
     monkeypatch.setattr(plus_change, "_ask", ask)
     here = {"inbox": {"r2": {"good": True, "note": "", "at": "x"}, "r0": {"good": True, "note": "", "at": "x"}}}
-    assert asyncio.run(plus_ratings.ratings(PROJECT, ["inbox"], here)) == {"inbox": {"r0": here["inbox"]["r0"], "r1": {"good": False, "note": "wrong", "at": "1970-01-01T00:00:03+00:00"}}}
+    assert asyncio.run(plus_ratings.ratings(PROJECT, [["inbox", "inbox_sent"], ["other"]], here)) == {"inbox": {"r0": here["inbox"]["r0"], "r1": {"good": False, "note": "wrong", "at": "1970-01-01T00:00:03+00:00"}, "r3": {"good": True, "note": "", "at": "1970-01-01T00:00:05+00:00"}}}
 
 
 def test_a_run_names_its_receipt_when_it_has_one():

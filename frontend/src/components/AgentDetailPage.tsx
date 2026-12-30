@@ -121,7 +121,7 @@ export function AgentDetailPage({ name, about, steps, history, reading, problem,
                   <tr key={r.run_id}>
                     <td className={`${TD} whitespace-nowrap text-gray-900`}>{when(r.at)}</td>
                     <td className={`${TD} ${r.ok ? 'text-emerald-700' : 'text-red-700'}`}>{r.ok ? 'Finished' : 'Failed'}</td>
-                    <td className={`${TD} py-1.5`}>{Object.keys(r.steps).length > 0 && <RateAnswer small projectId={receipts.projectId} runId={r.run_id} asset={agent} version={r.version} rating={ratings?.[r.run_id]} />}</td>
+                    <td className={`${TD} py-1.5`}>{Object.keys(r.steps).length > 0 && <RateAnswer small projectId={receipts.projectId} runId={r.run_id} asset={agent} assets={receipts.assets} version={r.version} rating={ratings?.[r.run_id]} />}</td>
                     <td className={`${TD} tabular-nums text-gray-700`}>{r.seconds === null ? '—' : howLong(r.seconds)}</td>
                     <td className={`${TD} tabular-nums text-gray-700`}>{r.cost === null ? '—' : `${money(r.cost)}${r.cost_known ? '' : ' or more'}`}</td>
                     <td className={`${TD} text-right`}><button type="button" onClick={() => (r.ok || Object.keys(r.steps).length ? setReceipt(r.run_id) : openRun(r.run_id))} className="whitespace-nowrap text-xs text-primary hover:underline">{r.ok || Object.keys(r.steps).length ? 'See the receipt' : 'See what went wrong'}</button></td>

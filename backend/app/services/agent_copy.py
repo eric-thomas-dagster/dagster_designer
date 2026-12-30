@@ -30,21 +30,34 @@ async def change_answer(project: Any, agent: dict[str, Any], step: str, words: s
     # An earlier answer that isn't all there is left out: that step runs again.
     whole = {i: s["text"] for i, s in said.items() if s.get("state") == "done" and s.get("text") and not s.get("cut")}
     config = agent_steps.change_config({"asset_name_prefix": agent["name"], "steps": agent["steps"]}, step, words, whole)
-    node = (await plus_change._ask(project, ASSET_TO_RUN_QUERY, None, {"assetKey": {"path": agent["assets"][0].split("/")}})).get("assetNodeOrError") or {}
-    if not node.get("repository"):
-        raise ValueError("Dagster+ doesn't have this agent any more.")
-    tags = [{"key": k, "value": v} for k, v in (("dagster/partition", last.get("partition")), (INPUT_TAG, last.get("input"))) if v]
-    params = {"selector": {"repositoryLocationName": agent["code_location"], "repositoryName": node["repository"]["name"], "pipelineName": "__ASSET_JOB",
-                           "assetSelection": [{"path": a.split("/")} for a in agent["assets"]]},
-              "mode": "default", "runConfigData": config, "executionMetadata": {"tags": tags}}
     try:
-        return await plus_live._launch(project, project.dagster_plus_deployment, params)
-    except plus_live._NotStarted:
-        raise ValueError("Nothing ran: Dagster+ didn't answer in time. Try again in a minute.") from None
+        return await _start(project, agent, {"dagster/partition": last.get("partition"), INPUT_TAG: last.get("input")}, config)
     except ToolError as e:
         if '"change"' in str(e) or "'change'" in str(e):
             raise ValueError("This agent runs on an older component library, which can't change an answer yet. Upgrade it and publish the agent again.") from None
         raise ValueError(str(e)) from None
+
+
+async def run(project: Any, agent: dict[str, Any], given: str, tag: str = INPUT_TAG) -> str:
+    """Runs the live agent, on what somebody typed if it takes that, and gives the id of the run. For the same partition as last time, if it has them."""
+    last = await agent_steps.read_last_run(_asker(project), agent["assets"], tag)
+    try:
+        return await _start(project, agent, {"dagster/partition": (last or {}).get("partition"), tag: given.strip()})
+    except ToolError as e:
+        raise ValueError(str(e)) from None
+
+
+async def _start(project: Any, agent: dict[str, Any], tags: dict[str, str | None], config: dict[str, Any] | None = None) -> str:
+    node = (await plus_change._ask(project, ASSET_TO_RUN_QUERY, None, {"assetKey": {"path": agent["assets"][0].split("/")}})).get("assetNodeOrError") or {}
+    if not node.get("repository"):
+        raise ValueError("Dagster+ doesn't have this agent any more.")
+    params = {"selector": {"repositoryLocationName": agent["code_location"], "repositoryName": node["repository"]["name"], "pipelineName": "__ASSET_JOB",
+                           "assetSelection": [{"path": a.split("/")} for a in agent["assets"]]},
+              "mode": "default", **({"runConfigData": config} if config else {}), "executionMetadata": {"tags": [{"key": k, "value": v} for k, v in tags.items() if v]}}
+    try:
+        return await plus_live._launch(project, project.dagster_plus_deployment, params)
+    except plus_live._NotStarted:
+        raise ValueError("Nothing ran: Dagster+ didn't answer in time. Try again in a minute.") from None
 
 
 def status(draft_id: str) -> dict[str, Any] | None:
