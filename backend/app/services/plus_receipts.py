@@ -49,8 +49,20 @@ def _set(text: str, is_it: Any, change: Any) -> str:
     return new.replace("\n", "\r\n") if "\r\n" in text else new
 
 
-def together(files: dict[str, str], agent: str | None = None) -> tuple[dict[str, str], dict[str, tuple[str, dict[str, Any]]], list[str]]:
-    """(files that change, steps to add as {folder: (component, settings)}, what it does in words). `agent`: None only turns the store's sensor on."""
+def _is_base(doc: Any, name: str) -> bool:
+    return _kind(doc) == "ContextEngineeringPipelineComponent" and _a(doc).get("asset_name") == name
+
+
+def _learning(receipts: Any, store: str) -> dict[str, Any]:
+    """The same as a knowledge base made here gets (LEARN in agentLookups.ts). What somebody set stays."""
+    now = receipts if isinstance(receipts, dict) else {}
+    return {**now, "resource_key": now.get("resource_key") or store, "window_days": now.get("window_days") or 30,
+            "quarantine": now.get("quarantine") or {"mean_outcome_below": -0.3, "mode": "flag"}}
+
+
+def together(files: dict[str, str], agent: str | None = None, knowledge: str | None = None) -> tuple[dict[str, str], dict[str, tuple[str, dict[str, Any]]], list[str]]:
+    """(files that change, steps to add as {folder: (component, settings)}, what it does in words). `agent`: what it needs to be rated.
+    `knowledge`: has this knowledge base learn from ratings. Neither: only turns the store's sensor on."""
     from .agent_change import _parts, _strings
     docs = [(path, d) for path, text in files.items() for _, d in _parts(text) if isinstance(d, dict)]
     now, add, says = dict(files), {}, []
@@ -63,7 +75,7 @@ def together(files: dict[str, str], agent: str | None = None) -> tuple[dict[str,
 
     stores = [(p, d) for p, d in docs if _kind(d) == "ContextReceiptStoreComponent"]
     kept = next(((p, d) for p, d in stores if str(_a(d).get("backend") or "sqlite").lower() != "sqlite"), None)
-    if kept is None and agent is None and not stores:
+    if kept is None and agent is None and knowledge is None and not stores:
         raise plus_change.ChangeError("This repository has no receipt store yet. Open one of its agents and choose “Set up ratings”.")
     path, doc = kept or (stores[0] if stores else (None, None))
     if doc is None:
@@ -79,11 +91,21 @@ def together(files: dict[str, str], agent: str | None = None) -> tuple[dict[str,
             settings = {k: v for k, v in settings.items() if k != "database_path"} | {"backend": "sql", "sql_url_env_var": DATABASE}
             why = f"Keeps receipts in a database instead of a file, which Dagster+ throws away after each run. Before you merge, set {DATABASE} on Dagster+ to its address. {why}"
         edit(path, lambda d: _kind(d) == "ContextReceiptStoreComponent" and _a(d).get("resource_key") == key, lambda _: settings, why)
-    if agent is None:
+    if agent is None and knowledge is None:
         return {p: t for p, t in now.items() if t != files[p]}, add, says
 
     store = str(settings.get("resource_key") or "context_receipts")
     uses: set[str] = set()
+    if knowledge is not None:
+        base = next((d for _, d in docs if _is_base(d, knowledge)), None)
+        if base is None:
+            raise plus_change.ChangeError(f"{knowledge} isn't made by a knowledge base step of this repository, so it can't be changed from here.")
+        if _a(base).get("execution_mode") == "sql":
+            raise plus_change.ChangeError(f"{knowledge} is built inside a warehouse. Open it in its project, and say there where the ratings are kept.")
+        for p, d in docs:
+            if _is_base(d, knowledge):
+                edit(p, lambda d: _is_base(d, knowledge), lambda a: {**a, "receipts": _learning(a.get("receipts"), store)},
+                     f"Has {knowledge} read the ratings each time it is built. Agents no longer get passages that keep being rated badly. Nothing is deleted.")
     for p, d in docs:
         if _kind(d) == "AgenticPipelineComponent" and _a(d).get("asset_name_prefix") == agent:
             uses = _strings(_a(d))
@@ -91,14 +113,14 @@ def together(files: dict[str, str], agent: str | None = None) -> tuple[dict[str,
                  lambda a: a if (a.get("receipts") or {}).get("resource_key") else {**a, "receipts": {"resource_key": store}}, "Has the agent write a receipt for each run.")
         elif _a(d).get("asset_name") == agent:
             uses = _strings(_a(d))
-    servers = [(p, d) for p, d in docs if _kind(d) in _SERVERS and _a(d).get("mcp_server_resource_key") and (not uses or _a(d)["mcp_server_resource_key"] in uses)]
+    servers = [(p, d) for p, d in docs if _kind(d) in _SERVERS and _a(d).get("mcp_server_resource_key") and (_a(d).get("knowledge_base") == knowledge if knowledge else not uses or _a(d)["mcp_server_resource_key"] in uses)]
     can = settings.get("sql_url_env_var") or settings.get("sql_connection")
     for p, d in servers if can else []:
         name = _a(d)["mcp_server_resource_key"]
         if not any(_a(d).get(k) for k in ("receipts_sql_url_env_var", "receipts_sql_connection")):
             edit(p, lambda d, name=name: _kind(d) in _SERVERS and _a(d).get("mcp_server_resource_key") == name,
                  lambda a: {k: v for k, v in a.items() if k != "receipts_db_path"} | {_SAME[k]: settings[k] for k in _SAME if settings.get(k)}, f"Has {name} write a receipt for each lookup.")
-    if any(_kind(d) == "MCPToolCallComponent" and _a(d).get("tool_name") == TOOL for _, d in docs):
+    if knowledge is not None or any(_kind(d) == "MCPToolCallComponent" and _a(d).get("tool_name") == TOOL for _, d in docs):
         pass
     elif servers and can:
         add["answer_ratings"] = ("mcp_tool_call", ratings_asset(_a(servers[0][1])["mcp_server_resource_key"]))
@@ -114,7 +136,7 @@ def ratings_asset(server: str) -> dict[str, Any]:
             "partition_dimensions": [{"name": "receipt", "type": "dynamic", "dynamic_partition_name": "context_receipts"}, {"name": "signal", "type": "static", "values": ["thumbs_up", "thumbs_down"]}]}
 
 
-async def setup(project: Any, location: str, agent: str | None = None) -> dict[str, Any]:
+async def setup(project: Any, location: str, agent: str | None = None, knowledge: str | None = None) -> dict[str, Any]:
     """The change to its repository: {files: [{path, before, after}], why}. Nothing is sent."""
     from .dagster_plus_token import project_token
     from .plus_live import _steps
@@ -124,7 +146,7 @@ async def setup(project: Any, location: str, agent: str | None = None) -> dict[s
     async with plus_change.GitHub(home.owner_repo) as gh:
         steps = await _steps(gh, home.defs_subdir, ref)
         before = {s["path"]: s["text"] for s in steps.values()}
-        after, add, says = together(before, agent)
+        after, add, says = together(before, agent, knowledge)
         # Never over a folder that has something else in it.
         named = {next(n for n in (name, *(f"{name}_{i}" for i in range(2, 100))) if n not in steps): what for name, what in add.items()}
         if named:

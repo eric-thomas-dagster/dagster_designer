@@ -3,7 +3,7 @@ import { useQuery } from '@tanstack/react-query';
 import { AlertTriangle, BookOpen, Loader2, Plus, Search } from 'lucide-react';
 import { useProjectStore } from '@/hooks/useProject';
 import { readable, stepsOf } from '@/lib/agentFlow';
-import { lookupsIn, outdated, saveTool, toolFor, usesTool, type Lookup } from '@/lib/agentLookups';
+import { learns, lookupsIn, outdated, saveTool, startLearning, toolFor, usesTool, type Lookup } from '@/lib/agentLookups';
 import { ago } from '@/lib/catalog';
 import { friendlyError } from '@/lib/friendlyError';
 import { knowledgeApi, type KnowledgeUse } from '@/services/api';
@@ -72,15 +72,23 @@ function Knowledge({ projectId, lookup, components, who, use, known, days, built
   const documents = new Set(passages.map((p) => p.source || p.title)).size;
   const empty = inside?.status === 'empty' || (!searchable && built && !built.last_run_status);
   const old = who.length > 0 && outdated(components, lookup);
+  const canLearn = searchable && who.length > 0 && !learns(components, lookup.assetName);
   const fix = async () => {
     setBusy(true);
     setProblem(null);
     try {
-      await saveTool(projectId, components, lookup);
-      await loadProject(projectId, { silent: true });
+      if (old) {
+        await saveTool(projectId, components, lookup);
+        await loadProject(projectId, { silent: true });
+      }
+      if (canLearn) {
+        await startLearning(projectId, useProjectStore.getState().currentProject?.components ?? components, lookup.assetName);
+        await loadProject(projectId, { silent: true });
+      }
     } catch (e) { setProblem(friendlyError((e as any)?.response?.data?.detail ?? (e as Error)?.message ?? String(e)).summary); } finally { setBusy(false); }
   };
   const wrong = use?.failing_chunks ?? [];
+  const out = passages.filter((p) => p.left_out).length;
   const closest = found.data?.passages ?? [];
   return (
     <li className="rounded-lg border border-gray-200 bg-white p-4 text-sm text-gray-800">
@@ -95,15 +103,17 @@ function Knowledge({ projectId, lookup, components, who, use, known, days, built
         </div>
         <button type="button" onClick={() => onOpen(lookup.assetName)} className={BUTTON}>See what’s in it</button>
       </div>
-      {old && <p className="mt-3 flex flex-wrap items-center gap-2 rounded-md bg-gray-50 px-3 py-2 text-gray-700"><span className="mr-auto">It doesn’t keep track yet of what gets used, or whether it helped.</span>
-        <button type="button" onClick={() => void fix()} disabled={busy} className={BUTTON}>{busy && <Loader2 className="h-3.5 w-3.5 animate-spin" />} Keep track</button></p>}
+      {(old || canLearn) && <p className="mt-3 flex flex-wrap items-center gap-2 rounded-md bg-gray-50 px-3 py-2 text-gray-700"><span className="mr-auto">{old ? 'It doesn’t keep track yet of what gets used, or whether it helped.' : 'Your ratings don’t change it yet. It can leave out passages that keep being rated badly, each time it runs. Nothing is deleted.'}</span>
+        <button type="button" onClick={() => void fix()} disabled={busy} className={BUTTON}>{busy && <Loader2 className="h-3.5 w-3.5 animate-spin" />} {old ? 'Keep track' : 'Learn from ratings'}</button></p>}
       {problem && <p role="alert" className="mt-2 text-red-700">{problem}</p>}
       {wrong.length > 0 && (
         <div className="mt-3">
           <p className="mb-1.5 flex items-start gap-1.5 font-medium text-amber-900"><AlertTriangle className="mt-0.5 h-3.5 w-3.5 flex-shrink-0" aria-hidden />{wrong.length === 1 ? 'This keeps leading to answers that weren’t good. Is it still right?' : 'These keep leading to answers that weren’t good. Are they still right?'}</p>
           <Passages projectId={projectId} knowledge={lookup.assetName} ids={wrong.map((w) => w.chunk_id)} say={(id) => { const w = wrong.find((x) => x.chunk_id === id); return w && <span className="flex-shrink-0 text-amber-800">used {times(w.retrievals)}</span>; }} />
+          {!canLearn && searchable && out < wrong.length && <p className="mt-1.5 text-gray-600">Agents no longer get what was used at least 5 times and keeps being rated badly, from the next time you run it.</p>}
         </div>
       )}
+      {out > 0 && <p className="mt-2 text-gray-600">{out === 1 ? 'One passage is left out: agents don’t get it, because it keeps being rated badly.' : `${out} passages are left out: agents don’t get them, because they keep being rated badly.`} Correct the document and run it again, or wait: old ratings stop counting.</p>}
       {searchable && !empty && passages.length > 0 && (
         <form className="mt-3 flex gap-2" onSubmit={(e) => { e.preventDefault(); setAsked(text.trim()); }}>
           <input value={text} onChange={(e) => { setText(e.target.value); if (!e.target.value.trim()) setAsked(''); }} aria-label={`Ask ${readable(lookup.assetName)}`} placeholder="Ask something, to see what an agent would find" className="min-w-0 flex-1 rounded-md border border-gray-300 px-3 py-1.5 text-sm" />

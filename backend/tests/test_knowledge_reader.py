@@ -44,6 +44,7 @@ def test_a_passage_is_named_after_its_document():
     p = reader.passage("d_1", "text", {"source_id": "d", "title": "nan", "url": "https://a.example/d"}, vector=[1, 0])
     assert (p["source"], p["title"], p["url"], p["vector"]) == ("d", "https://a.example/d", "https://a.example/d", [1.0, 0.0])
     assert reader.passage("d_1", None, {"url": "javascript:alert(1)"})["url"] is None
+    assert "left_out" not in reader.passage("d_1", "", {"feedback_quarantined": False}) and reader.passage("d_1", "", {"feedback_quarantined": "True"})["left_out"]
 
 
 def test_the_map_puts_alike_passages_near_each_other():

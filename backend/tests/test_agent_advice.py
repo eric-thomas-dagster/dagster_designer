@@ -102,3 +102,14 @@ def test_a_repository_the_sign_in_cant_open_names_the_account_and_the_way_out(mo
     assert "bob/shop, which ann can't open" in said and "Designer's GitHub app" in said
     who.github_token_source = "gh_cli"
     assert "GitHub app" not in plus_change.closed("bob/shop")
+
+
+def test_what_people_rated_counts_and_reaches_ai():
+    runs = advice.runs_of([node(*[[call("Read", {"file_path": "a"})]] * 7)])  # r6 is the newest
+    rated = {"r1": {"good": False, "note": "It left out the prices"}, "r2": {"good": True, "note": ""}, "gone": {"good": False, "note": "x"}}
+    facts = advice.found(runs, rated)
+    assert facts[0] == {"step": "", "kind": "rated", "text": "1 of the 2 answers people rated was not good. The last thing they said: “It left out the prices”"}
+    told = advice._told(SETTINGS, runs, facts, "", rated)
+    assert "People rated this run NOT GOOD, and said: It left out the prices" in told and "People rated this run GOOD, without saying why" in told
+    assert told.index("its last run") < told.index("NOT GOOD, and") < told.index("run GOOD,")
+    assert "People rated" not in advice._told(SETTINGS, runs, [], "")

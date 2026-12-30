@@ -94,3 +94,16 @@ def test_a_change_of_some_files_goes_in_one_pull_request_and_never_over_newer_on
     there["b.yaml"] = "somebody's\n"
     with pytest.raises(RuntimeError, match="b.yaml was changed"):
         promote()
+
+
+def test_a_knowledge_base_learns_from_ratings():
+    base = _file("ContextEngineeringPipelineComponent", asset_name="docs", steps=[], receipts={"min_outcomes": 2})
+    server = _file("KnowledgeSearchServerComponent", mcp_server_resource_key="docs_lookup", knowledge_base="docs")
+    store = _file("ContextReceiptStoreComponent", resource_key="kept", backend="sql", sql_url_env_var="DB", usage_sensor_enabled=True)
+    after, add, says = plus_receipts.together({"b": base, "s": server, "o": OTHER, "k": store}, knowledge="docs")
+    assert _of(after["b"])["receipts"] == {"min_outcomes": 2, "resource_key": "kept", "window_days": 30, "quarantine": {"mean_outcome_below": -0.3, "mode": "flag"}}
+    assert _of(after["s"])["receipts_sql_url_env_var"] == "DB" and set(after) == {"b", "s"} and add == {} and len(says) == 2
+    assert plus_receipts.together({"b": after["b"], "s": after["s"], "k": store}, knowledge="docs")[:2] == ({}, {})
+    for text, words in ((base, "isn't made by"), (_file("ContextEngineeringPipelineComponent", asset_name="other", execution_mode="sql"), "warehouse")):
+        with pytest.raises(plus_change.ChangeError, match=words):
+            plus_receipts.together({"b": text, "k": store}, knowledge="other")

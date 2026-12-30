@@ -3080,6 +3080,8 @@ export interface KnowledgePassage {
   source: string;
   title: string;
   url: string | null;
+  /** It kept being rated badly, so agents don't get it. */
+  left_out?: boolean;
   /** Its place on the map, 0 to 1, and the ids of the passages most like it. */
   x?: number;
   y?: number;
@@ -3097,6 +3099,8 @@ export interface KnowledgeAnswer {
 export interface DeployedKnowledgeUse { knowledge: DeployedKnowledge[]; sensors: Record<string, { name: string; on: boolean }> }
 export interface DeployedKnowledge {
   asset: string; code_location: string; passages: number | null; built: boolean; lookups: number; ratings: number; last: number | null;
+  /** It leaves out what keeps being rated badly, and how many passages it does that with now. */
+  learns: boolean; left_out: number;
   /** When the counting starts, if that is later than the days asked for. */
   since: number | null;
   /** Whether anything was ever counted, and whether this is all there ever was and not only the days asked for. */
@@ -4695,7 +4699,7 @@ export const agentsApi = {
     (await api.get(`/agents/${projectId}/deployed/receipts?${new URLSearchParams([['code_location', code_location], ...assets.map((a) => ['asset', a])])}`)).data,
   deployedKnowledge: async (projectId: string, days: number): Promise<DeployedKnowledgeUse> => (await api.get(`/agents/${projectId}/deployed/knowledge`, { params: { days } })).data,
   /** Drafts the library parts that receipts and ratings need. Without `agent`, only the store's own sensor. */
-  setUpReceipts: async (projectId: string, code_location: string, agent?: string): Promise<Draft> => (await api.post(`/agents/${projectId}/deployed/receipts`, null, { params: { code_location, agent }, timeout: 90_000 })).data,
+  setUpReceipts: async (projectId: string, code_location: string, agent?: string, knowledge?: string): Promise<Draft> => (await api.post(`/agents/${projectId}/deployed/receipts`, null, { params: { code_location, agent, knowledge }, timeout: 90_000 })).data,
   compareInCopy: async (projectId: string, draftId: string): Promise<CopyComparison> => (await api.post(`/agents/${projectId}/drafts/${draftId}/compare`)).data,
   comparison: async (projectId: string, draftId: string): Promise<CopyComparison> => (await api.get(`/agents/${projectId}/drafts/${draftId}/compare`)).data,
   /** What these agents' past runs cost and how they went. Not `ready`: Dagster is still starting. */

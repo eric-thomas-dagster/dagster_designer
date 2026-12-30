@@ -5,7 +5,7 @@ import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { agentsApi, automationsApi, type DeployedKnowledge as Known } from '@/services/api';
 import { DeployedKnowledge, useOf } from './DeployedKnowledge';
 
-const known = (more: Partial<Known> = {}): Known => ({ asset: 'help_docs', code_location: 'shop', passages: 12, built: true, lookups: 0, ratings: 0, last: null, since: null, counted: true, all: false, recent: [], wrong: [], ...more });
+const known = (more: Partial<Known> = {}): Known => ({ asset: 'help_docs', code_location: 'shop', passages: 12, built: true, lookups: 0, ratings: 0, last: null, learns: true, left_out: 0, since: null, counted: true, all: false, recent: [], wrong: [], ...more });
 const rating = (good: boolean) => ({ at: '2027-01-14T00:00:00Z', good, passages: ['c1'] });
 const show = (sensors: Record<string, { name: string; on: boolean }>, ...knowledge: Known[]) => {
   vi.spyOn(agentsApi, 'deployedKnowledge').mockResolvedValue({ knowledge, sensors });
@@ -47,4 +47,12 @@ it('turns the sensor on where it is off, and drafts it where there is none', asy
   expect(draft).toHaveBeenCalledWith('p', 'web');
   // Off means nothing was counted, not that nobody looked.
   expect(screen.queryByText(/Nothing was looked up/)).toBeNull();
+});
+
+it('drafts learning from ratings where there are some, and says what is left out', async () => {
+  const draft = vi.spyOn(agentsApi, 'setUpReceipts').mockResolvedValue({} as any);
+  show({ shop: { name: 's', on: true } }, known({ ratings: 3, learns: false }), known({ asset: 'faq', left_out: 2 }), known({ asset: 'new', learns: false }));
+  await screen.findByText('2 passages are left out, because they keep being rated badly.');
+  fireEvent.click(screen.getByRole('button', { name: 'Draft this change' }));
+  await waitFor(() => expect(draft).toHaveBeenCalledWith('p', 'shop', undefined, 'help_docs'));
 });

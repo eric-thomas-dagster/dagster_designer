@@ -27,6 +27,7 @@ function Reading({ passage: p, rank, question = '' }: { passage: KnowledgePassag
       <div className="mb-1 flex items-center gap-2 text-[11px] text-gray-500">
         {rank !== undefined && <span className="font-semibold text-gray-800" title={p.score !== undefined ? `How close: ${p.score.toFixed(2)} of 1` : undefined}>{rank}</span>}
         <span className="min-w-0 truncate" title={p.source}>{p.title}</span>
+        {p.left_out && <span className="flex-shrink-0 rounded-full bg-amber-50 px-2 text-amber-800" title="Agents don’t get it, because it keeps being rated badly.">Left out</span>}
         {p.url && <button onClick={() => openExternalUrl(p.url!)} title="Open the document" aria-label="Open the document" className="text-primary"><ExternalLink className="h-3 w-3" /></button>}
       </div>
       <button onClick={() => { if (!window.getSelection()?.toString()) setAll((v) => !v); }} aria-expanded={all}

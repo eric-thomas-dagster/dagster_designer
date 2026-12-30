@@ -8,7 +8,7 @@ import { extractComponentId } from './componentId';
 import type { LibraryVersionStatus } from './libraryVersion';
 
 type Attributes = Record<string, any>;
-interface Step { component_type: string; attributes?: Attributes }
+interface Step { id?: string; component_type: string; attributes?: Attributes }
 
 const AGENTS = ['anthropic_agent', 'gemini_agent', 'litellm_agent', 'openai_agent', 'snowflake_cortex_agent', 'vercel_ai_gateway_agent'];
 export const isAgent = (componentType?: string | null) => !!componentType && AGENTS.includes(extractComponentId(componentType));
@@ -193,13 +193,39 @@ export async function libraryProblem(projectId: string, needs = NEEDS_LIBRARY): 
     : { message: `This needs version ${needs} of Eric's component library, which isn't out yet.`, canUpdate: false };
 }
 
+const receiptStoreOf = (components: Step[]) => components.find((c) => extractComponentId(c.component_type) === 'context_receipt_store');
+
+/** The name of the project's receipt store, which it gets when it has none. It is only written: the step saved after it loads the project. */
+export async function receiptStore(projectId: string, components: Step[]): Promise<string> {
+  const has = receiptStoreOf(components);
+  if (has) return has.attributes?.resource_key || STORE.resource_key;
+  const taken = new Set(components.flatMap((c) => [c.id, c.attributes?.resource_key]));
+  let name = STORE.resource_key;
+  for (let i = 2; taken.has(name); i++) name = `${STORE.resource_key}_${i}`;
+  await addStep(projectId, 'context_receipt_store', { name, ...STORE, resource_key: name }, false, { refresh: false });
+  return name;
+}
+
+/** How a knowledge base learns: each time it is built it reads the ratings, and searches leave out what keeps being rated badly.
+ *  Nothing is deleted, so a passage comes back when its ratings get better or old. */
+export const LEARN = { window_days: 30, quarantine: { mean_outcome_below: -0.3, mode: 'flag' } };
+const baseOf = (components: Step[], assetName: string) => components.find((c) => extractComponentId(c.component_type) === 'context_engineering_pipeline' && c.attributes?.asset_name === assetName);
+export const learns = (components: Step[], assetName: string) => !!baseOf(components, assetName)?.attributes?.receipts?.quarantine;
+
+/** Has a knowledge base learn from the ratings of the answers it was used for. */
+export async function startLearning(projectId: string, components: Step[], assetName: string): Promise<void> {
+  const base = baseOf(components, assetName);
+  if (!base?.id) return;
+  const receipts = { ...LEARN, resource_key: await receiptStore(projectId, components), ...base.attributes?.receipts };
+  const saved = await addStep(projectId, 'context_engineering_pipeline', { ...base.attributes, name: base.id, receipts: { ...receipts, quarantine: receipts.quarantine || LEARN.quarantine } }, true);
+  if (!saved.assets_regenerated) throw new Error(saved.regenerate_error || "Dagster couldn't load it.");
+}
+
 /** Sets up the search tool, or brings it up to date, and returns the name agents use for it. */
 export async function saveTool(projectId: string, components: Step[], lookup: Lookup): Promise<string> {
-  const hasStore = components.some((c) => extractComponentId(c.component_type) === 'context_receipt_store');
-  const taken = components.some((c) => c.attributes?.resource_key === STORE.resource_key);
   const settings = toolSettings(components, lookup);
-  if (lookup.kind === 'knowledge' && !hasStore && !taken && settings.receipts_db_path === NO_STORE) {
-    await addStep(projectId, 'context_receipt_store', { name: STORE.resource_key, ...STORE }, false, { refresh: false });
+  if (lookup.kind === 'knowledge' && !receiptStoreOf(components) && settings.receipts_db_path === NO_STORE) {
+    await receiptStore(projectId, components);
     settings.receipts_db_path = inProject(STORE.database_path);
   }
   const saved = await addStep(projectId, lookup.tool, settings, !!toolFor(components, lookup));
