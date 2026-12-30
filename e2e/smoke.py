@@ -391,6 +391,11 @@ def run(lazy: bool) -> int:
         check(not bad_responses, f"no HTTP 5xx responses {bad_responses[:5] or ''}")
         check(not forbidden_hits, f"no wasteful requests for a local project {forbidden_hits[:3] or ''}")
     finally:
+        # The project's Dagster runs on its own and outlives the backend, so ask for it to be stopped first.
+        try:
+            api(base, "POST", "/dagster-ui/stop-all")
+        except Exception as e:
+            print(f"couldn't stop Dagster: {e}")
         for pr in procs:
             if os.name == "nt":
                 # npx starts cmd, which starts node: ending only the first leaves the dev server running.
