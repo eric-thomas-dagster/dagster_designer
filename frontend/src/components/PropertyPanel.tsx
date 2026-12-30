@@ -423,6 +423,7 @@ export function PropertyPanel({ nodeId, onConfigureComponent, onOpenFile, onNewP
   const [saveResult, setSaveResult] = useState<{ success: boolean; message: string } | null>(null);
   const [showMaterializeMenu, setShowMaterializeMenu] = useState(false);
   const [showLaunchpad, setShowLaunchpad] = useState(false);
+  const [simpleLaunchpad, setSimpleLaunchpad] = useState(false);
   // Stable array reference for Launchpad's assetKeys prop -- see the
   // identical fix in GraphEditor.tsx for why an inline [assetKey] literal
   // here breaks the picker: Launchpad's own partition-fetch effect depends
@@ -647,7 +648,7 @@ export function PropertyPanel({ nodeId, onConfigureComponent, onOpenFile, onNewP
       // '--partition' option was provided"), so route to the Launchpad
       // (which already handles picking one) instead of failing blind.
       if (isPartitioned) {
-        await handleOpenLaunchpad();
+        await handleOpenLaunchpad(true);
         return;
       }
 
@@ -680,7 +681,8 @@ export function PropertyPanel({ nodeId, onConfigureComponent, onOpenFile, onNewP
       }
     };
 
-    const handleOpenLaunchpad = async () => {
+    const handleOpenLaunchpad = async (simple = false) => {
+      setSimpleLaunchpad(simple);
       setShowMaterializeMenu(false);
 
       // Fetch config schema before opening
@@ -837,7 +839,7 @@ export function PropertyPanel({ nodeId, onConfigureComponent, onOpenFile, onNewP
                       </DropdownMenu.Item>
                     )}
                     <DropdownMenu.Item
-                      onSelect={handleOpenLaunchpad}
+                      onSelect={() => void handleOpenLaunchpad()}
                       className="flex items-center gap-2 px-3 py-2 text-sm text-gray-700 rounded hover:bg-gray-100 cursor-pointer outline-none"
                     >
                       <FileCode className="w-4 h-4" />
@@ -2168,6 +2170,7 @@ export function PropertyPanel({ nodeId, onConfigureComponent, onOpenFile, onNewP
             projectId={currentProject.id}
             mode="materialize"
             assetKeys={launchpadAssetKeys}
+            simple={simpleLaunchpad}
             onLaunch={handleLaunchpadSubmit}
             defaultConfig={assetDefaultConfig || {}}
             configSchema={assetConfigSchema || {}}

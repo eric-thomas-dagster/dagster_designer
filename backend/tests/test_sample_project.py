@@ -49,6 +49,7 @@ def test_endpoint_creates_a_project_and_writes_the_sample(tmp_path, monkeypatch)
     monkeypatch.setattr(projects_api.project_service, "create_project", fake_create)
     monkeypatch.setattr(projects_api.project_service, "_get_project_dir", lambda p: proj_dir)
     monkeypatch.setattr(projects_api.project_service, "get_project_root_module", lambda p: "mod")
+    monkeypatch.setattr(projects_api.project_service, "_save_project", lambda p: None)  # or it lands in the real projects folder
 
     async def noop(project):
         return None

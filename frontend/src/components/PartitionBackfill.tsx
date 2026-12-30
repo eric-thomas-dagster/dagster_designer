@@ -10,6 +10,7 @@ import {
   type PartitionStatusResponse,
 } from '@/services/api';
 import { useIsDarkMode } from '@/hooks/useIsDarkMode';
+import { partQuestion, parts } from '@/lib/whichPart';
 
 interface PartitionBackfillProps {
   open: boolean;
@@ -17,7 +18,7 @@ interface PartitionBackfillProps {
   projectId: string;
   assetKey: string;
   onLaunch: (request: BackfillRequest) => Promise<void>;
-  /** Overrides the default "Materialize <assetKey>" heading. */
+  /** Overrides the default "Run <assetKey>" heading. */
   title?: string;
   /** One line under the title, e.g. what the launch will cover. */
   description?: string;
@@ -117,7 +118,7 @@ export function PartitionBackfill({
   onLaunch,
   title,
   description,
-  launchLabel = 'Launch',
+  launchLabel = 'Run',
 }: PartitionBackfillProps) {
   const isDark = useIsDarkMode();
   const [partitionDef, setPartitionDef] = useState<PartitionDef | null>(null);
@@ -169,10 +170,10 @@ export function PartitionBackfill({
           setStartDate(keys[0] || '');
           setEndDate(keys[keys.length - 1] || '');
         } else {
-          setError('This asset is not partitioned');
+          setError('This step runs all at once, so there is nothing to choose here.');
         }
       })
-      .catch((err) => setError(`Failed to load partition info: ${err.message}`))
+      .catch((err) => setError(`Couldn't look up what can be run: ${err.message}`))
       .finally(() => setLoading(false));
   }, [open, projectId, assetKey]);
 
@@ -307,7 +308,7 @@ export function PartitionBackfill({
       await onLaunch(request);
       onOpenChange(false);
     } catch (err: any) {
-      setErrors([err.message || 'Backfill launch failed']);
+      setErrors([err.message || 'The run could not start.']);
     } finally {
       setIsLaunching(false);
     }
@@ -320,6 +321,8 @@ export function PartitionBackfill({
     setNewTagKey('');
     setNewTagValue('');
   };
+
+  const one = partQuestion(partitionDef).label.toLowerCase();
 
   // ---- Rendering -----------------------------------------------------------
   const inputCls = 'w-full px-3 py-2 text-sm border border-gray-300 rounded-md focus:outline-none focus:ring-2 focus:ring-primary/40';
@@ -352,10 +355,10 @@ export function PartitionBackfill({
             <div className="min-w-0">
               <Dialog.Title className="text-base font-semibold text-gray-900 flex items-center gap-2">
                 <Calendar className="w-4 h-4 text-gray-400 flex-shrink-0" />
-                <span className="truncate">{title ?? `Materialize ${assetKey}`}</span>
+                <span className="truncate">{title ?? `Run ${assetKey}`}</span>
               </Dialog.Title>
               <Dialog.Description className="text-sm text-gray-500 mt-1">
-                {description ?? 'Choose which partitions to run.'}
+                {description ?? (partitionDef ? `${partQuestion(partitionDef).title} It runs one ${one} at a time, and you can pick more than one.` : 'Choose what to run.')}
               </Dialog.Description>
             </div>
             <Dialog.Close className="p-1.5 -mr-1.5 -mt-1 hover:bg-gray-100 rounded-md text-gray-400">
@@ -365,7 +368,7 @@ export function PartitionBackfill({
 
           {loading && (
             <div className="px-6 py-12 flex items-center justify-center gap-2 text-sm text-gray-500">
-              <Loader2 className="w-4 h-4 animate-spin" /> Loading partitions…
+              <Loader2 className="w-4 h-4 animate-spin" /> Looking up what can be run…
             </div>
           )}
 
@@ -382,9 +385,9 @@ export function PartitionBackfill({
                     {/* Missing/Failed only appear when there are some (they need
                         partition status, so they're also absent until the local
                         dg dev server is up). */}
-                    {(partitionStatus?.missing ?? 0) > 0 && filterBtn('missing', 'Missing', partitionStatus!.missing)}
+                    {(partitionStatus?.missing ?? 0) > 0 && filterBtn('missing', 'Not run yet', partitionStatus!.missing)}
                     {(partitionStatus?.failed ?? 0) > 0 && filterBtn('failed', 'Failed', partitionStatus!.failed)}
-                    {filterBtn('custom', 'Custom')}
+                    {filterBtn('custom', 'Choose')}
                   </div>
 
                   {quickFilter === 'custom' && (
@@ -462,7 +465,7 @@ export function PartitionBackfill({
                             <input
                               value={keyFilter}
                               onChange={(e) => setKeyFilter(e.target.value)}
-                              placeholder={`Filter ${allKeys.length.toLocaleString()} partitions…`}
+                              placeholder={`Search ${parts(allKeys.length, partitionDef)}…`}
                               className={`${inputCls} !py-1.5`}
                             />
                             <button
@@ -482,7 +485,7 @@ export function PartitionBackfill({
                           </div>
                           <div className="max-h-48 overflow-y-auto p-1">
                             {visibleKeys.length === 0 ? (
-                              <div className="px-2 py-3 text-xs text-gray-400">No partitions match.</div>
+                              <div className="px-2 py-3 text-xs text-gray-400">Nothing matches.</div>
                             ) : (
                               visibleKeys.map((k) => (
                                 <label key={k} className="flex items-center gap-2 px-2 py-1 text-sm rounded hover:bg-gray-50 cursor-pointer">
@@ -515,8 +518,8 @@ export function PartitionBackfill({
                             className={`${inputCls} font-mono`}
                           />
                           <p className="text-xs text-gray-500">
-                            {totalCount.toLocaleString()} partitions -- too many to list. Enter keys, or a range like{' '}
-                            <span className="font-mono">[first...last]</span> (one launch, however many partitions it covers).
+                            {parts(totalCount, partitionDef)} is too many to list. Type the ones you want, or a range like{' '}
+                            <span className="font-mono">[first...last]</span>, which runs as one.
                           </p>
                         </div>
                       )}
@@ -524,14 +527,14 @@ export function PartitionBackfill({
                       {customMode === 'none' && (
                         <p className="text-sm text-gray-500">
                           {partitionDef.type.includes('Dynamic')
-                            ? 'No partitions exist yet -- dynamic partitions are added at runtime (by a sensor or an earlier run).'
-                            : 'No partition keys could be listed for this asset.'}
+                            ? 'There is nothing to run yet. The parts of this step are added as it goes, by a trigger or an earlier run.'
+                            : 'Nothing to run was found for this step.'}
                         </p>
                       )}
 
                       {invalid.length > 0 && (
                         <p className="text-xs text-red-600 break-words">
-                          Not a valid partition: {invalid.slice(0, 5).join(', ')}
+                          Can't be run: {invalid.slice(0, 5).join(', ')}
                           {invalid.length > 5 && ` (+${invalid.length - 5} more)`}
                         </p>
                       )}
@@ -543,36 +546,36 @@ export function PartitionBackfill({
                     <div className="flex items-center justify-between gap-3">
                       <span className="text-gray-700 min-w-0">
                         {runs.length === 0 ? (
-                          <span className="text-gray-400">No partitions selected</span>
+                          <span className="text-gray-400">Nothing chosen yet</span>
                         ) : knownCount === 1 ? (
-                          <>Partition <span className="font-mono font-medium">{runs[0].start}</span></>
+                          <>{partQuestion(partitionDef).label} <span className="font-medium">{runs[0].start}</span></>
                         ) : knownCount !== null ? (
                           <>
-                            <span className="font-medium">{knownCount.toLocaleString()}</span> partitions
+                            <span className="font-medium">{parts(knownCount, partitionDef)}</span>
                             <span className="font-mono text-xs text-gray-500">
                               {' '}· {runs[0].start} → {runs[runs.length - 1].end}
                             </span>
                           </>
                         ) : runs.length === 1 ? (
-                          <>Range <span className="font-mono text-xs">{runs[0].start} → {runs[0].end}</span></>
+                          <>From <span className="font-mono text-xs">{runs[0].start} → {runs[0].end}</span></>
                         ) : (
                           <>{runs.length} selections</>
                         )}
                       </span>
                       <span className="text-xs text-gray-400 whitespace-nowrap">
-                        {totalCount.toLocaleString()} total
+                        {parts(totalCount, partitionDef)} in all
                       </span>
                     </div>
                     {runs.length > 1 && !tooManyLaunches && (
                       <div className={`mt-1 flex items-center gap-1.5 text-xs ${runs.length > WARN_LAUNCHES ? 'text-amber-600' : 'text-gray-500'}`}>
                         {runs.length > WARN_LAUNCHES && <AlertTriangle className="w-3.5 h-3.5" />}
-                        Starts {runs.length} separate launches (contiguous partitions run together as one).
+                        Starts {runs.length} separate runs. {partQuestion(partitionDef).label}s next to each other run together.
                       </div>
                     )}
                     {tooManyLaunches && (
                       <div className="mt-1 flex items-center gap-1.5 text-xs text-red-600">
                         <AlertCircle className="w-3.5 h-3.5" />
-                        {runs.length.toLocaleString()} separate launches is too many -- pick contiguous ranges instead.
+                        {runs.length.toLocaleString()} separate runs is too many. Choose {one}s next to each other instead.
                       </div>
                     )}
                   </div>
@@ -702,7 +705,7 @@ export function PartitionBackfill({
                   className="flex items-center gap-2 px-4 py-2 text-sm font-medium bg-primary text-primary-foreground rounded-md hover:opacity-90 disabled:opacity-40 disabled:cursor-not-allowed"
                 >
                   {isLaunching ? <Loader2 className="w-4 h-4 animate-spin" /> : <Play className="w-4 h-4" />}
-                  {isLaunching ? 'Launching…' : launchLabel}
+                  {isLaunching ? 'Starting…' : launchLabel}
                 </button>
               </div>
             </>
