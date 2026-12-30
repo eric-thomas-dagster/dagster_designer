@@ -1,13 +1,12 @@
 import { useEffect, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
-import { useQueries, useQuery } from '@tanstack/react-query';
 import { Loader2, Play, Plus, Square, ThumbsUp, Trash2, X } from 'lucide-react';
+import { useOnlyLooking } from '@/hooks/useOnlyLooking';
 import { useProjectStore } from '@/hooks/useProject';
-import { nameOfOther, onlyReading, OTHER_MODEL, othersFor, serversOf, withOther } from '@/lib/otherAi';
-import { agentToolsApi } from '@/services/api';
+import { nameOfOther, OTHER_MODEL, othersFor, withOther } from '@/lib/otherAi';
 import { firstModel, modelIsReady, ModelFields, type ModelChoice } from './KnowledgeFields';
 import { compareAll, keepExamples, keptExamples, MOST_EXAMPLES, type Outcome } from '@/lib/agentCompare';
-import { changesFrom, changingTools, onlyLooking, type EarlierTry } from '@/lib/agentTries';
+import { changesFrom, type EarlierTry } from '@/lib/agentTries';
 import { flowProblem, readable, stepsOf } from '@/lib/agentFlow';
 import { ago } from '@/lib/catalog';
 import { Answer } from './AgentTry';
@@ -80,22 +79,13 @@ export function AgentCompare({ projectId, attributes, earlier, look, needs, type
 
   const whole = [attributes, ...(before ? [{ ...attributes, steps: before.t.steps }] : [])];
   // This project's tools can change things too, and here they would do it once for every answer.
-  const wanted = [...new Set(whole.flatMap(serversOf))];
-  const { data: registered, isError: unlisted } = useQuery({ queryKey: ['agent-tools', projectId], queryFn: () => agentToolsApi.list(projectId), enabled: wanted.length > 0, staleTime: 30_000, retry: 1 });
-  const used = (registered?.servers ?? []).filter((s) => wanted.includes(s.name));
-  const asked = useQueries({ queries: used.map((s) => ({ queryKey: ['server-tools', projectId, s.step], queryFn: () => agentToolsApi.tools(projectId, s.step), staleTime: 5 * 60_000, retry: false })) });
-  const asking = wanted.length > 0 && !unlisted && (!registered || asked.some((q) => q.isLoading));
-  const offered = Object.fromEntries(used.flatMap((s, i) => (asked[i].data?.tools ? [[s.name, asked[i].data!.tools!]] : [])));
-  const unknown = asking ? [] : wanted.filter((n) => !offered[n]);
-  const read = whole.map((v) => onlyReading(v, components, offered));
-  const without = [...new Set(read.flatMap((v) => v.without))];
-  const tried = whole.map((v, i) => (safe ? onlyLooking(read[i].attributes) : v));
+  const { asking, unknown, without, looking, risky } = useOnlyLooking(projectId, whole, components);
+  const tried = whole.map((v, i) => (safe ? looking[i] : v));
   const changed = ai ? withOther(attributes, ai, model) : null;
   const versions = ai ? [tried[0], withOther(tried[0], ai, model).attributes] : tried;
   const names = ['As it is now', ...(ai ? [nameOfOther(ai, model)] : before ? ['The earlier version'] : [])];
   const empty = examples.filter((e) => !e.trim()).length;
   const why = ai === OTHER_MODEL && !modelIsReady(model) ? 'Choose the model, and the key or connection it uses.' : (versions[1] && flowProblem(versions[1])) || (asking && safe) ? (versions[1] && flowProblem(versions[1])) || 'Looking at what its tools can do…' : needs && empty ? 'Fill in every example, or remove the empty ones.' : !needs && empty > 1 ? 'Only one example can be empty.' : null;
-  const risky = without.length > 0 || whole.some((v) => changingTools(v).length > 0);
   const changes = risky && !safe;
   const count = examples.length * versions.length;
   const spent = Object.values(outcomes).reduce((sum, o) => sum + (o.cost ?? 0), 0);

@@ -79,7 +79,7 @@ export function AgentReceipt({ projectId, name, runId, assets, inputTag, given, 
         {r && (
           <div className="flex flex-wrap items-start justify-between gap-3 border-t border-gray-200 px-5 py-3">
             {assets[0] && r.steps.length > 0 ? <div className="min-w-0 flex-1"><RateAnswer projectId={projectId} runId={runId} asset={assets[0]} version={r.version} rating={(ratings ? ratings[assets[0]]?.[runId] : r.rating) ?? null} /></div> : <span />}
-            <div className="flex flex-wrap items-center gap-2">{more?.(r)}<button type="button" onClick={() => { onClose(); openRun(runId); }} className="rounded-md border border-gray-300 px-3 py-1.5 text-sm text-gray-700 hover:bg-gray-50">See the run</button></div>
+            <div className="flex flex-wrap items-center gap-2">{more?.({ ...r, rating: (ratings ? ratings[assets[0]]?.[runId] : r.rating) ?? null })}<button type="button" onClick={() => { onClose(); openRun(runId); }} className="rounded-md border border-gray-300 px-3 py-1.5 text-sm text-gray-700 hover:bg-gray-50">See the run</button></div>
           </div>
         )}
       </div>

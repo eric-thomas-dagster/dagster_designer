@@ -4,6 +4,7 @@ import { AlertTriangle, Loader2, Wand2 } from 'lucide-react';
 import { readable } from '@/lib/agentFlow';
 import { friendlyError } from '@/lib/friendlyError';
 import { agentsApi, type AgentSuggestion } from '@/services/api';
+import { AiProblem, noAiYet } from './NeedsAi';
 import { openSettings } from './SettingsDialog';
 
 const said = (e: unknown) => (e as { response?: { data?: { detail?: string } } })?.response?.data?.detail || friendlyError((e as Error)?.message ?? String(e)).summary;
@@ -46,7 +47,7 @@ export function AgentAdviceCard({ projectId, of, assets, label, onUse }: {
             {ask.isPending && <Loader2 className="h-3.5 w-3.5 animate-spin" />}{ask.isPending ? 'Reading its runs…' : ask.data ? 'Look again' : 'Suggest improvements'}
           </button>
         </form>
-        {ask.error && <p role="alert" className="text-red-700">{noGitHub ? <>Its instructions are in its repository. Sign in to GitHub first, so they can be read. <button type="button" onClick={() => openSettings('github')} className="text-primary underline">Sign in</button></> : said(ask.error)}{otherAccount && <> <button type="button" onClick={() => openSettings('github')} className="text-primary underline">Open GitHub settings</button></>}</p>}
+        {noAiYet(ask.error) ? <AiProblem error={ask.error} again={() => ask.mutate()} /> : ask.error && <p role="alert" className="text-red-700">{noGitHub ? <>Its instructions are in its repository. Sign in to GitHub first, so they can be read. <button type="button" onClick={() => openSettings('github')} className="text-primary underline">Sign in</button></> : said(ask.error)}{otherAccount && <> <button type="button" onClick={() => openSettings('github')} className="text-primary underline">Open GitHub settings</button></>}</p>}
         {ask.data && !ask.isPending && !all.length && <p role="status" className="text-gray-600">Its instructions fit what it did. Nothing to change.</p>}
         {!ask.isPending && all.length > 0 && (
           <>

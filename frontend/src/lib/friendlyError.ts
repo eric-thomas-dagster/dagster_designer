@@ -17,6 +17,7 @@ export type FriendlyErrorKind =
   | 'agent-limit'
   | 'missing-env-var'
   | 'credentials'
+  | 'needs-ai'
   | 'dbt-missing-table'
   | 'dbt-compile'
   | 'run-failed'
@@ -182,6 +183,11 @@ const RULES: Rule[] = [
         hint: 'Add it under Resources > Environment Variables, then try again.',
       };
     },
+  },
+  {
+    kind: 'needs-ai',
+    test: /No LLM API key configured/i,
+    build: () => ({ summary: 'This needs an AI, and none is on yet.', hint: 'Open Settings to turn on Claude Code or another AI on this computer, or to add a key.' }),
   },
   {
     kind: 'credentials',

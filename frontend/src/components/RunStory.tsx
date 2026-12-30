@@ -5,6 +5,7 @@ import { runsApi } from '@/services/api';
 import { openSettings } from './SettingsDialog';
 import { SimpleMarkdown } from './SimpleMarkdown';
 import { RunFix } from './RunFix';
+import { AiProblem, noAiYet } from './NeedsAi';
 
 interface Turn { role: 'user' | 'assistant'; content: string; looked?: string[]; read?: Array<{ file: string; line: number | null; url: string | null }>; note?: string | null }
 
@@ -12,7 +13,7 @@ interface Turn { role: 'user' | 'assistant'; content: string; looked?: string[];
 export function RunStory({ projectId, runId, onClose, failed = false, live = false, name = 'this run' }: { projectId: string; runId: string; onClose: () => void; failed?: boolean; live?: boolean; name?: string }) {
   const [turns, setTurns] = useState<Turn[]>([]);
   const [busy, setBusy] = useState(false);
-  const [problem, setProblem] = useState<{ text: string; needsAi: boolean; again?: string } | null>(null);
+  const [problem, setProblem] = useState<{ text: string; needsAi?: unknown; again?: string } | null>(null);
   const [question, setQuestion] = useState('');
   const here = useRef(true);
   const end = useRef<HTMLDivElement | null>(null);
@@ -28,10 +29,9 @@ export function RunStory({ projectId, runId, onClose, failed = false, live = fal
     } catch (e: any) {
       if (!here.current) return;
       const detail = e?.response?.data?.detail ?? e?.message ?? String(e);
-      const needsAi = e?.response?.status === 400 && /API key/i.test(String(detail));
       setTurns(before);
       if (q) setQuestion(q);
-      setProblem({ text: needsAi ? 'This needs an AI model. Add a key in Settings, or turn on Claude Code or another AI program there.' : friendlyError(detail).summary, needsAi, again: q });
+      setProblem({ text: friendlyError(detail).summary, needsAi: noAiYet(e) ? e : undefined, again: q });
     } finally {
       if (here.current) setBusy(false);
     }
@@ -69,9 +69,9 @@ export function RunStory({ projectId, runId, onClose, failed = false, live = fal
           ))}
         {failed && turns.length > 0 && !busy && <RunFix projectId={projectId} runId={runId} live={live} name={name} said={turns.filter((t) => t.role === 'assistant').map((t) => t.content).join('\n\n')} signIn={!!turns[0]?.note} />}
         {busy && <p role="status" className="flex items-center gap-2 text-sm text-gray-600"><Loader2 className="h-4 w-4 animate-spin" aria-hidden /> {turns.length ? 'Looking into it…' : "Reading the run's log and its code…"}</p>}
-        {problem && (
+        {problem?.needsAi ? <AiProblem error={problem.needsAi} again={() => void ask(problem.again)} /> : problem && (
           <p role="alert" className="text-sm text-gray-800">{problem.text}{' '}
-            <button type="button" onClick={() => (problem.needsAi ? openSettings() : void ask(problem.again))} className="text-indigo-700 underline">{problem.needsAi ? 'Open Settings' : 'Try again'}</button>
+            <button type="button" onClick={() => void ask(problem.again)} className="text-indigo-700 underline">Try again</button>
           </p>
         )}
         <div ref={end} />

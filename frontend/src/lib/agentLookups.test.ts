@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { callsOf, isAgent, isOlder, libraryProblem, lookupsIn, refreshTool, RUNS, toolFor, toolSettings, usesTool, withLookup, limitOf, prefixOf, withLimit } from './agentLookups';
+import { callsOf, isAgent, isOlder, libraryProblem, lookupsIn, refreshTool, RUNS, searchTools, toolFor, toolSettings, usesTool, withLookup, limitOf, prefixOf, withLimit } from './agentLookups';
 import { normalizeServers } from '../components/AgentSidebar';
 
 const P = 'dagster_community_components.';
@@ -145,4 +145,9 @@ describe('which tools an agent may use', () => {
     expect(withLookup(limited, 'wiki', false, 'company wiki').allowed_tools).toBeNull();
     expect(withLookup(agent, 'github', true)).not.toHaveProperty('allowed_tools');
   });
+});
+
+it('knows its own search tools, which never change anything', () => {
+  const at = (id: string, attributes: Record<string, any>) => ({ component_type: `dagster_community_components.${id}`, attributes }) as any;
+  expect(searchTools([at('KnowledgeSearchServerComponent', { mcp_server_resource_key: 'docs_lookup' }), at('McpServerResourceComponent', { resource_key: 'crm' })])).toEqual(['docs_lookup']);
 });

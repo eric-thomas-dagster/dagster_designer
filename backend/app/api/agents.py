@@ -6,7 +6,7 @@ from typing import Any
 from fastapi import APIRouter, HTTPException, Query
 from pydantic import BaseModel
 
-from ..services import agent_change, agent_steps, agent_tools, agent_try, connections, drafts_service, plus_change
+from ..services import agent_change, agent_steps, agent_tests, agent_tools, agent_try, connections, drafts_service, plus_change
 from ..services import test_run
 from ..services.project_service import project_service
 
@@ -373,6 +373,79 @@ async def draft_change(project_id: str, body: AgentChange) -> dict[str, Any]:
 async def approvals(project_id: str) -> dict[str, Any]:
     project, folder = _project(project_id)
     return {"approvals": await asyncio.to_thread(agent_steps.waiting, project, folder)}
+
+
+def _agent(project_id: str, component: str):
+    project, folder = _project(project_id)
+    agent = next((c for c in project.components if c.id == component), None)
+    if agent is None:
+        raise HTTPException(status_code=404, detail="That agent isn't in this project any more.")
+    return folder, dict(agent.attributes or {})
+
+
+class Tests(BaseModel):
+    tests: list[dict[str, Any]]
+
+
+class RunTests(BaseModel):
+    # What to try when that isn't the agent as it is saved: without the tools that change something.
+    attributes: dict[str, Any] | None = None
+    # Only these tests.
+    only: list[str] | None = None
+
+
+class SuggestTests(BaseModel):
+    # What it was given in earlier runs.
+    seen: list[str] = []
+
+
+@router.get("/{project_id}/tests/{component}")
+async def tests(project_id: str, component: str) -> dict[str, Any]:
+    """An agent's tests, how each went the last time, and whether they are running."""
+    folder, attributes = _agent(project_id, component)
+    return agent_tests.state(project_id, folder, component, attributes)
+
+
+@router.put("/{project_id}/tests/{component}")
+async def save_tests(project_id: str, component: str, request: Tests) -> dict[str, Any]:
+    folder, attributes = _agent(project_id, component)
+    try:
+        agent_tests.save(folder, component, request.tests)
+    except ValueError as e:
+        raise HTTPException(status_code=400, detail=str(e))
+    return agent_tests.state(project_id, folder, component, attributes)
+
+
+async def _ask(system: str, prompt: str) -> str:
+    from .projects import _call_llm
+    return await _call_llm(system, prompt)
+
+
+@router.post("/{project_id}/tests/{component}/run")
+async def run_tests(project_id: str, component: str, request: RunTests) -> dict[str, Any]:
+    """Tries the agent on each and checks its answers. It goes on after this has answered."""
+    folder, attributes = _agent(project_id, component)
+    try:
+        agent_tests.begin(project_id, folder, component, attributes, request.attributes or attributes, lambda a, text: start_try(project_id, a, text), _ask, request.only)
+    except ValueError as e:
+        raise HTTPException(status_code=409, detail=str(e))
+    return agent_tests.state(project_id, folder, component, attributes)
+
+
+@router.delete("/{project_id}/tests/{component}/run")
+async def stop_tests(project_id: str, component: str) -> dict[str, Any]:
+    await asyncio.to_thread(agent_tests.stop, project_id, component)
+    return {"ok": True}
+
+
+@router.post("/{project_id}/tests/{component}/suggest")
+async def suggest_tests(project_id: str, component: str, request: SuggestTests) -> dict[str, Any]:
+    """Tests that AI thinks of. Saves nothing."""
+    folder, attributes = _agent(project_id, component)
+    try:
+        return {"tests": await agent_tests.suggest(attributes, agent_tests.tests_of(folder, component), request.seen, _ask)}
+    except (ValueError, RuntimeError) as e:
+        raise HTTPException(status_code=502, detail=str(e))
 
 
 class Decision(BaseModel):

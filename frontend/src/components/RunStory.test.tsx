@@ -1,16 +1,18 @@
 // @vitest-environment jsdom
 import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 
 const explain = vi.fn();
-vi.mock('@/services/api', () => ({ runsApi: { explain: (...a: unknown[]) => explain(...a) } }));
+vi.mock('@/services/api', () => ({ runsApi: { explain: (...a: unknown[]) => explain(...a) }, aiApi: { providers: async () => ({}) } }));
+vi.mock('./AiProgramButtons', () => ({ AiProgramButtons: ({ onChange }: any) => <button onClick={() => onChange({ any_available: true })}>Use Claude Code</button> }));
 const openSettings = vi.fn();
 vi.mock('./SettingsDialog', () => ({ openSettings: (tab?: string) => openSettings(tab) }));
 import { RunStory } from './RunStory';
 
 beforeEach(() => { explain.mockReset(); openSettings.mockReset(); });
 afterEach(cleanup);
-const show = () => render(<RunStory projectId="p" runId="r" onClose={() => {}} />);
+const show = () => render(<QueryClientProvider client={new QueryClient()}><RunStory projectId="p" runId="r" onClose={() => {}} /></QueryClientProvider>);
 
 it('explains, then answers a question knowing what was said', async () => {
   explain.mockResolvedValueOnce({ answer: 'The file was missing.', tools_used: [] }).mockResolvedValueOnce({ answer: 'Put it back.', tools_used: ['get_run'] });
@@ -29,11 +31,12 @@ it('links the code it read, and says what keeps it from reading it', async () =>
   fireEvent.click(screen.getByRole('button', { name: 'Open GitHub settings' }));
   expect(openSettings).toHaveBeenCalledWith('github');
 });
-it('says what to do without an AI model', async () => {
-  explain.mockRejectedValueOnce({ response: { status: 400, data: { detail: 'No LLM API key configured. Add one in Settings' } } });
+it('offers to turn an AI on when there is none, and then answers', async () => {
+  explain.mockRejectedValueOnce({ response: { status: 400, data: { detail: 'No LLM API key configured. Add one in Settings' } } }).mockResolvedValueOnce({ answer: 'A typo.', tools_used: [] });
   show();
-  fireEvent.click(await screen.findByRole('button', { name: 'Open Settings' }));
-  expect(openSettings).toHaveBeenCalled();
+  await screen.findByText(/This needs an AI/);
+  fireEvent.click(await screen.findByRole('button', { name: 'Use Claude Code' }));
+  await screen.findByText('A typo.');
 });
 it('keeps a question that could not be answered', async () => {
   explain.mockResolvedValueOnce({ answer: 'Fine.', tools_used: [] }).mockRejectedValueOnce(new Error('timeout')).mockResolvedValueOnce({ answer: 'Twice.', tools_used: [] });
