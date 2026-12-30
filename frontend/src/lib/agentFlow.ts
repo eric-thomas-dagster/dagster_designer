@@ -1,6 +1,7 @@
 /** The settings of an agent made of steps (agentic_pipeline), read and changed the way the step editor shows them. */
 import { byTypeSafe, filesOf, isProgram } from './programStep';
 import { inFolder, WEB } from './claudeStep';
+import { BEST_CLAUDE } from './claudeModels';
 import { environmentProblem } from './agentEnvironment';
 import { placeProblem } from './workPlace';
 import type { ModelChoice } from '../components/KnowledgeFields';
@@ -155,7 +156,7 @@ export function addFlowStep(a: Settings, op: string, at = stepsOf(a).length): Se
       synthesize: { ...llm, system_prompt: '' },
       map: { ...llm, system_prompt: '' },
       tool_use_loop: { ...llm, system_prompt: '', mcp_servers: [] },
-      claude_code: { system_prompt: '', allowed_tools: [...WEB] },
+      claude_code: { model: BEST_CLAUDE, system_prompt: '', allowed_tools: [...WEB] },
       claude_cloud_task: { task_id: '', token_env_var: '' },
       codex: { system_prompt: '', web_search: true },
       vibe: { system_prompt: '', allowed_tools: ['web_search', 'web_fetch'] },

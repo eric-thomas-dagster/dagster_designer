@@ -49,6 +49,7 @@ describe('a Claude task as an agent', () => {
     const step = (more: object) => agentFrom({ ...task, ...more }).settings.steps[0];
     expect(step({ way: 'claude', account: '~/.dagster-designer/claude-accounts/work' }).claude_account_folder).toBe('~/.dagster-designer/claude-accounts/work');
     expect(step({ way: 'claude' })).not.toHaveProperty('claude_account_folder');
+    expect([step({ way: 'claude' }).model, step({ way: 'claude', model: 'claude-sonnet-5-5' }).model]).toEqual(['claude-opus-5-6', 'claude-sonnet-5-6']);
     expect(step({ way: 'dagster', account: 'x' })).not.toHaveProperty('claude_account_folder');
   });
 });

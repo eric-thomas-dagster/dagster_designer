@@ -10,17 +10,17 @@ const mistral = { connection: '', provider: 'mistral', model: 'mistral-large-lat
 
 describe('the same agent with another AI', () => {
   it('offers who else could do it', () => {
-    expect(othersFor(agent).map((o) => o.id)).toEqual(['claude_code:opus', 'claude_code:sonnet', 'claude_code:haiku', 'codex', 'vibe', 'model']);
-    expect(othersFor({ steps: [{ ...claude, model: 'haiku' }] }).map((o) => o.id)).not.toContain('claude_code:haiku');
+    expect(othersFor(agent).map((o) => o.id)).toEqual(['claude_code:claude-opus-5-6', 'claude_code:claude-sonnet-5-6', 'claude_code:claude-haiku-5-5', 'codex', 'vibe', 'model']);
+    expect(othersFor({ steps: [{ ...claude, model: 'claude-haiku-5-5' }] }).map((o) => o.id)).not.toContain('claude_code:claude-haiku-5-5');
     expect(othersFor({ steps: [{ id: 'x', op: 'llm_call' }, { id: 'y', op: 'llm_call' }] }).map((o) => o.id)).toEqual(['model']);
-    expect(othersFor({ steps: [{ id: 'x', op: 'llm_call' }] }).map((o) => o.id)).toContain('claude_code:opus');
+    expect(othersFor({ steps: [{ id: 'x', op: 'llm_call' }] }).map((o) => o.id)).toContain('claude_code:claude-opus-5-6');
     expect(othersFor({ steps: [] })).toEqual([]);
-    expect([nameOfOther('claude_code:haiku'), nameOfOther('codex'), nameOfOther('model', mistral)]).toEqual(['Claude Haiku', 'ChatGPT', 'mistral-large-latest']);
+    expect([nameOfOther('claude_code:claude-haiku-5-5'), nameOfOther('codex'), nameOfOther('model', mistral)]).toEqual(['Claude Haiku 5.5', 'ChatGPT', 'mistral-large-latest']);
   });
 
   it('keeps the instructions and tools, and leaves the one on screen as it was', () => {
     const was = JSON.stringify(agent);
-    expect(withOther(agent, 'claude_code:haiku').attributes.steps[0]).toEqual({ ...claude, model: 'haiku' });
+    expect(withOther(agent, 'claude_code:claude-haiku-5-5').attributes.steps[0]).toEqual({ ...claude, model: 'claude-haiku-5-5' });
     const { attributes, left } = withOther(agent, 'model', mistral);
     expect(attributes.steps[0]).toMatchObject({ id: 'answer', op: 'tool_use_loop', system_prompt: 'Write the brief.', model: 'mistral/mistral-large-latest', api_key_env_var: 'MISTRAL_API_KEY', mcp_servers: claude.mcp_servers });
     expect(left.join()).toMatch(/searching the web/);

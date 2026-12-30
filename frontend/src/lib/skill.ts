@@ -3,6 +3,7 @@ import type { ClaudeConnector, Skill } from '@/services/api';
 import { environmentIn, withCommands } from './agentEnvironment';
 import { STEP_KINDS, toId, type Step } from './agentFlow';
 import type { AgentStarter } from './agentStarters';
+import { BEST_CLAUDE } from './claudeModels';
 import { givenTo } from './claudeTask';
 import { withFolder } from './claudeStep';
 import { doneBy } from './doneBy';
@@ -19,7 +20,7 @@ export function agentFromSkill({ skill, asked, claude, connectors }: {
   claude: boolean;
   connectors?: ClaudeConnector[];
 }): AgentStarter {
-  let step: Record<string, any> = { ...givenTo(skill.prompt, connectors), id: 'answer', op: 'claude_code', description: STEP_KINDS.claude_code.help, source: 'source', system_prompt: skill.prompt };
+  let step: Record<string, any> = { ...givenTo(skill.prompt, connectors), id: 'answer', op: 'claude_code', model: BEST_CLAUDE, description: STEP_KINDS.claude_code.help, source: 'source', system_prompt: skill.prompt };
   // What its instructions call "scripts/check.py" is found when it works in the skill's own folder.
   if (skill.folder && skill.files.length && !inRepository(step)) {
     step = { ...step, ...withFolder(step, 'look'), working_directory: skill.folder };

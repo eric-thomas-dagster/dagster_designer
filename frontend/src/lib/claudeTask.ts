@@ -5,6 +5,7 @@ import type { ClaudeConnector, ClaudeTask } from '@/services/api';
 import type { AgentStarter } from './agentStarters';
 import { STEP_KINDS, toId, type Step } from './agentFlow';
 import { withTicked } from './doneBy';
+import { claudeFor } from './claudeModels';
 import { lookingOnly, WEB, withChosen, withFolder } from './claudeStep';
 import { isProgram, PROGRAMS, withSearch } from './programStep';
 import { buildCron, whenOf, type When } from './quickSchedule';
@@ -81,7 +82,8 @@ export const onceADay = (when: When) => /^\d+ \d+ /.test(buildCron(when));
  */
 const byDay = (timezone: string, today: string) => ({ partition_type: 'daily', partition_start: today, partition_timezone: timezone, partition_end_offset: 1 });
 
-export function agentFrom({ name, prompt, daily, when, timezone, scheduled, today, way = 'dagster', connectors, folder, account, cloudId, repository }: {
+export function agentFrom({ name, prompt, daily, when, timezone, scheduled, today, way = 'dagster', connectors, folder, account, cloudId, repository, model }: {
+  /** The Claude model it should run on. */ model?: string | null;
   name: string; prompt: string; daily: boolean; when: When; timezone: string; scheduled: boolean; /** YYYY-MM-DD */ today: string; way?: Way; connectors?: ClaudeConnector[]; /** The folder it worked in. */ folder?: string | null; /** The folder of another Claude account than the computer's own. */ account?: string; /** The task in Claude's cloud. */ cloudId?: string | null; /** The GitHub repository it worked in. */ repository?: string | null;
 }): AgentStarter {
   const split = daily ? byDay(timezone, today) : {};
@@ -94,7 +96,7 @@ export function agentFrom({ name, prompt, daily, when, timezone, scheduled, toda
       source: { kind: 'literal', text: !daily ? 'Do this run now.' : way !== 'dagster' ? 'Today is {partition_key}.' : 'Today is {partition_key}. Follow your instructions.' },
       ...split,
       outputs: { assets: ['answer'] },
-      steps: isProgram(way) ? [{ id: 'answer', op: way, description: STEP_KINDS[way].help, source: 'source', system_prompt: prompt, ...withSearch({ op: way, allowed_tools: [] }, needsOf(prompt).some((n) => n.id === 'web')) }] : way === 'cloud' ? [{ id: 'answer', op: 'claude_cloud_task', description: STEP_KINDS.claude_cloud_task.help, source: 'source', task_id: cloudId ?? '', token_env_var: '' }] : way === 'claude' ? [{ id: 'answer', op: 'claude_code', description: STEP_KINDS.claude_code.help, source: 'source', system_prompt: prompt, ...givenTo(prompt, connectors, folder, repository), ...(account ? { claude_account_folder: account } : {}) }] : [withoutTools(needsOf(prompt), {
+      steps: isProgram(way) ? [{ id: 'answer', op: way, description: STEP_KINDS[way].help, source: 'source', system_prompt: prompt, ...withSearch({ op: way, allowed_tools: [] }, needsOf(prompt).some((n) => n.id === 'web')) }] : way === 'cloud' ? [{ id: 'answer', op: 'claude_cloud_task', description: STEP_KINDS.claude_cloud_task.help, source: 'source', task_id: cloudId ?? '', token_env_var: '' }] : way === 'claude' ? [{ id: 'answer', op: 'claude_code', model: claudeFor(model), description: STEP_KINDS.claude_code.help, source: 'source', system_prompt: prompt, ...givenTo(prompt, connectors, folder, repository), ...(account ? { claude_account_folder: account } : {}) }] : [withoutTools(needsOf(prompt), {
         id: 'answer', op: 'tool_use_loop', description: STEP_KINDS.tool_use_loop.help, model: '', source: 'source', mcp_servers: [], system_prompt: prompt,
         // A task like this takes many lookups and may write a long document.
         max_iterations: 60, max_tokens: 16000, prompt_caching: true,

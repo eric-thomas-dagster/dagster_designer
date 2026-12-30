@@ -1,6 +1,7 @@
 /** Who does an agent's work: the same instructions, tools and place to work, handed to somebody else. */
 import { commandsOf } from './agentEnvironment';
 import { STEP_KINDS, type Step } from './agentFlow';
+import { BEST_CLAUDE } from './claudeModels';
 import { asLooker, fromLooker, inFolder, usesWeb, withFolder, withWeb } from './claudeStep';
 import { filesOf, isProgram, searchesWeb, toolsOf, withFiles, withSearch, withTools } from './programStep';
 import { NOWHERE } from './workPlace';
@@ -58,6 +59,7 @@ export function doneBy(step: Step, op: string): { step: Step; left: string[] } {
   else {
     next = { ...next, ...(files === 'none' ? pick(step, ['env_vars', 'setup_command', 'timeout_seconds']) : pick(step, PLACE)) };
     if (op === 'claude_code') {
+      next.model = BEST_CLAUDE;
       next.allowed_tools = [];
       next = { ...next, ...withWeb(next, web) };
       if (files !== 'none') next = { ...next, ...withFolder(next, files === 'read' ? 'look' : next.repository !== undefined ? 'git' : 'change') };
