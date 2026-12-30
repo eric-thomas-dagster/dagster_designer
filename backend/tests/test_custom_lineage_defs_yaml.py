@@ -525,3 +525,57 @@ def test_drawn_lineage_keeps_the_assets_own_inputs(service, tmp_path):
     assert content["post_processing"]["assets"] == [
         {"target": "key:sales_summary", "attributes": {"deps": ["sales_clean", "sales_raw"]}}
     ]
+
+
+# An imported project's defs/defs.yaml can be the user's own work.
+
+OWN = """# Who owns what
+type: dagster.DefsFolderComponent
+post_processing:
+  assets:
+    # everything here is finance's
+    - target: "*"
+      attributes:
+        owners: ["team:finance"]
+"""
+
+
+def _imported(tmp_path, text, **kwargs):
+    project, defs_dir = _make_project(tmp_path, **kwargs)
+    project.is_imported = True
+    (defs_dir / "defs.yaml").write_text(text, encoding="utf-8")
+    return project, defs_dir / "defs.yaml"
+
+
+@pytest.mark.parametrize("text", [OWN, "type: dagster.DefsFolderComponent\nattributes: {}\n", "type: my.Thing\n---\ntype: my.Other\n", "{% x"])
+def test_importing_keeps_the_users_own_defs_yaml(service, tmp_path, text):
+    project, path = _imported(tmp_path, text)
+    service._write_post_processing_defs_yaml(project)
+    assert path.read_text(encoding="utf-8") == text
+
+
+def test_designers_entries_are_added_to_the_users_own_and_taken_out_again(service, tmp_path):
+    project, path = _imported(tmp_path, OWN, asset_field_overrides={"orders": AssetFieldOverrides(group_name="sales")})
+    entries = lambda: [(e["target"], e["attributes"]) for e in yaml.safe_load(path.read_text(encoding="utf-8"))["post_processing"]["assets"]]  # noqa: E731
+    finance = ("*", {"owners": ["team:finance"]})
+    for _ in range(2):  # saving again doesn't add them again
+        service._write_post_processing_defs_yaml(project)
+        assert entries() == [finance, ("key:orders", {"group_name": "sales"})]
+    project.asset_field_overrides["orders"].group_name = "shop"
+    service._write_post_processing_defs_yaml(project)
+    assert entries() == [finance, ("key:orders", {"group_name": "shop"})]
+    assert "# everything here is finance's" in path.read_text(encoding="utf-8")
+    project.asset_field_overrides = {}
+    service._write_post_processing_defs_yaml(project)
+    assert entries() == [finance] and "Dagster Designer" not in path.read_text(encoding="utf-8")
+
+
+def test_a_file_designer_wrote_itself_is_still_its_own(service, tmp_path):
+    project, defs_dir = _make_project(tmp_path, asset_field_overrides={"orders": AssetFieldOverrides(description="long words " * 20)})
+    project.is_imported = True
+    for _ in range(2):
+        service._write_post_processing_defs_yaml(project)
+    assert len(yaml.safe_load((defs_dir / "defs.yaml").read_text())["post_processing"]["assets"]) == 1
+    project.asset_field_overrides = {}
+    service._write_post_processing_defs_yaml(project)
+    assert not (defs_dir / "defs.yaml").exists()

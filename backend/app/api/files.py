@@ -11,7 +11,7 @@ from fastapi import APIRouter, HTTPException, Request
 from fastapi.responses import StreamingResponse
 from pydantic import BaseModel
 
-from app.services.file_service import FileService
+from app.services.file_service import FileService, split_command
 from app.core.config import settings
 from app.core.uv_binary import venv_bin_path
 
@@ -356,7 +356,10 @@ async def execute_command_stream(project_id: str, command: str, request: Request
         "env", "printenv", "set",
     ]
 
-    command_parts = command.strip().split()
+    try:
+        command_parts = split_command(command)
+    except ValueError as e:
+        raise HTTPException(status_code=400, detail=str(e))
     if not command_parts or command_parts[0] not in allowed_commands:
         raise HTTPException(
             status_code=400,
@@ -387,6 +390,8 @@ async def execute_command_stream(project_id: str, command: str, request: Request
                 cwd=str(project_path.absolute()),
                 stdout=asyncio.subprocess.PIPE,
                 stderr=asyncio.subprocess.STDOUT,
+                start_new_session=True,  # its own group: stopping the group below must not stop Designer too
+                limit=16 * 1024 * 1024,  # one long line, such as a JSON file's
             )
 
             assert proc.stdout is not None

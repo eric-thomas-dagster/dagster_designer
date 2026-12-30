@@ -9,17 +9,18 @@ def main():
     import os
     import sys
 
-    import dagster._cli.asset as launching
+    import dagster._cli.asset
+    import dagster._cli.job
     from dagster_dg_cli.cli import main as dg
 
     tags = json.loads(os.environ.pop("DESIGNER_RUN_TAGS"))
-    execute = launching.execute_job
+    execute = dagster._cli.asset.execute_job
 
     def with_tags(*args, **kwargs):
         kwargs["tags"] = {**(kwargs.get("tags") or {}), **tags}
         return execute(*args, **kwargs)
 
-    launching.execute_job = with_tags
+    dagster._cli.asset.execute_job = dagster._cli.job.execute_job = with_tags  # for --assets and for --job
     sys.argv[0] = "dg"
     dg()
 

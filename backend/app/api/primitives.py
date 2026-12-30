@@ -650,145 +650,94 @@ async def get_primitive_details(project_id: str, category: PrimitiveCategory, na
         )
 
 
-@router.post("/attach-asset/{project_id}/{category}/{name:path}")
-async def attach_asset_to_primitive(project_id: str, category: PrimitiveCategory, name: str, request: dict):
-    """Append an asset to an existing schedule or job's asset_selection.
-
-    Body: { "asset_key": str }
-
-    Only meaningful for categories that target multiple assets:
-    - schedule (via its scheduleType='assets' branch, or directly)
-    - job (asset_selection)
-    """
+def _target_of(project_id: str, category: str, name: str, request: dict):
+    """(asset key, project, defs.yaml, its content, the field naming its assets) of a schedule or job, for the two below."""
     asset_key = (request or {}).get("asset_key")
     if not asset_key:
         raise HTTPException(status_code=400, detail="asset_key is required")
-
     if category not in ("schedule", "job"):
-        raise HTTPException(
-            status_code=400,
-            detail=f"attach-asset only supported for schedule and job; got '{category}'",
-        )
+        raise HTTPException(status_code=400, detail=f"Only a schedule or a job can get another asset; got '{category}'")
 
     from app.services.project_service import project_service
     project = project_service.get_project(project_id)
     if not project:
         raise HTTPException(status_code=404, detail="Project not found")
 
-    project_dir = project_service._get_project_dir(project)
-
-    # Find the primitive's defs.yaml by scanning defs/ folders.
-    found_path: Path | None = None
-    found_data: dict | None = None
-    for defs_yaml in _iter_defs_yaml_files(project_dir):
+    for defs_yaml in _iter_defs_yaml_files(project_service._get_project_dir(project)):
         try:
-            with open(defs_yaml, 'r') as f:
-                data = yaml.safe_load(f) or {}
+            data = yaml.safe_load(defs_yaml.read_text(encoding="utf-8")) or {}
         except Exception:
             continue
         if not isinstance(data, dict):
             continue
-        attrs = data.get("attributes", {}) or {}
+        attrs = data.get("attributes") or {}
         comp_type = str(data.get("type") or "")
-        matches = False
-        if category == "schedule" and "Schedule" in comp_type:
-            if attrs.get("schedule_name") == name or defs_yaml.parent.name == name:
-                matches = True
-        elif category == "job" and "Job" in comp_type:
-            if attrs.get("job_name") == name or defs_yaml.parent.name == name:
-                matches = True
-        if matches:
-            found_path = defs_yaml
-            found_data = data
-            break
+        if category.capitalize() in comp_type and name in (attrs.get(f"{category}_name"), defs_yaml.parent.name):
+            data["attributes"] = attrs
+            # The library's schedules and jobs say asset_keys, Designer's own say asset_selection; each refuses the other's.
+            library = comp_type.startswith("dagster_community_components.")
+            return asset_key, project, defs_yaml, data, "asset_keys" if library or "asset_keys" in attrs else "asset_selection"
+    raise HTTPException(status_code=404, detail=f"{category} '{name}' not found")
 
-    if not found_path or not found_data:
-        raise HTTPException(status_code=404, detail=f"{category} '{name}' not found")
 
-    attrs = found_data.get("attributes") or {}
-    existing = attrs.get("asset_selection") or []
-    if isinstance(existing, str):
-        existing = [s.strip() for s in existing.split(",") if s.strip()]
+def _named_assets(attrs: dict, field: str) -> list[str]:
+    value = attrs.get(field) or []
+    return [s.strip() for s in value.split(",") if s.strip()] if isinstance(value, str) else list(value)
+
+
+def _save_target(project, defs_yaml: Path, data: dict, field: str, keys: list[str]) -> None:
+    """Write the assets a schedule or job runs, to its file and to the project, which writes the file again when it is saved."""
+    from app.services.project_service import project_service
+
+    def change(attrs: dict) -> None:
+        if keys:
+            attrs[field] = keys
+        else:
+            attrs.pop(field, None)
+    change(data["attributes"])
+    with open(defs_yaml, "w", encoding="utf-8") as f:
+        yaml.dump(data, f, default_flow_style=False, sort_keys=False, allow_unicode=True)
+    for component in project.components:
+        if component.id == defs_yaml.parent.name and component.component_type == data["type"]:
+            change(component.attributes)
+            project_service._save_project(project)
+
+
+@router.post("/attach-asset/{project_id}/{category}/{name:path}")
+async def attach_asset_to_primitive(project_id: str, category: PrimitiveCategory, name: str, request: dict):
+    """Add an asset to the ones an existing schedule or job runs.
+
+    Body: { "asset_key": str }
+    """
+    asset_key, project, defs_yaml, data, field = _target_of(project_id, category, name, request)
+    attrs = data["attributes"]
+    existing = _named_assets(attrs, field)
     if asset_key in existing:
         return {"message": f"Asset already in {category}", "updated": False}
+    job = attrs.get("existing_job_name") or (attrs.get("job_name") if field == "asset_selection" else None)
+    if category == "schedule" and not existing and job:
+        raise HTTPException(status_code=400, detail=f"The schedule '{name}' runs the job '{job}'. Add the asset to that job instead.")
     existing.append(asset_key)
-    attrs["asset_selection"] = existing
-    found_data["attributes"] = attrs
-
-    with open(found_path, 'w') as f:
-        yaml.dump(found_data, f, default_flow_style=False, sort_keys=False)
-
+    _save_target(project, defs_yaml, data, field, existing)
     return {"message": f"Added to {category} '{name}'", "updated": True, "asset_selection": existing}
 
 
 @router.post("/detach-asset/{project_id}/{category}/{name:path}")
 async def detach_asset_from_primitive(project_id: str, category: PrimitiveCategory, name: str, request: dict):
-    """Inverse of attach-asset -- removes an asset from an existing
-    schedule or job's asset_selection. Exists specifically so a caller
-    that attached an asset and then found the resulting project fails to
+    """Inverse of attach-asset. Exists specifically so a caller that
+    attached an asset and then found the resulting project fails to
     validate (Dagster's all-or-nothing definitions load) can cleanly
     undo that exact change, the same way applyGeniePicks rolls back a
     newly-added component instance.
 
     Body: { "asset_key": str }
     """
-    asset_key = (request or {}).get("asset_key")
-    if not asset_key:
-        raise HTTPException(status_code=400, detail="asset_key is required")
-
-    if category not in ("schedule", "job"):
-        raise HTTPException(
-            status_code=400,
-            detail=f"detach-asset only supported for schedule and job; got '{category}'",
-        )
-
-    from app.services.project_service import project_service
-    project = project_service.get_project(project_id)
-    if not project:
-        raise HTTPException(status_code=404, detail="Project not found")
-
-    project_dir = project_service._get_project_dir(project)
-
-    found_path: Path | None = None
-    found_data: dict | None = None
-    for defs_yaml in _iter_defs_yaml_files(project_dir):
-        try:
-            with open(defs_yaml, 'r') as f:
-                data = yaml.safe_load(f) or {}
-        except Exception:
-            continue
-        if not isinstance(data, dict):
-            continue
-        attrs = data.get("attributes", {}) or {}
-        comp_type = str(data.get("type") or "")
-        matches = False
-        if category == "schedule" and "Schedule" in comp_type:
-            if attrs.get("schedule_name") == name or defs_yaml.parent.name == name:
-                matches = True
-        elif category == "job" and "Job" in comp_type:
-            if attrs.get("job_name") == name or defs_yaml.parent.name == name:
-                matches = True
-        if matches:
-            found_path = defs_yaml
-            found_data = data
-            break
-
-    if not found_path or not found_data:
-        raise HTTPException(status_code=404, detail=f"{category} '{name}' not found")
-
-    attrs = found_data.get("attributes") or {}
-    existing = attrs.get("asset_selection") or []
-    if isinstance(existing, str):
-        existing = [s.strip() for s in existing.split(",") if s.strip()]
+    asset_key, project, defs_yaml, data, field = _target_of(project_id, category, name, request)
+    existing = _named_assets(data["attributes"], field)
     if asset_key not in existing:
         return {"message": f"Asset not in {category}", "updated": False}
     existing = [k for k in existing if k != asset_key]
-    attrs["asset_selection"] = existing
-    found_data["attributes"] = attrs
-
-    with open(found_path, 'w') as f:
-        yaml.dump(found_data, f, default_flow_style=False, sort_keys=False)
-
+    _save_target(project, defs_yaml, data, field, existing)
     return {"message": f"Removed from {category} '{name}'", "updated": True, "asset_selection": existing}
 
 

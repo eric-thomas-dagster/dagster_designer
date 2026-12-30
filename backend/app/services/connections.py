@@ -7,11 +7,13 @@ import asyncio
 import json
 import os
 import re
+from io import StringIO
 from pathlib import Path
 from typing import Any, Callable
 from urllib.parse import quote
 
 import httpx
+from dotenv.parser import parse_stream
 
 from ..core.uv_binary import project_subprocess_env
 from .project_service import project_service
@@ -120,10 +122,11 @@ def save_key(folder: Path, name: str, value: str) -> None:
     if not value:
         raise LookupProblem("The key is empty.")
     path = folder / ".env"
-    lines = path.read_text(encoding="utf-8", errors="replace").splitlines() if path.exists() else []
-    is_it = re.compile(rf"\s*(export\s+)?{name}\s*=")
-    kept = [x for x in lines if not is_it.match(x)]
-    path.write_text("\n".join([*kept, f"{name}={env_value(value)}"]) + "\n", encoding="utf-8")
+    text = path.read_text(encoding="utf-8", errors="replace") if path.exists() else ""
+    kept = "".join(b.original.string for b in parse_stream(StringIO(text)) if b.key != name)  # a value can be many lines long
+    if kept and not kept.endswith("\n"):
+        kept += "\n"
+    path.write_text(f"{kept}{name}={env_value(value)}\n", encoding="utf-8")
 
 
 # --- Values from .env -----------------------------------------------------------------------------------------------------

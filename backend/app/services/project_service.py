@@ -69,6 +69,107 @@ def _installed_editable(project_dir: Path) -> bool:
     return False
 
 
+def _folder_name(project_id: str, name: str) -> str:
+    """project_<id>_<name>: unique, and usable as a Python module and as a package name. A package name can't end in "_", which
+    is what "Sales (draft)" or a name in another alphabet would leave, and nothing in the project could then be installed."""
+    module_name = re.sub(r"[^a-z0-9_]", "_", name.lower())[:60].strip("_")
+    if module_name[:1].isdigit():
+        module_name = f"project_{module_name}"
+    return "_".join(filter(None, ["project", project_id.split("-")[0], module_name]))
+
+
+def _replace_file(path: Path, text: str) -> None:
+    """Write a file so that anyone reading it gets the old one or the new one, never half of it, also when Designer stops
+    or the disk is full in the middle."""
+    new = path.with_name(f".{path.name}.{uuid.uuid4().hex[:8]}.new")
+    try:
+        new.write_text(text, encoding="utf-8")
+        for wait in (0.05, 0.2, 0.5, None):
+            try:
+                os.replace(new, path)
+                return
+            except PermissionError:  # Windows, while something reads the old one
+                if wait is None:
+                    raise
+                time.sleep(wait)
+    finally:
+        new.unlink(missing_ok=True)
+
+
+def _why_no_repo(stderr: str) -> str:
+    """What git said about a repository it couldn't get, in plain words."""
+    said = stderr.lower()
+    if "could not resolve host" in said or "failed to connect" in said or "timed out" in said:
+        return "The Git address couldn't be reached. Check the address and your internet connection."
+    if any(w in said for w in ("could not read username", "authentication failed", "permission denied", "access denied", "terminal prompts disabled")):
+        return "The Git repository can't be opened. Check the address. If it is private, sign in to Git on this computer first."
+    if "not found" in said or "does not exist" in said or "does not appear to be a git repository" in said:
+        return "There is no Git repository at that address. Check it, and if it is private, that you are signed in to Git on this computer."
+    last = next((line for line in reversed(stderr.splitlines()) if line.strip()), "")
+    return f"The Git repository couldn't be copied. Git said: {last.strip()}" if last else "The Git repository couldn't be copied."
+
+
+_ADDED = "# Added by Dagster Designer: "
+
+
+def _written_by_designer(defs_yaml: Path) -> bool:
+    """Whether an imported project's defs/defs.yaml is one Designer made, not the user's own: it has only what Designer writes,
+    and looks the way Designer writes it (line breaks aside)."""
+    text = defs_yaml.read_text(encoding="utf-8")
+    try:
+        doc = yaml.safe_load(text)
+    except yaml.YAMLError:
+        return False
+    return (isinstance(doc, dict) and "post_processing" in doc and set(doc) <= {"type", "template_vars_module", "post_processing"}
+            and text.split() == yaml.dump(doc, default_flow_style=False, sort_keys=False).split())
+
+
+def _add_to_own_defs_yaml(defs_yaml: Path, entries: list[dict], ruled: bool) -> None:
+    """Put Designer's entries after the user's in a defs/defs.yaml the user wrote. A comment remembers which were added, so the
+    next save replaces just those. A file Designer can't add to is left as it is."""
+    from io import StringIO
+    from ruamel.yaml import YAML, YAMLError
+
+    lines = defs_yaml.read_text(encoding="utf-8").splitlines(keepends=True)
+    before = next((json.loads(line[len(_ADDED):]) for line in lines if line.startswith(_ADDED)), [])
+    if not before and not entries:
+        return
+    editor = YAML()
+    editor.preserve_quotes = True
+    editor.width = 4096
+    try:
+        doc = editor.load("".join(line for line in lines if not line.startswith(_ADDED)))
+    except YAMLError:
+        doc = None
+    own = ((doc.get("post_processing") or {}).get("assets") or []) if isinstance(doc, dict) else None
+    if not isinstance(own, list) or not str(doc.get("type", "")).endswith("DefsFolderComponent"):
+        print(f"⚠️  Left {defs_yaml} as it is: Designer can't add its own changes to it", flush=True)
+        return
+    ours = f".{late_rules.MODULE}"
+    if ruled and doc.get("template_vars_module") not in (None, ours):  # there can be only one, and it is the user's
+        entries = [{**e, "attributes": {k: v for k, v in e["attributes"].items() if k != "freshness_policy"}} for e in entries]
+        entries = [e for e in entries if e["attributes"]]
+    elif ruled:
+        doc["template_vars_module"] = ours
+    elif doc.get("template_vars_module") == ours:
+        del doc["template_vars_module"]
+    for entry in before:
+        if entry in own:
+            own.remove(entry)
+    own.extend(entries)
+    if own:
+        if not doc.get("post_processing"):
+            doc["post_processing"] = {}
+        doc["post_processing"]["assets"] = own
+    elif before:
+        doc["post_processing"].pop("assets", None)
+        if not doc["post_processing"]:
+            del doc["post_processing"]
+    out = StringIO()
+    editor.dump(doc, out)
+    _replace_file(defs_yaml, (f"{_ADDED}{json.dumps(entries)}\n" if entries else "") + out.getvalue())
+
+
 def _delete_folder(folder: Path) -> None:
     """Delete a folder and everything in it. git marks its object files read-only, and Windows refuses to delete those, so
     clear the flag and try again; a file a just-stopped process still holds gets a few seconds to be let go."""
@@ -122,57 +223,16 @@ class ProjectService:
     def __init__(self):
         self.projects_dir = settings.projects_dir
 
-    def _cleanup_orphaned_projects(self):
-        """Clean up orphaned project files from failed creation attempts.
-
-        Handles two types of orphans:
-        1. Orphaned directories: Project directories without corresponding JSON metadata
-        2. Orphaned JSON: JSON metadata files without corresponding project directories
-
-        This ensures the projects directory stays clean after failed creation attempts.
-        """
-        import shutil
-
-        # Find all JSON files and their corresponding directories
-        json_files = set()
-        for json_path in self.projects_dir.glob("*.json"):
-            try:
-                with open(json_path, 'r') as f:
-                    data = json.load(f)
-                    project_id = data.get('id')
-                    directory_name = data.get('directory_name')
-
-                    if project_id and directory_name:
-                        json_files.add((project_id, directory_name, json_path))
-            except Exception as e:
-                print(f"⚠️  Error reading project JSON {json_path}: {e}")
-                continue
-
-        # Find all project directories
-        project_dirs = {}
-        for item in self.projects_dir.iterdir():
-            if item.is_dir() and item.name.startswith('project_'):
-                project_dirs[item.name] = item
-
-        # Check for orphaned directories (directory exists but no JSON)
-        json_dir_names = {dir_name for _, dir_name, _ in json_files}
-        orphaned_dirs = set(project_dirs.keys()) - json_dir_names
-
-        for dir_name in orphaned_dirs:
-            dir_path = project_dirs[dir_name]
-            print(f"⚠️  Found orphaned directory from failed attempt: {dir_name}")
-            print(f"🧹 Cleaning up orphaned directory...")
-            shutil.rmtree(dir_path)
-            print(f"✅ Removed orphaned directory: {dir_name}")
-
-        # Check for orphaned JSON (JSON exists but no directory)
-        for project_id, dir_name, json_path in json_files:
-            if dir_name not in project_dirs:
-                print(f"⚠️  Found orphaned JSON metadata from failed attempt: {json_path.name}")
-                print(f"   Expected directory: {dir_name}")
-                print(f"🧹 Cleaning up orphaned JSON...")
-                json_path.unlink()
-                print(f"✅ Removed orphaned JSON: {json_path.name}")
+    def _remove_unfinished(self, project_id: str) -> None:
+        """Take away what a project that couldn't be made or imported left behind: its own folder and file, nothing else.
+        (Anything else in the projects folder may be the user's, or a project another request is making right now.)"""
+        for folder in self.projects_dir.glob(f"project_{project_id.split('-')[0]}*"):
+            if folder.is_dir():
+                try:
+                    _delete_folder(folder)
+                except OSError as e:
+                    print(f"⚠️  Could not remove the unfinished {folder.name}: {e}")
+        self._get_project_file(project_id).unlink(missing_ok=True)
 
     def _get_project_file(self, project_id: str) -> Path:
         """Get the file path for a project."""
@@ -190,18 +250,22 @@ class ProjectService:
 
     def create_project(self, project_create: ProjectCreate) -> Project:
         """Create a new project."""
+        project_id = str(uuid.uuid4())
+        try:
+            return self._create_project(project_create, project_id)
+        except BaseException:
+            self._remove_unfinished(project_id)
+            raise
+
+    def _create_project(self, project_create: ProjectCreate, project_id: str) -> Project:
         print(f"\n{'='*60}")
         print(f"🚀 Creating new project: {project_create.name}")
         print(f"{'='*60}")
-
-        # Clean up any orphaned files from previous failed attempts
-        self._cleanup_orphaned_projects()
 
         # Desktop app with no package index reachable: create-dagster (and everything after it) installs from the
         # bundled wheels. A no-op online and outside the desktop app.
         offline_bundle.refresh_network_mode()
 
-        project_id = str(uuid.uuid4())
         print(f"📋 Generated project ID: {project_id}")
         if project_create.git_repo:
             print(f"🔗 Git repo URL: {project_create.git_repo}")
@@ -211,7 +275,7 @@ class ProjectService:
             id=project_id,
             name=project_create.name,
             description=project_create.description,
-            git_repo=project_create.git_repo,
+            git_repo=project_create.git_repo.strip() if project_create.git_repo else None,
             git_branch=project_create.git_branch,
             is_imported=bool(project_create.git_repo),  # Mark as imported if created from git repo
         )
@@ -313,10 +377,7 @@ class ProjectService:
                     print(f"🔍 Detected project type: {project_type}")
 
                     # Now set the proper directory_name
-                    module_name = re.sub(r"[^a-z0-9_]", "_", project.name.lower())
-                    if module_name and module_name[0].isdigit():
-                        module_name = f"project_{module_name}"
-                    project.directory_name = f"project_{project.id.split('-')[0]}_{module_name}"
+                    project.directory_name = _folder_name(project.id, project.name)
 
                     if project_type == "dagster":
                         print(f"ℹ️  Detected existing Dagster project - importing full repo")
@@ -562,7 +623,12 @@ class ProjectService:
                             shutil.move(str(analyze_dir), str(target_dir))
 
                 except subprocess.CalledProcessError as e:
-                    raise ValueError(f"Failed to clone repository: {e.stderr}")
+                    print(f"Failed to clone repository: {e.stderr}")
+                    raise ValueError(_why_no_repo(e.stderr)) from None
+                except FileNotFoundError as e:
+                    if e.filename != "git":
+                        raise
+                    raise ValueError("Git isn't installed on this computer. Install it from git-scm.com, then try again.") from None
         else:
             # No git repo - scaffold empty project
             print(f"🏗️  Scaffolding project structure with create-dagster...")
@@ -638,7 +704,7 @@ class ProjectService:
         print(f"{'='*60}")
 
         # Validate path
-        source_path = Path(project_path).resolve()
+        source_path = Path(project_path.strip().strip("'\"")).expanduser().resolve()  # as it is often pasted
         if not source_path.exists():
             raise ValueError(f"Path does not exist: {project_path}")
 
@@ -663,13 +729,7 @@ class ProjectService:
         project_id = str(uuid.uuid4())
         print(f"📋 Generated project ID: {project_id}")
 
-        # Sanitize project name for directory
-        module_name = re.sub(r"[^a-z0-9_]", "_", project_name.lower())
-        if module_name and module_name[0].isdigit():
-            module_name = f"project_{module_name}"
-
-        # Create directory name
-        dir_name = f"project_{project_id.split('-')[0]}_{module_name}"
+        dir_name = _folder_name(project_id, project_name)
 
         # Create project object
         project = Project(
@@ -686,17 +746,13 @@ class ProjectService:
         print(f"📁 Copying project to: {dest_path}")
 
         try:
-            # Copy the entire project directory
-            shutil.copytree(source_path, dest_path, symlinks=False, ignore=shutil.ignore_patterns('.git', '__pycache__', '*.pyc'))
+            # Not its environment: that only works where it was made, is big, and its links often lead to a Python that is gone.
+            shutil.copytree(source_path, dest_path, symlinks=False, ignore_dangling_symlinks=True,
+                            ignore=shutil.ignore_patterns('.git', '.venv', '__pycache__', '*.pyc'))
             print(f"✅ Project files copied")
         except Exception as e:
+            self._remove_unfinished(project_id)
             raise ValueError(f"Failed to copy project: {e}")
-
-        # Check if virtualenv exists in the copied project
-        venv_dir = dest_path / ".venv"
-        if venv_dir.exists():
-            print(f"🔄 Removing existing virtual environment...")
-            shutil.rmtree(venv_dir)
 
         # Install dependencies with uv
         print(f"📥 Installing project dependencies with uv...")
@@ -778,8 +834,7 @@ class ProjectService:
             return data
         data = {k: v for k, v in data.items() if k != "dagster_plus_token"}
         try:
-            with open(project_file, "w") as f:
-                json.dump(data, f, indent=2, default=str)
+            _replace_file(project_file, json.dumps(data, indent=2, default=str))
             _project_json_cache[project_id] = (project_file.stat().st_mtime, data)
         except OSError:
             pass  # read-only checkout: keep using the file as it is; the token resolves from the environment anyway
@@ -1201,10 +1256,7 @@ class ProjectService:
 
     def _save_project(self, project: Project):
         """Save a project to disk."""
-        project_file = self._get_project_file(project.id)
-
-        with open(project_file, "w") as f:
-            json.dump(project.model_dump(mode="json"), f, indent=2, default=str)
+        _replace_file(self._get_project_file(project.id), json.dumps(project.model_dump(mode="json"), indent=2, default=str))
 
         # NOTE: We no longer write a root defs.yaml file because we use the modern
         # subdirectory structure where each component has its own defs.yaml in a subdirectory.
@@ -1510,6 +1562,11 @@ class ProjectService:
             rules_module.write_text(late_rules.CODE, encoding="utf-8")
         else:
             rules_module.unlink(missing_ok=True)
+
+        if root_defs_yaml.exists() and project.is_imported and not _written_by_designer(root_defs_yaml):
+            _add_to_own_defs_yaml(root_defs_yaml, [
+                {"target": f"key:{target}", "attributes": attrs} for target, attrs in target_to_attributes.items()] + rule_entries, ruled)
+            return
 
         if not target_to_attributes and not rule_entries:
             if dbt_targets:
@@ -1875,7 +1932,7 @@ class ProjectService:
                 stripped = line.strip()
                 match = re.match(r"^#\s*([A-Za-z_][A-Za-z0-9_]*)\s*=\s*(.+)$", stripped)
                 if match:
-                    key, value = match.group(1), match.group(2).strip()
+                    key, value = match.group(1), re.split(r"\s+(?:--|–|—)\s", match.group(2))[0].strip()  # not the remark after it
                     if value and not any(m in value.lower() for m in placeholder_markers):
                         out_lines.append(f"{key}={value}")
                         activated.append(key)
@@ -1911,14 +1968,7 @@ class ProjectService:
 
     def _scaffold_project_with_create_dagster(self, project: Project):
         """Scaffold project using create-dagster command."""
-        # Sanitize project name for Python module (must start with letter/underscore)
-        module_name = re.sub(r"[^a-z0-9_]", "_", project.name.lower())
-        # Ensure module name starts with a letter or underscore
-        if module_name and module_name[0].isdigit():
-            module_name = f"project_{module_name}"
-
-        # Use project_<id>_<name> as directory to ensure uniqueness and valid Python identifier
-        dir_name = f"project_{project.id.split('-')[0]}_{module_name}"
+        dir_name = _folder_name(project.id, project.name)
 
         # Store the directory name in the project
         project.directory_name = dir_name

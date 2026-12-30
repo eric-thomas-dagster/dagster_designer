@@ -259,24 +259,31 @@ def _file_info(p: Path, kind: str) -> OutputFile:
 
 
 def read_table(p: Path, limit: int) -> ResultTable:
-    """First `limit` rows plus the total row count of a written file."""
+    """First `limit` rows plus the total row count of a written file, as they are in it: a zip code or phone number keeps its
+    zeros, which pandas drops when it takes them for numbers."""
     import pandas as pd
 
     ext = p.suffix.lower()
+    as_written = {"dtype": False, "convert_dates": False}
     try:
         if ext == ".parquet":
             df = pd.read_parquet(p)
         elif ext in (".ndjson", ".jsonl"):
-            df = pd.read_json(p, lines=True)
+            df = pd.read_json(p, lines=True, **as_written)
         elif ext == ".json":
             try:
-                df = pd.read_json(p)
+                df = pd.read_json(p, **as_written)
             except ValueError:
-                df = pd.read_json(p, lines=True)
+                df = pd.read_json(p, lines=True, **as_written)
         elif ext in (".xlsx", ".xls"):
-            df = pd.read_excel(p)
+            df = pd.read_excel(p, dtype=object)
         else:
-            df = pd.read_csv(p, sep="\t" if ext == ".tsv" else ",")
+            sep = "\t" if ext == ".tsv" else ","
+            df = pd.read_csv(p, sep=sep)
+            text = pd.read_csv(p, sep=sep, dtype=str, nrows=limit)
+            for c in df.columns:
+                if pd.api.types.is_numeric_dtype(df[c]) and text[c].str.match(r"\s*(\+|-?0\d)", na=False).any():
+                    df[c] = text[c].reindex(df.index)
         head = df.head(limit)
         return ResultTable(
             columns=[str(c) for c in head.columns],

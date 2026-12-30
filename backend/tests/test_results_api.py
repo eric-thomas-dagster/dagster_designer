@@ -187,3 +187,23 @@ def test_a_result_the_last_run_didnt_save_is_left_to_the_preview(monkeypatch, tm
     _saved(tmp_path, "nothing", None, now)
     for key in ("old", "nothing", "never_ran", "../../secret"):
         assert _ask(monkeypatch, tmp_path, key) == {"success": False}
+
+
+@pytest.mark.parametrize("name", ["out.csv", "out.tsv", "out.json", "out.jsonl", "out.xlsx"])
+def test_codes_that_look_like_numbers_are_shown_as_they_are_in_the_file(tmp_path, name):
+    import pandas as pd
+    rows = [{"zip": "00123", "phone": "+4420", "n": 1, "price": 0.5, "made_at": "20240101"}, {"zip": "90210", "phone": "+331", "n": 2, "price": 10.25, "made_at": "20240102"}]
+    df, path = pd.DataFrame(rows), tmp_path / name
+    {".csv": lambda: df.to_csv(path, index=False), ".tsv": lambda: df.to_csv(path, index=False, sep="\t"), ".xlsx": lambda: df.to_excel(path, index=False),
+     ".json": lambda: df.to_json(path, orient="records"), ".jsonl": lambda: df.to_json(path, orient="records", lines=True)}[path.suffix]()
+    table = results.read_table(path, 50)
+    assert table.error is None and table.row_count == 2
+    assert [(r["zip"], r["phone"], r["n"], r["price"], str(r["made_at"])) for r in table.rows] == [tuple(r.values()) for r in rows]
+
+
+def test_dates_and_empty_cells_of_a_spreadsheet_are_shown(tmp_path):
+    import datetime as dt
+    import pandas as pd
+    pd.DataFrame({"day": [dt.datetime(2026, 12, 1), None], "n": [None, 2]}).to_excel(tmp_path / "out.xlsx", index=False)
+    rows = results.read_table(tmp_path / "out.xlsx", 50).rows
+    assert rows[0]["day"].startswith("2026-12-01") and rows[0]["n"] is None and rows[1] == {"day": None, "n": 2}
