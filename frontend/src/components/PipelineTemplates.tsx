@@ -5,6 +5,7 @@ import { useProjectStore } from '@/hooks/useProject';
 import { PipelineConfigForm } from './PipelineConfigForm';
 import { notify } from './Notifications';
 import { API_BASE } from '@/services/api';
+import { CloseOnEsc } from './CloseOnEsc';
 
 interface PipelineComponent {
   component_id: string;
@@ -288,6 +289,7 @@ export function PipelineTemplates() {
       {/* Pipeline Detail Modal */}
       {selectedPipeline && (
         <div className="fixed inset-0 bg-black bg-opacity-50 flex items-center justify-center p-4 z-50">
+          <CloseOnEsc onClose={() => setSelectedPipeline(null)} />
           <div className="bg-white rounded-lg max-w-5xl w-full max-h-[90vh] flex flex-col">
             {/* Modal Header */}
             <div className="p-6 border-b flex-shrink-0">

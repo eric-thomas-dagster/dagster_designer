@@ -9,6 +9,7 @@ import { buildRagQueryConfig, deriveKnowledgeBases } from '@/lib/ragQuery';
 import { saveGuided, ADDING_HINT } from '@/lib/addStep';
 import { buildsFromText, freeName, takenNames } from '@/lib/documentSources';
 import { RequiredResourcesBanner } from './RequiredResourcesBanner';
+import { CloseOnEsc } from './CloseOnEsc';
 
 /**
  * Guided config for rag_pipeline -- the QUERY side of a knowledge base built with context_engineering_pipeline.
@@ -93,6 +94,7 @@ export function RagQueryConfigStep({
 
   return (
     <div className="fixed inset-0 bg-black bg-opacity-50 flex items-center justify-center z-50">
+      <CloseOnEsc onClose={onClose} />
       <div className="bg-white rounded-lg shadow-xl w-full max-w-2xl max-h-[90vh] flex flex-col">
         <div className="flex items-center justify-between px-6 py-4 border-b border-gray-200">
           <div className="flex items-center gap-2">

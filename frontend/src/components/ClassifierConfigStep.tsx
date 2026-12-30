@@ -8,6 +8,7 @@ import { extractComponentId } from '@/lib/componentId';
 import { DocumentPreviewPanel } from './DocumentPreviewPanel';
 import { TextSamplePreviewPanel } from './TextSamplePreviewPanel';
 import type { ComponentInstance } from '@/types';
+import { CloseOnEsc } from './CloseOnEsc';
 
 // text_classifier / zero_shot_classifier / image_classifier share enough
 // shape (upstream asset + one input column + a label list + a model
@@ -176,6 +177,7 @@ export function ClassifierConfigStep({
 
   return (
     <div className="fixed inset-0 bg-black bg-opacity-50 flex items-center justify-center z-50">
+      <CloseOnEsc onClose={onClose} />
       <div className="bg-white rounded-lg shadow-xl w-full max-w-6xl h-[90vh] flex flex-col">
         <div className="flex items-center justify-between px-6 py-4 border-b border-gray-200">
           <div className="flex items-center gap-2">

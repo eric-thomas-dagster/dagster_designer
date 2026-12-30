@@ -2605,11 +2605,10 @@ async def delete_component_instance(project_id: str, component_id: str, cascade:
 @router.post("/{project_id}/clone-repo", response_model=CloneRepoResponse)
 async def clone_repo(project_id: str, request: CloneRepoRequest):
     """Clone a git repository for a project."""
-    result = project_service.clone_repo_for_project(
-        project_id,
-        request.git_repo,
-        request.git_branch
-    )
+    try:
+        result = project_service.clone_repo_for_project(project_id, request.git_repo, request.git_branch)
+    except RuntimeError as e:
+        raise HTTPException(status_code=400, detail=str(e))
 
     if not result:
         raise HTTPException(status_code=404, detail="Project not found")

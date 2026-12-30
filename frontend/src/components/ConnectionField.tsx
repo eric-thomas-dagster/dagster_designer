@@ -7,6 +7,7 @@ import { connectionName, connectTitle } from '@/lib/connectionTypes';
 import { connectionsIn, fits, typesToSetUp } from '@/lib/connectionChoices';
 import { ConnectionForm } from './ConnectionForm';
 import { ConnectionTypePicker } from './ConnectionTypePicker';
+import { CloseOnEsc } from './CloseOnEsc';
 
 /** Everything in the library that is a connection. */
 export function useConnectionCatalog() {
@@ -88,6 +89,7 @@ export function ConnectionField({ value, onChange, wanted, service, hideSelect =
 
       {settingUp === 'choose' && (
         <div className="fixed inset-0 bg-black/50 flex items-center justify-center z-[60] p-4">
+          <CloseOnEsc onClose={() => setSettingUp(null)} />
           <div role="dialog" aria-modal="true" aria-label="Set up a new connection" className="flex max-h-[85vh] w-full max-w-xl flex-col rounded-lg bg-white shadow-xl">
             <h3 className="px-5 pt-4 text-base font-semibold text-gray-900">Set up a new connection</h3>
             <div className="overflow-y-auto px-5 py-3">

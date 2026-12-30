@@ -1,5 +1,6 @@
 import { useRef, useState } from 'react';
 import { X, Trash2, Check } from 'lucide-react';
+import { CloseOnEsc } from './CloseOnEsc';
 
 export interface FieldRegion {
   x: number;      // fraction of image width, 0-1
@@ -108,6 +109,7 @@ export function DocumentAnnotator({
 
   return (
     <div className="fixed inset-0 bg-black bg-opacity-60 flex items-center justify-center z-[70]">
+      <CloseOnEsc onClose={onClose} />
       <div className="bg-white rounded-lg shadow-xl w-full max-w-6xl h-[90vh] flex flex-col">
         <div className="flex items-center justify-between px-6 py-4 border-b border-gray-200">
           <div>

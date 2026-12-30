@@ -8,6 +8,7 @@ import {
   useUpgradeLibrary,
   type LibraryVersionStatus,
 } from '../lib/libraryVersion';
+import { CloseOnEsc } from './CloseOnEsc';
 
 /** Small badge on a catalog entry the project's installed library version can't provide. */
 export function LibraryVersionBadge({ status, componentId }: { status?: LibraryVersionStatus | null; componentId: string }) {
@@ -166,6 +167,7 @@ function WhatsNewDialog({
 
   return (
     <div className="fixed inset-0 bg-black/50 flex items-center justify-center p-4 z-50" onClick={onClose}>
+      <CloseOnEsc onClose={onClose} />
       <div className="bg-white rounded-lg max-w-2xl w-full max-h-[85vh] flex flex-col" onClick={(e) => e.stopPropagation()}>
         <div className="px-5 py-4 border-b flex items-start justify-between">
           <div>

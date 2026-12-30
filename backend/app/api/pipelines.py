@@ -2,9 +2,10 @@
 
 import asyncio
 import json
+import re
 import time
 from pathlib import Path
-from typing import List, Literal
+from typing import Any, List, Literal
 from fastapi import APIRouter, HTTPException, BackgroundTasks
 from pydantic import BaseModel
 
@@ -897,6 +898,20 @@ class LaunchJobResponse(BaseModel):
     message: str
     stdout: str
     stderr: str
+    launch_id: str | None = None
+
+
+# How runs started in the background are doing, the newest 100: {state: running | ok | failed, started, stdout, stderr}.
+_launches: dict[str, dict[str, Any]] = {}
+
+
+@router.get("/{project_id}/launches/{launch_id}")
+async def launch_state(project_id: str, launch_id: str) -> dict[str, Any]:
+    """How a run started in the background is doing, so that one that never gets going doesn't fail without a word."""
+    found = _launches.get(launch_id)
+    if not found or found["project_id"] != project_id:
+        raise HTTPException(status_code=404, detail="That run isn't known any more.")
+    return found
 
 
 @router.post("/{project_id}/{job_name}/launch", response_model=LaunchJobResponse)
@@ -949,16 +964,22 @@ async def launch_job(project_id: str, job_name: str, request: LaunchJobRequest, 
             detail="Project virtual environment not found. Please ensure the project was created successfully."
         )
 
-    background_tasks.add_task(_run_job_launch_in_background, project_id, project_path, job_name, request)
+    import uuid
+    launch_id = uuid.uuid4().hex
+    for old in list(_launches)[:-99]:
+        _launches.pop(old, None)
+    _launches[launch_id] = {"project_id": project_id, "state": "running", "started": False, "stdout": "", "stderr": ""}
+    background_tasks.add_task(_run_job_launch_in_background, project_id, project_path, job_name, request, _launches[launch_id])
     return LaunchJobResponse(
         success=True,
         message="Job launched -- check the Runs page for progress.",
         stdout="",
         stderr="",
+        launch_id=launch_id,
     )
 
 
-async def _run_job_launch_in_background(project_id: str, project_path: Path, job_name: str, request: LaunchJobRequest) -> None:
+async def _run_job_launch_in_background(project_id: str, project_path: Path, job_name: str, request: LaunchJobRequest, state: dict[str, Any]) -> None:
     """The actual job-launch work -- see launch_job's own docstring for
     why this runs as a BackgroundTask instead of being awaited inline."""
     import asyncio
@@ -1109,6 +1130,9 @@ async def _run_job_launch_in_background(project_id: str, project_path: Path, job
 
         success = result.returncode == 0
         print(f"[launch_job] project={project_id} job={job_name} success={success}", flush=True)
+        # Once there is a run, the Runs page and the notifications tell how it went.
+        state.update(state="ok" if success else "failed", stdout=result.stdout[-6000:], stderr=result.stderr[-6000:],
+                     started=bool(re.search(r"RUN_START|RUN_FAILURE|Started execution of run", result.stdout + result.stderr)))
 
         # Clean up temporary config file
         if config_file_path:
@@ -1120,6 +1144,7 @@ async def _run_job_launch_in_background(project_id: str, project_path: Path, job
 
     except subprocess.TimeoutExpired:
         print(f"[launch_job] project={project_id} job={job_name} was still running after {RUN_LIMIT // 3600} hours", flush=True)
+        state.update(state="failed", started=True)
         if config_file_path:
             try:
                 import os
@@ -1128,6 +1153,7 @@ async def _run_job_launch_in_background(project_id: str, project_path: Path, job
                 pass
     except Exception as e:
         print(f"[launch_job] project={project_id} job={job_name} error: {e}", flush=True)
+        state.update(state="failed", stderr=str(e))
         if config_file_path:
             try:
                 import os

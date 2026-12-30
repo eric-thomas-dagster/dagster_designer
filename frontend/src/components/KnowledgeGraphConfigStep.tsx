@@ -9,6 +9,7 @@ import { freeName, knownColumns, takenNames } from '@/lib/documentSources';
 import { DocumentSourcePicker } from './DocumentSourcePicker';
 import { firstModel, modelIsReady, ModelFields, StoreField, type ModelChoice } from './KnowledgeFields';
 import { TextSamplePreviewPanel } from './TextSamplePreviewPanel';
+import { CloseOnEsc } from './CloseOnEsc';
 
 const INPUT = 'w-full px-2.5 py-1.5 text-sm border border-gray-300 rounded-md bg-white focus:outline-none focus:ring-2 focus:ring-blue-500';
 
@@ -82,6 +83,7 @@ export function KnowledgeGraphConfigStep({ initialSource, onDone, onClose }: {
 
   return (
     <div className="fixed inset-0 bg-black bg-opacity-50 flex items-center justify-center z-50">
+      <CloseOnEsc onClose={onClose} />
       <div role="dialog" aria-label="Build a knowledge graph" className="bg-white rounded-lg shadow-xl w-full max-w-5xl max-h-[90vh] flex flex-col">
         <div className="flex items-center justify-between px-6 py-4 border-b border-gray-200">
           <div className="flex items-center gap-2">

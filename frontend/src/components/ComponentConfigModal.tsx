@@ -54,6 +54,7 @@ import { isAgentFlow } from '@/lib/agentFlow';
 import { withOwnKeys } from '@/lib/agentRules';
 import { openSlack, slackProblem, touchesSlack } from '@/lib/agentSlack';
 import { useSaveSlackAgent } from './AgentSlack';
+import { CloseOnEsc } from './CloseOnEsc';
 
 // `x-dagster-io` type fields (inputs.type, outputs.type, accepts[]) are
 // freeform strings community component authors write by hand, not a
@@ -648,6 +649,7 @@ export function ComponentConfigModal({
     const stillSettingUp = assetGenerationStatus === 'generating';
     return (
       <div className="fixed inset-0 bg-black bg-opacity-50 flex items-center justify-center z-50">
+        <CloseOnEsc onClose={onClose} />
         <div className="bg-white rounded-lg shadow-xl w-full max-w-sm p-6 flex flex-col items-center gap-3">
           {noForm && !openingForm ? (
             <>
@@ -2619,6 +2621,7 @@ export function ComponentConfigModal({
   return (
     <>
     <div className="fixed inset-0 bg-black bg-opacity-50 flex items-center justify-center z-50">
+      <CloseOnEsc onClose={onClose} />
       <div className="bg-white rounded-lg shadow-xl w-full max-w-2xl max-h-[80vh] flex flex-col">
         {/* Header */}
         <div className="p-4 border-b border-gray-200 flex items-center justify-between gap-3">

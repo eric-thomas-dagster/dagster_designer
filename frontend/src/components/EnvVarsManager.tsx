@@ -229,7 +229,7 @@ export function EnvVarsManager({ projectId }: EnvVarsManagerProps) {
         [key]: {
           ...(prev[key] ?? emptyScopeState),
           loading: false,
-          error: err?.message || 'Failed to load environment variables',
+          error: err?.response?.data?.detail || err?.message || 'Your keys could not be loaded.',
         },
       }));
     }
@@ -258,6 +258,14 @@ export function EnvVarsManager({ projectId }: EnvVarsManagerProps) {
     const next = [...activeState.variables];
     next[index] = { ...next[index], [field]: value };
     updateActive({ variables: next, hasChanges: true });
+    // Hidden goes by name: a new name must not show the value.
+    const [was, now] = [activeState.variables[index].key, next[index].key];
+    if (was !== now) setMaskedValues((prev) => {
+      const masks = new Set(prev);
+      if (masks.has(`${activeKey}:${was}`)) masks.add(`${activeKey}:${now}`);
+      else masks.delete(`${activeKey}:${now}`);
+      return masks;
+    });
   };
 
   const toggleMask = (variableKey: string) => {
@@ -284,7 +292,7 @@ export function EnvVarsManager({ projectId }: EnvVarsManagerProps) {
     // Validate.
     for (const v of activeState.variables) {
       if (!v.key.trim()) {
-        updateActive({ error: 'All variables must have a key' });
+        updateActive({ error: 'Every key needs a name.' });
         return;
       }
     }
@@ -292,15 +300,14 @@ export function EnvVarsManager({ projectId }: EnvVarsManagerProps) {
     updateActive({ saving: true, error: null });
     try {
       await envVarsApi.update(projectId, activeState.variables);
-      notify.success('Local .env saved');
+      notify.success('Saved.');
       // Typed on while it was being saved: that part still has to be.
       setScopeData((prev) => ({ ...prev, local: { ...prev.local, saving: false, hasChanges: prev.local.variables !== activeState.variables } }));
     } catch (err: any) {
       updateActive({
         saving: false,
-        error: err?.message || 'Failed to save',
+        error: err?.response?.data?.detail || err?.message || 'Your keys were not saved.',
       });
-      notify.error(err?.message || 'Save failed');
     }
   };
 

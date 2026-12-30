@@ -23,6 +23,7 @@ import { AddDbtSemanticModelDialog } from './AddDbtSemanticModelDialog';
 import { AddDbtSourceDialog } from './AddDbtSourceDialog';
 import { AddDbtTestDialog } from './AddDbtTestDialog';
 import { AiAssistantPanel } from './AiAssistantPanel';
+import { CloseOnEsc } from './CloseOnEsc';
 
 interface DbtPanelProps {
   onOpenFile?: (path: string) => void;
@@ -1937,6 +1938,7 @@ function ModelDetail({
   // Lineage view without special positioning.
   return (
     <div className="fixed inset-0 z-50 flex" onClick={onClose}>
+      <CloseOnEsc onClose={onClose} />
       <div className="flex-1 bg-black/30" />
       <div
         className="w-[440px] max-w-full bg-white h-full shadow-2xl flex flex-col overflow-hidden"
@@ -2469,6 +2471,7 @@ function PreviewModal({
   const [tab, setTab] = useState<'data' | 'sql'>('data');
   return (
     <div className="fixed inset-0 bg-black/50 z-50 flex items-center justify-center p-6" onClick={onClose}>
+      <CloseOnEsc onClose={onClose} />
       <div
         className="bg-white rounded-lg shadow-xl w-[1000px] max-w-full h-[80vh] flex flex-col overflow-hidden"
         onClick={(e) => e.stopPropagation()}

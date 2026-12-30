@@ -3,6 +3,7 @@ import { Search, ExternalLink, Database, Cloud, Cpu, Bell, Package, Download, Ch
 import { notify } from './Notifications';
 import { API_BASE } from '@/services/api';
 import { ComponentIcon } from './ComponentIcon';
+import { CloseOnEsc } from './CloseOnEsc';
 
 interface Integration {
   name: string;
@@ -882,6 +883,7 @@ export function IntegrationCatalog({ projectId }: IntegrationCatalogProps) {
       {/* Integration Detail Modal */}
       {selectedIntegration && (
         <div className="fixed inset-0 bg-black bg-opacity-50 flex items-center justify-center p-4 z-50 overflow-y-auto">
+          <CloseOnEsc onClose={() => setSelectedIntegration(null)} />
           <div className="bg-white rounded-lg max-w-4xl w-full my-8 flex flex-col max-h-[90vh]">
             {/* Modal Header */}
             <div className="p-6 border-b">

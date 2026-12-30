@@ -88,7 +88,33 @@ def env_value(value: str) -> str:
 
 def read_env_file(project_dir: Path) -> dict[str, str]:
     env_path = project_dir / ".env"
-    return parse_env(env_path.read_text(encoding="utf-8", errors="replace")) if env_path.exists() else {}
+    # Notepad puts an invisible mark at the start, which would become part of the first name.
+    return parse_env(env_path.read_text(encoding="utf-8-sig", errors="replace")) if env_path.exists() else {}
+
+
+def write_env_file(project_dir: Path, variables: dict[str, str]) -> None:
+    """Makes `.env` hold exactly these. What is written around them stays: comments, empty lines, and the order."""
+    from io import StringIO
+    from dotenv.parser import parse_stream
+    env_path = project_dir / ".env"
+    text = env_path.read_text(encoding="utf-8-sig", errors="replace") if env_path.exists() else ""
+    # Of a name that is there twice, the last one counts.
+    found = list(parse_stream(StringIO(text)))
+    last = {b.key: i for i, b in enumerate(found) if b.key}
+    left, out = dict(variables), []
+    for i, b in enumerate(found):
+        line = b.original.string
+        if b.key is None:
+            out.append(line)
+        elif last[b.key] == i and b.key in left:
+            value = left.pop(b.key)
+            out.append(line if (b.value or "") == value else f"{line[:len(line) - len(line.lstrip())]}{b.key}={env_value(value)}\n")
+        else:
+            out.append(line[:len(line) - len(line.lstrip())])  # the empty lines above it belong to the file
+    new = "".join(out)
+    if new and not new.endswith("\n"):
+        new += "\n"
+    env_path.write_text(new + "".join(f"{k}={env_value(v)}\n" for k, v in left.items()), encoding="utf-8")
 
 
 def ensure_env_var(project_dir: Path, url: str, preferred: str = DEFAULT_ENV_VAR) -> str:
