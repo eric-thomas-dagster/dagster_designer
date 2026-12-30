@@ -66,14 +66,27 @@ def project_ai(project_dir: Path | None) -> tuple[str, str] | None:
     return (FIRST_MODELS[keys[0]], keys[0]) if len(keys) == 1 else None
 
 
-def _partitions(project_dir: Path | None) -> list[str]:
-    out = []
+def kept_apart(project_dir: Path | None) -> dict[str, dict[str, Any]]:
+    """The assets kept per day (or per other part), with those settings."""
+    out = {}
     for doc in _definitions(project_dir):
         a = doc["attributes"]
         name = a.get("asset_name") or a.get("asset_name_prefix")
         if name and a.get("partition_type") not in (None, "none"):
-            out.append(f"  - `{name}`: " + ", ".join(f"{k}: {a[k]!r}" for k in _LATER if a.get(k) is not None))
+            out[str(name)] = {k: a[k] for k in _LATER if a.get(k) is not None}
     return out
+
+
+def same_days(plan: Any, project_dir: Path | None) -> None:
+    """An agent that reads something kept per day is kept per day too: its run would otherwise get every day at once."""
+    apart = kept_apart(project_dir)
+    for p in plan.picks:
+        if (p.action or "add") != "add" or p.component_type != "agentic_pipeline" or not isinstance(p.config, dict):
+            continue
+        source = p.config.get("source")
+        reads = source.get("upstream_asset_key") if isinstance(source, dict) else None
+        if reads in apart and p.config.get("partition_type") in (None, "none") and not p.config.get("partition_dimensions"):
+            p.config = {**p.config, **apart[reads]}
 
 
 def planner_note(task: str, project_dir: Path | None) -> str:
@@ -90,8 +103,6 @@ def planner_note(task: str, project_dir: Path | None) -> str:
             "Put this step right after the text the person has to read: `{id: ask_me_first, op: approve, source: <id of that step>, mode: park, "
             "approval_dir: data/approvals/<asset_name_prefix>, on_reject: stop}`. Anything that sends or publishes comes after it. "
             "List every step in `outputs.assets`, the approve step too.")
-        if parted := _partitions(project_dir):
-            parts.append("KEPT PER DAY (or per other part) IN THIS PROJECT; a pipeline reading one of these needs the same settings:\n" + "\n".join(parted))
     return "\n\n".join(parts)
 
 

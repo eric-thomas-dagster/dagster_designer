@@ -28,6 +28,7 @@ async def fix_picks(plan: Any, existing_assets: list[dict[str, Any]], project_id
         await _fix_picks(plan, existing_assets, project_id)
         _pandas_for_dashboards(plan)
         agent_facts.fill_ai(plan, _folder(project_id))
+        agent_facts.same_days(plan, _folder(project_id))
         _runnable_agents(plan, _components(project_id))
         await _hold_back_incomplete(plan, project_id)
     except Exception as e:

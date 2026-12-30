@@ -45,7 +45,7 @@ def test_the_one_saved_key_else_it_has_to_ask(tmp_path):
 
 def test_the_note_never_holds_a_key(tmp_path):
     note = agent_facts.planner_note("reply for me to approve", project(tmp_path, "OPENAI_API_KEY=sk-very-secret\n", NOTE.replace("mistral/mistral-large-latest", "gpt-5.5").replace("MISTRAL", "OPENAI")))
-    assert "gpt-5.5" in note and "op: approve" in note and "partition_start: '2026-12-23'" in note and "secret" not in note
+    assert "gpt-5.5" in note and "op: approve" in note and "secret" not in note
     assert agent_facts.planner_note("total by region", None) == ""
 
 
@@ -81,3 +81,14 @@ def test_waiting_for_a_person_is_a_reason_for_one_pipeline():
     pick = GeniePick(component_type="agentic_pipeline", asset_name="a", upstream_asset_names=["reviews"], reason="", action="add",
                      config={"steps": [{"id": "w", "op": "llm_call"}, {"id": "ask", "op": "approve"}]})
     assert not _per_row_partition_misuse([pick])
+
+
+def test_an_agent_is_kept_per_day_when_what_it_reads_is(tmp_path):
+    folder = project(tmp_path, "", NOTE)
+    p = plan([], "")
+    p.picks[0].config["source"] = {"kind": "upstream_asset", "upstream_asset_key": "note"}
+    agent_facts.same_days(p, folder)
+    assert (p.picks[0].config["partition_type"], p.picks[0].config["partition_start"]) == ("daily", "2026-12-23")
+    p.picks[0].config = {"source": {"kind": "upstream_asset", "upstream_asset_key": "other"}}
+    agent_facts.same_days(p, folder)
+    assert "partition_type" not in p.picks[0].config
