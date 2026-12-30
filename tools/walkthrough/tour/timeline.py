@@ -58,7 +58,9 @@ for n,c in enumerate(CHAPTERS,1):
             if "part" in o: continue
             if "img" in o:
                 if o["img"]!=last: ev.append(["img",round(t,3),o["img"],0.22 if o.get("fade") else 0 if "secs" in o else 0.22]); last=o["img"]
-                t+=o["secs"]*speed if "secs" in o else o.get("fade",0)
+                d=o["secs"]*speed if "secs" in o else o.get("fade",0)
+                if "drag" in o: ev.append(["move",round(t,3),round(t+d,3),[*ptr],o["drag"]]); ptr=o["drag"]
+                t+=d
             elif "move" in o:
                 d=max(o["secs"],0.55); ev.append(["move",round(t,3),round(t+d,3),[*ptr],o["move"]]); ptr=o["move"]; t+=d
             elif "click" in o: ev.append(["click",round(t+0.1,3),o["click"]]); t+=0.42
@@ -77,7 +79,7 @@ for n,c in enumerate(CHAPTERS,1):
     if c.get("end"):
         k=f"{n}-end"; voice.append([round(t+0.6,3),k]); cap+=caps(c["end"],t+0.6,made[k]["s"]); out=t; t+=0.6+made[k]["s"]+2.2
     else: out=t; t+=0.0
-    json.dump(dict(n=n,title=c["title"],lead=c["lead"],stages=STAGES,card=round(card,3),out=round(out,3),end=round(t,3),last=bool(c.get("end")),ev=ev,cap=cap,here=here,fps=30),open(f"c{n}.json","w"))
+    json.dump(dict(n=n,title=c["title"],lead=c["lead"],stages=STAGES,card=round(card,3),out=round(out,3),end=round(t,3),last=bool(c.get("end")),kicker=c.get("kicker",f"CHAPTER {n} OF 6"),bye=c.get("bye",["THE WHOLE LOOP","Start with one small task","Bring it in, teach it, set its limits, prove it works, and let it run. Every step you saw is in Dagster Designer."]),ev=ev,cap=cap,here=here,fps=30),open(f"c{n}.json","w"))
     x=numpy.zeros(int(t*24000)+24000,dtype="float32")
     for at,k in voice:
         y,_=soundfile.read(f"audio/{k}.wav",dtype="float32"); a=int(at*24000); x[a:a+len(y)]+=y

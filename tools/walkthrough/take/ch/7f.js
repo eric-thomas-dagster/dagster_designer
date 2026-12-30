@@ -1,0 +1,3 @@
+await open1('/^Agents$/'); await js("[...document.querySelectorAll('button')].filter(b=>/^Dismiss$|^Close$/.test(b.ariaLabel||'')).forEach(b=>b.click())"); await sleep(500);
+await js("window.__c=[...document.querySelectorAll('li')].find(l=>/^Inbox/.test(l.innerText.trim()));[...__c.querySelectorAll('button')].find(b=>/^Details$/.test(b.innerText.trim())).click()"); await sleep(3000);
+await beat('w-said','Agents › Inbox'); await press('/^Checked/','.react-flow__node',{after:1300}); await scroll('/^How it works, and what it said last$/',75,'h2,h3,h4,p,span,b,div'); await scroll('/^Shipping to Canada/',560,'li,p,strong'); await show(200); await ring('/^Shipping to Canada/','li',{secs:2,rest:1});

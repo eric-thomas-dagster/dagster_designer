@@ -1,0 +1,10 @@
+await open1('/^Agents$/');
+await beat('w-open','Agents'); await scroll('/^Or start from a ready-made/',110); await press('/^Sort and answer messages/',null,{rest:1,after:2000}); await tidy();
+await beat('w-in','Agents › Sort and answer messages'); await press('/^From this project$/','button',{after:800}); await choose('/reviews|messages/','/^messages$/'); await choose('/Anthropic/','/^Anthropic$/'); 
+await beat('w-canvas','Agents › Sort and answer messages'); await scroll('/^What it does$/',300); await press('/^Open the canvas$/',null,{rest:1,after:2200}); await tidy(); await show(300);
+await beat('w-team','Agents › Canvas'); await press('/^Replies/','.react-flow__node',{after:900}); await ring('/^Orders$/','.react-flow__node *',{up:0,secs:1.5}).catch(()=>{}); await show(200);
+const mid=()=>js(`(()=>{const e=[...document.querySelectorAll('.react-flow__edge')].find(e=>/from replies to overview/.test(e.getAttribute('aria-label')));const p=e.querySelector('path');const q=p.getPointAtLength(p.getTotalLength()/2),m=p.getScreenCTM();return [q.x*m.a+m.e,q.y*m.d+m.f]})()`);
+await beat('w-check','Agents › Canvas'); const m=await mid(); await js(`(()=>{const d=document.createElement('div');d.className='filmline';d.setAttribute('aria-label','film');Object.assign(d.style,{position:'fixed',left:'${m[0]-6}px',top:'${m[1]-6}px',width:'12px',height:'12px',pointerEvents:'none'});document.body.append(d)})()`); await press('/film/','.filmline',{after:600}); await js("document.querySelector('.filmline').remove()"); await press('/^Look things up, then answer$/',null,{rest:1,after:1400});
+console.log(await js("[...document.querySelectorAll('.react-flow__edge')].map(e=>e.getAttribute('aria-label')).join('\\n')"));
+await fill('Name','Checked');
+await beat('w-know','Agents › Canvas'); await press('/^help_docs_kb/','label',{dx:7,after:500}); await press('/^duckdb_/','label',{dx:7,after:700}); await fill('Instructions','Check every reply against our help pages and the order list. Fix what is wrong, and say what you fixed.'); await show(300);

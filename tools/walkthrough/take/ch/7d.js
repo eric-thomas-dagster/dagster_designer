@@ -1,0 +1,13 @@
+await open1('/^Agents$/'); await js("[...document.querySelectorAll('button')].filter(b=>/^Dismiss$|^Close$/.test(b.ariaLabel||'')).forEach(b=>b.click())"); await sleep(600);
+const mark=()=>js("window.__c=[...document.querySelectorAll('li')].find(l=>/^Inbox/.test(l.innerText.trim()));[...__c.querySelectorAll('button')].forEach(b=>{if(/^Details$/.test(b.innerText.trim()))b.classList.add('detinbox');if(/^Show on the map$/.test(b.innerText.trim()))b.classList.add('mapinbox')})");
+await mark();
+await beat('w-wait','Agents'); await ring('/^Kettle Deluxe handle burn|^1\\./','li',{secs:2,rest:1}).catch(async()=>ring('/Kettle Deluxe handle burn/','li',{secs:2}));
+await beat('w-approve','Agents'); await press('/^Approve$/','button',{rest:1,after:1500}); await until("!/Waiting for you/.test(document.body.innerText)",60000).catch(()=>console.log('still waiting')); await show(400);
+await mark(); await beat('w-details','Agents'); await press('/Details/','.detinbox',{after:2200}); await js("[...document.querySelectorAll('button')].filter(b=>/^Dismiss$|^Close$/.test(b.ariaLabel||'')).slice(-1).forEach(b=>0)"); await show(300);
+await beat('w-said','Agents › Inbox'); await press('/^Checked/','.react-flow__node',{after:1200}); await scroll('/^How it works, and what it said last$/',95); await show(300);
+console.log(await js("document.body.innerText.slice(700,4500)"));
+await open1('/^Agents$/'); await sleep(500); await mark();
+await beat('g-why','Agents'); await press('/^Why do agents have a picture here/','summary',{after:700}); await ring('/^Here: how the agent thinks/','p',{secs:2,rest:1}); await ring('/^On the map: what your project makes/','p',{secs:2,rest:1});
+await beat('g-think','Agents'); await js("__c.scrollIntoView({block:'center'})"); await show(500); await ring('/./','li .react-flow',{secs:2,rest:1}).catch(()=>{});
+await beat('g-map','Agents'); await press('/Show on the map/','.mapinbox',{rest:1,after:2600}); await show(500);
+await shot('map1');

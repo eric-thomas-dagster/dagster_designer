@@ -1,0 +1,17 @@
+<!doctype html><meta charset=utf-8><style>
+*{box-sizing:border-box}body{margin:0;background:#1f1e1c;display:flex;height:100vh;overflow:hidden;font-family:Inter,system-ui,sans-serif}
+#c{width:33%;display:flex;flex-direction:column;color:#ece8e1;border-right:1px solid #3a3835}
+#h{padding:14px 18px;font-weight:600;font-size:15px;border-bottom:1px solid #3a3835;display:flex;gap:9px;align-items:center}#h i{color:#d97757;font-style:normal;font-size:19px}#h small{margin-left:auto;font-weight:400;color:#a29d94;font-size:12px}
+#l{flex:1;overflow:hidden;padding:16px 18px;font-size:14.5px;line-height:1.5;display:flex;flex-direction:column;justify-content:flex-start}
+.u{background:#33312e;border-radius:10px;padding:10px 13px;margin-bottom:14px}.s{margin:0 0 13px}.s p{margin:0 0 8px}.s li{margin:0 0 4px}.s ul,.s ol{margin:0 0 8px;padding-left:20px}
+.t{margin:0 0 9px;color:#cfc9bf;font-size:13.5px}.t b{font-weight:600;color:#ece8e1}.t:before{content:"●";font-size:10px;margin-right:8px;color:#5fb37a;vertical-align:1px}.t.on:before{color:#d97757}.t span{display:block;color:#a29d94;margin-left:18px}
+#i{margin:12px 14px 14px;border:1px solid #57534d;border-radius:12px;padding:11px 13px;min-height:46px;font-size:14.5px;line-height:1.45;color:#ece8e1}#i:empty:before{content:"Ask Claude…";color:#8c877e}
+#d{flex:1;overflow:hidden;background:#fff}iframe{border:0;transform-origin:0 0}
+</style><div id=c><div id=h><i>✻</i>Claude Code<small>connected to Dagster Designer</small></div><div id=l></div><div id=i></div></div><div id=d><iframe id=f src="/"></iframe></div>
+<script>
+const Z=.84,D=document.getElementById('d'),F=document.getElementById('f'),L=document.getElementById('l');F.style.transform=`scale(${Z})`;F.style.width=D.clientWidth/Z+'px';F.style.height=D.clientHeight/Z+'px';
+const esc=s=>s.replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/\*\*(.+?)\*\*/g,'<b>$1</b>').replace(/`(.+?)`/g,'$1');
+const md=s=>s.replace(/([^\n])\n(?=\s*(?:[-*]|\d+\.) )/g,(m,a,i,w)=>/^\s*(?:[-*]|\d+\.) /.test(w.slice(w.lastIndexOf('\n',i)+1))?m:a+'\n\n').split(/\n{2,}/).map(b=>/^\s*[-*] /.test(b)?'<ul>'+b.split('\n').map(x=>'<li>'+esc(x.replace(/^\s*[-*] /,''))+'</li>').join('')+'</ul>':/^\s*\d+\. /.test(b)?'<ol>'+b.split('\n').map(x=>'<li>'+esc(x.replace(/^\s*\d+\. /,''))+'</li>').join('')+'</ol>':'<p>'+esc(b)+'</p>').join('');
+window.add=(cls,html,id)=>{const e=document.createElement('div');e.className=cls;if(id)e.id=id;e.innerHTML=html;L.append(e);L.scrollTop=1e9};
+window.say=t=>add('s',md(t));window.use=(id,t)=>add('t on','<b>'+esc(t)+'</b>',id);window.got=(id,t)=>{const e=document.getElementById(id);if(!e)return;e.className='t';if(t)e.innerHTML+='<span>'+esc(t)+'</span>';L.scrollTop=1e9};
+</script>

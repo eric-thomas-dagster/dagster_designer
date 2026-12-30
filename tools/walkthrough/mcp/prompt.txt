@@ -1,0 +1,1 @@
+In my Copper and Clay project in Dagster Designer, add an agent that reads our messages and picks the one thing to fix first. Steps: find the problems, make the case for fixing the worst one first, make the case against it, then decide. Run it every Monday at 8, Paris time. Try it once, and tell me what it decided, in three short sentences.

@@ -146,3 +146,11 @@ describe('on Dagster+', () => {
     expect(draftPieces(items, true).map((p) => p.attributes.default_status)).toEqual([undefined, 'running', 'RUNNING']);
   });
 });
+
+it('says and changes the time zone a schedule with a result for each week really runs in', () => {
+  const weekly = { id: 'w', component_type: 'dagster_community_components.CronScheduleComponent', attributes: { cron_expression: '0 8 * * 1', partition_type: 'weekly', partition_timezone: 'Europe/Paris' } } as any;
+  const s = startOf(weekly) as any;
+  expect(s.timezone).toBe('Europe/Paris');
+  expect(changedSettings(weekly, s).attributes).toEqual({});
+  expect(changedSettings(weekly, { ...s, timezone: 'Europe/Rome' }).attributes).toEqual({ partition_timezone: 'Europe/Rome' });
+});
