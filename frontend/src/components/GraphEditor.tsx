@@ -779,8 +779,8 @@ function GraphEditorInner({ onNodeSelect, onPrimitiveClick, onAddDataSource, vie
 
   // Launchpad state
   const [showLaunchpad, setShowLaunchpad] = useState(false);
-  // What the person said goes into this run, kept while they pick the day.
-  const launchTagsRef = useRef<Record<string, string> | undefined>(undefined);
+  // What the run was asked for, kept while they pick the day: what goes into it, and whether to open what it made.
+  const partRunRef = useRef<{ tags?: Record<string, string>; openResult?: boolean }>({});
   const [launchpadAssetKey, setLaunchpadAssetKey] = useState<string>('');
   // Stable array reference for Launchpad's assetKeys prop -- passing a
   // fresh `[launchpadAssetKey]` literal inline recreates the array on
@@ -793,6 +793,13 @@ function GraphEditorInner({ onNodeSelect, onPrimitiveClick, onAddDataSource, vie
   // the picker. Reproduced as "Launchpad opens but no partition picker"
   // even once the fetch itself was confirmed to return correct data.
   const launchpadAssetKeys = React.useMemo(() => [launchpadAssetKey], [launchpadAssetKey]);
+
+  /** A step that is made one day (or week, region, ...) at a time: ask which one, then run that. */
+  const askWhichPart = useCallback((assetKey: string, run: { tags?: Record<string, string>; openResult?: boolean } = {}) => {
+    partRunRef.current = run;
+    setLaunchpadAssetKey(assetKey);
+    setShowLaunchpad(true);
+  }, []);
 
   // "Run to here" — materializes an asset + all upstream (via `+asset` selection)
   // and then auto-opens the DataPreviewModal on that asset. Simple Alteryx/Lakeflow
@@ -858,9 +865,7 @@ function GraphEditorInner({ onNodeSelect, onPrimitiveClick, onAddDataSource, vie
         const info = await partitionsApi.getPartitionInfo(currentProject.id, assetKey);
         if (info.is_partitioned) {
           finished();
-          launchTagsRef.current = tags;
-          setLaunchpadAssetKey(assetKey);
-          setShowLaunchpad(true);
+          askWhichPart(assetKey, { tags, openResult: true });
           return;
         }
       } catch {
@@ -885,7 +890,7 @@ function GraphEditorInner({ onNodeSelect, onPrimitiveClick, onAddDataSource, vie
         finished();
       }
     },
-    [currentProject, loadProject, beginRun, onOpenAssetDetail],
+    [currentProject, loadProject, beginRun, onOpenAssetDetail, askWhichPart],
   );
 
   // "See the result" (on a box, in a toast) shows here in the bottom panel, not in a pop-up over it.
@@ -958,9 +963,7 @@ function GraphEditorInner({ onNodeSelect, onPrimitiveClick, onAddDataSource, vie
         const info = await partitionsApi.getPartitionInfo(currentProject.id, assetKey);
         if (info.is_partitioned) {
           finished();
-          launchTagsRef.current = tags;
-          setLaunchpadAssetKey(assetKey);
-          setShowLaunchpad(true);
+          askWhichPart(assetKey, { tags, openResult: true });
           return;
         }
       } catch {
@@ -983,7 +986,7 @@ function GraphEditorInner({ onNodeSelect, onPrimitiveClick, onAddDataSource, vie
         finished();
       }
     },
-    [currentProject, getNodes, edges, loadProject, beginRun],
+    [currentProject, getNodes, edges, loadProject, beginRun, askWhichPart],
   );
 
   // Handlers for asset context menu
@@ -1001,9 +1004,7 @@ function GraphEditorInner({ onNodeSelect, onPrimitiveClick, onAddDataSource, vie
       const info = await partitionsApi.getPartitionInfo(currentProject.id, assetKey);
       if (info.is_partitioned) {
         finished();
-        launchTagsRef.current = tags;
-        setLaunchpadAssetKey(assetKey);
-        setShowLaunchpad(true);
+        askWhichPart(assetKey, { tags });
         return;
       }
     } catch {
@@ -1030,31 +1031,39 @@ function GraphEditorInner({ onNodeSelect, onPrimitiveClick, onAddDataSource, vie
     } finally {
       finished();
     }
-  }, [currentProject, loadProject, beginRun]);
+  }, [currentProject, loadProject, beginRun, askWhichPart]);
 
-  const handleOpenLaunchpad = useCallback((assetKey: string) => {
-    launchTagsRef.current = undefined;
-    setLaunchpadAssetKey(assetKey);
-    setShowLaunchpad(true);
-  }, []);
+  // The preview panels open this from "Run to see the result".
+  const handleOpenLaunchpad = useCallback((assetKey: string) => askWhichPart(assetKey, { openResult: true }), [askWhichPart]);
 
   const handleLaunchpadSubmit = useCallback(async (config?: Record<string, any>, tags?: Record<string, string>, partition?: string) => {
     if (!currentProject || !launchpadAssetKey) return;
+    const { tags: said, openResult } = partRunRef.current;
+    const finished = beginRun(launchpadAssetKey);
+    if (!finished) return;
+    const name = partition ? `${launchpadAssetKey} (${partition})` : launchpadAssetKey;
     try {
-      const result = await projectsApi.materialize(currentProject.id, [launchpadAssetKey], config, { ...launchTagsRef.current, ...tags }, partition);
+      const result = await projectsApi.materialize(currentProject.id, [launchpadAssetKey], config, { ...said, ...tags }, partition);
       if (result.success) {
-        const partitionMsg = partition ? ` (${partition})` : '';
-        notify.success(`Done: ${launchpadAssetKey}${partitionMsg} ran successfully.`, { action: seeResultAction([launchpadAssetKey]), durationMs: 10000 });
         await loadProject(currentProject.id);
+        if (openResult) {
+          announceRan([launchpadAssetKey]);
+          openRunResult([launchpadAssetKey]);
+        } else {
+          notify.success(`Done: ${name} ran successfully.`, { action: seeResultAction([launchpadAssetKey]), durationMs: 10000 });
+        }
       } else {
         const { excerpt, details } = materializeFailure(result);
-        notify.problem(excerpt, { title: `Materializing ${launchpadAssetKey} failed`, details });
+        notify.problem(excerpt, { title: `${name} didn't pass`, details });
       }
     } catch (error) {
       console.error('Materialize failed:', error);
+      notify.problem(error, { title: `${name} didn't pass` });
       throw error;
+    } finally {
+      finished();
     }
-  }, [currentProject, launchpadAssetKey, loadProject]);
+  }, [currentProject, launchpadAssetKey, loadProject, beginRun]);
 
   // Load component schemas for IO validation
   useEffect(() => {
@@ -2270,9 +2279,8 @@ function GraphEditorInner({ onNodeSelect, onPrimitiveClick, onAddDataSource, vie
       // list), so this only applies when there's nothing else in the
       // selection to lose by redirecting instead of materializing.
       if (assetKeys.length === 1 && partitioned.length === 1) {
-        launchTagsRef.current = undefined;
-        setLaunchpadAssetKey(partitioned[0]);
-        setShowLaunchpad(true);
+        const tags = await askWhatGoesIn(currentProject.components, partitioned);
+        if (tags !== null) askWhichPart(partitioned[0], { tags });
         return;
       }
 
@@ -2281,10 +2289,8 @@ function GraphEditorInner({ onNodeSelect, onPrimitiveClick, onAddDataSource, vie
       // clear pointer to where they CAN be run, and still materialize the
       // rest of the selection rather than blocking the whole action.
       if (partitioned.length > 0) {
-        notify.error(
-          `${partitioned.join(', ')} ${partitioned.length === 1 ? 'is' : 'are'} partitioned -- ` +
-          `materialize ${partitioned.length === 1 ? 'it' : 'them'} from the Ingestions page's Backfill picker instead, which lets you choose a partition.`
-        );
+        const one = partitioned.length === 1;
+        notify.info(`${partitioned.join(', ')} ${one ? 'runs' : 'run'} one part at a time, such as a day. Run ${one ? 'it' : 'each one'} on its own to choose which.`);
       }
       if (runnable.length === 0) return;
 

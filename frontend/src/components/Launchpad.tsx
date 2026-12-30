@@ -47,6 +47,8 @@ export function Launchpad({
   const [partitionDef, setPartitionDef] = useState<PartitionDef | null>(null);
   const [selectedPartition, setSelectedPartition] = useState<string>('');
   const [loadingPartitions, setLoadingPartitions] = useState(false);
+  // Until this is true the plain question waits, so the full window doesn't show for a moment first.
+  const [lookedUp, setLookedUp] = useState(false);
 
   // Initialize config YAML from defaultConfig
   useEffect(() => {
@@ -76,6 +78,7 @@ export function Launchpad({
     const checkKey = mode === 'materialize' ? (assetKeys.length === 1 ? assetKeys[0] : null)
       : mode === 'job' ? (assetKeys.length >= 1 ? assetKeys[0] : null)
       : null;
+    setLookedUp(false);
     if (open && checkKey) {
       setLoadingPartitions(true);
       setPartitionDef(null);
@@ -98,6 +101,7 @@ export function Launchpad({
         })
         .finally(() => {
           setLoadingPartitions(false);
+          setLookedUp(true);
         });
     } else {
       // Reset partition state if nothing to check
@@ -135,13 +139,17 @@ export function Launchpad({
       return;
     }
 
+    const said = Object.keys(tags).length > 0 ? tags : undefined;
+    // The plain question is answered: the step's box shows the run from here, and whoever asked says how it went.
+    if (simple && !moreOptions) {
+      onOpenChange(false);
+      await onLaunch(config, said, selectedPartition || undefined).catch(() => undefined);
+      return;
+    }
+
     setIsLaunching(true);
     try {
-      await onLaunch(
-        config,
-        Object.keys(tags).length > 0 ? tags : undefined,
-        selectedPartition || undefined
-      );
+      await onLaunch(config, said, selectedPartition || undefined);
       onOpenChange(false);
     } catch (err: any) {
       setErrors([err.message || 'Launch failed']);
@@ -151,10 +159,10 @@ export function Launchpad({
   };
 
   // Without a list to choose from, the full window is the one that can still run it.
-  if (simple && !moreOptions && (loadingPartitions || (partitionDef?.partition_keys?.length ?? 0) > 0)) {
+  if (simple && !moreOptions && (!lookedUp || (partitionDef?.partition_keys?.length ?? 0) > 0)) {
     const ask = partQuestion(partitionDef);
     const keys = partitionDef?.partition_keys || [];
-    const ready = !loadingPartitions && canRunPart(selectedPartition, partitionDef);
+    const ready = lookedUp && canRunPart(selectedPartition, partitionDef);
     const field = 'mt-1 w-full rounded-md border border-gray-300 px-3 py-2 text-sm text-gray-900 focus:outline-none focus:ring-2 focus:ring-primary';
     return (
       <Dialog.Root open={open} onOpenChange={onOpenChange}>
@@ -162,34 +170,37 @@ export function Launchpad({
           <Dialog.Overlay className="fixed inset-0 bg-black/50 z-50" />
           <Dialog.Content className="fixed top-1/2 left-1/2 -translate-x-1/2 -translate-y-1/2 z-50 w-[calc(100vw-2rem)] max-w-sm rounded-lg bg-white p-5 shadow-xl">
             <div className="flex items-start justify-between gap-3">
-              <Dialog.Title className="text-lg font-semibold text-gray-900">{loadingPartitions ? 'One moment…' : ask.title}</Dialog.Title>
+              <Dialog.Title className="text-lg font-semibold text-gray-900">{!lookedUp ? 'One moment…' : ask.title}</Dialog.Title>
               <Dialog.Close aria-label="Close" className="rounded p-1 text-gray-400 hover:bg-gray-100 hover:text-gray-600"><X className="h-5 w-5" /></Dialog.Close>
             </div>
             <Dialog.Description className="mt-1 text-sm text-gray-600">
-              {loadingPartitions ? 'Looking up what can be run.' : <><span className="font-medium">{assetKeys[0]}</span> runs one {ask.label.toLowerCase()} at a time.</>}
+              {!lookedUp ? 'Looking up what can be run.' : <><span className="font-medium">{assetKeys[0]}</span> runs one {ask.label.toLowerCase()} at a time.</>}
             </Dialog.Description>
-            <form onSubmit={(e) => { e.preventDefault(); if (ready && !isLaunching) void handleLaunch(); }}>
-              {loadingPartitions ? (
+            <form onSubmit={(e) => { e.preventDefault(); if (ready) void handleLaunch(); }}>
+              {!lookedUp ? (
                 <Loader2 className="my-6 h-5 w-5 animate-spin text-gray-400" aria-hidden />
               ) : (
                 <label className="mt-4 block text-sm font-medium text-gray-700">
                   {ask.label}
                   {ask.calendar ? (
-                    <input type="date" value={selectedPartition} min={keys[0]} max={keys[keys.length - 1]} disabled={isLaunching} onChange={(e) => setSelectedPartition(e.target.value)} className={field} />
+                    <input type="date" value={selectedPartition} min={keys[0]} max={keys[keys.length - 1]} onChange={(e) => setSelectedPartition(e.target.value)} className={field} />
                   ) : (
-                    <select value={selectedPartition} disabled={isLaunching} onChange={(e) => setSelectedPartition(e.target.value)} className={field}>
+                    <select value={selectedPartition} onChange={(e) => setSelectedPartition(e.target.value)} className={field}>
                       {[...keys].reverse().map((k) => <option key={k} value={k}>{k}</option>)}
                     </select>
                   )}
                 </label>
               )}
-              {!loadingPartitions && !ready && <p className="mt-2 text-sm text-amber-700">Choose a day from {keys[0]} to {keys[keys.length - 1]}.</p>}
+              {lookedUp && !ready && <p className="mt-2 text-sm text-amber-700">Choose a day from {keys[0]} to {keys[keys.length - 1]}.</p>}
               {errors.length > 0 && <p role="alert" className="mt-2 text-sm text-red-600">{errors[0]}</p>}
               <div className="mt-5 flex items-center justify-between">
-                <button type="button" onClick={() => setMoreOptions(true)} disabled={isLaunching} className="text-sm text-gray-500 hover:text-gray-800">More options</button>
-                <button type="submit" disabled={!ready || isLaunching} className="flex items-center gap-2 rounded-md bg-primary px-4 py-2 text-sm font-medium text-primary-foreground hover:bg-primary/90 disabled:opacity-50">
-                  {isLaunching ? <Loader2 className="h-4 w-4 animate-spin" /> : <Play className="h-4 w-4" />} {isLaunching ? 'Running…' : 'Run'}
-                </button>
+                <button type="button" onClick={() => setMoreOptions(true)} className="text-sm text-gray-500 hover:text-gray-800">More options</button>
+                <div className="flex items-center gap-2">
+                  <Dialog.Close className="rounded-md px-3 py-2 text-sm font-medium text-gray-700 hover:bg-gray-100">Cancel</Dialog.Close>
+                  <button type="submit" disabled={!ready} className="flex items-center gap-2 rounded-md bg-primary px-4 py-2 text-sm font-medium text-primary-foreground hover:bg-primary/90 disabled:opacity-50">
+                    <Play className="h-4 w-4" /> Run
+                  </button>
+                </div>
               </div>
             </form>
           </Dialog.Content>
