@@ -106,11 +106,23 @@ def _forget_all() -> None:
 atexit.register(_forget_all)
 
 
-def start(project_id: str, python: Path, folder: Path, request: dict[str, Any], only: str | None = None, after: str | None = None, reply: str | None = None) -> str:
+def as_kept(answer: dict[str, Any]) -> dict[str, Any]:
+    """An answer from a real run the way the steps after it read it. `picked` goes under each name a choice can have."""
+    picked = answer.get("picked")
+    return {"text": str(answer.get("text") or ""), **({"outcome": picked, "label": picked, "selected_specialist": picked} if picked else {})}
+
+
+def start(project_id: str, python: Path, folder: Path, request: dict[str, Any], only: str | None = None, after: str | None = None, reply: str | None = None,
+          given: dict[str, dict[str, Any]] | None = None) -> str:
     """One at a time for each project: a new one takes the place of the last. `only`: that step alone, with the answers of the try `after`.
-    `reply`: what to say to that step, which carries on from what it did instead of starting over."""
+    `reply`: what to say to that step, which carries on from what it did instead of starting over.
+    `given`: what the steps before it answered in a real run, in place of a try."""
     steps, kept, talks, said = {}, {}, {}, None
-    if only:
+    if only and given is not None:
+        if only not in [s.get("id") for s in request["attributes"].get("steps") or [] if isinstance(s, dict)]:
+            raise ValueError("That step isn't in this agent any more.")
+        request = {**request, "only": only, "kept": {k: as_kept(v) for k, v in given.items() if k != only}}
+    elif only:
         last = _tries.get(after or "")
         if last is None or last["project"] != project_id:
             raise ValueError("The answers of the last try aren't there any more. Try the whole agent once.")

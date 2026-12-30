@@ -596,7 +596,7 @@ function StepBox({ id, data }: NodeProps<StepData>) {
   let x = (W - total) / 2;
   const row = tools.map((t) => { const at = x; const width = labelWidth(t); x += width + GAP; return { t, x: at, width }; });
   return (
-    <div data-canvas-step={step.id} style={{ width: W, height }} className={`relative cursor-pointer rounded-lg border bg-white px-3 py-2 ${ring(data.picked, data.lit)}`}>
+    <div data-canvas-step={step.id} style={{ width: W, height }} className={`relative cursor-pointer rounded-lg border bg-white px-3 py-2 ${ring(data.picked, data.lit)} ${data.tried === 'running' ? 'shadow-[0_0_0_4px_rgba(139,92,246,0.25)]' : ''}`}>
       <Handle type="target" position={Position.Left} style={DOT} />
       {data.tried && <span className="absolute -right-2 -top-2 z-10 rounded-full border border-gray-200 bg-white p-0.5 shadow-sm"><TryMark state={data.tried} /></span>}
       <span className="block truncate text-sm font-medium text-gray-900" title={readable(step.id)}>{data.advice && <span title={data.advice}><AlertCircle className="mr-1 inline h-3.5 w-3.5 text-amber-600" aria-label={data.advice} /></span>}{readable(step.id)}</span>

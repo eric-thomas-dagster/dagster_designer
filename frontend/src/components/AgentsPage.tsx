@@ -22,17 +22,21 @@ import { DeployedAgents } from './DeployedAgents';
 import { AgentPipelineBuilder } from './AgentPipelineBuilder';
 import { ClaudeTaskDialog } from './ClaudeTaskDialog';
 import { SkillDialog } from './SkillDialog';
+import { useLiveAgents } from '@/lib/agentLive';
+import { announceRan } from '@/lib/runResult';
+import { firstToSay } from '@/lib/runTransitions';
 import { AgentLook, givenTo, useLastRun } from './AgentLook';
 import { AgentAdviceCard } from './AgentAdviceCard';
 import { AgentRules } from './AgentRules';
 import { AgentDetailPage } from './AgentDetailPage';
 import { AgentTests, testFrom } from './AgentTests';
+import { WhatIfButton } from './WhatIf';
 import { ChangeAnswer } from './ChangeAnswer';
 import { AgentLine, AgentsSummary, PeriodPicker, useAgentHistory } from './AgentStats';
 
 const NOTHING = {};
 const nameOf = (agent: ComponentInstance) => readable(String(agent.attributes?.asset_name_prefix || agent.label || agent.id));
-function Look({ projectId, attributes, openLast, under }: { projectId: string; attributes: Record<string, any>; openLast?: boolean; under?: ComponentProps<typeof AgentLook>['under'] }) { return <AgentLook openLast={openLast} under={under} attributes={attributes} last={useLastRun(projectId, attributes)} />; }
+function Look({ projectId, attributes, openLast, under }: { projectId: string; attributes: Record<string, any>; openLast?: boolean; under?: ComponentProps<typeof AgentLook>['under'] }) { return <AgentLook openLast={openLast} under={under} attributes={attributes} last={useLastRun(projectId, attributes)} live={useLiveAgents(projectId)[String(attributes.asset_name_prefix)]} />; }
 const CARD = 'rounded-lg border border-gray-200 bg-white p-4 text-left hover:border-violet-300 hover:shadow-sm';
 
 /** The agents in this project, each with a picture of its steps, and the ready-made ones to start from. */
@@ -77,7 +81,8 @@ export function AgentsPage({ onEdit, onShowOnMap, onOpenAsset, onAddKnowledge }:
       void refresh.invalidateQueries({ queryKey: ['agent-last-run', currentProject.id] });
       void refresh.invalidateQueries({ queryKey: ['agent-history', currentProject.id] });
       if (asked) refresh.setQueryData(['agent-approvals', currentProject.id], asked);
-      if (asked?.approvals.some((a) => a.component === agent.id)) notify.info(`"${name}" is waiting for your yes or no, at the top of the Agents page.`);
+      announceRan(keys);
+      if (asked?.approvals.some((a) => a.component === agent.id)) { if (firstToSay(name)) notify.info(`${name} waits for your yes or no, at the top of the Agents page.`); }
       else notify.success(`"${name}" is done${part ? ` for ${part}` : ''}.`, { action: { label: 'See the answer', onClick: () => onShowOnMap(keys) } });
     } catch (e: any) {
       const f = friendlyError(e?.message ?? String(e));
@@ -111,7 +116,7 @@ export function AgentsPage({ onEdit, onShowOnMap, onOpenAsset, onAddKnowledge }:
       better={<AgentAdviceCard key={one.id} projectId={currentProject.id} of={{ component: one.id }} assets={madeBy(one.attributes ?? {})} label={(n) => (n === 1 ? 'Open it with this change' : `Open it with these ${n} changes`)}
         onUse={(picked) => onEdit({ ...one, attributes: picked.reduce((a, s) => withChange(a, s), one.attributes ?? {}) })} />}>
       <Look openLast projectId={currentProject.id} attributes={one.attributes ?? NOTHING}
-        under={(step, last) => <><div className="mt-3"><RateAnswer projectId={currentProject.id} runId={last.run_id} asset={madeBy(one.attributes ?? {})[0]} version={history?.[`${one.id}::${nameOf(one)}`]?.runs.find((r) => r.run_id === last.run_id)?.version} rating={ratings?.[madeBy(one.attributes ?? {})[0]]?.[last.run_id]} /></div><ChangeAnswer key={step} projectId={currentProject.id} component={one.id} attributes={one.attributes ?? NOTHING} step={step} last={last} onKeep={(attributes) => onEdit({ ...one, attributes })} /></>} />
+        under={(step, last) => <><div className="mt-3"><RateAnswer projectId={currentProject.id} runId={last.run_id} asset={madeBy(one.attributes ?? {})[0]} version={history?.[`${one.id}::${nameOf(one)}`]?.runs.find((r) => r.run_id === last.run_id)?.version} rating={ratings?.[madeBy(one.attributes ?? {})[0]]?.[last.run_id]} /></div><WhatIfButton key={`if ${step}`} projectId={currentProject.id} attributes={one.attributes ?? NOTHING} step={step} last={last} onKeep={(attributes) => onEdit({ ...one, attributes })} /><ChangeAnswer key={step} projectId={currentProject.id} component={one.id} attributes={one.attributes ?? NOTHING} step={step} last={last} onKeep={(attributes) => onEdit({ ...one, attributes })} /></>} />
     </AgentDetailPage>
   );
   return (

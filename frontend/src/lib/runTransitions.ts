@@ -54,11 +54,19 @@ export function describeFinishedRun(run: FinishedRun, projectName?: string): { t
 /** A question an agent asks before it goes on. */
 export interface Asked { agent: string; asked_at: string | null }
 
+const said = new Map<string, number>();
+/** Whether this is the first to say, in a minute, that an agent waits: the page it was started from and the watcher both can. */
+export function firstToSay(agent: string): boolean {
+  const before = said.get(agent) ?? 0;
+  said.set(agent, Date.now());
+  return Date.now() - before > 60_000;
+}
+
 /**
  * What to say about a run that worked and has to do with an approval, null for any other run. `waits`: an agent stopped in it to
  * ask somebody. `quiet`: only Dagster looking whether anything is waiting, which nobody has to hear about.
  */
-export function describeApproval(run: WatchedRun, asked: Asked[]): { waits: boolean; quiet: boolean; title: string } | null {
+export function describeApproval(run: WatchedRun, asked: Asked[]): { waits: boolean; quiet: boolean; title: string; agent?: string } | null {
   if (run.status.toUpperCase() !== 'SUCCESS') return null;
   const about = approvalRun(run);
   if (about?.does === 'look') return { waits: false, quiet: true, title: '' };
@@ -66,7 +74,7 @@ export function describeApproval(run: WatchedRun, asked: Asked[]): { waits: bool
   // Asked while this run was going; a second to spare for clocks that round.
   const during = (at: number) => run.start_time != null && at >= run.start_time - 1 && at <= (run.end_time ?? Infinity) + 1;
   const now = asked.find((a) => a.asked_at && during(Date.parse(a.asked_at) / 1000) && its(a.agent));
-  if (now) return { waits: true, quiet: false, title: `${readable(now.agent)} waits for your yes or no` };
+  if (now) return { waits: true, quiet: false, agent: readable(now.agent), title: `${readable(now.agent)} waits for your yes or no` };
   return about && { waits: false, quiet: false, title: `${about.agent} carried on after your answer` };
 }
 
