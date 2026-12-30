@@ -51,6 +51,7 @@ import { isAgent } from '@/lib/agentLookups';
 import { AgentLookups } from './AgentLookups';
 import { AgentFlowEditor } from './AgentFlowEditor';
 import { isAgentFlow } from '@/lib/agentFlow';
+import { withOwnKeys } from '@/lib/agentRules';
 import { openSlack, slackProblem, touchesSlack } from '@/lib/agentSlack';
 import { useSaveSlackAgent } from './AgentSlack';
 
@@ -935,6 +936,8 @@ export function ComponentConfigModal({
     // x-dagster-visible-when rule hides (e.g. s3 settings after switching
     // target to netlify), which a component's validator may reject.
     const { slack_reply: slackReply, ...savedData } = pruneHiddenFields(componentSchema.schema?.properties, formData);
+
+    if (isAgentFlow(type) && savedData.policy) savedData.policy = withOwnKeys(savedData);
 
     // An agent and what connects it to Slack are saved together.
     if (isAgentFlow(type) && currentProject && !isDraftMode) {

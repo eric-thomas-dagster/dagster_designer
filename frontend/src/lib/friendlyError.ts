@@ -14,6 +14,7 @@ export type FriendlyErrorKind =
   | 'port-in-use'
   | 'missing-package'
   | 'missing-environment'
+  | 'agent-limit'
   | 'missing-env-var'
   | 'credentials'
   | 'dbt-missing-table'
@@ -147,6 +148,23 @@ const RULES: Rule[] = [
       summary: 'The project\u2019s Python environment is missing or incomplete.',
       hint: 'Reopen the project so Designer installs its dependencies again. If this keeps happening, make sure uv is installed.',
     }),
+  },
+  {
+    // Limits set on the Agents page (the component's `policy`).
+    kind: 'agent-limit',
+    test: /\[policy:\w+\]/,
+    build: (text) => {
+      const cost = firstMatch(text, /max_cost_usd(?:_per_\w+)?=([\d.]+)/), key = firstMatch(text, /reading environment variable ['"]([A-Za-z0-9_]+)['"] is not allowed/), site = firstMatch(text, /call to ['"]([^'"]+)['"] is not in policy/);
+      return {
+        summary: cost ? `The agent was stopped by its limit: it has spent the $${cost} it may spend.`
+          : /max_llm_calls/.test(text) ? 'The agent was stopped by its limit: it asked an AI as often as it may.'
+          : /max_seconds/.test(text) ? 'The agent was stopped by its limit: it took longer than it may.'
+          : key ? `The agent was stopped by its limit: it isn’t allowed to read the key ${key}.`
+          : site ? `The agent was stopped by its limit: it isn’t allowed to open ${site}.`
+          : 'The agent was stopped by one of its limits.',
+        hint: 'If that is too strict, change it under “What it’s allowed to do” on the agent’s page.',
+      };
+    },
   },
   {
     kind: 'missing-env-var',

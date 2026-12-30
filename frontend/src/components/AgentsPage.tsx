@@ -9,13 +9,14 @@ import { fromSlack, openSlack } from '@/lib/agentSlack';
 import { fromTeams } from '@/lib/agentTriggers';
 import { extractComponentId } from '@/lib/componentId';
 import { friendlyError } from '@/lib/friendlyError';
-import { agentsApi, projectsApi } from '@/services/api';
+import { extractMaterializeErrorMessage } from '@/lib/materializeError';
+import api, { agentsApi, partitionsApi, projectsApi } from '@/services/api';
 import type { ComponentInstance } from '@/types';
 import { BRING_EVENT, takeWantedAgent, takeWantedTask } from '@/lib/agentLink';
 import type { From } from '@/lib/claudeTask';
 import { KnowledgeBaseHealth } from './KnowledgeBaseHealth';
 import { AgentApprovals } from './AgentApprovals';
-import { askWhatGoesIn, madeBy } from './AgentRun';
+import { askWhatGoesIn, madeBy, newestPart } from './AgentRun';
 import { notify } from './Notifications';
 import { DeployedAgents } from './DeployedAgents';
 import { AgentPipelineBuilder } from './AgentPipelineBuilder';
@@ -23,6 +24,7 @@ import { ClaudeTaskDialog } from './ClaudeTaskDialog';
 import { SkillDialog } from './SkillDialog';
 import { AgentLook, useLastRun } from './AgentLook';
 import { AgentAdviceCard } from './AgentAdviceCard';
+import { AgentRules } from './AgentRules';
 import { AgentDetailPage } from './AgentDetailPage';
 import { ChangeAnswer } from './ChangeAnswer';
 import { AgentLine, AgentsSummary, PeriodPicker, useAgentHistory } from './AgentStats';
@@ -64,16 +66,19 @@ export function AgentsPage({ onEdit, onShowOnMap }: { onEdit: (component: Compon
     if (tags === null) return;
     setRunning(agent.id);
     try {
-      const r = await projectsApi.materialize(currentProject.id, keys, undefined, tags);
-      if (!r.success) throw new Error(r.message || r.stderr);
+      const part = await newestPart(agent.attributes ?? {}, (key) => partitionsApi.getPartitionStatus(currentProject.id, key));
+      if (part === null) { notify.info(`"${name}" keeps its answers apart. Pick which one to run on the map.`, { action: { label: 'Show on the map', onClick: () => onShowOnMap(keys) } }); return; }
+      const r = await projectsApi.materialize(currentProject.id, keys, undefined, tags, part);
+      if (!r.success) throw new Error(extractMaterializeErrorMessage(r.stdout, r.stderr) || r.message);
       const [asked] = await Promise.all([agentsApi.approvals(currentProject.id).catch(() => null), loadProject(currentProject.id, { silent: true })]);
       void refresh.invalidateQueries({ queryKey: ['agent-last-run', currentProject.id] });
       void refresh.invalidateQueries({ queryKey: ['agent-history', currentProject.id] });
       if (asked) refresh.setQueryData(['agent-approvals', currentProject.id], asked);
       if (asked?.approvals.some((a) => a.component === agent.id)) notify.info(`"${name}" is waiting for your yes or no, at the top of the Agents page.`);
-      else notify.success(`"${name}" is done.`, { action: { label: 'See the answer', onClick: () => onShowOnMap(keys) } });
+      else notify.success(`"${name}" is done${part ? ` for ${part}` : ''}.`, { action: { label: 'See the answer', onClick: () => onShowOnMap(keys) } });
     } catch (e: any) {
       const f = friendlyError(e?.message ?? String(e));
+      void refresh.invalidateQueries({ queryKey: ['agent-history', currentProject.id] });
       notify.error(`"${name}" didn't finish. ${[f.summary, f.hint].filter(Boolean).join(' ')}`);
     } finally {
       setRunning(null);
@@ -92,6 +97,11 @@ export function AgentsPage({ onEdit, onShowOnMap }: { onEdit: (component: Compon
     <AgentDetailPage name={nameOf(one)} about={`Agent with ${stepsOf(one.attributes ?? {}).length} step${stepsOf(one.attributes ?? {}).length === 1 ? '' : 's'}`} steps={stepsOf(one.attributes ?? {})} history={history?.[`${one.id}::${nameOf(one)}`]} reading={reading}
       problem={noHistory ? friendlyError((noHistory as Error).message).summary : undefined} days={days} onDays={setDays} onBack={() => setOpen(null)} actions={buttons(one, nameOf(one))}
       onSpendLess={{ label: 'Open it with this change', run: ({ change }) => onEdit({ ...one, attributes: withChange(one.attributes ?? {}, change!) }) }}
+      rules={<AgentRules key={`rules ${one.id}`} components={currentProject.components} agent={one} onPicture={() => onEdit(one)} onSave={async (policy) => {
+        const none = !Object.keys(policy).length;
+        await api.patch(`/templates/component-instance/${one.id}/attributes`, { project_id: currentProject.id, attributes: none ? {} : { policy }, remove: none ? ['policy'] : [] });
+        await loadProject(currentProject.id, { silent: true });
+      }} />}
       better={<AgentAdviceCard key={one.id} projectId={currentProject.id} of={{ component: one.id }} assets={madeBy(one.attributes ?? {})} label={(n) => (n === 1 ? 'Open it with this change' : `Open it with these ${n} changes`)}
         onUse={(picked) => onEdit({ ...one, attributes: picked.reduce((a, s) => withChange(a, s), one.attributes ?? {}) })} />}>
       <Look openLast projectId={currentProject.id} attributes={one.attributes ?? NOTHING}
