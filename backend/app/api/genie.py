@@ -238,12 +238,12 @@ async def local_models(base_url: str | None = None) -> LocalModelsResponse:
             r = await client.get(f"{base}/models", headers=headers)
     except httpx.HTTPError as e:
         return LocalModelsResponse(error=f"Couldn't reach {base} ({type(e).__name__}). Is the server running?")
-    if r.status_code in (401, 403):
+    if r.status_code in (401, 403) or (r.status_code == 400 and "api key" in r.text.lower()):
         return LocalModelsResponse(error="This one needs an API key. Fill it in below, save, then look again.")
     if r.status_code != 200:
         return LocalModelsResponse(error=f"{base}/models answered {r.status_code}.")
     try:
-        ids = sorted({m["id"] for m in (r.json().get("data") or []) if isinstance(m, dict) and m.get("id")})
+        ids = sorted({m["id"].removeprefix("models/") for m in (r.json().get("data") or []) if isinstance(m, dict) and m.get("id")})
     except ValueError:
         return LocalModelsResponse(error="The server's model list wasn't valid JSON.")
     return LocalModelsResponse(models=ids)

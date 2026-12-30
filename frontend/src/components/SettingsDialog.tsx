@@ -10,7 +10,7 @@ import { PromotionSettingsModal } from './PromotionSettingsModal';
 import { ConnectAiSettings } from './ConnectAiSettings';
 import { ClaudeCodeSettings } from './ClaudeCodeSettings';
 import { OtherProgramsSettings } from './OtherProgramsSettings';
-import { HOSTED_MODELS } from '@/lib/aiModels';
+import { HOSTED_MODELS, hostedAt } from '@/lib/aiModels';
 import { DetectedLocalModel } from './DetectedLocalModel';
 import { REPO_APP, REPO_DESKTOP } from './HelpHost';
 import { DagsterPlusSignIn } from './DagsterPlusSignIn';
@@ -319,7 +319,7 @@ function SettingsDialog({ onClose }: { onClose: () => void }) {
           <div className="border-t border-gray-200 pt-4 space-y-2">
             <div className="flex items-center justify-between">
               <label className="text-sm font-medium text-gray-700">
-                Another model <span className="text-gray-400 font-normal">(Mistral, NVIDIA, Grok, or one on this computer: Ollama, LM Studio, vLLM…)</span>
+                Another model <span className="text-gray-400 font-normal">(Gemini, Mistral, NVIDIA, Grok, or one on this computer: Ollama, LM Studio, vLLM…)</span>
               </label>
               {status?.local_available && (
                 <span className="inline-flex items-center gap-1 text-xs text-emerald-700">
@@ -335,6 +335,7 @@ function SettingsDialog({ onClose }: { onClose: () => void }) {
                   className="px-2 py-1 border border-gray-300 rounded-md hover:bg-gray-50 disabled:opacity-50">{h.label}</button>
               ))}
             </div>
+            {hostedAt(localUrl)?.note && <p className="text-xs text-gray-600">{hostedAt(localUrl)?.note}</p>}
             <div className="flex gap-2">
               <input
                 type="text"
@@ -369,7 +370,7 @@ function SettingsDialog({ onClose }: { onClose: () => void }) {
               type="password"
               value={localKey}
               onChange={(e) => setLocalKey(e.target.value)}
-              placeholder={status?.local_api_key_configured ? '••••••••  (enter a new key to replace)' : 'API key (needed for Mistral, NVIDIA and Grok, usually not on this computer)'}
+              placeholder={status?.local_api_key_configured ? '••••••••  (enter a new key to replace)' : 'API key (needed for Gemini, Mistral, NVIDIA and Grok, usually not on this computer)'}
               disabled={saving}
               className="w-full px-3 py-2 border border-gray-300 rounded-md focus:outline-none focus:ring-2 focus:ring-blue-500 disabled:opacity-50 text-sm"
             />

@@ -1656,8 +1656,10 @@ def _friendly_provider_error(provider: str, status_code: int, response_text: str
     except (json.JSONDecodeError, ValueError):
         return f"{provider} error {status_code}: {response_text[:400]}"
 
+    if isinstance(body, list) and body:  # Google wraps it in a list
+        body = body[0]
     err = body.get("error") if isinstance(body, dict) else None
-    message = (err or {}).get("message", "") if isinstance(err, dict) else ""
+    message = (err or {}).get("message", "") if isinstance(err, dict) else err if isinstance(err, str) else ""
     err_type = (err or {}).get("type", "") if isinstance(err, dict) else ""
     err_code = (err or {}).get("code", "") if isinstance(err, dict) else ""
 
@@ -1673,7 +1675,7 @@ def _friendly_provider_error(provider: str, status_code: int, response_text: str
     if is_billing:
         return f"{provider} account is out of credits. Add credits or upgrade your plan at {billing_page}, then try again."
 
-    is_auth = "authentication" in err_type.lower() or err_code == "invalid_api_key"
+    is_auth = "authentication" in err_type.lower() or err_code == "invalid_api_key" or any(s in message.lower() for s in ("api key not valid", "valid api key", "incorrect api key"))
     if is_auth:
         return f"{provider} rejected this API key as invalid. Check the key in Settings → AI Providers."
 

@@ -27,11 +27,11 @@ def is_local_model(model: str | None) -> bool:
 
 
 def normalize_base_url(raw: str) -> str:
-    """`http://localhost:11434` -> `http://localhost:11434/v1`; an explicit `/v1` (or `/v2`...) is left alone."""
+    """`http://localhost:11434` -> `http://localhost:11434/v1`; an address with a version in it (`/v1`, Google's `/v1beta/openai`) is left alone."""
     base = (raw or "").strip().rstrip("/")
     if not base:
         return ""
-    if not re.search(r"/v\d+$", base):
+    if not re.search(r"/v\d+\w*(/openai)?$", base):
         base += "/v1"
     return base
 

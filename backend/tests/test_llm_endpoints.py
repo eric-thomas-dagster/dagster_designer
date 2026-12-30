@@ -14,6 +14,7 @@ def clean_env(monkeypatch):
     ("http://localhost:11434/", "http://localhost:11434/v1"),
     ("http://localhost:1234/v1", "http://localhost:1234/v1"),
     ("http://localhost:1234/v1/", "http://localhost:1234/v1"),
+    ("https://generativelanguage.googleapis.com/v1beta/openai/", "https://generativelanguage.googleapis.com/v1beta/openai"),
     ("  https://gpu-box.internal:8000  ", "https://gpu-box.internal:8000/v1"),
     ("", ""),
 ])
