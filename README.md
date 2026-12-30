@@ -212,7 +212,7 @@ See [STATE_BACKED_COMPONENTS.md](STATE_BACKED_COMPONENTS.md) for details.
 
 ## Prerequisites
 
-- Python 3.11+
+- [uv](https://docs.astral.sh/uv/) (on a Mac: `brew install uv`). It gets Python 3.11 or 3.12 for you when you don't have it.
 - Node.js 18+
 - npm or yarn
 
@@ -223,10 +223,10 @@ See [STATE_BACKED_COMPONENTS.md](STATE_BACKED_COMPONENTS.md) for details.
 **Backend:**
 ```bash
 cd backend
-python -m venv venv
-source venv/bin/activate  # On Windows: venv\Scripts\activate
-pip install -r requirements.txt
+uv sync --locked
 ```
+
+This makes `backend/.venv` with the exact versions in `uv.lock`, the same ones CI tests.
 
 **Frontend:**
 ```bash
@@ -240,8 +240,7 @@ npm install
 
 ```bash
 # Start backend (from project root)
-./start-backend.sh      # On macOS/Linux
-start-backend.bat       # On Windows
+./start-backend.sh      # On macOS/Linux. On Windows, use the manual start below
 
 # Start frontend (from project root)
 ./start-frontend.sh     # On macOS/Linux
@@ -256,8 +255,7 @@ The frontend will be available at `http://localhost:5173`
 Backend:
 ```bash
 cd backend
-source venv/bin/activate  # On Windows: venv\Scripts\activate
-uvicorn app.main:app --reload --host 0.0.0.0 --port 8000
+uv run --locked uvicorn app.main:app --reload --host 0.0.0.0 --port 8000
 ```
 
 Frontend:
@@ -271,7 +269,7 @@ npm run dev
 ### 🚀 Quickstart: Creating Your First Pipeline
 
 1. **Launch the App**
-   - Start backend: `./start-backend.sh` (or `.bat` on Windows)
+   - Start backend: `./start-backend.sh` (on Windows, use the manual start above)
    - Start frontend: `./start-frontend.sh` (or `.bat` on Windows)
    - Open `http://localhost:5173`
 
@@ -389,7 +387,8 @@ dagster_designer/
 │   │   ├── models/        # Pydantic models
 │   │   ├── services/      # Business logic
 │   │   └── main.py        # FastAPI app
-│   └── requirements.txt
+│   ├── pyproject.toml     # Which packages the backend needs
+│   └── uv.lock            # Their exact versions
 ├── frontend/
 │   ├── src/
 │   │   ├── components/    # React components
@@ -424,10 +423,14 @@ Once the backend is running, visit:
 cd backend
 
 # Run with auto-reload
-uvicorn app.main:app --reload
+uv run --locked uvicorn app.main:app --reload
 
-# Run tests (if available)
-pytest
+# Run tests
+uv run --locked --extra dev pytest
+
+# Add a package, or update them all. Commit pyproject.toml and uv.lock together: CI stops when they don't match
+uv add some-package
+uv lock --upgrade
 ```
 
 ### Frontend Development
@@ -459,8 +462,7 @@ The current setup is optimized for local development with hot-reloading.
 ```bash
 # Build a production image
 cd backend
-pip install gunicorn
-gunicorn app.main:app -w 4 -k uvicorn.workers.UvicornWorker --bind 0.0.0.0:8000
+uv run --locked --with gunicorn gunicorn app.main:app -w 4 -k uvicorn.workers.UvicornWorker --bind 0.0.0.0:8000
 ```
 
 **Frontend**:
@@ -507,7 +509,8 @@ For production, update `vite.config.ts` to point to your backend URL.
 
 1. Install the Dagster component library in the backend:
    ```bash
-   pip install dagster-your-component
+   cd backend
+   uv add dagster-your-component
    ```
 
 2. Register in `backend/app/services/component_registry.py`:
@@ -529,8 +532,8 @@ The property panel automatically generates form fields based on Pydantic schemas
 ## Troubleshooting
 
 **Backend won't start**:
-- Ensure Python 3.11+ is installed
-- Check that all dependencies are installed: `pip install -r requirements.txt`
+- Ensure uv is installed: `uv --version`
+- Install the dependencies again: `cd backend && uv sync --locked`
 - Verify port 8000 is not in use
 
 **Frontend won't start**:
