@@ -32,6 +32,23 @@ def test_a_question_is_listed_until_its_answered(tmp_path):
     assert len(agent_steps.waiting(_project(), tmp_path)) == 1
 
 
+def test_an_approval_that_led_nowhere_is_asked_again(tmp_path):
+    _ask(tmp_path)
+    pending = tmp_path / "data/ok/pending/ok.json"
+    pending.write_text(json.dumps({**json.loads(pending.read_text(encoding="utf-8")), "checkpoint_id": "c1"}), encoding="utf-8")
+    kept = tmp_path / "data/ok/checkpoints/c1.json"
+    kept.parent.mkdir()
+    kept.write_text("{}", encoding="utf-8")
+    assert agent_steps.waiting(_project(), tmp_path)[0]["again"] is False
+    agent_steps.decide(_project(), tmp_path, "a1", "ok", "ok", "f1", True)
+    assert agent_steps.waiting(_project(), tmp_path) == []
+    kept.write_text(json.dumps({"stalled_at": "2099-01-01T00:00:00+00:00"}), encoding="utf-8")  # every run it led to died
+    [asked] = agent_steps.waiting(_project(), tmp_path)
+    assert asked["again"] is True
+    kept.write_text(json.dumps({"stalled_at": "2020-01-01T00:00:00+00:00"}), encoding="utf-8")  # approved again since
+    assert agent_steps.waiting(_project(), tmp_path) == []
+
+
 @pytest.mark.parametrize("change", [{"fingerprint": "old"}, {"key": "../ok"}, {"step_id": "other"}, {"key": "gone"}])
 def test_an_answer_to_something_else_is_refused(tmp_path, change):
     _ask(tmp_path)

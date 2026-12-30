@@ -50,6 +50,18 @@ def _read(path: Path) -> dict[str, Any] | None:
     return found if isinstance(found, dict) else None
 
 
+def _stalled(folder: Path, step: dict[str, Any], kept: Path, asked: dict[str, Any], decided: dict[str, Any]) -> bool:
+    """It was approved, but every run that should have carried on died or failed, and the library waits for another yes (0.10.323)."""
+    parked = Path(str(step["checkpoint_dir"])).expanduser() if step.get("checkpoint_dir") else kept / "checkpoints"
+    if "://" in str(step.get("checkpoint_dir") or "") or not re.fullmatch(r"[\w.\-]+", str(asked.get("checkpoint_id") or "")):
+        return False
+    at = (_read(folder / parked / f"{asked['checkpoint_id']}.json") or {}).get("stalled_at")
+    try:
+        return bool(at) and datetime.fromisoformat(str(at)) > datetime.fromisoformat(str(decided.get("approved_at")).replace("Z", "+00:00"))
+    except (ValueError, TypeError):
+        return bool(at)
+
+
 def waiting(project: Any, folder: Path) -> list[dict[str, Any]]:
     """What the project's agents wait for a person to approve, newest first."""
     out = []
@@ -60,12 +72,13 @@ def waiting(project: Any, folder: Path) -> list[dict[str, Any]]:
             if not asked or not asked.get("fingerprint"):
                 continue
             decided = _read(kept / path.name)
-            if decided and decided.get("fingerprint") == asked["fingerprint"] and not decided.get("consumed_at"):
+            again = bool(decided) and decided.get("fingerprint") == asked["fingerprint"] and _stalled(folder, step, kept, asked, decided)
+            if decided and decided.get("fingerprint") == asked["fingerprint"] and not decided.get("consumed_at") and not again:
                 continue  # answered; the agent hasn't picked it up yet
             out.append({"component": component.id, "agent": str((component.attributes or {}).get("asset_name_prefix") or component.label or component.id),
                         "step": step["id"], "key": path.stem, "asked_at": asked.get("requested_at"),
                         "summary": str(asked.get("summary") or ""), "preview": str(asked.get("preview") or ""),
-                        "fingerprint": asked["fingerprint"], "resumes": bool(asked.get("parked"))})
+                        "fingerprint": asked["fingerprint"], "resumes": bool(asked.get("parked")), "again": again})
     return sorted(out, key=lambda a: str(a["asked_at"]), reverse=True)
 
 
