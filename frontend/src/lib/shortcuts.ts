@@ -34,7 +34,8 @@ export const SHORTCUTS: Shortcut[] = [
   { keys: 'mod+n', label: 'New project', group: 'Project', action: 'project:new', native: true },
   { keys: 'mod+o', label: 'Open project', group: 'Project', action: 'project:open', native: true },
   { keys: 'mod+s', label: 'Save project', group: 'Project', action: 'project:save', native: true },
-  { keys: 'mod+k', label: 'Ask Dagster AI', group: 'Ask AI', action: 'ai:focus' },
+  { keys: 'mod+k', label: 'Find anything', group: 'Navigate', action: 'app:search' },
+  { keys: 'mod+j', label: 'Ask Dagster AI', group: 'Ask AI', action: 'ai:focus' },
   { keys: 'mod+/', label: 'Keyboard shortcuts', group: 'Help', action: 'help:shortcuts', native: true },
   { keys: '?', label: 'Keyboard shortcuts', group: 'Help', action: 'help:shortcuts' },
 ];

@@ -8,7 +8,7 @@ const DAY = 86_400;
 const FAILED = new Set(['FAILURE', 'FAILED']);
 const GOING = new Set(['QUEUED', 'NOT_STARTED', 'STARTING', 'STARTED', 'MANAGED']);
 /** Runs that only look after approvals. They say nothing about the project itself. */
-const UPKEEP = /_(pending_approvals|approval_resume)_job$/;
+export const UPKEEP = /_(pending_approvals|approval_resume)_job$/;
 
 /** `at`: the last time it ran, in seconds. `going`: it runs right now. `agent`: its id, when it is one. */
 export interface Happened { id: string; name: string; at: number; times: number; failed: number; lastFailed: boolean; going: boolean; runId: string; cost: number | null; agent?: string }

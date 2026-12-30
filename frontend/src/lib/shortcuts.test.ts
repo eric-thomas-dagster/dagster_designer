@@ -6,8 +6,8 @@ const ev = (key: string, o: Partial<KeyLike> = {}): KeyLike => ({ key, metaKey: 
 
 describe('shortcutForEvent', () => {
   it('uses Cmd on a Mac and Ctrl elsewhere', () => {
-    expect(shortcutForEvent(ev('k', { metaKey: true }), true)?.action).toBe('ai:focus');
-    expect(shortcutForEvent(ev('k', { ctrlKey: true }), false)?.action).toBe('ai:focus');
+    expect(shortcutForEvent(ev('k', { metaKey: true }), true)?.action).toBe('app:search');
+    expect(shortcutForEvent(ev('k', { ctrlKey: true }), false)?.action).toBe('app:search');
     expect(shortcutForEvent(ev('k', { ctrlKey: true }), true)).toBeNull();
     expect(shortcutForEvent(ev('k', { metaKey: true }), false)).toBeNull();
   });
