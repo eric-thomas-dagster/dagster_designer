@@ -25,6 +25,7 @@ from pathlib import Path
 from typing import Any
 
 from ..core.uv_binary import venv_bin_path
+from . import agent_facts
 
 _SKIP = {".venv", "venv", "node_modules", "__pycache__", ".git", ".designer_dagster_home", "dbt_packages", "target"}
 PROFILE_CHARS = 7000
@@ -347,6 +348,8 @@ async def preview_profile(project_id: str | None, existing: list[dict[str, Any]]
 
 async def gather_context(task: str, project_dir: Path | None, project_id: str | None = None, existing: list[dict[str, Any]] | None = None) -> str:
     parts: list[str] = []
+    if about_agents := agent_facts.planner_note(task, project_dir):
+        parts.append(about_agents)
     notes = notes_block(project_dir)
     if notes:
         parts.append(f"CONFIRMED FACTS from the person about this project (treat as true; never list as assumptions):\n{notes}")

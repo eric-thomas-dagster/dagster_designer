@@ -1,0 +1,83 @@
+"""The planner knows the project's AI and builds a real wait for a person (see agent_facts)."""
+from types import SimpleNamespace as NS
+
+import pytest
+
+from app.services import agent_facts
+from app.services.genie_service import GenieClarifyingQuestion, GeniePick, _per_row_partition_misuse
+
+
+def project(tmp_path, env="", defs=""):
+    (tmp_path / ".env").write_text(env, encoding="utf-8")
+    if defs:
+        d = tmp_path / "src/shop/defs/note"
+        d.mkdir(parents=True)
+        (d / "defs.yaml").write_text(defs, encoding="utf-8")
+    return tmp_path
+
+
+NOTE = """type: x.AgenticPipelineComponent
+attributes:
+  asset_name_prefix: note
+  partition_type: daily
+  partition_start: '2026-12-23'
+  steps:
+  - {id: answer, op: llm_call, model: mistral/mistral-large-latest, api_key_env_var: MISTRAL_API_KEY}
+"""
+
+
+@pytest.mark.parametrize("task, wanted", [
+    ("write a careful reply to the unhappy ones for me to approve", True), ("Draft an email and ask me before it is sent", True),
+    ("check it first, then post", True), ("Summarize each review", False), ("Load the approximate totals", False), ("Total revenue by region", False)])
+def test_when_a_person_has_to_say_yes(task, wanted):
+    assert agent_facts.wants_approval(task) is wanted
+
+
+def test_the_ai_a_project_uses(tmp_path):
+    assert agent_facts.project_ai(project(tmp_path, "OPENAI_API_KEY=x\nMISTRAL_API_KEY=y\n", NOTE)) == ("mistral/mistral-large-latest", "MISTRAL_API_KEY")
+
+
+def test_the_one_saved_key_else_it_has_to_ask(tmp_path):
+    assert agent_facts.project_ai(project(tmp_path, "# notes\nANTHROPIC_API_KEY='k'\nOPENAI_API_KEY=\n")) == ("claude-opus-5-6", "ANTHROPIC_API_KEY")
+    assert agent_facts.project_ai(project(tmp_path, "ANTHROPIC_API_KEY=k\nOPENAI_API_KEY=k\n")) is None
+    assert agent_facts.project_ai(None) is None
+
+
+def test_the_note_never_holds_a_key(tmp_path):
+    note = agent_facts.planner_note("reply for me to approve", project(tmp_path, "OPENAI_API_KEY=sk-very-secret\n", NOTE.replace("mistral/mistral-large-latest", "gpt-5.5").replace("MISTRAL", "OPENAI")))
+    assert "gpt-5.5" in note and "op: approve" in note and "partition_start: '2026-12-23'" in note and "secret" not in note
+    assert agent_facts.planner_note("total by region", None) == ""
+
+
+def plan(steps, question):
+    return NS(picks=[GeniePick(component_type="agentic_pipeline", asset_name="a", upstream_asset_names=[], config={"steps": steps}, reason="", action="add")],
+              clarifying_question=GenieClarifyingQuestion(question=question, options=None))
+
+
+def test_the_question_goes_when_the_project_answers_it(tmp_path):
+    p = plan([{"id": "s", "op": "llm_call"}, {"id": "r", "op": "route", "router": {"model": "TODO: pick", "api_key_env_var": "TODO"}}],
+             "Which LLM provider/model should this pipeline use? (applies to every step)")
+    agent_facts.fill_ai(p, project(tmp_path, "OPENAI_API_KEY=k\n"))
+    steps = p.picks[0].config["steps"]
+    assert steps[0]["model"] == steps[1]["router"]["model"] == "gpt-5.4-mini" and p.clarifying_question is None
+
+
+def test_other_open_questions_stay(tmp_path):
+    folder = project(tmp_path, "OPENAI_API_KEY=k\n")
+    for p in (plan([{"id": "s", "op": "llm_call"}], "Which Slack channel should it post in?"),
+              plan([{"id": "s", "op": "llm_call"}, {"id": "t", "op": "mcp_call", "path": "TODO: file"}], "Which AI provider should it use?"),
+              plan([{"id": "s", "op": "llm_call"}], "What is the path of the file, and which LLM provider should it use?")):
+        agent_facts.fill_ai(p, folder)
+        assert p.clarifying_question
+
+
+def test_a_choice_somebody_made_is_kept(tmp_path):
+    p = plan([{"id": "s", "op": "llm_call", "model": "claude-opus-5-6", "api_key_env_var": "ANTHROPIC_API_KEY"}], "Which day?")
+    agent_facts.fill_ai(p, project(tmp_path, "OPENAI_API_KEY=k\n"))
+    assert p.picks[0].config["steps"][0]["model"] == "claude-opus-5-6"
+
+
+def test_waiting_for_a_person_is_a_reason_for_one_pipeline():
+    pick = GeniePick(component_type="agentic_pipeline", asset_name="a", upstream_asset_names=["reviews"], reason="", action="add",
+                     config={"steps": [{"id": "w", "op": "llm_call"}, {"id": "ask", "op": "approve"}]})
+    assert not _per_row_partition_misuse([pick])
