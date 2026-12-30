@@ -5,6 +5,7 @@ the daemon (backfills, schedules, sensors) failed with 'Cannot open file .../.lo
 import os
 import sys
 import textwrap
+from pathlib import Path
 
 import pytest
 from fastapi import HTTPException
@@ -118,3 +119,10 @@ def test_a_server_holding_the_file_open_keeps_writing_at_the_real_end_after_a_tr
     data = log.read_bytes()
     assert b"\x00" not in data                                  # no sparse hole
     assert data.rstrip().endswith(b"after the trim") and len(data) < 30_000
+
+
+def test_dagster_is_only_opened_to_this_computer():
+    """Dagster has no sign-in: on 0.0.0.0 anyone on the same network could open it and run things."""
+    source = (Path(__file__).parents[1] / "app" / "api" / "dagster_webserver.py").read_text(encoding="utf-8")
+    commands = [line for line in source.splitlines() if "uv_bin" in line and "str(port)" in line]
+    assert len(commands) == 2 and all('"127.0.0.1"' in line for line in commands)

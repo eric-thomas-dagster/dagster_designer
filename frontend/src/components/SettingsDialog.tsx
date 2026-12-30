@@ -231,14 +231,14 @@ function SettingsDialog({ onClose }: { onClose: () => void }) {
             <X className="w-5 h-5 text-gray-400 hover:text-gray-600" />
           </button>
         </div>
-        <div className="flex gap-1 px-6 mt-3 border-b border-gray-200 flex-shrink-0 overflow-x-auto overflow-y-hidden" role="tablist">
+        <div className="flex px-6 mt-3 border-b border-gray-200 flex-shrink-0 flex-wrap" role="tablist">
           {SETTINGS_TABS.filter((t) => !t.desktopOnly || isTauri).map((t) => (
             <button
               key={t.id}
               role="tab"
               aria-selected={tab === t.id}
               onClick={() => chooseTab(t.id)}
-              className={`px-3 py-2 text-sm -mb-px border-b-2 transition-colors whitespace-nowrap flex-shrink-0 ${
+              className={`px-2 py-2 text-sm -mb-px border-b-2 transition-colors whitespace-nowrap flex-shrink-0 ${
                 tab === t.id ? 'border-primary text-primary font-medium' : 'border-transparent text-gray-500 hover:text-gray-800'
               }`}
             >

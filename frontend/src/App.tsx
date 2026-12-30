@@ -360,9 +360,6 @@ function StatusStrip(props: StatusStripProps) {
   );
 }
 
-// Left-to-right order of the nav rail, for Cmd/Ctrl+Alt+Arrow section cycling. Tabs a project doesn't show are skipped.
-const SECTION_ORDER = ['assets', 'templates', 'ingestions', 'agents', 'activate', 'dbt', 'monitors', 'alerts', 'runs', 'primitives', 'library', 'code', 'resources'] as const;
-
 // A dismissed "Project validation failed" notice stays dismissed, across reloads, until the project's error changes.
 const validationDismissKey = (projectId: string) => `validationDismissed.${projectId}`;
 function rememberValidationDismissal(projectId: string | undefined, error: string | undefined) {
@@ -483,6 +480,8 @@ function App() {
   // without this being threaded through as a prop everywhere.
   const activeMainTabRef = useRef(activeMainTab);
   activeMainTabRef.current = activeMainTab;
+  // The sidebar's sections, for the menu and the shortcuts: every one this project has, and the ones on show now.
+  const navRef = useRef<{ all: string[]; visible: string[] }>({ all: [], visible: [] });
   // The catalog and the map are one page: two places in the menu, one tab.
   const projectId = useProjectStore((s) => s.currentProject?.id);
   const usualView = useProjectStore((s) => (s.currentProject as any)?.is_dagster_plus) ? 'catalog' : 'graph';
@@ -797,7 +796,6 @@ function App() {
   // codebase to edit), so ignore it rather than switching to a dead tab.
   // No-op outside Tauri.
   useEffect(() => {
-    const isCloudProject = !!currentProject && !!(currentProject as any).is_dagster_plus;
     const unlistenPromise = onMenuAction((id) => {
       if (id.startsWith('tour:')) {
         if (id === 'tour:view-graph' || id === 'tour:view-catalog') {
@@ -820,12 +818,15 @@ function App() {
       if (!id.startsWith('view:')) return;
       const tab = id.slice('view:'.length);
       if (tab === 'next' || tab === 'prev') {
-        setActiveMainTab(cycleTab(SECTION_ORDER, activeMainTabRef.current, tab === 'next' ? 1 : -1, isCloudProject ? new Set(['code']) : new Set()));
+        setActiveMainTab(cycleTab(navRef.current.visible, activeMainTabRef.current, tab === 'next' ? 1 : -1));
         return;
       }
-      if (tab === 'code' && isCloudProject) return;
-      // The desktop app's View menu still has Pipelines, which are the first tab of that page.
-      setActiveMainTab(tab === 'pipelines' ? 'primitives' : tab);
+      // Older desktop apps have Pipelines in the View menu: the first tab of that page.
+      const section = tab === 'pipelines' ? 'primitives' : tab;
+      if (!navRef.current.all.includes(section)) return; // not for this kind of project
+      // Picked from the menu while Advanced is off: show it, or the choice would do nothing.
+      if (!navRef.current.visible.includes(section)) setShowAdvancedPref(true);
+      setActiveMainTab(section);
     });
     return () => { unlistenPromise.then((unlisten) => unlisten()); };
   }, [currentProject]);
@@ -1579,6 +1580,7 @@ function App() {
   // Simple mode regroups and relabels these (plain headings, advanced tabs behind a switch); tab ids never change.
   const navGroups = buildNavGroups(navItems, { simple: simpleMode, showAdvanced });
   const visibleNavItems = navGroups.flatMap((g) => g.items);
+  navRef.current = { all: navItems.map((n) => n.value), visible: visibleNavItems.map((n) => n.value) };
   const activeTabHidden = !!currentProject && navItems.some((n) => n.value === activeMainTab) && !visibleNavItems.some((n) => n.value === activeMainTab);
   // Turning Advanced off while on one of its tabs would leave a page with no highlighted tab; go back to the graph instead.
   useEffect(() => {

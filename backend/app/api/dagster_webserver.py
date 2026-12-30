@@ -712,13 +712,14 @@ async def start_dagster_ui(project_id: str):
             # Check if dg is available in the project
             venv_dg = venv_bin_path(project_path / ".venv", "dg")
 
+            # This computer only: Dagster has no sign-in, so on 0.0.0.0 anyone on the same Wi-Fi could open and run it.
             uv_bin = find_uv_binary("uv")
             if venv_dg.exists():
                 # Use dg dev via uv run
-                cmd = [uv_bin, "run", "dg", "dev", "--port", str(port), "--host", "0.0.0.0"]
+                cmd = [uv_bin, "run", "dg", "dev", "--port", str(port), "--host", "127.0.0.1"]
             else:
                 # Fall back to dagster dev via uv run
-                cmd = [uv_bin, "run", "dagster", "dev", "-p", str(port), "-h", "0.0.0.0"]
+                cmd = [uv_bin, "run", "dagster", "dev", "-p", str(port), "-h", "127.0.0.1"]
 
             log_path = _dev_server_log_path(project_path)
             dev_env = _dev_server_env(project_path)
