@@ -328,7 +328,7 @@ export function AgentSidebar({ attributes, onChange, onOpenAdvanced, componentTy
             min={0}
             max={65536}
             step={1024}
-            hint="Gemini 2.5+ only. Tokens the model can spend on internal reasoning before responding. 0 = off."
+            hint="How many tokens the model may think with before it answers. They count towards the max tokens. At 0, Gemini 2.5 doesn’t think; newer models still think a little."
             onChange={(v) => onChange('thinking_budget', v)}
           />
         )}
