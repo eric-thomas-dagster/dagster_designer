@@ -65,7 +65,7 @@ class AiProvidersStatus(BaseModel):
     local_model: str = ""
     local_api_key_configured: bool = False
     local_prefer: bool = False
-    # Codex and Mistral Vibe, which can take Claude Code's place. At most one of the three is on.
+    # The other programs that can take Claude Code's place (ai_program.OTHERS). At most one of them all is on.
     other_programs: list[dict[str, Any]] = []
 
 
@@ -180,17 +180,17 @@ async def _choose_program(program: str | None) -> AiProvidersStatus:
 
 
 class AiProgramRequest(BaseModel):
-    program: Literal["claude", "codex", "vibe"] | None = None
+    program: Literal["claude", "codex", "vibe", "opencode"] | None = None
 
 
 @router.post("/program", response_model=AiProvidersStatus)
 async def set_ai_program(request: AiProgramRequest) -> AiProvidersStatus:
-    """Which AI program Designer's own AI uses: Claude Code, Codex, Mistral Vibe or none. Saved, and used right away."""
+    """Which AI program Designer's own AI uses: Claude Code, one of the others, or none. Saved, and used right away."""
     return await _choose_program(request.program)
 
 
 @router.post("/program/{program}/sign-in", response_model=AiProvidersStatus)
-async def sign_in_to_ai_program(program: Literal["codex", "vibe"], http: Request) -> AiProvidersStatus:
+async def sign_in_to_ai_program(program: Literal["codex", "vibe", "opencode"], http: Request) -> AiProvidersStatus:
     """Open the program's own sign-in page in this computer's browser and choose it. The page asks /providers?refresh=true until it is signed in."""
     from .mcp_server import require_local
 
@@ -458,9 +458,9 @@ async def delete_project_note(project_id: str, note_id: str) -> ProjectNotesResp
 @router.post("/plan-stream")
 async def genie_plan_stream(req: GeniePlanRequest):
     """Planning by an AI program on this computer, with live progress. Newline-delimited JSON: {"type":"status","text"} lines while it works,
-    then {"type":"plan","plan":{...}} (or {"type":"error","detail"}). Only for Claude Code, Codex and Mistral Vibe."""
+    then {"type":"plan","plan":{...}} (or {"type":"error","detail"}). Only for the AI programs."""
     if not claude_code_planner.is_program_model(req.model):
-        raise HTTPException(status_code=400, detail="Streaming progress is only available for Claude Code, Codex and Mistral Vibe.")
+        raise HTTPException(status_code=400, detail="Streaming progress is only available for AI programs such as Claude Code.")
     existing = list(req.existing_assets or [])
     project_dir = None
     if req.project_id:
@@ -544,7 +544,7 @@ async def genie_builders() -> list[BuilderInfo]:
 
 class DagsterAiStatusResponse(BaseModel):
     cli_available: bool
-    # Codex or Mistral Vibe, when the person chose it and it answers.
+    # Codex, Vibe or OpenCode, when the person chose it and it answers.
     other_program: str | None = None
     dagster_expert_installed: bool
     community_skill_installed: bool = False

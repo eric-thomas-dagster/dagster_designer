@@ -17,7 +17,7 @@ import { openSettings } from './SettingsDialog';
  *      configured in Designer's own Settings.
  *   3. A prompt to set one of those up.
  *
- * Someone who chose Codex or Mistral Vibe in Settings is answered by that, before any of these.
+ * Someone who chose Codex, Mistral Vibe or OpenCode in Settings is answered by that, before any of these.
  */
 
 type Tier = 'checking' | 'cli' | 'fallback' | 'none';
@@ -40,7 +40,7 @@ interface DagsterExpertPanelProps {
 export function DagsterExpertPanel({ onClose, pendingQuestion, onPendingQuestionConsumed }: DagsterExpertPanelProps) {
   const [tier, setTier] = useState<Tier>('checking');
   const [installing, setInstalling] = useState(false);
-  /** Codex or Mistral Vibe, when that is what answers. */
+  /** Codex, Mistral Vibe or OpenCode, when that is what answers. */
   const [otherProgram, setOtherProgram] = useState<string | null>(null);
   const [referenceDocsAvailable, setReferenceDocsAvailable] = useState(false);
   const [messages, setMessages] = useState<ChatMessage[]>([]);
@@ -222,7 +222,7 @@ export function DagsterExpertPanel({ onClose, pendingQuestion, onPendingQuestion
               <a href="https://claude.com/claude-code" target="_blank" rel="noopener noreferrer" className="text-primary underline inline-flex items-center gap-0.5">
                 Claude Code <ExternalLink className="w-3 h-3" />
               </a>
-              {' '}for the full Dagster Expert skill, turn on Codex or Mistral Vibe, or add an API key.
+              {' '}for the full Dagster Expert skill, turn on another AI program such as Codex, or add an API key.
             </p>
             <button
               onClick={() => openSettings()}

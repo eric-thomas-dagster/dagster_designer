@@ -213,7 +213,7 @@ def pick_provider() -> tuple[str, str]:
         return "openai", os.getenv("DESIGNER_ASSISTANT_MODEL") or genie_service.DEFAULT_MODEL
     if claude_code_llm.available():
         return "claude-code", "claude-code"
-    raise GenieError("Describe-to-fill needs an AI key. Add an Anthropic or OpenAI key (or turn on Claude Code, Codex or Mistral Vibe) under AI settings, or pick a source from the list.")
+    raise GenieError("Describe-to-fill needs an AI key. Add an Anthropic or OpenAI key (or turn on Claude Code or another AI program) under AI settings, or pick a source from the list.")
 
 
 async def _model_post(body: dict[str, Any], provider: str | None = None) -> dict[str, Any]:

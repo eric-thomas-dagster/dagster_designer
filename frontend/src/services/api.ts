@@ -3667,12 +3667,12 @@ export interface AiProvidersStatus {
   local_model?: string;
   local_api_key_configured?: boolean;
   local_prefer?: boolean;
-  /** Codex and Mistral Vibe, which can take Claude Code's place. At most one of the three is on. */
+  /** The programs that can take Claude Code's place. At most one of them all is on. */
   other_programs?: AiProgram[];
 }
 
 export interface AiProgram {
-  id: 'codex' | 'vibe';
+  id: 'codex' | 'vibe' | 'opencode';
   name: string;
   found: boolean;
   /** Where to get it. */

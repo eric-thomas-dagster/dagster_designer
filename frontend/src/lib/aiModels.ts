@@ -17,7 +17,7 @@ export interface ProviderFlags {
   claude_code_enabled?: boolean;
   /** false = installed but not signed in; null/undefined = unknown (still offered). */
   claude_code_signed_in?: boolean | null;
-  /** Codex and Mistral Vibe, which can take Claude Code's place. */
+  /** Codex, Mistral Vibe and OpenCode, which can take Claude Code's place. */
   other_programs?: AiProgram[];
 }
 
@@ -62,7 +62,7 @@ export function availableModels(options: ModelOption[], providers: ProviderFlags
   });
   // Switched on means "use my Claude plan", so it goes before a key.
   hosted.sort((a, b) => Number(b.value === 'claude-code') - Number(a.value === 'claude-code'));
-  // The same goes for Codex and Vibe, in the pickers that offer Claude Code.
+  // The same goes for the other programs, in the pickers that offer Claude Code.
   const program = options.some((m) => m.value === 'claude-code') && providers.other_programs?.find((p) => p.on && p.found && p.signed_in !== false);
   if (program) hosted.unshift({ value: program.id, label: `${program.name} (no API key)` });
   const local = localModelOption(providers);

@@ -1,4 +1,4 @@
-"""Planning with Codex or Mistral Vibe. They work without tools of their own: Codex's sandbox keeps the component lookups off the network,
+"""Planning with Codex, Mistral Vibe or OpenCode. They work without tools of their own: Codex's sandbox keeps the component lookups off the network,
 and Vibe gets no shell. So they ask Designer for what they miss, by the same tool calls every other model uses here, and end with the plan."""
 
 import json

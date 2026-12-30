@@ -5,7 +5,7 @@ import { API_BASE, aiFixApi, type AiFixResult, type AiFixStatus } from '@/servic
 import { notify } from './Notifications';
 
 /**
- * "Explain / Fix with Claude Code" (or Codex or Vibe, when chosen) for a project that fails validation.
+ * "Explain / Fix with Claude Code" (or another AI program, when chosen) for a project that fails validation.
  *
  * Runs the user's own Claude Code (with the official dagster-expert skill) on
  * the project folder. Explain is read-only. Fix edits files, but only inside

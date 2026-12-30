@@ -1,19 +1,20 @@
 import { useEffect, useRef, useState } from 'react';
 import { Loader2, LogIn } from 'lucide-react';
 import { aiApi, type AiProvidersStatus } from '@/services/api';
-import { PLAN_OF, programsOf, type Program } from '@/lib/aiPrograms';
+import { PLAN_OF, TERMINAL_SIGN_IN, programsOf, type Program } from '@/lib/aiPrograms';
 import { notify } from './Notifications';
 import { notifyAiProvidersChanged } from './SettingsDialog';
 
 const LONGEST = 5 * 60_000;
-const ACCOUNT = { claude: 'Claude', codex: 'ChatGPT' };
+const ACCOUNT: Partial<Record<Program['id'], string>> = { claude: 'Claude', codex: 'ChatGPT' };
 
 /** Opens the program's own sign-in page in the browser and waits until it's done. The sign-in stays with the program. */
 export function ProgramSignInButton({ program, onSignedIn }: { program: Program['id']; onSignedIn: (next: AiProvidersStatus) => void }) {
   const [waiting, setWaiting] = useState(false);
   const here = useRef(true);
   useEffect(() => { here.current = true; return () => { here.current = false; }; }, []);
-  if (program === 'vibe') return <span className="text-xs text-gray-600">To sign in, run <code className="select-all rounded bg-gray-100 px-1 py-0.5">vibe --setup</code> in a terminal, then come back.</span>;
+  const command = TERMINAL_SIGN_IN[program];
+  if (command) return <span className="text-xs text-gray-600">To sign in, run <code className="select-all rounded bg-gray-100 px-1 py-0.5">{command}</code> in a terminal, then come back.</span>;
 
   const signIn = async () => {
     setWaiting(true);

@@ -1,5 +1,5 @@
 """Claude Code as a plain model: one call in, text or a tool choice out. Used wherever Designer makes its own model call and the
-person switched Claude Code on in Settings, or Codex or Vibe (see ai_program, which answers in the same shape). It then goes before any API key; a key answers when Claude Code can't (its plan's limit).
+person switched Claude Code on in Settings, or one of the others (see ai_program, which answers in the same shape). It then goes before any API key; a key answers when Claude Code can't (its plan's limit).
 
 Each call is `claude -p` with every tool disabled (it only thinks), so it takes a couple of seconds and needs nothing from the
 project. The tool-calling variant asks for a structured answer ({calls | reply}) and returns it in the Anthropic Messages shape,
@@ -22,8 +22,8 @@ TIMEOUT_SECONDS = 180.0
 MODEL_ENV = "DESIGNER_CLAUDE_CODE_MODEL"  # optional alias for `--model` (e.g. "sonnet"); default is Claude Code's own
 
 NOT_AVAILABLE = (
-    "No AI provider is configured. Add an API key or a local model in Settings, or turn on Claude Code, "
-    "Codex or Mistral Vibe there (they need no key)."
+    "No AI provider is configured. Add an API key or a local model in Settings, or turn on Claude Code "
+    "or another AI program there (they need no key)."
 )
 
 

@@ -12,6 +12,9 @@ describe('programState', () => {
     expect(programState({ ...codex, id: 'vibe', signed_in: null })).toEqual({ ready: false, text: 'Found. If you haven’t signed in yet, run vibe --setup in a terminal first.' });
     expect(programState({ ...codex, id: 'vibe', signed_in: null, on: true }).text).toBe('On.');
   });
+  it('names the command of each one that signs in from a terminal', () => {
+    expect(programState({ ...codex, id: 'opencode', signed_in: null }).text).toContain('opencode auth login');
+  });
   it('is ready when signed in', () => {
     expect(programState({ ...codex, on: true })).toEqual({ ready: true, text: 'Signed in and on.' });
   });
