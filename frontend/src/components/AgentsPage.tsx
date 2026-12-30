@@ -27,6 +27,7 @@ import { AgentLook, givenTo, useLastRun } from './AgentLook';
 import { AgentAdviceCard } from './AgentAdviceCard';
 import { AgentRules } from './AgentRules';
 import { AgentDetailPage } from './AgentDetailPage';
+import { AgentTests, testFrom } from './AgentTests';
 import { ChangeAnswer } from './ChangeAnswer';
 import { AgentLine, AgentsSummary, PeriodPicker, useAgentHistory } from './AgentStats';
 
@@ -45,6 +46,8 @@ export function AgentsPage({ onEdit, onShowOnMap }: { onEdit: (component: Compon
   const refresh = useQueryClient();
   const [running, setRunning] = useState<string | null>(null);
   const [days, setDays] = useState(30);
+  /** A test being made from a receipt, for the open agent. */
+  const [making, setMaking] = useState<ReturnType<typeof testFrom> | null>(null);
   // On Dagster+ the page below asks which one instead.
   const [open, setOpen] = useState<string | null>(() => (currentProject?.is_dagster_plus ? null : takeWantedAgent()));
   useEffect(() => {
@@ -98,13 +101,15 @@ export function AgentsPage({ onEdit, onShowOnMap }: { onEdit: (component: Compon
   if (one) return (
     <AgentDetailPage name={nameOf(one)} about={`Agent with ${stepsOf(one.attributes ?? {}).length} step${stepsOf(one.attributes ?? {}).length === 1 ? '' : 's'}`} steps={stepsOf(one.attributes ?? {})} history={history?.[`${one.id}::${nameOf(one)}`]} reading={reading}
       problem={noHistory ? friendlyError((noHistory as Error).message).summary : undefined} days={days} onDays={setDays} onBack={() => setOpen(null)} actions={buttons(one, nameOf(one))}
-      receipts={{ projectId: currentProject.id, assets: madeBy(one.attributes ?? {}), inputTag: one.attributes?.run_input_tag, given: givenTo(one.attributes ?? {}) }}
+      receipts={{ projectId: currentProject.id, assets: madeBy(one.attributes ?? {}), inputTag: one.attributes?.run_input_tag, given: givenTo(one.attributes ?? {}),
+        more: (r, close) => <button type="button" onClick={() => { setMaking(testFrom(r)); close(); }} className="rounded-md border border-gray-300 px-3 py-1.5 text-sm text-gray-700 hover:bg-gray-50">Make a test of it</button> }}
       onSpendLess={{ label: 'Open it with this change', run: ({ change }) => onEdit({ ...one, attributes: withChange(one.attributes ?? {}, change!) }) }}
       rules={<AgentRules key={`rules ${one.id}`} components={currentProject.components} agent={one} onPicture={() => onEdit(one, true)} onSave={async (policy) => {
         const none = !Object.keys(policy).length;
         await api.patch(`/templates/component-instance/${one.id}/attributes`, { project_id: currentProject.id, attributes: none ? {} : { policy }, remove: none ? ['policy'] : [] });
         await loadProject(currentProject.id, { silent: true });
       }} />}
+      tests={<AgentTests key={`tests ${one.id}`} projectId={currentProject.id} component={one.id} attributes={one.attributes ?? NOTHING} making={making} onMade={() => setMaking(null)} />}
       better={<AgentAdviceCard key={one.id} projectId={currentProject.id} of={{ component: one.id }} assets={madeBy(one.attributes ?? {})} label={(n) => (n === 1 ? 'Open it with this change' : `Open it with these ${n} changes`)}
         onUse={(picked) => onEdit({ ...one, attributes: picked.reduce((a, s) => withChange(a, s), one.attributes ?? {}) })} />}>
       <Look openLast projectId={currentProject.id} attributes={one.attributes ?? NOTHING}

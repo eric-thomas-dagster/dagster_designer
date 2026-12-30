@@ -1155,28 +1155,100 @@ async def list_runs(project: str, run_id: str | None = None, agent: str | None =
     }
 
 
-async def _agent_runs(target: Any, agent: str) -> Any:
-    """An agent's runs with what each one, and each of its steps, cost and took: enough to say why one stands out."""
-    from ..api import agents as api, runs as all_runs
-    if target.is_dagster_plus:
-        raise ToolError("agent is for a project on this computer. Leave it out to see the runs, and give run_id for one of them.")
+def _agent_in(target: Any, agent: str) -> tuple[Any, dict[str, Any], list[str]]:
+    """An agent by any of its names, its settings, and the assets it saves."""
     agents = [c for c in target.components if str(c.component_type).endswith("AgenticPipelineComponent")]
     one = next((c for c in agents if agent.strip().lower() in {str(n).lower() for n in (c.id, c.label, (c.attributes or {}).get("asset_name_prefix")) if n}), None)
     if one is None:
         raise ToolError(f"There is no agent called '{agent}'. Agents: {', '.join(c.id for c in agents) or 'none'}.")
     a = one.attributes or {}
-    makes = [f"{a.get('asset_name_prefix')}_{s}" for s in (a.get("outputs") or {}).get("assets") or [s.get("id") for s in a.get("steps") or []]]
+    return one, a, [f"{a.get('asset_name_prefix')}_{s}" for s in (a.get("outputs") or {}).get("assets") or [s.get("id") for s in a.get("steps") or []]]
+
+
+async def _agent_runs(target: Any, agent: str) -> Any:
+    """An agent's runs with what each one, and each of its steps, cost and took: enough to say why one stands out."""
+    from ..api import agents as api, runs as all_runs
+    if target.is_dagster_plus:
+        raise ToolError("agent is for a project on this computer. Leave it out to see the runs, and give run_id for one of them.")
+    one, a, makes = _agent_in(target, agent)
     past, runs = await asyncio.gather(api.history(target.id, api.Histories(agents={one.id: makes})), all_runs.query_runs(target.id, all_runs.RunsQueryParams(limit=50)))
     if not past["ready"]:
         raise ToolError("Dagster is still starting for this project. Try again in a minute.")
     known = {r.run_id: r for r in runs.runs}
+    rated = ((await api.ratings(target.id))["ratings"].get(makes[0]) or {}) if makes else {}
     rows = [{**{k: v for k, v in {
-        "run_id": r["run_id"], "ended": _when(r["at"]), "finished": r["ok"], "for": getattr(known.get(r["run_id"]), "partition", None),
+        "run_id": r["run_id"], "did_its_job": (rated.get(r["run_id"]) or {}).get("good"), "what_was_wrong": (rated.get(r["run_id"]) or {}).get("note") or None, "ended": _when(r["at"]), "finished": r["ok"], "for": getattr(known.get(r["run_id"]), "partition", None),
         "seconds_whole_run": _took(known.get(r["run_id"])), "seconds_agent": r["seconds"], "cost_usd": r["cost"], "tokens": r["tokens"],
     }.items() if v is not None}, "steps": {s: {k: v for k, v in d.items() if v not in (None, [])} for s, d in r["steps"].items()}} for r in past["agents"][one.id]["runs"][:20]]
     return {"agent": one.id, "limits": a.get("policy") or "none", "runs": rows,
             "note": "A run that didn't finish has no cost here, though what it asked before it stopped was paid for. With run_id, list_runs says why it stopped. "
                     "seconds_whole_run includes starting up and the steps before the agent."}
+
+
+async def agent_receipt(project: str, agent: str, run_id: str | None = None, good: bool | None = None, note: str = "") -> Any:
+    from ..api import agents as api
+    target = _project(project)
+    one, a, makes = _agent_in(target, agent)
+    if not makes:
+        raise ToolError(f"'{one.id}' saves nothing, so it has no receipts.")
+    if not run_id:
+        past = await api.history(target.id, api.Histories(agents={one.id: makes}))
+        if not past["ready"]:
+            raise ToolError("Dagster is still starting for this project. Try again in a minute.")
+        runs = past["agents"][one.id]["runs"]
+        if not runs:
+            raise ToolError(f"'{one.id}' hasn't run yet.")
+        run_id = runs[0]["run_id"]
+    tag = a.get("run_input_tag") or "agentic/input"
+    found = await api._receipt(target, project_service._get_project_dir(target), run_id, makes, tag)
+    if found is None:
+        raise ToolError("Dagster is still starting for this project. Try again in a minute.")
+    if good is not None:
+        if not found["steps"]:
+            raise ToolError("That run isn't one of this agent's.")
+        await api.rate(target.id, api.Rating(run_id=run_id, asset=makes[0], good=good, note=note, version=found.get("version")))
+        project_watcher.announce(target.id)
+        found["rating"] = {"good": good, "note": note}
+    return {"agent": one.id, **{k: v for k, v in found.items() if v not in (None, [], "")}}
+
+
+async def agent_tests(project: str, agent: str, add: list[dict[str, Any]] | None = None, remove: list[str] | None = None, run: bool = False) -> Any:
+    from ..api import agents as api
+    from . import agent_tests as tests
+    target = _project(project)
+    one, a, _ = _agent_in(target, agent)
+    folder = project_service._get_project_dir(target)
+    there = tests.tests_of(folder, one.id)
+    if add or remove:
+        if missing := set(remove or []) - {t["id"] for t in there}:
+            raise ToolError(f"There is no test {', '.join(sorted(missing))}. There are: {', '.join(t['id'] for t in there) or 'none'}.")
+        try:
+            tests.save(folder, one.id, [t for t in there if t["id"] not in (remove or [])] + [{"text": t.get("text"), "expect": t.get("expect")} for t in add or []])
+        except ValueError as e:
+            raise ToolError(str(e)) from e
+        project_watcher.announce(target.id)
+
+    def shown() -> dict[str, Any]:
+        now = tests.state(target.id, folder, one.id, a)
+        rows = []
+        for t in now["tests"]:
+            r = now["results"].get(t["id"]) or {}
+            rows.append({**t, "result": "not run yet" if not r else {True: "passed", False: "failed", None: "couldn't be checked"}[r["ok"]],
+                         **{k: r[k] for k in ("error", "answer", "checks") if r.get(k)}})
+        return {"agent": one.id, "tests": rows, **({"note": "The agent was changed after some of these ran. Run them again to know."} if now["changed"] else {}),
+                **({"problem": now["problem"]} if now["problem"] else {})}
+
+    if not run:
+        return shown()
+
+    async def work():
+        try:
+            await tests.begin(target.id, folder, one.id, a, a, lambda settings, text: api.start_try(target.id, settings, text), api._ask)
+        except ValueError as e:
+            raise ToolError(str(e)) from e
+        return shown()
+
+    return await _wait(_start(f"Testing {one.id}", None, work()))
 
 
 def _took(run: Any) -> float | None:
@@ -1644,6 +1716,17 @@ TOOLS = [
     Tool("list_runs", "Look at runs", "The last 10 runs, or one run with what went wrong in it. For an AI agent, give agent: what every run and every step cost and took, "
          "so you can say why one was slow, expensive or stopped.", list_runs,
          {"project": _PROJECT, "run_id": {"type": "string", "description": "Show this run in detail"}, "agent": {"type": "string", "description": "An agent's name: its past runs"}}, ("project",), read_only=True),
+    Tool("agent_receipt", "Read an agent's receipt", "What one run of an agent was given, did, looked up in the project's knowledge, answered and cost. "
+         "To rate it for the user, give good: whether it did its job, in the user's opinion. Never rate one by yourself.", agent_receipt,
+         {"project": _PROJECT, "agent": {"type": "string", "description": "The agent's name"}, "run_id": {"type": "string", "description": "Leave out for its last run"},
+          "good": {"type": "boolean", "description": "The user's opinion. Leave out to only read"}, "note": {"type": "string", "description": "What was wrong, in the user's words"}}, ("project", "agent")),
+    Tool("agent_tests", "Test an agent", "An agent's tests: examples of what it gets and what a good answer does, with how each went. Add a few after making an agent, "
+         "and run them after changing it. Running asks the AI model and uses the agent's tools for each test, and saves nothing in the project.", agent_tests,
+         {"project": _PROJECT, "agent": {"type": "string", "description": "The agent's name"},
+          "add": {"type": "array", "items": {"type": "object"}, "description": "[{\"text\": what it is given, \"expect\": [\"Says that it can be returned\", ...]}]. Each expect is a short "
+                                                                              "sentence that is true of a good answer. Words in \"quotes\" have to be in it exactly"},
+          "remove": {"type": "array", "items": {"type": "string"}, "description": "Ids of tests to delete"}, "run": {"type": "boolean", "description": "Run them all now"}},
+         ("project", "agent"), destructive=True),
     Tool("stop_run", "Stop a run", "Stop a run that is still going.", stop_run,
          {"project": _PROJECT, "run_id": {"type": "string", "description": "From list_runs"}}, ("project", "run_id"), destructive=True),
     Tool("list_schedules", "List schedules", "The project's schedules and sensors, whether each is on, and when it next goes off. Starts Dagster on "

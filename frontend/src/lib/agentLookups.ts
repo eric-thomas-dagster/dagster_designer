@@ -93,6 +93,10 @@ export function lookupsIn(components: Step[]): Lookup[] {
 const LONGEST = 36;
 const suffix = '_lookup';
 
+/** The project's own search tools: whatever an agent does with them, nothing changes. */
+export const searchTools = (components: Step[]): string[] =>
+  components.flatMap((c) => (['knowledge_search_server', 'knowledge_graph_search_server'].includes(extractComponentId(c.component_type)) && c.attributes?.mcp_server_resource_key ? [c.attributes.mcp_server_resource_key] : []));
+
 /** The tool the project already has for it. The step it belongs to is kept in its description. */
 const madeFor = (lookup: Lookup) => `Lets agents look things up in ${lookup.assetName}.`;
 export const toolFor = (components: Step[], lookup: Lookup): Attributes | undefined =>

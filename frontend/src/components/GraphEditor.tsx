@@ -3729,7 +3729,7 @@ function GraphEditorInner({ onNodeSelect, onPrimitiveClick, onAddDataSource, vie
         <Background variant={BackgroundVariant.Dots} gap={16} size={1} />
         <Controls position="top-left" fitViewOptions={{ padding: 0.2, maxZoom: 1 }} />
         {(uses.hasTools || uses.hasConnections) && (
-          <Panel position="top-left" className="flex items-center gap-3 rounded-md border border-gray-200 bg-white/90 px-2 py-1 text-xs text-gray-600">
+          <Panel position="top-left" className="!ml-14 flex items-center gap-3 rounded-md border border-gray-200 bg-white/90 px-2 py-1 text-xs text-gray-600">
             {uses.hasTools && <span className="flex items-center gap-1.5"><svg width="24" height="4" aria-hidden><line x1="2" y1="2" x2="22" y2="2" stroke="#7c3aed" strokeWidth="2.5" strokeDasharray="1 6" strokeLinecap="round" /></svg><Wrench className="h-3.5 w-3.5 text-violet-700" aria-hidden /> An agent can use it</span>}
             {uses.hasConnections && (
               <label className="flex cursor-pointer items-center gap-1.5" title="The saved logins (resources) each step uses. A step without one reads a file in the project, or the steps before it.">

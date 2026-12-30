@@ -429,12 +429,17 @@ def test_an_agents_runs_say_what_each_cost_and_took(monkeypatch):
 
     async def query(project, params):
         return SimpleNamespace(runs=[runs.Run(run_id="a", status="SUCCESS", start_time=10, end_time=50.04, partition="2026-12-29")])
+
+    async def ratings(project):
+        return {"ratings": {"note_answer": {"a": {"good": False, "note": "Too long.", "at": ""}}}}
     monkeypatch.setattr(agents, "history", history)
+    monkeypatch.setattr(agents, "ratings", ratings)
     monkeypatch.setattr(runs, "query_runs", query)
     said = asyncio.run(mcp_tools.list_runs("Shop", agent="morning note"))
     assert said["limits"] == {"budget": {"max_cost_usd": 0.05}}
     assert said["runs"][0].items() >= {"run_id": "b", "finished": False, "steps": {}}.items() and "cost_usd" not in said["runs"][0]
     assert said["runs"][1].items() >= {"for": "2026-12-29", "seconds_whole_run": 40.0, "seconds_agent": 1.6, "cost_usd": 0.0007}.items()
+    assert said["runs"][1]["did_its_job"] is False and said["runs"][1]["what_was_wrong"] == "Too long." and "did_its_job" not in said["runs"][0]
     assert said["runs"][1]["steps"]["answer"] == {"cost": 0.0007, "seconds": 1.6, "model": "m"}
     with pytest.raises(mcp_tools.ToolError, match="Agents: note"):
         asyncio.run(mcp_tools.list_runs("Shop", agent="other"))
