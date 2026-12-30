@@ -106,7 +106,7 @@ export function AgentStarterSetup({ starter, onBack, onDone, onCanvas = false }:
       }
       await loadProject(currentProject.id);
       if (warning) notify.problem(warning, { title: 'Added, but not ready to run' });
-      else notify.success(settings.source?.kind === 'slack' ? `Added "${id}". While Dagster is running, it answers in Slack within a minute.` : startsItself(settings) ? `Added "${id}". While Dagster is running, it starts by itself.` : first.length ? `Added "${id}". Its schedule makes ${first.slice(0, 3).join(', ')}${first.length > 3 ? ' and more' : ''} new first, which it reads.` : `Added "${id}". Run it to see what it says.`);
+      else notify.success(settings.source?.kind === 'slack' ? `Added "${id}". While Dagster is running, it answers in Slack within a minute.` : startsItself(settings) ? `Added "${id}". While Dagster is running, it starts by itself.` : first.length ? `Added "${id}". Its schedule also refreshes what it reads: ${first.slice(0, 3).join(', ')}${first.length > 3 ? ' and more' : ''}.` : `Added "${id}". Run it to see what it says.`);
       onDone();
     } catch (e: any) {
       const f = friendlyError(e?.message ?? String(e));
