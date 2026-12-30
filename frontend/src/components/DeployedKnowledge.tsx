@@ -66,7 +66,7 @@ export function DeployedKnowledge({ projectId, days }: { projectId: string; days
 function Count({ projectId, location, sensor }: { projectId: string; location: string; sensor?: string }) {
   const client = useQueryClient();
   const act = useMutation<unknown>({
-    mutationFn: () => (sensor ? automationsApi.turn(projectId, { kind: 'sensor', name: sensor, code_location: location }, true) : agentsApi.countKnowledge(projectId, location)),
+    mutationFn: () => (sensor ? automationsApi.turn(projectId, { kind: 'sensor', name: sensor, code_location: location }, true) : agentsApi.setUpReceipts(projectId, location)),
     onSuccess: () => { if (sensor) void client.invalidateQueries({ queryKey: ['deployed-knowledge', projectId] }); else window.dispatchEvent(new CustomEvent('designer:open-drafts')); },
   });
   return (

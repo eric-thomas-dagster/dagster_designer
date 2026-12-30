@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { callsOf, isAgent, isOlder, libraryProblem, lookupsIn, refreshTool, RUNS, searchTools, toolFor, toolSettings, usesTool, withLookup, limitOf, prefixOf, withLimit } from './agentLookups';
+import { callsOf, isAgent, isOlder, libraryProblem, lookupsIn, refreshTool, RUNS, saveTool, searchTools, toolFor, toolSettings, usesTool, withLookup, limitOf, prefixOf, withLimit } from './agentLookups';
 import { normalizeServers } from '../components/AgentSidebar';
 
 const P = 'dagster_community_components.';
@@ -82,11 +82,25 @@ describe('what an agent can look things up in', () => {
     expect(toolSettings([mine], RUNS)).toMatchObject({ resource_key: 'x', mcp_server_resource_key: 'y' });
   });
 
+  it('gives the project the library’s own receipt store along with its first search tool, and only then', async () => {
+    const calls: any[] = [];
+    vi.stubGlobal('fetch', async (url: string, init: any) => { calls.push([url.split('/').slice(-2).join('/'), JSON.parse(init.body)]); return { ok: true, status: 200, json: async () => ({ assets_regenerated: true }) }; });
+    const [lookup] = lookupsIn([kb()]);
+    await saveTool('p', [kb()], lookup);
+    expect(calls.map(([u]) => u)).toEqual(['install/context_receipt_store', 'configure/context_receipt_store', 'install/knowledge_search_server', 'configure/knowledge_search_server'].map((u) => expect.stringContaining(u.split('/')[1])));
+    const at = calls[1][1].config.database_path;
+    expect(calls[1][1]).toMatchObject({ refresh: false, config: { resource_key: 'context_receipts', usage_sensor_enabled: true } });
+    expect(calls[3][1].config.receipts_db_path).toBe(`{{ project_root }}/${at.replace(/^\.\//, '')}`);
+    calls.length = 0;
+    await saveTool('p', [kb(), { ...tool({ resource_key: 'mine', database_path: './r.sqlite3' }), component_type: 'dagster_community_components.ContextReceiptStoreComponent' }], lookup);
+    expect(calls.map(([u]) => u).some((u) => u.includes('receipt_store'))).toBe(false);
+  });
+
   it('follows a knowledge base that was moved, and leaves one that was not alone', async () => {
     const calls: any[] = [];
     vi.stubGlobal('fetch', async (url: string, init: any) => { calls.push([url, JSON.parse(init.body)]); return { ok: true, status: 200, json: async () => ({ assets_regenerated: true }) }; });
     const [before] = lookupsIn([kb()]);
-    const search = tool(toolSettings([], before));
+    const search = tool({ ...toolSettings([], before), receipts_db_path: '/mine.sqlite3' });
     await refreshTool('p', [kb(), search], 'docs_kb');
     await refreshTool('p', [kb()], 'docs_kb');
     expect(calls).toEqual([]);

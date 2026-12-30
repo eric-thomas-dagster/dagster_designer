@@ -193,30 +193,32 @@ async def comparison(project_id: str, draft_id: str) -> dict[str, Any]:
 
 
 @router.get("/{project_id}/deployed/receipts")
-async def deployed_receipts(project_id: str, code_location: str) -> dict[str, Any]:
-    """Whether this code location has a receipt store, and whether ratings reach it."""
+async def deployed_receipts(project_id: str, code_location: str, asset: list[str] = Query(...)) -> dict[str, Any]:
+    """Whether a deployed agent writes receipts, and whether its answers can be rated."""
     from ..services import plus_receipts
     from ..services.dagster_plus_client import DagsterPlusError
     project, _ = _project(project_id)
     try:
-        return await plus_receipts.state(project, code_location)
+        return await plus_receipts.state(project, code_location, asset)
     except DagsterPlusError as e:
         raise HTTPException(status_code=502, detail=str(e))
 
 
 @router.post("/{project_id}/deployed/receipts")
-async def connect_receipts(project_id: str, code_location: str) -> dict[str, Any]:
-    """Drafts the sensor that keeps the receipt store and Designer in step. Its pull request is only opened when the person says so."""
+async def set_up_receipts(project_id: str, code_location: str, agent: str | None = None) -> dict[str, Any]:
+    """Drafts what ratings need: parts of the component library, in one pull request that is only opened when the person says so.
+    Without `agent`, only the store's own sensor."""
     from ..services import plus_receipts
     from ..services.dagster_plus_client import DagsterPlusError
     project, _ = _project(project_id)
     try:
-        edit = await plus_receipts.plan(project, code_location)
+        edit = await plus_receipts.setup(project, code_location, agent)
     except (plus_change.ChangeError, DagsterPlusError) as e:
         raise HTTPException(status_code=409, detail=str(e))
+    shown = "\n".join(f"# {f['path']}\n{agent_change.difference(f['before'], f['after'])}" for f in edit["files"])
     return drafts_service.create_draft(
-        project_id=project_id, location_name=code_location, deployment_name=project.dagster_plus_deployment, component_type="Sensor", component_id=plus_receipts.SENSOR,
-        attributes=agent_change.difference("", edit["after"]), title="Connect ratings to the receipt store", edit=edit).model_dump()
+        project_id=project_id, location_name=code_location, deployment_name=project.dagster_plus_deployment, component_type="Receipts", component_id="receipts",
+        attributes=shown, title="Set up receipts and ratings" if agent else "Count how knowledge is used", edit=edit).model_dump()
 
 
 @router.get("/{project_id}/deployed/knowledge")
@@ -231,21 +233,6 @@ async def deployed_knowledge(project_id: str, days: int = 30) -> dict[str, Any]:
         return await plus_knowledge.use(project, max(1, days))
     except DagsterPlusError as e:
         raise HTTPException(status_code=502, detail=str(e))
-
-
-@router.post("/{project_id}/deployed/knowledge")
-async def count_knowledge(project_id: str, code_location: str) -> dict[str, Any]:
-    """Drafts turning on the receipt store's own sensor. Its pull request is only opened when the person says so."""
-    from ..services import plus_knowledge
-    from ..services.dagster_plus_client import DagsterPlusError
-    project, _ = _project(project_id)
-    try:
-        edit = await plus_knowledge.plan(project, code_location)
-    except (plus_change.ChangeError, DagsterPlusError) as e:
-        raise HTTPException(status_code=409, detail=str(e))
-    return drafts_service.create_draft(
-        project_id=project_id, location_name=code_location, deployment_name=project.dagster_plus_deployment, component_type="Sensor", component_id="usage_sensor",
-        attributes=agent_change.difference(edit["before"], edit["after"]), title="Count how knowledge is used", edit=edit).model_dump()
 
 
 @router.get("/{project_id}/deployed/last-run")
@@ -372,13 +359,14 @@ async def _run_of(project: Any, folder: Any, run_id: str) -> dict[str, Any] | No
 async def _ratings(project: Any, where: Any, agents: list[list[str]]) -> dict[str, Any]:
     """What people thought of the answers: from Dagster+ for a deployment, else from the project's own receipt store."""
     from ..services import plus_ratings, receipt_store
-    here = await asyncio.to_thread(receipt_store.ratings, where)
-    return await plus_ratings.ratings(project, agents, here) if project.is_dagster_plus and agents else here
+    if project.is_dagster_plus:
+        return await plus_ratings.ratings(project, agents) if agents else {}
+    return await asyncio.to_thread(receipt_store.ratings, where)
 
 
 async def _receipt(project: Any, folder: Any, run_id: str, assets: list[str], input_tag: str = "agentic/input") -> dict[str, Any] | None:
     """None: Dagster is still starting for this project."""
-    from ..services import agent_receipts, plus_receipts, receipt_store
+    from ..services import agent_receipts, receipt_store
     run = await _run_of(project, folder, run_id)
     if run is None:
         return None
@@ -391,7 +379,7 @@ async def _receipt(project: Any, folder: Any, run_id: str, assets: list[str], in
             step.update(text=whole[:20_000], cut=len(whole) > 20_000)
     where = receipt_store.place(project, folder)
     if project.is_dagster_plus:
-        looked = (await plus_receipts.told(project, assets, run_id))["lookups"]
+        looked = agent_receipts.lookups(run, assets)
     else:
         looked = await asyncio.to_thread(receipt_store.lookups, where, [run_id])
     rated = (await _ratings(project, where, [assets])).get(assets[0], {}).get(run_id) if assets else None
@@ -410,8 +398,6 @@ class Rating(BaseModel):
     run_id: str
     # The agent, by the first thing it saves.
     asset: str
-    # All it saves, for an agent on Dagster+: what it looked up is told on one of these.
-    assets: list[str] = []
     # None takes the rating back.
     good: bool | None = None
     note: str = ""
@@ -438,16 +424,17 @@ async def rate(project_id: str, r: Rating) -> dict[str, Any]:
         raise HTTPException(status_code=422, detail="Say which run it is about.")
     project, folder = _project(project_id)
     if project.is_dagster_plus:
-        from ..services import plus_ratings, plus_receipts
+        from ..services import plus_ratings
         from ..services.dagster_plus_client import DagsterPlusError
+        from ..services.mcp_protocol import ToolError
+        from ..services.plus_live import _NotStarted
         try:
-            try:
-                own = plus_ratings.receipt_of(await _run_of(project, folder, r.run_id))
-                kept = (await plus_receipts.told(project, r.assets or [r.asset], r.run_id))["receipts"]
-            except Exception:  # noqa: BLE001 -- the rating counts without its receipts
-                own, kept = None, []
-            await plus_ratings.rate(project, r.run_id, r.asset, r.good, r.note, r.version, ",".join(dict.fromkeys([*([own] if own else []), *kept])) or None)
-        except DagsterPlusError as e:
+            await plus_ratings.rate(project, await _run_of(project, folder, r.run_id), r.run_id, r.asset, r.good)
+        except plus_ratings.NotSetUp as e:
+            raise HTTPException(status_code=409, detail=str(e))
+        except _NotStarted:
+            raise HTTPException(status_code=502, detail="Dagster+ didn't answer in time. Try again in a minute.")
+        except (DagsterPlusError, ToolError) as e:
             raise HTTPException(status_code=502, detail=str(e))
         return {"ok": True}
     try:

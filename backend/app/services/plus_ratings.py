@@ -1,61 +1,148 @@
-"""What people thought of a deployed agent's answers. It is kept on Dagster+, as an event on the agent's own asset: everyone who opens the
-deployment sees it, and Dagster+ knows who said it. No run is started for it."""
+"""What people thought of a deployed agent's answers, with nothing in the deployment that only Designer knows. All of it is the component library's:
+
+- An agent with `receipts` on writes a receipt for each run in the deployment's receipt store, and its id on what it saves (`receipt_id`).
+- A rating is a run of an `mcp_tool_call` asset that calls the knowledge server's own `record_feedback`, for the partition of that receipt and signal.
+- The store's own sensor says the last ratings on the agent's asset (`context_receipts/recent_ratings`), also those from Slack or a website."""
 import asyncio
+import json
+import re
+import time
 from datetime import datetime, timezone
 from typing import Any
 
 from . import plus_change
-from .dagster_plus_client import report_observation
+from .plus_knowledge import _rows, _when
 
-RUN, GOOD, NOTE, VERSION = "designer/run", "designer/good", "designer/note", "designer/agent_version"
-# The run's receipt in the deployment's own receipt store, for an agent that has `receipts` on.
-RECEIPT = "designer/receipt_id"
-# Where it was said, when not here: the sensor of plus_receipts tells what the receipt store has from Slack and the like.
-FROM = "designer/from"
-EACH = 200
-_QUERY = """
-query DesignerRatings($keys: [AssetKeyInput!], $limit: Int) {
-  assetNodes(assetKeys: $keys) { assetKey { path } assetObservations(limit: $limit) { timestamp metadataEntries { label ... on TextMetadataEntry { text } } } }
+TOOL_TAG, TOOL = "dagster-community/mcp-tool", "record_feedback"
+SIGNALS = {True: "thumbs_up", False: "thumbs_down"}
+# Who a rating from here is by, for the store: a second one for the same receipt replaces the first.
+WHO = "dagster"
+_MOST_AT_ONCE = 4
+_TOOLS = """query FeedbackTools { assetNodes { assetKey { path } tags { key value } repository { name location { name } }
+  partitionDefinition { dimensionTypes { name dynamicPartitionsDefinitionName } } } }"""
+_ADD = """mutation AddReceiptPartition($where: RepositorySelector!, $name: String!, $key: String!) {
+  addDynamicPartition(repositorySelector: $where, partitionsDefName: $name, partitionKey: $key) { __typename ... on UnauthorizedError { message } ... on PythonError { message } } }"""
+_SAID = """
+query RecentRatings($keys: [AssetKeyInput!], $limit: Int) {
+  assetNodes(assetKeys: $keys) { assetKey { path } assetObservations(limit: $limit) { metadataEntries { label ... on JsonMetadataEntry { jsonString } } } }
 }
 """
+_MADE = """
+query RunsOfReceipts($keys: [AssetKeyInput!], $limit: Int) {
+  assetNodes(assetKeys: $keys) { assetMaterializations(limit: $limit) { runId metadataEntries { label ... on TextMetadataEntry { text } } } }
+}
+"""
+_RUN = re.compile(r"[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}$")
+# Given here and still on the way: the run that keeps it takes a while, and the sensor looks once a minute. {project: {run: rating}}
+_going: dict[str, dict[str, dict[str, Any]]] = {}
+_LONGEST = 900
 
 
-def receipt_of(run: dict[str, Any] | None) -> str | None:
-    said = [e.get("text") for m in (run or {}).get("assetMaterializations") or [] for e in m.get("metadataEntries") or [] if e.get("label") == "receipt_id"]
-    return next((s for s in said if s and s != "unrecorded"), None)
+class NotSetUp(Exception):
+    """In words for the person."""
 
 
-async def rate(project: Any, run_id: str, asset: str, good: bool | None, note: str = "", version: str | None = None, receipt: str | None = None) -> None:
-    """None takes it back: what was said before stays in the history, and the last word counts."""
-    from .dagster_plus_token import project_token
-    said = {True: "yes", False: "no", None: "taken back"}[good]
-    text = {True: "Did its job", False: "Didn't do its job", None: "Rating taken back"}[good] + f" in run {run_id[:8]}" + (f": {note.strip()[:300]}" if note.strip() and good is not None else "")
-    about = {RUN: run_id, GOOD: said, **({NOTE: note.strip()[:2000]} if note.strip() and good is not None else {}), **({VERSION: version} if version else {}), **({RECEIPT: receipt} if receipt else {})}
-    await report_observation(project.dagster_plus_org or "", project.dagster_plus_deployment or "", project_token(project), asset.split("/"), text, about, region=project.dagster_plus_region)
+def receipts_of(run: dict[str, Any] | None) -> list[str]:
+    """Of the run itself, and of what it looked up as far as Dagster keeps that."""
+    own, looked = [], []
+    for made in (run or {}).get("assetMaterializations") or []:
+        for e in made.get("metadataEntries") or []:
+            if e.get("label") == "receipt_id" and e.get("text") not in (None, "", "unrecorded"):
+                own.append(e["text"])
+            elif str(e.get("label")).endswith(("tool_call_trace", "tool_calls")):
+                try:
+                    calls = json.loads(e.get("jsonString") or "[]")
+                except ValueError:
+                    continue
+                looked += [r for c in _rows(calls) for r in re.findall(r'"receipt_id":\s*"([^"|]+)"', str(c.get("tool_result_preview") or ""))]
+    return list(dict.fromkeys([*own, *looked]))
 
 
-def read(nodes: list[dict[str, Any]]) -> dict[str, dict[str, dict[str, Any]]]:
-    """{agent: {run: {good, note, at}}}. `good` is None where it was taken back."""
-    out: dict[str, dict[str, dict[str, Any]]] = {}
+async def tool(project: Any, location: str = "", asset: str = "") -> dict[str, Any] | None:
+    """The asset that can keep a rating: {asset, location, repository, receipt, signal, partitions}. One in the same code location as the agent goes first: `location`, or where `asset` is."""
+    found, nodes = [], (await plus_change._ask(project, _TOOLS)).get("assetNodes") or []
+    location = location or next((n["repository"]["location"]["name"] for n in nodes if n.get("repository") and "/".join(n["assetKey"]["path"]) == asset), "")
     for n in nodes:
-        for o in sorted(n.get("assetObservations") or [], key=lambda o: float(o["timestamp"])):
-            says = {e["label"]: e.get("text") for e in o.get("metadataEntries") or []}
-            if says.get(RUN) and says.get(GOOD):
-                out.setdefault("/".join(n["assetKey"]["path"]), {})[says[RUN]] = {"good": {"yes": True, "no": False}.get(says[GOOD]), "note": says.get(NOTE) or "", "at": datetime.fromtimestamp(float(o["timestamp"]) / 1000, timezone.utc).isoformat(), **({"from": says[FROM]} if says.get(FROM) else {})}
+        parts = (n.get("partitionDefinition") or {}).get("dimensionTypes") or []
+        by_name = [p for p in parts if p.get("dynamicPartitionsDefinitionName")]
+        fixed = [p for p in parts if not p.get("dynamicPartitionsDefinitionName")]
+        if any(t["key"] == TOOL_TAG and t["value"] == TOOL for t in n.get("tags") or []) and len(by_name) == len(fixed) == 1 and n.get("repository"):
+            found.append({"asset": n["assetKey"]["path"], "location": n["repository"]["location"]["name"], "repository": n["repository"]["name"],
+                          "receipt": by_name[0]["name"], "signal": fixed[0]["name"], "partitions": by_name[0]["dynamicPartitionsDefinitionName"]})
+    return min(found, key=lambda f: f["location"] != location, default=None)
+
+
+async def rate(project: Any, run: dict[str, Any] | None, run_id: str, asset: str, good: bool | None) -> None:
+    from . import plus_live
+    if good is None:
+        raise NotSetUp("A rating on Dagster+ can be changed to the other one, but not taken back.")
+    receipts = receipts_of(run)[:_MOST_AT_ONCE]
+    if not receipts:
+        raise NotSetUp("This run has no receipt, so there is nothing to put a rating on. Runs from after ratings are set up have one.")
+    to = await tool(project, asset=asset)
+    if to is None:
+        raise NotSetUp("Nothing in this deployment can keep a rating yet. Set up ratings on the agent's page first.")
+    where = {"repositoryName": to["repository"], "repositoryLocationName": to["location"]}
+    for receipt in receipts:
+        said = (await plus_change._ask(project, _ADD, None, {"where": where, "name": to["partitions"], "key": receipt})).get("addDynamicPartition") or {}
+        if said.get("message"):
+            raise NotSetUp(f"Dagster+ didn't take it: {said['message']}")
+        axes = {to["receipt"]: receipt, to["signal"]: SIGNALS[good]}
+        # Dagster names the partition by its parts, in the order of their names.
+        tags = {"dagster/partition": "|".join(axes[a] for a in sorted(axes)), **{f"dagster/partition/{a}": v for a, v in axes.items()}}
+        await plus_live._launch(project, project.dagster_plus_deployment, {
+            "selector": {**where, "pipelineName": "__ASSET_JOB", "assetSelection": [{"path": to["asset"]}]}, "mode": "default",
+            "executionMetadata": {"tags": [{"key": k, "value": v} for k, v in tags.items()]}})
+    _going.setdefault(str(project.id), {})[run_id] = {"asset": asset, "good": good, "note": "", "at": datetime.now(timezone.utc).isoformat()}
+
+
+def read(node: dict[str, Any]) -> dict[str, dict[str, Any]]:
+    """{receipt: {good, at, item, elsewhere}}: the last word of people about each. What the agent thought of itself isn't in there."""
+    out: dict[str, dict[str, Any]] = {}
+    for seen in node.get("assetObservations") or []:
+        for e in seen.get("metadataEntries") or []:
+            if e.get("label") != "context_receipts/recent_ratings":
+                continue
+            try:
+                told = json.loads(e.get("jsonString") or "{}")
+            except ValueError:
+                continue
+            for r in _rows(told.get("ratings") if isinstance(told, dict) else None):
+                who, value, at = str(r.get("outcome_ref") or ""), r.get("value"), str(r.get("occurred_at") or "")
+                if who.startswith("auto:") or not isinstance(value, (int, float)) or not value or not r.get("receipt_id"):
+                    continue
+                if (had := out.get(r["receipt_id"])) is None or _when(at) > _when(had["at"]):
+                    out[r["receipt_id"]] = {"good": value > 0, "at": at, "item": str((r.get("item_ids") or [""])[0]), "elsewhere": who != WHO}
     return out
 
 
-async def ratings(project: Any, agents: list[list[str]], here: dict[str, dict[str, dict[str, Any]]]) -> dict[str, dict[str, dict[str, Any]]]:
-    """By the first asset of each agent. `agents`: what each saves; a rating can be on any of it. `here`: what was rated on this computer before
-    ratings went to Dagster+. What Dagster+ has about a run counts more."""
+async def ratings(project: Any, agents: list[list[str]]) -> dict[str, dict[str, dict[str, Any]]]:
+    """{agent: {run: {good, note, at, elsewhere?}}}, an agent by the first asset it saves. `agents`: what each saves."""
     assets = [a for saves in agents for a in saves]
-    parts = await asyncio.gather(*(plus_change._ask(project, _QUERY, None, {"keys": [{"path": a.split("/")} for a in assets[i:i + 20]], "limit": EACH}) for i in range(0, len(assets), 20)))
-    there = read([n for p in parts for n in p.get("assetNodes") or []])
+    parts = await asyncio.gather(*(plus_change._ask(project, _SAID, None, {"keys": _keys(assets[i:i + 20]), "limit": 50}) for i in range(0, len(assets), 20)))
+    said = {"/".join(n["assetKey"]["path"]): read(n) for p in parts for n in p.get("assetNodes") or []}
     out = {}
     for saves in agents:
-        of = dict(here.get(saves[0], {}))
-        for run, said in sorted((x for a in saves for x in there.get(a, {}).items()), key=lambda x: x[1]["at"]):
-            of[run] = said
-        if kept := {r: s for r, s in of.items() if s["good"] is not None}:
-            out[saves[0]] = kept
+        of = {k: v for a in saves for k, v in said.get(a, {}).items()}
+        # A receipt names its run, or the partition for an agent that has those: then the run is looked up.
+        runs = {k: m.group() for k, v in of.items() if (m := _RUN.search(v["item"]))}
+        if len(runs) < len(of):
+            for n in (await plus_change._ask(project, _MADE, None, {"keys": _keys(saves), "limit": 100})).get("assetNodes") or []:
+                for m in n.get("assetMaterializations") or []:
+                    runs.update({e["text"]: m["runId"] for e in m.get("metadataEntries") or [] if e.get("label") == "receipt_id" and e.get("text") in of})
+        rated = {runs[k]: {"good": v["good"], "note": "", "at": v["at"], **({"elsewhere": True} if v["elsewhere"] else {})} for k, v in of.items() if k in runs}
+        if rated:
+            out[saves[0]] = rated
+    # What was given here a moment ago, until the deployment says it itself.
+    mine = _going.get(str(project.id), {})
+    for run, r in list(mine.items()):
+        there = out.get(r["asset"], {}).get(run)
+        if time.time() - _when(r["at"]) > _LONGEST or (there and _when(there["at"]) >= _when(r["at"])):
+            del mine[run]
+        elif any(saves[0] == r["asset"] for saves in agents):
+            out.setdefault(r["asset"], {})[run] = {k: v for k, v in r.items() if k != "asset"}
     return out
+
+
+def _keys(assets: list[str]) -> list[dict[str, Any]]:
+    return [{"path": a.split("/")} for a in assets]

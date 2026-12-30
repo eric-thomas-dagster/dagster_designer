@@ -4,7 +4,7 @@ import { Loader2, Play, ReceiptText } from 'lucide-react';
 import { INPUT_TAG, isAsked } from '@/lib/agentTriggers';
 import { friendlyError } from '@/lib/friendlyError';
 import { openRun } from '@/lib/runLink';
-import { agentsApi, type DeployedAgent } from '@/services/api';
+import { agentsApi, automationsApi, type DeployedAgent } from '@/services/api';
 import type { ComponentInstance } from '@/types';
 import { INPUT_CLASS } from './AgentFields';
 import { AgentRules } from './AgentRules';
@@ -56,20 +56,29 @@ export function RunDeployed({ projectId, agent }: { projectId: string; agent: De
   );
 }
 
-/** Whether ratings reach the deployment's own receipt store, for a deployment that has one. */
-export function ReceiptsLink({ projectId, location }: { projectId: string; location: string }) {
-  const { data } = useQuery({ queryKey: ['deployed-receipts', projectId, location], queryFn: () => agentsApi.deployedReceipts(projectId, location), staleTime: 5 * 60_000, retry: false });
-  const connect = useMutation({ mutationFn: () => agentsApi.connectReceipts(projectId, location), onSuccess: () => { window.dispatchEvent(new CustomEvent('designer:open-drafts')); } });
-  if (!data?.store && !data?.connected) return null;
+/** Whether a live agent's answers can be rated, and what is missing for it: all of it parts of the component library. */
+export function ReceiptsLink({ projectId, agent }: { projectId: string; agent: DeployedAgent }) {
+  const client = useQueryClient();
+  const at = agent.code_location;
+  const { data } = useQuery({ queryKey: ['deployed-receipts', projectId, at, agent.name], queryFn: () => agentsApi.deployedReceipts(projectId, at, agent.assets), staleTime: 60_000, retry: false });
+  const off = data?.sensor && !data.sensor.on ? data.sensor.name : null;
+  const missing = !!data && (!data.sensor || !data.receipts || !data.rates);
+  const act = useMutation<unknown>({
+    mutationFn: () => (missing ? agentsApi.setUpReceipts(projectId, at, agent.name) : automationsApi.turn(projectId, { kind: 'sensor', name: off!, code_location: at }, true)),
+    onSuccess: () => { if (missing) window.dispatchEvent(new CustomEvent('designer:open-drafts')); else void client.invalidateQueries({ queryKey: ['deployed-receipts', projectId] }); },
+  });
+  if (!data) return null;
   return (
-    <section aria-label="Receipt store" className="flex gap-3 rounded-lg border border-gray-200 bg-white p-4 text-sm">
+    <section aria-label="Receipts and ratings" className="flex gap-3 rounded-lg border border-gray-200 bg-white p-4 text-sm">
       <ReceiptText className="mt-0.5 h-4 w-4 flex-shrink-0 text-gray-500" aria-hidden />
-      {data.connected ? <p className="text-gray-700">Your ratings go to this deployment’s receipt store within about a minute, and ratings given elsewhere, like in Slack, show up here.</p> : (
+      {!missing && !off ? <p className="text-gray-700">Its answers can be rated. Ratings go in this deployment’s receipt store, and those given elsewhere, like in Slack, show up here too. Each rating given here is one short run.</p> : (
         <div className="min-w-0 flex-1">
-          <h3 className="font-semibold text-gray-900">Connect your receipt store</h3>
-          <p className="mt-0.5 text-gray-600">This deployment keeps receipts of what its agents look up. Connect it, and ratings you give here count there, ratings given elsewhere, like in Slack, show up here, and each receipt says what the agent looked up. It adds one sensor, which starts no runs.</p>
-          <button type="button" disabled={connect.isPending} onClick={() => connect.mutate()} className={`mt-2 ${BUTTON}`}>{connect.isPending && <Loader2 className="h-3.5 w-3.5 animate-spin" />} Draft this change</button>
-          {connect.error && <p role="alert" className="mt-1 text-xs text-red-700">{said(connect.error)}</p>}
+          <h3 className="font-semibold text-gray-900">{missing ? 'Set up ratings' : 'Ratings are kept, but not shown yet'}</h3>
+          <p className="mt-0.5 text-gray-600">{missing
+            ? `${[!data.receipts && 'This agent doesn’t write receipts yet', !data.rates && 'nothing here can keep a rating yet', !data.sensor && 'nothing says how it was rated yet'].filter(Boolean).join(', and ').replace(/^n/, 'N')}. This adds what is missing to its project, with standard parts of the component library. You see the change before anything is sent.`
+            : 'The receipt store’s own sensor is off. Turn it on to see ratings here within about a minute. It starts no runs.'}</p>
+          <button type="button" disabled={act.isPending} onClick={() => act.mutate()} className={`mt-2 ${BUTTON}`}>{act.isPending && <Loader2 className="h-3.5 w-3.5 animate-spin" />} {missing ? 'Draft this change' : 'Turn it on'}</button>
+          {act.error && <p role="alert" className="mt-1 text-xs text-red-700">{said(act.error)}</p>}
         </div>
       )}
     </section>

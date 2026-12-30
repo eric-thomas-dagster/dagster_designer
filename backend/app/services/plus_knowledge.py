@@ -120,26 +120,3 @@ async def use(project: Any, days: int = 30) -> dict[str, Any]:
     return {"knowledge": sorted((of(n, days, time.time()) for n in nodes), key=lambda k: k["asset"]), "sensors": sensors}
 
 
-async def plan(project: Any, location: str) -> dict[str, str]:
-    """The change to its repository that adds the sensor: {path, before, after, why}. Nothing is sent."""
-    from .plus_receipts import stores
-    home, found = await stores(project, location)
-    path, text, attributes = found[0]
-    if attributes.get("usage_sensor_enabled"):
-        raise plus_change.ChangeError(f"{home.owner_repo} has this already, in {path}. It works once Dagster+ has deployed it.")
-    return {"path": path, "before": text, "after": counted(text),
-            "why": "Turns on the receipt store's own sensor. It says on each knowledge base's asset how often it is looked up and how its answers are rated. It starts no runs."}
-
-
-def counted(text: str) -> str:
-    """The file with its receipt store's usage sensor on, and everything else in it as it was."""
-    from .agent_change import _parts, _same_end
-    from .plus_receipts import lasting
-    from .yaml_patch import patched
-    out, done = [], False
-    for piece, doc in _parts(text):
-        if not done and lasting(doc):
-            piece, done = _same_end(piece, patched(piece, {**doc, "attributes": {**doc["attributes"], "usage_sensor_enabled": True}})), True
-        out.append(piece)
-    new = "".join(out)
-    return new.replace("\n", "\r\n") if "\r\n" in text else new

@@ -121,22 +121,6 @@ async def query(
     return body.get("data") or {}
 
 
-async def report_observation(org: str, deployment: str, token: str, asset: list[str], description: str, metadata: dict[str, str], region: str | None = None) -> None:
-    """Puts an event on an asset, without a run."""
-    if not org or not deployment or not token:
-        raise DagsterPlusError("You aren't signed in to Dagster+ here. Sign in under Settings, then try again.")
-    url = _graphql_url(org, deployment, region).removesuffix("/graphql") + "/report_asset_observation/"
-    async with httpx.AsyncClient(timeout=30, follow_redirects=False) as client:
-        try:
-            r = await client.post(url, headers={"Dagster-Cloud-Api-Token": token}, json={"asset_key": asset, "description": description, "metadata": metadata})
-        except httpx.HTTPError as e:
-            raise DagsterPlusError(f"Couldn't reach Dagster+: {type(e).__name__}. Check your network.") from e
-    if r.status_code in (401, 403):
-        raise DagsterPlusError("Your Dagster+ sign-in may look at this deployment but not record anything in it. Ask an admin for a role that can edit.")
-    if r.status_code != 200:
-        raise DagsterPlusError(f"Dagster+ didn't take it (it answered {r.status_code}).")
-
-
 async def probe_default_deployment(org: str, token: str, timeout: float = 10.0, region: str | None = None) -> str | None:
     """Hit the org-level /graphql and read the deployment name out of
     the 3xx redirect target. This is the only authoritative signal for

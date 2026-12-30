@@ -279,16 +279,17 @@ async def promote_draft(project_id: str, draft: Draft, dagster_plus_org: str, to
 
 
 async def _promote_edit(project_id: str, draft: Draft, home, base_branch: str) -> dict:
-    """A change to a file, or a new one where `before` is empty. Never over what somebody else wrote in it since."""
-    path, before, after = draft.edit["path"], draft.edit["before"], draft.edit["after"]
+    """A change to some files, new ones where `before` is empty. Never over what somebody else wrote in them since."""
+    files = draft.edit.get("files") or [draft.edit]
     async with plus_change.GitHub(home.owner_repo) as gh:
-        now = await gh.read(path, base_branch)
-        if (now is None and before) or (now or "").replace("\r\n", "\n") != before.replace("\r\n", "\n"):
-            raise RuntimeError(f"{path} was changed on GitHub since you made this draft. Delete the draft and make it again.")
-        sent = await plus_change.send(home, {path: after}, draft.title or f"Change {draft.component_id}",
+        for f in files:
+            now = await gh.read(f["path"], base_branch)
+            if (now is None and f["before"]) or (now or "").replace("\r\n", "\n") != f["before"].replace("\r\n", "\n"):
+                raise RuntimeError(f"{f['path']} was changed on GitHub since you made this draft. Delete the draft and make it again.")
+        sent = await plus_change.send(home, {f["path"]: f["after"] for f in files}, draft.title or f"Change {draft.component_id}",
                                       (f"{draft.edit['why']}\n\n" if draft.edit.get("why") else "") + f"```diff\n{draft.attributes}\n```\n\nSuggested with Dagster Designer. Dagster+ builds it as a branch deployment to try; merging makes it live.", gh=gh, base=base_branch)
     update_draft(project_id, draft.id, status="promoted", promoted_pr_url=sent["pull_request"])
-    return {"pr_url": sent["pull_request"], "branch": sent["branch"], "files_written": [path], "owner_repo": home.owner_repo, "base_branch": base_branch,
+    return {"pr_url": sent["pull_request"], "branch": sent["branch"], "files_written": [f["path"] for f in files], "owner_repo": home.owner_repo, "base_branch": base_branch,
             "cleared_state": None, "rewrote_type": None, "resource_check": None}
 
 

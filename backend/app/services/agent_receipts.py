@@ -1,6 +1,8 @@
 """The receipt of one run of an agent: what went in, what it did and with what, what it answered, and what it cost."""
 import hashlib
 import json
+import re
+from datetime import datetime, timezone
 from typing import Any
 
 from .agent_advice import _asked, _says, _tool, _whole
@@ -51,6 +53,28 @@ def searched(run: dict[str, Any]) -> set[str]:
                 for args in (c.get("tool_args") for c in calls if isinstance(c, dict)) if isinstance(calls, list) else []:
                     if isinstance(args, dict) and isinstance(args.get("query"), str):
                         out.add(hashlib.sha256(args["query"].encode()).hexdigest())
+    return out
+
+
+def lookups(run: dict[str, Any], assets: list[str]) -> list[dict[str, Any]]:
+    """What it looked up, from what its steps say of their tools: [{knowledge, at, passages}]. Dagster keeps the start of what a tool gave
+    back, so these are the closest passages and maybe not all."""
+    out = []
+    for made in run.get("assetMaterializations") or []:
+        if "/".join((made.get("assetKey") or {}).get("path") or []) not in assets:
+            continue
+        for label, value in _says(made).items():
+            if not label.endswith(("tool_call_trace", "tool_calls")):
+                continue
+            try:
+                calls = json.loads(value or "[]")
+            except (TypeError, ValueError):
+                continue
+            for c in calls if isinstance(calls, list) else []:
+                found = re.findall(r'"chunk_id":\s*"([^"]+)"', str(c.get("tool_result_preview") or "")) if isinstance(c, dict) else []
+                if found:
+                    server = str(c.get("tool_name") or "").split("__search")[0].removeprefix("mcp__")
+                    out.append({"knowledge": server.removesuffix("_lookup"), "at": datetime.fromtimestamp(float(made.get("timestamp") or 0) / 1000, timezone.utc).isoformat(), "passages": list(dict.fromkeys(found))})
     return out
 
 

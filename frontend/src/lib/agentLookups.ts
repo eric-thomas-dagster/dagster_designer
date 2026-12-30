@@ -102,10 +102,13 @@ const madeFor = (lookup: Lookup) => `Lets agents look things up in ${lookup.asse
 export const toolFor = (components: Step[], lookup: Lookup): Attributes | undefined =>
   components.find((c) => extractComponentId(c.component_type) === lookup.tool && c.attributes?.mcp_server_resource_key && (lookup.kind === 'runs' || c.attributes.description === madeFor(lookup)))?.attributes;
 
-/** Where a search tool writes down which passages it gave, for the receipts: the project's own store, or the one Designer keeps while it runs here. */
+/** The project's own receipt store, a part of the component library: its sensor says on each asset how it is used and rated, in Dagster too. */
+const STORE = { resource_key: 'context_receipts', database_path: './.designer_dagster_home/context-receipts.sqlite3', usage_sensor_enabled: true };
+const NO_STORE = '{{ env.DESIGNER_RECEIPTS }}';
+/** Where a search tool writes down which passages it gave, for the receipts. The way it is named in `env` is of projects from before they had a store. */
 const receiptsAt = (components: Step[]) => {
   const store = components.find((c) => extractComponentId(c.component_type) === 'context_receipt_store')?.attributes;
-  return store?.database_path && (store.backend ?? 'sqlite') === 'sqlite' ? inProject(store.database_path) : '{{ env.DESIGNER_RECEIPTS }}';
+  return store?.database_path && (store.backend ?? 'sqlite') === 'sqlite' ? inProject(store.database_path) : NO_STORE;
 };
 
 export function toolSettings(components: Step[], lookup: Lookup): Attributes & { mcp_server_resource_key: string } {
@@ -192,7 +195,13 @@ export async function libraryProblem(projectId: string, needs = NEEDS_LIBRARY): 
 
 /** Sets up the search tool, or brings it up to date, and returns the name agents use for it. */
 export async function saveTool(projectId: string, components: Step[], lookup: Lookup): Promise<string> {
+  const hasStore = components.some((c) => extractComponentId(c.component_type) === 'context_receipt_store');
+  const taken = components.some((c) => c.attributes?.resource_key === STORE.resource_key);
   const settings = toolSettings(components, lookup);
+  if (lookup.kind === 'knowledge' && !hasStore && !taken && settings.receipts_db_path === NO_STORE) {
+    await addStep(projectId, 'context_receipt_store', { name: STORE.resource_key, ...STORE }, false, { refresh: false });
+    settings.receipts_db_path = inProject(STORE.database_path);
+  }
   const saved = await addStep(projectId, lookup.tool, settings, !!toolFor(components, lookup));
   if (!saved.assets_regenerated) throw new Error(saved.regenerate_error || "Dagster couldn't load it.");
   if (saved.dependency_warning) throw new Error(saved.dependency_warning);
