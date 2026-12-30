@@ -3083,7 +3083,15 @@ export interface KnowledgeAnswer {
   passages?: KnowledgePassage[];
   total?: number;
 }
+/** How much a knowledge base was used, by the receipts of its lookups. */
+export interface KnowledgeUse {
+  asset_key: string; receipts: number; rated_receipts: number; good_receipts: number; last_retrieved_at: string | null;
+  /** Passages that keep being part of answers that were no good. */
+  failing_chunks: Array<{ chunk_id: string; retrievals: number; rated: number; mean_outcome: number | null }>; failing_chunk_count: number;
+}
 export const knowledgeApi = {
+  use: async (projectId: string, days: number): Promise<{ status: 'ok' | 'empty' | 'unsupported_backend'; detail: string; knowledge_bases: KnowledgeUse[] }> =>
+    (await api.get(`/projects/${projectId}/knowledge-base/health`, { params: { days } })).data,
   /** Reads a knowledge base's own store: what's in it, or the passages closest to a question. */
   read: async (projectId: string, assetKey: string, op: 'passages' | 'search' | 'warm', query = ''): Promise<KnowledgeAnswer> =>
     (await api.post<KnowledgeAnswer>(`/projects/${projectId}/knowledge-base/read`, { asset_key: assetKey, op, query }, { timeout: 200_000 })).data,

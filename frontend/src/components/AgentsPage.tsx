@@ -7,7 +7,6 @@ import { useAgentTemplates } from '@/hooks/useAgentTemplates';
 import { EMPTY_AGENT, isOneAgent, ONE_AGENT, type AgentStarter } from '@/lib/agentStarters';
 import { fromSlack, openSlack } from '@/lib/agentSlack';
 import { fromTeams } from '@/lib/agentTriggers';
-import { extractComponentId } from '@/lib/componentId';
 import { friendlyError } from '@/lib/friendlyError';
 import { extractMaterializeErrorMessage } from '@/lib/materializeError';
 import api, { agentsApi, partitionsApi, projectsApi } from '@/services/api';
@@ -15,7 +14,7 @@ import type { ComponentInstance } from '@/types';
 import { BRING_EVENT, takeWantedAgent, takeWantedTask } from '@/lib/agentLink';
 import type { From } from '@/lib/claudeTask';
 import { RateAnswer, useRatings } from './RateAnswer';
-import { KnowledgeBaseHealth } from './KnowledgeBaseHealth';
+import { WhatAgentsKnow } from './WhatAgentsKnow';
 import { AgentApprovals } from './AgentApprovals';
 import { askWhatGoesIn, madeBy, newestPart } from './AgentRun';
 import { notify } from './Notifications';
@@ -37,7 +36,7 @@ function Look({ projectId, attributes, openLast, under }: { projectId: string; a
 const CARD = 'rounded-lg border border-gray-200 bg-white p-4 text-left hover:border-violet-300 hover:shadow-sm';
 
 /** The agents in this project, each with a picture of its steps, and the ready-made ones to start from. */
-export function AgentsPage({ onEdit, onShowOnMap }: { onEdit: (component: ComponentInstance, inPicture?: boolean) => void; onShowOnMap: (assets?: string[]) => void }) {
+export function AgentsPage({ onEdit, onShowOnMap, onOpenAsset, onAddKnowledge }: { onEdit: (component: ComponentInstance, inPicture?: boolean) => void; onShowOnMap: (assets?: string[]) => void; onOpenAsset: (key: string) => void; onAddKnowledge: () => void }) {
   const { currentProject, loadProject } = useProjectStore();
   const [starting, setStarting] = useState<AgentStarter | 'describe' | 'canvas' | null>(null);
   const [skill, setSkill] = useState(false);
@@ -62,7 +61,6 @@ export function AgentsPage({ onEdit, onShowOnMap }: { onEdit: (component: Compon
   if ((currentProject as { is_dagster_plus?: boolean }).is_dagster_plus) return <DeployedAgents projectId={currentProject.id} onShowOnMap={onShowOnMap} />;
 
   const agents = currentProject.components.filter((c) => isAgentFlow(c.component_type));
-  const hasKnowledgeBase = currentProject.components.some((c) => ['context_engineering_pipeline', 'context_receipt_store'].includes(extractComponentId(c.component_type)));
   /** One that answers in a chat has nothing to answer without a message there. */
   const listens = (agent: ComponentInstance) => { const view = openSlack(currentProject.components, agent.attributes ?? {}); return fromSlack(view) || fromTeams(view); };
   const run = async (agent: ComponentInstance, name: string) => {
@@ -167,7 +165,7 @@ export function AgentsPage({ onEdit, onShowOnMap }: { onEdit: (component: Compon
           </section>
         )}
 
-        {hasKnowledgeBase && <KnowledgeBaseHealth projectId={currentProject.id} />}
+        <WhatAgentsKnow agents={agents.map((a) => ({ name: nameOf(a), attributes: a.attributes ?? NOTHING }))} days={days} onOpen={onOpenAsset} onAdd={onAddKnowledge} />
 
         <section aria-label="Start a new one">
           <h3 className="mb-2 text-sm font-semibold text-gray-900">Start a new one</h3>
