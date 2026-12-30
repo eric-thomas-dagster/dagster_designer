@@ -69,6 +69,24 @@ def _installed_editable(project_dir: Path) -> bool:
     return False
 
 
+def _replace_file(path: Path, text: str) -> None:
+    """Write a file so that anyone reading it gets the old one or the new one, never half of it, also when Designer stops
+    or the disk is full in the middle."""
+    new = path.with_name(f".{path.name}.{uuid.uuid4().hex[:8]}.new")
+    try:
+        new.write_text(text, encoding="utf-8")
+        for wait in (0.05, 0.2, 0.5, None):
+            try:
+                os.replace(new, path)
+                return
+            except PermissionError:  # Windows, while something reads the old one
+                if wait is None:
+                    raise
+                time.sleep(wait)
+    finally:
+        new.unlink(missing_ok=True)
+
+
 def _delete_folder(folder: Path) -> None:
     """Delete a folder and everything in it. git marks its object files read-only, and Windows refuses to delete those, so
     clear the flag and try again; a file a just-stopped process still holds gets a few seconds to be let go."""
@@ -741,8 +759,7 @@ class ProjectService:
             return data
         data = {k: v for k, v in data.items() if k != "dagster_plus_token"}
         try:
-            with open(project_file, "w") as f:
-                json.dump(data, f, indent=2, default=str)
+            _replace_file(project_file, json.dumps(data, indent=2, default=str))
             _project_json_cache[project_id] = (project_file.stat().st_mtime, data)
         except OSError:
             pass  # read-only checkout: keep using the file as it is; the token resolves from the environment anyway
@@ -1164,10 +1181,7 @@ class ProjectService:
 
     def _save_project(self, project: Project):
         """Save a project to disk."""
-        project_file = self._get_project_file(project.id)
-
-        with open(project_file, "w") as f:
-            json.dump(project.model_dump(mode="json"), f, indent=2, default=str)
+        _replace_file(self._get_project_file(project.id), json.dumps(project.model_dump(mode="json"), indent=2, default=str))
 
         # NOTE: We no longer write a root defs.yaml file because we use the modern
         # subdirectory structure where each component has its own defs.yaml in a subdirectory.

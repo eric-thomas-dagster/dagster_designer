@@ -45,3 +45,13 @@ def test_a_project_that_cannot_be_made_leaves_nothing_behind(service, monkeypatc
     with pytest.raises(RuntimeError):
         service.create_project(ProjectCreate(name="New"))
     assert not list(service.projects_dir.iterdir())
+
+
+def test_a_save_that_fails_keeps_the_project_as_it_was(service):
+    project = service.create_project(ProjectCreate(name="Sales"))
+    project.discovered_primitives = {"schedules": object()}  # can't be written down; a full disk stops it the same way
+    with pytest.raises(Exception):
+        service._save_project(project)
+    assert [p.name for p in service.list_projects_summary()] == ["Sales"]
+    assert service.get_project(project.id).name == "Sales"
+    assert sorted(p.name for p in service.projects_dir.iterdir()) == sorted([f"{project.id}.json", project.directory_name])
