@@ -1095,8 +1095,13 @@ def run_error(log: str) -> str:
 
 async def _problems(project_id: str, run_id: str) -> list[dict[str, Any]]:
     from ..api import runs as api
-    logs = await api.get_run_logs(project_id, run_id, None, 1000)
-    bad = [e for e in logs.events if (e.level or "") in ("ERROR", "CRITICAL", "WARNING") or e.outcome or "Failure" in e.type_name]
+    bad, cursor = [], None
+    for _ in range(20):  # what went wrong is mostly at the end, however long the log is
+        logs = await api.get_run_logs(project_id, run_id, cursor, 1000)
+        bad += [e for e in logs.events if (e.level or "") in ("ERROR", "CRITICAL", "WARNING") or e.outcome or "Failure" in e.type_name]
+        if not logs.has_more or not logs.cursor or logs.cursor == cursor:
+            break
+        cursor = logs.cursor
     return [{"step": e.step_key, "message": _tail(e.message, 2000)} for e in bad[-15:]]
 
 

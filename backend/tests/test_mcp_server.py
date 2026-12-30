@@ -483,6 +483,18 @@ def test_projects_that_only_differ_in_case_can_both_be_opened(monkeypatch):
         asyncio.run(mcp_tools.create_project("  "))
 
 
+def test_the_reason_a_long_run_failed_is_found(monkeypatch):
+    from app.api import runs
+    said = [runs.LogEvent(type_name="LogMessageEvent", message=f"row {i}", level="INFO", timestamp=1.0) for i in range(2500)]
+    said.append(runs.LogEvent(type_name="ExecutionStepFailureEvent", message="No such table", level="ERROR", timestamp=2.0, step_key="load"))
+
+    async def logs(project_id, run_id, cursor=None, limit=200):
+        at = int(cursor or 0)
+        return runs.RunLogsResponse(events=said[at:at + limit], cursor=str(at + limit), has_more=at + limit < len(said), source="local")
+    monkeypatch.setattr(runs, "get_run_logs", logs)
+    assert asyncio.run(mcp_tools._problems("p", "r")) == [{"step": "load", "message": "No such table"}]
+
+
 def test_running_everything_only_names_what_the_project_makes(connected, monkeypatch):
     from app.api import projects
     asked = []
