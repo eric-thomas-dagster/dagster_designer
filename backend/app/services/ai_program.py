@@ -48,6 +48,21 @@ def available() -> bool:
     return bool(program and ai_apps.find(program))
 
 
+def worker() -> str | None:
+    """Codex or Vibe, when that is what the person chose to work on files with. Otherwise Claude Code does, as it always did."""
+    program = chosen()
+    return program if program in OTHERS else None
+
+
+def cannot_work(program: str) -> str | None:
+    """Why it can't start, in words for the person."""
+    if not ai_apps.find(program):
+        return f"{name(program)} isn't on this computer. Get it from {ai_apps.APPS[program]['get']}, or choose another AI in Settings."
+    if signed_in(program) is False:
+        return f"{name(program)} isn't signed in on this computer. Sign in under Settings, or choose another AI there."
+    return None
+
+
 def preferred() -> bool:
     """One is chosen, here and not known to be signed out, so it answers before any API key does."""
     program = chosen()

@@ -69,7 +69,7 @@ def _run(env, mode):
 
 def test_status(env):
     assert env.client.get("/api/v1/ai-fix/status").json() == {
-        "claude_found": True, "skill_installed": True, "can_run": True, "reason": None}
+        "claude_found": True, "skill_installed": True, "can_run": True, "reason": None, "program": "Claude Code"}
 
 
 def test_fix_stream_result_undo_roundtrip(env):

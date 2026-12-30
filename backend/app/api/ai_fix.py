@@ -13,7 +13,7 @@ from pydantic import BaseModel
 
 from ..core.uv_binary import env_with_bundled_uv_on_path, project_subprocess_env
 from ..services import ai_fix_service as svc
-from ..services import dagster_ai_service
+from ..services import ai_program, dagster_ai_service, genie_service, program_worker
 from ..services.asset_introspection_service import asset_introspection_service, invalidate_project_caches
 from ..services.project_service import project_service
 
@@ -25,6 +25,8 @@ class AiFixStatus(BaseModel):
     skill_installed: bool
     can_run: bool
     reason: str | None = None
+    # Who does it, by name, for the page's wording.
+    program: str = "Claude Code"
 
 
 class AiFixRunRequest(BaseModel):
@@ -60,6 +62,9 @@ def _local_project(project_id: str):
 
 @router.get("/ai-fix/status", response_model=AiFixStatus)
 async def ai_fix_status() -> AiFixStatus:
+    if other := ai_program.worker():
+        reason = await asyncio.to_thread(ai_program.cannot_work, other)
+        return AiFixStatus(claude_found=False, skill_installed=False, can_run=not reason, reason=reason, program=ai_program.name(other))
     st = await dagster_ai_service.status()
     found, installed = st["cli_available"], st["dagster_expert_installed"]
     reason = None
@@ -68,6 +73,25 @@ async def ai_fix_status() -> AiFixStatus:
     elif not installed:
         reason = "The dagster-expert skill isn't installed in Claude Code yet."
     return AiFixStatus(claude_found=found, skill_installed=installed, can_run=found and installed, reason=reason)
+
+
+async def _with_tools(program: str, project, project_dir: Path, mode: svc.Mode, prompt: str):
+    """Codex or Vibe does it through Designer's own tools. They can change only what a snapshot covers, so Undo always undoes all of it."""
+    async def check(_args) -> str:
+        invalidate_project_caches(project.id)
+        ok, error = await asset_introspection_service.validate_project_defs_async(project)
+        return "OK: the project loads." if ok else f"The project doesn't load:\n{error}"
+
+    try:
+        components = (await genie_service.fetch_manifest())["components"]
+    except Exception:  # offline: it can still read the project and put it right
+        components = []
+    folder = program_worker.Folder("", project_dir, writable=mode != "explain", only=tuple(svc.TRACKED_ROOTS))
+    async for line in program_worker.stream(
+        program, svc.prompt_for_tools(prompt), [folder], change=mode != "explain", components=components, timeout=svc.RUN_TIMEOUT_SECONDS,
+        check=program_worker.Tool("Load the project and say whether that works, with the error if not.", check, "Checking the project"),
+    ):
+        yield line
 
 
 @router.post("/projects/{project_id}/ai-fix/run")
@@ -81,8 +105,11 @@ async def ai_fix_run(project_id: str, req: AiFixRunRequest):
             raise HTTPException(status_code=400, detail="Nothing to build: no task was given.")
     elif not req.error_text.strip():
         raise HTTPException(status_code=400, detail="No validation error text to work from.")
-    claude_bin = dagster_ai_service.find_claude_cli()
-    if not claude_bin:
+    other = ai_program.worker()
+    if other and (reason := await asyncio.to_thread(ai_program.cannot_work, other)):
+        raise HTTPException(status_code=400, detail=reason)
+    claude_bin = None if other else dagster_ai_service.find_claude_cli()
+    if not claude_bin and not other:
         raise HTTPException(status_code=400, detail="Claude Code CLI not found.")
     lock = svc.project_lock(project_id)
     if lock.locked():
@@ -106,7 +133,8 @@ async def ai_fix_run(project_id: str, req: AiFixRunRequest):
                 snapshot_id = svc.create_snapshot(project_id, project_dir)
             yield json.dumps({"type": "designer", "event": "started", "mode": req.mode, "snapshot_id": snapshot_id}) + "\n"
             try:
-                async for line in svc.stream_task(claude_bin, project_dir, req.mode, prompt, env):
+                lines = _with_tools(other, project, project_dir, req.mode, prompt) if other else svc.stream_task(claude_bin, project_dir, req.mode, prompt, env)
+                async for line in lines:
                     yield line + "\n"
             except Exception as e:  # surface instead of a silently truncated stream
                 yield json.dumps({"type": "designer_error", "detail": str(e)}) + "\n"

@@ -1,7 +1,7 @@
 """File > Import from...: turn another tool's export into a Dagster project with the matching migration skill in Claude Code.
 
 GET  /migration-import/sources   the tools Designer can import from, and what each one expects
-GET  /migration-import/status    whether Claude Code is installed
+GET  /migration-import/status    whether the chosen AI program can do it
 POST /migration-import/run       newline-delimited JSON: Designer events around Claude Code's own stream-json lines
 """
 from __future__ import annotations
@@ -17,8 +17,9 @@ from fastapi.responses import StreamingResponse
 from pydantic import BaseModel, Field
 
 from ..services.claude_code_planner import planner_env
-from ..services import ai_fix_service, community_skill_service, dagster_ai_service
+from ..services import ai_fix_service, ai_program, community_skill_service, dagster_ai_service
 from ..services import migration_import_service as svc
+from ..services.asset_introspection_service import asset_introspection_service, invalidate_project_caches
 from ..services.project_service import project_service
 
 router = APIRouter(prefix="/migration-import", tags=["migration-import"])
@@ -39,8 +40,10 @@ class SourceInfo(BaseModel):
 
 
 class ImportStatus(BaseModel):
-    claude_found: bool
+    can_run: bool
     reason: str | None = None
+    # Who does it, by name, for the page's wording.
+    program: str = "Claude Code"
 
 
 class RunRequest(BaseModel):
@@ -62,8 +65,11 @@ async def list_sources() -> list[SourceInfo]:
 
 @router.get("/status", response_model=ImportStatus)
 async def import_status() -> ImportStatus:
+    if other := ai_program.worker():
+        reason = await asyncio.to_thread(ai_program.cannot_work, other)
+        return ImportStatus(can_run=not reason, reason=reason, program=ai_program.name(other))
     found = bool(dagster_ai_service.find_claude_cli())
-    return ImportStatus(claude_found=found, reason=None if found else NOT_INSTALLED)
+    return ImportStatus(can_run=found, reason=None if found else NOT_INSTALLED)
 
 
 def _event(**kw) -> str:
@@ -78,8 +84,12 @@ async def run_import(req: RunRequest):
     except ValueError as e:
         raise HTTPException(status_code=400, detail=str(e))
 
-    claude_bin = dagster_ai_service.find_claude_cli()
-    if not claude_bin:
+    other = ai_program.worker()
+    if other and (reason := await asyncio.to_thread(ai_program.cannot_work, other)):
+        raise HTTPException(status_code=400, detail=reason)
+    called = ai_program.name(other or "claude")
+    claude_bin = None if other else dagster_ai_service.find_claude_cli()
+    if not claude_bin and not other:
         raise HTTPException(status_code=400, detail=NOT_INSTALLED)
 
     project = project_dir = None
@@ -95,7 +105,7 @@ async def run_import(req: RunRequest):
         pkg = project_service.get_project_root_module(project)
         lock = ai_fix_service.project_lock(project.id)
         if lock.locked():
-            raise HTTPException(status_code=409, detail="Claude Code is already working on that project.")
+            raise HTTPException(status_code=409, detail="AI is already working on that project.")
     else:
         if not req.project_name.strip():
             raise HTTPException(status_code=400, detail="Name the new project.")
@@ -120,16 +130,26 @@ async def run_import(req: RunRequest):
 
                 prompt = svc.build_prompt(
                     source, target=req.target, input_path=staged, out=out, pkg=pkg,
-                    project_dir=project_dir, extra=req.extra_instructions, prepared=before is not None,
+                    project_dir=project_dir, extra=req.extra_instructions, prepared=before is not None, with_tools=bool(other),
                 )
+                if other and before is None:
+                    raise RuntimeError("The empty project couldn't be made. Check the internet connection and try again.")
                 add_dirs = [project_dir] if project_dir else []
-                yield _event(event="stage", message="Claude Code is reading the export and rewriting it…")
+                yield _event(event="stage", message=f"{called} is reading the export and rewriting it…")
                 returncode = None
-                async for line in ai_fix_service.stream_task(
+
+                async def check_existing():
+                    invalidate_project_caches(project.id)
+                    return await asset_introspection_service.validate_project_defs_async(project)
+
+                lines = svc.stream_with_tools(
+                    other, source, prompt, work=work, out=out, project_dir=project_dir, check_existing=check_existing,
+                ) if other else ai_fix_service.stream_task(
                     claude_bin, work, "build", prompt, env,
                     cli_args=svc.build_cli_args(prompt, add_dirs=add_dirs),
                     timeout=svc.RUN_TIMEOUT_SECONDS,
-                ):
+                )
+                async for line in lines:
                     try:
                         evt = json.loads(line)
                     except ValueError:
@@ -145,7 +165,7 @@ async def run_import(req: RunRequest):
                 if root is None or not svc.was_written(out, before):
                     yield json.dumps({
                         "type": "designer_error",
-                        "detail": "Claude Code finished without writing a Dagster project"
+                        "detail": f"{called} finished without writing a Dagster project"
                                   + (f" (exit code {returncode})" if returncode else "")
                                   + f". The scratch folder is kept at {work} for a look.",
                     }) + "\n"

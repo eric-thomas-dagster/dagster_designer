@@ -4356,6 +4356,8 @@ export interface AiFixStatus {
   skill_installed: boolean;
   can_run: boolean;
   reason: string | null;
+  /** Who does it, by name. */
+  program?: string;
 }
 export interface AiFixResult {
   changes: Array<{ path: string; status: 'modified' | 'added' | 'deleted'; diff: string }>;
