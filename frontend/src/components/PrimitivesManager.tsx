@@ -368,6 +368,11 @@ export function PrimitivesManager({
   const isCloudProject = !!(currentProject as any)?.is_dagster_plus;
   /** Schedules or triggers that no pipeline in the list shows. */
   const known = (p?: PrimitiveItem) => ({ automations, catalog: manifest?.components, location: isCloudProject && p ? primitiveCodeLocation(p) ?? undefined : undefined });
+  /** When it runs next, unless its time was changed and Dagster is still loading that: then it only knows the old one. */
+  const nextOf = (a?: Automation) => {
+    const now = !isCloudProject && a ? currentProject?.components.find((c) => c.attributes?.schedule_name === a.name)?.attributes?.cron_expression : undefined;
+    return a?.on && a.next && (!now || now === a.cron) ? new Date(a.next * 1000).toLocaleString([], { dateStyle: 'medium', timeStyle: 'short' }) : null;
+  };
   const onTheirOwn = (category: 'schedule' | 'sensor') => {
     const id = (location: string | null | undefined, name: string) => `${(isCloudProject && location) || ''}::${name}`;
     const shown = new Set(getMergedPrimitives('job').flatMap((j) => startsOf(currentProject!, j.name, known(j)).filter((s) => s.kind === category).map((s) => id(primitiveCodeLocation(j), s.name))));
@@ -502,9 +507,7 @@ export function PrimitivesManager({
                   )}
                   {said && <span className="text-xs text-gray-500">{[said.title, said.detail].filter(Boolean).join(', ')}</span>}
                   {category !== 'schedule' && !said && !starts.length && does && does.starts.length > 0 && <span className="text-xs text-gray-500">{does.starts.map((s) => (s.title === 'When a file arrives' ? `${s.title} ${s.detail}` : s.title)).join(', ')}</span>}
-                  {automation?.on && automation.next && (
-                    <span className="text-xs text-gray-500">Next: {new Date(automation.next * 1000).toLocaleString([], { dateStyle: 'medium', timeStyle: 'short' })}</span>
-                  )}
+                  {nextOf(automation) && <span className="text-xs text-gray-500">Next: {nextOf(automation)}</span>}
                   {category === 'schedule' && primitive.job_name && (
                     <span className="text-xs text-gray-500">
                       Job: {primitive.job_name}
@@ -554,7 +557,7 @@ export function PrimitivesManager({
                         <li key={s.name} className="flex flex-wrap items-center gap-x-3 gap-y-1 text-xs text-gray-500">
                           {a && <AutomationSwitch projectId={currentProject!.id} automation={a} live={isCloud ? (currentProject as any).dagster_plus_deployment || 'Dagster+' : undefined} />}
                           <span><span className="text-gray-800">{s.title}</span> {s.detail}</span>
-                          {a?.on && a.next && <span>Next: {new Date(a.next * 1000).toLocaleString([], { dateStyle: 'medium', timeStyle: 'short' })}</span>}
+                          {nextOf(a) && <span>Next: {nextOf(a)}</span>}
                           {isCloud && a?.kind === 'schedule' && (
                             <button type="button" onClick={() => setChanging(a)} className="rounded p-1 text-gray-500 hover:bg-gray-100 hover:text-gray-900" title="Change when it runs">
                               <CalendarClock className="h-3.5 w-3.5" />

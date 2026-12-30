@@ -448,8 +448,8 @@ function RunsTable({ runs, onOpen }: { runs: Run[]; onOpen: (r: Run, why?: boole
 
 function RunRow({ run, onOpen, onExplain }: { run: Run; onOpen: () => void; onExplain: () => void }) {
   const { simple } = useSimpleMode();
-  const duration = useMemo(() => formatDuration(run.start_time, run.end_time), [run.start_time, run.end_time]);
-  const started = useMemo(() => formatRelativeTs(run.start_time), [run.start_time]);
+  const duration = formatDuration(run.start_time, run.end_time); // counted anew each time: one that is still going has no end yet
+  const started = formatRelativeTs(run.start_time);
   return (
     <tr onClick={onOpen} className="border-b border-gray-50 last:border-0 hover:bg-gray-50/50 cursor-pointer">
       <td className="px-3 py-2"><StatusBadge status={run.status} /></td>
