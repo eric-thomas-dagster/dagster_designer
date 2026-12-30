@@ -164,15 +164,43 @@ def _codex_answer(model: str | None) -> list[str]:
     return [*argv, *(["--model", model] if model else []), "-"]
 
 
-def _vibe_answer(model: str | None, folder: str) -> list[str]:
-    # Without a name after --enabled-tools every tool would be allowed.
-    return [*command("vibe"), "-p", "--output", "streaming", "--output-dir", folder, "--auto-approve", "--enabled-tools", "nothing_at_all", *(["--model", model] if model else [])]
+# Vibe always shows its model its own tools, also those that may not run, and some have the names of Designer's. Told nothing, the model calls
+# them, is refused, and thinks again, up to twenty times a question.
+_VIBE_RULE = ("You answer an app, in one reply of plain text. Your own functions (read_file, write_file, edit, bash, run_typescript, search_tool_functions and "
+              "the rest) are switched off: using one is refused and ends the conversation. What the app can do for you is listed below by name. You ask for it by "
+              "writing its name and input as JSON text in your reply, in the form described at the end. It isn't among your functions, so don't look for it there. Think briefly.")
+
+
+def _vibe_answer(model: str | None, folder: str, instructions: str, thinking: str | None = "low", turns: int = 6) -> list[str]:
+    # Without a name after --enabled-tools every tool would be allowed. The instructions take the place of Vibe's own, which are about coding in a terminal.
+    return [*command("vibe"), "-p", "--output", "streaming", "--output-dir", folder, "--system-prompt-file", instructions,
+            "--auto-approve", "--enabled-tools", "nothing_at_all", "--max-turns", str(turns), *(["--model", model] if model else []), *(["--thinking", thinking] if thinking else [])]
+
+
+# Vibe's own tools that are the same as one of Designer's, and what their fields are called there.
+_VIBE_SAME = {"read_file": "read_file", "write_file": "write_file", "edit_file": "edit_file", "edit": "edit_file"}
+_VIBE_FIELDS = {"filePath": "path", "file_path": "path", "path": "path", "content": "content", "oldString": "old", "old_string": "old",
+                "newString": "new", "new_string": "new", "offset": "from_line"}
+
+
+def _vibe_wanted(event: dict[str, Any]) -> dict[str, Any] | None:
+    """What Vibe tried to do itself, and was refused, as a call of Designer's tool."""
+    detail = event.get("detail") or {}
+    called, given = str(detail.get("toolName") or "").rsplit(".", 1)[-1], detail.get("input")
+    if not isinstance(given, dict):
+        return None
+    tool = _VIBE_SAME.get(called)
+    if not tool:  # `answer` keeps only what was on offer
+        return {"tool": called, "input": given}
+    return {"tool": tool, "input": {_VIBE_FIELDS[k]: v for k, v in given.items() if k in _VIBE_FIELDS and v is not None}}
 
 
 def read_event(program: str, event: dict[str, Any], seen: dict[str, Any]) -> None:
     """Take in one line of what the program prints."""
     kind = event.get("type")
     if program == "vibe":
+        if kind == "effect" and (wanted := _vibe_wanted(event)):
+            seen.setdefault("wanted", []).append(wanted)
         if kind == "message" and event.get("role") == "assistant" and (event.get("outcome") or {}).get("type") != "discarded":
             text = "\n\n".join(str(c.get("text") or "") for c in event.get("content") or [] if isinstance(c, dict) and c.get("type") == "text")
             if text.strip():
@@ -192,7 +220,7 @@ def read_event(program: str, event: dict[str, Any], seen: dict[str, Any]) -> Non
         seen["result"] = str(item.get("text") or "")
 
 
-def _read_vibe_report(folder: str, seen: dict[str, Any]) -> None:
+def _read_vibe_report(folder: str, seen: dict[str, Any], one_turn: bool) -> None:
     try:
         said = json.loads((Path(folder) / "export.json").read_text(encoding="utf-8"))
     except (OSError, ValueError):
@@ -200,6 +228,9 @@ def _read_vibe_report(folder: str, seen: dict[str, Any]) -> None:
     used = said.get("usage") or {}
     seen["usage"] = {"input_tokens": int(used.get("input_tokens") or 0), "output_tokens": int(used.get("output_tokens") or 0)}
     seen["ended"] = said.get("outcome") == "finished"
+    if said.get("outcome") == "turn_limit" and one_turn:  # what it said or wanted by then is its answer
+        seen["ended"] = True
+        seen.setdefault("result", "")
     if not seen["ended"]:
         seen["problem"] = (said.get("error") or {}).get("message") or f"it stopped early ({said.get('outcome')})"
 
@@ -213,15 +244,25 @@ def _plain(problem: str) -> str:
         return problem
 
 
-async def _ask(program: str, prompt: str, *, system: str, model: str | None, timeout: float) -> dict[str, Any]:
-    """One question, answered without tools in an empty folder."""
+class TooSlow(GenieError):
+    """No answer in time. Asked again, it often comes."""
+
+
+async def _ask(program: str, prompt: str, *, system: str, model: str | None, timeout: float, thinking: str | None = "low",
+               turns: int = 6) -> dict[str, Any]:
+    """One question, answered without tools in an empty folder. `thinking` is Vibe's: its small model thinks for minutes on "high", its default."""
     seen: dict[str, Any] = {}
+    ends = time.monotonic() + timeout
     with tempfile.TemporaryDirectory(prefix="designer_ai_", ignore_cleanup_errors=True) as folder:
         work, report = Path(folder) / "work", Path(folder) / "report"
         work.mkdir()
         report.mkdir()
-        argv = _codex_answer(model) if program == "codex" else _vibe_answer(model, str(report))
-        said = f"{system}\n\n---\n\n{prompt}" if system else prompt
+        if program == "vibe":
+            instructions = Path(folder) / "instructions.md"
+            instructions.write_text(f"{_VIBE_RULE}\n\n{system}".strip(), encoding="utf-8")
+            argv, said = _vibe_answer(model, str(report), str(instructions), thinking, turns), prompt
+        else:
+            argv, said = _codex_answer(model), f"{system}\n\n---\n\n{prompt}" if system else prompt
         proc = await asyncio.create_subprocess_exec(
             *argv, cwd=str(work), env=_environment(program), limit=_LINE_LIMIT, creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0),
             stdin=asyncio.subprocess.PIPE, stdout=asyncio.subprocess.PIPE, stderr=asyncio.subprocess.PIPE,
@@ -229,7 +270,7 @@ async def _ask(program: str, prompt: str, *, system: str, model: str | None, tim
         try:
             stdout, stderr = await asyncio.wait_for(proc.communicate(said.encode("utf-8")), timeout=timeout)
         except asyncio.TimeoutError:
-            raise GenieError(f"{name(program)} took too long to answer. Try again, or choose another AI in Settings.")
+            raise TooSlow(f"{name(program)} took too long to answer. Try again, or choose another AI in Settings.")
         finally:
             if proc.returncode is None:  # also when the person closed the page
                 proc.kill()
@@ -242,12 +283,15 @@ async def _ask(program: str, prompt: str, *, system: str, model: str | None, tim
             if isinstance(event, dict):
                 read_event(program, event, seen)
         if program == "vibe":
-            _read_vibe_report(str(report), seen)
+            _read_vibe_report(str(report), seen, turns == 1)
     trouble = stderr.decode("utf-8", "replace").strip()
-    if seen.get("result") and not seen.get("problem") and (seen.get("ended") or proc.returncode == 0):
+    if (seen.get("result") or (turns == 1 and seen.get("ended"))) and not seen.get("problem") and (seen.get("ended") or proc.returncode == 0):
         _SIGNED_IN[program] = (time.monotonic(), True)
         return seen
     problem = _plain(str(seen.get("problem") or seen.get("last_error") or trouble[-300:] or "it didn't say why"))
+    if program == "vibe" and thinking and ("reasoning_effort" in problem or "thinking" in problem.lower()):
+        # Not every model knows the level: then as the person has it set up.
+        return await _ask(program, prompt, system=system, model=model, timeout=max(ends - time.monotonic(), 1.0), thinking=None, turns=turns)
     if "MISTRAL_API_KEY" in problem or "MISTRAL_API_KEY" in trouble or "401" in problem or "not logged in" in problem.lower():
         _SIGNED_IN[program] = (time.monotonic(), False)
         raise GenieError(f"{name(program)} isn't signed in on this computer. Sign in under Settings, or choose another AI there.")
@@ -299,10 +343,17 @@ async def answer(program: str, prompt: str, *, system: str = "", schema: dict[st
     ends = time.monotonic() + timeout
     how = f"\n\nReply with ONE JSON object and nothing else. It must follow this JSON schema:\n{json.dumps(schema)}"
     wrong = None
-    for _ in range(2):
-        again = f"\n\nYour last reply couldn't be used: {wrong}. Reply again with only the JSON object." if wrong else ""
-        data = await _ask(program, prompt + how + again, system=system, model=model, timeout=max(ends - time.monotonic(), 1.0))
-        found = _first_object(data["result"])
+    try:
+        offered = set(schema["properties"]["calls"]["items"]["properties"]["tool"]["enum"])
+    except (KeyError, TypeError):
+        offered = set()
+    for again in (False, True):
+        told = f"\n\nYour last reply couldn't be used: {wrong}. Reply again with only the JSON object." if wrong else ""
+        data = await _ask(program, prompt + how + told, system=system, model=model, timeout=max(ends - time.monotonic(), 1.0), turns=1 if offered and not again else 6)
+        found = _first_object(data.get("result") or "")
+        wanted = [w for w in data.get("wanted") or [] if w["tool"] in offered]
+        if wanted and (found is None or mismatch(found, schema)):
+            found = {"calls": wanted, "reply": ""}
         wrong = mismatch(found, schema) if found is not None else "it wasn't a JSON object"
         if not wrong:
             return {**data, "structured_output": found}

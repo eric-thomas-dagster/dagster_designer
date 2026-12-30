@@ -228,9 +228,13 @@ async def stream(program: str, prompt: str, folders: list[Folder], *, change: bo
                 break
             _make_room(messages)
             last = turn == turns - 1
-            said = await claude_code_llm.messages_response(
-                {"system": f"{_SYSTEM}\n\n{system}".strip(), "messages": messages, "tools": [_FINISH] if last else tools, "tool_choice": {"type": "any"}},
-                model=program, timeout=min(left, ONE_ANSWER))
+            asked = {"system": f"{_SYSTEM}\n\n{system}".strip(), "messages": messages, "tools": [_FINISH] if last else tools, "tool_choice": {"type": "any"}}
+            try:
+                said = await claude_code_llm.messages_response(asked, model=program, timeout=min(left, ONE_ANSWER))
+            except ai_program.TooSlow:  # one slow answer mustn't throw away the work so far
+                if ends - time.monotonic() < 60:
+                    raise
+                said = await claude_code_llm.messages_response(asked, model=program, timeout=min(ends - time.monotonic(), ONE_ANSWER))
             for key, count in _parts_of_usage(said.get("usage")).items():
                 usage[key] = usage.get(key, 0) + count
             results = []
