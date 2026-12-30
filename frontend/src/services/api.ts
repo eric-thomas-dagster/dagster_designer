@@ -3680,6 +3680,8 @@ export interface AiProgram {
   on: boolean;
   /** null = can't be told. */
   signed_in: boolean | null;
+  /** Signed in, but with free models only, which Designer leaves off. `signed_in` is false then. */
+  only_free?: boolean;
 }
 
 export interface ProjectNote {

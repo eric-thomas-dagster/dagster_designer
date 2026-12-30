@@ -61,8 +61,15 @@ def cannot_work(program: str) -> str | None:
     if not ai_apps.find(program):
         return f"{name(program)} isn't on this computer. Get it from {ai_apps.APPS[program]['get']}, or choose another AI in Settings."
     if signed_in(program) is False:
-        return f"{name(program)} isn't signed in on this computer. Sign in under Settings, or choose another AI there."
+        return _not_ready(program)
     return None
+
+
+def _not_ready(program: str) -> str:
+    if only_free(program):
+        return (f"You're signed in to {name(program)}, but only with its free models. Designer doesn't use those, because some train on what they are sent. "
+                "Connect a provider to it under Settings, or choose another AI there.")
+    return f"{name(program)} isn't signed in on this computer. Sign in under Settings, or choose another AI there."
 
 
 def preferred() -> bool:
@@ -77,6 +84,7 @@ def preferred() -> bool:
 
 _SIGNED_IN: dict[str, tuple[float, bool | None]] = {}
 _SIGNED_IN_TTL = 60.0
+_ONLY_FREE: set[str] = set()  # signed in, but without a model Designer may use
 
 
 def signed_in(program: str, refresh: bool = False) -> bool | None:
@@ -119,7 +127,25 @@ def _opencode_signed_in() -> bool | None:
                              stdin=subprocess.DEVNULL, env=_environment("opencode"), cwd=tempfile.gettempdir(), creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
     except (GenieError, OSError, subprocess.SubprocessError):
         return None
-    return bool(out.stdout.strip()) if out.returncode == 0 else None
+    if out.returncode != 0:
+        return None
+    ready = bool(out.stdout.strip())
+    (_ONLY_FREE.discard if ready or not _opencode_has_account() else _ONLY_FREE.add)("opencode")
+    return ready
+
+
+def _opencode_has_account() -> bool:
+    try:
+        out = subprocess.run([*command("opencode"), "auth", "list", "--standalone", "--format", "json"], capture_output=True, text=True, encoding="utf-8", errors="replace",
+                             timeout=20, stdin=subprocess.DEVNULL, env=_environment("opencode"), cwd=tempfile.gettempdir(), creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
+        return bool(json.loads(out.stdout))
+    except (GenieError, OSError, ValueError, subprocess.SubprocessError):
+        return False
+
+
+def only_free(program: str) -> bool:
+    """Signed in, but its account has only the free models, which Designer leaves off: some train on what they are sent."""
+    return program in _ONLY_FREE
 
 
 _SIGN_IN = {"vibe": "vibe --setup", "opencode": "opencode auth login"}  # in a terminal; Codex opens a page itself
@@ -144,7 +170,7 @@ def status(refresh: bool = False) -> list[dict[str, Any]]:
     for program in OTHERS:
         found = bool(ai_apps.find(program))
         out.append({"id": program, "name": name(program), "found": found, "get": ai_apps.APPS[program]["get"], "on": chosen() == program,
-                    "signed_in": signed_in(program, refresh) if found else None})
+                    "signed_in": signed_in(program, refresh) if found else None, "only_free": found and only_free(program)})
     return out
 
 
@@ -343,7 +369,7 @@ async def _ask(program: str, prompt: str, *, system: str, model: str | None, tim
         return await _ask(program, prompt, system=system, model=model, timeout=max(ends - time.monotonic(), 1.0), thinking=None, turns=turns)
     if "MISTRAL_API_KEY" in problem or "MISTRAL_API_KEY" in trouble or "401" in problem or any(s in problem.lower() for s in ("not logged in", "no model is available", "api key not valid")):
         _SIGNED_IN[program] = (time.monotonic(), False)
-        raise GenieError(f"{name(program)} isn't signed in on this computer. Sign in under Settings, or choose another AI there.")
+        raise GenieError(_not_ready(program))
     raise GenieError(f"{name(program)} couldn't answer: {problem[:300]}")
 
 

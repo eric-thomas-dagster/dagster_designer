@@ -16,6 +16,7 @@ def nothing_chosen(monkeypatch):
     for key in (ai_program.CHOICE, claude_code_planner.ENV_FLAG, "OPENAI_API_KEY", "CODEX_API_KEY", "MISTRAL_API_KEY"):
         monkeypatch.delenv(key, raising=False)
     monkeypatch.setattr(ai_program, "_SIGNED_IN", {})
+    monkeypatch.setattr(ai_program, "_ONLY_FREE", set())
 
 
 def _program(monkeypatch, tmp_path, body: str):
@@ -115,6 +116,17 @@ part('text', text=json.dumps([asked, agent['system'], agent['permissions'], os.e
 def test_opencode_is_ready_when_it_has_a_model(monkeypatch, tmp_path, lists, expected):
     _program(monkeypatch, tmp_path, f"assert '--standalone' in sys.argv; print({lists!r})")
     assert ai_program.signed_in("opencode") is expected
+
+
+@pytest.mark.parametrize("accounts, only_free", [([{"id": "opencode"}], True), ([], False)])
+def test_opencode_with_only_free_models_says_so(monkeypatch, tmp_path, accounts, only_free):
+    _program(monkeypatch, tmp_path, f"print({json.dumps(accounts)!r} if 'auth' in sys.argv else '')")
+    monkeypatch.setattr(ai_apps, "find", lambda app: "/bin/x" if app == "opencode" else None)
+    state = next(p for p in ai_program.status() if p["id"] == "opencode")
+    assert state["signed_in"] is False and state["only_free"] is only_free
+    assert ("only with its free models" in ai_program.cannot_work("opencode")) is only_free
+    _program(monkeypatch, tmp_path, "print('google/gemini-4')")  # a provider was connected
+    assert ai_program.signed_in("opencode", refresh=True) is True and not ai_program.only_free("opencode") and ai_program.cannot_work("opencode") is None
 
 
 @pytest.mark.parametrize("problem", ["No model is available for session x", '{"error": {"code": 400, "message": "API key not valid. Please pass a valid API key."}}'])

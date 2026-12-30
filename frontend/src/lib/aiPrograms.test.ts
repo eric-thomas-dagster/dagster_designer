@@ -15,6 +15,12 @@ describe('programState', () => {
   it('names the command of each one that signs in from a terminal', () => {
     expect(programState({ ...codex, id: 'opencode', signed_in: null }).text).toContain('opencode auth login');
   });
+  it('tells free models only from not signed in', () => {
+    const free = { ...codex, id: 'opencode' as const, name: 'OpenCode', on: true, signed_in: false, only_free: true };
+    expect(programState(free)).toEqual({ ready: false, text: 'Signed in, but only with free models. Designer leaves those off, because some train on what you send.' });
+    expect(setupText({ other_programs: [free] }).title).toBe('Connect a provider to OpenCode');
+    expect(programState({ ...free, only_free: false }).text).toBe('Found, not signed in yet.');
+  });
   it('is ready when signed in', () => {
     expect(programState({ ...codex, on: true })).toEqual({ ready: true, text: 'Signed in and on.' });
   });

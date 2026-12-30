@@ -177,7 +177,7 @@ export function DagsterAIBar() {
       const next = await aiApi.providers(true);
       setProviders(next);
       const out = signedOutProgram(next);
-      if (out) notify.warning(`${out.name} still isn’t signed in.`);
+      if (out) notify.warning(out.onlyFree ? `${out.name} still has only free models.` : `${out.name} still isn’t signed in.`);
     } catch {
       notify.error('Could not check the sign-in right now.');
     } finally {

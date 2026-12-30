@@ -14,7 +14,7 @@ export function ProgramSignInButton({ program, onSignedIn }: { program: Program[
   const here = useRef(true);
   useEffect(() => { here.current = true; return () => { here.current = false; }; }, []);
   const command = TERMINAL_SIGN_IN[program];
-  if (command) return <span className="text-xs text-gray-600">To sign in, run <code className="select-all rounded bg-gray-100 px-1 py-0.5">{command}</code> in a terminal, then come back.</span>;
+  if (command) return <span className="text-xs text-gray-600">{program === 'opencode' ? 'To connect a provider' : 'To sign in'}, run <code className="select-all rounded bg-gray-100 px-1 py-0.5">{command}</code> in a terminal, then come back.</span>;
 
   const signIn = async () => {
     setWaiting(true);
