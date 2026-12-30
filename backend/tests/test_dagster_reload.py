@@ -39,7 +39,8 @@ def dagster(tmp_path, monkeypatch):
     server = HTTPServer(("127.0.0.1", 0), Handler)
     Thread(target=server.serve_forever, daemon=True).start()
     monkeypatch.setattr(web, "_project_path_for_id", lambda pid: state["dir"])
-    monkeypatch.setattr(web, "resolve_local_graphql_port", lambda pid: server.server_port)
+    # Only for "p": a reload another test left waiting would be counted here too.
+    monkeypatch.setattr(web, "resolve_local_graphql_port", lambda pid: server.server_port if pid == "p" else 0)
     monkeypatch.setattr(reload, "QUIET_SECONDS", 0.2)
     monkeypatch.setattr(reload, "BUSY_SECONDS", 0.1)
     reload.note_started("p", reload.fingerprint(state["dir"]))

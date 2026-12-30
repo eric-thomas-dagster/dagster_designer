@@ -104,18 +104,20 @@ async def test_watcher_reports_an_outside_edit_and_skips_noise(tmp_path):
     async def never_disconnected():
         return False
 
-    async def first_batch():
-        async for batch in project_watcher.watch_project(pid, root, never_disconnected):
-            if batch:
-                return batch
+    paths = set()
 
-    task = asyncio.create_task(first_batch())
+    async def until_the_edit():
+        # A Mac may first tell about the folders made just before the watching began.
+        async for batch in project_watcher.watch_project(pid, root, never_disconnected):
+            paths.update(c["path"] for c in batch or [])
+            if "src/proj/defs/edited.py" in paths:
+                return
+
+    task = asyncio.create_task(until_the_edit())
     await asyncio.sleep(0.5)  # let the watcher start
     (root / ".venv" / "noise.py").write_text("x = 1")
     (root / "src" / "proj" / "defs" / "edited.py").write_text("x = 2")
-    batch = await asyncio.wait_for(task, timeout=20)
-    paths = {c["path"] for c in batch}
-    assert "src/proj/defs/edited.py" in paths
+    await asyncio.wait_for(task, timeout=20)
     assert not any(p.startswith(".venv") for p in paths)
 
 
