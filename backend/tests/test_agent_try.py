@@ -182,6 +182,23 @@ def test_what_a_run_needs_to_change_an_earlier_answer():
         change_config(agent, "write", "x", {})
 
 
+@pytest.mark.parametrize("split, key", [("hourly", "2026-12-30-23:00"), ("daily", "2026-12-30"), ("weekly", "2026-12-27"), ("monthly", "2026-12-01")])
+def test_a_try_is_told_the_date_it_stands_for(monkeypatch, split, key):
+    class Now(agent_try.datetime):
+        @classmethod
+        def now(cls, tz=None):
+            return cls(2026, 12, 31, 4, 30, tzinfo=agent_try.ZoneInfo("UTC")).astimezone(tz)
+    monkeypatch.setattr(agent_try, "datetime", Now)
+    settings = {"partition_type": split, "partition_timezone": "America/New_York", "source": {"kind": "literal", "text": "Sales of {partition_key}"}}
+    assert agent_try.source_for(settings, "", None)["text"] == f"Sales of {key}"
+    with pytest.raises(ValueError, match="There is no time zone 'Mars/Base'"):
+        agent_try.source_for({**settings, "partition_timezone": "Mars/Base"}, "", None)
+
+
+def test_a_time_filled_in_later_does_not_stop_a_try():
+    assert agent_try.longest({"steps": [{"op": "claude_code", "timeout_seconds": "{{ env.TIMEOUT }}"}]}) == 1860
+
+
 @pytest.mark.skipif(agent_try.os.name == "nt", reason="Windows ends the whole tree by itself")
 def test_stopping_a_try_ends_what_it_started(monkeypatch, tmp_path):
     import sys
