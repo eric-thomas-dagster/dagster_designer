@@ -1571,6 +1571,8 @@ def _openai_modern_params(url: str, body: dict) -> dict:
     Applied centrally so every OpenAI call in this module works with the newer models; older models are untouched.
     """
     model = str(body.get("model") or "")
+    if re.match(r"https://api\.(grok\.com|x\.ai)/", url) and re.match(r"grok-(4\.[3-9]|[5-9])", model):
+        return {"reasoning_effort": "low", **body}  # its own default is "high": a plan then takes longer than the two minutes we wait
     if "api.openai.com" not in url or not re.match(r"(gpt-[5-9]|o\d)", model):
         return body
     fixed = {k: v for k, v in body.items() if k != "temperature"}
