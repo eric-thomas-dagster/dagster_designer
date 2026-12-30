@@ -792,7 +792,7 @@ export function ProjectManager() {
             className="flex items-center space-x-1 px-3 py-1.5 text-sm bg-white border border-gray-300 text-gray-700 rounded-md hover:bg-gray-50 whitespace-nowrap"
           >
             <FolderOpen className="w-4 h-4" />
-            <span className={(currentProject as any)?.is_dagster_plus ? 'hidden 2xl:inline' : ''}>Project</span>
+            <span className={(currentProject as any)?.is_dagster_plus ? 'hidden 2xl:inline' : 'group-data-[tight]/bar:hidden'}>Project</span>
             <ChevronDown className="w-3 h-3" />
           </button>
 
@@ -922,7 +922,7 @@ export function ProjectManager() {
               className="flex items-center space-x-1 px-3 py-1.5 text-sm bg-white border border-gray-300 text-gray-700 rounded-md hover:bg-gray-50 whitespace-nowrap"
             >
               <MoreVertical className="w-4 h-4" />
-              <span className={(currentProject as any)?.is_dagster_plus ? 'hidden 2xl:inline' : ''}>Actions</span>
+              <span className={(currentProject as any)?.is_dagster_plus ? 'hidden 2xl:inline' : 'group-data-[tight]/bar:hidden'}>Actions</span>
               <ChevronDown className="w-3 h-3" />
             </button>
 

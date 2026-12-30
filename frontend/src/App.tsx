@@ -50,6 +50,7 @@ import { SandboxStatusPill, pillLabel as sandboxPillLabel } from './components/S
 import { useDesignerLoc } from './hooks/useDesignerLoc';
 import type { ConfigureAuthoringPayload } from './components/AddComponentModal';
 import { useDrafts } from './hooks/useDrafts';
+import { useFitBar } from './hooks/useFitBar';
 import { NotificationHost, notify, confirmDialog, ExplainErrorButton } from './components/Notifications';
 import type { StartKind } from './lib/pipelines';
 import { friendlyError } from '@/lib/friendlyError';
@@ -624,6 +625,7 @@ function App() {
   // buried in ProjectManager's "..." Actions menu (local projects) and
   // inside the Sandbox pill's popover (Dagster+ serverless publish).
   // Surfaced as its own always-visible header control instead.
+  const topBar = useFitBar();
   const [headerGitCommitOpen, setHeaderGitCommitOpen] = useState(false);
   const [publishingServerless, setPublishingServerless] = useState(false);
   // Local-project "Publish to Dagster+" — was reported as simply not
@@ -1824,17 +1826,18 @@ function App() {
       {/* Right side: header + content + status strip */}
       <div className="flex-1 flex flex-col overflow-hidden bg-background">
         <header
+          ref={topBar}
           data-app-frame
-          className={`h-14 flex-shrink-0 bg-white border-b border-gray-200 px-5 flex items-center justify-between gap-4 ${isTauri ? 'titlebar-drag-region' : ''}`}
+          className={`group/bar h-14 data-[wrap]:h-auto data-[wrap]:flex-wrap data-[wrap]:gap-y-2 data-[wrap]:py-2 flex-shrink-0 bg-white border-b border-gray-200 px-5 flex items-center justify-between gap-4 ${isTauri ? 'titlebar-drag-region' : ''}`}
           {...(isTauri ? { 'data-tauri-drag-region': true } : {})}
         >
-          <div className="flex items-center gap-3 min-w-0">
+          <div className="flex items-center gap-3 min-w-0 group-data-[wrap]/bar:w-full">
             {currentProject ? (
               <>
                 <span className="text-sm font-semibold text-gray-900 truncate min-w-[5rem]" title={currentProject.name}>{currentProject.name}</span>
                 {/* A Dagster+ project's header carries more pills: below 2xl its breadcrumb gives way (the sidebar shows the tab anyway). */}
-                <span className={`text-xs text-gray-400 ${(currentProject as any)?.is_dagster_plus ? 'hidden 2xl:inline' : ''}`}>/</span>
-                <span className={`text-sm text-gray-600 ${(currentProject as any)?.is_dagster_plus ? 'hidden 2xl:inline' : ''}`}>
+                <span className={`text-xs text-gray-400 group-data-[tight]/bar:hidden ${(currentProject as any)?.is_dagster_plus ? 'hidden 2xl:inline' : ''}`}>/</span>
+                <span className={`text-sm text-gray-600 group-data-[tight]/bar:hidden ${(currentProject as any)?.is_dagster_plus ? 'hidden 2xl:inline' : ''}`}>
                   {(() => {
                     const tabLabel = visibleNavItems.find((n) => n.value === shownInMenu)?.label ?? navItems.find((n) => n.value === shownInMenu)?.label ?? activeMainTab;
                     // The graph is where the word asset first shows up, so it gets the plain-words explanation.
@@ -1843,7 +1846,7 @@ function App() {
                 </span>
                 {!(currentProject as any)?.is_dagster_plus && (
                   <>
-                    <span className="text-xs text-gray-400 ml-2">·</span>
+                    <span className="text-xs text-gray-400 ml-2 group-data-[tight]/bar:hidden">·</span>
                     {/* dagster_cloud.yaml code locations (what Dagster+ and its branch deployments deploy): Advanced in Simple mode. */}
                     {showAdvancedFeatures && <DagsterCloudChip projectId={currentProject.id} />}
                     <button
@@ -1851,14 +1854,14 @@ function App() {
                       className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[11px] font-medium border border-gray-200 bg-white text-gray-700 hover:bg-gray-50 whitespace-nowrap"
                       title={simpleMode ? 'Save a copy of this project to your GitHub repository' : 'Commit and push this project to GitHub'}
                     >
-                      {simpleMode ? 'Save to GitHub' : 'Push'}
+                      {simpleMode ? <><span className="group-data-[tighter]/bar:hidden">Save to</span> GitHub</> : 'Push'}
                     </button>
                     <button
                       onClick={() => setLocalPublishOpen(true)}
                       className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[11px] font-medium border border-amber-200 bg-amber-50 text-amber-800 hover:bg-amber-100 whitespace-nowrap"
                       title={simpleMode ? 'Run this project in Dagster+ in the cloud, so it keeps running when your computer is off' : 'Publish this project directly to a Dagster+ Serverless deployment, skipping git'}
                     >
-                      {simpleMode ? 'Publish to Dagster+' : 'Publish'}
+                      {simpleMode ? <>Publish <span className="group-data-[tighter]/bar:hidden">to Dagster+</span></> : 'Publish'}
                     </button>
                   </>
                 )}
@@ -1971,7 +1974,7 @@ function App() {
               <span className="text-sm text-gray-500">No project selected</span>
             )}
           </div>
-          <div className={`flex items-center gap-2 ${isTauri ? 'titlebar-no-drag' : ''}`}>
+          <div className={`ml-auto flex shrink-0 items-center gap-2 ${isTauri ? 'titlebar-no-drag' : ''}`}>
             {currentProject && (
               <DropdownMenu.Root>
                 <DropdownMenu.Trigger asChild>
@@ -1982,7 +1985,7 @@ function App() {
                     className="flex items-center gap-2 px-3.5 py-1.5 bg-primary text-primary-foreground text-sm font-medium rounded-md hover:bg-accent disabled:opacity-50 disabled:cursor-not-allowed transition-colors whitespace-nowrap"
                   >
                     <ExternalLink className="w-4 h-4" />
-                    <span className={(currentProject as any)?.is_dagster_plus ? 'hidden 2xl:inline' : ''}>{dagsterUILoading ? 'Starting…' : 'Dagster UI'}</span>
+                    <span className={(currentProject as any)?.is_dagster_plus ? 'hidden 2xl:inline' : 'group-data-[tight]/bar:hidden'}>{dagsterUILoading ? 'Starting…' : 'Dagster UI'}</span>
                     <ChevronDown className="w-3.5 h-3.5" />
                   </button>
                 </DropdownMenu.Trigger>
