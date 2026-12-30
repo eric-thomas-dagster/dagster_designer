@@ -1,4 +1,5 @@
-import { useEffect, useState } from 'react';
+import { useState } from 'react';
+import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { Check, CheckCircle2, Copy } from 'lucide-react';
 import { mcpApi, type AiApp, type McpConnection } from '@/services/api';
 import { notify } from './Notifications';
@@ -63,20 +64,23 @@ function CodingApp({ app, onChange }: { app: AiApp; onChange: (apps: AiApp[]) =>
 
 /** Settings > Use from other AI apps: let Claude (or another AI app on this computer) build in Designer. */
 export function ConnectAiSettings() {
-  const [info, setInfo] = useState<McpConnection | null>(null);
-  const [failed, setFailed] = useState(false);
   const [busy, setBusy] = useState(false);
-
-  useEffect(() => {
-    mcpApi.connection().then(setInfo).catch(() => setFailed(true));
-  }, []);
+  const queryClient = useQueryClient();
+  // Apps are also connected, or installed, outside this screen: keep looking while it is open.
+  const { data: info, isError } = useQuery({
+    queryKey: ['mcp-connection'], queryFn: mcpApi.connection, staleTime: 0, refetchInterval: 3000, refetchOnWindowFocus: true, retry: false,
+  });
+  const setInfo = async (next: McpConnection) => {
+    await queryClient.cancelQueries({ queryKey: ['mcp-connection'] }); // an answer from before the change
+    queryClient.setQueryData(['mcp-connection'], next);
+  };
 
   const connect = async () => {
     setBusy(true);
     try {
       const { message } = await mcpApi.connectClaudeDesktop();
       notify.success(message);
-      setInfo(await mcpApi.connection());
+      await setInfo(await mcpApi.connection());
     } catch (e: any) {
       notify.error(e?.response?.data?.detail || 'Could not add Designer to Claude Desktop.');
     } finally {
@@ -84,7 +88,7 @@ export function ConnectAiSettings() {
     }
   };
 
-  if (failed) return <p className="text-sm text-gray-600">These details could not be loaded. Close settings and try again.</p>;
+  if (isError && !info) return <p className="text-sm text-gray-600">These details could not be loaded. Close settings and try again.</p>;
   if (!info) return <p className="text-sm text-gray-500">Loading…</p>;
 
   return (
