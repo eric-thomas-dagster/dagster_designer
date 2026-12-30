@@ -11,6 +11,7 @@ import { slackProblem, usesSlack } from '@/lib/agentSlack';
 import { startFrom, type AgentStarter } from '@/lib/agentStarters';
 import { freeName, takenNames } from '@/lib/documentSources';
 import { friendlyError } from '@/lib/friendlyError';
+import { daysOfSource, madeFirst } from '@/lib/readsFrom';
 import { madeBy } from './AgentRun';
 import { BackButton } from './BackButton';
 import { ENVIRONMENT_SINCE, needsEnvironment } from '@/lib/agentEnvironment';
@@ -78,22 +79,34 @@ export function AgentStarterSetup({ starter, onBack, onDone, onCanvas = false }:
         if (old) throw new Error(old.message);
       }
       const { slack_reply: _none, ...plain } = settings;
-      const saved = usesSlack(settings) ? await saveSlackAgent(id, { asset_name_prefix: id, ...settings })
-        : await addStep(currentProject.id, 'agentic_pipeline', { name: id, asset_name_prefix: id, ...plain });
-      if (!saved) return;
-      if (!saved.assets_regenerated) throw new Error(saved.regenerate_error || "Dagster couldn't load it.");
-      if (starter.schedule) {
-        setProgress('Adding its schedule…');
-        try {
-          const done = await installBatch(currentProject.id, [{ component_id: 'cron_schedule', instance_name: `${id}_schedule`, needs_version: '0.10.209',
-            attributes: { ...starter.schedule, schedule_name: `${id}_schedule`, asset_keys: madeBy({ asset_name_prefix: id, ...settings }) } }], setProgress);
-          const failed = done.results.find((r) => !r.ok);
-          if (done.rolled_back || failed) throw new Error(done.error || failed?.error || done.validation_error || "Dagster couldn't load it.");
-        } catch (e) { notify.problem(e, { title: 'The agent was added, but not its schedule. Add one under Schedules & triggers' }); }
+      const days = starter.schedule ? daysOfSource(currentProject, settings) : {}, first = starter.schedule ? madeFirst(currentProject, settings) : [];
+      const schedule = starter.schedule && { component_id: 'cron_schedule', instance_name: `${id}_schedule`, needs_version: '0.10.209',
+        attributes: { ...starter.schedule, ...(starter.schedule.partition_type ? days : {}), schedule_name: `${id}_schedule`, asset_keys: [...first, ...madeBy({ asset_name_prefix: id, ...settings })] } };
+      let warning: string | null | undefined;
+      if (schedule && !usesSlack(settings)) {
+        // Together: the project is loaded once, and when one of them can't be added neither is.
+        const done = await installBatch(currentProject.id, [{ component_id: 'agentic_pipeline', instance_name: id, attributes: { asset_name_prefix: id, ...plain, ...days } }, schedule], setProgress);
+        const failed = done.results.find((r) => !r.ok);
+        if (done.rolled_back || failed) throw new Error(done.error || failed?.error || done.validation_error || "Dagster couldn't load it.");
+        warning = done.dependencies?.failed;
+      } else {
+        const saved = usesSlack(settings) ? await saveSlackAgent(id, { asset_name_prefix: id, ...settings })
+          : await addStep(currentProject.id, 'agentic_pipeline', { name: id, asset_name_prefix: id, ...plain });
+        if (!saved) return;
+        if (!saved.assets_regenerated) throw new Error(saved.regenerate_error || "Dagster couldn't load it.");
+        warning = saved.dependency_warning;
+        if (schedule) {
+          setProgress('Adding its schedule…');
+          try {
+            const done = await installBatch(currentProject.id, [schedule], setProgress);
+            const failed = done.results.find((r) => !r.ok);
+            if (done.rolled_back || failed) throw new Error(done.error || failed?.error || done.validation_error || "Dagster couldn't load it.");
+          } catch (e) { notify.problem(e, { title: 'The agent was added, but not its schedule. Add one under Schedules & triggers' }); }
+        }
       }
       await loadProject(currentProject.id);
-      if (saved.dependency_warning) notify.problem(saved.dependency_warning, { title: 'Added, but not ready to run' });
-      else notify.success(settings.source?.kind === 'slack' ? `Added "${id}". While Dagster is running, it answers in Slack within a minute.` : startsItself(settings) ? `Added "${id}". While Dagster is running, it starts by itself.` : `Added "${id}". Run it to see what it says.`);
+      if (warning) notify.problem(warning, { title: 'Added, but not ready to run' });
+      else notify.success(settings.source?.kind === 'slack' ? `Added "${id}". While Dagster is running, it answers in Slack within a minute.` : startsItself(settings) ? `Added "${id}". While Dagster is running, it starts by itself.` : first.length ? `Added "${id}". Its schedule also refreshes what it reads: ${first.slice(0, 3).join(', ')}${first.length > 3 ? ' and more' : ''}.` : `Added "${id}". Run it to see what it says.`);
       onDone();
     } catch (e: any) {
       const f = friendlyError(e?.message ?? String(e));

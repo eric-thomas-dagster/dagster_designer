@@ -51,7 +51,7 @@ export function doneBy(step: Step, op: string): { step: Step; left: string[] } {
   if (files !== 'none' && !goes) left.push('its folder or repository, and with that saving to GitHub');
   if (web && !goes) left.push('searching the web: add Tavily among its tools');
   if (step.use_project_settings && op !== 'vibe') left.push('following the settings of its folder');
-  if (step.model) left.push('the model that was chosen');
+  if (step.model && step.model !== BEST_CLAUDE) left.push('the model that was chosen');
 
   const kind = STEP_KINDS[step.op];
   let next: Settings = { ...pick(step, SHARED), op, description: !step.description || step.description === kind?.help ? STEP_KINDS[op].help : step.description };
