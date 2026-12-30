@@ -523,6 +523,12 @@ def setting_problems(component_id: str, schema: dict[str, Any], settings: dict[s
     return out
 
 
+def _hidden_in(settings: dict[str, Any]) -> list[str]:
+    """Settings that would write what stands for a secret over the secret itself."""
+    return [f"'(hidden)' in {k} stands for a secret you can't see, and would replace the real one. Leave {k} out, or name an environment variable instead"
+            for k, v in settings.items() if "(hidden)" in json.dumps(v, default=str)]
+
+
 async def _reads_nothing(project, names: set[str]) -> list[str]:
     """Steps just added that read an asset nobody makes: Dagster loads them happily and the run then fails."""
     made = {a["asset"] for a in _assets(project) if "note" not in a}
@@ -663,7 +669,7 @@ async def add_steps(project: str, steps: list[dict[str, Any]]) -> Any:
             continue
         if "asset_name" in (schema.get("attributes") or {}) and not settings.get("asset_name"):
             settings = {"asset_name": name, **settings}
-        problems += [f"step {i} ({name}): {p}" for p in setting_problems(step["component_id"], schema, settings)]
+        problems += [f"step {i} ({name}): {p}" for p in _hidden_in(settings) + setting_problems(step["component_id"], schema, settings)]
         shared = _is_shared(entry)
         if settings.get(agent_tools.SELF):
             here.setdefault(str(settings[agent_tools.SELF]), _TOOL_SERVER)
@@ -726,6 +732,8 @@ async def update_step(project: str, step: str, settings: dict[str, Any]) -> Any:
     found = _step(target, step)
     if not settings:
         raise ToolError("Give at least one setting to change.")
+    if hidden := _hidden_in(settings):
+        raise ToolError("Nothing was changed.\n- " + "\n- ".join(hidden))
     by_class = {(c.get("component_type") or "").split(".")[-1]: cid for cid, c in (await _catalog()).items()}
     component_id = by_class.get(found.component_type.split(".")[-1])
     not_found: list[str] = []

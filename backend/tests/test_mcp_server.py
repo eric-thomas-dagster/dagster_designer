@@ -446,6 +446,25 @@ def test_a_connections_own_name_goes_before_another_connections_step(connected):
     assert (mcp_tools._connection_step(here, "team"), mcp_tools._connection_step(here, "ops")) == ("ops", "team")
 
 
+def test_a_hidden_secret_is_never_written_over_the_real_one(connected, monkeypatch):
+    from app.api import templates_registry
+    saved = []
+
+    async def update(name, request):
+        saved.append(request.attributes)
+        return {"attributes": request.attributes}
+    monkeypatch.setattr(templates_registry, "update_component_instance_attributes", update)
+    for settings in ({"resource_key": "(hidden)"}, {"resource_key": "postgresql://bob:(hidden)@h/db"}):
+        with pytest.raises(mcp_tools.ToolError, match="stands for a secret"):
+            asyncio.run(mcp_tools.update_step("here", "team", settings))
+        with pytest.raises(mcp_tools.ToolError, match="stands for a secret"):
+            _add(("slack_resource", "more", settings))
+    mcp_tools.project_service.get_project("here").components.append(SimpleNamespace(id="own", component_type="mine.Own", attributes={}))  # not in the library
+    with pytest.raises(mcp_tools.ToolError, match="stands for a secret"):
+        asyncio.run(mcp_tools.update_step("here", "own", {"headers": [{"token": "(hidden)"}]}))
+    assert not saved and not connected.installed
+
+
 def test_projects_that_only_differ_in_case_can_both_be_opened(monkeypatch):
     rows = [{"id": "1", "name": "Sales"}, {"id": "2", "name": "sales"}, {"id": "3", "name": "Shop "}]
     monkeypatch.setattr(mcp_tools.project_service, "list_projects_summary", lambda: rows)
