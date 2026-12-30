@@ -148,6 +148,10 @@ describe('friendlyError', () => {
     expect(f.details).toBe(raw);
   });
 
+  it('says which limit of an agent was reached', () => {
+    expect(friendlyError('PolicyViolation: [policy:budget] policy.budget.max_cost_usd=0.05 exceeded (spent 0.0612)').summary).toBe('The agent was stopped by its limit: it has spent the $0.05 it may spend.');
+    expect(friendlyError("[policy:env] reading environment variable 'MISTRAL_API_KEY' is not allowed (policy.env.allow)").summary).toContain('isn’t allowed to read the key MISTRAL_API_KEY');
+  });
   it('copes with empty and odd input', () => {
     expect(friendlyError(undefined).summary).toBe('Something unexpected went wrong.');
     expect(friendlyError(42).summary).toBe('42');
