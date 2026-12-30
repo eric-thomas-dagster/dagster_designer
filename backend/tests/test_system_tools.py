@@ -46,3 +46,22 @@ def test_installing_says_when_it_did_not_work(windows, monkeypatch):
     assert ran[0][:2] == ["winget", "install"] and "--silent" in ran[0]
     monkeypatch.setattr(system_tools.shutil, "which", lambda name, path=None: name)
     system_tools.install(["tesseract"])  # winget also fails when it is there already
+
+
+def test_programs_are_found_when_opened_from_the_dock(monkeypatch, tmp_path):
+    monkeypatch.setattr(system_tools.sys, "platform", "darwin")
+    monkeypatch.setattr(system_tools.Path, "home", lambda: tmp_path)
+    own = tmp_path / ".local" / "bin"
+    own.mkdir(parents=True)
+    monkeypatch.setenv("PATH", system_tools.os.pathsep.join(["/usr/bin", "/bin"]))
+    system_tools.add_usual_folders_to_path()
+    first = system_tools.os.environ["PATH"].split(system_tools.os.pathsep)
+    assert first[:2] == ["/usr/bin", "/bin"] and str(own) in first  # what was there still comes first
+    system_tools.add_usual_folders_to_path()
+    assert system_tools.os.environ["PATH"].split(system_tools.os.pathsep) == first  # and nothing is added twice
+
+
+def test_path_is_left_alone_on_windows(windows, monkeypatch):
+    monkeypatch.setenv("PATH", "as it was")
+    system_tools.add_usual_folders_to_path()
+    assert system_tools.os.environ["PATH"] == "as it was"
