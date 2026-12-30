@@ -69,3 +69,10 @@ def test_a_saved_key_never_goes_to_another_address(monkeypatch):
     for url in (GOOGLE, "https://api.mistral.ai/v1"):
         TestClient(app).get("/api/v1/ai/local/models", params={"base_url": url})
     assert sent == ["Bearer googles-key", None]
+
+
+@pytest.mark.parametrize("status, message, says", [
+    (401, "Missing Authentication header", "rejected this API key"),
+    (402, "Insufficient credits. Add more using https://openrouter.ai/credits", "openrouter.ai/credits")])
+def test_openrouters_errors_are_explained(status, message, says):
+    assert says in genie_service._friendly_provider_error("The model in Settings", status, json.dumps({"error": {"message": message, "code": status}}))

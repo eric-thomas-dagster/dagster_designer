@@ -12,7 +12,7 @@ HERE, OTHER = "http://127.0.0.1:8100/api/v1/mcp", "http://127.0.0.1:9000/api/v1/
 @pytest.fixture
 def apps(monkeypatch, tmp_path):
     monkeypatch.setattr(ai_apps.Path, "home", lambda: tmp_path)
-    for variable in ("CLAUDE_CONFIG_DIR", "CODEX_HOME", "VIBE_HOME", "PI_CODING_AGENT_DIR", "OPENCODE_CONFIG_DIR"):
+    for variable in ("CLAUDE_CONFIG_DIR", "CODEX_HOME", "VIBE_HOME", "PI_CODING_AGENT_DIR", "OPENCODE_CONFIG_DIR", "APPDATA", "XDG_CONFIG_HOME"):
         monkeypatch.setenv(variable, str(tmp_path))
     calls = []
 
@@ -102,3 +102,34 @@ def test_opencodes_settings_stay_when_the_entry_cannot_be_cut_out(apps, tmp_path
     with pytest.raises(ValueError, match="yourself"):
         ai_apps.change("opencode", HERE, False)
     assert file.read_text(encoding="utf-8") == text
+
+
+@pytest.mark.parametrize("app, file, key", [("vscode", ai_apps._vscode_file, "servers"), ("cursor", ai_apps._cursor_file, "mcpServers")])
+@pytest.mark.parametrize("before", [None, "", "{}", '{"other": 1}', '{ // {"%s": {}}\n "%s": {}, }', '{\r\n "a": [{}], "%s": { "mine": {"url": "http://x//y"}, }, /* , */ }'])
+def test_apps_changed_in_their_settings_file(apps, app, file, key, before):
+    if before is not None:
+        file().parent.mkdir(parents=True, exist_ok=True)
+        file().write_bytes(before.replace("%s", key).encode())
+    old = ai_apps._relaxed(before.replace("%s", key)) if before else {}
+    for at in (OTHER, HERE):
+        ai_apps.change(app, at, True)
+    assert _state(app)["connected"] and not apps  # without running anything
+    now = ai_apps._relaxed(file().read_text(encoding="utf-8"))
+    server = now[key].pop(ai_apps.NAME)
+    assert server["url"] == HERE and now == {key: {}, **old}
+    ai_apps.change(app, HERE, False)
+    assert ai_apps._relaxed(file().read_text(encoding="utf-8")) == {key: {}, **old}
+    assert "//" not in (before or "") or before.split("//")[1][:8].replace("%s", key) in file().read_text(encoding="utf-8")
+
+
+def test_settings_that_are_not_understood_are_left_alone(apps):
+    file = ai_apps._cursor_file()
+    file.parent.mkdir(parents=True)
+    file.write_text('{"mcpServers": {', encoding="utf-8")
+    with pytest.raises(ValueError, match="couldn't read"):
+        ai_apps.change("cursor", HERE, True)
+    assert file.read_text(encoding="utf-8") == '{"mcpServers": {'
+
+
+def test_the_most_used_apps_come_first(apps):
+    assert [a["id"] for a in ai_apps.listed(HERE)] == ["vscode", "claude", "codex", "cursor", "opencode", "agy", "vibe", "pi"]

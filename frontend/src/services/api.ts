@@ -4449,7 +4449,7 @@ export const monitorSiteApi = {
 // ---- Use from other AI apps (backend/app/api/mcp_server.py) ----
 
 /** An AI coding app Designer can add itself to. `elsewhere`: added, but for a Designer at another address. */
-export interface AiApp { id: string; name: string; found: boolean; connected: boolean; elsewhere: boolean; command: string; get: string }
+export interface AiApp { id: string; name: string; found: boolean; connected: boolean; elsewhere: boolean; command: string | null; get: string }
 
 export interface McpConnection {
   address: string;

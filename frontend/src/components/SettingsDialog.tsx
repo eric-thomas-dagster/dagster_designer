@@ -388,7 +388,7 @@ function SettingsDialog({ onClose }: { onClose: () => void }) {
               {picked === HERE ? address : (
                 <div>
                   <div className="flex gap-2">{keyInput}{isSaved(picked, status) && <button type="button" onClick={() => void removeShared()} disabled={saving} className={CLEAR}>Clear</button>}</div>
-                  {hostedAt(localUrl) && <a href={hostedAt(localUrl)!.getKey} target="_blank" rel="noreferrer" className="mt-1 inline-flex items-center gap-1 text-xs text-primary hover:underline">Get a {picked} key <ExternalLink className="h-3 w-3" /></a>}
+                  {hostedAt(localUrl) && <a href={hostedAt(localUrl)!.getKey} target="_blank" rel="noreferrer" className="mt-1 inline-flex items-center gap-1 text-xs text-primary hover:underline">Get your {picked} key <ExternalLink className="h-3 w-3" /></a>}
                   {hostedAt(localUrl)?.note && <p className="mt-1 text-xs text-gray-600">{hostedAt(localUrl)?.note}</p>}
                 </div>
               )}

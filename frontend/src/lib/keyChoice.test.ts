@@ -6,7 +6,7 @@ const gemini = { local_available: true, local_base_url: google, local_model: 'ge
 const ollama = { local_available: true, local_base_url: 'http://localhost:11434', local_model: 'llama3.1', local_api_key_configured: false };
 
 describe('the AI service buttons in Settings', () => {
-  it('offers every service by name', () => expect(KEY_CHOICES).toEqual(['OpenAI', 'Claude', 'Gemini', 'Mistral', 'NVIDIA', 'Grok', HERE]));
+  it('offers every service by name', () => expect(KEY_CHOICES).toEqual(['OpenAI', 'Claude', 'Gemini', 'Mistral', 'NVIDIA', 'Grok', 'OpenRouter', HERE]));
   it('knows which one is saved', () => {
     expect([sharedChoice(gemini), sharedChoice(ollama), sharedChoice(null)]).toEqual(['Gemini', HERE, null]);
     expect([isSaved('Gemini', gemini), isSaved('Grok', gemini), isSaved('OpenAI', { openai_available: true })]).toEqual([true, false, true]);

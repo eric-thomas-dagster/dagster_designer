@@ -2,12 +2,12 @@ import type { AiProvidersStatus } from '@/services/api';
 import { HOSTED_MODELS, hostedAt } from './aiModels';
 
 /** Settings > Designer's AI: one button per service, and only the clicked one's fields. */
-export const HERE = 'A model on this computer';
+export const HERE = 'Ollama or LM Studio';
 export const KEY_CHOICES = ['OpenAI', 'Claude', ...HOSTED_MODELS.map((h) => h.label), HERE];
 
 type Saved = Partial<Pick<AiProvidersStatus, 'openai_available' | 'anthropic_available' | 'local_available' | 'local_base_url' | 'local_model' | 'local_api_key_configured'>> | null;
 
-/** Which of the services that share one place is saved there: Gemini, Mistral, NVIDIA, Grok or a model on this computer. */
+/** Which of the services that share one place is saved there: Gemini, Mistral, NVIDIA, Grok, OpenRouter or a model on this computer. */
 export const sharedChoice = (s: Saved) => (s?.local_available ? hostedAt(s.local_base_url)?.label ?? HERE : null);
 
 export const isSaved = (choice: string, s: Saved) =>

@@ -132,7 +132,7 @@ export function ConnectAiSettings() {
         <p className="mt-2">Any app on this computer that supports MCP can connect to this address:</p>
         <CopyBlock text={info.address} label="Copy the address" />
         <p className="mt-3">To connect in a terminal instead of with a button:</p>
-        {info.apps.map((a) => <CopyBlock key={a.id} text={a.command} label={`Copy the command for ${a.name}`} />)}
+        {info.apps.map((a) => a.command && <CopyBlock key={a.id} text={a.command} label={`Copy the command for ${a.name}`} />)}
         <p className="mt-3">Apps that start a program instead take these settings:</p>
         <CopyBlock text={info.claude_desktop_config} label="Copy the settings" />
         <ul className="mt-3 space-y-1.5">

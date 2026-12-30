@@ -47,6 +47,9 @@ export const HOSTED_MODELS: { label: string; url: string; model: string; getKey:
   { label: 'Mistral', url: 'https://api.mistral.ai/v1', model: 'mistral-large-latest', getKey: 'https://console.mistral.ai/api-keys' },
   { label: 'NVIDIA', url: 'https://integrate.api.nvidia.com/v1', model: 'nvidia/nemotron-3.5-super-vl-120b-a12b', getKey: 'https://build.nvidia.com/settings/api-keys' },
   { label: 'Grok', url: 'https://api.grok.com/v1', model: GROK_MODEL, getKey: 'https://console.x.ai' },
+  { label: 'OpenRouter', url: 'https://openrouter.ai/api/v1', model: 'anthropic/claude-sonnet-5.6', getKey: 'https://openrouter.ai/settings/keys',
+    // https://openrouter.ai/docs/guides/privacy/provider-logging, read 2026-12-30.
+    note: 'One key for models from many companies. Some of them may train on what you send; you can turn that off at openrouter.ai/settings/privacy.' },
 ];
 
 /** The hosted model at this address, if it is one of ours. */

@@ -6,6 +6,7 @@ import os
 import re
 import shutil
 import subprocess
+import sys
 import tomllib
 from pathlib import Path
 
@@ -57,31 +58,80 @@ def _opencode_url() -> str | None:
     return next((s.get("url") for s in found if s and s.get("enabled", True)), None)
 
 
-def _opencode_remove() -> None:
-    """OpenCode has no command for this. Only Designer's entry is cut out, so comments and everything else stay."""
-    for file in _opencode_files():
-        with file.open(encoding="utf-8", newline="") as f:
-            text = f.read()
-        want = _relaxed(text.lstrip("\ufeff"))
-        if _opencode_servers(want).pop(NAME, None) is None:
+def _save_if(file: Path, versions, want: dict) -> None:
+    """Saves the first version of the file that says exactly what is wanted, so comments and everything else stay."""
+    for text in versions:
+        try:
+            right = _relaxed(text.lstrip("\ufeff")) == want
+        except ValueError:
+            continue
+        if right:
+            with file.open("w", encoding="utf-8", newline="") as f:
+                f.write(text)
+            return
+    raise ValueError(f"Designer couldn't change {file} safely. Add or take out \"{NAME}\" there yourself.")
+
+
+def _text(file: Path) -> str:
+    with file.open(encoding="utf-8", newline="") as f:
+        return f.read()
+
+
+def _settings(file: Path, text: str) -> dict:
+    try:
+        return _relaxed(text.lstrip("\ufeff"))
+    except ValueError as e:
+        raise ValueError(f"Designer couldn't read {file}. Is something missing in it?") from e
+
+
+def _take_out(files: list[Path], servers_in) -> None:
+    for file in files:
+        text = _text(file)
+        want = _settings(file, text)
+        if servers_in(want).pop(NAME, None) is None:
             continue
         # The entry holds nothing nested deeper than its headers.
         entry = rf'"{NAME}"\s*:\s*\{{(?:{_STRING}|[^{{}}"]|\{{(?:{_STRING}|[^{{}}"])*\}})*\}}'
-        for cut in (rf"\s*{entry}\s*,", rf",\s*{entry}", rf"\s*{entry}"):
-            for at in re.finditer(cut, text):
-                left = text[:at.start()] + text[at.end():]
-                try:
-                    if _relaxed(left.lstrip("\ufeff")) == want:
-                        with file.open("w", encoding="utf-8", newline="") as f:
-                            f.write(left)
-                        break
-                except ValueError:
-                    continue
-            else:
-                continue
-            break
-        else:
-            raise ValueError(f"Take \"{NAME}\" out of {file} yourself: OpenCode has no command for it, and Designer couldn't do it safely.")
+        cuts = (rf"\s*{entry}\s*,", rf",\s*{entry}", rf"\s*{entry}")
+        _save_if(file, (text[:at.start()] + text[at.end():] for cut in cuts for at in re.finditer(cut, text)), want)
+
+
+def _put_in(file: Path, key: str, server: dict) -> None:
+    text = _text(file) if file.is_file() else ""
+    if not text.strip("\ufeff \r\n\t"):
+        file.parent.mkdir(parents=True, exist_ok=True)
+        file.write_text(json.dumps({key: {NAME: server}}, indent=2) + "\n", encoding="utf-8")
+        return
+    want = _settings(file, text)
+    there = key in want
+    beside = want.setdefault(key, {})
+    if NAME in beside:
+        _take_out([file], lambda settings: settings[key])
+        return _put_in(file, key, server)
+    entry, comma = f'"{NAME}": {json.dumps(server)}', "," if (beside if there else len(want) > 1) else ""
+    beside[NAME] = server
+    opens, new = (rf'"{key}"\s*:\s*\{{', f"\n    {entry}{comma}") if there else (r"\{", f'\n  "{key}": {{\n    {entry}\n  }}{comma}')
+    _save_if(file, (text[:at.end()] + new + text[at.end():] for at in re.finditer(opens, text)), want)
+
+
+def _vscode_file() -> Path:
+    if sys.platform == "darwin":
+        at = Path.home() / "Library/Application Support"
+    else:
+        at = Path(os.environ.get("APPDATA") or Path.home() / "AppData/Roaming") if os.name == "nt" else _home("XDG_CONFIG_HOME", ".config")
+    return at / "Code/User/mcp.json"
+
+
+def _vscode_url() -> str | None:
+    return _relaxed(_vscode_file().read_text(encoding="utf-8-sig")).get("servers", {}).get(NAME, {}).get("url")
+
+
+def _cursor_file() -> Path:
+    return Path.home() / ".cursor/mcp.json"  # Cursor became Grok Build on 2026-11-30 and kept this; its terminal version reads it too
+
+
+def _cursor_url() -> str | None:
+    return _relaxed(_cursor_file().read_text(encoding="utf-8-sig")).get("mcpServers", {}).get(NAME, {}).get("url")
 
 
 def _agy_url() -> str | None:
@@ -96,25 +146,39 @@ def _pi_url() -> str | None:
 
 
 APPS = {
+    # Settings lists them in this order: the most widely used first.
+    # VS Code and Cursor are changed in their settings file: neither has a command to take a tool out.
+    "vscode": {"name": "VS Code with GitHub Copilot", "url": _vscode_url, "get": "https://code.visualstudio.com",
+               "put": lambda at: _put_in(_vscode_file(), "servers", {"type": "http", "url": at}),
+               "remove": lambda: _take_out([_vscode_file()], lambda settings: settings["servers"])},
     "claude": {"name": "Claude Code", "url": _claude_url, "get": "https://claude.com/claude-code",
                "add": lambda at: ["mcp", "add", "--transport", "http", "--scope", "user", NAME, at],
                "remove": ["mcp", "remove", "--scope", "user", NAME]},
     "codex": {"name": "Codex", "url": _codex_url, "get": "https://developers.openai.com/codex/cli",
               "add": lambda at: ["mcp", "add", NAME, "--url", at],
               "remove": ["mcp", "remove", NAME]},
+    "cursor": {"name": "Grok Build (Cursor)", "url": _cursor_url, "get": "https://cursor.com/downloads",
+               "put": lambda at: _put_in(_cursor_file(), "mcpServers", {"url": at}),
+               "remove": lambda: _take_out([_cursor_file()], lambda settings: settings["mcpServers"])},
+    "opencode": {"name": "OpenCode", "url": _opencode_url, "get": "https://opencode.ai/docs",
+                 "add": lambda at: ["mcp", "add", NAME, "--url", at, "--global"],
+                 "remove": lambda: _take_out(_opencode_files(), _opencode_servers)},
+    "agy": {"name": "Antigravity", "url": _agy_url, "get": "https://antigravity.google/docs/install",
+            "add": lambda at: ["mcp", "add", NAME, at],
+            "remove": ["mcp", "remove", NAME]},
     # Vibe takes a server without a key for one to sign in to, unless told not to.
     "vibe": {"name": "Mistral Vibe", "url": _vibe_url, "get": "https://docs.mistral.ai/vibe/code/cli",
              "add": lambda at: ["mcp", "add", NAME, "--url", at, "--no-login"],
              "remove": ["mcp", "remove", NAME]},
-    "opencode": {"name": "OpenCode", "url": _opencode_url, "get": "https://opencode.ai/docs",
-                 "add": lambda at: ["mcp", "add", NAME, "--url", at, "--global"],
-                 "remove": _opencode_remove},
-    "agy": {"name": "Antigravity", "url": _agy_url, "get": "https://antigravity.google/docs/install",
-            "add": lambda at: ["mcp", "add", NAME, at],
-            "remove": ["mcp", "remove", NAME]},
     "pi": {"name": "Pi", "url": _pi_url, "get": "https://pi.dev",
            "add": lambda at: ["mcp", "add", NAME, "--url", at],
            "remove": ["mcp", "remove", NAME]},
+}
+
+# Where an app with its own window is, and its command.
+_WINDOWED = {
+    "vscode": (("code",), ("Visual Studio Code.app",), "Microsoft VS Code/Code.exe"),
+    "cursor": (("cursor", "grok"), ("Cursor.app", "Grok Build.app"), "cursor/Cursor.exe"),
 }
 
 
@@ -124,6 +188,11 @@ def find(app: str) -> str | None:
         from .dagster_ai_service import find_claude_cli
         return find_claude_cli()
     home = Path.home()
+    if app in _WINDOWED:
+        commands, bundles, on_windows = _WINDOWED[app]
+        at = [folder / b for b in bundles for folder in (Path("/Applications"), home / "Applications")]
+        at += [Path(os.environ.get("LOCALAPPDATA") or home) / "Programs" / on_windows, Path(os.environ.get("PROGRAMFILES") or home) / on_windows]
+        return next((str(p) for p in at if p.exists()), None) or next((p for c in commands if (p := shutil.which(c))), None)
     places = [home / ".local/bin", home / ".cargo/bin", home / ".bun/bin", home / ".npm-global/bin",
               Path(os.environ.get("APPDATA") or home) / "npm", Path("/opt/homebrew/bin"), Path("/usr/local/bin")]
     if app == "opencode":  # where its own installer puts it
@@ -146,7 +215,7 @@ def listed(address: str) -> list[dict]:
         at = _connected_to(app)
         out.append({"id": app, "name": about["name"], "found": bool(find(app)), "get": about["get"],
                     "connected": at == address, "elsewhere": bool(at) and at != address,
-                    "command": " ".join([app, *about["add"](address)])})
+                    "command": " ".join([app, *about["add"](address)]) if "add" in about else None})
     return out
 
 
@@ -169,7 +238,9 @@ def change(app: str, address: str, connect: bool) -> None:
                 done = _run(program, about["remove"])
                 if done.returncode != 0 and not connect:
                     raise ValueError((done.stderr or done.stdout).strip()[-300:] or f"{about['name']} didn't say why.")
-        if connect:
+        if connect and "put" in about:
+            about["put"](address)
+        elif connect:
             done = _run(program, about["add"](address))
             if done.returncode != 0:
                 raise ValueError((done.stderr or done.stdout).strip()[-300:] or f"{about['name']} didn't say why.")
