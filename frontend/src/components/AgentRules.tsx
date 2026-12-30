@@ -46,7 +46,7 @@ export function AgentRules({ components, agent, onSave, onPicture }: { component
           <Row label="Most one run may spend">{draft ? box('Most one run may spend, in dollars', 'spend', '$') : now.spend !== undefined ? money(now.spend) : <Free>No limit</Free>}</Row>
           <Row label="Most times it may ask an AI">{draft ? box('Most times one run may ask an AI', 'asks') : now.asks ?? <Free>No limit</Free>}</Row>
           <Row label="Asks nothing more after">{draft ? box('Asks nothing more after this many minutes', 'minutes', '', 'minutes') : now.minutes !== undefined ? `${Math.round(now.minutes * 10) / 10} minute${now.minutes === 1 ? '' : 's'}` : <Free>No limit</Free>}</Row>
-          <Row label="Websites its tools and files may come from">
+          <Row label="Websites it can reach, besides its AI">
             {draft ? (
               <span className="block space-y-1.5">
                 <label className="flex items-center gap-2"><input type="checkbox" checked={!draft.anySite} onChange={(e) => put({ anySite: !e.target.checked })} /> Only these</label>

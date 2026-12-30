@@ -93,7 +93,7 @@ export function AgentsPage({ onEdit, onShowOnMap }: { onEdit: (component: Compon
     <AgentDetailPage name={nameOf(one)} about={`Agent with ${stepsOf(one.attributes ?? {}).length} step${stepsOf(one.attributes ?? {}).length === 1 ? '' : 's'}`} steps={stepsOf(one.attributes ?? {})} history={history?.[`${one.id}::${nameOf(one)}`]} reading={reading}
       problem={noHistory ? friendlyError((noHistory as Error).message).summary : undefined} days={days} onDays={setDays} onBack={() => setOpen(null)} actions={buttons(one, nameOf(one))}
       onSpendLess={{ label: 'Open it with this change', run: ({ change }) => onEdit({ ...one, attributes: withChange(one.attributes ?? {}, change!) }) }}
-      rules={<AgentRules key={one.id} components={currentProject.components} agent={one} onPicture={() => onEdit(one)} onSave={async (policy) => {
+      rules={<AgentRules key={`rules ${one.id}`} components={currentProject.components} agent={one} onPicture={() => onEdit(one)} onSave={async (policy) => {
         const none = !Object.keys(policy).length;
         await api.patch(`/templates/component-instance/${one.id}/attributes`, { project_id: currentProject.id, attributes: none ? {} : { policy }, remove: none ? ['policy'] : [] });
         await loadProject(currentProject.id, { silent: true });
