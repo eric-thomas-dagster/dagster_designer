@@ -240,7 +240,8 @@ npm install
 
 ```bash
 # Start backend (from project root)
-./start-backend.sh      # On macOS/Linux. On Windows, use the manual start below
+./start-backend.sh      # On macOS/Linux
+start-backend.bat       # On Windows
 
 # Start frontend (from project root)
 ./start-frontend.sh     # On macOS/Linux
@@ -269,7 +270,7 @@ npm run dev
 ### 🚀 Quickstart: Creating Your First Pipeline
 
 1. **Launch the App**
-   - Start backend: `./start-backend.sh` (on Windows, use the manual start above)
+   - Start backend: `./start-backend.sh` (or `.bat` on Windows)
    - Start frontend: `./start-frontend.sh` (or `.bat` on Windows)
    - Open `http://localhost:5173`
 
