@@ -29,6 +29,7 @@ async def fix_picks(plan: Any, existing_assets: list[dict[str, Any]], project_id
         _pandas_for_dashboards(plan)
         agent_facts.fill_ai(plan, _folder(project_id))
         agent_facts.same_days(plan, _folder(project_id))
+        agent_facts.known_lookups(plan, _folder(project_id))
         _runnable_agents(plan, _components(project_id))
         await _hold_back_incomplete(plan, project_id)
     except Exception as e:
@@ -116,11 +117,19 @@ def _runnable_agents(plan: Any, comps: list[Any]) -> None:
             continue
         cfg = p.config = dict(p.config)
         source = cfg.get("source")
+        if isinstance(source, dict) and source.get("kind") == "upstream_asset" and not source.get("upstream_asset_key") and source.get("asset_key"):
+            source = cfg["source"] = {**{k: v for k, v in source.items() if k != "asset_key"}, "upstream_asset_key": source["asset_key"]}
         if isinstance(source, dict) and source.get("kind", "literal") == "literal":
             text = source.get("text") or source.get("value") or source.get("content") or ""
-            source = {"kind": "literal", "text": text if isinstance(text, str) else str(text)}
+            text = text if isinstance(text, str) else str(text)
+            if text.strip() != "{input}":  # the app asks for the text only when there is nothing else, so it would stay as it is
+                text = text.replace("{input}", "").strip()
+            if not cfg.get("partition_type") and not cfg.get("partition_dimensions"):
+                text = re.sub(r"[^.?!\n]*\{partition_key\}[^.?!\n]*[.?!]?", "", text).strip() or text
+            source = {"kind": "literal", "text": text}
             cfg["source"] = source
-            if not source["text"].replace("{input}", "").strip() and not plan.clarifying_question:
+            # A bare {input} is fine: the app asks for the text each time it runs.
+            if not source["text"].strip() and not plan.clarifying_question:
                 plan.clarifying_question = GenieClarifyingQuestion(
                     question="What text should it work on first? Paste an example; you can change it later.", options=None)
         outputs = cfg.get("outputs")

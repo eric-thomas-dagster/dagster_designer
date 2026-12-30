@@ -541,7 +541,7 @@ export function AgentPipelineBuilder({
       }
 
       if (failed === 0) {
-        notify.success(`Added ${installed} asset${installed === 1 ? '' : 's'} to the graph.`);
+        notify.success('Added to your project.');
         if (warnings.length === 0) {
           onClose();
           onAdded?.();
@@ -563,7 +563,7 @@ export function AgentPipelineBuilder({
       // console, while the modal just sat there looking like nothing
       // happened. Now it's an ordinary visible error instead.
       const msg = e instanceof Error ? e.message : String(e);
-      notify.error(`Failed to add picks to the graph: ${msg}`);
+      notify.error(`Couldn’t add it to the project: ${msg}`);
     } finally {
       setApplying(false);
     }
@@ -732,7 +732,7 @@ export function AgentPipelineBuilder({
                           </div>
                         ) : turn.plan.picks.length > 0 ? (
                           <div className="bg-emerald-50 border border-emerald-200 text-emerald-800 rounded-lg px-3 py-2 text-sm">
-                            Ready — click "Add to graph" below, or tell me what to change.
+                            Ready. Click "Add to my project" below, or tell me what to change.
                           </div>
                         ) : (
                           <div className="bg-gray-50 border border-gray-200 text-gray-600 rounded-lg px-3 py-2 text-sm">
@@ -939,7 +939,7 @@ export function AgentPipelineBuilder({
               </>
             ) : (
               <>
-                <Check className="w-4 h-4" /> Add to graph
+                <Check className="w-4 h-4" /> Add to my project
               </>
             )}
           </button>

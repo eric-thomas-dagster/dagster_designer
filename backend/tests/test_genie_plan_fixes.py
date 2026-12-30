@@ -2,6 +2,8 @@
 import asyncio
 from types import SimpleNamespace
 
+import pytest
+
 from app.services import genie_plan_fixes as fixes
 
 CATALOG = {"components": [
@@ -118,8 +120,24 @@ def test_agent_text_is_under_the_name_the_step_reads():
 
 
 def test_agent_with_nothing_to_read_asks_for_it():
-    assert "work on first" in _agent_plan({"source": {"kind": "literal", "value": "{input}"}, "steps": _steps()}).clarifying_question.question
+    assert "work on first" in _agent_plan({"source": {"kind": "literal", "value": ""}, "steps": _steps()}).clarifying_question.question
     assert _agent_plan({"source": {"kind": "file", "path": "a.md"}, "steps": _steps()}).clarifying_question is None
+
+
+def test_a_question_typed_at_each_run_is_asked_for_then_not_now():
+    plan = _agent_plan({"source": {"kind": "literal", "text": "{input}"}, "steps": _steps()})
+    assert plan.clarifying_question is None and plan.picks[0].config["source"]["text"] == "{input}"
+
+
+@pytest.mark.parametrize("text, kept", [("Who should we call first? {input}", "Who should we call first?"),
+                                        ("Why did sales drop? Today is {partition_key}.", "Why did sales drop?")])
+def test_nothing_is_left_that_no_run_fills_in(text, kept):
+    assert _agent_plan({"source": {"kind": "literal", "text": text}, "steps": _steps()}).picks[0].config["source"]["text"] == kept
+
+
+def test_an_agent_reads_the_asset_under_the_name_the_library_knows():
+    plan = _agent_plan({"source": {"kind": "upstream_asset", "asset_key": "orders"}, "steps": _steps()})
+    assert plan.picks[0].config["source"] == {"kind": "upstream_asset", "upstream_asset_key": "orders"}
 
 
 def test_agent_files_have_no_partition_in_their_name_unless_it_is_partitioned():

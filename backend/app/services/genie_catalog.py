@@ -28,7 +28,7 @@ CHECK_CONTEXT_PIPELINE = "context_pipeline"
 # to reach for, and the knowledge-base build + query pair an agent retrieves from.
 DEFAULT_AGENT_BUILDER_IDS = frozenset({
     "agentic_pipeline", "litellm_inference_asset", "openai_llm", "openrouter_llm",
-    "context_engineering_pipeline", "rag_pipeline",
+    "context_engineering_pipeline", "rag_pipeline", "cron_schedule",  # "every morning" needs something that starts it
 })
 
 # The RAG & Vector Search bin: building a knowledge base and querying it back.

@@ -33,6 +33,8 @@ def clean_summary(raw: Any) -> str:
 
 def display_name(component_type: str, components_by_id: dict[str, dict[str, Any]] | None = None) -> str:
     """The catalog's human name for a component ("CSV File Reader"), else its id in words ("Csv file reader")."""
+    if component_type == "agentic_pipeline":
+        return "Agent"  # what the app calls it
     comp = (components_by_id or {}).get(component_type) or {}
     name = comp.get("name")
     if isinstance(name, str) and name.strip() and name.strip() != component_type:
