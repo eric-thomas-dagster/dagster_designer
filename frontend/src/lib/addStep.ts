@@ -6,6 +6,7 @@ import { notify } from '@/components/Notifications';
 import { useProjectStore } from '@/hooks/useProject';
 import type { ComponentInstance } from '@/types';
 import { API_BASE, projectsApi } from '../services/api';
+import { extractComponentId } from './componentId';
 import { installViaCli } from './installViaCli';
 import { withNewStep } from './newStep';
 import { beingAdded, inTurn, saveStep } from './stepEdits';
@@ -113,5 +114,18 @@ export async function saveGuided(projectId: string, componentId: string, config:
     if (!how.then) return;
     await how.then();
     await read().catch(() => undefined);
+  }
+}
+
+/** Saves what the general form hands back. For places that open that form themselves: without this, a new step is lost when it closes. */
+export async function saveStepOfForm(projectId: string, component: ComponentInstance, close: () => void): Promise<void> {
+  const settings = component.attributes ?? {};
+  const isNew = !useProjectStore.getState().currentProject?.components.some((c) => c.id === component.id);
+  const kind = extractComponentId(component.component_type);
+  const name = isNew ? String(settings.asset_name || settings.asset_name_prefix || settings.sensor_name || settings.resource_key || kind).split('/').pop()!.replace(/\W/g, '_') : component.id;
+  try {
+    await saveGuided(projectId, kind, { ...settings, name }, { said: isNew ? `Added ${name}.` : `Saved ${name}.`, close });
+  } catch (e) {
+    notify.problem(e, { title: 'It wasn’t saved' });
   }
 }

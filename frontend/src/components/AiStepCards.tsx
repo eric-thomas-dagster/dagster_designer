@@ -1,6 +1,8 @@
 import { useState } from 'react';
 import { Sparkles, FileText, BrainCircuit, Search, ShieldCheck, Film, Mic, MessagesSquare, Share2, type LucideIcon } from 'lucide-react';
 import { useProjectStore } from '@/hooks/useProject';
+import { saveStepOfForm } from '@/lib/addStep';
+import { approvalStep, settledFor } from '@/lib/approvalStep';
 import { DocumentExtractionWizard } from './DocumentExtractionWizard';
 import { DocumentExtractorConfigStep } from './DocumentExtractorConfigStep';
 import { OcrExtractorConfigStep } from './OcrExtractorConfigStep';
@@ -164,10 +166,7 @@ export function AiStepCards({ query, onOpenAgents }: { query: string; onOpenAgen
           pathPlaceholder=""
           existingOnly
           nextTitle="Where do they say yes?"
-          attributesFor={(id, source) => ({
-            asset_name: `${source.split('/').pop()}_approved`,
-            ...(id !== 'slack_approval_gate' && id !== 'teams_approval_gate' && { approval_dir: 'approvals' }),
-          })}
+          attributesFor={(id, source) => approvalStep(id, source, currentProject)}
           targetOptions={[
             { id: 'slack_approval_gate', label: 'In Slack', description: 'Posts the result to a channel and waits for a thumbs up from the people you name.' },
             { id: 'teams_approval_gate', label: 'In Microsoft Teams', description: 'Posts the result to a channel and waits for a reaction or a reply.' },
@@ -332,12 +331,14 @@ function ConfigHandoff({
   initialAttributes?: Record<string, any>;
   onDone: () => void;
 }) {
+  const projectId = useProjectStore((s) => s.currentProject?.id ?? '');
   return (
     <ComponentConfigModal
       component={null}
       componentType={componentType}
       initialAttributes={initialAttributes}
-      onSave={onDone}
+      settled={settledFor(initialAttributes)}
+      onSave={(component) => saveStepOfForm(projectId, component, onDone)}
       onClose={onDone}
     />
   );

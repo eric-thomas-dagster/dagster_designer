@@ -80,6 +80,16 @@ def test_what_only_works_on_this_computer(root, monkeypatch):
     assert "hidden" not in str(plus_ready.check(root))
 
 
+def test_approvals_in_slack_teams_or_email_need_cloud_storage_too(root):
+    step(root, "slack", target="agentic_pipeline", approval_dir="data/approvals", slack_channel="#ok")
+    step(root, "teams", approval_dir="{{ project_root }}/approvals")
+    step(root, "email", approval_dir="gs://b/approvals")
+    step(root, "starts_a_run", target="run_request", approval_dir="data/approvals")
+    assert sorted(kinds(root)) == [("approval", "slack", True), ("approval", "teams", True)]
+    said = {f["step"]: f["text"] for f in plus_ready.check(root)}
+    assert "run_request" in said["teams"] and "run_request" not in said["slack"]
+
+
 def test_a_path_in_somebodys_own_code(root, tmp_path):
     (tmp_path / "rates.json").write_text("{}", encoding="utf-8")
     code = root / "src" / "demo" / "defs" / "mine.py"

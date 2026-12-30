@@ -129,13 +129,28 @@ def _path_finding(step: str, at: tuple, value: str, root: Path) -> dict[str, Any
                     step, at, fix="Copy it into the project" if small else None)
 
 
+def _on_disk(folder: str) -> bool:
+    return "://" not in folder and "{{" not in ROOT.sub("", folder)
+
+
+def _approval(step: str, at: tuple, own: bool = False) -> dict[str, Any]:
+    """`own`: an approval inside an agent. That one always keeps its question and its paused work in a folder, wherever it is asked."""
+    return _finding("approval", "An approval there would be lost", "Its answer is kept in a folder, and on Dagster+ that is gone when the run ends. "
+                    + ("Give it a folder in cloud storage: one that starts with s3://, gs:// or az://. Asking in Slack or Teams doesn't change that, since the agent keeps its paused work there too." if own
+                       else "Let a yes start the next step by itself (target: run_request, in Slack and Teams), which needs no folder. Or give it one in cloud storage, that starts with s3://, gs:// or az://."),
+                    step, at)
+
+
 def _in_steps(steps: list[tuple[str, dict[str, Any]]], root: Path, saved: dict[str, str]) -> Iterator[dict[str, Any]]:
     keys: dict[str, str] = {}
     for step, attributes in steps:
         for at, value in _values(attributes):
             key = next((k for k in reversed(at) if isinstance(k, str)), "")
             if key == "approval_dir":
-                continue  # told once for its step, below
+                # In Slack and Teams, `run_request` keeps everything in the message itself and needs no folder.
+                if len(at) == 1 and _on_disk(value) and attributes.get("target") != "run_request":
+                    yield _approval(step, at, own=attributes.get("target") == "agentic_pipeline")
+                continue  # an agent's own is told once for its step, below
             for name in (a or b for a, b in _ENV.findall(value)):
                 keys.setdefault(name, step)
             if key.endswith(("_env_var", "_env")) and re.fullmatch(r"[A-Za-z_]\w*", value):
@@ -159,9 +174,8 @@ def _in_steps(steps: list[tuple[str, dict[str, Any]]], root: Path, saved: dict[s
                 name = _PROGRAMS[s["op"]]
                 yield _finding("program", f"It uses {name} on this computer", f"Dagster+ doesn't have {name} or your sign-in. In this step, choose an AI model with a key instead.",
                                step, ("steps", n, "op"))
-            if s.get("op") == "approve" and "://" not in str(s.get("approval_dir") or "") and "{{" not in str(s.get("approval_dir") or ""):
-                yield _finding("approval", "Nobody could approve it there", "It keeps its question in a folder, and on Dagster+ that is gone when the run ends. "
-                               "Keep approvals in cloud storage: give the step a folder that starts with s3://, gs:// or az://.", step, ("steps", n, "approval_dir"))
+            if s.get("op") == "approve" and _on_disk(str(s.get("approval_dir") or "")):
+                yield _approval(step, ("steps", n, "approval_dir"), own=True)
             if s.get("op") == "write_vector_store" and str(s.get("provider") or "").startswith("chroma") and "://" not in str(s.get("connection_string") or ""):
                 yield _finding("database", "What it learned is gone after the run", "This knowledge base is saved in a folder of the project. On Dagster+ each run starts with the copy that was published. "
                                "To keep new knowledge, use one online.", step, ("steps", n, "provider"), sure=False)

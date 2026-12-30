@@ -9,6 +9,7 @@ import { withServer } from '@/lib/agentCanvas';
 import { friendlyError } from '@/lib/friendlyError';
 import { agentsApi, API_BASE, assetsApi, filesApi, type ComponentSetting } from '@/services/api';
 import { Field, INPUT_CLASS, Instructions, LINK } from './AgentFields';
+import { AskInChat } from './AskInChat';
 import { AddAgentTools, ServerToolList, useAgentTools } from './AgentTools';
 
 type Settings = Record<string, any>;
@@ -59,6 +60,7 @@ export function ApprovalFields({ step, set }: { step: Step; set: SetStep }) {
     <>
       <Instructions rows={2} label="What should they know before they decide? (optional)" value={step.summary} onChange={(v) => set({ summary: v || undefined })} />
       <p className="text-xs text-gray-500">The agent stops here. The question shows up on the Agents page with what this step reads. After a yes it carries on by itself.</p>
+      <AskInChat step={step} />
     </>
   );
 }
