@@ -105,18 +105,24 @@ def _jobs(names: list[str | None]) -> list[str]:
     return list(dict.fromkeys(n for n in names if n and not n.startswith("__")))
 
 
-async def found(project) -> list[dict[str, Any]]:
-    """Every schedule and sensor, from the project as it is on disk now."""
+async def found(project, as_loaded: bool = False) -> list[dict[str, Any]]:
+    """Every schedule and sensor, from the project as it is on disk now. `as_loaded`: as Dagster has it already, without waiting for a change to load."""
     from ..api.projects import _ensure_dev_server, _reload_dev_server_locations
     from .project_service import project_service
     if not project.is_dagster_plus:
         if await _ensure_dev_server(project) is None:
             raise Unavailable("Dagster couldn't be started on this computer. Check that the project loads with check_project.")
+        if as_loaded:
+            return await _listed(project)
         async with _reloading.setdefault(project.id, asyncio.Lock()):
             now = _files(project_service._get_project_dir(project).resolve())
             if not await _has_loaded(project, now):
                 await _reload_dev_server_locations(project)
                 _loaded[project.id] = now[0]
+    return await _listed(project)
+
+
+async def _listed(project) -> list[dict[str, Any]]:
     out = []
     for repo in ((await _ask(project, _LIST)).get("repositoriesOrError") or {}).get("nodes") or []:
         where = {"repositoryLocationName": repo["location"]["name"], "repositoryName": repo["name"]}

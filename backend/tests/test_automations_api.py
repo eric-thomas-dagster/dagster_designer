@@ -140,3 +140,20 @@ def test_the_assistant_is_told_what_starts_by_itself():
     assert "- news: 0 8 * * 1-5 (America/New_York); makes a" in said and "- watch: 0 * * * * (UTC), off until it is turned on; runs 2 checks on db/orders" in said
     assert "- feed: RssFeedSensor ; makes b" in said and "PIPELINES NOTHING STARTS (1):\n- lonely" in said
     assert "OF THEIR OWN (1):\n- d" in said and said.rstrip().endswith("STARTS THEM (1):\n- c")
+
+
+def test_turning_one_on_waits_for_a_change_to_load_only_when_dagster_does_not_know_it(monkeypatch):
+    row = {"kind": "schedule", "name": "daily", "on": False, "_id": "i", "_where": {"repositoryLocationName": "a", "repositoryName": "r"}}
+    asked = []
+
+    async def found(project, as_loaded=False):
+        asked.append(as_loaded)
+        return [row] if known or not as_loaded else []
+    async def turned(project, one, on): return on
+    monkeypatch.setattr(automations, "found", found)
+    monkeypatch.setattr(automations, "turn", turned)
+    monkeypatch.setattr(api.project_service, "get_project", lambda pid: SimpleNamespace(is_dagster_plus=False))
+    for known, expected in ((True, [True]), (False, [True, False])):
+        asked.clear()
+        assert asyncio.run(api.turn("p", api.Turn(kind="schedule", name="daily", on=True))) == {"on": True}
+        assert asked == expected

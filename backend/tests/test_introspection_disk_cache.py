@@ -76,3 +76,7 @@ def test_validation_always_runs_the_real_thing(env, monkeypatch):
     ok, err = asyncio.run(svc.validate_project_defs_async(project))
     assert (ok, err) == (True, None)
     assert env.calls == 2
+    # The page that asks next doesn't load it all again, unless a file changed since.
+    assert env.load() == {"assets": [2]} and env.calls == 2
+    (env.project_dir / "src" / "defs.yaml").write_text("type: b, changed after the check\n", encoding="utf-8")
+    assert env.load() == {"assets": [3]}
