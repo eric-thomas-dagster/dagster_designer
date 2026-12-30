@@ -2,7 +2,7 @@ import { runLive } from '@/lib/liveRun';
 import { leftOutNote, rangesOf, stepsForPart, stepsForParts } from '@/lib/partRun';
 import { trackRun, useIsRunning } from '@/lib/runningAssets';
 import { deleteStep } from '@/lib/stepEdits';
-import { useState, useEffect, useMemo, Suspense } from 'react';
+import { useState, useEffect, useMemo, useRef, Suspense } from 'react';
 import { useSimpleMode } from '@/hooks/useSimpleMode';
 import { useQuery } from '@tanstack/react-query';
 import * as DropdownMenu from '@radix-ui/react-dropdown-menu';
@@ -118,6 +118,14 @@ function FreshnessPolicySection({ isConfigured, children }: { isConfigured: bool
     </div>
   );
 }
+
+type UnsavedDetails = {
+  editableMetadata: { description: string; group_name: string; owners: string[]; tags: string };
+  lineageDeps: string[];
+  initialLineageDeps: string[];
+};
+/** Details typed for a step and not saved yet, by project and step. */
+const unsavedDetails = new Map<string, UnsavedDetails>();
 
 export function PropertyPanel({ nodeId, onConfigureComponent, onOpenFile, onNewPrimitiveForAsset, onOpenDetail, onOpenMonitor, onSaveComponent }: PropertyPanelProps) {
   // Simple mode: name and description up front, the Dagster details (key, group, owners, tags...) folded away.
@@ -419,7 +427,11 @@ export function PropertyPanel({ nodeId, onConfigureComponent, onOpenFile, onNewP
   const [, setTranslation] = useState<Record<string, any>>({});
   // Only this step: another one can be run while the first is still going.
   const isMaterializing = useIsRunning(currentProject?.id, (currentProject?.graph.nodes.find((n) => n.id === nodeId)?.data as any)?.asset_key || nodeId || '');
-  const [isSaving, setIsSaving] = useState(false);
+  const editKey = `${currentProject?.id} ${nodeId}`;
+  const editKeyRef = useRef(editKey);
+  editKeyRef.current = editKey;
+  const [savingFor, setSavingFor] = useState<string | null>(null);
+  const isSaving = savingFor === editKey;
   const [materializeResult, setMaterializeResult] = useState<{ of: string | null; success: boolean; message: string } | null>(null);
   const [saveResult, setSaveResult] = useState<{ success: boolean; message: string } | null>(null);
   const [showMaterializeMenu, setShowMaterializeMenu] = useState(false);
@@ -460,11 +472,24 @@ export function PropertyPanel({ nodeId, onConfigureComponent, onOpenFile, onNewP
   // real asset.
   const [lineageDeps, setLineageDeps] = useState<string[]>([]);
   const [initialLineageDeps, setInitialLineageDeps] = useState<string[]>([]);
-
+  // The panel stays while another step is picked. What was typed for this one is kept for it, never shown on (or saved to) the next.
+  const typed = useRef<UnsavedDetails | null>(null);
+  typed.current = hasEdited ? { editableMetadata, lineageDeps, initialLineageDeps } : null;
+  useEffect(() => {
+    const kept = unsavedDetails.get(editKey);
+    setSaveResult(null);
+    if (kept) {
+      setEditableMetadata(kept.editableMetadata);
+      setLineageDeps(kept.lineageDeps);
+      setInitialLineageDeps(kept.initialLineageDeps);
+    }
+    setHasEdited(!!kept);
+    return () => { if (typed.current) unsavedDetails.set(editKey, typed.current); };
+  }, [editKey]);
   useEffect(() => {
     // Only reset form when switching to a different node (nodeId changes)
     // Don't reset while user is editing or saving
-    if (node && !hasEdited && !isSaving) {
+    if (node && !hasEdited && !isSaving && !unsavedDetails.has(editKey)) {
       setFormData(node.data.attributes || {});
       setLabel(node.data.label || '');
       setTranslation(node.data.translation || {});
@@ -491,7 +516,7 @@ export function PropertyPanel({ nodeId, onConfigureComponent, onOpenFile, onNewP
         setInitialLineageDeps(existingDeps);
       }
     }
-  }, [nodeId, node, isAssetNode, hasEdited, isSaving, currentProject]);
+  }, [nodeId, node, isAssetNode, hasEdited, isSaving, currentProject, editKey]);
 
   // Check if asset is partitioned
   useEffect(() => {
@@ -538,7 +563,9 @@ export function PropertyPanel({ nodeId, onConfigureComponent, onOpenFile, onNewP
     const handleSaveMetadata = async () => {
       if (!currentProject) return;
 
-      setIsSaving(true);
+      const typedHere = typed.current;
+      const stillHere = () => editKeyRef.current === editKey;
+      setSavingFor(editKey);
       setSaveResult(null);
 
       try {
@@ -590,28 +617,28 @@ export function PropertyPanel({ nodeId, onConfigureComponent, onOpenFile, onNewP
         });
         if (!result.ok) {
           await loadProject(currentProject.id);
-          setSaveResult({
-            success: false,
-            message: `This change would have broken the project, so it was undone:\n${result.error}`,
-          });
+          if (stillHere()) setSaveResult({ success: false, message: `This change would have broken the project, so it isn't saved:\n${result.error}` });
+          else notify.problem(`This change would have broken the project, so it isn't saved:\n${result.error}`, { title: `${assetKey} was not changed` });
           return;
         }
 
-        setSaveResult({
-          success: true,
-          message: 'Asset metadata updated successfully.',
-        });
-
         await loadProject(currentProject.id);
+        // Saved: nothing is waiting here any more, unless more was typed meanwhile.
+        unsavedDetails.delete(editKey);
+        if (!stillHere()) {
+          notify.success(`Saved ${assetKey}.`);
+          return;
+        }
+        if (JSON.stringify(typed.current) === JSON.stringify(typedHere)) setHasEdited(false);
+        else setInitialLineageDeps(lineageDeps);
+        setSaveResult({ success: true, message: 'Saved.' });
       } catch (error) {
         console.error('Failed to save metadata:', error);
-        setSaveResult({
-          success: false,
-          message: 'Failed to save metadata. Check console for details.',
-        });
+        // What was typed stays, to try again.
+        if (stillHere()) setSaveResult({ success: false, message: "Your changes weren't saved. Try again in a moment." });
+        notify.problem(error, { title: `Could not save ${node.data.asset_key || node.id}` });
       } finally {
-        setIsSaving(false);
-        setHasEdited(false);
+        setSavingFor((now) => (now === editKey ? null : now));
       }
     };
 
@@ -1470,6 +1497,9 @@ export function PropertyPanel({ nodeId, onConfigureComponent, onOpenFile, onNewP
                           if (!currentProject || !sourceComponent) return;
                           setSavingInline(true);
                           try {
+                            // The same way the full form saves: it also works for an imported project, checks that the
+                            // project still loads, and says how it went.
+                            if (onSaveComponent) { await onSaveComponent({ ...sourceComponent, attributes: inlineAttrs }); return; }
                             const updated = currentProject.components.map((c) =>
                               c.id === sourceComponent.id
                                 ? { ...c, attributes: inlineAttrs }
@@ -2149,7 +2179,7 @@ export function PropertyPanel({ nodeId, onConfigureComponent, onOpenFile, onNewP
           <div className="flex items-center gap-2 px-4 py-3 border-t border-gray-200 bg-amber-50">
             <span className="text-xs text-amber-800 flex-1 whitespace-nowrap">Unsaved changes</span>
             <button
-              onClick={() => setHasEdited(false)}
+              onClick={() => { unsavedDetails.delete(editKey); setHasEdited(false); }}
               disabled={isSaving}
               className="px-3 py-1.5 text-sm text-gray-700 bg-white border border-gray-300 rounded-md hover:bg-gray-50 disabled:opacity-50"
             >
