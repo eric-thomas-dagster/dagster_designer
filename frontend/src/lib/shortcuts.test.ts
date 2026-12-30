@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest';
-import { SHORTCUTS, cycleTab, isTypingTarget, keyParts, shortcutForEvent, type KeyLike } from './shortcuts';
+import { buildNavGroups, NAV_META } from './simpleMode';
+import { SHORTCUTS, TAB_SHORTCUT_ORDER, cycleTab, isTypingTarget, keyParts, shortcutForEvent, type KeyLike } from './shortcuts';
 
 const ev = (key: string, o: Partial<KeyLike> = {}): KeyLike => ({ key, metaKey: false, ctrlKey: false, altKey: false, shiftKey: false, ...o });
 
@@ -11,9 +12,15 @@ describe('shortcutForEvent', () => {
     expect(shortcutForEvent(ev('k', { metaKey: true }), false)).toBeNull();
   });
   it('maps digits to the tabs in menu order', () => {
-    expect(shortcutForEvent(ev('1', { ctrlKey: true }), false)?.action).toBe('view:assets');
-    expect(shortcutForEvent(ev('4', { ctrlKey: true }), false)?.action).toBe('view:monitors');
-    expect(shortcutForEvent(ev('9', { ctrlKey: true }), false)?.action).toBe('view:library');
+    expect(shortcutForEvent(ev('1', { ctrlKey: true }), false)?.action).toBe('view:home');
+    expect(shortcutForEvent(ev('2', { ctrlKey: true }), false)?.action).toBe('view:assets');
+    expect(shortcutForEvent(ev('9', { ctrlKey: true }), false)?.action).toBe('view:primitives');
+  });
+  it('numbers the sidebar from the top, with the names it shows', () => {
+    const items = Object.keys(NAV_META).map((value) => ({ value, label: value }));
+    const sidebar = buildNavGroups(items, { simple: true, showAdvanced: false }).flatMap((g) => g.items);
+    const byId = new Map(sidebar.map((i) => [i.value, i.label]));
+    expect(TAB_SHORTCUT_ORDER.map(([id]) => byId.get(id))).toEqual(TAB_SHORTCUT_ORDER.map(([, label]) => label));
   });
   it('does not fire a plain shortcut when shift is also held', () => {
     expect(shortcutForEvent(ev('n', { ctrlKey: true, shiftKey: true }), false)).toBeNull();
