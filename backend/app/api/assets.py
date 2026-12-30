@@ -3,6 +3,7 @@
 import asyncio
 import sys
 import json
+import os
 import re
 import shutil
 import subprocess
@@ -1055,6 +1056,13 @@ async def get_local_file(project_id: str, path: str):
     return FileResponse(str(p))
 
 
+def _as_the_step_sees_it(project_id: str, path: str) -> str:
+    """A path from a step's settings: one that isn't complete starts at the project's folder, where the step runs."""
+    path = os.path.expanduser(os.path.expandvars(path.strip()))
+    project = None if "://" in path or os.path.isabs(path) else project_service.get_project(project_id)
+    return str(project_service._get_project_dir(project) / path) if project else path
+
+
 @router.get("/{project_id}/sample-files")
 async def get_sample_files(project_id: str, path: str, limit: int = 6):
     """List up to `limit` files matching a raw fsspec path/glob, with no
@@ -1067,7 +1075,7 @@ async def get_sample_files(project_id: str, path: str, limit: int = 6):
     """
     try:
         import fsspec
-        fs, _, paths = fsspec.get_fs_token_paths(path)
+        fs, _, paths = fsspec.get_fs_token_paths(_as_the_step_sees_it(project_id, path))
         if len(paths) == 1 and fs.isdir(paths[0]):
             paths = [p for p in fs.ls(paths[0], detail=False) if not fs.isdir(p)]
         paths = paths[: max(1, limit)]
@@ -1163,17 +1171,20 @@ async def get_sample_rows(project_id: str, path: str, limit: int = 8):
     substitution dataframe_from_csv's own `file_path` field does, since
     this reads the exact same attribute value.
     """
-    import os
     import pandas as pd
-    resolved = os.path.expandvars(path)
     try:
+        resolved = _as_the_step_sees_it(project_id, path)
         ext = Path(resolved).suffix.lower()
+        if ext in (".xlsx", ".xls", ".json", ".jsonl", ".ndjson") and "://" not in resolved:
+            from .results import read_table
+            table = read_table(Path(resolved), limit)
+            return {"columns": table.columns, "rows": table.rows, **({"error": table.error} if table.error else {})}
         if ext == ".json":
             df = pd.read_json(resolved).head(limit)
         elif ext == ".parquet":
             df = pd.read_parquet(resolved).head(limit)
         else:
-            df = pd.read_csv(resolved, nrows=limit)
+            df = pd.read_csv(resolved, sep="\t" if ext == ".tsv" else ",", nrows=limit, dtype=str)  # as written: 00123 stays
         return {"columns": list(df.columns), "rows": json.loads(df.to_json(orient="records"))}
     except Exception as e:
         return {"columns": [], "rows": [], "error": str(e)}
