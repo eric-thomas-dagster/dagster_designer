@@ -72,7 +72,8 @@ def test_validation_always_runs_the_real_thing(env, monkeypatch):
     env.load()
     project = SimpleNamespace(id="dc", dagster_package_subdir=None)
     svc = ais.asset_introspection_service
-    monkeypatch.setattr(svc, "_get_project_dir", lambda p: env.project_dir)
+    # On the class: pytest before 9 leaves a copy on the shared object, which then hides what later tests put on the class.
+    monkeypatch.setattr(type(svc), "_get_project_dir", lambda self, p: env.project_dir)
     ok, err = asyncio.run(svc.validate_project_defs_async(project))
     assert (ok, err) == (True, None)
     assert env.calls == 2
