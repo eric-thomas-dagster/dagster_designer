@@ -19,9 +19,12 @@ outputs, never an arbitrary path from the request.
 
 from __future__ import annotations
 
+import asyncio
+import contextlib
 import json
 import os
 import pickle
+import sqlite3
 import subprocess
 import sys
 from datetime import datetime, timezone
@@ -34,8 +37,11 @@ from fastapi import APIRouter, HTTPException
 from fastapi.responses import FileResponse
 from pydantic import BaseModel
 
+from ..core.console_isolation import isolated_console_kwargs
+from ..core.uv_binary import project_subprocess_env
 from ..services import step_settings
 from ..services.project_service import project_service
+from .assets import remember_schema
 
 router = APIRouter(prefix="/results", tags=["results"])
 
@@ -114,6 +120,25 @@ def saved_text(project_dir: Path, asset_key: str) -> str | None:
     if isinstance(value, dict):
         value = value.get("text")
     return value if isinstance(value, str) else None
+
+
+def saved_file(project_dir: Path, asset_key: str) -> Path | None:
+    """The file this step's last run saved, or None when that run saved its result somewhere else."""
+    home = (project_dir / ".designer_dagster_home").resolve()
+    p = (home / "storage" / asset_key).resolve()
+    if home / "storage" not in p.parents:
+        return None
+    if p.is_dir():  # one file for each partition: the newest
+        p = max((f for f in p.iterdir() if f.is_file()), key=lambda f: f.stat().st_mtime, default=p)
+    if not p.is_file() or p.stat().st_size > 200_000_000:
+        return None
+    try:
+        with contextlib.closing(sqlite3.connect(f"{(home / 'history' / 'runs' / 'index.db').as_uri()}?mode=ro", uri=True, timeout=2)) as db:
+            row = db.execute("select last_materialization_timestamp from asset_keys where asset_key = ?", (json.dumps(asset_key.split("/")),)).fetchone()
+        ran = datetime.fromisoformat(row[0]).replace(tzinfo=timezone.utc).timestamp()
+    except (sqlite3.Error, TypeError, ValueError, IndexError):
+        return None
+    return p if p.stat().st_mtime > ran - 60 else None
 
 
 def _saved_after(project_dir: Path, asset_key: str, ts: str) -> bool:
@@ -304,12 +329,40 @@ async def asset_result(project_id: str, asset_key: str, limit: int = 50):
     table = None
     for p, _kind in outs:
         if p.is_file() and p.suffix.lower() in _READABLE:
-            import asyncio
             table = await asyncio.to_thread(read_table, p, limit)
             break
     return AssetResultResponse(asset_key=asset_key, files=files, table=table, site=f"/results/{project_id}/site/{quote(asset_key.replace('/', '~'))}/" if site_folder(project, project_dir, asset_key) else None,
                                last_run=latest_run(project_dir, asset_key, step_settings.fingerprint(project, asset_key)),
                                text=saved_text(project_dir, asset_key))
+
+
+@router.get("/{project_id}/saved")
+async def saved_result(project_id: str, asset_key: str, limit: int = 50):
+    """What the last run saved, in the preview's shape. Quick, as it doesn't load the project; `success` is False when
+    there is nothing to read this way, and the regular preview has to answer."""
+    project, project_dir = _project_and_dir(project_id)
+    p = await asyncio.to_thread(saved_file, project_dir, asset_key)
+    if p is None:
+        return {"success": False}
+    kinds = next(((n.data or {}).get("kinds") or [] for n in project.graph.nodes if ((n.data or {}).get("asset_key") or n.id) == asset_key), [])
+    ai = bool({"llm", "agent", "ai"} & set(kinds))
+    text = saved_text(project_dir, asset_key) if ai else None
+    if text and text.lstrip()[:1] not in ("{", "["):
+        return {"success": True, "value": text, "from_last_run": True}
+    env = project_subprocess_env(project_dir, fast_load=True)
+    env["PYTHONPATH"] = os.pathsep.join(filter(None, [str(project_dir / "src"), env.get("PYTHONPATH")]))
+    try:
+        done = await asyncio.to_thread(
+            subprocess.run,
+            [str(project_service._get_project_python_path(project)), "-m", "scripts.saved_asset", str(p), str(max(1, min(limit, 500))), "1" if ai else "0"],
+            cwd=Path(__file__).resolve().parents[2], env=env, capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=30, **isolated_console_kwargs(),
+        )
+        out = json.loads(done.stdout.strip().splitlines()[-1]) if done.returncode == 0 else {"success": False}
+    except (OSError, subprocess.TimeoutExpired, ValueError, IndexError):
+        return {"success": False}
+    if out.get("columns"):
+        remember_schema(project_id, asset_key, list(out["columns"]), dict(out.get("dtypes") or {}))
+    return out
 
 
 @router.get("/{project_id}/site/{asset}/{path:path}")

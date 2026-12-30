@@ -115,7 +115,9 @@ function AssetResultView({ projectId, assetKey }: { projectId: string; assetKey:
         /* no file info -- still try the regular preview below */
       }
       try {
-        const p: AssetDataPreview = await assetsApi.previewData(projectId, assetKey, { sampleLimit: SHOW_ROWS });
+        const kept = await resultsApi.saved(projectId, assetKey, SHOW_ROWS).catch(() => null);
+        if (!alive) return;
+        const p: AssetDataPreview = kept?.success ? kept : await assetsApi.previewData(projectId, assetKey, { sampleLimit: SHOW_ROWS });
         if (!alive) return;
         if (p.success && p.columns) {
           setRows({
@@ -167,7 +169,7 @@ function AssetResultView({ projectId, assetKey }: { projectId: string; assetKey:
 
       {loading && (
         <div className="flex items-center gap-2 text-sm text-gray-500 py-6">
-          <Loader2 className="w-4 h-4 animate-spin" /> Getting the first rows…
+          <Loader2 className="w-4 h-4 animate-spin" /> Getting the result…
         </div>
       )}
 

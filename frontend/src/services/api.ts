@@ -3090,6 +3090,9 @@ export const knowledgeApi = {
 export const resultsApi = {
   asset: async (projectId: string, assetKey: string, limit = 50): Promise<AssetResult> =>
     (await api.get<AssetResult>(`/results/${projectId}/asset`, { params: { asset_key: assetKey, limit: String(limit) } })).data,
+  /** What the last run saved, without loading the project. `success` is false when only the regular preview can tell. */
+  saved: async (projectId: string, assetKey: string, limit = 50): Promise<AssetDataPreview> =>
+    (await api.get<AssetDataPreview>(`/results/${projectId}/saved`, { params: { asset_key: assetKey, limit: String(limit) } })).data,
   /** Opens (or reveals) one of the asset's declared output files with the OS -- the fallback when the desktop shell can't. */
   open: async (projectId: string, assetKey: string, path: string, reveal = false): Promise<void> => {
     await api.post(`/results/${projectId}/open`, { asset_key: assetKey, path, reveal });
