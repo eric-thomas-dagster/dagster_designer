@@ -63,6 +63,7 @@ import type { IngestionPrefill } from '../lib/ingestionWizardFlow';
 import { notify, confirmDialog } from './Notifications';
 import { startRun, useAnyRunning } from '@/lib/runningAssets';
 import { runLive } from '@/lib/liveRun';
+import { leftOutNote, stepsForPart } from '@/lib/partRun';
 import { announceRan, seeResultAction, openRunResult, assetsToRunForResult, setResultViewer } from '@/lib/runResult';
 import { classifyStatus } from '@/lib/status';
 import { materializeFailure } from '@/lib/materializeError';
@@ -462,6 +463,8 @@ function nodeById<T extends { id: string }>(nodes: T[], id: string): T | undefin
   return idx.get(id);
 }
 
+interface PartRun { tags?: Record<string, string>; openResult?: boolean; before?: 'all' | 'missing' }
+
 function GraphEditorInner({ onNodeSelect, onPrimitiveClick, onAddDataSource, viewMode, onViewModeChange, onOpenAssetDetail, onDropComponent, onEditComponent, ribbonHost }: GraphEditorProps) {
   const { advanced: advancedView } = useSimpleMode();
   const [addDataOpen, setAddDataOpen] = useState(false);
@@ -779,8 +782,9 @@ function GraphEditorInner({ onNodeSelect, onPrimitiveClick, onAddDataSource, vie
 
   // Launchpad state
   const [showLaunchpad, setShowLaunchpad] = useState(false);
-  // What the run was asked for, kept while they pick the day: what goes into it, and whether to open what it made.
-  const partRunRef = useRef<{ tags?: Record<string, string>; openResult?: boolean }>({});
+  // What the run was asked for, kept while they pick the day: what goes into it, whether to open what it made,
+  // and whether to run every step before it or only those with nothing to read yet.
+  const partRunRef = useRef<PartRun>({});
   const [launchpadAssetKey, setLaunchpadAssetKey] = useState<string>('');
   // Stable array reference for Launchpad's assetKeys prop -- passing a
   // fresh `[launchpadAssetKey]` literal inline recreates the array on
@@ -795,7 +799,7 @@ function GraphEditorInner({ onNodeSelect, onPrimitiveClick, onAddDataSource, vie
   const launchpadAssetKeys = React.useMemo(() => [launchpadAssetKey], [launchpadAssetKey]);
 
   /** A step that is made one day (or week, region, ...) at a time: ask which one, then run that. */
-  const askWhichPart = useCallback((assetKey: string, run: { tags?: Record<string, string>; openResult?: boolean } = {}) => {
+  const askWhichPart = useCallback((assetKey: string, run: PartRun = {}) => {
     partRunRef.current = run;
     setLaunchpadAssetKey(assetKey);
     setShowLaunchpad(true);
@@ -865,7 +869,7 @@ function GraphEditorInner({ onNodeSelect, onPrimitiveClick, onAddDataSource, vie
         const info = await partitionsApi.getPartitionInfo(currentProject.id, assetKey);
         if (info.is_partitioned) {
           finished();
-          askWhichPart(assetKey, { tags, openResult: true });
+          askWhichPart(assetKey, { tags, openResult: true, before: 'all' });
           return;
         }
       } catch {
@@ -1033,17 +1037,19 @@ function GraphEditorInner({ onNodeSelect, onPrimitiveClick, onAddDataSource, vie
     }
   }, [currentProject, loadProject, beginRun, askWhichPart]);
 
-  // The preview panels open this from "Run to see the result".
-  const handleOpenLaunchpad = useCallback((assetKey: string) => askWhichPart(assetKey, { openResult: true }), [askWhichPart]);
+  // The preview panels open this from "Run to see the result", which runs every step before it too.
+  const handleOpenLaunchpad = useCallback((assetKey: string) => askWhichPart(assetKey, { openResult: true, before: 'all' }), [askWhichPart]);
 
   const handleLaunchpadSubmit = useCallback(async (config?: Record<string, any>, tags?: Record<string, string>, partition?: string) => {
     if (!currentProject || !launchpadAssetKey) return;
-    const { tags: said, openResult } = partRunRef.current;
+    const { tags: said, openResult, before = 'missing' } = partRunRef.current;
     const finished = beginRun(launchpadAssetKey);
     if (!finished) return;
     const name = partition ? `${launchpadAssetKey} (${partition})` : launchpadAssetKey;
     try {
-      const result = await projectsApi.materialize(currentProject.id, [launchpadAssetKey], config, { ...said, ...tags }, partition);
+      const { keys, leftOut } = partition ? await stepsForPart(currentProject.id, currentProject.graph, launchpadAssetKey, partition, before) : { keys: [launchpadAssetKey], leftOut: [] };
+      if (leftOut.length) notify.info(leftOutNote(leftOut, launchpadAssetKey));
+      const result = await projectsApi.materialize(currentProject.id, keys, config, { ...said, ...tags }, partition);
       if (result.success) {
         await loadProject(currentProject.id);
         if (openResult) {
