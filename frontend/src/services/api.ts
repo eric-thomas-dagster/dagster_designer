@@ -1409,6 +1409,11 @@ export const projectsApi = {
     return response.data as any;
   },
 
+  /** What works on this computer but won't on Dagster+. */
+  readyForPlus: async (projectId: string): Promise<{ findings: PlusFinding[] }> => (await api.get(`/projects/${projectId}/ready-for-plus`)).data,
+  /** Copies what a step needs into the project, and points the step to it. */
+  fixForPlus: async (projectId: string, id: string): Promise<{ step: string; now_at: string }> => (await api.post(`/projects/${projectId}/ready-for-plus/fix`, { id }, { timeout: 120_000 })).data,
+
   /** Whether this computer can publish by itself, and whether GitHub deploys this project already. */
   publishWays: async (projectId: string): Promise<{ directly: boolean; set_up: boolean }> => (await api.get(`/projects/${projectId}/publish-github`)).data,
   /** Save it to GitHub, which deploys it now and at every later save. */
@@ -4612,6 +4617,14 @@ export interface AgentReceipt {
 export interface AgentSuggestion { step: string; title: string; why: string; helps: string[]; edits: WordEdit[]; rules: string[] }
 export interface AgentAdvice { found: Array<{ step: string; kind: string; text: string }>; runs: number; suggestions: AgentSuggestion[] | null; ready: boolean }
 
+export interface PlusFinding {
+  id: string; title: string; text: string; step: string | null;
+  /** It fails there. Otherwise it runs, but not as somebody would expect. */
+  sure: boolean;
+  /** What the button that solves it says; null when a person has to. */
+  fix: string | null;
+  only: 'github' | null;
+}
 export interface GitHubPublish { repository: string; commit: string; code_location: string; deployment: string; organization: string; region?: string; keys: SentKeys }
 
 /** A scheduled task from Claude that can become an agent. `schedule`: cron, on the clock of `time_zone`. */

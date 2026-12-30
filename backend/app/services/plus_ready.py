@@ -1,0 +1,265 @@
+"""What in a project works here but won't on Dagster+: read before it is published, so nobody finds out from a failed run.
+
+On Dagster+ Serverless the project's folder is all there is, and each run gets a fresh computer: what a run writes to disk is
+gone when it ends. Values of keys are looked at, but only the key's name is ever told."""
+import ast
+import copy
+import os
+import re
+import shutil
+import subprocess
+from pathlib import Path
+from typing import Any, Iterator
+
+import yaml
+
+from ..core.console_isolation import isolated_console_kwargs
+
+ROOT = re.compile(r"\{\{\s*project_root\s*\}\}")
+_COPY_LIMIT = 50_000_000  # GitHub warns from here on
+_GITHUB_LIMIT = 100_000_000
+_HOME = re.compile(r"/(users|home|volumes|mnt|media|tmp|private|root)(/|$)", re.I)
+_SERVER = re.compile(r"(?:^|[/@=\s])(localhost|127\.0\.0\.1|0\.0\.0\.0|\[::1\]|host\.docker\.internal)(?=[:/\s?]|$)", re.I)
+_ENV = re.compile(r"\{\{\s*env(?:\.([A-Za-z_]\w*)|\(\s*['\"]([A-Za-z_]\w*)['\"])")
+_DATABASE = re.compile(r"\.(duckdb|ddb|sqlite3?|db)$", re.I)
+_WRITES = {"output_path", "output_file", "output_dir", "output_directory", "destination_path", "destination_file", "export_path"}
+_PROGRAMS = {"claude_code": "Claude Code", "codex": "Codex", "vibe": "Mistral Vibe", "opencode": "OpenCode"}
+# Words for people and models, not places. A path in them is only talk.
+_PROSE = {"description", "system_prompt", "prompt", "prompt_template", "text", "instructions", "sql", "query", "summary"}
+
+
+def is_local(value: str) -> bool:
+    """The same rule as isLocalPath in the frontend's pathFields.ts."""
+    v = value.strip().strip("\"'")
+    if not v or "\n" in v or "{{" in v or "${" in v:
+        return False
+    if v.lower().startswith("file://"):
+        return True
+    if re.match(r"[a-z][a-z0-9+.-]+://", v, re.I):
+        return False
+    return bool(re.match(r"[a-z]:([\\/]|$)|\\\\[^\\]|~([\\/]|$)|(%userprofile%|\$home)([\\/]|$)", v, re.I) or _HOME.match(v))
+
+
+def _place(value: str, root: Path) -> Path:
+    v = ROOT.sub(lambda _: str(root), value.strip().strip("\"'"))
+    v = re.sub(r"^file://", "", v, flags=re.I)
+    path = Path(os.path.expandvars(os.path.expanduser(v)))
+    return Path(os.path.normpath(path if path.is_absolute() else root / path))
+
+
+def _inside(path: Path, root: Path) -> str | None:
+    """Where it is in the project. A link is followed: what it points to doesn't go along."""
+    try:
+        return path.resolve().relative_to(root.resolve()).as_posix()
+    except (ValueError, OSError):
+        return None
+
+
+def _values(value: Any, at: tuple = ()) -> Iterator[tuple[tuple, str]]:
+    if isinstance(value, dict):
+        for k, v in value.items():
+            if k not in _PROSE:
+                yield from _values(v, (*at, k))
+    elif isinstance(value, list):
+        for n, v in enumerate(value):
+            yield from _values(v, (*at, n))
+    elif isinstance(value, str) and value.strip():
+        yield at, value
+
+
+def _files(root: Path, pattern: str) -> list[Path]:
+    return sorted(f for f in (root / "src").rglob(pattern) if not any(p.startswith(".") or p == "__pycache__" for p in f.relative_to(root).parts))
+
+
+def _steps(root: Path) -> list[tuple[str, dict[str, Any]]]:
+    out = []
+    for f in _files(root, "defs.yaml"):
+        try:
+            docs = [d for d in yaml.safe_load_all(f.read_text(encoding="utf-8")) if isinstance(d, dict)]
+        except (OSError, yaml.YAMLError):
+            continue  # a project that can't load says so by itself
+        out += [(f.parent.name, d["attributes"]) for d in docs if isinstance(d.get("attributes"), dict)]
+    return out
+
+
+def _size(path: Path) -> int:
+    total = 0
+    for f in ([path] if path.is_file() else path.rglob("*")):
+        if f.is_file():
+            total += f.stat().st_size
+            if total > _COPY_LIMIT:
+                break
+    return total
+
+
+def _git(root: Path, *args: str, stdin: str | None = None) -> list[str]:
+    try:
+        r = subprocess.run(["git", *args], cwd=root, input=stdin, capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=20, **isolated_console_kwargs())
+    except (OSError, subprocess.SubprocessError):
+        return []
+    return [p for p in r.stdout.split("\0") if p]
+
+
+def _finding(kind: str, title: str, text: str, step: str | None = None, at: tuple = (), *, sure: bool = True, fix: str | None = None, only: str | None = None) -> dict[str, Any]:
+    """`sure`: it fails there. Otherwise it runs, but not as somebody would expect. `only`: for one way of publishing."""
+    return {"id": ":".join([kind, step or "", *map(str, at)]), "kind": kind, "title": title, "text": text, "step": step, "at": list(at), "sure": sure, "fix": fix, "only": only}
+
+
+def _path_finding(step: str, at: tuple, value: str, root: Path) -> dict[str, Any] | None:
+    templated = bool(ROOT.search(value))
+    if not templated and not is_local(value) and not re.match(r"\.\.[\\/]", value.strip()):
+        return None
+    if templated and ("{{" in ROOT.sub("", value)):
+        return None
+    path = _place(value, root)
+    within = _inside(path, root)
+    if within is not None:
+        if templated or not is_local(value):
+            return None
+        return _finding("written_here", f"{path.name} is looked for on this computer", "It is in your project, but the setting says where that is on this computer. "
+                        "Dagster+ keeps the project somewhere else.", step, at, fix="Point to it in the project")
+    kind = "folder" if path.is_dir() else "file"
+    if not path.exists():
+        return _finding("outside", f"{path.name or value} isn't in your project", "It is a place on this computer, which Dagster+ can't reach. "
+                        "Use a file in the project, or cloud storage such as S3, Google Cloud Storage or Azure.", step, at)
+    small = _size(path) <= _COPY_LIMIT
+    return _finding("outside", f"The {kind} {path.name} isn't in your project", f"It is only on this computer, so Dagster+ won't find it. "
+                    + ("Copy it into the project, and it goes along. " if small else "It is too big to go along with the project. ")
+                    + ("If it changes often, keep it in cloud storage instead." if small else "Keep it in cloud storage, such as S3, Google Cloud Storage or Azure."),
+                    step, at, fix="Copy it into the project" if small else None)
+
+
+def _in_steps(steps: list[tuple[str, dict[str, Any]]], root: Path, saved: dict[str, str]) -> Iterator[dict[str, Any]]:
+    keys: dict[str, str] = {}
+    for step, attributes in steps:
+        for at, value in _values(attributes):
+            key = next((k for k in reversed(at) if isinstance(k, str)), "")
+            if key == "approval_dir":
+                continue  # told once for its step, below
+            for name in (a or b for a, b in _ENV.findall(value)):
+                keys.setdefault(name, step)
+            if key.endswith(("_env_var", "_env")) and re.fullmatch(r"[A-Za-z_]\w*", value):
+                keys.setdefault(value, step)
+            if found := _path_finding(step, at, value, root):
+                yield found
+            elif _SERVER.search(value):
+                yield _finding("server", "It connects to a server on this computer", f"{value.strip()[:80] if not re.search(r'[@?]', value) else 'Its address'} only means something here. "
+                               "Dagster+ needs an address it can reach over the internet.", step, at)
+            elif "://" not in value and not value.startswith("md:") and _DATABASE.search(value.strip()):
+                yield _finding("database", f"{Path(value.strip()).name} starts over at every run", "It goes along as it is now. What a run saves in it is gone when that run ends, "
+                               "so the next one won't see it. To keep it, use a database online, such as MotherDuck, Snowflake or BigQuery.", step, at, sure=False)
+            elif key in _WRITES and "://" not in value and "{{" not in value:
+                yield _finding("written", f"{Path(value.strip()).name} is gone after the run", "It is saved on the computer that runs it, and on Dagster+ that is a new one every time. "
+                               "Save it in cloud storage to keep it.", step, at, sure=False)
+        nested = attributes.get("steps") if isinstance(attributes.get("steps"), list) else []
+        for n, s in enumerate(nested):
+            if not isinstance(s, dict):
+                continue
+            if s.get("op") in _PROGRAMS:
+                name = _PROGRAMS[s["op"]]
+                yield _finding("program", f"It uses {name} on this computer", f"Dagster+ doesn't have {name} or your sign-in. In this step, choose an AI model with a key instead.",
+                               step, ("steps", n, "op"))
+            if s.get("op") == "approve" and "://" not in str(s.get("approval_dir") or "") and "{{" not in str(s.get("approval_dir") or ""):
+                yield _finding("approval", "Nobody could approve it there", "It keeps its question in a folder, and on Dagster+ that is gone when the run ends. "
+                               "Keep approvals in cloud storage: give the step a folder that starts with s3://, gs:// or az://.", step, ("steps", n, "approval_dir"))
+            if s.get("op") == "write_vector_store" and str(s.get("provider") or "").startswith("chroma") and "://" not in str(s.get("connection_string") or ""):
+                yield _finding("database", "What it learned is gone after the run", "This knowledge base is saved in a folder of the project. On Dagster+ each run starts with the copy that was published. "
+                               "To keep new knowledge, use one online.", step, ("steps", n, "provider"), sure=False)
+    for name, step in keys.items():
+        value = saved.get(name) or os.environ.get(name) or ""
+        if name == "DESIGNER_RECEIPTS" or not value:
+            continue  # the first is left empty there on purpose
+        if is_local(value):
+            yield _finding("key", f"{name} points to a file on this computer", "Dagster+ can't reach that file. Give it another value there.", step, (name,))
+        elif _SERVER.search(value):
+            yield _finding("key", f"{name} points to a server on this computer", "Dagster+ needs an address it can reach over the internet. Give it another value there.", step, (name,))
+
+
+def _in_code(root: Path) -> Iterator[dict[str, Any]]:
+    for f in _files(root, "*.py"):
+        try:
+            tree = ast.parse(f.read_text(encoding="utf-8"))
+        except (OSError, SyntaxError, ValueError):
+            continue
+        for node in ast.walk(tree):
+            if isinstance(node, ast.Constant) and isinstance(node.value, str) and len(node.value) < 500 and " " not in node.value.strip()[:2] and is_local(node.value) \
+                    and _place(node.value, root).exists() and not re.fullmatch(r"/(tmp|users|home|mnt|media|volumes|private|root)/?", node.value.strip(), re.I):
+                where = f.relative_to(root).as_posix()
+                yield _finding("code", f"{f.name} uses a path on this computer", f"Line {node.lineno} says {node.value[:120]}. Dagster+ can't reach that. "
+                               "Put the file in the project, or in cloud storage, and change the line.", None, (where, node.lineno))
+
+
+def _left_out(steps: list[tuple[str, dict[str, Any]]], root: Path) -> Iterator[dict[str, Any]]:
+    """Git skips some files, and GitHub refuses very big ones."""
+    if not (root / ".git").exists():
+        return
+    named: dict[str, tuple[str, tuple]] = {}
+    for step, attributes in steps:
+        for at, value in _values(attributes):
+            plain = ROOT.sub("", value.strip()).lstrip("/\\") if ROOT.match(value.strip()) else value.strip()
+            if len(plain) < 300 and "{{" not in plain and "://" not in plain and re.search(r"[/\\.]", plain) and (root / plain).is_file() and _inside(root / plain, root):
+                named.setdefault(_inside(root / plain, root) or "", (step, at))
+    if named:
+        for path in _git(root, "check-ignore", "-z", "--stdin", stdin="\0".join(named)):
+            step, at = named[path]
+            yield _finding("skipped", f"{Path(path).name} doesn't go to GitHub", "The project's .gitignore file says to skip it, so it won't reach Dagster+.", step, at, only="github")
+    for path in _git(root, "ls-files", "-z", "--cached", "--others", "--exclude-standard"):
+        try:
+            big = (root / path).stat().st_size
+        except OSError:
+            continue
+        if big > _GITHUB_LIMIT:
+            yield _finding("too_big", f"{Path(path).name} is too big for GitHub", f"It is {big / 1e6:.0f} MB, and GitHub takes at most 100. Keep it in cloud storage.", None, (path,), only="github")
+
+
+def check(root: Path) -> list[dict[str, Any]]:
+    """What to know before publishing, what fails first."""
+    from .warehouse_recipe_service import read_env_file
+    root = root.resolve()
+    steps = _steps(root)
+    found = {f["id"]: f for f in [*_in_steps(steps, root, read_env_file(root)), *_in_code(root), *_left_out(steps, root)]}
+    return sorted(found.values(), key=lambda f: not f["sure"])
+
+
+def _free_name(folder: Path, name: str) -> Path:
+    target, n = folder / name, 2
+    while target.exists():
+        target = folder / f"{Path(name).stem}-{n}{Path(name).suffix}"
+        n += 1
+    return target
+
+
+def fix(root: Path, finding_id: str) -> tuple[str, dict[str, Any], str]:
+    """Copies what is missing into the project. Gives the step, its settings to change, and the file or folder's new place.
+    Raises LookupError when it isn't a problem any more."""
+    root = root.resolve()
+    found = next((f for f in check(root) if f["id"] == finding_id and f["fix"]), None)
+    if not found:
+        raise LookupError("That isn't a problem any more. Check again.")
+    at = found["at"]
+    attributes = next(a for s, a in _steps(root) if s == found["step"] and at[0] in a and _at(a, at) is not None)
+    path = _place(_at(attributes, at), root)
+    if found["kind"] == "outside":
+        (root / "data").mkdir(exist_ok=True)
+        target = _free_name(root / "data", path.name)
+        shutil.copytree(path, target, symlinks=False, ignore=shutil.ignore_patterns(".git", ".venv", "node_modules", "__pycache__", ".env")) if path.is_dir() else shutil.copy2(path, target)
+        within = target.relative_to(root).as_posix()
+    else:
+        within = _inside(path, root) or ""
+    changed = copy.deepcopy(attributes[at[0]])
+    new = f"{{{{ project_root }}}}/{within}".rstrip("/")
+    if len(at) == 1:
+        changed = new
+    else:
+        holder = _at(changed, at[1:-1])
+        holder[at[-1]] = new
+    return found["step"], {at[0]: changed}, within
+
+
+def _at(value: Any, path: list) -> Any:
+    try:
+        for k in path:
+            value = value[k]
+    except (KeyError, IndexError, TypeError):
+        return None
+    return value

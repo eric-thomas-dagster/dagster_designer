@@ -1,0 +1,116 @@
+import subprocess
+from types import SimpleNamespace
+
+import pytest
+import yaml
+from fastapi.testclient import TestClient
+
+from app.api import projects, templates_registry
+from app.main import app
+from app.services import plus_ready
+
+
+@pytest.fixture
+def root(tmp_path):
+    (tmp_path / "p" / "data").mkdir(parents=True)
+    return tmp_path / "p"
+
+
+def step(root, name, **attributes):
+    folder = root / "src" / "demo" / "defs" / name
+    folder.mkdir(parents=True, exist_ok=True)
+    (folder / "defs.yaml").write_text(yaml.safe_dump({"type": "x.Y", "attributes": attributes}), encoding="utf-8")
+
+
+def kinds(root):
+    return [(f["kind"], f["step"], f["sure"]) for f in plus_ready.check(root)]
+
+
+def test_a_file_outside_the_project_is_found_and_copied_in(root, tmp_path):
+    (tmp_path / "orders.csv").write_text("a\n1\n", encoding="utf-8")
+    (root / "data" / "orders.csv").write_text("another one", encoding="utf-8")
+    step(root, "orders", file_path=str(tmp_path / "orders.csv"))
+    [found] = plus_ready.check(root)
+    assert (found["kind"], found["sure"], found["fix"]) == ("outside", True, "Copy it into the project")
+    name, settings, now_at = plus_ready.fix(root, found["id"])
+    assert (name, settings, now_at) == ("orders", {"file_path": "{{ project_root }}/data/orders-2.csv"}, "data/orders-2.csv")
+    assert (root / "data" / "orders-2.csv").read_text(encoding="utf-8") == "a\n1\n"
+    assert (root / "data" / "orders.csv").read_text(encoding="utf-8") == "another one"
+    step(root, "orders", **settings)
+    assert plus_ready.check(root) == []
+    with pytest.raises(LookupError):
+        plus_ready.fix(root, found["id"])
+
+
+def test_a_folder_deep_in_an_agent_keeps_its_other_settings_and_leaves_secrets_behind(root, tmp_path):
+    (tmp_path / "docs").mkdir()
+    (tmp_path / "docs" / "rules.md").write_text("be kind", encoding="utf-8")
+    (tmp_path / "docs" / ".env").write_text("KEY=1", encoding="utf-8")
+    steps = [{"id": "a", "op": "llm_call", "prompt": f"look in {tmp_path}"}, {"id": "b", "op": "tool_use_loop", "working_directory": str(tmp_path / "docs")}]
+    step(root, "agent", steps=steps)
+    [found] = plus_ready.check(root)
+    _, settings, _ = plus_ready.fix(root, found["id"])
+    assert settings == {"steps": [steps[0], {**steps[1], "working_directory": "{{ project_root }}/data/docs"}]}
+    assert sorted(f.name for f in (root / "data" / "docs").iterdir()) == ["rules.md"]
+
+
+def test_what_goes_along_or_is_online_is_fine(root):
+    (root / "data" / "a.csv").write_text("a", encoding="utf-8")
+    step(root, "a", file_path="data/a.csv", other="{{ project_root }}/data/a.csv", bucket="s3://b/tmp/x.csv", api="https://example.com/users/", database="md:shop",
+         description="Reads /Users/me/a.csv from localhost", receipts="{{ env.DESIGNER_RECEIPTS }}")
+    assert plus_ready.check(root) == []
+
+
+def test_a_project_file_written_as_this_computer_sees_it_is_pointed_to_in_the_project(root):
+    (root / "data" / "a.csv").write_text("a", encoding="utf-8")
+    step(root, "a", file_path=str(root / "data" / "a.csv"))
+    [found] = plus_ready.check(root)
+    assert found["kind"] == "written_here"
+    assert plus_ready.fix(root, found["id"])[1] == {"file_path": "{{ project_root }}/data/a.csv"}
+
+
+def test_what_only_works_on_this_computer(root, monkeypatch):
+    monkeypatch.delenv("SHOP_URL", raising=False)
+    (root / ".env").write_text("SHOP_URL=postgres://me:hidden@localhost:5432/shop\n", encoding="utf-8")
+    step(root, "db", database="data/shop.duckdb")
+    step(root, "server", host="localhost", url="{{ env.SHOP_URL }}")
+    step(root, "agent", steps=[{"id": "a", "op": "claude_code"}, {"id": "b", "op": "approve", "approval_dir": "data/approvals"}, {"id": "c", "op": "approve", "approval_dir": "s3://b/a"}])
+    assert sorted(kinds(root)) == [("approval", "agent", True), ("database", "db", False), ("key", "server", True), ("program", "agent", True), ("server", "server", True)]
+    assert kinds(root)[-1][2] is False
+    assert "hidden" not in str(plus_ready.check(root))
+
+
+def test_a_path_in_somebodys_own_code(root, tmp_path):
+    (tmp_path / "rates.json").write_text("{}", encoding="utf-8")
+    code = root / "src" / "demo" / "defs" / "mine.py"
+    code.parent.mkdir(parents=True)
+    code.write_text(f'NOTE = "/Users/nobody/not-there.csv"\nRATES = open("{(tmp_path / "rates.json").as_posix()}")\n', encoding="utf-8")
+    found = [f for f in plus_ready.check(root) if f["kind"] == "code"]
+    if plus_ready.is_local((tmp_path / "rates.json").as_posix()):
+        assert [f["at"] for f in found] == [["src/demo/defs/mine.py", 2]]
+
+
+def test_a_file_git_skips_only_matters_through_github(root):
+    subprocess.run(["git", "init", "-q"], cwd=root, check=True)
+    (root / ".gitignore").write_text("*.csv\n", encoding="utf-8")
+    (root / "data" / "a.csv").write_text("a", encoding="utf-8")
+    step(root, "a", file_path="data/a.csv")
+    assert [(f["kind"], f["step"], f["only"]) for f in plus_ready.check(root)] == [("skipped", "a", "github")]
+
+
+def test_the_routes(root, tmp_path, monkeypatch):
+    (tmp_path / "orders.csv").write_text("a\n", encoding="utf-8")
+    step(root, "orders", file_path=str(tmp_path / "orders.csv"))
+    monkeypatch.setattr(projects.project_service, "get_project", lambda pid: SimpleNamespace(id=pid) if pid == "p" else None)
+    monkeypatch.setattr(projects.project_service, "_get_project_dir", lambda p: root)
+    saved = []
+
+    async def update(name, request):
+        saved.append((name, request.project_id, request.attributes))
+    monkeypatch.setattr(templates_registry, "update_component_instance_attributes", update)
+    client = TestClient(app)
+    [found] = client.get("/api/v1/projects/p/ready-for-plus").json()["findings"]
+    assert client.post("/api/v1/projects/p/ready-for-plus/fix", json={"id": found["id"]}).json() == {"step": "orders", "now_at": "data/orders.csv"}
+    assert saved == [("orders", "p", {"file_path": "{{ project_root }}/data/orders.csv"})]
+    assert client.post("/api/v1/projects/p/ready-for-plus/fix", json={"id": "gone"}).status_code == 409
+    assert client.get("/api/v1/projects/none/ready-for-plus").status_code == 404

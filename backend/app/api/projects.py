@@ -11930,6 +11930,38 @@ async def publish_ways(project_id: str):
     return {"directly": github_publish.can_deploy_from_here(), "set_up": (root / github_publish.WORKFLOW).exists()}
 
 
+@router.get('/{project_id}/ready-for-plus')
+async def ready_for_plus(project_id: str):
+    """What works here but won't on Dagster+, such as a file outside the project."""
+    from ..services import plus_ready
+    project = project_service.get_project(project_id)
+    if not project:
+        raise HTTPException(status_code=404, detail="Project not found")
+    return {"findings": await asyncio.to_thread(plus_ready.check, project_service._get_project_dir(project))}
+
+
+class FixForPlusRequest(BaseModel):
+    id: str
+
+
+@router.post('/{project_id}/ready-for-plus/fix')
+async def fix_for_plus(project_id: str, request: FixForPlusRequest):
+    """Copy a file or folder into the project and point the step to it there."""
+    from ..services import plus_ready
+    from .templates_registry import UpdateComponentAttributesRequest, update_component_instance_attributes
+    project = project_service.get_project(project_id)
+    if not project:
+        raise HTTPException(status_code=404, detail="Project not found")
+    try:
+        step, settings, now_at = await asyncio.to_thread(plus_ready.fix, project_service._get_project_dir(project), request.id)
+    except LookupError as e:
+        raise HTTPException(status_code=409, detail=str(e))
+    except OSError as e:
+        raise HTTPException(status_code=400, detail=f"It couldn't be copied: {e.strerror or e}")
+    await update_component_instance_attributes(step, UpdateComponentAttributesRequest(project_id=project_id, attributes=settings))
+    return {"step": step, "now_at": now_at}
+
+
 @router.post('/{project_id}/publish-github')
 async def publish_through_github(project_id: str, request: PublishThroughGitHubRequest):
     """Save the project to GitHub with a workflow that deploys it to Dagster+ Serverless, now and at every later save."""

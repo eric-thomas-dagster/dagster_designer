@@ -6,6 +6,7 @@ import { agentToolsApi, envVarsApi, projectsApi, type GitHubPublish, type SentKe
 import { notify, confirmDialog } from './Notifications';
 import { DagsterPlusSignIn, useDagsterPlusSession } from './DagsterPlusSignIn';
 import { GitHubSignIn } from './GitHubSignIn';
+import { PlusReady, usePlusReady } from './PlusReady';
 
 interface PublishServerlessDialogProps {
   open: boolean;
@@ -85,6 +86,7 @@ export function PublishServerlessDialog({ open, onOpenChange, projectId, project
     }
   };
 
+  const { stops } = usePlusReady(projectId, way, open && !sent);
   const state = progress?.state ?? 'waiting';
   return (
     <Dialog.Root open={open} onOpenChange={onOpenChange}>
@@ -112,6 +114,7 @@ export function PublishServerlessDialog({ open, onOpenChange, projectId, project
             </div>
           ) : (
             <div className="space-y-4 overflow-y-auto p-6">
+              <PlusReady projectId={projectId} way={way} onLeave={() => onOpenChange(false)} />
               {ways?.directly ? (
                 <div role="radiogroup" aria-label="How to publish" className="space-y-1.5 text-sm text-gray-800">
                   <label className="flex items-start gap-2"><input type="radio" className="mt-1" checked={way === 'github'} onChange={() => setWay('github')} /><span>Through GitHub<span className="block text-xs text-gray-500">Saves it in a private repository, which updates Dagster+ at every save.</span></span></label>
@@ -157,7 +160,7 @@ export function PublishServerlessDialog({ open, onOpenChange, projectId, project
             <button onClick={() => onOpenChange(false)} className="rounded px-3 py-1.5 text-sm text-gray-700 hover:bg-gray-100">{sent ? 'Close' : 'Cancel'}</button>
             {!sent && (
               <button onClick={() => void publish()} disabled={!ready} className="inline-flex items-center gap-1.5 whitespace-nowrap rounded bg-violet-600 px-4 py-1.5 text-sm font-medium text-white hover:bg-violet-700 disabled:cursor-not-allowed disabled:opacity-50">
-                {publishing ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <Rocket className="h-3.5 w-3.5" />}{publishing ? 'Publishing…' : 'Publish'}
+                {publishing ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <Rocket className="h-3.5 w-3.5" />}{publishing ? 'Publishing…' : stops ? 'Publish anyway' : 'Publish'}
               </button>
             )}
           </div>
