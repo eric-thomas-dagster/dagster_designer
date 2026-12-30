@@ -6,11 +6,13 @@ import type { AgentStarter } from '@/lib/agentStarters';
 import { libraryProblem } from '@/lib/agentLookups';
 import { claudeStepSince, CLOUD_SINCE } from '@/lib/claudeStep';
 import { environmentIn } from '@/lib/agentEnvironment';
+import { BEST_CLAUDE, claudeFor, claudeName, CLAUDES } from '@/lib/claudeModels';
 import { agentFrom, connectorFor, mergesIn, needsOf, onceADay, whenItRan, type From, type Way } from '@/lib/claudeTask';
 import { isProgram, PROGRAMS } from '@/lib/programStep';
 import { useProjectStore } from '@/hooks/useProject';
 import { describeWhen, isValidCron, whenOf, type When } from '@/lib/quickSchedule';
 import { aiApi, claudeTasksApi, type ClaudeTask } from '@/services/api';
+import { Field, INPUT_CLASS } from './AgentFields';
 import { BackButton } from './BackButton';
 import { accountIn, ClaudeAccountPicker, useClaudeAccounts } from './ClaudeAccountPicker';
 import { ClaudeSignInButton } from './ClaudeSignInButton';
@@ -74,6 +76,7 @@ export function ClaudeTaskDialog({ from: startFrom = 'claude', onClose, onReady 
   const [known, setKnown] = useState(false);
   const [folder, setFolder] = useState<string | null>(null);
   const [picked, setPicked] = useState<ClaudeTask | null>(null);
+  const [model, setModel] = useState(BEST_CLAUDE);
 
   const [accountFolder, setAccountFolder] = useState<string | undefined>();
   const { data: accounts } = useClaudeAccounts();
@@ -91,6 +94,7 @@ export function ClaudeTaskDialog({ from: startFrom = 'claude', onClose, onReady 
     setKnown(!!ran);
     setFolder(task?.folder ?? null);
     setPicked(task);
+    setModel(claudeFor(task?.model));
     setWay(null);
     setOpen(true);
   };
@@ -229,6 +233,13 @@ export function ClaudeTaskDialog({ from: startFrom = 'claude', onClose, onReady 
                   </div>
                 </fieldset>
                 {way === 'claude' && ai?.claude_code_installed && (!old || accountFolder) && <ClaudeAccountPicker label="Your Claude account" folder={accountFolder} onChange={setAccountFolder} />}
+                {way === 'claude' && (
+                  <Field label="Claude model" help={picked?.model ? `In Claude it runs on ${claudeName(picked.model)}.` : picked ? 'Claude doesn’t say which model this task runs on.' : undefined}>
+                    <select value={model} onChange={(e) => setModel(e.target.value)} className={INPUT_CLASS}>
+                      {[...new Set([...CLAUDES.map(([id]) => id), ...(picked?.model ? [picked.model] : []), model])].map((m) => <option key={m} value={m}>{claudeName(m)}</option>)}
+                    </select>
+                  </Field>
+                )}
                 {needs.length > 0 && (
                   <section aria-label="What it uses">
                     <h3 className="mb-1.5 font-medium text-gray-900">What it seems to use</h3>
@@ -267,7 +278,7 @@ export function ClaudeTaskDialog({ from: startFrom = 'claude', onClose, onReady 
           {open && (
             <div className="flex items-center justify-end gap-3 border-t border-gray-200 px-6 py-4">
               <span role="status" className="mr-auto text-xs text-gray-500">{missing ?? 'Next: set up what it needs, and try it. Nothing is added yet.'}</span>
-              <button type="button" disabled={!!missing || cronWrong || (way === 'claude' && asking)} onClick={() => onReady(agentFrom({ name, prompt, daily, when, timezone, scheduled, way, connectors, folder, account: accountFolder, cloudId: picked?.cloud_id, repository: picked?.repository, today: new Date().toLocaleDateString('en-CA', { timeZone: timezone }) }))}
+              <button type="button" disabled={!!missing || cronWrong || (way === 'claude' && asking)} onClick={() => onReady(agentFrom({ name, prompt, daily, when, timezone, scheduled, way, connectors, folder, account: accountFolder, model, cloudId: picked?.cloud_id, repository: picked?.repository, today: new Date().toLocaleDateString('en-CA', { timeZone: timezone }) }))}
                 className="inline-flex items-center gap-1.5 rounded-md bg-primary px-4 py-2 text-sm text-primary-foreground hover:bg-accent disabled:cursor-not-allowed disabled:opacity-50">
                 Continue
               </button>

@@ -1,6 +1,7 @@
 /** The same agent with another AI, to try both on the same work. */
 import type { ModelChoice } from '@/components/KnowledgeFields';
 import type { ServerTools } from '@/services/api';
+import { CLAUDES, claudeName } from './claudeModels';
 import { modelOf, stepsOf, withModel, type Step } from './agentFlow';
 import { limitOf, prefixOf, withLimit, withLookup } from './agentLookups';
 import { A_TRY } from './agentTries';
@@ -9,7 +10,6 @@ import { canChangeDoer, doneBy, DOERS, lookerOf, withLooker } from './doneBy';
 
 type Settings = Record<string, any>;
 export const OTHER_MODEL = 'model';
-const CLAUDES: [string, string][] = [['opus', 'Claude Opus'], ['sonnet', 'Claude Sonnet'], ['haiku', 'Claude Haiku']];
 const byAPerson = (s: Settings) => canChangeDoer(s as Step) && s.op !== 'tool_use_loop';
 /** Whether its AI can be changed: a step that only writes counts when it's the whole agent. */
 const can = (a: Settings, s: Step) => canChangeDoer(s, stepsOf(a).length === 1);
@@ -27,7 +27,7 @@ export function othersFor(a: Settings): { id: string; label: string }[] {
 }
 
 /** In a few words, for above its answers. */
-export const nameOfOther = (id: string, model?: ModelChoice) => (id === OTHER_MODEL ? model?.model.trim() || 'Another model' : id.startsWith('claude_code:') ? CLAUDES.find(([c]) => id.endsWith(c))![1] : id === 'codex' ? 'ChatGPT' : 'Mistral Vibe');
+export const nameOfOther = (id: string, model?: ModelChoice) => (id === OTHER_MODEL ? model?.model.trim() || 'Another model' : id.startsWith('claude_code:') ? claudeName(id.split(':')[1]) : id === 'codex' ? 'ChatGPT' : 'Mistral Vibe');
 
 /** The agent as the other one does it, and what couldn't come along. */
 export function withOther(a: Settings, id: string, model?: ModelChoice): { attributes: Settings; left: string[] } {

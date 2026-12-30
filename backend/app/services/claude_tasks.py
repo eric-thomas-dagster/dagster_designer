@@ -65,6 +65,11 @@ def local_schedule(cron: str | None, zone: str | None) -> tuple[str | None, str 
     return f"{local.minute} {local.hour} {day} {month} {weekday}", here
 
 
+def _model(told: Any) -> str | None:
+    """The model it runs on in Claude. Claude doesn't say it for every task."""
+    return told if isinstance(told, str) and re.fullmatch(r"[a-z][\w.-]{2,60}", told) else None
+
+
 def receive(tasks: list[dict[str, Any]], account: str | None = None) -> list[dict[str, Any]]:
     """Put tasks on the list, in place of an earlier copy with the same name. Raises ValueError in words for the AI."""
     new = []
@@ -79,7 +84,7 @@ def receive(tasks: list[dict[str, Any]], account: str | None = None) -> list[dic
             raise ValueError(f"The schedule of '{name}' has to be a cron expression with five fields, like 0 11 * * *, or left out.")
         cron, zone = local_schedule(given, t.get("time_zone"))
         new.append({"id": _id(f"{account}/{name}" if account else name), "account": account, "name": name[:120], "prompt": prompt, "description": str(t.get("description") or "")[:300],
-                    "schedule": cron, "time_zone": zone, "connectors": [str(c)[:80] for c in t.get("connectors") or []][:50], "from": "claude_code",
+                    "schedule": cron, "time_zone": zone, "connectors": [str(c)[:80] for c in t.get("connectors") or []][:50], "from": "claude_code", "model": _model(t.get("model")),
                     # What starts it from outside, when it lives in Claude's cloud, and whether it has a token for that already.
                     "cloud_id": t.get("cloud_id"), "has_token": bool(t.get("has_token")), "repository": t.get("repository")})
     ids = {t["id"] for t in new}
@@ -221,7 +226,7 @@ def _listed_in(line: bytes) -> list[dict[str, Any]] | None:
             cron = " ".join(str(row.get("cron_expression") or "").split())
             tasks.append({"name": row.get("name") or "Claude task", "prompt": prompt, "schedule": cron if len(cron.split()) == 5 else None,
                           "description": "" if row.get("enabled", True) else "Switched off in Claude",
-                          "cloud_id": cloud if re.fullmatch(r"trig_\w+", cloud) else None, "has_token": bool(row.get("api_token_hint")), "repository": _repository_in(row),
+                          "cloud_id": cloud if re.fullmatch(r"trig_\w+", cloud) else None, "has_token": bool(row.get("api_token_hint")), "repository": _repository_in(row), "model": _model(row["derived_state"].get("model")),
                           "connectors": [c.get("name") for c in row.get("mcp_connections") or [] if c.get("name")]})
     return tasks
 
@@ -291,7 +296,7 @@ def _on_this_computer() -> list[dict[str, Any]]:
             "description": "Switched off in Claude" if off else str(about.get("description") or "")[:300],
             # The app goes by the clock of this computer.
             "schedule": cron if timed else None, "time_zone": time_zone() if timed else None, "connectors": [], "from": "this_computer",
-            "app": app, "folder": folder if isinstance(folder, str) else None,
+            "app": app, "folder": folder if isinstance(folder, str) else None, "model": _model(task.get("model")),
         })
     return found
 

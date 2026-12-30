@@ -215,8 +215,8 @@ export function DocumentExtractorSidebar({
           />
           <datalist id="doc-extractor-models">
             <option value="gpt-5.4-mini" />
-            <option value="claude-3-5-sonnet-20241022" />
-            <option value="claude-3-5-haiku-20241022" />
+            <option value="claude-sonnet-5-6" />
+            <option value="claude-haiku-5-5" />
             <option value="gemini-2.5-flash" />
           </datalist>
         </div>

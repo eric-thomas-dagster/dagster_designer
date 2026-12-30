@@ -4,6 +4,7 @@ import { Loader2 } from 'lucide-react';
 import { useProjectStore } from '@/hooks/useProject';
 import { libraryProblem } from '@/lib/agentLookups';
 import type { Step } from '@/lib/agentFlow';
+import { claudeName, CLAUDES } from '@/lib/claudeModels';
 import { asLooker, chosenOf, claudeStepSince, fromLooker, goneFrom, inFolder, lookingOnly, usesWeb, withChosen, withFolder, withWeb, type InFolder } from '@/lib/claudeStep';
 import { claudeTasksApi, type ClaudeConnector } from '@/services/api';
 import { Field, INPUT_CLASS } from './AgentFields';
@@ -69,8 +70,8 @@ export function ClaudeStepFields({ step, set }: { step: Step; set: (change: Sett
       <AgentLookups attributes={asLooker(step)} onChange={(c) => set(fromLooker(step, c))} />
       <Field label="Claude model">
         <select value={step.model ?? ''} onChange={(e) => set({ model: e.target.value || undefined })} className={INPUT_CLASS}>
-          <option value="">The one Claude picks</option>
-          {[...new Set(['opus', 'sonnet', 'haiku', ...(step.model ? [step.model] : [])])].map((m) => <option key={m} value={m}>{m[0].toUpperCase() + m.slice(1)}</option>)}
+          <option value="">The one Claude Code picks</option>
+          {[...new Set([...CLAUDES.map(([id]) => id), ...(step.model ? [step.model] : [])])].map((m) => <option key={m} value={m}>{claudeName(m)}</option>)}
         </select>
       </Field>
       <AgentEnvironment key={step.id} step={step} set={set} app="Claude" />

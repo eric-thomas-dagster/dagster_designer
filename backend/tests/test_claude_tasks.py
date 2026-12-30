@@ -91,11 +91,12 @@ def _answer(tasks):
 
 
 def test_reads_the_tasks_from_the_tools_answer():
-    line = _answer([{"id": "trig_01Ab", "api_token_hint": "…x9", "name": "Brief", "enabled": False, "cron_expression": "0 11 * * *", "derived_state": {"prompt": "Go"}, "mcp_connections": [{"name": "Gmail"}],
+    line = _answer([{"id": "trig_01Ab", "api_token_hint": "…x9", "name": "Brief", "enabled": False, "cron_expression": "0 11 * * *", "derived_state": {"prompt": "Go", "model": "claude-opus-5-5"}, "mcp_connections": [{"name": "Gmail"}],
                       "job_config": {"ccr": {"session_context": {"sources": [{"git_repository": {"url": "https://github.com/acme/briefs"}}]}}}},
                     {"name": "No prompt", "derived_state": {}}])
     assert claude_tasks._listed_in(line) == [{"name": "Brief", "prompt": "Go", "schedule": "0 11 * * *", "description": "Switched off in Claude", "connectors": ["Gmail"],
-                                              "cloud_id": "trig_01Ab", "has_token": True, "repository": "acme/briefs"}]
+                                              "cloud_id": "trig_01Ab", "has_token": True, "repository": "acme/briefs", "model": "claude-opus-5-5"}]
+    assert claude_tasks._listed_in(_answer([{"name": "Old", "derived_state": {"prompt": "Go", "model": ""}}]))[0]["model"] is None
     assert claude_tasks._listed_in(b'{"type":"assistant"}') is None and claude_tasks._listed_in(b"not json") is None
     assert claude_tasks._listed_in(b'{"type":"user","tool_use_result":"Error: denied"}') is None
 
