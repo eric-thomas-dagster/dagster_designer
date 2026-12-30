@@ -1,0 +1,3 @@
+await beat('g-step','Agents › Morning shop brief › Canvas'); await press('/^Answer/','.react-flow__node',{after:1000}); await press('/^Wait for a person to approve/',null,{rest:1,after:1500}); await show(300);
+console.log(await js("[...document.querySelectorAll('.react-flow__node')].map(n=>n.innerText.replace(/\\n/g,' ')).join(' | ')+'\\n'+document.body.innerText.slice(-1500)"));
+await beat('g-keep','Agents › Morning shop brief › Canvas'); await press('/^Save$/','button:not([type=submit])',{after:1500}).catch(()=>{}); await until("!/Saving|Adding to/.test(document.body.innerText)",50000); await sleep(1500); await show(300);

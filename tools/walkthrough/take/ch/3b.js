@@ -1,0 +1,3 @@
+await beat('k-build','Templates › Build a knowledge base'); await scroll('/^Then build a knowledge graph/',360,'label'); await press('/^Then build a knowledge graph/','label',{rest:1,after:400,dx:8}); await press('/^Build knowledge base$/',null,{rest:1,after:1500}); await until("/An AI model reads your text and records/.test(document.body.innerText)",100000);
+await beat('k-graph','Templates › Build a knowledge graph'); await show(300);
+console.log(await js("[...document.querySelector('[role=dialog]').querySelectorAll('input,select')].map(e=>(e.labels?.[0]?.innerText||e.placeholder||'').slice(0,60)+'='+e.value).join('\\n')"));

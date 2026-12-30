@@ -1,0 +1,10 @@
+take/takes/
+tour/audio/
+tour/frames*/
+tour/out*/
+tour/made.json
+tour/c[0-9].*
+tour/still_*
+tour/*.woff2
+tour/join
+tour/all

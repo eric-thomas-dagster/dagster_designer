@@ -1,0 +1,52 @@
+<!doctype html><meta charset=utf8><style>
+@font-face{font-family:I;font-weight:400;src:url(inter-latin-400-normal.woff2)}@font-face{font-family:I;font-weight:500;src:url(inter-latin-500-normal.woff2)}@font-face{font-family:I;font-weight:600;src:url(inter-latin-600-normal.woff2)}@font-face{font-family:I;font-weight:700;src:url(inter-latin-700-normal.woff2)}@font-face{font-family:I;font-weight:800;src:url(inter-latin-800-normal.woff2)}
+body{margin:0;background:#1a1258}canvas{display:block;width:1920px;height:1080px}</style><canvas id=c width=1920 height=1080></canvas><script>
+const g=c.getContext('2d',{alpha:false}),W=1920,H=1080,X=128,Y=46,PW=1664,PH=936,K=PW/1440;
+const INDIGO='#4f43dd',DEEP='#2b2190',AMBER='#ffb547';let D,imgs=new Map();
+const clamp=(x)=>Math.max(0,Math.min(1,x)),ease=(x)=>{x=clamp(x);return x<.5?4*x*x*x:1-Math.pow(-2*x+2,3)/2};
+const font=(s,w=400,ls=0)=>{g.font=`${w} ${s}px I`;g.letterSpacing=ls+'px'};
+const rr=(x,y,w,h,r)=>{g.beginPath();g.roundRect(x,y,w,h,r)};
+async function load(n){await Promise.all([400,500,600,700,800].map(w=>document.fonts.load(`${w} 20px I`)));D=await(await fetch(`c${n}.json`)).json();return D.end}
+async function img(f){let p=imgs.get(f);if(!p){p=fetch('/take/takes/'+f).then(r=>r.blob()).then(createImageBitmap);imgs.set(f,p);if(imgs.size>60){const k=imgs.keys().next().value;(await imgs.get(k)).close?.();imgs.delete(k)}}return p}
+function bg(){const a=g.createLinearGradient(0,0,W,H);a.addColorStop(0,'#33279f');a.addColorStop(1,'#1d1463');g.fillStyle=a;g.fillRect(0,0,W,H)}
+function wrap(t,max){const o=[];let l='';for(const w of t.split(' ')){if(l&&g.measureText(l+' '+w).width>max){o.push(l);l=w}else l=l?l+' '+w:w}o.push(l);return o}
+function stages(now,y,big,a=1){g.globalAlpha=a;const s=D.stages,cw=big?250:0;
+ if(!big){let x=X;font(16,600);s.forEach((t,i)=>{const on=i+1===now,done=i+1<now,w=g.measureText(t).width+46;rr(x,y,w,28,14);g.fillStyle=on?AMBER:'rgba(255,255,255,.12)';g.fill();g.beginPath();g.arc(x+16,y+14,9,0,7);g.fillStyle=on?DEEP:done?'#8f86f5':'rgba(255,255,255,.22)';g.fill();g.fillStyle='#fff';font(12,700);g.textAlign='center';g.fillText(done?'✓':i+1,x+16,y+18.5);g.textAlign='left';font(16,600);g.fillStyle=on?'#1d1463':'rgba(255,255,255,.75)';g.fillText(t,x+32,y+20);x+=w+10});}
+ g.globalAlpha=1}
+function loop(now,cx,cy,k,all){ // six white pills around one sentence, joined by amber arrows
+ const P=D.stages.map((t,i)=>{const col=[0,1,2,2,1,0][i],row=i<3?0:1;return[cx+(col-1)*330,cy+(row?150:-150),t]});
+ g.save();g.globalAlpha=k;rr(cx-500,cy-245,1000,490,34);g.fillStyle='#22186f';g.fill();g.strokeStyle='rgba(255,255,255,.14)';g.lineWidth=2;g.stroke();
+ g.strokeStyle=AMBER;g.fillStyle=AMBER;g.lineWidth=4;g.lineCap='round';
+ const arrow=(x1,y1,x2,y2)=>{g.beginPath();g.moveTo(x1,y1);g.lineTo(x2,y2);g.stroke();const a=Math.atan2(y2-y1,x2-x1);g.beginPath();g.moveTo(x2+8*Math.cos(a),y2+8*Math.sin(a));for(const d of[2.5,-2.5])g.lineTo(x2+12*Math.cos(a+d),y2+12*Math.sin(a+d));g.fill()};
+ for(let i=0;i<6;i++){const a=P[i],b=P[(i+1)%6];if(a[1]===b[1]){const d=Math.sign(b[0]-a[0]);arrow(a[0]+d*126,a[1],b[0]-d*136,b[1])}else{const d=Math.sign(b[1]-a[1]);arrow(a[0],a[1]+d*46,b[0],b[1]-d*56)}}
+ P.forEach(([x,y,t],i)=>{const on=all||i+1===now;rr(x-116,y-36,232,72,36);g.fillStyle=on?AMBER:'#fff';g.globalAlpha=k*(on||i+1<now?1:.82);g.fill();g.beginPath();g.arc(x-80,y,21,0,7);g.fillStyle=on?DEEP:INDIGO;g.fill();g.fillStyle='#fff';font(20,700);g.textAlign='center';g.fillText(i+1,x-80,y+7);g.textAlign='left';g.fillStyle='#1d1463';font(24,700,-.3);g.fillText(t,x-48,y+8.5);g.globalAlpha=k});
+ g.textAlign='center';g.fillStyle='#fff';font(25,700,-.3);g.fillText('Everything is kept in one Dagster project',cx,cy-4);font(19,500);g.fillStyle='#c9c3ff';g.fillText('every run  ·  every version  ·  every answer',cx,cy+30);g.textAlign='left';g.restore()}
+function card(t,end){ // the chapter card, and the last picture
+ bg();const T=end?t-D.out:t,k=ease(T/.8);g.globalAlpha=k;const x=130-(1-k)*30;
+ rr(x,250,end?250:212,44,22);g.fillStyle='rgba(255,255,255,.13)';g.fill();g.fillStyle=AMBER;font(19,700,1.2);g.fillText(end?'THE WHOLE LOOP':`CHAPTER ${D.n} OF 6`,x+26,279);
+ g.fillStyle='#fff';font(66,800,-2.2);let y=375;for(const l of wrap(end?'Start with one small task':D.title,640)){g.fillText(l,x,y);y+=76}
+ y+=8;font(27,400);const L=wrap(end?'Bring it in, teach it, set its limits, prove it works, and let it run. Every step you saw is in Dagster Designer.':D.lead,590);g.fillStyle=AMBER;g.fillRect(x,y-26,5,L.length*40+2);g.fillStyle='#dcd8ff';for(const l of L){g.fillText(l,x+28,y+3);y+=40}
+ g.globalAlpha=1;loop(D.n,1330,500,ease((T-.35)/.8),end)}
+function pointer(x,y,s=1){g.save();g.translate(x,y);g.scale(1.55*s,1.55*s);g.shadowColor='rgba(0,0,0,.35)';g.shadowBlur=7;g.shadowOffsetY=3;g.beginPath();g.moveTo(0,0);g.lineTo(0,19);g.lineTo(4.6,14.8);g.lineTo(7.6,21.6);g.lineTo(10.8,20.2);g.lineTo(7.9,13.6);g.lineTo(14,13.2);g.closePath();g.fillStyle='#14102e';g.fill();g.shadowColor='transparent';g.lineWidth=1.5;g.strokeStyle='#fff';g.lineJoin='round';g.stroke();g.restore()}
+const last=(a)=>a.at(-1);
+async function draw(t){let sig='';
+ if(t<D.card-.45||(D.last&&t>=D.out+.45)||(D.last&&t>=D.out)){card(t,t>=D.out);caption(t);return}
+ bg();const at=Math.max(t,D.card),E=D.ev;
+ const I=E.filter(e=>e[0]==='img'&&e[1]<=at),a=I.at(-1)??E.find(e=>e[0]==='img'),b=I.at(-2);
+ g.save();rr(X,Y,PW,PH,12);g.clip();const f=a[3]?clamp((at-a[1])/a[3]):1;if(f<1&&b)g.drawImage(await img(b[2]),X,Y);g.globalAlpha=b?f:1;g.drawImage(await img(a[2]),X,Y);g.globalAlpha=1;
+ const R=last(E.filter(e=>e[0]==='ring'&&e[1]<=at)),R0=R&&!R[2]?last(E.filter(e=>e[0]==='ring'&&e[2]&&e[1]<=R[1])):null;const q=R&&(R[2]||(R0&&at-R[1]<.35&&R0[2]));if(q){const k=R[2]?ease((at-R[1])/.4):1-clamp((at-R[1])/.35),m=(1-k)*8*(R[2]?1:0);const[x,y,w,h]=q.map(v=>v*K);g.globalAlpha=k;rr(X+Math.max(3,x)-m,Y+Math.max(3,y)-m,Math.min(w,PW-x-3)+2*m,Math.min(h,PH-y-3)+2*m,12);g.lineWidth=5;g.strokeStyle=AMBER;g.stroke();g.globalAlpha=1}
+ const M=last(E.filter(e=>e[0]==='move'&&e[1]<=at));let p=[720,460];if(M){const k=ease((at-M[1])/(M[2]-M[1]));p=[M[3][0]+(M[4][0]-M[3][0])*k,M[3][1]+(M[4][1]-M[3][1])*k]}
+ const C=last(E.filter(e=>e[0]==='click'&&e[1]<=at)),d=C?at-C[1]:9;if(d<.6){const k=d/.6;g.beginPath();g.arc(X+C[2][0]*K,Y+C[2][1]*K,10+44*ease(k),0,7);g.fillStyle=`rgba(255,181,71,${.38*(1-k)})`;g.fill();g.lineWidth=4;g.strokeStyle=`rgba(255,140,20,${1-k})`;g.stroke()}
+ pointer(X+p[0]*K,Y+p[1]*K,d<.2?.86:1);
+ g.restore();stages(D.n,9);
+ const B=E.find(e=>e[0]==='busy'&&e[1]<=at&&at<e[2]+.5);if(B){const k=Math.min(1,(at-B[1])/.25,(B[2]+.5-at)/.25);g.globalAlpha=k;font(17,600);const s=`Sped up. This took ${B[3]} seconds.`;g.fillStyle=AMBER;g.fillText(s,X+760,29);g.globalAlpha=1}
+ const w=last(D.here.filter(h=>h[0]<=at))?.[1]??'';font(17,600);g.textAlign='right';const ww=g.measureText(w).width;g.fillStyle='#fff';g.fillText(w,X+PW,29);g.fillStyle='rgba(255,255,255,.6)';font(17,400);g.fillText('You are here:',X+PW-ww-8,29);g.textAlign='left';
+ if(t<D.card){const o=1-ease((t-D.card+.45)/.45);const s=g.getImageData?null:0;const keep=document.createElement('canvas');keep.width=W;keep.height=H;keep.getContext('2d').drawImage(c,0,0);card(t);g.globalAlpha=1-o;g.drawImage(keep,0,0);g.globalAlpha=1}
+ caption(t)}
+function caption(t){const k=D.cap.find(e=>e[0]<=t&&t<e[1]+.12);if(!k)return;g.textAlign='center';let s=32;font(s,600,-.2);while(g.measureText(k[2]).width>1780)font(--s,600,-.2);g.fillStyle='#fff';g.fillText(k[2],W/2,1041);g.textAlign='left'}
+// What a moment looks like, so that a moment that looks the same isn't drawn again.
+function key(t){const E=D.ev;if(t<D.card||(D.last&&t>=D.out)){const T=t>=D.out&&D.last?t-D.out:t;if(T>1.3&&!(t>D.card-.5&&t<D.card))return'card'+(t>=D.out)+(D.cap.find(e=>e[0]<=t&&t<e[1]+.12)?.[2]??'');return't'+t}
+ for(const e of E){const long={img:e[3]||0,click:.65,ring:.42}[e[0]];if(long!==undefined&&t>=e[1]&&t<e[1]+long+.04)return't'+t;if(e[0]==='move'&&t>=e[1]&&t<e[2]+.04)return't'+t;if(e[0]==='busy'&&((t>=e[1]&&t<e[1]+.3)||(t>e[2]+.2&&t<e[2]+.55)))return't'+t}
+ const n=(k)=>E.filter(e=>e[0]===k&&e[1]<=t).length;return[n('img'),n('move'),n('click'),n('ring'),!!E.find(e=>e[0]==='busy'&&e[1]<=t&&t<e[2]+.5),D.cap.find(e=>e[0]<=t&&t<e[1]+.12)?.[2],D.here.filter(h=>h[0]<=t).length].join('|')}
+async function frame(t){await draw(t);const b=await new Promise(r=>c.toBlob(r,'image/jpeg',.94));return new Promise(r=>{const f=new FileReader();f.onload=()=>r(f.result.split(',')[1]);f.readAsDataURL(b)})}
+</script>

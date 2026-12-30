@@ -1,0 +1,2 @@
+await beat('t-add','Agents › Describe it'); await press('/^Add to graph$/',null,{rest:1,after:1500}); await until("!document.querySelector('[role=dialog]')||/Added|couldn/.test(document.querySelector('[role=dialog]')?.innerText||'')",80000); await sleep(2500); await show(400);
+console.log(await js("location.pathname+' ## '+document.querySelectorAll('[role=dialog]').length+' ## '+document.body.innerText.slice(-900)"));
