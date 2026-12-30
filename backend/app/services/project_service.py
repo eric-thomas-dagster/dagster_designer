@@ -96,6 +96,19 @@ def _replace_file(path: Path, text: str) -> None:
         new.unlink(missing_ok=True)
 
 
+def _why_no_repo(stderr: str) -> str:
+    """What git said about a repository it couldn't get, in plain words."""
+    said = stderr.lower()
+    if "could not resolve host" in said or "failed to connect" in said or "timed out" in said:
+        return "The Git address couldn't be reached. Check the address and your internet connection."
+    if any(w in said for w in ("could not read username", "authentication failed", "permission denied", "access denied", "terminal prompts disabled")):
+        return "The Git repository can't be opened. Check the address. If it is private, sign in to Git on this computer first."
+    if "not found" in said or "does not exist" in said or "does not appear to be a git repository" in said:
+        return "There is no Git repository at that address. Check it, and if it is private, that you are signed in to Git on this computer."
+    last = next((line for line in reversed(stderr.splitlines()) if line.strip()), "")
+    return f"The Git repository couldn't be copied. Git said: {last.strip()}" if last else "The Git repository couldn't be copied."
+
+
 _ADDED = "# Added by Dagster Designer: "
 
 
@@ -262,7 +275,7 @@ class ProjectService:
             id=project_id,
             name=project_create.name,
             description=project_create.description,
-            git_repo=project_create.git_repo,
+            git_repo=project_create.git_repo.strip() if project_create.git_repo else None,
             git_branch=project_create.git_branch,
             is_imported=bool(project_create.git_repo),  # Mark as imported if created from git repo
         )
@@ -610,7 +623,12 @@ class ProjectService:
                             shutil.move(str(analyze_dir), str(target_dir))
 
                 except subprocess.CalledProcessError as e:
-                    raise ValueError(f"Failed to clone repository: {e.stderr}")
+                    print(f"Failed to clone repository: {e.stderr}")
+                    raise ValueError(_why_no_repo(e.stderr)) from None
+                except FileNotFoundError as e:
+                    if e.filename != "git":
+                        raise
+                    raise ValueError("Git isn't installed on this computer. Install it from git-scm.com, then try again.") from None
         else:
             # No git repo - scaffold empty project
             print(f"🏗️  Scaffolding project structure with create-dagster...")

@@ -152,7 +152,10 @@ async def create_project(project_create: ProjectCreate, background_tasks: Backgr
     NOTE: Project is returned immediately! Dependency installation and asset generation
     happen in the background. Use the /dependency-status endpoint to check progress.
     """
-    project = await asyncio.to_thread(project_service.create_project, project_create)  # ~10s: keep answering meanwhile
+    try:
+        project = await asyncio.to_thread(project_service.create_project, project_create)  # ~10s: keep answering meanwhile
+    except ValueError as e:  # an address of a repository that isn't there
+        raise HTTPException(status_code=400, detail=str(e)) from None
 
     # Return project immediately - dependencies will be installed and assets generated in background
     print(f"✅ Project created: {project.name}. Starting background dependency installation and asset generation...")
