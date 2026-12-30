@@ -152,6 +152,11 @@ const NOTHING_GOING_ON = {
   devServerStartStatus: 'idle', devServerStartError: null,
 } as const;
 
+/** What a check or a refresh of one project came to. Said only while that project is still on screen. */
+export function sayAbout(projectId: string, what: Partial<Pick<ProjectStore, 'assetGenerationStatus' | 'assetGenerationError' | 'validationStatus' | 'validationError'>>): void {
+  if (useProjectStore.getState().currentProject?.id === projectId) useProjectStore.setState(what);
+}
+
 const _plusRefreshes = new Set<string>();
 /** Projects whose install or first read is being watched already. */
 const _watched = new Set<string>();

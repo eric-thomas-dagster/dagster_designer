@@ -7,7 +7,7 @@ vi.mock('@/services/api', () => ({
   projectsApi: { list: vi.fn(), get: vi.fn(), dependencyStatus: vi.fn(), getLiveStatus: vi.fn(), ensureDependencies: vi.fn(), update: vi.fn(), validate: vi.fn() },
 }));
 import api, { projectsApi } from '@/services/api';
-import { useProjectStore } from './useProject';
+import { sayAbout, useProjectStore } from './useProject';
 
 const on = projectsApi as unknown as Record<string, ReturnType<typeof vi.fn>>;
 const project = (id: string, over: object = {}) => ({ id, name: id, components: [], graph: { nodes: [], edges: [] }, ...over }) as any;
@@ -43,6 +43,14 @@ describe('opening another project', () => {
     b.done(project('b')); await second;
     a.done(project('a')); await first;
     expect(shown()).toBe('b');
+  });
+
+  it('does not show what a check of the one that was left came to', async () => {
+    await useProjectStore.getState().loadProject('b', { open: true });
+    sayAbout('a', { validationStatus: 'error', validationError: 'broken' });
+    expect(useProjectStore.getState().validationStatus).toBe('idle');
+    sayAbout('b', { validationStatus: 'success' });
+    expect(useProjectStore.getState().validationStatus).toBe('success');
   });
 
   it("does not carry over the other one's problems", async () => {
