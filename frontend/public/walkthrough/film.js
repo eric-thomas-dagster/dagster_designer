@@ -54,7 +54,8 @@
     if ('ring' in x) ring(x.ring);
     if (x.point) hand = x.point;
     const at = place();
-    if (x.click && playing) setTimeout(() => { const t = document.createElement('i'); t.className = 'tap'; t.style.left = `${at.x + hand[0] * at.z}px`; t.style.top = `${at.y + hand[1] * at.z}px`; $('frame').append(t); setTimeout(() => t.remove(), 800); }, x.point ? 1050 : 0);
+    const on = hand, line = now;
+    if (x.click && playing && on) setTimeout(() => { if (now !== line) return; const t = document.createElement('i'); t.className = 'tap'; t.style.left = `${at.x + on[0] * at.z}px`; t.style.top = `${at.y + on[1] * at.z}px`; $('frame').append(t); setTimeout(() => t.remove(), 800); }, x.point ? 1050 : 0);
     if (x.step) step(lines[now].card, x.step);
   }
   function step(card, n) {
@@ -169,6 +170,9 @@
     else if (e.key === 'Escape' && !document.fullscreenElement) leave();
   });
   addEventListener('pagehide', () => stopVoice());
+  // A browser slows down a page nobody sees, so the film waits for you.
+  let waiting = false;
+  document.addEventListener('visibilitychange', () => { if (document.hidden) { waiting = playing; set(false); } else if (waiting) { waiting = false; set(true); } });
   const fit = () => { stage.style.transform = `scale(${Math.min(innerWidth / 1600, innerHeight / 900)})`; };
   addEventListener('resize', fit); fit(); window.speechSynthesis?.getVoices();
   window.walkthrough = { show: go, play: set, lines, total }; // for the recording script
