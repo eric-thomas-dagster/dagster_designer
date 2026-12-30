@@ -20,7 +20,7 @@ export interface Shortcut {
 
 /** Tab ids in Cmd/Ctrl+1..9 order: the sidebar from the top. Matches the View menu in src-tauri/src/main.rs. */
 export const TAB_SHORTCUT_ORDER = [
-  ['home', 'Insights'], ['assets', 'Map'], ['catalog', 'Catalog'], ['templates', 'Templates'], ['ingestions', 'Ingestions'],
+  ['home', 'Today'], ['assets', 'Map'], ['catalog', 'Catalog'], ['templates', 'Templates'], ['ingestions', 'Ingestions'],
   ['resources', 'Connections'], ['agents', 'Agents'], ['activate', 'Activate'], ['primitives', 'Schedules & triggers'],
 ] as const;
 
