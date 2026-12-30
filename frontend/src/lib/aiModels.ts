@@ -40,18 +40,24 @@ export function retiredGemini(model: string | null | undefined): string | null {
 export const GROK_MODEL = 'grok-4.7';
 
 /** Hosted models that speak the same language as a local server, so its settings reach them too. */
-export const HOSTED_MODELS = [
+export const HOSTED_MODELS: { label: string; url: string; model: string; note?: string }[] = [
+  { label: 'Gemini', url: 'https://generativelanguage.googleapis.com/v1beta/openai', model: GEMINI_MODELS[0],
+    // https://aistudio.google.com/docs/terms, read 2026-12-30.
+    note: 'With a free Gemini key, Google may use what you send to improve its products, and people there may read it. With a paid one it doesn’t. Get a key at aistudio.google.com/apikey.' },
   { label: 'Mistral', url: 'https://api.mistral.ai/v1', model: 'mistral-large-latest' },
   { label: 'NVIDIA', url: 'https://integrate.api.nvidia.com/v1', model: 'nvidia/nemotron-3.5-super-vl-120b-a12b' },
   { label: 'Grok', url: 'https://api.grok.com/v1', model: GROK_MODEL },
 ];
+
+/** The hosted model at this address, if it is one of ours. */
+export const hostedAt = (url: string | null | undefined) => HOSTED_MODELS.find((h) => url?.startsWith(new URL(h.url).origin));
 
 /** The picker entry for the user's local server. The backend reads the `local:` prefix; an empty name means "the default
  * model from Settings". */
 export function localModelOption(p: ProviderFlags): ModelOption | null {
   if (!p.local_available) return null;
   const name = (p.local_model || '').trim();
-  const where = HOSTED_MODELS.find((h) => p.local_base_url?.startsWith(new URL(h.url).origin))?.label ?? 'Local';
+  const where = hostedAt(p.local_base_url)?.label ?? 'Local';
   return { value: `local:${name}`, label: name ? `${where}: ${name}` : 'Local model (set a default in Settings)' };
 }
 
