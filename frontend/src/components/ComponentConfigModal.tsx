@@ -15,6 +15,7 @@ import { CONNECTION_HELP, connectionLabel, connectionsIn, DATABASES, severalOf, 
 import { FieldHelp } from './FieldHelp';
 import { saveGuided } from '@/lib/addStep';
 import { optionLabel } from '@/lib/fieldHelp';
+import { neededFor } from '@/lib/approvalStep';
 import { AccountsField } from './AccountsField';
 import { ConnectionField, useConnectionCatalog } from './ConnectionField';
 import { LookupPicker } from './LookupPicker';
@@ -124,7 +125,8 @@ interface ComponentConfigModalProps {
   componentType?: string; // For new components
   /** An agent opens on its picture, with Save on it. */
   startOnCanvas?: boolean;
-  onSave: (component: ComponentInstance) => void;
+  /** A step from the library's package is only handed back here: the caller saves it (see saveStepOfForm). */
+  onSave: (component: ComponentInstance) => void | Promise<void>;
   onClose: () => void;
   onOpenVisualEditor?: (upstreamAssetKey: string) => void;
   /* --- Draft-authoring extensions ---
@@ -702,6 +704,7 @@ export function ComponentConfigModal({
     }
   };
 
+  const needed = neededFor(type, formData);
   const validateRequiredFields = (): { valid: boolean; missing: string[] } => {
     const missing: string[] = [];
     const required = componentSchema.schema?.required || [];
@@ -729,6 +732,8 @@ export function ComponentConfigModal({
         }
       }
     }
+
+    missing.push(...needed.filter((f) => !required.includes(f) && !formData[f]?.length));
 
     // Special validation for assets field (enhanced data quality checks)
     // Check that all check configurations have a 'name' field
@@ -1094,7 +1099,7 @@ export function ComponentConfigModal({
           (lib) => type.toLowerCase().includes(lib)
         ),
       };
-      onSave(newComponent);
+      await onSave(newComponent);
     }
   };
 
@@ -2980,7 +2985,7 @@ export function ComponentConfigModal({
                 const words = isUnifiedSource ? { label: 'Data source', help: "Where this step's data comes from." }
                   : isDestinationResourceKey ? { label: connection ?? (fieldSchema.label === 'Connection' ? 'Connection' : 'Destination resource'), help: connection ? CONNECTION_HELP : fieldSchema.description }
                     : wordsFor(fieldName, fieldSchema);
-                const star = componentSchema.schema?.required?.includes(fieldName) && <span className="text-red-500 ml-1">*</span>;
+                const star = (componentSchema.schema?.required?.includes(fieldName) || needed.includes(fieldName)) && <span className="text-red-500 ml-1">*</span>;
                 if (fieldSchema.type === 'boolean') {
                   return (
                     <div key={fieldName}>

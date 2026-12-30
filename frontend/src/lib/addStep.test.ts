@@ -1,9 +1,9 @@
 import { describe, it, expect, vi, beforeEach } from 'vitest';
 
-vi.mock('../components/Notifications', () => ({ confirmDialog: vi.fn(), notify: { info: vi.fn() } }));
-vi.mock('../services/api', () => ({ API_BASE: '/api/v1' }));
+vi.mock('../components/Notifications', () => ({ confirmDialog: vi.fn(), notify: { info: vi.fn(), success: vi.fn(), problem: vi.fn() } }));
+vi.mock('../services/api', () => ({ API_BASE: '/api/v1', projectsApi: { regenerateAssets: vi.fn(async () => ({ id: 'p' })) } }));
 
-import { addStep } from './addStep';
+import { addStep, saveStepOfForm } from './addStep';
 
 const json = (status: number, body: unknown) => new Response(JSON.stringify(body), { status });
 beforeEach(() => vi.unstubAllGlobals());
@@ -29,5 +29,25 @@ describe('addStep', () => {
     vi.stubGlobal('fetch', f);
     await expect(addStep('p', 'rag_pipeline', {})).rejects.toThrow('no network');
     expect(f).toHaveBeenCalledTimes(1);
+  });
+});
+
+describe('saveStepOfForm', () => {
+  const step = { id: 'comp-1', component_type: 'dagster_community_components.SlackApprovalGateComponent', attributes: { asset_name: 'team/report_approved', slack_channel: '#ok' } } as any;
+  it('saves a step the form only handed back, and then closes the form', async () => {
+    const f = vi.fn(async () => json(200, {}));
+    vi.stubGlobal('fetch', f);
+    const close = vi.fn();
+    await saveStepOfForm('p', step, close);
+    const [url, sent] = f.mock.calls[0] as any;
+    expect(url).toBe('/api/v1/templates/configure/slack_approval_gate');
+    expect(JSON.parse(sent.body).config).toEqual({ asset_name: 'team/report_approved', slack_channel: '#ok', name: 'report_approved' });
+    expect(close).toHaveBeenCalled();
+  });
+  it('keeps the form open when it couldn’t be saved', async () => {
+    vi.stubGlobal('fetch', vi.fn(async () => json(500, { detail: 'disk full' })));
+    const close = vi.fn();
+    await saveStepOfForm('p', step, close);
+    expect(close).not.toHaveBeenCalled();
   });
 });
