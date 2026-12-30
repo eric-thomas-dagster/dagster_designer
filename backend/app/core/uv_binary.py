@@ -122,6 +122,9 @@ def project_subprocess_env(project_dir: Path, fast_load: bool = False) -> dict[s
     # depth entirely, regardless of which copy of profiles.yml dbt
     # actually reads from for a given invocation.
     env["DESIGNER_PROJECT_DATA_DIR"] = str((project_dir / "data").resolve())
+    # Where the tools agents look things up with write down what they gave (services/receipt_store.py). They name it as
+    # {{ env.DESIGNER_RECEIPTS }}: a deployed project hasn't got it, so there they write nothing instead of failing on a file they can't make.
+    env["DESIGNER_RECEIPTS"] = str((project_dir / ".designer_dagster_home" / "context-receipts.sqlite3").absolute())
     return env
 
 

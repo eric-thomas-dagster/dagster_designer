@@ -31,8 +31,27 @@ describe('what an agent can look things up in', () => {
   });
 
   it('opens a graph where it was written', () => {
-    expect(lookupsIn([graph({}, { path: './g.json' })])[0].settings).toEqual({ provider: 'networkx', graph_name: 'g', path: './g.json' });
+    expect(lookupsIn([graph({}, { path: './g.json' })])[0].settings).toEqual({ provider: 'networkx', graph_name: 'g', path: '{{ project_root }}/g.json' });
     expect(lookupsIn([graph({ graph_resource_key: 'neo' }, { uri: 'old' })])[0].settings).toEqual({ graph_name: 'g', graph_resource_key: 'neo' });
+  });
+
+  it('says in full where a folder is, because Claude Code works in another one', () => {
+    const at = (write: object, more: object = {}, others: any[] = []) => lookupsIn([kb(more, write), ...others])[0].settings;
+    expect(at({ provider: undefined }).connection_string).toBe('{{ project_root }}/chroma_db');
+    expect(at({ provider: 'faiss' }).connection_string).toBe('{{ project_root }}/c.faiss');
+    expect(at({ provider: 'chromadb', connection_string: './data/kb' }).connection_string).toBe('{{ project_root }}/data/kb');
+    for (const path of ['/data/kb', 'C:\\kb', 'https://chroma.example', '{{ env.KB }}']) expect(at({ provider: 'chromadb', connection_string: path }).connection_string).toBe(path);
+    expect(at({ provider: 'qdrant' })).not.toHaveProperty('connection_string');
+    const chroma = (a: object) => ({ component_type: `${P}ChromaResourceComponent`, attributes: { resource_key: 'mine', ...a } });
+    expect(at({ provider: 'chromadb' }, { vector_store_resource_key: 'mine' }, [chroma({ local_path: 'store' })])).toMatchObject({ connection_string: '{{ project_root }}/store' });
+    expect(at({ provider: 'chromadb' }, { vector_store_resource_key: 'mine' }, [chroma({ host: 'localhost' })])).toMatchObject({ vector_store_resource_key: 'mine' });
+  });
+
+  it('writes down what it gave, for the receipts', () => {
+    const [one] = lookupsIn([kb()]);
+    expect(toolSettings([], one).receipts_db_path).toBe('{{ env.DESIGNER_RECEIPTS }}');
+    expect(toolSettings([{ component_type: `${P}ContextReceiptStoreComponent`, attributes: { database_path: './var/mine.sqlite3' } }], one).receipts_db_path).toBe('{{ project_root }}/var/mine.sqlite3');
+    expect(toolSettings([], lookupsIn([graph()])[0])).not.toHaveProperty('receipts_db_path');
   });
 
   it('gives each its own tool, with a short name, and finds it again', () => {

@@ -4,7 +4,7 @@ import { BarChart3, Loader2, Plug, Workflow } from 'lucide-react';
 import { friendlyError } from '@/lib/friendlyError';
 import { readable, type Step } from '@/lib/agentFlow';
 import { agentsApi, type DeployedAgent } from '@/services/api';
-import { AgentLook } from './AgentLook';
+import { AgentLook, givenTo } from './AgentLook';
 import { AgentAnswers } from './AgentTry';
 import type { Way } from '@/lib/agentHistory';
 import { takeWantedAgent } from '@/lib/agentLink';
@@ -60,6 +60,7 @@ export function DeployedAgents({ projectId, onShowOnMap }: { projectId: string; 
   if (one) return (
     <AgentDetailPage name={readable(one.name)} about={`Agent with ${one.steps.length} step${one.steps.length === 1 ? '' : 's'}, in ${one.code_location}`} steps={one.steps as Step[]} history={history?.[idOf(one)]} reading={reading}
       problem={noHistory ? friendlyError((noHistory as Error).message).summary : undefined} days={days} onDays={setDays} onBack={() => setOpen(null)} inOrder={one.complete} actions={onMap(one)}
+      receipts={{ projectId, assets: one.assets, given: givenTo({ source: one.source ?? { kind: 'unknown' } }) }}
       onSpendLess={{ label: 'Draft this change', run: (way, all) => setCheaper([way, ...all.filter((w) => w !== way)]) }}
       better={<AgentAdviceCard key={idOf(one)} projectId={projectId} of={{ code_location: one.code_location, agent: one.name }} assets={one.assets} label={(n) => (n === 1 ? 'Draft this change' : `Draft these ${n} changes`)}
         onUse={(picked) => setReworded(picked.map((s) => ({ text: s.title, change: { step: s.step, edits: s.edits }, does: s.title, why: s.why })))} />}>

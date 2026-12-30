@@ -1,5 +1,6 @@
 """Agents: the settings of the library components they use, and what they wait for a person to approve."""
 import asyncio
+import time
 from typing import Any
 
 from fastapi import APIRouter, HTTPException, Query
@@ -191,6 +192,80 @@ async def history(project_id: str, request: Histories) -> dict[str, Any]:
             return {"agents": {}, "ready": False}  # Dagster is still starting for this project
     nodes = [n for p in parts for n in (p.get("assetsOrError") or {}).get("nodes") or []]
     return {"agents": past.histories(request.agents, nodes, ((failed or {}).get("runsOrError") or {}).get("results")), "ready": True}
+
+
+async def _run_of(project: Any, folder: Any, run_id: str) -> dict[str, Any] | None:
+    """The run as Dagster has it, with what it looked up put to its name. None: Dagster is still starting for this project."""
+    from ..services import agent_receipts, receipt_store
+    from .projects import _run_dagster_graphql
+    said = await _run_dagster_graphql(project, agent_receipts.RECEIPT_QUERY, {"id": run_id})
+    if said is None:
+        return None
+    run = said.get("runOrError") or {}
+    if run.get("__typename") != "Run":
+        raise HTTPException(status_code=404, detail="Dagster doesn't have that run any more.")
+    if run.get("startTime"):
+        await asyncio.to_thread(receipt_store.claim, receipt_store.place(project, folder), run_id, run["startTime"], run.get("endTime") or time.time(), agent_receipts.searched(run))
+    return run
+
+
+async def _receipt(project: Any, folder: Any, run_id: str, assets: list[str], input_tag: str = "agentic/input") -> dict[str, Any] | None:
+    """None: Dagster is still starting for this project."""
+    from ..services import agent_receipts, receipt_store
+    run = await _run_of(project, folder, run_id)
+    if run is None:
+        return None
+    from .results import saved_text
+    out = agent_receipts.receipt(run, assets, input_tag)
+    for step in out["steps"]:
+        # Dagster keeps the start of a long answer. The file has all of it, when it is still this run's.
+        whole = saved_text(folder, step["asset"]) if step.get("cut") and not project.is_dagster_plus else None
+        if whole and whole.startswith(step["text"]):
+            step.update(text=whole[:20_000], cut=len(whole) > 20_000)
+    where = receipt_store.place(project, folder)
+    looked = await asyncio.to_thread(receipt_store.lookups, where, [run_id])
+    rated = (await asyncio.to_thread(receipt_store.ratings, where)).get(assets[0], {}).get(run_id) if assets else None
+    return {**out, "lookups": looked, "rating": rated}
+
+
+@router.get("/{project_id}/receipt")
+async def receipt(project_id: str, run_id: str, asset: list[str] = Query(...), input_tag: str = "agentic/input") -> dict[str, Any]:
+    """One run of an agent: what went in, what each step did and answered, what it looked up, and what people thought of it. `asset`: what the agent saves."""
+    project, folder = _project(project_id)
+    found = await _receipt(project, folder, run_id, asset, input_tag)
+    return {"receipt": found, "ready": found is not None}
+
+
+class Rating(BaseModel):
+    run_id: str
+    # The agent, by the first thing it saves.
+    asset: str
+    # None takes the rating back.
+    good: bool | None = None
+    note: str = ""
+    version: str | None = None
+
+
+@router.get("/{project_id}/ratings")
+async def ratings(project_id: str) -> dict[str, Any]:
+    from ..services import receipt_store
+    project, folder = _project(project_id)
+    return {"ratings": await asyncio.to_thread(receipt_store.ratings, receipt_store.place(project, folder))}
+
+
+@router.post("/{project_id}/ratings")
+async def rate(project_id: str, r: Rating) -> dict[str, Any]:
+    """Keeps whether a run did its job, in the project's receipt store."""
+    from ..services import receipt_store
+    if not r.run_id.strip() or not r.asset.strip():
+        raise HTTPException(status_code=422, detail="Say which run it is about.")
+    project, folder = _project(project_id)
+    try:
+        await _run_of(project, folder, r.run_id)
+    except Exception:  # noqa: BLE001 -- the rating counts without what it looked up
+        pass
+    await asyncio.to_thread(receipt_store.rate, receipt_store.place(project, folder), r.run_id, r.asset, r.good, r.note, r.version)
+    return {"ok": True}
 
 
 class Advice(BaseModel):

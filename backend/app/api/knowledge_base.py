@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 import asyncio
-from pathlib import Path
 from typing import Any
 
 from fastapi import APIRouter, HTTPException
@@ -11,45 +10,30 @@ from pydantic import BaseModel
 
 from ..services import knowledge_reader
 from ..services import receipt_health_service as health
+from ..services import receipt_store
 from ..services.project_service import project_service
 
 router = APIRouter(prefix="/projects/{project_id}/knowledge-base", tags=["knowledge-base"])
 
 
-def _store_components(project: Any) -> list[Any]:
-    return [c for c in project.components if "contextreceiptstore" in (c.component_type or "").lower().replace("_", "")]
-
-
-def _resolve_db_path(project: Any, attrs: dict[str, Any]) -> Path:
-    raw = str(attrs.get("database_path") or "./var/context-receipts.sqlite3")
-    path = Path(raw).expanduser()
-    return path if path.is_absolute() else project_service._get_project_dir(project) / path
-
-
 @router.get("/health")
 async def knowledge_base_health(project_id: str, asset: str | None = None, days: int = 30) -> dict[str, Any]:
-    """Per-knowledge-base usage and quality from the project's receipt store.
-
-    Without ``asset``, reports every knowledge base the store has retrievals for. ``stores`` explains what was (not) found
-    so the UI can say "install the receipt store" or "nothing recorded yet" instead of showing an empty panel.
-    """
+    """How much each knowledge base is used and how well that goes, from the project's receipt store. Empty until something was looked up."""
     project = project_service.get_project(project_id)
     if project is None:
         raise HTTPException(status_code=404, detail="Project not found")
-    stores = _store_components(project)
-    if not stores:
-        return {"status": "no_store", "knowledge_bases": [], "detail": "No context receipt store is installed in this project."}
-    attrs = stores[0].attributes or {}
-    if str(attrs.get("backend") or "sqlite").lower() != "sqlite":
-        return {"status": "unsupported_backend", "knowledge_bases": [], "detail": f"Health is read from SQLite stores; this one uses {attrs.get('backend')}."}
-    path = _resolve_db_path(project, attrs)
+    own = next((c.attributes or {} for c in project.components if receipt_store.is_store(c)), {})
+    if str(own.get("backend") or "sqlite").lower() != "sqlite":
+        return {"status": "unsupported_backend", "knowledge_bases": [], "detail": f"What gets used is kept in {own.get('backend')}, which can't be shown here."}
+    path = receipt_store.place(project, project_service._get_project_dir(project))
+
+    def read() -> list[dict[str, Any]]:
+        return [health.asset_health(path, a, days=max(1, days)) for a in ([asset] if asset else health.list_assets(path))]
     try:
-        assets = [asset] if asset else health.list_assets(path)
-        reports = [health.asset_health(path, a, days=max(1, days)) for a in assets]
-    except health.ReceiptStoreUnavailable as e:
-        return {"status": "empty", "knowledge_bases": [], "detail": str(e)}
-    return {"status": "ok" if reports else "empty", "database_path": str(path), "knowledge_bases": reports,
-            "detail": "" if reports else "The store has no retrievals recorded yet."}
+        reports = await asyncio.to_thread(read)
+    except health.ReceiptStoreUnavailable:
+        reports = []
+    return {"status": "ok" if reports else "empty", "knowledge_bases": reports, "detail": "" if reports else "Nothing has been looked up yet."}
 
 
 class KnowledgeQuestion(BaseModel):

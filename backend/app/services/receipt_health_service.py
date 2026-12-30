@@ -50,17 +50,19 @@ def _since_iso(days: int | None) -> str:
 
 
 def list_assets(path: Path) -> list[str]:
-    """Knowledge-base asset keys that have at least one recorded retrieval."""
+    """Knowledge bases something was looked up in."""
     with closing(_connect_readonly(path)) as conn:
         if not _has_tables(conn):
             return []
+        # An agent's receipt for its own answer is in the same store: it says nothing about a knowledge base.
         return [r[0] for r in conn.execute(
-            "SELECT DISTINCT source_asset_key FROM context_receipt_items WHERE source_asset_key IS NOT NULL ORDER BY 1"
+            "SELECT DISTINCT context_name FROM context_receipts WHERE dagster_asset_key IS NULL OR dagster_asset_key != context_name ORDER BY 1"
         )]
 
 
 def _effective_outcomes(events: list[sqlite3.Row]) -> tuple[dict[str, dict[str, float]], dict[str, list[set[str] | None]]]:
     outcomes: dict[str, dict[str, float]] = {}
+    waiting: dict[str, dict[str, float]] = {}
     cited: dict[str, list[set[str] | None]] = {}
     for ev in events:
         try:
@@ -72,11 +74,24 @@ def _effective_outcomes(events: list[sqlite3.Row]) -> tuple[dict[str, dict[str, 
             value = payload.get("value")
             if isinstance(value, (int, float)):
                 key = payload.get("outcome_ref") or f"anon-{len(outcomes.get(rid, {}))}"
-                outcomes.setdefault(rid, {})[key] = float(value)
+                if payload.get("pending"):  # it only counts once somebody approves it
+                    waiting.setdefault(rid, {})[key] = float(value)
+                    outcomes.get(rid, {}).pop(key, None)
+                else:
+                    outcomes.setdefault(rid, {})[key] = float(value)
+                    waiting.get(rid, {}).pop(key, None)
+        elif ev["event_type"] == "outcome_approval":
+            if (value := waiting.get(rid, {}).pop(payload.get("outcome_ref"), None)) is not None:
+                outcomes.setdefault(rid, {})[payload["outcome_ref"]] = value
+        elif ev["event_type"] == "outcome_retraction":
+            outcomes.get(rid, {}).pop(payload.get("outcome_ref"), None)
+            waiting.get(rid, {}).pop(payload.get("outcome_ref"), None)
         elif payload.get("level") in ("cited", "verified", "counterfactual_tested"):
             scoped = (payload.get("details") or {}).get("item_ids")
             cited.setdefault(rid, []).append(set(scoped) if isinstance(scoped, list) else None)
-    return outcomes, cited
+    # What a person says goes before what the agent said of its own answer.
+    people = {rid: {k: v for k, v in of.items() if str(k).startswith("designer:")} for rid, of in outcomes.items()}
+    return {rid: people[rid] or of for rid, of in outcomes.items()}, cited
 
 
 def asset_health(path: Path, asset_key: str, days: int | None = 30) -> dict[str, Any]:
@@ -87,11 +102,11 @@ def asset_health(path: Path, asset_key: str, days: int | None = 30) -> dict[str,
         item_rows = conn.execute(
             "SELECT DISTINCT i.receipt_id, i.item_id, r.created_at, COALESCE(i.source_code_version, 'unknown') AS code_version "
             "FROM context_receipt_items i JOIN context_receipts r ON r.receipt_id = i.receipt_id "
-            "WHERE i.source_asset_key = ? AND r.created_at >= ?", (asset_key, since),
+            "WHERE r.context_name = ? AND r.created_at >= ?", (asset_key, since),
         ).fetchall()
         excl_rows = conn.execute(
             "SELECT e.item_id, e.reason FROM context_receipt_excluded e JOIN context_receipts r ON r.receipt_id = e.receipt_id "
-            "WHERE e.source_asset_key = ? AND r.created_at >= ?", (asset_key, since),
+            "WHERE r.context_name = ? AND r.created_at >= ?", (asset_key, since),
         ).fetchall() if "context_receipt_excluded" in {r[0] for r in conn.execute("SELECT name FROM sqlite_master")} else []
         receipt_ids = sorted({r["receipt_id"] for r in item_rows})
         events: list[sqlite3.Row] = []
@@ -99,7 +114,7 @@ def asset_health(path: Path, asset_key: str, days: int | None = 30) -> dict[str,
             batch = receipt_ids[start:start + 500]
             events.extend(conn.execute(
                 "SELECT receipt_id, event_type, payload_json FROM context_receipt_events "
-                f"WHERE event_type IN ('outcome', 'evidence') AND receipt_id IN ({','.join('?' * len(batch))}) ORDER BY rowid",
+                f"WHERE event_type IN ('outcome', 'outcome_approval', 'outcome_retraction', 'evidence') AND receipt_id IN ({','.join('?' * len(batch))}) ORDER BY rowid",
                 batch,
             ).fetchall())
 

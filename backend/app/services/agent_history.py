@@ -33,6 +33,17 @@ def _number(value: Any) -> float | None:
         return None
 
 
+def version_of(says: dict[str, Any]) -> str | None:
+    """Which wording of its instructions a run went by, the same for the same words."""
+    try:
+        each = json.loads(says.get("agentic_prompt_versions") or "null")
+    except (TypeError, ValueError):
+        each = None
+    if isinstance(each, dict) and each:
+        return " ".join(f"{k}={v}" for k, v in sorted(each.items()))
+    return str(says.get("agentic_prompt_version") or "") or None
+
+
 def tools_called(kept: Any) -> list[str]:
     try:
         calls = json.loads(kept or "[]")
@@ -65,6 +76,7 @@ def histories(agents: dict[str, list[str]], nodes: list[dict[str, Any]], failed_
                 for name, label in (("cost", "agentic_cost_usd"), ("tokens", "agentic_tokens"), ("seconds", "agentic_latency_ms")):
                     if (whole := _number(says.get(label))) is not None:
                         run["_whole"][name] = whole / 1000 if name == "seconds" else whole
+                run["version"] = run.get("version") or version_of(says)
                 if _number(says.get("agentic_unknown_cost_calls")) or _number(says.get("agentic_step_unknown_cost_calls")):
                     run["cost_known"] = False
                 if said.get("skipped"):

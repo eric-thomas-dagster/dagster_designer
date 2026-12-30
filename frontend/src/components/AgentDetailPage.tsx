@@ -3,9 +3,13 @@ import { Lightbulb, PiggyBank } from 'lucide-react';
 import { readable, readsFrom, stepLabel, type Step } from '@/lib/agentFlow';
 import { howLong, isPartOf, money, standsOut, stepsIn, waysToSpendLess, within, type AgentHistory, type AgentRun, type Way } from '@/lib/agentHistory';
 import { openRun } from '@/lib/runLink';
+import { outOf, ratedIn, sinceTheChange } from '@/lib/agentReceipts';
+import type { AgentReceipt as Receipt } from '@/services/api';
+import { AgentReceipt } from './AgentReceipt';
 import { AgentCards, PeriodPicker } from './AgentStats';
 import { BackButton } from './BackButton';
 import { PageHeader } from './PageHeader';
+import { RateAnswer, useRatings } from './RateAnswer';
 
 const PART = 'rounded-lg border border-gray-200 bg-white p-4';
 const when = (at: number) => new Date(at * 1000).toLocaleString([], { dateStyle: 'medium', timeStyle: 'short' });
@@ -14,7 +18,7 @@ const TH = 'px-3 py-2 text-left text-xs font-medium text-gray-500';
 const TD = 'px-3 py-2 align-top';
 
 /** Everything about one agent: how its runs went, what they cost, what it is made of and what it said last. */
-export function AgentDetailPage({ name, about, steps, history, reading, problem, days, onDays, actions, onBack, onSpendLess, inOrder = true, better, rules, children }: {
+export function AgentDetailPage({ name, about, steps, history, reading, problem, days, onDays, actions, onBack, onSpendLess, inOrder = true, better, rules, tests, receipts, children }: {
   name: string;
   about?: string;
   /** Its steps, for what each of them does. */
@@ -34,11 +38,19 @@ export function AgentDetailPage({ name, about, steps, history, reading, problem,
   rules?: ReactNode;
   /** How its instructions could be better. */
   better?: ReactNode;
+  /** Checks it has to pass. */
+  tests?: ReactNode;
+  /** Where to read what a run did. `assets`: what the agent saves; the first one stands for it. */
+  receipts: { projectId: string; assets: string[]; inputTag?: string; given?: string | null; more?: (receipt: Receipt, close: () => void) => ReactNode };
   /** Its picture and last answers. */
   children: ReactNode;
 }) {
   const runs = within(history, days);
   const [all, setAll] = useState(false);
+  const [receipt, setReceipt] = useState<string | null>(null);
+  const agent = receipts.assets[0];
+  const ratings = useRatings(receipts.projectId)?.[agent];
+  const rated = ratedIn(runs, ratings), change = sinceTheChange(runs, ratings);
   const spent = stepsIn(runs);
   const whole = spent.reduce((n, s) => n + (s.cost ?? 0), 0);
   const notes = standsOut(runs);
@@ -51,7 +63,7 @@ export function AgentDetailPage({ name, about, steps, history, reading, problem,
       <div className="space-y-4 px-8 pb-8">
         {problem && <p role="alert" className="text-sm text-red-700">Its past runs couldn’t be read. {problem}</p>}
         {reading && <p role="status" className="text-sm text-gray-500">Reading its past runs…</p>}
-        {history && <AgentCards runs={runs} days={days} part={isPartOf(history, days)} />}
+        {history && <AgentCards runs={runs} days={days} part={isPartOf(history, days)} rated={rated} />}
         {notes.length > 0 && (
           <section aria-label="What stands out" className={`${PART} flex gap-3`}>
             <Lightbulb className="mt-0.5 h-4 w-4 flex-shrink-0 text-amber-500" aria-hidden />
@@ -69,8 +81,9 @@ export function AgentDetailPage({ name, about, steps, history, reading, problem,
           {children}
         </section>
         {rules}
+        {tests}
         {better}
-        {runs.length > 1 && <RunBars runs={runs} />}
+        {runs.length > 1 && <RunBars runs={runs} onOpen={setReceipt} />}
         {spent.length > 0 && (
           <section aria-label="Its steps" className={`${PART} overflow-x-auto`}>
             <h3 className="text-sm font-semibold text-gray-900">Where the time and money go</h3>
@@ -98,19 +111,20 @@ export function AgentDetailPage({ name, about, steps, history, reading, problem,
           </section>
         )}
         {runs.length > 0 && (
-          <section aria-label="Its runs" className={`${PART} overflow-x-auto`}>
-            <h3 className="mb-2 text-sm font-semibold text-gray-900">Runs</h3>
+          <section aria-label="Its receipts" className={`${PART} overflow-x-auto`}>
+            <h3 className="text-sm font-semibold text-gray-900">Receipts</h3>
+            <p className="mb-2 text-xs text-gray-500">What each run was given, did and answered. Say whether it was good, and you can see if a change made it better.{change && <b className="font-medium text-gray-900"> Since its instructions last changed, {outOf(change.now)} were good. Before that, {outOf(change.before)}.</b>}</p>
             <table className="w-full text-sm">
-              <thead><tr className="border-b border-gray-200">{['When', 'How it went', 'Time', 'Cost', 'Tokens', ''].map((h, i) => <th key={i} scope="col" className={TH}>{h}</th>)}</tr></thead>
+              <thead><tr className="border-b border-gray-200">{['When', 'How it went', 'Good answer?', 'Time', 'Cost', ''].map((h, i) => <th key={i} scope="col" className={TH}>{h}</th>)}</tr></thead>
               <tbody className="divide-y divide-gray-100">
                 {(all ? runs : runs.slice(0, 10)).map((r) => (
                   <tr key={r.run_id}>
                     <td className={`${TD} whitespace-nowrap text-gray-900`}>{when(r.at)}</td>
                     <td className={`${TD} ${r.ok ? 'text-emerald-700' : 'text-red-700'}`}>{r.ok ? 'Finished' : 'Failed'}</td>
+                    <td className={`${TD} py-1.5`}>{Object.keys(r.steps).length > 0 && <RateAnswer small projectId={receipts.projectId} runId={r.run_id} asset={agent} version={r.version} rating={ratings?.[r.run_id]} />}</td>
                     <td className={`${TD} tabular-nums text-gray-700`}>{r.seconds === null ? '—' : howLong(r.seconds)}</td>
                     <td className={`${TD} tabular-nums text-gray-700`}>{r.cost === null ? '—' : `${money(r.cost)}${r.cost_known ? '' : ' or more'}`}</td>
-                    <td className={`${TD} tabular-nums text-gray-700`}>{r.tokens === null ? '—' : r.tokens.toLocaleString()}</td>
-                    <td className={`${TD} text-right`}><button type="button" onClick={() => openRun(r.run_id)} className="whitespace-nowrap text-xs text-primary hover:underline">See the run</button></td>
+                    <td className={`${TD} text-right`}><button type="button" onClick={() => (r.ok || Object.keys(r.steps).length ? setReceipt(r.run_id) : openRun(r.run_id))} className="whitespace-nowrap text-xs text-primary hover:underline">{r.ok || Object.keys(r.steps).length ? 'See the receipt' : 'See what went wrong'}</button></td>
                   </tr>
                 ))}
               </tbody>
@@ -120,12 +134,13 @@ export function AgentDetailPage({ name, about, steps, history, reading, problem,
         )}
         {history && runs.length === 0 && <p className={`${PART} text-sm text-gray-600`}>It didn’t run in the last {days} days{history.runs.length ? `. The last time was ${when(history.runs[0].at)}` : ''}.</p>}
       </div>
+      {receipt && <AgentReceipt projectId={receipts.projectId} name={name} runId={receipt} assets={receipts.assets} inputTag={receipts.inputTag} given={receipts.given} more={receipts.more && ((r) => receipts.more!(r, () => setReceipt(null)))} onClose={() => setReceipt(null)} />}
     </div>
   );
 }
 
 /** A bar for each run, oldest first: what it cost, or how long it took when no price is known. */
-function RunBars({ runs }: { runs: AgentRun[] }) {
+function RunBars({ runs, onOpen }: { runs: AgentRun[]; onOpen: (runId: string) => void }) {
   const priced = runs.some((r) => r.cost);
   const [what, setWhat] = useState<'cost' | 'seconds'>(priced ? 'cost' : 'seconds');
   const shown = priced ? what : 'seconds';
@@ -146,7 +161,7 @@ function RunBars({ runs }: { runs: AgentRun[] }) {
           {old.map((r) => {
             const v = r[shown];
             return (
-              <button key={r.run_id} type="button" onClick={() => openRun(r.run_id)} title={`${when(r.at)}\n${r.ok ? (v === null ? 'Not known' : say(v)) : `Failed${v === null ? '' : `, ${say(v)}`}`}`} aria-label={`${when(r.at)}: ${r.ok ? (v === null ? 'not known' : say(v)) : 'failed'}`}
+              <button key={r.run_id} type="button" onClick={() => onOpen(r.run_id)} title={`${when(r.at)}\n${r.ok ? (v === null ? 'Not known' : say(v)) : `Failed${v === null ? '' : `, ${say(v)}`}`}`} aria-label={`${when(r.at)}: ${r.ok ? (v === null ? 'not known' : say(v)) : 'failed'}`}
                 className="group flex h-full max-w-[28px] flex-1 flex-col items-center justify-end">
                 {!r.ok && <span className="text-[11px] leading-none text-red-700" aria-hidden>×</span>}
                 <span className={`block w-full rounded-t ${r.ok ? 'bg-violet-500 group-hover:bg-violet-700' : 'bg-red-600'}`} style={{ height: `${Math.max(2, ((v ?? 0) / top) * 88)}%` }} />

@@ -408,7 +408,8 @@ def env_names(settings: Any, key: str = "") -> set[str]:
         return set()
     if _ENV_SETTING.search(key) and re.fullmatch(r"[A-Za-z_]\w*", settings):
         return {settings}
-    return {next(g for g in m.groups() if g) for m in _ENV_REF.finditer(settings)}
+    # Designer fills in its own (core/uv_binary.py), and a deployed project does without.
+    return {n for m in _ENV_REF.finditer(settings) if not (n := next(g for g in m.groups() if g)).startswith("DESIGNER_")}
 
 
 def without_secrets(settings: Any, key: str = "") -> Any:

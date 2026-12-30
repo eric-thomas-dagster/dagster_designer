@@ -14,6 +14,7 @@ import api, { agentsApi, partitionsApi, projectsApi } from '@/services/api';
 import type { ComponentInstance } from '@/types';
 import { BRING_EVENT, takeWantedAgent, takeWantedTask } from '@/lib/agentLink';
 import type { From } from '@/lib/claudeTask';
+import { RateAnswer, useRatings } from './RateAnswer';
 import { KnowledgeBaseHealth } from './KnowledgeBaseHealth';
 import { AgentApprovals } from './AgentApprovals';
 import { askWhatGoesIn, madeBy, newestPart } from './AgentRun';
@@ -22,7 +23,7 @@ import { DeployedAgents } from './DeployedAgents';
 import { AgentPipelineBuilder } from './AgentPipelineBuilder';
 import { ClaudeTaskDialog } from './ClaudeTaskDialog';
 import { SkillDialog } from './SkillDialog';
-import { AgentLook, useLastRun } from './AgentLook';
+import { AgentLook, givenTo, useLastRun } from './AgentLook';
 import { AgentAdviceCard } from './AgentAdviceCard';
 import { AgentRules } from './AgentRules';
 import { AgentDetailPage } from './AgentDetailPage';
@@ -53,6 +54,7 @@ export function AgentsPage({ onEdit, onShowOnMap }: { onEdit: (component: Compon
   }, []);
   const saves = useMemo(() => Object.fromEntries((currentProject?.components ?? []).filter((c) => isAgentFlow(c.component_type)).map((c) => [`${c.id}::${nameOf(c)}`, madeBy(c.attributes ?? {})])), [currentProject?.components]);
   const { history, reading, error: noHistory } = useAgentHistory(currentProject?.id ?? '', (currentProject as { is_dagster_plus?: boolean } | null)?.is_dagster_plus ? NOTHING : saves);
+  const ratings = useRatings(currentProject?.is_dagster_plus ? undefined : currentProject?.id);
   if (!currentProject) return <div className="p-8 text-center text-sm text-gray-500">Open a project to build an agent.</div>;
   if ((currentProject as { is_dagster_plus?: boolean }).is_dagster_plus) return <DeployedAgents projectId={currentProject.id} onShowOnMap={onShowOnMap} />;
 
@@ -96,6 +98,7 @@ export function AgentsPage({ onEdit, onShowOnMap }: { onEdit: (component: Compon
   if (one) return (
     <AgentDetailPage name={nameOf(one)} about={`Agent with ${stepsOf(one.attributes ?? {}).length} step${stepsOf(one.attributes ?? {}).length === 1 ? '' : 's'}`} steps={stepsOf(one.attributes ?? {})} history={history?.[`${one.id}::${nameOf(one)}`]} reading={reading}
       problem={noHistory ? friendlyError((noHistory as Error).message).summary : undefined} days={days} onDays={setDays} onBack={() => setOpen(null)} actions={buttons(one, nameOf(one))}
+      receipts={{ projectId: currentProject.id, assets: madeBy(one.attributes ?? {}), inputTag: one.attributes?.run_input_tag, given: givenTo(one.attributes ?? {}) }}
       onSpendLess={{ label: 'Open it with this change', run: ({ change }) => onEdit({ ...one, attributes: withChange(one.attributes ?? {}, change!) }) }}
       rules={<AgentRules key={`rules ${one.id}`} components={currentProject.components} agent={one} onPicture={() => onEdit(one, true)} onSave={async (policy) => {
         const none = !Object.keys(policy).length;
@@ -105,7 +108,7 @@ export function AgentsPage({ onEdit, onShowOnMap }: { onEdit: (component: Compon
       better={<AgentAdviceCard key={one.id} projectId={currentProject.id} of={{ component: one.id }} assets={madeBy(one.attributes ?? {})} label={(n) => (n === 1 ? 'Open it with this change' : `Open it with these ${n} changes`)}
         onUse={(picked) => onEdit({ ...one, attributes: picked.reduce((a, s) => withChange(a, s), one.attributes ?? {}) })} />}>
       <Look openLast projectId={currentProject.id} attributes={one.attributes ?? NOTHING}
-        under={(step, last) => <ChangeAnswer key={step} projectId={currentProject.id} component={one.id} attributes={one.attributes ?? NOTHING} step={step} last={last} onKeep={(attributes) => onEdit({ ...one, attributes })} />} />
+        under={(step, last) => <><div className="mt-3"><RateAnswer projectId={currentProject.id} runId={last.run_id} asset={madeBy(one.attributes ?? {})[0]} version={history?.[`${one.id}::${nameOf(one)}`]?.runs.find((r) => r.run_id === last.run_id)?.version} rating={ratings?.[madeBy(one.attributes ?? {})[0]]?.[last.run_id]} /></div><ChangeAnswer key={step} projectId={currentProject.id} component={one.id} attributes={one.attributes ?? NOTHING} step={step} last={last} onKeep={(attributes) => onEdit({ ...one, attributes })} /></>} />
     </AgentDetailPage>
   );
   return (
@@ -148,7 +151,7 @@ export function AgentsPage({ onEdit, onShowOnMap }: { onEdit: (component: Compon
                 return (
                   <li key={agent.id} className="rounded-lg border border-gray-200 bg-white p-4">
                     <div className="mb-3 flex items-center gap-2">
-                      <span className="min-w-0 flex-1 truncate text-xs text-gray-500"><button type="button" onClick={() => setOpen(agent.id)} className="mr-2 text-sm font-medium text-gray-900 hover:underline">{name}</button><AgentLine history={history?.[`${agent.id}::${name}`]} days={days} /></span>
+                      <span className="min-w-0 flex-1 truncate text-xs text-gray-500"><button type="button" onClick={() => setOpen(agent.id)} className="mr-2 text-sm font-medium text-gray-900 hover:underline">{name}</button><AgentLine history={history?.[`${agent.id}::${name}`]} days={days} ratings={ratings?.[madeBy(agent.attributes ?? {})[0]]} /></span>
                       {buttons(agent, name)}
                     </div>
                     <Look projectId={currentProject.id} attributes={agent.attributes ?? NOTHING} />

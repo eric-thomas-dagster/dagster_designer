@@ -25,8 +25,9 @@ class NotBuilt(Exception):
 
 
 def fill_env(value):
-    """Settings may name an environment variable: {{ env.X }} or {{ env('X') }}."""
+    """Settings may name an environment variable, {{ env.X }} or {{ env('X') }}, and the project's folder, which is the one this runs in."""
     if isinstance(value, str):
+        value = re.sub(r"\{\{\s*project_root\s*\}\}", lambda m: os.getcwd(), value)
         return re.sub(r"\{\{\s*env(?:\.(\w+)|\(\s*['\"](\w+)['\"].*?\))\s*\}\}", lambda m: os.environ.get(m[1] or m[2], ""), value)
     if isinstance(value, dict):
         return {k: fill_env(v) for k, v in value.items()}
