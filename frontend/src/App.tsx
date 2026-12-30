@@ -380,6 +380,8 @@ function App() {
   const [editingComponent, setEditingComponent] = useState<ComponentInstance | null>(null);
   // Bumped to remount the open component form with the values now on disk (live refresh, see LiveRefreshHost).
   const [editingFormVersion, setEditingFormVersion] = useState(0);
+  // Set together with editingComponent when it is an agent to change in its picture, not in the form.
+  const [editingInPicture, setEditingInPicture] = useState<ComponentInstance | null>(null);
   const editingComponentRef = useRef(editingComponent);
   editingComponentRef.current = editingComponent;
   useEffect(() => {
@@ -2166,7 +2168,7 @@ function App() {
           </Tabs.Content>
 
           <Tabs.Content value="agents" className="flex-1 overflow-hidden">
-            <AgentsPage key={tabResetNonce.agents ?? 0} onEdit={setEditingComponent} onShowOnMap={openMap} />
+            <AgentsPage key={tabResetNonce.agents ?? 0} onEdit={(c, inPicture) => { setEditingInPicture(inPicture ? c : null); setEditingComponent(c); }} onShowOnMap={openMap} />
           </Tabs.Content>
 
           {/* Activate Tab Content — mirror of Ingestions for reverse-ETL/
@@ -2509,6 +2511,7 @@ function App() {
         <ComponentConfigModal
           key={`${editingComponent?.id ?? 'new'}:${editingFormVersion}`}
           component={editingComponent}
+          startOnCanvas={!!editingComponent && editingInPicture === editingComponent}
           componentType={addingComponentType || undefined}
           initialAttributes={addingAttributes}
           reads={editingComponent ? undefined : getMapDrop()?.after}
