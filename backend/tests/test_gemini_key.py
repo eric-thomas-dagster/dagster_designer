@@ -41,3 +41,15 @@ def test_google_without_a_good_key_asks_for_one(monkeypatch, status, message):
 ])
 def test_a_wrong_key_is_called_that(body):
     assert "rejected this API key" in genie_service._friendly_provider_error("The model in Settings", 400, json.dumps(body))
+
+
+def test_no_credits_left_points_to_googles_own_page():
+    body = [{"error": {"code": 402, "message": "Your prepayment credits are depleted. Please go to AI Studio at https://aistudio.google.com/projects."}}]
+    said = genie_service._friendly_provider_error("The model in Settings", 402, json.dumps(body))
+    assert "out of credits" in said and "aistudio.google.com/billing" in said and "openai" not in said
+
+
+def test_a_field_that_may_be_one_of_several_types():
+    schema = {"attributes": {"limit": {"type": ["integer", "null"], "required": True}}}
+    assert genie_service._render_schema_fields(schema) == "limit(integer|null,required)"
+    assert genie_service._type_mismatches(schema, {"limit": 5}) == []
