@@ -126,6 +126,14 @@ export function withModel(a: Settings, m: ModelChoice): Settings {
   };
 }
 
+/** The agent with this step in place of the one it was. One that needs a model and has none gets what the others use, or `first`. */
+export function withDoer(a: Settings, step: Step, first: ModelChoice): Settings {
+  const put = (s: Step, more: Settings = {}): Settings => ({ ...a, ...more, steps: stepsOf(a).map((old) => (old.id === s.id ? s : old)) });
+  if (!['llm_call', 'tool_use_loop'].includes(step.op) || step.model) return put(step);
+  const used = modelOf(a), one = withModel({ steps: [step] }, used.model ? used : first);
+  return put(one.steps[0], one.llm_resource_key ? { llm_resource_key: one.llm_resource_key } : {});
+}
+
 // ── Steps ─────────────────────────────────────────────────────────
 
 /** The steps whose result this one reads, and INPUT for what goes into the agent. */

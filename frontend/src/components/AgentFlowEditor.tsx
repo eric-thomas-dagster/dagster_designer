@@ -3,7 +3,7 @@ import { ArrowDown, ArrowUp, ChevronDown, ChevronRight, Plus, Trash2, Workflow, 
 import { useProjectStore } from '@/hooks/useProject';
 import {
   addFlowStep, branchesOf, branchName, branchFor, changeFlowStep, DETAIL_TYPES, detailsOf, goalOf, INPUT, modelOf, modelsIn, moveFlowStep, readable, reading, readsFrom, removeFlowStep, renameFlowStep,
-  settleBranches, stepAdvice, STEP_GROUPS, STEP_KINDS, stepLabel, stepsOf, withDetails, withGoal, withModel, type Step,
+  settleBranches, stepAdvice, STEP_GROUPS, STEP_KINDS, stepLabel, stepsOf, withDetails, withDoer, withGoal, withModel, type Step,
 } from '@/lib/agentFlow';
 import { AgentCanvas } from './AgentCanvas';
 import { openSlack, settleReply } from '@/lib/agentSlack';
@@ -22,7 +22,7 @@ import { ClaudeStepFields } from './ClaudeStepFields';
 import { FlowPicture } from './FlowPicture';
 import { AgentTryPanel } from './AgentTry';
 import { useAgentTry } from '@/lib/agentTry';
-import { ModelFields } from './KnowledgeFields';
+import { firstModel, ModelFields } from './KnowledgeFields';
 import { LocalFileNotice, PathBrowseButton } from './PathField';
 
 type Settings = Record<string, any>;
@@ -281,7 +281,7 @@ export function StepFields({ attributes, step, index, onChange, specialist }: { 
   return (
     <>
       <Field label="Name"><NameInput label="Name" value={step.id} onChange={(id) => onChange(renameFlowStep(attributes, step.id, id))} /></Field>
-      {canChangeDoer(step, alone) && <WhoDoesIt key={`who:${step.id}`} step={step} onChange={(next) => onChange({ ...latest.current, steps: stepsOf(latest.current).map((s) => (s.id === step.id ? next : s)) })} />}
+      {canChangeDoer(step, alone) && <WhoDoesIt key={`who:${step.id}`} step={step} onChange={(next) => onChange(withDoer(latest.current, next, firstModel(useProjectStore.getState().currentProject?.components ?? [])))} />}
 
       {step.inputs ? <p className="text-xs text-gray-600">Reads: {reads.map(nameOf).join(', ')}</p>
         : step.op === 'synthesize' ? (
