@@ -1,4 +1,4 @@
-import { useMemo, useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import { useQuery } from '@tanstack/react-query';
 import { BarChart3, Loader2, Plug, Workflow } from 'lucide-react';
 import { friendlyError } from '@/lib/friendlyError';
@@ -9,6 +9,8 @@ import { AgentLook, givenTo } from './AgentLook';
 import { AgentAnswers } from './AgentTry';
 import type { Way } from '@/lib/agentHistory';
 import { takeWantedAgent } from '@/lib/agentLink';
+import { useRatings } from './RateAnswer';
+import { PlusAnswer } from './PlusAnswer';
 import { AgentChangeDialog } from './AgentChangeDialog';
 import { AgentAdviceCard } from './AgentAdviceCard';
 import { AgentDetailPage } from './AgentDetailPage';
@@ -16,17 +18,25 @@ import { AgentLine, AgentsSummary, PeriodPicker, useAgentHistory } from './Agent
 import { PageHeader } from './PageHeader';
 
 /** The agent's picture, with what each step did the last time it ran. */
-function Drawing({ agent, projectId }: { agent: DeployedAgent; projectId: string }) {
+function Drawing({ agent, projectId, onWay }: { agent: DeployedAgent; projectId: string; /** Someone wants to see a change of theirs. */ onWay?: (way: Way) => void }) {
+  const live = useLiveAgents(projectId, true)[agent.name];
+  const ratings = useRatings(onWay ? projectId : undefined);
+  const [changing, setChanging] = useState<string | null>(null);
   const attributes = useMemo(() => ({ asset_name_prefix: agent.name, source: agent.source ?? {}, steps: agent.steps }), [agent]);
-  const { data: last } = useQuery({
+  const { data: last, refetch } = useQuery({
     queryKey: ['deployed-agent-last-run', projectId, agent.code_location, agent.name], queryFn: () => agentsApi.deployedLastRun(projectId, agent.assets),
     staleTime: 60_000, enabled: agent.assets.length > 0,
+    refetchInterval: (q) => (changing && q.state.data?.run_id !== changing ? 10_000 : false),
   });
+  // Its answers are there once the run is over.
+  const at = live?.run_id;
+  useEffect(() => { if (at) return () => void refetch(); }, [at, refetch]);
   const ran = last ? agent.steps.map((s) => String(s.id)).filter((id) => last.steps[id]) : [];
   const cost = ran.reduce((sum, id) => sum + (last!.steps[id].cost ?? 0), 0);
   return (
     <>
-      <AgentLook attributes={attributes} last={last ?? null} live={useLiveAgents(projectId, true)[agent.name]} />
+      <AgentLook attributes={attributes} last={last ?? null} live={live} openLast={!!onWay}
+        under={onWay && ((step, of) => <PlusAnswer key={step} projectId={projectId} agent={agent} step={step} last={of} rating={ratings?.[agent.assets[0]]?.[of.run_id]} onRuns={setChanging} onWay={onWay} />)} />
       {last && ran.length > 0 && (
         <details className="mt-2">
           <summary className="cursor-pointer text-xs text-gray-600 hover:text-gray-900">
@@ -51,6 +61,7 @@ export function DeployedAgents({ projectId, onShowOnMap }: { projectId: string; 
   const [days, setDays] = useState(30);
   const [open, setOpen] = useState<string | null>(takeWantedAgent);
   const [cheaper, setCheaper] = useState<Way[] | null>(null);
+  const [own, setOwn] = useState<Way[] | null>(null);
   const [reworded, setReworded] = useState<Way[] | null>(null);
   const { data, isLoading, error, refetch } = useQuery({ queryKey: ['deployed-agents', projectId], queryFn: () => agentsApi.deployed(projectId), staleTime: 60_000 });
   const agents = data?.agents ?? [];
@@ -67,8 +78,9 @@ export function DeployedAgents({ projectId, onShowOnMap }: { projectId: string; 
         onUse={(picked) => setReworded(picked.map((s) => ({ text: s.title, change: { step: s.step, edits: s.edits }, does: s.title, why: s.why })))} />}>
       {reworded && <AgentChangeDialog better projectId={projectId} location={one.code_location} agent={one.name} name={readable(one.name)} ways={reworded} onClose={() => setReworded(null)} />}
       {cheaper && <AgentChangeDialog projectId={projectId} location={one.code_location} agent={one.name} name={readable(one.name)} ways={cheaper} onClose={() => setCheaper(null)} />}
+      {own && <AgentChangeDialog better title={`Your change to ${readable(one.name)}`} projectId={projectId} location={one.code_location} agent={one.name} name={readable(one.name)} ways={own} onClose={() => setOwn(null)} />}
       <Uses agent={one} />
-      <Drawing agent={one} projectId={projectId} />
+      <Drawing agent={one} projectId={projectId} onWay={(way) => setOwn([way])} />
     </AgentDetailPage>
   );
   return (

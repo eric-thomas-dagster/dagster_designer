@@ -1,5 +1,5 @@
 import { expect, it } from 'vitest';
-import { alwaysRun, asItIs, givenIn, modelsLike, whyNot, withOtherWay } from './whatIf';
+import { alwaysRun, asItIs, differing, givenIn, modelsLike, wayTo, whyNot, withOtherWay } from './whatIf';
 
 const agent = { asset_name_prefix: 'inbox', steps: [
   { id: 'sort', op: 'classify', source: 'source' },
@@ -32,4 +32,19 @@ it('offers Claude models for a Claude step, the one it has included', () => {
   expect(modelsLike('claude-opus-5-6')[0]).toEqual({ id: 'claude-opus-5-6', label: 'Claude Opus 5.6 (now)' });
   expect(modelsLike('gpt-5.4-mini')).toEqual([]);
   expect(modelsLike('bedrock/claude-x')).toEqual([]);
+});
+
+it('says a change to a live agent as words that become other words', () => {
+  const s = agent.steps[1] as any;
+  expect(wayTo(s, asItIs(s))).toBeNull();
+  expect(wayTo(s, { ...asItIs(s), instructions: ' ' })).toBeNull(); // taking them all away isn't a change it can make
+  expect(wayTo(s, { instructions: 'Be short.', model: s.model })!.change).toEqual({ step: 'reply', edits: [{ field: 'system_prompt', find: 'Be kind.', replace: 'Be short.' }] });
+  expect(wayTo(s, { instructions: 'Be kind.', model: 'anthropic/claude-sonnet-5-6' })!.change).toEqual({ step: 'reply', model: 'anthropic/claude-sonnet-5-6' });
+});
+
+it('shows only the steps that said something else', () => {
+  const run = (sort: string, reply?: string) => ({ steps: { sort: { state: 'done', text: sort }, ...(reply ? { reply: { state: 'done', text: reply } } : {}) } }) as any;
+  expect(differing(['sort', 'reply', 'none'], run('refund', 'Dear'), run('refund ', 'Hi'))).toEqual({ all: ['sort', 'reply'], changed: ['reply'] });
+  expect(differing(['sort', 'reply'], run('refund', 'Dear'), run('refund')).changed).toEqual(['reply']);
+  expect(differing(['sort'], null, null)).toEqual({ all: [], changed: [] });
 });

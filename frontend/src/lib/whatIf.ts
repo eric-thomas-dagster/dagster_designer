@@ -1,6 +1,7 @@
 /** Doing one step of an earlier run again with other instructions or another model, to see what it would have said. */
 import type { AgentLastRun } from '@/services/api';
-import { INPUT, readsFrom, stepsOf, type Step } from './agentFlow';
+import { INPUT, readable, readsFrom, stepsOf, type Step } from './agentFlow';
+import type { Way } from './agentHistory';
 import { followsInstructions } from './changeAnswer';
 import { CLAUDES, claudeName } from './claudeModels';
 
@@ -33,4 +34,22 @@ export function modelsLike(model: string): { id: string; label: string }[] {
   const at = model.lastIndexOf('/') + 1, prefix = model.slice(0, at), bare = model.slice(at);
   if (!/^(claude|opus|sonnet|haiku)/.test(bare) || (prefix && prefix !== 'anthropic/')) return [];
   return [...(CLAUDES.some(([id]) => id === bare) ? [] : [{ id: model, label: `${claudeName(bare)} (now)` }]), ...CLAUDES.map(([id, label]) => ({ id: prefix + id, label: id === bare ? `${label} (now)` : label }))];
+}
+
+/** The same change for an agent that lives in a repository: which words become which. Null when nothing is different. */
+export function wayTo(s: Step, o: Other): Way | null {
+  const was = asItIs(s), model = o.model.trim(), words = o.instructions !== was.instructions && !!was.instructions && !!o.instructions.trim(), other = !!model && model !== was.model;
+  if (!words && !other) return null;
+  const name = readable(s.id);
+  return {
+    text: name, does: words && other ? `${name} gets other instructions and another model` : words ? `${name} gets other instructions` : `${name} uses ${model}`, why: 'Your own change. Compare the answers before you merge it.',
+    change: { step: s.id, ...(other ? { model } : {}), ...(words ? { edits: [{ field: 'system_prompt', find: was.instructions, replace: o.instructions }] } : {}) },
+  };
+}
+
+/** Which steps answered in either run, and which of those said something else. */
+export function differing(ids: string[], live: AgentLastRun | null, copy: AgentLastRun | null): { all: string[]; changed: string[] } {
+  const says = (r: AgentLastRun | null, id: string) => (r?.steps[id]?.text ?? '').trim();
+  const all = ids.filter((id) => says(live, id) || says(copy, id));
+  return { all, changed: all.filter((id) => says(live, id) !== says(copy, id)) };
 }

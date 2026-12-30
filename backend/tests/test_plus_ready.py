@@ -50,8 +50,17 @@ def test_a_folder_deep_in_an_agent_keeps_its_other_settings_and_leaves_secrets_b
     step(root, "agent", steps=steps)
     [found] = plus_ready.check(root)
     _, settings, _ = plus_ready.fix(root, found["id"])
-    assert settings == {"steps": [steps[0], {**steps[1], "working_directory": "{{ project_root }}/data/docs"}]}
+    assert settings == {"steps": [steps[0], {**steps[1], "working_directory": "data/docs"}]}
     assert sorted(f.name for f in (root / "data" / "docs").iterdir()) == ["rules.md"]
+
+
+def test_the_projects_folder_isnt_filled_in_inside_an_agent(root):
+    (root / "data" / "docs").mkdir(parents=True, exist_ok=True)
+    steps = [{"id": "a", "op": "claude_code", "working_directory": "{{ project_root }}/data/docs"}]
+    step(root, "helper", steps=steps, source={"kind": "file", "path": "{{ project_root }}/data"})
+    [found] = [f for f in plus_ready.check(root) if f["kind"] not in ("program",)]
+    assert (found["kind"], found["at"], found["sure"]) == ("unfilled", ["steps", 0, "working_directory"], True)
+    assert plus_ready.fix(root, found["id"])[1] == {"steps": [{**steps[0], "working_directory": "data/docs"}]}
 
 
 def test_what_goes_along_or_is_online_is_fine(root):

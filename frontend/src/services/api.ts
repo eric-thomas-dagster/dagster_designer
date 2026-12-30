@@ -4586,6 +4586,9 @@ export interface DeployedAgent { name: string; code_location: string; assets: st
 /** An agent at work in a run now. `since`: seconds. `now`: the step it is at. Its answers come when the run is over. */
 export interface AgentLive { agent: string; run_id: string; since: number; now: string | null; steps: Record<string, AgentTry['steps'][string] & { since?: number; waits?: boolean }> }
 
+/** A changed agent run in its pull request's copy, next to the live one. */
+export interface CopyComparison { state: 'none' | 'running' | 'done' | 'failed'; error?: string | null; steps?: string[]; live?: AgentLastRun | null; copy?: AgentLastRun | null; open?: string | null }
+
 /** What an agent's steps did the last time it ran. `at`: seconds. `input`: what was typed in for it. */
 export interface AgentLastRun { at: number; run_id: string; steps: AgentTry['steps']; input?: string | null; /** The day it ran for. */ partition?: string | null }
 
@@ -4666,6 +4669,12 @@ export const agentsApi = {
   deployed: async (projectId: string): Promise<{ agents: DeployedAgent[] }> => (await api.get(`/agents/${projectId}/deployed`)).data,
   deployedLastRun: async (projectId: string, assets: string[]): Promise<AgentLastRun | null> =>
     (await api.get(`/agents/${projectId}/deployed/last-run?${new URLSearchParams(assets.map((a) => ['asset', a]))}`)).data.last,
+  /** The agent's settings as its repository has them, with its instructions. */
+  deployedSettings: async (projectId: string, code_location: string, agent: string): Promise<Record<string, any>> => (await api.get(`/agents/${projectId}/deployed/settings`, { params: { code_location, agent } })).data.attributes,
+  /** Has a live agent change its last answer, in a run on Dagster+. Gives the run. */
+  changeDeployed: async (projectId: string, of: { code_location: string; agent: string; step: string; words: string }): Promise<string> => (await api.post(`/agents/${projectId}/deployed/change`, of, { timeout: 200_000 })).data.run_id,
+  compareInCopy: async (projectId: string, draftId: string): Promise<CopyComparison> => (await api.post(`/agents/${projectId}/drafts/${draftId}/compare`)).data,
+  comparison: async (projectId: string, draftId: string): Promise<CopyComparison> => (await api.get(`/agents/${projectId}/drafts/${draftId}/compare`)).data,
   /** What these agents' past runs cost and how they went. Not `ready`: Dagster is still starting. */
   history: async (projectId: string, agents: Record<string, string[]>): Promise<{ agents: Record<string, AgentHistory>; ready: boolean }> => (await api.post(`/agents/${projectId}/history`, { agents }, { timeout: 90_000 })).data,
   live: async (projectId: string): Promise<{ agents: AgentLive[] }> => (await api.get(`/agents/${projectId}/live`)).data,

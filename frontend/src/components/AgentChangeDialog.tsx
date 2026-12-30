@@ -14,7 +14,7 @@ import { ChangedLines } from './ChangedLines';
 const said = (e: unknown) => (e as { response?: { data?: { detail?: string } } })?.response?.data?.detail || friendlyError((e as Error)?.message ?? String(e)).summary;
 
 /** Another version of a live agent: pick what to change, see the lines, then make it a draft or try it in the sandbox. */
-export function AgentChangeDialog({ projectId, location, agent, name, ways, better = false, onClose }: { projectId: string; location: string; agent: string; name: string; ways: Way[]; /** Picked already, to work better instead of cheaper. */ better?: boolean; onClose: () => void }) {
+export function AgentChangeDialog({ projectId, location, agent, name, ways, better = false, title, onClose }: { projectId: string; location: string; agent: string; name: string; ways: Way[]; /** Picked already, to work better instead of cheaper. */ better?: boolean; title?: string; onClose: () => void }) {
   const offered = ways.filter((w): w is Way & { change: AgentChange } => !!w.change);
   const [picked, setPicked] = useState<number[]>(better ? offered.map((_, i) => i) : [0]);
   const [busy, setBusy] = useState<string | null>(null);
@@ -30,7 +30,7 @@ export function AgentChangeDialog({ projectId, location, agent, name, ways, bett
     try { await run(); onClose(); } catch (e) { notify.error(said(e)); } finally { setBusy(null); }
   };
   const draft = () => act('Saving the draft…', async () => {
-    await agentsApi.draftChange(projectId, { code_location: location, agent, changes, title: better ? `Better instructions for ${name}` : `Make ${name} cheaper` });
+    await agentsApi.draftChange(projectId, { code_location: location, agent, changes, title: title ?? (better ? `Better instructions for ${name}` : `Make ${name} cheaper`) });
     window.dispatchEvent(new CustomEvent('designer:open-drafts'));
   });
   const sandbox = () => act('Copying it to the sandbox…', async () => {
@@ -45,7 +45,7 @@ export function AgentChangeDialog({ projectId, location, agent, name, ways, bett
         <Dialog.Overlay className="fixed inset-0 z-50 bg-black/40" />
         <Dialog.Content aria-describedby={undefined} className="fixed left-1/2 top-1/2 z-50 flex max-h-[85vh] w-[680px] max-w-[95vw] -translate-x-1/2 -translate-y-1/2 flex-col rounded-lg bg-white shadow-xl">
           <div className="flex items-center justify-between border-b border-gray-200 px-5 py-3">
-            <Dialog.Title className="text-base font-semibold text-gray-900">{better ? `Better instructions for ${name}` : `A cheaper version of ${name}`}</Dialog.Title>
+            <Dialog.Title className="text-base font-semibold text-gray-900">{title ?? (better ? `Better instructions for ${name}` : `A cheaper version of ${name}`)}</Dialog.Title>
             <Dialog.Close aria-label="Close" disabled={!!busy} className="rounded p-1 text-gray-500 hover:bg-gray-100"><X className="h-4 w-4" /></Dialog.Close>
           </div>
           <div className="space-y-4 overflow-y-auto px-5 py-4 text-sm text-gray-800">

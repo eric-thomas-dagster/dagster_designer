@@ -105,6 +105,11 @@ def _finding(kind: str, title: str, text: str, step: str | None = None, at: tupl
     return {"id": ":".join([kind, step or "", *map(str, at)]), "kind": kind, "title": title, "text": text, "step": step, "at": list(at), "sure": sure, "fix": fix, "only": only}
 
 
+def _as_written(at: tuple | list) -> bool:
+    """An agent's steps reach it as they are in the file: `{{ project_root }}` in them is never filled in. A plain path starts at the project."""
+    return at[0] == "steps" and len(at) > 1
+
+
 def _path_finding(step: str, at: tuple, value: str, root: Path) -> dict[str, Any] | None:
     templated = bool(ROOT.search(value))
     if not templated and not is_local(value) and not re.match(r"\.\.[\\/]", value.strip()):
@@ -114,6 +119,9 @@ def _path_finding(step: str, at: tuple, value: str, root: Path) -> dict[str, Any
     path = _place(value, root)
     within = _inside(path, root)
     if within is not None:
+        if templated and _as_written(at):
+            return _finding("unfilled", f"{path.name} won't be found", "Dagster doesn't fill in the project's folder inside an agent's steps, so this step fails, here and on Dagster+.",
+                            step, at, fix="Point to it in the project")
         if templated or not is_local(value):
             return None
         return _finding("written_here", f"{path.name} is looked for on this computer", "It is in your project, but the setting says where that is on this computer. "
@@ -261,7 +269,7 @@ def fix(root: Path, finding_id: str) -> tuple[str, dict[str, Any], str]:
     else:
         within = _inside(path, root) or ""
     changed = copy.deepcopy(attributes[at[0]])
-    new = f"{{{{ project_root }}}}/{within}".rstrip("/")
+    new = within or "." if _as_written(at) else f"{{{{ project_root }}}}/{within}".rstrip("/")
     if len(at) == 1:
         changed = new
     else:
