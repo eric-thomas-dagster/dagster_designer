@@ -121,6 +121,8 @@ function toAssetKeyString(value: unknown): string | undefined {
 interface ComponentConfigModalProps {
   component: ComponentInstance | null;
   componentType?: string; // For new components
+  /** An agent opens on its picture, with Save on it. */
+  startOnCanvas?: boolean;
   onSave: (component: ComponentInstance) => void;
   onClose: () => void;
   onOpenVisualEditor?: (upstreamAssetKey: string) => void;
@@ -182,6 +184,7 @@ const HOLDS_SECRET = /(password|passphrase|secret|api_key|private_key|secret_key
 export function ComponentConfigModal({
   component,
   componentType,
+  startOnCanvas = false,
   onSave,
   onClose,
   onOpenVisualEditor,
@@ -888,6 +891,7 @@ export function ComponentConfigModal({
     }
   };
 
+  const save = async () => { setSaving(true); try { await handleSave(); } finally { setSaving(false); } };
   const handleSave = async () => {
     // Validate required fields
     const validation = validateRequiredFields();
@@ -2883,7 +2887,11 @@ export function ComponentConfigModal({
           {/* Dynamic fields from schema */}
           <div className="space-y-4">
             {mode === 'local' && isAgentFlow(type) && (
-              <AgentFlowEditor attributes={formData} onChange={setFormData} />
+              <AgentFlowEditor attributes={formData} onChange={setFormData} startOnCanvas={startOnCanvas} canvasAction={startOnCanvas ? (
+                <button type="button" disabled={saving} onClick={() => void save()} className="inline-flex items-center gap-1.5 rounded-md bg-primary px-3 py-1.5 text-xs text-primary-foreground hover:bg-accent disabled:opacity-50">
+                  {saving ? <Loader className="h-3.5 w-3.5 animate-spin" /> : <Save className="h-3.5 w-3.5" />} Save
+                </button>
+              ) : undefined} />
             )}
             {mode === 'local' && isAgent(type) && <AgentLookups attributes={formData} onChange={(changed) => setFormData((prev) => ({ ...prev, ...changed }))} />}
 
@@ -3236,7 +3244,7 @@ export function ComponentConfigModal({
             Cancel
           </button>
           <button
-            onClick={async () => { setSaving(true); try { await handleSave(); } finally { setSaving(false); } }}
+            onClick={() => void save()}
             disabled={saving}
             className="flex items-center space-x-1 px-4 py-2 text-sm bg-blue-600 text-white rounded-md hover:bg-blue-700 disabled:opacity-60"
           >
