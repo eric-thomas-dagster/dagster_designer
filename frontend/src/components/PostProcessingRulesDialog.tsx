@@ -101,7 +101,7 @@ export function PostProcessingRulesDialog({ open, onOpenChange }: PostProcessing
       }
 
       await loadProject(currentProject.id);
-      notify.success(`Saved ${rules.length} post-processing rule(s).`);
+      notify.success(`Saved ${rules.length} post-processing rule${rules.length === 1 ? '' : 's'}.`);
       onOpenChange(false);
     } catch (e: any) {
       notify.error(`Failed to save rules: ${e?.response?.data?.detail ?? e?.message ?? e}`);

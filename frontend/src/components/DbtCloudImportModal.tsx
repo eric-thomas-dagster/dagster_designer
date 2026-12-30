@@ -271,7 +271,7 @@ export function DbtCloudImportModal({ isOpen, onClose, onSuccess }: DbtCloudImpo
             <div className="space-y-4">
               <div className="bg-blue-50 border border-blue-200 rounded-md p-3 mb-4">
                 <p className="text-sm text-blue-700">
-                  Connected successfully! Found {connectionResponse.projects.length} project(s), {connectionResponse.jobs_count} job(s), and {connectionResponse.environments_count} environment(s).
+                  Connected successfully! Found {connectionResponse.projects.length} project{connectionResponse.projects.length === 1 ? '' : 's'}, {connectionResponse.jobs_count} job{connectionResponse.jobs_count === 1 ? '' : 's'}, and {connectionResponse.environments_count} environment{connectionResponse.environments_count === 1 ? '' : 's'}.
                 </p>
               </div>
 
@@ -310,7 +310,7 @@ export function DbtCloudImportModal({ isOpen, onClose, onSuccess }: DbtCloudImpo
                   ))}
                 </div>
                 <p className="text-xs text-gray-500 mt-2">
-                  {selectedProjectIds.size} project(s) selected
+                  {selectedProjectIds.size} project{selectedProjectIds.size === 1 ? '' : 's'} selected
                 </p>
               </div>
 
@@ -328,7 +328,7 @@ export function DbtCloudImportModal({ isOpen, onClose, onSuccess }: DbtCloudImpo
             <div className="space-y-4">
               <div className="bg-blue-50 border border-blue-200 rounded-md p-3 mb-4">
                 <p className="text-sm text-blue-700">
-                  Selected {selectedProjectIds.size} project(s) for import
+                  Selected {selectedProjectIds.size} project{selectedProjectIds.size === 1 ? '' : 's'} for import
                 </p>
               </div>
 

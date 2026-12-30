@@ -332,7 +332,7 @@ export function DagsterAIBar() {
     if (toRemove.length > 0) {
       const ok = await confirmDialog(
         `This will permanently delete ${toRemove.length === 1 ? 'this component instance' : `these ${toRemove.length} component instances`} from the project: ${toRemove.map((p) => p.asset_name).join(', ')}.`,
-        { title: 'Remove component(s)?', destructive: true },
+        { title: toRemove.length === 1 ? 'Remove component?' : 'Remove components?', destructive: true },
       );
       if (!ok) return;
     }

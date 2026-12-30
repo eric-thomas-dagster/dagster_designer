@@ -1320,7 +1320,7 @@ function BulkAutoCoverageModal({ assetKeys, onClose }: { assetKeys: string[]; on
           {loading && (
             <div className="text-center py-8 text-gray-500">
               <Loader2 className="w-6 h-6 animate-spin mx-auto mb-2" />
-              <p className="text-sm">Analyzing {assetKeys.length} assets…</p>
+              <p className="text-sm">Analyzing {assetKeys.length} asset{assetKeys.length === 1 ? '' : 's'}…</p>
             </div>
           )}
           {error && <div className="p-3 bg-rose-50 border border-rose-200 rounded text-sm text-rose-800">{error}</div>}

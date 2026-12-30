@@ -124,7 +124,7 @@ export function DocumentPreviewPanel({
           </div>
         )}
         <p className="flex-shrink-0 text-[11px] text-gray-400 text-center py-1.5 border-t border-gray-100 bg-white">
-          {files.length > 0 ? `${activeIndex + 1} of ${files.length} real file(s) from your source` : 'Preview'}
+          {files.length > 0 ? `${activeIndex + 1} of ${files.length} real file${files.length === 1 ? '' : 's'} from your source` : 'Preview'}
         </p>
       </div>
 

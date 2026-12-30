@@ -1875,7 +1875,7 @@ export function DataPreviewModal({
         id: 'group', icon: 'group', label: groupByColumns.length > 0 ? 'Group by' : 'Aggregate',
         detail: groupByColumns.length === 0
           ? `${Object.entries(aggregations).map(([c, f]) => `${f}(${c})`).join(', ')} · whole table`
-          : aggCount > 0 ? `${groupByColumns.join(', ')} · ${aggCount} agg(s)` : `${groupByColumns.join(', ')} · distinct values`,
+          : aggCount > 0 ? `${groupByColumns.join(', ')} · ${aggCount} calculation${aggCount === 1 ? '' : 's'}` : `${groupByColumns.join(', ')} · distinct values`,
         onRemove: () => { setGroupByColumns([]); setAggregations({}); },
       });
     }
@@ -4176,7 +4176,7 @@ export function DataPreviewModal({
                       </h3>
                       {existingPipeline ? (
                         <p className="text-xs text-gray-500">
-                          Saves {baseOps.length + recipeSteps.filter((st) => !st.saved).length} step(s) into this asset's pipeline, in the order shown in the recipe.
+                          Saves these steps into this asset's pipeline, in the order shown in the recipe.
                         </p>
                       ) : (
                       <input
