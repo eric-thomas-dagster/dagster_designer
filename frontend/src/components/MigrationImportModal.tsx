@@ -6,6 +6,7 @@ import { useProjectStore } from '@/hooks/useProject';
 import { BackButton } from './BackButton';
 import { bringTask, expectTask } from '@/lib/agentLink';
 import type { From } from '@/lib/claudeTask';
+import { examplePath } from '@/lib/platform';
 
 // File > Import from...: another orchestration or ETL tool's export becomes a Dagster project. The backend has the person's
 // Claude Code follow the matching migrating-*-to-dagster-slim skill; this dialog streams what it is doing. A scheduled task from
@@ -291,7 +292,7 @@ export function MigrationImportModal({ isOpen, onClose, onImported, projects, cu
                   value={inputPath}
                   onChange={(e) => setInputPath(e.target.value)}
                   className="flex-1 px-3 py-2 border border-gray-300 rounded-md text-sm focus:outline-none focus:ring-2 focus:ring-blue-500"
-                  placeholder={source.input_kind === 'file' ? 'C:\\exports\\package.ispac' : 'C:\\exports\\my-export'}
+                  placeholder={examplePath(source.input_kind === 'file' ? 'exports/package.ispac' : 'exports/my-export')}
                 />
                 {source.input_kind !== 'file' && (
                   <button onClick={() => browse('folder')} className="px-3 py-2 border border-gray-300 rounded-md text-sm hover:bg-gray-50 flex items-center gap-1">
@@ -348,7 +349,7 @@ export function MigrationImportModal({ isOpen, onClose, onImported, projects, cu
                   rows={3}
                   className="w-full px-3 py-2 border border-gray-300 rounded-md text-sm focus:outline-none focus:ring-2 focus:ring-blue-500"
                   placeholder={source.id === 'controlm' ? 'e.g. The Control-M server runs in America/New_York.'
-                    : source.id === 'dbt_cloud' ? 'e.g. 101=C:\\code\\analytics-dbt'
+                    : source.id === 'dbt_cloud' ? `e.g. 101=${examplePath('code/analytics-dbt')}`
                     : 'e.g. Only convert the finance pipelines.'}
                 />
               </div>}

@@ -68,12 +68,14 @@ export function IngestionWizard({ componentType, onClose, onSave, onUseFullForm,
   const [showAdvanced, setShowAdvanced] = useState(false);
   const [showYaml, setShowYaml] = useState(false);
 
-  // Picking a file names the data after it ("sales.csv" -> "sales") while the name is still the generated default.
+  // Picking a file names the data after it ("sales.csv" -> "sales") while the name is still one Designer gave. Typing a path
+  // gives a new one with every letter, so the one from the path before counts as given too.
   const setValue = (name: string, value: unknown) =>
     setState((s) => {
-      const fromFile = /(^|_)(file_)?path$/.test(name) ? assetNameFromPath(value) : '';
-      const untouched = s.assetName === defaultAssetName(componentType) || s.assetName === friendlyDefault;
-      return { ...s, values: { ...s.values, [name]: value }, ...(fromFile && untouched ? { assetName: fromFile } : {}) };
+      const given = friendlyDefault || defaultAssetName(componentType);
+      const untouched = [given, defaultAssetName(componentType), assetNameFromPath(s.values[name])].includes(s.assetName);
+      const rename = /(^|_)(file_)?path$/.test(name) && untouched;
+      return { ...s, values: { ...s.values, [name]: value }, ...(rename ? { assetName: assetNameFromPath(value) || given } : {}) };
     });
   const setDest = (patch: Partial<WizardState['destination']>) => setState((s) => ({ ...s, destination: { ...s.destination, ...patch } }));
 

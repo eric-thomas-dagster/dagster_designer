@@ -343,9 +343,12 @@ export function missingRequired(schema: ComponentSchemaShape, attrs: Record<stri
 
 const CONNECTION_NAME = /^(host|hostname|url|base_url|endpoint|account|account_id|domain|subdomain|workspace|instance|project|project_id|database|bucket_name|region_name|username|user)$/;
 
+/** The file or folder a source reads. A schema that also takes it from another step doesn't mark it required. */
+const WHAT_IT_READS = /^(file_path|path|folder|folder_path|directory|directory_path)$/;
+
 /**
  * Splits the Connect step's fields into those shown up front and those under "More options". Up front: anything
- * required (now or unless something else is set), every credential, and the usual connection settings -- otherwise a
+ * required (now or unless something else is set), every credential, the file it reads, and the usual connection settings -- otherwise a
  * source whose schema marks nothing required would open with an empty form.
  */
 export function splitConnectFields(
@@ -354,7 +357,7 @@ export function splitConnectFields(
   const props = schema.properties ?? {};
   const visible = names.filter((n) => isVisible(props, attrs, n));
   const isPrimary = (n: string) =>
-    isResourceField(n, props[n]) || isRequired(schema, attrs, n) || isEnvVarNameField(n, props[n]) || CONNECTION_NAME.test(n) ||
+    isResourceField(n, props[n]) || isRequired(schema, attrs, n) || isEnvVarNameField(n, props[n]) || CONNECTION_NAME.test(n) || WHAT_IT_READS.test(n) ||
     !!rulesOf(props[n])['x-dagster-required-unless'];
   // A saved-connection field goes first: choosing one changes which of the others are needed.
   const primary = visible.filter(isPrimary).sort((a, b) => Number(isResourceField(b, props[b])) - Number(isResourceField(a, props[a])));
