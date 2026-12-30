@@ -2265,6 +2265,7 @@ function App() {
                 </div>
               }>
                 <CodeEditor
+                  key={currentProject.id}
                   projectId={currentProject.id}
                   fileToOpen={fileToOpen}
                   onFileOpened={() => setFileToOpen(null)}
