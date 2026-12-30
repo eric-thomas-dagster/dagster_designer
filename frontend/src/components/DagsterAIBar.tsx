@@ -534,7 +534,7 @@ export function DagsterAIBar() {
               <div className="font-semibold text-gray-900 mb-1">{setupText(providers).title} to use the AI planner</div>
               <div className="text-xs text-gray-600 space-y-2">
                 <div>
-                  {setupText(providers).text} Or add an API key instead.
+                  {setupText(providers).text}
                 </div>
                 <div className="flex flex-wrap gap-2">
                   <AiProgramButtons ai={providers} onChange={setProviders} />
@@ -545,12 +545,6 @@ export function DagsterAIBar() {
                   >
                     {recheckingSignIn ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <Check className="w-3.5 h-3.5" />}
                     I've signed in, check again
-                  </button>
-                  <button
-                    onClick={openSettings}
-                    className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium border border-gray-300 rounded-md hover:bg-gray-50"
-                  >
-                    Add API key…
                   </button>
                 </div>
               </div>
@@ -570,26 +564,7 @@ export function DagsterAIBar() {
                 <DetectedLocalModel />
                 <div className="flex flex-wrap items-center gap-2">
                   <AiProgramButtons ai={providers} onChange={setProviders} />
-                  <button
-                    onClick={openSettings}
-                    className={hasProgram
-                      ? 'inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium border border-gray-300 rounded-md hover:bg-gray-50'
-                      : 'inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium bg-primary text-primary-foreground rounded-md hover:bg-accent'}
-                  >
-                    <Sparkles className="w-3.5 h-3.5" />
-                    Add API key…
-                  </button>
                 </div>
-                <details className="pt-0.5">
-                  <summary className="cursor-pointer text-gray-500 hover:text-gray-700">
-                    Prefer to set it manually?
-                  </summary>
-                  <pre className="mt-1.5 px-2 py-1.5 text-[11px] font-mono bg-gray-50 border border-gray-200 rounded overflow-x-auto">
-{`# backend/.env
-OPENAI_API_KEY=sk-...     # OR
-ANTHROPIC_API_KEY=sk-ant-...`}
-                  </pre>
-                </details>
               </div>
             </div>
           </div>

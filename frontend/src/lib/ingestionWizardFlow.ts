@@ -345,6 +345,23 @@ const CONNECTION_NAME = /^(host|hostname|url|base_url|endpoint|account|account_i
 
 /** The file or folder a source reads. A schema that also takes it from another step doesn't mark it required. */
 const WHAT_IT_READS = /^(file_path|path|folder|folder_path|directory|directory_path)$/;
+export const isWhatItReads = (name: string) => WHAT_IT_READS.test(name);
+
+/** Its own help says it is for one case ("Only used when the file is in Azure"). Asked for up front only once an address filled in is that case. */
+function forAnotherCase(field: FieldSchema | undefined, attrs: Record<string, unknown>): boolean {
+  const help = String(field?.description ?? '').toLowerCase();
+  if (!/^(only (used|needed|required|applies)|required (for|when|if)|used (only|when)) /.test(help)) return false;
+  const schemes = Object.values(attrs).flatMap((v) => (typeof v === 'string' ? /^([a-z][a-z0-9+.-]+):\/\//i.exec(v.trim())?.[1].toLowerCase() ?? [] : []));
+  return !schemes.some((s) => help.includes(`${s}://`));
+}
+
+/** What to say when the thing it reads hasn't been chosen, though the schema can't require it (another step may give it instead). */
+export function nothingToRead(props: Record<string, FieldSchema>, attrs: Record<string, unknown>): string | null {
+  const others = ['from_upstream', 'from_run_config'].filter((n) => props[n]);
+  const name = Object.keys(props).find((n) => WHAT_IT_READS.test(n));
+  if (!name || !others.length || hasValue(attrs[name]) || others.some((n) => hasValue(attrs[n]))) return null;
+  return name.startsWith('file') ? 'Choose the file.' : 'Choose where the data is.';
+}
 
 /**
  * Splits the Connect step's fields into those shown up front and those under "More options". Up front: anything
@@ -357,7 +374,7 @@ export function splitConnectFields(
   const props = schema.properties ?? {};
   const visible = names.filter((n) => isVisible(props, attrs, n));
   const isPrimary = (n: string) =>
-    isResourceField(n, props[n]) || isRequired(schema, attrs, n) || isEnvVarNameField(n, props[n]) || CONNECTION_NAME.test(n) || WHAT_IT_READS.test(n) ||
+    isResourceField(n, props[n]) || isRequired(schema, attrs, n) || (isEnvVarNameField(n, props[n]) && (hasValue(attrs[n]) || !forAnotherCase(props[n], attrs))) || CONNECTION_NAME.test(n) || WHAT_IT_READS.test(n) ||
     !!rulesOf(props[n])['x-dagster-required-unless'];
   // A saved-connection field goes first: choosing one changes which of the others are needed.
   const primary = visible.filter(isPrimary).sort((a, b) => Number(isResourceField(b, props[b])) - Number(isResourceField(a, props[a])));

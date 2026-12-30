@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { programState, setupText, signedOutProgram } from './aiPrograms';
+import { bestProgram, programState, setupText, signedOutProgram } from './aiPrograms';
 
 const codex = { id: 'codex' as const, name: 'Codex', found: true, get: '', on: false, signed_in: true };
 
@@ -21,8 +21,14 @@ describe('where AI is off', () => {
   const claude = { claude_code_installed: true, claude_code_enabled: false, claude_code_signed_in: true };
   it('names what is on this computer', () => {
     expect(setupText(claude).text).toBe('Claude Code is on this computer, so AI can use it. No key needed.');
-    expect(setupText({ ...claude, other_programs: [codex, { ...codex, id: 'vibe', name: 'Mistral Vibe' }] }).text).toContain('Claude Code, Codex and Mistral Vibe are on this computer');
+    expect(setupText({ ...claude, other_programs: [codex, { ...codex, id: 'vibe', name: 'Mistral Vibe' }] }).text).toBe('Claude Code is on this computer, so AI can use it. No key needed.');
     expect(setupText({}).text).toContain('Set up an AI first');
+  });
+  it('suggests one that is signed in', () => {
+    expect(bestProgram({ ...claude, other_programs: [codex] })?.id).toBe('claude');
+    expect(bestProgram({ ...claude, claude_code_signed_in: false, other_programs: [codex] })?.id).toBe('codex');
+    expect(bestProgram({ ...claude, claude_code_signed_in: false, other_programs: [{ ...codex, signed_in: null }] })?.id).toBe('codex');
+    expect(bestProgram({ other_programs: [{ ...codex, found: false }] })).toBeUndefined();
   });
   it('asks for a sign-in only when that is all that is missing', () => {
     expect(signedOutProgram({ ...claude, claude_code_enabled: true, claude_code_signed_in: false })?.id).toBe('claude');

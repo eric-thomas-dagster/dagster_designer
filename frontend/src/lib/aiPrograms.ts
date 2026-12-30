@@ -18,6 +18,12 @@ export function programsOf(ai: Flags): Program[] {
 /** The chosen one, when only its sign-in is missing. */
 export const signedOutProgram = (ai: Flags | null | undefined) => (ai ? programsOf(ai).find((p) => p.found && p.on && p.signedIn === false) : undefined);
 
+/** The one to suggest when none is on: one known to be signed in, else one that may be. */
+export function bestProgram(ai: Flags): Program | undefined {
+  const here = programsOf(ai).filter((p) => p.found);
+  return here.find((p) => p.signedIn) ?? here.find((p) => p.signedIn === null) ?? here[0];
+}
+
 /** The model a picker sends for a program, and back. */
 export const isProgramModel = (model: string) => ['claude-code', 'codex', 'vibe'].includes(model);
 export const programName = (model: string) => ({ codex: 'Codex', vibe: 'Mistral Vibe' })[model] ?? 'Claude Code';
@@ -26,10 +32,9 @@ export const programName = (model: string) => ({ codex: 'Codex', vibe: 'Mistral 
 export function setupText(ai: Flags): { title: string; text: string } {
   const out = signedOutProgram(ai);
   if (out) return { title: `Sign in to ${out.name}`, text: `${out.name} is on, but not signed in on this computer yet.` };
-  const here = programsOf(ai).filter((p) => p.found).map((p) => p.name);
-  if (!here.length) return { title: 'Set up AI', text: 'Set up an AI first: Claude Code, Codex or Mistral Vibe, an OpenAI or Anthropic key, or a model on this computer.' };
-  if (here.length === 1) return { title: 'Turn on AI', text: `${here[0]} is on this computer, so AI can use it. No key needed.` };
-  return { title: 'Turn on AI', text: `${here.slice(0, -1).join(', ')} and ${here[here.length - 1]} are on this computer, so AI can use one of them. No key needed.` };
+  const best = bestProgram(ai);
+  if (!best) return { title: 'Set up AI', text: 'Set up an AI first: Claude Code, Codex or Mistral Vibe, an OpenAI or Anthropic key, or a model on this computer.' };
+  return { title: 'Turn on AI', text: `${best.name} is on this computer, so AI can use it. No key needed.` };
 }
 
 /** Where a program stands, in one line. */

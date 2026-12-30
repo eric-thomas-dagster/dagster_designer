@@ -10,6 +10,8 @@ import type { RunNotifications } from '@/lib/runNotificationsPref';
 import { useBackgroundModePref } from '@/hooks/useBackgroundMode';
 import { isTauri } from '@/services/tauri';
 import { useSimpleMode } from '@/hooks/useSimpleMode';
+import { IS_MAC } from '@/lib/platform';
+import { useEscape } from '@/hooks/useEscape';
 
 // Same lightweight module-level pub-sub as SettingsDialog.tsx, kept as a
 // separate dialog on purpose: Settings holds credentials/config you set
@@ -47,6 +49,7 @@ export function PreferencesHost() {
 }
 
 function PreferencesDialog({ onClose }: { onClose: () => void }) {
+  useEscape(onClose);
   const [groupByLocationPref, setGroupByLocationPref] = useGroupByCodeLocation();
   const [themePref, setThemePref] = useThemePref();
   const [runNotifications, setRunNotifications] = useRunNotificationsPref();
@@ -151,9 +154,9 @@ function PreferencesDialog({ onClose }: { onClose: () => void }) {
           {isTauri && (
             <div className="flex items-start justify-between gap-4 mt-4">
               <div>
-                <div className="text-sm font-medium text-gray-900">Keep running in the tray</div>
+                <div className="text-sm font-medium text-gray-900">{IS_MAC ? 'Keep running in the menu bar' : 'Keep running in the tray'}</div>
                 <div className="text-xs text-gray-500 mt-0.5">
-                  Closing the window keeps Dagster Designer running in the menu bar / system tray so it can notify you about Dagster+
+                  Closing the window keeps Dagster Designer running in the {IS_MAC ? 'menu bar' : 'system tray'} so it can notify you about Dagster+
                   runs. On by default when you have a Dagster+ project. Open-source projects only run while the window is open.
                 </div>
               </div>

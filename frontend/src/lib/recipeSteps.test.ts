@@ -5,7 +5,11 @@ import { recipeToPipelineOps, recipeToWarehouseOps } from './recipeOps';
 describe('recipe steps: preview', () => {
   it('casts leniently', () => {
     expect(castValue(' 3.6', 'integer')).toBe(4);
+    expect(['2.5', '3.5', '1200.5', '-2.5'].map((v) => castValue(v, 'integer') + 0)).toEqual([2, 4, 1200, -2]);
     expect(castValue('x', 'decimal')).toBeNull();
+    // The way people write amounts. A comma that isn't between thousands is not guessed at.
+    expect(['1,200.50', '$55.25', '-€ 1,234,567', '1.200,50', '1,20', '1,2345'].map((v) => castValue(v, 'decimal')))
+      .toEqual([1200.5, 55.25, -1234567, null, null, null]);
     expect(castValue('', 'decimal')).toBeNull();
     expect(castValue('Yes', 'boolean')).toBe(true);
     expect(castValue('0', 'boolean')).toBe(false);
@@ -40,7 +44,7 @@ describe('recipe steps: preview', () => {
 describe('recipe steps: pipeline ops', () => {
   it('writes lenient python expressions and library ops', () => {
     expect(stepToOps({ kind: 'cast', column: 'amt', to: 'decimal' }, 'polars')).toEqual([
-      { op: 'with_columns', python_expressions: { amt: 'pl.col("amt").cast(pl.String).str.strip_chars().cast(pl.Float64, strict=False)' } },
+      { op: 'with_columns', python_expressions: { amt: expect.stringMatching(/^pl\.col\("amt"\)\.cast\(pl\.String\)\.str\.strip_chars\(\).*\.cast\(pl\.Float64, strict=False\)$/) } },
     ]);
     expect(stepToOps({ kind: 'topN', groupBy: ['g'], n: 3, orderBy: 'amt', descending: true }, 'polars')).toEqual([
       { op: 'sort', by: ['amt'], descending: true, nulls_last: true },

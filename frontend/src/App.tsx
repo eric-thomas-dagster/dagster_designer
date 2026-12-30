@@ -1790,7 +1790,7 @@ function App() {
                   ? 'text-gray-500 hover:text-gray-900 hover:bg-black/5 dark:text-white/50 dark:hover:text-white dark:hover:bg-white/5'
                   : 'text-white/50 hover:text-white hover:bg-white/5'
               }`}
-              title="Preferences"
+              title="Preferences: look, notifications and how the app behaves"
               aria-label="Preferences"
             >
               <SlidersHorizontal className="w-4 h-4" />
@@ -1802,7 +1802,7 @@ function App() {
                   ? 'text-gray-500 hover:text-gray-900 hover:bg-black/5 dark:text-white/50 dark:hover:text-white dark:hover:bg-white/5'
                   : 'text-white/50 hover:text-white hover:bg-white/5'
               }`}
-              title="Settings"
+              title="Settings: AI, accounts and folders"
               aria-label="Settings"
             >
               <Settings className="w-4 h-4" />
@@ -2326,8 +2326,9 @@ function App() {
           </Tabs.Content>
         </Tabs.Root>
       ) : (
-        <div className="flex-1 flex items-center justify-center text-gray-500">
-          <div className="text-center">
+        // `m-auto` centers it when there is room; `items-center` cut off the top and bottom when there wasn't.
+        <div className="flex-1 min-h-0 overflow-y-auto flex text-gray-500">
+          <div className="m-auto py-8 text-center w-full flex flex-col items-center">
             {isProjectLoading ? (
               <>
                 <div className="inline-block w-10 h-10 border-4 border-gray-200 border-t-indigo-500 rounded-full animate-spin mb-4" />

@@ -4,9 +4,10 @@ import { FilePlus, Wand2, Loader2, FileSpreadsheet, Plug, ShoppingBag, ArrowRigh
 import { useProjectStore } from '@/hooks/useProject';
 import { lastProject } from '@/lib/lastProject';
 import { PROJECT_STARTERS, VIDEO_TEMPLATES } from '@/lib/templates';
-import { onAiProvidersChanged, openSettings } from './SettingsDialog';
-import { AiProgramButtons } from './AiProgramButtons';
-import { programsOf, setupText } from '@/lib/aiPrograms';
+import { onAiProvidersChanged } from './SettingsDialog';
+import { AiProgramButtons, WhichAi, turnOnProgram } from './AiProgramButtons';
+import { bestProgram, setupText, signedOutProgram } from '@/lib/aiPrograms';
+import { notify } from './Notifications';
 
 /**
  * What a person sees with no project open. It used to say only "No project selected / Create or open a project to get
@@ -14,7 +15,7 @@ import { programsOf, setupText } from '@/lib/aiPrograms';
  * words and starts the matching flow (ProjectManager listens for `designer:welcome`).
  */
 export type WelcomeAction =
-  | { action: 'new'; then?: { addData: string } }
+  | { action: 'new'; then?: { addData: string; pick?: string } }
   | { action: 'sample' }
   | { action: 'starter'; id: string }
   | { action: 'template'; id: string; name: string }
@@ -31,7 +32,7 @@ const CARDS: { title: string; body: string; icon: typeof Network; detail: Welcom
     title: 'Load a spreadsheet or CSV',
     body: 'Start with a file you already have, then clean it up, summarize it and refresh it on a schedule.',
     icon: FileSpreadsheet,
-    detail: { action: 'new', then: { addData: 'csv' } },
+    detail: { action: 'new', then: { addData: 'csv', pick: 'file_ingestion' } },
   },
   {
     title: 'Pull data from an app',
@@ -159,14 +160,15 @@ export function WelcomeScreen() {
 
 // "Load a spreadsheet" creates a project first, then opens Add data with a search filled in. The canvas that owns the
 // Add data dialog may mount after the project is created, so the request waits here until it is taken.
-let pendingAddData: string | null = null;
+interface AddDataRequest { query: string; /** The source to set up right away, when the person already said what they have. */ pick?: string }
+let pendingAddData: AddDataRequest | null = null;
 
-export function requestAddData(query: string) {
-  pendingAddData = query;
+export function requestAddData(query: string, pick?: string) {
+  pendingAddData = { query, pick };
   window.dispatchEvent(new Event('designer:open-add-data'));
 }
 
-export function takePendingAddData(): string | null {
+export function takePendingAddData(): AddDataRequest | null {
   const q = pendingAddData;
   pendingAddData = null;
   return q;
@@ -192,11 +194,24 @@ function AskBox() {
     const stop = onAiProvidersChanged(look);
     return () => { alive = false; clearTimeout(again); stop(); };
   }, []);
-  const off = !!ai && !ai.any_available;
-  const go = () => {
+  // Nothing is on yet, but a program on this computer can be: it is named under the box, and building turns it on.
+  const best = ai && !ai.any_available && !signedOutProgram(ai) ? bestProgram(ai) : undefined;
+  const off = !!ai && !ai.any_available && !best;
+  const go = async () => {
     const t = text.trim();
     if (!t || starting || off) return;
     setStarting(true);
+    if (best) {
+      try {
+        const next = await turnOnProgram(best);
+        setAi(next);
+        if (!next.any_available) { setStarting(false); return; } // its sign-in is missing, which the box now says
+      } catch (e) {
+        setStarting(false);
+        notify.problem(e, { title: `${best.name} couldn’t be turned on` });
+        return;
+      }
+    }
     startWelcomeAction({ action: 'ask', text: t });
     // ProjectManager takes it from here; if creating the project fails it says so, and the box comes back.
     setTimeout(() => setStarting(false), 4000);
@@ -210,7 +225,7 @@ function AskBox() {
         id="welcome-ask"
         value={text}
         onChange={(e) => setText(e.target.value)}
-        onKeyDown={(e) => { if (e.key === 'Enter' && !e.shiftKey) { e.preventDefault(); go(); } }}
+        onKeyDown={(e) => { if (e.key === 'Enter' && !e.shiftKey) { e.preventDefault(); void go(); } }}
         rows={2}
         maxLength={4000}
         placeholder={`For example: ${ASK_EXAMPLES[0]}`}
@@ -225,7 +240,7 @@ function AskBox() {
         {!off && (
           <button
             type="button"
-            onClick={go}
+            onClick={() => void go()}
             disabled={!text.trim() || starting}
             className="ml-auto inline-flex items-center gap-1.5 rounded-md bg-indigo-600 px-3 py-1.5 text-sm font-medium text-white hover:bg-indigo-700 disabled:opacity-50"
           >
@@ -238,10 +253,12 @@ function AskBox() {
         <div className="mt-2 flex flex-wrap items-center gap-2 border-t border-gray-100 pt-2 text-xs text-gray-600">
           <span className="mr-auto">{setupText(ai).text}</span>
           <AiProgramButtons ai={ai} onChange={setAi} />
-          <button type="button" onClick={() => openSettings()} className="rounded-md border border-gray-300 px-3 py-1.5 font-medium text-gray-700 hover:bg-gray-50">{programsOf(ai).some((p) => p.found) ? 'Use a key instead' : 'Set up AI'}</button>
         </div>
       ) : (
-        <p className="mt-1.5 text-xs text-gray-500">This makes a new project. You’ll see the plan and approve it before anything is added.</p>
+        <div className="mt-1.5 flex flex-wrap items-center justify-between gap-x-4 gap-y-1 text-xs text-gray-500">
+          <span>This makes a new project. You’ll see the plan and approve it before anything is added.</span>
+          {ai && <WhichAi ai={ai} onChange={setAi} />}
+        </div>
       )}
     </div>
   );
