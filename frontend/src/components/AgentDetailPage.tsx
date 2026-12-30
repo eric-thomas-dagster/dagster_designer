@@ -14,7 +14,7 @@ const TH = 'px-3 py-2 text-left text-xs font-medium text-gray-500';
 const TD = 'px-3 py-2 align-top';
 
 /** Everything about one agent: how its runs went, what they cost, what it is made of and what it said last. */
-export function AgentDetailPage({ name, about, steps, history, reading, problem, days, onDays, actions, onBack, onSpendLess, inOrder = true, better, children }: {
+export function AgentDetailPage({ name, about, steps, history, reading, problem, days, onDays, actions, onBack, onSpendLess, inOrder = true, better, rules, children }: {
   name: string;
   about?: string;
   /** Its steps, for what each of them does. */
@@ -30,6 +30,8 @@ export function AgentDetailPage({ name, about, steps, history, reading, problem,
   inOrder?: boolean;
   /** Makes one of the ways to spend less. `label` says what the button does. */
   onSpendLess?: { label: string; run: (way: Way, all: Way[]) => void };
+  /** What it may spend, reach and do by itself. */
+  rules?: ReactNode;
   /** How its instructions could be better. */
   better?: ReactNode;
   /** Its picture and last answers. */
@@ -62,11 +64,12 @@ export function AgentDetailPage({ name, about, steps, history, reading, problem,
             <div><h3 className="mb-1 text-sm font-semibold text-gray-900">Ways to spend less</h3><ul className="list-disc space-y-1 pl-4 text-sm text-gray-800">{ways.map((w) => <li key={w.text}>{w.text}{w.change && onSpendLess && <> <button type="button" onClick={() => onSpendLess.run(w, ways)} className="whitespace-nowrap font-medium text-primary hover:underline">{onSpendLess.label}</button></>}</li>)}</ul></div>
           </section>
         )}
-        {better}
         <section aria-label="How it works" className={PART}>
           <h3 className="mb-3 text-sm font-semibold text-gray-900">How it works, and what it said last</h3>
           {children}
         </section>
+        {rules}
+        {better}
         {runs.length > 1 && <RunBars runs={runs} />}
         {spent.length > 0 && (
           <section aria-label="Its steps" className={`${PART} overflow-x-auto`}>

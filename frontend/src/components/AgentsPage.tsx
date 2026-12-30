@@ -9,7 +9,7 @@ import { fromSlack, openSlack } from '@/lib/agentSlack';
 import { fromTeams } from '@/lib/agentTriggers';
 import { extractComponentId } from '@/lib/componentId';
 import { friendlyError } from '@/lib/friendlyError';
-import { agentsApi, projectsApi } from '@/services/api';
+import api, { agentsApi, projectsApi } from '@/services/api';
 import type { ComponentInstance } from '@/types';
 import { BRING_EVENT, takeWantedAgent, takeWantedTask } from '@/lib/agentLink';
 import type { From } from '@/lib/claudeTask';
@@ -23,6 +23,7 @@ import { ClaudeTaskDialog } from './ClaudeTaskDialog';
 import { SkillDialog } from './SkillDialog';
 import { AgentLook, useLastRun } from './AgentLook';
 import { AgentAdviceCard } from './AgentAdviceCard';
+import { AgentRules } from './AgentRules';
 import { AgentDetailPage } from './AgentDetailPage';
 import { ChangeAnswer } from './ChangeAnswer';
 import { AgentLine, AgentsSummary, PeriodPicker, useAgentHistory } from './AgentStats';
@@ -92,6 +93,11 @@ export function AgentsPage({ onEdit, onShowOnMap }: { onEdit: (component: Compon
     <AgentDetailPage name={nameOf(one)} about={`Agent with ${stepsOf(one.attributes ?? {}).length} step${stepsOf(one.attributes ?? {}).length === 1 ? '' : 's'}`} steps={stepsOf(one.attributes ?? {})} history={history?.[`${one.id}::${nameOf(one)}`]} reading={reading}
       problem={noHistory ? friendlyError((noHistory as Error).message).summary : undefined} days={days} onDays={setDays} onBack={() => setOpen(null)} actions={buttons(one, nameOf(one))}
       onSpendLess={{ label: 'Open it with this change', run: ({ change }) => onEdit({ ...one, attributes: withChange(one.attributes ?? {}, change!) }) }}
+      rules={<AgentRules key={one.id} components={currentProject.components} agent={one} onPicture={() => onEdit(one)} onSave={async (policy) => {
+        const none = !Object.keys(policy).length;
+        await api.patch(`/templates/component-instance/${one.id}/attributes`, { project_id: currentProject.id, attributes: none ? {} : { policy }, remove: none ? ['policy'] : [] });
+        await loadProject(currentProject.id, { silent: true });
+      }} />}
       better={<AgentAdviceCard key={one.id} projectId={currentProject.id} of={{ component: one.id }} assets={madeBy(one.attributes ?? {})} label={(n) => (n === 1 ? 'Open it with this change' : `Open it with these ${n} changes`)}
         onUse={(picked) => onEdit({ ...one, attributes: picked.reduce((a, s) => withChange(a, s), one.attributes ?? {}) })} />}>
       <Look openLast projectId={currentProject.id} attributes={one.attributes ?? NOTHING}
