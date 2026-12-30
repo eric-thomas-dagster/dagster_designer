@@ -1,5 +1,6 @@
 import { useState } from 'react';
 import { X, FileCode } from 'lucide-react';
+import { useEscape } from '@/hooks/useEscape';
 import { templatesApi } from '@/services/api';
 import { projectsApi } from '@/services/api';
 
@@ -18,6 +19,7 @@ export function CreatePythonAssetDialog({
   const [isSubmitting, setIsSubmitting] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
+  useEscape(() => { if (!isSubmitting) onClose(); });
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     setIsSubmitting(true);
@@ -59,6 +61,7 @@ export function CreatePythonAssetDialog({
           </div>
           <button
             onClick={onClose}
+            aria-label="Close"
             className="text-gray-400 hover:text-gray-600"
             disabled={isSubmitting}
           >

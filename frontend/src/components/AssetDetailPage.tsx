@@ -6,6 +6,7 @@ import {
   ExternalLink, Copy, Link2, GitBranch, Tag as TagIcon, Pencil, X, Check, Loader2, 
   History, Calendar, ArrowUpRight, ArrowDownRight, Ban, Download, BarChart3, MinusCircle,
 } from 'lucide-react';
+import { pressOutside, useEscape } from '@/hooks/useEscape';
 import { useProjectStore } from '@/hooks/useProject';
 import { projectsApi, assetsApi, partitionsApi, primitivesApi, dagsterPlusOrgBaseUrl, type BackfillRequest, type AssetChangeEntry } from '@/services/api';
 import { checkWord, classifyStatus, freshnessWord, statusTextClass } from '@/lib/status';
@@ -2286,6 +2287,8 @@ export function AutoCoverageModal({ assetKey, onClose }: { assetKey: string; onC
     return () => { cancelled = true; };
   }, [currentProject?.id, assetKey]);
 
+  const close = () => { if (!applying) onClose(); };
+  useEscape(close);
   const toggle = (name: string) => {
     setSelected((prev) => {
       const next = new Set(prev);
@@ -2359,7 +2362,7 @@ export function AutoCoverageModal({ assetKey, onClose }: { assetKey: string; onC
   const KIND_ORDER = ['freshness', 'row_count', 'uniqueness', 'not_null', 'null_ratio', 'accepted_range', 'accepted_values'];
 
   return (
-    <div className="fixed inset-0 z-50 bg-black/40 flex items-center justify-center p-6" onClick={onClose}>
+    <div className="fixed inset-0 z-50 bg-black/40 flex items-center justify-center p-6" {...pressOutside(close)}>
       <div
         className="bg-white rounded-lg shadow-2xl w-full max-w-2xl max-h-[85vh] flex flex-col"
         onClick={(e) => e.stopPropagation()}

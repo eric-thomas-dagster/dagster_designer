@@ -1,5 +1,6 @@
 import { useState, useEffect, useMemo } from 'react';
 import { Plus, Trash2, Eye, EyeOff, Save, RefreshCw, Cloud, HardDrive, Loader2, Upload, Edit3, X } from 'lucide-react';
+import { pressOutside, useEscape } from '@/hooks/useEscape';
 import { envVarsApi, type EnvVariable, type CloudEnvVariable, type CloudSecretScopes, API_BASE } from '@/services/api';
 import { notify, confirmDialog } from './Notifications';
 import { DagsterPlusSignIn, useDagsterPlusSession } from './DagsterPlusSignIn';
@@ -636,6 +637,9 @@ function CloudSecretEditorModal({
   const [specificBranch, setSpecificBranch] = useState(initial?.scopes.specific_branch_deployment_scope ?? '');
   const [locations, setLocations] = useState(initial?.location_names.join(', ') ?? '');
 
+  const close = () => { if (!saving) onCancel(); };
+  useEscape(close);
+
   const handleSubmit = () => {
     if (!key.trim()) {
       notify.error('Name is required.');
@@ -659,11 +663,11 @@ function CloudSecretEditorModal({
   };
 
   return (
-    <div className="fixed inset-0 bg-black/40 z-[110] flex items-center justify-center p-4" onClick={() => !saving && onCancel()}>
+    <div className="fixed inset-0 bg-black/40 z-[110] flex items-center justify-center p-4" {...pressOutside(close)}>
       <div className="bg-white rounded-lg shadow-xl w-full max-w-md" onClick={(e) => e.stopPropagation()}>
         <div className="px-6 py-4 border-b border-gray-200 flex items-center justify-between">
           <h3 className="text-base font-semibold text-gray-900">{initial ? 'Change key' : 'New key'}</h3>
-          <button onClick={onCancel} className="text-gray-400 hover:text-gray-600"><X className="w-4 h-4" /></button>
+          <button onClick={onCancel} aria-label="Close" className="text-gray-400 hover:text-gray-600"><X className="w-4 h-4" /></button>
         </div>
         <div className="px-6 py-4 space-y-4">
           <div>

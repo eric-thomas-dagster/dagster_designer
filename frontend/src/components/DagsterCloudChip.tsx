@@ -2,6 +2,7 @@ import { useState } from 'react';
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
 import { Cloud, MapPin, X, Loader2, Plus } from 'lucide-react';
 import { notify, confirmDialog } from './Notifications';
+import { pressOutside, useEscape } from '@/hooks/useEscape';
 import { useProjectStore } from '@/hooks/useProject';
 import { API_BASE } from '@/services/api';
 
@@ -67,6 +68,9 @@ export function DagsterCloudChip({ projectId }: DagsterCloudChipProps) {
     },
     onError: (e: Error) => notify.error(`Save failed: ${e.message}`),
   });
+
+  const close = () => { if (!saveMutation.isPending) setModalOpen(false); };
+  useEscape(close, modalOpen);
 
   const openEditor = (c?: DagsterCloudConfig) => {
     const src = c ?? config;
@@ -155,7 +159,7 @@ export function DagsterCloudChip({ projectId }: DagsterCloudChipProps) {
       {modalOpen && (
         <div
           className="fixed inset-0 bg-black/40 z-50 flex items-center justify-center p-6"
-          onClick={() => !saveMutation.isPending && setModalOpen(false)}
+          {...pressOutside(close)}
         >
           <div
             className="bg-white rounded-lg shadow-2xl w-full max-w-2xl max-h-[80vh] flex flex-col overflow-hidden"

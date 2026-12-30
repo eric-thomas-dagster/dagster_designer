@@ -4,6 +4,7 @@ import {
   ShieldCheck, TestTube2, Sparkles, CheckCircle2, XCircle, AlertTriangle, Clock,
   Trash2, FileText, Zap, Radar, Layers, Send, MinusCircle, X,
 } from 'lucide-react';
+import { pressOutside, useEscape } from '@/hooks/useEscape';
 import { projectsApi, metricsApi } from '@/services/api';
 import { checkWord, classifyStatus, outOfRange, resultOf, statusTextClass } from '@/lib/status';
 import { readable } from '@/lib/agentFlow';
@@ -1036,6 +1037,8 @@ function MetricThresholdAlertModal({ projectId, monitor, metricLabel, onClose }:
   const [success, setSuccess] = useState<{ metricId: string; alertId: string } | null>(null);
 
   const assetKey = monitor.target_asset_keys[0] ?? '';
+  const close = () => { if (!submitting) onClose(); };
+  useEscape(close);
   const canSubmit = !!name.trim() && !!threshold.trim() && !isNaN(parseFloat(threshold)) && !!assetKey && !!emailInput.trim() && !submitting;
 
   const submit = async () => {
@@ -1065,7 +1068,7 @@ function MetricThresholdAlertModal({ projectId, monitor, metricLabel, onClose }:
   };
 
   return (
-    <div className="fixed inset-0 z-50 bg-black/40 flex items-center justify-center p-6" onClick={onClose}>
+    <div className="fixed inset-0 z-50 bg-black/40 flex items-center justify-center p-6" {...pressOutside(close)}>
       <div
         className="bg-white rounded-lg shadow-2xl w-full max-w-md flex flex-col overflow-hidden"
         onClick={(e) => e.stopPropagation()}
@@ -1080,7 +1083,7 @@ function MetricThresholdAlertModal({ projectId, monitor, metricLabel, onClose }:
               Tells you when this number goes past the one you choose, for <span className="font-mono">{assetKey}</span>.
             </p>
           </div>
-          <button onClick={onClose} className="p-1 hover:bg-gray-100 rounded"><X className="w-4 h-4 text-gray-500" /></button>
+          <button onClick={onClose} aria-label="Close" className="p-1 hover:bg-gray-100 rounded"><X className="w-4 h-4 text-gray-500" /></button>
         </div>
 
         {success ? (

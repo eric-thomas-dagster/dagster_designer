@@ -3,6 +3,7 @@ import {
   ShieldCheck, TestTube2, Zap, Sparkles, AlertTriangle, CheckCircle2, XCircle,
   Search, Loader2, Clock, X, Play, FileText, ChevronDown, Globe, Database,
 } from 'lucide-react';
+import { pressOutside, useEscape } from '@/hooks/useEscape';
 import { projectsApi } from '@/services/api';
 import { useProjectStore } from '@/hooks/useProject';
 import { RefreshButton } from './RefreshButton';
@@ -644,6 +645,7 @@ function MonitorDrawer({ monitor, onClose, onOpenFile }: { monitor: Monitor; onC
   const [history, setHistory] = useState<Awaited<ReturnType<typeof projectsApi.getMonitorHistory>> | null>(null);
   const [historyLoading, setHistoryLoading] = useState(true);
   const [selectedMetric, setSelectedMetric] = useState<string | null>(null);
+  useEscape(onClose);
 
   useEffect(() => {
     if (!currentProject) return;
@@ -1241,6 +1243,8 @@ function BulkAutoCoverageModal({ assetKeys, onClose }: { assetKeys: string[]; on
     return () => { cancelled = true; };
   }, [currentProject?.id, assetKeys.join('|')]);
 
+  const close = () => { if (!applying) onClose(); };
+  useEscape(close);
   const totalSelected = Object.values(selected).reduce((n, s) => n + s.size, 0);
   const totalSuggestions = perAsset.reduce((n, a) => n + a.suggestions.length, 0);
 
@@ -1299,7 +1303,7 @@ function BulkAutoCoverageModal({ assetKeys, onClose }: { assetKeys: string[]; on
   };
 
   return (
-    <div className="fixed inset-0 z-50 bg-black/40 flex items-center justify-center p-6" onClick={onClose}>
+    <div className="fixed inset-0 z-50 bg-black/40 flex items-center justify-center p-6" {...pressOutside(close)}>
       <div className="bg-white rounded-lg shadow-2xl w-full max-w-3xl max-h-[85vh] flex flex-col" onClick={(e) => e.stopPropagation()}>
         <div className="px-5 py-4 border-b border-gray-200 flex items-center justify-between">
           <div>
@@ -1309,7 +1313,7 @@ function BulkAutoCoverageModal({ assetKeys, onClose }: { assetKeys: string[]; on
             </h2>
             <p className="text-xs text-gray-500 mt-0.5">Review and pick which checks to apply. Recommended items are pre-selected.</p>
           </div>
-          <button onClick={onClose} className="p-1 text-gray-400 hover:text-gray-700 rounded"><X className="w-5 h-5" /></button>
+          <button onClick={onClose} aria-label="Close" className="p-1 text-gray-400 hover:text-gray-700 rounded"><X className="w-5 h-5" /></button>
         </div>
 
         <div className="flex-1 overflow-y-auto p-5">
