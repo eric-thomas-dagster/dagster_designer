@@ -69,6 +69,15 @@ def _installed_editable(project_dir: Path) -> bool:
     return False
 
 
+def _folder_name(project_id: str, name: str) -> str:
+    """project_<id>_<name>: unique, and usable as a Python module and as a package name. A package name can't end in "_", which
+    is what "Sales (draft)" or a name in another alphabet would leave, and nothing in the project could then be installed."""
+    module_name = re.sub(r"[^a-z0-9_]", "_", name.lower())[:60].strip("_")
+    if module_name[:1].isdigit():
+        module_name = f"project_{module_name}"
+    return "_".join(filter(None, ["project", project_id.split("-")[0], module_name]))
+
+
 def _replace_file(path: Path, text: str) -> None:
     """Write a file so that anyone reading it gets the old one or the new one, never half of it, also when Designer stops
     or the disk is full in the middle."""
@@ -294,10 +303,7 @@ class ProjectService:
                     print(f"🔍 Detected project type: {project_type}")
 
                     # Now set the proper directory_name
-                    module_name = re.sub(r"[^a-z0-9_]", "_", project.name.lower())
-                    if module_name and module_name[0].isdigit():
-                        module_name = f"project_{module_name}"
-                    project.directory_name = f"project_{project.id.split('-')[0]}_{module_name}"
+                    project.directory_name = _folder_name(project.id, project.name)
 
                     if project_type == "dagster":
                         print(f"ℹ️  Detected existing Dagster project - importing full repo")
@@ -644,13 +650,7 @@ class ProjectService:
         project_id = str(uuid.uuid4())
         print(f"📋 Generated project ID: {project_id}")
 
-        # Sanitize project name for directory
-        module_name = re.sub(r"[^a-z0-9_]", "_", project_name.lower())
-        if module_name and module_name[0].isdigit():
-            module_name = f"project_{module_name}"
-
-        # Create directory name
-        dir_name = f"project_{project_id.split('-')[0]}_{module_name}"
+        dir_name = _folder_name(project_id, project_name)
 
         # Create project object
         project = Project(
@@ -1888,14 +1888,7 @@ class ProjectService:
 
     def _scaffold_project_with_create_dagster(self, project: Project):
         """Scaffold project using create-dagster command."""
-        # Sanitize project name for Python module (must start with letter/underscore)
-        module_name = re.sub(r"[^a-z0-9_]", "_", project.name.lower())
-        # Ensure module name starts with a letter or underscore
-        if module_name and module_name[0].isdigit():
-            module_name = f"project_{module_name}"
-
-        # Use project_<id>_<name> as directory to ensure uniqueness and valid Python identifier
-        dir_name = f"project_{project.id.split('-')[0]}_{module_name}"
+        dir_name = _folder_name(project.id, project.name)
 
         # Store the directory name in the project
         project.directory_name = dir_name

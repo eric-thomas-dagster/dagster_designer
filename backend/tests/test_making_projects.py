@@ -1,4 +1,6 @@
 """Making and importing a project never touches anything else in the projects folder, and works with any name a person types."""
+import re
+
 import pytest
 
 from app.models.project import ProjectCreate
@@ -55,3 +57,12 @@ def test_a_save_that_fails_keeps_the_project_as_it_was(service):
     assert [p.name for p in service.list_projects_summary()] == ["Sales"]
     assert service.get_project(project.id).name == "Sales"
     assert sorted(p.name for p in service.projects_dir.iterdir()) == sorted([f"{project.id}.json", project.directory_name])
+
+
+@pytest.mark.parametrize("name", ["Sales (draft)", "売上", "Ventes été!", "2024 plan ", "x" * 300, "???"])
+def test_any_name_gives_a_folder_whose_packages_can_be_installed(service, name):
+    project = service.create_project(ProjectCreate(name=name))
+    assert project.name == name
+    assert project.directory_name.isidentifier() and len(project.directory_name) < 100
+    # What uv accepts as a package name; create-dagster names the package after the folder.
+    assert re.fullmatch(r"[a-z0-9]([a-z0-9._-]*[a-z0-9])?", project.directory_name)
