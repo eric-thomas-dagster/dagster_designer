@@ -55,6 +55,8 @@ export const STEP_GROUPS: { title: string; ops: string[] }[] = [
   { title: 'Lists and rows', ops: ['map', 'reduce', 'filter', 'group'] },
   { title: 'Code and tools', ops: ['handoff', 'invoke_component', 'mcp_call'] },
 ];
+/** The kinds most agents are made of: shown first, the others behind "More steps". */
+export const COMMON_STEPS = ['llm_call', 'tool_use_loop', 'extract', 'decide', 'critique_loop', 'approve'];
 /** How a step goes round by itself; null when it does its work once. */
 export function loopOf(s: Settings): string | null {
   switch (s.op) {

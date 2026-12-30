@@ -2,7 +2,7 @@ import { useState, type ButtonHTMLAttributes, type ReactNode } from 'react';
 import {
   BadgeCheck, Blocks, CloudCog, Code2, Combine, Filter, GitFork, Hammer, ListChecks, Loader2, type LucideIcon, MessageSquare, PenLine, Plus, Repeat, Rows3, Scale, Search, ShieldCheck, Shrink, Signpost, Sparkles, Split, TableProperties, Terminal, Trophy, UserCheck, Wrench, Zap,
 } from 'lucide-react';
-import { STEP_GROUPS } from '@/lib/agentFlow';
+import { COMMON_STEPS, STEP_GROUPS, STEP_KINDS } from '@/lib/agentFlow';
 import { findPieces, pieceHelp, pieceName, type Piece } from '@/lib/agentPalette';
 import { FoldedPanel, HidePanel, useFolded } from './SidePanel';
 
@@ -15,8 +15,8 @@ const ICONS: Record<string, LucideIcon> = {
 };
 const TABS = ['Steps', 'Start & end', 'Tools'] as const;
 const HEADING = 'px-2 pt-1 text-[11px] font-medium leading-[14px] text-gray-500';
-/** Shorter on a low screen, so that all steps are in view: 290px is everything else, the headings included. */
-const ROW_HEIGHT = `clamp(20px, calc((100vh - 290px) / ${STEP_GROUPS.flatMap((g) => g.ops).length}), 28px)`;
+/** Shorter on a low screen, so that all steps are in view: 318px is everything else, the headings included. */
+const ROW_HEIGHT = `clamp(20px, calc((100vh - 318px) / ${STEP_GROUPS.flatMap((g) => g.ops).length}), 28px)`;
 
 /** What can be put on the canvas: a few kinds at a time, so nothing has to be scrolled for. Typing looks through all of them. */
 export function AgentPalette({ starts, ends, tools, answers, busy, button, onAddTools }: {
@@ -30,22 +30,23 @@ export function AgentPalette({ starts, ends, tools, answers, busy, button, onAdd
   onAddTools?: () => void;
 }) {
   const [folded, setFolded] = useFolded('agentCanvas.palette.folded');
+  const [all, setAll] = useFolded('agentSteps.all');
   const [tab, setTab] = useState<(typeof TABS)[number]>('Steps');
   const [typed, setTyped] = useState('');
   const [over, setOver] = useState<Piece | null>(null);
   const steps = STEP_GROUPS.flatMap((g) => g.ops.map((op): Piece => ({ kind: 'step', op })));
   const found = typed.trim() ? findPieces([...steps, ...starts, ...ends, ...tools], typed) : null;
 
-  const row = (piece: Piece) => {
+  const row = (piece: Piece, explained = false) => {
     const name = pieceName(piece);
     const step = piece.kind === 'step';
     const tool = piece.kind === 'tool' || piece.kind === 'lookup';
     const Icon = busy === name ? Loader2 : step ? ICONS[piece.op] ?? PenLine : tool ? Wrench : piece.kind === 'slack' && piece.way === 'out' ? MessageSquare : Zap;
     return (
-      <button key={`${piece.kind}:${step ? piece.op : name}`} type="button" title={pieceHelp(piece)} style={{ height: ROW_HEIGHT }} {...button(piece)} onPointerEnter={() => setOver(piece)} onPointerLeave={() => setOver(null)} onFocus={() => setOver(piece)} onBlur={() => setOver(null)}
-        className="flex w-full cursor-grab touch-none items-center gap-2 rounded px-2 text-left text-xs text-gray-900 hover:bg-violet-50 focus-visible:bg-violet-50 disabled:cursor-default disabled:opacity-60">
+      <button key={`${piece.kind}:${step ? piece.op : name}`} type="button" title={pieceHelp(piece)} style={explained ? undefined : { height: ROW_HEIGHT }} {...button(piece)} onPointerEnter={() => setOver(piece)} onPointerLeave={() => setOver(null)} onFocus={() => setOver(piece)} onBlur={() => setOver(null)}
+        className={`flex w-full cursor-grab touch-none gap-2 rounded px-2 text-left ${explained ? 'items-start py-2' : 'items-center'} text-xs text-gray-900 hover:bg-violet-50 focus-visible:bg-violet-50 disabled:cursor-default disabled:opacity-60`}>
         <Icon aria-hidden className={`h-3.5 w-3.5 flex-shrink-0 ${busy === name ? 'animate-spin' : ''} ${step || tool ? 'text-violet-600' : 'text-emerald-600'}`} />
-        <span className="truncate">{name}</span>
+        {explained ? <span><span className="block font-medium">{name}</span><span className="block text-[11px] leading-snug text-gray-600">{pieceHelp(piece)}</span></span> : <span className="truncate">{name}</span>}
       </button>
     );
   };
@@ -75,12 +76,15 @@ export function AgentPalette({ starts, ends, tools, answers, busy, button, onAdd
       </div>
       <div role={found ? undefined : 'tabpanel'} aria-label={found ? undefined : tab} className="min-h-0 flex-1 overflow-y-auto px-1 pb-1">
         {found ? (
-          <div className="pt-1.5">{found.length ? found.map(row) : quiet(`Nothing here does "${typed.trim()}". "Write or answer" can do most things you put into words.`)}</div>
-        ) : tab === 'Steps' ? STEP_GROUPS.map((g) => group(g.title, g.ops.map((op) => row({ kind: 'step', op }))))
-          : tab === 'Start & end' ? <>{group('What starts it', starts.map(row))}{group('Where the answer goes', ends.length ? ends.map(row) : answers && quiet(answers))}</>
-          : <>{group('Things a step can use', tools.map(row))}{addTools}</>}
+          <div className="pt-1.5">{found.length ? found.map((p) => row(p)) : quiet(`Nothing here does "${typed.trim()}". "Write or answer" can do most things you put into words.`)}</div>
+        ) : tab === 'Steps' ? <>
+          {all ? STEP_GROUPS.map((g) => group(g.title, g.ops.map((op) => row({ kind: 'step', op })))) : COMMON_STEPS.map((op) => row({ kind: 'step', op }, true))}
+          <button type="button" onClick={() => setAll(!all)} className="mt-1 px-2 py-1 text-xs text-primary hover:underline">{all ? 'Show fewer' : `${Object.keys(STEP_KINDS).length - COMMON_STEPS.length} more kinds of steps`}</button>
+        </>
+          : tab === 'Start & end' ? <>{group('What starts it', starts.map((p) => row(p)))}{group('Where the answer goes', ends.length ? ends.map((p) => row(p)) : answers && quiet(answers))}</>
+          : <>{group('Things a step can use', tools.map((p) => row(p)))}{addTools}</>}
       </div>
-      <p className="flex h-12 flex-shrink-0 items-center border-t border-gray-200 px-3 text-[11px] leading-snug text-gray-600"><span className="line-clamp-3">{over ? pieceHelp(over) : 'Drag one onto the canvas, or click it to add it after what you picked.'}</span></p>
+      <p className="flex h-12 flex-shrink-0 items-center border-t border-gray-200 px-3 text-[11px] leading-snug text-gray-600"><span className="line-clamp-3">{over && !(tab === 'Steps' && !all && !found) ? pieceHelp(over) : 'Drag one onto the canvas, or click it to add it after what you picked.'}</span></p>
     </aside>
   );
 }

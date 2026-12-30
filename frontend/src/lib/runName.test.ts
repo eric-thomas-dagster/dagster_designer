@@ -12,6 +12,10 @@ describe('runName', () => {
     expect(runName({ job_name: 'news_schedule_job' })).toBe('News schedule');
     expect(scheduleName('news_schedule_2')).toBe('News schedule 2');
   });
+  it('says what the runs around an approval are for', () => {
+    expect(runName({ job_name: 'inbox_approval_resume_job' })).toBe('Inbox, after your answer');
+    expect(runName({ job_name: 'shop_inbox_pending_approvals_job' })).toBe('Shop inbox: is anything waiting for you?');
+  });
   it('keeps a real job name, and never shows the generated one', () => {
     expect(runName({ job_name: 'nightly', assets: ['a'], asset_count: 1 })).toBe('nightly');
     expect(runName({ job_name: '__ASSET_JOB' })).toBe('Selected steps');
