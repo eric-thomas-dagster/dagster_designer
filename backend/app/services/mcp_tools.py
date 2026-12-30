@@ -1105,14 +1105,16 @@ async def _last_failure(project_id: str) -> list[dict[str, Any]] | None:
     return None
 
 
-async def list_runs(project: str, run_id: str | None = None) -> Any:
+async def list_runs(project: str, run_id: str | None = None, agent: str | None = None) -> Any:
     from ..api import runs as api
     target = _project(project, live=None)
+    if agent:
+        return await _agent_runs(target, agent)
     if run_id is None:
         r = await api.query_runs(target.id, api.RunsQueryParams(limit=10))
         return {"runs": [
             {k: v for k, v in {
-                "run_id": x.run_id, "status": x.status, "started": _when(x.start_time), "assets": getattr(x, "assets", None),
+                "run_id": x.run_id, "status": x.status, "started": _when(x.start_time), "seconds": _took(x), "for": getattr(x, "partition", None), "assets": getattr(x, "assets", None),
             }.items() if v} for x in r.runs
         ]}
     detail = await api.get_run_detail(target.id, run_id)
@@ -1121,6 +1123,34 @@ async def list_runs(project: str, run_id: str | None = None) -> Any:
         "assets": detail.assets, "steps_succeeded": detail.steps_succeeded, "steps_failed": detail.steps_failed,
         "problems": await _problems(target.id, run_id),
     }
+
+
+async def _agent_runs(target: Any, agent: str) -> Any:
+    """An agent's runs with what each one, and each of its steps, cost and took: enough to say why one stands out."""
+    from ..api import agents as api, runs as all_runs
+    if target.is_dagster_plus:
+        raise ToolError("agent is for a project on this computer. Leave it out to see the runs, and give run_id for one of them.")
+    agents = [c for c in target.components if str(c.component_type).endswith("AgenticPipelineComponent")]
+    one = next((c for c in agents if agent.strip().lower() in {str(n).lower() for n in (c.id, c.label, (c.attributes or {}).get("asset_name_prefix")) if n}), None)
+    if one is None:
+        raise ToolError(f"There is no agent called '{agent}'. Agents: {', '.join(c.id for c in agents) or 'none'}.")
+    a = one.attributes or {}
+    makes = [f"{a.get('asset_name_prefix')}_{s}" for s in (a.get("outputs") or {}).get("assets") or [s.get("id") for s in a.get("steps") or []]]
+    past, runs = await asyncio.gather(api.history(target.id, api.Histories(agents={one.id: makes})), all_runs.query_runs(target.id, all_runs.RunsQueryParams(limit=50)))
+    if not past["ready"]:
+        raise ToolError("Dagster is still starting for this project. Try again in a minute.")
+    known = {r.run_id: r for r in runs.runs}
+    rows = [{**{k: v for k, v in {
+        "run_id": r["run_id"], "ended": _when(r["at"]), "finished": r["ok"], "for": getattr(known.get(r["run_id"]), "partition", None),
+        "seconds_whole_run": _took(known.get(r["run_id"])), "seconds_agent": r["seconds"], "cost_usd": r["cost"], "tokens": r["tokens"],
+    }.items() if v is not None}, "steps": {s: {k: v for k, v in d.items() if v not in (None, [])} for s, d in r["steps"].items()}} for r in past["agents"][one.id]["runs"][:20]]
+    return {"agent": one.id, "limits": a.get("policy") or "none", "runs": rows,
+            "note": "A run that didn't finish has no cost here, though what it asked before it stopped was paid for. With run_id, list_runs says why it stopped. "
+                    "seconds_whole_run includes starting up and the steps before the agent."}
+
+
+def _took(run: Any) -> float | None:
+    return round(run.end_time - run.start_time, 1) if run and run.start_time and run.end_time else None
 
 
 def _when(seconds: float | None) -> str | None:
@@ -1581,8 +1611,9 @@ TOOLS = [
          {"project": _PROJECT, "assets": {"type": "array", "items": {"type": "string"}, "description": "Leave out to run everything"},
           "first_date": {"type": "string", "description": "2026-12-01, for steps split by date"}, "last_date": {"type": "string", "description": "The same as first_date if left out"}},
          ("project",), destructive=True),
-    Tool("list_runs", "Look at runs", "The last 10 runs, or one run with what went wrong in it.", list_runs,
-         {"project": _PROJECT, "run_id": {"type": "string", "description": "Show this run in detail"}}, ("project",), read_only=True),
+    Tool("list_runs", "Look at runs", "The last 10 runs, or one run with what went wrong in it. For an AI agent, give agent: what every run and every step cost and took, "
+         "so you can say why one was slow, expensive or stopped.", list_runs,
+         {"project": _PROJECT, "run_id": {"type": "string", "description": "Show this run in detail"}, "agent": {"type": "string", "description": "An agent's name: its past runs"}}, ("project",), read_only=True),
     Tool("stop_run", "Stop a run", "Stop a run that is still going.", stop_run,
          {"project": _PROJECT, "run_id": {"type": "string", "description": "From list_runs"}}, ("project", "run_id"), destructive=True),
     Tool("list_schedules", "List schedules", "The project's schedules and sensors, whether each is on, and when it next goes off. Starts Dagster on "
