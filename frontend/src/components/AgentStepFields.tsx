@@ -277,6 +277,16 @@ function Setting({ field: f, value, onChange }: { field: ComponentSetting; value
   );
 }
 
+/** What a tool gets for one of its settings. What is typed stays as it is until the field is left: "0." is on its way to 0.5. */
+function ToolValue({ value, yesNo, onChange }: { value: unknown; yesNo: boolean; onChange: (v: string) => void }) {
+  const [typed, setTyped] = useState<string | null>(null);
+  const written = typeof value === 'object' ? JSON.stringify(value) : String(value ?? '');
+  if (yesNo && ['', 'true', 'false'].includes(written)) {
+    return <select value={written} onChange={(e) => onChange(e.target.value)} className={INPUT_CLASS}><option value="">Choose</option><option value="true">Yes</option><option value="false">No</option></select>;
+  }
+  return <input value={typed ?? written} onChange={(e) => { setTyped(e.target.value); onChange(e.target.value); }} onBlur={() => setTyped(null)} className={INPUT_CLASS} />;
+}
+
 /** One tool of a service, and what to give it. */
 export function ToolFields({ step, set }: { step: Step; set: SetStep }) {
   const project = useProjectStore((s) => s.currentProject);
@@ -332,7 +342,7 @@ export function ToolFields({ step, set }: { step: Step; set: SetStep }) {
                 {takes.length > 0 && <p className="text-xs text-gray-500">Write <code>{step.per_item ? '{item}' : '{text}'}</code> where {step.per_item ? 'the item' : 'what this step reads'} should go.</p>}
                 {takes.map(([name, spec]) => (
                   <Field key={name} label={`${readable(name)}${needs.includes(name) ? '' : ' (optional)'}`} help={String(spec?.description ?? '').split('\n')[0].slice(0, 160)}>
-                    <input value={typeof args[name] === 'object' ? JSON.stringify(args[name]) : String(args[name] ?? '')} onChange={(e) => put(name, e.target.value, spec?.type)} className={INPUT_CLASS} />
+                    <ToolValue key={`${step.mcp_tool_name}:${name}`} value={args[name]} yesNo={spec?.type === 'boolean'} onChange={(v) => put(name, v, spec?.type)} />
                   </Field>
                 ))}
               </div>

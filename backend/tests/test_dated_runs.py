@@ -12,6 +12,8 @@ DAYS = [f"2026-12-{d:02d}" for d in range(1, 11)]
 def test_between():
     assert dated_runs.between(DAYS, "2026-12-03", "2026-12-05") == DAYS[2:5]
     assert dated_runs.between(DAYS, "2026-11-20", "2026-12-02") == DAYS[:2]  # days before the first are left out
+    hours = [f"{d}-{h:02d}:00" for d in DAYS[:3] for h in range(24)]
+    assert dated_runs.between(hours, DAYS[1], DAYS[1]) == hours[24:48]  # a whole day, of steps split by the hour
     assert dated_runs.between(["east", "west", "south"], "west", "south") == ["west", "south"]
     assert dated_runs.between(["east", "west"], "a", "z") == []
 

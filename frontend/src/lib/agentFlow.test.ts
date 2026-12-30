@@ -202,6 +202,15 @@ describe('rules for rows', () => {
     expect(rulesOf(written)).toEqual({ rules, any });
   });
 
+  it('keeps text that looks like a number or a yes', () => {
+    for (const written of ['code == "5"', 'code == "true" and n > 3', 'code == "5" or code == 5']) {
+      const read = rulesOf(written)!;
+      expect(conditionOf(read.rules, read.any)).toBe(written);
+    }
+    expect(conditionOf([{ column: 'zip', test: '==', value: '01234' }])).toBe('zip == "01234"'); // not a number in Python
+    expect(conditionOf([{ column: 'n', test: '==', value: '0' }, { column: 'x', test: '<', value: '-0.5' }])).toBe('n == 0 and x < -0.5');
+  });
+
   it('leaves alone what it cannot show', () => {
     expect(rulesOf('a > 1 and b < 2 or c == 3')).toBeNull();
     expect(rulesOf('a.isna()')).toBeNull();

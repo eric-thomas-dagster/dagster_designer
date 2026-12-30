@@ -163,7 +163,9 @@ async def bring_claude_tasks(tasks: list[dict[str, Any]]) -> Any:
 def _project(ref: str, live: bool | None = False):
     """A project by id or name. live: False for one on this computer, True for a view of Dagster+, None for either."""
     rows = project_service.list_projects_summary()
-    hits = [r for r in rows if _get(r, "id") == ref] or [r for r in rows if (_get(r, "name") or "").lower() == ref.strip().lower()]
+    asked = ref.strip()
+    hits = ([r for r in rows if _get(r, "id") == asked] or [r for r in rows if (_get(r, "name") or "").strip() == asked]
+            or [r for r in rows if (_get(r, "name") or "").strip().lower() == asked.lower()])
     if not hits:
         names = ", ".join(sorted(_get(r, "name") or "" for r in rows)[:30])
         raise ToolError(f"There is no project called '{ref}'. Projects: {names or 'none yet, use create_project'}.")
@@ -325,6 +327,10 @@ async def get_component(component_id: str, everything: bool = False, kind: str |
 _example_files: dict[str, str | None] = {}
 
 
+def _cut(text: str, most: int) -> str:
+    return text if len(text) <= most else text[:most] + "\n(cut off here: the example goes on)"
+
+
 async def _example(url: str | None) -> str | None:
     if not url:
         return None
@@ -333,7 +339,7 @@ async def _example(url: str | None) -> str | None:
         try:
             async with httpx.AsyncClient() as client:
                 r = await client.get(url, timeout=8.0)
-            _example_files[url] = r.text[:4000] if r.status_code == 200 else None
+            _example_files[url] = _cut(r.text, 4000) if r.status_code == 200 else None
         except httpx.HTTPError:
             return None  # offline: the settings are enough to go on
     return _example_files[url]
@@ -361,6 +367,8 @@ async def create_project(name: str, description: str | None = None) -> Any:
     from ..api import projects as api
     from ..models.project import ProjectCreate
     name = name.strip()
+    if not name:
+        raise ToolError("The project needs a name.")
     if any((_get(r, "name") or "").lower() == name.lower() for r in project_service.list_projects_summary()):
         raise ToolError(f"There is already a project called '{name}'. Use it, or pick another name.")
 
@@ -519,6 +527,12 @@ def setting_problems(component_id: str, schema: dict[str, Any], settings: dict[s
     return out
 
 
+def _hidden_in(settings: dict[str, Any]) -> list[str]:
+    """Settings that would write what stands for a secret over the secret itself."""
+    return [f"'(hidden)' in {k} stands for a secret you can't see, and would replace the real one. Leave {k} out, or name an environment variable instead"
+            for k, v in settings.items() if "(hidden)" in json.dumps(v, default=str)]
+
+
 async def _reads_nothing(project, names: set[str]) -> list[str]:
     """Steps just added that read an asset nobody makes: Dagster loads them happily and the run then fails."""
     made = {a["asset"] for a in _assets(project) if "note" not in a}
@@ -659,7 +673,7 @@ async def add_steps(project: str, steps: list[dict[str, Any]]) -> Any:
             continue
         if "asset_name" in (schema.get("attributes") or {}) and not settings.get("asset_name"):
             settings = {"asset_name": name, **settings}
-        problems += [f"step {i} ({name}): {p}" for p in setting_problems(step["component_id"], schema, settings)]
+        problems += [f"step {i} ({name}): {p}" for p in _hidden_in(settings) + setting_problems(step["component_id"], schema, settings)]
         shared = _is_shared(entry)
         if settings.get(agent_tools.SELF):
             here.setdefault(str(settings[agent_tools.SELF]), _TOOL_SERVER)
@@ -709,7 +723,7 @@ def _try_next(agents: Iterable[str]) -> str:
 
 
 def _step(project, step: str):
-    found = next((c for c in project.components if c.id == step or (c.attributes or {}).get("asset_name") == step), None)
+    found = next((c for c in project.components if c.id == step), None) or next((c for c in project.components if (c.attributes or {}).get("asset_name") == step), None)
     if found is None:
         raise ToolError(f"There is no step '{step}'. Steps: {', '.join(c.id for c in project.components) or 'none'}.")
     return found
@@ -722,6 +736,8 @@ async def update_step(project: str, step: str, settings: dict[str, Any]) -> Any:
     found = _step(target, step)
     if not settings:
         raise ToolError("Give at least one setting to change.")
+    if hidden := _hidden_in(settings):
+        raise ToolError("Nothing was changed.\n- " + "\n- ".join(hidden))
     by_class = {(c.get("component_type") or "").split(".")[-1]: cid for cid, c in (await _catalog()).items()}
     component_id = by_class.get(found.component_type.split(".")[-1])
     not_found: list[str] = []
@@ -861,8 +877,12 @@ async def run_project(project: str, assets: list[str] | None = None, first_date:
     every = _assets(target)
     if not every:
         raise ToolError("There is nothing to run yet. Add steps first.")
-    known = {a["asset"] for a in every}
+    known = {a["asset"] for a in every if not a.get("note")}
     keys = _named(every, assets)
+    if elsewhere := [k for k in keys if k not in known]:
+        raise ToolError(f"Nothing in this project makes {', '.join(elsewhere)}, so it can't be run here. These can: {', '.join(sorted(known)) or 'none'}.")
+    if not known:
+        raise ToolError("Everything here is made somewhere else, so there is nothing to run. Add a step that makes something first.")
     if first_date or last_date:
         first, last = first_date or last_date, last_date or first_date
         return await _wait(_start(f"Running {first} to {last}", target.id, dated_runs.run(target, keys or sorted(known), first, last)))
@@ -1015,8 +1035,12 @@ async def try_agent(project: str, step: str, text: str = "") -> Any:
         if now is None:
             raise ToolError("Another try of an agent took its place.")
         steps = {k: {a: b[:_TRIED_CHARS] if a == "text" else b for a, b in v.items() if b not in (None, "", [], False)} for k, v in now["steps"].items()}
-        return {"ok": now["state"] == "done", **({"error": now["error"]} if now["error"] else {}), "steps": steps,
-                "cost_usd": round(sum(v.get("cost") or 0 for v in now["steps"].values()), 6),
+        for k, v in now["steps"].items():
+            if len(v.get("text") or "") > _TRIED_CHARS:
+                steps[k]["cut"] = True  # there is more on screen than here
+        error = now["error"] or ("The try was stopped before it finished." if now["state"] == "stopped" else None)
+        costs = [v["cost"] for v in now["steps"].values() if v.get("cost") is not None]
+        return {"ok": now["state"] == "done", **({"error": error} if error else {}), "steps": steps, **({"cost_usd": round(sum(costs), 6)} if costs else {}),
                 "note": "It really asked the AI and used the agent's tools. Nothing was saved in the project, and approvals were taken as given."}
 
     return await _wait(_start(f"Trying {found.id}", None, work()))
@@ -1079,8 +1103,13 @@ def run_error(log: str) -> str:
 
 async def _problems(project_id: str, run_id: str) -> list[dict[str, Any]]:
     from ..api import runs as api
-    logs = await api.get_run_logs(project_id, run_id, None, 1000)
-    bad = [e for e in logs.events if (e.level or "") in ("ERROR", "CRITICAL", "WARNING") or e.outcome or "Failure" in e.type_name]
+    bad, cursor = [], None
+    for _ in range(20):  # what went wrong is mostly at the end, however long the log is
+        logs = await api.get_run_logs(project_id, run_id, cursor, 1000)
+        bad += [e for e in logs.events if (e.level or "") in ("ERROR", "CRITICAL", "WARNING") or e.outcome or "Failure" in e.type_name]
+        if not logs.has_more or not logs.cursor or logs.cursor == cursor:
+            break
+        cursor = logs.cursor
     return [{"step": e.step_key, "message": _tail(e.message, 2000)} for e in bad[-15:]]
 
 
@@ -1296,7 +1325,7 @@ async def get_example(example: str) -> Any:
     text = await _library_text(f"examples/{entry['path']}") if entry else None
     if text is None:
         raise ToolError(f"There is no example '{example}'. Use one from find_examples.")
-    return text[:16_000]
+    return _cut(text, 16_000)
 
 
 # --- Connections ----------------------------------------------------------------------------------------------------------
@@ -1337,7 +1366,7 @@ async def list_connections(project: str) -> Any:
 
 def _connection_step(project, connection: str) -> str:
     ours = [c for c in project.components if connections.is_connection(c)]
-    found = next((c for c in ours if connection in (connections.key_of(c), c.id)), None)
+    found = next((c for c in ours if connections.key_of(c) == connection), None) or next((c for c in ours if c.id == connection), None)
     if found is None:
         raise ToolError(f"There is no connection '{connection}' in {project.name}. Connections: {', '.join(connections.key_of(c) for c in ours) or 'none'}.")
     return found.id

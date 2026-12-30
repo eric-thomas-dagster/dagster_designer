@@ -3,13 +3,14 @@ import atexit
 import json
 import os
 import shutil
+import signal
 import subprocess
 import tempfile
 import threading
 import time
 import uuid
 from pathlib import Path
-from datetime import datetime
+from datetime import datetime, timedelta
 from typing import Any
 from zoneinfo import ZoneInfo
 
@@ -24,6 +25,11 @@ PROGRAM = 1800.0
 PROGRAMS = ("claude_code", "claude_cloud_task", "codex", "opencode", "vibe")
 ROWS = 5
 _tries: dict[str, dict[str, Any]] = {}
+
+
+# What a run for this moment would be called. Dagster's weeks start on Sunday.
+_SPLIT = {"hourly": lambda now: now.strftime("%Y-%m-%d-%H:00"), "daily": lambda now: now.date().isoformat(),
+          "weekly": lambda now: (now.date() - timedelta(days=now.isoweekday() % 7)).isoformat(), "monthly": lambda now: now.date().replace(day=1).isoformat()}
 
 
 def source_for(settings: dict[str, Any], text: str, rows: Any) -> dict[str, Any]:
@@ -41,17 +47,27 @@ def source_for(settings: dict[str, Any], text: str, rows: Any) -> dict[str, Any]
         return {"kind": "literal", "text": json.dumps(found["rows"][:ROWS], default=str, ensure_ascii=False)}
     if kind == "literal" and str(source.get("text") or "").strip() and "{input}" not in str(source["text"]):
         text = str(source["text"])
-        if settings.get("partition_type") == "daily":  # a try belongs to no day, so it is told today's
-            zone = settings.get("partition_timezone") or "UTC"
-            text = text.replace("{partition_key}", datetime.now(ZoneInfo(zone)).date().isoformat())
+        if "{partition_key}" in text and settings.get("partition_type") in _SPLIT:  # a try belongs to no date, so it is told the one of now
+            zone = str(settings.get("partition_timezone") or "UTC")
+            try:
+                now = datetime.now(ZoneInfo(zone))
+            except (KeyError, ValueError) as e:
+                raise ValueError(f"There is no time zone '{zone}'. Use one such as Europe/Amsterdam.") from e
+            text = text.replace("{partition_key}", _SPLIT[settings["partition_type"]](now))
         return {"kind": "literal", "text": text}
     raise ValueError("Type something for it to work on.")
 
 
 def longest(attributes: dict[str, Any]) -> float:
     """Seconds a try may take: a program that does research can need far more than a few questions to a model."""
+    def allowed(step: dict[str, Any]) -> float:
+        try:
+            return float(step.get("timeout_seconds") or PROGRAM)
+        except (TypeError, ValueError):  # {{ env.X }}: only known when it runs
+            return PROGRAM
+
     steps = [s for s in attributes.get("steps") or [] if isinstance(s, dict)]
-    return max(LONGEST, sum(float(s.get("timeout_seconds") or PROGRAM) + 60 for s in steps if s.get("op") in PROGRAMS))
+    return max(LONGEST, sum(allowed(s) + 60 for s in steps if s.get("op") in PROGRAMS))
 
 
 def _forget(talk: dict[str, Any]) -> None:
@@ -81,6 +97,8 @@ def _tidy(gone: list[dict[str, Any]]) -> None:
 
 def _forget_all() -> None:
     gone = list(_tries.values())
+    for job in gone:  # nobody would hear what it says any more
+        _end(job, None)
     _tries.clear()
     _tidy(gone)
 
@@ -133,7 +151,7 @@ def _run(job: dict[str, Any], python: Path, folder: Path, request: dict[str, Any
         saved = {k: v for k, v in read_env_file(folder).items() if v}
         process = subprocess.Popen([str(python), str(SCRIPT)], cwd=str(folder), env={**project_subprocess_env(folder), **saved}, text=True, encoding="utf-8",
                                    errors="replace", stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
-                                   creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
+                                   creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0), start_new_session=True)  # so all of it can be ended at once
         job["process"] = process
         if job["state"] != "preparing":  # stopped while it was starting
             _kill(process)
@@ -186,7 +204,10 @@ def _kill(process: Any) -> None:
     if os.name == "nt":
         subprocess.run(["taskkill", "/F", "/T", "/PID", str(process.pid)], capture_output=True, creationflags=subprocess.CREATE_NO_WINDOW)
     else:
-        process.kill()
+        try:
+            os.killpg(process.pid, signal.SIGKILL)
+        except (ProcessLookupError, PermissionError):
+            process.kill()
 
 
 def _end(job: dict[str, Any], why: str | None) -> None:

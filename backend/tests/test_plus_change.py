@@ -110,6 +110,13 @@ def test_nothing_is_sent_when_something_is_wrong(hub):
     assert not hub.commits
 
 
+@pytest.mark.parametrize("change", [{"add": [{"component_id": "maker", "name": "b", "settings": {"note": "(hidden)"}}]}, {"update": [{"step": "orders", "settings": {"note": "(hidden)"}}]}])
+def test_what_stands_for_a_secret_is_not_sent(hub, change):
+    with pytest.raises(ToolError, match="stands for a secret"):
+        suggest(**change)
+    assert not hub.commits
+
+
 def test_where_a_code_location_lives():
     assert plus_change.github_repo("https://github.com/acme/shop/tree/abc/sub") == "acme/shop"
     assert plus_change.github_repo("https://gitlab.com/acme/shop") is None

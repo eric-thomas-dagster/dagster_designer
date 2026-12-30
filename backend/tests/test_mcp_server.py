@@ -68,6 +68,13 @@ def test_a_wrong_argument_comes_back_as_something_to_fix(client):
     assert r["isError"] and "'component_id' is required" in r["content"][0]["text"]
 
 
+def test_a_list_with_the_wrong_things_in_it_comes_back_as_something_to_fix(client):
+    for tool, args, says in [("run_project", {"project": "x", "assets": [{"asset": "orders"}]}, "'assets' must be a list of strings"),
+                             ("bring_claude_tasks", {"tasks": ["Morning note"]}, "'tasks' must be a list of objects")]:
+        r = rpc(client, "tools/call", {"name": tool, "arguments": args}).json()["result"]
+        assert r["isError"] and says in r["content"][0]["text"]
+
+
 def test_the_rarer_word_decides_the_search():
     items = [{"id": "salesforce_ingestion", "name": "Salesforce Ingestion", "description": "Load data"},
              {"id": "load_data", "name": "Load Data", "description": "Load data from anywhere"},
@@ -431,3 +438,87 @@ def test_an_agents_runs_say_what_each_cost_and_took(monkeypatch):
     assert said["runs"][1]["steps"]["answer"] == {"cost": 0.0007, "seconds": 1.6, "model": "m"}
     with pytest.raises(mcp_tools.ToolError, match="Agents: note"):
         asyncio.run(mcp_tools.list_runs("Shop", agent="other"))
+
+
+def test_a_steps_own_name_goes_before_another_steps_asset():
+    a, b = SimpleNamespace(id="load", attributes={"asset_name": "orders"}), SimpleNamespace(id="orders", attributes={"asset_name": "clean"})
+    project = SimpleNamespace(components=[a, b])
+    assert mcp_tools._step(project, "orders") is b and mcp_tools._step(project, "clean") is b and mcp_tools._step(project, "load") is a
+
+
+def test_a_connections_own_name_goes_before_another_connections_step(connected):
+    here = mcp_tools.project_service.get_project("here")
+    here.components = [SimpleNamespace(id="ops", component_type="lib.SlackResourceComponent", attributes={"resource_key": "team"}),
+                       SimpleNamespace(id="team", component_type="lib.SlackResourceComponent", attributes={"resource_key": "ops"})]
+    assert (mcp_tools._connection_step(here, "team"), mcp_tools._connection_step(here, "ops")) == ("ops", "team")
+
+
+def test_a_hidden_secret_is_never_written_over_the_real_one(connected, monkeypatch):
+    from app.api import templates_registry
+    saved = []
+
+    async def update(name, request):
+        saved.append(request.attributes)
+        return {"attributes": request.attributes}
+    monkeypatch.setattr(templates_registry, "update_component_instance_attributes", update)
+    for settings in ({"resource_key": "(hidden)"}, {"resource_key": "postgresql://bob:(hidden)@h/db"}):
+        with pytest.raises(mcp_tools.ToolError, match="stands for a secret"):
+            asyncio.run(mcp_tools.update_step("here", "team", settings))
+        with pytest.raises(mcp_tools.ToolError, match="stands for a secret"):
+            _add(("slack_resource", "more", settings))
+    mcp_tools.project_service.get_project("here").components.append(SimpleNamespace(id="own", component_type="mine.Own", attributes={}))  # not in the library
+    with pytest.raises(mcp_tools.ToolError, match="stands for a secret"):
+        asyncio.run(mcp_tools.update_step("here", "own", {"headers": [{"token": "(hidden)"}]}))
+    assert not saved and not connected.installed
+
+
+def test_projects_that_only_differ_in_case_can_both_be_opened(monkeypatch):
+    rows = [{"id": "1", "name": "Sales"}, {"id": "2", "name": "sales"}, {"id": "3", "name": "Shop "}]
+    monkeypatch.setattr(mcp_tools.project_service, "list_projects_summary", lambda: rows)
+    monkeypatch.setattr(mcp_tools.project_service, "get_project", lambda pid: pid)
+    assert [mcp_tools._project(n) for n in ("Sales", "sales", "shop", "Shop ")] == ["1", "2", "3", "3"]
+    with pytest.raises(mcp_tools.ToolError, match="Use the id: 1, 2"):
+        mcp_tools._project("SALES")
+    with pytest.raises(mcp_tools.ToolError, match="needs a name"):
+        asyncio.run(mcp_tools.create_project("  "))
+
+
+def test_a_long_example_says_it_was_cut(monkeypatch):
+    async def text(path):
+        return "- [Long](long.yaml) - x" if path.endswith("README.md") else "a: 1\n" * 9000
+    monkeypatch.setattr(mcp_tools, "_library_text", text)
+    monkeypatch.setattr(mcp_tools, "_examples", lambda index: [{"id": "long", "path": "long.yaml"}])
+    assert asyncio.run(mcp_tools.get_example("long")).endswith("(cut off here: the example goes on)")
+
+
+def test_the_reason_a_long_run_failed_is_found(monkeypatch):
+    from app.api import runs
+    said = [runs.LogEvent(type_name="LogMessageEvent", message=f"row {i}", level="INFO", timestamp=1.0) for i in range(2500)]
+    said.append(runs.LogEvent(type_name="ExecutionStepFailureEvent", message="No such table", level="ERROR", timestamp=2.0, step_key="load"))
+
+    async def logs(project_id, run_id, cursor=None, limit=200):
+        at = int(cursor or 0)
+        return runs.RunLogsResponse(events=said[at:at + limit], cursor=str(at + limit), has_more=at + limit < len(said), source="local")
+    monkeypatch.setattr(runs, "get_run_logs", logs)
+    assert asyncio.run(mcp_tools._problems("p", "r")) == [{"step": "load", "message": "No such table"}]
+
+
+def test_running_everything_only_names_what_the_project_makes(connected, monkeypatch):
+    from app.api import projects
+    asked = []
+
+    async def run(project_id, request):
+        asked.append(request.asset_keys)
+        return SimpleNamespace(success=True, message="Done", stdout="", stderr="")
+
+    async def dated(project, keys, first, last):
+        return {"keys": keys}
+    monkeypatch.setattr(projects, "materialize_assets", run)
+    monkeypatch.setattr(mcp_tools.dated_runs, "run", dated)
+    node = lambda name, **data: SimpleNamespace(id=name, node_kind="asset", data={"asset_key": name, **data})  # noqa: E731
+    here = mcp_tools.project_service.get_project("here")
+    here.graph = SimpleNamespace(nodes=[node("raw", is_external=True), node("clean", component_id="clean")], edges=[])
+    assert asyncio.run(mcp_tools.run_project("here"))["ran"] == ["clean"] and asked == [None]
+    assert asyncio.run(mcp_tools.run_project("here", first_date="2026-12-01")) == {"keys": ["clean"]}
+    with pytest.raises(mcp_tools.ToolError, match="Nothing in this project makes raw"):
+        asyncio.run(mcp_tools.run_project("here", ["raw"]))

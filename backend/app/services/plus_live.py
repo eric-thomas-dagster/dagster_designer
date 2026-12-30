@@ -187,7 +187,7 @@ async def suggest(project: Any, code_location: str, add: list[dict[str, Any]], u
                   pull_request: int | None) -> dict[str, Any]:
     update = [{**u, "step": u.get("step") or u.get("name")} if isinstance(u, dict) else u for u in update]  # "name", as for a new step.
     from .agent_tools import SELF
-    from .mcp_tools import _TOOL_SERVER, _class, _component, _is_shared, connection_problems, setting_problems
+    from .mcp_tools import _TOOL_SERVER, _class, _component, _hidden_in, _is_shared, connection_problems, setting_problems
     if not (add or update or remove):
         raise ToolError("Give at least one step to add, update or remove.")
     try:
@@ -230,13 +230,14 @@ async def suggest(project: Any, code_location: str, add: list[dict[str, Any]], u
                     shared.setdefault(str(settings["resource_key"]), _class(entry.get("component_type")))
                 new[name] = (step["component_id"], settings)
                 checks.append((name, schema, settings, own or entry.get("category") == "io_manager"))
-                problems += [f"{name}: {p}" for p in setting_problems(step["component_id"], schema, settings)]
+                problems += [f"{name}: {p}" for p in _hidden_in(settings) + setting_problems(step["component_id"], schema, settings)]
             for u in update:
                 name, settings = (u.get("step"), u.get("settings")) if isinstance(u, dict) else (None, None)
                 now = steps.get(name or "")
                 if not now or not now["doc"] or not isinstance(settings, dict):
                     problems.append(f"update: '{name}' isn't a step that can be changed here. Steps: {', '.join(steps) or 'none'}")
                     continue
+                problems += [f"{name}: {p}" for p in _hidden_in(settings)]
                 before = now["doc"].get("attributes") or {}
                 merged = {k: v for k, v in {**before, **settings}.items() if v is not None}
                 component = await _component_of(now["doc"].get("type"))

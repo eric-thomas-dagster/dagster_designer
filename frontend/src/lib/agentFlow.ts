@@ -429,16 +429,18 @@ export const goalOf = (s: Settings): string => { const t = String(s.goal_templat
 export const withGoal = (text: string) => ({ goal_template: text.trim() ? text + (text.includes('{text}') ? '' : WORK) : '{text}' });
 
 /** One rule for rows: a column, how to compare, and with what. */
-export interface Rule { column: string; test: string; value: string }
+export interface Rule { column: string; test: string; value: string; /** Written as text, though it looks like a number or a yes. */ text?: true }
 export const TESTS: Record<string, string> = { '==': 'is', '!=': "isn't", '>': 'is more than', '>=': 'is at least', '<': 'is less than', '<=': 'is at most', contains: 'contains' };
+const NUMBER = /^-?(0|[1-9]\d*)(\.\d+)?$/; // 01234 is a code, such as a postcode
 /** As the library writes it. Numbers and yes/no stay what they are; anything else is text. */
 export function conditionOf(rules: Rule[], any = false): string {
-  return rules.filter((r) => r.column.trim()).map(({ column, test, value }) => {
+  return rules.filter((r) => r.column.trim()).map(({ column, test, value, text: asText }) => {
     const name = /^[A-Za-z_]\w*$/.test(column.trim()) ? column.trim() : `\`${column.trim()}\``;
     const plain = value.trim();
     const text = JSON.stringify(plain);
     if (test === 'contains') return `${name}.astype("str").str.contains(${text}, case=False, regex=False)`;
-    return `${name} ${test} ${/^-?\d+(\.\d+)?$/.test(plain) ? plain : /^(true|false)$/i.test(plain) ? plain[0].toUpperCase() + plain.slice(1).toLowerCase() : text}`;
+    if (asText) return `${name} ${test} ${text}`;
+    return `${name} ${test} ${NUMBER.test(plain) ? plain : /^(true|false)$/i.test(plain) ? plain[0].toUpperCase() + plain.slice(1).toLowerCase() : text}`;
   }).join(any ? ' or ' : ' and ');
 }
 /** The rules in a condition; null when it says more than rules can. */
@@ -456,7 +458,8 @@ export function rulesOf(condition: string | undefined): { rules: Rule[]; any: bo
     if (!m) return null;
     const raw = m[3] ?? m[7];
     const value = raw.startsWith('"') ? JSON.parse(raw) : raw.toLowerCase();
-    rules.push({ column: m[1] ?? m[2] ?? m[4] ?? m[5], test: m[3] ? 'contains' : m[6], value });
+    const asText = m[7]?.startsWith('"') && (NUMBER.test(value) || /^(true|false)$/i.test(value));
+    rules.push({ column: m[1] ?? m[2] ?? m[4] ?? m[5], test: m[3] ? 'contains' : m[6], value, ...(asText ? { text: true as const } : {}) });
     if (m[8]) joins.add(m[8]);
     rest = rest.slice(m[0].length);
     if (!rest && m[8]) return null;

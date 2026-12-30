@@ -55,13 +55,30 @@ def test_a_connected_ai_tries_one_and_the_page_follows(helper, monkeypatch):
     monkeypatch.setattr(agents, "start_try", start)
     monkeypatch.setattr(agent_try, "status", lambda job: {"state": "done", "error": None, "steps": {"answer": {"state": "done", "text": "x" * 9000, "cost": 0.002, "note": None}}})
     r = asyncio.run(mcp_tools.try_agent("p", "helper", "hi"))
-    assert r["ok"] and len(r["steps"]["answer"]["text"]) == mcp_tools._TRIED_CHARS and r["cost_usd"] == 0.002 and "note" not in r["steps"]["answer"]
+    assert r["ok"] and len(r["steps"]["answer"]["text"]) == mcp_tools._TRIED_CHARS and r["steps"]["answer"]["cut"] is True and r["cost_usd"] == 0.002 and "note" not in r["steps"]["answer"]
     assert [(e["kind"], e["state"], e["job"]) for e in helper] == [("agent", "trying", "job")]
     assert "sk-secret-value" not in str(helper)
     with pytest.raises(ToolError, match="Pass text"):
         asyncio.run(mcp_tools.try_agent("p", "helper"))
     with pytest.raises(ToolError, match="isn't an agent"):
         asyncio.run(mcp_tools.try_agent("p", "orders", "hi"))
+
+
+def test_a_try_that_was_stopped_or_has_no_price_says_so(helper, monkeypatch):
+    from app.api import agents
+
+    async def start(*_):
+        return "job"
+
+    now = {"state": "stopped", "error": None, "steps": {"answer": {"state": "running"}}}
+    monkeypatch.setattr(agents, "start_try", start)
+    monkeypatch.setattr(agent_try, "status", lambda job: now)
+    r = asyncio.run(mcp_tools.try_agent("p", "helper", "hi"))
+    assert r["ok"] is False and "was stopped" in r["error"] and "cost_usd" not in r
+    now.update(state="done", steps={"answer": {"state": "done", "text": "ok", "cost": None}, "sort": {"state": "done", "cost": 0.0}})
+    assert asyncio.run(mcp_tools.try_agent("p", "helper", "hi"))["cost_usd"] == 0
+    now["steps"]["sort"]["cost"] = None
+    assert "cost_usd" not in asyncio.run(mcp_tools.try_agent("p", "helper", "hi"))  # nobody knows: that isn't free
 
 
 def test_the_page_is_told_how_building_went(helper):
@@ -180,3 +197,49 @@ def test_what_a_run_needs_to_change_an_earlier_answer():
             change_config(agent, step, "x", said)
     with pytest.raises(ValueError, match="isn't there any more"):
         change_config(agent, "write", "x", {})
+
+
+@pytest.mark.parametrize("split, key", [("hourly", "2026-12-30-23:00"), ("daily", "2026-12-30"), ("weekly", "2026-12-27"), ("monthly", "2026-12-01")])
+def test_a_try_is_told_the_date_it_stands_for(monkeypatch, split, key):
+    class Now(agent_try.datetime):
+        @classmethod
+        def now(cls, tz=None):
+            return cls(2026, 12, 31, 4, 30, tzinfo=agent_try.ZoneInfo("UTC")).astimezone(tz)
+    monkeypatch.setattr(agent_try, "datetime", Now)
+    settings = {"partition_type": split, "partition_timezone": "America/New_York", "source": {"kind": "literal", "text": "Sales of {partition_key}"}}
+    assert agent_try.source_for(settings, "", None)["text"] == f"Sales of {key}"
+    with pytest.raises(ValueError, match="There is no time zone 'Mars/Base'"):
+        agent_try.source_for({**settings, "partition_timezone": "Mars/Base"}, "", None)
+
+
+def test_a_time_filled_in_later_does_not_stop_a_try():
+    assert agent_try.longest({"steps": [{"op": "claude_code", "timeout_seconds": "{{ env.TIMEOUT }}"}]}) == 1860
+
+
+@pytest.mark.skipif(agent_try.os.name == "nt", reason="Windows ends the whole tree by itself")
+def test_stopping_a_try_ends_what_it_started(monkeypatch, tmp_path):
+    import sys
+    import time
+    script = tmp_path / "try.py"
+    script.write_text("import subprocess, sys, time\nsys.stdin.read()\nchild = subprocess.Popen([sys.executable, '-c', 'import time; time.sleep(60)'])\n"
+                      "print('@@TRY {\"step\": \"a\", \"state\": \"running\", \"text\": \"%d\"}' % child.pid, flush=True)\ntime.sleep(60)\n", encoding="utf-8")
+    monkeypatch.setattr(agent_try, "SCRIPT", script)
+    monkeypatch.setattr(agent_try.component_dependencies, "ensure_dependencies", lambda *a: {"failed": None})
+
+    def gone(pid):
+        for _ in range(50):
+            if agent_try.subprocess.run(["ps", "-o", "stat=", "-p", str(pid)], capture_output=True, text=True).stdout.strip()[:1] in ("", "Z"):
+                return True
+            time.sleep(0.1)
+        agent_try.os.kill(pid, 9)
+        return False
+
+    for end in (agent_try.stop, lambda _job: agent_try._forget_all()):  # by the person, and when Designer closes
+        job = agent_try.start("tree", agent_try.Path(sys.executable), tmp_path, {"attributes": {"steps": []}})
+        while not agent_try.status(job)["steps"]:
+            assert agent_try.status(job)["state"] != "failed", agent_try.status(job)["error"]
+            time.sleep(0.05)
+        child = int(agent_try.status(job)["steps"]["a"]["text"])
+        end(job)
+        assert gone(child)
+    agent_try._tries.clear()
