@@ -122,6 +122,7 @@ def build_launch_params(request: Any, partitioned: dict[str, bool], title: str) 
     `partitioned` maps each requested asset key -> whether it has a partitions definition.
       * nothing partition-specific requested  -> every partition of the selection
       * all assets partitioned, discrete keys -> assetSelection + partitionNames (same keys for all)
+      * asset_ranges given                    -> partitionsByAssets, with those assets' own ranges
       * ranges, or any unpartitioned asset    -> partitionsByAssets: each partitioned asset gets the
         ranges, each unpartitioned asset none (Dagster materialises it once, in dependency order).
     Dagster forbids partitionsByAssets together with assetSelection/partitionNames, hence the split.
@@ -139,16 +140,17 @@ def build_launch_params(request: Any, partitioned: dict[str, bool], title: str) 
         and not (getattr(request, "partition_ranges", None) or getattr(request, "partition_range", None))
     )
 
+    own = getattr(request, "asset_ranges", None) or {}
     if not ranges:
         params.update(assetSelection=selection, allPartitions=True)
-    elif discrete_only and not any_unpartitioned:
+    elif discrete_only and not any_unpartitioned and not own:
         params.update(assetSelection=selection, partitionNames=list(request.partition_selection))
     else:
         by_asset = []
         for k in keys:
             entry: dict[str, Any] = {"assetKey": {"path": asset_path(k)}}
             if partitioned.get(k, True):
-                entry["partitions"] = {"ranges": ranges}
+                entry["partitions"] = {"ranges": own.get(k) or ranges}
             by_asset.append(entry)
         params["partitionsByAssets"] = by_asset
     return params

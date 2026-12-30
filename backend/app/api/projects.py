@@ -5298,6 +5298,11 @@ class BackfillRequest(BaseModel):
         description="Several {'start','end'} ranges -- each becomes one `dg launch --partition-range` "
         "(used together with partition_selection's single keys)"
     )
+    asset_ranges: dict[str, list[dict[str, str]]] | None = Field(
+        None,
+        description="Assets that need only some of the partitions asked for, and which. A Dagster backfill keeps to "
+        "these; the `dg launch` fallback can't, and runs every asset for every partition"
+    )
     config: dict | None = None
     tags: dict[str, str] | None = None
 
@@ -5466,7 +5471,7 @@ async def _try_dagster_backfill(project, project_id: str, request: "BackfillRequ
 
     expected = None
     ranges = dbf.partition_ranges(request)
-    if ranges:
+    if ranges and not request.asset_ranges:  # steps with their own days get their own runs: no simple count
         total_keys: set[str] = set()
         for r in ranges:
             span = await _expand_partition_range(project_id, [k for k in keys if partitioned.get(k, True)], r["start"], r["end"])

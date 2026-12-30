@@ -50,6 +50,15 @@ def test_ranges_and_discrete_keys_combine():
     assert p["partitionsByAssets"][0]["partitions"]["ranges"] == [{"start": "a", "end": "c"}, {"start": "z", "end": "z"}]
 
 
+def test_an_asset_can_need_only_some_of_the_partitions():
+    """An earlier step that is only missing some of the days is not run again for the rest."""
+    p = db.build_launch_params(
+        req(asset_keys=["sales", "totals"], partition_selection=["d1", "d2"], asset_ranges={"sales": [{"start": "d2", "end": "d2"}]}),
+        {"sales": True, "totals": True}, "t")
+    by = {e["assetKey"]["path"][0]: e["partitions"]["ranges"] for e in p["partitionsByAssets"]}
+    assert by == {"sales": [{"start": "d2", "end": "d2"}], "totals": [{"start": "d1", "end": "d1"}, {"start": "d2", "end": "d2"}]}
+
+
 def test_tags_are_passed_as_key_value_pairs():
     p = db.build_launch_params(req(tags={"team": "data", "n": 3}), {"raw_orders": True}, "t")
     assert p["tags"] == [{"key": "team", "value": "data"}, {"key": "n", "value": "3"}]
