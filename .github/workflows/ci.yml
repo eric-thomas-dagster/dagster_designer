@@ -105,6 +105,43 @@ jobs:
       - name: Run the UI smoke test
         run: python e2e/smoke.py
 
+  # The script people on Windows start Designer with: from another folder, in a checkout with nothing installed yet.
+  windows-start:
+    runs-on: windows-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          repository: eric-thomas-dagster/dagster_designer
+          ref: ${{ inputs.ref }}
+      - name: Without uv, it says where to get it and stops
+        shell: cmd
+        run: |
+          set "PATH=C:\Windows\System32;C:\Windows"
+          cd /d C:\
+          call "%GITHUB_WORKSPACE%\start-backend.bat" > "%RUNNER_TEMP%\no-uv.txt"
+          if not errorlevel 1 exit /b 1
+          type "%RUNNER_TEMP%\no-uv.txt"
+          findstr /c:"Designer needs uv" "%RUNNER_TEMP%\no-uv.txt"
+      - uses: astral-sh/setup-uv@v7
+      - name: It installs the locked versions and the server answers
+        shell: pwsh
+        run: |
+          $log = "$env:RUNNER_TEMP\start.txt"; $err = "$env:RUNNER_TEMP\start-errors.txt"
+          $p = Start-Process "$env:GITHUB_WORKSPACE\start-backend.bat" -WorkingDirectory C:\ -PassThru -NoNewWindow -RedirectStandardOutput $log -RedirectStandardError $err
+          $status = 0
+          foreach ($i in 1..150) {
+            try { $status = (Invoke-WebRequest http://127.0.0.1:8000/api/v1/projects/summary -TimeoutSec 5).StatusCode } catch { }
+            if ($status -eq 200 -or $p.HasExited) { break }
+            Start-Sleep 2
+          }
+          taskkill /T /F /PID $p.Id | Out-Null
+          Get-Content $log, $err -Tail 40
+          if ($status -ne 200) { Write-Error "The server did not answer."; exit 1 }
+          # Exactly what uv.lock says: nothing to add, change or remove.
+          uv sync --project backend --locked --check
+          exit $LASTEXITCODE
+
   # These two guard against the exact bug classes that broke the Windows
   # build repeatedly this session -- both are silent at runtime until
   # someone actually launches on Windows, so a plain import/compile check
