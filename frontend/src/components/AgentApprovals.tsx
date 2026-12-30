@@ -12,11 +12,12 @@ export const sameText = (summary: string, preview?: string | null) => !!preview 
 /** What the project's agents wait for a person to say yes or no to. Nothing when there is nothing. */
 export function AgentApprovals({ projectId }: { projectId: string }) {
   const { data } = useQuery({ queryKey: ['agent-approvals', projectId], queryFn: () => agentsApi.approvals(projectId), refetchInterval: 15_000 });
-  if (!data?.approvals.length) return null;
+  if (!data?.approvals.length && !data?.problems?.length) return null;
   return (
     <section aria-label="Waiting for you">
       <h3 className="mb-2 flex items-center gap-1.5 text-sm font-semibold text-gray-900"><Hand className="h-4 w-4 text-amber-600" /> Waiting for you</h3>
       <ul className="space-y-3">{data.approvals.map((a) => <Asked key={`${a.component}:${a.step}:${a.key}:${a.fingerprint}`} projectId={projectId} asked={a} />)}</ul>
+      {data.problems?.map((p) => <p key={p.agent + p.text} className="mt-2 text-sm text-gray-600"><b className="font-medium text-gray-900">{readable(p.agent)}</b> may be waiting for an answer. {p.text}</p>)}
     </section>
   );
 }
@@ -29,7 +30,7 @@ function Asked({ projectId, asked }: { projectId: string; asked: Approval }) {
     setSending(true);
     try {
       await agentsApi.decide(projectId, asked, yes, why.trim());
-      notify.success(asked.resumes ? `${yes ? 'Approved' : 'Rejected'}. While Dagster is running, "${readable(asked.agent)}" carries on within a minute.` : `${yes ? 'Approved' : 'Rejected'}.`);
+      notify.success(asked.cloud && asked.resumes ? `${yes ? 'Approved' : 'Rejected'}. "${readable(asked.agent)}" carries on within a few minutes, wherever it runs.` : asked.resumes ? `${yes ? 'Approved' : 'Rejected'}. While Dagster is running, "${readable(asked.agent)}" carries on within a minute.` : `${yes ? 'Approved' : 'Rejected'}.`);
     } catch (e: any) {
       notify.error(e?.response?.data?.detail ?? String(e?.message ?? e));
     } finally {

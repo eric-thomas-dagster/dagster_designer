@@ -385,8 +385,12 @@ async def draft_change(project_id: str, body: AgentChange) -> dict[str, Any]:
 
 @router.get("/{project_id}/approvals")
 async def approvals(project_id: str) -> dict[str, Any]:
+    from ..services import cloud_approvals
     project, folder = _project(project_id)
-    return {"approvals": await asyncio.to_thread(agent_steps.waiting, project, folder)}
+    here, (there, problems) = await asyncio.gather(
+        asyncio.to_thread(agent_steps.waiting, project, folder),
+        asyncio.to_thread(cloud_approvals.waiting, project, folder, project_service._get_project_python_path(project)))
+    return {"approvals": sorted(here + there, key=lambda a: str(a["asked_at"]), reverse=True), "problems": problems}
 
 
 def _agent(project_id: str, component: str):
@@ -473,9 +477,12 @@ class Decision(BaseModel):
 
 @router.post("/{project_id}/approvals")
 async def decide(project_id: str, d: Decision) -> dict[str, Any]:
+    from ..services import cloud_approvals
     project, folder = _project(project_id)
+    answer = (d.component, d.step, d.key, d.fingerprint, d.approved, d.reason)
     try:
-        await asyncio.to_thread(agent_steps.decide, project, folder, d.component, d.step, d.key, d.fingerprint, d.approved, d.reason)
+        if not await asyncio.to_thread(cloud_approvals.decide, project, folder, project_service._get_project_python_path(project), *answer):
+            await asyncio.to_thread(agent_steps.decide, project, folder, *answer)
     except LookupError as e:
         raise HTTPException(status_code=409, detail=str(e))
     return {"ok": True}
