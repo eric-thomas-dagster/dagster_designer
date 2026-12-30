@@ -43,6 +43,7 @@ const CodeEditor = lazy(() =>
 import { DagsterStartupModal } from './components/DagsterStartupModal';
 import type { Tab as AssetDetailTab } from './components/AssetDetailPage';
 import { AiFixPanel } from './components/AiFixPanel';
+import { ProjectProblem } from './components/ProjectProblem';
 import { registerMonitorOpener, registerRunOpener, registerRunsListOpener } from './lib/runLink';
 import { DagsterCloudChip } from './components/DagsterCloudChip';
 import { SandboxStatusPill, pillLabel as sandboxPillLabel } from './components/SandboxStatusPill';
@@ -292,7 +293,7 @@ function StatusStrip(props: StatusStripProps) {
     items.push({
       key: 'validate',
       kind: 'error',
-      label: 'Validation failed',
+      label: 'This project doesn’t load',
       detail: props.validationError,
       onDismiss: props.onDismissValidation,
       dismissable: true,
@@ -303,8 +304,8 @@ function StatusStrip(props: StatusStripProps) {
     items.push({
       key: 'validation-fallback',
       kind: 'warning',
-      label: 'Project validation failed',
-      actionLabel: props.isValidating ? 'Loading…' : 'View details',
+      label: 'This project doesn’t load',
+      actionLabel: props.isValidating ? 'Loading…' : 'See why',
       onAction: props.isValidating ? undefined : props.onViewValidationDetails,
       onDismiss: props.onDismissValidationFallback,
       dismissable: true,
@@ -983,11 +984,11 @@ function App() {
   const handleDeleteBrokenComponents = async (componentIds: string[]) => {
     if (!currentProject || !componentIds.length) return;
     const label = componentIds.length === 1
-      ? `Delete component "${componentIds[0]}"?`
-      : `Delete ${componentIds.length} broken components?`;
+      ? `Remove "${componentIds[0]}"?`
+      : `Remove ${componentIds.length} steps?`;
     const confirmed = await confirmDialog(
-      `${label}\n\nThis removes the component instance and its defs.yaml. You can add it back later.`,
-      { title: 'Delete broken components', destructive: true }
+      `${label}\n\nThis removes the step and its settings from the project.`,
+      { title: 'Remove from the project', destructive: true }
     );
     if (!confirmed) return;
 
@@ -1011,9 +1012,9 @@ function App() {
     }
 
     if (failed.length === 0) {
-      notify.success(`Deleted ${deleted} component${deleted === 1 ? '' : 's'}. Re-validating…`);
+      notify.success(`Removed ${deleted} step${deleted === 1 ? '' : 's'}. Checking the project again…`);
     } else {
-      notify.warning(`Deleted ${deleted}; ${failed.length} failed: ${failed.join(', ')}`);
+      notify.warning(`Removed ${deleted}. These couldn’t be removed: ${failed.join(', ')}`);
     }
 
     // Immediately re-validate so the dialog reflects the new state.
@@ -1023,7 +1024,7 @@ function App() {
       if (result.valid) {
         setShowValidationDialog(false);
         setDismissedValidationError(false);
-        notify.success('Project validates cleanly now.');
+        notify.success('The project loads again.');
       }
     } catch (e) {
       console.warn('Re-validate failed:', e);
@@ -1049,7 +1050,7 @@ function App() {
         if (h.left.length) lines.push(`  • still needs you (builds on it): ${h.left.join(', ')}`);
       }
       if (!lines.length) {
-        notify.warning('Could not find which asset is missing from the error. Let AI fix it, or delete the broken component.');
+        notify.warning('Could not find which asset is missing from the error. Let AI fix it, or remove the broken step.');
         return;
       }
       const ok = await confirmDialog(
@@ -2714,240 +2715,56 @@ function App() {
         </div>
       )}
 
-      {/* Validation Results Dialog */}
+      {/* Why the project doesn't load, and what to do about it */}
       {showValidationDialog && validationResult && (
-        <div className="fixed inset-0 bg-black bg-opacity-50 flex items-center justify-center z-50">
-          <div className="bg-white rounded-lg shadow-xl w-full max-w-3xl max-h-[80vh] flex flex-col">
-            <div className="flex items-center justify-between p-6 border-b">
-              <h2 className="text-lg font-semibold">
-                {validationResult.valid ? 'Validation successful' : validationResult.valid == null ? 'Validation in progress' : 'Validation failed'}
-              </h2>
-              <button onClick={() => setShowValidationDialog(false)}>
-                <X className="w-5 h-5 text-gray-400 hover:text-gray-600" />
-              </button>
-            </div>
-
-            <div className="flex-1 overflow-y-auto p-6">
-              {validationResult.valid == null ? (
-                // `valid: null` = not a result yet (a check or asset generation is still
-                // running). Never present it as a failure, and never offer Delete buttons.
-                <div className="flex items-start gap-3 text-gray-700">
-                  <Loader2 className="w-5 h-5 animate-spin mt-0.5 flex-shrink-0" />
-                  <div>
-                    <p className="font-medium">Checking your project…</p>
-                    <p className="text-sm text-gray-500 mt-1">
-                      {validationResult.message || 'Validation will finish in a moment.'} This updates automatically.
-                    </p>
-                  </div>
-                </div>
-              ) : validationResult.valid ? (
-                <div>
-                  <p className="text-green-700 mb-4">{validationResult.message}</p>
-                  {validationResult.details?.stdout && (
-                    <div className="mt-4">
-                      <h3 className="text-sm font-semibold text-gray-700 mb-2">Full Output:</h3>
-                      <pre className="bg-gray-900 text-gray-100 p-4 rounded-lg overflow-x-auto text-xs">
-                        {validationResult.details.stdout}
-                      </pre>
-                    </div>
-                  )}
-                  {validationResult.details?.warnings && (
-                    <div className="mt-4">
-                      <h3 className="text-sm font-semibold text-gray-700 mb-2">Warnings:</h3>
-                      <pre className="bg-yellow-50 text-yellow-900 p-4 rounded-lg overflow-x-auto text-xs border border-yellow-200">
-                        {validationResult.details.warnings}
-                      </pre>
-                    </div>
-                  )}
-                </div>
-              ) : (
-                <div>
-                  {/* One-line headline only. The full text lives in the formatted "Error Details"
-                      / "Full Error Output" blocks below, so a long `error` must never print twice up here. */}
-                  {(() => {
-                    const full: string = String(validationResult.error ?? '');
-                    const firstLine = full.split('\n').find((l) => l.trim()) ?? '';
-                    const headline = firstLine.length > 200 ? `${firstLine.slice(0, 200)}…` : firstLine;
-                    const hasFormattedDetails = !!(validationResult.details?.validation_error || validationResult.details?.stderr);
-                    return (
-                      <>
-                        <p className="text-red-700 mb-4 font-medium">{headline}</p>
-                        {full.trim() !== headline && !hasFormattedDetails && (
-                          <pre className="mb-4 bg-red-50 text-red-900 p-4 rounded-lg overflow-x-auto text-xs border border-red-200 whitespace-pre-wrap">{full}</pre>
-                        )}
-                      </>
-                    );
-                  })()}
-
-                  {currentProject && !(currentProject as any).is_dagster_plus &&
-                    /no AssetsDefinition objects supply these keys|Invalid selected keys|Selected keys must be a subset/.test(
-                      [validationResult.error, validationResult.details?.validation_error, validationResult.details?.stderr].filter(Boolean).join('\n')
-                    ) && (
-                    <div className="mb-4 p-4 bg-amber-50 border border-amber-200 rounded-md">
-                      <h3 className="text-sm font-semibold text-amber-900 mb-1">Something points at an asset that no longer exists</h3>
-                      <p className="text-xs text-amber-800 mb-3">
-                        A schedule, job, check or dependency still names a deleted asset, which stops the whole project loading.
-                        You'll see exactly what changes before anything is touched.
-                      </p>
-                      <button
-                        onClick={handleResolveMissingAssets}
-                        disabled={isResolvingMissing || isValidating}
-                        className="px-3 py-1.5 text-sm font-medium rounded-md bg-amber-600 text-white hover:bg-amber-700 disabled:opacity-50"
-                      >
-                        {isResolvingMissing ? 'Working…' : 'Clean up references to missing assets'}
-                      </button>
-                    </div>
-                  )}
-
-                  {currentProject && !(currentProject as any).is_dagster_plus && (
-                    <AiFixPanel
-                      projectId={currentProject.id}
-                      errorText={[
-                        validationResult.error,
-                        validationResult.details?.validation_error,
-                        validationResult.details?.stderr,
-                      ].filter(Boolean).join('\n\n')}
-                      onKept={async () => {
-                        await useProjectStore.getState().loadProject(currentProject.id, { silent: true });
-                        await handleViewValidationDetails();
-                      }}
-                    />
-                  )}
-
-                  {(!validationResult.failing_components || validationResult.failing_components.length === 0) &&
-                    currentProject && currentProject.components && currentProject.components.length > 0 && (
-                    <div className="mb-4 p-4 bg-gray-50 border border-gray-200 rounded-md">
-                      <div className="flex items-center justify-between mb-2">
-                        <h3 className="text-sm font-semibold text-gray-900">
-                          Couldn't parse specific components from the error. Delete broken components manually:
-                        </h3>
-                        <button
-                          onClick={handleViewValidationDetails}
-                          disabled={isValidating}
-                          className="text-xs text-primary hover:underline font-medium disabled:opacity-50"
-                        >
-                          {isValidating ? 'Retrying…' : 'Retry validation'}
-                        </button>
-                      </div>
-                      <ul className="space-y-1 max-h-48 overflow-y-auto">
-                        {currentProject.components.map((c) => (
-                          <li key={c.id} className="flex items-center justify-between text-sm">
-                            <span className="min-w-0 truncate">
-                              <code className="bg-white px-2 py-0.5 rounded border border-gray-200 text-gray-800">{c.id}</code>
-                              <span className="ml-2 text-xs text-gray-500 truncate">{c.component_type}</span>
-                            </span>
-                            <button
-                              onClick={() => handleDeleteBrokenComponents([c.id])}
-                              disabled={isDeletingBroken}
-                              className="text-xs text-red-600 hover:underline font-medium disabled:opacity-50 ml-3 flex-shrink-0"
-                            >
-                              Delete
-                            </button>
-                          </li>
-                        ))}
-                      </ul>
-                    </div>
-                  )}
-
-                  {validationResult.failing_components?.length > 0 && (
-                    <div className="mb-4 p-4 bg-amber-50 border border-amber-200 rounded-md">
-                      <div className="flex items-center justify-between mb-2">
-                        <h3 className="text-sm font-semibold text-amber-900">
-                          {validationResult.failing_components.length} component{validationResult.failing_components.length === 1 ? '' : 's'} appear{validationResult.failing_components.length === 1 ? 's' : ''} in the error:
-                        </h3>
-                        <div className="flex items-center gap-2">
-                          <button
-                            onClick={handleViewValidationDetails}
-                            disabled={isValidating}
-                            className="text-xs text-primary hover:underline font-medium disabled:opacity-50"
-                          >
-                            {isValidating ? 'Retrying…' : 'Retry validation'}
-                          </button>
-                          <span className="text-amber-300">·</span>
-                          <button
-                            onClick={() => handleDeleteBrokenComponents(validationResult.failing_components)}
-                            disabled={isDeletingBroken}
-                            className="text-xs text-red-600 hover:underline font-medium disabled:opacity-50"
-                          >
-                            {isDeletingBroken ? 'Deleting…' : 'Delete all these'}
-                          </button>
-                        </div>
-                      </div>
-                      <ul className="space-y-1">
-                        {validationResult.failing_components.map((cid: string) => (
-                          <li key={cid} className="flex items-center justify-between text-sm">
-                            <code className="bg-white px-2 py-0.5 rounded border border-amber-200 text-amber-900 truncate max-w-xs">
-                              {cid}
-                            </code>
-                            <div className="flex items-center gap-3">
-                              <button
-                                onClick={() => {
-                                  setShowValidationDialog(false);
-                                  const path = `src/${currentProject?.root_module || currentProject?.directory_name || ''}/defs/${cid}/defs.yaml`;
-                                  handleOpenFile(path);
-                                }}
-                                className="text-xs text-primary hover:underline font-medium"
-                              >
-                                Open defs.yaml
-                              </button>
-                              <button
-                                onClick={() => handleDeleteBrokenComponents([cid])}
-                                disabled={isDeletingBroken}
-                                className="text-xs text-red-600 hover:underline font-medium disabled:opacity-50"
-                              >
-                                Delete
-                              </button>
-                            </div>
-                          </li>
-                        ))}
-                      </ul>
-                      <p className="text-xs text-amber-800 mt-3">
-                        Tip: missing required fields (e.g. <code>file_path</code>, <code>connection_string</code>) are the most common cause. Check for <code>TODO_</code> placeholders left by Dagster AI.
-                      </p>
-                    </div>
-                  )}
-
-                  {validationResult.details?.validation_error && (
-                    <div className="mt-4">
-                      <h3 className="text-sm font-semibold text-gray-700 mb-2">Error Details:</h3>
-                      <pre className="bg-red-50 text-red-900 p-4 rounded-lg overflow-x-auto text-xs border border-red-200">
-                        {validationResult.details.validation_error}
-                      </pre>
-                    </div>
-                  )}
-
-                  {validationResult.details?.stderr && (
-                    <div className="mt-4">
-                      <h3 className="text-sm font-semibold text-gray-700 mb-2">Full Error Output:</h3>
-                      <pre className="bg-gray-900 text-gray-100 p-4 rounded-lg overflow-x-auto text-xs">
-                        {validationResult.details.stderr}
-                      </pre>
-                    </div>
-                  )}
-
-                  <div className="mt-6 p-4 bg-yellow-50 border border-yellow-200 rounded-md">
-                    <h4 className="text-sm font-semibold text-yellow-800 mb-2">Common issues:</h4>
-                    <ul className="text-sm text-yellow-700 space-y-1 list-disc list-inside">
-                      <li>Check for syntax errors in Python files</li>
-                      <li>Verify all imports are correct</li>
-                      <li>Ensure asset definitions don't have conflicts</li>
-                      <li>Check that all required dependencies are installed</li>
-                    </ul>
-                  </div>
-                </div>
-              )}
-            </div>
-
-            <div className="p-4 border-t flex justify-end">
+        <ProjectProblem
+          result={validationResult}
+          steps={(currentProject?.components ?? []) as any}
+          checking={isValidating}
+          deleting={isDeletingBroken}
+          onCheck={handleViewValidationDetails}
+          onOpenStep={(id) => {
+            setShowValidationDialog(false);
+            handleOpenFile(`src/${currentProject?.root_module || currentProject?.directory_name || ''}/defs/${id}/defs.yaml`);
+          }}
+          onDelete={(id) => void handleDeleteBrokenComponents([id])}
+          onClose={() => setShowValidationDialog(false)}
+        >
+          {currentProject && !(currentProject as any).is_dagster_plus &&
+            /no AssetsDefinition objects supply these keys|Invalid selected keys|Selected keys must be a subset/.test(
+              [validationResult.error, validationResult.details?.validation_error, validationResult.details?.stderr].filter(Boolean).join('\n')
+            ) && (
+            <div className="p-4 bg-amber-50 border border-amber-200 rounded-md">
+              <h3 className="text-sm font-semibold text-amber-900 mb-1">Something points at a step that no longer exists</h3>
+              <p className="text-xs text-amber-800 mb-3">
+                A schedule, job, check or dependency still names a deleted step, which stops the whole project loading.
+                You'll see exactly what changes before anything is touched.
+              </p>
               <button
-                onClick={() => setShowValidationDialog(false)}
-                className="px-4 py-2 text-sm bg-gray-600 text-white rounded-md hover:bg-gray-700"
+                onClick={handleResolveMissingAssets}
+                disabled={isResolvingMissing || isValidating}
+                className="px-3 py-1.5 text-sm font-medium rounded-md bg-amber-600 text-white hover:bg-amber-700 disabled:opacity-50"
               >
-                Close
+                {isResolvingMissing ? 'Working…' : 'Clean up what points at it'}
               </button>
             </div>
-          </div>
-        </div>
+          )}
+
+          {currentProject && !(currentProject as any).is_dagster_plus && (
+            <AiFixPanel
+              projectId={currentProject.id}
+              errorText={[
+                validationResult.error,
+                validationResult.details?.validation_error,
+                validationResult.details?.stderr,
+              ].filter(Boolean).join('\n\n')}
+              onKept={async () => {
+                await useProjectStore.getState().loadProject(currentProject.id, { silent: true });
+                await handleViewValidationDetails();
+              }}
+            />
+          )}
+        </ProjectProblem>
       )}
 
       {/* Data Preview Modal (Visual Editor) */}

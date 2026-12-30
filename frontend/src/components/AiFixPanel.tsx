@@ -286,7 +286,7 @@ export function AiFixPanel({ projectId, errorText, onKept, task, quietIfUnavaila
             <div className="mb-3">
               <p className={`mb-2 flex items-center gap-1.5 font-medium ${result.valid ? 'text-green-700' : 'text-amber-700'}`}>
                 {result.valid ? <CheckCircle2 className="w-3.5 h-3.5" /> : <XCircle className="w-3.5 h-3.5" />}
-                {result.valid ? (mode === 'build' ? 'The project loads with the change.' : 'The project validates now.') : (mode === 'build' ? 'The project doesn\'t load with this change.' : 'The project still doesn’t load.')}
+                {result.valid ? (mode === 'build' ? 'The project loads with the change.' : 'The project loads now.') : (mode === 'build' ? 'The project doesn\'t load with this change.' : 'The project still doesn’t load.')}
               </p>
               {!result.valid && result.validation_error && (
                 <pre className="mb-2 text-[11px] bg-red-50 text-red-900 border border-red-200 rounded p-2 max-h-32 overflow-auto whitespace-pre-wrap">{result.validation_error.slice(0, 1500)}</pre>
