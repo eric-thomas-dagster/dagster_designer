@@ -431,3 +431,27 @@ def test_an_agents_runs_say_what_each_cost_and_took(monkeypatch):
     assert said["runs"][1]["steps"]["answer"] == {"cost": 0.0007, "seconds": 1.6, "model": "m"}
     with pytest.raises(mcp_tools.ToolError, match="Agents: note"):
         asyncio.run(mcp_tools.list_runs("Shop", agent="other"))
+
+
+def test_a_steps_own_name_goes_before_another_steps_asset():
+    a, b = SimpleNamespace(id="load", attributes={"asset_name": "orders"}), SimpleNamespace(id="orders", attributes={"asset_name": "clean"})
+    project = SimpleNamespace(components=[a, b])
+    assert mcp_tools._step(project, "orders") is b and mcp_tools._step(project, "clean") is b and mcp_tools._step(project, "load") is a
+
+
+def test_a_connections_own_name_goes_before_another_connections_step(connected):
+    here = mcp_tools.project_service.get_project("here")
+    here.components = [SimpleNamespace(id="ops", component_type="lib.SlackResourceComponent", attributes={"resource_key": "team"}),
+                       SimpleNamespace(id="team", component_type="lib.SlackResourceComponent", attributes={"resource_key": "ops"})]
+    assert (mcp_tools._connection_step(here, "team"), mcp_tools._connection_step(here, "ops")) == ("ops", "team")
+
+
+def test_projects_that_only_differ_in_case_can_both_be_opened(monkeypatch):
+    rows = [{"id": "1", "name": "Sales"}, {"id": "2", "name": "sales"}, {"id": "3", "name": "Shop "}]
+    monkeypatch.setattr(mcp_tools.project_service, "list_projects_summary", lambda: rows)
+    monkeypatch.setattr(mcp_tools.project_service, "get_project", lambda pid: pid)
+    assert [mcp_tools._project(n) for n in ("Sales", "sales", "shop", "Shop ")] == ["1", "2", "3", "3"]
+    with pytest.raises(mcp_tools.ToolError, match="Use the id: 1, 2"):
+        mcp_tools._project("SALES")
+    with pytest.raises(mcp_tools.ToolError, match="needs a name"):
+        asyncio.run(mcp_tools.create_project("  "))

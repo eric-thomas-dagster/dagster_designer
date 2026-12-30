@@ -163,7 +163,9 @@ async def bring_claude_tasks(tasks: list[dict[str, Any]]) -> Any:
 def _project(ref: str, live: bool | None = False):
     """A project by id or name. live: False for one on this computer, True for a view of Dagster+, None for either."""
     rows = project_service.list_projects_summary()
-    hits = [r for r in rows if _get(r, "id") == ref] or [r for r in rows if (_get(r, "name") or "").lower() == ref.strip().lower()]
+    asked = ref.strip()
+    hits = ([r for r in rows if _get(r, "id") == asked] or [r for r in rows if (_get(r, "name") or "").strip() == asked]
+            or [r for r in rows if (_get(r, "name") or "").strip().lower() == asked.lower()])
     if not hits:
         names = ", ".join(sorted(_get(r, "name") or "" for r in rows)[:30])
         raise ToolError(f"There is no project called '{ref}'. Projects: {names or 'none yet, use create_project'}.")
@@ -361,6 +363,8 @@ async def create_project(name: str, description: str | None = None) -> Any:
     from ..api import projects as api
     from ..models.project import ProjectCreate
     name = name.strip()
+    if not name:
+        raise ToolError("The project needs a name.")
     if any((_get(r, "name") or "").lower() == name.lower() for r in project_service.list_projects_summary()):
         raise ToolError(f"There is already a project called '{name}'. Use it, or pick another name.")
 
@@ -709,7 +713,7 @@ def _try_next(agents: Iterable[str]) -> str:
 
 
 def _step(project, step: str):
-    found = next((c for c in project.components if c.id == step or (c.attributes or {}).get("asset_name") == step), None)
+    found = next((c for c in project.components if c.id == step), None) or next((c for c in project.components if (c.attributes or {}).get("asset_name") == step), None)
     if found is None:
         raise ToolError(f"There is no step '{step}'. Steps: {', '.join(c.id for c in project.components) or 'none'}.")
     return found
@@ -1337,7 +1341,7 @@ async def list_connections(project: str) -> Any:
 
 def _connection_step(project, connection: str) -> str:
     ours = [c for c in project.components if connections.is_connection(c)]
-    found = next((c for c in ours if connection in (connections.key_of(c), c.id)), None)
+    found = next((c for c in ours if connections.key_of(c) == connection), None) or next((c for c in ours if c.id == connection), None)
     if found is None:
         raise ToolError(f"There is no connection '{connection}' in {project.name}. Connections: {', '.join(connections.key_of(c) for c in ours) or 'none'}.")
     return found.id
