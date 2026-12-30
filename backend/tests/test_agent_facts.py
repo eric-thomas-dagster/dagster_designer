@@ -116,3 +116,33 @@ def test_an_agent_is_kept_per_day_when_what_it_reads_is(tmp_path):
     p.picks[0].config = {"source": {"kind": "upstream_asset", "upstream_asset_key": "other"}}
     agent_facts.same_days(p, folder)
     assert "partition_type" not in p.picks[0].config
+
+
+TABLES = """type: x.ContextSqlToolServerComponent
+attributes: {resource_key: shop_reader, mcp_server_resource_key: shop, tables: [{table: main.orders}]}
+"""
+
+
+def test_the_page_for_new_agents_says_how_to_build_one_and_what_it_can_look_in(tmp_path):
+    folder = project(tmp_path, defs=TABLES)
+    note = agent_facts.planner_note("Every morning tell me what sold", folder, "agents_pipelines")
+    assert "cron_schedule" in note and "- shop: answers questions from database tables: main.orders" in note
+    assert "BUILDING AN AGENT" not in agent_facts.planner_note("Total revenue by region", folder)
+    assert "no lookups yet" in agent_facts.planner_note("Answer questions", project(tmp_path / "empty"), "agents_pipelines")
+
+
+def looked_in(folder, step):
+    plan = NS(picks=[GeniePick(component_type="agentic_pipeline", asset_name="a", upstream_asset_names=[], config={"steps": [step]}, reason="")])
+    agent_facts.known_lookups(plan, folder)
+    return plan.picks[0].config["steps"][0]
+
+
+def test_steps_only_look_in_what_the_project_has(tmp_path):
+    folder = project(tmp_path, defs=TABLES)
+    shop = [{"server_resource_key": "shop"}]
+    assert looked_in(folder, {"id": "a", "op": "tool_use_loop", "mcp_servers": [{"server_resource_key": "shop_reader"}]})["mcp_servers"] == shop
+    assert looked_in(folder, {"id": "a", "op": "tool_use_loop", "mcp_servers": [{"server_resource_key": "made_up"}]})["mcp_servers"] == shop
+    expert = {"name": "x", "mcp_servers": [{"server_resource_key": "made_up"}, "shop"]}
+    assert looked_in(folder, {"id": "a", "op": "route", "specialists": [expert]})["specialists"][0]["mcp_servers"] == shop
+    plain = looked_in(project(tmp_path / "empty"), {"id": "a", "op": "tool_use_loop", "max_iterations": 3, "system_prompt": "Hi", "mcp_servers": []})
+    assert plain == {"id": "a", "op": "llm_call", "system_prompt": "Hi"}

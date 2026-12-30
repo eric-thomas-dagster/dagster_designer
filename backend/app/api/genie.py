@@ -372,7 +372,7 @@ async def genie_plan(req: GeniePlanRequest) -> GeniePlanResponse:
                 project_dir = settings.projects_dir / (proj.directory_name or proj.id)
             result = await plan(
                 task=req.task,
-                project_context=timezone_note(req.timezone) + await project_context.gather_context(req.task, project_dir, req.project_id, existing),
+                project_context=timezone_note(req.timezone) + await project_context.gather_context(req.task, project_dir, req.project_id, existing, req.scope),
                 existing_assets=existing,
                 model=req.model or DEFAULT_MODEL,
                 previous_plan=req.previous_plan,

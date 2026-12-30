@@ -616,7 +616,7 @@ async def plan_stream(
     overview = project_overview(project_dir)
     candidates = candidate_lines(task, components, existing=existing_assets)
     yield {"type": "status", "text": "Looking at your data…"}
-    extra = scope_note + timezone_note(timezone) + await project_context.gather_context(task, project_dir, project_id, existing_assets) + await _prompt_facts(task, components, existing_assets, project_dir, project_id) + _skill_extra()
+    extra = scope_note + timezone_note(timezone) + await project_context.gather_context(task, project_dir, project_id, existing_assets, scope) + await _prompt_facts(task, components, existing_assets, project_dir, project_id) + _skill_extra()
     if other:
         from . import program_planner
 
@@ -670,7 +670,7 @@ async def plan(
     cmd = _command(
         claude, task, existing_assets or [], history, model, stream=False,
         overview=project_overview(project_dir), candidates=candidate_lines(task, comps_for_prompt, existing=existing_assets),
-        extra=scope_note + timezone_note(timezone) + await project_context.gather_context(task, project_dir, project_id, existing_assets) + await _prompt_facts(task, comps_for_prompt, existing_assets, project_dir, project_id) + _skill_extra(),
+        extra=scope_note + timezone_note(timezone) + await project_context.gather_context(task, project_dir, project_id, existing_assets, scope) + await _prompt_facts(task, comps_for_prompt, existing_assets, project_dir, project_id) + _skill_extra(),
     )
     cwd = str(project_dir) if project_dir and project_dir.is_dir() else tempfile.gettempdir()
     argv, prompt = _prompt_to_stdin(cmd)

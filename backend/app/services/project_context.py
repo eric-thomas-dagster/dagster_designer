@@ -346,9 +346,10 @@ async def preview_profile(project_id: str | None, existing: list[dict[str, Any]]
 # --------------------------------------------------------------------------------------------------------------------
 # Everything above, as prompt sections (shared by the Claude Code planner and the API planners)
 
-async def gather_context(task: str, project_dir: Path | None, project_id: str | None = None, existing: list[dict[str, Any]] | None = None) -> str:
+async def gather_context(task: str, project_dir: Path | None, project_id: str | None = None, existing: list[dict[str, Any]] | None = None,
+                         scope: str | None = None) -> str:
     parts: list[str] = []
-    if about_agents := agent_facts.planner_note(task, project_dir):
+    if about_agents := agent_facts.planner_note(task, project_dir, scope):
         parts.append(about_agents)
     notes = notes_block(project_dir)
     if notes:
