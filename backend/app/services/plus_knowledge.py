@@ -102,6 +102,7 @@ def of(node: dict[str, Any], days: int, now: float) -> dict[str, Any]:
         "since": min(at for at, _ in used) if used and len(events) >= _MOST and float(events[-1]["timestamp"]) / 1000 > since else None,
         # The first event ever counts all there was before it, so with that one in, this is everything and not only the days asked for.
         "counted": bool(counted_at), "all": bool(used) and len(events) < _MOST and min(counted_at) >= since,
+        "learns": bool(learned.get("quarantine_mode")), "left_out": int(learned.get("quarantined") or 0),
         "recent": ratings, "wrong": [{"passage": p, "says": names.get(p, ""), "rated": n} for p, n in sorted(wrong.items(), key=lambda w: -w[1])[:5]],
     }
 

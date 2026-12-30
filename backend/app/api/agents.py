@@ -1,5 +1,6 @@
 """Agents: the settings of the library components they use, and what they wait for a person to approve."""
 import asyncio
+import sqlite3
 import time
 from typing import Any
 
@@ -205,20 +206,20 @@ async def deployed_receipts(project_id: str, code_location: str, asset: list[str
 
 
 @router.post("/{project_id}/deployed/receipts")
-async def set_up_receipts(project_id: str, code_location: str, agent: str | None = None) -> dict[str, Any]:
+async def set_up_receipts(project_id: str, code_location: str, agent: str | None = None, knowledge: str | None = None) -> dict[str, Any]:
     """Drafts what ratings need: parts of the component library, in one pull request that is only opened when the person says so.
-    Without `agent`, only the store's own sensor."""
+    `knowledge`: has that knowledge base learn from ratings. Without either, only the store's own sensor."""
     from ..services import plus_receipts
     from ..services.dagster_plus_client import DagsterPlusError
     project, _ = _project(project_id)
     try:
-        edit = await plus_receipts.setup(project, code_location, agent)
+        edit = await plus_receipts.setup(project, code_location, agent, knowledge)
     except (plus_change.ChangeError, DagsterPlusError) as e:
         raise HTTPException(status_code=409, detail=str(e))
     shown = "\n".join(f"# {f['path']}\n{agent_change.difference(f['before'], f['after'])}" for f in edit["files"])
     return drafts_service.create_draft(
         project_id=project_id, location_name=code_location, deployment_name=project.dagster_plus_deployment, component_type="Receipts", component_id="receipts",
-        attributes=shown, title="Set up receipts and ratings" if agent else "Count how knowledge is used", edit=edit).model_dump()
+        attributes=shown, title="Set up receipts and ratings" if agent else f"Have {knowledge} learn from ratings" if knowledge else "Count how knowledge is used", edit=edit).model_dump()
 
 
 @router.get("/{project_id}/deployed/knowledge")
@@ -476,7 +477,14 @@ async def advice(project_id: str, request: Advice) -> dict[str, Any]:
         if said is None:
             return {"found": [], "runs": 0, "suggestions": None, "ready": False}  # Dagster is still starting for this project
         runs = agent_advice.runs_of((said.get("assetsOrError") or {}).get("nodes") or [])
-        found = agent_advice.found(runs)
+        rated: dict[str, Any] = {}
+        if runs and request.assets:
+            from ..services import receipt_store
+            try:
+                rated = (await _ratings(project, receipt_store.place(project, project_service._get_project_dir(project)), [request.assets])).get(request.assets[0], {})
+            except (DagsterPlusError, OSError, sqlite3.Error):
+                pass  # what its runs did still says something
+        found = agent_advice.found(runs, rated)
         out = {"found": found, "runs": max((len(r) for r in runs.values()), default=0), "suggestions": None, "ready": True}
         if not request.ask:
             return out
@@ -490,7 +498,7 @@ async def advice(project_id: str, request: Advice) -> dict[str, Any]:
             raise HTTPException(status_code=409, detail="None of its steps has instructions to improve.")
         if not runs and not request.says.strip():
             raise HTTPException(status_code=409, detail="It hasn't saved a run yet. Run it first, or say what goes wrong.")
-        return {**out, "suggestions": await agent_advice.suggest(attributes, runs, found, request.says)}
+        return {**out, "suggestions": await agent_advice.suggest(attributes, runs, found, request.says, rated)}
     except DagsterPlusError as e:
         raise HTTPException(status_code=502, detail=str(e))
     except plus_change.ChangeError as e:

@@ -41,6 +41,8 @@ export function DeployedKnowledge({ projectId, days }: { projectId: string; days
                 {!k.built ? <p className="text-gray-600">There is nothing in it yet. Run it once, and agents can use it.</p> : counts && <p className="text-gray-600">{useOf(k, days)}</p>}
               </div>
             </div>
+            {k.built && k.learns && k.left_out > 0 && <p className="mt-1 pl-6 text-gray-600">{k.left_out === 1 ? 'One passage is' : `${k.left_out} passages are`} left out, because {k.left_out === 1 ? 'it keeps' : 'they keep'} being rated badly.</p>}
+            {k.built && !k.learns && k.ratings > 0 && <Learn projectId={projectId} of={k} />}
             {!!k.recent?.length && (
               <ol aria-label="Last ratings, newest first" className="mt-2 flex flex-wrap gap-1 pl-6">{k.recent.map((r, i) => {
                 const says = `${r.good ? 'Good' : 'Bad'}, ${new Date(r.at).toLocaleString([], { dateStyle: 'medium', timeStyle: 'short' })}`;
@@ -59,6 +61,20 @@ export function DeployedKnowledge({ projectId, days }: { projectId: string; days
         );
       })}</ul>
     </section>
+  );
+}
+
+/** Ratings only change a knowledge base that is told to read them. */
+function Learn({ projectId, of }: { projectId: string; of: Known }) {
+  const draft = useMutation({ mutationFn: () => agentsApi.setUpReceipts(projectId, of.code_location, undefined, of.asset), onSuccess: () => { window.dispatchEvent(new CustomEvent('designer:open-drafts')); } });
+  return (
+    <div className="mt-2 rounded-md bg-gray-50 px-3 py-2 text-gray-700">
+      <div className="flex flex-wrap items-center gap-2">
+        <p className="mr-auto">Its ratings don’t change it yet. It can leave out passages that keep being rated badly, each time it runs. Nothing is deleted.</p>
+        <button type="button" disabled={draft.isPending} onClick={() => draft.mutate()} className={BUTTON}>{draft.isPending && <Loader2 className="h-3.5 w-3.5 animate-spin" />} Draft this change</button>
+      </div>
+      {draft.error && <p role="alert" className="mt-1 text-xs text-red-700">{said(draft.error)}</p>}
+    </div>
   );
 }
 

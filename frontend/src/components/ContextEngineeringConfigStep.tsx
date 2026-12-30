@@ -7,7 +7,7 @@ import { extractComponentId } from '@/lib/componentId';
 import { TextSamplePreviewPanel } from './TextSamplePreviewPanel';
 import type { ComponentInstance } from '@/types';
 import { collectionFor } from '../lib/ragQuery';
-import { refreshTool } from '../lib/agentLookups';
+import { LEARN, receiptStore, refreshTool } from '../lib/agentLookups';
 import { DOCUMENT_METADATA, freeName, KNOWLEDGE_GROUP, knownColumns, takenNames } from '../lib/documentSources';
 import { DocumentSourcePicker } from './DocumentSourcePicker';
 import { saveGuided, ADDING_HINT } from '../lib/addStep';
@@ -218,8 +218,8 @@ export function ContextEngineeringConfigStep({
   // `resource_key`, sql mode reads the receipt tables directly via `dataset`.
   const seedReceipts = (seedAttrs.receipts || {}) as Record<string, any>;
   const [sensitivity, setSensitivity] = useState<string>(seedAttrs.context_policy?.sensitivity || '');
-  const [receiptsOn, setReceiptsOn] = useState<boolean>(!!seedAttrs.receipts);
-  const [receiptsResourceKey, setReceiptsResourceKey] = useState<string>(seedReceipts.resource_key || 'context_receipts');
+  const [receiptsOn, setReceiptsOn] = useState<boolean>(!!seedAttrs.receipts || !isEditing);
+  const [receiptsResourceKey, setReceiptsResourceKey] = useState<string>(seedReceipts.resource_key || '');
   const [receiptsDataset, setReceiptsDataset] = useState<string>(seedReceipts.dataset || '');
   const [receiptsWindowDays, setReceiptsWindowDays] = useState<number>(seedReceipts.window_days ?? 30);
 
@@ -399,11 +399,13 @@ export function ContextEngineeringConfigStep({
       const metaCols = metadataColumns.split(',').map((s) => s.trim()).filter(Boolean);
       if (metaCols.length > 0) config.metadata_columns = metaCols;
       if (sensitivity) config.context_policy = { ...(seedAttrs.context_policy || {}), sensitivity };
-      if (receiptsOn) {
+      // In a warehouse it needs to be told where the ratings are.
+      if (receiptsOn && (!pushdown || receiptsDataset.trim())) {
         config.receipts = {
           ...seedReceipts,
-          ...(pushdown ? { dataset: receiptsDataset.trim() } : { resource_key: receiptsResourceKey.trim() }),
+          ...(pushdown ? { dataset: receiptsDataset.trim() } : { resource_key: receiptsResourceKey.trim() || await receiptStore(currentProject.id, currentProject.components) }),
           window_days: receiptsWindowDays,
+          quarantine: seedReceipts.quarantine || LEARN.quarantine,
         };
       }
 
@@ -952,14 +954,16 @@ export function ContextEngineeringConfigStep({
               <label className="flex items-start gap-2 text-xs text-gray-700">
                 <input type="checkbox" checked={receiptsOn} onChange={(e) => setReceiptsOn(e.target.checked)} className="mt-0.5" />
                 <span>
-                  Learn from how it gets used
-                  <span className="block text-[10px] text-gray-400">Each rebuild reads what was actually retrieved and how it turned out, and flags chunks users keep rating badly. Needs the Context Receipt Store resource (Resources tab) and a serving layer that records receipts, such as rag_pipeline.</span>
+                  Learn from ratings
+                  <span className="block text-[10px] text-gray-400">{pushdown
+                    ? 'Each time it is built it reads how people rated the answers it was used for, and searches leave out what keeps being rated badly. It does nothing until you say where those ratings are kept.'
+                    : 'Each time it is built it reads how people rated the answers it was used for, and agents no longer get the passages that keep being rated badly. Nothing is deleted. This also adds a receipt store, which keeps the ratings, if the project has none.'}</span>
                 </span>
               </label>
               {receiptsOn && (
                 <div className="grid grid-cols-2 gap-3">
-                  <div>
-                    <label className="block text-xs font-medium text-gray-700 mb-1">{pushdown ? 'Receipts dataset' : 'Receipt store resource key'}</label>
+                  {(pushdown || seedReceipts.resource_key) && <div>
+                    <label className="block text-xs font-medium text-gray-700 mb-1">{pushdown ? 'Where ratings are kept' : 'Receipt store'}</label>
                     <input
                       type="text"
                       value={pushdown ? receiptsDataset : receiptsResourceKey}
@@ -967,9 +971,9 @@ export function ContextEngineeringConfigStep({
                       placeholder={pushdown ? 'my-project.context_receipts' : 'context_receipts'}
                       className="w-full px-2.5 py-1.5 text-sm border border-gray-300 rounded-md focus:outline-none focus:ring-2 focus:ring-blue-500 font-mono"
                     />
-                  </div>
+                  </div>}
                   <div>
-                    <label className="block text-xs font-medium text-gray-700 mb-1">Window (days)</label>
+                    <label className="block text-xs font-medium text-gray-700 mb-1">Days to look back</label>
                     <input
                       type="number"
                       min={1}

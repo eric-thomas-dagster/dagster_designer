@@ -52,7 +52,7 @@ def test_a_passage_that_keeps_going_wrong_is_named_when_the_last_build_says_what
             "rewrite_candidates": [{"chunk_id": "c7", "source_id": "shipping.md"}]})}]}]
     bad = {"ratings": [_rating("a", -1.0, items=("c9", "c2")), _rating("b", -1.0, items=("c9",))]}
     k = plus_knowledge.of(_node(built=built, rated=[_event(NOW, recent_ratings=bad)]), 30, NOW)
-    assert k["passages"] == 12 and k["built"]
+    assert k["passages"] == 12 and k["built"] and not k["learns"]
     assert k["wrong"] == [{"passage": "c7", "says": "shipping.md", "rated": 4}, {"passage": "c9", "says": "Returns take 30 days", "rated": 2}]
 
 

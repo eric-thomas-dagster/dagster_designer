@@ -31,14 +31,14 @@ export function AgentAdviceCard({ projectId, of, assets, label, onUse }: {
   const otherAccount = !!ask.error && !noGitHub && /sign in to github/i.test(said(ask.error));
   const all = ask.data?.suggestions ?? [];
   const chosen = all.filter((s, i) => picked.includes(i) && s.edits.length > 0);
-  const several = new Set([...(seen?.found ?? []), ...all].map((x) => x.step)).size > 1;
+  const several = new Set([...(seen?.found ?? []), ...all].flatMap((x) => (x.step ? [x.step] : []))).size > 1;
   return (
     <section aria-label="How it could do better" className="flex gap-3 rounded-lg border border-gray-200 bg-white p-4">
       <Wand2 className="mt-0.5 h-4 w-4 flex-shrink-0 text-violet-600" aria-hidden />
       <div className="min-w-0 flex-1 space-y-3 text-sm text-gray-800">
         <div>
           <h3 className="mb-1 font-semibold text-gray-900">How it could do better</h3>
-          {!!seen?.found.length && <ul className="list-disc space-y-1 pl-4">{seen.found.map((f) => <li key={f.step + f.kind} className="break-words">{several && <b className="font-medium">{readable(f.step)}: </b>}{f.text}</li>)}</ul>}
+          {!!seen?.found.length && <ul className="list-disc space-y-1 pl-4">{seen.found.map((f) => <li key={f.step + f.kind} className="break-words">{several && f.step && <b className="font-medium">{readable(f.step)}: </b>}{f.text}</li>)}</ul>}
           {seen?.ready && !seen.found.length && <p className="text-gray-600">{seen.runs ? `Nothing stands out in its last ${seen.runs === 1 ? 'run' : `${seen.runs} runs`}.` : 'It hasn’t saved a run yet.'}</p>}
         </div>
         <form className="flex flex-wrap items-center gap-2" onSubmit={(e) => { e.preventDefault(); ask.mutate(); }}>

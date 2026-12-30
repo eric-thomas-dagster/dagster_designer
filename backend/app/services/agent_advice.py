@@ -28,6 +28,7 @@ Answer with JSON only:
 {"suggestions": [{"step": "<step id>", "title": "<what to change, under 12 words>", "why": "<one or two plain sentences: what happened in the runs, with numbers, and what this changes>",
   "helps": ["faster" | "cheaper" | "fewer mistakes"], "edits": [{"field": "<field name>", "find": "<exact text>", "replace": "<new text>"}]}]}
 
+- A run that people rated NOT GOOD matters most. Compare what it answered with what they said about it and with runs they rated good, and change what led to it. When you can't tell what was wrong with it, say in "why" that a note with the rating would help, and leave "edits" out. Never guess.
 - At most 5, the most useful first. Only what the runs or the person show. An empty list is a good answer when they went well.
 - Every "find" is copied exactly from that field and is in it exactly once. To add something at the end, "find" is "".
 - Small edits. Keep the person's own words, order and language. Never change what the agent is for, or what its answer has to look like.
@@ -96,9 +97,21 @@ def _of(n: int, all_: int) -> str:
     return "its last run" if all_ == 1 else f"{n} of its last {all_} runs"
 
 
-def found(runs: dict[str, list[dict[str, Any]]]) -> list[dict[str, Any]]:
-    """[{step, kind, text}]: what counting shows, without AI. Only calls whose outcome was kept are judged."""
+def _rated(runs: dict[str, list[dict[str, Any]]], ratings: dict[str, dict[str, Any]]) -> list[dict[str, Any]]:
+    """What people said of these runs, newest first."""
+    at = {r["run_id"]: r["at"] for all_ in runs.values() for r in all_}
+    return [ratings[i] for i in sorted((i for i in at if i in ratings), key=lambda i: at[i], reverse=True)]
+
+
+def found(runs: dict[str, list[dict[str, Any]]], ratings: dict[str, dict[str, Any]] | None = None) -> list[dict[str, Any]]:
+    """[{step, kind, text}]: what counting shows, without AI. Only calls whose outcome was kept are judged. `ratings`: {run: {good, note}}.
+    What is about the whole agent has no step."""
     out: list[dict[str, Any]] = []
+    said = _rated(runs, ratings or {})
+    if bad := [r for r in said if not r["good"]]:
+        note = next((r["note"] for r in bad if (r.get("note") or "").strip()), "")
+        out.append({"step": "", "kind": "rated", "text": (f"{len(bad)} of the {len(said)} answers people rated {'was' if len(bad) == 1 else 'were'} not good" if len(said) > 1 else "The answer people rated was not good")
+                    + (f". The last thing they said: “{_short(note, 200)}”" if note else ".")})
     for step, all_ in runs.items():
         def say(kind: str, text: str) -> None:
             out.append({"step": step, "kind": kind, "text": text})
@@ -152,20 +165,26 @@ def instructions(attributes: dict[str, Any]) -> dict[str, dict[str, str]]:
     return {step: words for step, words in out.items() if words}
 
 
-def _told(attributes: dict[str, Any], runs: dict[str, list[dict[str, Any]]], facts: list[dict[str, Any]], says: str) -> str:
-    steps = []
+def _told(attributes: dict[str, Any], runs: dict[str, list[dict[str, Any]]], facts: list[dict[str, Any]], says: str, ratings: dict[str, dict[str, Any]] | None = None) -> str:
+    steps, ratings = [], ratings or {}
     for s in attributes.get("steps") or []:
         words = instructions({"steps": [s]}).get(str(s.get("id")))
         if words:
             steps.append(f"=== step {s['id']} ({s.get('op')}, model {s.get('model') or 'the usual one'}, may use: {', '.join(map(str, s.get('allowed_tools') or [])) or 'not listed'})\n"
                          + "\n".join(f"--- field {f}\n{without_secrets(w)}" for f, w in words.items()))
     did, room = [], CHARS
-    for i in range(3):  # the newest run of every step first, so a busy one can't push out the others
+    # The newest run of every step first, so a busy one can't push out the others. Then those that people rated, the bad ones before the good.
+    picked = {step: [0, *sorted(range(1, len(all_)), key=lambda i: ((ratings.get(all_[i]["run_id"]) or {}).get("good", 2), i))][:4 if ratings else 3] for step, all_ in runs.items()}
+    for n in range(4):
         for step, all_ in runs.items():
-            if i >= len(all_):
+            if n >= len(picked[step]):
                 continue
+            i = picked[step][n]
             r = all_[i]
             lines = [f"=== step {step}, {'its last run' if i == 0 else f'{i + 1} runs ago'}: {len(r['calls'])} tool calls, {r['rounds'] or '?'} rounds, {r['tokens'] or '?'} tokens, {round((r['ms'] or 0) / 1000)} s"]
+            if rated := ratings.get(r["run_id"]):
+                note = without_secrets(str(rated.get("note") or "")).strip()[:1000]
+                lines.append(f"People rated this run {'GOOD' if rated['good'] else 'NOT GOOD'}" + (f", and said: {note}" if note else ", without saying why"))
             for c in r["calls"][:60]:
                 lines.append(f"- {_tool(c)} {_short(_asked(c), 160)} -> " + (f"ERROR {_short(c['error'], 200)}" if c.get("error") else f"{_whole(c.get('tool_result_chars')) or '?'} characters"))
             if len(r["calls"]) > 60:
@@ -176,7 +195,7 @@ def _told(attributes: dict[str, Any], runs: dict[str, list[dict[str, Any]]], fac
             if len(text) <= room:
                 did.append(text)
                 room -= len(text)
-    return "\n\n".join(["STEPS:\n" + "\n\n".join(steps), "FOUND:\n" + ("\n".join(f"- {f['step']}: {f['text']}" for f in facts) or "(nothing)"), "RUNS:\n" + "\n\n".join(did), f"THE PERSON SAYS: {says.strip()[:2000] or '(nothing)'}"])
+    return "\n\n".join(["STEPS:\n" + "\n\n".join(steps), "FOUND:\n" + ("\n".join(f"- {f['step'] or 'all steps'}: {f['text']}" for f in facts) or "(nothing)"), "RUNS:\n" + "\n\n".join(did), f"THE PERSON SAYS: {says.strip()[:2000] or '(nothing)'}"])
 
 
 def edited(step: dict[str, Any], edits: list[dict[str, str]]) -> dict[str, Any]:
@@ -223,9 +242,9 @@ def usable(attributes: dict[str, Any], answer: dict[str, Any]) -> tuple[list[dic
     return good[:5], bad
 
 
-async def suggest(attributes: dict[str, Any], runs: dict[str, list[dict[str, Any]]], facts: list[dict[str, Any]], says: str = "") -> list[dict[str, Any]]:
+async def suggest(attributes: dict[str, Any], runs: dict[str, list[dict[str, Any]]], facts: list[dict[str, Any]], says: str = "", ratings: dict[str, dict[str, Any]] | None = None) -> list[dict[str, Any]]:
     from ..api.projects import _call_llm
-    ask = _told(attributes, runs, facts, says)
+    ask = _told(attributes, runs, facts, says, ratings)
     first = await _call_llm(SYSTEM, ask)
     try:
         good, bad = usable(attributes, _answer(first))

@@ -79,6 +79,8 @@ def passage(chunk_id, text, meta, vector=None, score=None):
     url = next((str(meta[k]) for k in ("url", "source_url", "link") if str(meta.get(k, "")).startswith(("http://", "https://"))), None)
     source = str(meta.get("source_id") or meta.get("doc_id") or chunk_id)
     p = {"id": str(meta.get("chunk_id") or chunk_id), "text": str(text or ""), "source": source, "title": str(meta.get("title") or url or source), "url": url}
+    if str(meta.get("feedback_quarantined")).lower() == "true":
+        p["left_out"] = True  # it kept being rated badly, so agents don't get it
     if vector is not None:
         p["vector"] = [float(x) for x in vector]
     if score is not None:
@@ -263,7 +265,8 @@ def answer(request):
         if request["op"] == "search":
             vector = query_vector(spec, request["query"])
             with store(spec) as (_, search):
-                return {"status": "ok", "passages": search(vector, 8)}
+                # What an agent gets: without what is left out, and as many as there would be without it.
+                return {"status": "ok", "passages": [p for p in search(vector, 40) if not p.get("left_out")][:8]}
         with store(spec) as (read, _):
             passages, total = read()
         return {"status": "ok" if passages else "empty", "passages": add_map(passages), "total": total}

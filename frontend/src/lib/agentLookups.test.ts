@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { callsOf, isAgent, isOlder, libraryProblem, lookupsIn, refreshTool, RUNS, saveTool, searchTools, toolFor, toolSettings, usesTool, withLookup, limitOf, prefixOf, withLimit } from './agentLookups';
+import { callsOf, isAgent, isOlder, libraryProblem, lookupsIn, refreshTool, RUNS, saveTool, searchTools, startLearning, toolFor, toolSettings, usesTool, withLookup, limitOf, prefixOf, withLimit } from './agentLookups';
 import { normalizeServers } from '../components/AgentSidebar';
 
 const P = 'dagster_community_components.';
@@ -94,6 +94,18 @@ describe('what an agent can look things up in', () => {
     calls.length = 0;
     await saveTool('p', [kb(), { ...tool({ resource_key: 'mine', database_path: './r.sqlite3' }), component_type: 'dagster_community_components.ContextReceiptStoreComponent' }], lookup);
     expect(calls.map(([u]) => u).some((u) => u.includes('receipt_store'))).toBe(false);
+  });
+
+  it('has a knowledge base learn from ratings, with the store it needs, and keeps what somebody set', async () => {
+    const calls: any[] = [];
+    vi.stubGlobal('fetch', async (_: string, init: any) => { calls.push(JSON.parse(init.body)); return { ok: true, status: 200, json: async () => ({ assets_regenerated: true }) }; });
+    await startLearning('p', [{ id: 'docs', ...kb() }, { id: 'context_receipts', component_type: `${P}CsvComponent` }], 'docs_kb');
+    expect(calls[1].config).toMatchObject({ name: 'context_receipts_2', resource_key: 'context_receipts_2' });
+    expect(calls[2].config).toMatchObject({ name: 'docs', asset_name: 'docs_kb', receipts: { resource_key: 'context_receipts_2', window_days: 30, quarantine: { mode: 'flag' } } });
+    calls.length = 0;
+    await startLearning('p', [{ id: 'docs', ...kb({ receipts: { resource_key: 'mine', window_days: 7 } }) }, { component_type: `${P}ContextReceiptStoreComponent`, attributes: { resource_key: 'mine' } }], 'docs_kb');
+    expect(calls).toHaveLength(1);
+    expect(calls[0].config.receipts).toEqual({ resource_key: 'mine', window_days: 7, quarantine: { mean_outcome_below: -0.3, mode: 'flag' } });
   });
 
   it('follows a knowledge base that was moved, and leaves one that was not alone', async () => {
