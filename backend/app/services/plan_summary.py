@@ -13,6 +13,7 @@ import re
 from typing import Any, Iterable
 
 MAX_SUMMARY_CHARS = 300
+MAX_ANSWER_CHARS = 3000
 
 # Config fields that hold a schedule on the components in Eric's component library.
 _SCHEDULE_KEYS = ("cron_schedule", "cron", "cron_expression", "schedule", "schedule_cron")
@@ -158,8 +159,9 @@ def fallback_summary(picks: list[Any], components_by_id: dict[str, dict[str, Any
 
 
 def summary_for(raw: Any, picks: list[Any], components_by_id: dict[str, dict[str, Any]] | None = None) -> str:
-    """The planner's summary when it gave one, otherwise the fallback. "" when there are no picks: a plan that is only
-    a clarifying question has nothing to summarize yet."""
+    """The planner's summary when it gave one, otherwise the fallback. Without picks it is the answer to a question
+    about the project, kept whole; "" when the planner wrote none, as when it only asks something back."""
     if not picks:
-        return ""
+        answer = raw.strip() if isinstance(raw, str) else ""
+        return answer if len(answer) <= MAX_ANSWER_CHARS else answer[: MAX_ANSWER_CHARS - 1].rstrip() + "…"
     return clean_summary(raw) or fallback_summary(picks, components_by_id)

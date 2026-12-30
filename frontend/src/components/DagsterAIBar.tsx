@@ -9,6 +9,7 @@ import { ProjectNotesDialog } from './ProjectNotesDialog';
 import { Sparkles, ArrowUp, Loader2, ChevronDown, X, Check, BookOpen } from 'lucide-react';
 import { useProjectStore } from '@/hooks/useProject';
 import { notify, confirmDialog } from './Notifications';
+import { answerIn } from '@/lib/planAnswer';
 import { API_BASE, aiApi, aiFixApi, type AiProvidersStatus } from '@/services/api';
 import { AiFixPanel } from './AiFixPanel';
 import { DetectedLocalModel } from './DetectedLocalModel';
@@ -286,7 +287,7 @@ export function DagsterAIBar() {
       setPlan(data);
       setHistory([...thisTurnHistory, { role: 'assistant', content: JSON.stringify(data) }]);
       if (isRefinement) setRefinement('');
-      if (data.picks.length === 0 && !data.clarifying_question) {
+      if (data.picks.length === 0 && !data.clarifying_question && !answerIn(data)) {
         if (data.notes.length === 0) {
           // Off-topic or unclear, with nothing to explain: say what it can do instead of a bare "could not".
           notify.info('Dagster AI builds data pipelines in this project. Try describing data to load, clean, combine, summarize, schedule or check.');
@@ -374,6 +375,8 @@ export function DagsterAIBar() {
     }
   };
 
+  const answer = plan && answerIn(plan);
+
   const cancel = () => {
     setPlan(null);
     setRefinement('');
@@ -417,7 +420,7 @@ export function DagsterAIBar() {
               <span className="text-sm font-medium text-gray-900 truncate">
                 {plan.picks.length === 0 && plan.clarifying_question
                   ? 'Dagster AI has a question'
-                  : `Dagster AI plan · ${plan.picks.length} step${plan.picks.length === 1 ? '' : 's'}`}
+                  : answer ? 'Dagster AI’s answer' : `Dagster AI plan · ${plan.picks.length} step${plan.picks.length === 1 ? '' : 's'}`}
               </span>
             </div>
             <button
@@ -454,6 +457,7 @@ export function DagsterAIBar() {
                 <div className="mt-1.5 text-xs text-gray-500">Pick one, or type your own answer below.</div>
               </div>
             )}
+            {answer && <p className="px-4 py-3 text-sm text-gray-900 whitespace-pre-line">{answer}</p>}
             {plan.picks.length > 0 && <div className="px-4 py-2.5 border-b border-gray-100">
               <PlanSteps
                 picks={plan.picks}
@@ -479,7 +483,7 @@ export function DagsterAIBar() {
                     submit(refinement.trim());
                   }
                 }}
-                placeholder={plan.picks.length === 0 && plan.clarifying_question ? 'Type your answer…' : "Refine this plan — e.g. 'use dbt instead' or 'add a schedule'"}
+                placeholder={plan.picks.length === 0 && plan.clarifying_question ? 'Type your answer…' : answer ? 'Ask something else, or say what to change' : "Refine this plan — e.g. 'use dbt instead' or 'add a schedule'"}
                 disabled={thinking || applying}
                 className="flex-1 px-3 py-1.5 text-sm bg-white border border-gray-200 rounded focus:outline-none focus:ring-2 focus:ring-primary/30 focus:border-primary placeholder-gray-400 disabled:opacity-50"
               />
@@ -489,7 +493,7 @@ export function DagsterAIBar() {
                 className="flex items-center gap-1 px-3 py-1.5 text-sm font-medium text-primary hover:bg-primary/10 rounded disabled:opacity-40 disabled:cursor-not-allowed"
               >
                 {thinking ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <Sparkles className="w-3.5 h-3.5" />}
-                Refine
+                {answer ? 'Send' : 'Refine'}
               </button>
             </div>
           </div>
@@ -501,9 +505,9 @@ export function DagsterAIBar() {
               disabled={applying}
               className="px-3 py-1.5 text-sm text-gray-600 hover:bg-gray-100 rounded"
             >
-              Cancel
+              {answer ? 'Close' : 'Cancel'}
             </button>
-            <button
+            {!answer && <button
               onClick={apply}
               disabled={applying || thinking || plan.picks.length === 0}
               className="flex items-center gap-1.5 px-3 py-1.5 text-sm font-medium bg-primary text-primary-foreground rounded hover:bg-accent disabled:opacity-50"
@@ -519,7 +523,7 @@ export function DagsterAIBar() {
                   Apply to graph
                 </>
               )}
-            </button>
+            </button>}
           </div>
         </div>
       )}

@@ -63,7 +63,7 @@ def test_summary_for_prefers_the_planner_and_is_empty_without_picks():
     assert ps.summary_for("  Every day at 7:00:\n read sales.csv  ", picks, CATALOG) == "Every day at 7:00: read sales.csv"
     assert ps.summary_for(None, picks, CATALOG) == "1 step: Group and Aggregate (totals)."
     assert ps.summary_for("", picks, CATALOG) == "1 step: Group and Aggregate (totals)."
-    assert ps.summary_for("Anything", [], CATALOG) == ""
+    assert ps.summary_for(None, [], CATALOG) == ""
     assert len(ps.summary_for("x" * 1000, picks, CATALOG)) == ps.MAX_SUMMARY_CHARS
 
 
@@ -102,3 +102,9 @@ def test_plan_response_carries_summary_and_display_name():
     # A GeniePlan built the old way (no summary) still serializes.
     old = GeniePlan(picks=[], task="t", model_used="m", tokens_prompt=0, tokens_completion=0, notes=[])
     assert _plan_response(old).model_dump()["summary"] == ""
+
+
+def test_the_answer_to_a_question_is_kept_whole():
+    answer = "It tidies the names.\n\n" + "It removes duplicates. " * 20
+    assert ps.summary_for(answer, [], CATALOG) == answer.strip()
+    assert len(ps.summary_for("x" * 9000, [], CATALOG)) == ps.MAX_ANSWER_CHARS
