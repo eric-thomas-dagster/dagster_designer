@@ -101,7 +101,8 @@ export function AssetDetailPage({ nodeId, onClose, onNewPrimitiveForAsset, onNav
   const [activeTab, setActiveTab] = useState<Tab>(initialTab || 'overview');
 
   const node: GraphNode | undefined = useMemo(
-    () => currentProject?.graph.nodes.find((n) => n.id === nodeId) as GraphNode | undefined,
+    // Lists that aren't drawn from the map know it by its name, which isn't always its id there.
+    () => (currentProject?.graph.nodes.find((n) => n.id === nodeId) ?? currentProject?.graph.nodes.find((n) => n.data?.asset_key === nodeId)) as GraphNode | undefined,
     [currentProject, nodeId],
   );
   // `is_partitioned` is only reliable when the graph came from a live
@@ -189,7 +190,14 @@ export function AssetDetailPage({ nodeId, onClose, onNewPrimitiveForAsset, onNav
     }
   };
 
-  if (!currentProject || !node) return null;
+  if (!currentProject) return null;
+  if (!node) return (
+    <div className="h-full w-full bg-white p-6">
+      <BackButton to={backTo} onClick={onClose} />
+      <p className="mt-6 text-sm text-gray-700"><span className="break-all font-medium text-gray-900">{nodeId}</span> isn't on this project's map.</p>
+      <p className="mt-1 text-sm text-gray-500">{currentProject.graph.lazy ? 'Open its group on the map first.' : 'It may have been renamed or removed.'}</p>
+    </div>
+  );
 
   // Cast to `any` here -- our runtime asset-node data carries a lot of
   // fields (is_materializable, columns, tags, is_connection, etc.) that
