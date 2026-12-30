@@ -21,6 +21,7 @@ import { RagQueryConfigStep } from './RagQueryConfigStep';
 import { KnowledgeGraphConfigStep } from './KnowledgeGraphConfigStep';
 import { ComponentConfigModal } from './ComponentConfigModal';
 import { extractComponentId } from '@/lib/componentId';
+import { examplePath } from '@/lib/platform';
 
 interface AiCard {
   id: string;
@@ -140,7 +141,7 @@ export function AiStepCards({ query, onOpenAgents }: { query: string; onOpenAgen
           title="Video: where are your videos?"
           icon={Film}
           sourceHint="Choose the folder your videos are in, or a step that already lists them."
-          pathPlaceholder="C:\Videos or s3://my-bucket/videos"
+          pathPlaceholder={`${examplePath('Videos')} or s3://my-bucket/videos`}
           targetOptions={[
             { id: 'video_scene_summarizer', label: 'Understand scenes', description: 'AI says what happens in each scene: a table of contents for the video.' },
             { id: 'video_frame_extract_asset', label: 'Take still pictures', description: 'Save still pictures from each video, every few seconds or a set number.' },
@@ -188,7 +189,7 @@ export function AiStepCards({ query, onOpenAgents }: { query: string; onOpenAgen
           title="Audio: where are your recordings?"
           icon={Mic}
           sourceHint="Choose the folder your recordings are in, or a step that already lists them (like the sound taken out of a video)."
-          pathPlaceholder="C:\Recordings or s3://my-bucket/calls"
+          pathPlaceholder={`${examplePath('Recordings')} or s3://my-bucket/calls`}
           targetOptions={[
             { id: 'audio_diarized_transcriber', label: 'Transcribe with speaker labels', description: 'Who said what, when — segments per speaker turn. Google Cloud Speech or local pyannote+Whisper.' },
             { id: 'audio_transcriber', label: 'Transcribe (local Whisper)', description: 'Plain transcript, no speaker labels — runs fully locally via OpenAI\'s Whisper model, no API key.' },

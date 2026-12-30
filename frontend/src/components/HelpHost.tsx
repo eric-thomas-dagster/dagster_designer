@@ -3,6 +3,7 @@ import ReactMarkdown from 'react-markdown';
 import { X, Keyboard, Sparkles, MessageSquare, BookOpen, Info, ExternalLink, CircleHelp, ScrollText, Copy, PlayCircle } from 'lucide-react';
 import { aboutApi } from '@/services/api';
 import { emitMenuAction, getAppVersion, getPlatform, isTauri, onMenuAction, openExternalUrl } from '@/services/tauri';
+import { IS_MAC } from '@/lib/platform';
 import { SHORTCUTS, isTypingTarget, keyParts, shortcutForEvent, type ShortcutGroup } from '@/lib/shortcuts';
 import { buildIssueUrl, releaseNotesFor, type Release } from '@/lib/helpLinks';
 import { notify } from './Notifications';
@@ -12,7 +13,6 @@ import { startTour } from './TourHost';
 export const REPO_APP = 'https://github.com/eric-thomas-dagster/dagster_designer';
 export const REPO_DESKTOP = 'https://github.com/eric-thomas-dagster/dagster-designer-desktop';
 const RELEASES_API = 'https://api.github.com/repos/eric-thomas-dagster/dagster-designer-desktop/releases?per_page=12';
-const IS_MAC = typeof navigator !== 'undefined' && /Mac/i.test(navigator.platform);
 
 type Panel = 'shortcuts' | 'whats-new' | 'feedback' | null;
 let panel: Panel = null;

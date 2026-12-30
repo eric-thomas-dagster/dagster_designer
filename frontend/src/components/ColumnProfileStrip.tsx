@@ -1,4 +1,5 @@
 import { cellText } from '@/lib/cellText';
+import { looksLikeDate } from '@/lib/dateText';
 import { useEffect, useMemo, useState } from 'react';
 import { ChevronDown, ChevronRight } from 'lucide-react';
 
@@ -275,7 +276,7 @@ function classify(values: any[], dtypeHint?: string): Profile['kind'] {
   if (allBool) return 'boolean';
   const allNumeric = sample.every((v) => typeof v === 'number' || (!isNaN(Number(v)) && v !== ''));
   if (allNumeric) return 'numeric';
-  const dateLike = sample.every((v) => typeof v === 'string' && !isNaN(Date.parse(v)));
+  const dateLike = sample.every(looksLikeDate);
   if (dateLike) return 'date';
   return 'string';
 }

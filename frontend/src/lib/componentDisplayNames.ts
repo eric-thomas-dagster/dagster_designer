@@ -16,7 +16,7 @@ export function assetNameFromPath(path: unknown): string {
   if (typeof path !== 'string' || !path.trim() || path.includes('${')) return '';
   const base = path.trim().split(/[\\/]/).pop() ?? '';
   const stem = base.replace(/\.[A-Za-z0-9]+$/, '');
-  const snake = stem.toLowerCase().replace(/[^a-z0-9]+/g, '_').replace(/^_+|_+$/g, '');
+  const snake = stem.normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase().replace(/[^a-z0-9]+/g, '_').replace(/^_+|_+$/g, '');
   if (!snake) return '';
   return /^[0-9]/.test(snake) ? `file_${snake}` : snake;
 }

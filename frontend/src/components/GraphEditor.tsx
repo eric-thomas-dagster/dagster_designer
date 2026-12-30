@@ -81,6 +81,8 @@ import type { GraphNode, GraphEdge, ComponentSchema, LazyGraphInfo } from '@/typ
 import { dbg } from '@/lib/debug';
 import { lineWords, mapGroup, placeGroups, tellGroupsApart } from '@/lib/mapGroups';
 import { isWatchedTable } from '@/lib/watchDatabase';
+import { IS_MAC } from '@/lib/platform';
+import { keyParts } from '@/lib/shortcuts';
 import { takePendingAddData } from './WelcomeScreen';
 import { Term, Plain } from './Term';
 
@@ -3323,8 +3325,8 @@ function GraphEditorInner({ onNodeSelect, onPrimitiveClick, onAddDataSource, vie
               within Graph view itself before this change, and still can
               — only the Graph/Catalog jump is what this fixes). */}
           <div className={`inline-flex items-center gap-1 ${inGraph ? '' : 'invisible pointer-events-none'}`}>
-              {!readOnlyMode && ([['Undo', 'Ctrl+Z', history.canUndo, history.undo, Undo2], ['Redo', 'Ctrl+Shift+Z', history.canRedo, history.redo, Redo2]] as const).map(([name, keys, can, go, Icon]) => (
-                <button key={name} type="button" onClick={() => go()} disabled={!can} tabIndex={inGraph ? 0 : -1} title={`${name} (${keys})`} aria-label={name}
+              {!readOnlyMode && ([['Undo', 'mod+z', history.canUndo, history.undo, Undo2], ['Redo', 'mod+shift+z', history.canRedo, history.redo, Redo2]] as const).map(([name, keys, can, go, Icon]) => (
+                <button key={name} type="button" onClick={() => go()} disabled={!can} tabIndex={inGraph ? 0 : -1} title={`${name} (${keyParts(keys, IS_MAC).join(IS_MAC ? '' : '+')})`} aria-label={name}
                   className="inline-flex h-8 w-8 items-center justify-center rounded text-gray-700 hover:bg-gray-100 disabled:text-gray-300 disabled:hover:bg-transparent">
                   <Icon className="h-4 w-4" />
                 </button>

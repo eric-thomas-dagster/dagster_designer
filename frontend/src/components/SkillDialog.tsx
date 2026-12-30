@@ -4,6 +4,7 @@ import { useQuery } from '@tanstack/react-query';
 import { ArrowRight, Loader2, X } from 'lucide-react';
 import type { AgentStarter } from '@/lib/agentStarters';
 import { agentFromSkill } from '@/lib/skill';
+import { examplePath } from '@/lib/platform';
 import { aiApi, claudeTasksApi, skillsApi, type Skill } from '@/services/api';
 import { BackButton } from './BackButton';
 import { PathPickerButton } from './PathPickerButton';
@@ -63,7 +64,7 @@ export function SkillDialog({ onClose, onReady }: { onClose: () => void; onReady
                   <h3 className="font-semibold text-gray-900">{found?.length ? 'Or open another one' : 'Open one on this computer'}</h3>
                   <p className="mt-1">Its folder, its SKILL.md, or the .zip or .skill file it came as. In the Claude app you can download yours under Customize, Skills.</p>
                   <form className="mt-2 flex items-center gap-2" onSubmit={(e) => { e.preventDefault(); void read(path); }}>
-                    <input aria-label="Where the skill is" value={path} onChange={(e) => setPath(e.target.value)} placeholder="C:\Users\me\skills\order-triage" className={INPUT} />
+                    <input aria-label="Where the skill is" value={path} onChange={(e) => setPath(e.target.value)} placeholder={examplePath('skills/order-triage')} className={INPUT} />
                     <PathPickerButton mode="file" title="Choose a SKILL.md, or a .zip or .skill file" filters={[{ name: 'Skills', extensions: ['md', 'zip', 'skill'] }]} value={path} onPicked={(p) => { setPath(p); void read(p); }} />
                     <button type="submit" disabled={!path.trim() || reading} className={BUTTON}>{reading ? 'Opening…' : 'Open'}</button>
                   </form>

@@ -13,5 +13,7 @@ describe('componentDisplayNames', () => {
     expect(assetNameFromPath('2024-report.xlsx')).toBe('file_2024_report');
     expect(assetNameFromPath('${DATA_DIR}/file.csv')).toBe('');
     expect(assetNameFromPath('')).toBe('');
+    expect(assetNameFromPath('/Users/me/Caf\u00e9 orders.xlsx')).toBe('cafe_orders');
+    expect(assetNameFromPath('/Users/me/Cafe\u0301 orders.xlsx')).toBe('cafe_orders'); // how a Mac may spell it
   });
 });

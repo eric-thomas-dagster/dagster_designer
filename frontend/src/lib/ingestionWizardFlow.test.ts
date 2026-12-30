@@ -171,6 +171,10 @@ describe('SFTP rules', () => {
     expect(optional).toEqual(expect.arrayContaining(['port', 'file_pattern', 'known_hosts_path', 'minimum_interval_seconds']));
     expect(primary).not.toContain('archive_path'); // hidden until "archive" is chosen
   });
+  it('asks for the file up front, even when it could come from another step', () => {
+    const excel = { required: ['asset_name'], properties: { file_path: { type: 'string' }, sheet_name: { type: 'string' }, upstream_asset_key: { type: 'string' } } } as ComponentSchemaShape;
+    expect(splitConnectFields(excel, none, ['file_path', 'sheet_name', 'upstream_asset_key'])).toEqual({ primary: ['file_path'], optional: ['sheet_name', 'upstream_asset_key'] });
+  });
   it('requires host and credentials unless a saved connection is chosen', () => {
     expect(isRequired(sftp, none, 'host')).toBe(true);
     expect(isRequired(sftp, { resource_key: 'my_sftp' }, 'host')).toBe(false);
