@@ -60,8 +60,9 @@ function describeTool(name: string, input: any): string {
 
 export function MigrationImportModal({ isOpen, onClose, onImported, projects, currentProjectId }: Props) {
   const [sources, setSources] = useState<SourceInfo[] | null>(null);
-  const [claudeFound, setClaudeFound] = useState<boolean | null>(null);
-  const [claudeReason, setClaudeReason] = useState<string | null>(null);
+  const [canUse, setCanUse] = useState<boolean | null>(null);
+  const [reason, setReason] = useState<string | null>(null);
+  const [who, setWho] = useState('Claude Code');
   const [step, setStep] = useState<Step>('source');
   const [sourceId, setSourceId] = useState('');
   const [task, setTask] = useState<From | null>(null);
@@ -85,9 +86,10 @@ export function MigrationImportModal({ isOpen, onClose, onImported, projects, cu
     if (!isOpen) return;
     fetch(`${API_BASE}/migration-import/sources`).then((r) => (r.ok ? r.json() : [])).then(setSources).catch(() => setSources([]));
     fetch(`${API_BASE}/migration-import/status`).then((r) => r.json()).then((s) => {
-      setClaudeFound(!!s.claude_found);
-      setClaudeReason(s.reason ?? null);
-    }).catch(() => setClaudeFound(null));
+      setCanUse(!!s.can_run);
+      setWho(s.program ?? 'Claude Code');
+      setReason(s.reason ?? null);
+    }).catch(() => setCanUse(null));
   }, [isOpen]);
 
   useEffect(() => {
@@ -178,8 +180,8 @@ export function MigrationImportModal({ isOpen, onClose, onImported, projects, cu
           } else if (evt.type === 'designer' && evt.event === 'imported') {
             imported = { id: evt.project_id, target: evt.target };
           } else if (evt.type === 'designer' && evt.event === 'finished') {
-            if (evt.timed_out) fatal = 'Claude Code took too long and was stopped.';
-            else if (evt.returncode && !finalText) fatal = evt.stderr || `Claude Code exited with code ${evt.returncode}.`;
+            if (evt.timed_out) fatal = `${who} took too long and was stopped.`;
+            else if (evt.returncode && !finalText) fatal = evt.stderr || `${who} exited with code ${evt.returncode}.`;
           } else if (evt.type === 'designer_error') {
             fatal = evt.detail || 'The import failed.';
           } else if (evt.type === 'assistant') {
@@ -190,7 +192,7 @@ export function MigrationImportModal({ isOpen, onClose, onImported, projects, cu
           } else if (evt.type === 'result') {
             if (evt.result) { finalText = evt.result; setSummary(evt.result); }
             if (typeof evt.total_cost_usd === 'number') setCost(evt.total_cost_usd);
-            if (evt.is_error && !fatal) fatal = evt.result || 'Claude Code reported an error.';
+            if (evt.is_error && !fatal) fatal = evt.result || `${who} reported an error.`;
           }
         }
       }
@@ -241,17 +243,17 @@ export function MigrationImportModal({ isOpen, onClose, onImported, projects, cu
         </div>
 
         <div className="flex-1 overflow-y-auto p-6">
-          {claudeFound === false && !task && (
+          {canUse === false && !task && (
             <div className="mb-4 p-3 bg-amber-50 border border-amber-200 rounded-md text-sm text-amber-800 flex gap-2">
               <AlertCircle className="w-4 h-4 mt-0.5 flex-shrink-0" />
-              <span>{claudeReason}</span>
+              <span>{reason}</span>
             </div>
           )}
 
           {step === 'source' && (
             <div className="space-y-3">
               <p className="text-sm text-gray-600">
-                Pick the tool you are moving off. Your Claude Code reads its export and rewrites each job as Dagster code, using the
+                Pick the tool you are moving off. {who} reads its export and rewrites each job as Dagster code, using the
                 instructions for that tool from Eric's component library. The result opens here.
               </p>
               <h3 className="text-sm font-semibold text-gray-900">Data and scheduling tools</h3>
@@ -354,8 +356,8 @@ export function MigrationImportModal({ isOpen, onClose, onImported, projects, cu
                 />
               </div>}
               {source && <p className="text-xs text-gray-500">
-                Claude Code follows the <code>{source.skill}</code> skill: it lists every job, rewrites each one, and checks the result.
-                It can take a while and uses your Claude Code plan, up to $10 of usage and 45 minutes, so start a big export with a few
+                {who} follows the <code>{source.skill}</code> skill: it lists every job, rewrites each one, and checks the result.
+                It can take a while and uses your {who} plan, up to {who === 'Claude Code' ? '$10 of usage and ' : ''}45 minutes, so start a big export with a few
                 jobs. It works from the copied export only and never connects to {source.label}.
               </p>}
             </div>
@@ -382,7 +384,7 @@ export function MigrationImportModal({ isOpen, onClose, onImported, projects, cu
               {summary && (
                 <div className="text-sm text-gray-800 whitespace-pre-wrap bg-gray-50 border rounded p-3 max-h-64 overflow-y-auto">{summary}</div>
               )}
-              {cost !== null && <p className="text-xs text-gray-500">Claude Code usage: ${cost.toFixed(2)}</p>}
+              {cost !== null && <p className="text-xs text-gray-500">{who} usage: ${cost.toFixed(2)}</p>}
               {error && (
                 <div className="p-3 bg-red-50 border border-red-200 rounded-md text-sm text-red-800 flex gap-2">
                   <AlertCircle className="w-4 h-4 mt-0.5 flex-shrink-0" /><span className="whitespace-pre-wrap">{error}</span>
@@ -417,7 +419,7 @@ export function MigrationImportModal({ isOpen, onClose, onImported, projects, cu
               </button>
             )}
             {step === 'target' && !task && (
-              <button disabled={!canRun || claudeFound === false} onClick={run} className="px-4 py-2 text-sm text-white bg-blue-600 rounded-md hover:bg-blue-700 disabled:opacity-50">
+              <button disabled={!canRun || canUse === false} onClick={run} className="px-4 py-2 text-sm text-white bg-blue-600 rounded-md hover:bg-blue-700 disabled:opacity-50">
                 Import
               </button>
             )}

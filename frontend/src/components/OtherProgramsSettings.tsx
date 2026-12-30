@@ -27,7 +27,7 @@ export function OtherProgramsSettings({ status, onChange }: { status: AiProvider
     <div className="mb-5 rounded-lg border border-gray-200 p-4">
       <h3 className="text-sm font-semibold text-gray-900">Or use Codex or Mistral Vibe, with no API key either</h3>
       <p className="mt-1 text-xs text-gray-500">
-        Designer uses one of the three at a time. These two plan pipelines, answer questions, explain runs and fill in forms. Fixing files and importing from other tools still need Claude Code.
+        Designer uses one of the three at a time. These two do what Claude Code does here: plan pipelines, answer questions, explain and fix problems, and import from other tools.
       </p>
       <ul className="mt-3 divide-y divide-gray-100">
         {programs.map((p) => {

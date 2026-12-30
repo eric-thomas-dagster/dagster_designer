@@ -1,5 +1,5 @@
 """Import from another orchestration or ETL tool (File > Import from...), by running the matching migration skill in the person's
-own Claude Code.
+own Claude Code, or with Codex or Vibe when that is their choice (stream_with_tools).
 
 The migrating-*-to-dagster-slim skills are instructions only: Claude Code reads the export, writes down what each job does, rewrites
 it as Dagster code and checks that. They live in the CLI repo (github.com/eric-thomas-dagster/dagster-community-components-cli,
@@ -10,15 +10,18 @@ Everything here that decides WHAT runs (the source table, the prompt, the CLI ar
 """
 from __future__ import annotations
 
+import asyncio
+import os
 import re
 import subprocess
 import uuid
 from dataclasses import dataclass, field
 from pathlib import Path
-from typing import Literal
+from typing import AsyncIterator, Literal
 
 from ..core.config import settings
 from ..core.uv_binary import find_uv_binary
+from .claude_code_planner import planner_env
 
 Target = Literal["new", "existing"]
 
@@ -238,9 +241,10 @@ def skill_command(source: Source) -> str:
 
 def build_prompt(
     source: Source, *, target: Target, input_path: Path, out: Path, pkg: str,
-    project_dir: Path | None = None, extra: str = "", prepared: bool = False,
+    project_dir: Path | None = None, extra: str = "", prepared: bool = False, with_tools: bool = False,
 ) -> str:
-    """The message for `claude -p`. Starts with the skill's slash command so Claude Code loads it."""
+    """The message for `claude -p`. Starts with the skill's slash command so Claude Code loads it. `with_tools`: for Codex or Vibe, which
+    get the skill in their instructions and work through Designer's tools (program_worker)."""
     make = (
         "The project is already there, empty, with its environment, pytest and pytest-timeout installed: don't create it again or look through it. It holds pyproject.toml, README.md, "
         f"src/{pkg}/definitions.py (which loads everything under src/{pkg}/defs) and tests/conftest.py, where retries are made not to wait"
@@ -277,15 +281,24 @@ def build_prompt(
         "Leave every schedule and sensor stopped. Don't run anything against real systems, and never read, ask for or write real "
         "credentials or `.env` files (that includes `.env.example`): name the environment variables in README.md instead.",
     ]
+    if with_tools:
+        # Their folders have short names, and the checks are tools. The rest of what Claude Code is told holds for them too.
+        lines[0] = lines[0].replace(f"{skill_command(source)} Migrate", "Follow the skill in your instructions. Migrate")
+        lines[2] = f"Export to read (a copy of the person's export; it can't be changed): _export/{input_path.name}"
+        lines[3] = f"Write the converted Dagster project in: {pkg}/ (Python package `{pkg}`)"
+        lines[5] = (f"Go through the skill's whole workflow without stopping for a go-ahead: inventory, spec, rewrite, checks. {make}. Finish with check_project and "
+                    "run_tests passing. Where the skill names a command, use the tool that does the same, or leave the step out: you have no shell.")
+        lines[6] = f"Add what the code imports to `dependencies` in {pkg}/pyproject.toml: check_project installs it."
+        lines[7] = "The test tools are installed already."
     if source.notes:
         lines += ["", source.notes]
     if target == "existing" and project_dir is not None:
         lines += [
             "",
-            f"Then bring the converted definitions into the existing Dagster project at {project_dir.as_posix()}: copy the "
+            f"Then bring the converted definitions into the existing Dagster project at {'project/' if with_tools else project_dir.as_posix()}: copy the "
             f"new package's defs folders into that project's own defs folder (under src/<its package>/defs), rename the "
             "package in imports and YAML where needed, add the dependencies the new project's pyproject.toml lists to the "
-            "existing pyproject.toml, and leave everything else in that project unchanged. Run `dg check defs` there.",
+            "existing pyproject.toml, and leave everything else in that project unchanged. " + ("Then call check_project with `existing` true." if with_tools else "Run `dg check defs` there."),
         ]
     if extra.strip():
         lines += ["", "Extra instructions from the person:", extra.strip()]
@@ -323,6 +336,60 @@ def build_cli_args(prompt: str, *, add_dirs: list[Path]) -> list[str]:
         args += ["--add-dir", str(d)]
     args += ["--allowedTools", *ALLOWED_TOOLS, "--disallowedTools", *_SECRET_DENY]
     return args
+
+
+_CHECK_SECONDS = 600
+
+
+async def _run(out: Path, *command: str) -> tuple[bool, str]:
+    """A check in the new project: (passed, the end of what it said)."""
+    env = {k: v for k, v in run_env(planner_env(dict(os.environ))).items() if k != "VIRTUAL_ENV"}
+    proc = await asyncio.create_subprocess_exec(
+        find_uv_binary("uv"), "run", "--project", str(out), "--directory", str(out), *command, cwd=str(out), env=env, stdin=asyncio.subprocess.DEVNULL,
+        stdout=asyncio.subprocess.PIPE, stderr=asyncio.subprocess.STDOUT, creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
+    try:
+        said, _ = await asyncio.wait_for(proc.communicate(), _CHECK_SECONDS)
+    except asyncio.TimeoutError:
+        return False, f"It was stopped after {_CHECK_SECONDS // 60} minutes."
+    finally:
+        if proc.returncode is None:
+            proc.kill()
+            await proc.wait()
+    return proc.returncode == 0, said.decode("utf-8", "replace").strip()[-6000:]
+
+
+async def stream_with_tools(program: str, source: Source, prompt: str, *, work: Path, out: Path, project_dir: Path | None, check_existing) -> AsyncIterator[str]:
+    """The same work done by Codex or Vibe. The skill's own text is part of what they are told; its other files they can read."""
+    from . import ai_fix_service, genie_service, program_worker
+
+    skill = work / ".claude" / "skills" / source.skill
+    folders = [program_worker.Folder(out.name, out, writable=True), program_worker.Folder("_export", work / "_export"), program_worker.Folder("skill", skill)]
+    if project_dir:
+        folders.append(program_worker.Folder("project", project_dir, writable=True, only=tuple(ai_fix_service.TRACKED_ROOTS)))
+
+    async def check(args: dict) -> str:
+        if project_dir and args.get("existing"):
+            ok, said = await check_existing()
+        else:
+            ok, said = await _run(out, "dg", "check", "defs")
+        return "OK: the project loads." if ok else f"The project doesn't load:\n{said}"
+
+    async def test(_args: dict) -> str:
+        ok, said = await _run(out, "pytest", "-q")
+        return f"{'OK: the tests pass.' if ok else 'Not every test passes.'}\n{said}"
+
+    try:
+        components = (await genie_service.fetch_manifest())["components"]
+    except Exception:  # offline: plain Python steps need none
+        components = []
+    async for line in program_worker.stream(
+        program, prompt, folders, components=components, turns=80, timeout=RUN_TIMEOUT_SECONDS,
+        system=f"THE SKILL (its other files are under skill/):\n\n{(skill / 'SKILL.md').read_text(encoding='utf-8')}",
+        check=program_worker.Tool("Load the converted project (with `existing`: the existing one) and say whether that works, with the error if not.", check, "Checking the project",
+                                  {"type": "object", "properties": {"existing": {"type": "boolean"}}}),
+        more={"run_tests": program_worker.Tool("Run the converted project's tests.", test, "Running the tests")},
+    ):
+        yield line
 
 
 def find_project_root(out: Path) -> Path | None:

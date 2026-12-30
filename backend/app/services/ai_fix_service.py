@@ -15,6 +15,7 @@ Safety model -- verified against the real CLI, not assumed:
     can be reviewed as a diff and undone in one click.
   * "build" (implement a task the catalog-based planner couldn't) has exactly the same permissions and snapshot as
     "fix"; only the prompt differs.
+  * Codex and Mistral Vibe, when chosen instead, get no shell and no file access of their own: see program_worker.py.
 """
 from __future__ import annotations
 
@@ -77,25 +78,43 @@ def build_cli_args(mode: Mode, prompt: str) -> list[str]:
     return args
 
 
+SHELL_RULE = (
+    "Shell access is deliberately minimal: the ONLY commands you may run are `dg check defs` and `dg list defs`, "
+    "typed exactly like that from the current directory (you are already in the project folder: no `cd`, no `uv run`, "
+    "no pipes or `&&`). Everything else is blocked and nobody is available to approve it, so use the Read/Glob/Grep "
+    "tools to look at files. Never ask for approval; if something is blocked, work around it or say so.\n\n"
+)
+# For Codex and Vibe, which work through Designer's tools (program_worker) and have no skill.
+_FOR_TOOLS = (
+    ("/dagster-expert ", ""),
+    (SHELL_RULE, "Look at files with the tools you have, and check the project with check_project.\n\n"),
+    ("you may run `dg check defs`", "you may use check_project"),
+    ("Verify with `dg check defs` and `dg list defs` and keep going", "Verify with check_project and keep going"),
+    ("Verify with `dg check defs` ", "Verify with check_project "),
+    ("(the package's schemas are under the project's .venv, `site-packages/dagster_community_components/assets/**/schema.json`; the project's existing "
+     "assets show", "(search_components finds one and component_fields gives its settings; the project's existing assets show"),
+)
+
+
+def prompt_for_tools(prompt: str) -> str:
+    for theirs, ours in _FOR_TOOLS:
+        prompt = prompt.replace(theirs, ours)
+    return prompt
+
+
 def build_prompt(mode: Mode, error_text: str, project_name: str, root_module: str, install_mode: str, task: str = "") -> str:
     if mode == "build":
         return _build_task_prompt(task, error_text, project_name, root_module, install_mode)
     error_text = (error_text or "").strip()
     if len(error_text) > 12_000:
         error_text = error_text[:6_000] + "\n...[truncated]...\n" + error_text[-6_000:]
-    shell_rule = (
-        "Shell access is deliberately minimal: the ONLY commands you may run are `dg check defs` and `dg list defs`, "
-        "typed exactly like that from the current directory (you are already in the project folder: no `cd`, no `uv run`, "
-        "no pipes or `&&`). Everything else is blocked and nobody is available to approve it, so use the Read/Glob/Grep "
-        "tools to look at files. Never ask for approval; if something is blocked, work around it or say so.\n\n"
-    )
     common = (
         f"A Dagster Designer project named '{project_name}' fails validation (`dg check defs` / `dg list defs`). "
         f"Python root module: `{root_module}`. Component install mode: `{install_mode}` "
         f"(`as_package` means components are referenced from the dagster-community-components package, "
         f"not vendored into the project).\n\n"
         f"Validation error output:\n```\n{error_text}\n```\n\n"
-        + shell_rule
+        + SHELL_RULE
     )
     if mode == "explain":
         return (
@@ -119,12 +138,6 @@ def _build_task_prompt(task: str, context: str, project_name: str, root_module: 
     context = (context or "").strip()
     if len(context) > 6_000:
         context = context[:3_000] + "\n...[truncated]...\n" + context[-3_000:]
-    shell_rule = (
-        "Shell access is deliberately minimal: the ONLY commands you may run are `dg check defs` and `dg list defs`, "
-        "typed exactly like that from the current directory (you are already in the project folder: no `cd`, no `uv run`, "
-        "no pipes or `&&`). Everything else is blocked and nobody is available to approve it, so use the Read/Glob/Grep "
-        "tools to look at files. Never ask for approval; if something is blocked, work around it or say so.\n\n"
-    )
     why = (
         f"An automated planner that picks pre-built components could not complete this request"
         + (f", because:\n```\n{context}\n```\n\n" if context else ".\n\n")
@@ -135,7 +148,7 @@ def _build_task_prompt(task: str, context: str, project_name: str, root_module: 
         f"component install mode `{install_mode}`: components come from the dagster-community-components package and are "
         f"referenced by type from a defs.yaml, not copied into the project):\n\n> {task}\n\n"
         + why
-        + shell_rule
+        + SHELL_RULE
         + "How to do it: first look for an existing component that does this (the package's schemas are under the "
           "project's .venv, `site-packages/dagster_community_components/assets/**/schema.json`; the project's existing "
           "assets show how they are configured, e.g. a defs.yaml under src/*/defs/*/). If one fits, add a "

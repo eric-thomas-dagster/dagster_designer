@@ -336,6 +336,7 @@ function StatusStrip(props: StatusStripProps) {
               <span className="text-gray-500 truncate max-w-xs" title={item.rawDetail ? `${item.detail}\n\n${item.rawDetail}` : undefined}>{item.detail}</span>
             )}
             {item.rawDetail && item.kind === 'error' && <ExplainErrorButton text={`${item.label}\n\n${item.rawDetail}`} />}
+            {item.actionLabel === 'Loading…' && <span role="status">Loading…</span>}
             {item.actionLabel && item.onAction && (
               <button
                 onClick={item.onAction}
@@ -1046,7 +1047,7 @@ function App() {
         if (h.left.length) lines.push(`  • still needs you (builds on it): ${h.left.join(', ')}`);
       }
       if (!lines.length) {
-        notify.warning('Could not find which asset is missing from the error. Use "Fix with Claude Code" or delete the broken component.');
+        notify.warning('Could not find which asset is missing from the error. Let AI fix it, or delete the broken component.');
         return;
       }
       const ok = await confirmDialog(

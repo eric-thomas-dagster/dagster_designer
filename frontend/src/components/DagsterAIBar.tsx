@@ -716,7 +716,7 @@ ANTHROPIC_API_KEY=sk-ant-...`}
                   await projectsApi.regenerateAssets(currentProject.id, false);
                 } catch { /* the reload below still picks up whatever loaded */ }
                 await loadProject(currentProject.id, { silent: true });
-                notify.success('Claude Code finished: the new asset is in your project.');
+                notify.success('Done: the new step is in your project.');
               }}
             />
           </div>

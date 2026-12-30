@@ -5,7 +5,7 @@ import { API_BASE, aiFixApi, type AiFixResult, type AiFixStatus } from '@/servic
 import { notify } from './Notifications';
 
 /**
- * "Explain / Fix with Claude Code" for a project that fails validation.
+ * "Explain / Fix with Claude Code" (or Codex or Vibe, when chosen) for a project that fails validation.
  *
  * Runs the user's own Claude Code (with the official dagster-expert skill) on
  * the project folder. Explain is read-only. Fix edits files, but only inside
@@ -28,7 +28,7 @@ interface Props {
    * undo as Fix. `errorText` then optionally says why the first attempt failed.
    */
   task?: string;
-  /** Render nothing (rather than an install hint) when Claude Code isn't available. */
+  /** Render nothing (rather than an install hint) when no program can do it. */
   quietIfUnavailable?: boolean;
   /** Start Explain as soon as Claude Code is known to be available (used by the "Explain this error" dialog). */
   autoStart?: 'explain';
@@ -78,6 +78,8 @@ export function AiFixPanel({ projectId, errorText, onKept, task, quietIfUnavaila
   const [open, setOpen] = useState<Set<string>>(new Set());
   const [busy, setBusy] = useState(false);
   const [reverted, setReverted] = useState(false);
+  const who = status?.program ?? 'Claude Code';
+  const claude = who === 'Claude Code';
   const abortRef = useRef<AbortController | null>(null);
   const autoStarted = useRef(false);
 
@@ -121,10 +123,10 @@ export function AiFixPanel({ projectId, errorText, onKept, task, quietIfUnavaila
           if (evt.type === 'designer' && evt.event === 'started') {
             snap = evt.snapshot_id ?? null; setSnapshotId(snap);
           } else if (evt.type === 'designer' && evt.event === 'finished') {
-            if (evt.timed_out) fatal = 'Claude Code took too long and was stopped.';
-            else if (evt.returncode && !finalText) fatal = evt.stderr || `Claude Code exited with code ${evt.returncode}.`;
+            if (evt.timed_out) fatal = `${who} took too long and was stopped.`;
+            else if (evt.returncode && !finalText) fatal = evt.stderr || `${who} exited with code ${evt.returncode}.`;
           } else if (evt.type === 'designer_error') {
-            fatal = evt.detail || 'Claude Code failed.';
+            fatal = evt.detail || `${who} stopped with an error.`;
           } else if (evt.type === 'assistant') {
             for (const b of evt.message?.content ?? []) {
               if (b.type === 'tool_use') setActivity((a) => [...a.slice(-5), describeTool(b.name, b.input)]);
@@ -133,7 +135,7 @@ export function AiFixPanel({ projectId, errorText, onKept, task, quietIfUnavaila
           } else if (evt.type === 'result') {
             if (evt.result) { finalText = evt.result; setText(evt.result); }
             if (typeof evt.total_cost_usd === 'number') setCost(evt.total_cost_usd);
-            if (evt.is_error && !fatal) fatal = evt.result || 'Claude Code reported an error.';
+            if (evt.is_error && !fatal) fatal = evt.result || `${who} reported an error.`;
           }
         }
       }
@@ -184,7 +186,7 @@ export function AiFixPanel({ projectId, errorText, onKept, task, quietIfUnavaila
     return (
       <div className="mb-4 p-3 bg-gray-50 border border-dashed border-gray-300 rounded-md text-xs text-gray-600 flex items-center justify-between gap-3">
         <span className="flex items-center gap-2"><Sparkles className="w-3.5 h-3.5 text-gray-400" />
-          {status.reason} Install it to get AI-assisted fixes here.</span>
+          {status.reason}{claude ? ' Install it to get AI-assisted fixes here.' : ''}</span>
         {status.claude_found && !status.skill_installed && (
           <button
             disabled={installing}
@@ -204,19 +206,19 @@ export function AiFixPanel({ projectId, errorText, onKept, task, quietIfUnavaila
     <div className="mb-4 p-4 border border-primary/30 bg-primary/5 rounded-md">
       <div className="flex items-center gap-2 mb-1">
         <Sparkles className="w-4 h-4 text-primary" />
-        <h3 className="text-sm font-semibold text-gray-900">{task ? 'Build it with Claude Code' : 'Fix with Claude Code'}</h3>
+        <h3 className="text-sm font-semibold text-gray-900">{task ? `Build it with ${who}` : `Fix with ${who}`}</h3>
       </div>
 
       {phase === 'idle' && task && (
         <>
           <p className="text-xs text-gray-600 mb-3">
-            Dagster AI couldn't build this from the component catalog. Your Claude Code (with the dagster-expert skill) can
+            Dagster AI couldn't build this from the component catalog. Your {who}{claude ? ' (with the dagster-expert skill)' : ''} can
             try: it looks for a fitting component, or writes a small custom asset, inside this project only (never{' '}
             <code>.env</code>), then checks that the project loads. You review the diff and can undo.
           </p>
           <div className="flex gap-2">
             <button onClick={() => setPhase('confirm')} className="px-3 py-1.5 text-xs font-medium text-white bg-primary rounded hover:opacity-90">
-              Build it with Claude Code…
+              Build it with {who}…
             </button>
           </div>
         </>
@@ -225,7 +227,7 @@ export function AiFixPanel({ projectId, errorText, onKept, task, quietIfUnavaila
       {phase === 'idle' && !task && (
         <>
           <p className="text-xs text-gray-600 mb-3">
-            Uses your Claude Code and the dagster-expert skill on this project. <b>Explain</b> is read-only.
+            Uses your {who}{claude ? ' and the dagster-expert skill' : ''} on this project. <b>Explain</b> is read-only.
             <b> Fix</b> edits files inside this project only (never <code>.env</code>), and you review the diff and can undo.
           </p>
           <div className="flex gap-2">
@@ -242,8 +244,8 @@ export function AiFixPanel({ projectId, errorText, onKept, task, quietIfUnavaila
       {phase === 'confirm' && (
         <div className="text-xs text-gray-700">
           <p className="mb-2">
-            {task ? 'Claude Code will add this to the project.' : 'Claude Code will edit files in this project to fix the error.'}{' '}
-            A snapshot is taken first, so you can review every change and undo it. It runs on your Claude account and
+            {task ? `${who} will add this to the project.` : `${who} will edit files in this project to fix the error.`}{' '}
+            A snapshot is taken first, so you can review every change and undo it. It runs on {claude ? 'your Claude account' : who === 'Codex' ? 'your ChatGPT plan' : 'your Mistral plan'} and
             usually takes one to a few minutes.
           </p>
           <div className="flex gap-2">
@@ -258,7 +260,7 @@ export function AiFixPanel({ projectId, errorText, onKept, task, quietIfUnavaila
           <div className="flex items-center justify-between mb-2">
             <span className="flex items-center gap-2 text-gray-700">
               <Loader2 className="w-3.5 h-3.5 animate-spin" />
-              {mode === 'build' ? 'Claude Code is building it…' : mode === 'fix' ? 'Claude Code is working on a fix…' : 'Claude Code is investigating…'}
+              {who} {mode === 'build' ? 'is building it…' : mode === 'fix' ? 'is working on a fix…' : 'is investigating…'}
             </span>
             <button onClick={stop} className="flex items-center gap-1 px-2 py-1 border border-gray-300 rounded hover:bg-gray-100">
               <Square className="w-3 h-3" /> Stop
@@ -284,7 +286,7 @@ export function AiFixPanel({ projectId, errorText, onKept, task, quietIfUnavaila
             <div className="mb-3">
               <p className={`mb-2 flex items-center gap-1.5 font-medium ${result.valid ? 'text-green-700' : 'text-amber-700'}`}>
                 {result.valid ? <CheckCircle2 className="w-3.5 h-3.5" /> : <XCircle className="w-3.5 h-3.5" />}
-                {result.valid ? (mode === 'build' ? 'The project loads with the change.' : 'The project validates now.') : (mode === 'build' ? 'The project doesn\'t load with this change.' : 'The project still fails validation.')}
+                {result.valid ? (mode === 'build' ? 'The project loads with the change.' : 'The project validates now.') : (mode === 'build' ? 'The project doesn\'t load with this change.' : 'The project still doesn’t load.')}
               </p>
               {!result.valid && result.validation_error && (
                 <pre className="mb-2 text-[11px] bg-red-50 text-red-900 border border-red-200 rounded p-2 max-h-32 overflow-auto whitespace-pre-wrap">{result.validation_error.slice(0, 1500)}</pre>
