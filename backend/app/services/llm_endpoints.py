@@ -92,6 +92,8 @@ def json_mode_rejected(status_code: int, body: str) -> bool:
 
 
 def unreachable_message(target: ChatTarget, error: Exception) -> str:
+    if type(error).__name__ == "ReadTimeout":
+        return f"{target.model} took too long to answer. Try again, or choose a faster model in Settings -> AI Providers."
     return (
         f"Couldn't reach the model server at {target.url.rsplit('/chat/completions', 1)[0]} ({type(error).__name__}). "
         "If it's on this computer, is it running? Is the address right in Settings -> AI Providers?"

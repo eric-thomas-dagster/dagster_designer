@@ -36,10 +36,14 @@ export function retiredGemini(model: string | null | undefined): string | null {
   return found && `${found[1] ?? ''}${GEMINI_MODELS[0]}`;
 }
 
+/** xAI's best general model (https://docs.grok.com/developers/models, read 2026-12-29). agent_facts.py has the same first choice. */
+export const GROK_MODEL = 'grok-4.7';
+
 /** Hosted models that speak the same language as a local server, so its settings reach them too. */
 export const HOSTED_MODELS = [
   { label: 'Mistral', url: 'https://api.mistral.ai/v1', model: 'mistral-large-latest' },
   { label: 'NVIDIA', url: 'https://integrate.api.nvidia.com/v1', model: 'nvidia/nemotron-3.5-super-vl-120b-a12b' },
+  { label: 'Grok', url: 'https://api.grok.com/v1', model: GROK_MODEL },
 ];
 
 /** The picker entry for the user's local server. The backend reads the `local:` prefix; an empty name means "the default

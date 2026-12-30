@@ -12,7 +12,7 @@ export const DOERS: Record<string, { label: string; note: string }> = {
   claude_code: { label: 'Claude, through Claude Code', note: 'On your Claude plan, or with a key.' },
   codex: { label: 'ChatGPT, through Codex', note: 'On your ChatGPT plan, or with an OpenAI key.' },
   vibe: { label: 'Mistral, through Vibe', note: 'On your Vibe plan, or with a Mistral key.' },
-  tool_use_loop: { label: 'Any AI model, with a key', note: 'OpenAI, Claude, Gemini, Mistral, NVIDIA and others. It uses the tools of this project, and has no files or commands.' },
+  tool_use_loop: { label: 'Any AI model, with a key', note: 'OpenAI, Claude, Gemini, Mistral, NVIDIA, Grok and others. It uses the tools of this project, and has no files or commands.' },
 };
 /** `alone`: its only step. One that only writes, among others, is part of a drawn pipeline and stays what it is. */
 export const canChangeDoer = (step: Settings, alone = false) => step.op in DOERS || (alone && step.op === 'llm_call');

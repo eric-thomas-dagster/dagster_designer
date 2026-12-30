@@ -1041,10 +1041,10 @@ SYSTEM_PROMPT = (
     "  for the whole pipeline: \"Which LLM provider/model should this "
     "  pipeline use? (applies to every step)\", options [\"Claude "
     "  (Anthropic)\", \"GPT-5.4 mini (OpenAI)\", \"Mistral\", \"Gemini (Google)\", "
-    "  \"Something else\"]. Once answered, apply the SAME real model "
+    "  \"Grok (xAI)\", \"Something else\"]. Once answered, apply the SAME real model "
     "  name + the matching provider's `api_key_env_var` "
     "  (`ANTHROPIC_API_KEY` for Claude, `OPENAI_API_KEY` for GPT, "
-    "  `GEMINI_API_KEY` for Gemini) to EVERY block that needs it, not "
+    "  `GEMINI_API_KEY` for Gemini, `XAI_API_KEY` for Grok) to EVERY block that needs it, not "
     "  just one -- a mix of TODO and real values across steps is the "
     "  same half-applied failure as leaving `clarifying_question` unset "
     "  after a TODO (see ASK RATHER THAN FABRICATE above). If the task "
@@ -1063,7 +1063,7 @@ SYSTEM_PROMPT = (
     "  a plain, non-dated name (e.g. `gemini/gemini-3.8-flash`) over a dated "
     "  or preview-suffixed one for the same reason, and never a Gemini 1.x "
     "  or 2.x name, even if a component's example shows one: Google has "
-    "  retired those.\n"
+    "  retired those. For Grok, use `xai/grok-4.7`.\n"
     "- CROSS-PICK COORDINATION (critical): when your plan contains "
     "  multiple picks whose configs reference each other (e.g. one "
     "  pick's `upstream_asset_keys` / `upstream_asset_key` naming an "
@@ -1571,6 +1571,8 @@ def _openai_modern_params(url: str, body: dict) -> dict:
     Applied centrally so every OpenAI call in this module works with the newer models; older models are untouched.
     """
     model = str(body.get("model") or "")
+    if re.match(r"https://api\.(grok\.com|x\.ai)/", url) and re.match(r"grok-(4\.[3-9]|[5-9])", model):
+        return {"reasoning_effort": "low", **body}  # its own default is "high": a plan then takes longer than the two minutes we wait
     if "api.openai.com" not in url or not re.match(r"(gpt-[5-9]|o\d)", model):
         return body
     fixed = {k: v for k, v in body.items() if k != "temperature"}
