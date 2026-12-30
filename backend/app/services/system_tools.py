@@ -27,6 +27,18 @@ def folders() -> list[str]:
     return [str(p) for p in places if p.is_dir()]
 
 
+def add_usual_folders_to_path() -> None:
+    """An app opened from the Dock or a desktop menu gets a much shorter PATH than a terminal does, without Homebrew's folder or
+    the person's own, so gh, node and brew looked as if they weren't there. Appended, so what is on PATH already still wins.
+    Called once at startup. Windows gives every program the same PATH."""
+    if sys.platform == "win32":
+        return
+    home = Path.home()
+    usual = [Path("/opt/homebrew/bin"), Path("/opt/homebrew/sbin"), Path("/usr/local/bin"), home / ".local" / "bin"]
+    path = [p for p in os.environ.get("PATH", "").split(os.pathsep) if p]
+    os.environ["PATH"] = os.pathsep.join([*path, *(str(p) for p in usual if str(p) not in path and p.is_dir())])
+
+
 def with_folders(path: str) -> str:
     return os.pathsep.join([p for p in [path, *folders()] if p])
 

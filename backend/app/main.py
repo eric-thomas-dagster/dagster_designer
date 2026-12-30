@@ -46,6 +46,10 @@ try:
 except Exception as _e:  # pragma: no cover
     print(f"[main] dotenv not available: {_e}")
 
+# Opened from the Dock, this gets a short PATH without Homebrew. Before anything looks for a program.
+from .services.system_tools import add_usual_folders_to_path as _add_usual_folders_to_path
+_add_usual_folders_to_path()
+
 # Desktop app: let uv find the bundled Python instead of downloading one, and work out up front whether packages have to
 # come from the bundled wheels (no package index reachable) -- see core/offline_bundle.py. No-ops without the bundle.
 from .core import offline_bundle as _offline_bundle
