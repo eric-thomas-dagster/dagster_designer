@@ -137,9 +137,17 @@ def _tools_prompt(tools: list[dict[str, Any]], force: bool, program: str | None 
     return f"\n\nYou can call these tools. {how} Tool inputs must follow the input schema.\n{listing}"
 
 
+async def done(talk: dict[str, Any]) -> None:
+    if talk:
+        from . import agy_session
+
+        await agy_session.done(talk)
+
+
 async def messages_response(body: dict[str, Any], *, model: str | None = None, timeout: float = TIMEOUT_SECONDS) -> dict[str, Any]:
     """Answer an Anthropic Messages request (`system`, `messages`, optional `tools`) and return the Messages response shape:
-    {"content": [text | tool_use blocks], "stop_reason": ...}."""
+    {"content": [text | tool_use blocks], "stop_reason": ...}. A loop that asks again passes the same `talk` (an empty dict at first) each time
+    and calls `done(talk)` at the end: Antigravity stays in one conversation for it. The others don't use it."""
     system = body.get("system") or ""
     if isinstance(system, list):
         system = "\n".join(b.get("text", "") for b in system if isinstance(b, dict))
@@ -150,6 +158,13 @@ async def messages_response(body: dict[str, Any], *, model: str | None = None, t
 
     force = bool(body.get("tool_choice")) and (body["tool_choice"] if isinstance(body["tool_choice"], str) else body["tool_choice"].get("type")) in ("required", "any", "tool")
     names = [t["name"] for t in tools]
+    if (model if model in ai_program.OTHERS else ai_program.chosen()) == "agy":
+        from . import agy_session  # lazy: it needs this module's neighbours
+
+        last = messages[-1]["content"] if messages else ""
+        results = [b for b in last if b.get("type") == "tool_result"] if isinstance(last, list) else []
+        how = "Work by calling your tools. Text alone does nothing." if force else "Call your tools when you need them; otherwise answer in plain text."
+        return await agy_session.respond(f"{system}\n\n{how}\n\n---\n\n{transcript(messages)}", tools, results, body.get("talk"), timeout=timeout)
     data = await _run(transcript(messages), system=system + _tools_prompt(tools, force, model if model in ai_program.OTHERS else ai_program.chosen()), schema=_tool_schema(names, force), model=model, timeout=timeout)
     out = data.get("structured_output")
     if not isinstance(out, dict):

@@ -31,7 +31,7 @@ CODEX_SAYS = "say({'type': 'item.completed', 'item': {'type': 'agent_message', '
 
 def test_only_one_is_chosen(monkeypatch):
     assert ai_program.chosen() is None
-    for program in ("claude", "codex", "vibe", "opencode", None):
+    for program in ("claude", "codex", "vibe", "opencode", "agy", None):
         for key, value in ai_program.settings_for(program).items():
             monkeypatch.setenv(key, value)
         assert ai_program.chosen() == program
@@ -198,7 +198,7 @@ def test_choosing_is_saved_and_shown(monkeypatch, tmp_path):
         monkeypatch.setenv(key, "")  # put back after the test
     client = TestClient(app)
     on = client.post("/api/v1/ai/program", json={"program": "codex"}).json()
-    assert [(p["id"], p["on"]) for p in on["other_programs"]] == [("codex", True), ("vibe", False), ("opencode", False)] and on["claude_code_enabled"] is False
+    assert [(p["id"], p["on"]) for p in on["other_programs"]] == [("codex", True), ("vibe", False), ("opencode", False), ("agy", False)] and on["claude_code_enabled"] is False
     assert "DESIGNER_AI_PROGRAM='codex'" in (tmp_path / ".env").read_text(encoding="utf-8")
     monkeypatch.setattr(ai_apps, "find", lambda app: "/bin/codex")
     monkeypatch.setattr(ai_program, "signed_in", lambda program, refresh=False: True)

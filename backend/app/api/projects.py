@@ -8762,7 +8762,7 @@ async def _call_llm_with_mcp(
 
 async def _cc_mcp_tool_loop(system_prompt, user_prompt, prior_turns, mcp, tools, max_iterations) -> tuple[str, list[str]]:
     """The same loop as _run_mcp_tool_loop, answered by the chosen AI program (no API key): each turn it either calls Dagster+ tools or replies."""
-    from ..services import claude_code_llm
+    from ..services import ai_program, claude_code_llm
     from ..services.dagster_plus_mcp import DagsterPlusMcpError
     from ..services.genie_service import GenieError
 
@@ -8773,25 +8773,31 @@ async def _cc_mcp_tool_loop(system_prompt, user_prompt, prior_turns, mcp, tools,
     messages: list[dict] = [t for t in (prior_turns or []) if t.get("role") in ("user", "assistant") and t.get("content")]
     messages.append({"role": "user", "content": user_prompt})
     used: list[str] = []
-    for _ in range(max_iterations):
-        try:
-            resp = await claude_code_llm.messages_response({"system": system_prompt, "messages": messages, "tools": anth_tools})
-        except GenieError as e:
-            raise HTTPException(status_code=502, detail=str(e))
-        calls = [b for b in resp["content"] if b["type"] == "tool_use"]
-        text = "\n".join(b["text"] for b in resp["content"] if b["type"] == "text").strip()
-        if not calls:
-            return text, used
-        results = []
-        for c in calls:
-            used.append(c["name"])
+    talk: dict = {}
+    if ai_program.chosen() == "agy":  # it looks things up one at a time, in one conversation
+        max_iterations *= 4
+    try:
+        for _ in range(max_iterations):
             try:
-                out = await mcp.call_tool(c["name"], c["input"])
-            except DagsterPlusMcpError as e:
-                out = f"Error calling {c['name']}: {e}"
-            results.append({"type": "tool_result", "tool_use_id": c["id"], "content": str(out)})
-        messages.append({"role": "assistant", "content": resp["content"]})
-        messages.append({"role": "user", "content": results})
+                resp = await claude_code_llm.messages_response({"system": system_prompt, "messages": messages, "tools": anth_tools, "talk": talk})
+            except GenieError as e:
+                raise HTTPException(status_code=502, detail=str(e))
+            calls = [b for b in resp["content"] if b["type"] == "tool_use"]
+            text = "\n".join(b["text"] for b in resp["content"] if b["type"] == "text").strip()
+            if not calls:
+                return text, used
+            results = []
+            for c in calls:
+                used.append(c["name"])
+                try:
+                    out = await mcp.call_tool(c["name"], c["input"])
+                except DagsterPlusMcpError as e:
+                    out = f"Error calling {c['name']}: {e}"
+                results.append({"type": "tool_result", "tool_use_id": c["id"], "content": str(out)})
+            messages.append({"role": "assistant", "content": resp["content"]})
+            messages.append({"role": "user", "content": results})
+    finally:
+        await claude_code_llm.done(talk)
     return text or "I looked things up but ran out of steps before finishing. Ask again, a bit narrower.", used
 
 

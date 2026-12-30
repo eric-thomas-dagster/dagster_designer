@@ -1,4 +1,4 @@
-"""The AI program Designer's own AI uses instead of an API key: Claude Code, Codex, Mistral Vibe or OpenCode. One saved choice.
+"""The AI program Designer's own AI uses instead of an API key: Claude Code, Codex, Mistral Vibe, OpenCode or Google's Antigravity. One saved choice.
 
 Claude Code keeps its own modules (claude_code_planner, claude_code_llm). This starts the others and returns what they say in the
 shape `claude -p --output-format json` has ({"result", "structured_output", "usage"}), so the code that reads it stays as it is."""
@@ -17,7 +17,7 @@ from . import ai_apps, claude_code_planner
 from .genie_service import GenieError
 
 CHOICE = "DESIGNER_AI_PROGRAM"
-OTHERS = ("codex", "vibe", "opencode")
+OTHERS = ("codex", "vibe", "opencode", "agy")
 # These would change what Vibe may do in a run of ours.
 _VIBE_ENV = ("VIBE_ENABLED_TOOLS", "VIBE_DISABLED_TOOLS", "VIBE_DEFAULT_AGENT", "VIBE_DEFAULT_APPROVAL_POLICY", "VIBE_CWD", "VIBE_SESSION")
 # And these what OpenCode may do.
@@ -92,7 +92,7 @@ def signed_in(program: str, refresh: bool = False) -> bool | None:
     known = _SIGNED_IN.get(program)
     if known and not refresh and time.monotonic() - known[0] < _SIGNED_IN_TTL:
         return known[1]
-    answer = {"codex": _codex_signed_in, "vibe": _vibe_signed_in, "opencode": _opencode_signed_in}[program]()
+    answer = {"codex": _codex_signed_in, "vibe": _vibe_signed_in, "opencode": _opencode_signed_in, "agy": _agy_signed_in}[program]()
     _SIGNED_IN[program] = (time.monotonic(), answer)
     return answer
 
@@ -117,6 +117,15 @@ def _vibe_signed_in() -> bool | None:
     except (OSError, ValueError):
         return None
     return True if any(line.strip().startswith("MISTRAL_API_KEY=") for line in kept.splitlines()) else None
+
+
+def _agy_signed_in() -> bool | None:
+    try:
+        out = subprocess.run([*command("agy"), "login", "--status"], capture_output=True, timeout=15, stdin=subprocess.DEVNULL, cwd=tempfile.gettempdir(),
+                             creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
+    except (GenieError, OSError, subprocess.SubprocessError):
+        return None
+    return {0: True, 1: False}.get(out.returncode)
 
 
 def _opencode_signed_in() -> bool | None:
@@ -148,7 +157,7 @@ def only_free(program: str) -> bool:
     return program in _ONLY_FREE
 
 
-_SIGN_IN = {"vibe": "vibe --setup", "opencode": "opencode auth login"}  # in a terminal; Codex opens a page itself
+_SIGN_IN = {"vibe": "vibe --setup", "opencode": "opencode auth login"}  # in a terminal; Codex and Antigravity open a page themselves
 _signing_in: Any = None
 
 
@@ -192,6 +201,8 @@ def _environment(program: str) -> dict[str, str]:
     env = dict(os.environ)
     if program == "vibe":
         return {**{k: v for k, v in env.items() if k.upper() not in _VIBE_ENV}, "VIBE_MCP_SERVERS": "[]"}
+    if program == "agy":  # it takes a Gemini key only when the person told it to
+        return env
     if program == "opencode":
         # Signed out it would answer with free models of its own, which the person never chose to send their project to.
         kept = {k: v for k, v in env.items() if k.upper() not in ("OPENAI_API_KEY", "ANTHROPIC_API_KEY", *_OPENCODE_ENV)}
@@ -315,6 +326,17 @@ def _plain(problem: str) -> str:
         return problem
 
 
+_SIGNED_OUT = ("mistral_api_key", "401", "not logged in", "not signed in", "authentication required", "no model is available", "api key not valid")
+
+
+def trouble(program: str, problem: str, signed_out: bool = False) -> GenieError:
+    """What went wrong, in words for the person. Remembers it when only the sign-in is missing."""
+    if signed_out or any(s in problem.lower() for s in _SIGNED_OUT):
+        _SIGNED_IN[program] = (time.monotonic(), False)
+        return GenieError(_not_ready(program))
+    return GenieError(f"{name(program)} couldn't answer: {problem[:300]}")
+
+
 class TooSlow(GenieError):
     """No answer in time. Asked again, it often comes."""
 
@@ -322,6 +344,11 @@ class TooSlow(GenieError):
 async def _ask(program: str, prompt: str, *, system: str, model: str | None, timeout: float, thinking: str | None = "low",
                turns: int = 6) -> dict[str, Any]:
     """One question, answered without tools in an empty folder. `thinking` is Vibe's: its small model thinks for minutes on "high", its default."""
+    if program == "agy":
+        from . import agy_session  # lazy: it imports this module
+
+        said = await agy_session.respond(f"{system}\n\n---\n\n{prompt}" if system else prompt, [], [], None, timeout=timeout)
+        return {"result": "\n".join(b["text"] for b in said["content"]), "usage": said["usage"]}
     seen: dict[str, Any] = {}
     ends = time.monotonic() + timeout
     with tempfile.TemporaryDirectory(prefix="designer_ai_", ignore_cleanup_errors=True) as folder:
@@ -359,18 +386,15 @@ async def _ask(program: str, prompt: str, *, system: str, model: str | None, tim
                 read_event(program, event, seen)
         if program == "vibe":
             _read_vibe_report(str(report), seen, turns == 1)
-    trouble = stderr.decode("utf-8", "replace").strip()
+    complaint = stderr.decode("utf-8", "replace").strip()
     if (seen.get("result") or (turns == 1 and seen.get("ended"))) and not seen.get("problem") and (seen.get("ended") or proc.returncode == 0):
         _SIGNED_IN[program] = (time.monotonic(), True)
         return seen
-    problem = _plain(str(seen.get("problem") or seen.get("last_error") or trouble[-300:] or "it didn't say why"))
+    problem = _plain(str(seen.get("problem") or seen.get("last_error") or complaint[-300:] or "it didn't say why"))
     if program == "vibe" and thinking and ("reasoning_effort" in problem or "thinking" in problem.lower()):
         # Not every model knows the level: then as the person has it set up.
         return await _ask(program, prompt, system=system, model=model, timeout=max(ends - time.monotonic(), 1.0), thinking=None, turns=turns)
-    if "MISTRAL_API_KEY" in problem or "MISTRAL_API_KEY" in trouble or "401" in problem or any(s in problem.lower() for s in ("not logged in", "no model is available", "api key not valid")):
-        _SIGNED_IN[program] = (time.monotonic(), False)
-        raise GenieError(_not_ready(program))
-    raise GenieError(f"{name(program)} couldn't answer: {problem[:300]}")
+    raise trouble(program, problem, "MISTRAL_API_KEY" in complaint)
 
 
 def _first_object(text: str) -> dict[str, Any] | None:
