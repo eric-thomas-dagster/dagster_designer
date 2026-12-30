@@ -1,5 +1,5 @@
 """Import from another orchestration or ETL tool (File > Import from...), by running the matching migration skill in the person's
-own Claude Code, or with Codex or Vibe when that is their choice (stream_with_tools).
+own Claude Code, or with Codex, Vibe or OpenCode when that is their choice (stream_with_tools).
 
 The migrating-*-to-dagster-slim skills are instructions only: Claude Code reads the export, writes down what each job does, rewrites
 it as Dagster code and checks that. They live in the CLI repo (github.com/eric-thomas-dagster/dagster-community-components-cli,
@@ -243,7 +243,7 @@ def build_prompt(
     source: Source, *, target: Target, input_path: Path, out: Path, pkg: str,
     project_dir: Path | None = None, extra: str = "", prepared: bool = False, with_tools: bool = False,
 ) -> str:
-    """The message for `claude -p`. Starts with the skill's slash command so Claude Code loads it. `with_tools`: for Codex or Vibe, which
+    """The message for `claude -p`. Starts with the skill's slash command so Claude Code loads it. `with_tools`: for Codex, Vibe or OpenCode, which
     get the skill in their instructions and work through Designer's tools (program_worker)."""
     make = (
         "The project is already there, empty, with its environment, pytest and pytest-timeout installed: don't create it again or look through it. It holds pyproject.toml, README.md, "
@@ -359,7 +359,7 @@ async def _run(out: Path, *command: str) -> tuple[bool, str]:
 
 
 async def stream_with_tools(program: str, source: Source, prompt: str, *, work: Path, out: Path, project_dir: Path | None, check_existing) -> AsyncIterator[str]:
-    """The same work done by Codex or Vibe. The skill's own text is part of what they are told; its other files they can read."""
+    """The same work done by Codex, Vibe or OpenCode. The skill's own text is part of what they are told; its other files they can read."""
     from . import ai_fix_service, genie_service, program_worker
 
     skill = work / ".claude" / "skills" / source.skill

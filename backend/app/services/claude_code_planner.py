@@ -227,14 +227,14 @@ def is_claude_code_model(model: str | None) -> bool:
 
 
 def _other_program(model: str | None) -> str | None:
-    """Codex or Vibe, when that is the model to plan with."""
+    """Codex, Vibe or OpenCode, when that is the model to plan with."""
     from . import ai_program  # lazy: it imports this module
 
     return model if model in ai_program.OTHERS else None
 
 
 def is_program_model(model: str | None) -> bool:
-    """Claude Code, Codex or Vibe: planned here, with progress as it goes."""
+    """Claude Code, Codex, Vibe or OpenCode: planned here, with progress as it goes."""
     return is_claude_code_model(model) or bool(_other_program(model))
 
 

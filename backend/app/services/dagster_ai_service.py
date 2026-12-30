@@ -334,7 +334,7 @@ async def dagster_expert_installed(claude_bin: str) -> bool:
 
 
 def _other_program() -> str | None:
-    """Codex or Vibe, when that is what the person chose and it can answer."""
+    """Codex, Vibe or OpenCode, when that is what the person chose and it can answer."""
     from . import ai_program  # lazy: it imports this module
 
     program = ai_program.chosen()
@@ -347,7 +347,7 @@ async def status() -> dict:
     installed = await dagster_expert_installed(claude_bin) if claude_bin else False
     return {
         "cli_available": bool(claude_bin),
-        # Codex or Vibe answers instead of Claude Code, with the reference docs in its question and no skill to install.
+        # Codex, Vibe or OpenCode answers instead of Claude Code, with the reference docs in its question and no skill to install.
         "other_program": ai_apps.APPS[other]["name"] if other else None,
         "dagster_expert_installed": installed,
         "community_skill_installed": community_skill_service.installed(),

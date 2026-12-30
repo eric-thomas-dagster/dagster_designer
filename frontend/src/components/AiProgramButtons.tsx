@@ -28,7 +28,7 @@ function useTurnOn(onChange: Props['onChange']) {
     try {
       const next = await turnOnProgram(p);
       onChange(next);
-      if (signedOutProgram(next)) notify.warning(`${p.name} is on. Sign in to it to start planning.`);
+      if (signedOutProgram(next)) notify.warning(`${p.name} is on. ${signedOutProgram(next)?.onlyFree ? 'Connect a provider' : 'Sign in'} to it to start planning.`);
       else notify.success(`${p.name} is on. Describe what you want to build.`);
     } catch (e) {
       notify.problem(e, { title: `${p.name} couldn’t be turned on` });

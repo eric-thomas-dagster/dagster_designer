@@ -8649,7 +8649,7 @@ async def _call_llm(system_prompt: str, user_prompt: str, prior_turns: list[dict
         raise HTTPException(
             status_code=400,
             detail=(
-                "No LLM API key configured. Add one in Settings (or turn on Claude Code, Codex or Mistral Vibe there, which need no key), "
+                "No LLM API key configured. Add one in Settings (or turn on Claude Code or another AI program there, which needs no key), "
                 "or set ANTHROPIC_API_KEY / OPENAI_API_KEY in your .env and restart the backend."
             ),
         )
@@ -8826,7 +8826,7 @@ async def _run_mcp_tool_loop(
                 raise
             print(f"[ai] {ai_program.name()} could not answer, using the API key: {e.detail}", flush=True)
     if not has_key:
-        raise HTTPException(status_code=400, detail="No LLM API key configured. Add one in Settings, or turn on Claude Code, Codex or Mistral Vibe there.")
+        raise HTTPException(status_code=400, detail="No LLM API key configured. Add one in Settings, or turn on Claude Code or another AI program there.")
 
     normalized: list[dict] = []
     for turn in (prior_turns or []):

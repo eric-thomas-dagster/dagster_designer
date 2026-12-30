@@ -15,7 +15,7 @@ Safety model -- verified against the real CLI, not assumed:
     can be reviewed as a diff and undone in one click.
   * "build" (implement a task the catalog-based planner couldn't) has exactly the same permissions and snapshot as
     "fix"; only the prompt differs.
-  * Codex and Mistral Vibe, when chosen instead, get no shell and no file access of their own: see program_worker.py.
+  * Codex, Mistral Vibe and OpenCode, when chosen instead, get no shell and no file access of their own: see program_worker.py.
 """
 from __future__ import annotations
 
@@ -84,7 +84,7 @@ SHELL_RULE = (
     "no pipes or `&&`). Everything else is blocked and nobody is available to approve it, so use the Read/Glob/Grep "
     "tools to look at files. Never ask for approval; if something is blocked, work around it or say so.\n\n"
 )
-# For Codex and Vibe, which work through Designer's tools (program_worker) and have no skill.
+# For Codex, Vibe and OpenCode, which work through Designer's tools (program_worker) and have no skill.
 _FOR_TOOLS = (
     ("/dagster-expert ", ""),
     (SHELL_RULE, "Look at files with the tools you have, and check the project with check_project.\n\n"),

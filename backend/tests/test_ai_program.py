@@ -1,4 +1,4 @@
-"""Codex and Mistral Vibe in Claude Code's place: one saved choice, and answers in the shape Claude Code gives."""
+"""Codex, Mistral Vibe and OpenCode in Claude Code's place: one saved choice, and answers in the shape Claude Code gives."""
 
 import asyncio
 import json
@@ -16,6 +16,7 @@ def nothing_chosen(monkeypatch):
     for key in (ai_program.CHOICE, claude_code_planner.ENV_FLAG, "OPENAI_API_KEY", "CODEX_API_KEY", "MISTRAL_API_KEY"):
         monkeypatch.delenv(key, raising=False)
     monkeypatch.setattr(ai_program, "_SIGNED_IN", {})
+    monkeypatch.setattr(ai_program, "_ONLY_FREE", set())
 
 
 def _program(monkeypatch, tmp_path, body: str):
@@ -30,7 +31,7 @@ CODEX_SAYS = "say({'type': 'item.completed', 'item': {'type': 'agent_message', '
 
 def test_only_one_is_chosen(monkeypatch):
     assert ai_program.chosen() is None
-    for program in ("claude", "codex", "vibe", None):
+    for program in ("claude", "codex", "vibe", "opencode", None):
         for key, value in ai_program.settings_for(program).items():
             monkeypatch.setenv(key, value)
         assert ai_program.chosen() == program
@@ -96,6 +97,45 @@ open(os.path.join(folder, 'export.json'), 'w').write(json.dumps({'outcome': 'tur
     assert [(b["name"], b["input"]) for b in out["content"]] == [("write_file", {"path": "a.txt", "content": "hi"}), ("edit_file", {"path": "b", "old": "x", "new": "y"})]
 
 
+def test_opencode_gets_an_agent_without_tools_and_no_free_models(monkeypatch, tmp_path):
+    monkeypatch.setenv("OPENAI_API_KEY", "made-up")
+    monkeypatch.setenv("OPENCODE_CONFIG_CONTENT", '{"permissions": []}')
+    _program(monkeypatch, tmp_path, """
+assert '--standalone' in sys.argv and '--auto' not in sys.argv
+agent = json.loads(os.environ['OPENCODE_CONFIG_CONTENT'])['agents'][sys.argv[sys.argv.index('--agent') + 1]]
+part = lambda kind, **more: say({'type': kind, 'part': more})
+used = {'input': 5, 'output': 1, 'reasoning': 2, 'cache': {'read': 3}}
+part('step_start'); part('text', text='Let me look.'); part('step_finish', tokens=used); part('step_start')
+part('text', text=json.dumps([asked, agent['system'], agent['permissions'], os.environ['OPENCODE_DISABLE_FREE_MODELS'], 'OPENAI_API_KEY' in os.environ])); part('step_finish', tokens=used)""")
+    data = asyncio.run(ai_program.answer("opencode", "Why?", system="Be brief ✓"))
+    assert json.loads(data["result"]) == ["Why?", "Be brief ✓", [{"action": "*", "resource": "*", "effect": "deny"}], "1", False]
+    assert data["usage"] == {"input_tokens": 10, "cache_read_input_tokens": 6, "output_tokens": 6}
+
+
+@pytest.mark.parametrize("lists, expected", [("google/gemini-4", True), ("", False)])
+def test_opencode_is_ready_when_it_has_a_model(monkeypatch, tmp_path, lists, expected):
+    _program(monkeypatch, tmp_path, f"assert '--standalone' in sys.argv; print({lists!r})")
+    assert ai_program.signed_in("opencode") is expected
+
+
+@pytest.mark.parametrize("accounts, only_free", [([{"id": "opencode"}], True), ([], False)])
+def test_opencode_with_only_free_models_says_so(monkeypatch, tmp_path, accounts, only_free):
+    _program(monkeypatch, tmp_path, f"print({json.dumps(accounts)!r} if 'auth' in sys.argv else '')")
+    monkeypatch.setattr(ai_apps, "find", lambda app: "/bin/x" if app == "opencode" else None)
+    state = next(p for p in ai_program.status() if p["id"] == "opencode")
+    assert state["signed_in"] is False and state["only_free"] is only_free
+    assert ("only with its free models" in ai_program.cannot_work("opencode")) is only_free
+    _program(monkeypatch, tmp_path, "print('google/gemini-4')")  # a provider was connected
+    assert ai_program.signed_in("opencode", refresh=True) is True and not ai_program.only_free("opencode") and ai_program.cannot_work("opencode") is None
+
+
+@pytest.mark.parametrize("problem", ["No model is available for session x", '{"error": {"code": 400, "message": "API key not valid. Please pass a valid API key."}}'])
+def test_opencode_without_a_working_sign_in_says_so(monkeypatch, tmp_path, problem):
+    _program(monkeypatch, tmp_path, f"say({{'type': 'error', 'error': {{'message': {problem!r}}}}}); sys.exit(1)")
+    with pytest.raises(GenieError, match="OpenCode isn't signed in"):
+        asyncio.run(ai_program.answer("opencode", "Why?"))
+
+
 def test_a_tool_call_is_read_from_the_reply_and_asked_for_again(monkeypatch, tmp_path):
     monkeypatch.setenv(ai_program.CHOICE, "codex")
     right = {"calls": [{"tool": "look", "input": {"x": 1}}], "reply": ""}
@@ -158,7 +198,7 @@ def test_choosing_is_saved_and_shown(monkeypatch, tmp_path):
         monkeypatch.setenv(key, "")  # put back after the test
     client = TestClient(app)
     on = client.post("/api/v1/ai/program", json={"program": "codex"}).json()
-    assert [(p["id"], p["on"]) for p in on["other_programs"]] == [("codex", True), ("vibe", False)] and on["claude_code_enabled"] is False
+    assert [(p["id"], p["on"]) for p in on["other_programs"]] == [("codex", True), ("vibe", False), ("opencode", False)] and on["claude_code_enabled"] is False
     assert "DESIGNER_AI_PROGRAM='codex'" in (tmp_path / ".env").read_text(encoding="utf-8")
     monkeypatch.setattr(ai_apps, "find", lambda app: "/bin/codex")
     monkeypatch.setattr(ai_program, "signed_in", lambda program, refresh=False: True)

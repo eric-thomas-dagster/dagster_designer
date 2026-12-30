@@ -124,7 +124,7 @@ class AppChange(BaseModel):
 @router.put("/apps/{app}")
 async def change_app(app: str, body: AppChange, request: Request):
     require_local(request)
-    if app not in ai_apps.APPS:
+    if "add" not in ai_apps.APPS.get(app, {}):
         raise HTTPException(status_code=404, detail="Designer doesn't know that app.")
     try:
         await asyncio.to_thread(ai_apps.change, app, _address(request), body.connect)

@@ -5,7 +5,7 @@ import { notify } from './Notifications';
 import { ProgramSignInButton } from './ProgramSignInButton';
 import { programState, PLAN_OF } from '@/lib/aiPrograms';
 
-/** Codex or Mistral Vibe in Claude Code's place. Turning one on turns the others off: Designer uses one at a time. */
+/** Another AI program in Claude Code's place. Turning one on turns the others off: Designer uses one at a time. */
 export function OtherProgramsSettings({ status, onChange }: { status: AiProvidersStatus | null; onChange: (next: AiProvidersStatus) => void }) {
   const [busy, setBusy] = useState<string | null>(null);
   const programs = status?.other_programs ?? [];
@@ -25,9 +25,9 @@ export function OtherProgramsSettings({ status, onChange }: { status: AiProvider
 
   return (
     <div className="mb-5 rounded-lg border border-gray-200 p-4">
-      <h3 className="text-sm font-semibold text-gray-900">Or use Codex or Mistral Vibe, with no API key either</h3>
+      <h3 className="text-sm font-semibold text-gray-900">Or use another AI program on this computer</h3>
       <p className="mt-1 text-xs text-gray-500">
-        Designer uses one of the three at a time. These two do what Claude Code does here: plan pipelines, answer questions, explain and fix problems, and import from other tools.
+        Designer uses one at a time. They do what Claude Code does here: plan pipelines, answer questions, explain and fix problems, and import from other tools.
       </p>
       <ul className="mt-3 divide-y divide-gray-100">
         {programs.map((p) => {

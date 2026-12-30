@@ -1,6 +1,6 @@
-"""The AI program Designer's own AI uses instead of an API key: Claude Code, Codex or Mistral Vibe. One saved choice.
+"""The AI program Designer's own AI uses instead of an API key: Claude Code, Codex, Mistral Vibe or OpenCode. One saved choice.
 
-Claude Code keeps its own modules (claude_code_planner, claude_code_llm). This starts the other two and returns what they say in the
+Claude Code keeps its own modules (claude_code_planner, claude_code_llm). This starts the others and returns what they say in the
 shape `claude -p --output-format json` has ({"result", "structured_output", "usage"}), so the code that reads it stays as it is."""
 
 import asyncio
@@ -17,14 +17,16 @@ from . import ai_apps, claude_code_planner
 from .genie_service import GenieError
 
 CHOICE = "DESIGNER_AI_PROGRAM"
-OTHERS = ("codex", "vibe")
+OTHERS = ("codex", "vibe", "opencode")
 # These would change what Vibe may do in a run of ours.
 _VIBE_ENV = ("VIBE_ENABLED_TOOLS", "VIBE_DISABLED_TOOLS", "VIBE_DEFAULT_AGENT", "VIBE_DEFAULT_APPROVAL_POLICY", "VIBE_CWD", "VIBE_SESSION")
+# And these what OpenCode may do.
+_OPENCODE_ENV = ("OPENCODE_CONFIG_CONTENT", "OPENCODE_PERMISSION")
 _LINE_LIMIT = 16 * 1024 * 1024  # one line can hold a whole answer
 
 
 def chosen() -> str | None:
-    """"claude", "codex", "vibe", or None when the person chose none. Claude Code's older switch still counts."""
+    """The program's id, or None when the person chose none. Claude Code's older switch still counts."""
     if claude_code_planner.enabled():
         return "claude"
     program = os.getenv(CHOICE, "").strip().lower()
@@ -49,7 +51,7 @@ def available() -> bool:
 
 
 def worker() -> str | None:
-    """Codex or Vibe, when that is what the person chose to work on files with. Otherwise Claude Code does, as it always did."""
+    """The program the person chose to work on files with, when it isn't Claude Code. Otherwise Claude Code does, as it always did."""
     program = chosen()
     return program if program in OTHERS else None
 
@@ -59,8 +61,15 @@ def cannot_work(program: str) -> str | None:
     if not ai_apps.find(program):
         return f"{name(program)} isn't on this computer. Get it from {ai_apps.APPS[program]['get']}, or choose another AI in Settings."
     if signed_in(program) is False:
-        return f"{name(program)} isn't signed in on this computer. Sign in under Settings, or choose another AI there."
+        return _not_ready(program)
     return None
+
+
+def _not_ready(program: str) -> str:
+    if only_free(program):
+        return (f"You're signed in to {name(program)}, but only with its free models. Designer doesn't use those, because some train on what they are sent. "
+                "Connect a provider to it under Settings, or choose another AI there.")
+    return f"{name(program)} isn't signed in on this computer. Sign in under Settings, or choose another AI there."
 
 
 def preferred() -> bool:
@@ -75,6 +84,7 @@ def preferred() -> bool:
 
 _SIGNED_IN: dict[str, tuple[float, bool | None]] = {}
 _SIGNED_IN_TTL = 60.0
+_ONLY_FREE: set[str] = set()  # signed in, but without a model Designer may use
 
 
 def signed_in(program: str, refresh: bool = False) -> bool | None:
@@ -82,7 +92,7 @@ def signed_in(program: str, refresh: bool = False) -> bool | None:
     known = _SIGNED_IN.get(program)
     if known and not refresh and time.monotonic() - known[0] < _SIGNED_IN_TTL:
         return known[1]
-    answer = _codex_signed_in() if program == "codex" else _vibe_signed_in()
+    answer = {"codex": _codex_signed_in, "vibe": _vibe_signed_in, "opencode": _opencode_signed_in}[program]()
     _SIGNED_IN[program] = (time.monotonic(), answer)
     return answer
 
@@ -109,14 +119,44 @@ def _vibe_signed_in() -> bool | None:
     return True if any(line.strip().startswith("MISTRAL_API_KEY=") for line in kept.splitlines()) else None
 
 
+def _opencode_signed_in() -> bool | None:
+    """It has a model to use: from a sign-in, a key, or a model server the person set up in it. `auth list` leaves out the last."""
+    try:
+        # Without --standalone it would leave a server of its own running.
+        out = subprocess.run([*command("opencode"), "models", "--standalone"], capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=20,
+                             stdin=subprocess.DEVNULL, env=_environment("opencode"), cwd=tempfile.gettempdir(), creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
+    except (GenieError, OSError, subprocess.SubprocessError):
+        return None
+    if out.returncode != 0:
+        return None
+    ready = bool(out.stdout.strip())
+    (_ONLY_FREE.discard if ready or not _opencode_has_account() else _ONLY_FREE.add)("opencode")
+    return ready
+
+
+def _opencode_has_account() -> bool:
+    try:
+        out = subprocess.run([*command("opencode"), "auth", "list", "--standalone", "--format", "json"], capture_output=True, text=True, encoding="utf-8", errors="replace",
+                             timeout=20, stdin=subprocess.DEVNULL, env=_environment("opencode"), cwd=tempfile.gettempdir(), creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
+        return bool(json.loads(out.stdout))
+    except (GenieError, OSError, ValueError, subprocess.SubprocessError):
+        return False
+
+
+def only_free(program: str) -> bool:
+    """Signed in, but its account has only the free models, which Designer leaves off: some train on what they are sent."""
+    return program in _ONLY_FREE
+
+
+_SIGN_IN = {"vibe": "vibe --setup", "opencode": "opencode auth login"}  # in a terminal; Codex opens a page itself
 _signing_in: Any = None
 
 
 def start_sign_in(program: str) -> None:
     """Open the program's own sign-in page in the browser. It keeps the sign-in itself: Designer never sees it."""
     global _signing_in
-    if program != "codex":
-        raise GenieError(f"{name(program)} signs in from a terminal. Run `vibe --setup` there.")
+    if program in _SIGN_IN:
+        raise GenieError(f"{name(program)} signs in from a terminal. Run `{_SIGN_IN[program]}` there.")
     argv = command(program)
     if _signing_in and _signing_in.poll() is None:  # a page still waiting from an earlier click
         _signing_in.kill()
@@ -125,12 +165,12 @@ def start_sign_in(program: str) -> None:
 
 
 def status(refresh: bool = False) -> list[dict[str, Any]]:
-    """Codex and Vibe for Settings. Claude Code has its own fields there."""
+    """The programs other than Claude Code, for Settings. Claude Code has its own fields there."""
     out = []
     for program in OTHERS:
         found = bool(ai_apps.find(program))
         out.append({"id": program, "name": name(program), "found": found, "get": ai_apps.APPS[program]["get"], "on": chosen() == program,
-                    "signed_in": signed_in(program, refresh) if found else None})
+                    "signed_in": signed_in(program, refresh) if found else None, "only_free": found and only_free(program)})
     return out
 
 
@@ -152,6 +192,10 @@ def _environment(program: str) -> dict[str, str]:
     env = dict(os.environ)
     if program == "vibe":
         return {**{k: v for k, v in env.items() if k.upper() not in _VIBE_ENV}, "VIBE_MCP_SERVERS": "[]"}
+    if program == "opencode":
+        # Signed out it would answer with free models of its own, which the person never chose to send their project to.
+        kept = {k: v for k, v in env.items() if k.upper() not in ("OPENAI_API_KEY", "ANTHROPIC_API_KEY", *_OPENCODE_ENV)}
+        return {"OPENCODE_DISABLE_FREE_MODELS": "1", **kept, "OPENCODE_DISABLE_PROJECT_CONFIG": "1", "OPENCODE_DISABLE_CLAUDE_CODE": "1"}
     # A key saved in Designer is for Designer's own calls. Signed in to Codex means the person's ChatGPT plan.
     return {k: v for k, v in env.items() if k.upper() != "OPENAI_API_KEY"}
 
@@ -162,6 +206,19 @@ def _codex_answer(model: str | None) -> list[str]:
     if os.name == "nt":
         argv += ["-c", 'windows.sandbox="unelevated"']  # the other kind waits for an administrator
     return [*argv, *(["--model", model] if model else []), "-"]
+
+
+def _opencode_answer() -> list[str]:
+    return [*command("opencode"), "run", "--standalone", "--format", "json", "--title", "Dagster Designer", "--archived", "--agent", _OPENCODE_AGENT]
+
+
+_OPENCODE_AGENT = "dagster-designer-answers"
+
+
+def _opencode_settings(instructions: str) -> str:
+    """An agent without tools: they are refused, and its model isn't shown them. An agent's rules go after the person's own, so these win."""
+    return json.dumps({"agents": {_OPENCODE_AGENT: {"mode": "primary", "system": instructions or "Answer the question.",
+                                                    "permissions": [{"action": "*", "resource": "*", "effect": "deny"}]}}})
 
 
 # Vibe always shows its model its own tools, also those that may not run, and some have the names of Designer's. Told nothing, the model calls
@@ -205,6 +262,20 @@ def read_event(program: str, event: dict[str, Any], seen: dict[str, Any]) -> Non
             text = "\n\n".join(str(c.get("text") or "") for c in event.get("content") or [] if isinstance(c, dict) and c.get("type") == "text")
             if text.strip():
                 seen["result"] = text
+        return
+    if program == "opencode":
+        part = event.get("part") or {}
+        if kind == "step_start":  # what it said before trying a tool isn't the answer
+            seen["result"] = ""
+        elif kind == "text":
+            seen["result"] = "\n\n".join(t for t in (seen.get("result"), str(part.get("text") or "")) if t)
+        elif kind == "step_finish":
+            used, before = part.get("tokens") or {}, seen.get("usage") or {}
+            now = {"input_tokens": used.get("input"), "cache_read_input_tokens": (used.get("cache") or {}).get("read"),
+                   "output_tokens": int(used.get("output") or 0) + int(used.get("reasoning") or 0)}
+            seen["usage"] = {k: before.get(k, 0) + int(v or 0) for k, v in now.items()}
+        elif kind == "error":
+            seen["problem"] = str((event.get("error") or {}).get("message") or event.get("error"))
         return
     item = event.get("item") or {}
     if kind == "turn.completed":
@@ -257,14 +328,18 @@ async def _ask(program: str, prompt: str, *, system: str, model: str | None, tim
         work, report = Path(folder) / "work", Path(folder) / "report"
         work.mkdir()
         report.mkdir()
+        env = _environment(program)
         if program == "vibe":
             instructions = Path(folder) / "instructions.md"
             instructions.write_text(f"{_VIBE_RULE}\n\n{system}".strip(), encoding="utf-8")
             argv, said = _vibe_answer(model, str(report), str(instructions), thinking, turns), prompt
+        elif program == "opencode":
+            argv, said = _opencode_answer(), prompt
+            env["OPENCODE_CONFIG_CONTENT"] = _opencode_settings(system)
         else:
             argv, said = _codex_answer(model), f"{system}\n\n---\n\n{prompt}" if system else prompt
         proc = await asyncio.create_subprocess_exec(
-            *argv, cwd=str(work), env=_environment(program), limit=_LINE_LIMIT, creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0),
+            *argv, cwd=str(work), env=env, limit=_LINE_LIMIT, creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0),
             stdin=asyncio.subprocess.PIPE, stdout=asyncio.subprocess.PIPE, stderr=asyncio.subprocess.PIPE,
         )
         try:
@@ -292,9 +367,9 @@ async def _ask(program: str, prompt: str, *, system: str, model: str | None, tim
     if program == "vibe" and thinking and ("reasoning_effort" in problem or "thinking" in problem.lower()):
         # Not every model knows the level: then as the person has it set up.
         return await _ask(program, prompt, system=system, model=model, timeout=max(ends - time.monotonic(), 1.0), thinking=None, turns=turns)
-    if "MISTRAL_API_KEY" in problem or "MISTRAL_API_KEY" in trouble or "401" in problem or "not logged in" in problem.lower():
+    if "MISTRAL_API_KEY" in problem or "MISTRAL_API_KEY" in trouble or "401" in problem or any(s in problem.lower() for s in ("not logged in", "no model is available", "api key not valid")):
         _SIGNED_IN[program] = (time.monotonic(), False)
-        raise GenieError(f"{name(program)} isn't signed in on this computer. Sign in under Settings, or choose another AI there.")
+        raise GenieError(_not_ready(program))
     raise GenieError(f"{name(program)} couldn't answer: {problem[:300]}")
 
 

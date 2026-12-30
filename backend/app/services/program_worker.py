@@ -1,4 +1,4 @@
-"""Fixing, building and importing with Codex or Mistral Vibe. Neither gets a shell or touches a file itself: they ask, and Designer reads,
+"""Fixing, building and importing with Codex, Mistral Vibe or OpenCode. None of them gets a shell or touches a file itself: they ask, and Designer reads,
 changes and checks for them, inside the folders of this run and never a hidden file such as .env. So the same limits hold for both, on
 every system. What happens is told in the lines Claude Code's stream-json has, so the pages that follow it stay as they are."""
 

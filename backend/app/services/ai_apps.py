@@ -43,6 +43,8 @@ APPS = {
     "vibe": {"name": "Mistral Vibe", "url": _vibe_url, "get": "https://docs.mistral.ai/vibe/code/cli",
              "add": lambda at: ["mcp", "add", NAME, "--url", at, "--no-login"],
              "remove": ["mcp", "remove", NAME]},
+    # Only for Designer's own AI so far (ai_program): it isn't offered under "Connect your AI", so it has no "add".
+    "opencode": {"name": "OpenCode", "get": "https://opencode.ai/docs"},
 }
 
 
@@ -54,6 +56,8 @@ def find(app: str) -> str | None:
     home = Path.home()
     places = [home / ".local/bin", home / ".cargo/bin", home / ".bun/bin", home / ".npm-global/bin",
               Path(os.environ.get("APPDATA") or home) / "npm", Path("/opt/homebrew/bin"), Path("/usr/local/bin")]
+    if app == "opencode":  # where its own installer puts it
+        places.append(home / ".opencode/bin")
     if app == "codex":  # the ChatGPT app for the Mac brings Codex along
         places += [at / "ChatGPT.app/Contents/Resources/codex-cli/bin" for at in (Path("/Applications"), home / "Applications")]
     return shutil.which(app) or shutil.which(app, path=os.pathsep.join(map(str, places)))
@@ -69,6 +73,8 @@ def _connected_to(app: str) -> str | None:
 def listed(address: str) -> list[dict]:
     out = []
     for app, about in APPS.items():
+        if "add" not in about:
+            continue
         at = _connected_to(app)
         out.append({"id": app, "name": about["name"], "found": bool(find(app)), "get": about["get"],
                     "connected": at == address, "elsewhere": bool(at) and at != address,

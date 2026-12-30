@@ -76,7 +76,7 @@ async def ai_fix_status() -> AiFixStatus:
 
 
 async def _with_tools(program: str, project, project_dir: Path, mode: svc.Mode, prompt: str):
-    """Codex or Vibe does it through Designer's own tools. They can change only what a snapshot covers, so Undo always undoes all of it."""
+    """Codex, Vibe or OpenCode does it through Designer's own tools. They can change only what a snapshot covers, so Undo always undoes all of it."""
     async def check(_args) -> str:
         invalidate_project_caches(project.id)
         ok, error = await asset_introspection_service.validate_project_defs_async(project)
