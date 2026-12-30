@@ -1,0 +1,144 @@
+"""Codex and Mistral Vibe in Claude Code's place: one saved choice, and answers in the shape Claude Code gives."""
+
+import asyncio
+import json
+import os
+import sys
+
+import pytest
+
+from app.services import ai_apps, ai_program, claude_code_llm, claude_code_planner, dagster_ai_service
+from app.services.genie_service import GenieError
+
+
+@pytest.fixture(autouse=True)
+def nothing_chosen(monkeypatch):
+    for key in (ai_program.CHOICE, claude_code_planner.ENV_FLAG, "OPENAI_API_KEY", "CODEX_API_KEY", "MISTRAL_API_KEY"):
+        monkeypatch.delenv(key, raising=False)
+    monkeypatch.setattr(ai_program, "_SIGNED_IN", {})
+
+
+def _program(monkeypatch, tmp_path, body: str):
+    """A stand-in for the program, run for real: `body` gets what it was asked as `asked`."""
+    file = tmp_path / "program.py"
+    file.write_text(f"import json, sys, os\nasked = sys.stdin.buffer.read().decode('utf-8')\nsay = lambda e: print(json.dumps(e))\n{body}\n", encoding="utf-8")
+    monkeypatch.setattr(ai_program, "command", lambda program: [sys.executable, str(file)])
+
+
+CODEX_SAYS = "say({'type': 'item.completed', 'item': {'type': 'agent_message', 'text': %s}}); say({'type': 'turn.completed', 'usage': {'input_tokens': 10, 'cached_input_tokens': 4, 'output_tokens': 2}})"
+
+
+def test_only_one_is_chosen(monkeypatch):
+    assert ai_program.chosen() is None
+    for program in ("claude", "codex", "vibe", None):
+        for key, value in ai_program.settings_for(program).items():
+            monkeypatch.setenv(key, value)
+        assert ai_program.chosen() == program
+        assert claude_code_planner.enabled() is (program == "claude")
+
+
+def test_whoever_turned_claude_code_on_before_keeps_it(monkeypatch):
+    monkeypatch.setenv(claude_code_planner.ENV_FLAG, "1")
+    assert ai_program.chosen() == "claude" and ai_program.name() == "Claude Code"
+
+
+@pytest.mark.parametrize("signed_in, expected", [(True, True), (None, True), (False, False)])
+def test_it_goes_before_a_key_unless_signed_out(monkeypatch, signed_in, expected):
+    monkeypatch.setenv(ai_program.CHOICE, "codex")
+    monkeypatch.setattr(ai_apps, "find", lambda app: "/bin/codex")
+    monkeypatch.setattr(ai_program, "signed_in", lambda program: signed_in)
+    assert ai_program.available() is True and ai_program.preferred() is expected
+
+
+def test_codex_answers_in_claude_codes_shape(monkeypatch, tmp_path):
+    monkeypatch.setenv(ai_program.CHOICE, "codex")
+    monkeypatch.setenv("OPENAI_API_KEY", "made-up")
+    _program(monkeypatch, tmp_path, CODEX_SAYS % "json.dumps([asked, 'OPENAI_API_KEY' in os.environ, os.listdir('.')])")
+    said = json.loads(asyncio.run(claude_code_llm.complete("Be brief ✓", [{"role": "user", "content": "Why?"}])))
+    assert said == ["Be brief ✓\n\n---\n\nWhy?", False, []]
+    data = asyncio.run(ai_program.answer("codex", "Why?"))
+    assert data["usage"] == {"input_tokens": 6, "cache_read_input_tokens": 4, "output_tokens": 2}
+
+
+def test_vibe_answers_and_a_discarded_message_is_left_out(monkeypatch, tmp_path):
+    _program(monkeypatch, tmp_path, """
+for text, outcome in (('Because.', None), ('Not this', {'type': 'discarded'})):
+    say({'type': 'message', 'role': 'assistant', 'content': [{'type': 'text', 'text': text}], 'outcome': outcome})
+folder = sys.argv[sys.argv.index('--output-dir') + 1]
+open(os.path.join(folder, 'export.json'), 'w').write(json.dumps({'outcome': 'finished', 'usage': {'input_tokens': 3, 'output_tokens': 1}}))
+assert sys.argv[sys.argv.index('--enabled-tools') + 1] == 'nothing_at_all' and os.environ['VIBE_MCP_SERVERS'] == '[]'""")
+    data = asyncio.run(ai_program.answer("vibe", "Why?"))
+    assert data["result"] == "Because." and data["usage"]["input_tokens"] == 3
+
+
+def test_a_tool_call_is_read_from_the_reply_and_asked_for_again(monkeypatch, tmp_path):
+    monkeypatch.setenv(ai_program.CHOICE, "codex")
+    right = {"calls": [{"tool": "look", "input": {"x": 1}}], "reply": ""}
+    _program(monkeypatch, tmp_path, CODEX_SAYS % f"'Here: ```json\\n' + json.dumps({right!r}) + '```' if 'lacks `reply`' in asked else json.dumps({{'calls': []}})")
+    out = asyncio.run(claude_code_llm.messages_response({"messages": [{"role": "user", "content": "go"}], "tools": [{"name": "look", "input_schema": {}}]}))
+    assert [(b["name"], b["input"]) for b in out["content"]] == [("look", {"x": 1})]
+
+
+def test_what_went_wrong_is_said_plainly(monkeypatch, tmp_path):
+    problem = json.dumps({"error": {"message": "You've hit your usage limit."}})
+    _program(monkeypatch, tmp_path, f"say({{'type': 'turn.failed', 'error': {{'message': {problem!r}}}}}); sys.exit(1)")
+    with pytest.raises(GenieError, match="Codex couldn't answer: You've hit your usage limit."):
+        asyncio.run(ai_program.answer("codex", "Why?"))
+    _program(monkeypatch, tmp_path, "sys.stderr.write('Error: Missing MISTRAL_API_KEY environment variable'); sys.exit(1)")
+    with pytest.raises(GenieError, match="Mistral Vibe isn't signed in"):
+        asyncio.run(ai_program.answer("vibe", "Why?"))
+    assert ai_program.signed_in("vibe") is False  # so a key answers next time
+
+
+def test_a_slow_program_is_stopped(monkeypatch, tmp_path):
+    _program(monkeypatch, tmp_path, "import time; time.sleep(30)")
+    with pytest.raises(GenieError, match="took too long"):
+        asyncio.run(ai_program.answer("codex", "Why?", timeout=0.5))
+
+
+@pytest.mark.parametrize("value, wrong", [
+    ({"a": "x", "n": None}, None), ({"a": "z"}, "must be one of"), ({}, "lacks `a`"), ({"a": "x", "n": True}, "must be integer or null"), ({"a": "x", "l": ["b", 1]}, "must be string")])
+def test_a_reply_is_checked(value, wrong):
+    schema = {"type": "object", "required": ["a"], "properties": {"a": {"type": "string", "enum": ["x", "y"]}, "n": {"type": ["integer", "null"]}, "l": {"type": "array", "items": {"type": "string"}}}}
+    said = ai_program.mismatch(value, schema)
+    assert said is None if wrong is None else wrong in said
+
+
+def test_the_chat_goes_to_the_chosen_program(monkeypatch):
+    monkeypatch.setenv(ai_program.CHOICE, "vibe")
+    monkeypatch.setattr(ai_apps, "find", lambda app: "/bin/vibe")
+    asked = []
+
+    async def run(prompt, **k):
+        asked.append(prompt)
+        return {"result": "An asset is a table."}
+    monkeypatch.setattr(claude_code_llm, "_run", run)
+
+    async def chat():
+        return [json.loads(line) async for line in dagster_ai_service.stream_cli_chat("What is it?", [{"role": "user", "content": "An asset"}])]
+    assert asyncio.run(chat())[0]["message"]["content"][0]["text"] == "An asset is a table."
+    assert "An asset" in asked[0] and "What is it?" in asked[0]
+
+
+def test_choosing_is_saved_and_shown(monkeypatch, tmp_path):
+    from fastapi.testclient import TestClient
+
+    from app.api import genie
+    from app.main import app
+
+    monkeypatch.setattr(genie, "_ENV_PATH", tmp_path / ".env")
+    monkeypatch.setattr(ai_apps, "find", lambda app: None)
+    monkeypatch.setattr(claude_code_planner, "find_claude_cli", lambda: None)
+    for key in ai_program.settings_for(None):
+        monkeypatch.setenv(key, "")  # put back after the test
+    client = TestClient(app)
+    on = client.post("/api/v1/ai/program", json={"program": "codex"}).json()
+    assert [(p["id"], p["on"]) for p in on["other_programs"]] == [("codex", True), ("vibe", False)] and on["claude_code_enabled"] is False
+    assert "DESIGNER_AI_PROGRAM='codex'" in (tmp_path / ".env").read_text(encoding="utf-8")
+    monkeypatch.setattr(ai_apps, "find", lambda app: "/bin/codex")
+    monkeypatch.setattr(ai_program, "signed_in", lambda program, refresh=False: True)
+    assert client.get("/api/v1/ai/dagster-expert/status").json()["other_program"] == "Codex"
+    then = client.post("/api/v1/ai/claude-code", json={"enabled": True}).json()
+    assert then["claude_code_enabled"] is True and not any(p["on"] for p in then["other_programs"])
+    assert client.post("/api/v1/ai/program", json={"program": "other"}).status_code == 422
+    assert os.environ[ai_program.CHOICE] == "claude"

@@ -54,6 +54,8 @@ def find(app: str) -> str | None:
     home = Path.home()
     places = [home / ".local/bin", home / ".cargo/bin", home / ".bun/bin", home / ".npm-global/bin",
               Path(os.environ.get("APPDATA") or home) / "npm", Path("/opt/homebrew/bin"), Path("/usr/local/bin")]
+    if app == "codex":  # the ChatGPT app for the Mac brings Codex along
+        places += [at / "ChatGPT.app/Contents/Resources/codex-cli/bin" for at in (Path("/Applications"), home / "Applications")]
     return shutil.which(app) or shutil.which(app, path=os.pathsep.join(map(str, places)))
 
 

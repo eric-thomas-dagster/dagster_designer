@@ -38,6 +38,8 @@ try:
     _data_dir_env = _os.getenv("DATA_DIR")
     if _data_dir_env:
         _candidates.append(_Path(_data_dir_env) / ".env")
+    else:  # where Settings saves keys and choices in a plain checkout (settings.data_dir)
+        _candidates.append(_here.parent.parent / "data" / ".env")
     _candidates += [_here.parent.parent / ".env", _here.parent.parent.parent / ".env"]
     for _p in _candidates:
         if _p.exists():

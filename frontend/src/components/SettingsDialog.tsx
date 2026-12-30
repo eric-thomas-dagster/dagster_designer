@@ -9,6 +9,7 @@ import { GitHubSignIn } from './GitHubSignIn';
 import { PromotionSettingsModal } from './PromotionSettingsModal';
 import { ConnectAiSettings } from './ConnectAiSettings';
 import { ClaudeCodeSettings } from './ClaudeCodeSettings';
+import { OtherProgramsSettings } from './OtherProgramsSettings';
 import { HOSTED_MODELS } from '@/lib/aiModels';
 import { DetectedLocalModel } from './DetectedLocalModel';
 import { REPO_APP, REPO_DESKTOP } from './HelpHost';
@@ -250,6 +251,7 @@ function SettingsDialog({ onClose }: { onClose: () => void }) {
         <div className="flex-1 min-h-0 overflow-y-auto px-6 py-4">
         {tab === 'ai' && (<>
         <ClaudeCodeSettings onConnect={() => setTab('connect-ai')} status={status} onChange={setStatus} />
+        <OtherProgramsSettings status={status} onChange={setStatus} />
         <p className="text-sm text-gray-500 mb-4">
           Or add an API key. Used by the AI assistant across every project. Saved keys apply immediately — no restart needed.
           {isTauri && keychain === true && ' API keys are kept in your computer’s keychain, not in a file.'}

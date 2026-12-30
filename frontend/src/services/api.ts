@@ -3665,6 +3665,19 @@ export interface AiProvidersStatus {
   local_model?: string;
   local_api_key_configured?: boolean;
   local_prefer?: boolean;
+  /** Codex and Mistral Vibe, which can take Claude Code's place. At most one of the three is on. */
+  other_programs?: AiProgram[];
+}
+
+export interface AiProgram {
+  id: 'codex' | 'vibe';
+  name: string;
+  found: boolean;
+  /** Where to get it. */
+  get: string;
+  on: boolean;
+  /** null = can't be told. */
+  signed_in: boolean | null;
 }
 
 export interface ProjectNote {
@@ -3712,6 +3725,10 @@ export const aiApi = {
   },
   /** Opens Claude's sign-in page in this computer's browser. Ask `providers(true)` until it is signed in. */
   signInToClaude: async (): Promise<AiProvidersStatus> => (await api.post('/ai/claude-code/sign-in')).data,
+  /** The one AI program Designer's own AI uses instead of a key, or null for none. */
+  setProgram: async (program: 'claude' | AiProgram['id'] | null): Promise<AiProvidersStatus> => (await api.post('/ai/program', { program })).data,
+  /** Opens the program's sign-in page in this computer's browser. Ask `providers(true)` until it is signed in. */
+  signInToProgram: async (program: AiProgram['id']): Promise<AiProvidersStatus> => (await api.post(`/ai/program/${program}/sign-in`)).data,
   // Local model servers already running on this machine (Ollama, LM Studio, ...).
   detectLocal: async (): Promise<{ servers: { name: string; base_url: string; models: string[] }[] }> => {
     const response = await api.get<{ servers: { name: string; base_url: string; models: string[] }[] }>('/ai/local/detect');

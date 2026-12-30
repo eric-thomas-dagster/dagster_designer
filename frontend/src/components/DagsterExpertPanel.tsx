@@ -16,6 +16,8 @@ import { openSettings } from './SettingsDialog';
  *   2. A direct Anthropic/OpenAI API call otherwise, if a key is
  *      configured in Designer's own Settings.
  *   3. A prompt to set one of those up.
+ *
+ * Someone who chose Codex or Mistral Vibe in Settings is answered by that, before any of these.
  */
 
 type Tier = 'checking' | 'cli' | 'fallback' | 'none';
@@ -38,6 +40,8 @@ interface DagsterExpertPanelProps {
 export function DagsterExpertPanel({ onClose, pendingQuestion, onPendingQuestionConsumed }: DagsterExpertPanelProps) {
   const [tier, setTier] = useState<Tier>('checking');
   const [installing, setInstalling] = useState(false);
+  /** Codex or Mistral Vibe, when that is what answers. */
+  const [otherProgram, setOtherProgram] = useState<string | null>(null);
   const [referenceDocsAvailable, setReferenceDocsAvailable] = useState(false);
   const [messages, setMessages] = useState<ChatMessage[]>([]);
   const [input, setInput] = useState('');
@@ -53,7 +57,10 @@ export function DagsterExpertPanel({ onClose, pendingQuestion, onPendingQuestion
         const s = await r.json();
         if (cancelled) return;
         setReferenceDocsAvailable(!!s.reference_docs_available);
-        if (s.cli_available) {
+        setOtherProgram(s.other_program ?? null);
+        if (s.other_program) {
+          setTier('cli');
+        } else if (s.cli_available) {
           if (s.dagster_expert_installed) {
             setTier('cli');
           } else {
@@ -128,26 +135,25 @@ export function DagsterExpertPanel({ onClose, pendingQuestion, onPendingQuestion
           buf = lines.pop() ?? '';
           for (const line of lines) {
             if (!line.trim()) continue;
-            try {
-              const evt = JSON.parse(line);
-              if (evt.type === 'assistant') {
-                const text = (evt.message?.content ?? [])
-                  .filter((b: any) => b.type === 'text')
-                  .map((b: any) => b.text)
-                  .join('');
-                if (text) {
-                  accumulated += text;
-                  const snapshot = accumulated;
-                  setMessages((prev) => {
-                    const next = [...prev];
-                    next[next.length - 1] = { role: 'assistant', content: snapshot, pending: true };
-                    return next;
-                  });
-                }
-              } else if (evt.type === 'designer_error') {
-                throw new Error(evt.detail || 'Dagster Expert failed');
+            let evt: any;
+            try { evt = JSON.parse(line); } catch { continue; /* not a whole JSON line */ }
+            if (evt.type === 'assistant') {
+              const text = (evt.message?.content ?? [])
+                .filter((b: any) => b.type === 'text')
+                .map((b: any) => b.text)
+                .join('');
+              if (text) {
+                accumulated += text;
+                const snapshot = accumulated;
+                setMessages((prev) => {
+                  const next = [...prev];
+                  next[next.length - 1] = { role: 'assistant', content: snapshot, pending: true };
+                  return next;
+                });
               }
-            } catch { /* partial/non-JSON line — ignore */ }
+            } else if (evt.type === 'designer_error') {
+              throw new Error(evt.detail || 'Dagster AI could not answer.');
+            }
           }
         }
       } else {
@@ -191,7 +197,7 @@ export function DagsterExpertPanel({ onClose, pendingQuestion, onPendingQuestion
         <Sparkles className="w-4 h-4 text-primary" />
         <span className="text-sm font-semibold text-gray-900">Dagster AI</span>
         <span className="ml-auto text-[10px] text-gray-400">
-          {tier === 'cli' && 'via dagster-expert skill'}
+          {tier === 'cli' && (otherProgram ? `via ${otherProgram}` : 'via dagster-expert skill')}
           {tier === 'fallback' && (referenceDocsAvailable ? 'via your AI key + dagster-expert docs' : 'via your configured AI key')}
           {installing && 'installing skill…'}
         </span>
@@ -216,7 +222,7 @@ export function DagsterExpertPanel({ onClose, pendingQuestion, onPendingQuestion
               <a href="https://claude.com/claude-code" target="_blank" rel="noopener noreferrer" className="text-primary underline inline-flex items-center gap-0.5">
                 Claude Code <ExternalLink className="w-3 h-3" />
               </a>
-              {' '}for the full Dagster Expert skill, or add an API key to use a direct chat.
+              {' '}for the full Dagster Expert skill, turn on Codex or Mistral Vibe, or add an API key.
             </p>
             <button
               onClick={() => openSettings()}

@@ -8627,7 +8627,7 @@ async def _call_llm(system_prompt: str, user_prompt: str, prior_turns: list[dict
     anthropic_key = _os.getenv("ANTHROPIC_API_KEY")
     openai_key = _os.getenv("OPENAI_API_KEY")
 
-    from ..services import claude_code_llm
+    from ..services import ai_program, claude_code_llm
     from ..services.genie_service import GenieError
 
     has_key = bool(anthropic_key or openai_key)
@@ -8638,12 +8638,12 @@ async def _call_llm(system_prompt: str, user_prompt: str, prior_turns: list[dict
         except GenieError as e:
             if not has_key:
                 raise HTTPException(status_code=502, detail=str(e))
-            print(f"[ai] Claude Code could not answer, using the API key: {e}", flush=True)
+            print(f"[ai] {ai_program.name()} could not answer, using the API key: {e}", flush=True)
     if not has_key:
         raise HTTPException(
             status_code=400,
             detail=(
-                "No LLM API key configured. Add one in Settings (or turn on Claude Code there, which needs no key), "
+                "No LLM API key configured. Add one in Settings (or turn on Claude Code, Codex or Mistral Vibe there, which need no key), "
                 "or set ANTHROPIC_API_KEY / OPENAI_API_KEY in your .env and restart the backend."
             ),
         )
@@ -8755,7 +8755,7 @@ async def _call_llm_with_mcp(
 
 
 async def _cc_mcp_tool_loop(system_prompt, user_prompt, prior_turns, mcp, tools, max_iterations) -> tuple[str, list[str]]:
-    """The same loop as _run_mcp_tool_loop, answered by Claude Code (no API key): each turn it either calls Dagster+ tools or replies."""
+    """The same loop as _run_mcp_tool_loop, answered by the chosen AI program (no API key): each turn it either calls Dagster+ tools or replies."""
     from ..services import claude_code_llm
     from ..services.dagster_plus_mcp import DagsterPlusMcpError
     from ..services.genie_service import GenieError
@@ -8809,7 +8809,7 @@ async def _run_mcp_tool_loop(
 
     anthropic_key = _os.getenv("ANTHROPIC_API_KEY")
     openai_key = _os.getenv("OPENAI_API_KEY")
-    from ..services import claude_code_llm
+    from ..services import ai_program, claude_code_llm
 
     has_key = bool(anthropic_key or openai_key)
     if await asyncio.to_thread(claude_code_llm.preferred) or (not has_key and claude_code_llm.available()):
@@ -8818,9 +8818,9 @@ async def _run_mcp_tool_loop(
         except HTTPException as e:
             if not has_key:
                 raise
-            print(f"[ai] Claude Code could not answer, using the API key: {e.detail}", flush=True)
+            print(f"[ai] {ai_program.name()} could not answer, using the API key: {e.detail}", flush=True)
     if not has_key:
-        raise HTTPException(status_code=400, detail="No LLM API key configured. Add one in Settings, or turn on Claude Code there.")
+        raise HTTPException(status_code=400, detail="No LLM API key configured. Add one in Settings, or turn on Claude Code, Codex or Mistral Vibe there.")
 
     normalized: list[dict] = []
     for turn in (prior_turns or []):
