@@ -29,17 +29,3 @@ export function takeWantedTask(): From | null {
   if (now) setTimeout(() => { if (from === now) from = null; }, 0);
   return now;
 }
-
-let skill = false;
-export const SKILL_EVENT = 'designer:bring-skill';
-/** Opens the Agents page on "Bring over a skill". Without a project it waits for the next one that is opened. */
-export function bringSkill(): void {
-  skill = true;
-  window.dispatchEvent(new CustomEvent('designer:open-tab', { detail: 'agents' }));
-  window.dispatchEvent(new CustomEvent(SKILL_EVENT));
-}
-export const expectsSkill = (): boolean => skill;
-export function takeWantedSkill(): boolean {
-  if (skill) setTimeout(() => { skill = false; }, 0);
-  return skill;
-}

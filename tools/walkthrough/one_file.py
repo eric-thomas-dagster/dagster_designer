@@ -4,7 +4,7 @@ import json
 import sys
 from pathlib import Path
 
-FILM = Path(__file__).resolve().parents[2] / "frontend/public/walkthrough"
+FILM = Path(__file__).resolve().parent / "film"
 
 
 def data(path: Path, kind: str) -> str:
