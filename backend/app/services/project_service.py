@@ -122,57 +122,16 @@ class ProjectService:
     def __init__(self):
         self.projects_dir = settings.projects_dir
 
-    def _cleanup_orphaned_projects(self):
-        """Clean up orphaned project files from failed creation attempts.
-
-        Handles two types of orphans:
-        1. Orphaned directories: Project directories without corresponding JSON metadata
-        2. Orphaned JSON: JSON metadata files without corresponding project directories
-
-        This ensures the projects directory stays clean after failed creation attempts.
-        """
-        import shutil
-
-        # Find all JSON files and their corresponding directories
-        json_files = set()
-        for json_path in self.projects_dir.glob("*.json"):
-            try:
-                with open(json_path, 'r') as f:
-                    data = json.load(f)
-                    project_id = data.get('id')
-                    directory_name = data.get('directory_name')
-
-                    if project_id and directory_name:
-                        json_files.add((project_id, directory_name, json_path))
-            except Exception as e:
-                print(f"⚠️  Error reading project JSON {json_path}: {e}")
-                continue
-
-        # Find all project directories
-        project_dirs = {}
-        for item in self.projects_dir.iterdir():
-            if item.is_dir() and item.name.startswith('project_'):
-                project_dirs[item.name] = item
-
-        # Check for orphaned directories (directory exists but no JSON)
-        json_dir_names = {dir_name for _, dir_name, _ in json_files}
-        orphaned_dirs = set(project_dirs.keys()) - json_dir_names
-
-        for dir_name in orphaned_dirs:
-            dir_path = project_dirs[dir_name]
-            print(f"⚠️  Found orphaned directory from failed attempt: {dir_name}")
-            print(f"🧹 Cleaning up orphaned directory...")
-            shutil.rmtree(dir_path)
-            print(f"✅ Removed orphaned directory: {dir_name}")
-
-        # Check for orphaned JSON (JSON exists but no directory)
-        for project_id, dir_name, json_path in json_files:
-            if dir_name not in project_dirs:
-                print(f"⚠️  Found orphaned JSON metadata from failed attempt: {json_path.name}")
-                print(f"   Expected directory: {dir_name}")
-                print(f"🧹 Cleaning up orphaned JSON...")
-                json_path.unlink()
-                print(f"✅ Removed orphaned JSON: {json_path.name}")
+    def _remove_unfinished(self, project_id: str) -> None:
+        """Take away what a project that couldn't be made or imported left behind: its own folder and file, nothing else.
+        (Anything else in the projects folder may be the user's, or a project another request is making right now.)"""
+        for folder in self.projects_dir.glob(f"project_{project_id.split('-')[0]}*"):
+            if folder.is_dir():
+                try:
+                    _delete_folder(folder)
+                except OSError as e:
+                    print(f"⚠️  Could not remove the unfinished {folder.name}: {e}")
+        self._get_project_file(project_id).unlink(missing_ok=True)
 
     def _get_project_file(self, project_id: str) -> Path:
         """Get the file path for a project."""
@@ -190,18 +149,22 @@ class ProjectService:
 
     def create_project(self, project_create: ProjectCreate) -> Project:
         """Create a new project."""
+        project_id = str(uuid.uuid4())
+        try:
+            return self._create_project(project_create, project_id)
+        except BaseException:
+            self._remove_unfinished(project_id)
+            raise
+
+    def _create_project(self, project_create: ProjectCreate, project_id: str) -> Project:
         print(f"\n{'='*60}")
         print(f"🚀 Creating new project: {project_create.name}")
         print(f"{'='*60}")
-
-        # Clean up any orphaned files from previous failed attempts
-        self._cleanup_orphaned_projects()
 
         # Desktop app with no package index reachable: create-dagster (and everything after it) installs from the
         # bundled wheels. A no-op online and outside the desktop app.
         offline_bundle.refresh_network_mode()
 
-        project_id = str(uuid.uuid4())
         print(f"📋 Generated project ID: {project_id}")
         if project_create.git_repo:
             print(f"🔗 Git repo URL: {project_create.git_repo}")

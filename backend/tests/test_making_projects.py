@@ -1,0 +1,47 @@
+"""Making and importing a project never touches anything else in the projects folder, and works with any name a person types."""
+import pytest
+
+from app.models.project import ProjectCreate
+from app.services import project_service as ps
+
+
+@pytest.fixture
+def service(tmp_path, monkeypatch):
+    svc = ps.ProjectService()
+    svc.projects_dir = tmp_path / "projects"
+    svc.projects_dir.mkdir()
+    monkeypatch.setattr(ps.offline_bundle, "refresh_network_mode", lambda: False)
+    monkeypatch.setattr(ps.offline_bundle, "offline_mode_active", lambda: False)
+
+    def create_dagster(cmd, **_):
+        folder = ps.Path(cmd[3])
+        (folder / "src" / folder.name / "defs").mkdir(parents=True)
+        (folder / "src" / folder.name / "defs" / "__init__.py").touch()
+        (folder / "pyproject.toml").write_text(f'[project]\nname = "{folder.name}"\ndependencies = []\n', encoding="utf-8")
+        return ps.subprocess.CompletedProcess(cmd, 0, "", "")
+    monkeypatch.setattr(ps.subprocess, "run", create_dagster)
+    monkeypatch.setattr("app.services.git_service.git_service.init_repo", lambda *a, **k: None)
+    return svc
+
+
+def test_a_new_project_leaves_everything_else_in_the_folder_alone(service):
+    mine = service.projects_dir / "project_notes"
+    mine.mkdir()
+    (mine / "important.txt").write_text("x", encoding="utf-8")
+    being_made = service.projects_dir / "project_aaaaaaaa_other"  # another request is making this one right now
+    being_made.mkdir()
+    damaged = service.projects_dir / "project_bbbbbbbb_sales"
+    damaged.mkdir()
+    (service.projects_dir / "bbbbbbbb-0000.json").write_text('{"id": "bbbb', encoding="utf-8")
+    service.create_project(ProjectCreate(name="New"))
+    assert (mine / "important.txt").exists() and being_made.exists() and damaged.exists()
+
+
+def test_a_project_that_cannot_be_made_leaves_nothing_behind(service, monkeypatch):
+    def fails(project):
+        (service.projects_dir / f"project_{project.id.split('-')[0]}_new").mkdir()
+        raise RuntimeError("create-dagster failed")
+    monkeypatch.setattr(service, "_scaffold_project_with_create_dagster", fails)
+    with pytest.raises(RuntimeError):
+        service.create_project(ProjectCreate(name="New"))
+    assert not list(service.projects_dir.iterdir())
