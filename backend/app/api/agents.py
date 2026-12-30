@@ -39,6 +39,8 @@ class Try(BaseModel):
     after: str | None = None
     # What to say to that step: it carries on from what it did, instead of starting over.
     reply: str | None = None
+    # Or with what they answered in a real run: {step: {"text", "picked"}}.
+    given: dict[str, dict[str, Any]] | None = None
 
 
 async def _rows_of_the_last_run(project_id: str, source: dict[str, Any]) -> None:
@@ -53,7 +55,7 @@ async def _rows_of_the_last_run(project_id: str, source: dict[str, Any]) -> None
         pass  # there is nothing to show, which the try itself says
 
 
-async def start_try(project_id: str, attributes: dict[str, Any], text: str, only: str | None = None, after: str | None = None, reply: str | None = None) -> str:
+async def start_try(project_id: str, attributes: dict[str, Any], text: str, only: str | None = None, after: str | None = None, reply: str | None = None, given: dict[str, dict[str, Any]] | None = None) -> str:
     """Raises ValueError, in words for the person, when there is nothing to try it with."""
     from ..services.genie_service import fetch_manifest
     project, folder = _project(project_id)
@@ -64,13 +66,13 @@ async def start_try(project_id: str, attributes: dict[str, Any], text: str, only
     known = [{"type": c.component_type, "attributes": dict(c.attributes or {}), "key": agent_tools.key_of(c)} for c in project.components]
     changes_rows = [c["component_type"] for c in (await fetch_manifest()).get("components", []) if c.get("category") == "transformation" and c.get("component_type")]
     return agent_try.start(project_id, project_service._get_project_python_path(project), folder,
-                           {"attributes": attributes, "source": source, "text": text, "resources": known, "components_that_run": changes_rows}, only, after, reply)
+                           {"attributes": attributes, "source": source, "text": text, "resources": known, "components_that_run": changes_rows}, only, after, reply, given)
 
 
 @router.post("/{project_id}/try")
 async def try_agent(project_id: str, request: Try) -> dict[str, Any]:
     try:
-        return {"id": await start_try(project_id, request.attributes, request.text, request.only, request.after, (request.reply or "").strip() or None)}
+        return {"id": await start_try(project_id, request.attributes, request.text, request.only, request.after, (request.reply or "").strip() or None, request.given)}
     except ValueError as e:
         raise HTTPException(status_code=400, detail=str(e))
 
@@ -147,6 +149,17 @@ async def last_run(project_id: str, agent: str, asset: list[str] = Query(...), i
         if text and len(text) > len(step["text"]):
             step.update(text=text[:20_000], cut=len(text) > 20_000)
     return {"last": last, "ready": ready}  # not ready: Dagster is still starting for this project
+
+
+@router.get("/{project_id}/live")
+async def live(project_id: str) -> dict[str, Any]:
+    """The agents at work right now, step by step. Works for a project on this computer and for a Dagster+ deployment."""
+    from ..services import agent_live
+    from .projects import _run_dagster_graphql
+    project = project_service.get_project(project_id)
+    if not project:
+        raise HTTPException(status_code=404, detail="Project not found")
+    return {"agents": await agent_live.going(lambda gql, values: _run_dagster_graphql(project, gql, values))}
 
 
 class Change(BaseModel):

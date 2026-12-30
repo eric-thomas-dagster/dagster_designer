@@ -4,6 +4,7 @@ import { BarChart3, Loader2, Plug, Workflow } from 'lucide-react';
 import { friendlyError } from '@/lib/friendlyError';
 import { readable, type Step } from '@/lib/agentFlow';
 import { agentsApi, type DeployedAgent } from '@/services/api';
+import { useLiveAgents } from '@/lib/agentLive';
 import { AgentLook, givenTo } from './AgentLook';
 import { AgentAnswers } from './AgentTry';
 import type { Way } from '@/lib/agentHistory';
@@ -25,7 +26,7 @@ function Drawing({ agent, projectId }: { agent: DeployedAgent; projectId: string
   const cost = ran.reduce((sum, id) => sum + (last!.steps[id].cost ?? 0), 0);
   return (
     <>
-      <AgentLook attributes={attributes} last={last ?? null} />
+      <AgentLook attributes={attributes} last={last ?? null} live={useLiveAgents(projectId, true)[agent.name]} />
       {last && ran.length > 0 && (
         <details className="mt-2">
           <summary className="cursor-pointer text-xs text-gray-600 hover:text-gray-900">

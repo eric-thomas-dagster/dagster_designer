@@ -7,7 +7,7 @@ import { isRunning } from '@/lib/runningAssets';
 import { justAnnounced } from '@/lib/runResult';
 import { openMonitor, openRun } from '@/lib/runLink';
 import { stepsOf } from '@/lib/agentFlow';
-import { describeApproval, describeChecks, describeFinishedRun, detectFinishedRuns, worthAnAlert } from '@/lib/runTransitions';
+import { describeApproval, describeChecks, describeFinishedRun, detectFinishedRuns, firstToSay, worthAnAlert } from '@/lib/runTransitions';
 import { useProjectStore } from './useProject';
 
 const POLL_MS = 15000;
@@ -60,7 +60,7 @@ export function useRunNotifications() {
           const asked = asks && finished.status === 'SUCCESS' ? (await agentsApi.approvals(projectId).catch(() => ({ approvals: [] }))).approvals : [];
           if (cancelled) return;
           const approval = describeApproval(run, asked);
-          if (approval?.quiet) continue;
+          if (approval?.quiet || (approval?.waits && !firstToSay(approval.agent!))) continue;
           if (approval) {
             const open = () => window.dispatchEvent(new CustomEvent('designer:open-tab', { detail: approval.waits ? 'home' : 'agents' }));
             const button = showName ? undefined : { label: approval.waits ? 'Answer' : 'Open', onClick: open };

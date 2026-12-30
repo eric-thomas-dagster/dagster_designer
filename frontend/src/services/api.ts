@@ -4583,6 +4583,9 @@ export interface AgentTry {
 /** An agent in a Dagster+ deployment. Not `complete`: steps that save nothing are missing. */
 export interface DeployedAgent { name: string; code_location: string; assets: string[]; steps: Record<string, any>[]; source?: Record<string, any>; complete: boolean; /** The connections it uses besides the tools on its steps. */ uses?: string[] }
 
+/** An agent at work in a run now. `since`: seconds. `now`: the step it is at. Its answers come when the run is over. */
+export interface AgentLive { agent: string; run_id: string; since: number; now: string | null; steps: Record<string, AgentTry['steps'][string] & { since?: number; waits?: boolean }> }
+
 /** What an agent's steps did the last time it ran. `at`: seconds. `input`: what was typed in for it. */
 export interface AgentLastRun { at: number; run_id: string; steps: AgentTry['steps']; input?: string | null; /** The day it ran for. */ partition?: string | null }
 
@@ -4665,6 +4668,7 @@ export const agentsApi = {
     (await api.get(`/agents/${projectId}/deployed/last-run?${new URLSearchParams(assets.map((a) => ['asset', a]))}`)).data.last,
   /** What these agents' past runs cost and how they went. Not `ready`: Dagster is still starting. */
   history: async (projectId: string, agents: Record<string, string[]>): Promise<{ agents: Record<string, AgentHistory>; ready: boolean }> => (await api.post(`/agents/${projectId}/history`, { agents }, { timeout: 90_000 })).data,
+  live: async (projectId: string): Promise<{ agents: AgentLive[] }> => (await api.get(`/agents/${projectId}/live`)).data,
   lastRun: async (projectId: string, agent: string, assets: string[], inputTag?: string): Promise<{ last: AgentLastRun | null; ready: boolean }> =>
     (await api.get(`/agents/${projectId}/last-run?${new URLSearchParams([['agent', agent], ...(inputTag ? [['input_tag', inputTag]] : []), ...assets.map((a) => ['asset', a])])}`)).data,
   /** `ready` is false while Dagster is still starting. */
@@ -4685,7 +4689,7 @@ export const agentsApi = {
   /** What a run needs to change the last answer of a step. It starts nothing. */
   change: async (projectId: string, component: string, step: string, words: string): Promise<{ config: Record<string, any> }> => (await api.post(`/agents/${projectId}/change`, { component, step, words })).data,
   /** `again`: only that step, with what the others answered in the try `after`. */
-  tryStart: async (projectId: string, attributes: Record<string, any>, text: string, again?: { only: string; after: string; /** What to say to it: it carries on from what it did. */ reply?: string }): Promise<string> => (await api.post(`/agents/${projectId}/try`, { attributes, text, ...again })).data.id,
+  tryStart: async (projectId: string, attributes: Record<string, any>, text: string, again?: { only: string; after?: string; /** What to say to it: it carries on from what it did. */ reply?: string; /** What the steps before it answered in a real run, instead of `after`. */ given?: Record<string, { text?: string; picked?: string | null }> }): Promise<string> => (await api.post(`/agents/${projectId}/try`, { attributes, text, ...again })).data.id,
   tryStatus: async (id: string): Promise<AgentTry> => (await api.get(`/agents/try/${id}`)).data,
   tryStop: async (id: string): Promise<void> => { await api.delete(`/agents/try/${id}`); },
   componentForm: async (componentId: string): Promise<{ fields?: ComponentSetting[]; problem?: string }> => (await api.get(`/agents/component-form/${componentId}`)).data,

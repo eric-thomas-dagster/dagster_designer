@@ -138,6 +138,18 @@ def test_one_step_again_with_the_answers_of_the_others(monkeypatch, tmp_path):
     agent_try._tries.pop(second)
 
 
+def test_one_step_again_with_the_answers_of_a_real_run(monkeypatch, tmp_path):
+    sent = []
+    monkeypatch.setattr(agent_try.threading, "Thread", lambda target, args, daemon: C(start=lambda: sent.append(args[3])))
+    request = {"attributes": {"steps": [{"id": "sort"}, {"id": "write"}]}}
+    job = agent_try.start("one", tmp_path, tmp_path, request, "write", given={"sort": {"text": "refund", "picked": "refund"}, "write": {"text": "Dear"}})
+    assert sent[-1]["only"] == "write"
+    assert sent[-1]["kept"] == {"sort": {"text": "refund", "outcome": "refund", "label": "refund", "selected_specialist": "refund"}}
+    agent_try._tries.pop(job)
+    with pytest.raises(ValueError, match="isn't in this agent"):
+        agent_try.start("one", tmp_path, tmp_path, request, "gone", given={})
+
+
 def test_a_step_is_answered_instead_of_started_over(monkeypatch, tmp_path):
     sent = []
     monkeypatch.setattr(agent_try.threading, "Thread", lambda target, args, daemon: C(start=lambda: sent.append(args[3])))
