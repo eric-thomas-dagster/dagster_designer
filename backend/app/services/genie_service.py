@@ -238,7 +238,7 @@ class GeniePlan:
     requires_resources: list[dict[str, str]] = field(default_factory=list)
     # One or two plain sentences about the whole plan for the top of the plan card ("Every day at 7:00: read sales.csv,
     # total revenue by region, save summary.csv"). The planner's own `summary` when it gave one, otherwise built from
-    # the picks (plan_summary.fallback_summary). "" when there are no picks.
+    # the picks (plan_summary.fallback_summary). Without picks: the answer to a question.
     summary: str = ""
     # Prompt tokens served from the prompt cache (Claude Code re-reads its conversation each turn). Not in tokens_prompt.
     tokens_cached: int = 0
@@ -799,7 +799,10 @@ SYSTEM_PROMPT = (
     "`summary` is for someone who has never used Dagster or Python: say what "
     "the pipeline does with their data, in order, with any schedule first -- "
     "e.g. \"Every day at 7:00: read sales.csv, total revenue by region, save "
-    "summary.csv\". No component ids, asset keys or config field names.\n\n"
+    "summary.csv\". No component ids, asset keys or config field names. When "
+    "the task is a question about the project, its data or Dagster instead of "
+    "something to build, leave picks empty and write the ANSWER itself in "
+    "`summary`: a few plain sentences without Markdown.\n\n"
     "`clarifying_question` is OPTIONAL -- see ASK RATHER THAN FABRICATE A "
     "DATA SOURCE below for exactly when to set it (and when NOT to: null "
     "or omitted whenever the plan is complete and doesn't need anything "

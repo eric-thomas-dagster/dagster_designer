@@ -98,7 +98,7 @@ PLAN_SCHEMA: dict[str, Any] = {
         },
         "summary": {
             "type": "string",
-            "description": "One or two plain sentences about the whole plan for someone who has never used Dagster: what happens to their data, in order, any schedule first. No component ids or field names.",
+            "description": "One or two plain sentences about the whole plan for someone who has never used Dagster: what happens to their data, in order, any schedule first. No component ids or field names. When the request is a question, the answer to it.",
         },
         "assumptions": {
             "type": "array",
@@ -135,7 +135,8 @@ How to plan:
 - Anything the request needs that neither the project nor the profile answers (a definition, a missing column, a threshold) goes in `assumptions` with needs_confirmation=true, in plain words. Use needs_confirmation=false only for minor FYIs. Keep the list short: fewer than 6.
 - Ask a clarifying_question ONLY when a required value truly cannot be assumed (for example which database to write to). A plan must not add incomplete assets: leave out a step whose required field you don't know (keep the steps that are complete) and ask for that value, and give 2-4 short `options` when you can.
 - Also ask (picks empty, 2-4 `options` drawn from this project) when the GOAL itself is unclear, such as "make it better", "fix it" or "do something with my data": never invent work the person didn't ask for.
-- A request that isn't about building or changing a data pipeline (the weather, a joke, nonsense): picks empty, no question, and one plain `assumptions` line saying what you can help with here.
+- A question about this project, its data or Dagster ("what does this step do?", "explain..."): picks empty, no question, no `assumptions`, and the ANSWER itself in `summary`: a few plain sentences without Markdown, from what the project really contains. Never only say that nothing was changed.
+- A request that has nothing to do with data pipelines (the weather, a joke, nonsense): picks empty, no question, an empty `summary`, and one plain `assumptions` line saying what you can help with here.
 - Write `summary` for someone who has never used Dagster or Python: one or two sentences saying what the pipeline does with their data, in order, any schedule first (e.g. "Every day at 7:00: read sales.csv, total revenue by region, save summary.csv"). No component ids, asset keys or config field names.
 - You MUST finish by returning the structured result, even if some command was refused: plan with what you have and say what you could not check in `assumptions`."""
 RULES += "\n- " + POLARS_OPS_NOTE + "\n"
