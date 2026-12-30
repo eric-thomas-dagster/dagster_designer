@@ -135,7 +135,9 @@ def test_connecting_is_one_new_file_in_a_pull_request(monkeypatch):
             return there.get(path)
 
     async def steps(gh, folder, ref):
-        return {"knowledge/receipts": {"doc": {"type": "x.ContextReceiptStoreComponent", "attributes": {"resource_key": "context_receipts", "backend": "sql"}}}, "broken": {"doc": None}}
+        # The store shares its file with another step, so the file as a whole isn't one document.
+        shared = "type: x.Kb\nattributes: {asset_name: docs_kb}\n---\ntype: x.ContextReceiptStoreComponent\nattributes: {resource_key: context_receipts, backend: sql}\n"
+        return {"docs_kb": {"doc": None, "text": shared}, "broken": {"doc": None, "text": "a: ["}}
 
     async def send(home, files, title, body, **kw):
         sent.append(files)

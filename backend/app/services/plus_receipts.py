@@ -41,6 +41,7 @@ async def state(project: Any, location: str) -> dict[str, bool]:
 
 async def plan(project: Any, location: str) -> dict[str, str]:
     """The file to add to its repository: {path, before, after, why}. Nothing is sent."""
+    from .agent_change import _parts
     from .dagster_plus_token import project_token
     from .plus_live import _steps
     from .promotion_service import _resolve_target_git_branch
@@ -51,7 +52,7 @@ async def plan(project: Any, location: str) -> dict[str, str]:
         path = f"{home.defs_subdir}/designer_receipts.py"
         if await gh.read(path, ref) is not None:
             raise plus_change.ChangeError(f"{home.owner_repo} has this already, in {path}. It works once Dagster+ has deployed it.")
-    return {"path": path, "before": "", "after": sensor(_store([(s["doc"] or {}) for s in steps.values()], home.owner_repo)),
+    return {"path": path, "before": "", "after": sensor(_store([d for s in steps.values() for _, d in _parts(s["text"]) if isinstance(d, dict)], home.owner_repo)),
             "why": "Adds a sensor that puts ratings of agents given in Dagster Designer in the receipt store, and says on each agent's asset what it looked up. It starts no runs."}
 
 

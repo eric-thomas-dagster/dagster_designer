@@ -156,4 +156,4 @@ async def plan(project: Any, code_location: str, agent: str, changes: list[dict[
             catalog = {_class(c.get("component_type")): c["id"] for c in (await fetch_manifest()).get("components") or [] if c.get("id") and c.get("component_type")}
             return {"repository": home.owner_repo, "path": path, "url": f"https://github.com/{home.owner_repo}/blob/{ref}/{path}",
                     "before": text, "after": new[0], "difference": difference(text, new[0]), "sandbox": for_sandbox(texts, paths, catalog, agent, new[2]), "settings": new[1]}
-    raise plus_change.ChangeError(f"No file in {home.owner_repo} sets up '{agent}' on its own, so it's probably written in Python. Change it there: https://github.com/{home.owner_repo}")
+    raise plus_change.ChangeError(f"No file in {home.owner_repo} sets up '{agent}' on its own, so it's written in Python, or it's one agent without a pipeline, which can only be read and changed there for now: https://github.com/{home.owner_repo}")
