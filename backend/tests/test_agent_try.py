@@ -55,13 +55,30 @@ def test_a_connected_ai_tries_one_and_the_page_follows(helper, monkeypatch):
     monkeypatch.setattr(agents, "start_try", start)
     monkeypatch.setattr(agent_try, "status", lambda job: {"state": "done", "error": None, "steps": {"answer": {"state": "done", "text": "x" * 9000, "cost": 0.002, "note": None}}})
     r = asyncio.run(mcp_tools.try_agent("p", "helper", "hi"))
-    assert r["ok"] and len(r["steps"]["answer"]["text"]) == mcp_tools._TRIED_CHARS and r["cost_usd"] == 0.002 and "note" not in r["steps"]["answer"]
+    assert r["ok"] and len(r["steps"]["answer"]["text"]) == mcp_tools._TRIED_CHARS and r["steps"]["answer"]["cut"] is True and r["cost_usd"] == 0.002 and "note" not in r["steps"]["answer"]
     assert [(e["kind"], e["state"], e["job"]) for e in helper] == [("agent", "trying", "job")]
     assert "sk-secret-value" not in str(helper)
     with pytest.raises(ToolError, match="Pass text"):
         asyncio.run(mcp_tools.try_agent("p", "helper"))
     with pytest.raises(ToolError, match="isn't an agent"):
         asyncio.run(mcp_tools.try_agent("p", "orders", "hi"))
+
+
+def test_a_try_that_was_stopped_or_has_no_price_says_so(helper, monkeypatch):
+    from app.api import agents
+
+    async def start(*_):
+        return "job"
+
+    now = {"state": "stopped", "error": None, "steps": {"answer": {"state": "running"}}}
+    monkeypatch.setattr(agents, "start_try", start)
+    monkeypatch.setattr(agent_try, "status", lambda job: now)
+    r = asyncio.run(mcp_tools.try_agent("p", "helper", "hi"))
+    assert r["ok"] is False and "was stopped" in r["error"] and "cost_usd" not in r
+    now.update(state="done", steps={"answer": {"state": "done", "text": "ok", "cost": None}, "sort": {"state": "done", "cost": 0.0}})
+    assert asyncio.run(mcp_tools.try_agent("p", "helper", "hi"))["cost_usd"] == 0
+    now["steps"]["sort"]["cost"] = None
+    assert "cost_usd" not in asyncio.run(mcp_tools.try_agent("p", "helper", "hi"))  # nobody knows: that isn't free
 
 
 def test_the_page_is_told_how_building_went(helper):

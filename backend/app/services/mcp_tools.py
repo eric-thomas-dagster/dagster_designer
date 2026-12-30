@@ -327,6 +327,10 @@ async def get_component(component_id: str, everything: bool = False, kind: str |
 _example_files: dict[str, str | None] = {}
 
 
+def _cut(text: str, most: int) -> str:
+    return text if len(text) <= most else text[:most] + "\n(cut off here: the example goes on)"
+
+
 async def _example(url: str | None) -> str | None:
     if not url:
         return None
@@ -335,7 +339,7 @@ async def _example(url: str | None) -> str | None:
         try:
             async with httpx.AsyncClient() as client:
                 r = await client.get(url, timeout=8.0)
-            _example_files[url] = r.text[:4000] if r.status_code == 200 else None
+            _example_files[url] = _cut(r.text, 4000) if r.status_code == 200 else None
         except httpx.HTTPError:
             return None  # offline: the settings are enough to go on
     return _example_files[url]
@@ -1031,8 +1035,12 @@ async def try_agent(project: str, step: str, text: str = "") -> Any:
         if now is None:
             raise ToolError("Another try of an agent took its place.")
         steps = {k: {a: b[:_TRIED_CHARS] if a == "text" else b for a, b in v.items() if b not in (None, "", [], False)} for k, v in now["steps"].items()}
-        return {"ok": now["state"] == "done", **({"error": now["error"]} if now["error"] else {}), "steps": steps,
-                "cost_usd": round(sum(v.get("cost") or 0 for v in now["steps"].values()), 6),
+        for k, v in now["steps"].items():
+            if len(v.get("text") or "") > _TRIED_CHARS:
+                steps[k]["cut"] = True  # there is more on screen than here
+        error = now["error"] or ("The try was stopped before it finished." if now["state"] == "stopped" else None)
+        costs = [v["cost"] for v in now["steps"].values() if v.get("cost") is not None]
+        return {"ok": now["state"] == "done", **({"error": error} if error else {}), "steps": steps, **({"cost_usd": round(sum(costs), 6)} if costs else {}),
                 "note": "It really asked the AI and used the agent's tools. Nothing was saved in the project, and approvals were taken as given."}
 
     return await _wait(_start(f"Trying {found.id}", None, work()))
@@ -1317,7 +1325,7 @@ async def get_example(example: str) -> Any:
     text = await _library_text(f"examples/{entry['path']}") if entry else None
     if text is None:
         raise ToolError(f"There is no example '{example}'. Use one from find_examples.")
-    return text[:16_000]
+    return _cut(text, 16_000)
 
 
 # --- Connections ----------------------------------------------------------------------------------------------------------

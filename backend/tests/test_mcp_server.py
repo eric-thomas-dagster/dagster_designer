@@ -483,6 +483,14 @@ def test_projects_that_only_differ_in_case_can_both_be_opened(monkeypatch):
         asyncio.run(mcp_tools.create_project("  "))
 
 
+def test_a_long_example_says_it_was_cut(monkeypatch):
+    async def text(path):
+        return "- [Long](long.yaml) - x" if path.endswith("README.md") else "a: 1\n" * 9000
+    monkeypatch.setattr(mcp_tools, "_library_text", text)
+    monkeypatch.setattr(mcp_tools, "_examples", lambda index: [{"id": "long", "path": "long.yaml"}])
+    assert asyncio.run(mcp_tools.get_example("long")).endswith("(cut off here: the example goes on)")
+
+
 def test_the_reason_a_long_run_failed_is_found(monkeypatch):
     from app.api import runs
     said = [runs.LogEvent(type_name="LogMessageEvent", message=f"row {i}", level="INFO", timestamp=1.0) for i in range(2500)]
