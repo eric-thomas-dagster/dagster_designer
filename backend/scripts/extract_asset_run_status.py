@@ -31,7 +31,8 @@ always-on run storage, no opt-in feature needed. Verified live: a real
 mechanism Designer's own materialize_assets endpoint uses (`dg launch
 --assets ...`). So: pull the N most recent runs once, and for each
 requested asset key take the status of the newest run whose
-asset_selection contains it.
+asset_selection contains it. A run of a job, which is what a schedule
+starts, has no asset_selection: for those, what its stored plan makes.
 
 Usage: python -m scripts.extract_asset_run_status <dagster_home> <asset_key1,asset_key2,...>
 Asset keys with a "/" are split into a multi-segment AssetKey (matching
@@ -58,6 +59,17 @@ warnings.filterwarnings('ignore')
 # cover "the last time each asset in the project was touched", not every
 # run ever.
 RUN_SEARCH_LIMIT = 500
+
+
+def _planned(instance, plan_id):
+    """The assets a run set out to make, from its stored plan. Empty when that can't be read."""
+    try:
+        plan = instance.get_execution_plan_snapshot(plan_id)
+        running = set(plan.step_keys_to_execute)
+        made = (o.properties.asset_key for s in plan.steps if s.key in running for o in s.outputs if o.properties and o.properties.is_asset)
+        return frozenset(k for k in made if k)
+    except Exception:
+        return frozenset()
 
 
 def main():
@@ -106,13 +118,19 @@ def main():
 
     out: dict = {}
     remaining = set(target_keys.keys())
+    plans: dict = {}  # every run of a schedule shares one plan, so each is read once
     for rec in records:
         if not remaining:
             break
         run = rec.dagster_run
         if run.status not in (DagsterRunStatus.SUCCESS, DagsterRunStatus.FAILURE):
             continue  # in-progress / queued / canceled runs aren't a "last status" yet
-        selection = run.asset_selection or frozenset()
+        selection = run.asset_selection
+        if not selection:
+            plan_id = run.execution_plan_snapshot_id
+            if plan_id and plan_id not in plans:
+                plans[plan_id] = _planned(instance, plan_id)
+            selection = plans.get(plan_id, frozenset())
         matched = [ak for ak in remaining if target_keys[ak] in selection]
         for ak in matched:
             out[ak] = {
