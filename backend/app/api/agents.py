@@ -219,6 +219,35 @@ async def connect_receipts(project_id: str, code_location: str) -> dict[str, Any
         attributes=agent_change.difference("", edit["after"]), title="Connect ratings to the receipt store", edit=edit).model_dump()
 
 
+@router.get("/{project_id}/deployed/knowledge")
+async def deployed_knowledge(project_id: str, days: int = 30) -> dict[str, Any]:
+    """The deployment's knowledge bases: how often each is looked up, and how its answers are rated."""
+    from ..services import plus_knowledge
+    from ..services.dagster_plus_client import DagsterPlusError
+    project, _ = _project(project_id)
+    if not project.is_dagster_plus:
+        raise HTTPException(status_code=404, detail="Not a Dagster+ project.")
+    try:
+        return await plus_knowledge.use(project, max(1, days))
+    except DagsterPlusError as e:
+        raise HTTPException(status_code=502, detail=str(e))
+
+
+@router.post("/{project_id}/deployed/knowledge")
+async def count_knowledge(project_id: str, code_location: str) -> dict[str, Any]:
+    """Drafts turning on the receipt store's own sensor. Its pull request is only opened when the person says so."""
+    from ..services import plus_knowledge
+    from ..services.dagster_plus_client import DagsterPlusError
+    project, _ = _project(project_id)
+    try:
+        edit = await plus_knowledge.plan(project, code_location)
+    except (plus_change.ChangeError, DagsterPlusError) as e:
+        raise HTTPException(status_code=409, detail=str(e))
+    return drafts_service.create_draft(
+        project_id=project_id, location_name=code_location, deployment_name=project.dagster_plus_deployment, component_type="Sensor", component_id="usage_sensor",
+        attributes=agent_change.difference(edit["before"], edit["after"]), title="Count how knowledge is used", edit=edit).model_dump()
+
+
 @router.get("/{project_id}/deployed/last-run")
 async def deployed_last_run(project_id: str, asset: list[str] = Query(...), input_tag: str = "agentic/input") -> dict[str, Any]:
     """What the steps of one deployed agent did the last time it ran. `asset`: the assets it saves."""
