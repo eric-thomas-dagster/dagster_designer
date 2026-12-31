@@ -106,11 +106,13 @@ def follow(project: Any, folder: Path) -> bool:
 
 
 def goes_with(components: list[Any], agent: Any) -> list[str]:
-    """What only exists because this agent can be asked."""
-    if not _is_agent(agent) or agent.id not in [a["name"] for a in listed(components)]:
+    """What only exists because this agent can be asked, or can ask."""
+    if not _is_agent(agent):
         return []
-    its, server = card_of(components, agent.id), server_of(components)
-    last = len(listed(components)) == 1 and not any(_uses(c) for c in components if c.id != agent.id)
+    its, server, asked = card_of(components, agent.id), server_of(components), [a["name"] for a in listed(components)]
+    if agent.id not in asked and not _uses(agent):
+        return []
+    last = asked in ([], [agent.id]) and not any(_uses(c) for c in components if c.id != agent.id)
     return [c.id for c in (its, server if last else None) if c is not None]
 
 
@@ -135,7 +137,7 @@ async def save(project: Any, folder: Path, component: str, name: str, about: str
     if about is None:
         if component not in [a["name"] for a in before]:
             return
-        gone = goes_with(project.components, agent)
+        gone = [c for c in goes_with(project.components, agent) if c != server.id or not _uses(agent)]  # it stays, and can still ask
         if server.id not in gone:
             await _put(project, TOOLS, server.id, settings(project.components, "", [a for a in before if a["name"] != component], {k: v for k, v in server.attributes.items() if k != "agents"}), refresh=not gone)
         for i, step in enumerate(gone):
