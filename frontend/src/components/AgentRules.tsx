@@ -30,6 +30,7 @@ export function AgentRules({ projectId, components, agent, onSave, onPicture }: 
   const change = onPicture && <button type="button" onClick={onPicture} className="whitespace-nowrap text-xs font-medium text-primary hover:underline">Change it in the picture</button>;
   const edit = () => setDraft({ spend: String(now.spend ?? ''), asks: String(now.asks ?? ''), minutes: String(now.minutes ?? ''), sites: (now.sites ?? []).join('\n'), anySite: !now.sites, ownKeys: !!now.ownKeys, carryOn: !!now.carryOn, retries: tries });
   const put = (next: Partial<NonNullable<typeof draft>>) => setDraft((d) => d && { ...d, ...next });
+  const limited = now.spend !== undefined || now.asks !== undefined || now.minutes !== undefined;
   const bad = draft && [draft.spend, draft.asks, draft.minutes].some((v) => v.trim() && number(v) === undefined);
   const done = () => draft && save.mutate({
     spend: number(draft.spend), asks: number(draft.asks) && Math.max(1, Math.round(number(draft.asks)!)), minutes: number(draft.minutes),
@@ -49,9 +50,10 @@ export function AgentRules({ projectId, components, agent, onSave, onPicture }: 
         <dl className="divide-y divide-gray-100">
           <Row label="A person has to approve">{people.length ? <>{people.map((p) => (p.before.length ? `${list(p.before)}, at “${p.name}”` : p.name)).join('; ')}</> : <Free>Nothing</Free>} {change}</Row>
           <Row label="What it can do and use">{can.length ? can.join('. ') : 'None. It only reads what goes in, and answers.'} {change}</Row>
-          <Row label="Most one run may spend">{draft ? box('Most one run may spend, in dollars', 'spend', '$') : now.spend !== undefined ? money(now.spend) : <Free>No limit</Free>}</Row>
+          {!draft && !limited && <Row label="What it may spend, ask and take"><Free>No limit</Free></Row>}
+          {(draft || limited) && <><Row label="Most one run may spend">{draft ? box('Most one run may spend, in dollars', 'spend', '$') : now.spend !== undefined ? money(now.spend) : <Free>No limit</Free>}</Row>
           <Row label="Most times it may ask an AI">{draft ? box('Most times one run may ask an AI', 'asks') : now.asks ?? <Free>No limit</Free>}</Row>
-          <Row label="Asks nothing more after">{draft ? box('Asks nothing more after this many minutes', 'minutes', '', 'minutes') : now.minutes !== undefined ? `${Math.round(now.minutes * 10) / 10} minute${now.minutes === 1 ? '' : 's'}` : <Free>No limit</Free>}</Row>
+          <Row label="Asks nothing more after">{draft ? box('Asks nothing more after this many minutes', 'minutes', '', 'minutes') : now.minutes !== undefined ? `${Math.round(now.minutes * 10) / 10} minute${now.minutes === 1 ? '' : 's'}` : <Free>No limit</Free>}</Row></>}
           <Row label="Websites it can reach, besides its AI">
             {draft ? (
               <span className="block space-y-1.5">
@@ -76,11 +78,11 @@ export function AgentRules({ projectId, components, agent, onSave, onPicture }: 
               ) : tried(tries)}
             </Row>
           )}
-          <Row label="When it reaches a limit">
+          {(draft || limited || now.sites || now.ownKeys) && <Row label="When it reaches a limit">
             {draft ? (
               <select aria-label="When it reaches a limit" value={draft.carryOn ? 'on' : 'stop'} onChange={(e) => put({ carryOn: e.target.value === 'on' })} className={`${INPUT_CLASS} !w-auto`}><option value="stop">Stop the run</option><option value="on">Carry on, and note it</option></select>
             ) : now.carryOn ? 'It carries on, and the run says so' : 'The run stops, and says why'}
-          </Row>
+          </Row>}
         </dl>
         {draft && (
           <div className="mt-3 flex flex-wrap items-center gap-3">

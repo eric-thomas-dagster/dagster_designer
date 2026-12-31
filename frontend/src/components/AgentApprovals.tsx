@@ -18,7 +18,7 @@ export function AgentApprovals({ projectId }: { projectId: string }) {
   return (
     <section aria-label="Waiting for you">
       <h3 className="mb-2 flex items-center gap-1.5 text-sm font-semibold text-gray-900"><Hand className="h-4 w-4 text-amber-600" /> Waiting for you</h3>
-      <ul className="space-y-3">{data.approvals.map((a) => <Asked key={`${a.component}:${a.step}:${a.key}:${a.fingerprint}`} projectId={projectId} asked={a} />)}</ul>
+      <ul className="space-y-3">{data.approvals.map((a) => <Asked key={`${a.component}:${a.step}:${a.key}:${a.fingerprint}`} projectId={projectId} asked={a} short />)}</ul>
       {data.problems?.map((p) => <p key={p.agent + p.text} className="mt-2 text-sm text-gray-600"><b className="font-medium text-gray-900">{readable(p.agent)}</b> may be waiting for an answer. {p.text}</p>)}
     </section>
   );
@@ -55,10 +55,12 @@ export function AskedHere({ projectId, assetKey, otherwise }: { projectId: strin
   return <ul aria-label="Waiting for you" className="space-y-3 p-3">{asked.map((a) => <Asked key={`${a.component}:${a.step}:${a.key}:${a.fingerprint}`} projectId={projectId} asked={a} onAnswered={(yes) => setAnswered({ asked: a, yes })} />)}</ul>;
 }
 
-function Asked({ projectId, asked, onAnswered }: { projectId: string; asked: Approval; onAnswered?: (yes: boolean) => void }) {
+function Asked({ projectId, asked, short = false, onAnswered }: { projectId: string; asked: Approval; /** Shows the start of a long answer, and the rest on a click. */ short?: boolean; onAnswered?: (yes: boolean) => void }) {
   const refresh = useQueryClient();
   const [why, setWhy] = useState('');
   const [sending, setSending] = useState(false);
+  const [all, setAll] = useState(false);
+  const cut = short && !all && !!asked.preview && (asked.preview.length > 400 || asked.preview.split('\n').length > 5);
   const answer = async (yes: boolean) => {
     setSending(true);
     try {
@@ -80,7 +82,8 @@ function Asked({ projectId, asked, onAnswered }: { projectId: string; asked: App
       <p className="text-sm font-medium text-gray-900">{readable(asked.agent)}: {readable(asked.step)}</p>
       {asked.again && <p className="mt-1 text-sm text-amber-800">You already approved this, but the agent couldn't carry on. See what went wrong under Runs, then approve it again to retry.</p>}
       {asked.summary && !sameText(asked.summary, asked.preview) && <p className="mt-1 whitespace-pre-wrap break-words text-sm text-gray-700">{asked.summary}</p>}
-      {asked.preview && <div className="mt-2 max-h-56 overflow-y-auto break-words rounded-md border border-gray-200 bg-gray-50 px-3 py-2 text-sm text-gray-800"><SimpleMarkdown text={asked.preview.replace(/([^\n])\n(?!\n)/g, '$1  \n')} /></div>}
+      {asked.preview && <div className={`mt-2 break-words rounded-md ${cut ? 'max-h-28 overflow-hidden [mask-image:linear-gradient(to_bottom,black_60%,transparent)]' : short ? '' : 'max-h-56 overflow-y-auto'} border border-gray-200 bg-gray-50 px-3 py-2 text-sm text-gray-800`}><SimpleMarkdown text={asked.preview.replace(/([^\n])\n(?!\n)/g, '$1  \n')} /></div>}
+      {(cut || (short && all)) && <button type="button" onClick={() => setAll(!all)} className="mt-1 text-xs font-medium text-primary hover:underline">{all ? 'Show less' : 'Read all of it'}</button>}
       <div className="mt-3 flex flex-wrap items-center gap-2">
         <input aria-label="Why (optional)" placeholder="Why (optional)" value={why} disabled={sending} onChange={(e) => setWhy(e.target.value)} className="min-w-[12rem] flex-1 rounded-md border border-gray-300 px-2 py-1.5 text-sm focus:outline-none focus:ring-2 focus:ring-blue-500" />
         {sending && <Loader2 className="h-4 w-4 animate-spin text-gray-400" />}

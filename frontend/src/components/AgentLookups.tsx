@@ -3,6 +3,7 @@ import { Loader2, Plus } from 'lucide-react';
 import { useProjectStore } from '@/hooks/useProject';
 import { ADDING_HINT } from '@/lib/addStep';
 import { FILES, FILES_LIBRARY, libraryProblem, limitOf, lookupsIn, prefixOf, runsOf, saveTool, toolFor, toolSettings, usesTool, withLimit, withLookup, type Lookup } from '@/lib/agentLookups';
+import { readable } from '@/lib/agentFlow';
 import { friendlyError } from '@/lib/friendlyError';
 import { useUpgradeLibrary } from '@/lib/libraryVersion';
 import { TABLES_TOOL } from '@/lib/agentTables';
@@ -75,7 +76,7 @@ export function AgentLookups({ attributes, onChange, title = 'What can it look t
                 {busy === l.assetName ? <Loader2 className="w-3.5 h-3.5 animate-spin text-gray-400" /> : (
                   <input type="checkbox" checked={usesTool(attributes, toolSettings(project.components, l).mcp_server_resource_key)} onChange={(e) => toggle(l, e.target.checked)} />
                 )}
-                <span className="flex-1 truncate" title={l.assetName}>{l.assetName}</span>
+                <span className="flex-1 truncate" title={l.assetName}>{readable(l.assetName)}</span>
                 <span className="text-xs text-gray-500">{{ graph: 'Knowledge graph', knowledge: 'Knowledge base', runs: 'What ran, what failed', files: 'Charts, PDF, Word, Excel, PowerPoint' }[l.kind]}</span>
               </label>
               {l.kind === 'files' && usesTool(attributes, toolSettings(project.components, l).mcp_server_resource_key) && <p className="ml-6 text-xs text-gray-600">What it makes is posted with its answer in Slack or Teams. A Slack app needs the permission <code>files:write</code> for it.</p>}
@@ -88,7 +89,7 @@ export function AgentLookups({ attributes, onChange, title = 'What can it look t
             <div key={s.step}>
               <label className="flex items-center gap-2 text-sm text-gray-800">
                 <input type="checkbox" checked={on} onChange={(e) => onChange(withLookup(attributes, s.name, e.target.checked, prefix))} />
-                <span className="flex-1 truncate" title={s.name}>{s.name}</span>
+                <span className="flex-1 truncate" title={s.name}>{readable(s.name)}</span>
                 <span className="text-xs text-gray-500">{s.service.toLowerCase() === s.name.replace(/[_-]/g, ' ').toLowerCase() ? s.about : s.service}</span>
               </label>
               {on && <Limit projectId={project.id} server={s} chosen={limitOf(attributes, prefix)} onChange={(tools) => onChange(withLimit(project.components, attributes, prefix, tools))} />}

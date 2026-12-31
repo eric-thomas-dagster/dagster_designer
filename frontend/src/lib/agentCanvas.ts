@@ -1,7 +1,7 @@
 /** What can be done to an agent on its canvas: adding, joining and parting steps. The settings are the ones the form edits. */
 import { isProgram, toolsOf, withTools } from './programStep';
 import { asLooker, fromLooker } from './claudeStep';
-import { addFlowStep, branchesOf, explicit, INPUT, linesOf, modelOf, pointed, reading, readsFrom, refsOf, settleBranches, STEP_KINDS, stepsOf, usesAgentModel, type FlowLine, type Step } from './agentFlow';
+import { addFlowStep, branchesOf, explicit, INPUT, linesOf, modelOf, pointed, reading, readsFrom, refsOf, settleBranches, STEP_KINDS, stepsOf, usesAgentModel, type FlowLine, type Step, readable } from './agentFlow';
 import { lookupsIn, RUNS, toolSettings, withLookup } from './agentLookups';
 import { connectionsIn } from './connectionChoices';
 import { connectionsUsed, usedThrough } from './mapUses';
@@ -153,6 +153,8 @@ export function toolsOn(components: ComponentInstance[], s: Step): StepTool[] {
   return [...found.values()];
 }
 
+/** What a step uses, as a person would write it. An address or a command stays as it is. */
+export const plainName = (name: string) => name.split(' › ').map((n) => (/^\w+$/.test(n) ? readable(n) : n)).join(' › ');
 /** All a step uses besides what it reads: its tools, then the connections it signs in with. What those use in turn is part of the name. */
 export function usesOn(components: ComponentInstance[], a: Settings, s: Step): StepTool[] {
   const known = new Set(connectionsIn(components).map((c) => c.key));

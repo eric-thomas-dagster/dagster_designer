@@ -7,7 +7,7 @@ import {
 import 'reactflow/dist/style.css';
 import { AlertCircle, Database, LayoutGrid, Loader2, LogIn, MessageSquare, Play, Plug, Plus, Repeat, Trash2, Undo2, Wrench, X, Zap } from 'lucide-react';
 import { useProjectStore } from '@/hooks/useProject';
-import { addSpecialist, canUseTools, giveSpecialist, giveTool, insertStep, isSaved, joinSteps, partSteps, saveResult, takeTool, topToBottom, usesOn, drawnLast, type StepTool } from '@/lib/agentCanvas';
+import { addSpecialist, canUseTools, giveSpecialist, giveTool, insertStep, isSaved, joinSteps, partSteps, saveResult, takeTool, topToBottom, usesOn, plainName, drawnLast, type StepTool } from '@/lib/agentCanvas';
 import { useStepKey } from '../hooks/useStepKey';
 import { branchesOf, branchName, flowProblem, INPUT, linesOf, mainLines, readable, readsFrom, removeFlowStep, settleBranches, stepAdvice, loopOf, STEP_KINDS, stepLabel, stepsOf, type Step } from '@/lib/agentFlow';
 import { lookupsIn, prefixOf, RUNS } from '@/lib/agentLookups';
@@ -97,7 +97,7 @@ const replyData = (attributes: Settings) => {
 const MARGIN = 24;
 
 /** The same drawing, only to look at, with only the lines to follow; pointing at a step, or picking it, lights up its own. */
-export function AgentDrawing({ attributes: saved, picked, onPick, tried }: { attributes: Settings; picked?: string | null; onPick?: (id: string) => void; /** How each step did, marked on its box. */ tried?: AgentTry['steps'] }) {
+export function AgentDrawing({ attributes: saved, picked, onPick, tried, small = false }: { /** In a list, where it is only to recognise the agent by. */ small?: boolean; attributes: Settings; picked?: string | null; onPick?: (id: string) => void; /** How each step did, marked on its box. */ tried?: AgentTry['steps'] }) {
   const components = useProjectStore((s) => s.currentProject?.components);
   const frame = useRef<HTMLDivElement>(null);
   const [room, setRoom] = useState(0);
@@ -134,7 +134,7 @@ export function AgentDrawing({ attributes: saved, picked, onPick, tried }: { att
   const own = (e: Edge) => [at, picked].some((id) => id && (e.source === id || e.target === id));
   const shown = edges.map((e) => ({ ...e, selected: own(e), zIndex: own(e) ? 1 : 0 }));
   const boxes = useMemo(() => (picked ? nodes.map((n) => (n.id === picked ? { ...n, data: { ...n.data, picked: true } } : n)) : nodes), [nodes, picked]);
-  const zoom = Math.max(0.45, Math.min(1, (room - 2 * MARGIN) / width));
+  const zoom = Math.max(0.45, Math.min(small ? 0.7 : 1, (room - 2 * MARGIN) / width));
   return (
     <div>
     <div ref={frame} role="group" aria-label="How the steps fit together" className="overflow-hidden rounded-md border border-gray-200 bg-gray-50" style={{ height: height * zoom + 2 * MARGIN }}>
@@ -634,7 +634,7 @@ function StepBox({ id, data }: NodeProps<StepData>) {
       {row.map(({ t, x: at, width }) => (
         <span key={t.name} title={`${readable(step.id)} ${t.connection ? 'connects with' : 'can use'} ${t.name}`} style={{ left: at, top: height - 1 + DROP, width, height: TAG }}
           className={`absolute flex items-center justify-center gap-1 rounded-full border px-2 text-[11px] ${t.connection ? 'border-teal-400 bg-teal-50 text-teal-800' : 'border-violet-400 bg-violet-50 text-violet-800'}`}>
-          {t.connection ? <Plug className="h-3 w-3 flex-shrink-0" aria-hidden /> : <Wrench className="h-3 w-3 flex-shrink-0" aria-hidden />}<span className="truncate">{t.name}</span>
+          {t.connection ? <Plug className="h-3 w-3 flex-shrink-0" aria-hidden /> : <Wrench className="h-3 w-3 flex-shrink-0" aria-hidden />}<span className="truncate">{plainName(t.name)}</span>
           {t.tool && !data.looking && <button type="button" aria-label={`Stop ${readable(step.id)} using ${t.name}`} onClick={(e) => { e.stopPropagation(); data.onTake(t); }} className="nodrag flex-shrink-0 text-violet-400 hover:text-violet-900"><X className="h-3 w-3" /></button>}
         </span>
       ))}

@@ -47,3 +47,12 @@ it('leaves a step alone that nobody has to answer', async () => {
   render(<QueryClientProvider client={new QueryClient()}><AskedHere projectId="p" assetKey="review_note_draft" otherwise="Run this step" /></QueryClientProvider>);
   expect(await screen.findByText('Run this step')).toBeTruthy();
 });
+
+it('shows the start of a long answer, and the rest on a click', async () => {
+  await show(asked);
+  expect(screen.queryByRole('button', { name: 'Read all of it' })).toBeNull();
+  cleanup();
+  await show({ ...asked, preview: ['Send it?', ...Array.from({ length: 12 }, (_, i) => `Line ${i}`)].join('\n\n') });
+  fireEvent.click(screen.getByRole('button', { name: 'Read all of it' }));
+  expect(screen.getByRole('button', { name: 'Show less' })).toBeTruthy();
+});

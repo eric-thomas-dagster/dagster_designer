@@ -1,5 +1,8 @@
 import { useEffect, useMemo, useRef, useState, type PointerEvent, type ReactNode } from 'react';
 import { ArrowDown, ArrowUp, ChevronDown, ChevronRight, Plus, Trash2, Workflow, X } from 'lucide-react';
+import { useQuery } from '@tanstack/react-query';
+import { connectionsApi } from '@/services/api';
+import { ANSWER_PROVIDERS } from '@/lib/ragQuery';
 import { useProjectStore } from '@/hooks/useProject';
 import { useStepKey } from '../hooks/useStepKey';
 import {
@@ -18,7 +21,7 @@ import { ApprovalFields, ComponentFields, OutcomeFields, PythonFields, RuleField
 import { ClaudeCloudTaskFields } from './ClaudeCloudTaskFields';
 import { ProgramStepFields, WhoDecides } from './ProgramStepFields';
 import { CAN_TYPESAFE, isProgram } from '@/lib/programStep';
-import { canChangeDoer, withTicked } from '@/lib/doneBy';
+import { canChangeDoer, DOERS, withTicked } from '@/lib/doneBy';
 import { WhoDoesIt } from './WhoDoesIt';
 import { ClaudeStepFields } from './ClaudeStepFields';
 import { FlowPicture } from './FlowPicture';
@@ -63,6 +66,7 @@ export function AgentFlowEditor({ attributes: given, onChange: changed, startOnC
   const [over, setOver] = useState<number | null>(null);
   const justDragged = useRef(false);
   const steps = stepsOf(attributes);
+  const simple = steps.length === 1 && canChangeDoer(steps[0], true);
   const add = (op: string, at: number) => { onChange(addFlowStep(attributes, op, at)); setAdding(null); setOpen(at); };
   const move = (from: number, to: number) => {
     if (from === to) return;
@@ -103,9 +107,11 @@ export function AgentFlowEditor({ attributes: given, onChange: changed, startOnC
           <h4 className={HEADING}>What it does</h4>
           <button type="button" onClick={() => setCanvas(true)} className="inline-flex items-center gap-1.5 rounded-md border border-gray-300 bg-white px-2.5 py-1 text-xs text-gray-700 hover:border-violet-400"><Workflow className="h-3.5 w-3.5 text-violet-600" /> Open the canvas</button>
         </div>
-        {steps.length > 0 && <div className="mb-3"><FlowPicture attributes={attributes} open={open} onOpen={(i) => setOpen(open === i ? null : i)} /></div>}
+        {steps.length > 1 && <div className="mb-3"><FlowPicture attributes={attributes} open={open} onOpen={(i) => setOpen(open === i ? null : i)} /></div>}
+        {/* An agent of one step is only its instructions and what it may use: nothing to open or to put in order. */}
+        {simple && <div className="space-y-3"><StepFields attributes={attributes} step={steps[0]} index={0} onChange={onChange} /></div>}
         <ol>
-          {steps.map((step, i) => (
+          {!simple && steps.map((step, i) => (
             <li key={i} data-flow-step={i}>
               {adding === i ? <StepKinds onPick={(op) => add(op, i)} onClose={() => setAdding(null)} /> : (
                 <div className="group flex h-6 items-center justify-center">
@@ -194,6 +200,7 @@ export function FlowInput({ attributes, onChange }: { attributes: Settings; onCh
   const nodes = useProjectStore((s) => s.currentProject?.graph.nodes);
   const components = useProjectStore((s) => s.currentProject?.components);
   const [more, setMore] = useState(false);
+  const [byItself, setByItself] = useState(false);
   const source: Settings = attributes.source ?? {};
   // Each thing that can start it is a choice of its own.
   const kind = eventOf(attributes) ? source.event : source.kind ?? 'literal';
@@ -218,11 +225,13 @@ export function FlowInput({ attributes, onChange }: { attributes: Settings; onCh
       <div role="group" aria-label="Where it comes from" className="mt-1 flex flex-wrap gap-1.5">
         {Object.entries({ ...INPUT_KINDS, ...(INPUT_KINDS[kind] || STARTS[kind] ? {} : { [kind]: readable(kind) }) } as Record<string, string>).map(chip)}
       </div>
+      {!byItself && !STARTS[kind] ? <button type="button" onClick={() => setByItself(true)} className={`${LINK} mt-2`}><Plus className="h-3.5 w-3.5" /> Start it by itself instead</button> : <>
       <h5 className="mt-2 text-xs text-gray-500">Or start it by itself, when there is</h5>
       <div role="group" aria-label="What starts it" className="mt-1 flex flex-wrap gap-1.5">
         {Object.entries(STARTS).filter(([id]) => more || id === kind || !QUEUES.includes(id)).map(chip)}
         {!more && <button type="button" onClick={() => setMore(true)} className="px-1.5 text-xs text-primary hover:underline">More</button>}
       </div>
+      </>}
       <div className="mt-1.5">
         {kind === 'literal' && <textarea aria-label="Text that goes in" rows={4} value={source.text ?? ''} onChange={(e) => set({ ...source, kind, text: e.target.value })} placeholder="A question, a document, or one item per line" className={INPUT_CLASS} />}
         {kind === 'upstream_asset' && (others.length === 0 && !source.upstream_asset_key
@@ -253,16 +262,27 @@ export function FlowInput({ attributes, onChange }: { attributes: Settings; onCh
 
 export function FlowModel({ attributes, onChange }: { attributes: Settings; onChange: (next: Settings) => void }) {
   const models = modelsIn(attributes);
+  const projectId = useProjectStore((s) => s.currentProject?.id) ?? '';
+  const { data: keys } = useQuery({ queryKey: ['saved-keys', projectId], queryFn: () => connectionsApi.keys(projectId), enabled: !!projectId });
+  const now = modelOf(attributes);
+  const ready = !!now.model && (!!now.connection || !!keys?.keys.find((k) => k.name === now.apiKeyEnvVar)?.filled_in);
+  // One line while nothing needs doing. Once open it stays, also when the key that was missing is filled in.
+  const [change, setChange] = useState(false);
+  useEffect(() => { if (keys && !ready) setChange(true); }, [keys, ready]);
   if (!models.length) return null;
   return (
     <section aria-label="AI model">
-      <h4 className={`${HEADING} mb-1.5`}>Who does the thinking</h4>
+      <h4 className={`${HEADING} mb-1.5`}>AI model</h4>
       {models.length > 1 ? (<>
         <p className="text-xs text-gray-600">
           Its steps use different models: {models.join(', ')}.{' '}
           <button type="button" onClick={() => onChange(withModel(attributes, modelOf(attributes)))} className="text-primary hover:underline">Use {models[0]} for all</button>
         </p>
         {models.map((m) => <RetiredModelHint key={m} model={m} />)}
+      </>) : !change ? (<>
+        <p className="text-sm text-gray-800">{ANSWER_PROVIDERS[now.provider]?.label ?? now.provider}, {now.model.split('/').pop()}{' '}
+          <button type="button" onClick={() => setChange(true)} className="ml-1 text-xs text-primary hover:underline">Change</button></p>
+        <RetiredModelHint model={now.model} />
       </>) : <ModelFields value={modelOf(attributes)} onChange={(m) => onChange(withModel(attributes, m))} />}
     </section>
   );
@@ -281,11 +301,24 @@ export function StepFields({ attributes, step, index, onChange, specialist }: { 
   const key = useStepKey(step, stepsOf(attributes));
   const advice = stepAdvice(step, stepsOf(attributes));
   const nameOf = (id: string) => (id === INPUT ? 'What goes in' : readable(id));
+  const simple = alone && canChangeDoer(step, true);
+  const name = <Field label={simple ? 'Name of its answer' : 'Name'}><NameInput label="Name" value={step.id} onChange={(id) => onChange(renameFlowStep(attributes, step.id, id))} /></Field>;
+  // What it should do comes first, where that is what the step is about.
+  const first = step.op in DOERS || step.op === 'llm_call';
+  // The rest have one set of instructions, when they run a model at all.
+  const instructions = (step.op === 'claude_code' || isProgram(step.op) || ('model' in step && !['plan', 'decide', 'verify'].includes(step.op))) && (
+        <Instructions label={['classify', 'extract'].includes(step.op) ? 'Instructions (optional)' : 'Instructions'} value={step.system_prompt} onChange={(v) => set({ system_prompt: v || undefined })} />
+      );
+  const everything = (
+      <details className="text-xs">
+        <summary className="cursor-pointer select-none text-gray-500 hover:text-gray-700">Everything about this step</summary>
+        <Raw value={step} onChange={(next) => onChange(changeFlowStep({ ...attributes, steps: stepsOf(attributes).map((s) => (s.id === step.id ? ({ id: step.id, op: step.op } as Step) : s)) }, step.id, { ...next, id: step.id }))} />
+      </details>
+  );
 
   return (
     <>
-      <Field label="Name"><NameInput label="Name" value={step.id} onChange={(id) => onChange(renameFlowStep(attributes, step.id, id))} /></Field>
-      {canChangeDoer(step, alone) && <WhoDoesIt key={`who:${key}`} step={step} onChange={(next) => onChange(withDoer(latest.current, next, firstModel(useProjectStore.getState().currentProject?.components ?? [])))} />}
+      {!simple && name}
 
       {step.inputs ? <p className="text-xs text-gray-600">Reads: {reads.map(nameOf).join(', ')}</p>
         : step.op === 'synthesize' ? (
@@ -313,6 +346,8 @@ export function StepFields({ attributes, step, index, onChange, specialist }: { 
           </Field>
         )}
 
+      {first && instructions}
+      {canChangeDoer(step, alone) && <WhoDoesIt key={`who:${key}`} step={step} onChange={(next) => onChange(withDoer(latest.current, next, firstModel(useProjectStore.getState().currentProject?.components ?? [])))} />}
       {advice && <p className="text-xs text-amber-700">{advice}</p>}
       {step.op === 'classify' && <Labels value={step.labels ?? []} onChange={(labels) => set({ labels })} />}
       {step.op === 'extract' && <Details schema={step.output_schema} onChange={(output_schema) => set({ output_schema })} />}
@@ -342,7 +377,6 @@ export function StepFields({ attributes, step, index, onChange, specialist }: { 
       {(step.op === 'tool_use_loop' || (alone && step.op === 'llm_call')) && (
         <>
           <AgentLookups attributes={step} onChange={alone ? (c) => onChange({ ...latest.current, steps: stepsOf(latest.current).map((s) => (s.id === step.id ? withTicked(s, c) : s)) }) : set} />
-          {step.op === 'tool_use_loop' && <TimesField label="Rounds of looking things up, at most" value={step.max_iterations ?? 10} max={50} onChange={(max_iterations) => set({ max_iterations })} />}
         </>
       )}
       {step.op === 'claude_code' && <ClaudeStepFields step={step} set={set} />}
@@ -376,15 +410,18 @@ export function StepFields({ attributes, step, index, onChange, specialist }: { 
       {step.op === 'invoke_component' && <ComponentFields step={step} set={set} />}
       {step.op === 'mcp_call' && <ToolFields step={step} set={set} />}
       {CAN_TYPESAFE.includes(step.op) && <WhoDecides step={step} set={set} own={{ model: modelOf(attributes).model, key: attributes.llm_resource_key ? undefined : modelOf(attributes).apiKeyEnvVar }} />}
-      {/* The rest have one set of instructions, when they run a model at all. */}
-      {(step.op === 'claude_code' || isProgram(step.op) || ('model' in step && !['plan', 'decide', 'verify'].includes(step.op))) && (
-        <Instructions label={['classify', 'extract'].includes(step.op) ? 'Instructions (optional)' : 'Instructions'} value={step.system_prompt} onChange={(v) => set({ system_prompt: v || undefined })} />
-      )}
+      {!first && instructions}
 
-      <details className="text-xs">
-        <summary className="cursor-pointer select-none text-gray-500 hover:text-gray-700">Everything about this step</summary>
-        <Raw value={step} onChange={(next) => onChange(changeFlowStep({ ...attributes, steps: stepsOf(attributes).map((s) => (s.id === step.id ? ({ id: step.id, op: step.op } as Step) : s)) }, step.id, { ...next, id: step.id }))} />
-      </details>
+      {simple || step.op === 'tool_use_loop' ? (
+        <details className="text-xs">
+          <summary className="cursor-pointer select-none text-gray-500 hover:text-gray-700">More options</summary>
+          <div className="mt-2 space-y-3">
+            {simple && name}
+            {step.op === 'tool_use_loop' && <TimesField label="Rounds of looking things up, at most" value={step.max_iterations ?? 10} max={50} onChange={(max_iterations) => set({ max_iterations })} />}
+            {everything}
+          </div>
+        </details>
+      ) : everything}
     </>
   );
 }
