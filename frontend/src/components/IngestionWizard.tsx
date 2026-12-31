@@ -7,6 +7,7 @@ import { useProjectStore } from '@/hooks/useProject';
 import { useSimpleMode } from '@/hooks/useSimpleMode';
 import { assetNameFromPath, displayNameFor } from '@/lib/componentDisplayNames';
 import type { ComponentInstance } from '@/types';
+import { SavedKeyField } from './SavedKeyField';
 import { CreateEnvVarForm, EnvVarPicker, useProjectEnvVars } from './ingestion-wizard/EnvVarPicker';
 import { FieldShell, SchemaField } from './ingestion-wizard/SchemaField';
 import { Collapsible, Row, WizardShell } from './ingestion-wizard/WizardShell';
@@ -300,8 +301,8 @@ export function IngestionWizard({ componentType, onClose, onSave, onUseFullForm,
               <>
                 <div className="space-y-2">
                   {([
-                    ['env', 'Environment variable holding the connection string', 'recommended'],
-                    ['fields', 'Enter the connection details', 'written into the configuration'],
+                    ['env', 'Paste its connection address', 'recommended, kept out of the step itself'],
+                    ['fields', 'Fill in the details one by one', 'saved in the step, readable by anyone with the project'],
                   ] as const).map(([mode, label, hint]) => (
                     <label key={mode} className="flex cursor-pointer items-start gap-2 text-sm">
                       <input type="radio" className="mt-1" checked={state.destination.credentialMode === mode} onChange={() => setDest({ credentialMode: mode })} />
@@ -310,14 +311,14 @@ export function IngestionWizard({ componentType, onClose, onSave, onUseFullForm,
                   ))}
                 </div>
                 {state.destination.credentialMode === 'env' ? (
-                  <FieldShell label="Environment variable" required>
-                    <EnvVarPicker
+                  <FieldShell label="Connection address" required>
+                    {!isCloud ? <SavedKeyField projectId={projectId} componentType={dk} field={`${dk}_destination_url`} value={state.destination.envName} onChange={(name) => setDest({ envName: name })} /> : <EnvVarPicker
                       projectId={projectId}
                       value={state.destination.envName}
                       onChange={(name) => setDest({ envName: name })}
                       suggestion={suggestEnvName(`${dk}_destination_url`, '')}
-                      canCreate={!isCloud}
-                    />
+                      canCreate={false}
+                    />}
                   </FieldShell>
                 ) : (
                   <DestinationFields option={destOption} values={state.destination.fieldValues[dk] ?? {}} onChange={(v) => setDest({ fieldValues: { ...state.destination.fieldValues, [dk]: v } })} />
@@ -325,13 +326,13 @@ export function IngestionWizard({ componentType, onClose, onSave, onUseFullForm,
                 {state.destination.credentialMode === 'fields' && (
                   <p className="flex items-start gap-1.5 text-xs text-amber-700">
                     <AlertTriangle className="mt-0.5 h-3.5 w-3.5 shrink-0" />
-                    These details are written into the component's YAML as a connection string. An environment variable keeps the secret out of the file.
+                    These details, the password too, are saved as readable text in the project. Pasting the connection address keeps them out.
                   </p>
                 )}
               </>
             ) : (
               <p className="rounded-md bg-gray-50 p-3 text-xs text-gray-600">
-                {dk === 'filesystem' ? "A folder on this computer needs none. A cloud folder" : destLabel(dk)} reads its credentials from environment variables when it runs, following dlt's standard names. Nothing to enter here.
+                {dk === 'filesystem' ? "A folder on this computer needs none. A cloud folder" : destLabel(dk)} reads its login from this project's saved keys when it runs. Nothing to enter here.
               </p>
             )}
           </div>
@@ -423,7 +424,7 @@ export function IngestionWizard({ componentType, onClose, onSave, onUseFullForm,
   return (
     <WizardShell
       title={addTitle(pickedName ?? loaded?.name?.replace(/Component$/, '').replace(/([a-z0-9])([A-Z])/g, '$1 $2') ?? 'ingestion')}
-      description={typeof loaded?.description === 'string' && loaded.description !== 'None' ? loaded.description.split('\n')[0] : 'Set up where the data comes from and where it goes.'}
+      description={advanced && typeof loaded?.description === 'string' && loaded.description !== 'None' ? loaded.description.split('\n')[0] : 'Set up where the data comes from and where it goes.'}
       steps={steps.map((id) => STEP_LABEL[id])}
       stepIndex={stepIndex}
       onStep={setStepIndex}

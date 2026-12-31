@@ -243,6 +243,9 @@ export function fieldWords(name: string, schema: any, simple: boolean, label = p
 const plainLabel = (label: string): string => label.replace(/ Env Var$/, ' (saved secret)').replace(/\bApi\b/g, 'API').replace(/\bUrl\b/g, 'URL').replace(/\bId\b/g, 'ID').replace(/\bSql\b/g, 'SQL');
 
 const SWAPS: Array<[RegExp, string]> = [
+  [/\bRequired unless `?resource_key`? is (?:set|given)\b/gi, 'Not needed with a saved connection'], [/\bIgnored (?:when|if) `?resource_key`? is (?:set|given)\b/gi, 'Not used with a saved connection'],
+  [/\bName \(resource_key\) of an? /g, 'A '], [/\bName \(resource_key\) of the /g, 'The '], [/ \(an? \w+_resource component\)/g, ''],
+  [/\bSet this OR (?:database_url|database_url_env_var) OR resource_key\b/g, 'Not needed with a saved connection'],
   [/\b(?:upstream|input|incoming) (?:pandas )?data ?frame(s?)\b(?: asset(?! key))?/gi, 'incoming table$1'], [/\bdata ?frame asset\b(?! key)/gi, 'table'],
   [/\bdata ?frames\b/gi, 'tables'], [/\bdata ?frame\b/gi, 'table'],
   [/\bupstream (columns?|rows?|tables?|data)\b/gi, 'incoming $1'],

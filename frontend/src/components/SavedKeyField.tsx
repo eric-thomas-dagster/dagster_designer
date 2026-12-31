@@ -18,12 +18,15 @@ export function SavedKeyField({ projectId, componentType, field, value, onChange
   canPaste?: boolean;
 }) {
   const queryClient = useQueryClient();
-  const [mode, setMode] = useState<'pick' | 'paste' | 'name'>('pick');
+  const [chosen, setMode] = useState<'pick' | 'paste' | 'name'>('pick');
   const [pasted, setPasted] = useState('');
   const [saving, setSaving] = useState(false);
   const [problem, setProblem] = useState<string | null>(null);
   const { data } = useQuery({ queryKey: ['saved-keys', projectId], queryFn: () => connectionsApi.keys(projectId), enabled: !!projectId });
   const names = rankKeys((data?.keys ?? []).map((k) => k.name), componentType, field);
+  // Nothing saved yet leaves one thing to do. The box is there right away, without a list that is empty.
+  const first = !!data && !names.length && !value && canPaste;
+  const mode = first && chosen === 'pick' ? 'paste' : chosen;
   const empty = !!data && !!value && /^\w+$/.test(value) && !data.keys.find((k) => k.name === value)?.filled_in;
   const long = /credentials|json|pem|private_key/.test(field);
   const box = 'w-full rounded-md border border-gray-300 px-3 py-2 text-sm';
@@ -45,16 +48,21 @@ export function SavedKeyField({ projectId, componentType, field, value, onChange
   };
 
   if (mode === 'paste') {
-    const props = { value: pasted, onChange: (e: { target: { value: string } }) => setPasted(e.target.value), autoFocus: true, autoComplete: 'off', 'aria-label': 'New key', className: box };
+    // Going on to the next field or step must not lose what was pasted.
+    const leave = (e: { currentTarget: HTMLElement; relatedTarget: EventTarget | null }) => {
+      if (pasted.trim() && !saving && !e.currentTarget.parentElement?.contains(e.relatedTarget as Node | null)) void save();
+    };
+    const props = { onBlur: leave, value: pasted, onChange: (e: { target: { value: string } }) => setPasted(e.target.value), autoFocus: !first, placeholder: first ? 'Paste it here' : undefined, autoComplete: 'off', 'aria-label': 'New key', className: box };
     return (
       <div className="space-y-1.5">
         {long ? <textarea {...props} rows={3} spellCheck={false} /> : (
           <input {...props} type="password" onKeyDown={(e) => { if (e.key === 'Enter') { e.preventDefault(); if (pasted.trim() && !saving) save(); } }} />
         )}
-        <div className="flex gap-2">
+        {(!first || pasted) && <div className="flex gap-2">
           <button type="button" onClick={save} disabled={!pasted.trim() || saving} className="rounded-md bg-primary px-3 py-1 text-sm text-primary-foreground hover:opacity-90 disabled:opacity-50">{saving ? 'Saving…' : 'Save key'}</button>
           <button type="button" onClick={() => { setMode('pick'); setPasted(''); setProblem(null); }} className="rounded-md px-3 py-1 text-sm text-gray-700 hover:bg-gray-100">Cancel</button>
-        </div>
+        </div>}
+        {first && <p className="text-xs text-gray-500">Saved on this computer, not in the step itself. <button type="button" onClick={() => setMode('name')} className="text-primary hover:underline">It’s in an environment variable</button></p>}
         {problem && <p role="alert" className="text-xs text-red-700">{problem}</p>}
       </div>
     );

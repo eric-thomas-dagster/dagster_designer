@@ -1,5 +1,9 @@
 import { useState } from 'react';
 import { EnvVarPicker } from './EnvVarPicker';
+import { SavedKeyField } from '../SavedKeyField';
+import { keyHelp, keyLabel } from '@/lib/savedKeys';
+import { useSimpleMode } from '@/hooks/useSimpleMode';
+import { fieldWords } from '@/lib/stepForm';
 import { CONNECTION_HELP, connectionLabel, wantedService, wantedTypes } from '@/lib/connectionChoices';
 import { FieldHelp } from '../FieldHelp';
 import { optionLabel } from '@/lib/fieldHelp';
@@ -45,8 +49,10 @@ export function SchemaField({
   resources?: ProjectResource[];
 }) {
   const catalog = useConnectionCatalog();
-  const label = (isResourceField(name, field) && connectionLabel(field, catalog)) || labelFor(name, field);
-  const description = typeof field.description === 'string' ? field.description : undefined;
+  const { simple } = useSimpleMode();
+  const words = fieldWords(name, field, simple, labelFor(name, field));
+  const label = (isResourceField(name, field) && connectionLabel(field, catalog)) || words.label;
+  const description = typeof field.description === 'string' ? words.help : undefined;
 
   if (isResourceField(name, field)) {
     const choices = compatibleResources(field, resources);
@@ -88,6 +94,13 @@ export function SchemaField({
     );
   }
 
+  if (isEnvVarNameField(name, field) && canCreateEnv) {
+    return (
+      <FieldShell label={keyLabel(labelFor(name, field))} required={required} description={keyHelp(field.description ?? '')}>
+        <SavedKeyField projectId={projectId} componentType={sourceName} field={name} value={typeof value === 'string' ? value : ''} onChange={(v) => onChange(v || undefined)} />
+      </FieldShell>
+    );
+  }
   if (isEnvVarNameField(name, field)) {
     return (
       <FieldShell label={label} required={required} description={description}>
@@ -176,7 +189,7 @@ export function SchemaField({
       <SecretField
         label={label} required={required} description={description}
         value={isSecretValue(value) ? value : newSecret(name, sourceName)}
-        onChange={onChange} projectId={projectId} suggestion={suggestEnvName(name, sourceName)} canCreateEnv={canCreateEnv}
+        onChange={onChange} projectId={projectId} suggestion={suggestEnvName(name, sourceName)} canCreateEnv={canCreateEnv} name={name} sourceName={sourceName}
       />
     );
   }
@@ -247,11 +260,18 @@ function JsonField({
 
 /** A credential: by default a variable read at run time, so the secret never lands in the configuration. */
 function SecretField({
-  label, required, description, value, onChange, projectId, suggestion, canCreateEnv,
+  label, required, description, value, onChange, projectId, suggestion, canCreateEnv, name, sourceName,
 }: {
   label: string; required?: boolean; description?: string; value: SecretValue; onChange: (v: SecretValue) => void;
-  projectId: string; suggestion: string; canCreateEnv: boolean;
+  projectId: string; suggestion: string; canCreateEnv: boolean; name: string; sourceName: string;
 }) {
+  if (canCreateEnv && value.mode === 'env') {
+    return (
+      <FieldShell label={label} required={required} description={description}>
+        <SavedKeyField projectId={projectId} componentType={sourceName} field={name} value={value.envName} onChange={(envName) => onChange({ ...value, envName })} />
+      </FieldShell>
+    );
+  }
   const choices: Array<[SecretValue['mode'], string, string]> = [
     ['env', 'Environment variable', 'recommended'],
     ['value', 'Enter the value', 'stored in the configuration as text'],
