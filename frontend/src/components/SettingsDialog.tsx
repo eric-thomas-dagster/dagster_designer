@@ -492,10 +492,9 @@ function FastLoadingSection() {
         <span>
           Load projects faster on this machine
           <span className="block text-xs text-gray-500 mt-0.5">
-            Skips building the full component-library catalog each time Designer loads a project's
-            definitions (about half the time on small projects). Only affects Designer's local
-            processes: Dagster+ deployments are unchanged and still list every component. Needs
-            dagster-community-components 0.10.110 or newer; older projects are unaffected.
+            Starting Dagster, running steps and saving take about half as long. The only thing you
+            miss is the list of every component on the Docs page of the Dagster UI. Dagster+ is
+            not affected.
           </span>
         </span>
       </label>
