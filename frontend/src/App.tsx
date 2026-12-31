@@ -1073,6 +1073,7 @@ function App() {
       const result = await projectsApi.validate(currentProject.id);
       setValidationResult(result);
       setShowValidationDialog(true);
+      if (result.valid) void queryClient.invalidateQueries({ queryKey: ['validation-status', currentProject.id] }); // or the bar goes on saying it doesn't load
     } catch (error) {
       console.error('Failed to validate project:', error);
       notify.problem(error, { title: 'Could not check the project' });
