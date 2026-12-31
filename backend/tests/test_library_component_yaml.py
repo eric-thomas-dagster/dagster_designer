@@ -178,3 +178,34 @@ def test_a_step_that_works_with_files_keeps_what_it_waits_for(service, tmp_path,
                           attributes={"asset_name": "moved", "deps": ["made"]})]))
     written = yaml.safe_load((defs_dir / "moved" / "defs.yaml").read_text(encoding="utf-8"))
     assert written["attributes"] == {"asset_name": "moved", "deps": ["made"]}
+
+
+def test_a_save_leaves_what_was_edited_outside_designer_in_the_other_steps(service, tmp_path, monkeypatch):
+    """Every save wrote every step from the project's own list, and so put back what an editor or a git pull had changed."""
+    from app.models.project import ProjectUpdate
+    for name in ("_update_project_dependencies", "_install_project_dependencies", "_generate_definitions_with_asset_customizations"):
+        monkeypatch.setattr(service, name, lambda project: None)
+    defs_dir = tmp_path / "my_proj" / "src" / "my_proj" / "defs"
+    defs_dir.mkdir(parents=True)
+    make = lambda i, model: ComponentInstance(id=i, component_type="dagster_community_components.LLMTransformComponent", label=i, attributes={"asset_name": i, "model": model, "more": {"a": [1]}})
+    project = Project(id="proj1", name="My Proj", directory_name="my_proj", components=[make("one", "old"), make("two", "old")])
+    service._save_project(project)
+    service._generate_component_yaml_files(project)
+    one, two = (defs_dir / i / "defs.yaml" for i in ("one", "two"))
+    by_hand = "# mine\n" + one.read_text(encoding="utf-8").replace("old", "by hand")
+    one.write_text(by_hand, encoding="utf-8")
+
+    service.update_project("proj1", ProjectUpdate(components=[make("one", "old"), make("two", "new")]))
+    assert one.read_text(encoding="utf-8") == by_hand
+    assert yaml.safe_load(two.read_text(encoding="utf-8"))["attributes"]["model"] == "new"
+
+    # Changed inside its settings, on the very object the project gave: still a change.
+    live = service.get_project("proj1")
+    live.components[1].attributes["more"]["a"].append(2)
+    service.update_project("proj1", ProjectUpdate(components=live.components))
+    assert yaml.safe_load(two.read_text(encoding="utf-8"))["attributes"]["more"] == {"a": [1, 2]}
+
+    # A step whose file is gone gets it back; one that is changed in Designer is written.
+    two.unlink()
+    service.update_project("proj1", ProjectUpdate(components=[make("one", "in designer"), live.components[1]]))
+    assert two.exists() and yaml.safe_load(one.read_text(encoding="utf-8"))["attributes"]["model"] == "in designer"

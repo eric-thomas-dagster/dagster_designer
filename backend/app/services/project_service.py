@@ -52,6 +52,12 @@ _dependency_locks: Dict[str, asyncio.Lock] = {}
 _project_json_cache: dict[str, tuple[float, dict]] = {}
 
 
+def _same_settings(component, before: dict | None) -> bool:
+    """Whether a step is as it was when the project was saved last."""
+    now = component if isinstance(component, dict) else component.model_dump(mode="json")
+    return before is not None and all((now.get(k) or None) == (before.get(k) or None) for k in ("component_type", "attributes", "translation", "post_processing"))
+
+
 def _installed_editable(project_dir: Path) -> bool:
     """Whether the project itself is already in its environment as an editable install of this very folder."""
     import tomllib
@@ -930,6 +936,12 @@ class ProjectService:
         # looping every node of a 30k-asset graph per save blocked the server for minutes.
         lazy_touched_ids: set[str] | None = None
 
+        # As it was saved last, read from the file: what get_project gives shares its insides with the cache.
+        try:
+            saved_before = {c["id"]: c for c in json.loads(self._get_project_file(project_id).read_text(encoding="utf-8")).get("components") or []} if "components" in update_data else {}
+        except (OSError, ValueError, KeyError, TypeError):
+            saved_before = {}
+
         # Convert dicts to proper Pydantic models before setting
         for field, value in update_data.items():
             if field == "components" and isinstance(value, list):
@@ -1020,7 +1032,7 @@ class ProjectService:
             self._update_project_dependencies(project)
             self._install_project_dependencies(project)
             # Generate YAML files for primitive components (job, schedule, sensor, asset_check)
-            self._generate_component_yaml_files(project)
+            self._generate_component_yaml_files(project, unchanged={c.id for c in project.components if _same_settings(c, saved_before.get(c.id))})
             # Generate definitions.py with asset customizations
             self._generate_definitions_with_asset_customizations(project)
             print(f"[update_project] YAML generation and definitions completed", flush=True)
@@ -2920,10 +2932,12 @@ class ProjectService:
         except Exception as e:
             print(f"⚠️  Error updating pyproject.toml: {e}")
 
-    def _generate_component_yaml_files(self, project: Project):
+    def _generate_component_yaml_files(self, project: Project, unchanged: set[str] | frozenset[str] = frozenset()):
         """Generate YAML files for primitive components (job, schedule, sensor, asset_check).
 
         These components use custom Dagster component classes and are instantiated from YAML.
+        The files of `unchanged` steps stay as they are: somebody may have edited one outside Designer since (an editor,
+        a coding AI, a git pull), and writing every step at each save put the old settings back.
         """
         import yaml
         import sys
@@ -3119,6 +3133,11 @@ class ProjectService:
             # Components are stored in subdirectories with defs.yaml inside
             component_dir = defs_dir / component.id
             yaml_file = component_dir / "defs.yaml"
+
+            if component.id in unchanged and yaml_file.exists():
+                if component_type not in ("job", "schedule", "sensor", "asset_check"):
+                    self._apply_component_partition_config(project, component)
+                continue
 
             print(f"[YAML Generation] Will write to: {yaml_file}", flush=True)
 
