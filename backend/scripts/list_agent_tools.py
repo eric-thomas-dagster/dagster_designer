@@ -8,6 +8,7 @@ import importlib
 import json
 import os
 import sys
+import tempfile
 import urllib.error
 import urllib.request
 from contextlib import AsyncExitStack
@@ -27,9 +28,19 @@ def server_settings(component_type, attributes, key):
     except AttributeError:
         module, _, name = component_type.rpartition(".")
         cls = getattr(importlib.import_module(module), name)
-    given = {k: v for k, v in fill_env(attributes).items() if k in cls.model_fields and v not in (None, "")}
-    resource = cls(**given).build_defs(None).resources[key]
-    return resource.model_dump()
+    given = {k: v for k, v in fill_env(attributes).items() if k in cls.model_fields and k != "defs_state"
+             and (v not in (None, "") or (v == "" and cls.model_fields[k].default))}  # empty is a choice where the default isn't
+    made = cls(**given)
+    if not hasattr(made, "build_defs_from_state"):
+        return made.build_defs(None).resources[key].model_dump()
+    # What it reads from elsewhere is normally kept with the project. Here it is only needed this once.
+    with tempfile.TemporaryDirectory() as folder:
+        state = Path(folder) / "state"
+        made.write_state_to_path(state)
+        found = made.build_defs_from_state(None, state).resources or {}
+    if key not in found:
+        raise ValueError("Its description couldn't be read. Check that the web address still works.")
+    return found[key].model_dump()
 
 
 def missing_keys(server):

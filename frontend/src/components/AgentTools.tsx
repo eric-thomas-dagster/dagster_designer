@@ -10,6 +10,7 @@ import { AgentDatabase } from './AgentDatabase';
 import { ConnectionForm } from './ConnectionForm';
 import { confirmDialog, notify } from './Notifications';
 import { UseOnDagsterPlus } from './UseOnDagsterPlus';
+import { WebServiceTools } from './WebServiceTools';
 
 const words = (e: any, fallback: string) => e?.response?.data?.detail || e?.message || fallback;
 
@@ -24,11 +25,11 @@ export function useAgentTools(project: Project | null) {
   });
 }
 
-const POPULAR = [TABLES_TOOL, 'github_server', 'tavily_tool_server', 'notion_sign_in', 'google_calendar_sign_in', 'gmail_sign_in', 'google_drive_sign_in', 'higgsfield_sign_in', 'playwright_mcp_server', 'supabase_mcp_server', 'sentry_mcp_server', 'atlassian_mcp_server', 'other_sign_in', 'web_server', 'program_server'];
+const POPULAR = [TABLES_TOOL, 'web_service', 'github_server', 'tavily_tool_server', 'notion_sign_in', 'google_calendar_sign_in', 'gmail_sign_in', 'google_drive_sign_in', 'higgsfield_sign_in', 'playwright_mcp_server', 'supabase_mcp_server', 'sentry_mcp_server', 'atlassian_mcp_server', 'other_sign_in', 'web_server', 'program_server'];
 
 /** What the project has of a service already: another account of it can be added next to it. */
 const haveOf = (servers: ToolServer[] | undefined, o: OfferedServer) => (servers ?? []).filter((s) => (s.form ?? s.sign_in?.form) === o.id && !GENERAL.includes(o.id)).map((s) => s.name);
-const GENERAL = ['web_server', 'program_server', 'other_sign_in', TABLES_TOOL];
+const GENERAL = ['web_server', 'web_service', 'program_server', 'other_sign_in', TABLES_TOOL];
 
 /** Pick a server to register, then fill in its short form. */
 export function AddAgentTools({ project, offered, servers, onClose, onAdded, onTables }: {
@@ -53,6 +54,7 @@ export function AddAgentTools({ project, offered, servers, onClose, onAdded, onT
   if (picked?.id === TABLES_TOOL && !byHand) {
     return <AgentDatabase projectId={project.id} onBack={() => setPicked(null)} onByHand={() => setByHand(true)} onTables={onTables} onAdded={onAdded} />;
   }
+  if (picked?.id === 'web_service') return <WebServiceTools projectId={project.id} onClose={() => setPicked(null)} onSaved={onAdded} />;
   if (picked) {
     return <ConnectionForm projectId={project.id} componentId={picked.id} title={byHand ? 'Set up a database by hand' : `Connect ${picked.name.replace(/^A(nother)? /, (m) => m.toLowerCase())}`} onClose={() => { if (byHand) setByHand(false); else setPicked(null); }} onSaved={onAdded} />;
   }
@@ -200,7 +202,8 @@ export function AgentToolsSection({ project, onEdit, onTables }: { project: Proj
       )}
       {publishing?.sign_in && <UseOnDagsterPlus project={project} server={publishing} onClose={() => setPublishing(null)} />}
       {adding && data && <AddAgentTools project={project} offered={data.offered} servers={data.servers} onClose={() => setAdding(false)} onTables={(c) => { setAdding(false); onTables(c); }} onAdded={(name) => { setAdding(false); setOpen(null); notify.success(`${name} is ready. Tick it in the agents that may use it.`); }} />}
-      {editing?.form && <ConnectionForm projectId={project.id} componentId={editing.form} title={editing.service} step={editing.step} onClose={() => setEditing(null)} onSaved={() => { setEditing(null); setOpen(null); }} />}
+      {editing?.form === 'web_service' && <WebServiceTools projectId={project.id} step={editing.step} onClose={() => setEditing(null)} onSaved={() => { setEditing(null); setOpen(null); }} />}
+      {editing?.form && editing.form !== 'web_service' && <ConnectionForm projectId={project.id} componentId={editing.form} title={editing.service} step={editing.step} onClose={() => setEditing(null)} onSaved={() => { setEditing(null); setOpen(null); }} />}
     </section>
   );
 }
