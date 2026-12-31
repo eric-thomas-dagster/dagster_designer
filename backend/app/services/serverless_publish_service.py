@@ -83,5 +83,8 @@ def run_serverless_deploy(
     for line in tail:
         log(line)
     if result.returncode != 0:
+        # Newer deployments run on Kubernetes, which take a Docker image whatever --build-method says.
+        if "Docker must be installed" in f"{result.stdout}{result.stderr}":
+            raise RuntimeError("This deployment needs Docker to publish straight from this computer, and Docker isn't installed here. Publish through GitHub instead: it builds the project for you.")
         raise RuntimeError("serverless deploy failed:\n" + "\n".join(tail[-20:]))
     return tail

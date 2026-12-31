@@ -3,7 +3,7 @@ import { useMutation } from '@tanstack/react-query';
 import { BellRing, Loader2 } from 'lucide-react';
 import { libraryProblem } from '@/lib/agentLookups';
 import { rulesOf } from '@/lib/agentRules';
-import { addressOf, cantWarn, describeWarnings, needsChannel, NOTHING_SET, planWarnings, saveWarnings, SLACK, SMTP, TEAMS, testsOf, testsRun, warningsOf, warningsProblem, WARNINGS_LIBRARY, type Warnings } from '@/lib/agentWarnings';
+import { addressOf, cantWarn, describeWarnings, needsChannel, NOTHING_SET, planWarnings, saveWarnings, SLACK, SMTP, TEAMS, testsOf, testsRun, warningsOf, warningsProblem, libraryFor, type Warnings } from '@/lib/agentWarnings';
 import { connectionsIn, fits } from '@/lib/connectionChoices';
 import { friendlyError } from '@/lib/friendlyError';
 import { useUpgradeLibrary } from '@/lib/libraryVersion';
@@ -32,7 +32,7 @@ function Section({ children, button }: { children: ReactNode; button?: ReactNode
   );
 }
 
-/** Who hears about it when a run fails or its tests stop passing. `onChanged` reads the project again. */
+/** Who hears about it when a run fails, its tests stop passing, it gets expensive or its answers get worse. `onChanged` reads the project again. */
 export function AgentWarnings({ projectId, components, agent, name, onChanged }: { projectId: string; components: ComponentInstance[]; agent: ComponentInstance; name: string; onChanged: () => Promise<unknown> }) {
   const now = warningsOf(components, agent);
   const tests = testsOf(components, agent);
@@ -43,7 +43,7 @@ export function AgentWarnings({ projectId, components, agent, name, onChanged }:
 
   const save = useMutation({ mutationFn: async (w: Warnings | null) => {
     if (!w) { await saveWarnings(projectId, components, agent, null); await onChanged(); return; }
-    const old = await libraryProblem(projectId, WARNINGS_LIBRARY);
+    const old = await libraryProblem(projectId, libraryFor(w));
     if (old) {
       if (!old.canUpdate) throw new Error(old.message);
       if (!(await confirmDialog(`${old.message}\n\nUpdate it now? Your other steps keep working.`, { title: 'Library update needed' }))) return;
@@ -65,7 +65,7 @@ export function AgentWarnings({ projectId, components, agent, name, onChanged }:
     <Section button={now ? undefined : <button type="button" onClick={() => setDraft(NOTHING_SET)} className={BUTTON}>Set it up</button>}>
       {now ? (
         <p className="mt-1 text-gray-800">{describeWarnings(now)}{' '}
-          <span className="whitespace-nowrap"><button type="button" disabled={save.isPending} onClick={() => { save.reset(); setDraft(now); }} className={LINK}>Change</button>{' · '}<button type="button" disabled={save.isPending} onClick={() => void turnOff()} className={LINK}>{save.isPending ? 'Turning off…' : 'Turn off'}</button></span>
+          <span className="whitespace-nowrap"><button type="button" disabled={save.isPending} onClick={() => { save.reset(); setDraft(now); }} className={LINK}>Change</button>{' · '}<button type="button" disabled={save.isPending} onClick={() => void turnOff()} className={LINK}>{save.isPending && save.variables === null ? 'Turning off…' : 'Turn off'}</button></span>
         </p>
       ) : <p className="text-gray-500">Nobody gets a message when this agent goes wrong.</p>}
       {failed}
@@ -92,7 +92,7 @@ export function AgentWarnings({ projectId, components, agent, name, onChanged }:
         <div className="space-y-1.5">
           <h4 className={LABEL}>When</h4>
           {box('A run fails', draft.runs, (runs) => put({ runs }), draft.runs && (
-            <p className={SMALL}>{spend === undefined ? 'To hear about cost too, use “Set limits” above. A run that reaches its limit stops, and that counts as failed.'
+            <p className={SMALL}>{spend === undefined ? 'You can also stop a run that costs too much, with “Set limits” above. That counts as failed.'
               : carryOn ? 'A run that reaches its limit carries on, so you won’t hear about that. “Set limits” above can make it stop.' : 'Also when it stops at the limits you set above.'}</p>
           ))}
           {box('Its tests stop passing', draft.tests, (on) => put({ tests: on }), !tests ? <p className={SMALL}>It has no tests yet. Add some under Tests first.</p> : draft.tests && (
@@ -114,6 +114,9 @@ export function AgentWarnings({ projectId, components, agent, name, onChanged }:
               <p className={SMALL}>{draft.cron ? 'Every time costs money: each test asks the AI, and once more to check the answer.' : 'You only hear about it after somebody runs them. Running them by themselves costs money each time.'}</p>
             </>
           ), !tests && !draft.tests)}
+          {box('It costs much more than usual', draft.cost, (cost) => put({ cost }), draft.cost && <p className={SMALL}>When its last 3 runs cost more than twice as much as before. It takes 8 runs before it can tell.</p>)}
+          {box('Its answers get worse', draft.ratings, (ratings) => put({ ratings }), draft.ratings && <p className={SMALL}>When fewer than 7 of the last 10 ratings people gave it are good. It takes 5 ratings before it can tell, and is looked at each time the agent runs.</p>)}
+          {(draft.cost || draft.ratings) && <p className={SMALL}>These are checks on the agent, so you also see them in Dagster.</p>}
         </div>
         <div className="space-y-1.5">
           <h4 className={LABEL}>Where</h4>

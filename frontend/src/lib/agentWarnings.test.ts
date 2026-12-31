@@ -15,10 +15,11 @@ const mail = { id: 'mail', component_type: `${P}SMTPResourceComponent`, attribut
 const connections = [slack, teams, signedIn, mail];
 const project = [agent, tests, ...connections];
 const inSlack: Warnings = { ...NOTHING_SET, slack: { connection: 'team_slack', channel: 'support' } };
-const everything: Warnings = { runs: true, tests: true, cron: '0 7 * * 1', slack: { connection: 'team_slack', channel: 'support' }, teams: { connection: 'team_teams' }, email: { connection: 'mail', to: 'a@example.com, b@example.com', from: 'me@example.com' } };
+const everything: Warnings = { runs: true, tests: true, cost: true, ratings: true, cron: '0 7 * * 1', slack: { connection: 'team_slack', channel: 'support' }, teams: { connection: 'team_teams' }, email: { connection: 'mail', to: 'a@example.com, b@example.com', from: 'me@example.com' } };
 const plan = (w: Warnings, components: any[] = project) => planWarnings(components, agent, 'Helper', w, 'Europe/Paris');
 const withPlan = (p: ReturnType<typeof plan>, components: any[] = project): any[] => [...components,
-  { id: p.sensor.name, component_type: `${P}FailureAlertSensorComponent`, attributes: p.sensor }, ...(p.schedule ? [{ id: p.schedule.name, component_type: `${P}CronScheduleComponent`, attributes: p.schedule }] : [])];
+  { id: p.sensor.name, component_type: `${P}FailureAlertSensorComponent`, attributes: p.sensor }, ...(p.schedule ? [{ id: p.schedule.name, component_type: `${P}CronScheduleComponent`, attributes: p.schedule }] : []),
+  ...(p.health ? [{ id: p.health.name, component_type: `${P}AgentHealthChecksComponent`, attributes: p.health }] : [])];
 
 it('watches the one result that every run makes', () => {
   expect(watchedOf(agent.attributes)).toBe('helper_answer');
@@ -31,11 +32,13 @@ it('writes a sensor and a schedule of the library, and reads the same back from 
   expect(warningsOf(project, agent)).toBeNull();
   // Changed, they keep their names, and what somebody else set on them.
   const there = withPlan(plan(everything));
-  there[there.length - 2].attributes = { ...there[there.length - 2].attributes, ui_url: 'https://shop.example.com' };
+  const sensor = there.find((c) => c.id === 'helper_warnings');
+  sensor.attributes = { ...sensor.attributes, ui_url: 'https://shop.example.com' };
   const next = plan({ ...inSlack, tests: true }, there);
   expect(next.sensor).toMatchObject({ name: 'helper_warnings', ui_url: 'https://shop.example.com' });
   expect(next.sensor).not.toHaveProperty('email');
   expect(next.schedule).toBeNull();
+  expect(next.health).toBeNull();
 });
 
 it('leaves alone what goes out another way, and what also watches something else', () => {
@@ -56,7 +59,7 @@ it('says what is missing, and what is set', () => {
   expect(cantWarn(project, 'team_teams')).toBe(false);
   expect(warningsProblem(project, everything)).toBeNull();
   expect(describeWarnings(inSlack)).toBe('Tells you in Slack (#support) when a run fails.');
-  expect(describeWarnings(everything)).toBe('Tells you in Slack (#support), in Microsoft Teams and by email to a@example.com and b@example.com when a run fails or its tests stop passing. Its tests run every Monday at 7:00 AM.');
+  expect(describeWarnings(everything)).toBe('Tells you in Slack (#support), in Microsoft Teams and by email to a@example.com and b@example.com when a run fails, its tests stop passing, it costs much more than usual or its answers get worse. Its tests run every Monday at 7:00 AM.');
 });
 
 const add = vi.spyOn(adding, 'addStep');
@@ -72,19 +75,42 @@ afterEach(() => vi.clearAllMocks());
 
 it('writes both and loads the project once, with the name to sign in with among its keys', async () => {
   await saveWarnings('shop', project, agent, plan(everything));
-  expect(add.mock.calls.map((c) => [c[1], c[3], c[4]])).toEqual([['cron_schedule', false, { refresh: false }], ['failure_alert_sensor', false, { refresh: true }]]);
+  expect(add.mock.calls.map((c) => [c[1], c[3], c[4]])).toEqual([['context_receipt_store', false, { refresh: false }], ['agent_health_checks', false, { refresh: false }], ['cron_schedule', false, { refresh: false }], ['failure_alert_sensor', false, { refresh: true }]]);
   expect(setKeys).toHaveBeenCalledWith('shop', [{ key: 'OTHER', value: '1', is_sensitive: true }, { key: 'HELPER_WARNINGS_USER', value: 'me@example.com', is_sensitive: false }]);
 });
 
-it('turned off, takes both away', async () => {
+it('turned off, takes all of it away', async () => {
   await saveWarnings('shop', withPlan(plan(everything)), agent, null);
-  expect(remove.mock.calls.map((c) => c[1])).toEqual(['helper_tests_schedule', 'helper_warnings']);
+  expect(remove.mock.calls.map((c) => c[1])).toEqual(['helper_health', 'helper_tests_schedule', 'helper_warnings']);
   expect(reload).toHaveBeenCalledOnce();
 });
 
 it('puts everything back when the project does not load with it', async () => {
-  add.mockResolvedValueOnce({ assets_regenerated: true }).mockResolvedValueOnce({ assets_regenerated: false, regenerate_error: 'No' });
+  for (let i = 0; i < 3; i++) add.mockResolvedValueOnce({ assets_regenerated: true });
+  add.mockResolvedValueOnce({ assets_regenerated: false, regenerate_error: 'No' });
   await expect(saveWarnings('shop', project, agent, plan(everything))).rejects.toThrow('No');
-  expect(remove.mock.calls.map((c) => c[1])).toEqual(['helper_warnings', 'helper_tests_schedule']);
+  expect(remove.mock.calls.map((c) => c[1])).toEqual(['helper_warnings', 'helper_tests_schedule', 'helper_health']);
   expect(setKeys).toHaveBeenLastCalledWith('shop', [{ key: 'OTHER', value: '1', is_sensitive: true }]);
+});
+
+it('changes one of the two checks, keeps what was set on them, and leaves alone those somebody made', () => {
+  const costOnly = { ...inSlack, cost: true };
+  const there = withPlan(plan(everything));
+  there.find((c) => c.id === 'helper_health').attributes.max_times_usual = 3;
+  expect(plan(costOnly, there).health).toMatchObject({ name: 'helper_health', max_times_usual: 3, check_cost: true, check_ratings: false });
+  expect(warningsOf(withPlan(plan(costOnly)), agent)).toEqual(costOnly);
+  const own = { id: 'mine', component_type: `${P}AgentHealthChecksComponent`, attributes: { asset_key: 'helper_read' } };
+  expect(plan(costOnly, [...project, own])).toMatchObject({ health: { name: 'mine', asset_key: 'helper_read', check_cost: true, check_ratings: true }, sensor: { checks: ['helper_read:usual_cost'] } });
+});
+
+it('leaves checks somebody made when the messages are turned off', async () => {
+  const own = { id: 'mine', component_type: `${P}AgentHealthChecksComponent`, attributes: { asset_key: 'helper_read' } };
+  await saveWarnings('shop', [...withPlan(plan(inSlack)), own], agent, null);
+  expect(remove.mock.calls.map((c) => c[1])).toEqual(['helper_warnings']);
+});
+
+it('has a receipt store that is there say how agents are rated', async () => {
+  const store = { id: 'receipts', component_type: `${P}ContextReceiptStoreComponent`, attributes: { resource_key: 'r', database_path: './r.sqlite3' } };
+  await saveWarnings('shop', [...project, store], agent, plan({ ...inSlack, ratings: true }));
+  expect(add.mock.calls[0].slice(1, 4)).toEqual(['context_receipt_store', { name: 'receipts', resource_key: 'r', database_path: './r.sqlite3', usage_sensor_enabled: true, usage_sensor_default_status: 'running' }, true]);
 });

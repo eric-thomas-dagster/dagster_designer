@@ -226,6 +226,13 @@ export async function receiptStore(projectId: string, components: Step[]): Promi
   return name;
 }
 
+/** Has the project's receipt store say on each agent how it is rated. That is a trigger of its own, which starts no runs. */
+export async function usageOn(projectId: string, components: Step[]): Promise<void> {
+  const has = receiptStoreOf(components), on = { usage_sensor_enabled: true, usage_sensor_default_status: 'running' };
+  if (!has) await addStep(projectId, 'context_receipt_store', { name: STORE.resource_key, ...STORE, ...on }, false, { refresh: false });
+  else if (Object.entries(on).some(([k, v]) => has.attributes?.[k] !== v)) await addStep(projectId, 'context_receipt_store', { ...has.attributes, ...on, name: has.id }, true, { refresh: false });
+}
+
 /** How a knowledge base learns: each time it is built it reads the ratings, and searches leave out what keeps being rated badly.
  *  Nothing is deleted, so a passage comes back when its ratings get better or old. */
 export const LEARN = { window_days: 30, quarantine: { mean_outcome_below: -0.3, mode: 'flag' } };
