@@ -16,6 +16,7 @@ import { BRING_EVENT, takeWantedAgent, takeWantedTask } from '@/lib/agentLink';
 import type { From } from '@/lib/claudeTask';
 import { RateAnswer, useRatings } from './RateAnswer';
 import { WhatAgentsKnow } from './WhatAgentsKnow';
+import { lookupsIn } from '@/lib/agentLookups';
 import { AgentApprovals } from './AgentApprovals';
 import { askWhatGoesIn, madeBy, newestPart } from './AgentRun';
 import { notify } from './Notifications';
@@ -42,7 +43,7 @@ import { WhatIfButton } from './WhatIf';
 import { ChangeAnswer } from './ChangeAnswer';
 import { AgentChat } from './AgentChat';
 import { cantChat, isTalker, tried } from '@/lib/agentChat';
-import { AgentLine, AgentsSummary, PeriodPicker, useAgentHistory } from './AgentStats';
+import { AgentLine, AgentsTotals, PeriodPicker, useAgentHistory } from './AgentStats';
 
 const NOTHING = {};
 const nameOf = (agent: ComponentInstance) => readable(String(agent.attributes?.asset_name_prefix || agent.label || agent.id));
@@ -57,6 +58,7 @@ export function AgentsPage({ onEdit, onShowOnMap, onOpenAsset }: { onEdit: (comp
   /** The page to pick a new one on, instead of the list. */
   const [picking, setPicking] = useState(false);
   const [skill, setSkill] = useState(false);
+  const [tab, setTab] = useState<'agents' | 'know'>('agents');
   const [bringing, setBringing] = useState<From | null>(takeWantedTask);
   const starters = useAgentTemplates().filter((s) => s.featured);
   const refresh = useQueryClient();
@@ -79,6 +81,7 @@ export function AgentsPage({ onEdit, onShowOnMap, onOpenAsset }: { onEdit: (comp
   if ((currentProject as { is_dagster_plus?: boolean }).is_dagster_plus) return <DeployedAgents projectId={currentProject.id} onShowOnMap={onShowOnMap} />;
 
   const agents = currentProject.components.filter((c) => isAgentFlow(c.component_type));
+  const known = lookupsIn(currentProject.components).length;
   /** One that answers in a chat has nothing to answer without a message there. */
   const listens = (agent: ComponentInstance) => { const view = openSlack(currentProject.components, agent.attributes ?? {}); return fromSlack(view) || fromTeams(view); };
   const run = async (agent: ComponentInstance, name: string) => {
@@ -120,7 +123,7 @@ export function AgentsPage({ onEdit, onShowOnMap, onOpenAsset }: { onEdit: (comp
       {!listens(agent) && (open || !isTalker(seen(agent))) && <button type="button" disabled={running !== null} onClick={() => void run(agent, name)} className="inline-flex items-center gap-1.5 whitespace-nowrap rounded-md border border-violet-300 bg-violet-50 px-2.5 py-1 text-xs text-violet-800 hover:bg-violet-100 disabled:opacity-50">{running === agent.id ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <Play className="h-3.5 w-3.5" />} Run</button>}
       {!open && <button type="button" onClick={() => setOpen(agent.id)} aria-label={`Details of ${name}`} className={SMALL}><BarChart3 className="h-3.5 w-3.5" /> Details</button>}
       {open && <button type="button" onClick={() => onShowOnMap(madeBy(agent.attributes ?? {}))} className={SMALL}><Workflow className="h-3.5 w-3.5" /> Show on the map</button>}
-      <button type="button" onClick={() => onEdit(agent)} aria-label={`Edit ${name}`} className={SMALL}><Pencil className="h-3.5 w-3.5" /> Edit</button>
+      <button type="button" onClick={() => onEdit(agent)} aria-label={`Edit ${name}`} title="Edit" className={SMALL}><Pencil className="h-3.5 w-3.5" />{open && ' Edit'}</button>
     </>
   );
   const one = agents.find((a) => a.id === open);
@@ -148,6 +151,27 @@ export function AgentsPage({ onEdit, onShowOnMap, onOpenAsset }: { onEdit: (comp
       <Look openLast projectId={currentProject.id} attributes={one.attributes ?? NOTHING}
         under={(step, last) => <><div className="mt-3"><RateAnswer projectId={currentProject.id} runId={last.run_id} asset={madeBy(one.attributes ?? {})[0]} version={history?.[`${one.id}::${nameOf(one)}`]?.runs.find((r) => r.run_id === last.run_id)?.version} rating={ratings?.[madeBy(one.attributes ?? {})[0]]?.[last.run_id]} /></div><WhatIfButton key={`if ${step}`} projectId={currentProject.id} attributes={one.attributes ?? NOTHING} step={step} last={last} onKeep={(attributes) => onEdit({ ...one, attributes })} /><ChangeAnswer key={step} projectId={currentProject.id} component={one.id} attributes={one.attributes ?? NOTHING} step={step} last={last} onKeep={(attributes) => onEdit({ ...one, attributes })} /></>} />
     </AgentDetailPage>
+  );
+  const howTheyWork = (
+    <details className="mt-2 max-w-3xl text-sm text-gray-600">
+      <summary className="cursor-pointer text-primary hover:underline">How agents work</summary>
+      <h4 className="mt-3 font-medium text-gray-900">Why they have a picture here, and boxes on the map too</h4>
+      <div className="mt-1.5 grid gap-3 sm:grid-cols-2">
+        <p className="rounded-md border border-violet-200 bg-white p-3"><b className="block text-gray-900">Here: how the agent thinks</b>Its steps, the choices it can make, what it repeats, and the tools it may use. Which way it goes can be different each time.</p>
+        <p className="rounded-md border border-blue-200 bg-white p-3"><b className="block text-gray-900">On the map: what your project makes</b>The answers it saves, next to your tables and files. What is made from what is always the same, so Dagster can schedule it, check it and keep its history.</p>
+      </div>
+      <h4 className="mt-3 font-medium text-gray-900">One step with good instructions, or several steps?</h4>
+      <div className="mt-1.5 rounded-md border border-gray-200 bg-white p-3">
+        <p><b className="text-gray-900">Start with one.</b> For most things it is enough, and the easiest to change. Split something off when you can say why:</p>
+        <ul className="mt-1.5 list-disc space-y-0.5 pl-5">
+          <li>It must always happen, or never without your approval. An instruction is a request; a step always runs.</li>
+          <li>It needs no AI, such as fetching, filtering or saving. Then it costs nothing and does the same thing every time.</li>
+          <li>It has to be done for many things. A step for each one doesn’t skip any.</li>
+          <li>It goes wrong often. You can see that step’s answer, and run only that one again.</li>
+          <li>It is easy. A cheaper model can do it.</li>
+        </ul>
+      </div>
+    </details>
   );
   const start = (
     <>
@@ -211,7 +235,8 @@ export function AgentsPage({ onEdit, onShowOnMap, onOpenAsset }: { onEdit: (comp
   if (picking && agents.length > 0) return (
     <div className="h-full overflow-y-auto bg-gray-50 [scrollbar-gutter:stable]">
       <div className="px-8 pt-6"><BackButton to="Agents" onClick={() => setPicking(false)} /></div>
-      <PageHeader title="New agent" about="Pick a ready-made one, or start your own." className="px-8 pb-4 pt-4" />
+      <PageHeader title="New agent" about="Pick a ready-made one, or start your own." className="px-8 pt-4" />
+      <div className="px-8 pb-6">{howTheyWork}</div>
       <div className="space-y-6 px-8 pb-8">{start}</div>
       {windows}
     </div>
@@ -220,38 +245,27 @@ export function AgentsPage({ onEdit, onShowOnMap, onOpenAsset }: { onEdit: (comp
     <div className="h-full overflow-y-auto bg-gray-50 [scrollbar-gutter:stable]">
       <div className="space-y-6 px-8 py-6">
         <div>
-          <PageHeader title="Agents" about="Each one reads something, thinks about it, and saves its answer in your project." className="">
+          <PageHeader title="Agents" about={agents.length ? <AgentsTotals agents={saves} history={history} reading={reading} days={days} /> : 'Each one reads something, thinks about it, and saves its answer in your project.'} className="">
             {agents.length > 0 && <PeriodPicker days={days} onChange={setDays} />}
             {agents.length > 0 && <button type="button" onClick={() => setPicking(true)} className="inline-flex items-center gap-1.5 rounded-md bg-primary px-3 py-1.5 text-sm font-medium text-primary-foreground hover:bg-accent"><Plus className="h-4 w-4" /> New agent</button>}
           </PageHeader>
-          <details className="mt-2 max-w-3xl text-sm text-gray-600">
-            <summary className="cursor-pointer text-primary hover:underline">How agents work</summary>
-            <h4 className="mt-3 font-medium text-gray-900">Why they have a picture here, and boxes on the map too</h4>
-            <div className="mt-1.5 grid gap-3 sm:grid-cols-2">
-              <p className="rounded-md border border-violet-200 bg-white p-3"><b className="block text-gray-900">Here: how the agent thinks</b>Its steps, the choices it can make, what it repeats, and the tools it may use. Which way it goes can be different each time.</p>
-              <p className="rounded-md border border-blue-200 bg-white p-3"><b className="block text-gray-900">On the map: what your project makes</b>The answers it saves, next to your tables and files. What is made from what is always the same, so Dagster can schedule it, check it and keep its history.</p>
-            </div>
-            <h4 className="mt-3 font-medium text-gray-900">One step with good instructions, or several steps?</h4>
-            <div className="mt-1.5 rounded-md border border-gray-200 bg-white p-3">
-              <p><b className="text-gray-900">Start with one.</b> For most things it is enough, and the easiest to change. Split something off when you can say why:</p>
-              <ul className="mt-1.5 list-disc space-y-0.5 pl-5">
-                <li>It must always happen, or never without your approval. An instruction is a request; a step always runs.</li>
-                <li>It needs no AI, such as fetching, filtering or saving. Then it costs nothing and does the same thing every time.</li>
-                <li>It has to be done for many things. A step for each one doesn’t skip any.</li>
-                <li>It goes wrong often. You can see that step’s answer, and run only that one again.</li>
-                <li>It is easy. A cheaper model can do it.</li>
-              </ul>
-            </div>
-          </details>
+          {!agents.length && howTheyWork}
         </div>
 
-        {agents.length > 0 && <AgentsSummary agents={saves} history={history} reading={reading} days={days} />}
         <AgentApprovals projectId={currentProject.id} />
 
-        {agents.length > 0 && (
-          <section aria-label="In this project">
-            <h3 className="mb-2 text-sm font-semibold text-gray-900">In this project</h3>
-            <ul className="grid grid-cols-1 items-start gap-3 2xl:grid-cols-2">
+        {(agents.length > 0 || known > 0) && (
+          <div role="tablist" aria-label="Agents, and what they know" className="flex gap-x-5 border-b border-gray-200">
+            {([['agents', 'Your agents', agents.length], ['know', 'What they know', known]] as const).map(([t, label, n]) => (
+              <button key={t} type="button" role="tab" id={`agents-tab-${t}`} aria-selected={tab === t} aria-controls={`agents-part-${t}`} onClick={() => setTab(t)}
+                className={`-mb-px border-b-2 px-1 pb-2 text-sm ${tab === t ? 'border-violet-600 font-medium text-gray-900' : 'border-transparent text-gray-600 hover:text-gray-900'}`}>{label}{n > 0 && <span className="ml-1.5 text-xs font-normal text-gray-500">{n}</span>}</button>
+            ))}
+          </div>
+        )}
+
+        <div role="tabpanel" id="agents-part-agents" aria-labelledby="agents-tab-agents" hidden={tab !== 'agents'} className="space-y-6">
+          {!agents.length ? start : (
+            <ul className={`grid grid-cols-1 items-start gap-3 ${agents.length > 1 ? 'xl:grid-cols-2' : ''}`}>
               {agents.map((agent) => {
                 const name = nameOf(agent);
                 return (
@@ -265,12 +279,11 @@ export function AgentsPage({ onEdit, onShowOnMap, onOpenAsset }: { onEdit: (comp
                 );
               })}
             </ul>
-          </section>
-        )}
+          )}
+        </div>
 
-        <WhatAgentsKnow agents={agents.map((a) => ({ name: nameOf(a), attributes: a.attributes ?? NOTHING }))} days={days} onOpen={onOpenAsset} onChange={(c) => onEdit(c as any)} />
-
-        {!agents.length && start}
+        {/* Not read until it is looked at. */}
+        {tab === 'know' && <div role="tabpanel" id="agents-part-know" aria-labelledby="agents-tab-know"><WhatAgentsKnow agents={agents.map((a) => ({ name: nameOf(a), attributes: a.attributes ?? NOTHING }))} days={days} onOpen={onOpenAsset} onChange={(c) => onEdit(c as any)} /></div>}
       </div>
       {windows}
       {chat}

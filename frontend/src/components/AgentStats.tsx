@@ -47,6 +47,23 @@ export function AgentsSummary({ agents, history, reading, days }: { agents: Reco
   );
 }
 
+/** The same in one line, for a page that is about the agents themselves. */
+export function AgentsTotals({ agents, history, reading, days }: { agents: Record<string, string[]>; history?: Record<string, AgentHistory>; reading: boolean; days: number }) {
+  if (!history) return <>{reading ? 'Reading their past runs…' : 'Each one reads something, thinks about it, and saves its answer in your project.'}</>;
+  const each = Object.keys(agents).map((id) => ({ name: readable(id.split('::').pop()!), ...totalsOf(within(history[id], days)), part: isPartOf(history[id], days) }));
+  const all = totalsOf(Object.keys(agents).flatMap((id) => within(history[id], days)));
+  if (!all.runs) return <>None ran in the last {days} days</>;
+  const dearest = [...each].sort((a, b) => (b.cost ?? 0) - (a.cost ?? 0))[0];
+  return (
+    <>
+      {`${all.runs.toLocaleString()}${each.some((a) => a.part) ? '+' : ''} run${all.runs === 1 ? '' : 's'} in ${days} days`}
+      {all.failed > 0 && <span className="text-red-700">{`, ${all.failed.toLocaleString()} failed`}</span>}
+      {all.cost !== null && ` · ${money(all.cost)} spent`}
+      {each.length > 1 && !!dearest.cost && dearest.cost > all.cost! / 2 && `, most of it by ${dearest.name}`}
+    </>
+  );
+}
+
 /** One agent, in the same four numbers. */
 export function AgentCards({ runs, days, part, rated }: { runs: AgentRun[]; days: number; part: boolean; /** What people thought of its answers. */ rated: Rated }) {
   const t = totalsOf(runs);
