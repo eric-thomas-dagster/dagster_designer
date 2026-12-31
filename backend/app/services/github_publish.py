@@ -142,7 +142,21 @@ def write_workflow(root: Path, org: str, region: str, deployment: str, branch: s
     text = re.sub(r'PYTHON_VERSION: ".*?"', f'PYTHON_VERSION: "{python}"', text, count=1)
     if branch not in ("main", "master"):
         text = text.replace('- "main"', f'- "{branch}"', 1)
-    path.write_text(text, encoding="utf-8")
+    path.write_text(with_room(text), encoding="utf-8")
+
+
+_ROOM = """      # Big packages (machine learning, for one) can fill the disk of GitHub's machine while they are packed.
+      - name: Make room on the disk
+        if: runner.os == 'Linux'
+        run: sudo rm -rf /usr/local/lib/android /usr/share/dotnet /opt/ghc /usr/local/.ghcup || true
+
+"""
+
+
+def with_room(workflow: str) -> str:
+    """Takes programs nobody needs here off the build machine first: with little left, packing stops without a reason to read."""
+    first = re.search(r"(?m)^    steps:[ \t]*\n", workflow)
+    return workflow if not first or "Make room on the disk" in workflow else workflow[:first.end()] + _ROOM + workflow[first.end():]
 
 
 def _headers(token: str) -> dict[str, str]:
