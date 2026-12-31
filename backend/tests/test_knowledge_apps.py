@@ -74,6 +74,15 @@ def test_claude_keeps_its_other_settings(tmp_path, monkeypatch):
     assert set(json.loads(file.read_text())["mcpServers"]) == {"other", "dagster-designer"}
 
 
+def test_hermes_gets_the_whole_command(monkeypatch):
+    """It drops everything after a -- that comes behind its --args, and there is one in the command."""
+    ran = []
+    monkeypatch.setattr(ai_apps, "hermes_put", lambda *a: ran.append(a))
+    k.APPS["hermes"]["put"]("shop-docs", {"command": "python", "args": ["-m", "dotenv", "run", "--", "python"], "env": {"A": "1", "B": "2"}})
+    k.APPS["hermes"]["put"]("shop-docs", {"command": "python", "args": [], "env": {}})
+    assert [a[1] for a in ran] == [["--env", "A=1", "B=2", "--", "python", "-m", "dotenv", "run", "--", "python"], ["--", "python"]]
+
+
 def test_an_app_that_isnt_there(monkeypatch):
     monkeypatch.setattr(ai_apps, "find", lambda app: None)
     with pytest.raises(ValueError, match="wasn't found"):

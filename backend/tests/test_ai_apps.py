@@ -68,7 +68,7 @@ def test_hermes_gets_answers_and_never_keeps_a_server_it_cannot_reach(monkeypatc
         elif answers == "n\ny\n" and args[2] not in servers:
             servers[args[2]] = {"url": args[4], "enabled": reached[0]}
         file.write_text(yaml.safe_dump(settings), encoding="utf-8")
-        return SimpleNamespace(returncode=0, stdout="" if reached[0] else "  \x1b[31m✗ Failed to connect: refused\x1b[0m", stderr="")
+        return SimpleNamespace(returncode=0, stdout="" if reached[0] else "  \x1b[31m✗ Failed to connect: refused; Cancelled via cancel scope\x1b[0m", stderr="")
     monkeypatch.setattr(ai_apps, "find", lambda app: app)
     monkeypatch.setattr(ai_apps, "_run", run)
     ai_apps.change("hermes", OTHER, True)

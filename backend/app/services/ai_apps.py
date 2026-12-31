@@ -175,7 +175,7 @@ def hermes_put(name: str, args: list[str], answers: str) -> None:
     done = _run(program, ["mcp", "add", name, *args], answers)
     if there() and name not in _hermes_servers():
         _run(program, ["mcp", "remove", name])
-        why = re.search(r"Failed to connect:\s*([^\n\x1b]+)", done.stdout)
+        why = re.search(r"Failed to connect:\s*([^\n\x1b;]+)", done.stdout)
         raise ValueError(f"Hermes couldn't reach it{f': {why[1].strip()}' if why else ''}.")
     if done.returncode != 0:
         raise ValueError((done.stderr or done.stdout).strip()[-300:] or "Hermes didn't say why.")
