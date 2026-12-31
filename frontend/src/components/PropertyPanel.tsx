@@ -2,6 +2,7 @@ import { runLive } from '@/lib/liveRun';
 import { leftOutNote, rangesOf, stepsForPart, stepsForParts } from '@/lib/partRun';
 import { trackRun, useIsRunning } from '@/lib/runningAssets';
 import { deleteStep } from '@/lib/stepEdits';
+import { stepTitle } from '@/lib/stepTitle';
 import { useState, useEffect, useMemo, useRef, Suspense } from 'react';
 import { useSimpleMode } from '@/hooks/useSimpleMode';
 import { useQuery } from '@tanstack/react-query';
@@ -815,7 +816,7 @@ export function PropertyPanel({ nodeId, onConfigureComponent, onOpenFile, onNewP
           <div className="flex items-center gap-2 mb-3 min-w-0">
             {componentIconName && <ComponentIcon className="w-5 h-5 text-primary flex-shrink-0" />}
             <h2 className="text-lg font-semibold text-gray-900 truncate" title={node.data.asset_key || node.id}>
-              {node.data.label || node.data.asset_key || node.id}
+              {stepTitle(String(node.data.label || node.data.asset_key || node.id), node.data.source_component as string | undefined)}
             </h2>
             {!simple && <span className="text-xs text-gray-400 flex-shrink-0">asset</span>}
           </div>

@@ -14,6 +14,7 @@ import { friendlyError } from '@/lib/friendlyError';
 import { useDockHeight } from '@/hooks/useDockHeight';
 import { useSimpleMode } from '@/hooks/useSimpleMode';
 import { useProjectStore } from '@/hooks/useProject';
+import { stepTitle, useStepTitle } from '@/lib/stepTitle';
 import { isAgentFlow } from '@/lib/agentFlow';
 import { drawsAGraph, pictureFrom } from '@/lib/graphPicture';
 import { AskedHere } from './AgentApprovals';
@@ -59,6 +60,7 @@ export function AssetIOPanel({
   const [activeInput, setActiveInput] = useState<string | null>(null);
   const [activeView, setActiveView] = useState<'table' | 'profile'>('table');
   const nodes = useProjectStore((s) => s.currentProject?.graph.nodes);
+  const nameOf = (key: string) => stepTitle(key, nodes?.find((n) => (n.data?.asset_key || n.id) === key)?.data?.source_component as string | undefined);
   const [sampleLimit, setSampleLimit] = useState<number>(100);
   const { height, onMouseDown } = useDockHeight();
 
@@ -119,7 +121,7 @@ export function AssetIOPanel({
 
         <div className="text-xs text-gray-400 truncate flex-1 flex items-center gap-1 min-w-0">
           <ChevronRight className="w-3 h-3 flex-shrink-0" />
-          <span className="font-mono truncate">{currentAssetKey}</span>
+          <span className="truncate" title={currentAssetKey ?? undefined}>{currentAssetKey ? nameOf(currentAssetKey) : null}</span>
         </div>
 
         <div className="flex items-center gap-1 flex-shrink-0">
@@ -201,13 +203,13 @@ export function AssetIOPanel({
             <button
               key={k}
               onClick={() => setActiveInput(k)}
-              className={`px-2 py-0.5 text-[11px] font-mono rounded whitespace-nowrap ${
+              className={`px-2 py-0.5 text-[11px] rounded whitespace-nowrap ${
                 activeInput === k
                   ? 'bg-gray-100 text-gray-900'
                   : 'text-gray-500 hover:bg-gray-50'
               }`}
             >
-              {k}
+              {nameOf(k)}
             </button>
           ))}
         </div>
@@ -247,6 +249,7 @@ function PreviewTable({
   // Drawn from its own data, so the rows aren't read for it.
   const ownView = view === 'picture' || view === 'knowledge' || view === 'answer';
   const [running, setRunning] = useState(false);
+  const title = useStepTitle(assetKey);
   const [statsExpanded, setStatsExpanded] = useColumnStatsExpanded();
   const [materializeError, setMaterializeError] = useState<string | null>(null);
   const installing = useProjectStore((s) => s.dependencyInstallStatus === 'installing');
@@ -342,10 +345,10 @@ function PreviewTable({
       if (!r.success) {
         const message = extractMaterializeErrorMessage(r.stdout, r.stderr);
         setMaterializeError(message);
-        notify.error(`${assetKey} didn’t run. The reason is below.`);
+        notify.error(`${title} didn’t run. The reason is below.`);
         return;
       }
-      notify.success(`${assetKey} ran.`);
+      notify.success(`${title} ran.`);
       skipServerCache.current = true;
       void refetchResult();
       if (view === 'picture') await refetchPicture();
@@ -354,7 +357,7 @@ function PreviewTable({
     } catch (e) {
       const msg = e instanceof Error ? e.message : String(e);
       setMaterializeError(msg);
-      notify.error(`${assetKey} didn’t run: ${msg}`);
+      notify.error(`${title} didn’t run: ${msg}`);
     } finally {
       finished();
       setRunning(false);
