@@ -80,7 +80,7 @@ def elsewhere(tmp_path, service, monkeypatch):
     return folder
 
 
-def test_a_project_whose_python_is_gone_can_be_imported(service, elsewhere):
+def test_a_project_whose_python_is_gone_can_be_imported(service, elsewhere, links):
     (elsewhere / ".venv" / "bin").mkdir(parents=True)
     (elsewhere / ".venv" / "bin" / "python").symlink_to("/opt/python-that-was-removed/bin/python")
     (elsewhere / "latest.csv").symlink_to(elsewhere / "moved-away.csv")

@@ -63,7 +63,7 @@ class GitService:
             Path to cloned repository
         """
         # Parse repo name from URL
-        repo_name = repo_url.rstrip("/").split("/")[-1].replace(".git", "")
+        repo_name = repo_url.replace("\\", "/").rstrip("/").split("/")[-1].replace(".git", "")
         repo_path = self.repos_dir / repo_name
 
         # Remove existing repo if present

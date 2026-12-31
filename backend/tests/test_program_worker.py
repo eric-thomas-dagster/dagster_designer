@@ -54,13 +54,12 @@ def _check(*answers):
     return Tool("check", run, "Checking the project"), left
 
 
-@pytest.mark.parametrize("path", ["../outside.txt", "src/../../outside.txt", "../project2/x.txt", "src/.env", "src/defs/../.env", ".git/config", ".venv/a.py", "link.txt", "linked/x.txt", "ABSOLUTE"])
-def test_nothing_outside_the_run_is_read_changed_or_removed(project, path):
-    try:
+@pytest.mark.parametrize("path", ["../outside.txt", "src/../../outside.txt", "../project2/x.txt", "src/.env", "src/defs/../.env", ".git/config", ".venv/a.py", "link.txt", "linked/x.txt", "ABSOLUTE", "C:/Windows/x.txt", "D:x.txt"])
+def test_nothing_outside_the_run_is_read_changed_or_removed(project, path, request):
+    if path.startswith("link"):
+        request.getfixturevalue("links")
         (project / "link.txt").symlink_to(project.parent / "outside.txt")
         (project / "linked").symlink_to(project.parent / "project2", target_is_directory=True)
-    except OSError:  # Windows without the right to make links
-        pass
     path = str(project.parent / "outside.txt") if path == "ABSOLUTE" else path
     files = Files([Folder("", project, writable=True)])
     for act in (lambda: files.read_file(path), lambda: files.write_file(path, "x"), lambda: files.edit_file(path, "SECRET", "x"), lambda: files.delete_file(path)):

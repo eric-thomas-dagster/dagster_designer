@@ -13,3 +13,13 @@ def _isolated_definitions_disk_cache(tmp_path, monkeypatch):
     from app.core.config import settings
 
     monkeypatch.setattr(settings, "data_dir", tmp_path / "data")
+
+
+@pytest.fixture
+def links(tmp_path_factory):
+    """For tests that make links: Windows only lets administrators and developer mode do that."""
+    place = tmp_path_factory.mktemp("links")
+    try:
+        (place / "a").symlink_to(place / "b")
+    except OSError:
+        pytest.skip("This computer doesn't let this user make links.")

@@ -35,3 +35,7 @@ def test_no_git_on_this_computer(client, monkeypatch):
 ])
 def test_what_git_said_in_plain_words(said, told):
     assert told in _why_no_repo(said)
+
+
+def test_a_folder_on_this_computer_is_named_after_its_last_part():
+    assert [project_service._extract_repo_name(a) for a in ("C:\\work\\shop", "C:\\work\\shop.git\\", "/home/me/shop", "https://github.com/a/shop.git")] == ["shop"] * 4
