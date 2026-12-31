@@ -1,6 +1,7 @@
 // "See the result": after a run, show people what their pipeline made -- the first rows, how many rows, and the file it
 // wrote (with Open file / Show in folder). Any screen can open it with openRunResult(); RunResultDialog (mounted once
 // next to the toasts) listens here. No React in this module so lists, toasts and canvas nodes can all import it cheaply.
+import { plainDate } from './cellText';
 import { humanize } from './planSummary';
 
 export interface RunResultRequest {
@@ -30,6 +31,10 @@ export function openRunResult(assetKeys: string[], opts: { title?: string; popup
   current = { assetKeys: keys, title: opts.title };
   listeners.forEach((l) => l(current));
 }
+
+/** What a run somebody started just made: on the map while they are looking at it. False when they went on to another page, where
+ *  a window opening by itself is in the way. */
+export const showOnMap = (assetKey: string): boolean => viewer?.(assetKey) ?? false;
 
 export function closeRunResult(): void {
   current = null;
@@ -102,7 +107,7 @@ export function fileKindLabel(kind: string | null | undefined): string {
 /** A table cell as short text: null -> "", objects as JSON, long text cut. */
 export function cellText(v: unknown, max = 120): string {
   if (v == null) return '';
-  const s = typeof v === 'object' ? JSON.stringify(v) : String(v);
+  const s = typeof v === 'object' ? JSON.stringify(v) : plainDate(String(v));
   return s.length > max ? `${s.slice(0, max - 1)}…` : s;
 }
 

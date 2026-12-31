@@ -9,7 +9,7 @@ import { PageHeader } from './PageHeader';
 import { askWhatGoesIn } from './AgentRun';
 import { EmptyProjectGuide } from './EmptyProjectGuide';
 import { blocksOverlap, layoutLeftToRight, lineEnds, PAD_BOTTOM, PAD_TOP, PAD_X, placeNewBoxes, nearestClearSpot } from '@/lib/graphLayout';
-import { stepTitle } from '@/lib/stepTitle';
+import { groupTitle, shownKinds, stepTitle } from '@/lib/stepTitle';
 import { isManualLayout, markManualLayout } from '@/lib/manualLayout';
 import { ioIncompatibility } from '@/lib/ioCompat';
 import { takeToShow } from '@/lib/newStep';
@@ -66,7 +66,7 @@ import { notify, confirmDialog } from './Notifications';
 import { startRun, useAnyRunning } from '@/lib/runningAssets';
 import { runLive } from '@/lib/liveRun';
 import { leftOutNote, stepsForPart } from '@/lib/partRun';
-import { announceRan, seeResultAction, openRunResult, assetsToRunForResult, setResultViewer } from '@/lib/runResult';
+import { announceRan, seeResultAction, showOnMap, assetsToRunForResult, setResultViewer } from '@/lib/runResult';
 import { classifyStatus } from '@/lib/status';
 import { materializeFailure } from '@/lib/materializeError';
 import { LazyCatalog } from './LazyCatalog';
@@ -74,6 +74,12 @@ import { AutoCoverageModal } from './AssetDetailPage';
 import { useGroupByCodeLocation } from '@/hooks/useGroupByCodeLocation';
 import { GroupByLocationToggle } from './GroupByLocationToggle';
 import { SortableTh, nextSortState } from './SortableTh';
+
+/** Its rows, or for somebody who is on another page by now, a line that leads to them. */
+function tellWhatItMade(assetKey: string) {
+  announceRan([assetKey]);
+  if (!showOnMap(assetKey)) notify.success(`Done: ${stepTitle(assetKey)} ran.`, { action: seeResultAction([assetKey]), durationMs: 10000 });
+}
 
 type CatalogSortColumn = 'asset_key' | 'group' | 'made' | 'checks';
 import { useProjectStore } from '@/hooks/useProject';
@@ -885,8 +891,7 @@ function GraphEditorInner({ onNodeSelect, onPrimitiveClick, onAddDataSource, vie
         // `+asset_key` in dg's selection syntax = "this asset and everything upstream."
         const result = await projectsApi.materialize(currentProject.id, [`+${assetKey}`], undefined, tags);
         if (result.success) {
-          announceRan([assetKey]);
-          openRunResult([assetKey]);
+          tellWhatItMade(assetKey);
           await loadProject(currentProject.id);
         } else {
           const { excerpt, details } = materializeFailure(result);
@@ -977,19 +982,18 @@ function GraphEditorInner({ onNodeSelect, onPrimitiveClick, onAddDataSource, vie
       } catch {
         // fall through; materialize reports any real problem
       }
-      if (keys.length > 1) notify.info(`Running ${keys.length - 1} step${keys.length > 2 ? 's' : ''} before ${assetKey} first, since ${keys.length > 2 ? "they haven't" : "it hasn't"} run yet.`);
+      if (keys.length > 1) notify.info(`Running ${keys.length - 1} step${keys.length > 2 ? 's' : ''} before ${stepTitle(assetKey)} first, since ${keys.length > 2 ? "they haven't" : "it hasn't"} run yet.`);
       try {
         const result = await projectsApi.materialize(currentProject.id, keys, undefined, tags);
         if (result.success) {
           await loadProject(currentProject.id);
-          announceRan([assetKey]);
-          openRunResult([assetKey]);
+          tellWhatItMade(assetKey);
         } else {
           const { excerpt, details } = materializeFailure(result);
-          notify.problem(excerpt, { title: `Running ${assetKey} failed`, details });
+          notify.problem(excerpt, { title: `${stepTitle(assetKey)} didn’t finish`, details });
         }
       } catch (e) {
-        notify.problem(e, { title: `Running ${assetKey} failed` });
+        notify.problem(e, { title: `${stepTitle(assetKey)} didn’t finish` });
       } finally {
         finished();
       }
@@ -1057,8 +1061,7 @@ function GraphEditorInner({ onNodeSelect, onPrimitiveClick, onAddDataSource, vie
       if (result.success) {
         await loadProject(currentProject.id);
         if (openResult) {
-          announceRan([launchpadAssetKey]);
-          openRunResult([launchpadAssetKey]);
+          tellWhatItMade(launchpadAssetKey);
         } else {
           notify.success(`Done: ${stepTitle(name)} ran.`, { action: seeResultAction([launchpadAssetKey]), durationMs: 10000 });
         }
@@ -3536,11 +3539,11 @@ function GraphEditorInner({ onNodeSelect, onPrimitiveClick, onAddDataSource, vie
               onClick={() => { onNodeSelect(n.id); onOpenAssetDetail?.(n.id); }}
             >
               <td className="max-w-[380px] px-4 py-2" title={n.data?.description || undefined}>
-                <span className="flex items-baseline gap-1.5"><span className="truncate font-mono text-xs text-gray-900" title={String(key)}>{key}</span>{isPartitioned && <span className="flex-shrink-0 text-[11px] text-gray-500" title="Made in parts, such as one for each day">in parts</span>}{typeRank(n) !== 0 && <span className="flex-shrink-0 text-[10px]">{renderTypeBadge(n)}</span>}</span>
+                <span className="flex items-baseline gap-1.5"><span className="truncate text-xs text-gray-900" title={String(key)}>{stepTitle(String(key), n.data?.source_component)}</span>{isPartitioned && <span className="flex-shrink-0 text-[11px] text-gray-500" title="Made in parts, such as one for each day">in parts</span>}{typeRank(n) !== 0 && <span className="flex-shrink-0 text-[10px]">{renderTypeBadge(n)}</span>}</span>
                 {n.data?.description && <span className="block truncate text-[11px] text-gray-500">{String(n.data.description).split('\n')[0]}</span>}
               </td>
-              <td className="max-w-[180px] truncate px-4 py-2 text-xs text-gray-700" title={n.data?.group_name}>{n.data?.group_name || '—'}</td>
-              <td className="px-4 py-2"><Few all={n.data?.kinds || []} show={2} mono /></td>
+              <td className="max-w-[180px] truncate px-4 py-2 text-xs text-gray-700" title={n.data?.group_name}>{groupTitle(n.data?.group_name || '') || '—'}</td>
+              <td className="px-4 py-2"><Few all={shownKinds(n.data?.kinds, !advancedView)} show={2} mono /></td>
               <td className="whitespace-nowrap px-4 py-2 text-xs text-gray-700" title={made?.at ? new Date(made.at * 1000).toLocaleString() : undefined}>
                 {made?.at ? ago(made.at) : lastMade?.ready && typeRank(n) === 0 && !made ? <span className="text-gray-500">Not yet</span> : made ? null : <span className="text-gray-400">—</span>}
                 {made && !made.ok && <button type="button" onClick={(e) => { e.stopPropagation(); if (made.run_id) openRun(made.run_id); }} className={`text-red-700 hover:underline ${made.at ? 'ml-1.5' : ''}`}>{made.at ? '· last try failed' : 'Failed'}</button>}
@@ -4115,7 +4118,7 @@ function GroupOverlay({ nodes, setNodes, onCollapseGroup }: { nodes: Node[]; set
             }}
           >
             <div style={{ display: 'flex', alignItems: 'center', minWidth: 0, overflow: 'hidden', visibility: showLabel ? 'visible' : 'hidden' }}>
-              <span className="truncate">{bound.groupName}</span>
+              <span className="truncate">{groupTitle(bound.groupName)}</span>
               {bound.codeLocations.length > 0 && (
                 // Inline (not a second line) so the header bar's existing
                 // height -- and the -80px top padding the bounding box above

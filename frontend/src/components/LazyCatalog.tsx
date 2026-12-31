@@ -1,6 +1,8 @@
 import { useEffect, useRef, useState } from 'react';
 import { Search, Loader2 } from 'lucide-react';
 import { projectsApi } from '@/services/api';
+import { resolveSimpleMode } from '@/lib/simpleMode';
+import { shownKinds, stepTitle } from '@/lib/stepTitle';
 import { Few } from './Few';
 import { PageHeader } from './PageHeader';
 
@@ -109,12 +111,12 @@ export function LazyCatalog({
                   try { await onOpenAsset(r); } finally { setOpening(null); }
                 }}
               >
-                <td className="px-4 py-2 font-mono text-xs text-gray-900">
-                  {r.asset_key}
+                <td className="px-4 py-2 text-xs text-gray-900" title={r.asset_key}>
+                  {stepTitle(r.asset_key)}
                   {opening === r.id && <Loader2 className="inline w-3 h-3 ml-2 animate-spin text-gray-400" />}
                 </td>
                 <td className="px-4 py-2 text-xs text-gray-700">{r.group_name}</td>
-                <td className="px-4 py-2"><Few all={r.kinds} show={2} mono /></td>
+                <td className="px-4 py-2"><Few all={shownKinds(r.kinds, resolveSimpleMode())} show={2} mono /></td>
                 <td className="px-4 py-2 text-xs text-gray-700 text-right">{r.checks}</td>
               </tr>
             ))}

@@ -14,6 +14,9 @@ export function stepTitle(assetKey: string, madeBy?: string | null, simple = res
   return step ? step[0].toUpperCase() + step.slice(1) : whole;
 }
 
+/** What a group is called where people read it. */
+export const groupTitle = (name: string, simple = resolveSimpleMode()): string => (simple && /^[a-z][a-z0-9_]*$/.test(name) ? readable(name) : name);
+
 /** The small labels on a box, without the ones that only repeat how a step is built. */
 export function shownKinds(kinds: string[] | null | undefined, simple = false): string[] {
   const words: Record<string, string> = { llm: 'AI', approve: 'approval' };
