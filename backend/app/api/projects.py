@@ -166,8 +166,14 @@ async def create_project(project_create: ProjectCreate, background_tasks: Backgr
     return project
 
 
+class StarterCreate(BaseModel):
+    """The browser's IANA time zone (Intl.DateTimeFormat().resolvedOptions().timeZone), so a starter's schedule runs at
+    the hour the person reads on its card, not in UTC."""
+    timezone: str | None = None
+
+
 @router.post("/sample", response_model=Project, status_code=201)
-async def create_sample_project(background_tasks: BackgroundTasks):
+async def create_sample_project(background_tasks: BackgroundTasks, body: StarterCreate | None = None):
     """Create the first-run sample project: a small offline pipeline (assets, a check, a schedule) so a new user has something real
     to open. Created like any project; the sample files are written before the background dependency install loads the definitions."""
     from ..services import sample_project_service as sample
@@ -175,17 +181,11 @@ async def create_sample_project(background_tasks: BackgroundTasks):
     name = sample.unique_name([p.name for p in project_service.list_projects()])
     project = await asyncio.to_thread(project_service.create_project, ProjectCreate(name=name, description=sample.SAMPLE_DESCRIPTION))
     defs_dir = project_service._get_project_dir(project) / "src" / project_service.get_project_root_module(project) / "defs"
-    sample.add_sample_files(defs_dir)
+    sample.add_sample_files(defs_dir, body.timezone if body else None)
     project.graph.nodes, project.graph.edges = sample.preview()
     project_service._save_project(project)
     background_tasks.add_task(_install_dependencies_and_generate_assets, project)
     return project
-
-
-class StarterCreate(BaseModel):
-    """The browser's IANA time zone (Intl.DateTimeFormat().resolvedOptions().timeZone), so a starter's schedule runs at
-    the hour the person reads on its card, not in UTC."""
-    timezone: str | None = None
 
 
 @router.get("/starters")

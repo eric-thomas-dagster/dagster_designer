@@ -66,18 +66,20 @@ def orders_are_complete(cleaned_orders: pd.DataFrame) -> dg.AssetCheckResult:
 daily_refresh = dg.ScheduleDefinition(
     name="daily_refresh",
     cron_schedule="0 7 * * *",
+    execution_timezone="UTC",
     target=dg.AssetSelection.groups("coffee_shop"),
     default_status=dg.DefaultScheduleStatus.STOPPED,
 )
 '''
 
 
-def add_sample_files(defs_dir: Path) -> Path:
-    """Writes the sample pipeline under ``<defs_dir>/coffee_shop`` and returns that folder."""
+def add_sample_files(defs_dir: Path, timezone: str | None = None) -> Path:
+    """Writes the sample pipeline under ``<defs_dir>/coffee_shop`` and returns that folder. Its schedule runs on the person's own clock."""
+    from .starter_templates_service import safe_timezone
     target = defs_dir / "coffee_shop"
     target.mkdir(parents=True, exist_ok=True)
     (target / "__init__.py").write_text("", encoding="utf-8")
-    (target / "assets.py").write_text(SAMPLE_ASSETS_PY, encoding="utf-8")
+    (target / "assets.py").write_text(SAMPLE_ASSETS_PY.replace('execution_timezone="UTC"', f'execution_timezone="{safe_timezone(timezone)}"'), encoding="utf-8")
     return target
 
 

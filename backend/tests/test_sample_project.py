@@ -60,3 +60,10 @@ def test_endpoint_creates_a_project_and_writes_the_sample(tmp_path, monkeypatch)
     assert (proj_dir / "src" / "mod" / "defs" / "coffee_shop" / "assets.py").exists()
     assert r.status_code == 201, r.text
     assert r.json()["name"] == f"{sample.SAMPLE_NAME} 2"
+
+
+def test_the_schedule_runs_on_the_persons_own_clock(tmp_path):
+    written = sample.add_sample_files(tmp_path, "America/New_York") / "assets.py"
+    assert 'execution_timezone="America/New_York"' in written.read_text(encoding="utf-8")
+    sample.add_sample_files(tmp_path, 'nonsense"')
+    assert 'execution_timezone="UTC"' in written.read_text(encoding="utf-8")

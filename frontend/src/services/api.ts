@@ -260,7 +260,7 @@ export const projectsApi = {
 
   /** Creates the offline sample project (a small pipeline that runs with nothing to install or configure). */
   createSample: async () => {
-    const response = await api.post<Project>('/projects/sample');
+    const response = await api.post<Project>('/projects/sample', { timezone: Intl.DateTimeFormat().resolvedOptions().timeZone });
     return response.data;
   },
 
