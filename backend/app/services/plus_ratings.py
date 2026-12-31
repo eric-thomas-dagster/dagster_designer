@@ -1,7 +1,8 @@
 """What people thought of a deployed agent's answers, with nothing in the deployment that only Designer knows. All of it is the component library's:
 
 - An agent with `receipts` on writes a receipt for each run in the deployment's receipt store, and its id on what it saves (`receipt_id`).
-- A rating is a run of an `mcp_tool_call` asset that calls the knowledge server's own `record_feedback`, for the partition of that receipt and signal.
+- A rating is a run of an `answer_ratings` asset, which says so in its tags, with the receipts and the rating as its config. In deployments from before
+  that part: of an `mcp_tool_call` asset that calls the knowledge server's own `record_feedback`, for the partition of that receipt and signal.
 - The store's own sensor says the last ratings on the agent's asset (`context_receipts/recent_ratings`), also those from Slack or a website."""
 import asyncio
 import json
@@ -13,12 +14,14 @@ from typing import Any
 from . import plus_change
 from .plus_knowledge import _rows, _when
 
+RATES_TAG = "dagster-community/keeps-ratings"
 TOOL_TAG, TOOL = "dagster-community/mcp-tool", "record_feedback"
 SIGNALS = {True: "thumbs_up", False: "thumbs_down"}
+RATINGS = {True: "good", False: "not_good", None: "none"}
 # Who a rating from here is by, for the store: a second one for the same receipt replaces the first.
 WHO = "dagster"
 _MOST_AT_ONCE = 4
-_TOOLS = """query FeedbackTools { assetNodes { assetKey { path } tags { key value } repository { name location { name } }
+_TOOLS = """query FeedbackTools { assetNodes { assetKey { path } opName tags { key value } repository { name location { name } }
   partitionDefinition { dimensionTypes { name dynamicPartitionsDefinitionName } } } }"""
 _ADD = """mutation AddReceiptPartition($where: RepositorySelector!, $name: String!, $key: String!) {
   addDynamicPartition(repositorySelector: $where, partitionsDefName: $name, partitionKey: $key) { __typename ... on UnauthorizedError { message } ... on PythonError { message } } }"""
@@ -59,23 +62,26 @@ def receipts_of(run: dict[str, Any] | None) -> list[str]:
 
 
 async def tool(project: Any, location: str = "", asset: str = "") -> dict[str, Any] | None:
-    """The asset that can keep a rating: {asset, location, repository, receipt, signal, partitions}. One in the same code location as the agent goes first: `location`, or where `asset` is."""
+    """The asset that can keep a rating: {asset, location, repository} and `op` when it takes config, or {receipt, signal, partitions}. One in the same code location as the agent goes first: `location`, or where `asset` is."""
     found, nodes = [], (await plus_change._ask(project, _TOOLS)).get("assetNodes") or []
     location = location or next((n["repository"]["location"]["name"] for n in nodes if n.get("repository") and "/".join(n["assetKey"]["path"]) == asset), "")
     for n in nodes:
         parts = (n.get("partitionDefinition") or {}).get("dimensionTypes") or []
         by_name = [p for p in parts if p.get("dynamicPartitionsDefinitionName")]
         fixed = [p for p in parts if not p.get("dynamicPartitionsDefinitionName")]
-        if any(t["key"] == TOOL_TAG and t["value"] == TOOL for t in n.get("tags") or []) and len(by_name) == len(fixed) == 1 and n.get("repository"):
-            found.append({"asset": n["assetKey"]["path"], "location": n["repository"]["location"]["name"], "repository": n["repository"]["name"],
-                          "receipt": by_name[0]["name"], "signal": fixed[0]["name"], "partitions": by_name[0]["dynamicPartitionsDefinitionName"]})
-    return min(found, key=lambda f: f["location"] != location, default=None)
+        tags = {t["key"]: t["value"] for t in n.get("tags") or []}
+        if not n.get("repository"):
+            continue
+        where = {"asset": n["assetKey"]["path"], "location": n["repository"]["location"]["name"], "repository": n["repository"]["name"]}
+        if tags.get(RATES_TAG) == "config" and n.get("opName"):
+            found.append({**where, "op": n["opName"]})
+        elif tags.get(TOOL_TAG) == TOOL and len(by_name) == len(fixed) == 1:
+            found.append({**where, "receipt": by_name[0]["name"], "signal": fixed[0]["name"], "partitions": by_name[0]["dynamicPartitionsDefinitionName"]})
+    return min(found, key=lambda f: (f["location"] != location, "op" not in f), default=None)
 
 
 async def rate(project: Any, run: dict[str, Any] | None, run_id: str, asset: str, good: bool | None) -> None:
     from . import plus_live
-    if good is None:
-        raise NotSetUp("A rating on Dagster+ can be changed to the other one, but not taken back.")
     receipts = receipts_of(run)[:_MOST_AT_ONCE]
     if not receipts:
         raise NotSetUp("This run has no receipt, so there is nothing to put a rating on. Runs from after ratings are set up have one.")
@@ -83,16 +89,20 @@ async def rate(project: Any, run: dict[str, Any] | None, run_id: str, asset: str
     if to is None:
         raise NotSetUp("Nothing in this deployment can keep a rating yet. The agent's Settings tab has “Set up ratings”.")
     where = {"repositoryName": to["repository"], "repositoryLocationName": to["location"]}
-    for receipt in receipts:
+    job = {"selector": {**where, "pipelineName": "__ASSET_JOB", "assetSelection": [{"path": to["asset"]}]}, "mode": "default"}
+    if "op" in to:
+        config = {"receipt_ids": receipts, "rating": RATINGS[good], "rated_by": WHO}
+        await plus_live._launch(project, project.dagster_plus_deployment, {**job, "runConfigData": {"ops": {to["op"]: {"config": config}}}, "executionMetadata": {"tags": []}})
+    elif good is None:
+        raise NotSetUp("What keeps the ratings in this deployment can change one to the other, but not take it back.")
+    for receipt in receipts if "op" not in to else ():
         said = (await plus_change._ask(project, _ADD, None, {"where": where, "name": to["partitions"], "key": receipt})).get("addDynamicPartition") or {}
         if said.get("message"):
             raise NotSetUp(f"Dagster+ didn't take it: {said['message']}")
         axes = {to["receipt"]: receipt, to["signal"]: SIGNALS[good]}
         # Dagster names the partition by its parts, in the order of their names.
         tags = {"dagster/partition": "|".join(axes[a] for a in sorted(axes)), **{f"dagster/partition/{a}": v for a, v in axes.items()}}
-        await plus_live._launch(project, project.dagster_plus_deployment, {
-            "selector": {**where, "pipelineName": "__ASSET_JOB", "assetSelection": [{"path": to["asset"]}]}, "mode": "default",
-            "executionMetadata": {"tags": [{"key": k, "value": v} for k, v in tags.items()]}})
+        await plus_live._launch(project, project.dagster_plus_deployment, {**job, "executionMetadata": {"tags": [{"key": k, "value": v} for k, v in tags.items()]}})
     _going.setdefault(str(project.id), {})[run_id] = {"asset": asset, "good": good, "note": "", "at": datetime.now(timezone.utc).isoformat()}
 
 
@@ -139,6 +149,9 @@ async def ratings(project: Any, agents: list[list[str]]) -> dict[str, dict[str, 
         there = out.get(r["asset"], {}).get(run)
         if time.time() - _when(r["at"]) > _LONGEST or (there and _when(there["at"]) >= _when(r["at"])):
             del mine[run]
+        elif r["good"] is None:  # taken back: what is still said of it is from before
+            if there and not there.get("elsewhere"):
+                del out[r["asset"]][run]
         elif any(saves[0] == r["asset"] for saves in agents):
             out.setdefault(r["asset"], {})[run] = {k: v for k, v in r.items() if k != "asset"}
     return out

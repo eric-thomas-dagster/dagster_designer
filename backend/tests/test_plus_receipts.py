@@ -27,7 +27,7 @@ def test_an_agent_without_anything_gets_the_librarys_parts():
     assert _of(after["a"])["receipts"] == {"resource_key": "context_receipts"}
     assert _of(after["s"])["receipts_sql_url_env_var"] == "RECEIPTS_DATABASE_URL" and "receipts_db_path" not in _of(after["s"]) and "o" not in after
     assert add["context_receipts"] == ("context_receipt_store", {"resource_key": "context_receipts", "backend": "sql", "sql_url_env_var": "RECEIPTS_DATABASE_URL", "usage_sensor_enabled": True})
-    assert add["answer_ratings"][0] == "mcp_tool_call" and add["answer_ratings"][1]["server_resource_key"] == "docs_lookup"
+    assert add["answer_ratings"] == ("answer_ratings", {"asset_name": "answer_ratings", "store_resource_key": "context_receipts"})
     assert any("Before you merge" in s for s in says)
     assert "designer" not in str([after, add]).lower()  # nothing in a deployment that only Designer knows
 
@@ -38,15 +38,16 @@ def test_what_is_there_already_stays_and_the_rest_of_the_file_too():
     assert after["k"] == store.replace("  sql_schema: DB.R\n", "  sql_schema: DB.R\n  usage_sensor_enabled: true\n")
     assert _of(after["a"])["receipts"] == {"resource_key": "kept"}
     assert _of(after["s"])["receipts_sql_connection"] == {"dialect": "snowflake"} and _of(after["s"])["receipts_sql_schema"] == "DB.R"
-    again = {"k": after["k"], "a": after["a"], "s": after["s"], "r": _file("MCPToolCallComponent", **add["answer_ratings"][1])}
-    assert plus_receipts.together(again, "inbox")[:2] == ({}, {})
+    assert add["answer_ratings"][1]["store_resource_key"] == "kept"
+    for keeps in (_file("AnswerRatingsComponent", **add["answer_ratings"][1]), _file("MCPToolCallComponent", tool_name="record_feedback")):  # the second: from before that part
+        assert plus_receipts.together({"k": after["k"], "a": after["a"], "s": after["s"], "r": keeps}, "inbox")[:2] == ({}, {})
     assert list(plus_receipts.together({"k": store, "a": AGENT, "s": SERVER})[0]) == ["k"]  # only the sensor
 
 
 def test_a_file_does_not_last_on_dagster_plus():
-    after, _, says = plus_receipts.together({"k": _file("ContextReceiptStoreComponent", resource_key="r", database_path="./r.sqlite3"), "a": AGENT}, "inbox")
+    after, add, _ = plus_receipts.together({"k": _file("ContextReceiptStoreComponent", resource_key="r", database_path="./r.sqlite3"), "a": AGENT}, "inbox")
     assert _of(after["k"]) == {"resource_key": "r", "backend": "sql", "sql_url_env_var": "RECEIPTS_DATABASE_URL", "usage_sensor_enabled": True}
-    assert any("needs a knowledge base" in s for s in says)
+    assert add["answer_ratings"][1]["store_resource_key"] == "r"  # without a knowledge base too
     with pytest.raises(plus_change.ChangeError, match="no receipt store"):
         plus_receipts.together({"a": AGENT})
 

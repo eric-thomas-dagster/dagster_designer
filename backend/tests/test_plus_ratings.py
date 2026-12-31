@@ -55,12 +55,39 @@ def test_a_rating_is_a_run_of_the_librarys_asset_for_that_receipt(monkeypatch):
         "dagster/partition": "01R|thumbs_down", "dagster/partition/receipt": "01R", "dagster/partition/signal": "thumbs_down"}
     with pytest.raises(plus_ratings.NotSetUp, match="no receipt"):
         asyncio.run(plus_ratings.rate(PROJECT, _made(RUN, "unrecorded"), RUN, "inbox", True))
-    with pytest.raises(plus_ratings.NotSetUp, match="not taken back"):
+    with pytest.raises(plus_ratings.NotSetUp, match="not take it back"):
         asyncio.run(plus_ratings.rate(PROJECT, _made(RUN, "01R"), RUN, "inbox", None))
     there = False
     with pytest.raises(plus_ratings.NotSetUp, match="Set up ratings"):
         asyncio.run(plus_ratings.rate(PROJECT, _made(RUN, "01R"), RUN, "inbox", True))
     assert len(ran) == 1
+
+
+def test_the_part_for_any_agent_takes_the_rating_as_config(monkeypatch):
+    ran = []
+    part = {"assetKey": {"path": ["care", "ratings"]}, "opName": "care__ratings", "tags": [{"key": "dagster-community/keeps-ratings", "value": "config"}],
+            "repository": {"name": "r", "location": {"name": "shop"}}, "partitionDefinition": None}
+    said = [_seen(_r("01R", 3, 1, "dagster"))]
+
+    async def ask(project, gql, deployment=None, variables=None, timeout=30):
+        if "assetObservations" in gql:
+            return {"assetNodes": [{"assetKey": {"path": ["inbox"]}, "assetObservations": said}]}
+        assert "addDynamicPartition" not in gql
+        return {"assetNodes": [_tool("old", "shop"), part, {**part, "assetKey": {"path": ["inbox"]}, "tags": []}]}
+
+    async def launch(project, deployment, params):
+        ran.append(params)
+        return "r"
+    monkeypatch.setattr(plus_change, "_ask", ask)
+    monkeypatch.setattr(plus_live, "_launch", launch)
+    for good, word in ((True, "good"), (False, "not_good"), (None, "none")):
+        asyncio.run(plus_ratings.rate(PROJECT, _made(RUN, "01R"), RUN, "inbox", good))
+        assert ran[-1]["runConfigData"] == {"ops": {"care__ratings": {"config": {"receipt_ids": ["01R"], "rating": word, "rated_by": "dagster"}}}}
+        assert ran[-1]["selector"]["assetSelection"] == [{"path": ["care", "ratings"]}] and ran[-1]["executionMetadata"] == {"tags": []}
+    # Taken back: gone at once. What somebody said in Slack stays.
+    said[:] = [_seen(_r("01R", 3, 1, "dagster"))]
+    said[0]["metadataEntries"][1]["jsonString"] = said[0]["metadataEntries"][1]["jsonString"].replace("2999", "2001")
+    assert asyncio.run(plus_ratings.ratings(PROJECT, [["inbox"]])) == {"inbox": {}}
 
 
 def test_the_last_word_of_people_counts_wherever_it_was_said(monkeypatch):

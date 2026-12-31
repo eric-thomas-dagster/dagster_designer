@@ -4,7 +4,7 @@ import asyncio
 from typing import Any
 
 from . import plus_change
-from .plus_ratings import TOOL, WHO
+from .plus_ratings import TOOL
 
 DATABASE = "RECEIPTS_DATABASE_URL"
 _SENSOR = "_usage_sensor"  # the store's own, named after its resource
@@ -123,20 +123,10 @@ def together(files: dict[str, str], agent: str | None = None, knowledge: str | N
         if not any(_a(d).get(k) for k in ("receipts_sql_url_env_var", "receipts_sql_connection")):
             edit(p, lambda d, name=name: _kind(d) in _SERVERS and _a(d).get("mcp_server_resource_key") == name,
                  lambda a: {k: v for k, v in a.items() if k != "receipts_db_path"} | {_SAME[k]: settings[k] for k in _SAME if settings.get(k)}, f"Has {name} write a receipt for each lookup.")
-    if knowledge is not None or any(_kind(d) == "MCPToolCallComponent" and _a(d).get("tool_name") == TOOL for _, d in docs):
-        pass
-    elif servers and can:
-        add["answer_ratings"] = ("mcp_tool_call", ratings_asset(_a(servers[0][1])["mcp_server_resource_key"]))
+    if knowledge is None and not any(_kind(d) == "AnswerRatingsComponent" or (_kind(d) == "MCPToolCallComponent" and _a(d).get("tool_name") == TOOL) for _, d in docs):
+        add["answer_ratings"] = ("answer_ratings", {"asset_name": "answer_ratings", "store_resource_key": store})
         says.append("Adds an asset that puts a rating in the receipt store. Each rating is one short run of it.")
-    else:
-        says.append("Ratings from Slack and the like show up. Giving one from here needs a knowledge base this agent looks things up in, because its search tool is what keeps ratings.")
     return {p: t for p, t in now.items() if t != files[p]}, add, says
-
-
-def ratings_asset(server: str) -> dict[str, Any]:
-    return {"asset_name": "answer_ratings", "description": "Puts a rating of an answer in the receipt store: one partition for each receipt and what was said.", "group_name": "context_receipts",
-            "server_resource_key": server, "tool_name": TOOL, "tool_args": {"receipt_id": "{partition_keys.receipt}", "signal": "{partition_keys.signal}", "user_id": WHO},
-            "partition_dimensions": [{"name": "receipt", "type": "dynamic", "dynamic_partition_name": "context_receipts"}, {"name": "signal", "type": "static", "values": ["thumbs_up", "thumbs_down"]}]}
 
 
 async def setup(project: Any, location: str, agent: str | None = None, knowledge: str | None = None) -> dict[str, Any]:

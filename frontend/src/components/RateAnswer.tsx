@@ -27,7 +27,7 @@ export function RateAnswer({ projectId, runId, asset, version, rating, small }: 
 }) {
   const refresh = useQueryClient();
   const setUp = useContext(NoRatings);
-  // The receipt store of a deployment takes the other rating instead, but none back, and has no place for words.
+  // The receipt store of a deployment has no place for words.
   const live = useProjectStore((s) => !!s.currentProject?.is_dagster_plus);
   const [note, setNote] = useState<string | null>(null);
   const save = useMutation({
@@ -41,7 +41,9 @@ export function RateAnswer({ projectId, runId, asset, version, rating, small }: 
       setNote(null);
     },
   });
-  const give = (good: boolean) => { if (!live || rating?.good !== good) save.mutate({ good: rating?.good === good ? null : good }); };
+  // Only your own can be taken back. One somebody gave in Slack stays, and yours comes next to it.
+  const mine = rating && !rating.elsewhere ? rating.good : null;
+  const give = (good: boolean) => save.mutate({ good: mine === good ? null : good });
   const typed = note ?? rating?.note ?? '';
   if (setUp === 'checking' && !small) return <p className="text-sm text-gray-500">Checking whether its answers can be rated…</p>;
   if (setUp) {
@@ -53,9 +55,9 @@ export function RateAnswer({ projectId, runId, asset, version, rating, small }: 
     <div className={small ? 'flex items-center gap-1' : ''} onClick={(e) => e.stopPropagation()}>
       <div role="group" aria-label="Did it do its job?" className="flex items-center gap-1.5">
         {!small && <span className="mr-1 text-sm font-medium text-gray-900">Did it do its job?</span>}
-        <button type="button" disabled={save.isPending} aria-pressed={rating?.good === true} aria-label="Yes, good answer" title={rating?.good === true ? (live ? 'Rated good' : 'You said yes. Click to take it back') : 'Yes, good answer'} onClick={() => give(true)}
+        <button type="button" disabled={save.isPending} aria-pressed={rating?.good === true} aria-label="Yes, good answer" title={rating?.good === true ? (mine === true ? 'You said yes. Click to take it back' : 'Somebody rated it good') : 'Yes, good answer'} onClick={() => give(true)}
           className={`${BUTTON} ${rating?.good === true ? 'border-emerald-600 bg-emerald-50 text-emerald-800' : 'border-gray-300 text-gray-600 hover:bg-gray-50'}`}><ThumbsUp className="h-3.5 w-3.5" />{!small && ' Yes'}</button>
-        <button type="button" disabled={save.isPending} aria-pressed={rating?.good === false} aria-label="No, not good" title={rating?.good === false ? (live ? 'Rated not good' : `You said no${rating.note ? `: ${rating.note}` : ''}. Click to take it back`) : 'No, not good'} onClick={() => give(false)}
+        <button type="button" disabled={save.isPending} aria-pressed={rating?.good === false} aria-label="No, not good" title={rating?.good === false ? (mine === false ? `You said no${rating.note ? `: ${rating.note}` : ''}. Click to take it back` : 'Somebody rated it not good') : 'No, not good'} onClick={() => give(false)}
           className={`${BUTTON} ${rating?.good === false ? 'border-red-600 bg-red-50 text-red-800' : 'border-gray-300 text-gray-600 hover:bg-gray-50'}`}><ThumbsDown className="h-3.5 w-3.5" />{!small && ' No'}</button>
       </div>
       {!small && rating?.elsewhere && <p className="mt-1 text-xs text-gray-500">Somebody said this outside Designer, like in Slack. Your answer counts next to it.</p>}
