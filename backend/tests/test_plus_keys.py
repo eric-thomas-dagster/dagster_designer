@@ -106,6 +106,9 @@ def test_a_deployments_keys_come_to_this_computer(plus, tmp_path, monkeypatch):
     from app.services.warehouse_recipe_service import read_env_file
     assert read_env_file(tmp_path) == {"OPENAI_API_KEY": "sk-hidden", "SLACK_BOT_TOKEN": "xoxb-hidden", "DB_URL": "my own $1 #x", "CRM_KEY": "ours"}
     assert (tmp_path / ".gitignore").read_text() == ".env\n"
+    # From a form, only what isn't here yet: somebody may have filled it in since.
+    assert client.post("/api/v1/env/p/bring-keys", json={"deployment": "prod", "names": ["SLACK_BOT_TOKEN"], "only_missing": True}).json() == {"copied": []}
+    assert read_env_file(tmp_path)["SLACK_BOT_TOKEN"] == "xoxb-hidden"
     # One that is in the repository would share them.
     subprocess.run(["git", "-C", str(tmp_path), "add", "-f", ".env"], check=True)
     said = client.post("/api/v1/env/p/bring-keys", json={"deployment": "prod", "names": ["SLACK_BOT_TOKEN"]})

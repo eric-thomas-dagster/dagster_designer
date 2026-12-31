@@ -8,6 +8,7 @@ import { commandsOf, ENVIRONMENT_SINCE, inShort, listed, needsEnvironment, PACKA
 import { connectionsApi } from '@/services/api';
 import { Field, INPUT_CLASS } from './AgentFields';
 import { TimesField } from './AgentStepFields';
+import { KeyFromPlus } from './KeyFromPlus';
 
 type Settings = Record<string, any>;
 const NOTE = 'text-xs text-gray-500';
@@ -80,6 +81,7 @@ function Keys({ step, set, projectId, app }: { step: Step; set: (change: Setting
             <button type="button" onClick={add} disabled={!/^[A-Za-z_]\w*$/.test(typed.trim())} className="shrink-0 rounded-md border border-gray-300 px-3 text-sm text-gray-700 hover:bg-gray-50 disabled:opacity-50">Add</button>
           </div>
           {empty.length > 0 && <p role="alert" className={WARN}>No value saved yet for {empty.join(', ')}. Save it on the Connections page, under Saved keys, or untick it: without it the agent doesn’t start.</p>}
+          {empty.map((n) => <KeyFromPlus key={n} projectId={projectId} names={[n]} sayName />)}
         </>
       )}
       <p className={NOTE}>{app} can read the keys it gets, so give it ones that can do no more than it should. How it signs in itself, and to GitHub, is set above and always works.</p>

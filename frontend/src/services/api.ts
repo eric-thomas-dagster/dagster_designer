@@ -2294,8 +2294,8 @@ export const envVarsApi = {
 
   /** What a deployment has for this project, next to what is here already. Never the values. */
   toBring: async (projectId: string, deployment: string): Promise<KeyToBring[]> => (await api.get(`/env/${projectId}/bring-keys`, { params: { deployment }, timeout: 60_000 })).data.keys,
-  /** Copy these into the project's .env. */
-  bring: async (projectId: string, deployment: string, names: string[]): Promise<string[]> => (await api.post(`/env/${projectId}/bring-keys`, { deployment, names }, { timeout: 60_000 })).data.copied,
+  /** Copy these into the project's .env; `onlyMissing` leaves those alone that are here already. */
+  bring: async (projectId: string, deployment: string, names: string[], onlyMissing = false): Promise<string[]> => (await api.post(`/env/${projectId}/bring-keys`, { deployment, names, only_missing: onlyMissing }, { timeout: 60_000 })).data.copied,
 
   /** Lists only carry names; this asks for one value. */
   cloudSecretValue: async (projectId: string, secretId: string, deployment?: string): Promise<string> =>
@@ -4558,6 +4558,8 @@ export interface ConnectionField {
   folder?: boolean;
   /** It can also be given as the name of a key that is kept somewhere else. */
   named?: boolean;
+  /** What a pasted key would be called. */
+  saves_as?: string;
   /** Saved like a key, but nothing to hide while typing (a host or a username). */
   open?: boolean;
   /** Rarely needed: shown under "More settings". */

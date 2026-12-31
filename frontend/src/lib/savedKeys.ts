@@ -17,6 +17,18 @@ export function rankKeys(names: string[], componentType: string, field: string):
   return [...names].sort((a, b) => score(b) - score(a) || a.localeCompare(b));
 }
 
+const KIND = /(Component|Ingestion|Asset|Sink|Source|Reader|Writer|Sensor|Check|Job|Resource|Trigger|Workspace|Agent|Query|To)$/;
+
+/** What a key for this setting is usually called, likeliest first: the name it gets when it is pasted here (`_variable` in connection_form.py), and that without "ingestion". */
+export function usualNames(componentType: string, field: string): string[] {
+  const full = (componentType.split('.').pop() ?? '').replace(/Component$/, '');
+  let service = full;
+  for (let next = service.replace(KIND, ''); next && next !== service; next = service.replace(KIND, '')) service = next;
+  const prefix = (service || full).replace(/([a-z0-9])(?=[A-Z])/g, '$1_').replace(/\W+/g, '_').toUpperCase();
+  const end = field.replace(/_env_var$/, '').toUpperCase();
+  return [...new Set([prefix.replace(/_INGESTION$/, ''), prefix])].map((p) => (!p || end.startsWith(p) ? end : `${p}_${end}`));
+}
+
 /** "API Key Env Var" -> "API Key": the person deals with the key, Designer with the variable. */
 export function keyLabel(label: string): string {
   return label.replace(/\s*\bEnv(ironment)?\s*Var(iable)?(\s+Name)?\b/i, '').trim().replace(/\b(Api|Url|Id|Uri)\b/g, (w) => w.toUpperCase()) || label;

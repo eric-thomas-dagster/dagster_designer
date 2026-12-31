@@ -1,7 +1,8 @@
 import { useState } from 'react';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { connectionsApi } from '@/services/api';
-import { isForService, rankKeys } from '@/lib/savedKeys';
+import { isForService, rankKeys, usualNames } from '@/lib/savedKeys';
+import { KeyFromPlus } from './KeyFromPlus';
 
 const PASTE = '__paste__';
 const NAME = '__name__';
@@ -30,6 +31,9 @@ export function SavedKeyField({ projectId, componentType, field, value, onChange
   const first = !!data && !value && canPaste && chosen === null && !(oneService ? names.filter((n) => isForService(n, componentType)) : names).length;
   const mode = first ? 'paste' : chosen ?? 'pick';
   const empty = !!data && !!value && /^\w+$/.test(value) && !data.keys.find((k) => k.name === value)?.filled_in;
+  const offer = canPaste && !pasted && (!value || empty) && (
+    <KeyFromPlus projectId={projectId} names={value ? [value] : usualNames(componentType, field)} sayName={!value} onCopied={(name) => { if (name !== value) onChange(name); setMode('pick'); }} />
+  );
   const long = /credentials|json|pem|private_key/.test(field);
   const box = 'w-full rounded-md border border-gray-300 px-3 py-2 text-sm';
 
@@ -66,6 +70,7 @@ export function SavedKeyField({ projectId, componentType, field, value, onChange
           <button type="button" onClick={() => { setMode('pick'); setPasted(''); setProblem(null); }} className="rounded-md px-3 py-1 text-sm text-gray-700 hover:bg-gray-100">Cancel</button>
         </div>}
         {first && <p className="text-xs text-gray-500">Saved on this computer, not in the step itself. <button type="button" onClick={() => setMode('name')} className="text-primary hover:underline">It’s in an environment variable</button>{names.length > 0 && <> · <button type="button" onClick={() => setMode('pick')} className="text-primary hover:underline">Use a saved key</button></>}</p>}
+        {offer}
         {problem && <p role="alert" className="text-xs text-red-700">{problem}</p>}
       </div>
     );
@@ -78,6 +83,7 @@ export function SavedKeyField({ projectId, componentType, field, value, onChange
           The name of an environment variable, not the key itself.{' '}
           <button type="button" onClick={() => setMode('pick')} className="text-primary hover:underline">Choose a saved key instead</button>
         </p>
+        {offer}
       </div>
     );
   }
@@ -104,6 +110,7 @@ export function SavedKeyField({ projectId, componentType, field, value, onChange
           {value} is still empty. <button type="button" onClick={() => setMode('paste')} className="underline">Paste the key</button>
         </p>
       )}
+      {offer}
     </div>
   );
 }

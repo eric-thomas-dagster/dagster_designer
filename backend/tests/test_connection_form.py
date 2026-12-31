@@ -79,6 +79,7 @@ def test_who_a_key_belongs_to(kind, service):
 
 def test_the_same_key_pasted_in_two_steps_is_kept_once(tmp_path):
     first = form.keep_secret(tmp_path, "x.AdyenIngestionComponent", "api_key_env_var", "k1")
+    assert form.usual_name("api_key_env_var", form.service_words("x.AdyenIngestionComponent")) == "ADYEN_API_KEY"
     assert first == "ADYEN_API_KEY" == form.keep_secret(tmp_path, "x.AdyenSinkComponent", "api_key_env_var", " k1 ")
     assert saved(tmp_path) == {"ADYEN_API_KEY": "k1"}
 
@@ -117,3 +118,30 @@ def test_a_key_kept_somewhere_else_is_given_by_its_name(tmp_path):
         form.settings_from(SLACK, "Slack", {"token_env_var": {"variable": "xoxb-12 3"}}, tmp_path)
     with pytest.raises(LookupProblem, match="Fill in Password"):
         form.settings_from(POSTGRES, "Postgres", {"host": "a", "password_env_var": {"variable": ""}}, tmp_path)
+
+
+@pytest.mark.asyncio
+async def test_the_form_says_what_a_pasted_key_would_be_called(tmp_path, monkeypatch):
+    """So that it can be looked up on Dagster+ under that very name."""
+    from types import SimpleNamespace
+    from app.api import connections as api
+    schema = {"attributes": {"token_env_var": {"type": "string"}, "webhook_url_env_var": {"type": "string", "default": "HOOK"}, "host": {"type": "string"}}}
+
+    async def found(_id):
+        return {"component_type": "x.SlackResourceComponent", "category": "resource"}, schema
+
+    async def nothing(_project):
+        return None
+    step = SimpleNamespace(id="s", component_type="x.SlackResourceComponent", attributes={"token_env_var": "OLD_TOKEN"})
+    monkeypatch.setattr(api, "_schema", found)
+    monkeypatch.setattr(api, "_project", lambda _id: SimpleNamespace(components=[step]))
+    monkeypatch.setattr(api.connections, "learn_default_keys", nothing)
+    monkeypatch.setattr(api.project_service, "_get_project_dir", lambda _p: tmp_path)
+
+    async def names(**k):
+        return {f["name"]: f.get("saves_as") for f in (await api.connection_form_for("p", "slack_resource", **k))["fields"]}
+    assert await names() == {"token_env_var": "SLACK_TOKEN", "webhook_url_env_var": "HOOK", "host": None}
+    assert (await names(step="s"))["token_env_var"] == "OLD_TOKEN"
+    schema["attributes"]["service"] = {"type": "string"}  # a general login is named after a service
+    assert (await names())["token_env_var"] is None
+    assert (await names(service="HubSpot"))["token_env_var"] == "HUBSPOT_TOKEN"
