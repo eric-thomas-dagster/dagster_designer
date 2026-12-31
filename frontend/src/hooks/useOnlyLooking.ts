@@ -13,7 +13,11 @@ export function useOnlyLooking(projectId: string, versions: Settings[], componen
   const searches = searchTools(components);
   const wanted = [...new Set(versions.flatMap(serversOf))].filter((n) => !searches.includes(n));
   const { data: registered, isError: unlisted } = useQuery({ queryKey: ['agent-tools', projectId], queryFn: () => agentToolsApi.list(projectId), enabled: wanted.length > 0, staleTime: 30_000, retry: 1 });
-  const used = (registered?.servers ?? []).filter((s) => wanted.includes(s.name));
+  // Designer's own ones, such as the one for charts and files, aren't on the list of connections. They are steps like the others.
+  const used = !registered ? [] : wanted.flatMap((name) => {
+    const step = registered.servers.find((s) => s.name === name)?.step ?? components.find((c) => c.attributes?.mcp_server_resource_key === name)?.id;
+    return step ? [{ name, step }] : [];
+  });
   const asked = useQueries({ queries: used.map((s) => ({ queryKey: ['server-tools', projectId, s.step], queryFn: () => agentToolsApi.tools(projectId, s.step), staleTime: 5 * 60_000, retry: false })) });
   const asking = wanted.length > 0 && !unlisted && (!registered || asked.some((q) => q.isLoading));
   const offered = Object.fromEntries(used.flatMap((s, i) => (asked[i].data?.tools ? [[s.name, asked[i].data!.tools!]] : [])));
