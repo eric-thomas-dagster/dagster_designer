@@ -50,3 +50,18 @@ def test_each_component_is_written_and_a_broken_one_is_left_out(tmp_path, monkey
     sys.modules.pop("forms_pkg", None)
     assert sorted(p.name for p in out.iterdir()) == [".done", "Good.json"]
     assert json.loads((out / "Good.json").read_text(encoding="utf-8"))["schema"]["required"] == ["title"]
+
+
+def test_the_rest_is_worked_out_right_after_an_install(tmp_path, monkeypatch):
+    started = []
+    monkeypatch.setattr(library_forms, "start", lambda project_dir, python, env: started.append(python.name))
+    library_forms.start_for(tmp_path)
+    assert started == []  # no packages yet
+    from app.core.uv_binary import venv_bin_path
+    python = venv_bin_path(tmp_path / ".venv", "python")
+    python.parent.mkdir(parents=True)
+    python.write_text("")
+    library_forms.start_for(tmp_path)
+    assert started == [python.name]
+    monkeypatch.setattr(library_forms, "start", lambda *a: 1 / 0)
+    library_forms.start_for(tmp_path)  # never fails the install it follows

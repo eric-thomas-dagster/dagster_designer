@@ -90,10 +90,12 @@ export function waysToSpendLess(runs: AgentRun[], reads: (step: string) => strin
   return out;
 }
 
+export const LAST_FAILED = 'The last run didn’t finish.';
+
 /** What is worth knowing about these runs, in a sentence each. */
 export function standsOut(runs: AgentRun[]): string[] {
   const out: string[] = [], t = totalsOf(runs), steps = stepsIn(runs), last = runs[0];
-  if (last && !last.ok) out.push('The last run failed.');
+  if (last && !last.ok) out.push(LAST_FAILED);
   else if (t.failed > 0) out.push(`${t.failed} of ${t.runs} runs failed.`);
   if (last?.cost && t.usualCost && runs.length >= 4 && last.cost > 2 * t.usualCost) out.push(`The last run cost ${money(last.cost)}, where ${money(t.usualCost)} is usual.`);
   const all = sum(numbers(steps.map((s) => s.cost)));

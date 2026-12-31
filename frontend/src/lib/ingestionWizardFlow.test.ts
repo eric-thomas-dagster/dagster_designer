@@ -118,7 +118,7 @@ describe('buildAttributes', () => {
 describe('validation helpers', () => {
   it('lists referenced env vars and missing required fields', () => {
     expect(referencedEnvVars(schema, { asset_name: 'a', admin_api_key_env_var: 'K', destination_credentials_env_var: 'D', dataset_name: 'raw' })).toEqual(['K', 'D']);
-    expect(missingRequired(schema, { asset_name: 'a' })).toEqual(['Admin Api Key Env Var']);
+    expect(missingRequired(schema, { asset_name: 'a' })).toEqual(['Admin API Key Env Var']);
   });
   it('flags incomplete partitions', () => {
     expect(partitionProblem(NO_PARTITIONS)).toBeNull();

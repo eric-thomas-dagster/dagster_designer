@@ -115,7 +115,7 @@ export function TemplateFrame({ title, description, steps, items, show, runLabel
       </fieldset>
       <div className="flex items-center justify-end gap-3 border-t border-gray-200 bg-white px-8 py-4">
         {problem ? <span role="alert" className="mr-auto text-xs text-red-700">It wasn't added. {problem}</span>
-          : <span role="status" className="mr-auto text-xs text-gray-500">{saving ? `${saving} ${ADDING_HINT}` : missing}</span>}
+          : <span role="status" className="mr-auto text-xs text-gray-500">{saving ? /first time/i.test(saving) ? saving : `${saving} ${ADDING_HINT}` : missing}</span>}
         <button type="button" onClick={add} disabled={!!missing || !!saving} className="inline-flex flex-shrink-0 items-center gap-1.5 rounded-md bg-primary px-4 py-2 text-sm text-primary-foreground hover:bg-accent disabled:cursor-not-allowed disabled:opacity-50">
           {saving ? <><Loader2 className="h-4 w-4 animate-spin" /> Adding…</> : <><Check className="h-4 w-4" /> {next?.label ?? 'Add to my project'}</>}
         </button>
