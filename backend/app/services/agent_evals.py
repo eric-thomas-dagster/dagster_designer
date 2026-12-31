@@ -13,7 +13,7 @@ from typing import Any, Awaitable, Callable
 from . import agent_tests, plus_change
 
 COMPONENT, KIND = "agent_eval", "AgentEvalComponent"
-WITHOUT_IT = "0.10.328"  # the last release of the library that doesn't have it
+WITHOUT_IT = "0.10.329"  # the last release of the library that doesn't have it
 _OF = "dagster-community/agent-name"
 # The library's own idea of a tool that only looks, by its name.
 _LOOKS = ["get[_-]*", "list[_-]*", "search", "search[_-]*", "read[_-]*", "find[_-]*", "fetch[_-]*", "resolve[_-]*", "describe[_-]*", "count[_-]*"]
