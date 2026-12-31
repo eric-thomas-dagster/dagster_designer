@@ -101,7 +101,7 @@ export function HermesStepFields({ step, set }: { step: Step; set: (change: Sett
           <Field label="Model" help="Its name, as this AI’s own site writes it.">
             <input value={step.model ?? ''} spellCheck={false} onChange={(e) => set({ model: e.target.value })} className={INPUT_CLASS} />
           </Field>
-          <SavedKeyField key={step.provider} projectId={projectId} componentType={provider?.keyFrom ?? 'hermes'} field="api_key" value={step.api_key_env_var ?? ''} onChange={(api_key_env_var) => set({ api_key_env_var })} canPaste={!live} />
+          <Field label="API key"><SavedKeyField key={step.provider} projectId={projectId} componentType={provider?.keyFrom ?? 'hermes'} field="api_key" value={step.api_key_env_var ?? ''} onChange={(api_key_env_var) => set({ api_key_env_var })} canPaste={!live} /></Field>
         </>
       )}
       {way === 'key' && <p className={NOTE}>It knows nothing of your own Hermes and is gone afterwards. On Dagster+, Hermes also has to be installed: that needs a Docker image with Hermes in it.</p>}
