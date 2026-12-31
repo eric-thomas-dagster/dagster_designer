@@ -31,6 +31,9 @@ _S3 = {
 }
 _IN_PLAIN_WORDS = {"S3BucketResourceComponent": _S3, "S3ResourceComponent": _S3, "SnowflakeResourceComponent": {
     "pat_env_var": {"label": "Access token", "help": "A programmatic access token (PAT), to use instead of a password."},
+}, "SlackResourceComponent": {
+    "token_env_var": {"label": "Bot token", "help": "Starts with xoxb-. With it, steps can post in any channel the app was added to, ask for approval and read answers."},
+    "webhook_url_env_var": {"label": "Webhook address", "more": True, "help": "Can only post, and only in one channel. Not needed with a bot token."},
 }, "MySQLResourceComponent": {
     "ssl_disabled": {"label": "Turn off encryption", "help": "Only for a server without SSL, such as one on your own computer."},
 }, "DuckDBResourceComponent": {
