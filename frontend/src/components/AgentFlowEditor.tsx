@@ -31,6 +31,10 @@ import { useAgentTry } from '@/lib/agentTry';
 import { firstModel, ModelFields, modelIsReady } from './KnowledgeFields';
 import { useClaudeModel } from '@/hooks/useClaudeHere';
 import { CLAUDE_CODE, needsTools } from '@/lib/claudeCodeModel';
+import { BACKUP_SINCE, nameOf } from '@/lib/backupModel';
+import { isOlder } from '@/lib/agentLookups';
+import { useLibraryVersion } from '@/lib/libraryVersion';
+import { BackupAI } from './BackupAI';
 import { claudeName } from '@/lib/claudeModels';
 import { RetiredModelHint } from './RetiredModelHint';
 import { LocalFileNotice, PathBrowseButton } from './PathField';
@@ -315,7 +319,11 @@ function useModelKey(attributes: Settings): boolean | undefined {
 export function FlowModel({ attributes, onChange }: { attributes: Settings; onChange: (next: Settings) => void }) {
   const models = modelsIn(attributes);
   const now = modelOf(attributes);
-  const claude = useClaudeModel(useProjectStore((s) => s.currentProject?.id));
+  const projectId = useProjectStore((s) => s.currentProject?.id) ?? '';
+  const claude = useClaudeModel(projectId);
+  const { data: library } = useLibraryVersion(projectId);
+  const backups: string[] = Array.isArray(attributes.fallback_models) ? attributes.fallback_models : [];
+  const canBackUp = backups.length > 0 || (!!library?.installed && !isOlder(library.installed, BACKUP_SINCE));
   const missing = useModelKey(attributes) === false || !modelIsReady(now);
   // One line while nothing needs doing. Once open it stays, also when the key that was missing is filled in.
   const [change, setChange] = useState(false);
@@ -333,8 +341,10 @@ export function FlowModel({ attributes, onChange }: { attributes: Settings; onCh
       </>) : !change ? (<>
         <p className="text-sm text-gray-800">{now.provider === CLAUDE_CODE ? `Claude Code on this computer, ${claudeName(now.model.split('/').pop()!)}` : `${ANSWER_PROVIDERS[now.provider]?.label ?? now.provider}, ${now.model.split('/').pop()}`}{' '}
           <button type="button" onClick={() => setChange(true)} className="ml-1 text-xs text-primary hover:underline">Change</button></p>
+        {backups.length > 0 && <p className="text-xs text-gray-500">If it can’t answer: {backups.map(nameOf).join(', then ')}</p>}
         <RetiredModelHint model={now.model} />
       </>) : <ModelFields value={modelOf(attributes)} onChange={(m) => onChange(withModel(attributes, m))} claude={claude.found && !needsTools(attributes)} />}
+      {canBackUp && (change || models.length > 1) && <div className="mt-3"><BackupAI projectId={projectId} model={now.model} value={backups} claude={claude.ready && !needsTools(attributes)} onChange={(v) => onChange({ ...attributes, fallback_models: v.length ? v : undefined })} /></div>}
     </section>
   );
 }
