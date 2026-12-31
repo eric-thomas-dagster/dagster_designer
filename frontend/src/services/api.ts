@@ -2958,6 +2958,8 @@ export interface MaterializePartitionResponse {
 
 // Assets API
 export interface AssetDataPreview {
+  /** Whether it is a table, and not a text or a file. */
+  table?: boolean;
   success: boolean;
   data: Record<string, any>[] | null;
   columns: string[] | null;

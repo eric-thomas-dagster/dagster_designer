@@ -8,7 +8,7 @@ import {
 } from 'lucide-react';
 import { pressOutside, useEscape } from '@/hooks/useEscape';
 import { useProjectStore } from '@/hooks/useProject';
-import { projectsApi, assetsApi, partitionsApi, primitivesApi, dagsterPlusOrgBaseUrl, type BackfillRequest, type AssetChangeEntry } from '@/services/api';
+import { projectsApi, assetsApi, partitionsApi, primitivesApi, resultsApi, dagsterPlusOrgBaseUrl, type BackfillRequest, type AssetChangeEntry } from '@/services/api';
 import { checkWord, classifyStatus, freshnessWord, statusTextClass } from '@/lib/status';
 import { readable } from '@/lib/agentFlow';
 import { cronToWords } from '@/lib/planSummary';
@@ -20,6 +20,8 @@ import { askWhatGoesIn } from './AgentRun';
 import { startRun, useIsRunning } from '@/lib/runningAssets';
 import { BackButton } from './BackButton';
 import { confirmDialog, notify } from './Notifications';
+import { resolveSimpleMode } from '@/lib/simpleMode';
+import { columnTypeWord } from '@/lib/columnType';
 import { groupTitle, stepTitle } from '@/lib/stepTitle';
 import { openRun } from '@/lib/runLink';
 import { isTauri } from '@/services/tauri';
@@ -1125,8 +1127,17 @@ function OverviewTab({ node, isCloud, lastBuilt, onNewPrimitiveForAsset, onNavig
   const data = node.data as any;
   const assetKey = (data.asset_key as string) || node.id;
   const checks: any[] = Array.isArray(data.checks) ? data.checks : [];
-  const columns: Record<string, any> = (data.columns as any) || {};
+  const told: Record<string, any> = (data.columns as any) || {};
+  const simple = resolveSimpleMode();
+  // Nothing describes them, but what the last run saved has them.
+  const { data: saved } = useQuery({
+    queryKey: ['saved-columns', currentProject?.id, assetKey, lastBuilt], queryFn: () => resultsApi.saved(currentProject!.id, assetKey, 1).catch(() => null),
+    enabled: !isCloud && !!currentProject && !!lastBuilt && !Object.keys(told).length, staleTime: 60_000,
+  });
+  const columns: Record<string, any> = Object.keys(told).length ? told
+    : saved?.table && saved.columns ? Object.fromEntries(saved.columns.map((c) => [c, { data_type: saved.dtypes?.[c] }])) : {};
   const columnNames = Object.keys(columns);
+  const described = columnNames.some((c) => columns[c]?.description);
   const schedules: any[] = Array.isArray(data.schedules) ? data.schedules : [];
   const sensors: any[] = Array.isArray(data.sensors) ? data.sensors : [];
   const jobs: any[] = Array.isArray(data.jobs) ? data.jobs : [];
@@ -1251,7 +1262,7 @@ function OverviewTab({ node, isCloud, lastBuilt, onNewPrimitiveForAsset, onNavig
             if (k) byKey.set(k, n);
           }
           const rowClass = (clickable: boolean) =>
-            `text-[11px] font-mono text-gray-700 truncate px-2 py-1 bg-white border border-gray-200 rounded ${
+            `text-xs text-gray-700 truncate px-2 py-1 bg-white border border-gray-200 rounded ${
               clickable ? 'cursor-pointer hover:border-blue-300 hover:bg-blue-50/50' : ''
             }`;
           return (
@@ -1275,7 +1286,7 @@ function OverviewTab({ node, isCloud, lastBuilt, onNewPrimitiveForAsset, onNavig
                             className={rowClass(clickable)}
                             title={d}
                           >
-                            {d}
+                            {stepTitle(d, target?.data?.source_component as string | undefined)}
                           </div>
                         );
                       })}
@@ -1301,7 +1312,7 @@ function OverviewTab({ node, isCloud, lastBuilt, onNewPrimitiveForAsset, onNavig
                             className={rowClass(clickable)}
                             title={(c.data.asset_key as string) || c.id}
                           >
-                            {(c.data.asset_key as string) || c.id}
+                            {stepTitle((c.data.asset_key as string) || c.id, c.data?.source_component as string | undefined)}
                           </div>
                         );
                       })}
@@ -1335,7 +1346,7 @@ function OverviewTab({ node, isCloud, lastBuilt, onNewPrimitiveForAsset, onNavig
         >
           {columnNames.length === 0 ? (
             <p className="text-sm text-gray-500 italic">
-              Its columns aren't known here yet.
+              {lastBuilt ? "Its columns aren't known here." : 'You see its columns here once it has run.'}
               {!isCloud && isDbtComponentType(data.component_type) && ' For a dbt model, running "dbt docs generate" fills them in.'}
             </p>
           ) : (
@@ -1344,7 +1355,7 @@ function OverviewTab({ node, isCloud, lastBuilt, onNewPrimitiveForAsset, onNavig
                 <tr>
                   <th className="text-left px-3 py-2 text-[10px] font-medium text-gray-600">Column</th>
                   <th className="text-left px-3 py-2 text-[10px] font-medium text-gray-600">Type</th>
-                  <th className="text-left px-3 py-2 text-[10px] font-medium text-gray-600">Description</th>
+                  {described && <th className="text-left px-3 py-2 text-[10px] font-medium text-gray-600">Description</th>}
                 </tr>
               </thead>
               <tbody>
@@ -1355,16 +1366,16 @@ function OverviewTab({ node, isCloud, lastBuilt, onNewPrimitiveForAsset, onNavig
                       <td className="px-3 py-2 font-mono text-xs text-gray-900">{name}</td>
                       <td className="px-3 py-2 text-xs text-gray-600">
                         {col.data_type ? (
-                          <span className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded bg-indigo-50 border border-indigo-100 text-indigo-700 font-mono text-[10px]">
-                            {col.data_type}
+                          <span title={col.data_type} className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded bg-indigo-50 border border-indigo-100 text-indigo-700 text-[10px]">
+                            {(simple && columnTypeWord(col.data_type)) || col.data_type}
                           </span>
                         ) : (
                           <span className="text-gray-400 italic">—</span>
                         )}
                       </td>
-                      <td className="px-3 py-2 text-xs text-gray-600">
+                      {described && <td className="px-3 py-2 text-xs text-gray-600">
                         {col.description || <span className="text-gray-400 italic">—</span>}
-                      </td>
+                      </td>}
                     </tr>
                   );
                 })}
