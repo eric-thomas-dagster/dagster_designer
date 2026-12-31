@@ -27,7 +27,9 @@ export function approvalStep(id: string, source: string, project: Pick<Project, 
   const asset_name = `${source.split('/').pop()}_approved`;
   if (!isChat(id)) return { asset_name, approval_dir: 'approvals' };
   const next = readersOf(source, project);
-  return { asset_name, target: 'run_request', run_request_mode: 'asset_selection', run_request_on_reject: false, ...(next.length && { run_request_asset_selection: next }) };
+  // Without a tag every run shares one message in Slack, so a new report would be approved under the old one. No run has this tag, and then its own id counts.
+  const each = id === 'slack_approval_gate' ? { approval_key_tag: 'approval/key' } : {};
+  return { asset_name, target: 'run_request', run_request_mode: 'asset_selection', run_request_on_reject: false, ...each, ...(next.length && { run_request_asset_selection: next }) };
 }
 
 /** Where else an agent's approval is asked: the steps that watch the folder it keeps its questions in. */

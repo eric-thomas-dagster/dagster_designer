@@ -6,7 +6,9 @@ const project = { graph: { nodes: [node('1', 'report'), node('2', 'mail'), node(
 
 it('asks in Slack and Teams without a folder: a yes runs what comes next, a no runs nothing', () => {
   for (const chat of ['slack_approval_gate', 'teams_approval_gate'])
-    expect(approvalStep(chat, 'report', project)).toEqual({ asset_name: 'report_approved', target: 'run_request', run_request_mode: 'asset_selection', run_request_on_reject: false, run_request_asset_selection: ['mail'] });
+    expect(approvalStep(chat, 'report', project)).toMatchObject({ asset_name: 'report_approved', target: 'run_request', run_request_mode: 'asset_selection', run_request_on_reject: false, run_request_asset_selection: ['mail'] });
+  // Each run asks with a message of its own.
+  expect(approvalStep('slack_approval_gate', 'report', project).approval_key_tag).toBe('approval/key');
   expect(approvalStep('slack_approval_gate', 'mail', project)).not.toHaveProperty('run_request_asset_selection');
   expect(approvalStep('email_approval_gate', 'team/report', project)).toEqual({ asset_name: 'report_approved', approval_dir: 'approvals' });
 });
