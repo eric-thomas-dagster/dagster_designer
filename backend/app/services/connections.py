@@ -28,6 +28,10 @@ class LookupProblem(Exception):
     """Something to tell the person, in words."""
 
 
+class MayNotList(LookupProblem):
+    """The key is good, but isn't allowed to list these."""
+
+
 # --- What the project has -------------------------------------------------------------------------------------------------
 
 def _type(component: Any) -> str:
@@ -196,7 +200,8 @@ async def _slack(http, token, method, params, field):
         if d.get("error") in ("invalid_auth", "not_authed", "account_inactive", "token_revoked", "token_expired"):
             raise LookupProblem(f"Slack didn't accept this key ({d['error']}). Check that the whole token was pasted and is still active.")
         if not d.get("ok"):
-            raise LookupProblem(f"Slack said no: {d.get('error')}" + (f" (the app needs the {d['needed']} permission)" if d.get("needed") else ""))
+            needed = f" (the app needs the {d['needed']} permission)" if d.get("needed") else ""
+            raise MayNotList(f"This Slack app isn't allowed to list them{needed}.") if d.get("error") == "missing_scope" else LookupProblem(f"Slack said no: {d.get('error')}{needed}")
         out += d.get(field) or []
         cursor = (d.get("response_metadata") or {}).get("next_cursor") or ""
         if not cursor:
@@ -495,7 +500,7 @@ async def look_up(project: Any, what: str, connection: str | None = None, inside
             async with httpx.AsyncClient(timeout=20.0) as http:
                 rows = await service.read(http, token, inside)
     except LookupProblem as e:
-        raise LookupProblem(env.hide(str(e))) from None
+        raise type(e)(env.hide(str(e))) from None
     except httpx.HTTPError as e:
         raise LookupProblem(env.hide(f"The service couldn't be reached ({type(e).__name__}).")) from None
     if search:

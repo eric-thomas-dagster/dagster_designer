@@ -202,6 +202,8 @@ async def test_connection(project_id: str, step: str) -> dict[str, Any]:
         raise HTTPException(status_code=400, detail="This kind of connection can't be tried from here. Run a step that uses it.")
     try:
         found = await connections.look_up(project, what, connection=step)
+    except connections.MayNotList:  # as a bot that only posts
+        return {"ok": True, "message": "It works. It isn't allowed to list your channels, so type a channel's ID where one is asked: in Slack, open the channel's details, at the bottom."}
     except connections.LookupProblem as e:
         return {"ok": False, "message": str(e)}
     names = [str(v.get("name")) for v in found["values"][:3]]

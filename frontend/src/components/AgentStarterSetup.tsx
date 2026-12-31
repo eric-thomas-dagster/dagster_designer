@@ -22,7 +22,7 @@ import { PULLS_SINCE } from '@/lib/workPlace';
 import { AgentFlowEditor } from './AgentFlowEditor';
 import { ChatBotSetup } from './ChatBotSetup';
 import { FlowOutput, useSaveSlackAgent, useSlackConnection } from './AgentSlack';
-import { firstModel } from './KnowledgeFields';
+import { useFirstModel } from './KnowledgeFields';
 import { useClaudeModel } from '@/hooks/useClaudeHere';
 import { asksClaudeCode, CLAUDE_MODEL_SINCE } from '@/lib/claudeCodeModel';
 import { TaskSetup } from './TaskSetup';
@@ -42,17 +42,22 @@ export function AgentStarterSetup({ starter, onBack, onDone, onCanvas = false }:
   const saveSlackAgent = useSaveSlackAgent();
   const [name, setName] = useState(() => readable(freeName(starter.name, taken)));
   const claude = useClaudeModel(currentProject?.id);
+  const first = useFirstModel(components, claude.ready);
   const begin = (): Record<string, any> => {
-    const start = startFrom(starter, firstModel(components, claude.ready));
+    const start = startFrom(starter, first);
     if (start.source?.kind === 'slack') start.source = { ...start.source, connection: slack };
     const uses = [...(starter.runs ? [toolSettings(components, RUNS).mcp_server_resource_key] : []), ...(starter.pulls ? [pullsTool(components).name] : [])];
     if (!uses.length) return start;
     return { ...start, steps: stepsOf(start).map((s) => (['tool_use_loop', 'claude_code'].includes(s.op) ? { ...s, ...withLooker(s, { mcp_servers: uses.map((server_resource_key) => ({ server_resource_key })) }) } : s)) };
   };
   const [settings, setSettings] = useState(begin);
-  // Whether Claude Code is here can be known a moment later. What was changed by then stays.
+  // Whether Claude Code is here, and which keys are saved, can be known a moment later. What was changed by then stays.
   const untouched = useRef(settings);
-  useEffect(() => { if (claude.ready) setSettings((now) => (now === untouched.current ? (untouched.current = begin()) : now)); }, [claude.ready]); // eslint-disable-line react-hooks/exhaustive-deps
+  useEffect(() => {
+    if (settings !== untouched.current) return;
+    untouched.current = begin();
+    setSettings(untouched.current);
+  }, [first.provider, first.connection]); // eslint-disable-line react-hooks/exhaustive-deps
   /** One that looks after the project tells people about it, and somebody may ask more. */
   const watches = !!(starter.runs || starter.pulls) && !starter.chat && starter.settings.source?.kind !== 'slack';
   const [saving, setSaving] = useState(false);
