@@ -290,6 +290,11 @@ export function projectNameFromAsk(text: string, taken: string[]): string {
   const about = text.split(/[,.;:!?\n]|\b(?:and|then)\b/i).map((part) => wordsOf(part).filter((w) => !HOW.has(w.toLowerCase()) && !/^\d+$/.test(w))).find((part) => part.length > 1);
   const keep = (about ?? all).slice(0, 4);
   const base = keep.map((w) => (/^[A-Z]{2,5}$/.test(w) ? w : w.charAt(0).toUpperCase() + w.slice(1).toLowerCase())).join(' ').slice(0, 40).trim() || 'AI project';
+  return unusedName(base, taken);
+}
+
+/** `base`, or "base 2" and so on when there is a project with that name. */
+export function unusedName(base: string, taken: string[]): string {
   const lower = new Set(taken.map((t) => t.toLowerCase()));
   if (!lower.has(base.toLowerCase())) return base;
   for (let n = 2; ; n++) if (!lower.has(`${base} ${n}`.toLowerCase())) return `${base} ${n}`;
