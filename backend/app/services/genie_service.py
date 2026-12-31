@@ -2518,12 +2518,9 @@ async def plan(
                 up_label = existing.get("component_type") or "existing asset"
             if provides == "__missing__":
                 continue
-            if provides != want:
-                notes.append(
-                    f"⚠︎ Type mismatch: pick '{pk.asset_name}' ({pk.component_type}) "
-                    f"expects input_type={want!r}, but upstream '{up_name}' "
-                    f"({up_label}) provides output_type={provides!r}."
-                )
+            both_tables = all("dataframe" in str(t).lower() for t in (provides, want))  # "pd.DataFrame" is "DataFrame"
+            if provides != want and not both_tables:
+                notes.append(f"⚠︎ '{pk.asset_name}' may not be able to read '{up_name}': it takes {want}, and '{up_name}' ({up_label}) makes {provides}.")
 
     # Cross-pick coordination repair loop. Even with the SYSTEM_PROMPT
     # rule about cross-pick references + not copying schema examples,

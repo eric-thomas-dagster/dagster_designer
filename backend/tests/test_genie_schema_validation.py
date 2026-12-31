@@ -188,7 +188,7 @@ class TestSanitizeJsonStringFields:
 
     def test_a_json_field_that_is_not_json_is_dropped(self):
         pick, notes = self._run({"split_ops": "email@local_part,domain", "note": "x"})
-        assert pick.config == {"note": "x"} and "split_ops" in notes[0]
+        assert pick.config == {"note": "x"} and "split ops" in notes[0]
 
     def test_valid_json_in_a_json_field_is_kept(self):
         good = '[{"column": "email", "delimiter": "@", "into": "local,domain"}]'
