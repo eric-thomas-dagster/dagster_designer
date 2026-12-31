@@ -1,6 +1,9 @@
 import ReactMarkdown from 'react-markdown';
 import remarkGfm from 'remark-gfm';
 
+/** Lines that start with a bullet character are a list, which markdown runs together on one line. */
+export const asLists = (text: string): string => text.replace(/^([ \t]*)[•‣◦][ \t]+/gm, '$1- ').replace(/([^\n])\n(- )/g, (all, before, dash, at: number) => (/(^|\n)[ \t]*[-*] [^\n]*$/.test(text.slice(0, at + 1).replace(/[•‣◦]/g, '-')) ? all : `${before}\n\n${dash}`));
+
 /**
  * Full markdown renderer for LLM-generated / dbt content -- descriptions,
  * overview.md, doc blocks, AI Assistant chat answers. Uses react-markdown +
@@ -62,7 +65,7 @@ export function SimpleMarkdown({ text, large }: { text: string; /** To read, not
           hr: () => <hr className="my-3 border-gray-200" />,
         }}
       >
-        {text}
+        {asLists(text)}
       </ReactMarkdown>
     </div>
   );

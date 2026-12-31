@@ -51,5 +51,10 @@ describe('a report in JSON', () => {
     expect(closeJson('{"a": "say \\"hi')).toEqual({ a: 'say "hi…' });
     expect(readAnswer(text.slice(0, 60)).kind).toBe('text');
   });
+  it('is told once when the text and what is in it are both there', () => {
+    const note = { title: 'Selling less', body: '• cold brew: 14' };
+    expect(readAnswer(JSON.stringify({ text: JSON.stringify(note), extracted: note }))).toEqual(readAnswer(JSON.stringify(note)));
+    expect(readAnswer(JSON.stringify(note))).toMatchObject({ kind: 'document', title: 'Selling less' });
+  });
   it('shows a list of records part by part', () => expect(readAnswer('[{"scene": 1, "caption": "Hi"}]')).toMatchObject({ kind: 'document', sections: [{ heading: '1', text: '**Scene:** 1\n\n**Caption:** Hi' }] }));
 });

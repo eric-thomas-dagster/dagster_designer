@@ -81,7 +81,7 @@ describe('recipeToPipelineOps', () => {
 
 describe('existing ops', () => {
   it('labels and editability', () => {
-    expect(describeOp({ op: 'sort', by: ['name'] })).toMatchObject({ label: 'Sort ASC', detail: 'name' });
+    expect(describeOp({ op: 'sort', by: ['name'] })).toMatchObject({ label: 'Sort by name', detail: 'A to Z, low to high' });
     expect(isEditableOp({ op: 'join', right: { ref: 'a' } }, 'polars')).toBe(false);
     expect(isEditableOp({ op: 'coalesce', columns: ['a'] }, 'pandas')).toBe(false);
     expect(isEditableOp({ op: 'drop_nulls' }, 'pandas')).toBe(true);

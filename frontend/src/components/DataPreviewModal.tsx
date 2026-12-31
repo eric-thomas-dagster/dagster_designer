@@ -10,6 +10,7 @@ import { ReturnedValue } from './AgentAnswerView';
 import { ColumnProfilePanel } from './ColumnProfilePanel';
 import { assetsApi, projectsApi, partitionsApi, type AssetDataPreview } from '@/services/api';
 import { notify, confirmDialog, promptDialog } from './Notifications';
+import { stepTitle } from '@/lib/stepTitle';
 import { useLibraryVersion, useUpgradeLibrary } from '@/lib/libraryVersion';
 import { CommunityTransformPicker } from './CommunityTransformPicker';
 import { ColumnHeaderSummary, ColumnProfileStrip, ColumnStatsToggle, computeProfile, useColumnStatsExpanded } from './ColumnProfileStrip';
@@ -501,6 +502,12 @@ export function DataPreviewModal({
   const loadData = async (opts?: { sampleLimit?: number; noCache?: boolean; operations?: PipelineOp[] }) => {
     setLoading(true);
     setError(null);
+    // What its last run made, while the steps are worked out again: opening them took five seconds of a spinner over rows
+    // that were on screen a moment before.
+    let answered = false;
+    if (existingPipeline?.madeAs && !data && !opts?.operations) {
+      void assetsApi.previewSaved(projectId, existingPipeline.madeAs, 100).then((kept) => { if (kept?.columns && !answered) setData(kept); }).catch(() => {});
+    }
 
     try {
       const result = existingPipeline
@@ -513,7 +520,9 @@ export function DataPreviewModal({
             noCache: opts?.noCache,
           });
 
+      answered = true;
       if (!result.success) {
+        setData((shown) => (existingPipeline ? null : shown));
         setError(result.error || 'Failed to load asset data');
       } else {
         setData(result);
@@ -2177,7 +2186,7 @@ export function DataPreviewModal({
               <TableIcon className="w-5 h-5 text-blue-600" />
               <div>
                 <Dialog.Title className="text-lg font-semibold text-gray-900">
-                  {existingPipeline ? `Edit steps: ${existingPipeline.componentId}` : `${mode === 'view' ? 'Data Preview' : 'Transform Data'}: ${assetName}`}
+                  {existingPipeline ? `Edit steps: ${stepTitle(existingPipeline.componentId)}` : `${mode === 'view' ? 'The data' : 'Transform'}: ${stepTitle(assetName)}`}
                 </Dialog.Title>
                 {existingPipeline && (
                   <div className="text-sm text-gray-600 mt-0.5 flex items-center gap-2 flex-wrap">
@@ -2203,11 +2212,12 @@ export function DataPreviewModal({
                         </select>
                       </label>
                     )}
-                    <span>Starts from {existingPipeline.sourceLabel}</span>
+                    <span>Starts from {existingPipeline.sourceLabel.startsWith('asset ') ? stepTitle(existingPipeline.sourceLabel.slice(6)) : existingPipeline.sourceLabel}</span>
                   </div>
                 )}
                 {displayData && displayData.success && (
                   <div className="text-sm text-gray-500 mt-1">
+                    {loading && <span role="status" className="mr-2 inline-flex items-center gap-1 text-xs"><Loader2 className="h-3 w-3 animate-spin" /> Checking for newer data…</span>}
                     {displayData.row_count?.toLocaleString()} rows × {displayData.column_count} columns
                     {displayData.sample_limit && data?.row_count && data.row_count > displayData.sample_limit && (
                       <span className="ml-2 text-amber-600">
@@ -4172,11 +4182,11 @@ export function DataPreviewModal({
                     <div className="space-y-3">
                       <h3 className="text-sm font-semibold text-gray-900 flex items-center">
                         <Save className="w-4 h-4 mr-2 text-green-600" />
-                        {existingPipeline ? `Save steps of ${existingPipeline.componentId}` : existingComponentId ? 'Update Transformation' : 'Save Transformation'}
+                        {existingPipeline ? 'Save your changes' : existingComponentId ? 'Save your changes' : 'Save it as a new step'}
                       </h3>
                       {existingPipeline ? (
                         <p className="text-xs text-gray-500">
-                          Saves these steps into this asset's pipeline, in the order shown in the recipe.
+                          Keeps these steps in “{stepTitle(existingPipeline.componentId)}”, in this order.
                         </p>
                       ) : (
                       <input
@@ -4213,7 +4223,7 @@ export function DataPreviewModal({
             {/* Data Table */}
             <div className="flex-1 overflow-auto p-6">
               {!existingPipeline && !existingComponentId && <div className="-mx-6 -mt-6 mb-4"><SavedStepsNote projectId={projectId} assetKey={assetKey} onOpen={handleClose} /></div>}
-              {loading && (
+              {loading && !data && (
                 <div className="flex items-center justify-center h-full">
                   <div className="text-center">
                     <div className="animate-spin rounded-full h-12 w-12 border-b-2 border-blue-600 mx-auto mb-4"></div>

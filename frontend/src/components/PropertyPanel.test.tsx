@@ -16,7 +16,7 @@ const node = (id: string) => ({ id, type: 'asset', node_kind: 'asset', position:
 const project = { id: 'p', name: 'P', components: [], graph: { edges: [], nodes: [node('orders'), node('customers')] } } as any;
 const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
 const panel = (id: string) => <QueryClientProvider client={client}><PropertyPanel nodeId={id} /></QueryClientProvider>;
-const box = () => screen.getByPlaceholderText(/What is this step for|Add a description/) as HTMLTextAreaElement;
+const box = () => screen.getByRole('textbox', { name: 'Description' }) as HTMLTextAreaElement;
 
 beforeEach(() => {
   vi.stubGlobal('fetch', vi.fn(() => new Promise(() => {})));

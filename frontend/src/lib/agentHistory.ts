@@ -99,7 +99,7 @@ export function standsOut(runs: AgentRun[]): string[] {
   else if (t.failed > 0) out.push(`${t.failed} of ${t.runs} runs failed.`);
   if (last?.cost && t.usualCost && runs.length >= 4 && last.cost > 2 * t.usualCost) out.push(`The last run cost ${money(last.cost)}, where ${money(t.usualCost)} is usual.`);
   const all = sum(numbers(steps.map((s) => s.cost)));
-  if (steps.length > 1 && all > 0 && steps[0].cost! / all >= 0.5) out.push(`${readable(steps[0].id)} is ${Math.round((steps[0].cost! / all) * 100)}% of the cost.`);
+  if (steps.length > 1 && all > 0 && steps[0].cost! / all >= 0.5 && steps[0].cost! < all) out.push(`${readable(steps[0].id)} is ${Math.round((steps[0].cost! / all) * 100)}% of the cost.`);
   const slow = [...steps].sort((a, b) => (b.seconds ?? 0) - (a.seconds ?? 0))[0];
   if (steps.length > 1 && slow.seconds && slow.seconds >= 10 && slow.seconds >= 0.5 * sum(numbers(steps.map((s) => s.seconds)))) out.push(`${readable(slow.id)} takes the longest, ${howLong(slow.seconds)}.`);
   if (!t.costKnown) out.push('It also used a model without a known price, so it cost more than shown.');

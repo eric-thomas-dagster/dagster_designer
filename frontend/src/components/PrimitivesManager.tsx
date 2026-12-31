@@ -7,7 +7,7 @@ import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
 import * as Tabs from '@radix-ui/react-tabs';
 import * as Dialog from '@radix-ui/react-dialog';
 import Editor from '@monaco-editor/react';
-import { scheduleName } from '@/lib/runName';
+import { approvalPart, scheduleName } from '@/lib/runName';
 import { jobsOfSchedules, jobPiece, pieceOf, startOf, pipelineName, pipelineOf, sayAutomation, startersOf, startsOf, whatItDoes } from '@/lib/pipelines';
 import { AutomationHistory } from './AutomationHistory';
 import { PipelinePicture } from './PipelinePicture';
@@ -376,7 +376,9 @@ export function PrimitivesManager({
   const onTheirOwn = (category: 'schedule' | 'sensor') => {
     const id = (location: string | null | undefined, name: string) => `${(isCloudProject && location) || ''}::${name}`;
     const shown = new Set(getMergedPrimitives('job').flatMap((j) => startsOf(currentProject!, j.name, known(j)).filter((s) => s.kind === category).map((s) => id(primitiveCodeLocation(j), s.name))));
-    return getMergedPrimitives(category).filter((p) => !shown.has(id(primitiveCodeLocation(p), p.name)));
+    // Until Dagster runs nobody knows what a trigger starts, but these always start the job of the same name.
+    const jobs = new Set(getMergedPrimitives('job').map((j) => j.name));
+    return getMergedPrimitives(category).filter((p) => !(approvalPart(p.name) && jobs.has(p.name.replace(/_sensor$/, '_job'))) && !shown.has(id(primitiveCodeLocation(p), p.name)));
   };
   const codeLocationOptions = isCloudProject
     ? Array.from(new Set(

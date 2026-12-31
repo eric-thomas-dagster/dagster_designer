@@ -721,6 +721,7 @@ function App() {
         componentId, engine: recipe.engine, operations: recipe.operations,
         dialect: (recipe.dialect === 'postgresql' ? 'postgres' : recipe.dialect) as WarehouseDialect | null,
         stepIndex: chosen.index, steps: recipe.shape === 'steps' ? recipe.steps : [], sourceLabel: chosen.source_label,
+        madeAs: recipe.asset_name && (recipe.shape !== 'steps' || chosen.index === recipe.steps.length - 1) ? recipe.asset_name : undefined,
       });
       setShowDataPreview(true);
     } catch (e: any) {
