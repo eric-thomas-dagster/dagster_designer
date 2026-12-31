@@ -13,7 +13,7 @@ import { TranslationEditor } from './TranslationEditor';
 import { EnhancedDataQualityChecksBuilder } from './EnhancedDataQualityChecksBuilder';
 import { useProjectStore } from '@/hooks/useProject';
 import { heldKeyHelp, keyHelp, keyLabel, savedTwinShown } from '@/lib/savedKeys';
-import { CONNECTION_HELP, connectionLabel, connectionsIn, DATABASES, severalOf, wantedService, wantedTypes } from '@/lib/connectionChoices';
+import { CONNECTION_HELP, connectionLabel, connectionsIn, DATABASES, severalOf, wantedService, picksConnection, wantedTypes } from '@/lib/connectionChoices';
 import { FieldHelp } from './FieldHelp';
 import { saveGuided } from '@/lib/addStep';
 import { optionLabel } from '@/lib/fieldHelp';
@@ -76,39 +76,6 @@ import { CloseOnEsc } from './CloseOnEsc';
 // chasing every real-world phrasing as a special case.
 function isDataFrameType(t: unknown): boolean {
   return typeof t === 'string' && t.toLowerCase().includes('dataframe');
-}
-
-// Matches `resource_key` plus every variant spelling the community
-// catalog actually uses for "this field references another installed
-// resource component by key" -- e.g. gong_calls_ingestion's
-// `resource_name`, plus `oauth_token_resource_key`/`auth_resource_key`/
-// `dbt_cloud_resource_key`/etc. Confirmed live across 1334 catalog
-// schemas: 137 fields are the exact name `resource_key` (already
-// special-cased below), but 16 ingestion components (gong, metronome,
-// salesloft, sigma, drift, monday, kustomer, vitally, totango, outreach,
-// gainsight, figment, churnzero, gorgias, sage_intacct, zocdoc) use
-// `resource_name` with the identical "Key of the XResource this asset
-// depends on for authentication" wording, and ~7 more use a
-// `*_resource_key` suffix -- all of these fell through to a plain text
-// input with no picker and no "create new resource" path before this.
-const RESOURCE_REFERENCE_FIELD_PATTERN = /(^|_)resource_(key|name)$/;
-// The catalog's OWN schema.json convention already has an explicit,
-// author-controlled signal for this -- `"ui:widget": "resource-picker"`
-// (confirmed present on every existing `resource_key` field's schema.json
-// entry) -- and the backend already forwards it into the schema this
-// component receives (see components.py's dg-schema backfill, which
-// copies `ui:widget` from schema.json whenever dg's own introspection
-// doesn't carry it). It just never used to be read here, which made it
-// dead weight despite making the full round trip from catalog authoring
-// intent to this component's props. Checking it FIRST means a component
-// author can opt a field into the picker explicitly, without needing its
-// name to match the convention at all -- the name pattern below is a
-// fallback for the (common, pre-existing) case where that metadata was
-// never set.
-function isResourceReferenceField(fieldName: string, fieldSchema?: any): boolean {
-  if (fieldSchema?.['ui:widget'] === 'resource-picker') return true;
-  if (fieldSchema?.['ui:widget'] === 'text') return false; // this component's own name, not a connection it uses
-  return RESOURCE_REFERENCE_FIELD_PATTERN.test(fieldName);
 }
 
 // A component's single-asset identifier can be a plain string
@@ -1870,7 +1837,7 @@ export function ComponentConfigModal({
     // positioned AFTER that fallback, which is a plain string type and
     // so intercepted every resource_key field first, exactly the same
     // ordering mistake the `source` field special case had.
-    if (isResourceReferenceField(fieldName, fieldSchema) && fieldType !== 'object' && !isResourceComponentType) {
+    if (picksConnection(fieldName, fieldSchema) && fieldType !== 'object' && !isResourceComponentType) {
       return (
         <ConnectionField value={value || ''} onChange={(key) => handleFieldChange(fieldName, key)} wanted={wantedTypes(fieldSchema)} service={wantedService(fieldSchema)} />
       );
@@ -3055,7 +3022,7 @@ export function ComponentConfigModal({
 
               // Case-insensitive: commonFieldNames is lowercase, but a component's schema may spell a field any way it likes.
               const shown = Object.fromEntries(Object.entries(properties).filter(([name]) => !claimedFieldNames.has(name) && !commonFieldNames.has(name.toLowerCase())));
-              const takesConnection = (name: string) => isResourceReferenceField(name, properties[name]) && properties[name].type !== 'object' && !isResourceComponentType
+              const takesConnection = (name: string) => picksConnection(name, properties[name]) && properties[name].type !== 'object' && !isResourceComponentType
                 && !(wantedTypes(properties[name])?.length === 0 && !formData[name]);
               // Choosing a connection saves filling in the rest, and where data comes from or goes to is what a step is about,
               // so these are never sorted in with the settings every step has.

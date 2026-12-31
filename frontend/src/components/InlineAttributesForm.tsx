@@ -1,5 +1,9 @@
 import { X } from 'lucide-react';
 import { PathFieldWrapper } from './PathField';
+import { ConnectionField } from './ConnectionField';
+import { picksConnection, wantedService, wantedTypes } from '@/lib/connectionChoices';
+import { fieldWords } from '@/lib/stepForm';
+import { useSimpleMode } from '@/hooks/useSimpleMode';
 import { humanize } from '@/lib/planSummary';
 import { firstSentence } from '@/lib/stepSettings';
 
@@ -50,6 +54,7 @@ export function InlineAttributesForm({
   onlyFields,
   friendly,
 }: InlineAttributesFormProps) {
+  const { simple } = useSimpleMode();
   const hiddenSet = new Set([
     // Always-hidden in the inline form because they need the modal's
     // richer UI (multiline SQL editor, DataFrame-filtered asset picker,
@@ -84,18 +89,35 @@ export function InlineAttributesForm({
 
   return (
     <div className="space-y-3">
-      {entries.map(([fieldName, fieldSchema]) => (
+      {entries.map(([fieldName, fieldSchema]) => {
+        // The same words as in the full form.
+        const words = friendly ? fieldWords(fieldName, fieldSchema, simple, fieldSchema.title || humanize(fieldName)) : { label: fieldName, help: fieldSchema.description as string | undefined };
+        const connection = friendly && fieldSchema.type !== 'object' && picksConnection(fieldName, fieldSchema);
+        const long = friendly && /(^|_)(query|sql|prompt|message|template|instructions)$/.test(fieldName) && (!fieldSchema.type || fieldSchema.type === 'string') && !fieldSchema.enum && typeof (values[fieldName] ?? '') === 'string';
+        return (
         <div key={fieldName}>
           <label className="block text-xs font-medium text-gray-700 mb-1">
-            {friendly ? fieldSchema.title || humanize(fieldName) : fieldName}
+            {words.label}
             {requiredSet.has(fieldName) && <span className="text-red-500 ml-0.5">*</span>}
           </label>
-          {renderField(fieldName, fieldSchema, values[fieldName], onChange, upstreamColumns(), availableAssets)}
-          {fieldSchema.description && (
-            <p className="text-[11px] text-gray-500 mt-0.5">{friendly ? firstSentence(fieldSchema.description) : fieldSchema.description}</p>
+          {connection ? (
+            <ConnectionField value={values[fieldName] || ''} onChange={(key) => onChange(fieldName, key)} wanted={wantedTypes(fieldSchema)} service={wantedService(fieldSchema)} />
+          ) : long ? (
+            <textarea
+              aria-label={words.label}
+              value={values[fieldName] ?? ''}
+              onChange={(e) => onChange(fieldName, e.target.value)}
+              rows={Math.min(8, Math.max(3, String(values[fieldName] ?? '').split('\n').length))}
+              spellCheck={false}
+              className="w-full px-2 py-1.5 text-xs border border-gray-300 rounded focus:outline-none focus:ring-2 focus:ring-blue-500"
+            />
+          ) : renderField(fieldName, fieldSchema, values[fieldName], onChange, upstreamColumns(), availableAssets)}
+          {words.help && !connection && (
+            <p className="text-[11px] text-gray-500 mt-0.5">{friendly ? firstSentence(words.help) : words.help}</p>
           )}
         </div>
-      ))}
+        );
+      })}
     </div>
   );
 }

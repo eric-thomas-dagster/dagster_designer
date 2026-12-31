@@ -582,6 +582,11 @@ async def connection_form_for(project_id: str, component_id: str, step: str | No
             values[f["name"]] = now[f["name"]]
         elif f["default"] is not None:
             values[f["name"]] = f["default"]
+    if step:  # what is filled in is what somebody comes to look at or change
+        for f in fields:
+            if f["name"] != "resource_key" and (f.get("saved") or (now.get(f["name"]) not in (None, "", f["default"]))):
+                f["more"] = False
+        fields.sort(key=lambda f: f["more"])
     if not step:
         if service and "service" in schema["attributes"]:
             values["service"] = service

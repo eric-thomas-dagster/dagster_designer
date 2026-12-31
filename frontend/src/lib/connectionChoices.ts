@@ -4,6 +4,13 @@ import type { ProjectResource } from './ingestionWizardFlow';
 
 type Field = Record<string, unknown> | undefined;
 
+/** Whether a setting names one of the project's connections. */
+export function picksConnection(name: string, field?: Field): boolean {
+  if (field?.['ui:widget'] === 'resource-picker') return true;
+  if (field?.['ui:widget'] === 'text') return false; // this component's own name, not a connection it uses
+  return /(^|_)resource_(key|name)$/.test(name);
+}
+
 /** The connection classes a setting takes: undefined when it doesn't say, [] when no ready-made one fits. */
 export function wantedTypes(field: Field): string[] | undefined {
   const t = field?.['x-dagster-resource-type'];

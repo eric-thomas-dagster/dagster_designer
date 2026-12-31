@@ -145,3 +145,10 @@ async def test_the_form_says_what_a_pasted_key_would_be_called(tmp_path, monkeyp
     schema["attributes"]["service"] = {"type": "string"}  # a general login is named after a service
     assert (await names())["token_env_var"] is None
     assert (await names(service="HubSpot"))["token_env_var"] == "HUBSPOT_TOKEN"
+
+
+def test_labels_are_words_and_the_rare_address_of_a_storage_service_waits():
+    out = {f["name"]: f for f in fields({"component_type": "x.S3BucketResourceComponent", "attributes": {
+        "region_name": {"type": "string"}, "aws_access_key_id_env_var": {"type": "string"}, "endpoint_url": {"type": "string"}, "account_id": {"type": "string"}}})}
+    assert out["aws_access_key_id_env_var"]["label"] == "AWS Access Key ID" and out["account_id"]["label"] == "Account ID"
+    assert out["region_name"]["label"] == "Region" and out["endpoint_url"]["more"]

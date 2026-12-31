@@ -22,7 +22,18 @@ _RARE_SECRET = re.compile(r"connection_uri|session_token|passphrase|private_key|
 
 
 # What the library's own words leave unclear to someone who only has a file.
-_IN_PLAIN_WORDS = {"DuckDBResourceComponent": {
+_S3 = {
+    "region_name": {"label": "Region", "help": "Where the bucket is, for example us-east-1."},
+    "endpoint_url": {"label": "Address of the storage service", "more": True, "help": "Leave it empty for Amazon S3. Other services that work the same way, such as Cloudflare R2 or MinIO, give you an address."},
+    "profile_name": {"label": "AWS profile", "help": "A sign-in saved by the AWS command line on this computer, to use instead of keys."},
+    "aws_session_token_env_var": {"label": "AWS session token", "help": "Only for temporary keys."},
+    "aws_session_token": {"label": "AWS session token", "help": "Only for temporary keys."},
+}
+_IN_PLAIN_WORDS = {"S3BucketResourceComponent": _S3, "S3ResourceComponent": _S3, "SnowflakeResourceComponent": {
+    "pat_env_var": {"label": "Access token", "help": "A programmatic access token (PAT), to use instead of a password."},
+}, "MySQLResourceComponent": {
+    "ssl_disabled": {"label": "Turn off encryption", "help": "Only for a server without SSL, such as one on your own computer."},
+}, "DuckDBResourceComponent": {
     "database": {"label": "Database file", "required": True, "default": None, "path": True,
                  "help": "The full path of your DuckDB file, like C:\\data\\shop.duckdb. A database on MotherDuck starts with md:"},
     "quack_token": {"more": True}, "quack_remote": {"more": True},
@@ -81,7 +92,8 @@ def _plain(name: str) -> str:
 
 def _label(name: str, spec: dict[str, Any]) -> str:
     label = str(spec.get("label") or spec.get("title") or _plain(name).replace("_", " ").title())
-    return re.sub(r"\s*\bEnv(ironment)?\s*Var(iable)?( Name)?\b", "", label, flags=re.I).strip() or label
+    label = re.sub(r"\s*\bEnv(ironment)?\s*Var(iable)?( Name)?\b", "", label, flags=re.I).strip() or label
+    return re.sub(r"\b(Api|Id|Url|Sql|Aws|Gcp|Ssl|Tls|Sas|Json|Http|Ssh)\b", lambda m: m[0].upper(), label)
 
 
 def _help(text: str) -> str:

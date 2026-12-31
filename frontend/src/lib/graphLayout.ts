@@ -169,8 +169,55 @@ function dagreLR(
   return { pos, width: maxX - minX, height: maxY - minY };
 }
 
-/** Top-left positions (ReactFlow's convention) for every node given. `room`: extra space to keep under a box, and the least to keep between columns. `columns`: what's between them otherwise. All three are for boxes in one group. */
-export function layoutLeftToRight(nodes: LayoutNode[], edges: LayoutEdge[], room = { below: 0, between: 0 }, columns = 60): Map<string, { x: number; y: number }> {
+type Placed = { pos: Map<string, { x: number; y: number }>; width: number; height: number };
+
+/**
+ * Blocks that share nothing need not be under each other: one tall column makes everything too small to read on a wide
+ * screen. Each set of linked blocks stays one map of its own, and these go side by side in as many columns as let the
+ * whole be drawn largest in a space `shape` times as wide as it is high.
+ */
+function sideBySide(items: { id: string; width: number; height: number }[], edges: LayoutEdge[], shape: number, gapX: number, gapY: number): Placed {
+  const next = new Map<string, string[]>(items.map((i) => [i.id, []]));
+  for (const e of edges) { next.get(e.source)?.push(e.target); next.get(e.target)?.push(e.source); }
+  const box = new Map(items.map((i) => [i.id, i]));
+  const seen = new Set<string>();
+  const islands: Placed[] = [];
+  for (const { id: first } of items) {
+    if (seen.has(first)) continue;
+    const ids = [first];
+    seen.add(first);
+    for (let i = 0; i < ids.length; i++) for (const id of next.get(ids[i])!) if (!seen.has(id)) { seen.add(id); ids.push(id); }
+    const inside = new Set(ids);
+    islands.push(dagreLR(items.filter((i) => inside.has(i.id)).map((i) => box.get(i.id)!), edges.filter((e) => inside.has(e.source)), gapY, 80));
+  }
+  const inColumns = (n: number): Placed => {
+    // Each goes in the shortest column so far, so they read left to right, then down.
+    const columns = Array.from({ length: n }, () => ({ height: 0, width: 0, has: [] as { at: Placed; y: number }[] }));
+    for (const at of islands) {
+      const c = columns.reduce((a, b) => (b.height < a.height ? b : a));
+      c.has.push({ at, y: c.height });
+      c.height += at.height + gapY;
+      c.width = Math.max(c.width, at.width);
+    }
+    const pos: Placed['pos'] = new Map();
+    let x = 0;
+    for (const c of columns) {
+      for (const { at, y } of c.has) for (const [id, p] of at.pos) pos.set(id, { x: x + p.x, y: y + p.y });
+      x += c.width + gapX;
+    }
+    return { pos, width: x - gapX, height: Math.max(...columns.map((c) => c.height)) - gapY };
+  };
+  const drawn = (p: Placed) => Math.min(shape / p.width, 1 / p.height);
+  let best = inColumns(1);
+  for (let n = 2; n <= Math.min(islands.length, 40); n++) {
+    const with_n = inColumns(n);
+    if (drawn(with_n) > drawn(best) * 1.05) best = with_n;
+  }
+  return best;
+}
+
+/** Top-left positions (ReactFlow's convention) for every node given. `shape`: how wide the space is for its height, to put groups that share nothing side by side; one column without it. `room`: extra space to keep under a box, and the least to keep between columns. `columns`: what's between them otherwise. All three are for boxes in one group. */
+export function layoutLeftToRight(nodes: LayoutNode[], edges: LayoutEdge[], room = { below: 0, between: 0 }, columns = 60, shape?: number): Map<string, { x: number; y: number }> {
   const out = new Map<string, { x: number; y: number }>();
   if (nodes.length === 0) return out;
 
@@ -198,16 +245,12 @@ export function layoutLeftToRight(nodes: LayoutNode[], edges: LayoutEdge[], room
     const s = blockOf.get(e.source), t = blockOf.get(e.target);
     if (s && t && s !== t) blockEdges.push({ source: s, target: t });
   }
-  const outer = dagreLR(
-    Array.from(inner.entries()).map(([b, l]) => ({
-      id: b,
-      width: l.width + (l.padded ? PAD_X * 2 : 0),
-      height: l.height + (l.padded ? PAD_TOP + PAD_BOTTOM : 0),
-    })),
-    blockEdges,
-    60,
-    80,
-  );
+  const blocks = Array.from(inner.entries()).map(([b, l]) => ({
+    id: b,
+    width: l.width + (l.padded ? PAD_X * 2 : 0),
+    height: l.height + (l.padded ? PAD_TOP + PAD_BOTTOM : 0),
+  }));
+  const outer = shape ? sideBySide(blocks, blockEdges, shape, 80, 60) : dagreLR(blocks, blockEdges, 60, 80);
 
   for (const [b, l] of inner) {
     const origin = outer.pos.get(b) ?? { x: 0, y: 0 };
