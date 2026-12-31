@@ -7,8 +7,8 @@ import { SavedKeyField } from './SavedKeyField';
 const h = vi.hoisted(() => ({ keys: [] as Array<{ name: string; filled_in: boolean }>, keep: vi.fn() }));
 vi.mock('@/services/api', () => ({ connectionsApi: { keys: async () => ({ keys: h.keys }), keepKey: h.keep } }));
 
-const show = (onChange = vi.fn(), value = '') => {
-  render(<QueryClientProvider client={new QueryClient()}><SavedKeyField projectId="p" componentType="salesforce_ingestion" field="password_env_var" value={value} onChange={onChange} /></QueryClientProvider>);
+const show = (onChange = vi.fn(), value = '', oneService = false) => {
+  render(<QueryClientProvider client={new QueryClient()}><SavedKeyField oneService={oneService} projectId="p" componentType="salesforce_ingestion" field="password_env_var" value={value} onChange={onChange} /></QueryClientProvider>);
   return onChange;
 };
 
@@ -29,6 +29,14 @@ describe('a key field', () => {
     show();
     fireEvent.blur(await screen.findByPlaceholderText('Paste it here'));
     expect(h.keep).not.toHaveBeenCalled();
+  });
+
+  it('doesn’t offer another service’s key unless asked to', async () => {
+    h.keys = [{ name: 'STRIPE_API_KEY', filled_in: true }];
+    show(undefined, '', true);
+    await screen.findByPlaceholderText('Paste it here');
+    fireEvent.click(screen.getByText('Use a saved key'));
+    expect(screen.getByText('STRIPE_API_KEY')).toBeTruthy();
   });
 
   it('offers the saved ones when there are any', async () => {

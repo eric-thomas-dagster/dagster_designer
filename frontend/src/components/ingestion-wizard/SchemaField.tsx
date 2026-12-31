@@ -97,7 +97,7 @@ export function SchemaField({
   if (isEnvVarNameField(name, field) && canCreateEnv) {
     return (
       <FieldShell label={keyLabel(labelFor(name, field))} required={required} description={keyHelp(field.description ?? '')}>
-        <SavedKeyField projectId={projectId} componentType={sourceName} field={name} value={typeof value === 'string' ? value : ''} onChange={(v) => onChange(v || undefined)} />
+        <SavedKeyField oneService projectId={projectId} componentType={sourceName} field={name} value={typeof value === 'string' ? value : ''} onChange={(v) => onChange(v || undefined)} />
       </FieldShell>
     );
   }
@@ -268,7 +268,7 @@ function SecretField({
   if (canCreateEnv && value.mode === 'env') {
     return (
       <FieldShell label={label} required={required} description={description}>
-        <SavedKeyField projectId={projectId} componentType={sourceName} field={name} value={value.envName} onChange={(envName) => onChange({ ...value, envName })} />
+        <SavedKeyField oneService projectId={projectId} componentType={sourceName} field={name} value={value.envName} onChange={(envName) => onChange({ ...value, envName })} />
       </FieldShell>
     );
   }
