@@ -69,6 +69,14 @@ def test_slack_channels_come_from_the_connections_own_key(project, monkeypatch, 
     assert {r.headers["authorization"] for r in seen} == {"Bearer xoxb-real"}
 
 
+def test_slack_people_leave_out_bots_and_who_left(project, monkeypatch, tmp_path):
+    (tmp_path / ".env").write_text("MY_SLACK=xoxb-real\n", encoding="utf-8")
+    project.components = [step("slack", "SlackResourceComponent", resource_key="team_slack", token_env_var="MY_SLACK")]
+    answers(monkeypatch, lambda request: {"ok": True, "members": [
+        {"id": "U1", "real_name": "Ann Lee"}, {"id": "U2", "name": "gone", "deleted": True}, {"id": "U3", "name": "robot", "is_bot": True}, {"id": "USLACKBOT", "real_name": "Slackbot"}]})
+    assert look(project, "slack_people")["values"] == [{"id": "U1", "name": "Ann Lee"}]
+
+
 def test_an_empty_key_is_asked_for_not_guessed(project, tmp_path):
     with pytest.raises(connections.LookupProblem, match="no Slack connection yet"):
         look(project, "slack_channels")
@@ -175,6 +183,6 @@ def test_a_slack_bot_that_only_posts_works(project, monkeypatch, tmp_path):
     assert out["ok"] and "type a channel's ID" in out["message"]
     with pytest.raises(connections.MayNotList) as e:
         look(project, "slack_channels")
-    assert "bottom of its details" in str(e.value) and "channels:read" not in str(e.value)
+    assert "bottom of its details" in str(e.value) and "channels:read permission" in str(e.value) and "groups:read" not in str(e.value)
     said["error"] = "token_revoked"
     assert not asyncio.run(api.test_connection("p", "slack"))["ok"]
