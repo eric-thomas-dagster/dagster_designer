@@ -215,7 +215,23 @@ def test_deploying_never_replaces_something_by_surprise(monkeypatch):
         return {"repositoriesOrError": {"nodes": [{"name": "r", "location": {"name": "my-demo"}}]}}
     monkeypatch.setattr(dagster_plus_client, "query", query)
     with pytest.raises(mcp_tools.ToolError, match="already has a code location called 'my-demo'"):
-        asyncio.run(mcp_tools.deploy_to_dagster_plus("p"))
+        asyncio.run(mcp_tools.deploy_to_dagster_plus("p", "prod"))
+
+
+@pytest.mark.parametrize("names, last, goes", [(["prod", "team"], "team", "team"), (["team"], None, "team"), (["prod", "team"], "gone", None), (["prod", "team"], None, None)])
+def test_deploying_goes_where_it_went_or_asks(monkeypatch, tmp_path, names, last, goes):
+    from app.services import dagster_plus_client, github_publish
+
+    async def query(*a, **k):
+        return {"fullDeployments": [{"deploymentName": n} for n in names]}
+    monkeypatch.setattr(dagster_plus_client, "query", query)
+    monkeypatch.setattr(github_publish, "last_published", lambda root, org: last)
+    where = mcp_tools._where_to_deploy(tmp_path, {"organization": "o", "region": "us", "token": "tok"})
+    if goes:
+        assert asyncio.run(where) == goes
+    else:
+        with pytest.raises(mcp_tools.ToolError, match="which deployment.*prod, team"):
+            asyncio.run(where)
 
 
 def test_a_long_guide_is_read_a_section_at_a_time(monkeypatch):

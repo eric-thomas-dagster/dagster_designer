@@ -1587,7 +1587,22 @@ async def send_to_github(target, message: str, repository: str | None = None, pu
             "branch": branch, "new_repository": bool(made), "private": not public if made else None, "commit": repo.head.commit.hexsha}
 
 
-async def deploy_to_dagster_plus(project: str, deployment: str = "prod", code_location: str | None = None, replace: bool = False,
+async def _where_to_deploy(root: Path, account: dict[str, Any]) -> str:
+    """Where it went last time, or the only deployment there is. Otherwise the user has to say."""
+    from .dagster_plus_client import DEPLOYMENTS_QUERY, DagsterPlusError, query
+    from .github_publish import last_published
+    try:
+        data = await query(account["organization"], "", account["token"], DEPLOYMENTS_QUERY, region=account["region"])
+    except DagsterPlusError as e:
+        raise ToolError(f"Dagster+ didn't answer: {str(e).replace(account['token'], '***')}") from None
+    names = [d["deploymentName"] for d in data.get("fullDeployments") or [] if d.get("deploymentName")]
+    last = last_published(root, account["organization"])
+    if last in names or len(names) == 1:
+        return last if last in names else names[0]
+    raise ToolError(f"Ask the user which deployment it should go to, then pass it as deployment. There are: {', '.join(names) or 'none'}.")
+
+
+async def deploy_to_dagster_plus(project: str, deployment: str | None = None, code_location: str | None = None, replace: bool = False,
                                  send_keys: bool = False) -> Any:
     from . import plus_keys
     from ..api.dagster_plus_auth import signed_in_account
@@ -1599,6 +1614,7 @@ async def deploy_to_dagster_plus(project: str, deployment: str = "prod", code_lo
     named = re.sub(r"[^A-Za-z0-9_-]+", "-", target.name).strip("-").lower()
     location = code_location or named
     token = account["token"]
+    deployment = deployment or await _where_to_deploy(project_service._get_project_dir(target), account)
     try:
         found = await query(account["organization"], deployment, token, REPOSITORIES_QUERY, region=account["region"])
     except DagsterPlusError as e:
@@ -1800,7 +1816,7 @@ TOOLS = [
          ("project", "message"), destructive=True, open_world=True),
     Tool("deploy_to_dagster_plus", "Deploy to Dagster+", "Put the project on Dagster+ Serverless, in the organization Designer is signed in to. "
          "On Windows it goes through a private GitHub repository, which deploys it from then on at every save. Only when the user asked for it. Steps that read files from this computer won't find them there.", deploy_to_dagster_plus,
-         {"project": _PROJECT, "deployment": {"type": "string", "description": "Which deployment (default prod)"},
+         {"project": _PROJECT, "deployment": {"type": "string", "description": "Which deployment (default: where it went last time, or the only one there is)"},
           "code_location": {"type": "string", "description": "What to call it there (default: the project's name)"},
           "replace": {"type": "boolean", "description": "Update a code location of that name"},
           "send_keys": {"type": "boolean", "description": "Also put the project's keys and passwords in Dagster+. You never see them. Only if the user said so"}},
