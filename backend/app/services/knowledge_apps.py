@@ -137,6 +137,9 @@ APPS: dict[str, dict[str, Any]] = {
     "codex": {"name": "Codex", "servers": _codex_servers,
               "put": lambda name, e: _run("codex", ["mcp", "add", name, *(x for k, v in e["env"].items() for x in ("--env", f"{k}={v}")), "--", e["command"], *e["args"]]),
               "remove": lambda name: _run("codex", ["mcp", "remove", name])},
+    "hermes": {"name": "Hermes Agent", "servers": ai_apps._hermes_servers,
+               "put": lambda name, e: ai_apps.hermes_put(name, [*(["--env", *(f"{k}={v}" for k, v in e["env"].items())] if e["env"] else []), "--", e["command"], *e["args"]], "y\n"),  # its --args loses everything after a -- of the command
+               "remove": lambda name: _run("hermes", ["mcp", "remove", name])},
 }
 
 
