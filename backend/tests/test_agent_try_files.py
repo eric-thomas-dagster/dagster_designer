@@ -69,3 +69,36 @@ def test_the_tool_that_looks_at_the_runs_finds_them(tmp_path):
     env = agent_try.env_of(tmp_path, {"KEY": "k"})
     assert env["DAGSTER_HOME"] == str(tmp_path / ".designer_dagster_home") and env["KEY"] == "k" and env["DESIGNER_RECEIPTS"] == ""
     assert agent_try.env_of(tmp_path, {"DAGSTER_HOME": "/theirs"})["DAGSTER_HOME"] == "/theirs"
+
+
+def test_a_real_run_shows_its_own_and_an_ai_app_gets_the_charts(tmp_path, monkeypatch):
+    import asyncio
+
+    from app.api import agents
+    from app.services import made_files
+    from app.services.mcp_protocol import McpServer, Tool
+
+    run, other = "e21d240d-9d1c-438d-a4fe-278e4d56346e", "f21d240d-9d1c-438d-a4fe-278e4d56346e"
+    for r, name in ((run, "sales.png"), (other, "theirs.png")):
+        at = tmp_path / "made" / r
+        at.mkdir(parents=True)
+        (at / name).write_bytes(b"png")
+        (at / "manifest.json").write_text(json.dumps([{"file_id": "a", "name": name, "media_type": "image/png", "path": str(at / name)}]), encoding="utf-8")
+    project = C(is_dagster_plus=False, components=[C(component_type="dagster_community_components.ReportToolsServerComponent", attributes={"files_dir": "made"})])
+    monkeypatch.setattr(agents, "_project", lambda _id: (project, tmp_path))
+    assert [f["name"] for f in made_files.of_run(project, tmp_path, run)] == ["sales.png"]
+    assert made_files.of_run(project, tmp_path, "..") == [] and made_files.of_run(project, tmp_path, "0" * 32) == []
+    web = TestClient(app)
+    assert web.get(f"/api/v1/agents/p/runs/{run}/files/a").content == b"png"
+    assert web.get(f"/api/v1/agents/p/runs/{run}/files/b").status_code == 404
+    project.is_dagster_plus = True  # what was made there is not on this computer
+    assert made_files.of_run(project, tmp_path, run) == []
+    project.is_dagster_plus = False
+
+    async def ask():
+        return made_files.with_files({"ok": True}, made_files.of_run(project, tmp_path, run))
+
+    server = McpServer.__new__(McpServer)
+    said = asyncio.run(server._call(Tool("ask", "Ask", "", ask, {}), {}))
+    assert [c["type"] for c in said["content"]] == ["text", "image"] and said["content"][1] == {"type": "image", "data": "cG5n", "mimeType": "image/png"}
+    assert json.loads(said["content"][0]["text"])["files"][0]["name"] == "sales.png"

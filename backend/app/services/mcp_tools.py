@@ -19,7 +19,7 @@ from datetime import datetime
 from pathlib import Path
 from typing import Any, Awaitable, Iterable
 
-from . import agent_keeping, agent_tools, automations, claude_tasks, connections, dated_runs, disk_sync, plus_live, project_history, project_watcher, sample_data, test_run
+from . import agent_keeping, agent_tools, automations, claude_tasks, connections, dated_runs, disk_sync, made_files, plus_live, project_history, project_watcher, sample_data, test_run
 from .local_time import time_zone
 from .mcp_protocol import McpServer, Tool, ToolError
 from .project_service import project_service
@@ -1044,9 +1044,9 @@ async def try_agent(project: str, step: str, text: str = "") -> Any:
         error = now["error"] or ("The try was stopped before it finished." if now["state"] == "stopped" else None)
         costs = [v["cost"] for v in now["steps"].values() if v.get("cost") is not None]
         rows = not text.strip() and (settings.get("source") or {}).get("upstream_asset_key")
-        return {"ok": now["state"] == "done", **({"error": error} if error else {}), "steps": steps, **({"cost_usd": round(sum(costs), 6)} if costs else {}),
+        return made_files.with_files({"ok": now["state"] == "done", **({"error": error} if error else {}), "steps": steps, **({"cost_usd": round(sum(costs), 6)} if costs else {}),
                 **({"read": f"The first {agent_try.ROWS} rows of {rows}, or all if there are fewer. A real run reads every row."} if rows else {}),
-                "note": "It really asked the AI and used the agent's tools. Nothing was saved in the project, and approvals were taken as given."}
+                "note": "It really asked the AI and used the agent's tools. Nothing was saved in the project, and approvals were taken as given."}, agent_try.files_of(job))
 
     return await _wait(_start(f"Trying {found.id}", None, work()))
 
@@ -1213,7 +1213,8 @@ async def agent_receipt(project: str, agent: str, run_id: str | None = None, goo
         await api.rate(target.id, api.Rating(run_id=run_id, asset=makes[0], good=good, note=note, version=found.get("version")))
         project_watcher.announce(target.id)
         found["rating"] = {"good": good, "note": note}
-    return {"agent": one.id, **{k: v for k, v in found.items() if v not in (None, [], "")}}
+    return made_files.with_files({"agent": one.id, **{k: v for k, v in found.items() if k != "files" and v not in (None, [], "")}},
+                                   made_files.of_run(target, project_service._get_project_dir(target), run_id))
 
 
 async def agent_tests(project: str, agent: str, add: list[dict[str, Any]] | None = None, remove: list[str] | None = None, run: bool = False) -> Any:

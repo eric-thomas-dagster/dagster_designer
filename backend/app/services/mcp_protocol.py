@@ -12,6 +12,8 @@ import json
 from dataclasses import dataclass, field
 from typing import Any, Awaitable, Callable
 
+from .made_files import WithPictures
+
 MODERN = "2026-07-28"
 LEGACY = ("2025-11-25", "2025-06-18", "2025-03-26")
 SUPPORTED = (MODERN, *LEGACY)
@@ -194,7 +196,11 @@ class McpServer:
             elif not isinstance(detail, str):
                 detail = detail.get("message") if isinstance(detail, dict) and detail.get("message") else json.dumps(detail)
             return _text(detail, True)
-        return _text(out if isinstance(out, str) else json.dumps(out, ensure_ascii=False, indent=1, default=str))
+        pictures = []
+        if isinstance(out, WithPictures):
+            out, pictures = out.answer, out.pictures
+        said = _text(out if isinstance(out, str) else json.dumps(out, ensure_ascii=False, indent=1, default=str))
+        return {**said, "content": [*said["content"], *pictures]}
 
 
 def _text(text: str, is_error: bool = False) -> dict[str, Any]:
