@@ -162,3 +162,16 @@ def test_claude_gets_no_file_tools_without_a_folder():
     assert fixes._no_files_without_a_folder(step) == {"id": "draft", "op": "claude_code", "allowed_tools": ["WebSearch"]}
     for kept in ({**step, "working_directory": "/shop"}, {**step, "repository": "me/shop"}, {**step, "allowed_tools": ["Read", "Edit"]}, {"id": "a", "op": "approve"}):
         assert fixes._no_files_without_a_folder(kept) == kept
+
+
+def test_a_schedule_refreshes_what_its_steps_read():
+    from types import SimpleNamespace as NS
+
+    nodes = [NS(id=k, data={"asset_key": k, "deps": deps, "schedules": []}) for k, deps in (
+        ("raw", ["feed"]), ("clean", ["raw"]), ("feed", ["source"]), ("source", []))]
+    hourly = NS(component_type="dagster_community_components.CronScheduleComponent", attributes={"asset_keys": ["feed"]})
+    schedule = _pick(asset_name="morning", component_type="cron_schedule", config={"asset_keys": ["clean", "email"]})
+    plan = NS(picks=[_pick(asset_name="email", upstream_asset_names=["clean"]), schedule], notes=[])
+    fixes._fresh_data(plan, nodes, [hourly])
+    assert schedule.config["asset_keys"] == ["raw", "clean", "email"]  # `feed` has its own schedule
+    assert "raw" in plan.notes[0]
