@@ -88,7 +88,7 @@ export function AgentWarnings({ projectId, components, agent, name, onChanged }:
   );
   return (
     <Section>
-      <fieldset disabled={save.isPending} className="mt-2 space-y-4">
+      <fieldset disabled={save.isPending} className="mt-2 max-w-xl space-y-4">
         <div className="space-y-1.5">
           <h4 className={LABEL}>When</h4>
           {box('A run fails', draft.runs, (runs) => put({ runs }), draft.runs && (
@@ -140,7 +140,7 @@ export function AgentWarnings({ projectId, components, agent, name, onChanged }:
             </>
           ))}
         </div>
-        <p className={SMALL}>You get one message when it starts going wrong, not one for every run. Messages only go out while Dagster is running, on this computer or on Dagster+. If one can’t be delivered it isn’t sent again, and only Dagster’s own log says so.</p>
+        <p className={SMALL}>You get one message when it starts going wrong and one when it works again, not one for every run. They only go out while Dagster is running. One that can’t be delivered isn’t sent again.</p>
         <div className="flex flex-wrap items-center gap-3">
           <button type="button" disabled={!!problem || save.isPending} onClick={() => save.mutate(draft)} className="inline-flex items-center gap-1.5 rounded-md bg-primary px-3 py-1.5 text-sm font-medium text-white hover:opacity-90 disabled:opacity-50">{save.isPending && <Loader2 className="h-3.5 w-3.5 animate-spin" />}{save.isPending ? 'Saving…' : 'Save'}</button>
           <button type="button" onClick={() => { setDraft(null); save.reset(); }} className="text-sm text-gray-600 hover:underline">Cancel</button>
