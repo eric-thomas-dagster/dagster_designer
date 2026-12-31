@@ -64,6 +64,7 @@ export function RunDeployed({ projectId, agent }: { projectId: string; agent: De
 export function ChatDeployed({ projectId, agent }: { projectId: string; agent: DeployedAgent }) {
   const { data } = useSettings(projectId, agent);
   const ratings = useRatings(projectId);
+  const cantRate = useCantRate(projectId, agent);
   const [open, setOpen] = useState(false);
   if (!data || cantChat(data, true)) return null;
   return (
@@ -71,16 +72,27 @@ export function ChatDeployed({ projectId, agent }: { projectId: string; agent: D
       <button type="button" onClick={() => setOpen(true)} className={BUTTON}><MessageCircle className="h-3.5 w-3.5" /> Chat</button>
       {open && <AgentChat projectId={projectId} agent={`${agent.code_location}/${agent.name}`} name={readable(agent.name)} talk={live(projectId, agent, data.run_input_tag)} onClose={() => setOpen(false)}
         about="This is the live agent. Every answer is a run on Dagster+, so it takes a little longer and costs what a run costs. It also sends and saves what it normally does."
-        under={(a) => <RateAnswer small projectId={projectId} runId={a.id!} asset={agent.assets[0]} rating={ratings?.[agent.assets[0]]?.[a.id!]} />} />}
+        under={(a) => !cantRate && <RateAnswer small projectId={projectId} runId={a.id!} asset={agent.assets[0]} rating={ratings?.[agent.assets[0]]?.[a.id!]} />} />}
     </>
   );
 }
+
+/** The receipt store of its code location, whether this agent writes in it, and whether something there keeps a rating. */
+const useReceipts = (projectId: string, agent?: DeployedAgent) => useQuery({
+  queryKey: ['deployed-receipts', projectId, agent?.code_location, agent?.name], queryFn: () => agentsApi.deployedReceipts(projectId, agent!.code_location, agent!.assets), enabled: !!agent, staleTime: 60_000, retry: false,
+});
+
+/** Whether a rating given here would go nowhere. 'checking' until it's known; when that fails, a click says what is wrong. */
+export const useCantRate = (projectId: string, agent?: DeployedAgent) => {
+  const { data, isLoading } = useReceipts(projectId, agent);
+  return isLoading ? 'checking' : !!data && (!data.receipts || !data.rates);
+};
 
 /** Whether a live agent's answers can be rated, and what is missing for it: all of it parts of the component library. */
 export function ReceiptsLink({ projectId, agent }: { projectId: string; agent: DeployedAgent }) {
   const client = useQueryClient();
   const at = agent.code_location;
-  const { data } = useQuery({ queryKey: ['deployed-receipts', projectId, at, agent.name], queryFn: () => agentsApi.deployedReceipts(projectId, at, agent.assets), staleTime: 60_000, retry: false });
+  const { data } = useReceipts(projectId, agent);
   const off = data?.sensor && !data.sensor.on ? data.sensor.name : null;
   const missing = !!data && (!data.sensor || !data.receipts || !data.rates);
   const act = useMutation<unknown>({

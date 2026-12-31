@@ -1,5 +1,6 @@
 """Setting up receipts and ratings in a deployment, with parts of the component library and nothing else: the receipt store with its own sensor,
 `receipts` on the agent, the same store for the knowledge servers, and an asset that keeps a rating. It all goes in one pull request."""
+import asyncio
 from typing import Any
 
 from . import plus_change
@@ -17,12 +18,14 @@ _USES = "query AgentResources($keys: [AssetKeyInput!]) { assetNodes(assetKeys: $
 async def state(project: Any, location: str, assets: list[str]) -> dict[str, Any]:
     """`sensor`: the store's own, {name, on}. `receipts`: this agent writes them. `rates`: there is an asset that keeps a rating."""
     from .plus_ratings import tool
-    nodes = ((await plus_change._ask(project, _HAS)).get("repositoriesOrError") or {}).get("nodes") or []
+    # At the same time: in a big deployment each of them takes a few seconds.
+    has, used, keeps = await asyncio.gather(plus_change._ask(project, _HAS), plus_change._ask(project, _USES, None, {"keys": [{"path": a.split("/")} for a in assets]}), tool(project, location))
+    nodes = (has.get("repositoriesOrError") or {}).get("nodes") or []
     sensors = [s for n in nodes if (n.get("location") or {}).get("name") == location for s in n.get("sensors") or [] if s["name"].endswith(_SENSOR)]
-    uses = {r["resourceKey"] for n in (await plus_change._ask(project, _USES, None, {"keys": [{"path": a.split("/")} for a in assets]})).get("assetNodes") or [] for r in n.get("requiredResources") or []}
+    uses = {r["resourceKey"] for n in used.get("assetNodes") or [] for r in n.get("requiredResources") or []}
     mine = next((s for s in sensors if s["name"].removesuffix(_SENSOR) in uses), next(iter(sensors), None))
     return {"sensor": {"name": mine["name"], "on": (mine.get("sensorState") or {}).get("status") == "RUNNING"} if mine else None,
-            "receipts": bool(mine and mine["name"].removesuffix(_SENSOR) in uses), "rates": (await tool(project, location)) is not None}
+            "receipts": bool(mine and mine["name"].removesuffix(_SENSOR) in uses), "rates": keeps is not None}
 
 
 def _kind(doc: Any) -> str:
