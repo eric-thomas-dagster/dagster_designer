@@ -56,7 +56,8 @@ export function PipelineSetup({ template, onBack, onShowOnMap }: { template: Pip
   const tables = useMemo(() => tablesOf(project.graph?.nodes as any), [project.graph?.nodes]);
   const used = [...new Set(template.form.flatMap((p) => p.fields).filter((f) => isShown(f.when, answers)).map((f) => projectAsset(answers[f.id])).filter(Boolean))];
   const { data: made } = useQuery({ queryKey: ['last-made', project.id], queryFn: () => projectsApi.lastMade(project.id), enabled: used.length > 0, retry: false });
-  const { data: rows } = useQuery({ queryKey: ['template-table', project.id, projectAsset(file)], queryFn: () => assetsApi.previewSaved(project.id, projectAsset(file), 20), enabled: !!projectAsset(file), retry: false, staleTime: 30_000 });
+  const { data: rows } = useQuery({ queryKey: ['template-table', project.id, projectAsset(file)], queryFn: async () => (await assetsApi.previewSaved(project.id, projectAsset(file), 20)) ?? assetsApi.previewData(project.id, projectAsset(file), { sampleLimit: 20 }),
+    enabled: !!projectAsset(file) && !!made?.assets?.[projectAsset(file)]?.at, retry: false, staleTime: 30_000 });
   const { data: fileTabs = NONE, error: unread } = useQuery({
     queryKey: ['file-tabs', project.id, file], queryFn: () => filesApi.tabs(project.id, file),
     enabled: /\.(xls[xm]|csv|tsv)$/i.test(file) && !file.includes('://'), retry: false, staleTime: 30_000,
@@ -78,7 +79,7 @@ export function PipelineSetup({ template, onBack, onShowOnMap }: { template: Pip
   const online = bucketsWork && makesFiles && keep.online;
   const steps = id && bucketsWork ? inBucket(own, id, online ? keep.address : '', readsOnline || online ? keep.connection : '') : own;
   const notThere = template.form.flatMap((p) => p.fields).find((f) => isShown(f.when, answers) && ['file', 'folder'].includes(shapeOf(f, template, schemas).type) && isBucket(answers[f.id]) && !canBeInBucket(template, f));
-  const canWatch = !!template.watch && isShown(template.watch.when, answers) && !(template.watch.file && String(answers[template.watch.file.slice(2, -2)] ?? '').includes('://'));
+  const canWatch = !!template.watch && isShown(template.watch.when, answers) && !String(answers[/\{\{(\w+)/.exec(template.watch.file ?? template.watch.folder ?? '')?.[1] ?? ''] ?? '').includes('://');
   const watching = perFile || (starts === 'file' && canWatch);
   const scheduled = !watching && starts === 'schedule';
   const items = watching && id ? [...steps, ...buildWatch(template, answers, id, steps)] : scheduled && id ? [...steps, buildSchedule(id, when, timezone, steps)] : steps;
@@ -108,7 +109,7 @@ export function PipelineSetup({ template, onBack, onShowOnMap }: { template: Pip
         return fields.length > 0 && (
           <Part key={part.title} title={part.title}>
             {fields.map((f) => f.type === 'one_way' ? <Way key={f.id} field={f} answers={answers} onChange={(v) => set(f.id, v)} /> : (
-              <Question key={f.id} field={f} shape={shapeOf(f, template, schemas)} value={answers[f.id]} onChange={(v) => set(f.id, v)} projectId={project.id} tables={asksForTable(template, f) ? tables : undefined} columns={aboutAColumn(f.label) ? columns : undefined}>
+              <Question key={f.id} field={f} shape={shapeOf(f, template, schemas)} value={answers[f.id]} onChange={(v) => set(f.id, v)} projectId={project.id} tables={asksForTable(template, f) ? tables : undefined} goesTo={online && /\.(output_dir|file_path)$/.test(f.setting ?? '') && !asksForTable(template, f) ? keep.address.trim() || 'cloud storage' : undefined} columns={aboutAColumn(f.label) ? columns : undefined}>
                 {f.id === table?.id && unread && isWorkbook(file) && <p role="alert" className="mt-1 text-xs text-amber-800">{(unread as any)?.response?.data?.detail ?? 'This file couldn’t be opened.'}</p>}
                 {f.id === table?.id && tabs.length > 1 && <Tabs tabs={tabs} picked={picked} several={template.tabs === 'each'} onPick={(names) => setChosen({ file, tabs: names })} />}
               </Question>
@@ -207,11 +208,13 @@ function Columns({ columns, value, onChange }: { columns: string[]; value: any; 
   );
 }
 
-function Question({ field, shape, value, onChange, projectId, columns, tables, children }: {
+function Question({ field, shape, value, onChange, projectId, columns, tables, goesTo, children }: {
   /** What the file's columns are, for a question about one. */
   columns?: string[]; children?: React.ReactNode;
   /** What the project has, for a question about a table. */
   tables?: string[];
+  /** Where in cloud storage it is put, for something the template makes. */
+  goesTo?: string;
   field: TemplateField; shape: ReturnType<typeof shapeOf>; value: any; onChange: (v: unknown) => void; projectId: string;
 }) {
   const { type, options, help } = shape;
@@ -243,7 +246,7 @@ function Question({ field, shape, value, onChange, projectId, columns, tables, c
     if (inProject) return (
       <div>
         {pick}
-        <Field label={field.label} help="It reads this table each time it runs, so there is no file to keep somewhere.">
+        <Field label={/^file$/i.test(field.label) ? 'Table' : field.label} help="It reads this table each time it runs, so there is no file to keep somewhere.">
           <select value={asset} onChange={(e) => onChange(fromProject(e.target.value))} className={INPUT}>
             {!asset && <option value="">Choose a table…</option>}
             {[...new Set([...(asset ? [asset] : []), ...tables ?? []])].map((k) => <option key={k}>{k}</option>)}
@@ -259,8 +262,8 @@ function Question({ field, shape, value, onChange, projectId, columns, tables, c
           <div className="min-w-0 flex-1"><Field label={label}><input {...text} /></Field></div>
           <PathBrowseButton name={shape.setting || type} schema={shape.schema} kind={kind} value={value} onPicked={onChange} />
         </div>
-        {help && <p className="mt-1 text-xs text-gray-500">{help}</p>}
-        <LocalFileNotice value={value} kind={kind} />
+        {(goesTo || help) && <p className="mt-1 text-xs text-gray-500">{goesTo ? `It goes to ${goesTo}.` : help}</p>}
+        {!goesTo && <LocalFileNotice value={value} kind={kind} />}
         {children}
       </div>
     );
