@@ -10,7 +10,7 @@ const mistral = { connection: '', provider: 'mistral', model: 'mistral-large-lat
 
 describe('the same agent with another AI', () => {
   it('offers who else could do it', () => {
-    expect(othersFor(agent).map((o) => o.id)).toEqual(['claude_code:claude-opus-5-6', 'claude_code:claude-sonnet-5-6', 'claude_code:claude-haiku-5-5', 'codex', 'vibe', 'model']);
+    expect(othersFor(agent).map((o) => o.id)).toEqual(['claude_code:claude-opus-5-6', 'claude_code:claude-sonnet-5-6', 'claude_code:claude-haiku-5-5', 'codex', 'vibe', 'hermes', 'model']);
     expect(othersFor({ steps: [{ ...claude, model: 'claude-haiku-5-5' }] }).map((o) => o.id)).not.toContain('claude_code:claude-haiku-5-5');
     expect(othersFor({ steps: [{ id: 'x', op: 'llm_call' }, { id: 'y', op: 'llm_call' }] }).map((o) => o.id)).toEqual(['model']);
     expect(othersFor({ steps: [{ id: 'x', op: 'llm_call' }] }).map((o) => o.id)).toContain('claude_code:claude-opus-5-6');

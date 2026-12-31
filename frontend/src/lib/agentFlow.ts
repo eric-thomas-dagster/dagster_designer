@@ -1,5 +1,5 @@
 /** The settings of an agent made of steps (agentic_pipeline), read and changed the way the step editor shows them. */
-import { byTypeSafe, filesOf, isProgram } from './programStep';
+import { byTypeSafe, filesOf, hermesWay, isProgram } from './programStep';
 import { inFolder, WEB } from './claudeStep';
 import { BEST_CLAUDE } from './claudeModels';
 import { asksClaudeCode, byClaudeCode, CLAUDE_CODE, needsTools } from './claudeCodeModel';
@@ -37,6 +37,7 @@ export const STEP_KINDS: Record<string, { label: string; help: string; id: strin
   claude_cloud_task: { label: 'Start a Claude task', help: 'Starts one of your scheduled tasks in Claude’s own cloud, then waits for the file it saves in GitHub.', id: 'claude_task' },
   codex: { label: 'Let your ChatGPT do it', help: 'Codex, OpenAI’s own agent, does it on this computer, on your ChatGPT plan or with an API key.', id: 'chatgpt' },
   vibe: { label: 'Let your Vibe do it', help: 'Mistral’s own agent does it on this computer, on your Vibe plan or with an API key.', id: 'vibe' },
+  hermes: { label: 'Let Hermes do it', help: 'Hermes Agent, by Nous Research, does it: the one on this computer, one with an API key, or one on a server.', id: 'hermes' },
   plan: { label: 'Plan the work, then do it', help: 'It splits a goal into tasks, does them one by one, and plans again when one fails.', id: 'plan' },
   reduce: { label: 'Boil a long list down', help: 'Reads a long list a part at a time and keeps one summary up to date.', id: 'overview' },
   decide: { label: 'Decide what happens next', help: 'Picks one of the outcomes you name, and says why. Each outcome has its own way on.', id: 'choice' },
@@ -51,7 +52,7 @@ export const STEP_KINDS: Record<string, { label: string; help: string; id: strin
 };
 /** The kinds as they are listed, by what they are for. */
 export const STEP_GROUPS: { title: string; ops: string[] }[] = [
-  { title: 'Think and write', ops: ['llm_call', 'tool_use_loop', 'claude_code', 'claude_cloud_task', 'codex', 'vibe', 'plan', 'extract', 'synthesize'] },
+  { title: 'Think and write', ops: ['llm_call', 'tool_use_loop', 'claude_code', 'claude_cloud_task', 'codex', 'vibe', 'hermes', 'plan', 'extract', 'synthesize'] },
   { title: 'Choose a way', ops: ['route', 'delegate', 'classify', 'decide', 'approve'] },
   { title: 'Check and improve', ops: ['critique_loop', 'verify', 'best_of_n', 'debate'] },
   { title: 'Lists and rows', ops: ['map', 'reduce', 'filter', 'group'] },
@@ -92,7 +93,7 @@ const NOT_CONFIG = new Set(['output_schema', 'attributes', 'initial_state', 'too
 /** `change` applied to everything in the steps that runs a model: a step, or its router, specialists, critic … */
 function eachModel<T>(node: T, change: (config: Settings) => Settings): T {
   if (Array.isArray(node)) return node.map((n) => eachModel(n, change)) as T;
-  // Claude Code, Codex and Vibe bring their own model and sign-in, and TypeSafe is chosen for one step.
+  // Claude Code, Codex, Vibe and Hermes bring their own model and sign-in, and TypeSafe is chosen for one step.
   if (!node || typeof node !== 'object' || (node as Settings).op === 'claude_code' || isProgram((node as Settings).op) || byTypeSafe(node)) return node;
   const walked = Object.fromEntries(Object.entries(node).map(([k, v]) => [k, NOT_CONFIG.has(k) ? v : eachModel(v, change)]));
   return ('model' in walked ? change(walked) : walked) as T;
@@ -172,6 +173,7 @@ export function addFlowStep(a: Settings, op: string, at = stepsOf(a).length): Se
       claude_cloud_task: { task_id: '', token_env_var: '' },
       codex: { system_prompt: '', web_search: true },
       vibe: { system_prompt: '', allowed_tools: ['web_search', 'web_fetch'] },
+      hermes: { system_prompt: '', allowed_tools: ['web'] },
       classify: { ...llm, labels: [] },
       extract: { ...llm, output_schema: { type: 'object', properties: {}, required: [] } },
       route: { router: { ...llm }, specialists: [] },
@@ -521,6 +523,13 @@ export function stepProblem(step: Step, steps: Step[]): string | null {
   const environment = environmentProblem(step, name);
   if (environment) return environment;
   if ((isProgram(step.op) || byTypeSafe(step)) && step.api_key_env_var === '') return `Save the API key for "${name}".`;
+  if (step.op === 'hermes') {
+    const way = hermesWay(step);
+    if (way === 'key' && !String(step.model ?? '').trim()) return `Say which model "${name}" uses.`;
+    if (way === 'plan' && step.repository_pull_requests) return `To open pull requests, "${name}" needs a Hermes with an API key.`;
+    if (way === 'server' && !step.server_url_env_var) return `Save the address of the Hermes server for "${name}".`;
+    if (way === 'server' && !step.server_key_env_var) return `Save the key of the Hermes server for "${name}".`;
+  }
   if (step.op === 'claude_cloud_task') {
     if (!CLOUD_TASK.test(step.task_id ?? '')) return `Say which Claude task "${name}" starts: its id begins with trig_.`;
     if (!step.token_env_var) return `Save the token that starts the Claude task of "${name}".`;
@@ -555,7 +564,7 @@ export function stepProblem(step: Step, steps: Step[]): string | null {
   const way = branchFor(step, steps);
   const picker = way && steps.find((x) => x.id === way.from);
   if (picker && PICKED[picker.op] && !branchesOf(picker).includes(way.branch)) return `"${name}" waits for "${readable(way.branch)}", which "${readable(picker.id)}" doesn't have. Join it to another output.`;
-  const told = step.op === 'critique_loop' ? step.drafter?.system_prompt : ['llm_call', 'synthesize', 'map', 'tool_use_loop', 'claude_code', 'codex', 'vibe', 'reduce', 'best_of_n'].includes(step.op) ? step.system_prompt || step.prompt_template : 'nothing to say';
+  const told = step.op === 'critique_loop' ? step.drafter?.system_prompt : ['llm_call', 'synthesize', 'map', 'tool_use_loop', 'claude_code', 'codex', 'vibe', 'hermes', 'reduce', 'best_of_n'].includes(step.op) ? step.system_prompt || step.prompt_template : 'nothing to say';
   if (!String(told ?? '').trim()) return `Say what "${name}" should do, in its instructions.`;
   if (step.op === 'synthesize' && !step.inputs && !(step.sources ?? []).length) return `Tick what "${name}" should combine.`;
   return null;

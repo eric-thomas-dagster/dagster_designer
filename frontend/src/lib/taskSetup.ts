@@ -50,6 +50,7 @@ export function leftToSet(step: Step, { connectors, servers, keys, found, live }
   const ours = lookerOf(step);
   for (const need of needsOf(prompt)) {
     if (need.id === 'github' && works) continue; // that's where it works, below
+    if (need.id === 'web' && step.server_url_env_var !== undefined) continue; // set on its server
     if (need.id === 'web' && works) {
       const on = claude ? usesWeb(step) : searchesWeb(step);
       out.push({ id: 'web', label: need.label, state: on ? 'done' : 'todo', text: on ? 'It may.' : 'Its instructions ask for it, and it may not.',

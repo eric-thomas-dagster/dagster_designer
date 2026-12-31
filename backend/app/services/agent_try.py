@@ -23,7 +23,7 @@ SCRIPT = Path(__file__).resolve().parents[2] / "scripts" / "try_agent.py"
 LONGEST = 900.0
 # How long a step waits for a program such as Claude Code, unless it says so itself.
 PROGRAM = 1800.0
-PROGRAMS = ("claude_code", "claude_cloud_task", "codex", "opencode", "vibe")
+PROGRAMS = ("claude_code", "claude_cloud_task", "codex", "opencode", "vibe", "hermes")
 ROWS = 5
 _tries: dict[str, dict[str, Any]] = {}
 # The charts and files that tries made, by the id of the try. They outlive it: earlier answers in a conversation still show theirs.

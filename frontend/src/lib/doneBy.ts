@@ -4,7 +4,7 @@ import { STEP_KINDS, type Step } from './agentFlow';
 import { BEST_CLAUDE } from './claudeModels';
 import { byClaudeCode, CLAUDE_CODE } from './claudeCodeModel';
 import { asLooker, fromLooker, inFolder, usesWeb, withFolder, withWeb } from './claudeStep';
-import { filesOf, isProgram, searchesWeb, toolsOf, withFiles, withSearch, withTools } from './programStep';
+import { filesOf, isProgram, runsCommandsIn, searchesWeb, toolsOf, withFiles, withHermes, withSearch, withTools } from './programStep';
 import { NOWHERE } from './workPlace';
 
 type Settings = Record<string, any>;
@@ -13,6 +13,7 @@ export const DOERS: Record<string, { label: string; note: string }> = {
   claude_code: { label: 'Claude, through Claude Code', note: 'On your Claude plan, or with a key.' },
   codex: { label: 'ChatGPT, through Codex', note: 'On your ChatGPT plan, or with an OpenAI key.' },
   vibe: { label: 'Mistral, through Vibe', note: 'On your Vibe plan, or with a Mistral key.' },
+  hermes: { label: 'Hermes, by Nous Research', note: 'On the AI your Hermes is set to, with a key, or on a server of yours.' },
   tool_use_loop: { label: 'Any AI model, with a key', note: 'OpenAI, Claude, Gemini, Mistral, NVIDIA, Grok and others. It uses the tools of this project, and has no files or commands.' },
 };
 /** `alone`: its only step. One that only writes, among others, is part of a drawn pipeline and stays what it is. */
@@ -60,6 +61,9 @@ export function doneBy(step: Step, op: string): { step: Step; left: string[] } {
   const commands = claude ? commandsOf(step) : [];
   const ours = lookerOf(step);
   const left: string[] = [];
+  if (step.server_url_env_var !== undefined) left.push('the tools and files it has on its server');
+  if (op === 'hermes' && files === 'read') left.push('reading its files: Hermes could also change them, so turn that on yourself');
+  if (runsCommandsIn(step) && op !== 'codex') left.push('running commands');
   const own = claude ? [...new Set<string>((step.allowed_tools ?? []).filter((r: string) => r.startsWith('mcp__claude_ai_')).map((r: string) => r.slice('mcp__claude_ai_'.length).split('__')[0].replace(/_/g, ' ')))] : [];
   if (own.length) left.push(`${own.join(', ')}, as connected to your Claude: connect ${own.length > 1 ? 'them' : 'it'} to this project, among its tools`);
   if (commands.length && op !== 'codex') left.push(goes ? 'the commands it could run' : 'running commands');
@@ -80,9 +84,10 @@ export function doneBy(step: Step, op: string): { step: Step; left: string[] } {
       next = { ...next, ...withWeb(next, web) };
       if (files !== 'none') next = { ...next, ...withFolder(next, files === 'read' ? 'look' : next.repository !== undefined ? 'git' : 'change') };
     } else {
-      if (op === 'vibe') next.allowed_tools = [];
+      if (op === 'vibe' || op === 'hermes') next.allowed_tools = [];
+      if (op === 'hermes' && (next.env_vars !== undefined || next.repository_pull_requests)) next = { ...next, ...withHermes(next, 'key') };
       next = { ...next, ...withSearch(next, web) };
-      if (files !== 'none') next = { ...next, ...withFiles(next, files) };
+      if (files !== 'none') next = { ...next, ...withFiles(next, op === 'hermes' && files === 'read' ? 'none' : files) };
     }
     if (op === 'vibe' && step.use_project_settings) next.use_project_settings = true;
   }

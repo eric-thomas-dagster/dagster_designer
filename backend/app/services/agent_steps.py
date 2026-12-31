@@ -220,7 +220,7 @@ async def read_last_run(ask: Any, assets: list[str], input_tag: str) -> dict[str
 
 
 # Steps whose answer is all there is to them. Another one may hold rows or fields too, so it runs again.
-_FOLLOWS = {"llm_call", "synthesize", "tool_use_loop", "claude_code", "opencode", "codex", "vibe"}  # by instructions of its own
+_FOLLOWS = {"llm_call", "synthesize", "tool_use_loop", "claude_code", "opencode", "codex", "vibe", "hermes"}  # by instructions of its own
 _WRITES = _FOLLOWS | {"critique_loop", "debate"}
 
 
