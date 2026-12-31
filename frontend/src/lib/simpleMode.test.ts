@@ -67,7 +67,7 @@ describe('plainLabel', () => {
 });
 
 const ITEMS = [
-  'home', 'assets', 'catalog', 'templates', 'ingestions', 'agents', 'activate', 'dbt', 'monitors', 'alerts', 'runs', 'primitives', 'library', 'code', 'resources',
+  'home', 'assets', 'catalog', 'templates', 'ingestions', 'agents', 'activate', 'apps', 'dbt', 'monitors', 'alerts', 'runs', 'primitives', 'library', 'code', 'resources',
 ].map((value) => ({ value, label: value }));
 
 describe('buildNavGroups', () => {
@@ -87,7 +87,7 @@ describe('buildNavGroups', () => {
     expect(byGroup.top).toEqual(['home', 'assets', 'catalog', 'templates']);
     expect(byGroup.sources).toEqual(['ingestions', 'resources']);
     expect(byGroup.steps).toEqual(['agents']);
-    expect(byGroup.outputs).toEqual(['activate']);
+    expect(byGroup.outputs).toEqual(['activate', 'apps']);
     expect(byGroup.schedule).toEqual(['primitives']);
     expect(byGroup.checks).toEqual(['monitors', 'alerts']);
     expect(groups.flatMap((g) => g.items).find((i) => i.value === 'primitives')!.label).toBe('Schedules & triggers');

@@ -4503,6 +4503,34 @@ export const monitorSiteApi = {
     (await api.post(`/monitor-site/${projectId}`, req, { timeout: 900_000 })).data,
 };
 
+// ---- Share a table as an app (backend/app/api/share_app.py) ----
+export interface AppOptions {
+  /** Where this project's apps go online already. */
+  hostings: Array<{ key: string; target: string }>;
+  location_name: string | null;
+  /** `own`: what each app has for itself there. `fields`: what all of them share. */
+  targets: Array<{ id: string; label: string; own: MonitorSiteTargetField[]; fields: MonitorSiteTargetField[]; protection: string[] }>;
+  protection_modes: Record<string, { label: string; help: string }>;
+}
+export interface ProjectApp {
+  key: string; title: string; kind: string; site_type: string; reads: string[];
+  /** The step its button starts. */
+  runs: string | null;
+  /** The step that puts it online. */
+  online_key: string | null; target: string | null;
+  /** Who can open it; null when that can't be read, as on Dagster+. */
+  who: string | null; url: string | null;
+  /** Seconds. */
+  published_at: number | null; made_at: number | null;
+}
+export const shareAppApi = {
+  apps: async (projectId: string): Promise<{ apps: ProjectApp[]; ready: boolean }> => (await api.get(`/share-app/${projectId}/apps`)).data,
+  options: async (projectId: string): Promise<AppOptions> => (await api.get<AppOptions>(`/share-app/${projectId}/options`)).data,
+  /** The steps to add. Nothing is added by asking. */
+  plan: async (projectId: string, body: Record<string, unknown>): Promise<{ items: Array<{ component_id: string; instance_name: string; attributes: Record<string, any>; needs_version?: string }> }> =>
+    (await api.post(`/share-app/${projectId}/plan`, body)).data,
+};
+
 // ---- Use from other AI apps (backend/app/api/mcp_server.py) ----
 
 /** An AI coding app Designer can add itself to. `elsewhere`: added, but for a Designer at another address. */

@@ -200,51 +200,13 @@ def _env_var(value: Any, label: str) -> str:
     return value
 
 
-def build_monitor_site_components(req: MonitorSiteRequest) -> list[dict[str, Any]]:
-    """The two components as [{component_id, type, name, attributes}], site first. Raises ValueError on a request that
-    can't produce a working pair (an unknown target, a missing required field, a protection mode the host lacks, or
-    anything in a credential slot that isn't an env var name)."""
+def build_publish_step(req, site_name: str, publish_name: str) -> dict[str, Any]:
+    """The static_site_publish settings that put `site_name`'s folder online. `req` has target, target_config, public_url,
+    token_env_var, protection and group_name (the monitor site's request, or an app's)."""
     if req.target not in TARGETS:
         raise ValueError(f"target must be one of {', '.join(TARGETS)} (the monitor sites have server functions)")
     target = TARGETS[req.target]
-    site_id, site_type = SITE_COMPONENTS[req.site_kind]
-    publish_name = req.publish_name or f"{req.site_name}_published"
-    if publish_name == req.site_name:
-        raise ValueError("the site and the publish step need different asset names")
-    if not req.graphql_url.strip().startswith(("http://", "https://")):
-        raise ValueError("graphql_url must be the deployment's GraphQL URL, e.g. https://acme.dagster.cloud/prod/graphql")
-
-    # --- the site ---
-    selection: dict[str, Any] = {}
-    for key in ("keys", "groups", "kinds", "key_prefixes"):
-        vals = _clean_list(getattr(req.selection, key))
-        if vals:
-            selection[key] = vals
-    site: dict[str, Any] = {
-        "asset_name": req.site_name,
-        "output_dir": f"build/monitor_sites/{req.site_name}",
-        "graphql_url": req.graphql_url.strip(),
-        "token_env_var": req.token_env_var,
-    }
-    if selection:
-        site["selection"] = selection
-    d = req.display
-    for key in ("run_now", "lookback_days", "refresh_seconds", "show_preview_metadata", "site_title", "tagline",
-                "accent", "theme"):
-        val = getattr(d, key)
-        if isinstance(val, str):
-            val = val.strip() or None
-        if val is not None:
-            site[key] = val
-    if d.band_off:
-        site["expected_band"] = None  # written as null via configure's keep_null; omitting it means the default band
-    elif d.band_sigmas is not None:
-        site["expected_band"] = {"sigmas": d.band_sigmas}
-    if req.group_name:
-        site["group_name"] = req.group_name
-
-    # --- the host ---
-    publish: dict[str, Any] = {"asset_name": publish_name, "upstream_asset_key": req.site_name, "target": req.target}
+    publish: dict[str, Any] = {"asset_name": publish_name, "upstream_asset_key": site_name, "target": req.target}
     cfg = req.target_config or {}
     for f in target["fields"]:
         name, kind = f["name"], f.get("kind", "text")
@@ -323,6 +285,52 @@ def build_monitor_site_components(req: MonitorSiteRequest) -> list[dict[str, Any
         publish["protection"] = prot
     if req.group_name:
         publish["group_name"] = req.group_name
+    return publish
+
+
+def build_monitor_site_components(req: MonitorSiteRequest) -> list[dict[str, Any]]:
+    """The two components as [{component_id, type, name, attributes}], site first. Raises ValueError on a request that
+    can't produce a working pair (an unknown target, a missing required field, a protection mode the host lacks, or
+    anything in a credential slot that isn't an env var name)."""
+    if req.target not in TARGETS:
+        raise ValueError(f"target must be one of {', '.join(TARGETS)} (the monitor sites have server functions)")
+    site_id, site_type = SITE_COMPONENTS[req.site_kind]
+    publish_name = req.publish_name or f"{req.site_name}_published"
+    if publish_name == req.site_name:
+        raise ValueError("the site and the publish step need different asset names")
+    if not req.graphql_url.strip().startswith(("http://", "https://")):
+        raise ValueError("graphql_url must be the deployment's GraphQL URL, e.g. https://acme.dagster.cloud/prod/graphql")
+
+    # --- the site ---
+    selection: dict[str, Any] = {}
+    for key in ("keys", "groups", "kinds", "key_prefixes"):
+        vals = _clean_list(getattr(req.selection, key))
+        if vals:
+            selection[key] = vals
+    site: dict[str, Any] = {
+        "asset_name": req.site_name,
+        "output_dir": f"build/monitor_sites/{req.site_name}",
+        "graphql_url": req.graphql_url.strip(),
+        "token_env_var": req.token_env_var,
+    }
+    if selection:
+        site["selection"] = selection
+    d = req.display
+    for key in ("run_now", "lookback_days", "refresh_seconds", "show_preview_metadata", "site_title", "tagline",
+                "accent", "theme"):
+        val = getattr(d, key)
+        if isinstance(val, str):
+            val = val.strip() or None
+        if val is not None:
+            site[key] = val
+    if d.band_off:
+        site["expected_band"] = None  # written as null via configure's keep_null; omitting it means the default band
+    elif d.band_sigmas is not None:
+        site["expected_band"] = {"sigmas": d.band_sigmas}
+    if req.group_name:
+        site["group_name"] = req.group_name
+
+    publish = build_publish_step(req, req.site_name, publish_name)
 
     return [
         {"component_id": site_id, "type": site_type, "name": req.site_name, "attributes": site},

@@ -77,7 +77,7 @@ import { setActiveTabGlobal } from './services/activeTab';
 import { emitMenuAction, onMenuAction, onQuitRequested, onBackendReady, confirmQuit, openExternalUrl, getPlatform, isTauri } from './services/tauri';
 import { WindowsCaptionButtons } from './components/WindowsCaptionButtons';
 import { hasUnsavedChanges } from './hooks/useUnsavedChanges';
-import { Bot, Network, Plug, FileCode, Zap, Package, ExternalLink, Settings, SlidersHorizontal, ChevronDown, Skull, AlertTriangle, X, Loader2, CheckCircle, XCircle, PanelLeftClose, PanelLeft, Clock, Play, Radar, Timer, Download, Database, ShieldCheck, Cloud, Bell, BarChart3, Sun, Send, Table2, LayoutTemplate, Search } from 'lucide-react';
+import { Bot, Globe, Network, Plug, FileCode, Zap, Package, ExternalLink, Settings, SlidersHorizontal, ChevronDown, Skull, AlertTriangle, X, Loader2, CheckCircle, XCircle, PanelLeftClose, PanelLeft, Clock, Play, Radar, Timer, Download, Database, ShieldCheck, Cloud, Bell, BarChart3, Sun, Send, Table2, LayoutTemplate, Search } from 'lucide-react';
 import { projectsApi as _projectsApi } from './services/api';
 import { dagsterUIApi, projectsApi, filesApi, primitivesApi, dagsterPlusOrgBaseUrl, assetsApi } from './services/api';
 import { subscribeRecipeEditor, type ExistingPipeline } from './lib/recipeEditor';
@@ -123,6 +123,7 @@ const ResourcesManager = lazyPage(() => import('./components/ResourcesManager'),
 const PipelineForm = lazyPage(() => import('./components/PipelineForm'), 'PipelineForm');
 const LateRuleForm = lazyPage(() => import('./components/LateRuleForm'), 'LateRuleForm');
 const AssetDetailPage = lazyPage(() => import('./components/AssetDetailPage'), 'AssetDetailPage');
+const AppsPanel = lazyPage(() => import('./components/AppsPanel'), 'AppsPanel');
 const AlertsPanel = lazyPage(() => import('./components/AlertsPanel'), 'AlertsPanel');
 const RunsPanel = lazyPage(() => import('./components/RunsPanel'), 'RunsPanel');
 const DataPreviewModal = lazyComponent(() => import('./components/DataPreviewModal'), 'DataPreviewModal');
@@ -1557,6 +1558,7 @@ function App() {
     { value: 'ingestions', label: 'Ingestions', icon: Download },
     { value: 'agents', label: 'Agents', icon: Bot },
     { value: 'activate', label: 'Activate', icon: Send },
+    { value: 'apps', label: 'Apps', icon: Globe },
     { value: 'dbt', label: 'dbt', icon: Database },
     { value: 'monitors', label: 'Monitors', icon: ShieldCheck },
     { value: 'alerts', label: 'Alerts', icon: Bell },
@@ -2238,6 +2240,10 @@ function App() {
           </Tabs.Content>
 
           {/* Alerts Tab Content */}
+          <Tabs.Content value="apps" className="flex-1 overflow-hidden">
+            <AppsPanel onOpenAsset={(key) => { setActiveMainTab('assets'); setDetailNodeId(key); }} />
+          </Tabs.Content>
+
           <Tabs.Content value="alerts" className="flex-1 overflow-hidden">
             <AlertsPanel />
           </Tabs.Content>

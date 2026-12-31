@@ -190,6 +190,11 @@ export const NAV_META: Record<string, NavMeta> = {
     description: 'Send finished data out to other tools: CRMs, ad platforms, spreadsheets, email.',
     group: 'outputs',
   },
+  apps: {
+    label: 'Apps',
+    description: 'Pages this project puts online for people to use: report apps, dashboards and chats.',
+    group: 'outputs',
+  },
   primitives: {
     label: 'Automation',
     simpleLabel: 'Schedules & triggers',

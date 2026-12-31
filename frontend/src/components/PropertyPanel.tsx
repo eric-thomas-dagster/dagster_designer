@@ -10,7 +10,7 @@ import { useQuery } from '@tanstack/react-query';
 import * as DropdownMenu from '@radix-ui/react-dropdown-menu';
 import { useProjectStore } from '@/hooks/useProject';
 import { useComponent } from '@/hooks/useComponentRegistry';
-import { X, Save, Settings, Play, Trash2, Plus, Wand2, Database, Search, Package, ChevronDown, FileCode, Calendar, Table, Clock, Radar, CheckCircle, Timer, ShieldCheck } from 'lucide-react';
+import { X, Save, Settings, Play, Trash2, Plus, Wand2, Database, Search, Package, ChevronDown, FileCode, Calendar, Table, Clock, Radar, CheckCircle, Timer, ShieldCheck, Globe } from 'lucide-react';
 import { askWhatGoesIn } from './AgentRun';
 import { Launchpad } from './Launchpad';
 import { PartitionBackfill } from './PartitionBackfill';
@@ -30,6 +30,7 @@ import { pickSpecializedSidebar } from './SpecializedSidebar';
 import { AddDbtModelDialog } from './AddDbtModelDialog';
 import { GitCommitDialog } from './GitCommitDialog';
 import { ColumnLineageOverlay } from './ColumnLineageOverlay';
+import { ShareAppDialog } from './ShareAppDialog';
 import { dbg } from '@/lib/debug';
 import { isPipelineComponentType, openRecipeEditor } from '@/lib/recipeEditor';
 import { usePipelineEditable } from '@/lib/usePipelineEditable';
@@ -452,6 +453,7 @@ export function PropertyPanel({ nodeId, onConfigureComponent, onOpenFile, onNewP
   const [showAddDbtModel, setShowAddDbtModel] = useState(false);
   const [showGitCommit, setShowGitCommit] = useState(false);
   const [showColumnLineage, setShowColumnLineage] = useState(false);
+  const [sharing, setSharing] = useState<string | null>(null);
   const [showDataPreview, setShowDataPreview] = useState(false);
   const [isPartitioned, setIsPartitioned] = useState(false);
 
@@ -924,8 +926,8 @@ export function PropertyPanel({ nodeId, onConfigureComponent, onOpenFile, onNewP
                   <DropdownMenu.Trigger asChild>
                     <button
                       className="ml-auto inline-flex items-center gap-0.5 px-2 py-1.5 text-sm font-medium text-gray-700 bg-white border border-gray-300 rounded-md hover:bg-gray-50"
-                      title="Add a schedule, job, sensor, check or freshness policy for this asset"
-                      aria-label="Add a schedule, job, sensor, check or freshness policy"
+                      title="Add a schedule, job, sensor, check, freshness policy or app for this asset"
+                      aria-label="Add a schedule, job, sensor, check, freshness policy or app"
                     >
                       <Plus className="w-4 h-4" />
                       <ChevronDown className="w-3.5 h-3.5" />
@@ -956,6 +958,15 @@ export function PropertyPanel({ nodeId, onConfigureComponent, onOpenFile, onNewP
                           <span>{label}</span>
                         </DropdownMenu.Item>
                       ))}
+                      {isAssetNode && currentProject && !currentProject.is_dagster_plus && (
+                        <DropdownMenu.Item
+                          onSelect={() => setSharing(node.data.asset_key || node.id)}
+                          className="flex items-center gap-2 px-2.5 py-1.5 text-sm text-gray-700 rounded hover:bg-gray-100 cursor-pointer outline-none"
+                        >
+                          <Globe className="w-3.5 h-3.5 text-gray-500" />
+                          <span>App for colleagues</span>
+                        </DropdownMenu.Item>
+                      )}
                       {existingPrimitives && (
                         (existingPrimitives.primitives.schedules?.length ?? 0) +
                           (existingPrimitives.primitives.jobs?.length ?? 0) > 0
@@ -2241,6 +2252,8 @@ export function PropertyPanel({ nodeId, onConfigureComponent, onOpenFile, onNewP
             onClose={() => setShowColumnLineage(false)}
           />
         )}
+
+        {sharing && currentProject && <ShareAppDialog open onClose={() => setSharing(null)} projectId={currentProject.id} assetKey={sharing} />}
 
         {/* dbt authoring dialogs — only rendered for dbt assets, but
             live at the panel root so they overlay everything else. */}
