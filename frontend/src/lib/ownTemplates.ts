@@ -169,7 +169,7 @@ export function makeTemplate(project: Project, picked: string[], title: string, 
   ];
   const asked = plan.questions.filter((q) => ask.has(`${q.step}.${q.setting}`)).map((q, i): TemplateField => ({
     id: `answer_${i}`, setting: `${q.step}.${q.setting}`, default: steps.find((s) => s.id === q.step)!.settings[q.setting],
-    label: many ? `${q.label} (${readable(q.step)})` : q.label,
+    label: many ? `${q.label} (${readable(q.step)})` : q.label, required: true,
   }));
   return {
     id: '', own: true, title: title.trim(), description: description.trim(), category: YOURS, name: title.toLowerCase().replace(/[^a-z0-9]+/g, '_').replace(/^_+|_+$/g, '') || 'steps',
