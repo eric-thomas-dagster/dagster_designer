@@ -6,6 +6,7 @@
  */
 import { projectsApi } from '../services/api';
 import { addStep, type SavedStep } from './addStep';
+import { asksProblem, ASKS_LIBRARY, asksWhere, asking, gateOf, planGate, settleAsks, shownAsks, withoutAsks } from './agentAsks';
 import { explicit, INPUT, pointed, stepsOf, type Step } from './agentFlow';
 import { extractComponentId } from './componentId';
 import { eventFrom, eventOf, eventProblem, EVENTS, fromTeams, RUN_INPUT, runsIn, sensorFor, teamsAnswer, type EventIn } from './agentTriggers';
@@ -56,7 +57,7 @@ export const fromSlack = (a: Settings) => a.source?.kind === 'slack';
 export const usesSlack = (a: Settings) => fromSlack(a) || !!a.slack_reply || !!a.sends || ['event', 'asked'].includes(a.source?.kind);
 
 /** The components that connect this agent to Slack. */
-interface Pieces { tools?: Component; sensor?: Component; reply?: Component; /** What else starts it. */ trigger?: Component; teamsReply?: Component; /** Where else its answer goes. */ sends?: SendPieces }
+interface Pieces { tools?: Component; sensor?: Component; reply?: Component; /** What else starts it. */ trigger?: Component; teamsReply?: Component; /** Where else its answer goes. */ sends?: SendPieces; /** Asks whether the answer may be posted. */ gate?: Component }
 export function slackPieces(components: Component[], agent: Settings): Pieces {
   const all = (id: string) => components.filter((c) => extractComponentId(c.component_type) === id);
   const made = new Set(stepsOf(agent).map((s) => `${agent.asset_name_prefix}_${s.id}`));
@@ -67,6 +68,8 @@ export function slackPieces(components: Component[], agent: Settings): Pieces {
   const teamsReply = all('teams_reply').find((c) => made.has([c.attributes?.upstream_asset_key].flat()[0]) && !c.attributes?.channel_id);
   const sends = sendPieces(all, made);
   const own = new Set([...made, reply?.attributes?.asset_name, teamsReply?.attributes?.asset_name, ...Object.values(sends).map((c) => c?.attributes?.asset_name)]);
+  const gate = gateOf(components, (c) => extractComponentId(c.component_type), made, new Set([...own].filter((k) => !made.has(k))));
+  if (gate) own.add(`${gate.attributes?.asset_name}_posted`);
   // One that starts other things too was set up by hand, and stays that way.
   const trigger = components.find((c) => {
     const id = extractComponentId(c.component_type);
@@ -74,7 +77,7 @@ export function slackPieces(components: Component[], agent: Settings): Pieces {
     return Object.values(EVENTS).some((k) => k.component === id) && runs.length > 0 && runs.every((k) => own.has(k));
   });
   return {
-    reply, teamsReply, trigger, sends, sensor: all('slack_agent_request_sensor').find(started),
+    reply, teamsReply, trigger, sends, gate, sensor: all('slack_agent_request_sensor').find(started),
     tools: key ? [...all('slack_chat_tools'), ...all('teams_chat_tools')].find((c) => c.attributes?.mcp_server_resource_key === key) : undefined,
   };
 }
@@ -82,7 +85,7 @@ export function slackPieces(components: Component[], agent: Settings): Pieces {
 /** The agent's saved settings, with Slack as what goes in and out. */
 export function openSlack(components: Component[], agent: Settings): Settings {
   if (usesSlack(agent) || 'slack_reply' in agent || 'sends' in agent) return agent;
-  const { sensor, reply, trigger, teamsReply, sends: sent } = slackPieces(components, agent);
+  const { sensor, reply, trigger, teamsReply, sends: sent, gate } = slackPieces(components, agent);
   const answered = (channel?: string) => (channel && listenerOf(components, channel)?.attributes?.follow_up_own_messages ? { answers: true } : {});
   const found = sendsFrom(sent ?? {}, agent.asset_name_prefix);
   const sends = found?.teams?.channel ? { ...found, teams: { ...found.teams, ...answered(found.teams.channel) } } : found;
@@ -95,13 +98,14 @@ export function openSlack(components: Component[], agent: Settings): Settings {
   const s = sensor?.attributes ?? {};
   const r = reply?.attributes ?? {};
   const answers = teamsReply && String([teamsReply.attributes?.upstream_asset_key].flat()[0]).slice(`${agent.asset_name_prefix}_`.length);
-  return known || reply || waits || sends ? {
+  const view: Settings = known || reply || waits || sends ? {
     ...agent, steps,
     ...(waits ? { source: event && !teams ? event : { kind: 'asked' } } : {}),
     ...(teams ? { source: { ...event, ...(answers ? { answer: answers } : {}) } } : known ? { source: { kind: 'slack', connection: s.resource_key, channels: s.slack_channel_ids ?? [s.slack_channel_id].filter(Boolean), listens: s.trigger_mode === 'mention' || !s.trigger_mode ? 'mention' : 'all', ...(s.follow_up_own_messages ? { replies: true } : {}) } } : {}),
     ...(reply ? { slack_reply: { step: String([r.upstream_asset_key].flat()[0]).slice(`${agent.asset_name_prefix}_`.length), connection: r.resource_key, channel: r.channel, ...answered(r.channel) } } : {}),
     ...(sends ? { sends } : {}),
   } : agent;
+  return gate && asksWhere(view)?.chat === extractComponentId(gate.component_type) ? shownAsks(view, gate) : view;
 }
 
 /** The sensor's settings for it. Without it they are what they were before there was such a choice. */
@@ -115,9 +119,10 @@ export const listenerOf = (components: Component[], channel: string): Component 
 
 const filled = (settings: Settings) => Object.fromEntries(Object.entries(settings).filter(([, v]) => v !== undefined && v !== ''));
 
-interface Plan { agent: Settings; tools: Settings | null; reply: Settings | null; sensor: Settings | null; trigger: Settings | null; teamsReply: Settings | null; sends: ReturnType<typeof planSends>; /** Everything a run of it makes. */ runs: string[] }
+interface Plan { gate: Settings | null; agent: Settings; tools: Settings | null; reply: Settings | null; sensor: Settings | null; trigger: Settings | null; teamsReply: Settings | null; sends: ReturnType<typeof planSends>; /** Everything a run of it makes. */ runs: string[] }
 /** What to save for it: the agent's own settings, and those of each piece around it, or null for one it doesn't need. */
-export function planSlack(components: Component[], view: Settings, had: Pieces = {}): Plan {
+export function planSlack(components: Component[], shown: Settings, had: Pieces = {}): Plan {
+  const { agent: view, step: asks, held } = withoutAsks(shown);
   const { slack_reply, sends: _sends, ...agent } = view as Settings & { slack_reply?: SlackReply | false };
   const reply = slack_reply || undefined;
   const prefix = agent.asset_name_prefix;
@@ -154,8 +159,11 @@ export function planSlack(components: Component[], view: Settings, had: Pieces =
   if (teams && !(saved.outputs?.assets ?? []).includes(lastStep)) saved.outputs = { ...saved.outputs, assets: [...(saved.outputs?.assets ?? []), lastStep] };
   const wanted = teams ? null : sendsOf(view);
   const sends = planSends(wanted && stepsOf(agent).some((s) => s.id === wanted.step) ? wanted : null, had.sends ?? {}, prefix, agent.group_name || 'agents', free);
-  const runs = [...(saved.outputs?.assets ?? []).map((id: string) => `${prefix}_${id}`), ...(answered ? [had.reply?.attributes?.asset_name ?? replyName] : []), ...(teams ? [teamsReplyAsset] : []),
+  const posts = [...(answered ? [had.reply?.attributes?.asset_name ?? replyName] : []), ...(teams ? [teamsReplyAsset] : []),
     ...[sends.table, sends.teamsPost, sends.email].flatMap((s) => s?.asset_name ?? [])];
+  // With an approval, a yes is what posts the answer. A run of the agent only asks.
+  const gate = asks && held && posts.length ? planGate(view, asks, held, posts, had.gate && extractComponentId(had.gate.component_type) === asksWhere(view)?.chat ? had.gate : undefined, free) : null;
+  const runs = [...(saved.outputs?.assets ?? []).map((id: string) => `${prefix}_${id}`), ...(gate ? [`${gate.asset_name}_posted`] : posts)];
   // The files its steps make go along with the answer. A folder somebody filled in for something else stays.
   const made = filesDirOf(components, serversOf(stepsOf(agent)));
   const makers = components.filter((c) => extractComponentId(c.component_type) === FILES.tool).map((c) => c.attributes?.files_dir);
@@ -164,7 +172,7 @@ export function planSlack(components: Component[], view: Settings, had: Pieces =
   const wasTrigger = event && had.trigger && extractComponentId(had.trigger.component_type) === EVENTS[event.event].component ? had.trigger : undefined;
   return {
     runs, sends: { ...sends, table: sends.table && filled(sends.table), teamsPost: sends.teamsPost && filled(sends.teamsPost), email: sends.email && filled(sends.email) },
-    agent: saved,
+    agent: saved, gate: gate && filled(gate),
     tools: chat ? filled({ ...hadTools?.attributes, name: toolName, resource_key: hadTools?.attributes?.resource_key ?? `${toolName}_thread`, mcp_server_resource_key: server, connection_resource_key: teams ? event!.settings.resource_key : connection }) : null,
     trigger: event ? filled(sensorFor(event, wasTrigger?.id ?? free(teams ? `${prefix}_teams_messages` : `${prefix}_${event.event}`), runs, wasTrigger?.attributes)) : null,
     teamsReply: teams ? filled({ ...had.teamsReply?.attributes, name: teamsReplyName, asset_name: teamsReplyAsset, upstream_asset_key: `${prefix}_${lastStep}`, ...withFiles(had.teamsReply), resource_key: event!.settings.resource_key, group_name: agent.group_name || 'agents' }) : null,
@@ -206,6 +214,8 @@ export function sendProblem(a: Settings): string | null {
     // One by name can be posted in, but not listened to.
     if (reply.answers && !isChannelId(reply.channel)) return 'To answer replies, pick the channel from the list.';
   }
+  const asks = asksProblem(a);
+  if (asks) return asks;
   if (reply && !stepsOf(a).some((s) => s.id === reply.step)) return 'Join a step to the Slack box, so it has something to post.';
   if (!fromTeams(a) && a.sends) {
     if (!stepsOf(a).some((s) => s.id === a.sends.step)) return 'Pick the step whose answer is sent.';
@@ -238,6 +248,9 @@ export const ownSettings = ({ slack_reply: _reply, sends: _sends, ...own }: Sett
 
 /** After a change to the steps: the reply follows a step that got another name, and is kept saved. When its step is gone, the last one answers. */
 export function settleReply(next: Settings, before: Settings): Settings {
+  return settleAsks(followReply(next, before), before);
+}
+function followReply(next: Settings, before: Settings): Settings {
   const posted = postedStep(next);
   if (!posted) return next;
   const [was, now] = [stepsOf(before), stepsOf(next)];
@@ -255,11 +268,11 @@ const same = (a: Settings | null | undefined, b: Settings | undefined) => !!a &&
 /** Whether saving it takes more than its own settings: it uses Slack, or did. */
 export function touchesSlack(components: Component[], view: Settings, before?: Settings): boolean {
   const had = before ? slackPieces(components, before) : {};
-  return usesSlack(view) || !!(had.reply || had.sensor || had.tools || had.trigger || had.teamsReply || Object.values(had.sends ?? {}).some(Boolean));
+  return usesSlack(view) || !!(had.reply || had.sensor || had.tools || had.trigger || had.teamsReply || had.gate || Object.values(had.sends ?? {}).some(Boolean));
 }
 /** The library it takes. */
 export const slackLibrary = (view: Settings) =>
-  [view.source?.replies || view.source?.settings?.follow_up_own_messages || view.slack_reply?.answers || (!fromTeams(view) && (view.sends?.teams?.app || view.sends?.email?.login)) ? REPLIES_LIBRARY : '0', view.sends ? SLACK_LIBRARY : '0', fromSlack(view) ? SLACK_LIBRARY : '0', view.slack_reply && !fromSlack(view) ? SLACK_CHANNEL_LIBRARY : '0', eventOf(view)?.since ?? '0'].reduce((a, b) => (isOlder(a, b) ? b : a));
+  [asking(view) ? ASKS_LIBRARY : '0', view.source?.replies || view.source?.settings?.follow_up_own_messages || view.slack_reply?.answers || (!fromTeams(view) && (view.sends?.teams?.app || view.sends?.email?.login)) ? REPLIES_LIBRARY : '0', view.sends ? SLACK_LIBRARY : '0', fromSlack(view) ? SLACK_LIBRARY : '0', view.slack_reply && !fromSlack(view) ? SLACK_CHANNEL_LIBRARY : '0', eventOf(view)?.since ?? '0'].reduce((a, b) => (isOlder(a, b) ? b : a));
 
 /**
  * Saves an agent together with what connects it to Slack. `before` is how it is saved now, for one that was there already.
@@ -287,6 +300,7 @@ export async function saveAgentWithSlack(projectId: string, components: Componen
       { type: 'smtp_send_asset', now: plan.sends.email, was: had.sends?.email },
       { type: 'slack_agent_request_sensor', now: plan.sensor, was: had.sensor },
       { type: 'teams_reply', now: plan.teamsReply, was: had.teamsReply },
+      ...piece(asksWhere(view)?.chat, plan.gate, had.gate),
       ...piece(eventOf(view)?.component, plan.trigger, had.trigger),
     ];
     for (const { type, now, was } of pieces) {
