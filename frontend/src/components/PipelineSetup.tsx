@@ -3,6 +3,7 @@ import { useQueries, useQuery } from '@tanstack/react-query';
 import { useProjectStore } from '@/hooks/useProject';
 import { useClaudeHere } from '@/hooks/useClaudeHere';
 import { isOlder } from '@/lib/agentLookups';
+import { BACKUP_SINCE, hasAiStep, withBackup } from '@/lib/backupModel';
 import { useLibraryVersion } from '@/lib/libraryVersion';
 import { asksForTable, BUCKET_SINCE, BUCKETS, canBeInBucket, fromProject, inBucket, isBucket, isFromProject, keepsFiles, projectAsset, readsBucket, tablesOf } from '@/lib/templateFiles';
 import { toId } from '@/lib/agentFlow';
@@ -11,11 +12,13 @@ import {
   askedAbout, buildSchedule, buildWatch, firstAnswers, claudeCan, isPerFile, isShown, resultOf, shapeOf, usesAi, watchedPlace, wayOf, waysOf, whatIsMissing,
   type PipelineTemplate, type TemplateField,
 } from '@/lib/pipelineTemplates';
+import { modelName } from '@/lib/knowledgeStores';
 import { openRecipeEditor } from '@/lib/recipeEditor';
 import { aboutAColumn, buildForTabs, opensRecipe, isWorkbook, tableField, unknownColumns, type FileTab } from '@/lib/fileTabs';
 import { describeWhen, isValidCron, type When } from '@/lib/quickSchedule';
 import api, { assetsApi, filesApi, projectsApi } from '@/services/api';
 import { AccountsField } from './AccountsField';
+import { BackupAI } from './BackupAI';
 import { ConnectionField } from './ConnectionField';
 import { firstModel, ModelFields, modelIsReady, type ModelChoice } from './KnowledgeFields';
 import { LocalFileNotice, PathBrowseButton } from './PathField';
@@ -70,9 +73,12 @@ export function PipelineSetup({ template, onBack, onShowOnMap }: { template: Pip
   const strange = unknownColumns(template, answers, picked);
 
   const id = toId(name);
-  const own = id ? buildForTabs(template, answers, id, picked, tabs, model, components) : [];
-  const perFile = isPerFile(template, answers);
   const { data: library } = useLibraryVersion(project.id);
+  const [backup, setBackup] = useState('');
+  const built = id ? buildForTabs(template, answers, id, picked, tabs, model, components) : [];
+  const canBackUp = hasAiStep(built) && !!library?.latest && !isOlder(library.latest, BACKUP_SINCE);
+  const own = canBackUp ? withBackup(built, backup) : built;
+  const perFile = isPerFile(template, answers);
   const bucketsWork = !perFile && !!library?.latest && !isOlder(library.latest, BUCKET_SINCE);
   const [keep, setKeep] = useState({ online: false, address: '', connection: '' });
   const makesFiles = keepsFiles(own), readsOnline = readsBucket(template, answers);
@@ -118,7 +124,7 @@ export function PipelineSetup({ template, onBack, onShowOnMap }: { template: Pip
           </Part>
         );
       })}
-      {usesAi(template) && <Part title="AI model"><ModelFields value={model} onChange={setModel} claude={byClaude} /></Part>}
+      {usesAi(template) && <Part title="AI model"><ModelFields value={model} onChange={(m) => { setModel(m); if (m.provider !== model.provider) setBackup(''); }} claude={byClaude} />{canBackUp && <BackupAI projectId={project.id} model={modelName(model.provider, model.model)} value={backup ? [backup] : []} onChange={([b = '']) => setBackup(b)} claude={byClaude} />}</Part>}
       {bucketsWork && (makesFiles || readsOnline) && (
         <Part title="Where to keep files">
           {makesFiles && (
