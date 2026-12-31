@@ -578,6 +578,7 @@ def create_mock_context(asset_key=None):
             self.partition_time_window = None
             self._output_metadata = {}
             self.resources = {}
+            self.op_config = {}  # nothing chosen for this run: a step uses its defaults
             self.run = SimpleMockRun()
             self.run_id = "preview"
             self.asset_key = asset_key
