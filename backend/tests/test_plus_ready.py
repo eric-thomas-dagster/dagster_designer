@@ -16,10 +16,10 @@ def root(tmp_path):
     return tmp_path / "p"
 
 
-def step(root, name, **attributes):
+def step(root, name, _type="x.Y", **attributes):
     folder = root / "src" / "demo" / "defs" / name
     folder.mkdir(parents=True, exist_ok=True)
-    (folder / "defs.yaml").write_text(yaml.safe_dump({"type": "x.Y", "attributes": attributes}), encoding="utf-8")
+    (folder / "defs.yaml").write_text(yaml.safe_dump({"type": _type, "attributes": attributes}), encoding="utf-8")
 
 
 def kinds(root):
@@ -140,3 +140,50 @@ def test_claude_code_as_the_model_of_a_step(root):
     step(root, "note", steps=[{"id": "a", "op": "extract", "model": "claude-code/claude-opus-5-6"}, {"id": "b", "op": "llm_call", "model": "claude-code/claude-opus-5-6"}])
     step(root, "other", model="gpt-5.4-mini", description="claude-code/ is only talked about here")
     assert sorted(kinds(root)) == [("program", "felt", True), ("program", "note", True)]
+
+
+@pytest.mark.parametrize("kind", ["DataframeToExcelComponent", "DataframeToCsvComponent"])
+def test_a_result_file_and_remembered_answers_would_be_gone(root, kind):
+    step(root, "excel", _type=f"dagster_community_components.{kind}", file_path="replies.xlsx")
+    step(root, "ask", remember_answers_in=".answers/a.json")
+    step(root, "read", file_path="data/in.csv")
+    assert sorted(kinds(root)) == [("forgotten", "ask", False), ("written", "excel", False)]
+    assert "pay" in next(f for f in plus_ready.check(root) if f["kind"] == "forgotten")["text"]
+    step(root, "excel", _type=f"dagster_community_components.{kind}", file_path="s3://shop/replies.xlsx")
+    step(root, "ask", remember_answers_in="s3://shop/.answers/a.json")
+    assert kinds(root) == []
+
+
+def test_a_folder_read_with_a_pattern_can_be_copied(root, tmp_path_factory):
+    photos = tmp_path_factory.mktemp("away") / "photos"
+    photos.mkdir()
+    (photos / "mug.jpg").write_bytes(b"x")
+    step(root, "photos", path=f"{photos.as_posix()}/*.[jp][pn]g")
+    found, = plus_ready.check(root)
+    assert found["title"] == "The folder photos isn't in your project" and found["fix"]
+    name, settings, within = plus_ready.fix(root, found["id"])
+    assert (name, settings, within) == ("photos", {"path": "{{ project_root }}/data/photos/*.[jp][pn]g"}, "data/photos")
+    assert (root / "data/photos/mug.jpg").exists()
+    step(root, "photos", **settings)
+    assert plus_ready.check(root) == []
+
+
+def test_the_same_file_is_copied_once(root, tmp_path_factory):
+    away = tmp_path_factory.mktemp("away")
+    (away / "orders.csv").write_text("a", encoding="utf-8")
+    for n in ("one", "two"):
+        step(root, n, file_path=str(away / "orders.csv"))
+    for f in plus_ready.check(root):
+        name, settings, _ = plus_ready.fix(root, f["id"])
+        step(root, name, **settings)
+    assert [p.name for p in (root / "data").iterdir()] == ["orders.csv"] and plus_ready.check(root) == []
+    (away / "orders.csv").write_text("b", encoding="utf-8")
+    step(root, "three", file_path=str(away / "orders.csv"))
+    assert plus_ready.fix(root, plus_ready.check(root)[0]["id"])[2] == "data/orders-2.csv"
+
+
+def test_a_folder_that_goes_to_cloud_storage_is_kept(root):
+    step(root, "pictures", output_dir="ideas_pictures")
+    assert kinds(root) == [("written", "pictures", False)]
+    step(root, "saved", _type="x.ObjectStoreCopyAssetComponent", source_url="ideas_pictures", dest_url="s3://shop/ideas_pictures")
+    assert kinds(root) == []

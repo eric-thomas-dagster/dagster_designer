@@ -82,13 +82,25 @@ _GRAPH_PACKAGES = {
 _ONLY_BY_DEFAULT = {"knowledge_search_server": {"sentence-transformers", "chromadb"}}
 
 
+# What opens an address in a bucket, for the steps that read and save files.
+_BUCKET_PACKAGES = {"s3": "s3fs", "s3a": "s3fs", "gs": "gcsfs", "gcs": "gcsfs", "az": "adlfs", "abfs": "adlfs", "abfss": "adlfs"}
+_OPEN_BUCKETS = {"file_ingestion", "file_lister", "dataframe_to_excel", "dataframe_to_csv", "data_enricher", "object_store_copy_asset"}
+
+
+def _bucket_drivers(component_id: str, attrs: dict) -> list[str]:
+    if component_id not in _OPEN_BUCKETS:
+        return []
+    schemes = [v.split("://", 1)[0].strip().lower() for v in attrs.values() if isinstance(v, str) and "://" in v[:12]]
+    return list(dict.fromkeys(_BUCKET_PACKAGES[s] for s in schemes if s in _BUCKET_PACKAGES))
+
+
 def requirements_for_config(component_id: str, attributes: dict | None) -> list[str]:
     """What the options chosen in `attributes` need on top of the component's requirements.txt."""
     attrs = attributes if isinstance(attributes, dict) else {}
     if attrs.get("execution_mode") == "sql":  # runs inside the warehouse
         return []
     steps = [s for s in attrs.get("steps") or [] if isinstance(s, dict)] if isinstance(attrs.get("steps"), list) else []
-    out: list[str] = []
+    out: list[str] = _bucket_drivers(component_id, attrs)
 
     if component_id == "context_engineering_pipeline":
         for s in steps:
