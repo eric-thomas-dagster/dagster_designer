@@ -8,7 +8,7 @@ import { ago } from '@/lib/catalog';
 import { extractMaterializeErrorMessage } from '@/lib/materializeError';
 import { friendlyError } from '@/lib/friendlyError';
 import { checksIn, saveChecks } from '@/lib/knowledgeChecks';
-import { knowledgeApi, projectsApi, type KnowledgeAsks, type KnowledgeUse } from '@/services/api';
+import { agentsApi, knowledgeApi, projectsApi, type KnowledgeAsks, type KnowledgeUse } from '@/services/api';
 import { Passages } from './AgentReceipt';
 import { KnowledgeBaseDialog } from './KnowledgeBaseView';
 import { KnowledgeChecks } from './KnowledgeChecks';
@@ -75,6 +75,8 @@ function Knowledge({ projectId, lookup, components, who, use, known, days, built
   const searchable = lookup.kind === 'knowledge';
   const { data: inside, isLoading } = useQuery({ queryKey: ['knowledge-passages', projectId, lookup.assetName], queryFn: () => knowledgeApi.read(projectId, lookup.assetName, 'passages'), enabled: searchable, staleTime: 60_000, retry: false });
   const found = useQuery({ queryKey: ['knowledge-search', projectId, lookup.assetName, asked], queryFn: () => knowledgeApi.read(projectId, lookup.assetName, 'search', asked), enabled: !!asked, staleTime: 60_000, retry: false });
+  const { data: checks } = useQuery({ queryKey: ['knowledge-checks', projectId, undefined, lookup.assetName], queryFn: () => agentsApi.knowledgeChecks(projectId, lookup.assetName), enabled: searchable, staleTime: 15_000, retry: false });
+  const last = checks?.runs[0];
   const passages = inside?.passages ?? [];
   const total = inside?.total ?? passages.length;
   const documents = new Set(passages.map((p) => p.source || p.title)).size;
@@ -118,6 +120,12 @@ function Knowledge({ projectId, lookup, components, who, use, known, days, built
       {(old || canLearn) && <p className="mt-3 flex flex-wrap items-center gap-2 rounded-md bg-gray-50 px-3 py-2 text-gray-700"><span className="mr-auto">{old ? 'It doesn’t keep track yet of what gets used, or whether it helped.' : 'Your ratings don’t change it yet. It can leave out passages that keep being rated badly, each time it runs. Nothing is deleted.'}</span>
         <button type="button" onClick={() => void fix()} disabled={busy} className={BUTTON}>{busy && <Loader2 className="h-3.5 w-3.5 animate-spin" />} {old ? 'Keep track' : 'Learn from ratings'}</button></p>}
       {problem && <p role="alert" className="mt-2 text-red-700">{problem}</p>}
+      {(wrong.length > 0 || out > 0 || (searchable && !empty && passages.length > 0)) && (
+        <details className="mt-2">
+          <summary className="cursor-pointer select-none text-gray-700 hover:text-gray-900">Try it, and see how well it works
+            {last && !last.passed && <span className="ml-2 rounded-full bg-red-50 px-2 py-0.5 text-xs font-medium text-red-800">Doesn’t find enough</span>}
+            {wrong.length > 0 && <span className="ml-2 rounded-full bg-amber-50 px-2 py-0.5 text-xs font-medium text-amber-900">{wrong.length === 1 ? 'One passage' : `${wrong.length} passages`} to look at</span>}
+          </summary>
       {wrong.length > 0 && (
         <div className="mt-3">
           <p className="mb-1.5 flex items-start gap-1.5 font-medium text-amber-900"><AlertTriangle className="mt-0.5 h-3.5 w-3.5 flex-shrink-0" aria-hidden />{wrong.length === 1 ? 'This keeps leading to answers that weren’t good. Is it still right?' : 'These keep leading to answers that weren’t good. Are they still right?'}</p>
@@ -144,6 +152,8 @@ function Knowledge({ projectId, lookup, components, who, use, known, days, built
             const r = await projectsApi.materialize(projectId, [checks]);
             if (!r.success) throw new Error(extractMaterializeErrorMessage(r.stdout, r.stderr) || r.message);
           }} />
+      )}
+        </details>
       )}
     </li>
   );

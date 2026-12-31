@@ -4,7 +4,7 @@ import { useProjectStore } from '@/hooks/useProject';
 import { startsItself } from '@/lib/agentTriggers';
 import { ADDING_HINT, addStep } from '@/lib/addStep';
 import { canChangeDoer } from '@/lib/doneBy';
-import { changeFlowStep, flowProblem, stepsOf, toId } from '@/lib/agentFlow';
+import { changeFlowStep, flowProblem, readable, stepsOf, toId } from '@/lib/agentFlow';
 import { installBatch } from '@/lib/installViaCli';
 import { libraryProblem, RUNS, runsOf, saveTool, toolFor, toolSettings, usesTool } from '@/lib/agentLookups';
 import { ownSettings, planSlack, slackProblem, usesSlack } from '@/lib/agentSlack';
@@ -37,7 +37,7 @@ export function AgentStarterSetup({ starter, onBack, onDone, onCanvas = false }:
   }, [currentProject]);
   const slack = useSlackConnection();
   const saveSlackAgent = useSaveSlackAgent();
-  const [name, setName] = useState(() => freeName(starter.name, taken));
+  const [name, setName] = useState(() => readable(freeName(starter.name, taken)));
   const [settings, setSettings] = useState<Record<string, any>>(() => {
     const start = startFrom(starter, firstModel(components));
     if (start.source?.kind === 'slack') start.source = { ...start.source, connection: slack };

@@ -82,12 +82,14 @@ export function DeployedAgents({ projectId, onShowOnMap }: { projectId: string; 
       receipts={{ projectId, assets: one.assets, given: givenTo({ source: one.source ?? { kind: 'unknown' } }),
         more: (r, close) => <button type="button" onClick={() => { setMaking(testFrom(r)); close(); }} className="rounded-md border border-gray-300 px-3 py-1.5 text-sm text-gray-700 hover:bg-gray-50">Make a test of it</button> }}
       tests={<DeployedTests key={`tests ${idOf(one)}`} projectId={projectId} location={one.code_location} agent={one.name} making={making} onMade={() => setMaking(null)} />}
+      testing={!!making} dialogs={<>
+        {reworded && <AgentChangeDialog better projectId={projectId} location={one.code_location} agent={one.name} name={readable(one.name)} ways={reworded} onClose={() => setReworded(null)} />}
+        {cheaper && <AgentChangeDialog projectId={projectId} location={one.code_location} agent={one.name} name={readable(one.name)} ways={cheaper} onClose={() => setCheaper(null)} />}
+        {own && <AgentChangeDialog better title={`Your change to ${readable(one.name)}`} projectId={projectId} location={one.code_location} agent={one.name} name={readable(one.name)} ways={own} onClose={() => setOwn(null)} />}
+      </>}
       onSpendLess={{ label: 'Draft this change', run: (way, all) => setCheaper([way, ...all.filter((w) => w !== way)]) }}
       better={<AgentAdviceCard key={idOf(one)} projectId={projectId} of={{ code_location: one.code_location, agent: one.name }} assets={one.assets} label={(n) => (n === 1 ? 'Draft this change' : `Draft these ${n} changes`)}
         onUse={(picked) => setReworded(picked.map((s) => ({ text: s.title, change: { step: s.step, edits: s.edits }, does: s.title, why: s.why })))} />}>
-      {reworded && <AgentChangeDialog better projectId={projectId} location={one.code_location} agent={one.name} name={readable(one.name)} ways={reworded} onClose={() => setReworded(null)} />}
-      {cheaper && <AgentChangeDialog projectId={projectId} location={one.code_location} agent={one.name} name={readable(one.name)} ways={cheaper} onClose={() => setCheaper(null)} />}
-      {own && <AgentChangeDialog better title={`Your change to ${readable(one.name)}`} projectId={projectId} location={one.code_location} agent={one.name} name={readable(one.name)} ways={own} onClose={() => setOwn(null)} />}
       <Uses agent={one} />
       <Drawing agent={one} projectId={projectId} onWay={(way) => setOwn([way])} />
     </AgentDetailPage>

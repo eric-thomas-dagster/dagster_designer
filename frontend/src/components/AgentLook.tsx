@@ -51,7 +51,7 @@ function LiveLine({ live }: { live: AgentLive }) {
 }
 
 /** An agent's picture. A click on a step shows what it read and what it answered, underneath. `openLast`: its last answer is there to begin with. `under`: shown below the picked step. */
-export function AgentLook({ attributes, last, live, openLast, under }: { attributes: Settings; last: AgentLastRun | null; /** The run it is in now: its steps light up as they start. */ live?: AgentLive; openLast?: boolean; under?: (step: string, last: AgentLastRun) => ReactNode }) {
+export function AgentLook({ attributes, last, live, openLast, under, small }: { small?: boolean; attributes: Settings; last: AgentLastRun | null; /** The run it is in now: its steps light up as they start. */ live?: AgentLive; openLast?: boolean; under?: (step: string, last: AgentLastRun) => ReactNode }) {
   const [chosen, setPicked] = useState<string | null>();
   const said = openLast ? stepsOf(attributes).filter((s) => last?.steps[s.id]?.text).pop()?.id : undefined;
   const picked = chosen === undefined ? (live ? null : said ?? null) : chosen;
@@ -59,7 +59,7 @@ export function AgentLook({ attributes, last, live, openLast, under }: { attribu
   return (
     <>
       {live && <LiveLine live={live} />}
-      <AgentDrawing attributes={attributes} tried={(live ?? last)?.steps} picked={picked} onPick={(id) => setPicked(id === picked ? null : id)} />
+      <AgentDrawing small={small} attributes={attributes} tried={(live ?? last)?.steps} picked={picked} onPick={(id) => setPicked(id === picked ? null : id)} />
       {picked && there && (
         <div className="mt-2 overflow-hidden rounded-md border border-gray-200">
           <StepPreview attributes={attributes} picked={picked} answers={live ? working(live) : last?.steps ?? {}} input={givenTo(attributes, live ? null : last?.input)} from={live ? 'Running now' : last ? whenItRan(last) : undefined} onClose={() => setPicked(null)}

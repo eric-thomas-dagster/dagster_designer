@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useState, type ComponentProps } from 'react';
 import { useQueryClient } from '@tanstack/react-query';
-import { BarChart3, BookOpenCheck, Bot, CalendarClock, ListOrdered, Loader2, Pencil, Play, Sparkles, Workflow } from 'lucide-react';
+import { BarChart3, BookOpenCheck, Bot, CalendarClock, ListOrdered, Loader2, Pencil, Play, Plus, Sparkles, Workflow } from 'lucide-react';
 import { useProjectStore } from '@/hooks/useProject';
 import { isAgentFlow, readable, stepsOf, withChange } from '@/lib/agentFlow';
 import { useAgentTemplates } from '@/hooks/useAgentTemplates';
@@ -18,6 +18,8 @@ import { WhatAgentsKnow } from './WhatAgentsKnow';
 import { AgentApprovals } from './AgentApprovals';
 import { askWhatGoesIn, madeBy, newestPart } from './AgentRun';
 import { notify } from './Notifications';
+import { BackButton } from './BackButton';
+import { PageHeader } from './PageHeader';
 import { DeployedAgents } from './DeployedAgents';
 import { AgentPipelineBuilder } from './AgentPipelineBuilder';
 import { ClaudeTaskDialog } from './ClaudeTaskDialog';
@@ -39,13 +41,16 @@ import { AgentLine, AgentsSummary, PeriodPicker, useAgentHistory } from './Agent
 
 const NOTHING = {};
 const nameOf = (agent: ComponentInstance) => readable(String(agent.attributes?.asset_name_prefix || agent.label || agent.id));
-function Look({ projectId, attributes, openLast, under }: { projectId: string; attributes: Record<string, any>; openLast?: boolean; under?: ComponentProps<typeof AgentLook>['under'] }) { return <AgentLook openLast={openLast} under={under} attributes={attributes} last={useLastRun(projectId, attributes)} live={useLiveAgents(projectId)[String(attributes.asset_name_prefix)]} />; }
-const CARD = 'rounded-lg border border-gray-200 bg-white p-4 text-left hover:border-violet-300 hover:shadow-sm';
+function Look({ projectId, attributes, openLast, under, small }: { small?: boolean; projectId: string; attributes: Record<string, any>; openLast?: boolean; under?: ComponentProps<typeof AgentLook>['under'] }) { return <AgentLook small={small} openLast={openLast} under={under} attributes={attributes} last={useLastRun(projectId, attributes)} live={useLiveAgents(projectId)[String(attributes.asset_name_prefix)]} />; }
+const SMALL = 'inline-flex items-center gap-1.5 whitespace-nowrap rounded-md border border-gray-300 bg-white px-2.5 py-1 text-xs text-gray-700 hover:bg-gray-50';
+const CARD = 'flex flex-col items-start rounded-lg border border-gray-200 bg-white p-4 text-left hover:border-violet-300 hover:shadow-sm';
 
 /** The agents in this project, each with a picture of its steps, and the ready-made ones to start from. */
 export function AgentsPage({ onEdit, onShowOnMap, onOpenAsset, onAddKnowledge }: { onEdit: (component: ComponentInstance, inPicture?: boolean) => void; onShowOnMap: (assets?: string[]) => void; onOpenAsset: (key: string) => void; onAddKnowledge: () => void }) {
   const { currentProject, loadProject } = useProjectStore();
   const [starting, setStarting] = useState<AgentStarter | 'describe' | 'canvas' | null>(null);
+  /** The page to pick a new one on, instead of the list. */
+  const [picking, setPicking] = useState(false);
   const [skill, setSkill] = useState(false);
   const [bringing, setBringing] = useState<From | null>(takeWantedTask);
   const starters = useAgentTemplates().filter((s) => s.featured);
@@ -98,9 +103,9 @@ export function AgentsPage({ onEdit, onShowOnMap, onOpenAsset, onAddKnowledge }:
   const buttons = (agent: ComponentInstance, name: string) => (
     <>
       {!listens(agent) && <button type="button" disabled={running !== null} onClick={() => void run(agent, name)} className="inline-flex items-center gap-1.5 whitespace-nowrap rounded-md border border-violet-300 bg-violet-50 px-2.5 py-1 text-xs text-violet-800 hover:bg-violet-100 disabled:opacity-50">{running === agent.id ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <Play className="h-3.5 w-3.5" />} Run</button>}
-      {!open && <button type="button" onClick={() => setOpen(agent.id)} aria-label={`Details of ${name}`} className="inline-flex items-center gap-1.5 whitespace-nowrap rounded-md border border-gray-300 bg-white px-2.5 py-1 text-xs text-gray-700 hover:bg-gray-50"><BarChart3 className="h-3.5 w-3.5" /> Details</button>}
-      <button type="button" onClick={() => onShowOnMap(madeBy(agent.attributes ?? {}))} className="inline-flex items-center gap-1.5 whitespace-nowrap rounded-md border border-gray-300 bg-white px-2.5 py-1 text-xs text-gray-700 hover:bg-gray-50"><Workflow className="h-3.5 w-3.5" /> Show on the map</button>
-      <button type="button" onClick={() => onEdit(agent)} aria-label={`Edit ${name}`} className="inline-flex items-center gap-1.5 whitespace-nowrap rounded-md border border-gray-300 bg-white px-2.5 py-1 text-xs text-gray-700 hover:bg-gray-50"><Pencil className="h-3.5 w-3.5" /> Edit</button>
+      {!open && <button type="button" onClick={() => setOpen(agent.id)} aria-label={`Details of ${name}`} className={SMALL}><BarChart3 className="h-3.5 w-3.5" /> Details</button>}
+      {open && <button type="button" onClick={() => onShowOnMap(madeBy(agent.attributes ?? {}))} className={SMALL}><Workflow className="h-3.5 w-3.5" /> Show on the map</button>}
+      <button type="button" onClick={() => onEdit(agent)} aria-label={`Edit ${name}`} className={SMALL}><Pencil className="h-3.5 w-3.5" /> Edit</button>
     </>
   );
   const one = agents.find((a) => a.id === open);
@@ -110,7 +115,7 @@ export function AgentsPage({ onEdit, onShowOnMap, onOpenAsset, onAddKnowledge }:
   };
   if (one) return (
     <AgentDetailPage name={nameOf(one)} about={`Agent with ${stepsOf(one.attributes ?? {}).length} step${stepsOf(one.attributes ?? {}).length === 1 ? '' : 's'}`} steps={stepsOf(one.attributes ?? {})} history={history?.[`${one.id}::${nameOf(one)}`]} reading={reading}
-      problem={noHistory ? friendlyError((noHistory as Error).message).summary : undefined} days={days} onDays={setDays} onBack={() => setOpen(null)} 
+      problem={noHistory ? friendlyError((noHistory as Error).message).summary : undefined} days={days} onDays={setDays} onBack={() => setOpen(null)} testing={!!making}
       actions={<><ShareAgent limits projectId={currentProject.id} name={nameOf(one)} attributes={one.attributes ?? NOTHING} components={currentProject.components} assets={madeBy(one.attributes ?? {})} history={history?.[`${one.id}::${nameOf(one)}`]} days={days} readLast={async () => (await agentsApi.lastRun(currentProject.id, one.attributes?.asset_name_prefix ?? nameOf(one), madeBy(one.attributes ?? {}), one.attributes?.run_input_tag)).last} />{buttons(one, nameOf(one))}</>}
       receipts={{ projectId: currentProject.id, assets: madeBy(one.attributes ?? {}), inputTag: one.attributes?.run_input_tag, given: givenTo(one.attributes ?? {}),
         more: (r, close) => <button type="button" onClick={() => { setMaking(testFrom(r)); close(); }} className="rounded-md border border-gray-300 px-3 py-1.5 text-sm text-gray-700 hover:bg-gray-50">Make a test of it</button> }}
@@ -129,22 +134,90 @@ export function AgentsPage({ onEdit, onShowOnMap, onOpenAsset, onAddKnowledge }:
         under={(step, last) => <><div className="mt-3"><RateAnswer projectId={currentProject.id} runId={last.run_id} asset={madeBy(one.attributes ?? {})[0]} version={history?.[`${one.id}::${nameOf(one)}`]?.runs.find((r) => r.run_id === last.run_id)?.version} rating={ratings?.[madeBy(one.attributes ?? {})[0]]?.[last.run_id]} /></div><WhatIfButton key={`if ${step}`} projectId={currentProject.id} attributes={one.attributes ?? NOTHING} step={step} last={last} onKeep={(attributes) => onEdit({ ...one, attributes })} /><ChangeAnswer key={step} projectId={currentProject.id} component={one.id} attributes={one.attributes ?? NOTHING} step={step} last={last} onKeep={(attributes) => onEdit({ ...one, attributes })} /></>} />
     </AgentDetailPage>
   );
+  const start = (
+    <>
+        <section aria-label="Ready-made agents">
+          <h3 className="text-sm font-semibold text-gray-900">Start from a ready-made one</h3>
+          <p className="mb-2 mt-0.5 text-xs text-gray-500">Pick one to look inside. You can change all of it before you add it. <button type="button" onClick={() => window.dispatchEvent(new CustomEvent('designer:open-tab', { detail: 'templates' }))} className="text-primary hover:underline">See more on the Templates page</button></p>
+          <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 xl:grid-cols-3">
+            {starters.map((s) => (
+              <button key={s.id} type="button" onClick={() => setStarting(s)} className={CARD}>
+                <span className="block text-sm font-medium text-gray-900">{s.title}</span>
+                <span className="mb-2 mt-0.5 block text-xs text-gray-500">{s.description}</span>
+                <span className="block text-xs text-violet-700">{isOneAgent(s) ? 'One agent' : `Pipeline: ${stepsOf(s.settings).map((step) => readable(step.id)).join(' → ')}`}</span>
+              </button>
+            ))}
+          </div>
+        </section>
+
+        <section aria-label="Start a new one">
+          <h3 className="mb-2 text-sm font-semibold text-gray-900">Start from nothing</h3>
+          <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 xl:grid-cols-4">
+            {([[ONE_AGENT, Bot], [EMPTY_AGENT, ListOrdered]] as const).map(([s, Icon]) => (
+              <button key={s.id} type="button" onClick={() => setStarting(s)} className={CARD}>
+                <span className="flex items-center gap-1.5 text-sm font-medium text-gray-900"><Icon className="h-4 w-4 text-violet-600" /> {s.title}</span>
+                <span className="mt-0.5 block text-xs text-gray-500">{s.description}</span>
+              </button>
+            ))}
+            <button type="button" onClick={() => setStarting('canvas')} className={CARD}>
+              <span className="flex items-center gap-1.5 text-sm font-medium text-gray-900"><Workflow className="h-4 w-4 text-violet-600" /> Draw it</span>
+              <span className="mt-0.5 block text-xs text-gray-500">Drag steps onto a canvas, join them, and drop on the things they can use.</span>
+            </button>
+            <button type="button" onClick={() => setStarting('describe')} className={CARD}>
+              <span className="flex items-center gap-1.5 text-sm font-medium text-gray-900"><Sparkles className="h-4 w-4 text-violet-600" /> Describe it</span>
+              <span className="mt-0.5 block text-xs text-gray-500">Say what it should do in your own words, and AI sets it up.</span>
+            </button>
+          </div>
+        </section>
+
+        <section aria-label="Bring one over">
+          <h3 className="mb-2 text-sm font-semibold text-gray-900">Bring over something you have</h3>
+          <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+            <button type="button" onClick={() => setBringing('claude')} className={CARD}>
+              <span className="flex items-center gap-1.5 text-sm font-medium text-gray-900"><CalendarClock className="h-4 w-4 text-violet-600" /> Bring over a scheduled task</span>
+              <span className="mt-0.5 block text-xs text-gray-500">Turn a scheduled task from Claude, ChatGPT, Gemini or Mistral Vibe into an agent here: every run is kept, its answer can be checked, and you hear when it goes wrong.</span>
+            </button>
+            <button type="button" onClick={() => setSkill(true)} className={CARD}>
+              <span className="flex items-center gap-1.5 text-sm font-medium text-gray-900"><BookOpenCheck className="h-4 w-4 text-violet-600" /> Bring over a skill</span>
+              <span className="mt-0.5 block text-xs text-gray-500">Turn a skill you wrote for Claude into an agent here: try it on examples, improve it, compare AIs, and run it by itself.</span>
+            </button>
+          </div>
+        </section>
+    </>
+  );
+  const windows = (
+    <>
+      {skill && <SkillDialog onClose={() => setSkill(false)} onReady={(starter) => { setSkill(false); setStarting(starter); }} />}
+      {bringing && <ClaudeTaskDialog from={bringing} onClose={() => setBringing(null)} onReady={(starter) => { setBringing(null); setStarting(starter); }} />}
+      {starting && <AgentPipelineBuilder startWith={starting === 'describe' ? null : starting === 'canvas' ? EMPTY_AGENT : starting} onCanvas={starting === 'canvas'} onClose={() => setStarting(null)} onAdded={() => onShowOnMap()} />}
+    </>
+  );
+  // One thing at a time: the agents that are there, or a new one.
+  if (picking && agents.length > 0) return (
+    <div className="h-full overflow-y-auto bg-gray-50 [scrollbar-gutter:stable]">
+      <div className="px-8 pt-6"><BackButton to="Agents" onClick={() => setPicking(false)} /></div>
+      <PageHeader title="New agent" about="Pick a ready-made one, or start your own." className="px-8 pb-4 pt-4" />
+      <div className="space-y-6 px-8 pb-8">{start}</div>
+      {windows}
+    </div>
+  );
   return (
     <div className="h-full overflow-y-auto bg-gray-50 [scrollbar-gutter:stable]">
       <div className="space-y-6 px-8 py-6">
         <div>
-          <div className="flex items-center justify-between gap-3"><h2 className="text-lg font-semibold text-gray-900">Agents</h2>{agents.length > 0 && <PeriodPicker days={days} onChange={setDays} />}</div>
-          <p className="mt-1 text-sm text-gray-500">Let one agent work it out by itself, or set the steps and their order (an agentic pipeline). Either can read what's in this project, and every answer is saved.</p>
+          <PageHeader title="Agents" about="Each one reads something, thinks about it, and saves its answer in your project." className="">
+            {agents.length > 0 && <PeriodPicker days={days} onChange={setDays} />}
+            {agents.length > 0 && <button type="button" onClick={() => setPicking(true)} className="inline-flex items-center gap-1.5 rounded-md bg-primary px-3 py-1.5 text-sm font-medium text-primary-foreground hover:bg-accent"><Plus className="h-4 w-4" /> New agent</button>}
+          </PageHeader>
           <details className="mt-2 max-w-3xl text-sm text-gray-600">
-            <summary className="cursor-pointer text-primary hover:underline">Why do agents have a picture here and boxes on the map too?</summary>
-            <div className="mt-2 grid gap-3 sm:grid-cols-2">
+            <summary className="cursor-pointer text-primary hover:underline">How agents work</summary>
+            <h4 className="mt-3 font-medium text-gray-900">Why they have a picture here, and boxes on the map too</h4>
+            <div className="mt-1.5 grid gap-3 sm:grid-cols-2">
               <p className="rounded-md border border-violet-200 bg-white p-3"><b className="block text-gray-900">Here: how the agent thinks</b>Its steps, the choices it can make, what it repeats, and the tools it may use. Which way it goes can be different each time.</p>
               <p className="rounded-md border border-blue-200 bg-white p-3"><b className="block text-gray-900">On the map: what your project makes</b>The answers it saves, next to your tables and files. What is made from what is always the same, so Dagster can schedule it, check it and keep its history.</p>
             </div>
-          </details>
-          <details className="mt-1 text-sm text-gray-600">
-            <summary className="cursor-pointer text-primary hover:underline">One step with good instructions, or several steps?</summary>
-            <div className="mt-2 rounded-md border border-gray-200 bg-white p-3">
+            <h4 className="mt-3 font-medium text-gray-900">One step with good instructions, or several steps?</h4>
+            <div className="mt-1.5 rounded-md border border-gray-200 bg-white p-3">
               <p><b className="text-gray-900">Start with one.</b> For most things it is enough, and the easiest to change. Split something off when you can say why:</p>
               <ul className="mt-1.5 list-disc space-y-0.5 pl-5">
                 <li>It must always happen, or never without your approval. An instruction is a request; a step always runs.</li>
@@ -163,16 +236,16 @@ export function AgentsPage({ onEdit, onShowOnMap, onOpenAsset, onAddKnowledge }:
         {agents.length > 0 && (
           <section aria-label="In this project">
             <h3 className="mb-2 text-sm font-semibold text-gray-900">In this project</h3>
-            <ul className="space-y-3">
+            <ul className="grid grid-cols-1 items-start gap-3 2xl:grid-cols-2">
               {agents.map((agent) => {
                 const name = nameOf(agent);
                 return (
-                  <li key={agent.id} className="rounded-lg border border-gray-200 bg-white p-4">
+                  <li key={agent.id} className="min-w-0 rounded-lg border border-gray-200 bg-white p-4">
                     <div className="mb-3 flex items-center gap-2">
-                      <span className="min-w-0 flex-1 truncate text-xs text-gray-500"><button type="button" onClick={() => setOpen(agent.id)} className="mr-2 text-sm font-medium text-gray-900 hover:underline">{name}</button><AgentLine history={history?.[`${agent.id}::${name}`]} days={days} ratings={ratings?.[madeBy(agent.attributes ?? {})[0]]} /></span>
+                      <span className="min-w-0 flex-1 truncate text-xs text-gray-500"><button type="button" onClick={() => setOpen(agent.id)} className="block max-w-full truncate text-sm font-medium text-gray-900 hover:underline">{name}</button><AgentLine history={history?.[`${agent.id}::${name}`]} days={days} ratings={ratings?.[madeBy(agent.attributes ?? {})[0]]} /></span>
                       {buttons(agent, name)}
                     </div>
-                    <Look projectId={currentProject.id} attributes={agent.attributes ?? NOTHING} />
+                    <Look small projectId={currentProject.id} attributes={agent.attributes ?? NOTHING} />
                   </li>
                 );
               })}
@@ -182,52 +255,9 @@ export function AgentsPage({ onEdit, onShowOnMap, onOpenAsset, onAddKnowledge }:
 
         <WhatAgentsKnow agents={agents.map((a) => ({ name: nameOf(a), attributes: a.attributes ?? NOTHING }))} days={days} onOpen={onOpenAsset} onAdd={onAddKnowledge} onChange={(c) => onEdit(c as any)} />
 
-        <section aria-label="Start a new one">
-          <h3 className="mb-2 text-sm font-semibold text-gray-900">Start a new one</h3>
-          <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 xl:grid-cols-4">
-            {([[ONE_AGENT, Bot], [EMPTY_AGENT, ListOrdered]] as const).map(([s, Icon]) => (
-              <button key={s.id} type="button" onClick={() => setStarting(s)} className={CARD}>
-                <span className="flex items-center gap-1.5 text-sm font-medium text-gray-900"><Icon className="h-4 w-4 text-violet-600" /> {s.title}</span>
-                <span className="mt-0.5 block text-xs text-gray-500">{s.description}</span>
-              </button>
-            ))}
-            <button type="button" onClick={() => setStarting('canvas')} className={CARD}>
-              <span className="flex items-center gap-1.5 text-sm font-medium text-gray-900"><Workflow className="h-4 w-4 text-violet-600" /> Draw it</span>
-              <span className="mt-0.5 block text-xs text-gray-500">Drag steps onto a canvas, join them, and drop on the things they can use.</span>
-            </button>
-            <button type="button" onClick={() => setStarting('describe')} className={CARD}>
-              <span className="flex items-center gap-1.5 text-sm font-medium text-gray-900"><Sparkles className="h-4 w-4 text-violet-600" /> Describe it</span>
-              <span className="mt-0.5 block text-xs text-gray-500">Say what it should do in your own words, and AI sets it up.</span>
-            </button>
-            <button type="button" onClick={() => setBringing('claude')} className={`${CARD} xl:col-span-2`}>
-              <span className="flex items-center gap-1.5 text-sm font-medium text-gray-900"><CalendarClock className="h-4 w-4 text-violet-600" /> Bring over a scheduled task</span>
-              <span className="mt-0.5 block text-xs text-gray-500">Turn a scheduled task from Claude, ChatGPT, Gemini or Mistral Vibe into an agent here: every run is kept, its answer can be checked, and you hear when it goes wrong.</span>
-            </button>
-            <button type="button" onClick={() => setSkill(true)} className={`${CARD} xl:col-span-2`}>
-              <span className="flex items-center gap-1.5 text-sm font-medium text-gray-900"><BookOpenCheck className="h-4 w-4 text-violet-600" /> Bring over a skill</span>
-              <span className="mt-0.5 block text-xs text-gray-500">Turn a skill you wrote for Claude into an agent here: try it on examples, improve it, compare AIs, and run it by itself.</span>
-            </button>
-          </div>
-        </section>
-
-        <section aria-label="Ready-made agents">
-          <h3 className="text-sm font-semibold text-gray-900">Or start from a ready-made one</h3>
-          <p className="mb-2 mt-0.5 text-xs text-gray-500">Pick one to look inside. You can change what goes in, its instructions and its steps before you add it. <button type="button" onClick={() => window.dispatchEvent(new CustomEvent('designer:open-tab', { detail: 'templates' }))} className="text-primary hover:underline">See more on the Templates page</button></p>
-          <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 xl:grid-cols-3">
-            {starters.map((s) => (
-              <button key={s.id} type="button" onClick={() => setStarting(s)} className={CARD}>
-                <span className="block text-sm font-medium text-gray-900">{s.title}</span>
-                <span className="mb-2 mt-0.5 block text-xs text-gray-500">{s.description}</span>
-                <span className="block text-xs text-violet-700">{isOneAgent(s) ? 'One agent' : `Pipeline: ${stepsOf(s.settings).map((step) => readable(step.id)).join(' → ')}`}</span>
-              </button>
-            ))}
-          </div>
-        </section>
+        {!agents.length && start}
       </div>
-
-      {skill && <SkillDialog onClose={() => setSkill(false)} onReady={(starter) => { setSkill(false); setStarting(starter); }} />}
-      {bringing && <ClaudeTaskDialog from={bringing} onClose={() => setBringing(null)} onReady={(starter) => { setBringing(null); setStarting(starter); }} />}
-      {starting && <AgentPipelineBuilder startWith={starting === 'describe' ? null : starting === 'canvas' ? EMPTY_AGENT : starting} onCanvas={starting === 'canvas'} onClose={() => setStarting(null)} onAdded={() => onShowOnMap()} />}
+      {windows}
     </div>
   );
 }

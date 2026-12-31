@@ -11,7 +11,8 @@ it('shows what has no limit, and saves the limits a person sets', async () => {
   const agent: any = { id: 'note', component_type: 'dagster_community_components.AgenticPipelineComponent', attributes: { asset_name_prefix: 'note', steps: [{ id: 'answer', op: 'llm_call', source: 'source', api_key_env_var: 'OPENAI_API_KEY' }, { id: 'approval', op: 'approve', source: 'answer' }] } };
   const onSave = vi.fn().mockResolvedValue(undefined);
   render(<QueryClientProvider client={new QueryClient()}><AgentRules components={[agent]} agent={agent} onSave={onSave} onPicture={() => undefined} /></QueryClientProvider>);
-  expect(screen.getAllByText('No limit').length).toBe(3);
+  expect(screen.getAllByText('No limit').length).toBe(1);
+  expect(screen.queryByText('Most one run may spend')).toBeNull();
   screen.getByText(/None\. It only reads what goes in/);
   fireEvent.click(screen.getByRole('button', { name: 'Set limits' }));
   const spend = screen.getByLabelText('Most one run may spend, in dollars');

@@ -3,7 +3,7 @@ import { MessageSquare, Plug, Wrench, Zap } from 'lucide-react';
 import type { AgentTry } from '@/services/api';
 import { useProjectStore } from '@/hooks/useProject';
 import { flowPicture, INPUT, readable, stepsOf } from '@/lib/agentFlow';
-import { usesOn } from '@/lib/agentCanvas';
+import { plainName, usesOn } from '@/lib/agentCanvas';
 import { fromSlack, openSlack } from '@/lib/agentSlack';
 import { eventOf, fromTeams, isAsked, teamsAnswer } from '@/lib/agentTriggers';
 
@@ -85,7 +85,7 @@ export function FlowPicture({ attributes, open, onOpen, drawn = false, tried }: 
         ))}
         {placed.flatMap((p, at) => p.calls.map(({ name, connection }, i) => (
           <span key={`${p.id}:${name}`} title={`${readable(p.id)} ${connection ? 'connects with' : 'can use'} ${name}`} style={{ left: p.x + 18, top: p.y + H + i * CALL + 4, width: W, height: CALL - 4, ...come(at + 1) }}
-            className={`absolute flex items-center gap-1 rounded-full px-1.5 text-[11px] ${connection ? 'bg-teal-50 text-teal-800' : 'bg-violet-50 text-violet-800'}`}>{connection ? <Plug className="h-3 w-3 flex-shrink-0" aria-hidden /> : <Wrench className="h-3 w-3 flex-shrink-0" aria-hidden />}<span className="truncate">{name}</span></span>
+            className={`absolute flex items-center gap-1 rounded-full px-1.5 text-[11px] ${connection ? 'bg-teal-50 text-teal-800' : 'bg-violet-50 text-violet-800'}`}>{connection ? <Plug className="h-3 w-3 flex-shrink-0" aria-hidden /> : <Wrench className="h-3 w-3 flex-shrink-0" aria-hidden />}<span className="truncate">{plainName(name)}</span></span>
         )))}
       </div>
       {anyCalls && <p className="mt-2 text-[11px] text-gray-500">Dotted: it can use this when it needs to.</p>}

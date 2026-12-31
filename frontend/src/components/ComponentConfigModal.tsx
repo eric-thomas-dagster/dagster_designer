@@ -2662,12 +2662,12 @@ export function ComponentConfigModal({
         <div className="flex-1 overflow-y-auto p-6 space-y-4">
           {/* Component Label / Instance Name - only show for non-community or multi-asset components.
               Also hidden in draft-authoring mode — Designer auto-generates the component_id there. */}
-          {!wizardActive && about && <p className="text-sm text-gray-600">{about}</p>}
+          {!wizardActive && about && !isAgentFlow(type) && <p className="text-sm text-gray-600">{about}</p>}
           {/* A step that makes one table goes by that table's name. */}
           {!wizardActive && !isDraftMode && !onKeep && !hasSingleAssetField && (
             <div>
               <label className="block text-sm font-medium text-gray-700 mb-1">
-                {isCommunityComponent ? 'Instance Name' : 'Label'}
+                {isCommunityComponent ? 'Instance Name' : isAgentFlow(type) ? 'Name' : 'Label'}
                 {isCommunityComponent && !hasSingleAssetField && <span className="text-red-500 ml-1">*</span>}
               </label>
               <input
@@ -3016,6 +3016,8 @@ export function ComponentConfigModal({
               const parts = arrangeFields(shown, componentSchema.schema?.required || [], savedAttributes, (name) => !!properties[name]['x-dagster-destination-fields']
                 || (name === 'source' && hasUnifiedSourcePicker)
                 || takesConnection(name), takesConnection);
+              // An agent's own form is above. What is left is for the library, such as its list of outputs.
+              if (mode === 'local' && isAgentFlow(type)) { parts.more = [...parts.main, ...parts.signIn, ...parts.more]; parts.main = []; parts.signIn = []; }
               const entries = (names: string[] = []) => names.map((name) => renderGenericFieldEntry(name, properties[name])).filter(Boolean);
 
               if (wizardKind) {
@@ -3053,7 +3055,7 @@ export function ComponentConfigModal({
                   {count > 0 && (
                     <details open={showAdvanced} className="rounded-md border border-gray-200">
                       <summary className="cursor-pointer select-none rounded-md bg-gray-50 px-3 py-2 text-sm font-medium text-gray-700 hover:text-gray-900">
-                        More settings <span className="font-normal text-gray-500">({count}, all optional)</span>
+                        More settings <span className="font-normal text-gray-500">({count}{isAgentFlow(type) ? '' : ', all optional'})</span>
                       </summary>
                       <div className="space-y-4 p-3">
                         {more}

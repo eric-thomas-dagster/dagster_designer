@@ -34,7 +34,7 @@ it('leaves an agent that Slack starts to Slack', async () => {
 it('shows the limits without a way to change them here', async () => {
   vi.spyOn(agentsApi, 'deployedSettings').mockResolvedValue({ steps: [], policy: { budget: {} } });
   show(<DeployedRules projectId="p" agent={agent} />);
-  expect(await screen.findByText('Most one run may spend')).toBeTruthy();
+  expect(await screen.findByText('What it may spend, ask and take')).toBeTruthy();
   expect(screen.queryByRole('button')).toBeNull();
 });
 
