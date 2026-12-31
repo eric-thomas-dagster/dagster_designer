@@ -105,8 +105,12 @@ export function GitCommitDialog({ open, onOpenChange, projectId, subpath, defaul
     });
   };
 
+  // Committed before, like the versions Designer keeps of an agent, and not on GitHub yet.
+  const onlySend = selectedFiles.size === 0 && !!status && status.ahead > 0 && pushToRemote;
+  const ready = !!status?.is_git_repo && (onlySend || (selectedFiles.size > 0 && !!message.trim()));
+
   const handleCommit = async () => {
-    if (!status?.is_git_repo || selectedFiles.size === 0 || !message.trim()) return;
+    if (!ready) return;
     const openPr = pushToRemote && pushMode === 'pr';
     setSaving(true);
     try {
@@ -119,10 +123,10 @@ export function GitCommitDialog({ open, onOpenChange, projectId, subpath, defaul
         open_pr: openPr,
       });
       if (r.pr_url) {
-        notify.success(`Committed ${r.committed_sha} and opened a PR from ${r.branch}.`);
+        notify.success(onlySend ? `Opened a PR from ${r.branch}.` : `Committed ${r.committed_sha} and opened a PR from ${r.branch}.`);
         window.open(r.pr_url, '_blank', 'noopener,noreferrer');
       } else if (r.pushed) {
-        notify.success(`Committed ${r.committed_sha} and pushed to ${r.branch ?? 'origin'}.`);
+        notify.success(onlySend ? `Pushed to ${r.branch ?? 'origin'}.` : `Committed ${r.committed_sha} and pushed to ${r.branch ?? 'origin'}.`);
       } else {
         notify.success(`Committed ${r.committed_sha} locally.`);
       }
@@ -232,7 +236,7 @@ export function GitCommitDialog({ open, onOpenChange, projectId, subpath, defaul
                 {/* File selector */}
                 {totalChanges === 0 ? (
                   <div className="p-3 bg-gray-50 border border-gray-200 rounded text-sm text-gray-600">
-                    Nothing to commit — working tree is clean.
+                    {status.ahead > 0 ? `Nothing new to commit. ${status.ahead} earlier commit${status.ahead === 1 ? ' isn’t' : 's aren’t'} on GitHub yet.` : 'Nothing to commit — working tree is clean.'}
                   </div>
                 ) : (
                   <div className="border border-gray-200 rounded max-h-56 overflow-y-auto">
@@ -323,12 +327,13 @@ export function GitCommitDialog({ open, onOpenChange, projectId, subpath, defaul
             </button>
             <button
               onClick={handleCommit}
-              disabled={saving || !status?.is_git_repo || selectedFiles.size === 0 || !message.trim() || totalChanges === 0}
+              disabled={saving || !ready}
               className="px-4 py-1.5 text-sm font-medium bg-primary text-primary-foreground rounded hover:bg-accent disabled:opacity-50 disabled:cursor-not-allowed inline-flex items-center gap-1.5"
             >
               {saving ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <GitCommit className="w-3.5 h-3.5" />}
               {saving
-                ? (pushMode === 'pr' && pushToRemote ? 'Opening PR…' : 'Committing…')
+                ? (pushMode === 'pr' && pushToRemote ? 'Opening PR…' : onlySend ? 'Pushing…' : 'Committing…')
+                : onlySend ? (pushMode === 'pr' ? 'Open PR' : 'Push')
                 : pushToRemote
                   ? (pushMode === 'pr' ? 'Commit & open PR' : 'Commit & push')
                   : 'Commit'}
