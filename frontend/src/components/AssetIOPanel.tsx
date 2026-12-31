@@ -404,7 +404,7 @@ function PreviewTable({
 
   const content = () => {
   if (view === 'knowledge') return <KnowledgeBaseView projectId={projectId} assetKey={assetKey} empty={runPrompt} />;
-  if (view === 'answer') return <AgentAnswerView projectId={projectId} assetKey={assetKey} empty={<AskedHere key={assetKey} projectId={projectId} assetKey={assetKey} otherwise={runPrompt} />} />;
+  if (view === 'answer') return <AskedHere key={assetKey} projectId={projectId} assetKey={assetKey} otherwise={<AgentAnswerView projectId={projectId} assetKey={assetKey} empty={runPrompt} />} />;
   if (view === 'picture' && picture && picture.nodes.length > 0) return <GraphPictureView picture={picture} title={assetKey} />;
 
   if (result?.site && (view === 'table' || view === 'profile')) return <SiteView address={result.site} name={assetKey} madeAt={result.last_run?.ts} />;

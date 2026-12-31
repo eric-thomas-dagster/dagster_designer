@@ -24,18 +24,31 @@ export function AgentApprovals({ projectId }: { projectId: string }) {
   );
 }
 
-/** The same question where the step's result would be: it has none yet, and "run it" is the wrong thing to say. */
+const useAsked = (projectId: string) => useQuery({ queryKey: ['agent-approvals', projectId], queryFn: () => agentsApi.approvals(projectId), refetchInterval: 15_000 });
+const askedAt = (all: Approval[] | undefined, assetKey: string) => {
+  const last = assetKey.split('/').pop();
+  return all?.filter((a) => last === a.step || last === `${a.agent}_${a.step}`) ?? [];
+};
+
+/** On a step's box: it ran, so it looks finished, but somebody has to answer first. */
+export function WaitsForYou({ projectId, assetKey }: { projectId: string; assetKey: string }) {
+  const { data } = useAsked(projectId);
+  if (!askedAt(data?.approvals, assetKey).length) return null;
+  return <div className="inline-flex items-center gap-0.5 rounded border border-amber-300 bg-amber-100 px-1.5 py-0.5 text-[10px] font-medium text-amber-800" title="Select this step to say yes or no"><Hand className="h-2.5 w-2.5" /> Waiting for you</div>;
+}
+
+/** The same question where the step's result is: there is none yet, or only the one from last time. */
 export function AskedHere({ projectId, assetKey, otherwise }: { projectId: string; assetKey: string; otherwise: React.ReactNode }) {
-  const { data, isLoading, refetch } = useQuery({ queryKey: ['agent-approvals', projectId], queryFn: () => agentsApi.approvals(projectId), refetchInterval: 15_000 });
+  const { data, isLoading, refetch } = useAsked(projectId);
+  const [answered, setAnswered] = useState<{ asked: Approval; yes: boolean } | null>(null);
   useEffect(() => {
-    const onRan = () => void refetch();
+    // It carried on, or ran again: what it said before is over.
+    const onRan = () => { setAnswered(null); void refetch(); };
     window.addEventListener(ASSETS_RAN_EVENT, onRan);
     return () => window.removeEventListener(ASSETS_RAN_EVENT, onRan);
   }, [refetch]);
-  const last = assetKey.split('/').pop();
-  const [answered, setAnswered] = useState<{ asked: Approval; yes: boolean } | null>(null);
-  const asked = data?.approvals.filter((a) => last === a.step || last === `${a.agent}_${a.step}`) ?? [];
-  if (isLoading) return null;
+  const asked = askedAt(data?.approvals, assetKey);
+  if (isLoading) return <>{otherwise}</>;
   if (!asked.length && answered && !answered.yes) return <p className="px-4 py-8 text-center text-xs text-gray-600">You said no, so "{readable(answered.asked.agent)}" stopped here.</p>;
   if (!asked.length && answered?.asked.resumes) return <p className="flex items-center justify-center gap-2 px-4 py-8 text-xs text-gray-600"><Loader2 className="h-4 w-4 animate-spin" /> You answered. "{readable(answered.asked.agent)}" carries on by itself, which can take a minute or two.</p>;
   if (!asked.length) return <>{otherwise}</>;

@@ -1,3 +1,4 @@
+import { WaitsForYou } from '../AgentApprovals';
 import { shownKinds, stepTitle } from '@/lib/stepTitle';
 import { sayUnfinished } from '@/lib/unfinished';
 import { plainData } from '@/lib/componentGroups';
@@ -304,6 +305,7 @@ export const AssetNode = memo(({ data, selected, id }: NodeProps) => {
               <span>Needs setup</span>
             </div>
           )}
+          {(data.kinds || []).includes('approve') && projectId && <WaitsForYou projectId={projectId} assetKey={String(data.asset_key || data.label)} />}
           {/* No badge for the group: the frame around it has its name, and the button that folds it up. */}
           {/* Owners badge */}
           {hasOwners && (
