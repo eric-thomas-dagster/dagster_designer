@@ -109,9 +109,9 @@ export function AgentsPage({ onEdit, onShowOnMap, onOpenAsset, onAddKnowledge }:
       receipts={{ projectId: currentProject.id, assets: madeBy(one.attributes ?? {}), inputTag: one.attributes?.run_input_tag, given: givenTo(one.attributes ?? {}),
         more: (r, close) => <button type="button" onClick={() => { setMaking(testFrom(r)); close(); }} className="rounded-md border border-gray-300 px-3 py-1.5 text-sm text-gray-700 hover:bg-gray-50">Make a test of it</button> }}
       onSpendLess={{ label: 'Open it with this change', run: ({ change }) => onEdit({ ...one, attributes: withChange(one.attributes ?? {}, change!) }) }}
-      rules={<AgentRules key={`rules ${one.id}`} components={currentProject.components} agent={one} onPicture={() => onEdit(one, true)} onSave={async (policy) => {
+      rules={<AgentRules key={`rules ${one.id}`} projectId={currentProject.id} components={currentProject.components} agent={one} onPicture={() => onEdit(one, true)} onSave={async (policy, retries) => {
         const none = !Object.keys(policy).length;
-        await api.patch(`/templates/component-instance/${one.id}/attributes`, { project_id: currentProject.id, attributes: none ? {} : { policy }, remove: none ? ['policy'] : [] });
+        await api.patch(`/templates/component-instance/${one.id}/attributes`, { project_id: currentProject.id, attributes: { ...(!none && { policy }), ...retries }, remove: none ? ['policy'] : [] });
         await loadProject(currentProject.id, { silent: true });
       }} />}
       tests={<AgentTests key={`tests ${one.id}`} projectId={currentProject.id} component={one.id} attributes={one.attributes ?? NOTHING} making={making} onMade={() => setMaking(null)} />}

@@ -775,6 +775,10 @@ async def configure_component(
         later = request.check_later and not renamed_from
         listed_before = next((c.model_copy(deep=True) for c in project.components if c.id == instance_name), None)
 
+        if was_new_instance and not renamed_from and component_id == "agentic_pipeline":
+            from ..services import agent_retries
+            validated_attributes = agent_retries.for_a_new_one(project_dir, validated_attributes)
+
         # Use correct YAML format: type + attributes
         yaml_config = {
             "type": component_type,

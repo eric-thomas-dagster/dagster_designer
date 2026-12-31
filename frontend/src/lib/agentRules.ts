@@ -19,6 +19,13 @@ export interface Rules {
   carryOn?: boolean;
 }
 
+const TRIES = 'retry_policy_max_retries';
+/** How many more times Dagster tries it when something breaks. */
+export const retriesOf = (attributes: Settings): number => Number(attributes[TRIES]) || 0;
+/** The settings for that many. How long it waits stays as it is, or is half a minute at first. Zero is kept: it was chosen. */
+export const withRetries = (attributes: Settings, times: number): Settings =>
+  ({ [TRIES]: times, ...(times && attributes.retry_policy_delay_seconds == null && { retry_policy_delay_seconds: 30, retry_policy_backoff: 'exponential' }) });
+
 const RUNNERS = ['claude_code', 'claude_cloud_task', 'codex', 'vibe', 'handoff', 'invoke_component', 'agent_call'];
 
 /** The keys the agent's settings name, such as OPENAI_API_KEY. */

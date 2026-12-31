@@ -1,35 +1,39 @@
 import { useState, type ReactNode } from 'react';
-import { useMutation } from '@tanstack/react-query';
+import { useMutation, useQuery } from '@tanstack/react-query';
 import { Loader2, ShieldCheck } from 'lucide-react';
 import { readable, stepsOf } from '@/lib/agentFlow';
 import { toolsOn } from '@/lib/agentCanvas';
 import { money } from '@/lib/agentHistory';
-import { approvalsOf, heldTo, keysOf, knowsItsKeys, onComputer, rulesOf, siteOf, withRules, type Rules } from '@/lib/agentRules';
+import { approvalsOf, heldTo, keysOf, knowsItsKeys, onComputer, retriesOf, rulesOf, siteOf, withRetries, withRules, type Rules } from '@/lib/agentRules';
 import { friendlyError } from '@/lib/friendlyError';
+import { agentsApi } from '@/services/api';
 import type { ComponentInstance } from '@/types';
 import { INPUT_CLASS } from './AgentFields';
 
 const number = (typed: string) => { const n = Number(typed); return typed.trim() && Number.isFinite(n) && n > 0 ? n : undefined; };
 const list = (names: string[]) => names.join(', ');
+const tried = (n: number) => (n ? `It tries again, up to ${n} more time${n === 1 ? '' : 's'}` : 'It stops');
 
-/** What an agent may spend, reach and do by itself. `onSave` keeps the new `policy`; `onPicture` opens its picture, where steps and tools are changed. Without them it only shows. */
-export function AgentRules({ components, agent, onSave, onPicture }: { components: ComponentInstance[]; agent: ComponentInstance; onSave?: (policy: Record<string, any>) => Promise<void>; onPicture?: () => void }) {
+/** What an agent may spend, reach and do by itself. `onSave` keeps the new `policy`, and the `retries` when they changed; `onPicture` opens its picture, where steps and tools are changed. Without them it only shows. */
+export function AgentRules({ projectId, components, agent, onSave, onPicture }: { projectId?: string; components: ComponentInstance[]; agent: ComponentInstance; onSave?: (policy: Record<string, any>, retries?: Record<string, any>) => Promise<void>; onPicture?: () => void }) {
   const attributes = agent.attributes ?? {};
   const now = rulesOf(attributes);
-  const [draft, setDraft] = useState<{ spend: string; asks: string; minutes: string; sites: string; anySite: boolean; ownKeys: boolean; carryOn: boolean } | null>(null);
-  const save = useMutation({ mutationFn: (r: Rules) => onSave!(withRules(attributes, r)), onSuccess: () => setDraft(null) });
+  const tries = retriesOf(attributes);
+  const [draft, setDraft] = useState<{ spend: string; asks: string; minutes: string; sites: string; anySite: boolean; ownKeys: boolean; carryOn: boolean; retries: number } | null>(null);
+  const save = useMutation({ mutationFn: ({ retries, ...r }: Rules & { retries: number }) => onSave!(withRules(attributes, r), retries === tries ? undefined : withRetries(attributes, retries)), onSuccess: () => setDraft(null) });
+  const { data: again } = useQuery({ queryKey: ['agent-retries', projectId, agent.id, JSON.stringify(attributes.steps ?? null)], queryFn: () => agentsApi.retries(projectId!, agent.id), enabled: !!projectId, staleTime: 60_000 });
   const keys = keysOf(attributes);
   const people = approvalsOf(attributes);
   const tools = [...new Set(stepsOf(attributes).flatMap((s) => toolsOn(components, s).map((t) => t.name)))];
   const can = [...onComputer(attributes), ...tools.map(readable)];
   const [itsKeys, itsSites] = [heldTo(attributes, 'env_vars'), heldTo(attributes, 'allowed_domains')];
   const change = onPicture && <button type="button" onClick={onPicture} className="whitespace-nowrap text-xs font-medium text-primary hover:underline">Change it in the picture</button>;
-  const edit = () => setDraft({ spend: String(now.spend ?? ''), asks: String(now.asks ?? ''), minutes: String(now.minutes ?? ''), sites: (now.sites ?? []).join('\n'), anySite: !now.sites, ownKeys: !!now.ownKeys, carryOn: !!now.carryOn });
+  const edit = () => setDraft({ spend: String(now.spend ?? ''), asks: String(now.asks ?? ''), minutes: String(now.minutes ?? ''), sites: (now.sites ?? []).join('\n'), anySite: !now.sites, ownKeys: !!now.ownKeys, carryOn: !!now.carryOn, retries: tries });
   const put = (next: Partial<NonNullable<typeof draft>>) => setDraft((d) => d && { ...d, ...next });
   const bad = draft && [draft.spend, draft.asks, draft.minutes].some((v) => v.trim() && number(v) === undefined);
   const done = () => draft && save.mutate({
     spend: number(draft.spend), asks: number(draft.asks) && Math.max(1, Math.round(number(draft.asks)!)), minutes: number(draft.minutes),
-    sites: draft.anySite ? undefined : [...new Set(draft.sites.split(/[\s,]+/).map(siteOf).filter(Boolean))], ownKeys: draft.ownKeys || undefined, carryOn: draft.carryOn || undefined,
+    sites: draft.anySite ? undefined : [...new Set(draft.sites.split(/[\s,]+/).map(siteOf).filter(Boolean))], ownKeys: draft.ownKeys || undefined, carryOn: draft.carryOn || undefined, retries: draft.retries,
   });
   const box = (label: string, name: 'spend' | 'asks' | 'minutes', before = '', after = '') => (
     <span className="inline-flex items-center gap-1.5">{before}<input aria-label={label} inputMode="decimal" value={draft![name]} placeholder="No limit" onChange={(e) => put({ [name]: e.target.value })} className={`${INPUT_CLASS} !w-24`} />{after}</span>
@@ -60,6 +64,18 @@ export function AgentRules({ components, agent, onSave, onPicture }: { component
             {draft && (knowsItsKeys(attributes) || now.ownKeys) ? <label className="flex items-center gap-2"><input type="checkbox" checked={draft.ownKeys} onChange={(e) => put({ ownKeys: e.target.checked })} /> Only the ones its steps use: {list(keys)}</label>
               : now.ownKeys ? `Only ${list(attributes.policy.env.allow)}` : itsKeys ? (itsKeys.length ? `Only ${list(itsKeys)}` : 'None') : <Free>Every key in this project</Free>}
           </Row>
+          {(again?.can || tries > 0) && (
+            <Row label="When something breaks">
+              {draft && again?.can ? (
+                <span className="block space-y-1.5">
+                  <select aria-label="When something breaks" value={draft.retries} onChange={(e) => put({ retries: Number(e.target.value) })} className={`${INPUT_CLASS} !w-auto`}>
+                    {[...new Set([0, 1, 2, 3, tries])].sort((a, b) => a - b).map((n) => <option key={n} value={n}>{tried(n)}</option>)}
+                  </select>
+                  {draft.retries > 0 && <span className="block text-xs text-gray-500">Not when a person said no, or it reached a limit. Limits count for each try.{again.twice.length > 0 && <strong className="font-medium text-amber-700"> {list(again.twice.map(readable))} would do all of its work again, also what it already sent or changed.</strong>}</span>}
+                </span>
+              ) : tried(tries)}
+            </Row>
+          )}
           <Row label="When it reaches a limit">
             {draft ? (
               <select aria-label="When it reaches a limit" value={draft.carryOn ? 'on' : 'stop'} onChange={(e) => put({ carryOn: e.target.value === 'on' })} className={`${INPUT_CLASS} !w-auto`}><option value="stop">Stop the run</option><option value="on">Carry on, and note it</option></select>
