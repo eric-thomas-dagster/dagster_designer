@@ -43,3 +43,22 @@ def test_a_run_started_by_a_schedule_counts_too(tmp_path, monkeypatch, capsys):
         broken.append(1)
         execute_run(InMemoryJob(job), instance.create_run_for_job(job), instance)
         assert _statuses(monkeypatch, capsys, tmp_path, "orders")["orders"] == "failure"
+
+
+def test_one_broken_step_leaves_the_others_green(tmp_path, monkeypatch, capsys):
+    @dg.asset
+    def orders():
+        pass
+
+    @dg.asset(deps=[orders])
+    def newsletter():
+        raise ValueError("no key")
+
+    @dg.asset(deps=[newsletter])
+    def sent():
+        pass
+
+    (tmp_path / "dagster.yaml").write_text("telemetry:\n  enabled: false\n", encoding="utf-8")
+    with dg.DagsterInstance.from_config(str(tmp_path)) as instance:
+        dg.materialize([orders, newsletter, sent], instance=instance, raise_on_error=False)
+    assert _statuses(monkeypatch, capsys, tmp_path, "orders,newsletter,sent") == {"orders": "success", "newsletter": "failure", "sent": "failure"}
