@@ -1,3 +1,4 @@
+import { useState } from 'react';
 import { Loader2 } from 'lucide-react';
 import type { TableNotes } from '@/services/api';
 import { ConnectionField } from './ConnectionField';
@@ -12,14 +13,18 @@ const LABEL = 'block text-xs font-medium text-gray-700';
 export function NotesPlaceFields({ projectId, value, onChange, notes, looking, error, onRetry }: {
   projectId: string; value: Keep; onChange: (patch: Partial<Keep>) => void; notes?: TableNotes; looking: boolean; error: string | null; onRetry: () => void;
 }) {
+  // Most keep it with the project, so it only starts open where that isn't so.
+  const [open] = useState(value.where === 'github');
   return (
-    <fieldset className="mt-5 border-t border-gray-200 pt-4">
+    <details open={open} className="mt-5 border-t border-gray-200 pt-3">
+      <summary className="cursor-pointer select-none text-gray-700 hover:text-gray-900">More options <span className="text-xs text-gray-500">What they know is kept in {value.where === 'project' ? 'this project' : value.repo || 'GitHub'}</span></summary>
+    <fieldset className="mt-3">
       <legend className="float-left mb-1 w-full font-medium">Where should what they know be kept?</legend>
       <div className="clear-both space-y-1.5">
         <label className="flex items-start gap-2"><input type="radio" name="notes-place" className="mt-1" checked={value.where === 'project'} onChange={() => onChange({ where: 'project' })} />
           <span>In this project</span></label>
         <label className="flex items-start gap-2"><input type="radio" name="notes-place" className="mt-1" checked={value.where === 'github'} onChange={() => onChange({ where: 'github' })} />
-          <span>In a GitHub repository <span className="block text-xs text-gray-500">Your team can review changes there, and other projects can use the same descriptions and key numbers.</span></span></label>
+          <span>In a GitHub repository <span className="block text-xs text-gray-500">Your team can review changes there, and other projects can use it too.</span></span></label>
       </div>
       {value.where === 'github' && (
         <div className="ml-6 mt-3 space-y-2.5">
@@ -45,6 +50,7 @@ export function NotesPlaceFields({ projectId, value, onChange, notes, looking, e
         </div>
       )}
     </fieldset>
+    </details>
   );
 }
 

@@ -190,6 +190,7 @@ function One({ test, result: r, now, next, off, cantRun, onRun, onEdit, onDelete
   const state = now ? 'Running' : next ? 'Waiting' : !r ? 'Not run yet' : r.ok ? 'Passed' : r.ok === null ? 'Couldn’t be checked' : r.error ? 'Didn’t finish' : 'Didn’t pass';
   const turned = !now && !next && r && typeof r.ok === 'boolean' && typeof r.before === 'boolean' && r.ok !== r.before ? (r.ok ? 'It didn’t the time before' : 'It did the time before') : '';
   const name = test.text || 'With what normally goes in';
+  const checks = r && r.checks.length > 0 && <ul className="mt-1.5 space-y-1">{r.checks.map((c, i) => <li key={i} className="flex items-start gap-1.5"><span className="mt-0.5">{icon(c.ok)}</span><span className="min-w-0"><span className="sr-only">{c.ok === null ? 'Not checked: ' : c.ok ? 'Yes: ' : 'No: '}</span>{c.expect}{!c.ok && c.why && <span className="block text-xs text-gray-600">{c.why}</span>}</span></li>)}</ul>;
   return (
     <li className="p-3">
       <div className="flex items-start gap-2">
@@ -201,8 +202,9 @@ function One({ test, result: r, now, next, off, cantRun, onRun, onEdit, onDelete
           {r && !now && !next && (
             <>
               {r.error && <p className="mt-1 break-words text-red-700">{r.error}</p>}
-              {r.checks.length > 0 && <ul className="mt-1.5 space-y-1">{r.checks.map((c, i) => <li key={i} className="flex items-start gap-1.5"><span className="mt-0.5">{icon(c.ok)}</span><span className="min-w-0"><span className="sr-only">{c.ok === null ? 'Not checked: ' : c.ok ? 'Yes: ' : 'No: '}</span>{c.expect}{!c.ok && c.why && <span className="block text-xs text-gray-600">{c.why}</span>}</span></li>)}</ul>}
-              {r.answer && <details className="mt-1.5"><summary className="cursor-pointer text-xs text-primary hover:underline">What it answered</summary><p className="mt-1 max-h-60 overflow-y-auto whitespace-pre-wrap break-words rounded-md bg-gray-50 px-3 py-2">{r.answer}</p>{!!r.left_out?.length && <p className="mt-1 text-xs text-gray-600">It had to do without {r.left_out.map(readable).join(', ')}.</p>}</details>}
+              {/* One that passed needs no reading: what was checked is folded with its answer. */}
+              {!r.ok && checks}
+              {(r.answer || (r.ok && checks)) && <details className="mt-1.5"><summary className="cursor-pointer text-xs text-primary hover:underline">{r.ok && checks ? 'What it answered, and what was checked' : 'What it answered'}</summary>{r.ok && checks}{r.answer && <p className="mt-1 max-h-60 overflow-y-auto whitespace-pre-wrap break-words rounded-md bg-gray-50 px-3 py-2">{r.answer}</p>}{!!r.left_out?.length && <p className="mt-1 text-xs text-gray-600">It had to do without {r.left_out.map(readable).join(', ')}.</p>}</details>}
             </>
           )}
         </div>
@@ -227,7 +229,7 @@ function Form({ start, busy, onSave, onCancel }: { start: NewTest; busy: boolean
         <textarea autoFocus rows={2} value={text} onChange={(e) => setText(e.target.value)} placeholder="Can I return a kettle I bought three weeks ago?" className="mt-1 w-full rounded-md border border-gray-300 bg-white px-3 py-2 text-sm" /></label>
       <label className="block"><span className="font-medium text-gray-900">What a good answer does</span>
         <textarea rows={3} value={expect} onChange={(e) => setExpect(e.target.value)} placeholder={'Says that it can be returned\nMentions that it has to be unused\n"30 days"'} className="mt-1 w-full rounded-md border border-gray-300 bg-white px-3 py-2 text-sm" />
-        <span className="text-xs text-gray-500">One thing on each line, in your own words. Words in “quotes” have to be in it exactly. If it only has to finish, leave this empty.</span></label>
+        <span className="text-xs text-gray-500">One thing on each line. Words in “quotes” have to be in it exactly. Leave this empty if it only has to finish.</span></label>
       <div className="flex gap-2">
         <button type="submit" disabled={busy || (!text.trim() && !lines.length)} className="rounded-md bg-primary px-3 py-1.5 text-sm text-primary-foreground hover:opacity-90 disabled:opacity-50">{busy ? 'Saving…' : 'Save test'}</button>
         <button type="button" onClick={onCancel} className={BUTTON}>Cancel</button>

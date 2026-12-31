@@ -32,6 +32,9 @@ it('says what went in, what it did, what it looked up and what it answered', asy
   screen.getByText('Yes, within 30 days.');
   expect(await screen.findAllByText('You can return it for 30 days.')).not.toHaveLength(0);
   screen.getByText(/isn’t in it any more/);
+  // The answer comes before how it got there.
+  expect(screen.getByText('What it answered').compareDocumentPosition(screen.getByText('What it did')) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+  screen.getByText('What it looked up in Help docs');
   screen.getByText('2 passages'); // the same one twice counts once
 });
 

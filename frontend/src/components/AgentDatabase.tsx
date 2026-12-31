@@ -22,6 +22,7 @@ export function AgentDatabase({ projectId, onBack, onByHand, onTables, onAdded }
   const [connection, setConnection] = useState<string | null>(null);
   const { data, isLoading, error, refetch } = useQuery({ queryKey: ['connections', projectId, 'for-agents'], queryFn: () => connectionsApi.list(projectId), staleTime: 0 });
   const ready = (data?.connections ?? []).filter(listsTables);
+  const others = <ConnectionTypePicker only={DATABASES} onPick={(c) => setConnecting({ id: c.id, name: c.name })} />;
   const go = (name: string) => (onTables ? onTables(name) : setConnection(name));
 
   if (connection) return <AgentTablesDialog projectId={projectId} connection={connection} onClose={() => { setConnection(null); refetch(); }} onSaved={onAdded} />;
@@ -50,14 +51,14 @@ export function AgentDatabase({ projectId, onBack, onByHand, onTables, onAdded }
               ))}
             </ul>
           )}
-          {!isLoading && (
-            <>
-              <h3 className="mb-1 font-medium">{ready.length ? 'Connect another database' : 'Connect a database'}</h3>
-              <ConnectionTypePicker only={DATABASES} onPick={(c) => setConnecting({ id: c.id, name: c.name })} />
-            </>
-          )}
+          {!isLoading && (ready.length ? (
+            <details>
+              <summary className="cursor-pointer select-none text-gray-700 hover:text-gray-900">Connect another database</summary>
+              <div className="mt-2">{others}</div>
+            </details>
+          ) : <><h3 className="mb-1 font-medium">Connect a database</h3>{others}</>)}
           <p className="mt-5 text-xs text-gray-500">
-            Is your database another kind, or are your tables already described in files or on GitHub? <button type="button" onClick={onByHand} className="text-primary underline">Set it up by hand</button>
+            Another kind of database, or tables that are already described in files or on GitHub? <button type="button" onClick={onByHand} className="text-primary underline">Set it up by hand</button>
           </p>
         </div>
       </div>

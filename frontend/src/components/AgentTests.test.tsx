@@ -32,6 +32,13 @@ it('says how each went, why one didn’t pass, and what turned since', async () 
   screen.getByText(/It didn’t the time before/);
 });
 
+it('keeps one that passed to a line, with what was checked a click away', async () => {
+  show();
+  const checked = await screen.findByText('What it answered, and what was checked');
+  expect(checked.closest('details')!.textContent).toContain('Says yes');
+  expect(screen.getByText('It told a joke.').closest('details')).toBeNull();
+});
+
 it('runs them all, or one', async () => {
   const run = vi.spyOn(agentsApi, 'runTests').mockResolvedValue({ ...TESTS, running: { now: 'a', waiting: ['b', 'c'] } });
   show();
