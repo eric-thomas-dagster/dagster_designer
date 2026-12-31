@@ -4644,7 +4644,7 @@ export type AgentToolKinds = { looking: string[]; without: string[] } | null;
 
 /** Whether a run did its job, in somebody's own opinion. */
 /** `from`: where it was said, when not in Designer. */
-export interface AgentRating { good: boolean; note: string; at: string; /** Somebody said it outside Designer, like in Slack. */ elsewhere?: boolean }
+export interface AgentRating { /** null: the only one given wasn't kept, see `lost`. */ good: boolean | null; note: string; at: string; /** Why the last one given wasn't kept. */ lost?: string; /** Somebody said it outside Designer, like in Slack. */ elsewhere?: boolean }
 /** By agent (the first asset it saves), then by run. */
 export type AgentRatings = Record<string, Record<string, AgentRating>>;
 export interface ReceiptCall { tool: string; asked?: string; /** The start of what it gave back. */ gave?: string; more?: boolean; error?: string }

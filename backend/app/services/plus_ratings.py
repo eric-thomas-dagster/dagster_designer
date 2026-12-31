@@ -35,6 +35,8 @@ query RunsOfReceipts($keys: [AssetKeyInput!], $limit: Int) {
   assetNodes(assetKeys: $keys) { assetMaterializations(limit: $limit) { runId metadataEntries { label ... on TextMetadataEntry { text } } } }
 }
 """
+_KEPT = """query RatingRun($id: ID!, $run: ID!) { runOrError(runId: $id) { ... on Run { status } }
+  logsForRun(runId: $run) { ... on EventConnection { events { ... on ExecutionStepFailureEvent { error { message } } } } } }"""
 _RUN = re.compile(r"[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}$")
 # Given here and still on the way: the run that keeps it takes a while, and the sensor looks once a minute. {project: {run: rating}}
 _going: dict[str, dict[str, dict[str, Any]]] = {}
@@ -92,7 +94,7 @@ async def rate(project: Any, run: dict[str, Any] | None, run_id: str, asset: str
     job = {"selector": {**where, "pipelineName": "__ASSET_JOB", "assetSelection": [{"path": to["asset"]}]}, "mode": "default"}
     if "op" in to:
         config = {"receipt_ids": receipts, "rating": RATINGS[good], "rated_by": WHO}
-        await plus_live._launch(project, project.dagster_plus_deployment, {**job, "runConfigData": {"ops": {to["op"]: {"config": config}}}, "executionMetadata": {"tags": []}})
+        by = await plus_live._launch(project, project.dagster_plus_deployment, {**job, "runConfigData": {"ops": {to["op"]: {"config": config}}}, "executionMetadata": {"tags": []}})
     elif good is None:
         raise NotSetUp("What keeps the ratings in this deployment can change one to the other, but not take it back.")
     for receipt in receipts if "op" not in to else ():
@@ -102,8 +104,18 @@ async def rate(project: Any, run: dict[str, Any] | None, run_id: str, asset: str
         axes = {to["receipt"]: receipt, to["signal"]: SIGNALS[good]}
         # Dagster names the partition by its parts, in the order of their names.
         tags = {"dagster/partition": "|".join(axes[a] for a in sorted(axes)), **{f"dagster/partition/{a}": v for a, v in axes.items()}}
-        await plus_live._launch(project, project.dagster_plus_deployment, {**job, "executionMetadata": {"tags": [{"key": k, "value": v} for k, v in tags.items()]}})
-    _going.setdefault(str(project.id), {})[run_id] = {"asset": asset, "good": good, "note": "", "at": datetime.now(timezone.utc).isoformat()}
+        by = await plus_live._launch(project, project.dagster_plus_deployment, {**job, "executionMetadata": {"tags": [{"key": k, "value": v} for k, v in tags.items()]}})
+    _going.setdefault(str(project.id), {})[run_id] = {"asset": asset, "good": good, "note": "", "at": datetime.now(timezone.utc).isoformat(), "by": by}
+
+
+async def _lost(project: Any, by: str) -> str | None:
+    """Why the run that keeps a rating failed, or None as long as it didn't."""
+    d = await plus_change._ask(project, _KEPT, None, {"id": by, "run": by})
+    if (d.get("runOrError") or {}).get("status") not in ("FAILURE", "CANCELED"):
+        return None
+    said = next((e["error"]["message"] for e in (d.get("logsForRun") or {}).get("events") or [] if e.get("error")), "")
+    # Dagster puts the kind of error before what it says.
+    return re.sub(r"^[\w.]+: ", "", said.strip().splitlines()[0])[:400] if said.strip() else "Its run on Dagster+ failed."
 
 
 def read(node: dict[str, Any]) -> dict[str, dict[str, Any]]:
@@ -127,7 +139,7 @@ def read(node: dict[str, Any]) -> dict[str, dict[str, Any]]:
 
 
 async def ratings(project: Any, agents: list[list[str]]) -> dict[str, dict[str, dict[str, Any]]]:
-    """{agent: {run: {good, note, at, elsewhere?}}}, an agent by the first asset it saves. `agents`: what each saves."""
+    """{agent: {run: {good, note, at, elsewhere?, lost?}}}, `lost` being why the last one wasn't kept, an agent by the first asset it saves. `agents`: what each saves."""
     assets = [a for saves in agents for a in saves]
     parts = await asyncio.gather(*(plus_change._ask(project, _SAID, None, {"keys": _keys(assets[i:i + 20]), "limit": 50}) for i in range(0, len(assets), 20)))
     said = {"/".join(n["assetKey"]["path"]): read(n) for p in parts for n in p.get("assetNodes") or []}
@@ -145,15 +157,21 @@ async def ratings(project: Any, agents: list[list[str]]) -> dict[str, dict[str, 
             out[saves[0]] = rated
     # What was given here a moment ago, until the deployment says it itself.
     mine = _going.get(str(project.id), {})
+    waiting = [r for r in mine.values() if r.get("by") and "lost" not in r and any(saves[0] == r["asset"] for saves in agents)]
+    for r, why in zip(waiting, await asyncio.gather(*(_lost(project, r["by"]) for r in waiting))):
+        if why:
+            r["lost"] = why
     for run, r in list(mine.items()):
         there = out.get(r["asset"], {}).get(run)
         if time.time() - _when(r["at"]) > _LONGEST or (there and _when(there["at"]) >= _when(r["at"])):
             del mine[run]
+        elif r.get("lost"):  # what was said before still counts
+            out.setdefault(r["asset"], {})[run] = {**(there or {"good": None, "note": "", "at": r["at"]}), "lost": r["lost"]}
         elif r["good"] is None:  # taken back: what is still said of it is from before
             if there and not there.get("elsewhere"):
                 del out[r["asset"]][run]
         elif any(saves[0] == r["asset"] for saves in agents):
-            out.setdefault(r["asset"], {})[run] = {k: v for k, v in r.items() if k != "asset"}
+            out.setdefault(r["asset"], {})[run] = {k: v for k, v in r.items() if k not in ("asset", "by")}
     return out
 
 

@@ -56,6 +56,12 @@ it('offers no thumbs where a rating would go nowhere, and leads to setting it up
   expect(screen.queryByRole('button')).toBeNull();
 });
 
+it('says when a rating was not kept, and why', () => {
+  show(<RateAnswer projectId="p" runId="r" asset="inbox_answer" rating={{ good: null, note: '', at: '', lost: 'The store is a file.' }} />);
+  expect(screen.getByRole('alert').textContent).toBe('Your rating wasn’t kept. The store is a file.');
+  expect(screen.getByRole('button', { name: 'Yes, good answer' }).getAttribute('aria-pressed')).toBe('false');
+});
+
 it('drafts what ratings need, turns the sensor on where it is off, and says when all is there', async () => {
   const state = vi.spyOn(agentsApi, 'deployedReceipts').mockResolvedValue({ sensor: null, receipts: false, rates: false });
   const draft = vi.spyOn(agentsApi, 'setUpReceipts').mockResolvedValue({} as any);

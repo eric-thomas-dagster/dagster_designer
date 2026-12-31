@@ -90,6 +90,25 @@ def test_the_part_for_any_agent_takes_the_rating_as_config(monkeypatch):
     assert asyncio.run(plus_ratings.ratings(PROJECT, [["inbox"]])) == {"inbox": {}}
 
 
+def test_a_rating_whose_run_failed_says_why(monkeypatch):
+    status, said = ["STARTED"], []
+
+    async def ask(project, gql, deployment=None, variables=None, timeout=30):
+        if "runOrError" in gql:
+            assert variables == {"id": "rating-run", "run": "rating-run"}
+            return {"runOrError": {"status": status[0]}, "logsForRun": {"events": [{}, {"error": {"message": "dagster._core.definitions.events.Failure: The store: a file.\n"}}]}}
+        return {"assetNodes": [{"assetKey": {"path": ["inbox"]}, "assetObservations": said}]}
+    monkeypatch.setattr(plus_change, "_ask", ask)
+    plus_ratings._going["p"] = {RUN: {"asset": "inbox", "good": True, "note": "", "at": "2998-01-01T00:00:00+00:00", "by": "rating-run"}}
+    now = lambda: asyncio.run(plus_ratings.ratings(PROJECT, [["inbox"]]))["inbox"][RUN]  # noqa: E731
+    assert now() == {"good": True, "note": "", "at": "2998-01-01T00:00:00+00:00"}
+    status[0] = "FAILURE"
+    assert now()["good"] is None and now()["lost"] == "The store: a file."
+    said.append(_seen(_r("01R", 3, -1, "slack:1")))
+    said[0]["metadataEntries"][1]["jsonString"] = said[0]["metadataEntries"][1]["jsonString"].replace("2999", "2001")
+    assert (now()["good"], now()["elsewhere"], now()["lost"]) == (False, True, "The store: a file.")
+
+
 def test_the_last_word_of_people_counts_wherever_it_was_said(monkeypatch):
     said = [_seen(_r("01A", 3, 1, "dagster"), _r("01A", 1, -1, "dagster")), _seen(_r("01A", 1, -1, "dagster"), _r("01B", 2, -1, "slack:1", "2026-12-30"), _r("01C", 2, 1, "auto:judge", "other"))]
 

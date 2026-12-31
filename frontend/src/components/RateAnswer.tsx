@@ -47,7 +47,7 @@ export function RateAnswer({ projectId, runId, asset, version, rating, small }: 
   const typed = note ?? rating?.note ?? '';
   if (setUp === 'checking' && !small) return <p className="text-sm text-gray-500">Checking whether its answers can be rated…</p>;
   if (setUp) {
-    const was = rating && <span className="text-gray-700">{rating.good ? 'Rated good.' : 'Rated not good.'}</span>;
+    const was = rating && rating.good !== null && <span className="text-gray-700">{rating.good ? 'Rated good.' : 'Rated not good.'}</span>;
     return small ? <span className="text-xs">{was || <span className="text-gray-500">—</span>}</span>
       : <p className="text-sm text-gray-600">{was} Its answers can’t be rated from here yet. <button type="button" onClick={setUp === 'checking' ? undefined : setUp} className="text-primary hover:underline">Set up ratings</button></p>;
   }
@@ -60,6 +60,7 @@ export function RateAnswer({ projectId, runId, asset, version, rating, small }: 
         <button type="button" disabled={save.isPending} aria-pressed={rating?.good === false} aria-label="No, not good" title={rating?.good === false ? (mine === false ? `You said no${rating.note ? `: ${rating.note}` : ''}. Click to take it back` : 'Somebody rated it not good') : 'No, not good'} onClick={() => give(false)}
           className={`${BUTTON} ${rating?.good === false ? 'border-red-600 bg-red-50 text-red-800' : 'border-gray-300 text-gray-600 hover:bg-gray-50'}`}><ThumbsDown className="h-3.5 w-3.5" />{!small && ' No'}</button>
       </div>
+      {rating?.lost && !save.isPending && (small ? <span title={rating.lost} className="text-xs text-red-700">Not kept</span> : <p role="alert" className="mt-1 text-xs text-red-700">Your rating wasn’t kept. {rating.lost}</p>)}
       {!small && rating?.elsewhere && <p className="mt-1 text-xs text-gray-500">Somebody said this outside Designer, like in Slack. Your answer counts next to it.</p>}
       {!small && !live && rating?.good === false && (
         <form className="mt-2 flex flex-wrap gap-2" onSubmit={(e) => { e.preventDefault(); save.mutate({ good: false, note: typed.trim() }); }}>
