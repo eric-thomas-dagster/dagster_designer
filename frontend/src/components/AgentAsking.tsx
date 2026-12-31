@@ -32,7 +32,6 @@ export function AgentAsking({ projectId, agents, agent, nameOf, onSteps, onPictu
   const ask = useMutation({ mutationFn: async (on: boolean) => {
     const step = able.find((s) => s.id === picked) ?? able[able.length - 1];
     await onSteps((on ? giveTool(attributes, step.id, TOOL) : using.reduce((a, s) => takeTool(a, s.id, TOOL), attributes)).steps);
-    await again();
   } });
   if (!data?.can) return null;
   const called = (id: string) => { const a = agents.find((x) => x.id === id); return a ? nameOf(a) : readable(id); };

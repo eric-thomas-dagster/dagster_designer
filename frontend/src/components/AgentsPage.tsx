@@ -1,3 +1,4 @@
+import { changeStep } from '@/lib/changeStep';
 import { useEffect, useMemo, useState, type ComponentProps } from 'react';
 import { useQueryClient } from '@tanstack/react-query';
 import { BarChart3, BookOpenCheck, Bot, CalendarClock, ListOrdered, Loader2, Pencil, Play, Sparkles, Workflow } from 'lucide-react';
@@ -9,7 +10,7 @@ import { fromSlack, openSlack } from '@/lib/agentSlack';
 import { fromTeams } from '@/lib/agentTriggers';
 import { friendlyError } from '@/lib/friendlyError';
 import { extractMaterializeErrorMessage } from '@/lib/materializeError';
-import api, { agentsApi, partitionsApi, projectsApi } from '@/services/api';
+import { agentsApi, partitionsApi, projectsApi } from '@/services/api';
 import type { ComponentInstance } from '@/types';
 import { BRING_EVENT, takeWantedAgent, takeWantedTask } from '@/lib/agentLink';
 import type { From } from '@/lib/claudeTask';
@@ -105,8 +106,7 @@ export function AgentsPage({ onEdit, onShowOnMap, onOpenAsset, onAddKnowledge }:
   );
   const one = agents.find((a) => a.id === open);
   const keepSteps = async (steps: unknown[]) => {
-    await api.patch(`/templates/component-instance/${one!.id}/attributes`, { project_id: currentProject.id, attributes: { steps }, remove: [] });
-    await loadProject(currentProject.id, { silent: true });
+    void changeStep(currentProject.id, one!.id, { steps }).saved.then(() => refresh.invalidateQueries({ queryKey: ['agent-asking', currentProject.id] }));
   };
   if (one) return (
     <AgentDetailPage name={nameOf(one)} about={`Agent with ${stepsOf(one.attributes ?? {}).length} step${stepsOf(one.attributes ?? {}).length === 1 ? '' : 's'}`} steps={stepsOf(one.attributes ?? {})} history={history?.[`${one.id}::${nameOf(one)}`]} reading={reading}
@@ -117,8 +117,7 @@ export function AgentsPage({ onEdit, onShowOnMap, onOpenAsset, onAddKnowledge }:
       onSpendLess={{ label: 'Open it with this change', run: ({ change }) => onEdit({ ...one, attributes: withChange(one.attributes ?? {}, change!) }) }}
       rules={<AgentRules key={`rules ${one.id}`} projectId={currentProject.id} components={currentProject.components} agent={one} onPicture={() => onEdit(one, true)} onSave={async (policy, retries) => {
         const none = !Object.keys(policy).length;
-        await api.patch(`/templates/component-instance/${one.id}/attributes`, { project_id: currentProject.id, attributes: { ...(!none && { policy }), ...retries }, remove: none ? ['policy'] : [] });
-        await loadProject(currentProject.id, { silent: true });
+        changeStep(currentProject.id, one.id, { ...(!none && { policy }), ...retries }, none ? ['policy'] : []);
       }} />}
       asking={<AgentAsking key={`asking ${one.id}`} projectId={currentProject.id} agents={agents} agent={one} nameOf={nameOf} onPicture={() => onEdit(one, true)} onChanged={() => loadProject(currentProject.id, { silent: true })} onSteps={keepSteps} />}
       memory={<AgentMemory key={`memory ${one.id}`} projectId={currentProject.id} agent={one} onSteps={keepSteps} onChanged={() => loadProject(currentProject.id, { silent: true })} />}
