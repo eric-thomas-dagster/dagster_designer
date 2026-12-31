@@ -16,7 +16,7 @@ import { AgentChangeDialog } from './AgentChangeDialog';
 import { AgentAdviceCard } from './AgentAdviceCard';
 import { AgentDetailPage } from './AgentDetailPage';
 import { AgentLine, AgentsSummary, PeriodPicker, useAgentHistory } from './AgentStats';
-import { DeployedRules, ReceiptsLink, RunDeployed } from './DeployedParts';
+import { ChatDeployed, DeployedRules, ReceiptsLink, RunDeployed } from './DeployedParts';
 import { DeployedKnowledge } from './DeployedKnowledge';
 import { PageHeader } from './PageHeader';
 import { ShareAgent } from './ShareAgent';
@@ -78,7 +78,7 @@ export function DeployedAgents({ projectId, onShowOnMap }: { projectId: string; 
     <AgentDetailPage name={readable(one.name)} about={`Agent with ${one.steps.length} step${one.steps.length === 1 ? '' : 's'}, in ${one.code_location}`} steps={one.steps as Step[]} history={history?.[idOf(one)]} reading={reading}
       problem={noHistory ? friendlyError((noHistory as Error).message).summary : undefined} days={days} onDays={setDays} onBack={() => setOpen(null)} inOrder={one.complete}
       rules={<><DeployedRules projectId={projectId} agent={one} /><ReceiptsLink projectId={projectId} agent={one} /></>}
-      actions={<><RunDeployed key={idOf(one)} projectId={projectId} agent={one} /><ShareAgent projectId={projectId} name={readable(one.name)} attributes={{ asset_name_prefix: one.name, source: one.source ?? {}, steps: one.steps }} assets={one.assets} history={history?.[idOf(one)]} days={days} readLast={() => agentsApi.deployedLastRun(projectId, one.assets)} />{onMap(one)}</>}
+      actions={<><ChatDeployed key={`chat ${idOf(one)}`} projectId={projectId} agent={one} /><RunDeployed key={idOf(one)} projectId={projectId} agent={one} /><ShareAgent projectId={projectId} name={readable(one.name)} attributes={{ asset_name_prefix: one.name, source: one.source ?? {}, steps: one.steps }} assets={one.assets} history={history?.[idOf(one)]} days={days} readLast={() => agentsApi.deployedLastRun(projectId, one.assets)} />{onMap(one)}</>}
       receipts={{ projectId, assets: one.assets, given: givenTo({ source: one.source ?? { kind: 'unknown' } }),
         more: (r, close) => <button type="button" onClick={() => { setMaking(testFrom(r)); close(); }} className="rounded-md border border-gray-300 px-3 py-1.5 text-sm text-gray-700 hover:bg-gray-50">Make a test of it</button> }}
       tests={<DeployedTests key={`tests ${idOf(one)}`} projectId={projectId} location={one.code_location} agent={one.name} making={making} onMade={() => setMaking(null)} />}

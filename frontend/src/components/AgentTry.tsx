@@ -6,6 +6,8 @@ import { flowProblem, readable, stepsOf } from '@/lib/agentFlow';
 import { isKept, keepTold, outcomeOf, tryNeeds, type Told, type Trying } from '@/lib/agentTry';
 import { changesFrom, changingTools, costOf } from '@/lib/agentTries';
 import { ago } from '@/lib/catalog';
+import { cantChat, tried } from '@/lib/agentChat';
+import { AgentChat } from './AgentChat';
 import { AgentCompare } from './AgentCompare';
 import { SimpleMarkdown } from './SimpleMarkdown';
 import type { AgentTry } from '@/services/api';
@@ -46,6 +48,7 @@ export function AgentTryPanel({ attributes, trying, onPick, brief, onUse }: { /*
   const starts = steps.some((s) => s.op === 'claude_cloud_task');
   const [sure, setSure] = useState(false);
   const [comparing, setComparing] = useState(false);
+  const [chatting, setChatting] = useState(false);
   const why = missing ?? (wants && !text.trim() ? `Type ${wants.replace(/^An? /, (m) => m.toLowerCase()).replace(/^S/, 's')} first.` : starts && !sure ? 'Tick the box below first.' : null);
   return (
     <section aria-label="Try it" data-not-kept className="space-y-2">
@@ -63,8 +66,13 @@ export function AgentTryPanel({ attributes, trying, onPick, brief, onUse }: { /*
             : result?.state === 'stopped' ? 'Stopped.' : starts ? 'This starts the real task. Nothing is saved in the project.' : changing.length && trying.look ? 'It really asks the AI, but only looks: nothing is changed or saved.' : 'It really asks the AI and uses its tools, but saves nothing in the project and posts no answer.'}
       </p>
       {!busy && !starts && !missing && steps.length > 0 && trying.projectId && (
-        <button type="button" onClick={() => setComparing(true)} className="text-xs text-primary hover:underline">Compare with another AI or an earlier version, on several examples</button>
+        <p className="flex flex-wrap gap-x-4 gap-y-1 text-xs text-primary">
+          {!cantChat(attributes) && <button type="button" onClick={() => setChatting(true)} className="hover:underline">Chat with it</button>}
+          <button type="button" onClick={() => setComparing(true)} className="hover:underline">Compare with another AI or an earlier version, on several examples</button>
+        </p>
       )}
+      {chatting && trying.projectId && <AgentChat projectId={trying.projectId} agent={String(agent ?? '')} name={agent ? readable(String(agent)) : 'Your agent'} talk={tried(trying.projectId, attributes)}
+        about="This is the agent as it is on screen now. It remembers this conversation. Nothing is saved or sent." onClose={() => setChatting(false)} />}
       {comparing && trying.projectId && <AgentCompare projectId={trying.projectId} attributes={attributes} earlier={trying.earlier} look={trying.look} needs={wants} typed={text} onUse={onUse} onClose={() => setComparing(false)} />}
       {problem && !busy && <p role="alert" className="break-words rounded-md border border-red-200 bg-red-50 px-2.5 py-1.5 text-xs text-red-800">{problem}</p>}
       {starts && (
