@@ -200,6 +200,13 @@ async def _keep_an_environment_ready():
 
 
 @app.on_event("startup")
+async def _stop_dagsters_nobody_needs():
+    import asyncio
+    from .services import dagster_idle
+    app.state.dagster_idle = asyncio.create_task(dagster_idle.keep_looking())
+
+
+@app.on_event("startup")
 async def _startup_telemetry():
     # Starts the same upload thread dagster-daemon uses, so queued
     # telemetry (ours + any dg dev subprocess's, sharing ~/.dagster/logs/)
