@@ -1,5 +1,6 @@
 import { useMemo, useState } from 'react';
 import { useProjectStore } from '@/hooks/useProject';
+import { useClaudeHere } from '@/hooks/useClaudeHere';
 import { toId } from '@/lib/agentFlow';
 import { isOlder } from '@/lib/agentLookups';
 import { useLibraryVersion } from '@/lib/libraryVersion';
@@ -8,7 +9,7 @@ import {
   accountOf, buildNarrated, buildShorts, LENGTHS, listenerFor, LISTENERS, MISTRAL_SINCE, narratedProblem, openAiKeyOf, SCENE_SECONDS, SHAPES, shortsProblem, VIDEO_TYPES, VOICES,
   type Listener, type NarratedForm, type ShortsForm, type Template,
 } from '@/lib/templates';
-import { firstModel, ModelFields } from './KnowledgeFields';
+import { firstModel, ModelFields, type ModelChoice } from './KnowledgeFields';
 import { LocalFileNotice, PathBrowseButton } from './PathField';
 import { SavedKeyField } from './SavedKeyField';
 import { Choice, Field, FolderField, INPUT, Part, TemplateFrame, Tick } from './TemplateForm';
@@ -23,20 +24,24 @@ export function TemplateSetup({ template, onBack, onShowOnMap }: { template: Tem
   const free = (wanted: string) => freeName(wanted, new Set([...taken].flatMap((t) => [t, t.replace(/_[^_]+$/, '')])));
   const isShorts = template.id === 'shorts';
   const [name, setName] = useState(() => free(isShorts ? 'shorts' : 'story'));
-  const [shorts, setShorts] = useState<ShortsForm>(() => ({
+  const claude = useClaudeHere();
+  const [ownModel, setModel] = useState<ModelChoice | null>(null);
+  const model = useMemo(() => ownModel ?? firstModel(components, claude.ready), [ownModel, components, claude.ready]);
+  const [shortsForm, setShorts] = useState<ShortsForm>(() => ({
     from: 'file', path: '', type: 'mp4', lookingFor: '', count: 3, length: 1, shape: '9:16', fit: 'fill', captions: true, title: false, outputDir: 'shorts',
     model: firstModel(components), listener: 'local', speechKey: '',
   }));
+  const shorts = { ...shortsForm, model };
   /** Who listens, once picked by hand. Until then it follows the AI that picks the moments. */
   const [listener, setListener] = useState<Listener | null>(null);
   const { data: library } = useLibraryVersion(project.id);
   const mistralReady = !!library?.installed && !isOlder(library.installed, MISTRAL_SINCE);
-  const [story, setStory] = useState<NarratedForm>(() => ({
+  const [storyForm, setStory] = useState<NarratedForm>(() => ({
     from: 'text', text: '', step: '', style: '', scenes: 4, shape: '9:16', voice: 'nova', outputDir: 'story',
     model: firstModel(components), footageKey: 'GEMINI_API_KEY', speechKey: 'OPENAI_API_KEY',
   }));
 
-  const model = isShorts ? shorts.model : story.model;
+  const story = { ...storyForm, model };
   const sameKey = openAiKeyOf(components, model);
   const speechKey = sameKey ?? story.speechKey;
   const listens = listener ?? listenerFor(shorts.model);
@@ -61,7 +66,7 @@ export function TemplateSetup({ template, onBack, onShowOnMap }: { template: Tem
         ? <ShortsFields form={shorts} set={(c) => setShorts((f) => ({ ...f, ...c }))} />
         : <NarratedFields form={story} set={(c) => setStory((f) => ({ ...f, ...c }))} assets={project.graph.nodes.filter((n: any) => n.node_kind === 'asset' || n.type === 'asset').map((n: any) => String(n.data?.asset_key || n.id))} projectId={project.id} />}
       <Part title={isShorts ? 'AI that picks the moments' : 'AI that writes the script'}>
-        <ModelFields value={model} onChange={(m) => (isShorts ? setShorts((f) => ({ ...f, model: m })) : setStory((f) => ({ ...f, model: m })))} />
+        <ModelFields value={model} onChange={setModel} claude />
         {!isShorts && !sameKey && keyField('OpenAI key, for the voice', 'openai', speechKey, (k) => setStory((f) => ({ ...f, speechKey: k })))}
       </Part>
       {isShorts && (

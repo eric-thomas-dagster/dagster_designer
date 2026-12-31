@@ -28,7 +28,10 @@ import { ClaudeStepFields } from './ClaudeStepFields';
 import { FlowPicture } from './FlowPicture';
 import { AgentTryPanel } from './AgentTry';
 import { useAgentTry } from '@/lib/agentTry';
-import { firstModel, ModelFields } from './KnowledgeFields';
+import { firstModel, ModelFields, modelIsReady } from './KnowledgeFields';
+import { useClaudeModel } from '@/hooks/useClaudeHere';
+import { CLAUDE_CODE, needsTools } from '@/lib/claudeCodeModel';
+import { claudeName } from '@/lib/claudeModels';
 import { RetiredModelHint } from './RetiredModelHint';
 import { LocalFileNotice, PathBrowseButton } from './PathField';
 
@@ -312,7 +315,8 @@ function useModelKey(attributes: Settings): boolean | undefined {
 export function FlowModel({ attributes, onChange }: { attributes: Settings; onChange: (next: Settings) => void }) {
   const models = modelsIn(attributes);
   const now = modelOf(attributes);
-  const missing = useModelKey(attributes) === false || !now.model || !(now.connection || now.apiKeyEnvVar);
+  const claude = useClaudeModel(useProjectStore((s) => s.currentProject?.id));
+  const missing = useModelKey(attributes) === false || !modelIsReady(now);
   // One line while nothing needs doing. Once open it stays, also when the key that was missing is filled in.
   const [change, setChange] = useState(false);
   useEffect(() => { if (missing) setChange(true); }, [missing]);
@@ -327,10 +331,10 @@ export function FlowModel({ attributes, onChange }: { attributes: Settings; onCh
         </p>
         {models.map((m) => <RetiredModelHint key={m} model={m} />)}
       </>) : !change ? (<>
-        <p className="text-sm text-gray-800">{ANSWER_PROVIDERS[now.provider]?.label ?? now.provider}, {now.model.split('/').pop()}{' '}
+        <p className="text-sm text-gray-800">{now.provider === CLAUDE_CODE ? `Claude Code on this computer, ${claudeName(now.model.split('/').pop()!)}` : `${ANSWER_PROVIDERS[now.provider]?.label ?? now.provider}, ${now.model.split('/').pop()}`}{' '}
           <button type="button" onClick={() => setChange(true)} className="ml-1 text-xs text-primary hover:underline">Change</button></p>
         <RetiredModelHint model={now.model} />
-      </>) : <ModelFields value={modelOf(attributes)} onChange={(m) => onChange(withModel(attributes, m))} />}
+      </>) : <ModelFields value={modelOf(attributes)} onChange={(m) => onChange(withModel(attributes, m))} claude={claude.found && !needsTools(attributes)} />}
     </section>
   );
 }

@@ -1,8 +1,9 @@
 import { useEffect, useMemo, useState } from 'react';
 import { ArrowRight, Clapperboard, Contact, Database, FileText, HeartPulse, Image, Megaphone, MessageSquare, Newspaper, Search, Sparkles, Table2, TrendingUp, Users } from 'lucide-react';
 import { useProjectStore } from '@/hooks/useProject';
+import { useClaudeHere } from '@/hooks/useClaudeHere';
 import { useAgentTemplates, usePipelineTemplates } from '@/hooks/useAgentTemplates';
-import { categoriesOf, findTemplates, takeRequestedTemplate, TEMPLATE_EVENT, TEMPLATES, templatesWith, type Template } from '@/lib/templates';
+import { categoriesOf, findTemplates, needsOf, takeRequestedTemplate, TEMPLATE_EVENT, TEMPLATES, templatesWith, type Template } from '@/lib/templates';
 import { AiStepCards } from './AiStepCards';
 import { AgentPipelineBuilder } from './AgentPipelineBuilder';
 import { CleanUpData } from './CleanUpData';
@@ -14,6 +15,7 @@ const ICONS: Record<string, typeof Table2> = { 'News and research': Newspaper, '
 /** Whole pipelines to start from: search or pick a kind, fill in a few things, and the steps are in the project. */
 export function TemplatesPage({ onShowOnMap, onOpenAgents }: { onShowOnMap: () => void; onOpenAgents: () => void }) {
   const project = useProjectStore((s) => s.currentProject);
+  const claude = useClaudeHere();
   const [query, setQuery] = useState('');
   const [category, setCategory] = useState<string | null>(null);
   const [open, setOpen] = useState<Template | null>(null);
@@ -62,7 +64,7 @@ export function TemplatesPage({ onShowOnMap, onOpenAgents }: { onShowOnMap: () =
                     <span className="text-sm font-medium text-gray-900">{t.title}</span>
                     <span className="mt-0.5 text-xs text-gray-500">{t.description}</span>
                     {t.steps && <Steps steps={t.steps} />}
-                    <span className="mt-auto pt-3 text-xs text-gray-500">Needs: {t.needs}</span>
+                    <span className="mt-auto pt-3 text-xs text-gray-500">Needs: {needsOf(t, claude.ready)}</span>
                   </button>
                 ))}
               </div>

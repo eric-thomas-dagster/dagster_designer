@@ -2,10 +2,11 @@
 import type { ModelChoice } from '@/components/KnowledgeFields';
 import { withModel } from './agentFlow';
 import { accountOf, type Components } from './aiAccount';
+import { asksClaudeCode, CLAUDE_MODEL_SINCE } from './claudeCodeModel';
 import type { BatchInstallItem } from './installViaCli';
 import { modelName } from './knowledgeStores';
 import { AGENT_TEMPLATES, type AgentStarter } from './agentStarters';
-import { PIPELINE_TEMPLATES, type PipelineTemplate } from './pipelineTemplates';
+import { claudeCan, PIPELINE_TEMPLATES, type PipelineTemplate } from './pipelineTemplates';
 
 export { accountOf, openAiKeyOf } from './aiAccount';
 
@@ -57,6 +58,13 @@ export const CLEAN_UP: Template = {
   steps: ['A table', 'Your changes', 'A clean table'], needs: 'A table in this project or in a database',
   words: 'transform sql join merge dedupe filter group sum trim',
 };
+
+/** What it needs. On a computer where Claude Code is signed in, that does the AI steps of nearly all of them, so no AI key. */
+export function needsOf(t: Template, claude: boolean): string {
+  const rest = /^An AI key(?:, from any provider)?(?: and (.+))?$/.exec(t.needs);
+  if (!claude || !rest || (t.pipeline && !claudeCan(t.pipeline))) return t.needs;
+  return rest[1] ? rest[1][0].toUpperCase() + rest[1].slice(1) : 'Nothing else: Claude Code does it';
+}
 
 const OTHER = 'More';
 
@@ -136,11 +144,14 @@ export function shortsProblem(f: ShortsForm): string | null {
   return f.listener === 'local' || f.speechKey ? null : `Add a key for ${LISTENERS[f.listener].label}, to write down what is said.`;
 }
 
+/** A step that asks Claude Code needs the library that can. */
+const sinceClaude = (items: BatchInstallItem[]) => items.map((i) => (asksClaudeCode(i.attributes) ? { ...i, needs_version: CLAUDE_MODEL_SINCE } : i));
+
 export function buildShorts(f: ShortsForm, name: string, components: Components): BatchInstallItem[] {
   const [shortest, longest] = LENGTHS[f.length];
   const step = (component_id: string, end: string, attributes: Record<string, any>): BatchInstallItem => ({ component_id, instance_name: `${name}_${end}`, attributes: { asset_name: `${name}_${end}`, group_name: name, ...attributes } });
   const heard = { upstream_asset_key: `${name}_videos`, audio_path_column: 'local_path', segments_column: 'segments', description: 'What is said in each video, and when.' };
-  return [
+  return sinceClaude([
     step('file_lister', 'videos', { path: f.from === 'file' ? f.path.trim() : videosIn(f.path, f.type), description: 'The videos to make shorts from.' }),
     f.listener === 'local'
       ? step('audio_transcriber', 'transcript', heard)
@@ -154,7 +165,7 @@ export function buildShorts(f: ShortsForm, name: string, components: Components)
       upstream_asset_key: `${name}_moments`, video_column: 'local_path', shape: f.shape, fit: f.fit, captions: f.captions, title_seconds: f.title ? 3 : 0, output_dir: f.outputDir.trim(),
       description: 'The finished shorts.',
     }),
-  ];
+  ]);
 }
 
 export interface NarratedForm {
@@ -199,7 +210,7 @@ export function buildNarrated(f: NarratedForm, name: string): BatchInstallItem[]
   const step = (component_id: string, end: string, attributes: Record<string, any>): BatchInstallItem => ({ component_id, instance_name: `${name}_${end}`, attributes: { asset_name: `${name}_${end}`, group_name: name, ...attributes } });
   const { llm_resource_key, ...script } = withModel({ steps: [{ id: 'script', op: 'llm_call', model: '', source: 'source', max_tokens: 4000, prompt_template: scriptPrompt(f) }] }, f.model);
   const folder = f.outputDir.trim().replace(/[\\/]+$/, '');
-  return [
+  return sinceClaude([
     { component_id: 'agentic_pipeline', instance_name: `${name}_script`, attributes: {
       asset_name_prefix: name, group_name: name, ...script, ...(llm_resource_key ? { llm_resource_key } : {}),
       source: f.from === 'text' ? { kind: 'literal', text: f.text.trim() } : { kind: 'upstream_asset', upstream_asset_key: f.step }, outputs: { assets: ['script'] },
@@ -218,7 +229,7 @@ export function buildNarrated(f: NarratedForm, name: string): BatchInstallItem[]
     step('video_compose', 'video', {
       upstream_asset_key: `${name}_footage`, audio_asset_key: `${name}_voice`, caption_column: 'caption', order_column: 'scene', aspect_ratio: f.shape, output_dir: folder, description: 'The finished video.',
     }),
-  ];
+  ]);
 }
 
 // A template chosen before there is a project: the project is made first, and the Templates page takes it from here.

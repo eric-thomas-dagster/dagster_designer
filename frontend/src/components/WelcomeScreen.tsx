@@ -2,8 +2,9 @@ import { useEffect, useState } from 'react';
 import { aiApi, type AiProvidersStatus } from '@/services/api';
 import { FilePlus, Wand2, Loader2, FileSpreadsheet, Plug, ShoppingBag, ArrowRightLeft, FolderOpen, Network, TrendingUp, Sparkles, CalendarClock, Combine, Cloud, History, Clapperboard } from 'lucide-react';
 import { useProjectStore } from '@/hooks/useProject';
+import { useClaudeHere } from '@/hooks/useClaudeHere';
 import { lastProject } from '@/lib/lastProject';
-import { PROJECT_STARTERS, VIDEO_TEMPLATES } from '@/lib/templates';
+import { needsOf, PROJECT_STARTERS, VIDEO_TEMPLATES } from '@/lib/templates';
 import { onAiProvidersChanged } from './SettingsDialog';
 import { AiProgramButtons, WhichAi, turnOnProgram } from './AiProgramButtons';
 import { bestProgram, setupText, signedOutProgram } from '@/lib/aiPrograms';
@@ -51,6 +52,7 @@ const CARDS: { title: string; body: string; icon: typeof Network; detail: Welcom
 const STARTER_ICONS: Record<string, typeof Network> = { daily_sales_summary: TrendingUp, clean_spreadsheet: Sparkles, weekly_report: CalendarClock, combine_files: Combine };
 
 export function WelcomeScreen() {
+  const claude = useClaudeHere();
   // Offer the last project only if it still exists (it may have been deleted since).
   const projects = useProjectStore((s) => s.projects);
   const last = lastProject();
@@ -125,7 +127,7 @@ export function WelcomeScreen() {
                 <Clapperboard className="h-4 w-4 flex-shrink-0 text-indigo-500" /> {t.title}
               </span>
               <span className="text-xs leading-relaxed text-gray-500">{t.description}</span>
-              <span className="text-xs text-gray-500">Needs: {t.needs}</span>
+              <span className="text-xs text-gray-500">Needs: {needsOf(t, claude.ready)}</span>
             </button>
           ))}
         </div>

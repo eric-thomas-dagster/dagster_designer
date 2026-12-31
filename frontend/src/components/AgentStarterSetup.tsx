@@ -1,9 +1,9 @@
-import { useMemo, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import { Check, Loader2 } from 'lucide-react';
 import { useProjectStore } from '@/hooks/useProject';
 import { startsItself } from '@/lib/agentTriggers';
 import { ADDING_HINT, addStep } from '@/lib/addStep';
-import { canChangeDoer } from '@/lib/doneBy';
+import { canChangeDoer, withLooker } from '@/lib/doneBy';
 import { changeFlowStep, flowProblem, readable, stepsOf, toId } from '@/lib/agentFlow';
 import { installBatch } from '@/lib/installViaCli';
 import { libraryProblem, RUNS, runsOf, saveTool, toolFor, toolSettings, usesTool } from '@/lib/agentLookups';
@@ -23,6 +23,8 @@ import { AgentFlowEditor } from './AgentFlowEditor';
 import { ChatBotSetup } from './ChatBotSetup';
 import { FlowOutput, useSaveSlackAgent, useSlackConnection } from './AgentSlack';
 import { firstModel } from './KnowledgeFields';
+import { useClaudeModel } from '@/hooks/useClaudeHere';
+import { asksClaudeCode, CLAUDE_MODEL_SINCE } from '@/lib/claudeCodeModel';
 import { TaskSetup } from './TaskSetup';
 import { projectsApi } from '@/services/api';
 import { notify } from './Notifications';
@@ -39,13 +41,18 @@ export function AgentStarterSetup({ starter, onBack, onDone, onCanvas = false }:
   const slack = useSlackConnection();
   const saveSlackAgent = useSaveSlackAgent();
   const [name, setName] = useState(() => readable(freeName(starter.name, taken)));
-  const [settings, setSettings] = useState<Record<string, any>>(() => {
-    const start = startFrom(starter, firstModel(components));
+  const claude = useClaudeModel(currentProject?.id);
+  const begin = (): Record<string, any> => {
+    const start = startFrom(starter, firstModel(components, claude.ready));
     if (start.source?.kind === 'slack') start.source = { ...start.source, connection: slack };
     const uses = [...(starter.runs ? [toolSettings(components, RUNS).mcp_server_resource_key] : []), ...(starter.pulls ? [pullsTool(components).name] : [])];
     if (!uses.length) return start;
-    return { ...start, steps: stepsOf(start).map((s) => (s.op === 'tool_use_loop' ? { ...s, mcp_servers: uses.map((server_resource_key) => ({ server_resource_key })) } : s)) };
-  });
+    return { ...start, steps: stepsOf(start).map((s) => (['tool_use_loop', 'claude_code'].includes(s.op) ? { ...s, ...withLooker(s, { mcp_servers: uses.map((server_resource_key) => ({ server_resource_key })) }) } : s)) };
+  };
+  const [settings, setSettings] = useState(begin);
+  // Whether Claude Code is here can be known a moment later. What was changed by then stays.
+  const untouched = useRef(settings);
+  useEffect(() => { if (claude.ready) setSettings((now) => (now === untouched.current ? (untouched.current = begin()) : now)); }, [claude.ready]); // eslint-disable-line react-hooks/exhaustive-deps
   /** One that looks after the project tells people about it, and somebody may ask more. */
   const watches = !!(starter.runs || starter.pulls) && !starter.chat && starter.settings.source?.kind !== 'slack';
   const [saving, setSaving] = useState(false);
@@ -89,6 +96,10 @@ export function AgentStarterSetup({ starter, onBack, onDone, onCanvas = false }:
       }
       if (stepsOf(settings).some((s) => s.op === 'claude_cloud_task')) {
         const old = await libraryProblem(currentProject.id, CLOUD_SINCE);
+        if (old) throw new Error(old.message);
+      }
+      if (asksClaudeCode(settings)) {
+        const old = await libraryProblem(currentProject.id, CLAUDE_MODEL_SINCE);
         if (old) throw new Error(old.message);
       }
       if (needsNewSteps(stepsOf(settings))) {
