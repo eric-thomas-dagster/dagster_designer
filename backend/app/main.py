@@ -65,7 +65,7 @@ from fastapi.middleware.cors import CORSMiddleware
 
 from .core.config import settings
 from .services.telemetry_service import log_designer_action, telemetry_uploader
-from .api import components, projects, git, codegen, dagster, files, templates, primitives, dagster_webserver, dbt_adapters, integrations, env_vars, pipelines, templates_registry, dbt_cloud, assets, dependencies, pipeline_templates, genie, alerts, runs, designer_loc, drafts, authored, promotion, preview, app_settings, about, ai_fix, knowledge_base, extraction, migration_import, monitor_site, dagster_plus_auth, live, results, mcp_server, connections, agents, automations, watch, local_files, claude_tasks
+from .api import components, projects, git, codegen, dagster, files, templates, primitives, dagster_webserver, dbt_adapters, integrations, env_vars, pipelines, templates_registry, dbt_cloud, assets, dependencies, pipeline_templates, genie, alerts, runs, designer_loc, drafts, authored, promotion, preview, app_settings, about, ai_fix, knowledge_base, extraction, migration_import, monitor_site, dagster_plus_auth, live, emails, results, mcp_server, connections, agents, automations, watch, local_files, claude_tasks
 from .services import agent_keeping, project_watcher
 
 # Create FastAPI app
@@ -167,6 +167,7 @@ app.include_router(automations.router, prefix=settings.api_prefix)  # Schedules 
 app.include_router(agents.router, prefix=settings.api_prefix)  # Agents: component settings inside one, approvals
 app.include_router(monitor_site.router, prefix=settings.api_prefix)  # Publish monitor site dialog
 app.include_router(results.router, prefix=settings.api_prefix)  # "See the result": output files + rows after a run
+app.include_router(emails.router, prefix=settings.api_prefix)  # Emails: how one looks, and a test
 
 
 @app.on_event("startup")

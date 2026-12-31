@@ -17,7 +17,9 @@ import { saveGuided } from '@/lib/addStep';
 import { optionLabel } from '@/lib/fieldHelp';
 import { neededFor } from '@/lib/approvalStep';
 import { AccountsField } from './AccountsField';
+import { ColorField } from './ColorField';
 import { ConnectionField, useConnectionCatalog } from './ConnectionField';
+import { StepEmail } from './StepEmail';
 import { LookupPicker } from './LookupPicker';
 import { lookupFor } from '@/lib/serviceLookups';
 import { channelsFrom } from '@/lib/agentSlack';
@@ -30,6 +32,7 @@ import { downstreamAssetLabels, summarizeNames } from '@/lib/dependents';
 import type { ComponentInstance } from '@/types';
 import type { ComponentSchema } from '@/services/api';
 import { readsFrom } from '@/lib/mapEdits';
+import { isColor } from '@/lib/emailPreview';
 import { parseUpstreamAssetKeys } from '@/lib/upstreamAssetKeys';
 import { AGENTIC_PIPELINE_FAMILY } from '@/lib/agenticPipelineFamily';
 import { DOCUMENT_EXTRACTOR_FAMILY } from '@/lib/documentExtractorFamily';
@@ -2059,6 +2062,10 @@ export function ComponentConfigModal({
         );
       }
 
+      if (isColor(fieldName)) {
+        return <ColorField label={fieldSchema.label ?? fieldName} value={displayValue} onChange={(v) => handleFieldChange(fieldName, v)} placeholder={fieldSchema.default || undefined} className="w-full px-3 py-2 text-sm border border-gray-300 rounded-md focus:outline-none focus:ring-2 focus:ring-blue-500" />;
+      }
+
       // For column-picker fields where we haven't cached a schema yet,
       // hint the user in the placeholder so they know they can preview
       // the upstream to unlock a proper dropdown.
@@ -3069,6 +3076,7 @@ export function ComponentConfigModal({
               return (
                 <>
                   {entries(parts.main)}
+                  {mode === 'local' && type.endsWith('SmtpSendAssetComponent') && currentProject && <StepEmail projectId={currentProject.id} settings={formData} />}
                   {signIn.length > 0 && (
                     <details open={parts.signIn.some((n) => !!savedAttributes[n])} className="rounded-md border border-gray-200">
                       <summary className="cursor-pointer select-none px-3 py-2 text-sm text-gray-700 hover:text-gray-900">Or sign in here, without a saved connection</summary>

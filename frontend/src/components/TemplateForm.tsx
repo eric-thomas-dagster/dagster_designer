@@ -48,7 +48,7 @@ export function FolderField({ label, value, onChange }: { label: string; value: 
 }
 
 /** A template opened to be filled in: what it is, its questions, and the button that adds all its steps in one go. */
-export function TemplateFrame({ title, description, steps, items, show, runLabel, doneTitle, missing, startsItself, next, runFirst = [], onBack, onShowOnMap, children }: {
+export function TemplateFrame({ title, description, steps, items, show, runLabel, doneTitle, missing, startsItself, next, runFirst = [], aside, onBack, onShowOnMap, children }: {
   title: string; description: string; steps: string[];
   items: BatchInstallItem[];
   /** What to open when it has run. */
@@ -61,6 +61,8 @@ export function TemplateFrame({ title, description, steps, items, show, runLabel
   startsItself?: boolean;
   /** Assets of the project it reads that were never made. */
   runFirst?: string[];
+  /** Beside the questions, such as what will be sent. Under them where there is no room. */
+  aside?: React.ReactNode;
   onBack: () => void; onShowOnMap: () => void;
   children: React.ReactNode;
 }) {
@@ -105,7 +107,8 @@ export function TemplateFrame({ title, description, steps, items, show, runLabel
   return (
     <div className="flex h-full flex-col bg-gray-50">
       <fieldset disabled={!!saving} className="min-h-0 min-w-0 flex-1 overflow-y-auto">
-        <div className="max-w-3xl space-y-4 px-8 py-6">
+        <div className={aside ? 'px-8 py-6 xl:flex xl:items-start xl:gap-6' : ''}>
+        <div className={`max-w-3xl space-y-4 ${aside ? 'min-w-0 flex-1' : 'px-8 py-6'}`}>
           <BackButton to="All templates" onClick={onBack} />
           <div>
             <h2 className="text-lg font-semibold text-gray-900">{title}</h2>
@@ -113,6 +116,8 @@ export function TemplateFrame({ title, description, steps, items, show, runLabel
             <Steps steps={steps} />
           </div>
           {children}
+        </div>
+        {aside && <div className="mt-4 max-w-3xl xl:sticky xl:top-6 xl:mt-0 xl:w-[26rem] xl:flex-shrink-0">{aside}</div>}
         </div>
       </fieldset>
       <div className="flex items-center justify-end gap-3 border-t border-gray-200 bg-white px-8 py-4">
