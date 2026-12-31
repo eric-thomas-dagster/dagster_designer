@@ -3,6 +3,7 @@ import type { BatchInstallItem } from './installViaCli';
 import { toId } from './agentFlow';
 import { stringOpExpr } from './recipeOps';
 import { buildPipeline, isShown, type PipelineTemplate } from './pipelineTemplates';
+import { readFromProject } from './templateFiles';
 
 type Answers = Record<string, any>;
 export interface FileTab { name: string; columns: string[]; /** The ones with text in them. */ text?: string[] }
@@ -27,7 +28,8 @@ function fromTab(items: BatchInstallItem[], step: string, tab: string): BatchIns
 const withTab = (file: unknown, tab: string) => String(file ?? '').replace(/(\.\w+)?$/, (end) => `_${tab}${end}`);
 
 /** The steps for the picked tabs. More than one: each gets steps and a file of its own, and only the columns it has. */
-export function buildForTabs(t: PipelineTemplate, answers: Answers, name: string, picked: FileTab[], tabs: FileTab[], ...rest: [Parameters<typeof buildPipeline>[3], Parameters<typeof buildPipeline>[4]]): BatchInstallItem[] {
+export const buildForTabs = (...given: Parameters<typeof stepsForTabs>): BatchInstallItem[] => readFromProject(stepsForTabs(...given));
+function stepsForTabs(t: PipelineTemplate, answers: Answers, name: string, picked: FileTab[], tabs: FileTab[], ...rest: [Parameters<typeof buildPipeline>[3], Parameters<typeof buildPipeline>[4]]): BatchInstallItem[] {
   const field = tableField(t, answers);
   const step = field?.setting?.split('.')[0];
   if (!field || !isWorkbook(answers[field.id]) || !picked.length || (picked.length === 1 && picked[0].name === tabs[0]?.name)) return asRecipe(t, answers, buildPipeline(t, answers, name, ...rest), name, picked[0]);

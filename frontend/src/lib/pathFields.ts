@@ -15,7 +15,7 @@ export type FileFilter = { name: string; extensions: string[] };
 
 /** The note shown under a path field whose value is on this computer. */
 export const LOCAL_FILE_NOTICE =
-  'This file is on this computer, so this pipeline can only run here. To run it in Dagster+, put the file in cloud storage (S3, Google Cloud Storage, Azure) or Google Drive.';
+  'This file is on this computer, so this pipeline can only run here. To run it in Dagster+, put the file in cloud storage (S3, Google Cloud Storage, Azure) and give its address, such as s3://my-bucket/file.csv.';
 
 type Schema = Record<string, any> | null | undefined;
 

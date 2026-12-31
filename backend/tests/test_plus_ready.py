@@ -16,10 +16,10 @@ def root(tmp_path):
     return tmp_path / "p"
 
 
-def step(root, name, **attributes):
+def step(root, name, _type="x.Y", **attributes):
     folder = root / "src" / "demo" / "defs" / name
     folder.mkdir(parents=True, exist_ok=True)
-    (folder / "defs.yaml").write_text(yaml.safe_dump({"type": "x.Y", "attributes": attributes}), encoding="utf-8")
+    (folder / "defs.yaml").write_text(yaml.safe_dump({"type": _type, "attributes": attributes}), encoding="utf-8")
 
 
 def kinds(root):
@@ -140,3 +140,15 @@ def test_claude_code_as_the_model_of_a_step(root):
     step(root, "note", steps=[{"id": "a", "op": "extract", "model": "claude-code/claude-opus-5-6"}, {"id": "b", "op": "llm_call", "model": "claude-code/claude-opus-5-6"}])
     step(root, "other", model="gpt-5.4-mini", description="claude-code/ is only talked about here")
     assert sorted(kinds(root)) == [("program", "felt", True), ("program", "note", True)]
+
+
+@pytest.mark.parametrize("kind", ["DataframeToExcelComponent", "DataframeToCsvComponent"])
+def test_a_result_file_and_remembered_answers_would_be_gone(root, kind):
+    step(root, "excel", _type=f"dagster_community_components.{kind}", file_path="replies.xlsx")
+    step(root, "ask", remember_answers_in=".answers/a.json")
+    step(root, "read", file_path="data/in.csv")
+    assert sorted(kinds(root)) == [("forgotten", "ask", False), ("written", "excel", False)]
+    assert "pay" in next(f for f in plus_ready.check(root) if f["kind"] == "forgotten")["text"]
+    step(root, "excel", _type=f"dagster_community_components.{kind}", file_path="s3://shop/replies.xlsx")
+    step(root, "ask", remember_answers_in="s3://shop/.answers/a.json")
+    assert kinds(root) == []

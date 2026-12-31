@@ -23,6 +23,7 @@ _SERVER = re.compile(r"(?:^|[/@=\s])(localhost|127\.0\.0\.1|0\.0\.0\.0|\[::1\]|h
 _ENV = re.compile(r"\{\{\s*env(?:\.([A-Za-z_]\w*)|\(\s*['\"]([A-Za-z_]\w*)['\"])")
 _DATABASE = re.compile(r"\.(duckdb|ddb|sqlite3?|db)$", re.I)
 _WRITES = {"output_path", "output_file", "output_dir", "output_directory", "destination_path", "destination_file", "export_path"}
+_SAVES_FILES = {"DataframeToExcelComponent", "DataframeToCsvComponent"}  # what they write is their file_path
 _PROGRAMS = {"claude_code": "Claude Code", "codex": "Codex", "vibe": "Mistral Vibe", "opencode": "OpenCode"}
 # Words for people and models, not places. A path in them is only talk.
 _PROSE = {"description", "system_prompt", "prompt", "prompt_template", "text", "instructions", "sql", "query", "summary"}
@@ -72,13 +73,17 @@ def _files(root: Path, pattern: str) -> list[Path]:
 
 
 def _steps(root: Path) -> list[tuple[str, dict[str, Any]]]:
+    return [(name, attributes) for name, _, attributes in _typed_steps(root)]
+
+
+def _typed_steps(root: Path) -> list[tuple[str, str, dict[str, Any]]]:
     out = []
     for f in _files(root, "defs.yaml"):
         try:
             docs = [d for d in yaml.safe_load_all(f.read_text(encoding="utf-8")) if isinstance(d, dict)]
         except (OSError, yaml.YAMLError):
             continue  # a project that can't load says so by itself
-        out += [(f.parent.name, d["attributes"]) for d in docs if isinstance(d.get("attributes"), dict)]
+        out += [(f.parent.name, str(d.get("type") or "").rsplit(".", 1)[-1], d["attributes"]) for d in docs if isinstance(d.get("attributes"), dict)]
     return out
 
 
@@ -149,7 +154,8 @@ def _approval(step: str, at: tuple, own: bool = False) -> dict[str, Any]:
                     step, at)
 
 
-def _in_steps(steps: list[tuple[str, dict[str, Any]]], root: Path, saved: dict[str, str]) -> Iterator[dict[str, Any]]:
+def _in_steps(steps: list[tuple[str, dict[str, Any]]], root: Path, saved: dict[str, str], saving: set[str] = frozenset()) -> Iterator[dict[str, Any]]:
+    """`saving`: the steps whose file_path is what they write."""
     keys: dict[str, str] = {}
     for step, attributes in steps:
         for at, value in _values(attributes):
@@ -174,7 +180,10 @@ def _in_steps(steps: list[tuple[str, dict[str, Any]]], root: Path, saved: dict[s
             elif key == "storage_uri" and _on_disk(value):
                 yield _finding("database", "What it remembers is gone after the run", "It is kept in a folder, and on Dagster+ that is a new one every time. "
                                "Keep it in cloud storage: an address that starts with s3://, gs:// or az://.", step, at)
-            elif key in _WRITES and "://" not in value and "{{" not in value:
+            elif key == "remember_answers_in" and _on_disk(value):
+                yield _finding("forgotten", "AI answers aren’t remembered there", "They are kept in a file, and on Dagster+ that is gone after the run. So AI does every row again each time, and you pay for it again. "
+                               "Keep them in cloud storage: an address that starts with s3://, gs:// or az://.", step, at, sure=False)
+            elif (key in _WRITES or (at == ("file_path",) and step in saving)) and _on_disk(value):
                 yield _finding("written", f"{Path(value.strip()).name} is gone after the run", "It is saved on the computer that runs it, and on Dagster+ that is a new one every time. "
                                "Save it in cloud storage to keep it.", step, at, sure=False)
         if any(value.startswith("claude-code/") for at, value in _values(attributes) if at[-1] == "model"):
@@ -243,8 +252,10 @@ def check(root: Path) -> list[dict[str, Any]]:
     """What to know before publishing, what fails first."""
     from .warehouse_recipe_service import read_env_file
     root = root.resolve()
-    steps = _steps(root)
-    found = {f["id"]: f for f in [*_in_steps(steps, root, read_env_file(root)), *_in_code(root), *_left_out(steps, root)]}
+    typed = _typed_steps(root)
+    steps = [(name, attributes) for name, _, attributes in typed]
+    saving = {name for name, kind, _ in typed if kind in _SAVES_FILES}
+    found = {f["id"]: f for f in [*_in_steps(steps, root, read_env_file(root), saving), *_in_code(root), *_left_out(steps, root)]}
     return sorted(found.values(), key=lambda f: not f["sure"])
 
 
