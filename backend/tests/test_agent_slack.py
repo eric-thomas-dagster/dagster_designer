@@ -44,3 +44,24 @@ def test_whatever_starts_it_goes_too():
     reply = C(id="helper_teams_reply", component_type=f"{P}TeamsReplyComponent", attributes={"asset_name": "helper_teams_reply", "upstream_asset_key": "helper_answer"})
     teams = C(id="helper_teams", component_type=f"{P}TeamsAgentRequestSensorComponent", attributes={"asset_selection": ["helper_answer", "helper_teams_reply"]})
     assert sorted(pieces_of([one, sensor, queue, shared, reply, teams], one)) == ["helper_teams", "helper_teams_reply", "helper_zendesk"]
+
+
+def sends(name="helper"):
+    return [
+        C(id=f"{name}_message", component_type=f"{P}AgentResultToDataFrameComponent", attributes={"asset_name": f"{name}_message", "upstream_asset_key": f"{name}_answer"}),
+        C(id=f"{name}_teams", component_type=f"{P}MSTeamsMessageSendComponent", attributes={"asset_name": f"{name}_teams", "upstream_asset_key": f"{name}_message"}),
+        C(id=f"{name}_email", component_type=f"{P}SmtpSendAssetComponent", attributes={"asset_name": f"{name}_email", "upstream_asset_key": f"{name}_message"}),
+    ]
+
+
+def test_what_sends_its_answer_goes_too_and_what_starts_all_of_it():
+    one = agent()
+    starts = C(id="helper_failed_run", component_type=f"{P}FailedRunAgentSensorComponent", attributes={"asset_selection": ["helper_answer", "helper_message", "helper_email"]})
+    assert sorted(pieces_of([one, starts, *sends(), *sends("other")], one)) == ["helper_email", "helper_failed_run", "helper_message", "helper_teams"]
+
+
+def test_a_table_that_something_else_reads_stays():
+    one = agent()
+    report = C(id="report", component_type=f"{P}DataframeToCsvComponent", attributes={"asset_name": "report", "upstream_asset_key": "helper_message"})
+    assert pieces_of([one, *sends(), report], one) == []
+    assert pieces_of([one, sends()[0]], one) == []

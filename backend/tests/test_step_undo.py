@@ -1,4 +1,6 @@
 """Undo on the map: a step that was added goes again, its neighbours are joined up, and Redo brings back exactly what was there."""
+import copy
+
 import pytest
 
 from app.api import projects as api
@@ -128,3 +130,29 @@ async def test_a_schedule_stops_naming_a_deleted_step_in_the_record_too(make):
     assert saved()[0]["daily"] == {"asset_keys": ["orders"]}
     await api.put_back_steps("p1", api.PutBackRequest(token=out.token))
     assert saved()[0]["daily"] == {"asset_keys": ["orders", "report"]}
+
+
+@pytest.mark.asyncio
+async def test_an_agent_goes_with_what_sends_its_answer_and_its_schedule(make):
+    """Any of these left behind would stop the whole project loading."""
+    lib = "dagster_community_components."
+    kinds = {"helper": "AgenticPipelineComponent", "helper_message": "AgentResultToDataFrameComponent", "helper_email": "SmtpSendAssetComponent", "helper_schedule": "CronScheduleComponent", "nightly": "CronScheduleComponent"}
+    defs = make({
+        "helper": {"asset_name_prefix": "helper", "steps": [{"id": "report", "op": "llm_call"}]},
+        "helper_message": {"asset_name": "helper_message", "upstream_asset_key": "helper_report"},
+        "helper_email": {"asset_name": "helper_email", "upstream_asset_key": "helper_message"},
+        "helper_schedule": {"asset_keys": ["helper_report", "helper_message", "helper_email"]},
+        "nightly": {"asset_keys": ["orders", "helper_report", "helper_email"]}, "orders": {}})
+    project = service.get_project("p1")
+    for c in project.components:
+        if c.id in kinds:
+            c.component_type = lib + kinds[c.id]
+            f = defs / c.id / "defs.yaml"
+            f.write_text(f.read_text().replace("x.Thing", c.component_type))
+    service._save_project(project)
+    before, files = copy.deepcopy(saved()[0]), step_undo.files_of(defs.parent.parent.parent)
+    out = await api.take_out_steps("p1", api.TakeOutStepsRequest(components=["helper"]))
+    assert saved()[0] == {"orders": {}, "nightly": {"asset_keys": ["orders"]}}
+    assert sorted(d.name for d in defs.iterdir() if d.is_dir()) == ["nightly", "orders"] and "helper" not in (defs / "nightly" / "defs.yaml").read_text()
+    await api.put_back_steps("p1", api.PutBackRequest(token=out.token))
+    assert saved()[0] == before and step_undo.files_of(defs.parent.parent.parent) == files
