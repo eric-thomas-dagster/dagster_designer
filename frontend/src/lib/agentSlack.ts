@@ -183,9 +183,8 @@ export function planSlack(components: Component[], view: Settings, had: Pieces =
   };
 }
 
-/** Why it can't be connected to Slack yet; null when it can, or needn't be. */
-export function slackProblem(a: Settings): string | null {
-  const reply = (a.slack_reply || undefined) as SlackReply | undefined;
+/** What still has to be filled in about the message or event that starts it. */
+export function listenProblem(a: Settings): string | null {
   const event = eventProblem(a);
   if (event) return event;
   if (fromSlack(a)) {
@@ -194,7 +193,14 @@ export function slackProblem(a: Settings): string | null {
     if (!s.channels?.length) return 'Fill in the Slack channel it listens to.';
     const wrong = s.channels.find((c) => !isChannelId(c));
     if (wrong) return `"${wrong}" isn't a channel ID. They look like C0123ABCDEF.`;
-  } else if (reply) {
+  }
+  return null;
+}
+
+/** What still has to be filled in about where its answer goes. */
+export function sendProblem(a: Settings): string | null {
+  const reply = (a.slack_reply || undefined) as SlackReply | undefined;
+  if (reply && !fromSlack(a)) {
     if (!reply.connection) return 'Pick the Slack connection it posts with.';
     if (!reply.channel?.trim()) return 'Fill in the Slack channel it posts to.';
     // One by name can be posted in, but not listened to.
@@ -207,6 +213,9 @@ export function slackProblem(a: Settings): string | null {
   }
   return null;
 }
+
+/** Why it can't be connected to Slack yet; null when it can, or needn't be. */
+export const slackProblem = (a: Settings): string | null => listenProblem(a) ?? sendProblem(a);
 export const isChannelId = (text: string) => /^[CDG][A-Z0-9]{6,}$/.test(text);
 /** Channel IDs as they're typed or pasted, also as the link Slack copies for a channel. */
 export const channelsFrom = (text: string): string[] => [...new Set(text.split(/[\s,]+/).map((t) => t.match(/\/archives\/([A-Z0-9]+)/)?.[1] ?? t.trim()).filter(Boolean))];

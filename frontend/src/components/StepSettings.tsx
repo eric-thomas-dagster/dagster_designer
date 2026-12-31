@@ -3,6 +3,7 @@ import { Loader2, Settings } from 'lucide-react';
 import type { ComponentInstance } from '@/types';
 import { isAgentFlow } from '@/lib/agentFlow';
 import { openSlack, slackProblem, touchesSlack, ownSettings } from '@/lib/agentSlack';
+import { showAgentProblem } from '@/lib/agentProblems';
 import { friendlyError } from '@/lib/friendlyError';
 import { usePrepareCheck } from '@/hooks/usePrepareCheck';
 import { useProjectStore } from '@/hooks/useProject';
@@ -66,7 +67,7 @@ export function StepSettings({
       const view = isAgentFlow(component.component_type) && currentProject ? openSlack(currentProject.components, values) : null;
       if (!view || !currentProject || !touchesSlack(currentProject.components, view, saved)) return await onSave({ ...component, attributes: plain });
       const problem = slackProblem(view);
-      if (problem) return notify.error(problem);
+      if (problem) { showAgentProblem(problem); return notify.error(problem); }
       const done = await saveSlackAgent(component.id, view, saved);
       if (!done) return;
       await loadProject(currentProject.id);

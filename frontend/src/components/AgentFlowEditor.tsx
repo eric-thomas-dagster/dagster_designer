@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState, type PointerEvent, type ReactNode } from 'react';
+import { useEffect, useId, useMemo, useRef, useState, type PointerEvent, type ReactNode } from 'react';
 import { ArrowDown, ArrowUp, ChevronDown, ChevronRight, Plus, Trash2, Workflow, X } from 'lucide-react';
 import { useQuery } from '@tanstack/react-query';
 import { connectionsApi } from '@/services/api';
@@ -9,12 +9,13 @@ import {
   addFlowStep, COMMON_STEPS, branchesOf, branchName, branchFor, changeFlowStep, DETAIL_TYPES, detailsOf, goalOf, INPUT, modelOf, modelsIn, moveFlowStep, readable, reading, readsFrom, removeFlowStep, renameFlowStep,
   settleBranches, stepAdvice, STEP_GROUPS, STEP_KINDS, stepLabel, stepsOf, withDetails, withDoer, withGoal, withModel, type Step,
 } from '@/lib/agentFlow';
+import { agentProblems, onShowAgentProblem, type AgentPart, type AgentProblem } from '@/lib/agentProblems';
 import { useFolded } from './SidePanel';
 import { AgentCanvas } from './AgentCanvas';
 import { openSlack, settleReply } from '@/lib/agentSlack';
 import { AgentLookups } from './AgentLookups';
 import { DelegateFields } from './DelegateFields';
-import { EVENTS, eventOf, onlyConnection } from '@/lib/agentTriggers';
+import { EVENTS, eventOf, fromTeams, onlyConnection } from '@/lib/agentTriggers';
 import { EventFields, FlowOutput, SlackInFields, useSlackConnection, withSource } from './AgentSlack';
 import { Field, HEADING, INPUT_CLASS, Instructions, LINK, NameInput, Raw } from './AgentFields';
 import { ApprovalFields, ComponentFields, OutcomeFields, PythonFields, RuleFields, TimesField, ToolFields } from './AgentStepFields';
@@ -67,7 +68,28 @@ export function AgentFlowEditor({ attributes: given, onChange: changed, startOnC
   const justDragged = useRef(false);
   const steps = stepsOf(attributes);
   const simple = steps.length === 1 && canChangeDoer(steps[0], true);
-  const add = (op: string, at: number) => { onChange(addFlowStep(attributes, op, at)); setAdding(null); setOpen(at); };
+  const keyMissing = useModelKey(attributes) === false;
+  const problems: AgentProblem[] = [...agentProblems(attributes, output), ...(keyMissing ? [{ part: 'answer' as const, text: 'The key of its AI model is still empty.' }] : [])];
+  // With several steps the form is in parts. It opens at what is still to do.
+  const tabbed = steps.length > 1;
+  const last = [output && !fromTeams(attributes) && 'Answer', modelsIn(attributes).length > 0 && 'AI model'].filter(Boolean).join(' and ');
+  const parts: [AgentPart, string][] = [['start', 'Starts with'], ['steps', 'Steps'], ...(last ? [['answer', last] as [AgentPart, string]] : [])];
+  const [chosen, setPart] = useState<AgentPart>(() => (tabbed && problems[0]?.part) || 'steps');
+  const part = parts.some(([p]) => p === chosen) ? chosen : 'steps';
+  const elsewhere = tabbed ? problems.find((p) => p.part !== part || (p.step !== undefined && p.step !== open)) : undefined;
+  const panels = useRef<Partial<Record<AgentPart, HTMLElement | null>>>({});
+  const show = (p: AgentProblem) => {
+    setPart(p.part);
+    if (p.step !== undefined) { setAdding(null); setOpen(p.step); }
+    setTimeout(() => (p.step === undefined ? panels.current[p.part] : panels.current.steps?.querySelector(`[data-flow-step="${p.step}"]`) ?? panels.current.steps)?.scrollIntoView?.({ block: 'nearest', behavior: 'smooth' }));
+  };
+  const shower = useRef<(text: string) => void>(() => {});
+  shower.current = (text) => { const p = problems.find((x) => x.text === text); if (p) show(p); };
+  useEffect(() => onShowAgentProblem((text) => shower.current(text)), []);
+  const id = useId();
+  // All parts stay, so what was typed in one isn't lost by looking at another.
+  const panel = (p: AgentPart) => ({ ref: (el: HTMLElement | null) => { panels.current[p] = el; }, className: 'space-y-4', ...(tabbed ? { role: 'tabpanel', id: `${id}-${p}`, 'aria-labelledby': `${id}-tab-${p}`, hidden: part !== p } : {}) });
+  const add = (op: string, at: number) => { onChange(addFlowStep(attributes, op, at)); setAdding(null); setOpen(at); setPart('steps'); };
   const move = (from: number, to: number) => {
     if (from === to) return;
     onChange(moveFlowStep(attributes, from, to));
@@ -101,7 +123,21 @@ export function AgentFlowEditor({ attributes: given, onChange: changed, startOnC
   return (
     <div className={`space-y-4 ${dragged !== null ? 'cursor-grabbing select-none' : ''}`}>
       {canvas && <AgentCanvas attributes={attributes} onChange={onChange} trying={trying} unsaved={() => JSON.stringify(given) !== first} onClose={() => { setCanvas(false); setOpen(null); }} action={canvasAction} />}
-      <FlowInput attributes={attributes} onChange={onChange} />
+      {tabbed && (
+        <div>
+          <div role="tablist" aria-label="Parts of this agent" className="flex flex-wrap gap-x-5 border-b border-gray-200">
+            {parts.map(([p, label]) => (
+              <button key={p} type="button" role="tab" id={`${id}-tab-${p}`} aria-selected={part === p} aria-controls={`${id}-${p}`} onClick={() => setPart(p)}
+                className={`-mb-px inline-flex items-center gap-1.5 border-b-2 px-1 pb-2 text-sm ${part === p ? 'border-violet-600 font-medium text-gray-900' : 'border-transparent text-gray-600 hover:text-gray-900'}`}>
+                {label}{problems.some((x) => x.part === p) && <span className="h-1.5 w-1.5 rounded-full bg-amber-500"><span className="sr-only">, still to do</span></span>}
+              </button>
+            ))}
+          </div>
+          {elsewhere && <p className="mt-2 text-xs text-amber-800">Still to do: {elsewhere.text} <button type="button" onClick={() => show(elsewhere)} className="font-medium text-primary hover:underline">Show me</button></p>}
+        </div>
+      )}
+      <div {...panel('start')}><FlowInput attributes={attributes} onChange={onChange} /></div>
+      <div {...panel('steps')}>
       <section aria-label="Steps">
         <div className="mb-1.5 flex items-center justify-between">
           <h4 className={HEADING}>What it does</h4>
@@ -155,12 +191,15 @@ export function AgentFlowEditor({ attributes: given, onChange: changed, startOnC
           <button type="button" onClick={() => setAdding(steps.length)} className={`${LINK} mt-2`}><Plus className="h-3.5 w-3.5" /> Add a step</button>
         )}
       </section>
-      {output && <FlowOutput attributes={attributes} onChange={onChange} />}
-      <FlowModel attributes={attributes} onChange={onChange} />
+      </div>
+      <div {...panel('answer')}>
+        {output && <FlowOutput attributes={attributes} onChange={onChange} />}
+        <FlowModel attributes={attributes} onChange={onChange} />
+      </div>
       {steps.length > 0 && !canvas && (
         <section>
           <h4 className={`${HEADING} mb-1.5`}>See what it does</h4>
-          <AgentTryPanel attributes={attributes} trying={trying} onUse={(s, more) => onChange({ ...attributes, ...more, steps: s })} onPick={(id) => setOpen(steps.findIndex((s) => s.id === id))} />
+          <AgentTryPanel attributes={attributes} trying={trying} onUse={(s, more) => onChange({ ...attributes, ...more, steps: s })} onPick={(id) => { setPart('steps'); setOpen(steps.findIndex((s) => s.id === id)); }} />
         </section>
       )}
     </div>
@@ -260,15 +299,22 @@ export function FlowInput({ attributes, onChange }: { attributes: Settings; onCh
   );
 }
 
+/** Whether the key of its one AI model is filled in; undefined when that isn't known, or there is nothing to fill in. */
+function useModelKey(attributes: Settings): boolean | undefined {
+  const projectId = useProjectStore((s) => s.currentProject?.id) ?? '';
+  const { data } = useQuery({ queryKey: ['saved-keys', projectId], queryFn: () => connectionsApi.keys(projectId), enabled: !!projectId });
+  const now = modelOf(attributes);
+  if (modelsIn(attributes).length !== 1 || !now.model || now.connection || !now.apiKeyEnvVar) return undefined;
+  return data && !!data.keys.find((k) => k.name === now.apiKeyEnvVar)?.filled_in;
+}
+
 export function FlowModel({ attributes, onChange }: { attributes: Settings; onChange: (next: Settings) => void }) {
   const models = modelsIn(attributes);
-  const projectId = useProjectStore((s) => s.currentProject?.id) ?? '';
-  const { data: keys } = useQuery({ queryKey: ['saved-keys', projectId], queryFn: () => connectionsApi.keys(projectId), enabled: !!projectId });
   const now = modelOf(attributes);
-  const ready = !!now.model && (!!now.connection || !!keys?.keys.find((k) => k.name === now.apiKeyEnvVar)?.filled_in);
+  const missing = useModelKey(attributes) === false || !now.model || !(now.connection || now.apiKeyEnvVar);
   // One line while nothing needs doing. Once open it stays, also when the key that was missing is filled in.
   const [change, setChange] = useState(false);
-  useEffect(() => { if (keys && !ready) setChange(true); }, [keys, ready]);
+  useEffect(() => { if (missing) setChange(true); }, [missing]);
   if (!models.length) return null;
   return (
     <section aria-label="AI model">

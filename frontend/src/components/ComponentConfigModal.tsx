@@ -54,6 +54,7 @@ import { AgentFlowEditor } from './AgentFlowEditor';
 import { isAgentFlow } from '@/lib/agentFlow';
 import { withOwnKeys } from '@/lib/agentRules';
 import { openSlack, slackProblem, touchesSlack } from '@/lib/agentSlack';
+import { showAgentProblem } from '@/lib/agentProblems';
 import { useSaveSlackAgent } from './AgentSlack';
 import { CloseOnEsc } from './CloseOnEsc';
 
@@ -956,7 +957,7 @@ export function ComponentConfigModal({
       const before = isNew ? undefined : currentProject.components.find((c) => c.id === component?.id)?.attributes;
       if (touchesSlack(currentProject.components, view, before)) {
         const problem = slackProblem(view);
-        if (problem) return void notify.error(problem);
+        if (problem) { showAgentProblem(problem); return void notify.error(problem); }
         try {
           await applyLineageDepsChanges();
           await applyCommonFieldsChanges();

@@ -500,64 +500,74 @@ export function withDetails(schema: Settings | undefined, details: Detail[]): Se
 
 const looksThingsUp = (c: Settings) => (Array.isArray(c.mcp_servers) ? c.mcp_servers : []).length > 0;
 
-/** Why it can't run yet, in the order it's filled in; null when it can. */
-export function flowProblem(a: Settings): string | null {
+export function inputProblem(a: Settings): string | null {
   const s = a.source ?? {};
   const kind = s.kind ?? 'literal';
   if (kind === 'literal' && !String(s.text ?? '').trim()) return 'Say what goes in.';
   if (kind === 'upstream_asset' && !s.upstream_asset_key) return 'Pick the step it should read.';
   if (kind === 'file' && !s.path) return 'Pick the file it should read.';
   if (kind === 'url' && !s.url) return 'Fill in the web address it should read.';
-  const steps = stepsOf(a);
-  if (!steps.length) return 'Add a step.';
-  for (const step of steps) {
-    const name = readable(step.id);
-    if (step.op === 'tool_use_loop' && !looksThingsUp(step)) return `Tick at least one place where "${name}" can look things up.`;
-    const files = step.op === 'claude_code' ? inFolder(step) : isProgram(step.op) ? filesOf(step) : 'none';
-    const place = files === 'none' ? null : placeProblem(step, name);
-    if (place) return place;
-    const environment = environmentProblem(step, name);
-    if (environment) return environment;
-    if ((isProgram(step.op) || byTypeSafe(step)) && step.api_key_env_var === '') return `Save the API key for "${name}".`;
-    if (step.op === 'claude_cloud_task') {
-      if (!CLOUD_TASK.test(step.task_id ?? '')) return `Say which Claude task "${name}" starts: its id begins with trig_.`;
-      if (!step.token_env_var) return `Save the token that starts the Claude task of "${name}".`;
-      if (step.result_repo && !/^[\w.-]+\/[\w.-]+$/.test(step.result_repo)) return `Write the repository of "${name}" as owner/name.`;
-      if (!!step.result_repo !== !!step.result_path) return step.result_repo ? `Say which file "${name}" waits for.` : `Say in which GitHub repository "${name}" finds its file.`;
-    }
-    if (step.op === 'classify' && (step.labels ?? []).length < 2) return `List at least two categories for "${name}".`;
-    if (step.op === 'extract' && !Object.keys(step.output_schema?.properties ?? {}).length) return `Name at least one detail for "${name}" to find.`;
-    if (step.op === 'route') {
-      const names = (step.specialists ?? []).map((x: Settings) => x.name);
-      if (names.length < 2) return `Add at least two specialists to "${name}".`;
-      if (names.some((n: string) => !n) || new Set(names).size < names.length) return `Give each specialist in "${name}" its own name.`;
-      const idle = step.specialists.find((x: Settings) => !String(x.description ?? '').trim() && !String(x.system_prompt ?? '').trim());
-      if (idle) return `Say what "${readable(idle.name)}" handles.`;
-    }
-    if (step.op === 'decide') {
-      const outcomes = Object.entries(step.outcomes ?? {});
-      if (outcomes.length < 2) return `Name at least two outcomes for "${name}".`;
-      const vague = outcomes.find(([, when]) => !String(when ?? '').trim());
-      if (vague) return `Say when "${name}" should pick "${readable(vague[0])}".`;
-    }
-    if (step.op === 'delegate' && !String(step.task ?? '').trim()) return `Say what "${name}" should ask for.`;
-    if (step.op === 'plan' && !goalOf(step).trim()) return `Say what "${name}" should achieve.`;
-    if (step.op === 'verify' && ![step.evidence_source ?? []].flat().length && !step.inputs) return `Pick what "${name}" should check against.`;
-    if (step.op === 'filter' && !String(step.condition ?? '').trim()) return `Say which rows "${name}" keeps.`;
-    if (step.op === 'group' && !step.key) return `Say what "${name}" groups by.`;
-    if (step.op === 'handoff' && !step.entry_module) return `Write the code for "${name}".`;
-    if (step.op === 'invoke_component' && !step.component_type) return `Pick the component "${name}" should use.`;
-    if (step.op === 'mcp_call' && !(step.server?.server_resource_key || step.server?.url || step.server?.command)) return `Pick the service "${name}" should use.`;
-    if (step.op === 'mcp_call' && !step.mcp_tool_name) return `Pick the tool "${name}" should call.`;
-    const way = branchFor(step, steps);
-    const picker = way && steps.find((x) => x.id === way.from);
-    if (picker && PICKED[picker.op] && !branchesOf(picker).includes(way.branch)) return `"${name}" waits for "${readable(way.branch)}", which "${readable(picker.id)}" doesn't have. Join it to another output.`;
-    const told = step.op === 'critique_loop' ? step.drafter?.system_prompt : ['llm_call', 'synthesize', 'map', 'tool_use_loop', 'claude_code', 'codex', 'vibe', 'reduce', 'best_of_n'].includes(step.op) ? step.system_prompt || step.prompt_template : 'nothing to say';
-    if (!String(told ?? '').trim()) return `Say what "${name}" should do, in its instructions.`;
-    if (step.op === 'synthesize' && !step.inputs && !(step.sources ?? []).length) return `Tick what "${name}" should combine.`;
+  return null;
+}
+
+/** What one step still needs. */
+export function stepProblem(step: Step, steps: Step[]): string | null {
+  const name = readable(step.id);
+  if (step.op === 'tool_use_loop' && !looksThingsUp(step)) return `Tick at least one place where "${name}" can look things up.`;
+  const files = step.op === 'claude_code' ? inFolder(step) : isProgram(step.op) ? filesOf(step) : 'none';
+  const place = files === 'none' ? null : placeProblem(step, name);
+  if (place) return place;
+  const environment = environmentProblem(step, name);
+  if (environment) return environment;
+  if ((isProgram(step.op) || byTypeSafe(step)) && step.api_key_env_var === '') return `Save the API key for "${name}".`;
+  if (step.op === 'claude_cloud_task') {
+    if (!CLOUD_TASK.test(step.task_id ?? '')) return `Say which Claude task "${name}" starts: its id begins with trig_.`;
+    if (!step.token_env_var) return `Save the token that starts the Claude task of "${name}".`;
+    if (step.result_repo && !/^[\w.-]+\/[\w.-]+$/.test(step.result_repo)) return `Write the repository of "${name}" as owner/name.`;
+    if (!!step.result_repo !== !!step.result_path) return step.result_repo ? `Say which file "${name}" waits for.` : `Say in which GitHub repository "${name}" finds its file.`;
   }
+  if (step.op === 'classify' && (step.labels ?? []).length < 2) return `List at least two categories for "${name}".`;
+  if (step.op === 'extract' && !Object.keys(step.output_schema?.properties ?? {}).length) return `Name at least one detail for "${name}" to find.`;
+  if (step.op === 'route') {
+    const names = (step.specialists ?? []).map((x: Settings) => x.name);
+    if (names.length < 2) return `Add at least two specialists to "${name}".`;
+    if (names.some((n: string) => !n) || new Set(names).size < names.length) return `Give each specialist in "${name}" its own name.`;
+    const idle = step.specialists.find((x: Settings) => !String(x.description ?? '').trim() && !String(x.system_prompt ?? '').trim());
+    if (idle) return `Say what "${readable(idle.name)}" handles.`;
+  }
+  if (step.op === 'decide') {
+    const outcomes = Object.entries(step.outcomes ?? {});
+    if (outcomes.length < 2) return `Name at least two outcomes for "${name}".`;
+    const vague = outcomes.find(([, when]) => !String(when ?? '').trim());
+    if (vague) return `Say when "${name}" should pick "${readable(vague[0])}".`;
+  }
+  if (step.op === 'delegate' && !String(step.task ?? '').trim()) return `Say what "${name}" should ask for.`;
+  if (step.op === 'plan' && !goalOf(step).trim()) return `Say what "${name}" should achieve.`;
+  if (step.op === 'verify' && ![step.evidence_source ?? []].flat().length && !step.inputs) return `Pick what "${name}" should check against.`;
+  if (step.op === 'filter' && !String(step.condition ?? '').trim()) return `Say which rows "${name}" keeps.`;
+  if (step.op === 'group' && !step.key) return `Say what "${name}" groups by.`;
+  if (step.op === 'handoff' && !step.entry_module) return `Write the code for "${name}".`;
+  if (step.op === 'invoke_component' && !step.component_type) return `Pick the component "${name}" should use.`;
+  if (step.op === 'mcp_call' && !(step.server?.server_resource_key || step.server?.url || step.server?.command)) return `Pick the service "${name}" should use.`;
+  if (step.op === 'mcp_call' && !step.mcp_tool_name) return `Pick the tool "${name}" should call.`;
+  const way = branchFor(step, steps);
+  const picker = way && steps.find((x) => x.id === way.from);
+  if (picker && PICKED[picker.op] && !branchesOf(picker).includes(way.branch)) return `"${name}" waits for "${readable(way.branch)}", which "${readable(picker.id)}" doesn't have. Join it to another output.`;
+  const told = step.op === 'critique_loop' ? step.drafter?.system_prompt : ['llm_call', 'synthesize', 'map', 'tool_use_loop', 'claude_code', 'codex', 'vibe', 'reduce', 'best_of_n'].includes(step.op) ? step.system_prompt || step.prompt_template : 'nothing to say';
+  if (!String(told ?? '').trim()) return `Say what "${name}" should do, in its instructions.`;
+  if (step.op === 'synthesize' && !step.inputs && !(step.sources ?? []).length) return `Tick what "${name}" should combine.`;
+  return null;
+}
+
+export function modelProblem(a: Settings): string | null {
   const models = modelsIn(a);
   if (models.some((m) => !m)) return 'Pick an AI model.';
   if (models.length && !a.llm_resource_key && !modelOf(a).apiKeyEnvVar) return 'Pick an AI account.';
   return null;
+}
+
+/** Why it can't run yet, in the order it's filled in; null when it can. */
+export function flowProblem(a: Settings): string | null {
+  const steps = stepsOf(a);
+  return inputProblem(a) ?? (steps.length ? steps.map((s) => stepProblem(s, steps)).find(Boolean) ?? modelProblem(a) : 'Add a step.');
 }
