@@ -13,7 +13,7 @@ import { notify } from './Notifications';
 import { API_BASE, designerLocApi, authoredApi, projectsApi, ingestionAssistantApi, SANDBOX_LOCATION_NAME } from '@/services/api';
 import type { IngestionPrefill } from '../lib/ingestionWizardFlow';
 import type { ConfigureAuthoringPayload } from './AddComponentModal';
-import { installViaCli } from '../lib/installViaCli';
+import { installViaCli, packagesPending, packagesReady } from '../lib/installViaCli';
 import { dropSuperseded } from '../lib/ingestionCatalog';
 
 interface ManifestComponent {
@@ -260,6 +260,11 @@ export function AddDataDialog({ open, onOpenChange, onSourcePicked, onCloudSourc
       }
       if (currentProject) {
         void queryClient.invalidateQueries({ queryKey: ['installed-components', currentProject.id] });
+        // The form may have opened from what the library publishes. The next one asks what got installed.
+        if (packagesPending(currentProject.id)) {
+          const pid = currentProject.id;
+          void packagesReady(pid).then(() => queryClient.invalidateQueries({ queryKey: ['component', data.component_type, pid], refetchType: 'none' }));
+        }
       }
       const prefill = prefillRef.current;
       prefillRef.current = null;

@@ -2248,6 +2248,10 @@ class ProjectService:
             async with lock:
                 pass
 
+    def still_installing(self, project_id: str) -> bool:
+        lock = _dependency_locks.get(project_id)
+        return lock is not None and lock.locked()
+
     def get_dependency_status(self, project_id: str) -> Dict[str, str]:
         """Get the current dependency installation status for a project."""
         return _dependency_status.get(project_id, {'status': 'idle', 'error': None, 'output': ''})
