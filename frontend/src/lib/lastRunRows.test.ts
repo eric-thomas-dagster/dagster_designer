@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { orLastRun, recordedRows, tableOf } from './lastRunRows';
+import { NOT_ROWS, orLastRun, recordedRows, tableOf } from './lastRunRows';
 
 const failed: any = { success: false, error: 'needs shop_db' }, rows: any = { success: true, data: [{ a: 1 }] };
 const after = (last_run: any, live = failed, saved: any = async () => rows) => orLastRun(live, async () => ({ last_run }) as any, saved, async () => null);
@@ -25,7 +25,12 @@ describe('the sample a run records', () => {
       rows: [{ order_id: 1003, customer: 'Ana Petrov', amount: 72.5, code: '007' }, { order_id: 1004, customer: null, amount: null, code: '12' }] });
   });
   it('is left out when its cells can’t be told apart', () => {
-    for (const text of ['just words', '| a |\n|---|', '| a | b |\n|:--|:--|\n| x | y|z | w |', '| a |\n|:--|\n| one\ntwo |\n| b | c |']) expect(tableOf(text)).toBeNull();
+    for (const text of ['just words', '| a |\n|---|', '| a | b |\n|:--|:--|\n| x | y|z | w |', '| a   |\n|:----|\n| one |\n|     |']) expect(tableOf(text)).toBeNull();
+  });
+  it('keeps a bar and a line break inside the value they belong to', () => {
+    const t = '|    | title   | note   |\n|---:|:--------|:-------|\n|  0 | a | b   | one    |\n|    |         | two    |\n|  1 | plain   |        |';
+    expect(tableOf(t)?.rows).toEqual([{ title: 'a | b', note: 'one\ntwo' }, { title: 'plain', note: null }]);
+    expect(recordedRows([{ kind: 'materialization', metadata: [{ label: 'preview', type: 'MarkdownMetadataEntry', value: 'words' }] }])).toBe(NOT_ROWS);
   });
   it('says how many rows there are in all', () => {
     const rows = recordedRows([{ kind: 'materialization', metadata: [{ label: 'preview', type: 'MarkdownMetadataEntry', value: md }, { label: 'dagster/row_count', type: 'IntMetadataEntry', value: 812 }] }]);

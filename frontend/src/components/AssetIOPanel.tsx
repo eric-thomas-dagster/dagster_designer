@@ -1,4 +1,4 @@
-import { NOTHING_KEPT, orLastRun, recordedRows } from '@/lib/lastRunRows';
+import { NOT_ROWS, NOTHING_KEPT, orLastRun, recordedRows } from '@/lib/lastRunRows';
 import { CellValue } from './CellValue';
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { useQuery } from '@tanstack/react-query';
@@ -429,6 +429,7 @@ function PreviewTable({
     return <div className="py-8 text-center text-xs text-gray-600">The last run found nothing to draw. Try a stronger model, or leave “What to look for” empty.</div>;
   }
 
+  if (data === NOT_ROWS) return <div className="px-4 py-8 text-center text-xs text-gray-600">Its last run kept a sample, but it can’t be shown as rows here. You can see it in Dagster, with that run.</div>;
   if (data === NOTHING_KEPT) return <div className="px-4 py-8 text-center text-xs text-gray-600">No sample rows were kept with its last run. Turn on “Keep a preview of the result” in its settings, and they show here after the next run.</div>;
 
   if (view === 'picture' || isNotMaterialized || (data && !data.success && data.error)) {
