@@ -10,6 +10,7 @@ import { useFolded } from './SidePanel';
 import { AgentCanvas } from './AgentCanvas';
 import { openSlack, settleReply } from '@/lib/agentSlack';
 import { AgentLookups } from './AgentLookups';
+import { DelegateFields } from './DelegateFields';
 import { EVENTS, eventOf } from '@/lib/agentTriggers';
 import { connectionsIn, fits } from '@/lib/connectionChoices';
 import { EventFields, FlowOutput, SlackInFields, useSlackConnection, withSource } from './AgentSlack';
@@ -320,6 +321,7 @@ export function StepFields({ attributes, step, index, onChange, specialist }: { 
       {advice && <p className="text-xs text-amber-700">{advice}</p>}
       {step.op === 'classify' && <Labels value={step.labels ?? []} onChange={(labels) => set({ labels })} />}
       {step.op === 'extract' && <Details schema={step.output_schema} onChange={(output_schema) => set({ output_schema })} />}
+      {step.op === 'delegate' && <DelegateFields step={step} set={set} />}
       {step.op === 'route' && <Specialists step={step} set={set} model={modelOf(attributes)} shown={specialist} />}
       {step.op === 'critique_loop' && (
         <>

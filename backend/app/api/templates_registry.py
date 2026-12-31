@@ -700,7 +700,8 @@ async def configure_component(
             raise HTTPException(status_code=500, detail="Component type not found in manifest")
 
         # Create/update YAML config file
-        instance_name = request.config.get('name', component_id)
+        # A step with a setting that is called `name` itself, such as an agent's card, says what it is called apart from that.
+        instance_name = request.instance_name or request.config.get('name', component_id)
 
         # Renaming an existing instance: the frontend says what it used to be called (`_renamed_from`). The old
         # instance folder is moved to the new name and everything that referenced the old key is updated -- see below.
@@ -708,8 +709,9 @@ async def configure_component(
         if renamed_from == instance_name:
             renamed_from = None
 
-        # Extract attributes (excluding 'name')
-        raw_attributes = {k: v for k, v in request.config.items() if k not in ('name', '_renamed_from')}
+        # Extract attributes (excluding what the step is called)
+        not_settings = ('_renamed_from',) if request.instance_name else ('name', '_renamed_from')
+        raw_attributes = {k: v for k, v in request.config.items() if k not in not_settings}
 
         print(f"[Configure] Instance name: {instance_name}")
         print(f"[Configure] Raw attributes: {json.dumps(raw_attributes, indent=2)[:500]}")
@@ -919,6 +921,8 @@ async def configure_component(
             else:
                 project.components.append(new_instance)
 
+            from ..services import agent_asking
+            agent_asking.follow(project, project_dir)
             # Save the updated project (graph updates from above, if any,
             # persist here too).
             project_service._save_project(project)
@@ -2799,6 +2803,11 @@ async def update_component_instance_attributes(instance_id: str, request: Update
             status_code=400,
             detail=f"These changes broke the project's definitions (reverted automatically):\n\n{error}",
         )
+
+    from ..services import agent_asking
+    latest = project_service.get_project(request.project_id)
+    if latest and agent_asking.follow(latest, project_dir):
+        project_service.update_project(request.project_id, ProjectUpdate(components=latest.components))
 
     return {
         "success": True,
