@@ -1,4 +1,4 @@
-"""A ready-made project for first-time users: a small pipeline that runs offline with nothing installed or configured.
+"""A ready-made project for first-time users: a small pipeline that runs offline with nothing to set up.
 
 It is plain Dagster code (assets, an asset check, a schedule) so it shows what the graph, the asset pages, materializing and checks
 look like straight away -- and everything in it is safe to edit or delete.
@@ -14,51 +14,53 @@ SAMPLE_DESCRIPTION = "A tiny sample pipeline. Everything in it runs offline: ope
 SAMPLE_ASSETS_PY = '''"""Sample pipeline: a coffee shop's orders, cleaned up and summarised. Edit anything, or delete this folder."""
 
 import random
+from datetime import date, timedelta
 
 import dagster as dg
+import pandas as pd
 
 PRODUCTS = {"espresso": 3.0, "latte": 4.5, "cappuccino": 4.25, "cold brew": 5.0, "croissant": 3.5}
 
 
 @dg.asset(group_name="coffee_shop", kinds={"python"}, description="Orders as they arrive from the till (some rows are messy on purpose).")
-def raw_orders() -> dg.Output[list[dict]]:
+def raw_orders() -> dg.Output[pd.DataFrame]:
     rng = random.Random(42)
     rows = []
-    for i in range(1, 201):
-        product = rng.choice(list(PRODUCTS))
-        rows.append({
-            "order_id": i,
-            "product": product.upper() if i % 7 == 0 else product,  # inconsistent casing
-            "quantity": rng.randint(1, 4),
-            "unit_price": None if i % 29 == 0 else PRODUCTS[product],  # a few missing prices
-        })
-    return dg.Output(rows, metadata={"rows": len(rows)})
+    for days_ago in range(28, 0, -1):  # the last four weeks, up to yesterday
+        day = date.today() - timedelta(days=days_ago)
+        for _ in range(rng.randint(9, 13) if day.weekday() >= 5 else rng.randint(5, 8)):  # weekends are busier
+            product = rng.choice([p for p in PRODUCTS if p != "cold brew" or days_ago > 7 or rng.random() < 0.3])  # cold brew sells less this week
+            i = len(rows) + 1
+            rows.append({
+                "order_id": i,
+                "ordered_on": pd.Timestamp(day),
+                "product": product.upper() if i % 7 == 0 else product,  # inconsistent casing
+                "quantity": rng.randint(1, 4),
+                "unit_price": None if i % 29 == 0 else PRODUCTS[product],  # a few missing prices
+            })
+    return dg.Output(pd.DataFrame(rows), metadata={"rows": len(rows)})
 
 
 @dg.asset(group_name="coffee_shop", kinds={"python"}, description="Orders with consistent product names and missing prices filled in.")
-def cleaned_orders(raw_orders: list[dict]) -> dg.Output[list[dict]]:
-    cleaned = []
-    for row in raw_orders:
-        product = row["product"].lower()
-        cleaned.append({**row, "product": product, "unit_price": row["unit_price"] if row["unit_price"] is not None else PRODUCTS[product]})
-    return dg.Output(cleaned, metadata={"rows": len(cleaned), "fixed_prices": sum(r["unit_price"] is None for r in raw_orders)})
+def cleaned_orders(raw_orders: pd.DataFrame) -> dg.Output[pd.DataFrame]:
+    orders = raw_orders.assign(product=raw_orders["product"].str.lower())
+    missing = int(orders["unit_price"].isna().sum())
+    orders["unit_price"] = orders["unit_price"].fillna(orders["product"].map(PRODUCTS))
+    return dg.Output(orders, metadata={"rows": len(orders), "fixed_prices": missing})
 
 
 @dg.asset(group_name="coffee_shop", kinds={"python"}, description="Revenue and units sold for each product.")
-def revenue_by_product(cleaned_orders: list[dict]) -> dg.Output[dict]:
-    totals: dict = {}
-    for row in cleaned_orders:
-        entry = totals.setdefault(row["product"], {"units": 0, "revenue": 0.0})
-        entry["units"] += row["quantity"]
-        entry["revenue"] = round(entry["revenue"] + row["quantity"] * row["unit_price"], 2)
-    best = max(totals, key=lambda p: totals[p]["revenue"])
-    return dg.Output(totals, metadata={"best_seller": best, "total_revenue": round(sum(v["revenue"] for v in totals.values()), 2)})
+def revenue_by_product(cleaned_orders: pd.DataFrame) -> dg.Output[pd.DataFrame]:
+    orders = cleaned_orders.assign(revenue=cleaned_orders["quantity"] * cleaned_orders["unit_price"])
+    totals = orders.groupby("product", as_index=False).agg(units=("quantity", "sum"), revenue=("revenue", "sum")).round(2)
+    totals = totals.sort_values("revenue", ascending=False, ignore_index=True)
+    return dg.Output(totals, metadata={"best_seller": str(totals["product"][0]), "total_revenue": round(float(totals["revenue"].sum()), 2)})
 
 
 @dg.asset_check(asset=cleaned_orders, description="Every order has a product, a quantity and a price.")
-def orders_are_complete(cleaned_orders: list[dict]) -> dg.AssetCheckResult:
-    bad = [r["order_id"] for r in cleaned_orders if not r["product"] or r["quantity"] < 1 or r["unit_price"] is None]
-    return dg.AssetCheckResult(passed=not bad, metadata={"bad_rows": len(bad)})
+def orders_are_complete(cleaned_orders: pd.DataFrame) -> dg.AssetCheckResult:
+    bad = cleaned_orders["product"].isna() | (cleaned_orders["quantity"] < 1) | cleaned_orders["unit_price"].isna()
+    return dg.AssetCheckResult(passed=not bad.any(), metadata={"bad_rows": int(bad.sum())})
 
 
 daily_refresh = dg.ScheduleDefinition(
@@ -74,8 +76,8 @@ def add_sample_files(defs_dir: Path) -> Path:
     """Writes the sample pipeline under ``<defs_dir>/coffee_shop`` and returns that folder."""
     target = defs_dir / "coffee_shop"
     target.mkdir(parents=True, exist_ok=True)
-    (target / "__init__.py").write_text("")
-    (target / "assets.py").write_text(SAMPLE_ASSETS_PY)
+    (target / "__init__.py").write_text("", encoding="utf-8")
+    (target / "assets.py").write_text(SAMPLE_ASSETS_PY, encoding="utf-8")
     return target
 
 

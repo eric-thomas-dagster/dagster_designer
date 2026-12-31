@@ -486,6 +486,8 @@ async def genie_plan_stream(req: GeniePlanRequest):
         try:
             async for ev in claude_code_planner.plan_stream(req.task, existing, project_dir, history=req.history, model=req.model, project_id=req.project_id, scope=req.scope, timezone=req.timezone):
                 if ev["type"] == "plan":
+                    if ev["plan"].picks:
+                        yield json.dumps({"type": "status", "text": "Trying the plan out…"}) + "\n"
                     await genie_plan_fixes.fix_picks(ev["plan"], existing, req.project_id)
                     yield json.dumps({"type": "plan", "plan": _plan_response(ev["plan"], req.project_id).model_dump()}) + "\n"
                 else:

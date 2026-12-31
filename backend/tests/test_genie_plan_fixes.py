@@ -97,10 +97,10 @@ def test_sinks_of_a_flat_pipeline_point_at_its_only_step():
     assert fixes._flat_ops(stepped)["sinks"] == [{"from": "a"}]
 
 
-def test_a_pipeline_feeding_a_dashboard_hands_on_pandas(monkeypatch):
+def test_a_pipeline_hands_on_a_table_every_step_can_read(monkeypatch):
     picks = _run([_pick(asset_name="by_region"), _pick(asset_name="other"),
                   _pick(asset_name="dash", component_type="html_dashboard", upstream_asset_names=["by_region"])], monkeypatch)
-    assert [p.config.get("output_type") for p in picks] == ["pandas", None, None]
+    assert [p.config.get("output_type") for p in picks] == ["pandas", "pandas", None]
 
 
 def _agent_plan(config, connections=()):
@@ -162,3 +162,16 @@ def test_claude_gets_no_file_tools_without_a_folder():
     assert fixes._no_files_without_a_folder(step) == {"id": "draft", "op": "claude_code", "allowed_tools": ["WebSearch"]}
     for kept in ({**step, "working_directory": "/shop"}, {**step, "repository": "me/shop"}, {**step, "allowed_tools": ["Read", "Edit"]}, {"id": "a", "op": "approve"}):
         assert fixes._no_files_without_a_folder(kept) == kept
+
+
+def test_a_schedule_refreshes_what_its_steps_read():
+    from types import SimpleNamespace as NS
+
+    nodes = [NS(id=k, data={"asset_key": k, "deps": deps, "schedules": []}) for k, deps in (
+        ("raw", ["feed"]), ("clean", ["raw"]), ("feed", ["source"]), ("source", []))]
+    hourly = NS(component_type="dagster_community_components.CronScheduleComponent", attributes={"asset_keys": ["feed"]})
+    schedule = _pick(asset_name="morning", component_type="cron_schedule", config={"asset_keys": ["clean", "email"]})
+    plan = NS(picks=[_pick(asset_name="email", upstream_asset_names=["clean"]), schedule], notes=[])
+    fixes._fresh_data(plan, nodes, [hourly])
+    assert schedule.config["asset_keys"] == ["raw", "clean", "email"]  # `feed` has its own schedule
+    assert "raw" in plan.notes[0]

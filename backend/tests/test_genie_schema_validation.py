@@ -188,7 +188,7 @@ class TestSanitizeJsonStringFields:
 
     def test_a_json_field_that_is_not_json_is_dropped(self):
         pick, notes = self._run({"split_ops": "email@local_part,domain", "note": "x"})
-        assert pick.config == {"note": "x"} and "split_ops" in notes[0]
+        assert pick.config == {"note": "x"} and "split ops" in notes[0]
 
     def test_valid_json_in_a_json_field_is_kept(self):
         good = '[{"column": "email", "delimiter": "@", "into": "local,domain"}]'
@@ -243,3 +243,23 @@ class TestNormalizePipelineConfig:
         notes = _normalize_pipeline_config(p, self.ATTRS)
         assert gh["mcp_tool_name"] == "get_pull_request_files" and other["mcp_tool_name"] == "get_pull_request_diff"
         assert len(notes) == 1 and "get_pull_request_files" in notes[0]
+
+
+def test_a_path_to_a_json_file_is_kept(monkeypatch):
+    import asyncio
+
+    from app.services import genie_service as g
+
+    async def schema(url):
+        return {"attributes": {
+            "state_path": {"type": "string", "description": "Where it keeps what it saw (a JSON file)."},
+            "split_ops": {"type": "string", "description": "A JSON list of columns to split."},
+            "limit": {"type": "integer", "required": True},
+        }}
+
+    monkeypatch.setattr(g, "_fetch_schema", schema)
+    pick = g.GeniePick(component_type="c", asset_name="pages", upstream_asset_names=[], reason="", action="add",
+                       config={"state_path": "data/pages.json", "split_ops": "not json", "limit": "many"})
+    notes = asyncio.run(g._sanitize_pick_configs([pick], {"c": {"schema_url": "u"}}))
+    assert pick.config == {"state_path": "data/pages.json"}
+    assert notes[0].startswith("⚠︎ 'pages' still needs its limit") and notes[1].startswith("ℹ 'pages' keeps the usual split ops")

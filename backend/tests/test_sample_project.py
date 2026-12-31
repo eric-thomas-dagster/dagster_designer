@@ -27,14 +27,14 @@ def test_sample_files_are_valid_python_with_the_advertised_pieces(tmp_path):
     sample.add_sample_files(tmp_path / "defs")  # idempotent
 
 
-def test_sample_uses_only_dagster_and_the_standard_library(tmp_path):
-    """It has to run with nothing installed: no pandas, no registry components."""
+def test_sample_uses_only_what_every_project_has(tmp_path):
+    """Dagster and pandas are in each new project, so the sample waits for nothing more."""
     import ast
 
     tree = ast.parse(sample.SAMPLE_ASSETS_PY)
     imported = {n.names[0].name.split(".")[0] for n in ast.walk(tree) if isinstance(n, ast.Import)}
     imported |= {n.module.split(".")[0] for n in ast.walk(tree) if isinstance(n, ast.ImportFrom) and n.module}
-    assert imported <= {"random", "dagster"}
+    assert imported <= {"random", "datetime", "dagster", "pandas"}
 
 
 def test_endpoint_creates_a_project_and_writes_the_sample(tmp_path, monkeypatch):

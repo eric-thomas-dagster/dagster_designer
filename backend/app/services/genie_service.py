@@ -768,6 +768,8 @@ def _catalog_lines(
 POLARS_OPS_NOTE = (
     "polars_pipeline `operations` is a list of flat steps, each with an `op` key: "
     "[{op: with_columns, expressions: {revenue: \"units * price\"}}, {op: sort, by: [revenue], descending: true}]. "
+    "SQL on a table that another step hands on is this component's op `sql` (FROM self); `sql_transform` and `sql_query` are only for tables "
+    "that live in a database the project has a connection to. "
     "Never nest the fields under the op's name. Trim text columns only, not numbers. Fields per op (exact names): "
     "filter {predicate: \"<SQL condition>\"}; "
     "with_columns {expressions: {new_col: \"<SQL expression>\"}}; "
@@ -799,7 +801,7 @@ SYSTEM_PROMPT = (
     "`summary` is for someone who has never used Dagster or Python: say what "
     "the pipeline does with their data, in order, with any schedule first -- "
     "e.g. \"Every day at 7:00: read sales.csv, total revenue by region, save "
-    "summary.csv\". No component ids, asset keys or config field names. When "
+    "summary.csv\". No component ids, asset keys, config field names or folders: what a step made opens from its box. When "
     "the task is a question about the project, its data or Dagster instead of "
     "something to build, leave picks empty and write the ANSWER itself in "
     "`summary`: a few plain sentences without Markdown.\n\n"
@@ -1284,7 +1286,8 @@ SYSTEM_PROMPT = (
     "CONFIG — fill in sensible defaults so the plan is runnable end-to-end:\n"
     "- If a component writes to a file (dataframe_to_csv, dataframe_to_parquet, "
     "  dataframe_to_json, file_writer, save_to_disk, etc.), ALWAYS set the path field "
-    "  to `/tmp/{asset_name}.<ext>` (e.g. `/tmp/orders_report.csv`). Never omit it.\n"
+    "  to `data/{asset_name}.<ext>` (e.g. `data/orders_report.csv`), a folder in the project, unless the user "
+    "  names a place. The same for a folder to write into (`output_dir`: `data/{asset_name}`). Never `/tmp`, and never omit it.\n"
     "- If a component reads a URL or path, set the field only if the user gave one "
     "  explicitly. Otherwise use a clearly-placeholder value like `TODO_set_url` "
     "  so the user knows to fill it — do NOT invent a random URL.\n"
@@ -2517,12 +2520,9 @@ async def plan(
                 up_label = existing.get("component_type") or "existing asset"
             if provides == "__missing__":
                 continue
-            if provides != want:
-                notes.append(
-                    f"⚠︎ Type mismatch: pick '{pk.asset_name}' ({pk.component_type}) "
-                    f"expects input_type={want!r}, but upstream '{up_name}' "
-                    f"({up_label}) provides output_type={provides!r}."
-                )
+            both_tables = all("dataframe" in str(t).lower() for t in (provides, want))  # "pd.DataFrame" is "DataFrame"
+            if provides != want and not both_tables:
+                notes.append(f"⚠︎ '{pk.asset_name}' may not be able to read '{up_name}': it takes {want}, and '{up_name}' ({up_label}) makes {provides}.")
 
     # Cross-pick coordination repair loop. Even with the SYSTEM_PROMPT
     # rule about cross-pick references + not copying schema examples,
@@ -2555,10 +2555,8 @@ async def plan(
             )
             if repaired_picks is not None:
                 picks = repaired_picks
-                notes.append(
-                    f"ℹ Auto-repaired {len(all_issues)} issue(s): " + "; ".join(all_issues[:3])
-                    + (f" (+{len(all_issues) - 3} more)" if len(all_issues) > 3 else "")
-                )
+                print(f"[genie] put right: {'; '.join(all_issues)[:2000]}", flush=True)
+                notes.append(f"ℹ {len(all_issues)} setting{'' if len(all_issues) == 1 else 's'} in the first draft didn't fit and {'was' if len(all_issues) == 1 else 'were'} put right.")
         except Exception as e:
             # Repair is best-effort. If it fails, surface the ORIGINAL
             # detected issues so the user still sees what's wrong.
@@ -2571,29 +2569,11 @@ async def plan(
     except Exception as e:  # a backstop must never break planning
         notes.append(f"⚠︎ Couldn't double-check field types: {type(e).__name__}: {str(e)[:100]}")
 
-    # Hard, deterministic block -- see _per_row_partition_misuse's
-    # docstring. Checked before every other backstop: a plan built this
-    # way is GUARANTEED to fail materialize (confirmed live, twice), so
-    # it must never reach "Ready" even if every other check would
-    # otherwise be satisfied (model/api_key_env_var can be fully
-    # resolved and this is STILL broken -- that's exactly what happened).
-    if _per_row_partition_misuse(picks, pipeline_checks):
+    # Sorting into kinds, over a whole table in one go, gives one answer for all of its rows. That may be meant, so it is asked, once.
+    asked = [task, *(str(m.get("content") or "") for m in history or [])]
+    if _per_row_partition_misuse(picks, pipeline_checks) and not any(o in said for o in _EACH_OR_ALL for said in asked):
         clarifying_question = GenieClarifyingQuestion(
-            question=(
-                "This pipeline processes each row of a DataFrame "
-                "(classify/draft/flag per item), but it was built as one "
-                "agentic_pipeline chaining plain per-row steps in "
-                "sequence against the whole upstream DataFrame at once -- "
-                "that doesn't work: each step still produces the same "
-                "aggregate dict agentic_pipeline always returns (one "
-                "call over the whole input, not one per row), which your "
-                "project's IO manager can't store (materialize fails "
-                "with \"no handler for type dict\"). Should I rebuild "
-                "this as separate chained per-row steps instead "
-                "(litellm_inference_asset-style, one LLM call per row)?"
-            ),
-            options=["Yes, rebuild it that way", "Something else"],
-        )
+            question="Should the AI look at each item by itself, or at all of them together and give one answer?", options=list(_EACH_OR_ALL))
 
     # Anticipated backstop, same lesson as the generic one below but with
     # a SPECIFIC, useful question + real options instead of a generic
@@ -2606,8 +2586,7 @@ async def plan(
     # otherwise fire on the same TODO value.
     if _model_provider_gap(picks, pipeline_checks) and clarifying_question is None:
         clarifying_question = GenieClarifyingQuestion(
-            question="Which LLM provider/model should this pipeline use? "
-            "(applies to every step)",
+            question="Which AI should do this? It is used for every step.",
             options=agent_facts.AI_CHOICES,
         )
 
@@ -2623,9 +2602,7 @@ async def plan(
     # no visible sign anything needs attention.
     if _has_todo_placeholder(picks) and clarifying_question is None:
         clarifying_question = GenieClarifyingQuestion(
-            question="This plan includes placeholder values that still need real "
-            "configuration -- look for \"TODO\" in the config below. What should "
-            "they be?"
+            question=_what_is_missing(picks)
         )
 
     # Second deterministic backstop, same lesson: confirmed live that the
@@ -2648,8 +2625,7 @@ async def plan(
         )
         if real_names:
             clarifying_question = GenieClarifyingQuestion(
-                question="I tried to reference an existing asset, but couldn't find a "
-                "real match in this project. Is it one of these, or something else?",
+                question="Which data should this use? Pick one of these, or say it in your own words.",
                 options=[*real_names, "Add a new one instead"],
             )
         else:
@@ -2661,11 +2637,7 @@ async def plan(
             # sources at all) but giving no way to act on "add a new one"
             # without guessing what that even means.
             clarifying_question = GenieClarifyingQuestion(
-                question="I tried to reference an existing asset, but this project "
-                "doesn't have one that outputs a DataFrame yet (a dbt model or a "
-                "side-effect SQL asset doesn't count -- there's nothing for this "
-                "pick to actually read). What should the source actually be, or "
-                "should I add a new one instead?",
+                question="This project has no table to work on yet. Where is your data: in a file, a database, an app or on a website?",
                 options=["Add a new one instead"],
             )
 
@@ -3082,6 +3054,27 @@ def _parse_clarifying_question(parsed: dict[str, Any]) -> GenieClarifyingQuestio
     return GenieClarifyingQuestion(question=str(raw_cq["question"]), options=options)
 
 
+def _what_is_missing(picks: list[GeniePick]) -> str:
+    """The question for what the AI left open, in the words it left there ("TODO: the address of your shop")."""
+    found: list[str] = []
+
+    def scan(value: Any, name: str) -> None:
+        if isinstance(value, str) and value.startswith("TODO"):
+            words = value[4:].strip(" :_-") or name.replace("_", " ")
+            if words and words not in found:
+                found.append(words)
+        elif isinstance(value, dict):
+            for k, v in value.items():
+                scan(v, str(k))
+        elif isinstance(value, list):
+            for v in value:
+                scan(v, name)
+
+    for p in picks:
+        scan(p.config, "")
+    return f"Still open: {'; '.join(found[:5])}. What should I use?"
+
+
 def _has_todo_placeholder(picks: list[GeniePick]) -> bool:
     """Whether any pick's config contains a TODO-prefixed placeholder
     string anywhere, at any nesting depth (agentic_pipeline's `source`,
@@ -3240,41 +3233,13 @@ _WHOLE_PIPELINE_ONLY_OPS = {
 }
 
 
-def _per_row_partition_misuse(picks: list[GeniePick], checks: dict[str, frozenset[str]] | None = None) -> bool:
-    """True if an agentic_pipeline-family pick is built as a plain linear
-    chain of per-row-only ops (classify/llm_call/extract, each reading the
-    previous step's single output as `source`) with NOTHING that actually
-    needs whole-pipeline orchestration (route/debate/synthesize/map/
-    reduce/...) -- the signature of per-row DataFrame work (e.g. "classify
-    each ticket, draft a reply, flag refunds") forced into a component
-    that was never built for it, instead of chained per-row components
-    (litellm_inference_asset / openai_llm / openrouter_llm).
+_EACH_OR_ALL = ("Each one by itself", "All of them together")
 
-    This does NOT work -- confirmed live, three times, against the real
-    component source, in two different shapes:
-      1. Dynamic per-item partitioning bolted on (reasoning "partitioned =
-         per-row"). Doesn't work: partitioning changes how many times the
-         pipeline's own dict-producing code runs, never what type it
-         returns. Each partition's materialization is still the one full
-         step dict `agentic_pipeline` always produces.
-      2. No partitioning at all -- steps just chained sequentially
-         against the WHOLE upstream DataFrame as one input, each step
-         reading the prior step's single dict output as `source`. Doesn't
-         work either, for the more basic reason the user themselves
-         caught live: it's "sequential and not multi-asset" -- one
-         classify call over an entire multi-row input, not one call per
-         row, and still the same bare-dict output type at the end.
-    Either way the project's IO manager (DuckDB or otherwise) has no
-    handler for a bare dict, and prompt wording alone did not reliably
-    stop the model from reaching for this (it even cited the CORRECT
-    reasoning in its own `reason` field while still emitting the wrong
-    shape), so this is a hard, deterministic block rather than guidance.
-    Deliberately NOT conditioned on partition_type any more -- the
-    partitioned case was the first one caught, but the unpartitioned
-    sequential-chain case slipped through that narrower check entirely;
-    the real, sufficient signal is just "every step is a plain per-row op,
-    nothing here needs actual pipeline orchestration."
-    """
+
+def _per_row_partition_misuse(picks: list[GeniePick], checks: dict[str, frozenset[str]] | None = None) -> bool:
+    """Whether one AI pipeline sorts a whole table in one go ("classify each ticket" as a plain `classify` step): it gives one
+    answer for all rows. `map` does each row, and so do the per-row AI components. Reading a whole table to write one thing about
+    it, as an email or a summary, is what these steps are for, so those are left alone."""
     for p in picks:
         if not _has_check(p.component_type, _catalog.CHECK_PER_ROW_MISUSE, checks) or p.action == "remove":
             continue
@@ -3283,7 +3248,7 @@ def _per_row_partition_misuse(picks: list[GeniePick], checks: dict[str, frozense
         if not isinstance(steps, list) or not steps:
             continue
         ops = {s.get("op") for s in steps if isinstance(s, dict)}
-        if ops and not (ops & _WHOLE_PIPELINE_ONLY_OPS):
+        if "classify" in ops and not (ops & _WHOLE_PIPELINE_ONLY_OPS):
             return True
     return False
 
@@ -3413,6 +3378,12 @@ def _parses_as_json(text: str) -> bool:
         return False
 
 
+def _takes_json_text(field: str, spec: dict[str, Any]) -> bool:
+    """Whether a text setting holds JSON itself. One that names a file ("where it's kept (a JSON file)") holds a path."""
+    return (spec.get("type") == "string" and "JSON" in (spec.get("description") or "")
+            and not re.search(r"(^|_)(path|file|filename|dir|folder|url|uri|env_var)$", field))
+
+
 async def _sanitize_pick_configs(picks: list[GeniePick], components_by_id: dict[str, dict[str, Any]]) -> list[str]:
     """Final, deterministic backstop: drop any config field that is not in the component's schema or whose value has
     the wrong type, and say so. The LLM repair pass above can make this worse -- a real plan's made-up `regex` field
@@ -3444,29 +3415,28 @@ async def _sanitize_pick_configs(picks: list[GeniePick], components_by_id: dict[
                 continue
             value = p.config[field]
             spec = attrs[field] if isinstance(attrs[field], dict) else {}
-            if (isinstance(value, (list, dict)) and spec.get("type") == "string"
-                    and "JSON" in (spec.get("description") or "")):
+            json_text = _takes_json_text(field, spec)
+            if isinstance(value, (list, dict)) and json_text:
                 # The component wants the JSON TEXT of this structure (e.g. split_ops); the model gave the structure.
                 # Serializing it is exactly what was meant, so convert instead of discarding the whole field.
                 p.config[field] = value = json.dumps(value)
                 notes.append(f"ℹ Converted {field} on '{p.asset_name}' to the JSON text the component expects.")
-            if isinstance(value, str) and spec.get("type") == "string" and "JSON" in (spec.get("description") or ""):
+            if isinstance(value, str) and json_text:
                 fixed = _normalize_json_ops(spec.get("description") or "", value)
                 if fixed != value:
                     p.config[field] = value = fixed
                     notes.append(f"ℹ Normalized {field} on '{p.asset_name}' (a list was written where the component takes a comma-separated string).")
-            bad_json = (
-                isinstance(value, str) and spec.get("type") == "string" and "JSON" in (spec.get("description") or "")
-                and not _parses_as_json(value)
-            )
+            bad_json = isinstance(value, str) and json_text and not _parses_as_json(value)
             if bad_json or _type_mismatches(schema, {field: value}):
                 removed.append(field)
                 del p.config[field]
         if removed:
-            notes.append(
-                f"⚠︎ Removed {', '.join(removed)} from '{p.asset_name}' ({p.component_type}): the value's type doesn't "
-                f"match what the component expects, and keeping it would stop the project loading."
-            )
+            needed = [f for f in removed if (attrs[f] if isinstance(attrs[f], dict) else {}).get("required")]
+            named = lambda fields: ", ".join(f.replace("_", " ") for f in fields)  # noqa: E731
+            if needed:
+                notes.append(f"⚠︎ '{p.asset_name}' still needs its {named(needed)}: what the AI wrote there doesn't fit. Fill it in on the step.")
+            if rest := [f for f in removed if f not in needed]:
+                notes.append(f"ℹ '{p.asset_name}' keeps the usual {named(rest)}: what the AI wrote there doesn't fit.")
     return notes
 
 
