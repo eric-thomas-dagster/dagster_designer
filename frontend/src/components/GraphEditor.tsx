@@ -3790,10 +3790,9 @@ function GraphEditorInner({ onNodeSelect, onPrimitiveClick, onAddDataSource, vie
       {/* Docked I/O preview panel — appears when the user selects an asset
           node and shows compact input/output tables. Buttons in its header
           hand off to the full DataPreviewModal.
-          NOT rendered for Dagster+ projects: previewing requires spawning
-          the project's local venv Python to run the asset, which doesn't
-          exist for cloud-connected projects (they're read-only via GraphQL). */}
-      {currentProject && ioPanelAssetKey && !(currentProject as any).is_dagster_plus && (() => {
+          On Dagster+ it shows only the sample the last run recorded, and
+          stays away when there is none. */}
+      {currentProject && ioPanelAssetKey && (() => {
         // Upstream keys = source data of every edge ending at this node.
         // We match on both node.id and node.data.asset_key because the two
         // can differ for assets whose key has slashes (react-flow ids don't

@@ -71,13 +71,19 @@ export function AssetIOPanel({
     setActiveInput(upstreamKeys[0] ?? null);
   }, [selectedAssetKey, upstreamKeys.join('|')]);
 
-  if (!selectedAssetKey) return null;
+  // On Dagster+ a step's rows can't be read, so there is only something to show when its last run kept a sample.
+  const deployed = useProjectStore((s) => !!s.currentProject?.is_dagster_plus);
+  const { data: kept } = useQuery({
+    queryKey: ['asset-preview', projectId, selectedAssetKey, sampleLimit], queryFn: () => keptSample(projectId, selectedAssetKey!), enabled: deployed && !!selectedAssetKey, staleTime: 30_000,
+  });
+
+  if (!selectedAssetKey || (deployed && (!kept || kept === NOTHING_KEPT))) return null;
 
   const currentAssetKey =
     activeSide === 'output' ? selectedAssetKey : activeInput ?? selectedAssetKey;
   // A graph is a picture and a knowledge base something to ask. Their rows would mean running the step again, AI calls and all.
   const componentType = (nodes?.find((n) => ((n.data as any)?.asset_key || n.id) === currentAssetKey)?.data as any)?.component_type;
-  const ownView = drawsAGraph(componentType) ? 'picture' : isKnowledgeBase(componentType) ? 'knowledge' : isAgentFlow(componentType) ? 'answer' : null;
+  const ownView = deployed ? null : drawsAGraph(componentType) ? 'picture' : isKnowledgeBase(componentType) ? 'knowledge' : isAgentFlow(componentType) ? 'answer' : null;
 
   return (
     <div
@@ -156,7 +162,7 @@ export function AssetIOPanel({
               more accurate distributions but take longer to load. Also
               useful in Table mode: the mini-profile strips in the column
               headers get more data to work with. */}
-          <select
+          {!deployed && <select
             value={sampleLimit}
             onChange={(e) => setSampleLimit(parseInt(e.target.value, 10))}
             className="text-[11px] border border-gray-300 rounded px-1 py-0.5 mr-1"
@@ -167,9 +173,9 @@ export function AssetIOPanel({
             <option value={1000}>1k rows</option>
             <option value={5000}>5k rows</option>
             <option value={10000}>10k rows</option>
-          </select>
+          </select>}
 
-          <button
+          {!deployed && <><button
             onClick={() => onOpenPreview(currentAssetKey, 'transform')}
             className="flex items-center gap-1 px-2 py-1 text-xs font-medium text-violet-700 bg-violet-50 border border-violet-200 hover:bg-violet-100 hover:border-violet-300 rounded"
             title="Clean, reshape, or filter this data — saves as a real pipeline step (in-warehouse SQL when the source is warehouse-backed, pandas otherwise)"
@@ -185,7 +191,7 @@ export function AssetIOPanel({
             <Maximize2 className="w-3.5 h-3.5" />
             {/* Icon only on small windows, where the graph pane is narrow */}
             <span className="hidden xl:inline">Preview more</span>
-          </button>
+          </button></>}
           </>)}
           <button
             onClick={onClose}
@@ -230,6 +236,9 @@ export function AssetIOPanel({
   );
 }
 
+const keptSample = async (projectId: string, assetKey: string) =>
+  recordedRows((await assetsApi.getAssetEvents(projectId, assetKey, 1)).events) ?? NOTHING_KEPT;
+
 /**
  * Compact preview table — reuses the same /assets/{id}/{key}/preview endpoint
  * that DataPreviewModal uses, so it hits the same backend cache.
@@ -264,10 +273,9 @@ function PreviewTable({
     queryFn: async (): Promise<AssetDataPreview> => {
       const noCache = skipServerCache.current;
       skipServerCache.current = false;
-      const recorded = async () => recordedRows((await assetsApi.getAssetEvents(projectId, assetKey, 1)).events);
-      if (deployed) return (await recorded()) ?? NOTHING_KEPT;
+      if (deployed) return keptSample(projectId, assetKey);
       const r = await assetsApi.previewData(projectId, assetKey, { sampleLimit, noCache });
-      return orLastRun(r, () => resultsApi.asset(projectId, assetKey, 1), () => resultsApi.saved(projectId, assetKey, sampleLimit), recorded);
+      return orLastRun(r, () => resultsApi.asset(projectId, assetKey, 1), () => resultsApi.saved(projectId, assetKey, sampleLimit), () => keptSample(projectId, assetKey));
     },
     // Backend cache already handles TTL; keep react-query in sync by not
     // caching too aggressively on the client — 30s is enough to smooth
