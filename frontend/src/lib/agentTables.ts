@@ -4,6 +4,7 @@ import { stepsOf } from './agentFlow';
 import { isAgent, usesTool, withLookup } from './agentLookups';
 import { ONE_AGENT, type AgentStarter } from './agentStarters';
 import { extractComponentId } from './componentId';
+import { metricOf, nameOf as full, type KeyNumber } from './keyNumbers';
 
 type Attributes = Record<string, any>;
 export const TABLES_TOOL = 'context_sql_tool_server';
@@ -28,7 +29,6 @@ export const toolOf = (components: ComponentInstance[], connection: string): Com
 const PRIVATE = /(^|_)(pass(word|wd|code)?|pwd|secret|token|api_?key|private_?key|salt|hash|ssn|social_security|tax_id|card(_?(number|no|num))?|cc_?(number|num)|cvv|cvc|iban|account_?(number|no)|pin)(_|$)/;
 export const looksPrivate = (column: string): boolean => PRIVATE.test(column.replace(/([a-z0-9])([A-Z])/g, '$1_$2').replace(/[^A-Za-z0-9]+/g, '_').toLowerCase());
 
-const full = (t: { schema: string; name: string }) => (t.schema ? `${t.schema}.${t.name}` : t.name);
 /** A dot separates the schema from the table, so a name with one in it can't be told apart. */
 export const canBeRead = (t: { schema: string; name: string }): boolean => !t.schema.includes('.') && !t.name.includes('.');
 
@@ -46,7 +46,7 @@ export function withSaved(found: { schema: string; name: string; columns: { name
 }
 
 /** The tool's settings. Whatever else was set on it (a filter on a table, say) stays. */
-export function tablesTool(components: ComponentInstance[], connection: string, tables: AgentTable[]): Attributes & { name: string; mcp_server_resource_key: string } {
+export function tablesTool(components: ComponentInstance[], connection: string, tables: AgentTable[], numbers?: KeyNumber[]): Attributes & { name: string; mcp_server_resource_key: string } {
   const had = toolOf(components, connection);
   const saved: Attributes[] = had?.attributes?.tables ?? [];
   let key = had?.attributes?.mcp_server_resource_key as string | undefined;
@@ -58,6 +58,7 @@ export function tablesTool(components: ComponentInstance[], connection: string, 
   }
   return {
     ...had?.attributes, name: had?.id ?? key, resource_key: had?.attributes?.resource_key ?? `${key}_reader`, mcp_server_resource_key: key, sql_resource_key: connection,
+    ...(numbers && (numbers.length || had?.attributes?.metrics) ? { metrics: numbers.map((n) => metricOf(n, tables)) } : {}),
     tables: tables.map((t) => {
       const { description: _d, hidden_columns: _h, columns: described, table: _t, ...rest } = saved.find((s) => String(s?.table).toLowerCase() === full(t).toLowerCase()) ?? {};
       const hidden = t.columns.filter((c) => !c.shown).map((c) => c.name);

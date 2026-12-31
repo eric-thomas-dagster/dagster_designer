@@ -14,8 +14,8 @@ const AGENTS = ['anthropic_agent', 'gemini_agent', 'litellm_agent', 'openai_agen
 export const isAgent = (componentType?: string | null) => !!componentType && AGENTS.includes(extractComponentId(componentType));
 
 export interface Lookup {
-  kind: 'knowledge' | 'graph' | 'runs';
-  /** The step it looks in; for `runs`, what it's called on screen. */
+  kind: 'knowledge' | 'graph' | 'runs' | 'files';
+  /** The step it looks in; for `runs` and `files`, what it's called on screen. */
   assetName: string;
   /** The search tool's component, and its settings. */
   tool: string;
@@ -84,6 +84,15 @@ export const RUNS: Lookup = { kind: 'runs', assetName: "This project's runs", to
 export const runsOf = (project?: { root_module?: string | null; is_imported?: boolean } | null): Lookup =>
   (project?.root_module && !project.is_imported ? { ...RUNS, settings: { definitions_module: `${project.root_module}.definitions`, max_result_chars: 24000 } } : RUNS);
 
+/** Charts, PDFs, Word, Excel and PowerPoint files. It makes them from what the agent found and changes nothing else; whatever posts the
+ *  answer in Slack or Teams posts them too (`filesDirOf`). In the home folder, because a chart can hold numbers that aren't for everybody. */
+export const FILES: Lookup = { kind: 'files', assetName: 'Charts and files', tool: 'report_tools_server', settings: { files_dir: '~/.dagster_agent_files' } };
+/** The first library whose agents keep the files of each run apart, so the right ones are posted. */
+export const FILES_LIBRARY = '0.10.334';
+/** The folder of the files these tools make, when there is one among them. */
+export const filesDirOf = (components: Step[], tools: string[]): string | undefined =>
+  components.find((c) => extractComponentId(c.component_type) === FILES.tool && tools.includes(c.attributes?.mcp_server_resource_key))?.attributes?.files_dir;
+
 export function lookupsIn(components: Step[]): Lookup[] {
   return components.flatMap((c) => {
     const id = extractComponentId(c.component_type);
@@ -100,10 +109,12 @@ const suffix = '_lookup';
 export const searchTools = (components: Step[]): string[] =>
   components.flatMap((c) => (['knowledge_search_server', 'knowledge_graph_search_server'].includes(extractComponentId(c.component_type)) && c.attributes?.mcp_server_resource_key ? [c.attributes.mcp_server_resource_key] : []));
 
+/** A project has one of these, whatever it was made for. */
+const EVERYWHERE = ['runs', 'files'];
 /** The tool the project already has for it. The step it belongs to is kept in its description. */
 const madeFor = (lookup: Lookup) => `Lets agents look things up in ${lookup.assetName}.`;
 export const toolFor = (components: Step[], lookup: Lookup): Attributes | undefined =>
-  components.find((c) => extractComponentId(c.component_type) === lookup.tool && c.attributes?.mcp_server_resource_key && (lookup.kind === 'runs' || c.attributes.description === madeFor(lookup)))?.attributes;
+  components.find((c) => extractComponentId(c.component_type) === lookup.tool && c.attributes?.mcp_server_resource_key && (EVERYWHERE.includes(lookup.kind) || c.attributes.description === madeFor(lookup)))?.attributes;
 
 /** The project's own receipt store, a part of the component library: its sensor says on each asset how it is used and rated, in Dagster too. */
 const STORE = { resource_key: 'context_receipts', database_path: './.designer_dagster_home/context-receipts.sqlite3', usage_sensor_enabled: true };
@@ -117,12 +128,18 @@ const receiptsAt = (components: Step[]) => {
 export function toolSettings(components: Step[], lookup: Lookup): Attributes & { mcp_server_resource_key: string } {
   const had = toolFor(components, lookup);
   let name = had?.mcp_server_resource_key as string | undefined;
+  if (!name && lookup.kind === 'files') {
+    const taken = new Set(components.flatMap((c) => [c.id, c.attributes?.resource_key, c.attributes?.mcp_server_resource_key]));
+    name = 'charts_and_files';
+    for (let i = 2; taken.has(name); i++) name = `charts_and_files_${i}`;
+  }
   if (!name) {
     const taken = new Set(components.flatMap((c) => [c.attributes?.resource_key, c.attributes?.mcp_server_resource_key]));
     const base = (lookup.kind === 'runs' ? 'runs' : lookup.assetName).replace(/[^A-Za-z0-9_]/g, '_').slice(0, LONGEST - suffix.length);
     name = `${base}${suffix}`;
     for (let i = 2; taken.has(name); i++) name = `${base}_${i}${suffix}`;
   }
+  if (lookup.kind === 'files') return { ...lookup.settings, ...had, name, resource_key: had?.resource_key ?? `${name}_maker`, mcp_server_resource_key: name };
   if (lookup.kind === 'runs') return { ...lookup.settings, name, resource_key: had?.resource_key ?? `${name}_search`, mcp_server_resource_key: name };
   return {
     name, resource_key: `${name}_search`, mcp_server_resource_key: name, ...lookup.settings,
@@ -135,7 +152,7 @@ export function toolSettings(components: Step[], lookup: Lookup): Attributes & {
 const servers = (agent: Attributes): Attributes[] => (Array.isArray(agent.mcp_servers) ? agent.mcp_servers : []);
 /** What a step may call while it works, by the names people know. It isn't fed by them, so the lineage graph doesn't show them. */
 export function callsOf(components: Step[], step: Attributes): string[] {
-  const made = new Map([...lookupsIn(components), RUNS].map((l) => [toolSettings(components, l).mcp_server_resource_key, l.assetName]));
+  const made = new Map([...lookupsIn(components), RUNS, FILES].map((l) => [toolSettings(components, l).mcp_server_resource_key, l.assetName]));
   const all = [...[step, step.executor ?? {}, ...(Array.isArray(step.specialists) ? step.specialists : [])].flatMap(servers), ...(step.server ? [step.server] : [])];
   return [...new Set(all.map((s) => made.get(s?.server_resource_key) ?? s?.server_resource_key ?? s?.name ?? s?.command ?? s?.url).filter(Boolean).map(String))];
 }

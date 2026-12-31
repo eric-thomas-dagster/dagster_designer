@@ -32,11 +32,13 @@ const haveOf = (servers: ToolServer[] | undefined, o: OfferedServer) => (servers
 const GENERAL = ['web_server', 'web_service', 'program_server', 'other_sign_in', TABLES_TOOL];
 
 /** Pick a server to register, then fill in its short form. */
-export function AddAgentTools({ project, offered, servers, onClose, onAdded, onTables }: {
+export function AddAgentTools({ project, offered, servers, start, onClose, onAdded, onTables }: {
   project: Project;
   offered: OfferedServer[];
   /** The ones the project has. */
   servers?: ToolServer[];
+  /** Straight to this one, by its id. */
+  start?: string;
   onClose: () => void;
   onAdded: (name: string) => void;
   /** Go on with the tables of this connection elsewhere, instead of here. */
@@ -44,7 +46,7 @@ export function AddAgentTools({ project, offered, servers, onClose, onAdded, onT
 }) {
   const [byHand, setByHand] = useState(false);
   const [search, setSearch] = useState('');
-  const [picked, setPicked] = useState<OfferedServer | null>(null);
+  const [picked, setPicked] = useState<OfferedServer | null>(() => offered.find((o) => o.id === start) ?? null);
   const { data: version } = useLibraryVersion(project.id);
   const q = search.trim().toLowerCase();
   const place = (o: OfferedServer) => (POPULAR.includes(o.id) ? POPULAR.indexOf(o.id) : POPULAR.length);
@@ -52,7 +54,7 @@ export function AddAgentTools({ project, offered, servers, onClose, onAdded, onT
     .filter((o) => !q || `${o.name} ${o.summary} ${o.id.replace(/_/g, ' ')}`.toLowerCase().includes(q))
     .sort((a, b) => place(a) - place(b) || a.name.localeCompare(b.name));
   if (picked?.id === TABLES_TOOL && !byHand) {
-    return <AgentDatabase projectId={project.id} onBack={() => setPicked(null)} onByHand={() => setByHand(true)} onTables={onTables} onAdded={onAdded} />;
+    return <AgentDatabase projectId={project.id} onBack={() => (start ? onClose() : setPicked(null))} onByHand={() => setByHand(true)} onTables={onTables} onAdded={onAdded} />;
   }
   if (picked?.id === 'web_service') return <WebServiceTools projectId={project.id} onClose={() => setPicked(null)} onSaved={onAdded} />;
   if (picked) {

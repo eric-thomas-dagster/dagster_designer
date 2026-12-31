@@ -1,6 +1,6 @@
 import { useMemo } from 'react';
 import { useQuery } from '@tanstack/react-query';
-import { AGENT_TEMPLATES, readAgentTemplates, type AgentTemplateFile } from '@/lib/agentStarters';
+import { allTemplates, readAgentTemplates, type AgentTemplateFile } from '@/lib/agentStarters';
 import { PIPELINE_TEMPLATES, readPipelineTemplates, type PipelineTemplateFile } from '@/lib/pipelineTemplates';
 import api from '@/services/api';
 
@@ -13,7 +13,7 @@ export function useAgentTemplates() {
     staleTime: 10 * 60_000,
     retry: false,
   });
-  return useMemo(() => (data?.length ? [...data, ...AGENT_TEMPLATES.filter((t) => !data.some((d) => d.id === t.id))] : AGENT_TEMPLATES), [data]);
+  return useMemo(() => allTemplates(data), [data]);
 }
 
 /** The same for the templates made of several steps. */

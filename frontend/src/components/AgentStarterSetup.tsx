@@ -19,6 +19,7 @@ import { claudeStepSince, CLOUD_SINCE } from '@/lib/claudeStep';
 import { needsNewSteps, PROGRAM_SINCE } from '@/lib/programStep';
 import { PULLS_SINCE } from '@/lib/workPlace';
 import { AgentFlowEditor } from './AgentFlowEditor';
+import { ChatBotSetup } from './ChatBotSetup';
 import { FlowOutput, useSaveSlackAgent, useSlackConnection } from './AgentSlack';
 import { firstModel } from './KnowledgeFields';
 import { TaskSetup } from './TaskSetup';
@@ -45,7 +46,7 @@ export function AgentStarterSetup({ starter, onBack, onDone, onCanvas = false }:
     return { ...start, steps: stepsOf(start).map((s) => (s.op === 'tool_use_loop' ? { ...s, mcp_servers: uses.map((server_resource_key) => ({ server_resource_key })) } : s)) };
   });
   /** One that looks after the project tells people about it, and somebody may ask more. */
-  const watches = !!(starter.runs || starter.pulls) && starter.settings.source?.kind !== 'slack';
+  const watches = !!(starter.runs || starter.pulls) && !starter.chat && starter.settings.source?.kind !== 'slack';
   const [saving, setSaving] = useState(false);
   const [progress, setProgress] = useState<string | null>(null);
 
@@ -134,6 +135,15 @@ export function AgentStarterSetup({ starter, onBack, onDone, onCanvas = false }:
       {saving ? <><Loader2 className="h-4 w-4 animate-spin" /> Adding…</> : <><Check className="h-4 w-4" /> Add</>}
     </button>
   );
+  const editor = (
+    <AgentFlowEditor output={!watches} attributes={{ asset_name_prefix: id, ...settings }} onChange={({ asset_name_prefix: _own, ...next }) => setSettings(next)} startOnCanvas={onCanvas}
+      canvasAction={(
+        <>
+          <input aria-label="Name" value={name} disabled={saving} onChange={(e) => setName(e.target.value)} className="w-40 rounded-md border border-gray-300 px-2 py-1.5 text-xs focus:outline-none focus:ring-2 focus:ring-blue-500" />
+          {addButton}
+        </>
+      )} />
+  );
   return (
     <>
       <fieldset disabled={saving} className="min-h-0 min-w-0 flex-1 space-y-4 overflow-y-auto px-6 py-4">
@@ -147,13 +157,15 @@ export function AgentStarterSetup({ starter, onBack, onDone, onCanvas = false }:
         </label>
         {starter.id === 'claude_task' && stepsOf(settings)[0] && canChangeDoer(stepsOf(settings)[0]) && <TaskSetup step={stepsOf(settings)[0]} set={(change) => setSettings((now) => changeFlowStep(now, stepsOf(now)[0].id, change))} />}
         {watches && <FlowOutput attributes={settings} onChange={setSettings} framed />}
-        <AgentFlowEditor output={!watches} attributes={{ asset_name_prefix: id, ...settings }} onChange={({ asset_name_prefix: _own, ...next }) => setSettings(next)} startOnCanvas={onCanvas}
-          canvasAction={(
-            <>
-              <input aria-label="Name" value={name} disabled={saving} onChange={(e) => setName(e.target.value)} className="w-40 rounded-md border border-gray-300 px-2 py-1.5 text-xs focus:outline-none focus:ring-2 focus:ring-blue-500" />
-              {addButton}
-            </>
-          )} />
+        {starter.chat && !onCanvas ? (
+          <>
+            <ChatBotSetup attributes={{ asset_name_prefix: id, ...settings }} onChange={(change) => setSettings((now) => { const { asset_name_prefix: _own, ...next } = change({ asset_name_prefix: id, ...now }); return next; })} />
+            <details>
+              <summary className="cursor-pointer select-none text-sm text-gray-600 hover:text-gray-900">Try it, or change its instructions and steps</summary>
+              <div className="mt-3">{editor}</div>
+            </details>
+          </>
+        ) : editor}
       </fieldset>
       <div className="flex items-center justify-end gap-3 border-t border-gray-200 px-6 py-4">
         <span role="status" className="mr-auto text-xs text-gray-500">{saving ? progress ?? ADDING_HINT : problem}</span>

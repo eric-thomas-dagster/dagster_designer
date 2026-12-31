@@ -5,14 +5,14 @@
 import type { ModelChoice } from '../components/KnowledgeFields';
 import { addStep } from './addStep';
 import { modelOf, stepsOf, type Step } from './agentFlow';
-import { RUNS, runsOf, saveTool, toolFor, toolSettings } from './agentLookups';
+import { FILES, RUNS, runsOf, saveTool, toolFor, toolSettings } from './agentLookups';
 import { sendsOf } from './agentSends';
 import { followsOwn, listenerOf, openSlack, saveAgentWithSlack, type SlackReply } from './agentSlack';
 import { AGENT_TEMPLATES, startFrom } from './agentStarters';
 import { TABLES_TOOL } from './agentTables';
 import { extractComponentId } from './componentId';
 import { freeName, takenNames } from './documentSources';
-import { doneBy, lookerOf, withTicked } from './doneBy';
+import { doneBy, serversOf, withTicked } from './doneBy';
 
 type Settings = Record<string, any>;
 interface Component { id: string; component_type: string; attributes?: Settings }
@@ -38,12 +38,11 @@ export function replyChanges(components: Component[], view: Settings, before?: S
   });
 }
 
-/** Tools that only read. Anybody in the channel can ask for something, so one that can change things doesn't come along. */
-const READING = ['dagster_instance_tools', 'knowledge_search_server', 'knowledge_graph_search_server', TABLES_TOOL];
+/** Tools that only read, or only make a file to go with the answer. Anybody in the channel can ask for something, so one that can change things doesn't come along. */
+const READING = ['dagster_instance_tools', 'knowledge_search_server', 'knowledge_graph_search_server', TABLES_TOOL, FILES.tool];
 export function readingTools(components: Component[], view: Settings): string[] {
-  const used = stepsOf(view).flatMap((s) => [s, ...(s.executor ? [s.executor] : []), ...(s.specialists ?? [])]).flatMap((s: Settings) => [...(lookerOf(s).mcp_servers ?? []), ...(s.server ? [s.server] : [])]).map((m: Settings) => m?.server_resource_key);
   const kind = (key: string) => components.filter((c) => c.attributes?.mcp_server_resource_key === key).map((c) => extractComponentId(c.component_type));
-  const keys = [...new Set(used.filter(Boolean) as string[])];
+  const keys = serversOf(stepsOf(view));
   // What a pull request did shows in the runs after it.
   const runs = keys.some((k) => kind(k).includes('github_pr_tools')) ? [toolSettings(components, RUNS).mcp_server_resource_key] : [];
   return [...new Set([...keys.filter((k) => kind(k).some((t) => READING.includes(t))), ...runs])];

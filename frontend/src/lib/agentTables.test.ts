@@ -30,6 +30,15 @@ describe('agent tables', () => {
     expect(now.tables[0].required_filter).toBe("status <> 'test'");
     expect(now.tables[0]).not.toHaveProperty('hidden_columns');
   });
+  it('keeps its key numbers, and drops them only when they were taken away', () => {
+    const tables = withSaved(found), count = { name: 'Orders', table: 'sales.Orders', how: 'count' as const };
+    const { name, ...attributes } = tablesTool([], 'shop_pg', tables, [count]);
+    expect(attributes.metrics).toMatchObject([{ name: 'Orders', table: 'sales.Orders', expression: 'COUNT(*)' }]);
+    const project = [step(name, 'ContextSqlToolServerComponent', attributes)];
+    expect(tablesTool(project, 'shop_pg', tables).metrics).toHaveLength(1);
+    expect(tablesTool(project, 'shop_pg', tables, []).metrics).toEqual([]);
+    expect(tablesTool([], 'shop_pg', tables, [])).not.toHaveProperty('metrics');
+  });
   it('is not taken for a tool with its own login or files', () => {
     expect(readsTables({ mcp_server_resource_key: 'a', duckdb_path: 'x', tables: [] })).toBe(false);
     expect(readsTables({ mcp_server_resource_key: 'a', sql_resource_key: 'x', context_local_dir: 'c' })).toBe(false);

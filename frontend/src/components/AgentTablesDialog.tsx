@@ -7,11 +7,13 @@ import { ADDING_HINT, addStep } from '@/lib/addStep';
 import { libraryProblem } from '@/lib/agentLookups';
 import { canBeRead, READS_TABLES, readersIn, TABLES_TOOL, tablesTool, toolOf, withSaved, type AgentTable, type Reader } from '@/lib/agentTables';
 import { friendlyError } from '@/lib/friendlyError';
+import { numberFrom, numberProblem, type KeyNumber } from '@/lib/keyNumbers';
 import { useUpgradeLibrary } from '@/lib/libraryVersion';
 import { tableId } from '@/lib/watchDatabase';
 import { extractComponentId } from '@/lib/componentId';
 import { watchApi } from '@/services/api';
 import { BackButton } from './BackButton';
+import { KeyNumbers } from './KeyNumbers';
 import { confirmDialog } from './Notifications';
 import { PickTables } from './WatchDatabaseDialog';
 
@@ -45,6 +47,7 @@ export function AgentTablesDialog({ projectId, connection, onClose, onNewAgent, 
   const [page, setPage] = useState<Page>('tables');
   const [ticked, setTicked] = useState<Set<string> | null>(null);
   const [tables, setTables] = useState<AgentTable[]>([]);
+  const [numbers, setNumbers] = useState<KeyNumber[]>(() => (had?.attributes?.metrics ?? []).map(numberFrom));
   const [tool, setTool] = useState('');
   const [busy, setBusy] = useState<string | null>(null);
   const [problem, setProblem] = useState<string | null>(null);
@@ -88,7 +91,7 @@ export function AgentTablesDialog({ projectId, connection, onClose, onNewAgent, 
       if (!(await confirmDialog(`${old.message}\n\nUpdate it now? Your other steps keep working.`, { title: 'Library update needed', confirmLabel: 'Update' }))) return;
       await update.mutateAsync();
     }
-    const settings = tablesTool(components, connection, tables);
+    const settings = tablesTool(components, connection, tables, numbers);
     const r = await addStep(projectId, TABLES_TOOL, settings, !!had);
     if (!r.assets_regenerated) throw new Error(r.regenerate_error || "Dagster couldn't load it.");
     if (r.dependency_warning) throw new Error(r.dependency_warning);
@@ -106,6 +109,7 @@ export function AgentTablesDialog({ projectId, connection, onClose, onNewAgent, 
 
   const change = (id: string, patch: (t: AgentTable) => AgentTable) => setTables((all) => all.map((t) => (tableId(t) === id ? patch(t) : t)));
   const nothingLeft = tables.find((t) => !t.columns.some((c) => c.shown));
+  const unfinished = numbers.map((n) => numberProblem(n, tables, numbers)).find(Boolean);
   const readers = page === 'agents' ? readersIn(components, tool) : [];
 
   return (
@@ -136,6 +140,7 @@ export function AgentTablesDialog({ projectId, connection, onClose, onNewAgent, 
               <>
                 <p className="mb-3 text-gray-600">Say what is in each table, so the agent picks the right one. Untick a column to keep it from the agent.</p>
                 <ul className="space-y-3">{tables.map((t) => <TableCard key={tableId(t)} table={t} open={tables.length <= 2} onChange={(patch) => change(tableId(t), patch)} />)}</ul>
+                <KeyNumbers tables={tables} numbers={numbers} onChange={setNumbers} />
               </>
             )}
             {page === 'agents' && (
@@ -160,10 +165,10 @@ export function AgentTablesDialog({ projectId, connection, onClose, onNewAgent, 
           </div>
 
           <div className="flex items-center justify-end gap-2 border-t border-gray-200 px-5 py-3 text-sm">
-            {busy ? <span role="status" className="mr-auto text-xs text-gray-500">{busy}</span> : page === 'columns' && nothingLeft && <span className="mr-auto text-xs text-amber-700">{nothingLeft.name} has no column left to read.</span>}
+            {busy ? <span role="status" className="mr-auto text-xs text-gray-500">{busy}</span> : page === 'columns' && (nothingLeft || unfinished) && <span className="mr-auto text-xs text-amber-700">{nothingLeft ? `${nothingLeft.name} has no column left to read.` : unfinished}</span>}
             {page === 'columns' && <BackButton inFooter disabled={!!busy} onClick={() => { setProblem(null); setPage('tables'); }} />}
             {page === 'tables' && <button type="button" disabled={!!busy || !chosen.length || chosen.length > MOST} onClick={look} className={MAIN}>{busy && <Loader2 className="h-3.5 w-3.5 animate-spin" />}{chosen.length > MOST ? `Pick up to ${MOST}` : chosen.length ? 'Next' : 'Pick a table'}</button>}
-            {page === 'columns' && <button type="button" disabled={!!busy || !!nothingLeft} onClick={save} className={MAIN}>{busy && <Loader2 className="h-3.5 w-3.5 animate-spin" />}Save</button>}
+            {page === 'columns' && <button type="button" disabled={!!busy || !!nothingLeft || !!unfinished} onClick={save} className={MAIN}>{busy && <Loader2 className="h-3.5 w-3.5 animate-spin" />}Save</button>}
             {page === 'agents' && <button type="button" disabled={!!busy} onClick={onClose} className={MAIN}>Done</button>}
           </div>
         </Dialog.Content>

@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { callsOf, isAgent, isOlder, libraryProblem, lookupsIn, refreshTool, RUNS, saveTool, searchTools, startLearning, toolFor, toolSettings, usesTool, withLookup, limitOf, prefixOf, withLimit } from './agentLookups';
+import { callsOf, FILES, isAgent, isOlder, libraryProblem, lookupsIn, refreshTool, RUNS, saveTool, searchTools, startLearning, toolFor, toolSettings, usesTool, withLookup, limitOf, prefixOf, withLimit } from './agentLookups';
 import { normalizeServers } from '../components/AgentSidebar';
 
 const P = 'dagster_community_components.';
@@ -135,6 +135,16 @@ describe('what an agent can look things up in', () => {
   it('reads tool servers saved by the old form as what they meant', () => {
     expect(normalizeServers([{ name: 'g', url: 'u', transport: 'http', auth_env_var: 'T' }, { url: 'https://x' }, { server_resource_key: 't' }])).toEqual([
       { name: 'g', url: 'u', type: 'http', headers: { Authorization: 'Bearer ${T}' } }, { url: 'https://x', type: 'http' }, { server_resource_key: 't' }]);
+  });
+});
+
+describe('charts and files', () => {
+  it('has one maker in a project, and keeps where it puts them', () => {
+    const first = toolSettings([], FILES);
+    expect(first).toMatchObject({ name: 'charts_and_files', mcp_server_resource_key: 'charts_and_files', resource_key: 'charts_and_files_maker', files_dir: '~/.dagster_agent_files' });
+    const mine = { component_type: `${P}ReportToolsServerComponent`, attributes: { mcp_server_resource_key: 'reports', files_dir: '/data', max_files_per_run: 3 } };
+    expect(toolSettings([mine], FILES)).toMatchObject({ mcp_server_resource_key: 'reports', files_dir: '/data', max_files_per_run: 3 });
+    expect(callsOf([mine], { mcp_servers: [{ server_resource_key: 'reports' }] })).toEqual(['Charts and files']);
   });
 });
 
