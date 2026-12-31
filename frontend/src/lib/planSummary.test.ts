@@ -53,8 +53,9 @@ describe('wording helpers', () => {
 
   it('names steps in plain words', () => {
     expect(humanize('sales_summary')).toBe('Sales summary');
-    expect(stepTitle(sales)).toBe('CSV File Reader');
-    expect(stepTitle({ component_type: 'x', asset_name: 'orders', action: 'edit' })).toBe('Change orders');
-    expect(stepTitle({ component_type: 'x', asset_name: 'old', action: 'remove' })).toBe('Remove old');
+    expect(stepTitle(sales, true)).toBe('Sales');
+    expect(stepTitle(sales, false)).toBe('CSV File Reader');
+    expect(stepTitle({ component_type: 'x', asset_name: 'orders', action: 'edit' }, false)).toBe('Change orders');
+    expect(stepTitle({ component_type: 'x', asset_name: 'old', action: 'remove' }, true)).toBe('Remove Old');
   });
 });

@@ -1,3 +1,5 @@
+import { resolveSimpleMode } from './simpleMode';
+import { stepTitle as nameOnMap } from './stepTitle';
 // Plain-language wording for an AI plan, for people who have never used Dagster.
 //
 // The backend sends `summary` (the planner's own, or one it built from the picks) and a `display_name` per pick.
@@ -95,12 +97,14 @@ export function schedulePhrase(picks: PlanPickLike[]): string | null {
   return null;
 }
 
-/** A step's title on the plan card: the component's name, or what happens to an existing asset. */
-export function stepTitle(pick: PlanPickLike): string {
+/** A step's title on the plan card: in Simple mode the name its box will have on the map, since "Polars Pipeline" says how
+ *  it is built and not what it is; else the component's name. For a step that is there already, what happens to it. */
+export function stepTitle(pick: PlanPickLike, simple = resolveSimpleMode()): string {
   const action = pick.action || 'add';
-  if (action === 'remove') return `Remove ${pick.asset_name || 'an asset'}`;
-  if (action === 'edit') return `Change ${pick.asset_name || 'an asset'}`;
-  return pickDisplayName(pick);
+  const name = pick.asset_name ? nameOnMap(pick.asset_name, null, simple) : 'a step';
+  if (action === 'remove') return `Remove ${name}`;
+  if (action === 'edit') return `Change ${name}`;
+  return simple && pick.asset_name ? name : pickDisplayName(pick);
 }
 
 function stepPhrase(pick: PlanPickLike): string {
