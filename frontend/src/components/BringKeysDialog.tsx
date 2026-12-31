@@ -8,7 +8,7 @@ const said = (e: unknown) => (e as any)?.response?.data?.detail || (e as Error)?
 const about = (k: KeyToBring) => [
   k.used && 'This project uses it',
   !k.can_view ? 'You aren’t allowed to see its value' : k.here === 'same' ? 'Already here' : k.here === 'other' ? 'Here with another value, which gets replaced' : '',
-  k.for_local && 'Meant for local work',
+  !k.for_local && 'Not marked for local use on Dagster+',
 ].filter(Boolean).join(' · ');
 
 /** Copies keys of a Dagster+ deployment to the project on this computer, to build and try things with the same databases, buckets and models. */
@@ -39,7 +39,7 @@ export function BringKeysDialog({ projectId, deployments, first, onClose, onCopi
         <div className="min-h-0 flex-1 overflow-y-auto px-5 py-4">
           {deployments.length > 1 && (
             <label className="mb-3 flex items-center gap-2 text-sm text-gray-700">From
-              <select value={deployment} disabled={copy.isPending} onChange={(e) => { setDeployment(e.target.value); setPicked(null); }} className="rounded-md border border-gray-300 px-2 py-1.5 text-sm">
+              <select value={deployment} disabled={copy.isPending} onChange={(e) => { setDeployment(e.target.value); setPicked(null); localStorage.setItem('dd-keys-from', e.target.value); }} className="rounded-md border border-gray-300 px-2 py-1.5 text-sm">
                 {deployments.map((d) => <option key={d}>{d}</option>)}
               </select>
             </label>
@@ -54,7 +54,7 @@ export function BringKeysDialog({ projectId, deployments, first, onClose, onCopi
                   </label>
                 )}
                 <ul>
-                  {data.map((k) => (
+                  {[...data].sort((a, b) => Number(b.used) - Number(a.used)).map((k) => (
                     <li key={k.name}>
                       <label className={`flex items-start gap-3 rounded px-1 py-1.5 text-sm ${can.includes(k) ? 'cursor-pointer hover:bg-gray-50' : 'opacity-60'}`}>
                         <input type="checkbox" className="mt-0.5" disabled={!can.includes(k) || copy.isPending} checked={names.includes(k.name)}

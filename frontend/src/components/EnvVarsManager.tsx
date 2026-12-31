@@ -416,7 +416,7 @@ export function EnvVarsManager({ projectId }: EnvVarsManagerProps) {
             </button>
           )}
           {!plus && dagsterPlusAuthed && availableDeployments.length > 0 && (
-            <button onClick={() => setBringing(deployment ?? availableDeployments[0])} disabled={activeState.loading}
+            <button onClick={() => setBringing(deployment ?? availableDeployments.find((d) => d === localStorage.getItem('dd-keys-from')) ?? availableDeployments[0])} disabled={activeState.loading}
               className="flex items-center gap-1.5 whitespace-nowrap rounded-md border border-gray-300 bg-white px-3 py-1.5 text-sm font-medium text-gray-700 hover:bg-gray-50 disabled:opacity-50">
               <Download className="h-4 w-4" /> {isCloudScope ? 'Copy keys to this project' : 'Copy keys from Dagster+'}
             </button>
