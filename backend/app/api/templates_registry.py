@@ -716,8 +716,17 @@ async def configure_component(
             renamed_from = None
 
         # Extract attributes (excluding what the step is called)
-        not_settings = ('_renamed_from',) if request.instance_name else ('name', '_renamed_from')
+        not_settings = ('_renamed_from', '_opened_with') if request.instance_name else ('name', '_renamed_from', '_opened_with')
         raw_attributes = {k: v for k, v in request.config.items() if k not in not_settings}
+        in_file = {}
+        try:
+            in_file = yaml.safe_load((defs_dir / (renamed_from or instance_name) / "defs.yaml").read_text(encoding="utf-8")) or {}
+        except (OSError, yaml.YAMLError):
+            pass
+        opened_with = request.config.get('_opened_with')
+        if isinstance(opened_with, dict) and isinstance(in_file, dict) and isinstance(in_file.get("attributes"), dict):
+            from ..services.saved_paths import keep_newer
+            raw_attributes = keep_newer(raw_attributes, opened_with, in_file["attributes"], project_dir)
 
         print(f"[Configure] Instance name: {instance_name}")
         print(f"[Configure] Raw attributes: {json.dumps(raw_attributes, indent=2)[:500]}")
@@ -790,10 +799,12 @@ async def configure_component(
         # Use correct YAML format: type + attributes
         yaml_config = {
             "type": component_type,
-            "attributes": validated_attributes
+            "attributes": validated_attributes,
+            # What else the file says about the step (`requirements`, `post_processing`, …) isn't in the form.
+            **{k: v for k, v in (in_file if isinstance(in_file, dict) else {}).items() if k not in ("type", "attributes")},
         }
 
-        with open(yaml_file, 'w') as f:
+        with open(yaml_file, 'w', encoding="utf-8") as f:
             yaml.dump(yaml_config, f, default_flow_style=False, sort_keys=False)
 
         print(f"[Configure] Updated component configuration: {yaml_file}")

@@ -13,6 +13,8 @@ from __future__ import annotations
 import re
 from datetime import datetime
 
+from .saved_paths import for_file
+
 # <module>/defs/<id>/defs.yaml or src/<module>/defs/<id>/defs.yaml: the two layouts discovery reads.
 _COMPONENT_YAML = re.compile(r"^(?:src/)?[^/]+/defs/(?P<id>[^/]+)/defs\.ya?ml$")
 _COMPONENT_DIR = re.compile(r"^(?:src/)?[^/]+/defs/(?P<id>[^/]+)$")
@@ -55,14 +57,25 @@ def _found_on_disk(project_service, project) -> dict:
     return {c.id: c for c in scratch.components}
 
 
+def _differs(project_dir, listed, found) -> bool:
+    """Whether the file says something else than Designer's list. A path is written with or without `{{ project_root }}` filled in."""
+    return (listed.component_type, for_file(listed.attributes or {}, project_dir), listed.translation or None) != (
+        found.component_type, for_file(found.attributes or {}, project_dir), found.translation or None)
+
+
 def missed(project_service, project) -> list[dict]:
-    """What was added while nobody had the project open (by hand, `git pull`, another program), as a change batch."""
+    """What was added, edited or deleted while nobody had the project open (by hand, `git pull`, another program), as a change batch."""
     root = project_service._get_project_dir(project)
-    known = {c.id for c in project.components}
+    known = {c.id: c for c in project.components}
     paths = {p.parent.name: p.relative_to(root).as_posix() for pattern in ("*/defs/*/defs.yaml", "src/*/defs/*/defs.yaml") for p in root.glob(pattern)}
-    if not set(paths) - known:
+    if not paths:  # another layout, or its files aren't there right now: nothing to compare with
         return []
-    return [{"kind": "added", "path": paths[cid]} for cid in sorted(set(paths) & set(_found_on_disk(project_service, project)) - known)]
+    found = {cid: c for cid, c in _found_on_disk(project_service, project).items() if cid in paths}
+    changes = [{"kind": "added", "path": paths[cid]} for cid in sorted(found.keys() - known.keys())]
+    changes += [{"kind": "modified", "path": paths[cid]} for cid in sorted(found.keys() & known.keys())
+                if _differs(root, known[cid], found[cid]) and _uses_attributes_shape(root, cid)]
+    defs = next(iter(paths.values())).rsplit("/", 2)[0]
+    return changes + [{"kind": "deleted", "path": f"{defs}/{cid}/defs.yaml"} for cid in sorted(known.keys() - paths.keys())]
 
 
 def sync_components(project_service, project_id: str, changes: list[dict]):
@@ -91,7 +104,7 @@ def sync_components(project_service, project_id: str, changes: list[dict]):
             project.components.append(found)
             summary["added"].append(cid)
         elif _uses_attributes_shape(project_dir, cid):
-            if (existing.component_type, existing.attributes, existing.translation) != (found.component_type, found.attributes, found.translation):
+            if _differs(project_dir, existing, found):
                 existing.component_type = found.component_type
                 existing.attributes = found.attributes
                 existing.translation = found.translation
