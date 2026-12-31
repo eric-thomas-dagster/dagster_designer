@@ -130,6 +130,19 @@ def test_the_tools_are_asked_for_once(tmp_path, monkeypatch):
     assert len(asked) == 3
 
 
+def test_a_server_is_told_where_the_projects_connections_are(tmp_path, monkeypatch):
+    asked = []
+    monkeypatch.setattr(agent_tools, "_ask", lambda python, folder, request: asked.append(request["defs"]) or {"error": "x"})
+    tables = step("tables", "ContextSqlToolServerComponent", resource_key="t", mcp_server_resource_key="tables", sql_resource_key="shop")
+    ask = lambda: asyncio.run(agent_tools.tools_of(NS(id="p2"), tables, sys.executable, tmp_path))  # noqa: E731
+    ask()
+    (tmp_path / "shop" / "defs").mkdir(parents=True)
+    ask()
+    (tmp_path / "src" / "shop" / "defs").mkdir(parents=True)
+    ask()
+    assert asked == [str(tmp_path), str(tmp_path / "shop" / "defs"), str(tmp_path / "src" / "shop" / "defs")]
+
+
 def test_the_lister_explains_what_went_wrong():
     sys.path.insert(0, str(agent_tools.SCRIPT.parent))
     import list_agent_tools as lister

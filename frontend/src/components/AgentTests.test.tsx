@@ -2,7 +2,8 @@
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
-import { agentsApi, type AgentTests as Tests } from '@/services/api';
+import { useProjectStore } from '@/hooks/useProject';
+import { agentsApi, agentToolsApi, type AgentTests as Tests } from '@/services/api';
 import { AgentTests, DeployedTests, sumUp, testFrom } from './AgentTests';
 
 const TESTS: Tests = {
@@ -46,6 +47,25 @@ it('runs them all, or one', async () => {
   await screen.findByText('Running, 2 to go');
   expect(run).toHaveBeenCalledWith('p', 'helper', AGENT, ['b'], false, { looking: [], without: [] });
   screen.getByRole('button', { name: 'Stop' });
+});
+
+it('knows what charts and files can do, which is not on the list of connections', async () => {
+  const server = (id: string, type: string) => ({ id, component_type: `dagster_community_components.${type}Component`, attributes: { mcp_server_resource_key: `${id}_key` } });
+  useProjectStore.setState({ currentProject: { id: 'p', components: [server('charts', 'ReportToolsServer'), server('tables', 'ContextSqlToolServer')] } as any });
+  vi.spyOn(agentToolsApi, 'list').mockResolvedValue({ servers: [{ step: 'tables', name: 'tables_key' }] as any, offered: [] });
+  const tool = (name: string) => ({ name, description: '', read_only: null, inputs: {} });
+  const ask = vi.spyOn(agentToolsApi, 'tools').mockImplementation(async (_, step) => ({ name: step, tools: [tool(step === 'charts' ? 'make_chart' : 'list_tables')] }) as any);
+  const run = vi.spyOn(agentsApi, 'runTests').mockResolvedValue(TESTS);
+  try {
+    show({ attributes: { asset_name_prefix: 'helper', steps: [{ id: 'answer', op: 'claude_code', allowed_tools: [], mcp_servers: [{ server_resource_key: 'charts_key' }, { server_resource_key: 'tables_key' }] }] } });
+    await screen.findByText(/Left out: make chart/i);
+    expect(screen.queryByText(/couldn’t be read/)).toBeNull();
+    expect(ask.mock.calls.map((c) => c[1])).toEqual(['charts', 'tables']);
+    fireEvent.click(screen.getByRole('button', { name: 'Run this one: Tell me a joke' }));
+    await waitFor(() => expect(run.mock.calls[0][5]).toEqual({ looking: ['list_tables'], without: ['make_chart'] }));
+  } finally {
+    useProjectStore.setState({ currentProject: null });
+  }
 });
 
 it('adds one, a line for each thing, and takes an idea', async () => {

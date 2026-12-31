@@ -185,8 +185,7 @@ def server_of(project: Any, tool: str, python: Path, folder: Path) -> tuple[dict
     component_id = {"KnowledgeSearchServerComponent": "knowledge_search_server", "KnowledgeGraphSearchServerComponent": "knowledge_graph_search_server"}.get(str(c.component_type).split(".")[-1]) if c else None
     if not component_id:
         raise LookupProblem("That knowledge base has no search tool yet.")
-    defs = next(iter(sorted(folder.glob("src/*/defs"))), folder)
-    answer = agent_tools._ask(python, folder, {"type": c.component_type, "attributes": dict(c.attributes), "key": tool, "only": "server", "defs": str(defs)})
+    answer = agent_tools._ask(python, folder, {"type": c.component_type, "attributes": dict(c.attributes), "key": tool, "only": "server", "defs": agent_tools.defs_of(folder)})
     if "server" not in answer:
         raise LookupProblem(f"Its search tool couldn't be read: {answer.get('error')}")
     return answer["server"], component_id, dict(c.attributes)

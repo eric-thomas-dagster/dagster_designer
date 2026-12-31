@@ -421,9 +421,14 @@ def _ask(python: Path, folder: Path, request: dict[str, Any]) -> dict[str, Any]:
     return json.loads(line[8:]) if line else {"error": (done.stderr.strip().splitlines() or ["It couldn't be started."])[-1][:500]}
 
 
+def defs_of(folder: Path) -> str:
+    """Where a project's steps are: a server that uses a saved connection looks it up there."""
+    return str(next((d for pattern in ("src/*/defs", "*/defs") for d in sorted(folder.glob(pattern)) if d.is_dir()), folder))
+
+
 async def tools_of(project: Any, component: Any, python: Path, folder: Path, fresh: bool = False) -> dict[str, Any]:
     """{name, tools} or {error}. Kept for a while, because starting a server takes seconds."""
-    request = {"type": component.component_type, "attributes": dict(component.attributes or {}), "key": key_of(component)}
+    request = {"type": component.component_type, "attributes": dict(component.attributes or {}), "key": key_of(component), "defs": defs_of(folder)}
     saved = read_env_file(folder)
     now = json.dumps([request, hash(tuple(sorted(saved.items())))], sort_keys=True, default=str)
     had = _known.get((project.id, component.id))
