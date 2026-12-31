@@ -139,3 +139,31 @@ def test_where_the_description_is_kept_survives_saving():
     from app.api.templates_registry import merge_plan_attributes
     kept = {"defs_state": {"management_type": "LEGACY_CODE_SERVER_SNAPSHOTS"}}
     assert merge_plan_attributes("openapi_tool_server", kept, {"defs_state"}, {"defs_state": {"type": "string"}}) == (kept, [])
+
+
+def test_a_key_that_is_here_already_is_used_by_its_name(tmp_path, monkeypatch):
+    import asyncio
+    from types import SimpleNamespace as Some
+    from app.api import connections as page, templates_registry
+    from app.services.warehouse_recipe_service import read_env_file
+    found = w.about("https://parcels.test/openapi.json", SPEC)
+    step, saved = Some(id="parcels", component_type="x.OpenApiToolServerComponent", attributes={"mcp_server_resource_key": "parcels", "mode": "mcp_server"}), []
+    async def give(value):
+        return value
+    monkeypatch.setattr(page, "_project", lambda _id: Some(id="p", components=[step]))
+    monkeypatch.setattr(page, "_schema", lambda _c: give(({"category": "ai", "component_type": step.component_type}, {"attributes": {}})))
+    monkeypatch.setattr(page, "_server", lambda *_a: give(step))
+    monkeypatch.setattr(page.connections, "learn_default_keys", lambda _p: give(None))
+    monkeypatch.setattr(page.project_service, "_get_project_dir", lambda _p: tmp_path)
+    monkeypatch.setattr(page.library_versions, "installed_version", lambda _f: "0.10.333")
+    monkeypatch.setattr(page.web_service_tools, "look", lambda _u: give(found))
+    monkeypatch.setattr(templates_registry, "update_component_instance_attributes", lambda _i, r: give(saved.append(r.attributes)))
+    save = lambda name: asyncio.run(page.save_connection("p", page.SaveRequest(component_id="web_service", step="parcels", values={
+        "resource_key": "parcels", "url": found["url"], "tools": ["getParcel"], "key": {"variable": name}})))
+    (tmp_path / ".env").write_text("PARCELS_KEY=abc\nOWN='Bearer abc'\n")
+    save("PARCELS_KEY")
+    assert saved[-1]["api_key_env_var"] == "PARCELS_KEY" and read_env_file(tmp_path)["PARCELS_KEY"] == "abc"
+    save("OWN")  # "Bearer" is sent in front of it, so it can't be in the key as well
+    assert saved[-1]["api_key_env_var"] == "PARCELS_KEY" and read_env_file(tmp_path)["OWN"] == "Bearer abc"
+    with pytest.raises(page.HTTPException, match="GONE isn't saved"):
+        save("GONE")

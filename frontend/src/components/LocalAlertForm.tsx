@@ -2,10 +2,11 @@ import { useState } from 'react';
 import { Loader2 } from 'lucide-react';
 import { useProjectStore } from '@/hooks/useProject';
 import { installViaCli } from '@/lib/installViaCli';
-import { alertProblem, buildAlert, mailServerFor, type AlertAnswers, type AlertChannel } from '@/lib/localAlert';
+import { alertProblem, buildAlert, mailServerFor, secretNameOf, type AlertAnswers, type AlertChannel } from '@/lib/localAlert';
 import { restartForKeys } from '@/lib/restartForKeys';
 import { validateProjectOrRollback } from '@/lib/validateProjectOrRollback';
 import { envVarsApi, projectsApi } from '@/services/api';
+import { KeyFromPlus } from './KeyFromPlus';
 import { notify } from './Notifications';
 
 const CHANNELS: { value: AlertChannel; label: string }[] = [
@@ -29,6 +30,10 @@ export function LocalAlertForm({ taken, onDone, checks }: { taken: string[]; onD
   const [saving, setSaving] = useState(false);
   const set = (patch: Partial<AlertAnswers>) => setA((prev) => ({ ...prev, ...patch }));
   const problem = alertProblem(a);
+  const plus = currentProject && <KeyFromPlus projectId={currentProject.id} names={[secretNameOf(a, taken)]} sayName onCopied={(saved) => set({ saved })} />;
+  const copied = a.saved && (
+    <span className="mt-1 block text-xs text-gray-600">Uses <span className="break-all font-mono">{a.saved}</span>, copied from Dagster+. <button type="button" onClick={() => set({ saved: undefined })} className="text-primary hover:underline">Paste one instead</button></span>
+  );
 
   const save = async () => {
     if (!currentProject || problem || saving) return;
@@ -97,7 +102,7 @@ export function LocalAlertForm({ taken, onDone, checks }: { taken: string[]; onD
         <div role="radiogroup" aria-label="Tell me by" className="mt-1 flex gap-4">
           {CHANNELS.map((c) => (
             <label key={c.value} className="flex items-center gap-1.5">
-              <input type="radio" name="alert-channel" checked={a.channel === c.value} onChange={() => set({ channel: c.value })} />
+              <input type="radio" name="alert-channel" checked={a.channel === c.value} onChange={() => set({ channel: c.value, saved: undefined })} />
               {c.label}
             </label>
           ))}
@@ -109,15 +114,17 @@ export function LocalAlertForm({ taken, onDone, checks }: { taken: string[]; onD
           <label className="block">Send to<input className={INPUT} value={a.to} onChange={(e) => set({ to: e.target.value })} placeholder="you@company.com" /></label>
           <label className="block">Send from<input className={INPUT} value={a.from} onChange={(e) => set({ from: e.target.value })} placeholder="alerts@company.com" /></label>
           <label className="block">Mail server<input className={INPUT} value={a.server} onChange={(e) => set({ server: e.target.value })} placeholder={mailServerFor(a.from) || 'smtp.company.com'} /></label>
-          <label className="block">Password<input type="password" autoComplete="off" className={INPUT} value={a.password} onChange={(e) => set({ password: e.target.value })} /></label>
+          {copied ? <div>Password{copied}</div> : (
+            <div><label className="block">Password<input type="password" autoComplete="off" className={INPUT} value={a.password} onChange={(e) => set({ password: e.target.value })} /></label>{!a.password && plus}</div>
+          )}
           <p className="col-span-2 text-xs text-gray-600">Gmail, Yahoo and iCloud need an “app password”, made in that account’s security settings.</p>
         </div>
-      ) : (
-        <label className="block">
+      ) : copied ? <div>{a.channel === 'slack' ? 'Slack link' : 'Teams link'}{copied}</div> : (
+        <div><label className="block">
           {a.channel === 'slack' ? 'Slack link' : 'Teams link'}
           <input type="password" autoComplete="off" className={INPUT} value={a.webhook} onChange={(e) => set({ webhook: e.target.value })} placeholder="https://…" />
           <span className="mt-1 block text-xs text-gray-600">{LINK_HELP[a.channel]}</span>
-        </label>
+        </label>{!a.webhook && plus}</div>
       )}
 
       <label className="flex items-center gap-2">

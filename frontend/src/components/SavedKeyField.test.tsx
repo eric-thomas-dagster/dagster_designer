@@ -1,11 +1,12 @@
 // @vitest-environment jsdom
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { useState } from 'react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { SavedKeyField } from './SavedKeyField';
 
 const h = vi.hoisted(() => ({ keys: [] as Array<{ name: string; filled_in: boolean }>, keep: vi.fn() }));
-vi.mock('./KeyFromPlus', () => ({ KeyFromPlus: () => null })); // has its own tests
+vi.mock('./KeyFromPlus', () => ({ KeyFromPlus: () => null, usePlusKeys: () => [] })); // has its own tests
 vi.mock('@/services/api', () => ({ connectionsApi: { keys: async () => ({ keys: h.keys }), keepKey: h.keep } }));
 
 const show = (onChange = vi.fn(), value = '', oneService = false) => {
@@ -46,4 +47,26 @@ describe('a key field', () => {
     expect(await screen.findByText('SHOP_KEY')).toBeTruthy();
     expect(screen.queryByPlaceholderText('Paste it here')).toBeNull();
   });
+});
+
+it('lets Save wait for a key that was just pasted', async () => {
+  h.keys = [];
+  let kept: (v: { name: string }) => void = () => {};
+  h.keep.mockReset().mockImplementation(() => new Promise((r) => { kept = r; }));
+  const saved: string[] = [];
+  function Step() {
+    const [name, setName] = useState('');
+    return <><SavedKeyField projectId="p" componentType="acme" field="api_key" value={name} onChange={setName} /><button onClick={() => saved.push(name)}>Save</button></>;
+  }
+  render(<QueryClientProvider client={new QueryClient()}><Step /></QueryClientProvider>);
+  const box = await screen.findByLabelText('New key');
+  fireEvent.change(box, { target: { value: 'k' } });
+  const button = screen.getByRole('button', { name: 'Save' });
+  fireEvent.blur(box, { relatedTarget: button });
+  fireEvent.click(button);
+  expect(saved).toEqual([]);
+  kept({ name: 'ACME_API_KEY' });
+  await waitFor(() => expect(saved).toEqual(['ACME_API_KEY']));
+  fireEvent.click(button);
+  expect(saved).toHaveLength(2);
 });

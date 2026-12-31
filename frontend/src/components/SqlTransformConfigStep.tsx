@@ -2,6 +2,7 @@ import { useEffect, useState } from 'react';
 import { X, Loader2, Sparkles, Database } from 'lucide-react';
 import { useProjectStore } from '@/hooks/useProject';
 import { assetsApi, projectsApi, API_BASE } from '@/services/api';
+import { KeyNameField } from './KeyNameField';
 import { notify } from './Notifications';
 import { CloseOnEsc } from './CloseOnEsc';
 
@@ -132,14 +133,16 @@ export function SqlTransformConfigStep({
               )
             ) : (
               <div>
-                <input
-                  type="text"
-                  value={connectionUrlEnvVar}
-                  onChange={(e) => setConnectionUrlEnvVar(e.target.value)}
-                  placeholder="DATABASE_URL"
-                  className="w-full px-2.5 py-1.5 text-sm border border-gray-300 rounded-md focus:outline-none focus:ring-2 focus:ring-blue-500 font-mono"
-                />
-                <p className="text-[10px] text-gray-400 mt-0.5">Env var holding a bare SQLAlchemy URL — read at runtime, never stored here.</p>
+                <KeyNameField label="Connection string" usual="DATABASE_URL" value={connectionUrlEnvVar} onChange={setConnectionUrlEnvVar}>
+                  <input
+                    type="text"
+                    value={connectionUrlEnvVar}
+                    onChange={(e) => setConnectionUrlEnvVar(e.target.value)}
+                    placeholder="DATABASE_URL"
+                    className="w-full px-2.5 py-1.5 text-sm border border-gray-300 rounded-md focus:outline-none focus:ring-2 focus:ring-blue-500 font-mono"
+                  />
+                </KeyNameField>
+                <p className="text-[10px] text-gray-400 mt-0.5">The connection string itself looks like <span className="font-mono">postgresql://user:pass@host/db</span>.</p>
               </div>
             )}
           </div>

@@ -3,7 +3,9 @@ import { Loader2, X } from 'lucide-react';
 import { connectionsApi, type WebService, type WebServiceAction } from '@/services/api';
 import { useProjectStore } from '@/hooks/useProject';
 import { useEscape } from '@/hooks/useEscape';
+import { serverKeyName } from '@/lib/keyNames';
 import { atFirst, nameFor } from '@/lib/webService';
+import { KeyFromPlus } from './KeyFromPlus';
 
 const words = (e: any, fallback: string) => e?.response?.data?.detail || e?.message || fallback;
 const input = 'mt-1 w-full rounded-md border border-gray-300 px-3 py-1.5 text-sm text-gray-900';
@@ -48,6 +50,8 @@ export function WebServiceTools({ projectId, step, onClose, onSaved }: {
   const [name, setName] = useState('');
   const [named, setNamed] = useState(false);
   const [key, setKey] = useState('');
+  /** The name of a key that was copied here from Dagster+, instead of a typed one. */
+  const [copied, setCopied] = useState<string | null>(null);
   const [saved, setSaved] = useState<{ url: string; key: boolean } | null>(null);
   const [search, setSearch] = useState('');
   const [busy, setBusy] = useState<'looking' | 'saving' | null>(step ? 'looking' : null);
@@ -92,7 +96,7 @@ export function WebServiceTools({ projectId, step, onClose, onSaved }: {
     setBusy('saving');
     setProblem(null);
     try {
-      const r = await connectionsApi.save(projectId, { component_id: 'web_service', step, values: { resource_key: name.trim(), url: service!.url, tools: chosen, key } });
+      const r = await connectionsApi.save(projectId, { component_id: 'web_service', step, values: { resource_key: name.trim(), url: service!.url, tools: chosen, key: copied ? { variable: copied } : key } });
       await useProjectStore.getState().loadProject(projectId);
       onSaved(r.connection);
     } catch (e) {
@@ -105,8 +109,10 @@ export function WebServiceTools({ projectId, step, onClose, onSaved }: {
   const shown = (service?.can ?? []).filter((a) => !q || `${a.text} ${a.id}`.toLowerCase().includes(q));
   const way = service?.key;
   const askKey = !!way && way.kind !== 'unsupported';
-  const waits = !!way?.next_update && (way.needed || !!key.trim());
-  const noKey = !!way?.needed && !keySaved && !key.trim();
+  const hasKey = !!copied || !!key.trim();
+  const waits = !!way?.next_update && (way.needed || hasKey);
+  const noKey = !!way?.needed && !keySaved && !hasKey;
+  const keyName = serverKeyName('web_service', { resource_key: name });
   const ready = !!service && !!chosen.length && !!name.trim() && !waits && !noKey && !busy;
 
   return (
@@ -124,7 +130,7 @@ export function WebServiceTools({ projectId, step, onClose, onSaved }: {
           <div>
             <label className="block text-sm font-medium text-gray-800" htmlFor="web-service-address">Address of its API documentation</label>
             <div className="mt-1 flex gap-2">
-              <input id="web-service-address" autoFocus={!step} value={address} onChange={(e) => { setAddress(e.target.value); setService(null); setProblem(null); }} placeholder="https://api.example.com/docs" autoComplete="off" spellCheck={false} className={input.replace('mt-1 ', '')} />
+              <input id="web-service-address" autoFocus={!step} value={address} onChange={(e) => { setAddress(e.target.value); setService(null); setCopied(null); setProblem(null); }} placeholder="https://api.example.com/docs" autoComplete="off" spellCheck={false} className={input.replace('mt-1 ', '')} />
               {!service && <button type="submit" disabled={!address.trim() || !!busy} className="flex shrink-0 items-center gap-1.5 rounded-md bg-primary px-3 py-1.5 text-sm text-primary-foreground hover:opacity-90 disabled:opacity-50">{busy === 'looking' && <Loader2 className="h-3.5 w-3.5 animate-spin" />}{busy === 'looking' ? 'Looking…' : 'Look'}</button>}
             </div>
             {!service && !problem && <p className="mt-1 text-xs text-gray-500">The page that shows what its API can do, or its OpenAPI file. Many company tools have one too: ask whoever runs it.</p>}
@@ -137,7 +143,8 @@ export function WebServiceTools({ projectId, step, onClose, onSaved }: {
               <Actions title="Do something" note="These can add, change or delete things there, or only search. Agents don’t ask first." actions={shown.filter((a) => !a.looks)} chosen={chosen} onChange={setChosen} />
               {!shown.length && <p className="text-sm text-gray-500">Nothing matches that.</p>}
               {chosen.length > 20 && <p className="text-xs text-amber-700">You ticked {chosen.length}. Agents choose better from a short list.</p>}
-              {askKey && (
+              {askKey && copied && <p className="text-sm text-gray-800"><span className="font-medium">Key</span><span className="mt-1 block text-xs text-gray-500">Uses <span className="break-all font-mono text-gray-700">{copied}</span>, copied from Dagster+. <button type="button" onClick={() => setCopied(null)} className="text-primary hover:underline">Paste one instead</button></span></p>}
+              {askKey && !copied && (<div>
                 <label className="block text-sm font-medium text-gray-800">
                   {way.kind === 'password' ? 'User name and password' : 'Key'}{way.needed && <span className="text-red-600"> *</span>}
                   <input type="password" value={key} onChange={(e) => setKey(e.target.value)} autoComplete="off" placeholder={keySaved ? 'Saved. Type a new one to replace it.' : ''} className={input} />
@@ -145,7 +152,8 @@ export function WebServiceTools({ projectId, step, onClose, onSaved }: {
                     {way.kind === 'password' ? 'Written as name:password. ' : ''}{way.needed ? 'You get one from the service. It is kept in the project’s .env file.' : 'Leave empty if it doesn’t need one.'}
                   </span>
                 </label>
-              )}
+                {!key && !keySaved && keyName && <KeyFromPlus projectId={projectId} names={[keyName]} sayName onCopied={setCopied} />}
+              </div>)}
               {waits && <p role="status" className="text-sm text-amber-700">Keys for this service work from the next update of the component library.{way?.needed ? ' It can’t be added yet.' : ' Leave the key empty to add it without one.'}</p>}
               <label className="block text-sm font-medium text-gray-800">
                 Name

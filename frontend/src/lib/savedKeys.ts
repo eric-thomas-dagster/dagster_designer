@@ -41,6 +41,11 @@ export function keyHelp(help: string): string {
   return plain.charAt(0).toUpperCase() + plain.slice(1);
 }
 
+/** A setting that holds the key itself, with a saved key to pick under it: "Use ${X} for env vars." is then done for the person. */
+export function heldKeyHelp(help: string): string {
+  return help.replace(/\s*\(use \$\{\w+\}[^)]*\)/gi, '').replace(/\s+with \$\{\w+\} syntax/gi, '').replace(/(^|\s)Use \$\{\w+\}[^.]*(\.|$)/gi, '').trim();
+}
+
 /** Many steps take a key two ways: typed into the step's file (`api_key`), or saved (`api_key_env_var`). Two fields
  * both called "Api Key" is a puzzle, so only the saved one is shown, unless the other is already in use. */
 export function savedTwinShown(name: string, value: unknown, properties: Record<string, unknown> | undefined): boolean {

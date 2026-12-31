@@ -3,6 +3,7 @@ import * as Dialog from '@radix-ui/react-dialog';
 import { X, Globe, Loader2, ChevronRight, Check, Play, Lock, Search, KeyRound } from 'lucide-react';
 import { monitorSiteApi, projectsApi, type MonitorSiteOptions, type MonitorSiteRequest, type MonitorSiteTargetField } from '@/services/api';
 import { useProjectStore } from '@/hooks/useProject';
+import { KeyNameField } from './KeyNameField';
 import { BackButton } from './BackButton';
 import { useProjectEnvVars } from './ingestion-wizard/EnvVarPicker';
 import { notify } from './Notifications';
@@ -33,13 +34,25 @@ const splitList = (s: string) => s.split(/[\s,]+/).map((x) => x.trim()).filter(B
 
 /** The config form's env_var credential widget (a NAME, with a warning when it looks like a pasted value), plus the
  *  project's own variables as suggestions. It never takes a value. */
-function EnvVarNameInput({ projectId, value, onChange, label, help }: {
+function EnvVarNameInput({ projectId, value, onChange, label, help, usual }: {
   projectId: string; value: string; onChange: (v: string) => void; label: string; help?: string;
+  /** What it is usually called, such as VERCEL_TOKEN. */
+  usual: string;
 }) {
+  const { currentProject } = useProjectStore();
   const listId = useId();
   const { data: vars } = useProjectEnvVars(projectId);
   const looksLikeName = value === '' || ENV_NAME.test(value);
   const defined = (vars ?? []).some((v) => v.key === value);
+  if (currentProject && !currentProject.is_dagster_plus) {
+    return (
+      <div>
+        <span className="block text-xs font-medium text-gray-700 mb-1">{label}</span>
+        <KeyNameField label={label} usual={usual} value={value} onChange={onChange}>{null}</KeyNameField>
+        {help && <p className="mt-1 text-xs text-gray-500">{help}</p>}
+      </div>
+    );
+  }
   return (
     <label className="block">
       <span className="block text-xs font-medium text-gray-700 mb-1">{label}</span>
@@ -358,7 +371,7 @@ export function PublishMonitorSiteDialog({ open, onOpenChange, projectId, onCrea
                     placeholder="https://acme.dagster.cloud/prod/graphql"
                     help={isCloud ? 'Your Dagster+ deployment.' : 'The site reads it from its host, so it must be reachable from there (a Dagster+ deployment, not localhost).'} />
                 </div>
-                <EnvVarNameInput projectId={projectId} label="Dagster API token" value={tokenEnv} onChange={setTokenEnv}
+                <EnvVarNameInput projectId={projectId} label="Dagster API token" usual="DAGSTER_CLOUD_API_TOKEN" value={tokenEnv} onChange={setTokenEnv}
                   help="A Dagster+ user token that can launch runs. Copied to the host by name; it never reaches the page." />
 
                 <div>
@@ -441,7 +454,7 @@ export function PublishMonitorSiteDialog({ open, onOpenChange, projectId, onCrea
                   {targetDef?.fields.map((f) => {
                     const v = fieldValue(f);
                     const label = `${f.label}${f.required ? ' *' : ''}`;
-                    if (f.kind === 'env_var') return <EnvVarNameInput key={f.name} projectId={projectId} label={label} value={String(v)} onChange={(x) => setField(f.name, x)} help={f.help} />;
+                    if (f.kind === 'env_var') return <EnvVarNameInput key={f.name} projectId={projectId} label={label} usual={String(f.default || f.name.replace(/_env_var$/, '').toUpperCase())} value={String(v)} onChange={(x) => setField(f.name, x)} help={f.help} />;
                     if (f.kind === 'boolean') return (
                       <label key={f.name} className="flex items-start gap-2 text-sm text-gray-700 pt-5">
                         <input type="checkbox" checked={!!v} onChange={(e) => setField(f.name, e.target.checked)} />
@@ -483,8 +496,8 @@ export function PublishMonitorSiteDialog({ open, onOpenChange, projectId, onCrea
                 <div className="grid grid-cols-2 gap-3">
                   {mode === 'password' && (
                     <>
-                      <EnvVarNameInput projectId={projectId} label="Password" value={passwordEnv} onChange={setPasswordEnv}
-                        help="Env var holding the password (12+ characters); stored on the host as a secret." />
+                      <EnvVarNameInput projectId={projectId} label="Password" usual="SITE_PASSWORD" value={passwordEnv} onChange={setPasswordEnv}
+                        help="12 characters or more. Stored on the host as a secret." />
                       <TextField label="User name (optional)" value={passwordUser} onChange={setPasswordUser} help="Default: any user name." />
                     </>
                   )}
@@ -498,17 +511,17 @@ export function PublishMonitorSiteDialog({ open, onOpenChange, projectId, onCrea
                     <>
                       <TextField label="OpenID Connect issuer" value={issuer} onChange={setIssuer} placeholder="https://accounts.google.com" mono
                         help="Google by default; Okta, Entra, Auth0, Clerk and the like work too." />
-                      <EnvVarNameInput projectId={projectId} label="OAuth client ID" value={clientIdEnv || 'SIGNIN_CLIENT_ID'} onChange={setClientIdEnv} />
-                      <EnvVarNameInput projectId={projectId} label="OAuth client secret" value={clientSecretEnv || 'SIGNIN_CLIENT_SECRET'} onChange={setClientSecretEnv} />
-                      <EnvVarNameInput projectId={projectId} label="Session secret" value={sessionSecretEnv} onChange={setSessionSecretEnv}
+                      <EnvVarNameInput projectId={projectId} label="OAuth client ID" usual="SIGNIN_CLIENT_ID" value={clientIdEnv || 'SIGNIN_CLIENT_ID'} onChange={setClientIdEnv} />
+                      <EnvVarNameInput projectId={projectId} label="OAuth client secret" usual="SIGNIN_CLIENT_SECRET" value={clientSecretEnv || 'SIGNIN_CLIENT_SECRET'} onChange={setClientSecretEnv} />
+                      <EnvVarNameInput projectId={projectId} label="Session secret" usual="SIGNIN_SESSION_SECRET" value={sessionSecretEnv} onChange={setSessionSecretEnv}
                         help="A long random string (openssl rand -hex 32). Register https://<project>.vercel.app/api/auth/callback as the redirect URI." />
                     </>
                   )}
                   {mode === 'azure_entra' && (
                     <>
                       <TextField label="Tenant ID" value={tenantId} onChange={setTenantId} mono placeholder="00000000-0000-0000-0000-000000000000" />
-                      <EnvVarNameInput projectId={projectId} label="Entra client ID" value={clientIdEnv || 'AZURE_SIGNIN_CLIENT_ID'} onChange={setClientIdEnv} />
-                      <EnvVarNameInput projectId={projectId} label="Entra client secret" value={clientSecretEnv || 'AZURE_SIGNIN_CLIENT_SECRET'} onChange={setClientSecretEnv} />
+                      <EnvVarNameInput projectId={projectId} label="Entra client ID" usual="AZURE_SIGNIN_CLIENT_ID" value={clientIdEnv || 'AZURE_SIGNIN_CLIENT_ID'} onChange={setClientIdEnv} />
+                      <EnvVarNameInput projectId={projectId} label="Entra client secret" usual="AZURE_SIGNIN_CLIENT_SECRET" value={clientSecretEnv || 'AZURE_SIGNIN_CLIENT_SECRET'} onChange={setClientSecretEnv} />
                     </>
                   )}
                   {mode === 'managed' && (

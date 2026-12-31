@@ -3,6 +3,8 @@ import { useEffect, useRef, useState } from 'react';
 import { X, Loader2, FileText, Plus, Sparkles, Image as ImageIcon, Crosshair } from 'lucide-react';
 import { useProjectStore } from '@/hooks/useProject';
 import { keepOtherSettings } from '@/lib/guidedEdit';
+import { modelKeyName } from '@/lib/keyNames';
+import { KeyNameField } from './KeyNameField';
 import { notify } from './Notifications';
 import { DocumentPreviewPanel } from './DocumentPreviewPanel';
 import { DocumentAnnotator, type FieldRegion } from './DocumentAnnotator';
@@ -373,26 +375,30 @@ export function DocumentExtractorConfigStep({
                 <p className="text-[10px] text-gray-400 mt-0.5">litellm format, e.g. gpt-5.4-mini, claude-sonnet-5-6</p>
               </div>
               <div>
-                <label className="block text-xs font-medium text-gray-700 mb-1">API key env var</label>
-                <input
-                  type="text"
-                  value={apiKeyEnvVar}
-                  onChange={(e) => setApiKeyEnvVar(e.target.value)}
-                  className="w-full px-2.5 py-1.5 text-sm border border-gray-300 rounded-md focus:outline-none focus:ring-2 focus:ring-blue-500 font-mono"
-                />
+                <label className="block text-xs font-medium text-gray-700 mb-1">API key</label>
+                <KeyNameField label="API key" usual={modelKeyName(model)} value={apiKeyEnvVar} onChange={setApiKeyEnvVar}>
+                  <input
+                    type="text"
+                    value={apiKeyEnvVar}
+                    onChange={(e) => setApiKeyEnvVar(e.target.value)}
+                    className="w-full px-2.5 py-1.5 text-sm border border-gray-300 rounded-md focus:outline-none focus:ring-2 focus:ring-blue-500 font-mono"
+                  />
+                </KeyNameField>
               </div>
               <div className="col-span-2">
                 <label className="block text-xs font-medium text-gray-700 mb-1">
-                  API base env var <span className="text-gray-400 font-normal">(optional, for a local model)</span>
+                  Server address <span className="text-gray-400 font-normal">(optional, for a local model)</span>
                 </label>
-                <input
-                  type="text"
-                  value={apiBaseEnvVar}
-                  onChange={(e) => setApiBaseEnvVar(e.target.value)}
-                  placeholder="OLLAMA_API_BASE"
-                  className="w-full px-2.5 py-1.5 text-sm border border-gray-300 rounded-md focus:outline-none focus:ring-2 focus:ring-blue-500 font-mono"
-                />
-                <p className="text-[10px] text-gray-400 mt-0.5">Name of the env var holding the server URL, e.g. OLLAMA_API_BASE=http://localhost:11434 with model <span className="font-mono">ollama/llava</span>. Leave empty for OpenAI, Anthropic and other hosted providers.</p>
+                <KeyNameField label="Server address" usual="OLLAMA_API_BASE" value={apiBaseEnvVar} onChange={setApiBaseEnvVar} oneService>
+                  <input
+                    type="text"
+                    value={apiBaseEnvVar}
+                    onChange={(e) => setApiBaseEnvVar(e.target.value)}
+                    placeholder="OLLAMA_API_BASE"
+                    className="w-full px-2.5 py-1.5 text-sm border border-gray-300 rounded-md focus:outline-none focus:ring-2 focus:ring-blue-500 font-mono"
+                  />
+                </KeyNameField>
+                <p className="text-[10px] text-gray-400 mt-0.5">Such as http://localhost:11434 with model <span className="font-mono">ollama/llava</span>. Leave empty for OpenAI, Anthropic and other hosted providers.</p>
               </div>
             </div>
 

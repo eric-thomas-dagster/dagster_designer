@@ -13,6 +13,7 @@ import { googleClientFrom } from '../lib/googleClient';
 import { toolsAfterSignIn } from '../lib/toolChoice';
 import { ToolChoice } from './ToolChoice';
 import { KeyFromPlus } from './KeyFromPlus';
+import { serverKeyName } from '@/lib/keyNames';
 import { useEscape } from '@/hooks/useEscape';
 
 const words = (e: any, fallback: string) => e?.response?.data?.detail || e?.message || fallback;
@@ -54,8 +55,8 @@ function Field({ projectId, field, value, onChange }: { projectId: string; field
       {field.help && <span className="mt-1 block text-xs font-normal text-gray-500">{field.help}</span>}
     </label>
   );
-  return field.secret && field.named && !text ? <div>{box}<button type="button" onClick={() => onChange({ variable: '' })} className="mt-0.5 text-xs text-primary hover:underline">Already on Dagster+? Use it by its name</button>
-    {field.saves_as && !field.saved && <KeyFromPlus projectId={projectId} names={[field.saves_as]} sayName onCopied={(variable) => onChange({ variable })} />}</div> : box;
+  return field.secret && (field.named || field.saves_as) && !text ? <div>{box}{field.named && <button type="button" onClick={() => onChange({ variable: '' })} className="mt-0.5 text-xs text-primary hover:underline">Already on Dagster+? Use it by its name</button>}
+    {field.saves_as && !field.saved && <KeyFromPlus projectId={projectId} names={[field.saves_as, ...(field.or_named ?? [])]} sayName onCopied={(variable) => onChange({ variable })} />}</div> : box;
 }
 
 /** Set up a connection, or change one: paste the key, and Designer stores it and wires it up. */
@@ -149,8 +150,11 @@ export function ConnectionForm({ projectId, componentId, title, step, service, s
   };
   const text = (name: string) => String(answers[name] ?? '').trim() || undefined;
   const google = data?.sign_in && 'client' in data.sign_in ? { client_id: text('client_id'), client_secret: text('client_secret'), access: text('access'), own_client: otherClient || undefined, step } : undefined;
+  // The short forms for a tool server name its key after the server, so what it is called depends on the other answers.
+  const known = (f: ConnectionField): ConnectionField => client && f.name === 'client_id' ? { ...f, help: `Leave empty to use the one from before (${client.slice(0, 12)}…).` }
+    : f.name === 'key' && f.secret && !f.named ? { ...f, saves_as: serverKeyName(componentId, answers) ?? undefined, or_named: componentId === 'github_server' ? ['GITHUB_TOKEN'] : undefined } : f;
   const show = (f: ConnectionField) => (
-    <Field key={f.name} projectId={projectId} field={client && f.name === 'client_id' ? { ...f, help: `Leave empty to use the one from before (${client.slice(0, 12)}…).` } : f} value={typed[f.name] ?? data?.values[f.name]} onChange={(v) => { setTyped((t) => ({ ...t, [f.name]: v })); if (google && ['access', 'client_id', 'client_secret'].includes(f.name)) setSignedIn(null); }} />
+    <Field key={f.name} projectId={projectId} field={known(f)} value={typed[f.name] ?? data?.values[f.name]} onChange={(v) => { setTyped((t) => ({ ...t, [f.name]: v })); if (google && ['access', 'client_id', 'client_secret'].includes(f.name)) setSignedIn(null); }} />
   );
   const { data: version } = useLibraryVersion(projectId);
   // Listed already, but no release of the library has it: saving could only fail.
