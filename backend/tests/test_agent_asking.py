@@ -114,6 +114,21 @@ def test_the_list_follows_what_agents_save_and_need(shop):
     assert asking.listed(shop.project.components) == []
 
 
+def test_the_server_stays_as_long_as_somebody_can_ask(shop):
+    shop.save("rules", "Returns")
+    rules, desk = (next(c for c in shop.project.components if c.id == id) for id in ("rules", "desk"))
+    desk.attributes["steps"][0]["mcp_servers"] = [{"server_resource_key": "ask_agents"}]
+    assert asking.goes_with(shop.project.components, rules) == ["rules_card"]
+    shop.project.components.remove(rules)
+    asking.follow(shop.project, shop.folder)
+    # The one that asked was the last to need it.
+    assert asking.goes_with(shop.project.components, desk) == ["ask_agents"]
+    # One that asks and is asked keeps it when it isn't asked any more.
+    shop.save("desk", "Hello")
+    shop.save("desk", None)
+    assert asking.server_of(shop.project.components) is not None and asking.listed(shop.project.components) == []
+
+
 def test_says_what_is_in_the_way(shop, tmp_path_factory):
     with pytest.raises(ValueError, match="come to it for"):
         shop.save("rules", "  ")
