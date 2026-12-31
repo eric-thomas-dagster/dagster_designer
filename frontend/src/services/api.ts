@@ -4631,6 +4631,7 @@ export interface AgentLive { agent: string; run_id: string; since: number; now: 
 export interface CopyComparison { state: 'none' | 'running' | 'done' | 'failed'; error?: string | null; steps?: string[]; live?: AgentLastRun | null; copy?: AgentLastRun | null; open?: string | null }
 
 /** What an agent's steps did the last time it ran. `at`: seconds. `input`: what was typed in for it. */
+export interface UnsentMessage { asset: string; run_id: string; at: number; failed: number; sent: number; why: string | null }
 export interface AgentLastRun { at: number; run_id: string; steps: AgentTry['steps']; input?: string | null; /** The day it ran for. */ partition?: string | null }
 
 /** An example of what an agent gets, and what a good answer does: one thing on each line. */
@@ -4818,6 +4819,9 @@ export const agentsApi = {
   live: async (projectId: string): Promise<{ agents: AgentLive[] }> => (await api.get(`/agents/${projectId}/live`)).data,
   lastRun: async (projectId: string, agent: string, assets: string[], inputTag?: string): Promise<{ last: AgentLastRun | null; ready: boolean }> =>
     (await api.get(`/agents/${projectId}/last-run?${new URLSearchParams([['agent', agent], ...(inputTag ? [['input_tag', inputTag]] : []), ...assets.map((a) => ['asset', a])])}`)).data,
+  /** Messages with its answer that didn't go out the last time. `assets`: what it saves. */
+  unsent: async (projectId: string, assets: string[]): Promise<{ messages: UnsentMessage[]; ready: boolean }> =>
+    (await api.get(`/agents/${projectId}/unsent?${new URLSearchParams(assets.map((a) => ['asset', a]))}`)).data,
   /** `ready` is false while Dagster is still starting. */
   receipt: async (projectId: string, runId: string, assets: string[], inputTag?: string): Promise<{ receipt: AgentReceipt | null; ready: boolean }> =>
     (await api.get(`/agents/${projectId}/receipt?${new URLSearchParams([['run_id', runId], ...(inputTag ? [['input_tag', inputTag]] : []), ...assets.map((a) => ['asset', a])])}`)).data,
