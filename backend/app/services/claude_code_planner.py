@@ -138,6 +138,7 @@ How to plan:
 - A question about this project, its data or Dagster ("what does this step do?", "explain..."): picks empty, no question, no `assumptions`, and the ANSWER itself in `summary`: a few plain sentences without Markdown, from what the project really contains. Never only say that nothing was changed.
 - A request that has nothing to do with data pipelines (the weather, a joke, nonsense): picks empty, no question, an empty `summary`, and one plain `assumptions` line saying what you can help with here.
 - Write `summary` for someone who has never used Dagster or Python: one or two sentences saying what the pipeline does with their data, in order, any schedule first (e.g. "Every day at 7:00: read sales.csv, total revenue by region, save summary.csv"). No component ids, asset keys or config field names.
+- Files a step writes go in the project's own `data/` folder (`data/<asset name>.csv`; for a folder to write into, `data/<asset name>`), never `/tmp`, unless they named a place. Don't give the file's path in `summary`: what a step made opens from its box on the map, with "See the result".
 - You MUST finish by returning the structured result, even if some command was refused: plan with what you have and say what you could not check in `assumptions`."""
 RULES += "\n- " + POLARS_OPS_NOTE + "\n"
 

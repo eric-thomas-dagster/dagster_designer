@@ -799,7 +799,7 @@ SYSTEM_PROMPT = (
     "`summary` is for someone who has never used Dagster or Python: say what "
     "the pipeline does with their data, in order, with any schedule first -- "
     "e.g. \"Every day at 7:00: read sales.csv, total revenue by region, save "
-    "summary.csv\". No component ids, asset keys or config field names. When "
+    "summary.csv\". No component ids, asset keys, config field names or folders: what a step made opens from its box. When "
     "the task is a question about the project, its data or Dagster instead of "
     "something to build, leave picks empty and write the ANSWER itself in "
     "`summary`: a few plain sentences without Markdown.\n\n"
@@ -1284,7 +1284,8 @@ SYSTEM_PROMPT = (
     "CONFIG — fill in sensible defaults so the plan is runnable end-to-end:\n"
     "- If a component writes to a file (dataframe_to_csv, dataframe_to_parquet, "
     "  dataframe_to_json, file_writer, save_to_disk, etc.), ALWAYS set the path field "
-    "  to `/tmp/{asset_name}.<ext>` (e.g. `/tmp/orders_report.csv`). Never omit it.\n"
+    "  to `data/{asset_name}.<ext>` (e.g. `data/orders_report.csv`), a folder in the project, unless the user "
+    "  names a place. The same for a folder to write into (`output_dir`: `data/{asset_name}`). Never `/tmp`, and never omit it.\n"
     "- If a component reads a URL or path, set the field only if the user gave one "
     "  explicitly. Otherwise use a clearly-placeholder value like `TODO_set_url` "
     "  so the user knows to fill it — do NOT invent a random URL.\n"
@@ -3380,6 +3381,12 @@ def _parses_as_json(text: str) -> bool:
         return False
 
 
+def _takes_json_text(field: str, spec: dict[str, Any]) -> bool:
+    """Whether a text setting holds JSON itself. One that names a file ("where it's kept (a JSON file)") holds a path."""
+    return (spec.get("type") == "string" and "JSON" in (spec.get("description") or "")
+            and not re.search(r"(^|_)(path|file|filename|dir|folder|url|uri|env_var)$", field))
+
+
 async def _sanitize_pick_configs(picks: list[GeniePick], components_by_id: dict[str, dict[str, Any]]) -> list[str]:
     """Final, deterministic backstop: drop any config field that is not in the component's schema or whose value has
     the wrong type, and say so. The LLM repair pass above can make this worse -- a real plan's made-up `regex` field
@@ -3411,29 +3418,28 @@ async def _sanitize_pick_configs(picks: list[GeniePick], components_by_id: dict[
                 continue
             value = p.config[field]
             spec = attrs[field] if isinstance(attrs[field], dict) else {}
-            if (isinstance(value, (list, dict)) and spec.get("type") == "string"
-                    and "JSON" in (spec.get("description") or "")):
+            json_text = _takes_json_text(field, spec)
+            if isinstance(value, (list, dict)) and json_text:
                 # The component wants the JSON TEXT of this structure (e.g. split_ops); the model gave the structure.
                 # Serializing it is exactly what was meant, so convert instead of discarding the whole field.
                 p.config[field] = value = json.dumps(value)
                 notes.append(f"ℹ Converted {field} on '{p.asset_name}' to the JSON text the component expects.")
-            if isinstance(value, str) and spec.get("type") == "string" and "JSON" in (spec.get("description") or ""):
+            if isinstance(value, str) and json_text:
                 fixed = _normalize_json_ops(spec.get("description") or "", value)
                 if fixed != value:
                     p.config[field] = value = fixed
                     notes.append(f"ℹ Normalized {field} on '{p.asset_name}' (a list was written where the component takes a comma-separated string).")
-            bad_json = (
-                isinstance(value, str) and spec.get("type") == "string" and "JSON" in (spec.get("description") or "")
-                and not _parses_as_json(value)
-            )
+            bad_json = isinstance(value, str) and json_text and not _parses_as_json(value)
             if bad_json or _type_mismatches(schema, {field: value}):
                 removed.append(field)
                 del p.config[field]
         if removed:
-            notes.append(
-                f"⚠︎ Removed {', '.join(removed)} from '{p.asset_name}' ({p.component_type}): the value's type doesn't "
-                f"match what the component expects, and keeping it would stop the project loading."
-            )
+            needed = [f for f in removed if (attrs[f] if isinstance(attrs[f], dict) else {}).get("required")]
+            named = lambda fields: ", ".join(f.replace("_", " ") for f in fields)  # noqa: E731
+            if needed:
+                notes.append(f"⚠︎ '{p.asset_name}' still needs its {named(needed)}: what the AI wrote there doesn't fit. Fill it in on the step.")
+            if rest := [f for f in removed if f not in needed]:
+                notes.append(f"ℹ '{p.asset_name}' keeps the usual {named(rest)}: what the AI wrote there doesn't fit.")
     return notes
 
 
