@@ -10,6 +10,8 @@ import { RetiredModelHint } from './RetiredModelHint';
 
 const KEY_BOX = 'w-full px-2 py-1.5 text-xs font-mono border border-gray-300 rounded focus:outline-none focus:ring-2 focus:ring-blue-500';
 
+const MODEL_FIELDS = ['model', 'llm_model', 'model_id'];
+
 interface DocumentExtractorSidebarProps {
   attributes: Record<string, any>;
   onChange: (name: string, next: any) => void;
@@ -127,7 +129,9 @@ export function DocumentExtractorSidebar({
 
   const inputColumn = (attributes.input_column as string) ?? '';
   const inputType = (attributes.input_type as string) ?? 'text';
-  const model = (attributes.model as string) ?? '';
+  // Its name differs: entity_extractor has `llm_model`.
+  const modelField = MODEL_FIELDS.find((f) => f in (properties ?? {})) ?? MODEL_FIELDS.find((f) => f in attributes) ?? 'model';
+  const model = (attributes[modelField] as string) ?? '';
   const apiKeyEnvVar = (attributes.api_key_env_var as string) ?? (attributes.api_key as string) ?? '';
   // Some steps have the key itself in `api_key`, or ${NAME}: a key's bare name would not work there.
   const named = 'api_key_env_var' in attributes || 'api_key_env_var' in (properties ?? {});
@@ -223,7 +227,7 @@ export function DocumentExtractorSidebar({
           <label className="text-[10px] uppercase tracking-wider text-gray-500 mb-1 block">Model</label>
           <input
             value={model}
-            onChange={(e) => onChange('model', e.target.value)}
+            onChange={(e) => onChange(modelField, e.target.value)}
             list="doc-extractor-models"
             placeholder="gpt-5.4-mini"
             className="w-full px-2 py-1.5 text-xs font-mono border border-gray-300 rounded focus:outline-none focus:ring-2 focus:ring-blue-500"
@@ -239,9 +243,9 @@ export function DocumentExtractorSidebar({
         <div>
           <label className="text-[10px] uppercase tracking-wider text-gray-500 mb-1 block">API key</label>
           {byValue && currentProject && !currentProject.is_dagster_plus ? (
-            <KeyOrValue secret projectId={currentProject.id} componentType={modelKeyName(model || attributes.model_id || '').split('_')[0].toLowerCase()} field="api_key" value={apiKeyEnvVar} onChange={(v) => onChange('api_key', v)} />
+            <KeyOrValue secret projectId={currentProject.id} componentType={modelKeyName(model).split('_')[0].toLowerCase()} field="api_key" value={apiKeyEnvVar} onChange={(v) => onChange('api_key', v)} />
           ) : byValue ? <input value={apiKeyEnvVar} onChange={(e) => onChange('api_key', e.target.value)} placeholder="${OPENAI_API_KEY}" className={KEY_BOX} /> : (
-            <KeyNameField label="API key" usual={modelKeyName(model || attributes.model_id || '')} value={(attributes.api_key_env_var as string) ?? ownKey} onChange={(name) => onChange('api_key_env_var', name)}>
+            <KeyNameField label="API key" usual={modelKeyName(model)} value={(attributes.api_key_env_var as string) ?? ownKey} onChange={(name) => onChange('api_key_env_var', name)}>
               <input value={apiKeyEnvVar} onChange={(e) => onChange('api_key_env_var', e.target.value)} placeholder="OPENAI_API_KEY" className={KEY_BOX} />
             </KeyNameField>
           )}

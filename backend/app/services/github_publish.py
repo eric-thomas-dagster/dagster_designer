@@ -244,6 +244,17 @@ def _repo_of(url: str) -> str | None:
     return m[1] if m else None
 
 
+def last_published(root: Path, org: str) -> str | None:
+    """The deployment of this organization that the project's workflow sends it to."""
+    try:
+        now = (root / WORKFLOW).read_text(encoding="utf-8")
+    except (OSError, UnicodeDecodeError):
+        return None
+    of = re.search(r'DAGSTER_CLOUD_ORGANIZATION: "(.+?)"', now)
+    to = re.search(r'(?m)^\s*deployment: "(.+?)"', now)
+    return to[1] if of and to and of[1].lower() == org.lower() else None
+
+
 async def publish(target: Any, org: str, region: str, token: str, deployment: str, location: str, *, replace: bool = False,
                   send_keys: bool = False) -> dict[str, Any]:
     from . import mcp_tools, plus_keys, promotion_config

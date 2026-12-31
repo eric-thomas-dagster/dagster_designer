@@ -10,8 +10,8 @@
  * booleans, numbers and `ui:widget: env_var` render as real inputs rather
  * than text boxes.
  */
-import { isFieldVisible, isScalarMapSchema, mapToRows, rowsToMap } from '@/lib/fieldVisibility';
-import { createContext, useContext, useEffect, useState } from 'react';
+import { isFieldVisible, isKeyMap, isScalarMapSchema, mapToRows, rowsToMap } from '@/lib/fieldVisibility';
+import { createContext, useContext, useEffect, useRef, useState } from 'react';
 import { KeyOrValue } from './KeyOrValue';
 import { SavedKeyField } from './SavedKeyField';
 import { PathFieldWrapper } from './PathField';
@@ -28,14 +28,21 @@ export function KeyValueEditor({
   onChange,
   keyPlaceholder = 'KEY',
   valuePlaceholder = 'value',
+  keysOf,
 }: {
   value: unknown;
   valueType?: string;
   onChange: (next: Record<string, unknown> | undefined) => void;
   keyPlaceholder?: string;
   valuePlaceholder?: string;
+  /** The values are names of saved keys: this is the setting they are for. */
+  keysOf?: string;
 }) {
+  const keys = useContext(KeysOf);
   const [rows, setRows] = useState<Array<[string, string]>>(() => mapToRows(value));
+  // A pasted key takes a moment to save, and what was typed meanwhile has to stay.
+  const latest = useRef(rows);
+  latest.current = rows;
   // Follow outside changes (e.g. the form reloaded), but not the echo of our own edits.
   useEffect(() => {
     const fromValue = JSON.stringify(rowsToMap(mapToRows(value), valueType));
@@ -62,7 +69,9 @@ export function KeyValueEditor({
             onChange={(e) => commit(rows.map((r, j) => (j === i ? [e.target.value, r[1]] : r)))}
             className={`${inputClass} font-mono flex-1`}
           />
-          <input
+          {keys && keysOf ? (
+            <div className="min-w-0 flex-1"><SavedKeyField {...keys} field={`${keysOf}_${k || 'key'}`} value={v} onChange={(name) => commit(latest.current.map((r, j) => (j === i ? [r[0], name] : r)))} /></div>
+          ) : <input
             type="text"
             aria-label="Value"
             value={v}
@@ -70,7 +79,7 @@ export function KeyValueEditor({
             spellCheck={false}
             onChange={(e) => commit(rows.map((r, j) => (j === i ? [r[0], e.target.value] : r)))}
             className={`${inputClass} font-mono flex-1`}
-          />
+          />}
           <button
             type="button"
             aria-label="Remove row"
@@ -249,6 +258,7 @@ export function SchemaValueField({ name, schema, value, onChange }: { name?: str
   if (schema?.type === 'object' && schema.properties && typeof schema.properties === 'object') {
     return <SchemaObjectFields schema={schema} value={value} onChange={onChange} />;
   }
+  if (isKeyMap(name, schema)) return <KeyValueEditor value={value} keysOf={name!.replace(/_?(storage_options_)?env_vars$/, '')} keyPlaceholder="setting" valuePlaceholder="name of its key" onChange={onChange} />;
   if (isScalarMapSchema(schema)) {
     return <KeyValueEditor value={value} valueType={schema.additionalProperties.type} onChange={onChange} />;
   }

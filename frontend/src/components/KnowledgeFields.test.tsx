@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
-import { cleanup, render, renderHook, waitFor } from '@testing-library/react';
+import { cleanup, fireEvent, render, renderHook, screen, waitFor } from '@testing-library/react';
 import { afterEach, expect, it, vi } from 'vitest';
 import { useProjectStore } from '@/hooks/useProject';
 import { connectionsApi } from '@/services/api';
@@ -45,4 +45,13 @@ it('keeps the guess when its key is there, when somebody changed it, or when no 
   expect(savedInstead(guess, ['OPENAI_API_KEY', 'ANTHROPIC_API_KEY'])).toBeNull();
   expect(savedInstead({ ...guess, model: 'gpt-4.1' }, ['ANTHROPIC_API_KEY'])).toBeNull();
   expect(savedInstead(guess, ['SLACK_BOT_TOKEN'])).toBeNull();
+});
+
+it.each([['OPENAI_API_KEY', 'ANTHROPIC_API_KEY'], ['TEAM_KEY', 'TEAM_KEY']])('another provider or model: %s becomes %s', (had, now) => {
+  const { guess: _, ...chosen } = firstModel([]);
+  const change = show({ ...chosen, apiKeyEnvVar: had });
+  fireEvent.change(screen.getByLabelText('AI provider'), { target: { value: 'anthropic' } });
+  expect(change).toHaveBeenLastCalledWith({ connection: '', provider: 'anthropic', model: 'claude-haiku-5-5', apiKeyEnvVar: now });
+  fireEvent.change(screen.getByLabelText('Model'), { target: { value: 'anthropic/claude-haiku-5-5' } });
+  expect(change.mock.lastCall![0].apiKeyEnvVar).toBe(now);
 });

@@ -6,7 +6,8 @@ import { useClaudeHere } from '@/hooks/useClaudeHere';
 import { CLAUDE_CODE, claudeCodeModel } from '@/lib/claudeCodeModel';
 import { CLAUDES, claudeName } from '@/lib/claudeModels';
 import { ANSWER_PROVIDERS } from '@/lib/ragQuery';
-import { AI_MODELS, choicesIn, defaultChoice, typesOf, type Choice } from '@/lib/knowledgeStores';
+import { keyForModel } from '@/lib/keyNames';
+import { AI_MODELS, choicesIn, defaultChoice, modelName, typesOf, type Choice } from '@/lib/knowledgeStores';
 import { ConnectionField } from './ConnectionField';
 import { RetiredModelHint } from './RetiredModelHint';
 import { SavedKeyField } from './SavedKeyField';
@@ -48,6 +49,9 @@ export interface ModelChoice { connection: string; provider: string; model: stri
 
 const withProvider = (provider: string, connection = ''): ModelChoice => ({ connection, provider, ...pick(provider) });
 const pick = (provider: string) => ({ model: ANSWER_PROVIDERS[provider].model, apiKeyEnvVar: ANSWER_PROVIDERS[provider].apiKeyEnvVar });
+
+/** The same choice with another model. The key goes along, unless its name is somebody's own. */
+const changed = (was: ModelChoice, now: ModelChoice): ModelChoice => ({ ...now, apiKeyEnvVar: keyForModel(was.apiKeyEnvVar, modelName(was.provider, was.model), modelName(now.provider, now.model)) || now.apiKeyEnvVar });
 
 /** Whose models a connection opens. One that takes any provider still has a key of one of them: ANTHROPIC_API_KEY is Claude's. */
 export function providerOf(components: Parameters<typeof choicesIn>[0], c: Choice | undefined): string | undefined {
@@ -113,7 +117,7 @@ export function ModelFields({ value, onChange, claude = false }: { value: ModelC
         </label>
         {!chosen?.provider && !byClaude && (
           <label className="block text-xs font-medium text-gray-700">AI provider
-            <select value={value.provider} onChange={(e) => onChange(withProvider(e.target.value, value.connection))} className={INPUT}>
+            <select value={value.provider} onChange={(e) => onChange(changed(value, withProvider(e.target.value, value.connection)))} className={INPUT}>
               {Object.entries(ANSWER_PROVIDERS).map(([id, p]) => <option key={id} value={id}>{p.label}</option>)}
             </select>
           </label>
@@ -123,7 +127,7 @@ export function ModelFields({ value, onChange, claude = false }: { value: ModelC
             <select value={value.model} onChange={(e) => onChange({ ...value, model: e.target.value })} className={INPUT}>
               {[...new Set([...CLAUDES.map(([id]) => `${CLAUDE_CODE}/${id}`), value.model])].map((m) => <option key={m} value={m}>{claudeName(m.slice(CLAUDE_CODE.length + 1))}</option>)}
             </select>
-          ) : <input value={value.model} onChange={(e) => onChange({ ...value, model: e.target.value })} className={`${INPUT} font-mono`} />}
+          ) : <input value={value.model} onChange={(e) => onChange(changed(value, { ...value, model: e.target.value }))} className={`${INPUT} font-mono`} />}
           <RetiredModelHint model={value.model} />
         </label>
         {!value.connection && !byClaude && (

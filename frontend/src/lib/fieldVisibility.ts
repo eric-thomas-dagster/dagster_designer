@@ -120,6 +120,10 @@ export function isScalarMapSchema(fieldSchema: any): boolean {
   return !!ap && typeof ap === 'object' && ['string', 'number', 'integer', 'boolean'].includes(ap.type);
 }
 
+/** A map of settings to the names their keys are saved under, such as `source_storage_options_env_vars`. */
+export const isKeyMap = (name: string | undefined, fieldSchema: any): boolean =>
+  fieldSchema?.type === 'object' && !fieldSchema.properties && /(^|_)(storage_options|header)_env_vars$/.test(name ?? '');
+
 /** Key/value rows for a map editor: a row per entry, values shown as text. */
 export function mapToRows(value: unknown): Array<[string, string]> {
   if (!value || typeof value !== 'object' || Array.isArray(value)) return [];

@@ -154,3 +154,25 @@ it('a document step with the key itself in it points to a saved one', async () =
   fireEvent.change(picked('API key'), { target: { value: 'OTHER_KEY' } });
   expect(now).toEqual({ api_key_env_var: 'OTHER_KEY' });
 });
+
+it('an agent that runs any model switches its key with the provider; one of a single provider keeps it', async () => {
+  const model = (value: string) => fireEvent.change(document.querySelector('input[list^=agent-models]')!, { target: { value } });
+  show(<Side of={AgentSidebar} start={{ model: 'anthropic/claude-haiku-5-5', api_key_env_var: 'ANTHROPIC_API_KEY' }} type="litellm_agent" />);
+  model('openai/gpt-5.4-mini');
+  expect(now).toEqual({ model: 'openai/gpt-5.4-mini', api_key_env_var: 'OPENAI_API_KEY' });
+  cleanup();
+  show(<Side of={AgentSidebar} start={{ model: 'claude-haiku-5-5', api_key_env_var: 'ANTHROPIC_API_KEY' }} type="anthropic_agent" />);
+  model('');
+  expect(now.api_key_env_var).toBe('ANTHROPIC_API_KEY');
+});
+
+it('a document step writes the model where that step keeps it', () => {
+  const model = (value: string) => fireEvent.change(document.querySelector('input[list=doc-extractor-models]')!, { target: { value } });
+  show(<Side of={DocumentExtractorSidebar} start={{}} type="entity_extractor" properties={{ llm_model: {}, spacy_model: {}, api_key: {} }} />);
+  model('claude-haiku-5-5');
+  expect(now).toEqual({ llm_model: 'claude-haiku-5-5' });
+  cleanup();
+  show(<Side of={DocumentExtractorSidebar} start={{}} type="contract_extractor" properties={{ model: {} }} />);
+  model('claude-haiku-5-5');
+  expect(now).toEqual({ model: 'claude-haiku-5-5' });
+});

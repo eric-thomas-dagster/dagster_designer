@@ -37,7 +37,7 @@ import { parseUpstreamAssetKeys } from '@/lib/upstreamAssetKeys';
 import { AGENTIC_PIPELINE_FAMILY } from '@/lib/agenticPipelineFamily';
 import { DOCUMENT_EXTRACTOR_FAMILY } from '@/lib/documentExtractorFamily';
 import { extractComponentId } from '@/lib/componentId';
-import { isFieldVisible as isFieldVisibleRule, isScalarMapSchema, labelFor as labelForRule, pruneHiddenFields } from '@/lib/fieldVisibility';
+import { isFieldVisible as isFieldVisibleRule, isKeyMap, isScalarMapSchema, labelFor as labelForRule, pruneHiddenFields } from '@/lib/fieldVisibility';
 import { KeysOf, SchemaValueField } from './SchemaObjectFields';
 import { PathFieldWrapper } from './PathField';
 import { IngestionWizardBody } from './IngestionWizardBody';
@@ -2577,10 +2577,11 @@ export function ComponentConfigModal({
       // static_site_publish's function_env) as key/value rows -- see
       // SchemaObjectFields. Nested fields follow x-dagster-visible-when
       // scoped to their own object (protection.* by protection.mode).
-      if ((fieldSchema.properties && typeof fieldSchema.properties === 'object') || isScalarMapSchema(fieldSchema)) {
+      if ((fieldSchema.properties && typeof fieldSchema.properties === 'object') || isScalarMapSchema(fieldSchema) || isKeyMap(fieldName, fieldSchema)) {
         return (
           <KeysOf.Provider value={mode === 'local' && currentProject && !(currentProject as any).is_dagster_plus ? { projectId: currentProject.id, componentType: type } : null}>
           <SchemaValueField
+            name={fieldName}
             schema={fieldSchema}
             value={value}
             onChange={(v) => handleFieldChange(fieldName, v)}
