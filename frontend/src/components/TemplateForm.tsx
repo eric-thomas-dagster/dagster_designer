@@ -48,7 +48,7 @@ export function FolderField({ label, value, onChange }: { label: string; value: 
 }
 
 /** A template opened to be filled in: what it is, its questions, and the button that adds all its steps in one go. */
-export function TemplateFrame({ title, description, steps, items, show, runLabel, doneTitle, missing, startsItself, next, onBack, onShowOnMap, children }: {
+export function TemplateFrame({ title, description, steps, items, show, runLabel, doneTitle, missing, startsItself, next, runFirst = [], onBack, onShowOnMap, children }: {
   title: string; description: string; steps: string[];
   items: BatchInstallItem[];
   /** What to open when it has run. */
@@ -59,6 +59,8 @@ export function TemplateFrame({ title, description, steps, items, show, runLabel
   next?: { label: string; open: () => void };
   /** A file starts it, so there is nothing to press after adding. */
   startsItself?: boolean;
+  /** Assets of the project it reads that were never made. */
+  runFirst?: string[];
   onBack: () => void; onShowOnMap: () => void;
   children: React.ReactNode;
 }) {
@@ -68,7 +70,7 @@ export function TemplateFrame({ title, description, steps, items, show, runLabel
 
   const runNow = async () => {
     try {
-      const r = await projectsApi.materialize(project.id, items.flatMap(assetsOf));
+      const r = await projectsApi.materialize(project.id, [...runFirst, ...items.flatMap(assetsOf)]);
       if (!r.success) throw new Error(r.message || r.stderr);
       openRunResult([show], { title: doneTitle, popup: true });
     } catch (e: any) {

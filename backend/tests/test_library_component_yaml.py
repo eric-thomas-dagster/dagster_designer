@@ -163,3 +163,18 @@ def test_reading_a_project_and_saving_it_again_leaves_its_paths_as_they_were(ser
     assert saved(path=f"{here}/kb", path_display=said) == {"path": said}
     assert saved(path="/elsewhere/kb", path_display=said) == {"path": "/elsewhere/kb"}
     assert saved(path="kb", sign_display="yes") == {"path": "kb", "sign_display": "yes"}
+
+
+@pytest.mark.parametrize("kind", ["ObjectStoreCopyAssetComponent", "GeminiImageGenerationComponent",
+                                  "VeoVideoGenerationComponent", "GeminiMusicGenerationComponent"])
+def test_a_step_that_works_with_files_keeps_what_it_waits_for(service, tmp_path, kind):
+    """Without it, a step that uploads or moves files could run before the ones that make or read them."""
+    project_dir = tmp_path / "my_proj"
+    defs_dir = project_dir / "src" / "my_proj" / "defs"
+    defs_dir.mkdir(parents=True)
+    _install_fake_library(project_dir, {kind: {"asset_name": {"type": "string"}, "deps": {"type": "array"}}})
+    service._generate_component_yaml_files(Project(id="proj1", name="My Proj", directory_name="my_proj", components=[
+        ComponentInstance(id="moved", component_type=f"dagster_community_components.{kind}", label="moved",
+                          attributes={"asset_name": "moved", "deps": ["made"]})]))
+    written = yaml.safe_load((defs_dir / "moved" / "defs.yaml").read_text(encoding="utf-8"))
+    assert written["attributes"] == {"asset_name": "moved", "deps": ["made"]}

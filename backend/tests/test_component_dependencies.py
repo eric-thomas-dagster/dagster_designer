@@ -160,3 +160,12 @@ def test_an_agent_with_tools_can_reach_them():
     assert cd.requirements_for_config("litellm_agent", {"mcp_servers": [{"server_resource_key": "docs"}]}) == ["mcp>=1.30,<3"]
     assert cd.requirements_for_config("litellm_agent", {"mcp_servers": []}) == []
     assert cd.requirements_for_config("knowledge_graph_search_server", {"provider": "neo4j"}) == ["neo4j"]
+
+
+def test_a_bucket_address_brings_what_opens_it():
+    from app.services.component_dependencies import requirements_for_config
+    assert requirements_for_config("file_ingestion", {"file_path": "s3://shop/in.csv"}) == ["s3fs"]
+    assert requirements_for_config("dataframe_to_excel", {"file_path": "gs://shop/out.xlsx"}) == ["gcsfs"]
+    assert requirements_for_config("object_store_copy_asset", {"source_url": "az://a/b", "dest_url": "s3://c/d"}) == ["adlfs", "s3fs"]
+    assert requirements_for_config("file_ingestion", {"file_path": "C:/x/in.csv", "description": "from s3://shop"}) == []
+    assert requirements_for_config("something_else", {"url": "s3://shop"}) == []

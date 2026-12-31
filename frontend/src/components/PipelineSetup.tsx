@@ -2,6 +2,9 @@ import { useMemo, useState } from 'react';
 import { useQueries, useQuery } from '@tanstack/react-query';
 import { useProjectStore } from '@/hooks/useProject';
 import { useClaudeHere } from '@/hooks/useClaudeHere';
+import { isOlder } from '@/lib/agentLookups';
+import { useLibraryVersion } from '@/lib/libraryVersion';
+import { asksForTable, BUCKET_SINCE, BUCKETS, canBeInBucket, fromProject, inBucket, isBucket, isFromProject, keepsFiles, projectAsset, readsBucket, tablesOf } from '@/lib/templateFiles';
 import { toId } from '@/lib/agentFlow';
 import { freeName, takenNames } from '@/lib/documentSources';
 import {
@@ -11,7 +14,7 @@ import {
 import { openRecipeEditor } from '@/lib/recipeEditor';
 import { aboutAColumn, buildForTabs, opensRecipe, isWorkbook, tableField, unknownColumns, type FileTab } from '@/lib/fileTabs';
 import { describeWhen, isValidCron, type When } from '@/lib/quickSchedule';
-import api, { filesApi } from '@/services/api';
+import api, { assetsApi, filesApi, projectsApi } from '@/services/api';
 import { AccountsField } from './AccountsField';
 import { ConnectionField } from './ConnectionField';
 import { firstModel, ModelFields, modelIsReady, type ModelChoice } from './KnowledgeFields';
@@ -50,24 +53,41 @@ export function PipelineSetup({ template, onBack, onShowOnMap }: { template: Pip
 
   const table = tableField(template, answers);
   const file = String((table && answers[table.id]) ?? '').trim();
-  const { data: tabs = NONE, error: unread } = useQuery({
+  const tables = useMemo(() => tablesOf(project.graph?.nodes as any), [project.graph?.nodes]);
+  const used = [...new Set(template.form.flatMap((p) => p.fields).filter((f) => isShown(f.when, answers)).map((f) => projectAsset(answers[f.id])).filter(Boolean))];
+  const { data: made } = useQuery({ queryKey: ['last-made', project.id], queryFn: () => projectsApi.lastMade(project.id), enabled: used.length > 0, retry: false });
+  const { data: rows } = useQuery({ queryKey: ['template-table', project.id, projectAsset(file)], queryFn: async () => (await assetsApi.previewSaved(project.id, projectAsset(file), 20)) ?? assetsApi.previewData(project.id, projectAsset(file), { sampleLimit: 20 }),
+    enabled: !!projectAsset(file) && !!made?.assets?.[projectAsset(file)]?.at, retry: false, staleTime: 30_000 });
+  const { data: fileTabs = NONE, error: unread } = useQuery({
     queryKey: ['file-tabs', project.id, file], queryFn: () => filesApi.tabs(project.id, file),
     enabled: /\.(xls[xm]|csv|tsv)$/i.test(file) && !file.includes('://'), retry: false, staleTime: 30_000,
   });
+  const tabs = useMemo(() => (rows?.columns?.length && projectAsset(file)
+    ? [{ name: '', columns: rows.columns, text: rows.columns.filter((c) => (rows.data ?? []).some((r: any) => typeof r?.[c] === 'string')) }] : fileTabs), [rows, file, fileTabs]);
   const [chosen, setChosen] = useState<{ file: string; tabs: string[] }>({ file: '', tabs: [] });
   const picked = chosen.file === file && tabs.some((t) => chosen.tabs.includes(t.name)) ? tabs.filter((t) => chosen.tabs.includes(t.name)) : tabs.slice(0, 1);
   const columns = [...new Set(picked.flatMap((t) => t.columns))];
   const strange = unknownColumns(template, answers, picked);
 
   const id = toId(name);
-  const steps = id ? buildForTabs(template, answers, id, picked, tabs, model, components) : [];
+  const own = id ? buildForTabs(template, answers, id, picked, tabs, model, components) : [];
   const perFile = isPerFile(template, answers);
-  const canWatch = !!template.watch && isShown(template.watch.when, answers) && !(template.watch.file && String(answers[template.watch.file.slice(2, -2)] ?? '').includes('://'));
+  const { data: library } = useLibraryVersion(project.id);
+  const bucketsWork = !perFile && !!library?.latest && !isOlder(library.latest, BUCKET_SINCE);
+  const [keep, setKeep] = useState({ online: false, address: '', connection: '' });
+  const makesFiles = keepsFiles(own), readsOnline = readsBucket(template, answers);
+  const online = bucketsWork && makesFiles && keep.online;
+  const steps = id && bucketsWork ? inBucket(own, id, online ? keep.address : '', readsOnline || online ? keep.connection : '') : own;
+  const notThere = template.form.flatMap((p) => p.fields).find((f) => isShown(f.when, answers) && ['file', 'folder'].includes(shapeOf(f, template, schemas).type) && isBucket(answers[f.id]) && !canBeInBucket(template, f));
+  const canWatch = !!template.watch && isShown(template.watch.when, answers) && !String(answers[/\{\{(\w+)/.exec(template.watch.file ?? template.watch.folder ?? '')?.[1] ?? ''] ?? '').includes('://');
   const watching = perFile || (starts === 'file' && canWatch);
   const scheduled = !watching && starts === 'schedule';
   const items = watching && id ? [...steps, ...buildWatch(template, answers, id, steps)] : scheduled && id ? [...steps, buildSchedule(id, when, timezone, steps)] : steps;
   const missing = strange.length ? `There is no column “${strange[0]}” in this file.` : picked.length > 1 && answers.save_to === 'sheet' ? 'Save several tabs as files, or pick one tab for a Google Sheet.' : !id ? 'Give it a name.'
     : whatIsMissing(template, answers)
+      ?? (template.form.flatMap((p) => p.fields).some((f) => isShown(f.when, answers) && isFromProject(answers[f.id]) && !projectAsset(answers[f.id])) ? 'Choose a table of this project.' : null)
+      ?? (notThere ? `${notThere.label.replace(/[?:]$/, '')}: this one has to be on this computer or in the project.` : null)
+      ?? (online && !isBucket(keep.address) ? 'Give the address of a folder in cloud storage, such as s3://my-bucket/reports.' : null)
       ?? (watching && !watchedPlace(template, answers) ? 'Choose a folder on this computer, or another way to start it.' : null)
       ?? (usesAi(template) && !modelIsReady(model) ? 'Choose an AI model.'
         : scheduled && when.cadence === 'custom' && !isValidCron(when.cron) ? describeWhen(when)
@@ -83,13 +103,13 @@ export function PipelineSetup({ template, onBack, onShowOnMap }: { template: Pip
   const set = (field: string, value: unknown) => setAnswers((a) => ({ ...a, [field]: value }));
 
   return (
-    <TemplateFrame title={template.title} description={template.description} steps={template.shows} items={items} show={resultOf(steps, id)} missing={missing} startsItself={watching} next={next} onBack={onBack} onShowOnMap={onShowOnMap} runLabel="Run it now" doneTitle="Here is the result">
+    <TemplateFrame title={template.title} description={template.description} steps={template.shows} items={items} show={resultOf(own, id)} runFirst={made?.ready ? used.filter((a) => !made.assets[a]?.at) : []} missing={missing} startsItself={watching} next={next} onBack={onBack} onShowOnMap={onShowOnMap} runLabel="Run it now" doneTitle="Here is the result">
       {template.form.map((part) => {
         const fields = part.fields.filter((f) => isShown(f.when, answers) && (f.type !== 'one_way' || waysOf(f, answers).length > 0));
         return fields.length > 0 && (
           <Part key={part.title} title={part.title}>
             {fields.map((f) => f.type === 'one_way' ? <Way key={f.id} field={f} answers={answers} onChange={(v) => set(f.id, v)} /> : (
-              <Question key={f.id} field={f} shape={shapeOf(f, template, schemas)} value={answers[f.id]} onChange={(v) => set(f.id, v)} projectId={project.id} columns={aboutAColumn(f.label) ? columns : undefined}>
+              <Question key={f.id} field={f} shape={shapeOf(f, template, schemas)} value={answers[f.id]} onChange={(v) => set(f.id, v)} projectId={project.id} tables={asksForTable(template, f) ? tables : undefined} goesTo={online && /\.(output_dir|file_path)$/.test(f.setting ?? '') && !asksForTable(template, f) ? keep.address.trim() || 'cloud storage' : undefined} columns={aboutAColumn(f.label) ? columns : undefined}>
                 {f.id === table?.id && unread && isWorkbook(file) && <p role="alert" className="mt-1 text-xs text-amber-800">{(unread as any)?.response?.data?.detail ?? 'This file couldn’t be opened.'}</p>}
                 {f.id === table?.id && tabs.length > 1 && <Tabs tabs={tabs} picked={picked} several={template.tabs === 'each'} onPick={(names) => setChosen({ file, tabs: names })} />}
               </Question>
@@ -99,6 +119,24 @@ export function PipelineSetup({ template, onBack, onShowOnMap }: { template: Pip
         );
       })}
       {usesAi(template) && <Part title="AI model"><ModelFields value={model} onChange={setModel} claude={byClaude} /></Part>}
+      {bucketsWork && (makesFiles || readsOnline) && (
+        <Part title="Where to keep files">
+          {makesFiles && (
+            <div className="flex flex-wrap gap-2">
+              <Choice on={!online} onPick={() => setKeep({ ...keep, online: false })}>On this computer</Choice>
+              <Choice on={online} onPick={() => setKeep({ ...keep, online: true })}>In cloud storage</Choice>
+            </div>
+          )}
+          {makesFiles && !online && <p className="text-xs text-gray-500">What it makes is saved in your project’s folder. On Dagster+ that is gone after each run, so choose cloud storage if you want to publish it.</p>}
+          {online && <Field label="Folder in cloud storage" help="An address in S3, Google Cloud Storage or Azure. What it makes goes there, and AI answers are remembered there."><input value={keep.address} onChange={(e) => setKeep({ ...keep, address: e.target.value })} placeholder="For example: s3://my-bucket/reports" className={INPUT} /></Field>}
+          {(online || readsOnline) && (
+            <div role="group" aria-label="Storage connection" className="text-xs font-medium text-gray-700">Storage connection
+              <div className="mt-1 font-normal"><ConnectionField value={keep.connection} onChange={(connection) => setKeep({ ...keep, connection })} wanted={BUCKETS} /></div>
+              {!keep.connection && <p className="mt-1 font-normal text-gray-500">Without one it uses this computer’s own sign-in, which Dagster+ doesn’t have.</p>}
+            </div>
+          )}
+        </Part>
+      )}
       <Part title="When to run">
         {!perFile && (
           <div className="flex flex-wrap gap-2">
@@ -170,9 +208,13 @@ function Columns({ columns, value, onChange }: { columns: string[]; value: any; 
   );
 }
 
-function Question({ field, shape, value, onChange, projectId, columns, children }: {
+function Question({ field, shape, value, onChange, projectId, columns, tables, goesTo, children }: {
   /** What the file's columns are, for a question about one. */
   columns?: string[]; children?: React.ReactNode;
+  /** What the project has, for a question about a table. */
+  tables?: string[];
+  /** Where in cloud storage it is put, for something the template makes. */
+  goesTo?: string;
   field: TemplateField; shape: ReturnType<typeof shapeOf>; value: any; onChange: (v: unknown) => void; projectId: string;
 }) {
   const { type, options, help } = shape;
@@ -194,14 +236,34 @@ function Question({ field, shape, value, onChange, projectId, columns, children 
   if (type === 'yes_no') return <div><Tick on={value === true} onChange={onChange}>{field.label}</Tick>{help && <p className="mt-1 text-xs text-gray-500">{help}</p>}</div>;
   if (type === 'file' || type === 'folder') {
     const kind = type === 'file' ? 'file' : 'directory';
+    const asset = projectAsset(value), inProject = isFromProject(value);
+    const pick = !!tables?.length && (
+      <div role="group" aria-label={`${field.label}: where it is`} className="mb-2 flex flex-wrap gap-2">
+        <Choice on={!inProject} onPick={() => inProject && onChange('')}>A file</Choice>
+        <Choice on={inProject} onPick={() => !inProject && onChange(fromProject(tables.length === 1 ? tables[0] : ''))}>Something in this project</Choice>
+      </div>
+    );
+    if (inProject) return (
+      <div>
+        {pick}
+        <Field label={/^file$/i.test(field.label) ? 'Table' : field.label} help="It reads this table each time it runs, so there is no file to keep somewhere.">
+          <select value={asset} onChange={(e) => onChange(fromProject(e.target.value))} className={INPUT}>
+            {!asset && <option value="">Choose a table…</option>}
+            {[...new Set([...(asset ? [asset] : []), ...tables ?? []])].map((k) => <option key={k}>{k}</option>)}
+          </select>
+        </Field>
+        {children}
+      </div>
+    );
     return (
       <div>
+        {pick}
         <div className="flex items-end gap-2">
           <div className="min-w-0 flex-1"><Field label={label}><input {...text} /></Field></div>
           <PathBrowseButton name={shape.setting || type} schema={shape.schema} kind={kind} value={value} onPicked={onChange} />
         </div>
-        {help && <p className="mt-1 text-xs text-gray-500">{help}</p>}
-        <LocalFileNotice value={value} kind={kind} />
+        {(goesTo || help) && <p className="mt-1 text-xs text-gray-500">{goesTo ? `It goes to ${goesTo}.` : help}</p>}
+        {!goesTo && <LocalFileNotice value={value} kind={kind} />}
         {children}
       </div>
     );
