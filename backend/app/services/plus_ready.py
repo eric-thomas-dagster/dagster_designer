@@ -177,6 +177,8 @@ def _in_steps(steps: list[tuple[str, dict[str, Any]]], root: Path, saved: dict[s
             elif key in _WRITES and "://" not in value and "{{" not in value:
                 yield _finding("written", f"{Path(value.strip()).name} is gone after the run", "It is saved on the computer that runs it, and on Dagster+ that is a new one every time. "
                                "Save it in cloud storage to keep it.", step, at, sure=False)
+        if any(value.startswith("claude-code/") for at, value in _values(attributes) if at[-1] == "model"):
+            yield _finding("program", "It uses Claude Code on this computer", "Dagster+ doesn't have Claude Code or your sign-in. Choose an AI model with a key instead.", step, ("model",))
         nested = attributes.get("steps") if isinstance(attributes.get("steps"), list) else []
         for n, s in enumerate(nested):
             if not isinstance(s, dict):

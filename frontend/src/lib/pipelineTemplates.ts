@@ -2,7 +2,9 @@
  *  steps its answers go into. The format is described there; tests/test_designer_pipelines.py builds them the same way. */
 import type { ModelChoice } from '@/components/KnowledgeFields';
 import { withModel } from './agentFlow';
+import { isOlder } from './agentLookups';
 import { accountOf, type Components } from './aiAccount';
+import { asksClaudeCode, CLAUDE_MODEL_SINCE, needsTools } from './claudeCodeModel';
 import type { BatchInstallItem } from './installViaCli';
 import { modelName } from './knowledgeStores';
 import { pathFieldKind } from './pathFields';
@@ -230,13 +232,16 @@ export function buildPipeline(t: PipelineTemplate, answers: Answers, name: strin
       if (perFile.step[0] === s.id) settings[perFile.step[1]] = `${perFile.place?.folder ?? ''}/{partition_key}`;
     }
     if (s.last) settings.deps = made.flatMap(assetsOf);
-    const since = t.library?.[s.component];
+    const own = t.library?.[s.component];
+    const since = asksClaudeCode(settings) && (!own || isOlder(own, CLAUDE_MODEL_SINCE)) ? CLAUDE_MODEL_SINCE : own;
     made.push({ component_id: s.component, instance_name: `${name}_${s.id}`, ...(since && { needs_version: since }), attributes: Object.fromEntries(Object.entries(settings).filter(([, v]) => !isEmpty(v))) });
   }
   return made;
 }
 
 export const usesAi = (t: PipelineTemplate) => t.steps.some((s) => s.ai);
+/** Whether the Claude Code on this computer can do all of its AI steps. */
+export const claudeCan = (t: PipelineTemplate) => usesAi(t) && !t.steps.some((s) => needsTools(s.settings));
 
 /** The step that runs it by itself. */
 export const buildSchedule = (name: string, when: When, timezone: string, steps: BatchInstallItem[]): BatchInstallItem => ({

@@ -133,3 +133,10 @@ def test_the_routes(root, tmp_path, monkeypatch):
     assert saved == [("orders", "p", {"file_path": "{{ project_root }}/data/orders.csv"})]
     assert client.post("/api/v1/projects/p/ready-for-plus/fix", json={"id": "gone"}).status_code == 409
     assert client.get("/api/v1/projects/none/ready-for-plus").status_code == 404
+
+
+def test_claude_code_as_the_model_of_a_step(root):
+    step(root, "felt", model="claude-code/claude-opus-5-6")
+    step(root, "note", steps=[{"id": "a", "op": "extract", "model": "claude-code/claude-opus-5-6"}, {"id": "b", "op": "llm_call", "model": "claude-code/claude-opus-5-6"}])
+    step(root, "other", model="gpt-5.4-mini", description="claude-code/ is only talked about here")
+    assert sorted(kinds(root)) == [("program", "felt", True), ("program", "note", True)]

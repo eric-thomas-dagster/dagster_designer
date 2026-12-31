@@ -1,5 +1,8 @@
 import { useMemo } from 'react';
 import { useProjectStore } from '@/hooks/useProject';
+import { useClaudeHere } from '@/hooks/useClaudeHere';
+import { CLAUDE_CODE, claudeCodeModel } from '@/lib/claudeCodeModel';
+import { CLAUDES, claudeName } from '@/lib/claudeModels';
 import { ANSWER_PROVIDERS } from '@/lib/ragQuery';
 import { AI_MODELS, choicesIn, defaultChoice, typesOf, type Choice } from '@/lib/knowledgeStores';
 import { ConnectionField } from './ConnectionField';
@@ -51,35 +54,40 @@ export function providerOf(components: Parameters<typeof choicesIn>[0], c: Choic
   return Object.keys(ANSWER_PROVIDERS).find((p) => ANSWER_PROVIDERS[p].apiKeyEnvVar === key);
 }
 
-/** The project's AI connection when it has one, so nothing needs filling in. */
-export function firstModel(components: Parameters<typeof choicesIn>[0]): ModelChoice {
+/** The project's AI connection when it has one, so nothing needs filling in. `claude`: Claude Code is signed in here, and can do it. */
+export function firstModel(components: Parameters<typeof choicesIn>[0], claude = false): ModelChoice {
   const c = defaultChoice(choicesIn(components, AI_MODELS));
+  if (!c && claude) return claudeCodeModel();
   return withProvider(providerOf(components, c) || 'openai', c?.key);
 }
 
-export const modelIsReady = (m: ModelChoice) => !!m.model.trim() && (!!m.connection || !!m.apiKeyEnvVar.trim());
+export const modelIsReady = (m: ModelChoice) => !!m.model.trim() && (!!m.connection || m.provider === CLAUDE_CODE || !!m.apiKeyEnvVar.trim());
 
-/** Which AI model does the work: through a saved connection, or with a key from the environment. */
-export function ModelFields({ value, onChange }: { value: ModelChoice; onChange: (value: ModelChoice) => void }) {
+/** Which AI model does the work: through a saved connection, with a key from the environment, or, where the step can (`claude`), by the Claude Code on this computer. */
+export function ModelFields({ value, onChange, claude = false }: { value: ModelChoice; onChange: (value: ModelChoice) => void; claude?: boolean }) {
+  const here = useClaudeHere();
+  const byClaude = value.provider === CLAUDE_CODE && !value.connection;
   const components = useProjectStore((s) => s.currentProject?.components);
   const projectId = useProjectStore((s) => s.currentProject?.id) ?? '';
   const choices = useMemo(() => choicesIn(components || [], AI_MODELS), [components]);
   const chosen = choices.find((c) => c.key === value.connection);
   const pickConnection = (key: string) => {
+    if (key === CLAUDE_CODE) { onChange(claudeCodeModel()); return; }
     const now = useProjectStore.getState().currentProject?.components || [];
     const provider = providerOf(now, choicesIn(now, AI_MODELS).find((x) => x.key === key));
-    onChange(!provider || provider === value.provider ? { ...value, connection: key } : withProvider(provider, key));
+    onChange(byClaude && !provider ? withProvider('openai', key) : !provider || provider === value.provider ? { ...value, connection: key } : withProvider(provider, key));
   };
   return (
     <div className="space-y-3">
       <div className="grid grid-cols-2 gap-3">
         <label className="block text-xs font-medium text-gray-700">AI account
-          <select value={value.connection} onChange={(e) => pickConnection(e.target.value)} className={INPUT}>
+          <select value={byClaude ? CLAUDE_CODE : value.connection} onChange={(e) => pickConnection(e.target.value)} className={INPUT}>
+            {(byClaude || (claude && here.found)) && <option value={CLAUDE_CODE}>Claude Code on this computer, no key</option>}
             {choices.map((c) => <option key={c.key} value={c.key}>{c.label}: {c.key}</option>)}
             <option value="">Use an API key</option>
           </select>
         </label>
-        {!chosen?.provider && (
+        {!chosen?.provider && !byClaude && (
           <label className="block text-xs font-medium text-gray-700">AI provider
             <select value={value.provider} onChange={(e) => onChange(withProvider(e.target.value, value.connection))} className={INPUT}>
               {Object.entries(ANSWER_PROVIDERS).map(([id, p]) => <option key={id} value={id}>{p.label}</option>)}
@@ -87,15 +95,24 @@ export function ModelFields({ value, onChange }: { value: ModelChoice; onChange:
           </label>
         )}
         <label className="block text-xs font-medium text-gray-700">Model
-          <input value={value.model} onChange={(e) => onChange({ ...value, model: e.target.value })} className={`${INPUT} font-mono`} />
+          {byClaude ? (
+            <select value={value.model} onChange={(e) => onChange({ ...value, model: e.target.value })} className={INPUT}>
+              {[...new Set([...CLAUDES.map(([id]) => `${CLAUDE_CODE}/${id}`), value.model])].map((m) => <option key={m} value={m}>{claudeName(m.slice(CLAUDE_CODE.length + 1))}</option>)}
+            </select>
+          ) : <input value={value.model} onChange={(e) => onChange({ ...value, model: e.target.value })} className={`${INPUT} font-mono`} />}
           <RetiredModelHint model={value.model} />
         </label>
-        {!value.connection && (
+        {!value.connection && !byClaude && (
           <div role="group" aria-label="API key" className="text-xs font-medium text-gray-700">API key
             <div className="mt-1 font-normal"><SavedKeyField projectId={projectId} componentType={value.provider} field="api_key_env_var" value={value.apiKeyEnvVar} onChange={(name) => onChange({ ...value, apiKeyEnvVar: name })} /></div>
           </div>
         )}
       </div>
+      {byClaude && (
+        <p className="text-xs text-gray-600">
+          {here.found && !here.ready && 'Sign in to Claude Code first, under Settings. '}It uses your Claude plan, and works on this computer. Each answer takes a few seconds, so for thousands of rows, or on Dagster+, use a key.
+        </p>
+      )}
       <ConnectionField value="" onChange={pickConnection} wanted={typesOf(AI_MODELS)} hideSelect />
     </div>
   );
