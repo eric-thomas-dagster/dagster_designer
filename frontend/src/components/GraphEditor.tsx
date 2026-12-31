@@ -3484,6 +3484,7 @@ function GraphEditorInner({ onNodeSelect, onPrimitiveClick, onAddDataSource, vie
         // Only the columns that say something about at least one of them.
         const columns = {
           owners: allAssets.some((n) => (n.data?.owners || []).length > 0),
+          kinds: allAssets.some((n) => shownKinds(n.data?.kinds, !advancedView).length > 0),
           tags: allAssets.some((n) => ownTags((n.data?.tags || []) as string[]).length > 0),
         };
         // No location filter picked and the project actually spans more
@@ -3543,7 +3544,7 @@ function GraphEditorInner({ onNodeSelect, onPrimitiveClick, onAddDataSource, vie
                 {n.data?.description && <span className="block truncate text-[11px] text-gray-500">{String(n.data.description).split('\n')[0]}</span>}
               </td>
               <td className="max-w-[180px] truncate px-4 py-2 text-xs text-gray-700" title={n.data?.group_name}>{groupTitle(n.data?.group_name || '') || '—'}</td>
-              <td className="px-4 py-2"><Few all={shownKinds(n.data?.kinds, !advancedView)} show={2} mono /></td>
+              {columns.kinds && <td className="px-4 py-2"><Few all={shownKinds(n.data?.kinds, !advancedView)} show={2} mono /></td>}
               <td className="whitespace-nowrap px-4 py-2 text-xs text-gray-700" title={made?.at ? new Date(made.at * 1000).toLocaleString() : undefined}>
                 {made?.at ? ago(made.at) : lastMade?.ready && typeRank(n) === 0 && !made ? <span className="text-gray-500">Not yet</span> : made ? null : <span className="text-gray-400">—</span>}
                 {made && !made.ok && <button type="button" onClick={(e) => { e.stopPropagation(); if (made.run_id) openRun(made.run_id); }} className={`text-red-700 hover:underline ${made.at ? 'ml-1.5' : ''}`}>{made.at ? '· last try failed' : 'Failed'}</button>}
@@ -3581,7 +3582,7 @@ function GraphEditorInner({ onNodeSelect, onPrimitiveClick, onAddDataSource, vie
             <tr>
               <SortableTh label="Name" col="asset_key" sortColumn={catalogSortColumn} sortDirection={catalogSortDirection} onSort={toggleCatalogSort} />
               <SortableTh label="Group" col="group" sortColumn={catalogSortColumn} sortDirection={catalogSortDirection} onSort={toggleCatalogSort} />
-              <th className="text-left px-4 py-2 text-xs font-medium text-gray-700">Made with</th>
+              {columns.kinds && <th className="text-left px-4 py-2 text-xs font-medium text-gray-700">Made with</th>}
               <SortableTh label="Last made" col="made" sortColumn={catalogSortColumn} sortDirection={catalogSortDirection} onSort={toggleCatalogSort} />
               <SortableTh label="Checks" col="checks" sortColumn={catalogSortColumn} sortDirection={catalogSortDirection} onSort={toggleCatalogSort} />
               {columns.owners && <th className="text-left px-4 py-2 text-xs font-medium text-gray-700">Owners</th>}

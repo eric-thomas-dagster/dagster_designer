@@ -20,7 +20,7 @@ import { askWhatGoesIn } from './AgentRun';
 import { startRun, useIsRunning } from '@/lib/runningAssets';
 import { BackButton } from './BackButton';
 import { confirmDialog, notify } from './Notifications';
-import { stepTitle } from '@/lib/stepTitle';
+import { groupTitle, stepTitle } from '@/lib/stepTitle';
 import { openRun } from '@/lib/runLink';
 import { isTauri } from '@/services/tauri';
 import { buildAssetLink } from '@/lib/deepLink';
@@ -208,7 +208,8 @@ export function AssetDetailPage({ nodeId, onClose, onNewPrimitiveForAsset, onNav
   const data = node.data as any;
   const isCloud = !!(currentProject as any).is_dagster_plus;
   const assetKey = (data.asset_key as string) || nodeId;
-  const displayName = assetKey.split('/').pop() || assetKey;
+  const named = stepTitle(assetKey, data.source_component);
+  const displayName = named === assetKey ? assetKey.split('/').pop() || assetKey : named;
   const madeHere = isMadeHere(data);
   const groupName = (data.group_name as string) || '';
 
@@ -241,7 +242,7 @@ export function AssetDetailPage({ nodeId, onClose, onNewPrimitiveForAsset, onNav
               {groupName && (
                 <>
                   <ChevronRight className="w-3 h-3 flex-shrink-0" />
-                  <span className="text-gray-700 font-medium">{groupName}</span>
+                  <span className="text-gray-700 font-medium">{groupTitle(groupName)}</span>
                 </>
               )}
               <ChevronRight className="w-3 h-3 flex-shrink-0" />
@@ -621,11 +622,11 @@ function LineageColumn({
         key={key}
         onClick={clickable ? () => onNavigate!(target!.id) : undefined}
         title={key}
-        className={`text-[11px] font-mono text-gray-700 truncate px-2 py-1.5 bg-white border border-gray-200 rounded ${
+        className={`text-xs text-gray-700 truncate px-2 py-1.5 bg-white border border-gray-200 rounded ${
           clickable ? 'cursor-pointer hover:border-blue-300 hover:bg-blue-50/50' : ''
         }`}
       >
-        {key}
+        {stepTitle(key, target?.data?.source_component as string | undefined)}
       </div>
     );
   };
@@ -957,7 +958,7 @@ function PartitionDetailPanel({
         else notify.error(r.message);
       } else {
         const r = await projectsApi.materialize(projectId, [assetKey], undefined, undefined, partition);
-        if (r.success) notify.success(`Built ${assetKey} for ${partition}.`);
+        if (r.success) notify.success(`Made ${stepTitle(assetKey)} for ${partition}.`);
         else notify.error(r.message || r.stderr || 'The run failed.');
       }
       queryClient.invalidateQueries({ queryKey: ['partition-status', projectId, assetKey] });
@@ -1845,7 +1846,7 @@ function DefinitionSection({ node, isCloud }: { node: GraphNode; isCloud: boolea
         {!editing ? (
           <>
             <DefRow label="Group" value={
-              (data.group_name as string) ? <Pill tone="blue" icon={Database}>{data.group_name as string}</Pill> : '—'
+              (data.group_name as string) ? <Pill tone="blue" icon={Database}>{groupTitle(data.group_name as string)}</Pill> : '—'
             } />
             <DefRow label="Made with" value={kinds.length ? <PillList items={kinds} tone="indigo" mono /> : '—'} />
             {isCloud && (
@@ -2010,7 +2011,7 @@ export function AutomationSection({ node, isCloud, jobs, schedules, sensors, onN
           setAttaching(null);
           return;
         }
-        notify.success(`Added ${assetKey} to ${scheduleName(primitiveName)}.`);
+        notify.success(`Added ${stepTitle(assetKey)} to ${scheduleName(primitiveName)}.`);
       } else {
         notify.info(dataResp.message || `Already in ${category}.`);
       }
@@ -2375,7 +2376,7 @@ export function AutoCoverageModal({ assetKey, onClose }: { assetKey: string; onC
               Suggested checks
             </h2>
             <p className="text-xs text-gray-500 mt-0.5">
-              Checks that would suit <span className="font-mono">{assetKey}</span>
+              Checks that would suit <b className="font-medium">{stepTitle(assetKey)}</b>
             </p>
           </div>
           <button onClick={onClose} className="p-1 text-gray-400 hover:text-gray-700 hover:bg-gray-100 rounded">
