@@ -16,7 +16,8 @@ def shown(path: str, limit: int, ai: bool) -> dict:
     out = as_table(value, limit) if ai or _is_table(value) else as_shown(value, limit)
     if dtypes:
         out |= {"dtypes": dtypes, "row_count": rows, "shape": [rows, len(out["columns"])]}
-    return {**out, "from_last_run": True}
+    # `table`: a next step can take it as its input. A list of rows looks the same in the preview, and can't be taken.
+    return {**out, "table": _is_table(value), "kind": type(value).__name__, "from_last_run": True}
 
 
 if __name__ == "__main__":

@@ -249,7 +249,9 @@ def _describe_assets(existing: list[dict[str, Any]]) -> str:
         cols = a.get("columns") or []
         types = a.get("dtypes") or {}
         extra = f" columns: {', '.join(f'{c} {types[c]}' if types.get(c) else str(c) for c in cols[:25])}" if cols else ""
-        lines.append(f"- {a.get('name')} ({a.get('component_type') or 'asset'}){extra}")
+        made = str(a.get("io_output_type") or "")
+        kind = " [a DataFrame: a new step can take it as its upstream asset]" if "dataframe" in made.lower() else f" [saves: {made}, not a DataFrame]" if made else ""
+        lines.append(f"- {a.get('name')} ({a.get('component_type') or 'asset'}){kind}{extra}")
     return "\n".join(lines) or "(none yet)"
 
 

@@ -12,6 +12,7 @@
 
 from __future__ import annotations
 
+import ast
 import asyncio
 import json
 import os
@@ -307,11 +308,57 @@ def _pick_assets(existing: list[dict[str, Any]], task: str, covered: set[str]) -
     return sorted(pool, key=rank)[:MAX_PREVIEW_ASSETS]
 
 
-async def preview_profile(project_id: str | None, existing: list[dict[str, Any]] | None, task: str, covered: set[str]) -> str:
+def _returning_tables(project_dir: Path | None) -> set[str]:
+    """Functions in the project's own steps that say they return a DataFrame."""
+    names: set[str] = set()
+    for i, f in enumerate(sorted((project_dir / "src").glob("*/defs/**/*.py")) if project_dir else []):
+        if i >= 200:
+            break
+        try:
+            tree = ast.parse(f.read_text(encoding="utf-8"))
+        except (OSError, ValueError, SyntaxError):
+            continue
+        names |= {n.name for n in ast.walk(tree) if isinstance(n, (ast.FunctionDef, ast.AsyncFunctionDef)) and n.returns and "DataFrame" in ast.unparse(n.returns)}
+    return names
+
+
+async def read_last_runs(project_id: str | None, project_dir: Path | None, existing: list[dict[str, Any]] | None, task: str) -> dict[str, dict[str, Any]]:
+    """What the assets this is likely about saved in their last run, by name. Nothing is run for it. Also notes on each of
+    `existing` what it has: its columns, and whether a next step can take it. Without that the AI asks for both."""
+    if not project_id or not existing:
+        return {}
+    try:
+        from ..api.results import saved_result  # lazy: the API module imports half the app
+
+        returning = await asyncio.to_thread(_returning_tables, project_dir)
+    except Exception:  # noqa: BLE001
+        return {}
+    for a in existing:
+        if not a.get("component_type") and not a.get("io_output_type") and str(a.get("name") or "").split("/")[-1] in returning:
+            a["io_output_type"] = "DataFrame"
+
+    async def one(a: dict[str, Any]) -> tuple[str, dict[str, Any]] | None:
+        try:
+            got = await saved_result(project_id, str(a["name"]), PREVIEW_SAMPLE)
+        except Exception:  # noqa: BLE001 -- an asset that can't be read must not stop the planning
+            return None
+        if not got.get("success") or not got.get("columns"):
+            return None
+        a["columns"], a["dtypes"] = list(got["columns"]), dict(got.get("dtypes") or {})
+        if not a.get("io_output_type"):
+            a["io_output_type"] = "DataFrame" if got.get("table") else got.get("kind")
+        return str(a["name"]), got
+
+    local = [a for a in existing if "dbt" not in (a.get("kinds") or [])]
+    return dict(r for r in await asyncio.gather(*(one(a) for a in _pick_assets(local, task, set()))) if r)
+
+
+async def preview_profile(project_id: str | None, existing: list[dict[str, Any]] | None, task: str, covered: set[str],
+                          saved: dict[str, dict[str, Any]] | None = None) -> str:
     """Sample data for the assets on the canvas through Designer's own preview.
 
     dbt models are read with `dbt show` (read-only, works on whatever warehouse the project connects to). Other assets are
-    NOT run here: that could call an API or cost money. They are included only if the person already previewed them.
+    NOT run here: that could call an API or cost money. They are included if they have run (`saved`) or were previewed.
     """
     if not project_id or not existing:
         return ""
@@ -327,7 +374,7 @@ async def preview_profile(project_id: str | None, existing: list[dict[str, Any]]
             if "dbt" in (a.get("kinds") or []):
                 resp = await asyncio.wait_for(assets_api.preview_asset_data(project_id, name, False, PREVIEW_SAMPLE), PREVIEW_TIMEOUT)
                 data = resp.model_dump() if resp.success else None
-            else:
+            elif not (data := (saved or {}).get(name)):
                 for (pid, key, _limit), (_ts, cached) in list(assets_api._PREVIEW_CACHE.items()):
                     if pid == project_id and key == name and cached.get("success", True):
                         data = cached
@@ -354,8 +401,8 @@ async def gather_context(task: str, project_dir: Path | None, project_id: str | 
     notes = notes_block(project_dir)
     if notes:
         parts.append(f"CONFIRMED FACTS from the person about this project (treat as true; never list as assumptions):\n{notes}")
-    profile = await data_profile(project_dir)
-    sampled = await preview_profile(project_id, existing, task, _covered_names(profile))
+    profile, saved = await asyncio.gather(data_profile(project_dir), read_last_runs(project_id, project_dir, existing, task))
+    sampled = await preview_profile(project_id, existing, task, _covered_names(profile), saved)
     if profile or sampled:
         parts.append("DATA PROFILE (real values from the materialized data; treat as true):\n" + "\n".join(x for x in (profile, sampled) if x))
     if wants_run_history(task):

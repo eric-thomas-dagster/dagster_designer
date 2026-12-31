@@ -115,3 +115,24 @@ def test_api_planner_prompt_includes_project_context():
     assert "CONFIRMED FACTS" in stable and "cancelled means status = cancelled" in stable
     stable_without, _ = _build_user_prompt("t", ["- x"], [])
     assert "CONFIRMED FACTS" not in stable_without
+
+
+def test_a_table_that_has_run_is_described_without_asking(tmp_path, monkeypatch):
+    from app.api import results
+
+    async def saved(project_id, asset_key, limit=50):
+        if asset_key != "orders":
+            return {"success": False}
+        return {"success": True, "columns": ["ordered_on"], "dtypes": {"ordered_on": "datetime64[ns]"}, "data": [{"ordered_on": "2026-12-01"}], "table": True, "row_count": 1}
+
+    monkeypatch.setattr(results, "saved_result", saved)
+    defs = tmp_path / "src" / "p" / "defs"
+    defs.mkdir(parents=True)
+    (defs / "assets.py").write_text("def later(x) -> dg.Output[pd.DataFrame]: ...\ndef report(x) -> str: ...\n", encoding="utf-8")
+    existing = [{"name": "orders"}, {"name": "later"}, {"name": "report"}]
+    got = asyncio.run(pc.read_last_runs("p", tmp_path, existing, "orders per day"))
+    assert list(got) == ["orders"]
+    assert existing[0]["columns"] == ["ordered_on"] and existing[0]["io_output_type"] == "DataFrame"
+    assert existing[1]["io_output_type"] == "DataFrame"  # it says so in its code
+    assert "io_output_type" not in existing[2]
+    assert "ordered_on" in asyncio.run(pc.preview_profile("p", existing, "orders per day", set(), got))
