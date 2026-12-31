@@ -61,7 +61,7 @@ export function WelcomeScreen() {
         <Network className="w-12 h-12 mx-auto mb-3 text-indigo-500" />
         <h1 className="text-2xl font-semibold text-gray-900">What would you like to do?</h1>
         <p className="mt-2 text-sm text-gray-500">
-          Build data pipelines and AI agents by describing them, or by picking steps and filling in forms. No code needed.
+          Describe a data pipeline or an AI agent, or build one by filling in forms. No code needed.
         </p>
       </div>
       <AskBox />

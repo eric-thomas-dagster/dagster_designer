@@ -38,6 +38,11 @@ def names_a_time(task: str) -> bool:
     return bool(_TIMED.search(task or ""))
 
 
+def asked_for(task: str) -> set[str]:
+    """Components a request can't do without, whatever its other words."""
+    return {c for c, asked in (("cron_schedule", names_a_time(task)), ("agentic_pipeline", wants_approval(task))) if asked}
+
+
 def _definitions(project_dir: Path | None) -> Iterator[dict[str, Any]]:
     for path in sorted(project_dir.glob("src/*/defs/**/defs.yaml")) if project_dir else []:
         try:
@@ -180,7 +185,8 @@ def planner_note(task: str, project_dir: Path | None, scope: str | None = None) 
             "`source: {kind: upstream_asset, upstream_asset_key: <the asset already in the graph>}`; don't add another file reader for data that is there. "
             "Put this step right after the text the person has to read: `{id: ask_me_first, op: approve, source: <id of that step>, mode: park, "
             "approval_dir: data/approvals/<asset_name_prefix>, on_reject: stop}`. Anything that sends or publishes comes after it. "
-            "List every step in `outputs.assets`, the approve step too.")
+            "List every step in `outputs.assets`, the approve step too. What each step wrote is kept by itself: add a step that saves, sends or "
+            "publishes only when the person says where it has to go, and never one that starts a program such as npx.")
         if scope != AGENTS_SCOPE and names_a_time(task):
             parts.append(
                 "IT RUNS BY ITSELF AT A TIME: besides the agent, add a `cron_schedule` pick with cron_expression, execution_timezone, default_status STOPPED, "

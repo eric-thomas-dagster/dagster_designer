@@ -172,3 +172,8 @@ def test_a_timed_agent_that_waits_for_a_person_gets_its_schedule(tmp_path):
     ask = "Every morning draft replies to the reviews for me to approve"
     assert "cron_schedule" in agent_facts.planner_note(ask, project(tmp_path))
     assert "cron_schedule" not in agent_facts.planner_note("Draft replies for me to approve", project(tmp_path))
+
+
+def test_what_a_request_cannot_do_without():
+    assert agent_facts.asked_for("Every morning draft replies for me to approve") == {"cron_schedule", "agentic_pipeline"}
+    assert agent_facts.asked_for("Total revenue by region") == set()
