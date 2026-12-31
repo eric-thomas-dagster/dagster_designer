@@ -47,7 +47,7 @@ describe('Share as an app', () => {
     await screen.findByText(/The app is in your project/);
     const body = plan.mock.calls[0][1];
     expect(body.questions.map((q: any) => [q.column, q.how])).toEqual([['ordered_on', 'between'], ['status', 'is']]);
-    expect(body).toMatchObject({ title: 'Orders report', name: 'orders_report', target_config: { vercel_project: 'orders-report' }, columns: [] });
+    expect(body).toMatchObject({ title: 'Orders report', name: 'orders_report', target_config: { vercel_project: 'orders-report' }, columns: ['ordered_on', 'status', 'amount'] });
     expect(body.new_hosting).toMatchObject({ organization: 'acme', location_name: 'coffee-shop', protection: { allowed_email_domains: ['example.com'], allowed_emails: ['sam@partner.com'] } });
   });
 

@@ -87,7 +87,7 @@ export function ShareAppDialog({ open, onClose, projectId, assetKey }: { open: b
     try {
       const words = secret.split(/[\s,]+/).filter(Boolean);
       const { items } = await shareAppApi.plan(projectId, {
-        title: called, intro, name, asset_key: assetKey, questions: asked, columns: hidden.length ? shown : [], target_config: { [host!.own[0].name]: place.trim() },
+        title: called, intro, name, asset_key: assetKey, questions: asked, columns: shown, target_config: { [host!.own[0].name]: place.trim() },
         ...(setUp ? {
           new_hosting: {
             target, settings, organization, deployment, location_name: at, token_env_var: token,
