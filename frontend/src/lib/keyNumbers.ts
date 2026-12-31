@@ -73,6 +73,12 @@ export function metricOf(n: KeyNumber, tables: Table[]): Attributes {
   };
 }
 
+/** Numbers from a repository: one about a table that isn't picked here, or not under its full name, is kept as it was written. */
+export const asWritten = (metrics: Attributes[], tables: Table[]): KeyNumber[] => metrics.map((m) => {
+  const n = numberFrom(m);
+  return n.byHand || (m.description && tables.some((t) => nameOf(t) === n.table)) ? n : { name: n.name, table: n.table, how: 'own', byHand: m };
+});
+
 /** One that was saved, as it is on screen. */
 export function numberFrom(m: Attributes): KeyNumber {
   const name = String(m?.name ?? ''), table = String(m?.table ?? '');

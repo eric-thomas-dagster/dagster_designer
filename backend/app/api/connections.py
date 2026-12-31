@@ -6,7 +6,7 @@ from typing import Any
 from fastapi import APIRouter, HTTPException
 from pydantic import BaseModel
 
-from ..services import agent_tools, cloud_sign_in, component_dependencies, connection_form, connections, google_app, key_help, library_versions, server_sign_in, web_service_tools
+from ..services import agent_tools, cloud_sign_in, component_dependencies, connection_form, connections, google_app, key_help, library_versions, plus_change, server_sign_in, table_notes, web_service_tools
 from ..services.mcp_tools import env_names
 from ..services.project_service import project_service
 from ..services.warehouse_recipe_service import read_env_file
@@ -176,6 +176,57 @@ async def list_agent_tools(project_id: str) -> dict[str, Any]:
     return {"offered": await agent_tools.offered(project_service._get_project_dir(project)),
             "servers": [{**row, "missing": [n for n in sorted(env_names(by_step[row["step"]].attributes)) if not connections.has_value(saved, n)]}
                         for row in await agent_tools.in_project(project, project_service._get_project_dir(project))]}
+
+
+class TableNotesRequest(BaseModel):
+    connection: str
+    repository: str
+    branch: str = ""
+    folder: str = "context"
+
+
+class SaveTableNotesRequest(TableNotesRequest):
+    tables: list[dict[str, Any]]
+    metrics: list[dict[str, Any]] = []
+    # Tables that were unticked. Whatever else is in the folder stays.
+    gone: list[str] = []
+    version: str
+    pull_request: bool = False
+
+
+async def _github_key(project_id: str, connection: str) -> tuple[str, str]:
+    """The key of a GitHub connection, and the name it is saved under."""
+    project = _project(project_id)
+    await connections.learn_default_keys(project)
+    env = connections._Env(project_service._get_project_dir(project))
+    try:
+        component = connections._pick(project, {"Github"}, connection)
+        if component is None:
+            raise connections.LookupProblem("That GitHub connection isn't there any more.")
+        _, token = connections._token(project, env, connections.SERVICES["github_repositories"], connection)
+    except connections.LookupProblem as e:
+        raise HTTPException(status_code=400, detail=env.hide(str(e))) from None
+    return token, str((component.attributes or {}).get("token_env_var") or "GITHUB_TOKEN")
+
+
+@router.post("/{project_id}/table-notes")
+async def read_table_notes(project_id: str, request: TableNotesRequest) -> dict[str, Any]:
+    """What a repository already says about tables and key numbers."""
+    token, name = await _github_key(project_id, request.connection)
+    try:
+        return {**await table_notes.read(token, request.repository, request.branch, request.folder), "token_env_var": name}
+    except plus_change.ChangeError as e:
+        raise HTTPException(status_code=400, detail=str(e)) from None
+
+
+@router.put("/{project_id}/table-notes")
+async def save_table_notes(project_id: str, request: SaveTableNotesRequest) -> dict[str, Any]:
+    token, _ = await _github_key(project_id, request.connection)
+    try:
+        return await table_notes.save(token, request.repository, request.branch, request.folder, request.tables, request.metrics, request.gone,
+                                      request.version, request.pull_request)
+    except plus_change.ChangeError as e:
+        raise HTTPException(status_code=400, detail=str(e)) from None
 
 
 class SignInRequest(BaseModel):

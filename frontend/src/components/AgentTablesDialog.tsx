@@ -1,20 +1,22 @@
 import { useEffect, useRef, useState } from 'react';
 import * as Dialog from '@radix-ui/react-dialog';
-import { useQuery } from '@tanstack/react-query';
+import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { Bot, CheckCircle2, ChevronRight, Loader2, Plus, X } from 'lucide-react';
 import { useProjectStore } from '@/hooks/useProject';
 import { ADDING_HINT, addStep } from '@/lib/addStep';
 import { libraryProblem } from '@/lib/agentLookups';
-import { canBeRead, READS_TABLES, readersIn, TABLES_TOOL, tablesTool, toolOf, withSaved, type AgentTable, type Reader } from '@/lib/agentTables';
+import { both, canBeRead, READS_TABLES, readersIn, sameTable, tableDocs, tableKey, TABLES_TOOL, tablesTool, toolOf, withSaved, type AgentTable, type Reader } from '@/lib/agentTables';
+import { connectionsIn, fits } from '@/lib/connectionChoices';
 import { friendlyError } from '@/lib/friendlyError';
-import { numberFrom, numberProblem, type KeyNumber } from '@/lib/keyNumbers';
+import { asWritten, metricOf, numberFrom, numberProblem, type KeyNumber } from '@/lib/keyNumbers';
 import { useUpgradeLibrary } from '@/lib/libraryVersion';
 import { tableId } from '@/lib/watchDatabase';
 import { extractComponentId } from '@/lib/componentId';
-import { watchApi } from '@/services/api';
+import { connectionsApi, watchApi } from '@/services/api';
 import { BackButton } from './BackButton';
 import { KeyNumbers } from './KeyNumbers';
-import { confirmDialog } from './Notifications';
+import { GITHUB, isRepo, NotesPlaceFields, type Keep } from './NotesPlaceFields';
+import { confirmDialog, notify } from './Notifications';
 import { PickTables } from './WatchDatabaseDialog';
 
 type Page = 'tables' | 'columns' | 'agents';
@@ -43,11 +45,21 @@ export function AgentTablesDialog({ projectId, connection, onClose, onNewAgent, 
   const loadProject = useProjectStore((s) => s.loadProject);
   const update = useUpgradeLibrary(projectId);
   const had = toolOf(components, connection);
-  const saved: Record<string, any>[] = had?.attributes?.tables ?? [];
+  const own: Record<string, any> = had?.attributes ?? {};
+  const [keep, setKeep] = useState<Keep>(() => {
+    const github = connectionsIn(components as any[], GITHUB).filter((c) => fits(c, GITHUB));
+    const its = github.find((c) => (components.find((x) => x.attributes?.resource_key === c.key)?.attributes?.token_env_var ?? 'GITHUB_TOKEN') === own.context_github_token_env_var) ?? (github.length === 1 ? github[0] : undefined);
+    return { where: own.context_repo ? 'github' : 'project', connection: its?.key ?? '', repo: own.context_repo ?? '', folder: own.context_path ?? 'context' };
+  });
+  const [asPull, setAsPull] = useState(false);
+  const [pull, setPull] = useState<string | null>(null);
+  const sent = useRef('');
   const [page, setPage] = useState<Page>('tables');
   const [ticked, setTicked] = useState<Set<string> | null>(null);
   const [tables, setTables] = useState<AgentTable[]>([]);
-  const [numbers, setNumbers] = useState<KeyNumber[]>(() => (had?.attributes?.metrics ?? []).map(numberFrom));
+  const [numbers, setNumbers] = useState<KeyNumber[]>(() => (own.metrics ?? []).map(numberFrom));
+  // Where the key numbers on screen were read from.
+  const [read, setRead] = useState(own.context_repo ? '' : 'project');
   const [tool, setTool] = useState('');
   const [busy, setBusy] = useState<string | null>(null);
   const [problem, setProblem] = useState<string | null>(null);
@@ -59,9 +71,24 @@ export function AgentTablesDialog({ projectId, connection, onClose, onNewAgent, 
     queryFn: () => watchApi.tables(projectId, connection),
     enabled: page === 'tables', retry: false, staleTime: 60_000, refetchOnWindowFocus: false,
   });
+  const client = useQueryClient();
+  const github = keep.where === 'github';
+  const branch = keep.repo === own.context_repo ? own.context_ref ?? '' : '';
+  const notesKey = ['table-notes', projectId, keep.connection, keep.repo, keep.folder];
+  // Read afresh each time this opens: somebody may have changed it on GitHub.
+  const kept = useQuery({
+    queryKey: notesKey, queryFn: () => connectionsApi.tableNotes(projectId, { connection: keep.connection, repository: keep.repo, branch, folder: keep.folder }),
+    enabled: !!keep.connection && isRepo(keep.repo), retry: false, staleTime: Infinity, gcTime: 0, refetchOnWindowFocus: false,
+  });
+  const notes = kept.data;
+  const ready = !github || !!notes;
+  const saved: Record<string, any>[] = github ? both(notes?.tables ?? [], own.tables ?? [], (a, b) => sameTable(a.table, b.table)) : own.tables ?? notes?.tables ?? [];
   const there = (found?.tables ?? []).filter(canBeRead);
-  const before = new Set(saved.map((t) => String(t?.table).toLowerCase()));
-  const picked = ticked ?? new Set(there.filter((t) => before.has(`${t.schema}.${t.name}`.toLowerCase())).map(tableId));
+  const known = (tables: Record<string, any>[]) => { const keys = new Set(tables.map((t) => tableKey(t?.table))); return there.filter((t) => keys.has(tableKey(t.schema ? `${t.schema}.${t.name}` : t.name))); };
+  const picked = ticked ?? new Set(known(saved).map(tableId));
+  // A repository picked after ticking brings its own tables along.
+  const version = github ? notes?.version : undefined;
+  useEffect(() => { if (version && notes) setTicked((t) => t && new Set([...t, ...known(notes.tables).map(tableId)])); }, [version]); // eslint-disable-line react-hooks/exhaustive-deps
   const chosen = there.filter((t) => picked.has(tableId(t)));
 
   const run = async (what: string, work: () => Promise<void>) => {
@@ -80,7 +107,15 @@ export function AgentTablesDialog({ projectId, connection, onClose, onNewAgent, 
     const r = await watchApi.columns(projectId, connection, chosen);
     // What was typed since is kept when going back and forth.
     const typed = new Map(tables.map((t) => [tableId(t), t]));
-    setTables(withSaved(r.tables, saved).map((t) => typed.get(tableId(t)) ?? t));
+    const source = github ? `${keep.repo}/${keep.folder}` : 'project';
+    const now = withSaved(r.tables, saved);
+    setTables(now.map((t) => { const was = typed.get(tableId(t)); return !was ? t : source === read ? was : { ...t, about: was.about || t.about }; }));
+    if (source !== read) {
+      const named = (a: { name?: string }, b: { name?: string }) => String(a.name).trim().toLowerCase() === String(b.name).trim().toLowerCase();
+      const theirs = asWritten(github ? both(notes?.metrics ?? [], own.metrics ?? [], named) : own.metrics ?? notes?.metrics ?? [], now);
+      setNumbers((all) => [...theirs, ...all.filter((n) => !theirs.some((t) => named(t, n)))]);
+      setRead(source);
+    }
     setPage('columns');
   });
 
@@ -91,12 +126,26 @@ export function AgentTablesDialog({ projectId, connection, onClose, onNewAgent, 
       if (!(await confirmDialog(`${old.message}\n\nUpdate it now? Your other steps keep working.`, { title: 'Library update needed', confirmLabel: 'Update' }))) return;
       await update.mutateAsync();
     }
-    const settings = tablesTool(components, connection, tables, numbers);
+    let link = pull;
+    if (github && notes) {
+      const body = { tables: tableDocs(tables, saved), metrics: numbers.map((n) => metricOf(n, tables)), gone: known(notes.tables).filter((t) => !picked.has(tableId(t))).map((t) => (t.schema ? `${t.schema}.${t.name}` : t.name)) };
+      // Tried again after the step below failed: it is there already.
+      if (sent.current !== JSON.stringify(body)) {
+        const r = await connectionsApi.saveTableNotes(projectId, { connection: keep.connection, repository: keep.repo, branch: notes.branch, folder: notes.folder, ...body, version: notes.version, pull_request: asPull });
+        sent.current = JSON.stringify(body);
+        client.setQueryData(notesKey, { ...notes, version: r.version });
+        setPull(link = r.pull_request ?? null);
+      }
+    }
+    const settings = tablesTool(components, connection, tables, numbers, { saved, ...(github && notes ? { place: { repo: keep.repo, branch: notes.branch, folder: notes.folder, tokenEnv: notes.token_env_var } } : {}) });
     const r = await addStep(projectId, TABLES_TOOL, settings, !!had);
     if (!r.assets_regenerated) throw new Error(r.regenerate_error || "Dagster couldn't load it.");
     if (r.dependency_warning) throw new Error(r.dependency_warning);
     await loadProject(projectId);
-    if (onSaved) return onSaved(settings.mcp_server_resource_key);
+    if (onSaved) {
+      if (link) notify.info('What agents should know is in a pull request. They follow it once it is merged.', { durationMs: 15_000, action: { label: 'Open it', onClick: () => window.open(link, '_blank', 'noopener') } });
+      return onSaved(settings.mcp_server_resource_key);
+    }
     setTool(settings.mcp_server_resource_key);
     setPage('agents');
   });
@@ -134,6 +183,8 @@ export function AgentTablesDialog({ projectId, connection, onClose, onNewAgent, 
               <>
                 <p className="mb-3 text-gray-600">An agent can ask questions of the tables you tick, and of no others. It can’t change anything.</p>
                 <PickTables tables={there} ticked={picked} setTicked={setTicked} />
+                <NotesPlaceFields projectId={projectId} value={keep} onChange={(patch) => setKeep((k) => ({ ...k, ...patch, ...(patch.connection !== undefined && patch.connection !== k.connection ? { repo: '' } : {}) }))}
+                  notes={notes} looking={kept.isFetching} error={kept.error ? words(kept.error) : null} onRetry={() => kept.refetch()} />
               </>
             ))}
             {page === 'columns' && (
@@ -141,11 +192,16 @@ export function AgentTablesDialog({ projectId, connection, onClose, onNewAgent, 
                 <p className="mb-3 text-gray-600">Say what is in each table, so the agent picks the right one. Untick a column to keep it from the agent.</p>
                 <ul className="space-y-3">{tables.map((t) => <TableCard key={tableId(t)} table={t} open={tables.length <= 2} onChange={(patch) => change(tableId(t), patch)} />)}</ul>
                 <KeyNumbers tables={tables} numbers={numbers} onChange={setNumbers} />
+                <div className="mt-6 border-t border-gray-200 pt-3 text-gray-600">
+                  {github ? <>This is kept in {keep.repo}{keep.folder && `, in the folder ${keep.folder}`}. An agent reads it from there each time.
+                    <label className="mt-1.5 flex items-center gap-2 text-gray-900"><input type="checkbox" checked={asPull} onChange={(e) => setAsPull(e.target.checked)} /> Send changes as a pull request, so somebody can check them first</label></>
+                    : <>This is kept in this project. <button type="button" disabled={!!busy} onClick={() => { setKeep((k) => ({ ...k, where: 'github' })); setPage('tables'); }} className="text-primary hover:underline">Keep it in GitHub instead</button></>}
+                </div>
               </>
             )}
             {page === 'agents' && (
               <>
-                <p className="mb-4 flex items-start gap-2"><CheckCircle2 className="mt-0.5 h-4 w-4 shrink-0 text-green-600" /> Saved in this project as {tool}. {readers.length ? 'An agent uses it once you tick it here.' : 'There is no agent here yet that looks things up.'}</p>
+                <p className="mb-4 flex items-start gap-2"><CheckCircle2 className="mt-0.5 h-4 w-4 shrink-0 text-green-600" /> {github ? <span>What agents should know is {pull ? <>in <a href={pull} target="_blank" rel="noreferrer" className="text-primary underline">a pull request</a>. They follow it once it is merged.</> : <>saved in {keep.repo}.</>} </span> : `Saved in this project as ${tool}. `}{readers.length ? 'An agent uses it once you tick it here.' : 'There is no agent here yet that looks things up.'}</p>
                 {readers.length > 0 && (
                   <ul className="mb-4 divide-y divide-gray-100 rounded-md border border-gray-200">
                     {readers.map((r) => (
@@ -167,8 +223,8 @@ export function AgentTablesDialog({ projectId, connection, onClose, onNewAgent, 
           <div className="flex items-center justify-end gap-2 border-t border-gray-200 px-5 py-3 text-sm">
             {busy ? <span role="status" className="mr-auto text-xs text-gray-500">{busy}</span> : page === 'columns' && (nothingLeft || unfinished) && <span className="mr-auto text-xs text-amber-700">{nothingLeft ? `${nothingLeft.name} has no column left to read.` : unfinished}</span>}
             {page === 'columns' && <BackButton inFooter disabled={!!busy} onClick={() => { setProblem(null); setPage('tables'); }} />}
-            {page === 'tables' && <button type="button" disabled={!!busy || !chosen.length || chosen.length > MOST} onClick={look} className={MAIN}>{busy && <Loader2 className="h-3.5 w-3.5 animate-spin" />}{chosen.length > MOST ? `Pick up to ${MOST}` : chosen.length ? 'Next' : 'Pick a table'}</button>}
-            {page === 'columns' && <button type="button" disabled={!!busy || !!nothingLeft || !!unfinished} onClick={save} className={MAIN}>{busy && <Loader2 className="h-3.5 w-3.5 animate-spin" />}Save</button>}
+            {page === 'tables' && <button type="button" disabled={!!busy || !chosen.length || chosen.length > MOST || !ready || kept.isFetching} onClick={look} className={MAIN}>{busy && <Loader2 className="h-3.5 w-3.5 animate-spin" />}{chosen.length > MOST ? `Pick up to ${MOST}` : !chosen.length ? 'Pick a table' : ready ? 'Next' : 'Pick a repository'}</button>}
+            {page === 'columns' && <button type="button" disabled={!!busy || !!nothingLeft || !!unfinished} onClick={save} className={MAIN}>{busy && <Loader2 className="h-3.5 w-3.5 animate-spin" />}{!github ? 'Save' : asPull ? 'Send pull request' : 'Save to GitHub'}</button>}
             {page === 'agents' && <button type="button" disabled={!!busy} onClick={onClose} className={MAIN}>Done</button>}
           </div>
         </Dialog.Content>

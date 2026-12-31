@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import type { ComponentInstance } from '@/types';
-import { agentWith, looksPrivate, readersIn, readsTables, tablesTool, toolOf, withSaved } from './agentTables';
+import { agentWith, both, looksPrivate, readersIn, readsTables, sameTable, tableDocs, tablesTool, toolOf, withSaved } from './agentTables';
 import { listsTables } from './watchDatabase';
 
 const step = (id: string, type: string, attributes: Record<string, any>) => ({ id, label: id, component_type: `dagster_community_components.${type}`, attributes }) as unknown as ComponentInstance;
@@ -29,6 +29,24 @@ describe('agent tables', () => {
     expect(now.mcp_server_resource_key).toBe(name);
     expect(now.tables[0].required_filter).toBe("status <> 'test'");
     expect(now.tables[0]).not.toHaveProperty('hidden_columns');
+  });
+  it('can keep what agents know in a repository, and come back', () => {
+    const tables = withSaved(found), place = { repo: 'acme/notes', branch: 'main', folder: 'context', tokenEnv: 'GITHUB_TOKEN' };
+    const { name, ...here } = tablesTool([], 'shop_pg', tables, [{ name: 'Orders', table: 'sales.Orders', how: 'count' }]);
+    const { name: _n, ...there } = tablesTool([step(name, 'ContextSqlToolServerComponent', here)], 'shop_pg', tables, [], { place });
+    expect(there).toMatchObject({ context_repo: 'acme/notes', context_ref: 'main', context_path: 'context', context_github_token_env_var: 'GITHUB_TOKEN', mcp_server_resource_key: here.mcp_server_resource_key });
+    expect([there.tables, there.metrics, readsTables(there)]).toEqual([undefined, undefined, true]);
+    const back = tablesTool([step(name, 'ContextSqlToolServerComponent', there)], 'shop_pg', tables, []);
+    expect(back.tables).toHaveLength(1);
+    expect(back).not.toHaveProperty('context_repo');
+  });
+  it('knows a table written by hand, and keeps what was said about it', () => {
+    const orders = [{ schema: 'main', name: 'orders', columns: [{ name: 'id', type: 'INTEGER' }, { name: 'Card', type: 'TEXT' }, { name: 'note', type: 'TEXT' }] }];
+    const byHand = { table: 'orders', grain: 'id', hidden_columns: ['card'], columns: { id: 'The number on the receipt' } };
+    const read = withSaved(orders, [byHand]);
+    expect(read[0].columns.map((c) => c.shown)).toEqual([true, false, true]);
+    expect(tableDocs(read, [byHand])).toEqual([{ table: 'orders', grain: 'id', hidden_columns: ['Card'], columns: { id: { description: 'The number on the receipt', type: 'INTEGER' }, Card: { type: 'TEXT' }, note: { type: 'TEXT' } } }]);
+    expect(both([byHand], [{ table: 'main.orders' }, { table: 'main.items' }], (a, b) => sameTable(a.table, b.table)).map((t) => t.table)).toEqual(['orders', 'main.items']);
   });
   it('keeps its key numbers, and drops them only when they were taken away', () => {
     const tables = withSaved(found), count = { name: 'Orders', table: 'sales.Orders', how: 'count' as const };
