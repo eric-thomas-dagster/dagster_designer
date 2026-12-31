@@ -619,6 +619,33 @@ def _add_declared_inputs(asset_def, executed_results, kwargs):
         pass
 
 
+def inputs_for(func, asset_def, executed_results: dict) -> dict:
+    """What a step reads, by the names its function uses. `executed_results` also holds the steps before those: a step
+    three down the chain has its grandparents' tables in there too, so what it declares as its inputs comes first."""
+    import inspect
+    params = inspect.signature(func).parameters
+    kwargs: dict = {}
+    if any(p.kind == inspect.Parameter.VAR_KEYWORD for p in params.values()):
+        kwargs = {key.replace("/", "_"): value for key, value in executed_results.items()}
+        _add_declared_inputs(asset_def, executed_results, kwargs)
+        return kwargs
+    names = [n for n, p in params.items() if n != "context" and p.kind != inspect.Parameter.VAR_POSITIONAL]
+    declared: dict = {}
+    _add_declared_inputs(asset_def, executed_results, declared)
+    kwargs = {n: declared[n] for n in names if n in declared}
+    left = {k: v for k, v in executed_results.items() if not any(v is used for used in kwargs.values())}
+    for name in [n for n in names if n not in kwargs]:
+        key = next((k for k in left if name in (k, k.replace("/", "_"))), None)
+        if key is not None:
+            kwargs[name] = left.pop(key)
+    # Whatever is still without a value gets what is left, in order.
+    for name in [n for n in names if n not in kwargs and not (declared and params[n].default is not inspect.Parameter.empty)]:
+        if not left:
+            break
+        kwargs[name] = left.pop(next(iter(left)))
+    return kwargs
+
+
 class NeedsRun(Exception):
     """A step that only runs when someone says so, and hasn't yet: it asks an AI model, or sends or saves something."""
 
@@ -891,48 +918,7 @@ def execute_asset_dependencies(defs, asset_key: str, executed_results: dict, vis
             # Execute with mock context
             context = create_mock_context(asset_key=keys_in_group[0] if keys_in_group else None)
 
-            # Build kwargs from already executed dependencies
-            import inspect
-            sig = inspect.signature(func)
-            kwargs = {}
-
-            # Check if function has **kwargs parameter (VAR_KEYWORD)
-            has_var_keyword = any(p.kind == inspect.Parameter.VAR_KEYWORD for p in sig.parameters.values())
-
-            if has_var_keyword:
-                for exec_key, exec_result in executed_results.items():
-                    param_name = exec_key.replace('/', '_')
-                    kwargs[param_name] = exec_result
-                _add_declared_inputs(target_asset_def, executed_results, kwargs)
-            else:
-                # Same three-pass matching as the main branch — name match,
-                # slash-normalized name match, then positional fallback so
-                # community components with generic param names (`upstream`,
-                # `df`, `input`) still receive their single upstream.
-                non_ctx_params = [
-                    p for p in sig.parameters
-                    if p != 'context' and sig.parameters[p].kind not in (
-                        inspect.Parameter.VAR_POSITIONAL,
-                        inspect.Parameter.VAR_KEYWORD,
-                    )
-                ]
-                unassigned_params = list(non_ctx_params)
-                unassigned_results = dict(executed_results)
-                for param_name in list(unassigned_params):
-                    for exec_key, exec_result in list(unassigned_results.items()):
-                        if param_name == exec_key.replace('/', '_') or param_name == exec_key:
-                            kwargs[param_name] = exec_result
-                            unassigned_params.remove(param_name)
-                            unassigned_results.pop(exec_key)
-                            break
-                for param_name in list(unassigned_params):
-                    if not unassigned_results:
-                        break
-                    exec_key, exec_result = next(iter(unassigned_results.items()))
-                    kwargs[param_name] = exec_result
-                    unassigned_params.remove(param_name)
-                    unassigned_results.pop(exec_key)
-
+            kwargs = inputs_for(func, target_asset_def, executed_results)
             result = call_step(this_key, func, context, kwargs)
             executed_results[asset_key] = result
         except NeedsRun:
@@ -1264,58 +1250,7 @@ def main():
             # Create mock context
             context = create_mock_context(asset_key=found_asset)
 
-            # Match parameters to executed dependencies
-            import inspect
-            sig = inspect.signature(func)
-            kwargs = {}
-
-            # Check if function has **kwargs parameter (VAR_KEYWORD)
-            has_var_keyword = any(p.kind == inspect.Parameter.VAR_KEYWORD for p in sig.parameters.values())
-
-            if has_var_keyword:
-                # Function accepts **kwargs - pass all executed results as keyword arguments
-                for exec_key, exec_result in executed_results.items():
-                    # Normalize key for use as Python identifier
-                    param_name = exec_key.replace('/', '_')
-                    kwargs[param_name] = exec_result
-                _add_declared_inputs(asset_def, executed_results, kwargs)
-            else:
-                # Function has specific parameters — try three matching passes:
-                # 1. Name matches asset key exactly
-                # 2. Name matches asset key with slashes → underscores
-                # 3. Fallback for community components: parameter names like
-                #    `upstream` / `input` / `df` are generic and don't match
-                #    the asset key. Positionally assign the remaining
-                #    executed_results to remaining non-context parameters in
-                #    the order Dagster's Ins would have — reasonable for the
-                #    one-upstream case; unreliable for many-upstream but
-                #    beats crashing with "missing 1 required positional".
-                non_ctx_params = [
-                    p for p in sig.parameters
-                    if p != 'context' and sig.parameters[p].kind not in (
-                        inspect.Parameter.VAR_POSITIONAL,
-                        inspect.Parameter.VAR_KEYWORD,
-                    )
-                ]
-                unassigned_params = list(non_ctx_params)
-                unassigned_results = dict(executed_results)
-
-                for param_name in list(unassigned_params):
-                    for exec_key, exec_result in list(unassigned_results.items()):
-                        if param_name == exec_key.replace('/', '_') or param_name == exec_key:
-                            kwargs[param_name] = exec_result
-                            unassigned_params.remove(param_name)
-                            unassigned_results.pop(exec_key)
-                            break
-
-                # Positional fallback for whatever's left.
-                for param_name in list(unassigned_params):
-                    if not unassigned_results:
-                        break
-                    exec_key, exec_result = next(iter(unassigned_results.items()))
-                    kwargs[param_name] = exec_result
-                    unassigned_params.remove(param_name)
-                    unassigned_results.pop(exec_key)
+            kwargs = inputs_for(func, asset_def, executed_results)
 
             # An upstream we couldn't run in-process (a dbt model/seed) comes back as the sentinel; handing that
             # to the asset only produces a confusing crash deep inside it.
