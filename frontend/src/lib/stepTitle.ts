@@ -14,6 +14,15 @@ export function stepTitle(assetKey: string, madeBy?: string | null, simple = res
   return step ? step[0].toUpperCase() + step.slice(1) : whole;
 }
 
+/** What a step is, in a sentence. One nobody described carries the text of the component it's made with ("Multi-step polars LazyFrame
+ *  pipeline in a single Dagster asset"), which is about how and not about this step: in Simple mode, say what it is made from. */
+export function stepAbout(data: Record<string, any> | null | undefined, simple = resolveSimpleMode()): string {
+  const own = data?.component_attributes, deps: string[] = Array.isArray(data?.deps) ? data!.deps : [];
+  if (!simple || !data?.component_type || !own?.asset_name || own.description || !deps.length) return data?.description || '';
+  const from = deps.map((d) => stepTitle(d, null, true));
+  return `Made from ${from.length > 3 ? `${from.slice(0, 2).join(', ')} and ${from.length - 2} more` : from.length > 1 ? `${from.slice(0, -1).join(', ')} and ${from[from.length - 1]}` : from[0]}.`;
+}
+
 /** What a group is called where people read it. */
 export const groupTitle = (name: string, simple = resolveSimpleMode()): string => (simple && /^[a-z][a-z0-9_]*$/.test(name) ? readable(name) : name);
 

@@ -9,7 +9,7 @@ import { PageHeader } from './PageHeader';
 import { askWhatGoesIn } from './AgentRun';
 import { EmptyProjectGuide } from './EmptyProjectGuide';
 import { blocksOverlap, layoutLeftToRight, lineEnds, PAD_BOTTOM, PAD_TOP, PAD_X, placeNewBoxes, nearestClearSpot } from '@/lib/graphLayout';
-import { groupTitle, shownKinds, stepTitle } from '@/lib/stepTitle';
+import { groupTitle, shownKinds, stepAbout, stepTitle } from '@/lib/stepTitle';
 import { isManualLayout, markManualLayout } from '@/lib/manualLayout';
 import { ioIncompatibility } from '@/lib/ioCompat';
 import { takeToShow } from '@/lib/newStep';
@@ -3539,9 +3539,9 @@ function GraphEditorInner({ onNodeSelect, onPrimitiveClick, onAddDataSource, vie
               // graph pane still uses the sidebar for quick-peek.
               onClick={() => { onNodeSelect(n.id); onOpenAssetDetail?.(n.id); }}
             >
-              <td className="max-w-[380px] px-4 py-2" title={n.data?.description || undefined}>
+              <td className="max-w-[380px] px-4 py-2" title={stepAbout(n.data, !advancedView) || undefined}>
                 <span className="flex items-baseline gap-1.5"><span className="truncate text-xs text-gray-900" title={String(key)}>{stepTitle(String(key), n.data?.source_component)}</span>{isPartitioned && <span className="flex-shrink-0 text-[11px] text-gray-500" title="Made in parts, such as one for each day">in parts</span>}{typeRank(n) !== 0 && <span className="flex-shrink-0 text-[10px]">{renderTypeBadge(n)}</span>}</span>
-                {n.data?.description && <span className="block truncate text-[11px] text-gray-500">{String(n.data.description).split('\n')[0]}</span>}
+                {stepAbout(n.data, !advancedView) && <span className="block truncate text-[11px] text-gray-500">{stepAbout(n.data, !advancedView).split('\n')[0]}</span>}
               </td>
               <td className="max-w-[180px] truncate px-4 py-2 text-xs text-gray-700" title={n.data?.group_name}>{groupTitle(n.data?.group_name || '') || '—'}</td>
               {columns.kinds && <td className="px-4 py-2"><Few all={shownKinds(n.data?.kinds, !advancedView)} show={2} mono /></td>}

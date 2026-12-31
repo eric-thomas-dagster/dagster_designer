@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { shownKinds, stepTitle } from './stepTitle';
+import { shownKinds, stepAbout, stepTitle } from './stepTitle';
 
 describe('stepTitle', () => {
   it('names an agent step by what it does', () => {
@@ -23,4 +23,12 @@ describe('shownKinds', () => {
     expect(shownKinds(['python', 'snowflake'])).toEqual(['python', 'snowflake']);
     expect(shownKinds(['python', 'snowflake'], true)).toEqual(['snowflake']);
   });
+});
+
+it('says what a step nobody described is made from, and keeps what somebody wrote', () => {
+  const step = { component_type: 'x.PolarsPipelineComponent', component_attributes: { asset_name: 'totals' }, description: 'Multi-step polars LazyFrame pipeline', deps: ['raw_orders', 'prices'] };
+  expect(stepAbout(step, true)).toBe('Made from Raw orders and Prices.');
+  expect(stepAbout(step, false)).toBe('Multi-step polars LazyFrame pipeline');
+  expect(stepAbout({ ...step, component_attributes: { asset_name: 'totals', description: 'Ours' }, description: 'Ours' }, true)).toBe('Ours');
+  expect(stepAbout({ description: 'Python step', deps: ['raw_orders'] }, true)).toBe('Python step');
 });

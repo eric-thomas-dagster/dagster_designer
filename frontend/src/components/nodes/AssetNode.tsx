@@ -1,5 +1,5 @@
 import { WaitsForYou } from '../AgentApprovals';
-import { shownKinds, stepTitle } from '@/lib/stepTitle';
+import { shownKinds, stepAbout, stepTitle } from '@/lib/stepTitle';
 import { sayUnfinished } from '@/lib/unfinished';
 import { plainData } from '@/lib/componentGroups';
 import { memo } from 'react';
@@ -123,7 +123,6 @@ export function AssetLensLegend({ lens }: { lens: AssetLens }) {
 export const AssetNode = memo(({ data, selected, id }: NodeProps) => {
   // Dagster uses a purple/blue color scheme for assets
   const hasOwners = data.owners && data.owners.length > 0;
-  const hasDescription = data.description && data.description.length > 0;
   const hasChecks = data.checks && data.checks.length > 0;
   const isSelected = selected;
 
@@ -150,7 +149,8 @@ export const AssetNode = memo(({ data, selected, id }: NodeProps) => {
   const kinds = shownKinds(data.kinds, simple);
 
   // Truncate description to 60 characters for display
-  const description = hasDescription ? plainData(String(data.description)) : '';
+  const description = plainData(stepAbout(data, simple));
+  const hasDescription = description.length > 0;
   const truncatedDescription = description.length > 60 ? description.substring(0, 60) + '...' : description;
 
   // Handle styles - make them visible and connectable always

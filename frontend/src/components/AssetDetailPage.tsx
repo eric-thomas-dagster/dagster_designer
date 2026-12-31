@@ -22,7 +22,7 @@ import { BackButton } from './BackButton';
 import { confirmDialog, notify } from './Notifications';
 import { resolveSimpleMode } from '@/lib/simpleMode';
 import { columnTypeWord } from '@/lib/columnType';
-import { groupTitle, shownKinds, stepTitle } from '@/lib/stepTitle';
+import { groupTitle, shownKinds, stepAbout, stepTitle } from '@/lib/stepTitle';
 import { openRun } from '@/lib/runLink';
 import { isTauri } from '@/services/tauri';
 import { buildAssetLink } from '@/lib/deepLink';
@@ -1129,6 +1129,7 @@ function OverviewTab({ node, isCloud, lastBuilt, onNewPrimitiveForAsset, onNavig
   const checks: any[] = Array.isArray(data.checks) ? data.checks : [];
   const told: Record<string, any> = (data.columns as any) || {};
   const simple = resolveSimpleMode();
+  const about = stepAbout(data, simple);
   // Nothing describes them, but what the last run saved has them.
   const { data: saved } = useQuery({
     queryKey: ['saved-columns', currentProject?.id, assetKey, lastBuilt], queryFn: () => resultsApi.saved(currentProject!.id, assetKey, 1).catch(() => null),
@@ -1223,12 +1224,12 @@ function OverviewTab({ node, isCloud, lastBuilt, onNewPrimitiveForAsset, onNavig
 
         {/* Description */}
         <Section title="Description" icon={<Book className="w-4 h-4 text-gray-500" />}>
-          {data.description ? (
+          {about ? (
             <div>
-              <pre className={`text-gray-700 whitespace-pre-wrap ${/\bselect\b[\s\S]*\bfrom\b/i.test(data.description) ? 'text-xs bg-gray-50 border border-gray-100 rounded p-3 font-mono' : 'text-sm font-sans'} ${!showFullDescription ? 'max-h-40 overflow-hidden relative' : ''}`}>
-                {data.description}
+              <pre className={`text-gray-700 whitespace-pre-wrap ${/\bselect\b[\s\S]*\bfrom\b/i.test(about) ? 'text-xs bg-gray-50 border border-gray-100 rounded p-3 font-mono' : 'text-sm font-sans'} ${!showFullDescription ? 'max-h-40 overflow-hidden relative' : ''}`}>
+                {about}
               </pre>
-              {(data.description || '').length > 300 && (
+              {about.length > 300 && (
                 <button
                   onClick={() => setShowFullDescription(!showFullDescription)}
                   className="mt-2 text-xs font-medium text-blue-600 hover:text-blue-800"
