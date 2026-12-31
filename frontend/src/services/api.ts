@@ -3098,7 +3098,10 @@ export interface KnowledgeAnswer {
 /** What a deployment says about its knowledge bases. `sensors`: by code location, the one that counts. */
 export interface DeployedKnowledgeUse { knowledge: DeployedKnowledge[]; sensors: Record<string, { name: string; on: boolean }> }
 export interface DeployedKnowledge {
-  asset: string; code_location: string; passages: number | null; built: boolean; lookups: number; ratings: number; last: number | null;
+  asset: string; code_location: string; passages: number | null; built: boolean;
+  /** There is a step in the deployment that looks a question up in it. */
+  can_ask: boolean;
+  lookups: number; ratings: number; last: number | null;
   /** It leaves out what keeps being rated badly, and how many passages it does that with now. */
   learns: boolean; left_out: number;
   /** When the counting starts, if that is later than the days asked for. */
@@ -4749,6 +4752,12 @@ export const agentsApi = {
   /** Drafts these questions for a deployed knowledge base. Sends nothing. */
   draftKnowledgeChecks: async (projectId: string, code_location: string, asset: string, asks: KnowledgeAsks): Promise<Draft> => (await api.post(`/agents/${projectId}/deployed/knowledge-checks`, { code_location, asset, ...asks }, { timeout: 90_000 })).data,
   runKnowledgeChecks: async (projectId: string, code_location: string, asset: string): Promise<{ run_id: string }> => (await api.post(`/agents/${projectId}/deployed/knowledge-checks/run`, null, { params: { code_location, asset }, timeout: 180_000 })).data,
+  /** Drafts the step that can ask a deployed knowledge base. Sends nothing. */
+  draftKnowledgeAsk: async (projectId: string, code_location: string, asset: string): Promise<Draft> => (await api.post(`/agents/${projectId}/deployed/knowledge-ask/draft`, { code_location, asset }, { timeout: 90_000 })).data,
+  /** Starts a run on Dagster+ that looks it up. `knowledgeAnswer` says how that goes. */
+  askKnowledge: async (projectId: string, code_location: string, asset: string, question: string): Promise<{ run_id: string }> => (await api.post(`/agents/${projectId}/deployed/knowledge-ask`, { code_location, asset, question }, { timeout: 180_000 })).data,
+  knowledgeAnswer: async (projectId: string, code_location: string, asset: string, question: string, run_id: string): Promise<{ status: 'looking' | 'done' | 'failed'; passages?: { text: string; source: string }[]; problem?: string }> =>
+    (await api.get(`/agents/${projectId}/deployed/knowledge-ask`, { params: { code_location, asset, question, run_id }, timeout: 60_000 })).data,
   /** The lines another version of a live agent would change, and what the sandbox needs to try it. Sends nothing. */
   planChange: async (projectId: string, body: { code_location: string; agent: string; changes: AgentChange[] }): Promise<{ repository: string; path: string; url: string; difference: string; sandbox: { pieces?: Array<{ component_id: string; name: string; attributes: Record<string, unknown> }>; problem?: string } }> =>
     (await api.post(`/agents/${projectId}/change/plan`, body, { timeout: 90_000 })).data,

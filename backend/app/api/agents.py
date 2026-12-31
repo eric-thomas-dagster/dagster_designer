@@ -313,6 +313,57 @@ async def draft_knowledge_checks(project_id: str, body: KnowledgeChecks) -> dict
         attributes=shown, title=f"Check what {body.asset} finds", edit=edit).model_dump()
 
 
+class KnowledgeQuestionThere(BaseModel):
+    asset: str
+    code_location: str
+    question: str = ""
+
+
+@router.post("/{project_id}/deployed/knowledge-ask/draft")
+async def draft_knowledge_ask(project_id: str, body: KnowledgeQuestionThere) -> dict[str, Any]:
+    """Drafts the asset that can ask a deployed knowledge base, as a pull request that is only opened when the person says so."""
+    from ..services import knowledge_ask, plus_receipts
+    from ..services.dagster_plus_client import DagsterPlusError
+    project, _ = _project(project_id)
+    try:
+        edit = await plus_receipts.drafted(project, body.code_location, lambda files: knowledge_ask.together(files, body.asset), "You can ask once Dagster+ has deployed it.")
+    except (plus_change.ChangeError, DagsterPlusError) as e:
+        raise HTTPException(status_code=409, detail=str(e))
+    shown = "\n".join(f"# {f['path']}\n{agent_change.difference(f['before'], f['after'])}" for f in edit["files"])
+    return drafts_service.create_draft(
+        project_id=project_id, location_name=body.code_location, deployment_name=project.dagster_plus_deployment, component_type="Ask knowledge", component_id="knowledge_ask",
+        attributes=shown, title=f"Ask {body.asset} from Designer and Dagster", edit=edit).model_dump()
+
+
+@router.post("/{project_id}/deployed/knowledge-ask")
+async def ask_deployed_knowledge(project_id: str, body: KnowledgeQuestionThere) -> dict[str, Any]:
+    """Starts a run that looks a question up in a deployed knowledge base."""
+    from ..services import knowledge_ask
+    from ..services.dagster_plus_client import DagsterPlusError
+    from ..services.mcp_protocol import ToolError
+    from ..services.plus_live import _NotStarted
+    project, _ = _project(project_id)
+    try:
+        return {"run_id": await knowledge_ask.ask(project, body.code_location, body.asset, body.question)}
+    except (plus_change.ChangeError, ToolError) as e:
+        raise HTTPException(status_code=409, detail=str(e))
+    except _NotStarted:
+        raise HTTPException(status_code=502, detail="Dagster+ didn't answer, so it isn't certain that it started. Look at its runs before you try again.")
+    except DagsterPlusError as e:
+        raise HTTPException(status_code=502, detail=str(e))
+
+
+@router.get("/{project_id}/deployed/knowledge-ask")
+async def deployed_knowledge_answer(project_id: str, code_location: str, asset: str, question: str, run_id: str) -> dict[str, Any]:
+    from ..services import knowledge_ask
+    from ..services.dagster_plus_client import DagsterPlusError
+    project, _ = _project(project_id)
+    try:
+        return await knowledge_ask.answer(project, code_location, asset, question, run_id)
+    except DagsterPlusError as e:
+        raise HTTPException(status_code=502, detail=str(e))
+
+
 @router.post("/{project_id}/deployed/knowledge-checks/run")
 async def run_knowledge_checks(project_id: str, code_location: str, asset: str) -> dict[str, Any]:
     from ..services import knowledge_checks

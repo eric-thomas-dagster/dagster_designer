@@ -4,6 +4,7 @@ import { readable } from '@/lib/agentFlow';
 import { ago } from '@/lib/catalog';
 import { friendlyError } from '@/lib/friendlyError';
 import { agentsApi, automationsApi, type DeployedKnowledge as Known } from '@/services/api';
+import { AskDeployedKnowledge } from './AskDeployedKnowledge';
 import { KnowledgeChecks } from './KnowledgeChecks';
 
 const said = (e: any): string => e?.response?.data?.detail ?? friendlyError(e?.message ?? String(e)).summary;
@@ -58,6 +59,7 @@ export function DeployedKnowledge({ projectId, days }: { projectId: string; days
                 ))}</ul>
               </div>
             )}
+            {k.built && <AskDeployedKnowledge projectId={projectId} asset={k.asset} location={k.code_location} canAsk={k.can_ask} />}
             {k.built && <KnowledgeChecks projectId={projectId} asset={k.asset} location={k.code_location} saves="Draft this change" load={() => agentsApi.deployedKnowledgeAsks(projectId, k.code_location, k.asset)}
               onSave={async (asks) => { await agentsApi.draftKnowledgeChecks(projectId, k.code_location, k.asset, asks); window.dispatchEvent(new CustomEvent('designer:open-drafts')); }}
               onRun={() => agentsApi.runKnowledgeChecks(projectId, k.code_location, k.asset)} />}
