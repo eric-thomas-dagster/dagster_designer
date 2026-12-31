@@ -1,3 +1,4 @@
+import { ASSETS_RAN_EVENT } from '@/lib/runResult';
 import { useEffect, useRef } from 'react';
 import { agentsApi, runsApi } from '@/services/api';
 import { sendNativeNotification } from '@/services/tauri';
@@ -60,6 +61,8 @@ export function useRunNotifications() {
           const asked = asks && finished.status === 'SUCCESS' ? (await agentsApi.approvals(projectId).catch(() => ({ approvals: [] }))).approvals : [];
           if (cancelled) return;
           const approval = describeApproval(run, asked);
+          // What is on screen can show it now, whoever started the run: a schedule, or an agent that carried on after an answer.
+          if (!showName && !approval?.quiet && finished.status === 'SUCCESS') window.dispatchEvent(new CustomEvent(ASSETS_RAN_EVENT, { detail: { assetKeys: run.assets ?? [] } }));
           if (approval?.quiet || (approval?.waits && !firstToSay(approval.agent!))) continue;
           if (approval) {
             const open = () => window.dispatchEvent(new CustomEvent('designer:open-tab', { detail: approval.waits ? 'home' : 'agents' }));

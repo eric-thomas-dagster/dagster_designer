@@ -33,13 +33,16 @@ export function AskedHere({ projectId, assetKey, otherwise }: { projectId: strin
     return () => window.removeEventListener(ASSETS_RAN_EVENT, onRan);
   }, [refetch]);
   const last = assetKey.split('/').pop();
+  const [answered, setAnswered] = useState<{ asked: Approval; yes: boolean } | null>(null);
   const asked = data?.approvals.filter((a) => last === a.step || last === `${a.agent}_${a.step}`) ?? [];
   if (isLoading) return null;
+  if (!asked.length && answered && !answered.yes) return <p className="px-4 py-8 text-center text-xs text-gray-600">You said no, so "{readable(answered.asked.agent)}" stopped here.</p>;
+  if (!asked.length && answered?.asked.resumes) return <p className="flex items-center justify-center gap-2 px-4 py-8 text-xs text-gray-600"><Loader2 className="h-4 w-4 animate-spin" /> You answered. "{readable(answered.asked.agent)}" carries on by itself, which can take a minute or two.</p>;
   if (!asked.length) return <>{otherwise}</>;
-  return <ul aria-label="Waiting for you" className="space-y-3 p-3">{asked.map((a) => <Asked key={`${a.component}:${a.step}:${a.key}:${a.fingerprint}`} projectId={projectId} asked={a} />)}</ul>;
+  return <ul aria-label="Waiting for you" className="space-y-3 p-3">{asked.map((a) => <Asked key={`${a.component}:${a.step}:${a.key}:${a.fingerprint}`} projectId={projectId} asked={a} onAnswered={(yes) => setAnswered({ asked: a, yes })} />)}</ul>;
 }
 
-function Asked({ projectId, asked }: { projectId: string; asked: Approval }) {
+function Asked({ projectId, asked, onAnswered }: { projectId: string; asked: Approval; onAnswered?: (yes: boolean) => void }) {
   const refresh = useQueryClient();
   const [why, setWhy] = useState('');
   const [sending, setSending] = useState(false);
@@ -47,6 +50,7 @@ function Asked({ projectId, asked }: { projectId: string; asked: Approval }) {
     setSending(true);
     try {
       await agentsApi.decide(projectId, asked, yes, why.trim());
+      onAnswered?.(yes);
       notify.over(`${readable(asked.agent)} waits for your yes or no.`);
       // It carries on by itself only while Dagster runs, so make sure that it does.
       if (asked.resumes && !asked.cloud) void needDagster(projectId);
