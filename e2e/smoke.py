@@ -133,7 +133,7 @@ def check_map(pg) -> None:
         check(not line("order_totals", "lonely_asset"), "a removed line stays removed")
 
         drag(dot("order_totals", "right"), (dot("order_totals", "right")[0] + 60, 860))
-        check(pg.get_by_role("dialog", name="What comes after order_totals?").count() == 1, "a line let go in the open asks what comes next")
+        check(pg.get_by_role("dialog", name="What comes after Order totals?").count() == 1, "a line let go in the open asks what comes next")
         pg.keyboard.press("Escape")
     except Exception as e:
         pg.screenshot(path=str(Path(tempfile.gettempdir()) / "smoke-map-fail.png"))
@@ -288,7 +288,7 @@ def run(lazy: bool) -> int:
                 except Exception:
                     pass
             pg.wait_for_timeout(1500)
-            counts = {a: pg.get_by_text(a, exact=True).count() for a in ASSETS}
+            counts = {a: pg.get_by_text(a.replace("_", " ").capitalize(), exact=True).count() for a in ASSETS}
             if not all(counts.values()):
                 pg.screenshot(path=str(Path(tempfile.gettempdir()) / "smoke-catalog-fail.png"))
                 print("   graph-search responses seen:", search_log)
@@ -297,9 +297,9 @@ def run(lazy: bool) -> int:
                 print("   requests in flight / text:", pg.locator("[data-testid=lazy-catalog]").count(), pg.locator("[data-testid=lazy-catalog] svg.animate-spin").count())
             check(all(c > 0 for c in counts.values()), f"Catalog lists every asset {counts if not all(counts.values()) else ''}")
 
-            pg.get_by_text("raw_orders", exact=True).first.click()
+            pg.get_by_text("Raw orders", exact=True).first.click()
             pg.wait_for_timeout(1500)
-            check(pg.get_by_text("raw_orders").count() > 1, "selecting an asset opens its panel")
+            check(pg.get_by_text("Raw orders").count() > 1, "selecting an asset opens its panel")
 
             if lazy:
                 # selecting an asset (above) opened its full detail page: go back to the assets view, then to the graph

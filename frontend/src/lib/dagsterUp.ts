@@ -50,6 +50,9 @@ export function startDagster(projectId: string): Promise<boolean> {
   return run;
 }
 
+/** Designer has started it for this project, or tried to, and isn't busy with that now. Before that, "off" only means "not yet". */
+export const startedBefore = (projectId: string) => opened.has(projectId) && !starting.has(projectId);
+
 /** Something needs Dagster and it may have stopped since the project was opened: a page then waited for it forever, and an approved
  *  agent never carried on. Not before the project's own start (it waits for installs), nor over and over when it can't start. */
 export async function needDagster(projectId: string): Promise<boolean> {

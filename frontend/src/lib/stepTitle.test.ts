@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { shownKinds, stepTitle } from './stepTitle';
+import { shownKinds, stepAbout, stepTitle } from './stepTitle';
 
 describe('stepTitle', () => {
   it('names an agent step by what it does', () => {
@@ -7,9 +7,12 @@ describe('stepTitle', () => {
     expect(stepTitle('shop/review_replies_ask_me_first', 'community_review_replies')).toBe('Ask me first');
   });
   it('leaves every other name as it is', () => {
-    expect(stepTitle('customer_reviews', 'customer_reviews')).toBe('customer_reviews');
-    expect(stepTitle('customer_reviews', undefined)).toBe('customer_reviews');
-    expect(stepTitle('review_replies_', 'review_replies')).toBe('review_replies_');
+    expect(stepTitle('customer_reviews', 'customer_reviews', false)).toBe('customer_reviews');
+    expect(stepTitle('customer_reviews', undefined, false)).toBe('customer_reviews');
+    expect(stepTitle('customer_reviews', undefined, true)).toBe('Customer reviews');
+    expect(stepTitle('shop/raw_orders', undefined, true)).toBe('Raw orders');
+    expect(stepTitle('DIM_CUSTOMER', undefined, true)).toBe('DIM_CUSTOMER');
+    expect(stepTitle('review_replies_', 'review_replies', false)).toBe('review_replies_');
   });
 });
 
@@ -20,4 +23,12 @@ describe('shownKinds', () => {
     expect(shownKinds(['python', 'snowflake'])).toEqual(['python', 'snowflake']);
     expect(shownKinds(['python', 'snowflake'], true)).toEqual(['snowflake']);
   });
+});
+
+it('says what a step nobody described is made from, and keeps what somebody wrote', () => {
+  const step = { component_type: 'x.PolarsPipelineComponent', component_attributes: { asset_name: 'totals' }, description: 'Multi-step polars LazyFrame pipeline', deps: ['raw_orders', 'prices'] };
+  expect(stepAbout(step, true)).toBe('Made from Raw orders and Prices.');
+  expect(stepAbout(step, false)).toBe('Multi-step polars LazyFrame pipeline');
+  expect(stepAbout({ ...step, component_attributes: { asset_name: 'totals', description: 'Ours' }, description: 'Ours' }, true)).toBe('Ours');
+  expect(stepAbout({ description: 'Python step', deps: ['raw_orders'] }, true)).toBe('Python step');
 });

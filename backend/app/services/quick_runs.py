@@ -1,0 +1,78 @@
+"""What makes one run on this computer short. A Python process that loads Dagster takes 3 s on Windows, and a run of one small
+step started five of them: to see what was made before, to launch, for the step, to end it, and to read its numbers."""
+
+import json
+import re
+import sqlite3
+from pathlib import Path
+from typing import Any
+
+
+def never_made(home: Path, keys: list[str]) -> set[str] | None:
+    """Which of these assets were never made, from the instance's own index. None: it can't be told from there."""
+    db = home / "history" / "runs" / "index.db"
+    if not db.exists():
+        return set(keys)
+    try:
+        conn = sqlite3.connect(f"file:{db.as_posix()}?mode=ro", uri=True, timeout=1)
+        try:
+            rows = conn.execute("SELECT asset_key, last_materialization_timestamp, wipe_timestamp FROM asset_keys").fetchall()
+        finally:
+            conn.close()
+        made = {"/".join(json.loads(key)) for key, at, wiped in rows if at and (not wiped or at > wiped)}
+    except (sqlite3.Error, ValueError, TypeError):
+        return None
+    return {k for k in keys if k not in made}
+
+
+def without_that_day(home: Path, keys: list[str], day: str) -> list[str]:
+    """Which of these assets were made, or never made, but not for this day. One that isn't split into days has no such row."""
+    db = home / "history" / "runs" / "index.db"
+    if not db.exists():
+        return keys
+    try:
+        conn = sqlite3.connect(f"file:{db.as_posix()}?mode=ro", uri=True, timeout=1)
+        try:
+            made = [k for k in keys if conn.execute(
+                "SELECT 1 FROM event_logs WHERE asset_key = ? AND partition = ? AND dagster_event_type = 'ASSET_MATERIALIZATION' LIMIT 1",
+                (json.dumps(k.split("/")), day)).fetchone()]
+        finally:
+            conn.close()
+    except sqlite3.Error:
+        return []
+    return [k for k in keys if k not in made]
+
+
+def one_after_another(project: Any, keys: list[str]) -> bool:
+    """Whether these steps can only run one at a time anyway: each reads at most one of the others, and at most one reads it."""
+    of = {(n.data or {}).get("asset_key") or n.id: n.id for n in project.graph.nodes if n.node_kind == "asset"}
+    ids = {of.get(k) for k in keys}
+    if not keys or None in ids:
+        return False
+    before: dict[str, int] = {}
+    after: dict[str, int] = {}
+    links = {(e.source, e.target) for e in project.graph.edges if e.source in ids and e.target in ids}
+    for source, target in links:
+        before[target] = before.get(target, 0) + 1
+        after[source] = after.get(source, 0) + 1
+    return len(links) == len(ids) - 1 and all(n < 2 for n in [*before.values(), *after.values()])
+
+
+def has_own_executor(project_dir: Path) -> bool:
+    """A project that says how its steps run keeps that."""
+    for f in (project_dir / "src").rglob("*"):
+        if f.suffix in (".py", ".yaml", ".yml") and f.is_file():
+            try:
+                if re.search(r"executor", f.read_text(encoding="utf-8", errors="replace"), re.I):
+                    return True
+            except OSError:
+                return True
+    return False
+
+
+def in_one_process(project: Any, project_dir: Path, keys: list[str], config: dict[str, Any] | None) -> dict[str, Any] | None:
+    """The run's config, with its steps in the run's own process where nothing could run side by side anyway: a process for each
+    step took 3 s to start and 3 to end."""
+    if (config or {}).get("execution") or not one_after_another(project, keys) or has_own_executor(project_dir):
+        return config
+    return {**(config or {}), "execution": {"config": {"in_process": {}}}}

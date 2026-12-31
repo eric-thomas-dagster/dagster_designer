@@ -50,6 +50,20 @@ def port_for(project_id: str) -> int:
         return port
 
 
+def _is_free(port: int) -> bool:
+    """Nobody has it. Windows lets a program take every address of a port that another one has on 127.0.0.1, where Dagster
+    listens: asking for all of them only called it free, and a second project was then shown the first one's Dagster."""
+    for host in ("127.0.0.1", ""):
+        with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as s:
+            if hasattr(socket, "SO_EXCLUSIVEADDRUSE"):
+                s.setsockopt(socket.SOL_SOCKET, socket.SO_EXCLUSIVEADDRUSE, 1)
+            try:
+                s.bind((host, port))
+            except OSError:
+                return False
+    return True
+
+
 def find_available_port(start_port: int = 3000, max_attempts: int = 10, skip: set[int] | None = None) -> int:
     """Find an available port starting from start_port.
 
@@ -66,12 +80,8 @@ def find_available_port(start_port: int = 3000, max_attempts: int = 10, skip: se
     for port in range(start_port, start_port + max_attempts):
         if skip and port in skip:
             continue
-        try:
-            with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as s:
-                s.bind(('', port))
-                return port
-        except OSError:
-            continue
+        if _is_free(port):
+            return port
     raise RuntimeError(f"No available port found in range {start_port}-{start_port + max_attempts}")
 
 
@@ -158,6 +168,22 @@ def _port_accepting(port: int, timeout: float = 0.3) -> bool:
         return False
 
 
+_SKIPS_LIBRARY = "DAGSTER_COMMUNITY_COMPONENTS_SKIP_LIBRARY_JSON"
+
+
+def _every_location_loads(port: int) -> bool:
+    """Whether Dagster could read the project. True when it can't be told: the server is up then, which is what was asked."""
+    import httpx
+
+    try:
+        r = httpx.post(f"http://127.0.0.1:{port}/graphql", timeout=20, json={
+            "query": "{ workspaceOrError { ... on Workspace { locationEntries { locationOrLoadError { __typename } } } } }"})
+        entries = r.json()["data"]["workspaceOrError"].get("locationEntries") or []
+    except (httpx.HTTPError, ValueError, KeyError, TypeError, AttributeError):
+        return True
+    return all((e.get("locationOrLoadError") or {}).get("__typename") != "PythonError" for e in entries)
+
+
 def _dev_server_env(project_path: Path) -> dict[str, str]:
     """The environment a project's `dg dev` must run in.
 
@@ -168,8 +194,11 @@ def _dev_server_env(project_path: Path) -> dict[str, str]:
     '../../data', which is wrong inside dbt's staged project copy, so every dbt run launched by the
     daemon failed with 'Cannot open file .../.local_defs_state/data/<db>.duckdb'. DAGSTER_HOME is
     pinned to the project's own instance so runs land where Designer's Runs page reads them.
-    Not fast_load: the dev server must advertise the whole component library."""
-    env = env_with_bundled_uv_on_path(project_subprocess_env(project_path.absolute()))
+    fast_load: describing the library's 1,400 components took 7 of the 24 s Dagster needs to start, and again in every
+    run it starts itself. Only the Docs page of Dagster's own pages shows them; "Fast local loading" in Settings brings that back.
+    `dg dev` checks the YAML files against that same description, so without it that check has to stay out (_start_dev_server)."""
+    env = env_with_bundled_uv_on_path(project_subprocess_env(project_path.absolute(), fast_load=True))
+    env["UV_COMPILE_BYTECODE"] = "0"  # `uv run` compiled all 17,000 files again at every start, 3 s; they were compiled when they were installed
     dagster_home = project_path.absolute() / ".designer_dagster_home"
     dagster_home.mkdir(exist_ok=True)
     env["DAGSTER_HOME"] = str(dagster_home)
@@ -253,6 +282,25 @@ def trim_dev_server_log(log_path: Path, max_bytes: int = DEV_LOG_MAX_BYTES, keep
         return True
     except OSError:
         return False
+
+
+def _start_dev_server(cmd: list[str], project_path: Path, env: dict[str, str], log_path: Path, port: int) -> "tuple[subprocess.Popen, int, list[str]]":
+    """(process, port, its first lines). Fast first; a project that doesn't load then starts the thorough way, which says
+    which file and line is wrong, as it always did."""
+    if _SKIPS_LIBRARY in env and "dg" in cmd:
+        quick = [*cmd, "--no-check-yaml"]
+        process = _spawn_dev_server(quick, str(project_path), env, log_path)
+        try:
+            at, lines = _wait_for_dev_server_startup(process, log_path, port, quick)
+            if _every_location_loads(at):
+                return process, at, lines
+        except HTTPException:
+            pass
+        print(f"[START DAGSTER UI] {project_path.name} didn't load; starting again with the full check", flush=True)
+        stop_dev_server_family(project_path)
+        env = {k: v for k, v in env.items() if k != _SKIPS_LIBRARY}
+    process = _spawn_dev_server(cmd, str(project_path), env, log_path)
+    return process, *_wait_for_dev_server_startup(process, log_path, port, cmd)
 
 
 def _wait_for_dev_server_startup(
@@ -731,12 +779,8 @@ async def start_dagster_ui(project_id: str):
             )
             from ..services import dagster_reload
             files = await asyncio.to_thread(dagster_reload.fingerprint, project_path)
-            process = _spawn_dev_server(cmd, str(project_path), dev_env, log_path)
-
-            # Wait (off the event loop -- a blocking poll) for dg dev to report its port.
-            actual_port, startup_log = await asyncio.to_thread(
-                _wait_for_dev_server_startup, process, log_path, port, cmd
-            )
+            # Off the event loop: it waits for dg dev to report its port.
+            process, actual_port, startup_log = await asyncio.to_thread(_start_dev_server, cmd, project_path, dev_env, log_path, port)
 
             # Cache the port and PID for this project
             _project_ports[project_id] = (actual_port, process.pid)

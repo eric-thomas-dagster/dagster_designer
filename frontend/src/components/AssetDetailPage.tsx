@@ -8,7 +8,7 @@ import {
 } from 'lucide-react';
 import { pressOutside, useEscape } from '@/hooks/useEscape';
 import { useProjectStore } from '@/hooks/useProject';
-import { projectsApi, assetsApi, partitionsApi, primitivesApi, dagsterPlusOrgBaseUrl, type BackfillRequest, type AssetChangeEntry } from '@/services/api';
+import { projectsApi, assetsApi, partitionsApi, primitivesApi, resultsApi, dagsterPlusOrgBaseUrl, type BackfillRequest, type AssetChangeEntry } from '@/services/api';
 import { checkWord, classifyStatus, freshnessWord, statusTextClass } from '@/lib/status';
 import { readable } from '@/lib/agentFlow';
 import { cronToWords } from '@/lib/planSummary';
@@ -20,6 +20,9 @@ import { askWhatGoesIn } from './AgentRun';
 import { startRun, useIsRunning } from '@/lib/runningAssets';
 import { BackButton } from './BackButton';
 import { confirmDialog, notify } from './Notifications';
+import { resolveSimpleMode } from '@/lib/simpleMode';
+import { columnTypeWord } from '@/lib/columnType';
+import { groupTitle, shownKinds, stepAbout, stepTitle } from '@/lib/stepTitle';
 import { openRun } from '@/lib/runLink';
 import { isTauri } from '@/services/tauri';
 import { buildAssetLink } from '@/lib/deepLink';
@@ -176,7 +179,7 @@ export function AssetDetailPage({ nodeId, onClose, onNewPrimitiveForAsset, onNav
     try {
       const result = await projectsApi.materialize(currentProject.id, [key], undefined, tags);
       if (result.success) {
-        notify.success(`Done: ${key} ran successfully.`, { action: seeResultAction([key]), durationMs: 10000 });
+        notify.success(`Done: ${stepTitle(key)} ran.`, { action: seeResultAction([key]), durationMs: 10000 });
       } else {
         const { excerpt, details } = materializeFailure(result);
         notify.problem(excerpt, { title: `Running ${key} failed`, details });
@@ -207,7 +210,8 @@ export function AssetDetailPage({ nodeId, onClose, onNewPrimitiveForAsset, onNav
   const data = node.data as any;
   const isCloud = !!(currentProject as any).is_dagster_plus;
   const assetKey = (data.asset_key as string) || nodeId;
-  const displayName = assetKey.split('/').pop() || assetKey;
+  const named = stepTitle(assetKey, data.source_component);
+  const displayName = named === assetKey ? assetKey.split('/').pop() || assetKey : named;
   const madeHere = isMadeHere(data);
   const groupName = (data.group_name as string) || '';
 
@@ -240,7 +244,7 @@ export function AssetDetailPage({ nodeId, onClose, onNewPrimitiveForAsset, onNav
               {groupName && (
                 <>
                   <ChevronRight className="w-3 h-3 flex-shrink-0" />
-                  <span className="text-gray-700 font-medium">{groupName}</span>
+                  <span className="text-gray-700 font-medium">{groupTitle(groupName)}</span>
                 </>
               )}
               <ChevronRight className="w-3 h-3 flex-shrink-0" />
@@ -620,11 +624,11 @@ function LineageColumn({
         key={key}
         onClick={clickable ? () => onNavigate!(target!.id) : undefined}
         title={key}
-        className={`text-[11px] font-mono text-gray-700 truncate px-2 py-1.5 bg-white border border-gray-200 rounded ${
+        className={`text-xs text-gray-700 truncate px-2 py-1.5 bg-white border border-gray-200 rounded ${
           clickable ? 'cursor-pointer hover:border-blue-300 hover:bg-blue-50/50' : ''
         }`}
       >
-        {key}
+        {stepTitle(key, target?.data?.source_component as string | undefined)}
       </div>
     );
   };
@@ -956,7 +960,7 @@ function PartitionDetailPanel({
         else notify.error(r.message);
       } else {
         const r = await projectsApi.materialize(projectId, [assetKey], undefined, undefined, partition);
-        if (r.success) notify.success(`Built ${assetKey} for ${partition}.`);
+        if (r.success) notify.success(`Made ${stepTitle(assetKey)} for ${partition}.`);
         else notify.error(r.message || r.stderr || 'The run failed.');
       }
       queryClient.invalidateQueries({ queryKey: ['partition-status', projectId, assetKey] });
@@ -1123,8 +1127,18 @@ function OverviewTab({ node, isCloud, lastBuilt, onNewPrimitiveForAsset, onNavig
   const data = node.data as any;
   const assetKey = (data.asset_key as string) || node.id;
   const checks: any[] = Array.isArray(data.checks) ? data.checks : [];
-  const columns: Record<string, any> = (data.columns as any) || {};
+  const told: Record<string, any> = (data.columns as any) || {};
+  const simple = resolveSimpleMode();
+  const about = stepAbout(data, simple);
+  // Nothing describes them, but what the last run saved has them.
+  const { data: saved } = useQuery({
+    queryKey: ['saved-columns', currentProject?.id, assetKey, lastBuilt], queryFn: () => resultsApi.saved(currentProject!.id, assetKey, 1).catch(() => null),
+    enabled: !isCloud && !!currentProject && !!lastBuilt && !Object.keys(told).length, staleTime: 60_000,
+  });
+  const columns: Record<string, any> = Object.keys(told).length ? told
+    : saved?.table && saved.columns ? Object.fromEntries(saved.columns.map((c) => [c, { data_type: saved.dtypes?.[c] }])) : {};
   const columnNames = Object.keys(columns);
+  const described = columnNames.some((c) => columns[c]?.description);
   const schedules: any[] = Array.isArray(data.schedules) ? data.schedules : [];
   const sensors: any[] = Array.isArray(data.sensors) ? data.sensors : [];
   const jobs: any[] = Array.isArray(data.jobs) ? data.jobs : [];
@@ -1210,12 +1224,12 @@ function OverviewTab({ node, isCloud, lastBuilt, onNewPrimitiveForAsset, onNavig
 
         {/* Description */}
         <Section title="Description" icon={<Book className="w-4 h-4 text-gray-500" />}>
-          {data.description ? (
+          {about ? (
             <div>
-              <pre className={`text-gray-700 whitespace-pre-wrap ${/\bselect\b[\s\S]*\bfrom\b/i.test(data.description) ? 'text-xs bg-gray-50 border border-gray-100 rounded p-3 font-mono' : 'text-sm font-sans'} ${!showFullDescription ? 'max-h-40 overflow-hidden relative' : ''}`}>
-                {data.description}
+              <pre className={`text-gray-700 whitespace-pre-wrap ${/\bselect\b[\s\S]*\bfrom\b/i.test(about) ? 'text-xs bg-gray-50 border border-gray-100 rounded p-3 font-mono' : 'text-sm font-sans'} ${!showFullDescription ? 'max-h-40 overflow-hidden relative' : ''}`}>
+                {about}
               </pre>
-              {(data.description || '').length > 300 && (
+              {about.length > 300 && (
                 <button
                   onClick={() => setShowFullDescription(!showFullDescription)}
                   className="mt-2 text-xs font-medium text-blue-600 hover:text-blue-800"
@@ -1249,7 +1263,7 @@ function OverviewTab({ node, isCloud, lastBuilt, onNewPrimitiveForAsset, onNavig
             if (k) byKey.set(k, n);
           }
           const rowClass = (clickable: boolean) =>
-            `text-[11px] font-mono text-gray-700 truncate px-2 py-1 bg-white border border-gray-200 rounded ${
+            `text-xs text-gray-700 truncate px-2 py-1 bg-white border border-gray-200 rounded ${
               clickable ? 'cursor-pointer hover:border-blue-300 hover:bg-blue-50/50' : ''
             }`;
           return (
@@ -1273,7 +1287,7 @@ function OverviewTab({ node, isCloud, lastBuilt, onNewPrimitiveForAsset, onNavig
                             className={rowClass(clickable)}
                             title={d}
                           >
-                            {d}
+                            {stepTitle(d, target?.data?.source_component as string | undefined)}
                           </div>
                         );
                       })}
@@ -1299,7 +1313,7 @@ function OverviewTab({ node, isCloud, lastBuilt, onNewPrimitiveForAsset, onNavig
                             className={rowClass(clickable)}
                             title={(c.data.asset_key as string) || c.id}
                           >
-                            {(c.data.asset_key as string) || c.id}
+                            {stepTitle((c.data.asset_key as string) || c.id, c.data?.source_component as string | undefined)}
                           </div>
                         );
                       })}
@@ -1333,7 +1347,7 @@ function OverviewTab({ node, isCloud, lastBuilt, onNewPrimitiveForAsset, onNavig
         >
           {columnNames.length === 0 ? (
             <p className="text-sm text-gray-500 italic">
-              Its columns aren't known here yet.
+              {lastBuilt ? "Its columns aren't known here." : 'You see its columns here once it has run.'}
               {!isCloud && isDbtComponentType(data.component_type) && ' For a dbt model, running "dbt docs generate" fills them in.'}
             </p>
           ) : (
@@ -1342,7 +1356,7 @@ function OverviewTab({ node, isCloud, lastBuilt, onNewPrimitiveForAsset, onNavig
                 <tr>
                   <th className="text-left px-3 py-2 text-[10px] font-medium text-gray-600">Column</th>
                   <th className="text-left px-3 py-2 text-[10px] font-medium text-gray-600">Type</th>
-                  <th className="text-left px-3 py-2 text-[10px] font-medium text-gray-600">Description</th>
+                  {described && <th className="text-left px-3 py-2 text-[10px] font-medium text-gray-600">Description</th>}
                 </tr>
               </thead>
               <tbody>
@@ -1353,16 +1367,16 @@ function OverviewTab({ node, isCloud, lastBuilt, onNewPrimitiveForAsset, onNavig
                       <td className="px-3 py-2 font-mono text-xs text-gray-900">{name}</td>
                       <td className="px-3 py-2 text-xs text-gray-600">
                         {col.data_type ? (
-                          <span className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded bg-indigo-50 border border-indigo-100 text-indigo-700 font-mono text-[10px]">
-                            {col.data_type}
+                          <span title={col.data_type} className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded bg-indigo-50 border border-indigo-100 text-indigo-700 text-[10px]">
+                            {(simple && columnTypeWord(col.data_type)) || col.data_type}
                           </span>
                         ) : (
                           <span className="text-gray-400 italic">—</span>
                         )}
                       </td>
-                      <td className="px-3 py-2 text-xs text-gray-600">
+                      {described && <td className="px-3 py-2 text-xs text-gray-600">
                         {col.description || <span className="text-gray-400 italic">—</span>}
-                      </td>
+                      </td>}
                     </tr>
                   );
                 })}
@@ -1715,7 +1729,8 @@ function DefinitionSection({ node, isCloud }: { node: GraphNode; isCloud: boolea
   const assetKey = (data.asset_key as string) || node.id;
   const overrides = currentProject?.asset_field_overrides?.[assetKey];
 
-  const kinds: string[] = overrides?.kinds ?? (Array.isArray(data.kinds) ? data.kinds : []);
+  const allKinds: string[] = overrides?.kinds ?? (Array.isArray(data.kinds) ? data.kinds : []);
+  const kinds = shownKinds(allKinds, resolveSimpleMode());
   const owners: string[] = overrides?.owners ?? (Array.isArray(data.owners) ? data.owners : []);
   const tags: string[] = overrides?.tags
     ? Object.entries(overrides.tags).map(([k, v]) => `${k}=${v}`)
@@ -1741,7 +1756,7 @@ function DefinitionSection({ node, isCloud }: { node: GraphNode; isCloud: boolea
     group_name: groupName,
     owners: [...owners],
     tags: [...tags],
-    kinds: [...kinds],
+    kinds: [...allKinds],
   });
 
   const openEdit = () => {
@@ -1750,7 +1765,7 @@ function DefinitionSection({ node, isCloud }: { node: GraphNode; isCloud: boolea
       group_name: groupName,
       owners: [...owners],
       tags: [...tags],
-      kinds: [...kinds],
+      kinds: [...allKinds],
     });
     setEditing(true);
   };
@@ -1844,9 +1859,9 @@ function DefinitionSection({ node, isCloud }: { node: GraphNode; isCloud: boolea
         {!editing ? (
           <>
             <DefRow label="Group" value={
-              (data.group_name as string) ? <Pill tone="blue" icon={Database}>{data.group_name as string}</Pill> : '—'
+              (data.group_name as string) ? <Pill tone="blue" icon={Database}>{groupTitle(data.group_name as string)}</Pill> : '—'
             } />
-            <DefRow label="Made with" value={kinds.length ? <PillList items={kinds} tone="indigo" mono /> : '—'} />
+            {kinds.length > 0 && <DefRow label="Made with" value={<PillList items={kinds} tone="indigo" mono />} />}
             {isCloud && (
               <DefRow label="Deployment" value={
                 <Pill tone="gray" mono>{(currentProjectHintFrom(currentProject) as string) || 'Dagster+'}</Pill>
@@ -2009,7 +2024,7 @@ export function AutomationSection({ node, isCloud, jobs, schedules, sensors, onN
           setAttaching(null);
           return;
         }
-        notify.success(`Added ${assetKey} to ${scheduleName(primitiveName)}.`);
+        notify.success(`Added ${stepTitle(assetKey)} to ${scheduleName(primitiveName)}.`);
       } else {
         notify.info(dataResp.message || `Already in ${category}.`);
       }
@@ -2374,7 +2389,7 @@ export function AutoCoverageModal({ assetKey, onClose }: { assetKey: string; onC
               Suggested checks
             </h2>
             <p className="text-xs text-gray-500 mt-0.5">
-              Checks that would suit <span className="font-mono">{assetKey}</span>
+              Checks that would suit <b className="font-medium">{stepTitle(assetKey)}</b>
             </p>
           </div>
           <button onClick={onClose} className="p-1 text-gray-400 hover:text-gray-700 hover:bg-gray-100 rounded">

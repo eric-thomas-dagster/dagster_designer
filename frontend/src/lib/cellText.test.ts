@@ -7,6 +7,10 @@ const said = [
 ];
 
 describe('cellText', () => {
+  it('writes dates the way people do, and leaves other text alone', () => {
+    expect(['2026-12-03T00:00:00.000', '2026-12-03T09:30:00', '2026-12-03 09:30:00.250', '2026-12-03T00:00:00Z', 'on 2026-12-03T00:00:00'].map(cellText))
+      .toEqual(['2026-12-03', '2026-12-03 09:30:00', '2026-12-03 09:30:00.250', '2026-12-03T00:00:00Z', 'on 2026-12-03T00:00:00']);
+  });
   it('never says [object Object]', () => {
     for (const v of [said, said[0], [[{ a: 1 }]], { a: { b: [{ c: 1 }] } }]) expect(cellText(v)).not.toContain('[object');
   });

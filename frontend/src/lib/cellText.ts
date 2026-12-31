@@ -2,6 +2,10 @@
 type Group = Record<string, unknown>;
 const isGroup = (v: unknown): v is Group => typeof v === 'object' && v !== null && !Array.isArray(v);
 
+/** "2026-12-03T00:00:00.000" -> "2026-12-03", "2026-12-03T09:30:00.000" -> "2026-12-03 09:30:00": how a computer passes a date on isn't how anybody writes one. */
+export const plainDate = (s: string): string => s.replace(/^(\d{4}-\d\d-\d\d)[T ](\d\d:\d\d:\d\d)(\.\d+)?$/, (_, day, time, part = '') =>
+  (time === '00:00:00' && !+part ? day : `${day} ${time}${+part ? part : ''}`));
+
 export function cellText(v: unknown): string {
   if (v === null || v === undefined) return '';
   if (Array.isArray(v)) {
@@ -9,7 +13,7 @@ export function cellText(v: unknown): string {
     return `${v.length} ${isTimed(v) ? (v.length === 1 ? 'part' : 'parts') : v.length === 1 ? 'item' : 'items'}`;
   }
   if (isGroup(v)) return Object.entries(v).map(([k, x]) => `${k}: ${cellText(x)}`).join(', ');
-  return String(v);
+  return typeof v === 'string' ? plainDate(v) : String(v);
 }
 
 /** Pieces of speech with the second they start at, as the transcribing steps write them. */

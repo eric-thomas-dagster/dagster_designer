@@ -5,12 +5,14 @@ import { useProjectStore } from '@/hooks/useProject';
 import { isAgentFlow, readable, readsFrom, stepsOf, type Step } from '@/lib/agentFlow';
 import { money, totalsOf, within } from '@/lib/agentHistory';
 import { openAgent } from '@/lib/agentLink';
-import { byLevel, fromAgents, fromChecks, fromDrafts, fromMade, fromRuns, fromSchedules, neverRun, type AgentHere, type Go, type Insight } from '@/lib/insights';
+import { useAutomations } from './AutomationControls';
+import { startedBefore } from '@/lib/dagsterUp';
+import { asDagsterSays, byLevel, dagsterOff, fromAgents, fromChecks, fromDrafts, fromMade, fromRuns, fromSchedules, neverRun, type AgentHere, type Go, type Insight } from '@/lib/insights';
 import { judge, withLastMade } from '@/lib/lateData';
 import { comingUp, happened } from '@/lib/today';
 import { useAnyRunning } from '@/lib/runningAssets';
 import { openMonitor, openRun, openRunsList } from '@/lib/runLink';
-import { agentsApi, primitivesApi, projectsApi, runsApi } from '@/services/api';
+import { agentsApi, dagsterUIApi, primitivesApi, projectsApi, runsApi } from '@/services/api';
 import { AgentApprovals } from './AgentApprovals';
 import { useAgentHistory } from './AgentStats';
 import { madeBy } from './AgentRun';
@@ -44,6 +46,18 @@ export function HomePage({ onOpenLate, drafts }: { onOpenLate: () => void; draft
   const runs = useQuery({ queryKey: ['home-runs', id], queryFn: () => runsApi.query(id, { limit: 100 }), staleTime: 30_000 });
   const checks = useQuery({ queryKey: ['home-checks', id], queryFn: () => projectsApi.listMonitors(id), staleTime: 30_000 });
   const parts = useQuery({ queryKey: ['home-schedules', id], queryFn: () => primitivesApi.listAll(id), staleTime: 30_000 });
+  const dagster = useQuery({ queryKey: ['dagster-running', id], queryFn: () => dagsterUIApi.getStatus(id), enabled: !live, staleTime: 5_000, refetchInterval: 20_000 });
+  // Only while it runs: asking would start it.
+  const { data: automations } = useAutomations(id, !live && !!dagster.data?.running);
+  const { schedules, sensors } = useMemo(() => {
+    const p = parts.data?.primitives;
+    if (!p || live) return { schedules: p?.schedules ?? [], sensors: p?.sensors ?? [] };
+    return automations ? { schedules: asDagsterSays('schedule', p.schedules, automations), sensors: asDagsterSays('sensor', p.sensors, automations) } : { schedules: [], sensors: [] };
+  }, [parts.data, live, automations]);
+  // Opening a project starts Dagster: until that is done, saying that nothing runs by itself would be wrong in a few seconds.
+  const startStatus = useProjectStore((s) => s.devServerStartStatus);
+  useEffect(() => { if (startStatus === 'success') void cache.invalidateQueries({ queryKey: ['dagster-running', id] }); }, [startStatus, cache, id]);
+  const off = !live && dagster.data?.running === false && ['idle', 'error'].includes(startStatus) && startedBefore(id);
   const made = useQuery({ queryKey: ['last-made', id], queryFn: () => projectsApi.lastMade(id), staleTime: 30_000 });
   const deployed = useQuery({ queryKey: ['deployed-agents', id], queryFn: () => agentsApi.deployed(id), enabled: live, staleTime: 60_000 });
 
@@ -68,21 +82,22 @@ export function HomePage({ onOpenLate, drafts }: { onOpenLate: () => void; draft
 
   const asked = useQuery({ queryKey: ['agent-approvals', id], queryFn: () => agentsApi.approvals(id), enabled: !live && agents.length > 0, refetchInterval: 15_000 });
   const lately = useMemo(() => happened(runs.data?.runs ?? [], agents, history, now), [runs.data, agents, history, now]);
-  const next = useMemo(() => comingUp(parts.data?.primitives.schedules ?? [], now), [parts.data, now]);
+  const next = useMemo(() => comingUp(off ? [] : schedules, now), [schedules, off, now]);
 
   const all = useMemo<Insight[]>(() => [
     ...(runs.data ? fromRuns(runs.data.runs, now) : []),
-    ...(parts.data ? fromSchedules(parts.data.primitives.schedules, parts.data.primitives.sensors, withLastMade(parts.data.primitives.freshness_policies ?? [], made.data?.assets), now) : []),
+    ...(parts.data ? fromSchedules(off ? [] : schedules, off ? [] : sensors, withLastMade(parts.data.primitives.freshness_policies ?? [], made.data?.assets), now) : []),
+    ...(off && parts.data ? dagsterOff(parts.data.primitives.schedules, parts.data.primitives.sensors) : []),
     ...(checks.data ? fromChecks(checks.data.monitors, now) : []),
     ...(history ? fromAgents(agents, history, now) : []),
     ...(made.data ? fromMade(made.data.assets) : []),
     ...fromDrafts(drafts),
-  ], [runs.data, parts.data, checks.data, history, agents, made.data, drafts, now]);
+  ], [runs.data, parts.data, schedules, sensors, off, checks.data, history, agents, made.data, drafts, now]);
   const steps = useMemo(() => (live || project.graph?.lazy ? [] : (project.graph?.nodes ?? []).filter((n) => n.node_kind === 'asset').map((n) => String((n.data as { asset_key?: string })?.asset_key || n.id))), [live, project.graph]);
   const running = useAnyRunning(id, steps);
   const fresh = !!runs.data && !!made.data && neverRun(steps.length, runs.data.runs, made.data.assets);
   // A check runs together with its step: the button that runs everything says it all.
-  const matters = fresh ? all.filter((i) => i.id !== 'neverchecked') : all;
+  const matters = fresh ? all.filter((i) => i.id !== 'neverchecked' && i.id !== 'dagsteroff') : all;
   const shown = matters.filter((i) => !hidden.includes(i.id)), away = matters.length - shown.length;
 
   const waiting = [runs.isLoading && 'runs', parts.isLoading && 'schedules', checks.isLoading && 'checks', made.isLoading && 'tables', (deployed.isLoading || (agents.length > 0 && reading && !starting)) && 'agents'].filter(Boolean) as string[];
@@ -106,7 +121,7 @@ export function HomePage({ onOpenLate, drafts }: { onOpenLate: () => void; draft
     else if (to.to === 'catalog') tab('catalog');
     else window.dispatchEvent(new CustomEvent('designer:open-drafts'));
   };
-  const refresh = () => { setNow(Date.now() / 1000); for (const key of ['home-runs', 'home-checks', 'home-schedules', 'last-made', 'deployed-agents', 'agent-history', 'agent-approvals']) void cache.invalidateQueries({ queryKey: [key, id] }); };
+  const refresh = () => { setNow(Date.now() / 1000); for (const key of ['home-runs', 'home-checks', 'home-schedules', 'dagster-running', 'automations', 'last-made', 'deployed-agents', 'agent-history', 'agent-approvals']) void cache.invalidateQueries({ queryKey: [key, id] }); };
   const dash = (known: unknown, v: string | number) => (known ? v : '—');
 
   return (

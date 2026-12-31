@@ -20,6 +20,8 @@ import { notify } from './Notifications';
 import { usePageActions } from '@/hooks/usePageActions';
 import { Plain } from './Term';
 import { checkWord, classifyStatus, passedOf, statusTextClass } from '@/lib/status';
+import { resolveSimpleMode } from '@/lib/simpleMode';
+import { groupTitle, shownKinds, stepTitle } from '@/lib/stepTitle';
 import { useGroupByCodeLocation } from '@/hooks/useGroupByCodeLocation';
 import { GroupByLocationToggle } from './GroupByLocationToggle';
 import { SortableTh, nextSortState } from './SortableTh';
@@ -510,7 +512,7 @@ function MonitorRowGroup({ group, trendsState, onSelect }: { group: { location: 
                           <StatusIcon status={b} />
                         </td>
                         <td className="px-2 py-2.5 max-w-[280px]">
-                          <div className="font-mono text-xs text-gray-900 truncate" title={m.label}>{m.label}</div>
+                          <div className="text-xs font-medium text-gray-900 truncate" title={m.label}>{stepTitle(m.label)}</div>
                           {m.description && (
                             <div className="text-[11px] text-gray-500 truncate" title={m.description}>{m.description}</div>
                           )}
@@ -521,8 +523,8 @@ function MonitorRowGroup({ group, trendsState, onSelect }: { group: { location: 
                           ) : (
                             <div className="flex flex-wrap gap-1">
                               {m.target_asset_keys.slice(0, 2).map((t) => (
-                                <span key={t} className="px-1.5 py-0.5 text-[10px] rounded bg-gray-100 font-mono text-gray-700 truncate max-w-[180px]" title={t}>
-                                  {t}
+                                <span key={t} className="px-1.5 py-0.5 text-[10px] rounded bg-gray-100 text-gray-700 truncate max-w-[180px]" title={t}>
+                                  {stepTitle(t)}
                                 </span>
                               ))}
                               {m.target_asset_keys.length > 2 && (
@@ -531,7 +533,7 @@ function MonitorRowGroup({ group, trendsState, onSelect }: { group: { location: 
                             </div>
                           )}
                           {(() => {
-                            const kinds = Array.from(new Set(m.target_asset_keys.flatMap((t) => kindsByAsset.get(t) ?? []))).slice(0, 4);
+                            const kinds = Array.from(new Set(m.target_asset_keys.flatMap((t) => shownKinds(kindsByAsset.get(t), resolveSimpleMode())))).slice(0, 4);
                             return kinds.length > 0 ? (
                               <div className="mt-1 flex flex-wrap gap-1">
                                 {kinds.map((k) => (
@@ -559,7 +561,7 @@ function MonitorRowGroup({ group, trendsState, onSelect }: { group: { location: 
                         </td>
                         <td className="px-4 py-2.5 text-xs text-gray-600 truncate max-w-[200px]" title={m.source_project ?? ''}>
                           {m.source_project ?? <span className="italic text-gray-400">—</span>}
-                          {m.source_location && (
+                          {m.source_location && !resolveSimpleMode() && (
                             <div className="text-[10px] text-gray-400 font-mono truncate">{m.source_location}</div>
                           )}
                         </td>
@@ -1158,11 +1160,11 @@ function CoverageGapsSection({ monitors }: { monitors: Monitor[] }) {
                   className="w-3.5 h-3.5"
                 />
               </td>
-              <td className="px-3 py-1.5 font-mono text-xs text-gray-900 truncate">{u.asset_key}</td>
-              <td className="px-3 py-1.5 text-xs text-gray-700">{u.group_name || '—'}</td>
+              <td className="px-3 py-1.5 text-xs text-gray-900 truncate" title={u.asset_key}>{stepTitle(u.asset_key)}</td>
+              <td className="px-3 py-1.5 text-xs text-gray-700">{groupTitle(u.group_name || '') || '—'}</td>
               <td className="px-3 py-1.5 text-xs">
                 <div className="flex flex-wrap gap-1">
-                  {u.kinds.slice(0, 3).map((k) => (
+                  {shownKinds(u.kinds, resolveSimpleMode()).slice(0, 3).map((k) => (
                     <span key={k} className="px-1.5 py-0.5 rounded bg-indigo-50 border border-indigo-200 text-indigo-700 text-[10px] font-mono">{k}</span>
                   ))}
                 </div>
@@ -1177,7 +1179,7 @@ function CoverageGapsSection({ monitors }: { monitors: Monitor[] }) {
               <td className="px-3 py-1.5 text-right">
                 <button
                   onClick={() => setSingleAssetKey(u.asset_key)}
-                  className="inline-flex items-center gap-1 px-2 py-0.5 text-[10px] font-medium text-blue-700 bg-blue-50 border border-blue-200 rounded hover:bg-blue-100"
+                  className="inline-flex items-center gap-1 whitespace-nowrap px-2 py-0.5 text-[10px] font-medium text-blue-700 bg-blue-50 border border-blue-200 rounded hover:bg-blue-100"
                 >
                   <Zap className="w-3 h-3" /> Suggest checks
                 </button>
@@ -1344,7 +1346,7 @@ function BulkAutoCoverageModal({ assetKeys, onClose }: { assetKeys: string[]; on
                   <div key={a.asset_key} className="mb-4 border border-gray-200 rounded-lg overflow-hidden">
                     <div className="px-3 py-2 bg-gray-50 border-b border-gray-100 flex items-center justify-between gap-2">
                       <div className="flex-1 min-w-0">
-                        <div className="font-mono text-xs text-gray-900 truncate">{a.asset_key}</div>
+                        <div className="text-xs font-medium text-gray-900 truncate" title={a.asset_key}>{stepTitle(a.asset_key)}</div>
                         <div className="text-[10px] text-gray-500 mt-0.5">
                           {assetSelected.size} of {a.suggestions.length} selected
                         </div>

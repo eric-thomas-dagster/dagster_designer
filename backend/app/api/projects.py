@@ -166,8 +166,14 @@ async def create_project(project_create: ProjectCreate, background_tasks: Backgr
     return project
 
 
+class StarterCreate(BaseModel):
+    """The browser's IANA time zone (Intl.DateTimeFormat().resolvedOptions().timeZone), so a starter's schedule runs at
+    the hour the person reads on its card, not in UTC."""
+    timezone: str | None = None
+
+
 @router.post("/sample", response_model=Project, status_code=201)
-async def create_sample_project(background_tasks: BackgroundTasks):
+async def create_sample_project(background_tasks: BackgroundTasks, body: StarterCreate | None = None):
     """Create the first-run sample project: a small offline pipeline (assets, a check, a schedule) so a new user has something real
     to open. Created like any project; the sample files are written before the background dependency install loads the definitions."""
     from ..services import sample_project_service as sample
@@ -175,17 +181,11 @@ async def create_sample_project(background_tasks: BackgroundTasks):
     name = sample.unique_name([p.name for p in project_service.list_projects()])
     project = await asyncio.to_thread(project_service.create_project, ProjectCreate(name=name, description=sample.SAMPLE_DESCRIPTION))
     defs_dir = project_service._get_project_dir(project) / "src" / project_service.get_project_root_module(project) / "defs"
-    sample.add_sample_files(defs_dir)
+    sample.add_sample_files(defs_dir, body.timezone if body else None)
     project.graph.nodes, project.graph.edges = sample.preview()
     project_service._save_project(project)
     background_tasks.add_task(_install_dependencies_and_generate_assets, project)
     return project
-
-
-class StarterCreate(BaseModel):
-    """The browser's IANA time zone (Intl.DateTimeFormat().resolvedOptions().timeZone), so a starter's schedule runs at
-    the hour the person reads on its card, not in UTC."""
-    timezone: str | None = None
 
 
 @router.get("/starters")
@@ -3450,12 +3450,17 @@ def _never_materialized_upstream(project, asset_keys: list[str], venv_python, en
                     candidates.append(p)
     if not candidates:
         return []
+    from ..services import quick_runs
+
+    asked = [key_of[c] for c in candidates]
     try:
-        out = subprocess.run(
-            [str(venv_python), "-c", _NEVER_MATERIALIZED_PROBE, json.dumps([key_of[c] for c in candidates])],
-            cwd=str(cwd), env=env, capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=60, **isolated_console_kwargs(),
-        )
-        missing = set(json.loads(out.stdout.strip().splitlines()[-1]))
+        missing = quick_runs.never_made(Path(env["DAGSTER_HOME"]), asked) if env.get("DAGSTER_HOME") else None
+        if missing is None:
+            out = subprocess.run(
+                [str(venv_python), "-c", _NEVER_MATERIALIZED_PROBE, json.dumps(asked)],
+                cwd=str(cwd), env=env, capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=60, **isolated_console_kwargs(),
+            )
+            missing = set(json.loads(out.stdout.strip().splitlines()[-1]))
     except Exception as e:  # noqa: BLE001 -- a failed probe must not block the run itself
         print(f"[materialize] upstream check skipped: {e}")
         return []
@@ -3474,6 +3479,72 @@ def _never_materialized_upstream(project, asset_keys: list[str], venv_python, en
                 stack.append(p)
     # Upstream-first is only for the message; dg launch orders the run by dependencies itself.
     return [key_of[n] for n in reversed(needed)]
+
+
+_background: set[asyncio.Task] = set()
+
+
+def _in_background(work) -> None:
+    """Runs on after the answer has gone out. asyncio itself keeps no hold of a task, so this does."""
+    task = asyncio.create_task(work)
+    _background.add(task)
+    task.add_done_callback(_background.discard)
+
+
+async def _record_what_ran(project_path: Path, venv_python: Path, dagster_home: Path, env: dict[str, str], success: bool, duration_ms: int | None, settings_of: dict[str, Any]) -> None:
+    """An ingestion event for each asset, with what its component attached to it (cost, tokens, rows). Never raises."""
+    import subprocess
+
+    from ..services.ingestion_history import record_event
+
+    said: dict[str, Any] = {}
+    if success and settings_of:
+        try:
+            read = await asyncio.to_thread(
+                subprocess.run, [str(venv_python.absolute()), "-m", "scripts.extract_run_metadata", str(dagster_home), ",".join(settings_of)],
+                cwd=Path.cwd(), env=env, capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=30, **isolated_console_kwargs(),
+            )
+            if read.returncode == 0 and read.stdout.strip():
+                said = json.loads(read.stdout.strip().splitlines()[-1])
+        except Exception as e:  # noqa: BLE001
+            print(f"[materialize] Warning: Failed to extract run metadata: {e}")
+    for key, settings_then in settings_of.items():
+        one = said.get(key) if isinstance(said.get(key), dict) else {}
+        try:
+            record_event(project_path, event_type="materialize", asset_key=key, duration_ms=duration_ms, status="success" if success else "failure",
+                         run_id=one.get("run_id") or None, rows=_row_count_from_metadata(one.get("metadata") or None), metadata=one.get("metadata") or None, settings=settings_then)
+        except Exception as e:  # noqa: BLE001
+            print(f"[materialize] Warning: Failed to record ingestion event: {e}")
+
+
+async def _upstream_without_that_day(project, asset_keys: list[str], day: str, home: Path) -> list[str]:
+    """What the selection reads that wasn't made for this day yet, first things first. Only steps split into the same days:
+    Dagster refuses a run of others together with these, and one that reads a whole week is right as it is."""
+    from ..services import quick_runs
+
+    key_of = {n.id: (n.data or {}).get("asset_key") or n.id for n in project.graph.nodes if n.node_kind == "asset" and not (n.data or {}).get("is_external")}
+    reads: dict[str, list[str]] = {}
+    for e in project.graph.edges:
+        if e.source in key_of and e.target in key_of:
+            reads.setdefault(key_of[e.target], []).append(key_of[e.source])
+
+    async def days(key: str) -> dict | None:
+        try:
+            return (await get_asset_partitions(project.id, key)).partitions_def or None
+        except Exception:  # noqa: BLE001 -- then the run goes as it was asked
+            return None
+
+    ours = None
+    found: list[str] = []
+    look = list(asset_keys)
+    while look:
+        above = [k for k in dict.fromkeys(reads.get(look.pop(), [])) if k not in found and k not in asset_keys]
+        for key in await asyncio.to_thread(quick_runs.without_that_day, home, above, day) if above else []:
+            ours = ours or await days(asset_keys[0])
+            if ours and await days(key) == ours:
+                found.append(key)
+                look.append(key)
+    return found[::-1]
 
 
 @router.post("/{project_id}/materialize", response_model=MaterializeResponse)
@@ -3533,17 +3604,6 @@ async def materialize_assets(project_id: str, request: MaterializeRequest):
         if request.partition:
             cmd.extend(["--partition", request.partition])
 
-        # Add config if provided
-        if request.config:
-            import yaml
-            import tempfile
-            # Write config to temporary YAML file
-            config_file = tempfile.NamedTemporaryFile(mode='w', suffix='.yaml', delete=False, dir=str(project_path))
-            config_file_path = config_file.name
-            yaml.dump(request.config, config_file)
-            config_file.close()
-            cmd.extend(["--config", config_file_path])
-
         # dg launch has no option for tags, so a small script around it adds them.
         if request.tags:
             cmd[:1] = [str(venv_python.absolute()), str(Path(__file__).parents[2] / "scripts" / "launch_with_tags.py")]
@@ -3582,10 +3642,24 @@ async def materialize_assets(project_id: str, request: MaterializeRequest):
             added_upstream = await asyncio.to_thread(
                 _never_materialized_upstream, project, list(request.asset_keys), venv_python, env, project_path_abs,
             )
-            if added_upstream:
-                i = cmd.index("--assets")
-                cmd[i + 1] = ",".join(added_upstream + [k for k in request.asset_keys if k not in added_upstream])
-                print(f"[materialize] Also materializing never-built upstream: {added_upstream}")
+        elif request.asset_keys and request.partition and not request.only_these:
+            added_upstream = await _upstream_without_that_day(project, list(request.asset_keys), request.partition, dagster_home)
+        if added_upstream:
+            i = cmd.index("--assets")
+            cmd[i + 1] = ",".join(added_upstream + [k for k in request.asset_keys if k not in added_upstream])
+            print(f"[materialize] Also materializing never-built upstream: {added_upstream}")
+
+        from ..services import quick_runs
+
+        running = cmd[cmd.index("--assets") + 1].split(",")
+        config = await asyncio.to_thread(quick_runs.in_one_process, project, project_path_abs, running, request.config)
+        if config:
+            import yaml
+            import tempfile
+            with tempfile.NamedTemporaryFile(mode="w", suffix=".yaml", delete=False, dir=str(dagster_home), encoding="utf-8") as config_file:
+                config_file_path = config_file.name
+                yaml.safe_dump(config, config_file, allow_unicode=True)
+            cmd.extend(["--config", config_file_path])
 
         print(f"[materialize] Using venv: {project_path_abs / '.venv'}")
 
@@ -3622,7 +3696,6 @@ async def materialize_assets(project_id: str, request: MaterializeRequest):
         # count rows from `dg launch`, so leave rows/bytes unset — the
         # preview endpoint records those separately on next preview.
         try:
-            from ..services.ingestion_history import record_event
             # A FAILED call with no explicit asset_keys ("Materialize All")
             # most often means `dg launch` never got past loading the code
             # location at all (e.g. a newly-scaffolded, not-yet-configured
@@ -3651,54 +3724,9 @@ async def materialize_assets(project_id: str, request: MaterializeRequest):
             except Exception:
                 pass
 
-            # Best-effort: pull real per-asset metadata (cost/tokens/
-            # latency/router-reasoning/whatever a component attached via
-            # MetadataValue) out of the instance we just pinned above.
-            # Never lets a metadata-extraction failure affect the
-            # materialize response itself -- this is a nice-to-have
-            # layered on top of the real result, same "logging must never
-            # break the caller" spirit as record_event's own try/except.
-            metadata_by_key: dict[str, list[dict]] = {}
-            run_id_by_key: dict[str, str] = {}
-            if success:
-                try:
-                    meta_result = await asyncio.to_thread(
-                        subprocess.run,
-                        [
-                            str(venv_python.absolute()),
-                            "-m",
-                            "scripts.extract_run_metadata",
-                            str(dagster_home),
-                            ",".join(asset_keys_logged),
-                        ],
-                        cwd=Path.cwd(),  # backend dir -- same convention as preview_asset's call
-                        env=env,
-                        capture_output=True,
-                        text=True, encoding="utf-8", errors="replace",
-                        timeout=30,
-                    )
-                    if meta_result.returncode == 0 and meta_result.stdout.strip():
-                        parsed = json.loads(meta_result.stdout.strip().splitlines()[-1])
-                        for ak, v in parsed.items():
-                            if isinstance(v, dict) and v.get("metadata"):
-                                metadata_by_key[ak] = v["metadata"]
-                            if isinstance(v, dict) and v.get("run_id"):
-                                run_id_by_key[ak] = v["run_id"]
-                except Exception as _meta_e:
-                    print(f"[materialize] Warning: Failed to extract run metadata: {_meta_e}")
-
-            for ak in asset_keys_logged:
-                record_event(
-                    project_path,
-                    event_type="materialize",
-                    asset_key=ak,
-                    duration_ms=duration_ms,
-                    status="success" if success else "failure",
-                    run_id=run_id_by_key.get(ak),
-                    rows=_row_count_from_metadata(metadata_by_key.get(ak)),
-                    metadata=metadata_by_key.get(ak),
-                    settings=step_settings.fingerprint(project, ak),
-                )
+            # Reading the run's numbers takes another Python process, 3 s: the person has their result by then.
+            settings_then = {ak: step_settings.fingerprint(project, ak) for ak in asset_keys_logged}
+            _in_background(_record_what_ran(project_path, venv_python, dagster_home, env, success, duration_ms, settings_then))
         except Exception as _log_e:
             print(f"[materialize] Warning: Failed to record ingestion event: {_log_e}")
 

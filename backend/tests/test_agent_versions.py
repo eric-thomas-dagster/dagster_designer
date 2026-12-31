@@ -1,4 +1,5 @@
 """Earlier versions of an agent, from the project's own git repository."""
+import os
 import asyncio
 import subprocess
 import sys
@@ -141,7 +142,7 @@ def test_the_projects_library_names_them_the_way_its_runs_do(tmp_path, monkeypat
     (package / "__init__.py").write_text("from . import agent\n")
     (package / "agent.py").write_text(LIBRARY)
     monkeypatch.setenv("PYTHONPATH", str(tmp_path))
-    monkeypatch.setattr(v, "project_subprocess_env", lambda folder: {"PYTHONPATH": str(tmp_path)})
+    monkeypatch.setattr(v, "project_subprocess_env", lambda folder: {**os.environ, "PYTHONPATH": str(tmp_path)})
     # 0 is 0.0 to the library: only it can say what a run will be called.
     each = [{"steps": [{"id": "b", "temperature": 0}, {"id": "a"}]}, {"steps": "nothing it can read"}]
     assert v.name_them(Path(sys.executable), tmp_path, each) == ["a=p-None b=p-0.0", None]

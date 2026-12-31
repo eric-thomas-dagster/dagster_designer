@@ -127,6 +127,7 @@ const BINS: Bin[] = [
     match: (id, name) => /synthetic|mock|sample|demo|faker|generate/i.test(id + ' ' + name),
   },
 ];
+const USUAL = ['file_ingestion', 'google_sheets_ingestion', 'dataframe_from_table', 'rest_api_ingestion', 'stripe_ingestion', 'hubspot_ingestion'];
 const OTHER_BIN: Bin = { id: 'other', label: 'Other sources', icon: Boxes, match: () => true };
 
 type Group = { key: string; label: string; icon: any };
@@ -339,6 +340,9 @@ export function AddDataDialog({ open, onOpenChange, onSourcePicked, onCloudSourc
     const groups = order
       .map((key) => buckets.get(key))
       .filter((v): v is Group & { items: ManifestComponent[] } => !!v);
+    // What most people come for: with 350 in all, a spreadsheet was a long way down, under thirteen CRMs.
+    const usual = q ? [] : USUAL.map((id) => filtered.find((c) => c.id === id)).filter((c): c is ManifestComponent => !!c);
+    if (usual.length) groups.unshift({ key: 'usual', label: 'Most used', icon: Sparkles, items: usual });
     // A search has the best matches first, so the group holding the best one leads.
     return q ? groups.sort((g1, g2) => filtered.indexOf(g1.items[0]) - filtered.indexOf(g2.items[0])) : groups;
   }, [filtered, q]);

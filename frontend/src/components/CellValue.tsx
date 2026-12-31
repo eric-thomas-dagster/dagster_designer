@@ -6,7 +6,7 @@ import { cellText, clock, hasMore, innerTable, isTimed } from '@/lib/cellText';
 /** One value in a table of rows. What doesn't fit on one line (a long text, a list) opens when it is clicked. */
 export function CellValue({ value, column, longText = true }: { value: unknown; column: string; /** false where text is selected with the mouse */ longText?: boolean }) {
   const [open, setOpen] = useState(false);
-  if (value === null || value === undefined) return <span className="text-gray-400 italic">null</span>;
+  if (value === null || value === undefined) return <span className="text-gray-400 italic">empty</span>;
   const text = cellText(value);
   if (!hasMore(value) || (typeof value === 'string' && !longText)) return <>{text}</>;
   return (

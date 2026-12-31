@@ -1,9 +1,10 @@
 /** What needs a look in a project, and what could be better: gathered from its runs, checks, schedules, triggers and agents. */
-import type { PrimitiveItem, Run } from '@/services/api';
+import type { Automation, PrimitiveItem, Run } from '@/services/api';
 import { readable } from './agentFlow';
 import { money, totalsOf, waysToSpendLess, within, type AgentHistory } from './agentHistory';
 import { howLong, judge } from './lateData';
 import { isGeneratedJobName, runName } from './runName';
+import { stepTitle } from './stepTitle';
 
 /** `now`: something is wrong. `look`: it may be. `idea`: it works, and could be better. */
 export type Level = 'now' | 'look' | 'idea';
@@ -54,13 +55,13 @@ export function fromChecks(checks: CheckRow[], now: number): Insight[] {
   const out: Insight[] = [];
   const told = (all: CheckRow[], what: string, together: string, text: string) => {
     const newest = [...all].sort((a, b) => (b.last_run_at ?? '').localeCompare(a.last_run_at ?? ''));
-    if (all.length > EACH) out.push({ id: `${what}:${all.length}`, level: 'now', about: 'checks', title: `${all.length} checks ${together}`, text, more: newest.map((c) => `${readable(c.label)} on ${c.target_asset_keys[0]}`), go: { to: 'checks' }, label: 'See the checks' });
-    else for (const c of newest) out.push({ id: `${what}:${c.target_asset_keys[0]}:${c.label}`, level: 'now', about: 'checks', title: `${readable(c.label)} ${together}, on ${c.target_asset_keys[0]}`, text: `${text}${when(c)}`, go: { to: 'check', asset: c.target_asset_keys[0], check: c.label }, label: 'See the check' });
+    if (all.length > EACH) out.push({ id: `${what}:${all.length}`, level: 'now', about: 'checks', title: `${all.length} checks ${together}`, text, more: newest.map((c) => `${readable(c.label)} on ${stepTitle(c.target_asset_keys[0])}`), go: { to: 'checks' }, label: 'See the checks' });
+    else for (const c of newest) out.push({ id: `${what}:${c.target_asset_keys[0]}:${c.label}`, level: 'now', about: 'checks', title: `${readable(c.label)} ${together}, on ${stepTitle(c.target_asset_keys[0])}`, text: `${text}${when(c)}`, go: { to: 'check', asset: c.target_asset_keys[0], check: c.label }, label: 'See the check' });
   };
   told(checks.filter((c) => ['FAILED', 'FAIL', 'FAILING'].includes(said(c))), 'notpassed', 'didn’t pass', 'The check ran, and the data isn’t as it should be.');
   told(checks.filter((c) => ['EXECUTION_FAILED', 'ERROR'].includes(said(c))), 'couldnotrun', 'couldn’t run', 'So nobody knows whether the data is right.');
   const never = checks.filter((c) => !c.last_status || ['NEVER_RUN', 'NONE'].includes(said(c)));
-  if (never.length) out.push({ id: 'neverchecked', level: 'look', about: 'checks', title: `${some(never.length, 'check has', 'checks have')} never run`, text: never.length === 1 ? 'Until it does, it doesn’t tell you anything.' : 'Until they do, they don’t tell you anything.', more: never.map((c) => `${readable(c.label)} on ${c.target_asset_keys[0]}`), go: { to: 'checks' }, label: 'See the checks' });
+  if (never.length) out.push({ id: 'neverchecked', level: 'look', about: 'checks', title: `${some(never.length, 'check has', 'checks have')} never run`, text: never.length === 1 ? 'Until it does, it doesn’t tell you anything.' : 'Until they do, they don’t tell you anything.', more: never.map((c) => `${readable(c.label)} on ${stepTitle(c.target_asset_keys[0])}`), go: { to: 'checks' }, label: 'See the checks' });
   return out;
 }
 
@@ -70,6 +71,21 @@ export function neverRun(steps: number, runs: Run[], made: Record<string, unknow
 }
 
 const isOn = (x: PrimitiveItem) => ['RUNNING', 'STARTED', 'ON'].includes(String(x.status).toUpperCase());
+/** What a project's files say about its schedules and triggers, with whether Dagster has each one on: only Dagster knows. */
+export function asDagsterSays(kind: Automation['kind'], items: PrimitiveItem[], live: Automation[]): PrimitiveItem[] {
+  return items.map((i) => {
+    const a = live.find((x) => x.kind === kind && x.name === i.name);
+    return a ? { ...i, status: a.on ? 'RUNNING' : 'STOPPED', cron_schedule: a.cron ?? i.cron_schedule, execution_timezone: a.timezone ?? i.execution_timezone } : i;
+  });
+}
+
+/** On this computer nothing starts by itself while the project's Dagster is off, whatever its switches say. */
+export function dagsterOff(schedules: PrimitiveItem[], sensors: PrimitiveItem[]): Insight[] {
+  if (!schedules.length && !sensors.length) return [];
+  const what = !sensors.length ? 'Schedules' : !schedules.length ? 'Triggers' : 'Schedules and triggers';
+  return [{ id: 'dagsteroff', level: 'look', about: 'schedules', title: 'Nothing starts by itself right now', text: `${what} on this computer only work while the project’s Dagster is running. On Dagster+ they always do.`, go: { to: 'schedules' }, label: 'See the schedules' }];
+}
+
 /** Late data and what should have started it, since one often explains the other. */
 export function fromSchedules(schedules: PrimitiveItem[], sensors: PrimitiveItem[], rules: PrimitiveItem[], now: number): Insight[] {
   const out: Insight[] = [];
@@ -77,7 +93,7 @@ export function fromSchedules(schedules: PrimitiveItem[], sensors: PrimitiveItem
   const late = judged.filter((j) => j.state === 'late'), danger = judged.filter((j) => j.state === 'danger');
   const off = schedules.filter((s) => !isOn(s)), offTriggers = sensors.filter((s) => !isOn(s));
   const allOff = schedules.length > 0 && off.length === schedules.length;
-  const names = (all: typeof late) => [...all].sort((a, b) => (a.due ?? 0) - (b.due ?? 0)).map((j) => String(j.rule.asset_key ?? j.rule.name));
+  const names = (all: typeof late) => [...all].sort((a, b) => (a.due ?? 0) - (b.due ?? 0)).map((j) => stepTitle(String(j.rule.asset_key ?? j.rule.name)));
   if (danger.length) {
     const first = Math.min(...danger.map((j) => j.due ?? Infinity));
     out.push({ id: 'danger', level: 'now', about: 'late', title: `${some(danger.length, 'table or file is', 'tables and files are')} about to be late`, text: Number.isFinite(first) && first > now ? `The first is due in ${howLong(first - now)}. There is still time to run it.` : 'There is still time to run them.', more: names(danger), go: { to: 'late' }, label: 'See which' });
@@ -108,7 +124,7 @@ export function fromAgents(agents: AgentHere[], history: Record<string, AgentHis
 
 export function fromMade(made: Record<string, { at: number | null; ok: boolean }>): Insight[] {
   const wrong = Object.entries(made).filter(([, m]) => !m.ok).map(([key]) => key);
-  return wrong.length ? [{ id: `tries:${wrong.length}`, level: 'look', about: 'catalog', title: `${some(wrong.length, 'table or file wasn’t', 'tables and files weren’t')} made the last time ${wrong.length === 1 ? 'it was' : 'they were'} tried`, text: 'What you see in them is from before that, if there is anything.', more: wrong, go: { to: 'catalog' }, label: 'See the catalog' }] : [];
+  return wrong.length ? [{ id: `tries:${wrong.length}`, level: 'look', about: 'catalog', title: `${some(wrong.length, 'table or file wasn’t', 'tables and files weren’t')} made the last time ${wrong.length === 1 ? 'it was' : 'they were'} tried`, text: 'What you see in them is from before that, if there is anything.', more: wrong.map((key) => stepTitle(key)), go: { to: 'catalog' }, label: 'See the catalog' }] : [];
 }
 
 export function fromDrafts(waiting: string[]): Insight[] {

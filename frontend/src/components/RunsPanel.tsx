@@ -386,8 +386,8 @@ export function RunsPanel({ initialRunId, initialTag }: { initialRunId?: string;
           </div>
         )}
         {loading && runs.length === 0 && !error && (
-          <div className="flex items-center justify-center h-full text-gray-400">
-            <Loader2 className="w-6 h-6 animate-spin" />
+          <div role="status" className="flex flex-col items-center justify-center gap-2 h-full min-h-[16rem] text-sm text-gray-600">
+            <Loader2 className="w-6 h-6 animate-spin" aria-hidden />Looking up your runs…
           </div>
         )}
         {!loading && !error && runs.length === 0 && (
@@ -605,8 +605,8 @@ function RunDetailPage({ runId, onBack, explain = false }: { runId: string; onBa
 
   if (loading && !detail) {
     return (
-      <div className="h-full flex items-center justify-center text-gray-500">
-        <Loader2 className="w-6 h-6 animate-spin" />
+      <div role="status" className="h-full flex flex-col items-center justify-center gap-2 text-sm text-gray-600">
+        <Loader2 className="w-6 h-6 animate-spin" aria-hidden />Opening this run…
       </div>
     );
   }

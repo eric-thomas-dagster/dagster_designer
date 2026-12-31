@@ -244,7 +244,7 @@ function StatusStrip(props: StatusStripProps) {
       key: 'asset-gen',
       kind: 'progress',
       label: 'Reading your steps',
-      detail: 'Usually under a minute; larger projects can take a few',
+      detail: 'Usually under a minute. You can carry on.',
       dismissable: false,
     });
   } else if (props.assetGenerationStatus === 'success') {
@@ -271,7 +271,7 @@ function StatusStrip(props: StatusStripProps) {
       key: 'dev-server',
       kind: 'progress',
       label: 'Starting Dagster in the background',
-      detail: 'Needed to run your pipeline and see its history. Usually 5-15 seconds, longer for a big project.',
+      detail: 'About 15 seconds. You can carry on.',
       dismissable: false,
     });
   } else if (props.devServerStartStatus === 'success') {
@@ -340,7 +340,7 @@ function StatusStrip(props: StatusStripProps) {
             <Icon className={`w-3.5 h-3.5 flex-shrink-0 ${s.iconClass}`} />
             <span className="font-medium whitespace-nowrap">{item.label}</span>
             {item.detail && (
-              <span className="text-gray-500 truncate max-w-xs" title={item.rawDetail ? `${item.detail}\n\n${item.rawDetail}` : undefined}>{item.detail}</span>
+              <span className="text-gray-500 truncate max-w-xs" title={item.rawDetail ? `${item.detail}\n\n${item.rawDetail}` : item.detail}>{item.detail}</span>
             )}
             {item.rawDetail && item.kind === 'error' && <ExplainErrorButton text={`${item.label}\n\n${item.rawDetail}`} />}
             {item.actionLabel === 'Loading…' && <span role="status">Loading…</span>}

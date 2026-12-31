@@ -75,7 +75,8 @@ def test_the_dev_server_env_carries_the_projects_environment(tmp_path):
     assert env["PATH"].startswith(str(programs))
     assert env["DAGSTER_HOME"] == str(project.resolve() / ".designer_dagster_home")
     assert "PYTHONHOME" not in env
-    assert "DAGSTER_COMMUNITY_COMPONENTS_SKIP_LIBRARY_JSON" not in env      # must advertise the full library
+    assert env["DAGSTER_COMMUNITY_COMPONENTS_SKIP_LIBRARY_JSON"] == "1"      # half the start-up time; Settings > Fast local loading
+    assert env["UV_COMPILE_BYTECODE"] == "0"
 
 
 # ---- keeping a long-lived dev server's log bounded ------------------------------------------
@@ -126,3 +127,18 @@ def test_dagster_is_only_opened_to_this_computer():
     source = (Path(__file__).parents[1] / "app" / "api" / "dagster_webserver.py").read_text(encoding="utf-8")
     commands = [line for line in source.splitlines() if "uv_bin" in line and "str(port)" in line]
     assert len(commands) == 2 and all('"127.0.0.1"' in line for line in commands)
+
+
+@pytest.mark.parametrize("loads", [True, False])
+def test_dagster_starts_fast_and_a_project_that_does_not_load_starts_the_thorough_way(tmp_path, monkeypatch, loads):
+    started, stopped = [], []
+    monkeypatch.setattr(dw, "_spawn_dev_server", lambda cmd, cwd, env, log: started.append((cmd, env)) or f"process {len(started)}")
+    monkeypatch.setattr(dw, "_wait_for_dev_server_startup", lambda process, log, port, cmd: (port, [process]))
+    monkeypatch.setattr(dw, "_every_location_loads", lambda port: loads)
+    monkeypatch.setattr(dw, "stop_dev_server_family", stopped.append)
+    process, port, _ = dw._start_dev_server(["uv", "run", "dg", "dev"], tmp_path, {"A": "1", dw._SKIPS_LIBRARY: "1"}, tmp_path / "log", 3000)
+    assert started[0][0][-1] == "--no-check-yaml" and port == 3000
+    if loads:
+        assert process == "process 1" and not stopped
+    else:
+        assert started[1] == (["uv", "run", "dg", "dev"], {"A": "1"}) and process == "process 2" and stopped == [tmp_path]

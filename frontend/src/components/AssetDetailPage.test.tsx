@@ -14,7 +14,7 @@ afterEach(() => { cleanup(); vi.unstubAllGlobals(); });
 
 it('opens an asset by its name too', () => {
   show('sales/orders');
-  expect(screen.getByRole('heading', { name: 'orders' })).toBeTruthy();
+  expect(screen.getByRole('heading', { name: 'Orders' })).toBeTruthy();
 });
 it('says so when the asset is gone, with a way back', () => {
   const back = vi.fn();

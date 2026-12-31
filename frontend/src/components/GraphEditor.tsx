@@ -8,7 +8,8 @@ import { useSimpleMode } from '@/hooks/useSimpleMode';
 import { PageHeader } from './PageHeader';
 import { askWhatGoesIn } from './AgentRun';
 import { EmptyProjectGuide } from './EmptyProjectGuide';
-import { blocksOverlap, layoutLeftToRight, lineEnds, placeNewBoxes, nearestClearSpot } from '@/lib/graphLayout';
+import { blocksOverlap, layoutLeftToRight, lineEnds, PAD_BOTTOM, PAD_TOP, PAD_X, placeNewBoxes, nearestClearSpot } from '@/lib/graphLayout';
+import { groupTitle, shownKinds, stepAbout, stepTitle } from '@/lib/stepTitle';
 import { isManualLayout, markManualLayout } from '@/lib/manualLayout';
 import { ioIncompatibility } from '@/lib/ioCompat';
 import { takeToShow } from '@/lib/newStep';
@@ -65,7 +66,7 @@ import { notify, confirmDialog } from './Notifications';
 import { startRun, useAnyRunning } from '@/lib/runningAssets';
 import { runLive } from '@/lib/liveRun';
 import { leftOutNote, stepsForPart } from '@/lib/partRun';
-import { announceRan, seeResultAction, openRunResult, assetsToRunForResult, setResultViewer } from '@/lib/runResult';
+import { announceRan, seeResultAction, showOnMap, assetsToRunForResult, setResultViewer } from '@/lib/runResult';
 import { classifyStatus } from '@/lib/status';
 import { materializeFailure } from '@/lib/materializeError';
 import { LazyCatalog } from './LazyCatalog';
@@ -73,6 +74,12 @@ import { AutoCoverageModal } from './AssetDetailPage';
 import { useGroupByCodeLocation } from '@/hooks/useGroupByCodeLocation';
 import { GroupByLocationToggle } from './GroupByLocationToggle';
 import { SortableTh, nextSortState } from './SortableTh';
+
+/** Its rows, or for somebody who is on another page by now, a line that leads to them. */
+function tellWhatItMade(assetKey: string) {
+  announceRan([assetKey]);
+  if (!showOnMap(assetKey)) notify.success(`Done: ${stepTitle(assetKey)} ran.`, { action: seeResultAction([assetKey]), durationMs: 10000 });
+}
 
 type CatalogSortColumn = 'asset_key' | 'group' | 'made' | 'checks';
 import { useProjectStore } from '@/hooks/useProject';
@@ -625,7 +632,7 @@ function GraphEditorInner({ onNodeSelect, onPrimitiveClick, onAddDataSource, vie
         const targetNodes = getNodes();
         dbg('[GraphEditor] calling fitView with', targetNodes.length, 'nodes, sample dims:',
           targetNodes.slice(0, 3).map((n) => ({ id: n.id, width: n.width, height: n.height, position: n.position })));
-        fitView({ padding: 0.2, duration: 300, maxZoom: 1, nodes: targetNodes });
+        fitView({ padding: 0.08, duration: 300, maxZoom: 1, nodes: targetNodes });
       });
     });
     return () => {
@@ -755,7 +762,7 @@ function GraphEditorInner({ onNodeSelect, onPrimitiveClick, onAddDataSource, vie
     if (!hasNodes) return;
     let raf2 = 0;
     const raf1 = requestAnimationFrame(() => {
-      raf2 = requestAnimationFrame(() => fitView({ padding: 0.2, duration: 300, maxZoom: 1 }));
+      raf2 = requestAnimationFrame(() => fitView({ padding: 0.08, duration: 300, maxZoom: 1 }));
     });
     return () => {
       cancelAnimationFrame(raf1);
@@ -884,15 +891,14 @@ function GraphEditorInner({ onNodeSelect, onPrimitiveClick, onAddDataSource, vie
         // `+asset_key` in dg's selection syntax = "this asset and everything upstream."
         const result = await projectsApi.materialize(currentProject.id, [`+${assetKey}`], undefined, tags);
         if (result.success) {
-          announceRan([assetKey]);
-          openRunResult([assetKey]);
+          tellWhatItMade(assetKey);
           await loadProject(currentProject.id);
         } else {
           const { excerpt, details } = materializeFailure(result);
-          notify.problem(excerpt, { title: `${assetKey} didn’t finish`, details });
+          notify.problem(excerpt, { title: `${stepTitle(assetKey)} didn’t finish`, details });
         }
       } catch (e) {
-        notify.problem(e, { title: `${assetKey} didn’t finish` });
+        notify.problem(e, { title: `${stepTitle(assetKey)} didn’t finish` });
       } finally {
         finished();
       }
@@ -976,19 +982,18 @@ function GraphEditorInner({ onNodeSelect, onPrimitiveClick, onAddDataSource, vie
       } catch {
         // fall through; materialize reports any real problem
       }
-      if (keys.length > 1) notify.info(`Running ${keys.length - 1} step${keys.length > 2 ? 's' : ''} before ${assetKey} first, since ${keys.length > 2 ? "they haven't" : "it hasn't"} run yet.`);
+      if (keys.length > 1) notify.info(`Running ${keys.length - 1} step${keys.length > 2 ? 's' : ''} before ${stepTitle(assetKey)} first, since ${keys.length > 2 ? "they haven't" : "it hasn't"} run yet.`);
       try {
         const result = await projectsApi.materialize(currentProject.id, keys, undefined, tags);
         if (result.success) {
           await loadProject(currentProject.id);
-          announceRan([assetKey]);
-          openRunResult([assetKey]);
+          tellWhatItMade(assetKey);
         } else {
           const { excerpt, details } = materializeFailure(result);
-          notify.problem(excerpt, { title: `Running ${assetKey} failed`, details });
+          notify.problem(excerpt, { title: `${stepTitle(assetKey)} didn’t finish`, details });
         }
       } catch (e) {
-        notify.problem(e, { title: `Running ${assetKey} failed` });
+        notify.problem(e, { title: `${stepTitle(assetKey)} didn’t finish` });
       } finally {
         finished();
       }
@@ -1020,10 +1025,10 @@ function GraphEditorInner({ onNodeSelect, onPrimitiveClick, onAddDataSource, vie
     try {
       const result = await projectsApi.materialize(currentProject.id, [assetKey], undefined, tags);
       if (result.success) {
-        notify.success(`Done: ${assetKey} ran successfully.`, { action: seeResultAction([assetKey]), durationMs: 10000 });
+        notify.success(`Done: ${stepTitle(assetKey)} ran.`, { action: seeResultAction([assetKey]), durationMs: 10000 });
       } else {
         const { excerpt, details } = materializeFailure(result);
-        notify.problem(excerpt, { title: `${assetKey} didn’t finish`, details });
+        notify.problem(excerpt, { title: `${stepTitle(assetKey)} didn’t finish`, details });
       }
       // materialize() blocks until the run actually finishes, so the
       // backend's status fields (last_run_status/stale_status/...) are
@@ -1034,7 +1039,7 @@ function GraphEditorInner({ onNodeSelect, onPrimitiveClick, onAddDataSource, vie
       await loadProject(currentProject.id);
     } catch (error) {
       console.error('Materialize failed:', error);
-      notify.problem(error, { title: `${assetKey} didn’t finish` });
+      notify.problem(error, { title: `${stepTitle(assetKey)} didn’t finish` });
     } finally {
       finished();
     }
@@ -1056,10 +1061,9 @@ function GraphEditorInner({ onNodeSelect, onPrimitiveClick, onAddDataSource, vie
       if (result.success) {
         await loadProject(currentProject.id);
         if (openResult) {
-          announceRan([launchpadAssetKey]);
-          openRunResult([launchpadAssetKey]);
+          tellWhatItMade(launchpadAssetKey);
         } else {
-          notify.success(`Done: ${name} ran successfully.`, { action: seeResultAction([launchpadAssetKey]), durationMs: 10000 });
+          notify.success(`Done: ${stepTitle(name)} ran.`, { action: seeResultAction([launchpadAssetKey]), durationMs: 10000 });
         }
       } else {
         const { excerpt, details } = materializeFailure(result);
@@ -1591,7 +1595,7 @@ function GraphEditorInner({ onNodeSelect, onPrimitiveClick, onAddDataSource, vie
 
       if (fitAfterLoad.current && !shouldAutoArrange.current) {
         fitAfterLoad.current = false;
-        requestAnimationFrame(() => requestAnimationFrame(() => fitView({ padding: 0.15, duration: 300, maxZoom: 1 })));
+        requestAnimationFrame(() => requestAnimationFrame(() => fitView({ padding: 0.08, duration: 300, maxZoom: 1 })));
       }
 
       const step = takeToShow();
@@ -1603,7 +1607,7 @@ function GraphEditorInner({ onNodeSelect, onPrimitiveClick, onAddDataSource, vie
         const from = screenToFlowPosition({ x: pane.left, y: pane.top });
         const to = screenToFlowPosition({ x: pane.right, y: pane.bottom });
         if (place.x < from.x || place.y < from.y || place.x + (at.width ?? 200) > to.x || place.y + (at.height ?? 80) > to.y) {
-          fitView({ padding: 0.15, duration: 300, maxZoom: 1 });
+          fitView({ padding: 0.08, duration: 300, maxZoom: 1 });
         }
       }));
 
@@ -1690,7 +1694,7 @@ function GraphEditorInner({ onNodeSelect, onPrimitiveClick, onAddDataSource, vie
     const pos = placesFor(currentNodes, edgesRef.current);
     setNodes((nds) => nds.map((n) => (pos.has(n.id) ? { ...n, position: pos.get(n.id)! } : n)));
     // Fit after the move lands (two frames: commit, then ReactFlow's measurement pass).
-    requestAnimationFrame(() => requestAnimationFrame(() => fitView({ padding: 0.15, duration: 300, maxZoom: 1 })));
+    requestAnimationFrame(() => requestAnimationFrame(() => fitView({ padding: 0.08, duration: 300, maxZoom: 1 })));
     // No `edges` dependency on purpose -- reads edgesRef.current so it's never stale inside a setTimeout.
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [setNodes, getNodes]);
@@ -2310,7 +2314,7 @@ function GraphEditorInner({ onNodeSelect, onPrimitiveClick, onAddDataSource, vie
       dbg('[GraphEditor] Materialization result:', result);
 
       if (result.success) {
-        notify.success(`Done: ${runnable.length} asset${runnable.length === 1 ? '' : 's'} ran successfully.`, { action: seeResultAction(runnable), durationMs: 10000 });
+        notify.success(`Done: ${runnable.length} step${runnable.length === 1 ? '' : 's'} ran.`, { action: seeResultAction(runnable), durationMs: 10000 });
         dbg('Materialization output:', result.stdout);
         await loadProject(currentProject.id);
       } else {
@@ -2509,7 +2513,7 @@ function GraphEditorInner({ onNodeSelect, onPrimitiveClick, onAddDataSource, vie
     const { at, known } = placeAt(point.clientX, point.clientY);
     const key = keyOf(start.id);
     setMapDrop({ at, known, ...(start.from ? { after: key } : { before: key }) });
-    setNextStep({ x: point.clientX, y: point.clientY, title: start.from ? `What comes after ${key}?` : `What goes into ${key}?` });
+    setNextStep({ x: point.clientX, y: point.clientY, title: start.from ? `What comes after ${stepTitle(String(key))}?` : `What goes into ${stepTitle(String(key))}?` });
   }, [getNodes, keyOf, onConnect, placeAt, readOnlyMode]);
 
   // The step that was dropped is in the project now: connect it to its neighbours.
@@ -2783,7 +2787,7 @@ function GraphEditorInner({ onNodeSelect, onPrimitiveClick, onAddDataSource, vie
     const V_GAP = 40;
     // GroupOverlay draws an outline around an open group that reaches this far beyond its boxes. It counts as part of the
     // group's size, so outlines never cover each other.
-    const OUTLINE = { side: 60, top: 80, bottom: 60 };
+    const OUTLINE = { side: PAD_X, top: PAD_TOP, bottom: PAD_BOTTOM };
     const GROUP_H_GAP = 130;
     const GROUP_V_GAP = 70;
     const GROUP_CARD_WIDTH = 320;
@@ -3480,6 +3484,7 @@ function GraphEditorInner({ onNodeSelect, onPrimitiveClick, onAddDataSource, vie
         // Only the columns that say something about at least one of them.
         const columns = {
           owners: allAssets.some((n) => (n.data?.owners || []).length > 0),
+          kinds: allAssets.some((n) => shownKinds(n.data?.kinds, !advancedView).length > 0),
           tags: allAssets.some((n) => ownTags((n.data?.tags || []) as string[]).length > 0),
         };
         // No location filter picked and the project actually spans more
@@ -3534,12 +3539,12 @@ function GraphEditorInner({ onNodeSelect, onPrimitiveClick, onAddDataSource, vie
               // graph pane still uses the sidebar for quick-peek.
               onClick={() => { onNodeSelect(n.id); onOpenAssetDetail?.(n.id); }}
             >
-              <td className="max-w-[380px] px-4 py-2" title={n.data?.description || undefined}>
-                <span className="flex items-baseline gap-1.5"><span className="truncate font-mono text-xs text-gray-900" title={String(key)}>{key}</span>{isPartitioned && <span className="flex-shrink-0 text-[11px] text-gray-500" title="Made in parts, such as one for each day">in parts</span>}{typeRank(n) !== 0 && <span className="flex-shrink-0 text-[10px]">{renderTypeBadge(n)}</span>}</span>
-                {n.data?.description && <span className="block truncate text-[11px] text-gray-500">{String(n.data.description).split('\n')[0]}</span>}
+              <td className="max-w-[380px] px-4 py-2" title={stepAbout(n.data, !advancedView) || undefined}>
+                <span className="flex items-baseline gap-1.5"><span className="truncate text-xs text-gray-900" title={String(key)}>{stepTitle(String(key), n.data?.source_component)}</span>{isPartitioned && <span className="flex-shrink-0 text-[11px] text-gray-500" title="Made in parts, such as one for each day">in parts</span>}{typeRank(n) !== 0 && <span className="flex-shrink-0 text-[10px]">{renderTypeBadge(n)}</span>}</span>
+                {stepAbout(n.data, !advancedView) && <span className="block truncate text-[11px] text-gray-500">{stepAbout(n.data, !advancedView).split('\n')[0]}</span>}
               </td>
-              <td className="max-w-[180px] truncate px-4 py-2 text-xs text-gray-700" title={n.data?.group_name}>{n.data?.group_name || '—'}</td>
-              <td className="px-4 py-2"><Few all={n.data?.kinds || []} show={2} mono /></td>
+              <td className="max-w-[180px] truncate px-4 py-2 text-xs text-gray-700" title={n.data?.group_name}>{groupTitle(n.data?.group_name || '') || '—'}</td>
+              {columns.kinds && <td className="px-4 py-2"><Few all={shownKinds(n.data?.kinds, !advancedView)} show={2} mono /></td>}
               <td className="whitespace-nowrap px-4 py-2 text-xs text-gray-700" title={made?.at ? new Date(made.at * 1000).toLocaleString() : undefined}>
                 {made?.at ? ago(made.at) : lastMade?.ready && typeRank(n) === 0 && !made ? <span className="text-gray-500">Not yet</span> : made ? null : <span className="text-gray-400">—</span>}
                 {made && !made.ok && <button type="button" onClick={(e) => { e.stopPropagation(); if (made.run_id) openRun(made.run_id); }} className={`text-red-700 hover:underline ${made.at ? 'ml-1.5' : ''}`}>{made.at ? '· last try failed' : 'Failed'}</button>}
@@ -3577,7 +3582,7 @@ function GraphEditorInner({ onNodeSelect, onPrimitiveClick, onAddDataSource, vie
             <tr>
               <SortableTh label="Name" col="asset_key" sortColumn={catalogSortColumn} sortDirection={catalogSortDirection} onSort={toggleCatalogSort} />
               <SortableTh label="Group" col="group" sortColumn={catalogSortColumn} sortDirection={catalogSortDirection} onSort={toggleCatalogSort} />
-              <th className="text-left px-4 py-2 text-xs font-medium text-gray-700">Made with</th>
+              {columns.kinds && <th className="text-left px-4 py-2 text-xs font-medium text-gray-700">Made with</th>}
               <SortableTh label="Last made" col="made" sortColumn={catalogSortColumn} sortDirection={catalogSortDirection} onSort={toggleCatalogSort} />
               <SortableTh label="Checks" col="checks" sortColumn={catalogSortColumn} sortDirection={catalogSortDirection} onSort={toggleCatalogSort} />
               {columns.owners && <th className="text-left px-4 py-2 text-xs font-medium text-gray-700">Owners</th>}
@@ -3682,7 +3687,7 @@ function GraphEditorInner({ onNodeSelect, onPrimitiveClick, onAddDataSource, vie
         isValidConnection={isValidConnection}
         connectionMode={ConnectionMode.Loose}
         fitView
-        fitViewOptions={{ maxZoom: 1 }}
+        fitViewOptions={{ maxZoom: 1, padding: 0.08 }}
         defaultEdgeOptions={{
           type: 'default',
         }}
@@ -3972,10 +3977,10 @@ function GroupOverlay({ nodes, setNodes, onCollapseGroup }: { nodes: Node[]; set
         height: typeof n.height === 'number' && n.height > 0 ? n.height : 160,
       }));
 
-      const minX = Math.min(...positions.map((p) => p.x)) - 60;
-      const minY = Math.min(...positions.map((p) => p.y)) - 80;
-      const maxX = Math.max(...positions.map((p) => p.x + p.width)) + 60;
-      const maxY = Math.max(...positions.map((p) => p.y + p.height)) + 60;
+      const minX = Math.min(...positions.map((p) => p.x)) - PAD_X;
+      const minY = Math.min(...positions.map((p) => p.y)) - PAD_TOP;
+      const maxX = Math.max(...positions.map((p) => p.x + p.width)) + PAD_X;
+      const maxY = Math.max(...positions.map((p) => p.y + p.height)) + PAD_BOTTOM;
 
       // Same rule as the collapsed card: only worth showing when the
       // group's assets actually span more than one code location.
@@ -4086,7 +4091,7 @@ function GroupOverlay({ nodes, setNodes, onCollapseGroup }: { nodes: Node[]; set
               paddingLeft: `${10 * hs}px`,
               paddingRight: `${4 * hs}px`,
               color: 'white',
-              fontSize: `${11 * hs}px`,
+              fontSize: `${Math.max(11 * hs, Math.min(11, handleHeight * 0.65))}px`,
               fontWeight: '600',
               letterSpacing: '0.02em',
               textTransform: 'uppercase',
@@ -4114,7 +4119,7 @@ function GroupOverlay({ nodes, setNodes, onCollapseGroup }: { nodes: Node[]; set
             }}
           >
             <div style={{ display: 'flex', alignItems: 'center', minWidth: 0, overflow: 'hidden', visibility: showLabel ? 'visible' : 'hidden' }}>
-              <span className="truncate">{bound.groupName}</span>
+              <span className="truncate">{groupTitle(bound.groupName)}</span>
               {bound.codeLocations.length > 0 && (
                 // Inline (not a second line) so the header bar's existing
                 // height -- and the -80px top padding the bounding box above
