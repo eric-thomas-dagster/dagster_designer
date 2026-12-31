@@ -280,8 +280,8 @@ function LastRunPanel({
 // Same ordering/rationale as DagsterAIBar's copy of this list: first
 // available-per-provider entry becomes the default.
 const MODEL_OPTIONS = [
-  { value: 'claude-sonnet-5-5', label: 'Claude Sonnet 5.5 (recommended)' },
-  { value: 'claude-opus-5-5', label: 'Claude Opus 5.5 (highest quality)' },
+  { value: 'claude-sonnet-5-6', label: 'Claude Sonnet 5.6 (recommended)' },
+  { value: 'claude-opus-5-6', label: 'Claude Opus 5.6 (highest quality)' },
   { value: 'gpt-5.4-mini', label: 'GPT-5.4 mini (recommended)' },
   { value: 'gpt-5.5', label: 'GPT-5.5 (highest quality, slower)' },
   { value: 'gpt-5-mini', label: 'GPT-5 mini' },

@@ -1,3 +1,4 @@
+import { sayUnfinished } from '@/lib/unfinished';
 import { plainData } from '@/lib/componentGroups';
 import { memo } from 'react';
 import { Handle, Position, NodeProps } from 'reactflow';
@@ -123,19 +124,9 @@ export const AssetNode = memo(({ data, selected, id }: NodeProps) => {
   const hasChecks = data.checks && data.checks.length > 0;
   const isSelected = selected;
 
-  // Detect incomplete config — the AI (or a user) may have left TODO_* placeholders
-  // for fields it couldn't infer (file_path, connection_string, etc.). Flag these
-  // so the graph shows them clearly rather than silently failing at Dagster load.
-  const incompleteFields: string[] = [];
-  const attrs = data.component_attributes;
-  if (attrs && typeof attrs === 'object') {
-    for (const [k, v] of Object.entries(attrs)) {
-      if (typeof v === 'string' && v.startsWith('TODO_')) {
-        incompleteFields.push(k);
-      }
-    }
-  }
-  const isIncomplete = incompleteFields.length > 0;
+  // The AI (or a person) can leave a setting open that it couldn't know, like which file: say so here, before a run fails on it.
+  const stillNeeded = sayUnfinished(data.component_attributes);
+  const isIncomplete = stillNeeded !== '';
   const projectId = useProjectStore((s) => s.currentProject?.id);
   const running = useIsRunning(projectId, data.asset_key || data.label || id);
   // Unknown until Dagster has answered: offering to run a step that already has its result starts it for nothing. The map asks for it.
@@ -178,7 +169,7 @@ export const AssetNode = memo(({ data, selected, id }: NodeProps) => {
       }`}
       title={
         isIncomplete
-          ? `Needs config: ${incompleteFields.join(', ')}`
+          ? `Still needed: ${stillNeeded}`
           : hasDescription
           ? description
           : ''
@@ -233,7 +224,7 @@ export const AssetNode = memo(({ data, selected, id }: NodeProps) => {
           {isIncomplete && (
             <div
               className="flex-shrink-0"
-              title={`Needs config: ${incompleteFields.join(', ')}`}
+              title={`Still needed: ${stillNeeded}`}
             >
               <AlertTriangle className="w-3.5 h-3.5 text-white" />
             </div>
@@ -304,10 +295,10 @@ export const AssetNode = memo(({ data, selected, id }: NodeProps) => {
           {isIncomplete && (
             <div
               className="inline-flex items-center gap-0.5 px-1.5 py-0.5 rounded text-[10px] font-medium bg-amber-100 text-amber-800 border border-amber-300"
-              title={`Missing required config: ${incompleteFields.join(', ')}`}
+              title={`Still needed: ${stillNeeded}`}
             >
               <AlertTriangle className="w-2.5 h-2.5" />
-              <span>Needs config</span>
+              <span>Needs setup</span>
             </div>
           )}
           {/* No badge for the group: the frame around it has its name, and the button that folds it up. */}

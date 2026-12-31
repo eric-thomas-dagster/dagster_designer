@@ -61,7 +61,7 @@ export function WelcomeScreen() {
         <Network className="w-12 h-12 mx-auto mb-3 text-indigo-500" />
         <h1 className="text-2xl font-semibold text-gray-900">What would you like to do?</h1>
         <p className="mt-2 text-sm text-gray-500">
-          Build data pipelines by picking steps and filling in forms. No code needed to get started.
+          Build data pipelines and AI agents by describing them, or by picking steps and filling in forms. No code needed.
         </p>
       </div>
       <AskBox />
@@ -177,6 +177,7 @@ export function takePendingAddData(): AddDataRequest | null {
 // "Describe what you want": AI builds it. Always here; with no AI set up, the button is the way to set one up instead.
 const ASK_EXAMPLES = [
   'Load a CSV of orders, total revenue by month, refresh every morning',
+  'Every morning, read new customer reviews and draft replies for me to approve',
   'Pull my Shopify orders and save them to a spreadsheet each week',
   'Remove duplicate rows from a contacts file and fix the capitals',
 ];
@@ -282,9 +283,13 @@ export function takePendingGenieAsk(): string | null {
 /** A short project name from what someone asked for: the first few meaningful words, title-cased, made unique. */
 export function projectNameFromAsk(text: string, taken: string[]): string {
   const STOP = new Set(['a', 'an', 'the', 'my', 'me', 'i', 'to', 'of', 'and', 'from', 'for', 'in', 'on', 'it', 'them', 'please', 'want', 'would', 'like', 'can', 'you']);
-  const words = text.replace(/[^\p{L}\p{N}\s]/gu, ' ').split(/\s+/).filter(Boolean);
-  const keep = words.filter((w) => !STOP.has(w.toLowerCase())).slice(0, 4);
-  const base = keep.map((w) => w.charAt(0).toUpperCase() + w.slice(1).toLowerCase()).join(' ').slice(0, 40).trim() || 'AI project';
+  // What it is about, not when it runs or what is done to it: "Every morning, read new customer reviews and …" is Customer Reviews.
+  const HOW = new Set(['every', 'each', 'daily', 'weekly', 'monthly', 'hourly', 'morning', 'evening', 'night', 'day', 'week', 'month', 'hour', 'weekday', 'at', 'read', 'load', 'pull', 'get', 'take', 'fetch', 'import', 'save', 'build', 'make', 'create', 'new', 'all', 'then', 'into', 'with', 'that', 'which', 'so', 'need', 'agent', 'pipeline']);
+  const wordsOf = (t: string) => t.replace(/[^\p{L}\p{N}\s]/gu, ' ').split(/\s+/).filter((w) => w && !STOP.has(w.toLowerCase()));
+  const all = wordsOf(text);
+  const about = text.split(/[,.;:!?\n]|\b(?:and|then)\b/i).map((part) => wordsOf(part).filter((w) => !HOW.has(w.toLowerCase()) && !/^\d+$/.test(w))).find((part) => part.length > 1);
+  const keep = (about ?? all).slice(0, 4);
+  const base = keep.map((w) => (/^[A-Z]{2,5}$/.test(w) ? w : w.charAt(0).toUpperCase() + w.slice(1).toLowerCase())).join(' ').slice(0, 40).trim() || 'AI project';
   const lower = new Set(taken.map((t) => t.toLowerCase()));
   if (!lower.has(base.toLowerCase())) return base;
   for (let n = 2; ; n++) if (!lower.has(`${base} ${n}`.toLowerCase())) return `${base} ${n}`;

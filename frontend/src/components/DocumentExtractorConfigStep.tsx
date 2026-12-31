@@ -370,7 +370,7 @@ export function DocumentExtractorConfigStep({
                   onChange={(e) => setModel(e.target.value)}
                   className="w-full px-2.5 py-1.5 text-sm border border-gray-300 rounded-md focus:outline-none focus:ring-2 focus:ring-blue-500 font-mono"
                 />
-                <p className="text-[10px] text-gray-400 mt-0.5">litellm format, e.g. gpt-5.4-mini, claude-sonnet-5-5</p>
+                <p className="text-[10px] text-gray-400 mt-0.5">litellm format, e.g. gpt-5.4-mini, claude-sonnet-5-6</p>
               </div>
               <div>
                 <label className="block text-xs font-medium text-gray-700 mb-1">API key env var</label>
