@@ -5,6 +5,7 @@ import { AlertCircle, ExternalLink, Loader2, List, Map as MapIcon, Maximize2, Re
 import { assetsApi, knowledgeApi, resultsApi, type KnowledgeAnswer, type KnowledgePassage } from '@/services/api';
 import { openExternalUrl } from '@/services/tauri';
 import { fitPlaces, namesThatFit } from '@/lib/graphPicture';
+import { cleanedInRun } from '@/lib/knowledgeCleaning';
 import { docCentres, docsFromRun, docsFromStore, markWords } from '@/lib/knowledgePreview';
 import { friendlyError } from '@/lib/friendlyError';
 import { ASSETS_RAN_EVENT } from '@/lib/runResult';
@@ -64,8 +65,10 @@ export function KnowledgeBaseView({ projectId, assetKey, empty, onClose }: {
     queryKey: ['knowledge-run', projectId, assetKey],
     queryFn: async () => {
       const { events } = await assetsApi.getAssetEvents(projectId, assetKey, 1).catch(() => ({ events: [] }));
-      return docsFromRun(events.find((e) => e.kind === 'materialization')?.metadata
-        ?? (await resultsApi.asset(projectId, assetKey, 1).catch(() => null))?.last_run?.metadata);
+      const metadata = events.find((e) => e.kind === 'materialization')?.metadata
+        ?? (await resultsApi.asset(projectId, assetKey, 1).catch(() => null))?.last_run?.metadata;
+      const docs = docsFromRun(metadata);
+      return docs && { ...docs, cleaned: cleanedInRun(metadata) };
     },
     staleTime: 10_000,
   });
@@ -155,6 +158,7 @@ export function KnowledgeBaseView({ projectId, assetKey, empty, onClose }: {
         <div className="flex-shrink-0 px-3 pt-1 text-[11px] text-gray-500">
           {plural(passages.length ? docs.length : run.data?.totalDocs ?? docs.length, 'document')}, {plural(totalPassages, 'passage')}.
           {passages.length > 0 && passages.length < totalPassages && ` ${passages.length.toLocaleString()} of them are shown here.`}
+          {!map && !!run.data?.cleaned.length && ` Last build: ${run.data.cleaned.join(', ')}.`}
           {map && passages.length > 1 && ' Each dot is a passage. The closer two are, the more alike they are.'}
           {hasMap && (
             <button onClick={() => setMap((v) => !v)} className="ml-2 inline-flex items-center gap-1 text-primary hover:underline">
@@ -252,12 +256,17 @@ export function KnowledgeBaseView({ projectId, assetKey, empty, onClose }: {
         </div>
       </div>
 
-      {big && createPortal(
-        <div className="fixed inset-0 z-50 bg-black/50 p-6" onClick={() => setBig(false)}>
-          <div role="dialog" aria-label={assetKey} className="h-full bg-white rounded-lg shadow-xl overflow-hidden" onClick={(e) => e.stopPropagation()}>
-            <KnowledgeBaseView projectId={projectId} assetKey={assetKey} onClose={() => setBig(false)} />
-          </div>
-        </div>, document.body)}
+      {big && <KnowledgeBaseDialog projectId={projectId} assetKey={assetKey} onClose={() => setBig(false)} />}
     </div>
   );
+}
+
+/** The same, large, over whatever is on screen. */
+export function KnowledgeBaseDialog({ projectId, assetKey, onClose }: { projectId: string; assetKey: string; onClose: () => void }) {
+  return createPortal(
+    <div className="fixed inset-0 z-50 bg-black/50 p-6" onClick={onClose}>
+      <div role="dialog" aria-label={assetKey} className="h-full bg-white rounded-lg shadow-xl overflow-hidden" onClick={(e) => e.stopPropagation()}>
+        <KnowledgeBaseView projectId={projectId} assetKey={assetKey} onClose={onClose} />
+      </div>
+    </div>, document.body);
 }

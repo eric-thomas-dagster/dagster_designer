@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from 'react';
+import { useEffect, useMemo, useState, type ReactNode } from 'react';
 import { X, Loader2, Plus, Sparkles, Layers, Database, FileText } from 'lucide-react';
 import { useProjectStore } from '@/hooks/useProject';
 import { API_BASE } from '@/services/api';
@@ -15,6 +15,7 @@ import { choicesIn, defaultChoice, nameInStore, VECTOR_STORES } from '../lib/kno
 import { StoreField } from './KnowledgeFields';
 import { keepOtherSettings, without } from '../lib/guidedEdit';
 import { CloseOnEsc } from './CloseOnEsc';
+import { cleaningOf, cleaningSteps, DEFAULT_DAYS, expirySteps, kindFrom, SPLITS, splitSettings, type Cleaning, type TextKind } from '../lib/knowledgeCleaning';
 
 /**
  * Bespoke config step for context_engineering_pipeline -- chunk, (optionally)
@@ -73,6 +74,18 @@ function guessDialect(resourceName: string): string | null {
   return null;
 }
 
+function Switch({ on, onChange, label, help, children }: { on: boolean; onChange: (on: boolean) => void; label: string; help: string; children?: ReactNode }) {
+  return (
+    <div>
+      <label className="flex items-start gap-2 text-xs text-gray-700">
+        <input type="checkbox" checked={on} onChange={(e) => onChange(e.target.checked)} className="mt-0.5" />
+        <span>{label}<span className="block text-[11px] text-gray-500">{help}</span></span>
+      </label>
+      {children && <div className="pl-6">{children}</div>}
+    </div>
+  );
+}
+
 export function ContextEngineeringConfigStep({
   componentType,
   component,
@@ -95,7 +108,8 @@ export function ContextEngineeringConfigStep({
   const isEditing = !!component;
   const seedAttrs = component?.attributes || initialAttributes || {};
   const seedSource: any = seedAttrs.source;
-  const seedSteps: any[] = seedAttrs.steps || [];
+  // One line of steps, each reading the one before: a step put in between is read too.
+  const seedSteps: any[] = (seedAttrs.steps || []).map((s: any) => without(s, ['source']));
   const seedChunk = seedSteps.find((s) => s.op === 'chunk') || {};
   const seedClassify = seedSteps.find((s) => s.op === 'classify');
   const seedEmbed = seedSteps.find((s) => s.op === 'embed') || {};
@@ -211,6 +225,10 @@ export function ContextEngineeringConfigStep({
     setIdColumn(known[0] ?? '');
     setTextColumn(known[1] ?? '');
     setMetadataColumns(known.length ? DOCUMENT_METADATA.join(', ') : '');
+    // Pages and files repeat their menus and footers. In a table, two rows that say the same are still two rows.
+    clean({ repeats: known.length > 0 });
+    const from = currentProject?.components.find((c) => (c.attributes?.asset_name || c.id) === key);
+    splitAs(kindFrom(from?.component_type, from?.attributes));
   };
 
   // Governance + receipts (both optional). `receipts` reads retrieval receipts written by the context_receipt_store
@@ -227,6 +245,13 @@ export function ContextEngineeringConfigStep({
   const [chunkSize, setChunkSize] = useState<number>(seedChunk.chunk_size ?? 500);
   const [chunkOverlap, setChunkOverlap] = useState<number>(seedChunk.chunk_overlap ?? 50);
   const [preserveSentences, setPreserveSentences] = useState<boolean>(seedChunk.preserve_sentences ?? true);
+  const [cleaning, setCleaning] = useState<Cleaning>(() => cleaningOf(seedSteps));
+  const clean = (change: Partial<Cleaning>) => setCleaning((was) => ({ ...was, ...change }));
+  const splitAs = (kind: TextKind) => {
+    // A length somebody chose stays.
+    if (chunkSize === SPLITS[cleaning.kind].size && chunkOverlap === SPLITS[cleaning.kind].overlap) { setChunkSize(SPLITS[kind].size); setChunkOverlap(SPLITS[kind].overlap); }
+    clean({ kind });
+  };
 
   // Stage 2: classify (optional). Pushdown mode ignores `mode` entirely
   // (always uses the warehouse's native classify function), so that
@@ -328,6 +353,9 @@ export function ContextEngineeringConfigStep({
 
   const pushdown = sourceMode === 'warehouse' && runMode === 'sql';
 
+  // Only Chroma deletes what is out of date.
+  const expires = !pushdown && storeProvider === 'chromadb';
+
   const nameTaken = !isEditing && !saving && taken.has(assetName.trim());
   const canSave = assetName.trim().length > 0 && !nameTaken
     && (sourceMode === 'asset'
@@ -344,8 +372,9 @@ export function ContextEngineeringConfigStep({
       const componentId = extractComponentId(componentType) || 'context_engineering_pipeline';
 
       const steps: any[] = [
-        { id: 'chunks', ...seedChunk, op: 'chunk', chunk_size: chunkSize, chunk_overlap: chunkOverlap, preserve_sentences: preserveSentences },
+        { id: 'chunks', ...(pushdown ? seedChunk : splitSettings(seedChunk, cleaning.kind, idColumn.trim())), op: 'chunk', chunk_size: chunkSize, chunk_overlap: chunkOverlap, preserve_sentences: preserveSentences },
       ];
+      steps.push(...cleaningSteps(pushdown ? { ...cleaning, personal: false } : cleaning, seedSteps));
       if (classifyEnabled) {
         const classifyStep: any = { id: 'classified', ...without(seedClassify || {}, ['mode', 'model', 'api_key_env_var']), op: 'classify', candidate_labels: candidateLabels };
         if (!pushdown) {
@@ -357,6 +386,7 @@ export function ContextEngineeringConfigStep({
         }
         steps.push(classifyStep);
       }
+      if (expires) steps.push(...expirySteps(cleaning, seedSteps));
       const embedStep: any = { id: 'embedded', ...without(seedEmbed, ['provider', 'model', 'api_key_env_var']), op: 'embed' };
       if (!pushdown) {
         embedStep.provider = embedProvider;
@@ -366,7 +396,8 @@ export function ContextEngineeringConfigStep({
       steps.push(embedStep);
 
       if (!pushdown) {
-        const writeStep: any = { id: 'indexed', ...without(seedWrite, ['connection_string', 'api_key_env_var']), op: 'write_vector_store', provider: storeProvider };
+        const writeStep: any = { id: 'indexed', ...without(seedWrite, ['connection_string', 'api_key_env_var', 'purge_expired']), op: 'write_vector_store', provider: storeProvider };
+        if (expires && cleaning.days) writeStep.purge_expired = true;
         if (connectionString.trim()) writeStep.connection_string = connectionString.trim();
         writeStep.collection_name = collectionName.trim() || nameInStore(storeProvider, collectionFor(assetName));
         if (keepIn === 'other' && VECTOR_STORE_PROVIDERS[storeProvider]?.needsApiKey && storeApiKeyEnvVar.trim()) writeStep.api_key_env_var = storeApiKeyEnvVar.trim();
@@ -715,6 +746,29 @@ export function ContextEngineeringConfigStep({
               </label>
             )}
 
+            <section aria-label="Tidy up the text" className="border-t border-gray-100 pt-3 space-y-2.5">
+              <h3 className="text-xs font-semibold text-gray-700">Tidy up the text</h3>
+              {!pushdown && (
+                <label className="block text-xs font-medium text-gray-700">What kind of text is it?
+                  <select value={cleaning.kind} onChange={(e) => splitAs(e.target.value as TextKind)} className="mt-1 w-full px-2.5 py-1.5 text-sm font-normal border border-gray-300 rounded-md focus:outline-none focus:ring-2 focus:ring-blue-500 bg-white">
+                    {(Object.keys(SPLITS) as TextKind[]).map((k) => <option key={k} value={k}>{SPLITS[k].label}</option>)}
+                  </select>
+                  <span className="block mt-0.5 text-[11px] font-normal text-gray-500">Split {SPLITS[cleaning.kind].help.charAt(0).toLowerCase() + SPLITS[cleaning.kind].help.slice(1)}</span>
+                </label>
+              )}
+              <Switch on={cleaning.repeats} onChange={(repeats) => clean({ repeats })} label="Leave out repeats" help="Menus, footers and copied paragraphs are kept once, so answers don't come from the same text twice." />
+              {!pushdown && <Switch on={cleaning.personal} onChange={(personal) => clean({ personal })} label="Hide personal data" help="Email addresses, phone, card and US social security numbers become [EMAIL], [PHONE] and so on. Names and street addresses are not found, and other columns you keep stay as they are." />}
+              {expires && (
+                <Switch on={!!cleaning.days} onChange={(on) => clean({ days: on ? DEFAULT_DAYS : null })} label="Forget documents that are gone" help="When a document no longer turns up in its source, its passages are deleted.">
+                  {cleaning.days !== null && (
+                    <label className="mt-1.5 flex items-center gap-1.5 text-xs text-gray-700">After
+                      <input type="number" min={1} value={cleaning.days} onChange={(e) => clean({ days: Math.max(1, Number(e.target.value) || 1) })} aria-label="Days" className="w-16 px-2 py-1 text-sm border border-gray-300 rounded-md" /> days, the next time it is built
+                    </label>
+                  )}
+                </Switch>
+              )}
+            </section>
+
             <details open={isEditing} className="border-t border-gray-100 pt-3 group">
               <summary className="cursor-pointer select-none text-xs font-medium text-gray-700 hover:text-gray-900">
                 More options
@@ -747,7 +801,7 @@ export function ContextEngineeringConfigStep({
                   />
                 </div>
               </div>
-              {!pushdown && (
+              {!pushdown && cleaning.kind === 'text' && (
                 <label className="flex items-center gap-2 text-xs text-gray-700 mt-2">
                   <input type="checkbox" checked={preserveSentences} onChange={(e) => setPreserveSentences(e.target.checked)} />
                   Don't cut sentences in half
