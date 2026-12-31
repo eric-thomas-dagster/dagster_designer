@@ -3,7 +3,10 @@ import { useQuery } from '@tanstack/react-query';
 import { Send, Plus, CheckCircle2, XCircle, Clock, AlertTriangle, Play, Loader2, TrendingUp, Activity } from 'lucide-react';
 import { useProjectStore } from '@/hooks/useProject';
 import { assetsApi, projectsApi, API_BASE } from '@/services/api';
+import { EmptyPage } from './EmptyPage';
 import { PageHeader } from './PageHeader';
+import { materializeFailure } from '@/lib/materializeError';
+import { stepTitle } from '@/lib/stepTitle';
 import { notify } from './Notifications';
 import { AiAssistantPanel } from './AiAssistantPanel';
 import { AddActivationDialog } from './AddActivationDialog';
@@ -138,13 +141,13 @@ export function ActivatePanel({ onAddActivationTarget, onEditComponent, onOpenAs
     try {
       const r = await projectsApi.materialize(currentProject.id, [assetKey]);
       if (!r.success) {
-        notify.error('Run failed. See console.');
-        console.warn('[Activate] stderr:', r.stderr);
+        const { excerpt, details } = materializeFailure(r);
+        notify.problem(excerpt, { title: `${stepTitle(assetKey)} didn’t finish`, details });
       } else {
-        notify.success(`Synced ${assetKey}.`);
+        notify.success(`${stepTitle(assetKey)} was sent.`);
       }
     } catch (e: any) {
-      notify.error(`Run failed: ${e?.message ?? e}`);
+      notify.error(`It couldn’t be sent: ${e?.message ?? e}`);
     } finally {
       setRunningId(null);
     }
@@ -164,6 +167,11 @@ export function ActivatePanel({ onAddActivationTarget, onEditComponent, onOpenAs
           <Plus className="w-4 h-4" /> Add activation
         </button>
       </PageHeader>
+      {activations.length === 0 && !projectSettling ? (
+        <EmptyPage icon={Send} title="Nothing is sent out yet" action="Choose where to send data" onAction={() => setAddOpen(true)}>
+          Put a finished table to work: update your CRM, add rows to a Google Sheet, or fill a list in your email tool, each time it is made.
+        </EmptyPage>
+      ) : <>
       <AiAssistantPanel
         key={currentProject.id}
         subtitle="What sends data out, what fails, and what else you could send."
@@ -232,20 +240,9 @@ export function ActivatePanel({ onAddActivationTarget, onEditComponent, onOpenAs
             <span className="text-xs text-gray-400">{activations.length}</span>
           </div>
 
-          {activations.length === 0 && projectSettling ? (
+          {activations.length === 0 ? (
             <div className="p-8 text-center text-sm text-gray-500 flex items-center justify-center gap-2">
               <Loader2 className="w-4 h-4 animate-spin" /> Loading activations…
-            </div>
-          ) : activations.length === 0 ? (
-            <div className="p-8 text-center">
-              <Send className="w-8 h-8 text-gray-300 mx-auto mb-3" />
-              <p className="text-sm text-gray-600 mb-3">You don't have any activation targets in this project yet.</p>
-              <button
-                onClick={() => setAddOpen(true)}
-                className="inline-flex items-center gap-1.5 px-3 py-1.5 text-sm font-medium bg-primary text-primary-foreground rounded"
-              >
-                <Plus className="w-4 h-4" /> Add your first activation
-              </button>
             </div>
           ) : (
             <table className="w-full text-sm">
@@ -314,6 +311,8 @@ export function ActivatePanel({ onAddActivationTarget, onEditComponent, onOpenAs
           )}
         </div>
       </div>
+
+      </>}
 
       <AddActivationDialog
         open={addOpen}

@@ -1,6 +1,7 @@
 import { Fragment, useEffect, useMemo, useState } from 'react';
 import { useQuery } from '@tanstack/react-query';
 import { Pencil, Download, CheckCircle2, AlertTriangle, Play, Activity, TrendingUp, Loader2, XCircle, Layers, CalendarClock, Clock, Tag, Lock, Radar } from 'lucide-react';
+import { EmptyPage } from './EmptyPage';
 import { PageHeader } from './PageHeader';
 import { SortableTh } from './SortableTh';
 import { KpiCard } from './KpiCard';
@@ -844,6 +845,11 @@ export function IngestionsPanel({ onAddDataSource, onAddCloudDataSource, onEditC
           <Download className="w-4 h-4" /> Add data
         </button>
       </PageHeader>
+      {ingestions.length === 0 && !projectSettling ? (
+        <EmptyPage icon={Download} title="Nothing brings data in yet" action="Add your first source" onAction={() => setAddDataOpen(true)}>
+          Start with a file, a database, or an app such as Stripe or HubSpot. You’ll see here when each one last ran and how much came in.
+        </EmptyPage>
+      ) : <>
       {/* AI Assistant — fleet-level insights + chat. Was hidden on cloud
         (read-only, so its old "add / restructure" ideas couldn't be
         acted on) -- now shown there too since cloud gives it live
@@ -1112,19 +1118,7 @@ export function IngestionsPanel({ onAddDataSource, onAddCloudDataSource, onEditC
           ) : filteredIngestions.length === 0 ? (
             <div className="p-8 text-center">
               <Download className="w-8 h-8 text-gray-300 mx-auto mb-3" />
-              <p className="text-sm text-gray-600 mb-3">
-                {ingestions.length === 0
-                  ? "You don't have any ingestion sources in this project yet."
-                  : 'No sources match the current search/filter.'}
-              </p>
-              {ingestions.length === 0 && (
-                <button
-                  onClick={() => setAddDataOpen(true)}
-                  className="inline-flex items-center gap-1.5 px-3 py-1.5 text-sm font-medium bg-primary text-primary-foreground rounded"
-                >
-                  <Download className="w-4 h-4" /> Add your first source
-                </button>
-              )}
+              <p className="text-sm text-gray-600">Nothing matches your search.</p>
             </div>
           ) : (
             <table className="w-full text-sm">
@@ -1323,6 +1317,8 @@ export function IngestionsPanel({ onAddDataSource, onAddCloudDataSource, onEditC
           )}
         </div>
       </div>
+
+      </>}
 
       {/* Partition backfill modal — opened from row action or the detail page.
           Owns partition-picker UX, launches via partitionsApi. */}

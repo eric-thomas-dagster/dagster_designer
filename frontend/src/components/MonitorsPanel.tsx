@@ -561,7 +561,7 @@ function MonitorRowGroup({ group, trendsState, onSelect }: { group: { location: 
                         </td>
                         <td className="px-4 py-2.5 text-xs text-gray-600 truncate max-w-[200px]" title={m.source_project ?? ''}>
                           {m.source_project ?? <span className="italic text-gray-400">—</span>}
-                          {m.source_location && (
+                          {m.source_location && !resolveSimpleMode() && (
                             <div className="text-[10px] text-gray-400 font-mono truncate">{m.source_location}</div>
                           )}
                         </td>
