@@ -123,8 +123,9 @@ KEPT_TEXT = 2000  # The library keeps this much of an answer with the run. The r
 
 
 def is_agent(node: dict[str, Any]) -> bool:
-    """A step of an agentic workflow, or one agent that decides for itself (which only has the kind)."""
-    return any(t.get("key") == AGENT_TAG for t in node.get("tags") or []) or "agent" in (node.get("kinds") or [])
+    """A step of an agentic workflow, or one agent that decides for itself (which only has the kind). Not what tests one."""
+    kinds = node.get("kinds") or []
+    return any(t.get("key") == AGENT_TAG for t in node.get("tags") or []) or "agent" in kinds and "eval" not in kinds
 
 
 def deployed_agents(nodes: list[dict[str, Any]], resources: dict[str, Any] | None = None) -> list[dict[str, Any]]:

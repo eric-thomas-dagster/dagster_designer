@@ -61,7 +61,15 @@ def rewrite_references(defs_dir: Path, old: str, new: str, skip_dir: Path | None
             data = yaml.load(text)
         except Exception:
             continue
-        if data is None or _rewrite(data, old, new, False) == 0:
+        if data is None:
+            continue
+        changed = _rewrite(data, old, new, False)
+        # The tests of an agent name its folder, which is renamed with it.
+        its = data.get("attributes") if isinstance(data, dict) and str(data.get("type")).endswith(".AgentEvalComponent") else None
+        if isinstance(its, dict) and its.get("agent") == old:
+            its["agent"] = new
+            changed += 1
+        if not changed:
             continue
         buf = io.StringIO()
         yaml.dump(data, buf)

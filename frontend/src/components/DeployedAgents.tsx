@@ -6,6 +6,7 @@ import { readable, type Step } from '@/lib/agentFlow';
 import { agentsApi, type DeployedAgent } from '@/services/api';
 import { useLiveAgents } from '@/lib/agentLive';
 import { AgentLook, givenTo } from './AgentLook';
+import { DeployedTests, testFrom } from './AgentTests';
 import { AgentAnswers } from './AgentTry';
 import type { Way } from '@/lib/agentHistory';
 import { takeWantedAgent } from '@/lib/agentLink';
@@ -65,6 +66,7 @@ export function DeployedAgents({ projectId, onShowOnMap }: { projectId: string; 
   const [open, setOpen] = useState<string | null>(takeWantedAgent);
   const [cheaper, setCheaper] = useState<Way[] | null>(null);
   const [own, setOwn] = useState<Way[] | null>(null);
+  const [making, setMaking] = useState<ReturnType<typeof testFrom> | null>(null);
   const [reworded, setReworded] = useState<Way[] | null>(null);
   const { data, isLoading, error, refetch } = useQuery({ queryKey: ['deployed-agents', projectId], queryFn: () => agentsApi.deployed(projectId), staleTime: 60_000 });
   const agents = data?.agents ?? [];
@@ -77,7 +79,9 @@ export function DeployedAgents({ projectId, onShowOnMap }: { projectId: string; 
       problem={noHistory ? friendlyError((noHistory as Error).message).summary : undefined} days={days} onDays={setDays} onBack={() => setOpen(null)} inOrder={one.complete}
       rules={<><DeployedRules projectId={projectId} agent={one} /><ReceiptsLink projectId={projectId} agent={one} /></>}
       actions={<><RunDeployed key={idOf(one)} projectId={projectId} agent={one} /><ShareAgent projectId={projectId} name={readable(one.name)} attributes={{ asset_name_prefix: one.name, source: one.source ?? {}, steps: one.steps }} assets={one.assets} history={history?.[idOf(one)]} days={days} readLast={() => agentsApi.deployedLastRun(projectId, one.assets)} />{onMap(one)}</>}
-      receipts={{ projectId, assets: one.assets, given: givenTo({ source: one.source ?? { kind: 'unknown' } }) }}
+      receipts={{ projectId, assets: one.assets, given: givenTo({ source: one.source ?? { kind: 'unknown' } }),
+        more: (r, close) => <button type="button" onClick={() => { setMaking(testFrom(r)); close(); }} className="rounded-md border border-gray-300 px-3 py-1.5 text-sm text-gray-700 hover:bg-gray-50">Make a test of it</button> }}
+      tests={<DeployedTests key={`tests ${idOf(one)}`} projectId={projectId} location={one.code_location} agent={one.name} making={making} onMade={() => setMaking(null)} />}
       onSpendLess={{ label: 'Draft this change', run: (way, all) => setCheaper([way, ...all.filter((w) => w !== way)]) }}
       better={<AgentAdviceCard key={idOf(one)} projectId={projectId} of={{ code_location: one.code_location, agent: one.name }} assets={one.assets} label={(n) => (n === 1 ? 'Draft this change' : `Draft these ${n} changes`)}
         onUse={(picked) => setReworded(picked.map((s) => ({ text: s.title, change: { step: s.step, edits: s.edits }, does: s.title, why: s.why })))} />}>

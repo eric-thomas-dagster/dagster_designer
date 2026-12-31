@@ -16,7 +16,7 @@ def _short(component_type: str) -> str:
 
 
 def pieces_of(components: Iterable[Any], agent: Any) -> List[str]:
-    """The ids of the components that only start `agent`, read for it or post its answer."""
+    """The ids of the components that only start `agent`, read for it, post its answer or test it."""
     if _short(agent.component_type) != "AgenticPipeline":
         return []
     settings = agent.attributes or {}
@@ -35,7 +35,9 @@ def pieces_of(components: Iterable[Any], agent: Any) -> List[str]:
         a = c.attributes or {}
         kind = _short(c.component_type)
         # One that also starts something else, or that another agent reads through, is not only this agent's.
-        if kind == "SlackAgentRequestSensor" and listed(a.get("asset_selection")) <= own:
+        if kind == "AgentEval" and str(a.get("agent") or "").strip("/") == agent.id:
+            found.append(c.id)
+        elif kind == "SlackAgentRequestSensor" and listed(a.get("asset_selection")) <= own:
             found.append(c.id)
         elif kind in _STARTERS and (runs := listed(a.get("asset_selection") or a.get("asset_keys") or [])) and runs <= own:
             found.append(c.id)
