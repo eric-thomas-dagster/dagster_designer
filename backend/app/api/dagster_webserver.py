@@ -98,6 +98,11 @@ def _cmdline(proc: psutil.Process) -> str:
     return ' '.join(proc.cmdline() or [])
 
 
+def _reads_code(cmdline: str) -> bool:
+    """Dagster's code server listens too, on a port that has no page to open."""
+    return "dagster api grpc" in cmdline or "dagster code-server" in cmdline
+
+
 def check_dagster_webserver(port: int | None = None, project_path: Path | None = None) -> tuple[bool, int | None, int | None]:
     """Check if Dagster webserver is running.
 
@@ -119,6 +124,8 @@ def check_dagster_webserver(port: int | None = None, project_path: Path | None =
     # spawned right on top of it.
     for proc in _candidate_processes():
         try:
+            if port is None and _reads_code(_cmdline(proc) or ""):
+                continue
             # Check all network connections for this process
             for conn in proc.net_connections():
                 if conn.status == 'LISTEN':
@@ -442,8 +449,16 @@ def existing_dev_server_for(project_path: Path) -> tuple[int, int] | None:
     entries = [e for e in find_all_designer_dev_servers() if e[2].rstrip("\\/").lower() == target]
     if not entries:
         return None
-    port = next((p for _, p, _ in entries if p), 0)
+    listening = [(pid, p) for pid, p, _ in entries if p]
+    port = next((p for pid, p in listening if not _is_code_server(pid)), 0)
     return entries[0][0], port
+
+
+def _is_code_server(pid: int) -> bool:
+    try:
+        return _reads_code(" ".join(psutil.Process(pid).cmdline()))
+    except (psutil.NoSuchProcess, psutil.AccessDenied):
+        return False
 
 
 def _is_dev_server_child_cmdline(cmdline_str: str) -> bool:
