@@ -12021,21 +12021,21 @@ async def fix_all_for_plus(project_id: str):
     if not project:
         raise HTTPException(status_code=404, detail="Project not found")
     root = project_service._get_project_dir(project)
-    ids = [f["id"] for f in await asyncio.to_thread(plus_ready.check, root) if f["fix"]]
+    found = [f for f in await asyncio.to_thread(plus_ready.check, root) if f["fix"]]
     before: dict[Path, str] = {}
-    steps: list[str] = []
+    now: dict[str, dict] = {}
 
     def undo() -> None:
         for path, text in before.items():
             path.write_text(text, encoding="utf-8")
         project_service.update_project(project_id, ProjectUpdate(components=project.components))
     try:
-        for finding in ids:
-            step, settings, _ = await asyncio.to_thread(plus_ready.fix, root, finding)
+        for finding in found:
+            step, settings, _ = await asyncio.to_thread(plus_ready.fix, root, finding["id"], finding)
             for path in (*root.glob(f"src/*/defs/{step}/defs.yaml"), *root.glob(f"*/defs/{step}/defs.yaml")):
                 before.setdefault(path, path.read_text(encoding="utf-8"))
-            await update_component_instance_attributes(step, UpdateComponentAttributesRequest(project_id=project_id, attributes=settings, check=False))
-            steps.append(step)
+            now[step] = (await update_component_instance_attributes(step, UpdateComponentAttributesRequest(project_id=project_id, attributes=settings, check=False)))["attributes"]
+        project_service.update_project(project_id, ProjectUpdate(components=[c.model_copy(update={"attributes": now[c.id]}) if c.id in now else c for c in project.components]))
         ok, error = await asset_introspection_service.validate_project_defs_async(project)
         if not ok:
             raise HTTPException(status_code=400, detail=f"With the copies, the project didn't load, so its steps are as they were:\n\n{error}")
@@ -12048,7 +12048,7 @@ async def fix_all_for_plus(project_id: str):
     except HTTPException:
         undo()
         raise
-    return {"steps": list(dict.fromkeys(steps))}
+    return {"steps": list(now)}
 
 
 @router.post('/{project_id}/publish-github')

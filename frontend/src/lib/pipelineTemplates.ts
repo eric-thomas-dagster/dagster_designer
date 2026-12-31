@@ -133,7 +133,8 @@ export function fillIn(value: Json, known: Answers): Json {
   if (typeof value !== 'string') return value;
   const one = (name: string, how?: string, otherwise?: string) => (isEmpty(known[name]) ? otherwise ?? '' : how && FIT[how] ? FIT[how](known[name]) : known[name]);
   const whole = ONLY_HOLE.exec(value);
-  if (whole) return one(whole[1], whole[2], whole[3]);
+  // A list nobody filled in stays a list: '' in its place kept a step from loading.
+  if (whole) return Array.isArray(known[whole[1]]) && whole[3] === undefined && isEmpty(known[whole[1]]) ? [] : one(whole[1], whole[2], whole[3]);
   return value.replace(HOLE, (_, name, how, otherwise) => { const v = one(name, how, otherwise); return Array.isArray(v) ? v.join(', ') : String(v); });
 }
 

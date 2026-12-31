@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import { designerLocApi, type DesignerLocStatus } from '@/services/api';
 
 /**
@@ -18,6 +18,8 @@ export function useDesignerLoc(projectId: string | null, isDagsterPlus: boolean)
   const [status, setStatus] = useState<DesignerLocStatus | null>(null);
   const [starting, setStarting] = useState(false);
   const ensureRunning = useRef(false);
+  /** Counts restarts, so that one starts it and follows it again. */
+  const [round, setRound] = useState(0);
 
   useEffect(() => {
     if (!projectId || !isDagsterPlus) {
@@ -77,9 +79,17 @@ export function useDesignerLoc(projectId: string | null, isDagsterPlus: boolean)
       alive = false;
       if (pollTimer) clearTimeout(pollTimer);
     };
+  }, [projectId, isDagsterPlus, round]);
+
+  /** Stops it and starts it again, to read keys it got. */
+  const restart = useCallback(async () => {
+    if (!projectId || !isDagsterPlus) return;
+    setStatus((s) => s && { ...s, status: 'starting' });
+    await designerLocApi.stop(projectId);
+    setRound((n) => n + 1);
   }, [projectId, isDagsterPlus]);
 
   const ready = status?.status === 'ready' && !!status.port;
 
-  return { status, starting, ready };
+  return { status, starting, ready, restart };
 }

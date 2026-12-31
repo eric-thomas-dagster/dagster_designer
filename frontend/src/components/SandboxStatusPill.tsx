@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from 'react';
-import { Boxes, Loader2, AlertTriangle, CheckCircle2, ChevronDown, GitPullRequestArrow, Rocket, KeyRound } from 'lucide-react';
+import { createPortal } from 'react-dom';
+import { Boxes, Loader2, AlertTriangle, CheckCircle2, ChevronDown, Download, GitPullRequestArrow, Rocket, KeyRound } from 'lucide-react';
 import {
   designerLocApi,
   authoredApi,
@@ -9,6 +10,7 @@ import {
   type AuthoredLocation,
   type DesignerLocStatus,
 } from '@/services/api';
+import { BringKeysDialog } from './BringKeysDialog';
 import { notify } from './Notifications';
 import { DagsterPlusSignIn, useDagsterPlusSession } from './DagsterPlusSignIn';
 
@@ -36,10 +38,14 @@ interface SandboxStatusPillProps {
    *  Draft against a real target — caller opens the Drafts panel so
    *  the user lands somewhere that shows what just happened. */
   onPromoted?: () => void;
+  /** The deployment the project shows: where its keys come from. */
+  deployment?: string;
+  onRestart?: () => Promise<void>;
 }
 
-export function SandboxStatusPill({ projectId, isDagsterPlus, status, onPromoted }: SandboxStatusPillProps) {
+export function SandboxStatusPill({ projectId, isDagsterPlus, status, onPromoted, deployment, onRestart }: SandboxStatusPillProps) {
   const [open, setOpen] = useState(false);
+  const [bringing, setBringing] = useState(false);
   const rootRef = useRef<HTMLDivElement>(null);
 
   // "Promote to PR" — turns a sandbox-authored component instance into
@@ -183,7 +189,7 @@ export function SandboxStatusPill({ projectId, isDagsterPlus, status, onPromoted
       <button
         onClick={() => setOpen((v) => !v)}
         className={`inline-flex whitespace-nowrap items-center gap-1.5 px-2 py-0.5 rounded-full text-[11px] font-medium border ${tone}`}
-        title={`Designer sandbox: ${label}. A laptop-hosted Dagster subprocess for safely authoring components`}
+        title={`Designer sandbox: ${label}. Build and try new steps on this computer`}
       >
         {icon}
         <span>Sandbox<span className="hidden 2xl:inline">: {label}</span></span>
@@ -193,36 +199,23 @@ export function SandboxStatusPill({ projectId, isDagsterPlus, status, onPromoted
         <div className="absolute top-full left-0 mt-1 z-50 w-[420px] bg-white border border-gray-200 rounded-md shadow-lg p-3 text-xs">
           <div className="font-semibold text-gray-900 mb-1">Designer sandbox</div>
           <p className="text-gray-600 mb-2">
-            A laptop-hosted Dagster subprocess that scaffolds alongside your
-            Dagster+ project. Author new components here — they merge into
-            the graph as a peer data source. Nothing hits your cloud
-            deployment.
+            Dagster on this computer, to build and try new steps next to what is
+            on Dagster+. Nothing here changes Dagster+ until you publish it.
           </p>
-          <div className="grid grid-cols-2 gap-x-3 gap-y-1 text-[11px] mb-2">
-            <span className="text-gray-500">Status</span>
-            <span className="font-mono">{s}</span>
-            {status?.port && (
-              <>
-                <span className="text-gray-500">Port</span>
-                <span className="font-mono">{status.port}</span>
-              </>
-            )}
-            {status?.pid && (
-              <>
-                <span className="text-gray-500">PID</span>
-                <span className="font-mono">{status.pid}</span>
-              </>
-            )}
-            <span className="text-gray-500">Scaffolded</span>
-            <span className="font-mono">{status?.scaffolded ? 'yes' : 'no'}</span>
-            <span className="text-gray-500">Installed</span>
-            <span className="font-mono">{status?.installed ? 'yes' : 'no'}</span>
-          </div>
           {status?.error && (
             <div className="mt-2 rounded bg-red-50 border border-red-200 text-red-700 p-2">
               <div className="font-semibold text-[11px] mb-0.5">Error</div>
               <div className="whitespace-pre-wrap break-words">{status.error}</div>
             </div>
+          )}
+          {deployment && status?.scaffolded && (
+            <button
+              onClick={() => { setOpen(false); setBringing(true); }}
+              className="mt-2 w-full flex items-center gap-1.5 border-t border-gray-200 pt-2 text-[11px] font-medium text-gray-700 hover:text-gray-900"
+            >
+              <Download className="w-3.5 h-3.5" />
+              Copy keys from {deployment}
+            </button>
           )}
           <div className="mt-2 pt-2 border-t border-gray-200">
             <button
@@ -374,7 +367,27 @@ export function SandboxStatusPill({ projectId, isDagsterPlus, status, onPromoted
           )}
           {status?.log_tail && status.log_tail.length > 0 && (
             <details className="mt-2">
-              <summary className="cursor-pointer text-gray-500 select-none">Boot log ({status.log_tail.length} lines)</summary>
+              <summary className="cursor-pointer text-gray-500 select-none">Details and log</summary>
+              <div className="grid grid-cols-2 gap-x-3 gap-y-1 mt-1 text-[11px] mb-2">
+                <span className="text-gray-500">Status</span>
+                <span className="font-mono">{s}</span>
+                {status?.port && (
+                  <>
+                    <span className="text-gray-500">Port</span>
+                    <span className="font-mono">{status.port}</span>
+                  </>
+                )}
+                {status?.pid && (
+                  <>
+                    <span className="text-gray-500">PID</span>
+                    <span className="font-mono">{status.pid}</span>
+                  </>
+                )}
+                <span className="text-gray-500">Scaffolded</span>
+                <span className="font-mono">{status?.scaffolded ? 'yes' : 'no'}</span>
+                <span className="text-gray-500">Installed</span>
+                <span className="font-mono">{status?.installed ? 'yes' : 'no'}</span>
+              </div>
               <pre className="mt-1 max-h-56 overflow-auto bg-gray-50 border border-gray-200 rounded p-2 text-[10px] leading-tight whitespace-pre-wrap">
                 {status.log_tail.join('\n')}
               </pre>
@@ -382,6 +395,13 @@ export function SandboxStatusPill({ projectId, isDagsterPlus, status, onPromoted
           )}
         </div>
       )}
+      {bringing && deployment && createPortal(
+        <BringKeysDialog sandbox projectId={projectId} deployments={[deployment]} first={deployment} onClose={() => setBringing(false)}
+          onCopied={(names) => {
+            setBringing(false);
+            notify.success(`Copied ${names.length === 1 ? names[0] : `${names.length} keys`} to the sandbox. It restarts to use them.`);
+            onRestart?.().catch((e) => notify.error(`Couldn’t restart the sandbox: ${e?.response?.data?.detail || e?.message || e}`));
+          }} />, document.body)}
     </div>
   );
 }

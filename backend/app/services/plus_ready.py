@@ -83,13 +83,15 @@ def _files(root: Path, pattern: str) -> list[Path]:
     return sorted(f for f in (root / "src").rglob(pattern) if not any(p.startswith(".") or p == "__pycache__" for p in f.relative_to(root).parts))
 
 
-def _steps(root: Path) -> list[tuple[str, dict[str, Any]]]:
-    return [(name, attributes) for name, _, attributes in _typed_steps(root)]
+def _steps(root: Path, only: str | None = None) -> list[tuple[str, dict[str, Any]]]:
+    return [(name, attributes) for name, _, attributes in _typed_steps(root, only)]
 
 
-def _typed_steps(root: Path) -> list[tuple[str, str, dict[str, Any]]]:
+def _typed_steps(root: Path, only: str | None = None) -> list[tuple[str, str, dict[str, Any]]]:
     out = []
     for f in _files(root, "defs.yaml"):
+        if only and f.parent.name != only:
+            continue
         try:
             docs = [d for d in yaml.safe_load_all(f.read_text(encoding="utf-8")) if isinstance(d, dict)]
         except (OSError, yaml.YAMLError):
@@ -322,15 +324,17 @@ def _free_name(folder: Path, path: Path) -> Path:
     return target
 
 
-def fix(root: Path, finding_id: str) -> tuple[str, dict[str, Any], str]:
+def fix(root: Path, finding_id: str, found: dict[str, Any] | None = None) -> tuple[str, dict[str, Any], str]:
     """Copies what is missing into the project. Gives the step, its settings to change, and the file or folder's new place.
-    Raises LookupError when it isn't a problem any more."""
+    `found`: what `check` said, when that was just now. Raises LookupError when it isn't a problem any more."""
     root = root.resolve()
-    found = next((f for f in check(root) if f["id"] == finding_id and f["fix"]), None)
+    found = found or next((f for f in check(root) if f["id"] == finding_id and f["fix"]), None)
     if not found:
         raise LookupError("That isn't a problem any more. Check again.")
     at = found["at"]
-    attributes = next(a for s, a in _steps(root) if s == found["step"] and at[0] in a and _at(a, at) is not None)
+    attributes = next((a for _, a in _steps(root, found["step"]) if at[0] in a and _at(a, at) is not None), None)
+    if attributes is None:
+        raise LookupError("That isn't a problem any more. Check again.")
     path, pattern = _where(_at(attributes, at), root)
     if found["kind"] == "outside":
         (root / "data").mkdir(exist_ok=True)
