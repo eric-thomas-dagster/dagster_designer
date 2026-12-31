@@ -82,6 +82,26 @@ describe('templates of your own', () => {
     expect(items.find((i) => i.instance_name === 'south_starts')!.attributes.asset_selection).toEqual(['south_helper_note', 'south_post']);
   });
 
+  it('changes a name in a query only where the step reads that step', () => {
+    const p: any = { components: [c('orders', 'DuckdbQueryReader', { asset_name: 'orders', query: 'SELECT * FROM orders' }),
+      c('big', 'SqlTransform', { asset_name: 'big', upstream_asset_key: 'orders', query: 'SELECT * FROM orders WHERE amount > 100' })],
+    graph: { nodes: [node('orders', 'orders'), node('big', 'big')], edges: [{ id: 'e', source: 'orders', target: 'big' }] } };
+    const t = makeTemplate(p, ['orders', 'big'], 'Big orders', '', new Set(['orders.query', 'big.query']));
+    const [first, second] = buildPipeline(t, firstAnswers(t, 'east'), 'east', model, []);
+    expect(first.attributes.query).toBe('SELECT * FROM orders');
+    expect(second.attributes).toMatchObject({ upstream_asset_key: 'east_orders', query: 'SELECT * FROM east_orders WHERE amount > 100' });
+    const asked = t.form.flatMap((f) => f.fields).find((f) => f.setting === 'big.query')!;
+    expect(buildPipeline(t, { ...firstAnswers(t, 'east'), [asked.id]: 'SELECT 1' }, 'east', model, [])[1].attributes.query).toBe('SELECT 1');
+  });
+
+  it('copies a step whose table is called after it, such as an approval', () => {
+    const p: any = { components: [c('ok', 'SlackApprovalGate', { asset_name: 'ok', upstream_asset_key: 'note', resource_key: 'team_slack' })], graph: { nodes: [node('ok_posted', 'ok'), node('note', 'x')], edges: [{ id: 'e', source: 'note', target: 'ok_posted' }] } };
+    expect(stepsOf(p)[0].cannot).toBeUndefined();
+    const t = makeTemplate(p, ['ok'], 'Ask first', '', new Set());
+    const [one] = buildPipeline(t, firstAnswers(t, 'west'), 'west', model, []);
+    expect(one).toMatchObject({ makes: ['west_posted'], attributes: { asset_name: 'west' } });
+  });
+
   it('drops the words all names share', () => {
     const { items } = build(['orders'], 'west');
     expect(items[0]).toMatchObject({ instance_name: 'west', attributes: { asset_name: 'west', file_path: 'data/orders.csv' } });

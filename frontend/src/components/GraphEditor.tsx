@@ -88,7 +88,7 @@ type CatalogSortColumn = 'asset_key' | 'group' | 'made' | 'checks';
 import { useProjectStore } from '@/hooks/useProject';
 import { useIsDarkMode } from '@/hooks/useIsDarkMode';
 import { projectsApi, componentsApi, partitionsApi, API_BASE } from '@/services/api';
-import { Play, Plug, Plus, Wrench, Layers, CheckCircle, Group, Ungroup, Undo2, Redo2 } from 'lucide-react';
+import { Bookmark, Play, Plug, Plus, Wrench, Layers, CheckCircle, Group, Ungroup, Undo2, Redo2 } from 'lucide-react';
 import type { GraphNode, GraphEdge, ComponentSchema, LazyGraphInfo } from '@/types';
 import { dbg } from '@/lib/debug';
 import { lineWords, mapGroup, placeGroups, tellGroupsApart } from '@/lib/mapGroups';
@@ -3309,6 +3309,11 @@ function GraphEditorInner({ onNodeSelect, onPrimitiveClick, onAddDataSource, vie
               <span className="text-xs text-gray-500 mr-1 whitespace-nowrap">
                 {selectedAssets.length} selected
               </span>
+              {!readOnlyMode && !(currentProject as any)?.is_dagster_plus && pickedSteps.length > 1 && (
+                <button type="button" onClick={() => setSavingTemplate(pickedSteps)} title="Use these steps again with other settings, here or in another project" className="flex items-center gap-1.5 whitespace-nowrap rounded-md border border-gray-300 bg-white px-3 py-1.5 text-sm text-gray-700 hover:bg-gray-50">
+                  <Bookmark className="h-4 w-4" /> Save as a template
+                </button>
+              )}
               <Term name="materialize" asChild side="bottom">
               <button
                 onClick={handleMaterializeSelected}
@@ -3748,12 +3753,6 @@ function GraphEditorInner({ onNodeSelect, onPrimitiveClick, onAddDataSource, vie
             setNodes={setNodes}
             onCollapseGroup={collapseToGroups ? handleCollapseGroup : handleCollapseGroupFromFlatView}
           />
-        )}
-        {!readOnlyMode && !(currentProject as any)?.is_dagster_plus && pickedSteps.length > 1 && (
-          <Panel position="top-center" className="flex items-center gap-3 rounded-md border border-gray-200 bg-white px-3 py-1.5 text-sm text-gray-700 shadow-sm">
-            {pickedSteps.length} steps picked
-            <button type="button" onClick={() => setSavingTemplate(pickedSteps)} className="text-primary hover:underline">Save as a template</button>
-          </Panel>
         )}
         <Background variant={BackgroundVariant.Dots} gap={16} size={1} />
         <KeepSelectedInView />

@@ -19,16 +19,17 @@ const LIBRARY = 'dagster_community_components.';
 const isObject = (v: unknown): v is Attributes => typeof v === 'object' && v !== null && !Array.isArray(v);
 const REFERS = /asset|upstream|(^|_)deps?($|_)|resource|server|sensor|job|schedule|selection|(^|_)(table|from|left|right|inputs?|prefix|target)($|_)/i;
 const SAYS = /column|label|title|description|text|prompt|instructions/i;
-/** Changes the names a setting refers to, and leaves the same word alone where it is a column or a sentence. */
-export function renamed(value: Json, to: (name: string) => string | undefined, path: string[] = [], agent = false): Json {
+/** Changes the names a setting refers to, and leaves the same word alone where it is a column or a sentence. `linked`: the steps this
+ *  one reads, whose names change in its queries too. Another table in a query is one of a database. */
+export function renamed(value: Json, to: (name: string) => string | undefined, path: string[] = [], agent = false, linked?: Set<string>): Json {
   const key = path[path.length - 1] ?? '';
   // An agent's own steps are known by ids of their own, which can be the same words.
   const refers = !SAYS.test(key) && path.some((p) => REFERS.test(p)) && !(key === 'table' && path[0] === 'tables') // a table of a database
     && !(agent && (path[0] === 'outputs' || ['id', 'source', 'sources'].includes(key)));
-  if (Array.isArray(value)) return value.map((v) => renamed(v, to, path, agent));
-  if (isObject(value)) return Object.fromEntries(Object.entries(value).map(([k, v]) => [refers ? to(k) ?? k : k, renamed(v, to, [...path, k], agent)]));
+  if (Array.isArray(value)) return value.map((v) => renamed(v, to, path, agent, linked));
+  if (isObject(value)) return Object.fromEntries(Object.entries(value).map(([k, v]) => [refers ? to(k) ?? k : k, renamed(v, to, [...path, k], agent, linked)]));
   if (typeof value !== 'string') return value;
-  if (/(^|_)(sql|query)$/i.test(key)) return value.replace(/[A-Za-z_]\w*/g, (w) => to(w) ?? w);
+  if (/(^|_)(sql|query)$/i.test(key)) return value.replace(/[A-Za-z_]\w*/g, (w) => (linked?.has(w) ? to(w) : undefined) ?? w);
   if (!refers) return value;
   const parts = value.split(',').map((p) => p.trim());
   return to(value) ?? (parts.length > 1 && parts.every((p) => to(p)) ? parts.map((p) => to(p)).join(',') : value);
@@ -68,13 +69,13 @@ export function stepsOf(project: Project): Choice[] {
   };
   return project.components.filter((c) => makes.has(c.id)).map((c) => {
     const own = makes.get(c.id)!, made = own.map(keyOf);
-    const known = new Set(made), prefix = c.attributes?.asset_name_prefix;
+    const known = new Set(made), prefix = c.attributes?.asset_name_prefix || c.attributes?.asset_name;
     const named = refersTo(c, known);
     const reads = made.flatMap((k) => after.get(k) ?? []).filter((k) => !known.has(k));
     const cannot = !c.component_type.startsWith(LIBRARY) ? 'It comes from code of this project.'
       : !made.every((k) => named.has(k) || (prefix && k.startsWith(`${prefix}_`))) ? 'A copy of it would have the same name.'
         : refersTo(c, new Set(reads)).size < new Set(reads).size ? 'What it reads was connected by hand on the map.' : undefined;
-    return { id: c.id, title: readable(prefix || made[0]), group: String(own[0].data?.group_name ?? ''), makes: made, cannot, at: Math.min(...made.map((k) => depth(k))) };
+    return { id: c.id, title: readable(c.attributes?.asset_name_prefix || made[0]), group: String(own[0].data?.group_name ?? ''), makes: made, cannot, at: Math.min(...made.map((k) => depth(k))) };
   }).sort((a, b) => a.at - b.at).map(({ at: _, ...c }) => c);
 }
 
@@ -134,7 +135,7 @@ export function planOf(project: Project, picked: string[]): Plan {
 
 const namesOf = (c: Component, makes: string[]): string[] => {
   const a = c.attributes ?? {};
-  return [c.id, ...makes, ...[a.asset_name_prefix, a.sensor_name, a.schedule_name, a.mcp_server_resource_key, a.dynamic_partitions_name, a.dynamic_partition_name, a.mcp_server_resource_key && a.resource_key, makes.length === 0 && idOf(c) === 'asset_job' && a.job_name]].filter(Boolean).map(String);
+  return [c.id, ...makes, ...[a.asset_name_prefix, a.asset_name, a.sensor_name, a.schedule_name, a.mcp_server_resource_key, a.dynamic_partitions_name, a.dynamic_partition_name, a.mcp_server_resource_key && a.resource_key, makes.length === 0 && idOf(c) === 'asset_job' && a.job_name]].filter(Boolean).map(String);
 };
 
 /** A place it writes to, with the copy's name in it. */
@@ -212,11 +213,13 @@ export function buildOwn(t: PipelineTemplate, answers: Record<string, Json>, nam
   const other = new Map(fields.filter((f) => f.replaces).map((f) => [f.replaces!, String(answers[f.id] ?? '')]));
   const to = (n: string) => (own.has(n) ? call(n) : other.get(n) || undefined);
   return t.steps.map((s) => {
-    const settings = withName(renamed(s.settings, to, [], isAgent(s.component)), name) as Attributes;
+    const linked = refersTo({ id: s.id, component_type: s.component, attributes: s.settings }, new Set([...own, ...other.keys()].filter((n) => !s.makes?.includes(n))));
+    const settings = withName(renamed(s.settings, to, [], isAgent(s.component), linked), name) as Attributes;
     for (const f of fields) {
       const [step, setting] = (f.setting ?? '').split('.');
       if (f.replaces || step !== s.id) continue;
       const v = answers[f.id];
+      if (same(v, f.default) && !JSON.stringify(v ?? '').includes(NAME)) continue; // left as it was, with its names changed
       const given = Array.isArray(v) ? v.map((x) => String(x).trim()).filter(Boolean) : typeof v === 'string' ? v.trim() : v;
       if (given === '' || given === undefined || given === null || (Array.isArray(given) && !given.length)) delete settings[setting]; else settings[setting] = given;
     }
