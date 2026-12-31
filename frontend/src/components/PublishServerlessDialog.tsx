@@ -25,7 +25,7 @@ const FIELD = 'w-full rounded border border-gray-300 px-2 py-1.5 text-sm focus:o
 export function PublishServerlessDialog({ open, onOpenChange, projectId, projectName }: PublishServerlessDialogProps) {
   const [organization, setOrganization] = useState('');
   const [apiToken, setApiToken] = useState('');
-  const [deployment, setDeployment] = useState('prod');
+  const [deployment, setDeployment] = useState('');
   const [name, setName] = useState('');
   const [way, setWay] = useState<'github' | 'here'>('github');
   const [github, setGithub] = useState(false);
@@ -40,7 +40,7 @@ export function PublishServerlessDialog({ open, onOpenChange, projectId, project
   const { data: tools } = useQuery({ queryKey: ['agent-tools', projectId, 'publish'], queryFn: () => agentToolsApi.list(projectId), enabled: open });
   const staysHere = (tools?.servers ?? []).filter((s) => s.on_dagster_plus && s.on_dagster_plus !== 'kept').map((s) => s.name);
   const { data: keys, isError: keysUnknown } = useQuery({ queryKey: ['project-keys', projectId, 'publish'], queryFn: () => envVarsApi.keys(projectId), enabled: open, staleTime: 0 });
-  const { data: places } = useQuery({ queryKey: ['deployments-to-publish', projectId, session?.organization], queryFn: () => agentToolsApi.deployments(projectId), enabled: open && !!session?.signed_in });
+  const { data: places } = useQuery({ queryKey: ['deployments-to-publish', projectId, session?.organization], queryFn: () => agentToolsApi.deployments(projectId), enabled: open && !!session?.signed_in, staleTime: 0 });
   // Only what was listed on screen is sent.
   const filled = (keys?.keys ?? []).filter((k) => k.filled_in).map((k) => k.name);
   const empty = (keys?.keys ?? []).filter((k) => !k.filled_in).map((k) => k.name);
@@ -54,12 +54,13 @@ export function PublishServerlessDialog({ open, onOpenChange, projectId, project
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [open, session?.signed_in, session?.organization]);
   useEffect(() => { if (open && keys?.location_name) setName((n) => n || keys.location_name!); }, [open, keys?.location_name]);
-  useEffect(() => { if (!open) { setSent(null); setApiToken(''); } }, [open]);
+  useEffect(() => { if (!open) { setSent(null); setApiToken(''); setDeployment(''); } }, [open]);
 
   const usingSignIn = !apiToken.trim() && !!session?.signed_in && (session.organization || '').toLowerCase() === organization.trim().toLowerCase();
   // The names, when it's the organization of the sign-in. Of another one, somebody has to type it.
   const deployments = usingSignIn ? places?.deployments ?? [] : [];
-  useEffect(() => { if (deployments.length && !deployments.includes(deployment)) setDeployment(places?.chosen ?? deployments[0]); });
+  // Where it went last time, or the only one there is. Otherwise somebody has to choose.
+  useEffect(() => { if (deployments.length && !deployments.includes(deployment)) setDeployment(places?.last_published ?? (deployments.length === 1 ? deployments[0] : '')); });
   const { data: found } = useQuery({
     queryKey: ['project-keys', projectId, 'there', deployment, name || suggested], queryFn: () => envVarsApi.keys(projectId, { deployment, location_name: name || suggested }),
     enabled: open && deployments.includes(deployment) && !!keys?.keys.length, staleTime: 0,
@@ -144,7 +145,7 @@ export function PublishServerlessDialog({ open, onOpenChange, projectId, project
                   : <DagsterPlusSignIn compact />}
               </div>
               <div className="grid grid-cols-2 gap-3">
-                <label><span className={LABEL}>Deployment</span>{deployments.length ? <select className={FIELD} value={deployment} onChange={(e) => setDeployment(e.target.value)}>{deployments.map((d) => <option key={d}>{d}</option>)}</select> : <input className={FIELD} value={deployment} onChange={(e) => setDeployment(e.target.value)} />}</label>
+                <label><span className={LABEL}>Deployment</span>{deployments.length ? <select className={FIELD} value={deployment} onChange={(e) => setDeployment(e.target.value)}>{!deployment && <option value="">Choose one…</option>}{deployments.map((d) => <option key={d}>{d}</option>)}</select> : <input className={FIELD} value={deployment} onChange={(e) => setDeployment(e.target.value)} />}</label>
                 <label><span className={LABEL}>Name on Dagster+</span><input className={FIELD} value={name} onChange={(e) => setName(e.target.value)} placeholder={suggested} /></label>
               </div>
               <details className="text-xs text-gray-600">

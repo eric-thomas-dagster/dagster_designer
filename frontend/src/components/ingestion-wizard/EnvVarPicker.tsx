@@ -101,7 +101,7 @@ export function CreateEnvVarForm({
 }
 
 /**
- * Picks the NAME of an environment variable. Lists what the project already has, flags a name that isn't defined yet,
+ * Picks the NAME of an environment variable. Lists what the project already has, flags a name that isn't defined yet or is still empty,
  * and lets you create it on the spot -- so a credential never has to be pasted into the config.
  */
 export function EnvVarPicker({
@@ -123,8 +123,8 @@ export function EnvVarPicker({
   const listId = useId();
   const { data: vars, isLoading } = useProjectEnvVars(projectId);
   const [creating, setCreating] = useState(false);
-  const known = new Set((vars ?? []).map((v) => v.key));
-  const defined = !!value && known.has(value);
+  const saved = value ? vars?.find((v) => v.key === value) : undefined;
+  const defined = !!saved?.value.trim();
 
   useEffect(() => {
     if (defined) setCreating(false);
@@ -152,6 +152,8 @@ export function EnvVarPicker({
           <span className="text-gray-400">Checking variables…</span>
         ) : defined ? (
           <span className="inline-flex items-center gap-1 text-emerald-700"><CheckCircle2 className="h-3.5 w-3.5" /> Defined in this project</span>
+        ) : saved ? (
+          <span className="inline-flex items-center gap-1 text-amber-700"><AlertTriangle className="h-3.5 w-3.5" /> Still empty. Fill it in before you run this</span>
         ) : value ? (
           <span className="inline-flex items-center gap-1 text-amber-700"><AlertTriangle className="h-3.5 w-3.5" /> Not defined yet — the project still loads, but runs fail until it is set</span>
         ) : (
@@ -159,7 +161,7 @@ export function EnvVarPicker({
         )}
         {canCreate && !defined && !creating && (
           <button type="button" onClick={() => setCreating(true)} className="inline-flex items-center gap-1 font-medium text-blue-600 hover:underline">
-            <Plus className="h-3 w-3" /> {value ? `Create ${value}` : 'Create new variable'}
+            <Plus className="h-3 w-3" /> {saved ? 'Fill it in' : value ? `Create ${value}` : 'Create new variable'}
           </button>
         )}
         {!canCreate && !defined && (

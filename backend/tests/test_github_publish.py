@@ -283,3 +283,25 @@ def test_the_build_machine_gets_room_first():
     out = gp.with_room(text)
     assert [s["name"] for s in yaml.safe_load(out)["jobs"]["go"]["steps"]] == ["Make room on the disk", "Checkout"]
     assert gp.with_room(out) == out and gp.with_room("name: other\n") == "name: other\n"
+
+
+def test_the_page_starts_with_where_the_project_was_published_last(tmp_path, monkeypatch):
+    from app.api import connections
+
+    async def query(*a, **k):
+        return {"fullDeployments": [{"deploymentName": "prod"}, {"deploymentName": "staging"}]}
+    monkeypatch.setattr(dagster_plus_client, "query", query)
+    monkeypatch.setattr(connections, "_project", lambda pid: SimpleNamespace(dagster_plus_deployment=None))
+    monkeypatch.setattr(connections.project_service, "_get_project_dir", lambda p: tmp_path)
+    monkeypatch.setattr(connections.cloud_sign_in, "account", lambda p: {"organization": "acme", "region": "us", "token": "t"})
+    last = lambda: asyncio.run(connections.deployments("p"))["last_published"]
+    assert last() is None
+    workflow = tmp_path / gp.WORKFLOW
+    workflow.parent.mkdir(parents=True)
+    text = 'env:\n  DAGSTER_CLOUD_ORGANIZATION: "acme"\njobs:\n  x:\n    with:\n      deployment: "%s"\n'
+    workflow.write_text(text % "staging", encoding="utf-8")
+    assert last() == "staging"
+    workflow.write_text(text % "gone", encoding="utf-8")
+    assert last() is None
+    workflow.write_text((text % "staging").replace("acme", "another"), encoding="utf-8")
+    assert last() is None

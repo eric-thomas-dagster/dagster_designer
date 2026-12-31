@@ -350,19 +350,22 @@ async def cancel_sign_in(job_id: str) -> dict[str, bool]:
 
 @router.get("/{project_id}/deployments")
 async def deployments(project_id: str) -> dict[str, Any]:
-    """The Dagster+ deployments this project could be published to: {organization, deployments, chosen}."""
+    """The Dagster+ deployments this project could be published to: {organization, deployments, chosen, last_published}."""
+    from ..services.github_publish import last_published
     from ..services.dagster_plus_client import DEPLOYMENTS_QUERY, DagsterPlusError, query
     project = _project(project_id)
     account = cloud_sign_in.account(project)
     if account is None:
-        return {"organization": None, "deployments": [], "chosen": None}
+        return {"organization": None, "deployments": [], "chosen": None, "last_published": None}
     try:
         data = await query(account["organization"], "", account["token"], DEPLOYMENTS_QUERY, region=account["region"])
     except DagsterPlusError as e:
         raise HTTPException(status_code=502, detail=str(e).replace(account["token"], "***")) from e
     names = [d["deploymentName"] for d in data.get("fullDeployments") or [] if d.get("deploymentName")]
     wanted = project.dagster_plus_deployment
-    return {"organization": account["organization"], "deployments": names, "chosen": wanted if wanted in names else next(iter(names), None)}
+    last = last_published(project_service._get_project_dir(project), account["organization"])
+    return {"organization": account["organization"], "deployments": names, "chosen": wanted if wanted in names else next(iter(names), None),
+            "last_published": last if last in names else None}
 
 
 class KeepRequest(BaseModel):

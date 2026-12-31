@@ -4869,7 +4869,7 @@ export const agentToolsApi = {
   /** Starts the server and asks what it offers. */
   tools: async (projectId: string, step: string, fresh = false): Promise<ServerTools> =>
     (await api.get(`/connections/${projectId}/agent-tools/${encodeURIComponent(step)}/tools`, { params: { fresh }, timeout: 130_000 })).data,
-  deployments: async (projectId: string): Promise<{ organization: string | null; deployments: string[]; chosen: string | null }> =>
+  deployments: async (projectId: string): Promise<{ organization: string | null; deployments: string[]; chosen: string | null; /** Where publishing sends this project now, if it was published. */ last_published?: string | null }> =>
     (await api.get(`/connections/${projectId}/deployments`)).data,
   /** Keeps a finished sign-in in a Dagster+ deployment, and adds the job that renews it there. */
   useOnDagsterPlus: async (projectId: string, step: string, signIn: string, deployment: string): Promise<{ deployment: string; renewed: string }> =>

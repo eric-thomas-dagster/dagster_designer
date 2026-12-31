@@ -4,7 +4,7 @@ import { Bot, Plus, X, Server, Sparkles } from 'lucide-react';
 import { useIsDarkMode } from '@/hooks/useIsDarkMode';
 import { isAgent } from '@/lib/agentLookups';
 import { GEMINI_MODELS, GROK_MODEL, LITELLM_GEMINI } from '@/lib/aiModels';
-import { modelKeyName } from '@/lib/keyNames';
+import { keyForModel, modelKeyName } from '@/lib/keyNames';
 import { KeyNameField } from './KeyNameField';
 import { AgentLookups } from './AgentLookups';
 import { RetiredModelHint } from './RetiredModelHint';
@@ -102,7 +102,14 @@ export function AgentSidebar({ attributes, onChange, onOpenAdvanced, componentTy
   const apiKeyEnvVar = (attributes.api_key_env_var as string) ?? '';
   // The key the step uses when it names none. A connection brings its own.
   const ownKey = attributes.resource_key ? '' : (properties?.api_key_env_var?.default as string) ?? '';
-  const usualKey = (properties?.api_key_env_var?.default as string) || (KEY_VARIABLES[provider.id] ?? modelKeyName(model));
+  // Only this one runs models of any provider.
+  const anyModel = provider.id === 'litellm';
+  const usualKey = anyModel ? modelKeyName(model) : (properties?.api_key_env_var?.default as string) || (KEY_VARIABLES[provider.id] ?? modelKeyName(model));
+  const setModel = (next: string) => {
+    onChange('model', next);
+    const key = apiKeyEnvVar || ownKey, now = keyForModel(key, model, next);
+    if (anyModel && !attributes.resource_key && key && now !== key) onChange('api_key_env_var', now);
+  };
   const temperature = numeric(attributes.temperature, 1.0);
   const maxTokens = numeric(attributes.max_tokens ?? attributes.max_output_tokens, 4096);
   const maxIterations = numeric(attributes.max_iterations, 10);
@@ -157,7 +164,7 @@ export function AgentSidebar({ attributes, onChange, onOpenAdvanced, componentTy
           <input
             list={`agent-models-${provider.id}`}
             value={model}
-            onChange={(e) => onChange('model', e.target.value)}
+            onChange={(e) => setModel(e.target.value)}
             placeholder={provider.models[0]}
             className="w-full px-2 py-1.5 text-xs font-mono border border-gray-300 rounded focus:outline-none focus:ring-2 focus:ring-blue-500"
           />

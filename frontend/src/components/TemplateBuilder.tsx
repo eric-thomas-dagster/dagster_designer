@@ -37,6 +37,8 @@ import {
 import { useProjectStore } from '@/hooks/useProject';
 import { useIsDarkMode } from '@/hooks/useIsDarkMode';
 import { dbg } from '@/lib/debug';
+import { isEnvVarNameField, isSecretValueField } from '@/lib/ingestionWizardFlow';
+import { SensorKey } from './SensorKey';
 
 interface TemplateBuilderProps {
   initialTab?: string | null;
@@ -1738,14 +1740,7 @@ ${generateYamlAttributes(communityAssetCheckAttributes, 1)}`;
                   <label className="block text-sm font-medium text-gray-700 mb-1">
                     Email Password <span className="text-red-500">*</span>
                   </label>
-                  <input
-                    type="password"
-                    value={sensor.email_password || ''}
-                    onChange={(e) => setSensor({ ...sensor, email_password: e.target.value })}
-                    className="w-full px-3 py-2 border border-gray-300 rounded-md"
-                    placeholder="${EMAIL_PASSWORD}"
-                  />
-                  <p className="text-xs text-gray-500 mt-1">Use $&#123;VAR&#125; for environment variables</p>
+                  <SensorKey service="email" field="password" value={sensor.email_password || ''} onChange={(email_password) => setSensor((was) => ({ ...was, email_password }))} placeholder="${EMAIL_PASSWORD}" />
                 </div>
                 <div>
                   <label className="block text-sm font-medium text-gray-700 mb-1">Subject Pattern (Regex)</label>
@@ -1854,13 +1849,7 @@ ${generateYamlAttributes(communityAssetCheckAttributes, 1)}`;
                   <label className="block text-sm font-medium text-gray-700 mb-1">
                     Connection String <span className="text-red-500">*</span>
                   </label>
-                  <input
-                    type="text"
-                    value={sensor.connection_string || ''}
-                    onChange={(e) => setSensor({ ...sensor, connection_string: e.target.value })}
-                    className="w-full px-3 py-2 border border-gray-300 rounded-md"
-                    placeholder="${DATABASE_URL}"
-                  />
+                  <SensorKey service="database" field="database_url" value={sensor.connection_string || ''} onChange={(connection_string) => setSensor((was) => ({ ...was, connection_string }))} placeholder="${DATABASE_URL}" secret={false} />
                   <p className="text-xs text-gray-500 mt-1">SQLAlchemy connection string</p>
                 </div>
                 <div>
@@ -1930,13 +1919,7 @@ ${generateYamlAttributes(communityAssetCheckAttributes, 1)}`;
                 </div>
                 <div>
                   <label className="block text-sm font-medium text-gray-700 mb-1">Auth Token</label>
-                  <input
-                    type="password"
-                    value={sensor.auth_token || ''}
-                    onChange={(e) => setSensor({ ...sensor, auth_token: e.target.value })}
-                    className="w-full px-3 py-2 border border-gray-300 rounded-md"
-                    placeholder="${WEBHOOK_TOKEN}"
-                  />
+                  <SensorKey service="webhook" field="token" value={sensor.auth_token || ''} onChange={(auth_token) => setSensor((was) => ({ ...was, auth_token }))} placeholder="${WEBHOOK_TOKEN}" />
                   <p className="text-xs text-gray-500 mt-1">Optional bearer token for authentication</p>
                 </div>
                 <div className="flex items-center">
@@ -1965,13 +1948,7 @@ ${generateYamlAttributes(communityAssetCheckAttributes, 1)}`;
                     </div>
                     <div>
                       <label className="block text-sm font-medium text-gray-700 mb-1">Secret Key</label>
-                      <input
-                        type="password"
-                        value={sensor.secret_key || ''}
-                        onChange={(e) => setSensor({ ...sensor, secret_key: e.target.value })}
-                        className="w-full px-3 py-2 border border-gray-300 rounded-md"
-                        placeholder="${WEBHOOK_SECRET}"
-                      />
+                      <SensorKey service="webhook" field="secret" value={sensor.secret_key || ''} onChange={(secret_key) => setSensor((was) => ({ ...was, secret_key }))} placeholder="${WEBHOOK_SECRET}" />
                     </div>
                   </>
                 )}
@@ -2041,9 +2018,19 @@ ${generateYamlAttributes(communityAssetCheckAttributes, 1)}`;
                           }
                           className="h-4 w-4 text-blue-600 border-gray-300 rounded"
                         />
+                      ) : isEnvVarNameField(key, attr as any) || attr.sensitive || isSecretValueField(key, attr as any) ? (
+                        <SensorKey
+                          key={`${selectedCommunitySensor}:${key}`}
+                          service={selectedCommunitySensor}
+                          field={key}
+                          value={communitySensorAttributes[key] || ''}
+                          onChange={(v) => setCommunitySensorAttributes((was) => ({ ...was, [key]: v }))}
+                          placeholder={attr.placeholder}
+                          byName={isEnvVarNameField(key, attr as any)}
+                        />
                       ) : (
                         <input
-                          type={attr.sensitive ? 'password' : 'text'}
+                          type="text"
                           value={communitySensorAttributes[key] || ''}
                           onChange={(e) =>
                             setCommunitySensorAttributes({ ...communitySensorAttributes, [key]: e.target.value })

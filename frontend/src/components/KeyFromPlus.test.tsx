@@ -9,6 +9,8 @@ import { ConnectionForm } from './ConnectionForm';
 import { KeyOrValue } from './KeyOrValue';
 import { EnvVarPicker } from './ingestion-wizard/EnvVarPicker';
 import { SavedKeyField } from './SavedKeyField';
+import { KeysOf, SchemaValueField } from './SchemaObjectFields';
+import { SensorKey } from './SensorKey';
 
 const key = (name: string, more: Partial<KeyToBring> = {}): KeyToBring => ({ name, here: 'no', for_local: true, used: false, can_view: true, ...more });
 let here: Record<string, boolean>;
@@ -24,7 +26,7 @@ beforeEach(() => {
   deployments = vi.spyOn(agentToolsApi, 'deployments').mockImplementation(async () => ({ organization: 'acme', deployments: Object.keys(plus), chosen: null }));
   toBring = vi.spyOn(envVarsApi, 'toBring').mockImplementation(async (_p, d) => { const k = plus[d]; if (k instanceof Error) throw k; return k; });
   bring = vi.spyOn(envVarsApi, 'bring').mockImplementation(async (_p, _d, names) => { names.forEach((n) => { here[n] = true; }); return names; });
-  vi.spyOn(envVarsApi, 'get').mockImplementation(async () => ({ variables: Object.keys(here).map((k) => ({ key: k, value: 'x', is_sensitive: true })) }) as any);
+  vi.spyOn(envVarsApi, 'get').mockImplementation(async () => ({ variables: Object.keys(here).map((k) => ({ key: k, value: here[k] ? 'x' : '', is_sensitive: true })) }) as any);
   vi.spyOn(connectionsApi, 'keys').mockImplementation(async () => ({ keys: Object.entries(here).map(([name, filled_in]) => ({ name, filled_in })) }));
 });
 afterEach(() => { cleanup(); vi.restoreAllMocks(); useProjectStore.setState({ currentProject: null }); });
@@ -187,4 +189,37 @@ it('leaves an address readable', () => {
   show(<Held start="" field="database_url" secret={false} />);
   expect(screen.getByLabelText<HTMLInputElement>('database url').type).toBe('text');
   expect(screen.getByRole('button', { name: 'Use a saved key instead' })).toBeTruthy();
+});
+
+it('says when a variable is there but still empty, and offers to fill it in', async () => {
+  here = { ANTHROPIC_API_KEY: false };
+  show(<EnvVarPicker projectId="p" value="ANTHROPIC_API_KEY" onChange={() => {}} suggestion="" />);
+  await screen.findByText(/Still empty/);
+  expect(screen.queryByText(/Defined in this project/)).toBeNull();
+  expect(screen.getByRole('button', { name: 'Fill it in' })).toBeTruthy();
+  fireEvent.click(await screen.findByRole('button', { name: 'Copy it here' }));
+  await screen.findByText(/Defined in this project/);
+});
+
+it('copies the key of a sensor, and points the sensor to it', async () => {
+  plus = { serverless: [key('EMAIL_PASSWORD')] };
+  const Sensor = () => { const [v, set] = useState(''); return <><output>{v}</output><SensorKey service="email" field="password" value={v} onChange={set} /></>; };
+  show(<Sensor />);
+  fireEvent.click(await screen.findByRole('button', { name: 'Copy it here' }));
+  await waitFor(() => expect(screen.getByRole('status').textContent).toBe('{{ env.EMAIL_PASSWORD }}'));
+  cleanup();
+  useProjectStore.setState({ currentProject: { id: 'p', components: [], is_dagster_plus: true } as any });
+  const { container } = show(<Sensor />);
+  expect(container.querySelector('input[type=password]')).toBeTruthy();
+});
+
+it('copies a key into a setting that is a list of keys', async () => {
+  plus = { serverless: [key('SFTP_PASSWORD')] };
+  const change = vi.fn();
+  show(<KeysOf.Provider value={{ projectId: 'p', componentType: 'x.CopyComponent' }}>
+    <SchemaValueField name="source_storage_options_env_vars" schema={{ type: 'object' }} value={{ password: 'SFTP_PASSWORD', username: 'SFTP_USER' }} onChange={change} /></KeysOf.Provider>);
+  fireEvent.click(await screen.findByRole('button', { name: 'Copy it here' }));
+  await waitFor(() => expect(bring).toHaveBeenCalledWith('p', 'serverless', ['SFTP_PASSWORD'], true));
+  fireEvent.change(screen.getAllByRole('combobox')[1], { target: { value: 'SFTP_PASSWORD' } });
+  expect(change).toHaveBeenLastCalledWith({ password: 'SFTP_PASSWORD', username: 'SFTP_PASSWORD' });
 });
