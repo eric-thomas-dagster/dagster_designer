@@ -7,6 +7,7 @@ import { envVarsApi, projectsApi } from '../services/api';
 import { addStep, type SavedStep } from './addStep';
 import { stepsOf } from './agentFlow';
 import { usageOn } from './agentLookups';
+import { BACKUP_SINCE } from './backupModel';
 import { isChannelId } from './agentSlack';
 import { extractComponentId } from './componentId';
 import { emailList } from './localAlert';
@@ -19,8 +20,9 @@ interface Component { id: string; component_type: string; attributes?: Settings 
 export const WARNINGS_LIBRARY = '0.10.314';
 /** The first one with checks on what an agent costs and how it is rated. */
 export const HEALTH_LIBRARY = '0.10.336';
-export const libraryFor = (w: Warnings) => (w.cost || w.ratings ? HEALTH_LIBRARY : WARNINGS_LIBRARY);
-const [COST, RATINGS] = ['usual_cost', 'good_ratings'];
+/** The first one that says when a backup AI answered. */
+export const libraryFor = (w: Warnings) => (w.backup ? BACKUP_SINCE : w.cost || w.ratings ? HEALTH_LIBRARY : WARNINGS_LIBRARY);
+const [COST, RATINGS, BACKUP] = ['usual_cost', 'good_ratings', 'backup_not_needed'];
 export const [SLACK, TEAMS, SMTP] = [['SlackResource'], ['MSTeamsResource'], ['SMTPResource']];
 
 /** `kept`: it goes out through something that was set another way, such as a link of its own, and stays as it is. */
@@ -32,6 +34,8 @@ export interface Warnings {
   cost: boolean;
   /** Too few of its last ratings are good. */
   ratings: boolean;
+  /** Its backup AI had to answer. */
+  backup?: boolean;
   /** When its tests run by themselves. Empty: only when somebody runs them. */
   cron: string;
   slack?: Place & { channel: string };
@@ -68,7 +72,7 @@ export function testsOf(components: Component[], agent: Component): { asset: str
 export function warningPieces(components: Component[], agent: Component): { sensor?: Component; schedule?: Component; health?: Component } {
   const tests = testsOf(components, agent);
   const made = makes(agent.attributes ?? {});
-  const own = new Set([...made, ...made.flatMap((m) => [`${m}:${COST}`, `${m}:${RATINGS}`]), ...(tests ? [tests.check] : [])]);
+  const own = new Set([...made, ...made.flatMap((m) => [`${m}:${COST}`, `${m}:${RATINGS}`, `${m}:${BACKUP}`]), ...(tests ? [tests.check] : [])]);
   const only = (names: unknown[]) => names.length > 0 && names.every((n) => own.has(String(n)));
   const [sensors, schedules] = [of(components, 'failure_alert_sensor'), of(components, 'cron_schedule')];
   return {
@@ -95,7 +99,7 @@ export function warningsOf(components: Component[], agent: Component): Warnings 
   const slackOwn = !!(s.slack?.webhook_url_env_var || s.slack?.bot_token_env_var);
   const hears = (check: string, on: unknown) => on !== false && !!health && (s.checks ?? []).includes(`${health.attributes?.asset_key}:${check}`);
   return {
-    runs: !!s.assets?.length, tests: !!tests && (s.checks ?? []).includes(tests.check), cost: hears(COST, health?.attributes?.check_cost), ratings: hears(RATINGS, health?.attributes?.check_ratings), cron: schedule && String(schedule.attributes?.default_status).toUpperCase() === 'RUNNING' ? String(schedule.attributes?.cron_expression ?? '') : '',
+    runs: !!s.assets?.length, tests: !!tests && (s.checks ?? []).includes(tests.check), cost: hears(COST, health?.attributes?.check_cost), ratings: hears(RATINGS, health?.attributes?.check_ratings), ...(hears(BACKUP, health?.attributes?.check_backup ?? false) && { backup: true }), cron: schedule && String(schedule.attributes?.default_status).toUpperCase() === 'RUNNING' ? String(schedule.attributes?.cron_expression ?? '') : '',
     ...(s.slack || s.slack_resource_key ? { slack: { connection: slackOwn ? '' : s.slack_resource_key ?? '', channel: s.slack?.channel ?? '', ...(slackOwn && { kept: true }) } } : {}),
     ...(s.teams || s.teams_resource_key ? { teams: s.teams?.webhook_url_env_var ? { connection: '', kept: true } : { connection: s.teams_resource_key ?? '' } } : {}),
     ...(s.email ? { email: { connection: mail ?? '', to: (s.email.to ?? []).join(', '), from: s.email.from_addr ?? '', ...(!mail && { kept: true }) } } : {}),
@@ -109,7 +113,7 @@ export const cantWarn = (components: Component[], connection: string) => { const
 
 const ADDRESS = /^[^\s@,;]+@[^\s@,;]+\.[^\s@,;]+$/;
 export function warningsProblem(components: Component[], w: Warnings): string | null {
-  if (!w.runs && !w.tests && !w.cost && !w.ratings) return 'Pick what to be told about.';
+  if (!w.runs && !w.tests && !w.cost && !w.ratings && !w.backup) return 'Pick what to be told about.';
   if (!w.slack && !w.teams && !w.email) return 'Pick where to send it.';
   if (w.slack && !w.slack.kept) {
     if (!w.slack.connection) return 'Pick a Slack connection.';
@@ -132,7 +136,7 @@ export function warningsProblem(components: Component[], w: Warnings): string | 
 export function describeWarnings(w: Warnings): string {
   const channel = w.slack?.channel && !isChannelId(w.slack.channel) ? ` (#${w.slack.channel.replace(/^#/, '')})` : '';
   const where = [w.slack && `in Slack${channel}`, w.teams && 'in Microsoft Teams', w.email && `by email to ${list(emailList(w.email.to))}`].filter(Boolean) as string[];
-  const what = list([w.runs && 'a run fails', w.tests && 'its tests stop passing', w.cost && 'it costs much more than usual', w.ratings && 'its answers get worse'].filter(Boolean) as string[], 'or');
+  const what = list([w.runs && 'a run fails', w.tests && 'its tests stop passing', w.cost && 'it costs much more than usual', w.ratings && 'its answers get worse', w.backup && 'its backup AI has to answer'].filter(Boolean) as string[], 'or');
   return `Tells you ${list(where)} when ${what}.${w.tests && w.cron ? ` ${testsRun(w.cron)}.` : ''}`;
 }
 /** "Its tests run every day at 7:00 AM". */
@@ -156,11 +160,12 @@ export function planWarnings(components: Component[], agent: Component, label: s
   const settings = agent.attributes ?? {}, set = had.health?.attributes, at_ = had.health?.id ?? free('health');
   // Checks somebody added in another way stay.
   const theirs = !!had.health && !madeHere(agent, had.health.id);
-  const health = w.cost || w.ratings || theirs ? {
+  const health = w.cost || w.ratings || w.backup || theirs ? {
     ...set, name: at_, asset_key: set?.asset_key ?? watchedOf(settings), result_keys: savedOf(settings).map((s) => `${settings.asset_name_prefix}_${s.id}`),
     check_cost: w.cost || (theirs && set?.check_cost !== false), check_ratings: w.ratings || (theirs && set?.check_ratings !== false),
+    ...((w.backup || set?.check_backup) && { check_backup: !!w.backup || theirs }),
   } : null;
-  const checks = [w.tests && tests?.check, w.cost && `${health!.asset_key}:${COST}`, w.ratings && `${health!.asset_key}:${RATINGS}`].filter(Boolean);
+  const checks = [w.tests && tests?.check, w.cost && `${health!.asset_key}:${COST}`, w.ratings && `${health!.asset_key}:${RATINGS}`, w.backup && `${health!.asset_key}:${BACKUP}`].filter(Boolean);
   if (checks.length) sensor.checks = checks;
   if (w.slack?.kept) Object.assign(sensor, { slack });
   else if (w.slack) {
