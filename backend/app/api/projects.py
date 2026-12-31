@@ -733,7 +733,7 @@ def _forget_what_was_read(project_id: str) -> None:
     """Answers kept for a project are about the deployment it was on."""
     from ..services.asset_introspection_service import _assets_cache
     from .primitives import _definitions_cache
-    for kept in (_definitions_cache, _assets_cache, _partition_info_cache, _partition_summary_cache, _page_insights_cache):
+    for kept in (_definitions_cache, _assets_cache, _partition_info_cache, _partition_summary_cache):
         for key in [k for k in kept if project_id in k]:
             del kept[key]
 
@@ -9463,7 +9463,7 @@ async def monitor_fleet_insights(project_id: str):
     )
 
     try:
-        text = await _call_llm(system_prompt, user_prompt)
+        text = await _advice_text(system_prompt, user_prompt)
     except HTTPException as e:
         if e.status_code == 400 and 'API key' in str(e.detail):
             # Return a graceful empty response when no key — UI hides the panel.
@@ -9573,38 +9573,35 @@ class PageAskResponse(BaseModel):
     tools_used: list[str] = []
 
 
-#  AiAssistantPanel.tsx (the shared component every one of these pages
-# renders) fetches insights in a plain useEffect on EVERY mount -- no
-# frontend caching at all, so switching to the Ingestions tab, away, and
-# back again paid for a brand-new LLM call each time, even though
-# "which assets are failing" doesn't change from one tab-switch to the
-# next. A real wall-clock cost (LLM round trips run 1-5+s) users
-# reported as "this page takes a long time to load" when it's really
-# just this one panel's own fetch, not the page itself.
-#
-# Cached here (not in the frontend) so it's shared across every caller
-# of a given page's insights, server restarts aside. Keyed by
-# (project_id, page) -- distinct pages have genuinely different content
-# and must not share a cache entry.
-_page_insights_cache: dict[str, tuple[float, "PageInsightsResponse"]] = {}
-_PAGE_INSIGHTS_CACHE_TTL_SECONDS = 300
+# The same facts get the same advice, however often a page is opened and from how many tabs: one question to the AI for all of
+# them. When something in the project changes, so do the facts, and it is asked again.
+_ADVICE_SECONDS = 3600
+_advice: dict[str, tuple[float, str]] = {}
+_advice_asked: dict[str, "asyncio.Future[str]"] = {}
 
 
-async def _run_insights(
-    system_prompt: str, context_lines: list[str], intro: str, *, cache_key: str | None = None,
-) -> PageInsightsResponse:
+async def _advice_text(system_prompt: str, prompt: str) -> str:
+    import hashlib
+    import time as _time
+    key = hashlib.sha256(f"{system_prompt}\0{prompt}".encode("utf-8", "replace")).hexdigest()
+    now = _time.time()
+    for old in [k for k, (at, _) in _advice.items() if now - at > _ADVICE_SECONDS]:
+        _advice.pop(old, None)
+    if key in _advice:
+        return _advice[key][1]
+    asked = _advice_asked.get(key)
+    if asked is None:
+        asked = _advice_asked[key] = asyncio.ensure_future(_call_llm(system_prompt, prompt))
+        asked.add_done_callback(lambda _: _advice_asked.pop(key, None))
+    text = await asyncio.shield(asked)
+    _advice[key] = (_time.time(), text)
+    return text
+
+
+async def _run_insights(system_prompt: str, context_lines: list[str], intro: str) -> PageInsightsResponse:
     """Shared insights runner — sends context + a JSON contract prompt
     to the LLM and parses the result. Returns an empty response when
-    no LLM key is configured so the UI hides the panel.
-
-    `cache_key` (typically f"{project_id}:{page}") short-circuits the LLM
-    call entirely when a fresh-enough result is already cached -- see the
-    module comment above this function for why that matters."""
-    import time as _time
-    if cache_key is not None:
-        cached = _page_insights_cache.get(cache_key)
-        if cached is not None and (_time.time() - cached[0]) < _PAGE_INSIGHTS_CACHE_TTL_SECONDS:
-            return cached[1]
+    no LLM key is configured so the UI hides the panel."""
     import json as _json
     prompt = (
         f"{intro}\n\n"
@@ -9616,7 +9613,7 @@ async def _run_insights(
         "Cap at 6 insights."
     )
     try:
-        text = await _call_llm(system_prompt, prompt)
+        text = await _advice_text(system_prompt, prompt)
     except HTTPException as e:
         if e.status_code == 400 and 'API key' in str(e.detail):
             return PageInsightsResponse(insights=[], summary='')
@@ -9644,10 +9641,7 @@ async def _run_insights(
             ))
         except Exception:
             continue
-    response = PageInsightsResponse(summary=str(parsed.get("summary") or ''), insights=ins)
-    if cache_key is not None:
-        _page_insights_cache[cache_key] = (_time.time(), response)
-    return response
+    return PageInsightsResponse(summary=str(parsed.get("summary") or ''), insights=ins)
 
 
 # ---- dbt page ---------------------------------------------------------
@@ -9698,7 +9692,6 @@ async def dbt_page_insights(project_id: str):
         ),
         context_lines=lines,
         intro="Analyze this dbt project.",
-        cache_key=f"{project_id}:dbt",
     )
 
 
@@ -9784,7 +9777,6 @@ async def ingestions_page_insights(project_id: str):
         ),
         context_lines=lines,
         intro="Analyze this ingestion event log.",
-        cache_key=f"{project_id}:ingestions",
     )
 
 
@@ -9876,7 +9868,6 @@ async def activate_page_insights(project_id: str):
         ),
         context_lines=[f"SENDS_DATA_OUT ({len(lines)}):", *lines[:40]],
         intro="Analyze these steps.",
-        cache_key=f"{project_id}:activate",
     )
 
 
@@ -9925,7 +9916,6 @@ async def automation_page_insights(project_id: str):
         ),
         context_lines=lines,
         intro="Analyze automation coverage.",
-        cache_key=f"{project_id}:automation",
     )
 
 
@@ -9985,7 +9975,6 @@ async def pipelines_page_insights(project_id: str):
         ),
         context_lines=lines,
         intro="Analyze this pipeline graph.",
-        cache_key=f"{project_id}:pipelines",
     )
 
 

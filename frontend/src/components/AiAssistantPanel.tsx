@@ -1,4 +1,6 @@
 import { useEffect, useState } from 'react';
+import { useQuery } from '@tanstack/react-query';
+import { aiApi } from '@/services/api';
 import {
   Sparkles, Loader2, Send, MessageSquare, Lightbulb, ChevronRight,
   AlertTriangle, Radio,
@@ -19,8 +21,7 @@ const SimpleMarkdown = lazyComponent(() => import('./SimpleMarkdown'), 'SimpleMa
  *   • suggestion chips
  *   • optional link resolvers for insight-referenced entities
  *
- * When no LLM key is configured, insightsFetcher returns an empty
- * response and this whole panel hides itself.
+ * It is hidden while no AI is set up.
  */
 
 export interface AiInsight {
@@ -58,32 +59,32 @@ export function AiAssistantPanel({
   subtitle, suggestions, fetchInsights, ask, onOpenRef, refIcon, refLabel = (r) => r,
 }: AiAssistantPanelProps) {
   const [insights, setInsights] = useState<AiInsightsResponse | null>(null);
-  const [loading, setLoading] = useState(true);
+  const [loading, setLoading] = useState(false);
+  const [failed, setFailed] = useState(false);
   const [mode, setMode] = useState<'insights' | 'chat'>('insights');
-  // Collapsed by default. Insights arriving from the LLM can be
-  // lengthy (10+ items), so users see the small header first and
-  // expand only when they want the recommendations. Prevents the
-  // panel from dominating the tab whenever it's open.
+  // Closed at first, and the AI is only asked once it is opened: asking takes seconds and costs money, and most visits to a
+  // page aren't for this.
   const [collapsed, setCollapsed] = useState(true);
   const [turns, setTurns] = useState<Array<{ role: 'user' | 'assistant'; content: string; toolsUsed?: string[] }>>([]);
   const [input, setInput] = useState('');
   const [chatLoading, setChatLoading] = useState(false);
 
+  const { data: ai } = useQuery({ queryKey: ['ai-providers'], queryFn: () => aiApi.providers(), staleTime: 30_000 });
+
+  const wanted = !collapsed && mode === 'insights' && !insights && !failed;
   useEffect(() => {
+    if (!wanted) return;
     let cancelled = false;
     setLoading(true);
     fetchInsights()
       .then((r) => { if (!cancelled) { setInsights(r); setLoading(false); } })
-      .catch(() => { if (!cancelled) setLoading(false); });
+      .catch(() => { if (!cancelled) { setFailed(true); setLoading(false); } });
     return () => { cancelled = true; };
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, []);
+  }, [wanted]);
 
-  // Hide when the backend returned no insights + no summary — happens
-  // when no LLM key is configured.
-  if (!loading && insights && insights.insights.length === 0 && !insights.summary) {
-    return null;
-  }
+  // Without an AI there is nothing it could say.
+  if (ai && !ai.any_available) return null;
 
   const handleAsk = async (q: string) => {
     if (!q.trim() || chatLoading) return;
@@ -118,7 +119,7 @@ export function AiAssistantPanel({
               {loading && <Loader2 className="w-3 h-3 animate-spin inline ml-2 text-gray-400" />}
               {!loading && insights && insights.insights.length > 0 && (
                 <span className="ml-2 px-1.5 py-0.5 text-[10px] rounded-full bg-indigo-600 text-white font-medium">
-                  {insights.insights.length} insight{insights.insights.length === 1 ? '' : 's'}
+                  {insights.insights.length} suggestion{insights.insights.length === 1 ? '' : 's'}
                 </span>
               )}
             </h3>
@@ -140,10 +141,17 @@ export function AiAssistantPanel({
                 }`}
               >
                 {m === 'insights' ? <Lightbulb className="w-3 h-3" /> : <MessageSquare className="w-3 h-3" />}
-                {m === 'insights' ? 'Insights' : 'Ask'}
+                {m === 'insights' ? 'Suggestions' : 'Ask'}
               </button>
             ))}
           </div>
+
+          {mode === 'insights' && loading && (
+            <p role="status" className="flex items-center gap-2 text-sm text-gray-700"><Loader2 className="h-4 w-4 animate-spin text-indigo-600" aria-hidden /> Looking through your project…</p>
+          )}
+          {mode === 'insights' && failed && (
+            <p role="alert" className="text-sm text-gray-700">The AI didn’t answer. <button type="button" onClick={() => setFailed(false)} className="text-primary underline">Try again</button></p>
+          )}
 
           {mode === 'insights' && insights && (
             <>
@@ -151,7 +159,7 @@ export function AiAssistantPanel({
                 <p className="text-sm text-gray-800 italic leading-relaxed">{insights.summary}</p>
               )}
               {insights.insights.length === 0 && !loading && (
-                <p className="text-xs text-gray-500 italic">No specific insights right now.</p>
+                <p className="text-xs text-gray-500 italic">Nothing to suggest right now.</p>
               )}
               {insights.insights.length > 0 && (
                 <ul className="space-y-2">
