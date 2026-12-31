@@ -68,6 +68,17 @@ def start(project_dir: Path, python: Path, env: dict) -> None:
         print(f"[library forms] could not start: {e}", flush=True)
 
 
+def start_for(project_dir: Path) -> None:
+    """After an install: whoever opens a form next shouldn't be the one who waits. Never fails what it follows."""
+    from ..core.uv_binary import project_subprocess_env, venv_bin_path
+    try:
+        python = venv_bin_path(project_dir / ".venv", "python")
+        if python.exists():
+            start(project_dir, python, project_subprocess_env(project_dir))
+    except Exception as e:  # noqa: BLE001
+        print(f"[library forms] could not start: {e}", flush=True)
+
+
 def stop(project_dir: Path) -> None:
     """Before packages are changed or the project is deleted: Windows can't replace files that are in use. It goes on from
     where it was after the next form."""

@@ -15,7 +15,7 @@ export function useMapAfterRuns() {
         const id = useProjectStore.getState().currentProject?.id;
         if (!id) return;
         void useProjectStore.getState().refreshLiveStatus(id);
-        void queryClient.invalidateQueries({ queryKey: ['last-made', id] });
+        for (const what of ['last-made', 'home-runs', 'home-checks']) void queryClient.invalidateQueries({ queryKey: [what, id] });
       }, 300);
     };
     window.addEventListener(ASSETS_RAN_EVENT, soon);

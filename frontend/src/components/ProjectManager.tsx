@@ -472,7 +472,7 @@ export function ProjectManager() {
       // One project load answers for every asset (the old per-asset calls
       // each paid a full 7-30s load, serialized). If this is slow -- a cold
       // cache -- say what we're doing rather than looking frozen.
-      const slowHint = setTimeout(() => notify.info('Checking which assets are partitioned…'), 800);
+      const slowHint = setTimeout(() => notify.info('Getting ready to run everything…'), 800);
       let summary: Record<string, PartitionInfoResponse>;
       try {
         summary = await partitionsApi.getPartitionSummary(currentProject.id);
@@ -501,8 +501,8 @@ export function ProjectManager() {
         if (groups.size > 1) {
           const desc = [...groups.values()].map((g) => g.join(', ')).join('  vs  ');
           notify.error(
-            `Can't materialize everything at once: partitioned assets have different partition definitions (${desc}). ` +
-            `Materialize them separately from their own pages.`,
+            `These can't all run at once, because they are split into different parts (${desc}). ` +
+            `Run them one by one from their own pages.`,
             20000
           );
           setIsMaterializingAll(false);
@@ -521,10 +521,19 @@ export function ProjectManager() {
     setIsMaterializingAll(false);
   };
 
+  // "Run everything" on the Today page is this same button.
+  const runAllRef = useRef(handleMaterializeAll);
+  runAllRef.current = handleMaterializeAll;
+  useEffect(() => {
+    const runAll = () => { void runAllRef.current(); };
+    window.addEventListener('designer:run-all', runAll);
+    return () => window.removeEventListener('designer:run-all', runAll);
+  }, []);
+
   const reportMaterializeError = (error: any) => {
     const detail = error?.response?.data?.detail;
     const reason = (typeof detail === 'string' ? detail : detail?.message || detail?.error) || error?.message || 'unknown error';
-    setMaterializeAllResult({ success: false, message: `Failed to materialize assets: ${reason}` });
+    setMaterializeAllResult({ success: false, message: `It didn’t start: ${reason}` });
     notify.problem(error, { title: 'Running everything failed', durationMs: 20000 });
   };
 
@@ -545,7 +554,7 @@ export function ProjectManager() {
 
       if (result.success) {
         dbg('Materialization output:', result.stdout);
-        notify.success(`Done: ${runnable.length} asset${runnable.length === 1 ? '' : 's'} ran successfully.`, { action: seeResultAction(producedAssetKeys(currentProject).filter((k) => runnable.includes(k))), durationMs: 10000 });
+        notify.success(`Done: ${runnable.length} step${runnable.length === 1 ? '' : 's'} ran.`, { action: seeResultAction(producedAssetKeys(currentProject).filter((k) => runnable.includes(k))), durationMs: 10000 });
       } else {
         console.error('Materialization failed:', result.stderr);
         // A desktop app has no visible console -- explain the actual error right in the toast (raw output under Details).
@@ -948,7 +957,7 @@ export function ProjectManager() {
                     className="w-full flex items-center space-x-2 px-4 py-2 text-sm text-gray-700 hover:bg-gray-50 disabled:opacity-50 disabled:cursor-not-allowed"
                   >
                     <Play className="w-4 h-4" />
-                    <span>{isMaterializingAll ? 'Materializing...' : 'Materialize All Assets'}</span>
+                    <span>{isMaterializingAll ? 'Running…' : 'Run everything'}</span>
                   </button>
                   <button
                     onClick={() => {

@@ -2233,6 +2233,8 @@ class ProjectService:
                 # Success!
                 _dependency_status[project.id] = {'status': 'success', 'error': None, 'output': output}
                 print(f"✅ [ASYNC] Dependencies installed successfully for project {project.id}")
+                from . import library_forms
+                await loop.run_in_executor(None, library_forms.start_for, self._get_project_dir(project))
 
             except Exception as e:
                 error_msg = str(e)

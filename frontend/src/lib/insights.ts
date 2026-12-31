@@ -60,8 +60,13 @@ export function fromChecks(checks: CheckRow[], now: number): Insight[] {
   told(checks.filter((c) => ['FAILED', 'FAIL', 'FAILING'].includes(said(c))), 'notpassed', 'didn’t pass', 'The check ran, and the data isn’t as it should be.');
   told(checks.filter((c) => ['EXECUTION_FAILED', 'ERROR'].includes(said(c))), 'couldnotrun', 'couldn’t run', 'So nobody knows whether the data is right.');
   const never = checks.filter((c) => !c.last_status || ['NEVER_RUN', 'NONE'].includes(said(c)));
-  if (never.length) out.push({ id: 'neverchecked', level: 'look', about: 'checks', title: `${some(never.length, 'check has', 'checks have')} never run`, text: 'Until they do, they don’t tell you anything.', more: never.map((c) => `${readable(c.label)} on ${c.target_asset_keys[0]}`), go: { to: 'checks' }, label: 'See the checks' });
+  if (never.length) out.push({ id: 'neverchecked', level: 'look', about: 'checks', title: `${some(never.length, 'check has', 'checks have')} never run`, text: never.length === 1 ? 'Until it does, it doesn’t tell you anything.' : 'Until they do, they don’t tell you anything.', more: never.map((c) => `${readable(c.label)} on ${c.target_asset_keys[0]}`), go: { to: 'checks' }, label: 'See the checks' });
   return out;
+}
+
+/** A project nothing has run in yet: one thing to do, said before anything that follows from it. */
+export function neverRun(steps: number, runs: Run[], made: Record<string, unknown>): boolean {
+  return steps > 0 && !runs.length && !Object.keys(made).length;
 }
 
 const isOn = (x: PrimitiveItem) => ['RUNNING', 'STARTED', 'ON'].includes(String(x.status).toUpperCase());

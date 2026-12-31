@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import type { PrimitiveItem, Run } from '@/services/api';
 import type { AgentHistory } from './agentHistory';
-import { byLevel, fromAgents, fromChecks, fromDrafts, fromMade, fromRuns, fromSchedules } from './insights';
+import { byLevel, fromAgents, fromChecks, fromDrafts, fromMade, fromRuns, fromSchedules, neverRun } from './insights';
 
 const NOW = 1_800_000_000, HOUR = 3600;
 const run = (job_name: string, status: string, hoursAgo: number, id = `${job_name}${hoursAgo}`) => ({ run_id: id, job_name, status, start_time: NOW - hoursAgo * HOUR, assets: [] }) as unknown as Run;
@@ -55,5 +55,14 @@ describe('what needs a look', () => {
   it('puts what is wrong first', () => {
     const all = [...fromDrafts(['x']), ...fromRuns([run('a_job', 'FAILURE', 1)], NOW)];
     expect(byLevel(all).map((g) => g.level)).toEqual(['now', 'look']);
+  });
+});
+
+describe('a project nothing has run in', () => {
+  it('is one with steps, and no run and nothing made', () => {
+    expect(neverRun(3, [], {})).toBe(true);
+    expect(neverRun(0, [], {})).toBe(false);
+    expect(neverRun(3, [run('a_job', 'FAILURE', 1)], {})).toBe(false);
+    expect(neverRun(3, [], { orders: { at: 1, ok: true } })).toBe(false);
   });
 });
