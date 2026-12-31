@@ -4,6 +4,7 @@ On Dagster+ Serverless the project's folder is all there is, and each run gets a
 gone when it ends. Values of keys are looked at, but only the key's name is ever told."""
 import ast
 import copy
+import filecmp
 import os
 import re
 import shutil
@@ -46,6 +47,15 @@ def _place(value: str, root: Path) -> Path:
     v = re.sub(r"^file://", "", v, flags=re.I)
     path = Path(os.path.expandvars(os.path.expanduser(v)))
     return Path(os.path.normpath(path if path.is_absolute() else root / path))
+
+
+def _where(value: str, root: Path) -> tuple[Path, str]:
+    """The place, and the pattern after it: a step that reads a folder can say which files, as in photos/*.jpg."""
+    path = _place(value, root)
+    if path.exists():
+        return path, ""
+    first = next((n for n, part in enumerate(path.parts) if n and re.search(r"[*?\[]", part)), None)
+    return (path, "") if first is None else (Path(*path.parts[:first]), "/" + "/".join(path.parts[first:]))
 
 
 def _inside(path: Path, root: Path) -> str | None:
@@ -121,7 +131,7 @@ def _path_finding(step: str, at: tuple, value: str, root: Path) -> dict[str, Any
         return None
     if templated and ("{{" in ROOT.sub("", value)):
         return None
-    path = _place(value, root)
+    path, _ = _where(value, root)
     within = _inside(path, root)
     if within is not None:
         if templated and _as_written(at):
@@ -154,8 +164,8 @@ def _approval(step: str, at: tuple, own: bool = False) -> dict[str, Any]:
                     step, at)
 
 
-def _in_steps(steps: list[tuple[str, dict[str, Any]]], root: Path, saved: dict[str, str], saving: set[str] = frozenset()) -> Iterator[dict[str, Any]]:
-    """`saving`: the steps whose file_path is what they write."""
+def _in_steps(steps: list[tuple[str, dict[str, Any]]], root: Path, saved: dict[str, str], saving: set[str] = frozenset(), kept: set[Path] = frozenset()) -> Iterator[dict[str, Any]]:
+    """`saving`: the steps whose file_path is what they write. `kept`: folders that another step copies to cloud storage."""
     keys: dict[str, str] = {}
     for step, attributes in steps:
         for at, value in _values(attributes):
@@ -183,7 +193,7 @@ def _in_steps(steps: list[tuple[str, dict[str, Any]]], root: Path, saved: dict[s
             elif key == "remember_answers_in" and _on_disk(value):
                 yield _finding("forgotten", "AI answers aren’t remembered there", "They are kept in a file, and on Dagster+ that is gone after the run. So AI does every row again each time, and you pay for it again. "
                                "Keep them in cloud storage: an address that starts with s3://, gs:// or az://.", step, at, sure=False)
-            elif (key in _WRITES or (at == ("file_path",) and step in saving)) and _on_disk(value):
+            elif (key in _WRITES or (at == ("file_path",) and step in saving)) and _on_disk(value) and _place(value, root) not in kept:
                 yield _finding("written", f"{Path(value.strip()).name} is gone after the run", "It is saved on the computer that runs it, and on Dagster+ that is a new one every time. "
                                "Save it in cloud storage to keep it.", step, at, sure=False)
         if any(value.startswith("claude-code/") for at, value in _values(attributes) if at[-1] == "model"):
@@ -255,14 +265,21 @@ def check(root: Path) -> list[dict[str, Any]]:
     typed = _typed_steps(root)
     steps = [(name, attributes) for name, _, attributes in typed]
     saving = {name for name, kind, _ in typed if kind in _SAVES_FILES}
-    found = {f["id"]: f for f in [*_in_steps(steps, root, read_env_file(root), saving), *_in_code(root), *_left_out(steps, root)]}
+    kept = {_place(str(a["source_url"]), root) for _, kind, a in typed
+            if kind == "ObjectStoreCopyAssetComponent" and "://" in str(a.get("dest_url") or "") and _on_disk(str(a.get("source_url") or "://"))}
+    found = {f["id"]: f for f in [*_in_steps(steps, root, read_env_file(root), saving, kept), *_in_code(root), *_left_out(steps, root)]}
     return sorted(found.values(), key=lambda f: not f["sure"])
 
 
-def _free_name(folder: Path, name: str) -> Path:
-    target, n = folder / name, 2
-    while target.exists():
-        target = folder / f"{Path(name).stem}-{n}{Path(name).suffix}"
+def _same(a: Path, b: Path) -> bool:
+    return a.is_file() and b.is_file() and filecmp.cmp(a, b, shallow=False)
+
+
+def _free_name(folder: Path, path: Path) -> Path:
+    """Where to copy it. A copy that is already there and has the same in it is used again."""
+    target, n = folder / path.name, 2
+    while target.exists() and not _same(path, target):
+        target = folder / f"{path.stem}-{n}{path.suffix}"
         n += 1
     return target
 
@@ -276,16 +293,16 @@ def fix(root: Path, finding_id: str) -> tuple[str, dict[str, Any], str]:
         raise LookupError("That isn't a problem any more. Check again.")
     at = found["at"]
     attributes = next(a for s, a in _steps(root) if s == found["step"] and at[0] in a and _at(a, at) is not None)
-    path = _place(_at(attributes, at), root)
+    path, pattern = _where(_at(attributes, at), root)
     if found["kind"] == "outside":
         (root / "data").mkdir(exist_ok=True)
-        target = _free_name(root / "data", path.name)
-        shutil.copytree(path, target, symlinks=False, ignore=shutil.ignore_patterns(".git", ".venv", "node_modules", "__pycache__", ".env")) if path.is_dir() else shutil.copy2(path, target)
+        target = _free_name(root / "data", path)
+        target.exists() or (shutil.copytree(path, target, symlinks=False, ignore=shutil.ignore_patterns(".git", ".venv", "node_modules", "__pycache__", ".env")) if path.is_dir() else shutil.copy2(path, target))
         within = target.relative_to(root).as_posix()
     else:
         within = _inside(path, root) or ""
     changed = copy.deepcopy(attributes[at[0]])
-    new = within or "." if _as_written(at) else f"{{{{ project_root }}}}/{within}".rstrip("/")
+    new = (within or ".") + pattern if _as_written(at) else f"{{{{ project_root }}}}/{within}".rstrip("/") + pattern
     if len(at) == 1:
         changed = new
     else:
