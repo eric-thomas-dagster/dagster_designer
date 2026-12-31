@@ -3,7 +3,7 @@ import { leftOutNote, rangesOf, stepsForPart, stepsForParts } from '@/lib/partRu
 import { trackRun, useIsRunning } from '@/lib/runningAssets';
 import { deleteStep } from '@/lib/stepEdits';
 import { materializeFailure } from '@/lib/materializeError';
-import { stepTitle } from '@/lib/stepTitle';
+import { stepAbout, stepTitle } from '@/lib/stepTitle';
 import { useState, useEffect, useMemo, useRef, Suspense } from 'react';
 import { useSimpleMode } from '@/hooks/useSimpleMode';
 import { useQuery } from '@tanstack/react-query';
@@ -505,7 +505,8 @@ export function PropertyPanel({ nodeId, onConfigureComponent, onOpenFile, onNewP
         const existingAssetKey = node.data.asset_key || node.id;
         const overrides = (currentProject?.asset_field_overrides || {})[existingAssetKey];
         setEditableMetadata({
-          description: overrides?.description || node.data.description || '',
+          // A text that comes with the component isn't about this step, and saving would have made it the person's own.
+          description: overrides?.description || (stepAbout(node.data) === (node.data.description || '') ? node.data.description : '') || '',
           group_name: overrides?.group_name || node.data.group_name || '',
           owners: overrides?.owners || node.data.owners || [],
           tags: Object.entries(overrides?.tags || {}).map(([k, v]) => `${k}=${v}`).join(', '),
@@ -1096,7 +1097,7 @@ export function PropertyPanel({ nodeId, onConfigureComponent, onOpenFile, onNewP
                 setHasEdited(true);
               }}
               className="w-full px-3 py-2 text-sm border border-gray-300 rounded-md focus:outline-none focus:ring-2 focus:ring-blue-500"
-              placeholder={simple ? 'What is this step for?' : 'Add a description for this asset...'}
+              placeholder={simple ? stepAbout(node.data) || 'What is this step for?' : 'Add a description for this asset...'}
               rows={4}
             />
           </div>

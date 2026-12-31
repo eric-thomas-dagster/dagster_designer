@@ -18,6 +18,8 @@ export interface ExistingPipeline {
   stepIndex: number;
   /** Every step, for the step picker; empty for the flat shape (one step). */
   steps: PipelineRecipeStep[];
+  /** The table it makes, when these are its last steps: what the last run saved is then what they give. */
+  madeAs?: string;
   /** What the step starts from, in words ("URL contacts.csv", "step clean"). */
   sourceLabel: string;
   /** warehouse_pipeline only: its SQL dialect. */
