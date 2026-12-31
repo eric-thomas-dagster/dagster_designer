@@ -19,7 +19,10 @@ export interface Lookup {
 
 const KNOWN: { type: string; field: RegExp; what: string; keep: 'id' | 'name'; noun: string; inside?: string; unless?: string }[] = [
   { type: 'SlackResource', field: /^(slack_)?channel_ids?$/, what: 'slack_channels', keep: 'id', noun: 'channel' },
-  { type: 'SlackResource', field: /^(slack_)?channel(_template)?$/, what: 'slack_channels', keep: 'name', noun: 'channel' },
+  // Posting is fine with a name, but reading what was posted takes the ID, so that is what's kept. The name is what people see.
+  { type: 'SlackResource', field: /^(slack_)?channel$/, what: 'slack_channels', keep: 'id', noun: 'channel' },
+  { type: 'SlackResource', field: /^channel_template$/, what: 'slack_channels', keep: 'name', noun: 'channel' },
+  { type: 'SlackResource', field: /^(approver_allowlist|ping_users_on_post|escalate_slack_user)$/, what: 'slack_people', keep: 'id', noun: 'person' },
   { type: 'NotionResource', field: /^database_ids?$/, what: 'notion_databases', keep: 'id', noun: 'database' },
   // Where the owner is a setting of its own, the name alone is wanted.
   { type: 'GithubResource', field: /^(repo|repository)$/, what: 'github_repositories', keep: 'name', noun: 'repository', unless: 'owner' },

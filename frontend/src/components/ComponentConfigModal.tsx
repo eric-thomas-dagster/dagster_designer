@@ -22,7 +22,7 @@ import { ConnectionField, useConnectionCatalog } from './ConnectionField';
 import { StepEmail } from './StepEmail';
 import { LookupPicker } from './LookupPicker';
 import { lookupFor } from '@/lib/serviceLookups';
-import { channelsFrom } from '@/lib/agentSlack';
+import { channelsFrom, peopleFrom } from '@/lib/agentSlack';
 import { KeyOrValue } from './KeyOrValue';
 import { BackupAI } from './BackupAI';
 import { SavedKeyField } from './SavedKeyField';
@@ -1873,7 +1873,7 @@ export function ComponentConfigModal({
       const picked = (Array.isArray(value) ? value : [value]).filter((v) => typeof v === 'string' && v);
       return (
         <LookupPicker key={`${lookup.connection}/${lookup.inside ?? ''}`} projectId={currentProject.id} lookup={lookup} label={fieldName} value={picked}
-          read={lookup.what === 'slack_channels' && lookup.keep === 'id' ? channelsFrom : undefined}
+          read={lookup.what === 'slack_people' ? peopleFrom : lookup.what === 'slack_channels' && lookup.keep === 'id' ? channelsFrom : undefined}
           onChange={(next) => handleFieldChange(fieldName, lookup.many ? next : next[0] ?? '')} />
       );
     }

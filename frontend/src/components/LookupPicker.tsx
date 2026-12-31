@@ -4,6 +4,8 @@ import { ChevronDown, Loader2, Lock, X } from 'lucide-react';
 import { connectionsApi, type LookupValue } from '@/services/api';
 import type { Lookup } from '@/lib/serviceLookups';
 
+const PLURALS: Record<string, string> = { person: 'people', repository: 'repositories' };
+
 /** Pick from what's really in the connected account, by name. What isn't in the list can still be typed. */
 export function LookupPicker({ projectId, lookup, value, onChange, label, read = (t) => [t.trim()], placeholder }: {
   projectId: string;
@@ -19,6 +21,7 @@ export function LookupPicker({ projectId, lookup, value, onChange, label, read =
   const [open, setOpen] = useState(false);
   const [at, setAt] = useState(0);
   const [asked, setAsked] = useState('');
+  const plural = PLURALS[lookup.noun] ?? `${lookup.noun}s`;
   const box = useRef<HTMLDivElement>(null);
   const { what, connection, inside, keep, many, noun } = lookup;
   const all = useQuery({
@@ -48,9 +51,9 @@ export function LookupPicker({ projectId, lookup, value, onChange, label, read =
   const seen = new Set<string>();
   const shown = known.filter((v) => { const k = kept(v); if (seen.has(k) || value.includes(k)) return false; seen.add(k); return v.name.toLowerCase().includes(words); }).slice(0, 50);
   const take = (next: string[]) => { onChange(many ? [...new Set([...value, ...next])] : next.slice(-1)); setText(''); setAt(0); setOpen(many); };
-  const typed = () => { const next = read(text).filter(Boolean); if (next.length) take(next); };
+  const typed = () => { const next = read(text).filter(Boolean).map((t) => { const v = find(t) ?? known.find((k) => k.name.replace(/^#/, '') === t.replace(/^#/, '')); return v ? kept(v) : t; }); if (next.length) take(next); };
   const outside = value.map(find).filter((v) => v?.app_is_a_member === false);
-  const failed = all.data?.error || (all.error ? `The ${noun}s couldn't be listed.` : null);
+  const failed = all.data?.error || (all.error ? `The ${plural} couldn't be listed.` : null);
 
   return (
     <div ref={box} className="relative mt-1 font-normal">
@@ -80,7 +83,7 @@ export function LookupPicker({ projectId, lookup, value, onChange, label, read =
         {all.isFetching || searched.isFetching ? <Loader2 className="h-3.5 w-3.5 flex-shrink-0 animate-spin text-gray-400" /> : <ChevronDown className="h-3.5 w-3.5 flex-shrink-0 text-gray-400" />}
       </div>
       {open && (shown.length > 0 || words || (all.data && !failed)) && (
-        <ul role="listbox" aria-label={`${noun}s`} className="absolute z-20 mt-1 max-h-56 w-full overflow-y-auto rounded-md border border-gray-200 bg-white py-1 shadow-lg">
+        <ul role="listbox" aria-label={plural} className="absolute z-20 mt-1 max-h-56 w-full overflow-y-auto rounded-md border border-gray-200 bg-white py-1 shadow-lg">
           {shown.map((v, i) => (
             <li key={kept(v)} role="option" aria-selected={i === at} onPointerDown={(e) => { e.preventDefault(); take([kept(v)]); }} onPointerEnter={() => setAt(i)}
               className={`flex cursor-pointer items-center gap-1.5 px-2.5 py-1 text-sm ${i === at ? 'bg-violet-50 text-violet-900' : 'text-gray-800'}`}>
@@ -91,7 +94,7 @@ export function LookupPicker({ projectId, lookup, value, onChange, label, read =
           ))}
           {!shown.length && (words
             ? <li role="option" aria-selected onPointerDown={(e) => { e.preventDefault(); typed(); }} className="cursor-pointer px-2.5 py-1 text-sm text-gray-700">Use “{text.trim()}”</li>
-            : <li className="px-2.5 py-1 text-xs text-gray-500">{value.length ? 'No others.' : `This connection can't see any ${noun}s.`}</li>)}
+            : <li className="px-2.5 py-1 text-xs text-gray-500">{value.length ? 'No others.' : `This connection can't see any ${plural}.`}</li>)}
         </ul>
       )}
       {failed && <span role="status" className="mt-0.5 block text-[11px] text-amber-700">{failed} You can still type it.</span>}

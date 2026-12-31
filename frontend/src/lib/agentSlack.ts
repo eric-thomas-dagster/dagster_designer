@@ -217,6 +217,9 @@ export function sendProblem(a: Settings): string | null {
 /** Why it can't be connected to Slack yet; null when it can, or needn't be. */
 export const slackProblem = (a: Settings): string | null => listenProblem(a) ?? sendProblem(a);
 export const isChannelId = (text: string) => /^[CDG][A-Z0-9]{6,}$/.test(text);
+/** People as pasted: member IDs, or links to their profiles. */
+export const peopleFrom = (text: string): string[] => [...new Set(text.split(/[,\n]+/).map((t) => t.match(/\/team\/([A-Z0-9]+)/)?.[1] ?? t.trim()).filter(Boolean))];
+
 /** Channel IDs as they're typed or pasted, also as the link Slack copies for a channel. */
 export const channelsFrom = (text: string): string[] => [...new Set(text.split(/[\s,]+/).map((t) => t.match(/\/archives\/([A-Z0-9]+)/)?.[1] ?? t.trim()).filter(Boolean))];
 

@@ -197,8 +197,8 @@ async def _get(http: httpx.AsyncClient, method: str, url: str, **kw: Any) -> Any
 
 
 _SLACK_LISTS = {
-    "conversations.list": "Slack doesn't let this app list your channels. In Slack, a channel's ID is at the bottom of its details.",
-    "users.list": "Slack doesn't let this app list the people. In Slack, someone's member ID is in their profile, under Copy member ID.",
+    "conversations.list": "To pick from a list, give your Slack app the channels:read permission and install it again. Until then: a channel's ID is at the bottom of its details in Slack.",
+    "users.list": "To pick from a list, give your Slack app the users:read permission and install it again. Until then: someone's ID is in their Slack profile, under Copy member ID.",
 }
 
 
@@ -235,7 +235,7 @@ async def _slack_channels(http, token, _):
 
 async def _slack_people(http, token, _):
     rows = await _slack(http, token, "users.list", {}, "members")
-    return [{"id": u["id"], "name": u.get("real_name") or u.get("name")} for u in rows if not u.get("deleted") and not u.get("is_bot")]
+    return [{"id": u["id"], "name": u.get("real_name") or u.get("name")} for u in rows if not u.get("deleted") and not u.get("is_bot") and u["id"] != "USLACKBOT"]
 
 
 async def _github_repositories(http, token, _):

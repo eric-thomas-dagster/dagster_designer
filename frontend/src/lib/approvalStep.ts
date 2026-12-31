@@ -46,11 +46,11 @@ export function approvalStep(id: string, source: string, project: Pick<Project, 
 }
 
 /** Where else an agent's approval is asked: the steps that watch the folder it keeps its questions in. */
-export function askedIn(components: Project['components'], folder: string | undefined): Array<{ id: string; chat: Chat; channel: string }> {
+export function askedIn(components: Project['components'], folder: string | undefined): Array<{ id: string; chat: Chat; channel: string; connection?: string }> {
   if (!folder) return [];
   return components.flatMap((c) => {
     const chat = extractComponentId(c.component_type);
     const a = c.attributes ?? {};
-    return isChat(chat) && a.target === 'agentic_pipeline' && (a.approval_dir_display ?? a.approval_dir) === folder ? [{ id: c.id, chat, channel: String(a.slack_channel ?? '') }] : [];
+    return isChat(chat) && a.target === 'agentic_pipeline' && (a.approval_dir_display ?? a.approval_dir) === folder ? [{ id: c.id, chat, channel: String(a.slack_channel ?? ''), ...(a.resource_key ? { connection: String(a.resource_key) } : {}) }] : [];
   });
 }
