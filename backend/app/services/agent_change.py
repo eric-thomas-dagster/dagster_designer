@@ -1,6 +1,7 @@
 """Another version of an agent that is live on Dagster+: its own file with only the lines that change, for a draft or for the sandbox."""
 import difflib
 import re
+from collections.abc import Callable
 from typing import Any
 
 import yaml
@@ -60,13 +61,14 @@ def changed(attributes: dict[str, Any], changes: list[dict[str, Any]]) -> dict[s
     return {**attributes, "steps": steps}
 
 
-def in_file(text: str, agent: str, changes: list[dict[str, str]]) -> tuple[str, dict[str, Any], dict[str, Any]] | None:
-    """(the file changed, the agent's settings before, and after); None when the agent isn't in this file."""
+def in_file(text: str, agent: str, changes: list[dict[str, str]], settings: Callable[[dict[str, Any]], dict[str, Any]] | None = None) -> tuple[str, dict[str, Any], dict[str, Any]] | None:
+    """(the file changed, the agent's settings before, and after); None when the agent isn't in this file.
+    `settings`: all of them after, from the ones before, in place of `changes`."""
     parts = _parts(text)
     for i, (piece, doc) in enumerate(parts):
         a = _attributes(doc)
         if doc and _class(doc.get("type")) == "AgenticPipelineComponent" and a.get("asset_name_prefix") == agent:
-            after = changed(a, changes)
+            after = settings(a) if settings else changed(a, changes)
             return "".join([p for p, _ in parts[:i]] + [_same_end(piece, patched(piece, {**doc, "attributes": after}))] + [p for p, _ in parts[i + 1:]]), a, after
     return None
 
@@ -136,7 +138,19 @@ async def settings_of(project: Any, code_location: str, agent: str) -> dict[str,
     return (await plan(project, code_location, agent, []))["settings"]
 
 
-async def plan(project: Any, code_location: str, agent: str, changes: list[dict[str, Any]]) -> dict[str, Any]:
+async def edited(project: Any, code_location: str, agent: str, settings: dict[str, Any]) -> dict[str, Any]:
+    """The plan for an agent that was edited as a whole. What the form filled in by itself stays out of its file."""
+    from .connection_change import only_changed
+    from .genie_service import _fetch_schema, fetch_manifest
+    entry = next((c for c in (await fetch_manifest()).get("components") or [] if c.get("id") == "agentic_pipeline"), {})
+    about = await _fetch_schema(entry["schema_url"]) if entry.get("schema_url") else None
+    out = await plan(project, code_location, agent, [], lambda before: only_changed(before, settings, (about or {}).get("attributes") or {}))
+    if not out["difference"]:
+        raise plus_change.ChangeError("Nothing was changed.")
+    return out
+
+
+async def plan(project: Any, code_location: str, agent: str, changes: list[dict[str, Any]], settings: Callable[[dict[str, Any]], dict[str, Any]] | None = None) -> dict[str, Any]:
     """What would change in the repository, and what the sandbox needs to try it. Nothing is sent."""
     from .genie_service import fetch_manifest
     from .dagster_plus_token import project_token
@@ -149,7 +163,7 @@ async def plan(project: Any, code_location: str, agent: str, changes: list[dict[
         found, paths = await _steps(gh, home.defs_subdir, ref), await gh.files(ref)
     texts = {f["path"]: f["text"] for f in found.values()}
     for path, text in texts.items():
-        new = in_file(text, agent, changes)
+        new = in_file(text, agent, changes, settings)
         if new:
             if "\r\n" in text:  # its own line ends, or the pull request would show every line
                 new = (new[0].replace("\n", "\r\n"), *new[1:])

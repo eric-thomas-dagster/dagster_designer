@@ -1,5 +1,6 @@
 import { useState } from 'react';
 import { Loader2, Plus } from 'lucide-react';
+import { useLiveAgent } from '@/lib/liveAgent';
 import { useProjectStore } from '@/hooks/useProject';
 import { ADDING_HINT } from '@/lib/addStep';
 import { FILES, FILES_LIBRARY, libraryProblem, limitOf, lookupsIn, prefixOf, runsOf, saveTool, toolFor, toolSettings, usesTool, withLimit, withLookup, type Lookup } from '@/lib/agentLookups';
@@ -56,9 +57,10 @@ export function AgentLookups({ attributes, onChange, title = 'What can it look t
   const { busy, problem, setProblem, setUp } = useLookupTool();
   /** With what: the list, or the tables of a database straight away. */
   const [adding, setAdding] = useState<'any' | 'tables' | null>(null);
-  const { data: registered } = useAgentTools(project);
+  const { data: registered, isError, refetch } = useAgentTools(project);
+  const live = useLiveAgent();
   if (!project) return null;
-  const lookups = [...lookupsIn(project.components), runsOf(project), FILES];
+  const lookups = live ? [] : [...lookupsIn(project.components), runsOf(project), FILES];
 
   const toggle = (lookup: Lookup, on: boolean) => {
     if (on) return void setUp(lookup, (tool) => onChange(withLookup(attributes, tool, true)));
@@ -92,12 +94,15 @@ export function AgentLookups({ attributes, onChange, title = 'What can it look t
                 <span className="flex-1 truncate" title={s.name}>{readable(s.name)}</span>
                 <span className="text-xs text-gray-500">{s.service.toLowerCase() === s.name.replace(/[_-]/g, ' ').toLowerCase() ? s.about : s.service}</span>
               </label>
-              {on && <Limit projectId={project.id} server={s} chosen={limitOf(attributes, prefix)} onChange={(tools) => onChange(withLimit(project.components, attributes, prefix, tools))} />}
+              {on && live && limitOf(attributes, prefix) && <p className="mb-1 ml-6 text-xs text-gray-600">It may use only {limitOf(attributes, prefix)!.join(', ')}.</p>}
+              {on && !live && <Limit projectId={project.id} server={s} chosen={limitOf(attributes, prefix)} onChange={(tools) => onChange(withLimit(project.components, attributes, prefix, tools))} />}
             </div>
           );
         })}
       </div>
-      {registered && (
+      {live && !registered && (isError ? <p className="text-xs text-gray-600">Its tools couldn’t be read from Dagster+. The ones it has stay as they are. <button type="button" onClick={() => void refetch()} className="text-primary underline">Try again</button></p> : <p role="status" className="text-xs text-gray-500">Asking Dagster+ which tools there are…</p>)}
+      {live && registered?.servers.length === 0 && <p className="text-xs text-gray-500">{live} has no tools for agents yet. Add one under Connections.</p>}
+      {registered && !live && (
         <div className="mt-1.5 flex flex-wrap gap-x-4 gap-y-1">
           {([['tables', 'Add tables from a database'], ['any', 'Add other tools']] as const).map(([what, label]) => (
             <button key={what} type="button" onClick={() => setAdding(what)} className="inline-flex items-center gap-1 text-xs text-primary hover:underline"><Plus className="h-3 w-3" /> {label}</button>
@@ -107,7 +112,7 @@ export function AgentLookups({ attributes, onChange, title = 'What can it look t
       {adding && registered && (
         <AddAgentTools project={project} offered={registered.offered} servers={registered.servers} start={adding === 'tables' ? TABLES_TOOL : undefined} onClose={() => setAdding(null)} onAdded={(name) => { setAdding(null); onChange(withLookup(attributes, name, true)); }} />
       )}
-      {lookupsIn(project.components).length === 0 && <p className="mt-1 text-xs text-gray-500">Knowledge bases and graphs you make under Templates show up here too.</p>}
+      {!live && lookupsIn(project.components).length === 0 && <p className="mt-1 text-xs text-gray-500">Knowledge bases and graphs you make under Templates show up here too.</p>}
       {busy && <p className="mt-1 text-xs text-gray-500">{ADDING_HINT}</p>}
       {problem && <p role="alert" className="mt-1 text-xs text-red-700 whitespace-pre-wrap break-words">{problem}</p>}
     </fieldset>

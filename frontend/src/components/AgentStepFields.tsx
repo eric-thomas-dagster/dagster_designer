@@ -2,6 +2,7 @@ import { useMemo, useRef, useState } from 'react';
 import Editor from '@monaco-editor/react';
 import { useQuery } from '@tanstack/react-query';
 import { ChevronDown, Loader2, Plus, X } from 'lucide-react';
+import { useLiveAgent } from '@/lib/liveAgent';
 import { useProjectStore } from '@/hooks/useProject';
 import { useIsDarkMode } from '@/hooks/useIsDarkMode';
 import { conditionOf, detailsOf, readable, readsFrom, rulesOf, stepsOf, TESTS, toId, type Rule, type Step } from '@/lib/agentFlow';
@@ -172,6 +173,7 @@ const START = `def run(text: str) -> dict:
 /** Code of the person's own. It's a file of the project, so it goes along to GitHub and Dagster+. */
 export function PythonFields({ attributes, step, set }: { attributes: Settings; step: Step; set: SetStep }) {
   const project = useProjectStore((s) => s.currentProject);
+  const live = useLiveAgent();
   const isDark = useIsDarkMode();
   const root = project?.root_module || project?.directory_name;
   const module = String(step.entry_module || `${root}.agent_code.${attributes.asset_name_prefix || 'agent'}_${step.id}`);
@@ -188,6 +190,7 @@ export function PythonFields({ attributes, step, set }: { attributes: Settings; 
   const now = useRef({ code, set });
   now.current = { code, set };
   if (!project) return null;
+  if (live) return <p className="text-xs text-gray-600">Runs <code>{step.entry_callable}</code> in <code>{module}</code>. Its code is changed in the repository.</p>;
   if (!ours) return <p className="text-xs text-gray-600">Runs <code>{step.entry_callable}</code> in <code>{module}</code>. Change it under “Everything about this step”.</p>;
   const save = async () => {
     const writing = now.current.code;
@@ -325,6 +328,7 @@ function ToolValue({ value, yesNo, onChange }: { value: unknown; yesNo: boolean;
 export function ToolFields({ step, set }: { step: Step; set: SetStep }) {
   const project = useProjectStore((s) => s.currentProject);
   const { data: registered } = useAgentTools(project);
+  const live = useLiveAgent();
   const [adding, setAdding] = useState(false);
   if (!project) return null;
   const key: string = step.server?.server_resource_key ?? '';
@@ -352,9 +356,14 @@ export function ToolFields({ step, set }: { step: Step; set: SetStep }) {
           </select>
         </Field>
       ) : <p className="text-xs text-gray-600">This project has no services with tools yet.</p>}
-      <button type="button" onClick={() => setAdding(true)} disabled={!registered} className={LINK}><Plus className="h-3.5 w-3.5" /> Add a service</button>
+      {live ? key && (
+        <>
+          <Field label="Which tool?"><input value={step.mcp_tool_name ?? ''} onChange={(e) => set({ mcp_tool_name: e.target.value })} className={INPUT_CLASS} /></Field>
+          {Object.keys(args).map((name) => <Field key={name} label={readable(name)}><ToolValue key={`${step.mcp_tool_name}:${name}`} value={args[name]} yesNo={typeof args[name] === 'boolean'} onChange={(v) => put(name, v, Array.isArray(args[name]) ? 'array' : typeof args[name])} /></Field>)}
+        </>
+      ) : <button type="button" onClick={() => setAdding(true)} disabled={!registered} className={LINK}><Plus className="h-3.5 w-3.5" /> Add a service</button>}
       {adding && registered && <AddAgentTools project={project} offered={registered.offered} servers={registered.servers} onClose={() => setAdding(false)} onAdded={(name) => { setAdding(false); change(name); }} />}
-      {server && (
+      {server && !live && (
         <ServerToolList projectId={project.id} server={server}>
           {(tools) => {
             const tool = tools.find((t) => t.name === step.mcp_tool_name);

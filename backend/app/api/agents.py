@@ -790,12 +790,21 @@ class AgentChange(BaseModel):
     title: str = ""
 
 
-async def _plan(project_id: str, body: AgentChange) -> tuple[Any, dict[str, Any]]:
+class AgentEdit(BaseModel):
+    """`attributes`: all of the agent's settings, as they should be."""
+    code_location: str
+    agent: str
+    attributes: dict[str, Any]
+
+
+async def _plan(project_id: str, body: AgentChange | AgentEdit) -> tuple[Any, dict[str, Any]]:
     from ..services.dagster_plus_client import DagsterPlusError
     project, _ = _project(project_id)
     if not project.is_dagster_plus:
         raise HTTPException(status_code=400, detail="This is for agents that are live on Dagster+.")
     try:
+        if isinstance(body, AgentEdit):
+            return project, await agent_change.edited(project, body.code_location, body.agent, body.attributes)
         return project, await agent_change.plan(project, body.code_location, body.agent, [c.model_dump(exclude_none=True) for c in body.changes])
     except (plus_change.ChangeError, DagsterPlusError) as e:
         raise HTTPException(status_code=409, detail=str(e))
@@ -812,10 +821,22 @@ async def plan_change(project_id: str, body: AgentChange) -> dict[str, Any]:
 async def draft_change(project_id: str, body: AgentChange) -> dict[str, Any]:
     """Keeps the change as a draft. Its pull request is only opened when the person says so."""
     project, plan = await _plan(project_id, body)
-    draft = drafts_service.create_draft(
+    return _draft_of(project_id, project, body, plan, body.title)
+
+
+@router.post("/{project_id}/deployed/draft")
+async def draft_edit(project_id: str, body: AgentEdit) -> dict[str, Any]:
+    """An agent that is live on Dagster+, edited as a whole: kept as a draft with only the lines that change."""
+    from .drafts import _no_secrets
+    _no_secrets(body.attributes)
+    project, plan = await _plan(project_id, body)
+    return _draft_of(project_id, project, body, plan)
+
+
+def _draft_of(project_id: str, project: Any, body: AgentChange | AgentEdit, plan: dict[str, Any], title: str = "") -> dict[str, Any]:
+    return drafts_service.create_draft(
         project_id=project_id, location_name=body.code_location, deployment_name=project.dagster_plus_deployment, component_type="AgenticPipelineComponent",
-        component_id=body.agent, attributes=plan["difference"], title=body.title or f"Change {body.agent}", edit={k: plan[k] for k in ("path", "before", "after")})
-    return draft.model_dump()
+        component_id=body.agent, attributes=plan["difference"], title=title or f"Change {body.agent}", edit={k: plan[k] for k in ("path", "before", "after")}).model_dump()
 
 
 @router.get("/{project_id}/approvals")

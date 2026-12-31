@@ -1,7 +1,9 @@
 import { useState } from 'react';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { AlertCircle, Loader2, Pencil, Plus, Trash2, Wrench, X } from 'lucide-react';
-import { agentToolsApi, projectsApi, type OfferedServer, type ToolServer } from '@/services/api';
+import { readable } from '@/lib/agentFlow';
+import { useLiveAgent } from '@/lib/liveAgent';
+import { connectionsApi, agentToolsApi, projectsApi, type OfferedServer, type ToolServer } from '@/services/api';
 import { useProjectStore } from '@/hooks/useProject';
 import { readsTables, TABLES_TOOL } from '@/lib/agentTables';
 import { componentVersionNote, useLibraryVersion } from '@/lib/libraryVersion';
@@ -14,11 +16,18 @@ import { WebServiceTools } from './WebServiceTools';
 
 const words = (e: any, fallback: string) => e?.response?.data?.detail || e?.message || fallback;
 
-/** The MCP servers a project has registered, and the ones it could add. */
+/** The MCP servers a project has registered, and the ones it could add. For an agent on Dagster+: the ones its code location has. */
 export function useAgentTools(project: Project | null) {
+  const live = useLiveAgent();
   return useQuery({
-    queryKey: ['agent-tools', project?.id, project?.updated_at],
-    queryFn: () => agentToolsApi.list(project!.id),
+    queryKey: ['agent-tools', project?.id, project?.updated_at, ...(live ? [live] : [])],
+    queryFn: async (): ReturnType<typeof agentToolsApi.list> => {
+      if (!live) return agentToolsApi.list(project!.id);
+      const { connections } = await connectionsApi.live(project!.id);
+      return { offered: [], servers: connections.filter((c) => c.for_agents && c.code_location === live).map((c) => ({
+        step: c.name, name: c.name, service: c.service || readable(c.name), about: c.about, form: null, used_by: c.steps, missing: [], on_dagster_plus: null, sign_in: null, renewer: null,
+      })) };
+    },
     enabled: !!project,
     staleTime: 60_000,
     placeholderData: (previous) => previous,
