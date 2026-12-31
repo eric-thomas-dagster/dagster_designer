@@ -3,7 +3,7 @@ import { openRun } from '@/lib/runLink';
 import { Few } from './Few';
 import { useQuery } from '@tanstack/react-query';
 import { onFocusOnMap, takeFocusOnMap } from '@/lib/mapFocus';
-import React, { memo, useCallback, useEffect, useRef, useState } from 'react';
+import React, { memo, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { useSimpleMode } from '@/hooks/useSimpleMode';
 import { PageHeader } from './PageHeader';
 import { askWhatGoesIn } from './AgentRun';
@@ -13,6 +13,7 @@ import { groupTitle, shownKinds, stepAbout, stepTitle } from '@/lib/stepTitle';
 import { isManualLayout, markManualLayout } from '@/lib/manualLayout';
 import { ioIncompatibility } from '@/lib/ioCompat';
 import { takeToShow } from '@/lib/newStep';
+import { SaveTemplateDialog } from './SaveTemplateDialog';
 import { connectingStep, deleteStep, newStepLoads, onStepEdit, rememberPlace } from '@/lib/stepEdits';
 import { createHistory, createLineQueue, droppedStep, getMapDrop, makesLoop, setMapDrop, underPoint, type Edit, type LineChange } from '@/lib/mapEdits';
 import { AddStepHere } from './AddStepHere';
@@ -87,7 +88,7 @@ type CatalogSortColumn = 'asset_key' | 'group' | 'made' | 'checks';
 import { useProjectStore } from '@/hooks/useProject';
 import { useIsDarkMode } from '@/hooks/useIsDarkMode';
 import { projectsApi, componentsApi, partitionsApi, API_BASE } from '@/services/api';
-import { Play, Plug, Plus, Wrench, Layers, CheckCircle, Group, Ungroup, Undo2, Redo2 } from 'lucide-react';
+import { Bookmark, Play, Plug, Plus, Wrench, Layers, CheckCircle, Group, Ungroup, Undo2, Redo2 } from 'lucide-react';
 import type { GraphNode, GraphEdge, ComponentSchema, LazyGraphInfo } from '@/types';
 import { dbg } from '@/lib/debug';
 import { lineWords, mapGroup, placeGroups, tellGroupsApart } from '@/lib/mapGroups';
@@ -2399,6 +2400,9 @@ function GraphEditorInner({ onNodeSelect, onPrimitiveClick, onAddDataSource, vie
     );
   }, [onNodeSelect, setNodes]);
 
+  const [savingTemplate, setSavingTemplate] = useState<string[] | null>(null);
+  const pickedSteps = useMemo(() => [...new Set(nodes.filter((n) => n.selected && n.data?.node_kind === 'asset' && n.data?.component_id).map((n) => String(n.data.component_id)))], [nodes]);
+
   /** Deletes the steps that make these boxes, at once: one Undo brings them all back. */
   const deleteBoxes = useCallback((boxes: Node[]) => {
     if (!currentProject) return;
@@ -3305,6 +3309,11 @@ function GraphEditorInner({ onNodeSelect, onPrimitiveClick, onAddDataSource, vie
               <span className="text-xs text-gray-500 mr-1 whitespace-nowrap">
                 {selectedAssets.length} selected
               </span>
+              {!readOnlyMode && !(currentProject as any)?.is_dagster_plus && pickedSteps.length > 1 && (
+                <button type="button" onClick={() => setSavingTemplate(pickedSteps)} title="Use these steps again with other settings, here or in another project" className="flex items-center gap-1.5 whitespace-nowrap rounded-md border border-gray-300 bg-white px-3 py-1.5 text-sm text-gray-700 hover:bg-gray-50">
+                  <Bookmark className="h-4 w-4" /> Save as a template
+                </button>
+              )}
               <Term name="materialize" asChild side="bottom">
               <button
                 onClick={handleMaterializeSelected}
@@ -3661,6 +3670,7 @@ function GraphEditorInner({ onNodeSelect, onPrimitiveClick, onAddDataSource, vie
         );
       })()}
 
+      {savingTemplate && <SaveTemplateDialog picked={savingTemplate} onClose={() => setSavingTemplate(null)} />}
       {viewMode === 'graph' && (
       <div ref={mapPane} className="flex-1 min-h-0 relative">
       {nextStep && (
