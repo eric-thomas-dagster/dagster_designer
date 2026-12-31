@@ -96,3 +96,23 @@ def test_a_step_that_yields_its_results_shows_its_own_rows():
     mod = _mod()
     assert mod.call_step(SimpleNamespace(path=["shop", "late"]), step, None, {}) == [1, 2]
     assert mod.call_step(SimpleNamespace(path=["else"]), step, None, {}) == [3]
+
+
+def test_a_step_down_the_chain_gets_the_table_it_asks_for():
+    from types import SimpleNamespace
+
+    def forecast(context, upstream): ...
+    def join(context, left, right, note=None): ...
+    def plain(context, orders): ...
+    def anything(context, **kwargs): ...
+
+    def reads(**ins):
+        return SimpleNamespace(keys_by_input_name={n: SimpleNamespace(path=k.split("/")) for n, k in ins.items()})
+
+    done = {"orders": "every order", "shop/daily": "one row a day", "stock": "the shelf"}
+    give = _mod().inputs_for
+    assert give(forecast, reads(upstream="shop/daily"), done) == {"upstream": "one row a day"}
+    assert give(join, reads(left="shop/daily", right="stock"), done) == {"left": "one row a day", "right": "the shelf"}
+    assert give(plain, reads(), done) == {"orders": "every order"}
+    assert give(forecast, reads(), {"orders": "every order"}) == {"upstream": "every order"}  # it doesn't say: what there is
+    assert give(anything, reads(upstream="shop/daily"), done)["upstream"] == "one row a day"
