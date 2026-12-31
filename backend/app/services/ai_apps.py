@@ -10,6 +10,8 @@ import sys
 import tomllib
 from pathlib import Path
 
+import yaml
+
 NAME = "dagster-designer"
 
 
@@ -145,6 +147,40 @@ def _pi_url() -> str | None:
     return json.loads(file.read_text(encoding="utf-8-sig")).get("mcpServers", {}).get(NAME, {}).get("url")
 
 
+def _hermes_servers(also_off: bool = False) -> dict:
+    home = Path(os.environ.get("LOCALAPPDATA") or Path.home()) / "hermes" if os.name == "nt" else Path.home() / ".hermes"
+    try:
+        settings = yaml.safe_load((Path(os.environ.get("HERMES_HOME") or home).expanduser() / "config.yaml").read_text(encoding="utf-8-sig"))
+    except yaml.YAMLError as e:
+        raise ValueError("Designer couldn't read Hermes' settings.") from e
+    return {k: s for k, s in ((settings or {}).get("mcp_servers") or {}).items() if also_off or s.get("enabled", True)}
+
+
+def _hermes_url() -> str | None:
+    return _hermes_servers().get(NAME, {}).get("url")
+
+
+def hermes_put(name: str, args: list[str], answers: str) -> None:
+    """Its command asks whether to sign in and which tools to turn on. When it can't connect it offers to save the server turned off, which
+    is of no use to anybody, and the next time it would ask whether to replace that one."""
+    program = find("hermes") or "hermes"
+
+    def there() -> bool:
+        try:
+            return name in _hermes_servers(also_off=True)
+        except FileNotFoundError:
+            return False
+    if there():
+        _run(program, ["mcp", "remove", name])
+    done = _run(program, ["mcp", "add", name, *args], answers)
+    if there() and name not in _hermes_servers():
+        _run(program, ["mcp", "remove", name])
+        why = re.search(r"Failed to connect:\s*([^\n\x1b]+)", done.stdout)
+        raise ValueError(f"Hermes couldn't reach it{f': {why[1].strip()}' if why else ''}.")
+    if done.returncode != 0:
+        raise ValueError((done.stderr or done.stdout).strip()[-300:] or "Hermes didn't say why.")
+
+
 APPS = {
     # Settings lists them in this order: the most widely used first.
     # VS Code and Cursor are changed in their settings file: neither has a command to take a tool out.
@@ -160,6 +196,10 @@ APPS = {
     "cursor": {"name": "Grok Build (Cursor)", "url": _cursor_url, "get": "https://cursor.com/downloads",
                "put": lambda at: _put_in(_cursor_file(), "mcpServers", {"url": at}),
                "remove": lambda: _take_out([_cursor_file()], lambda settings: settings["mcpServers"])},
+    "hermes": {"name": "Hermes Agent", "url": _hermes_url, "get": "https://hermesagent.com",
+               "add": lambda at: ["mcp", "add", NAME, "--url", at],
+               "put": lambda at: hermes_put(NAME, ["--url", at], "n\ny\n"),
+               "remove": ["mcp", "remove", NAME]},
     "opencode": {"name": "OpenCode", "url": _opencode_url, "get": "https://opencode.ai/docs",
                  "add": lambda at: ["mcp", "add", NAME, "--url", at, "--global"],
                  "remove": lambda: _take_out(_opencode_files(), _opencode_servers)},
@@ -197,6 +237,8 @@ def find(app: str) -> str | None:
               Path(os.environ.get("APPDATA") or home) / "npm", Path("/opt/homebrew/bin"), Path("/usr/local/bin")]
     if app == "opencode":  # where its own installer puts it
         places.append(home / ".opencode/bin")
+    if app == "hermes" and os.name == "nt":
+        places.append(Path(os.environ.get("LOCALAPPDATA") or home) / "hermes/bin")
     if app == "codex":  # the ChatGPT app for the Mac brings Codex along
         places += [at / "ChatGPT.app/Contents/Resources/codex-cli/bin" for at in (Path("/Applications"), home / "Applications")]
     return shutil.which(app) or shutil.which(app, path=os.pathsep.join(map(str, places)))
@@ -219,9 +261,9 @@ def listed(address: str) -> list[dict]:
     return out
 
 
-def _run(program: str, args: list[str]) -> subprocess.CompletedProcess:
+def _run(program: str, args: list[str], answers: str = "") -> subprocess.CompletedProcess:
     return subprocess.run([program, *args], capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=60,
-                          stdin=subprocess.DEVNULL, cwd=str(Path.home()),
+                          input=answers, cwd=str(Path.home()),
                           creationflags=subprocess.CREATE_NO_WINDOW if os.name == "nt" else 0)
 
 

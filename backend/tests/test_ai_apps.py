@@ -12,7 +12,7 @@ HERE, OTHER = "http://127.0.0.1:8100/api/v1/mcp", "http://127.0.0.1:9000/api/v1/
 @pytest.fixture
 def apps(monkeypatch, tmp_path):
     monkeypatch.setattr(ai_apps.Path, "home", lambda: tmp_path)
-    for variable in ("CLAUDE_CONFIG_DIR", "CODEX_HOME", "VIBE_HOME", "PI_CODING_AGENT_DIR", "OPENCODE_CONFIG_DIR", "APPDATA", "XDG_CONFIG_HOME"):
+    for variable in ("CLAUDE_CONFIG_DIR", "CODEX_HOME", "VIBE_HOME", "PI_CODING_AGENT_DIR", "OPENCODE_CONFIG_DIR", "APPDATA", "XDG_CONFIG_HOME", "HERMES_HOME", "LOCALAPPDATA"):
         monkeypatch.setenv(variable, str(tmp_path))
     calls = []
 
@@ -50,6 +50,37 @@ def test_connect_move_and_disconnect(apps, app):
     assert not _state(app)["connected"] and not _state(app)["elsewhere"]
     ai_apps.change(app, HERE, False)  # nothing to take out
     assert len(apps) == 4
+
+
+def test_hermes_gets_answers_and_never_keeps_a_server_it_cannot_reach(monkeypatch, tmp_path):
+    """Stood in for by its own rules: a server that needs no sign-in is only saved when every question is answered."""
+    import yaml
+    monkeypatch.setenv("HERMES_HOME", str(tmp_path))
+    file, reached, calls = tmp_path / "config.yaml", [True], []
+    file.write_text("model: some-model\n", encoding="utf-8")
+
+    def run(program, args, answers=""):
+        calls.append((args[1], answers))
+        settings = yaml.safe_load(file.read_text(encoding="utf-8"))
+        servers = settings.setdefault("mcp_servers", {})
+        if args[1] == "remove":
+            servers.pop(args[2])
+        elif answers == "n\ny\n" and args[2] not in servers:
+            servers[args[2]] = {"url": args[4], "enabled": reached[0]}
+        file.write_text(yaml.safe_dump(settings), encoding="utf-8")
+        return SimpleNamespace(returncode=0, stdout="" if reached[0] else "  \x1b[31m✗ Failed to connect: refused\x1b[0m", stderr="")
+    monkeypatch.setattr(ai_apps, "find", lambda app: app)
+    monkeypatch.setattr(ai_apps, "_run", run)
+    ai_apps.change("hermes", OTHER, True)
+    assert _state("hermes")["elsewhere"]
+    ai_apps.change("hermes", HERE, True)
+    assert _state("hermes")["connected"]
+    ai_apps.change("hermes", HERE, False)
+    reached[0] = False
+    with pytest.raises(ValueError, match="couldn't reach it: refused\\.$"):
+        ai_apps.change("hermes", HERE, True)
+    assert yaml.safe_load(file.read_text(encoding="utf-8")) == {"model": "some-model", "mcp_servers": {}}
+    assert [c for c, _ in calls] == ["add", "remove", "add", "remove", "add", "remove"]
 
 
 def test_what_went_wrong_is_said(apps, monkeypatch):
@@ -132,4 +163,4 @@ def test_settings_that_are_not_understood_are_left_alone(apps):
 
 
 def test_the_most_used_apps_come_first(apps):
-    assert [a["id"] for a in ai_apps.listed(HERE)] == ["vscode", "claude", "codex", "cursor", "opencode", "agy", "vibe", "pi"]
+    assert [a["id"] for a in ai_apps.listed(HERE)] == ["vscode", "claude", "codex", "cursor", "hermes", "opencode", "agy", "vibe", "pi"]
