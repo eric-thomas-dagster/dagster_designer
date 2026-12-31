@@ -22,7 +22,7 @@ import { BackButton } from './BackButton';
 import { confirmDialog, notify } from './Notifications';
 import { resolveSimpleMode } from '@/lib/simpleMode';
 import { columnTypeWord } from '@/lib/columnType';
-import { groupTitle, stepTitle } from '@/lib/stepTitle';
+import { groupTitle, shownKinds, stepTitle } from '@/lib/stepTitle';
 import { openRun } from '@/lib/runLink';
 import { isTauri } from '@/services/tauri';
 import { buildAssetLink } from '@/lib/deepLink';
@@ -1728,7 +1728,8 @@ function DefinitionSection({ node, isCloud }: { node: GraphNode; isCloud: boolea
   const assetKey = (data.asset_key as string) || node.id;
   const overrides = currentProject?.asset_field_overrides?.[assetKey];
 
-  const kinds: string[] = overrides?.kinds ?? (Array.isArray(data.kinds) ? data.kinds : []);
+  const allKinds: string[] = overrides?.kinds ?? (Array.isArray(data.kinds) ? data.kinds : []);
+  const kinds = shownKinds(allKinds, resolveSimpleMode());
   const owners: string[] = overrides?.owners ?? (Array.isArray(data.owners) ? data.owners : []);
   const tags: string[] = overrides?.tags
     ? Object.entries(overrides.tags).map(([k, v]) => `${k}=${v}`)
@@ -1754,7 +1755,7 @@ function DefinitionSection({ node, isCloud }: { node: GraphNode; isCloud: boolea
     group_name: groupName,
     owners: [...owners],
     tags: [...tags],
-    kinds: [...kinds],
+    kinds: [...allKinds],
   });
 
   const openEdit = () => {
@@ -1763,7 +1764,7 @@ function DefinitionSection({ node, isCloud }: { node: GraphNode; isCloud: boolea
       group_name: groupName,
       owners: [...owners],
       tags: [...tags],
-      kinds: [...kinds],
+      kinds: [...allKinds],
     });
     setEditing(true);
   };
@@ -1859,7 +1860,7 @@ function DefinitionSection({ node, isCloud }: { node: GraphNode; isCloud: boolea
             <DefRow label="Group" value={
               (data.group_name as string) ? <Pill tone="blue" icon={Database}>{groupTitle(data.group_name as string)}</Pill> : '—'
             } />
-            <DefRow label="Made with" value={kinds.length ? <PillList items={kinds} tone="indigo" mono /> : '—'} />
+            {kinds.length > 0 && <DefRow label="Made with" value={<PillList items={kinds} tone="indigo" mono />} />}
             {isCloud && (
               <DefRow label="Deployment" value={
                 <Pill tone="gray" mono>{(currentProjectHintFrom(currentProject) as string) || 'Dagster+'}</Pill>

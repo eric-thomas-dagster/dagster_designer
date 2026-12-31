@@ -6,6 +6,7 @@ import { isAgentFlow, readable, readsFrom, stepsOf, type Step } from '@/lib/agen
 import { money, totalsOf, within } from '@/lib/agentHistory';
 import { openAgent } from '@/lib/agentLink';
 import { useAutomations } from './AutomationControls';
+import { startedBefore } from '@/lib/dagsterUp';
 import { asDagsterSays, byLevel, dagsterOff, fromAgents, fromChecks, fromDrafts, fromMade, fromRuns, fromSchedules, neverRun, type AgentHere, type Go, type Insight } from '@/lib/insights';
 import { judge, withLastMade } from '@/lib/lateData';
 import { comingUp, happened } from '@/lib/today';
@@ -53,7 +54,10 @@ export function HomePage({ onOpenLate, drafts }: { onOpenLate: () => void; draft
     if (!p || live) return { schedules: p?.schedules ?? [], sensors: p?.sensors ?? [] };
     return automations ? { schedules: asDagsterSays('schedule', p.schedules, automations), sensors: asDagsterSays('sensor', p.sensors, automations) } : { schedules: [], sensors: [] };
   }, [parts.data, live, automations]);
-  const off = !live && dagster.data?.running === false;
+  // Opening a project starts Dagster: until that is done, saying that nothing runs by itself would be wrong in a few seconds.
+  const startStatus = useProjectStore((s) => s.devServerStartStatus);
+  useEffect(() => { if (startStatus === 'success') void cache.invalidateQueries({ queryKey: ['dagster-running', id] }); }, [startStatus, cache, id]);
+  const off = !live && dagster.data?.running === false && ['idle', 'error'].includes(startStatus) && startedBefore(id);
   const made = useQuery({ queryKey: ['last-made', id], queryFn: () => projectsApi.lastMade(id), staleTime: 30_000 });
   const deployed = useQuery({ queryKey: ['deployed-agents', id], queryFn: () => agentsApi.deployed(id), enabled: live, staleTime: 60_000 });
 
