@@ -22,6 +22,8 @@ export interface SlackIn {
   channels?: string[];
   /** 'mention': when somebody mentions the bot. 'all': every new message. */
   listens?: 'mention' | 'all';
+  /** Also what people write under a message it posted by itself, such as a report. */
+  replies?: boolean;
 }
 export interface SlackReply {
   /** The step whose result is posted. */
@@ -40,6 +42,10 @@ const isReader = (s: Step) => s.op === 'mcp_call' && s.mcp_tool_name === 'get_th
 /** The first library whose Slack pieces all take a saved connection, and the first whose reply can post to a channel. */
 export const SLACK_LIBRARY = '0.10.289';
 export const SLACK_CHANNEL_LIBRARY = '0.10.293';
+/** The first whose sensor can follow what people write under the app's own messages. */
+export const REPLIES_LIBRARY = '0.10.333';
+/** People answer a report from the night in the morning. */
+const REPLY_MINUTES = 24 * 60;
 
 export const fromSlack = (a: Settings) => a.source?.kind === 'slack';
 /** Whether these settings say so on screen; `slack_reply: false` is an agent whose reply was taken away. */
@@ -83,10 +89,18 @@ export function openSlack(components: Component[], agent: Settings): Settings {
   return known || reply || waits ? {
     ...agent, steps,
     ...(waits ? { source: event && !teams ? event : { kind: 'asked' } } : {}),
-    ...(teams ? { source: { ...event, ...(answers ? { answer: answers } : {}) } } : known ? { source: { kind: 'slack', connection: s.resource_key, channels: s.slack_channel_ids ?? [s.slack_channel_id].filter(Boolean), listens: s.trigger_mode === 'mention' || !s.trigger_mode ? 'mention' : 'all' } } : {}),
+    ...(teams ? { source: { ...event, ...(answers ? { answer: answers } : {}) } } : known ? { source: { kind: 'slack', connection: s.resource_key, channels: s.slack_channel_ids ?? [s.slack_channel_id].filter(Boolean), listens: s.trigger_mode === 'mention' || !s.trigger_mode ? 'mention' : 'all', ...(s.follow_up_own_messages ? { replies: true } : {}) } } : {}),
     ...(reply ? { slack_reply: { step: String([r.upstream_asset_key].flat()[0]).slice(`${agent.asset_name_prefix}_`.length), connection: r.resource_key, channel: r.channel } } : {}),
   } : agent;
 }
+
+/** The sensor's settings for it. Without it they are what they were before there was such a choice. */
+export const followsOwn = (on: boolean, was: Settings = {}): Settings => (on ? { follow_up_own_messages: true, follow_up_window_minutes: Math.max(was.follow_up_window_minutes ?? 0, REPLY_MINUTES) }
+  : was.follow_up_own_messages ? { follow_up_own_messages: undefined, follow_up_window_minutes: undefined } : {});
+
+/** The sensor that listens to a channel already, so what people write there isn't answered twice. */
+export const listenerOf = (components: Component[], channel: string): Component | undefined =>
+  components.find((c) => extractComponentId(c.component_type) === 'slack_agent_request_sensor' && [c.attributes?.slack_channel_ids ?? c.attributes?.slack_channel_id ?? []].flat().includes(channel));
 
 const filled = (settings: Settings) => Object.fromEntries(Object.entries(settings).filter(([, v]) => v !== undefined && v !== ''));
 
@@ -141,6 +155,7 @@ export function planSlack(components: Component[], view: Settings, had: Pieces =
     sensor: input ? filled({
       ...had.sensor?.attributes, name: had.sensor?.id ?? free(`${prefix}_slack_messages`), sensor_name: had.sensor?.attributes?.sensor_name ?? `${prefix}_slack_messages`,
       slack_channel_id: undefined, slack_channel_ids: input.channels, resource_key: connection, trigger_mode: input.listens ?? 'mention',
+      ...followsOwn(!!input.replies, had.sensor?.attributes),
       // By name: working it out from the project would load the project again inside each of these.
       asset_selection: runs,
       default_status: had.sensor?.attributes?.default_status ?? 'RUNNING',
@@ -202,7 +217,7 @@ export function touchesSlack(components: Component[], view: Settings, before?: S
 }
 /** The library it takes. */
 export const slackLibrary = (view: Settings) =>
-  [fromSlack(view) ? SLACK_LIBRARY : '0', view.slack_reply && !fromSlack(view) ? SLACK_CHANNEL_LIBRARY : '0', eventOf(view)?.since ?? '0'].reduce((a, b) => (isOlder(a, b) ? b : a));
+  [view.source?.replies ? REPLIES_LIBRARY : '0', fromSlack(view) ? SLACK_LIBRARY : '0', view.slack_reply && !fromSlack(view) ? SLACK_CHANNEL_LIBRARY : '0', eventOf(view)?.since ?? '0'].reduce((a, b) => (isOlder(a, b) ? b : a));
 
 /**
  * Saves an agent together with what connects it to Slack. `before` is how it is saved now, for one that was there already.

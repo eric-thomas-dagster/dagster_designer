@@ -2,7 +2,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { projectsApi } from '../services/api';
 import * as adding from './addStep';
 import { readsFrom, renameFlowStep, removeFlowStep, stepsOf } from './agentFlow';
-import { channelsFrom, openSlack, planSlack, replyWith, saveAgentWithSlack, settleReply, slackPieces, slackProblem, touchesSlack, withoutReply } from './agentSlack';
+import { channelsFrom, followsOwn, listenerOf, openSlack, planSlack, REPLIES_LIBRARY, replyWith, saveAgentWithSlack, settleReply, slackLibrary, slackPieces, slackProblem, touchesSlack, withoutReply } from './agentSlack';
 
 const P = 'dagster_community_components.';
 const comp = (cls: string, { name, ...attributes }: any) => ({ id: name, component_type: `${P}${cls}Component`, attributes });
@@ -55,6 +55,28 @@ describe('an agent that starts from Slack', () => {
     const view = withoutReply(openSlack(project, project[0].attributes));
     expect(openSlack(project, view).slack_reply).toBe(false);
     expect(planSlack(project, view, slackPieces(project, project[0].attributes)).reply).toBeNull();
+  });
+});
+
+describe('replies under what it posted by itself', () => {
+  const view = (replies: boolean) => ({ asset_name_prefix: 'helper', steps: [{ id: 'answer', op: 'tool_use_loop' }], outputs: { assets: ['answer'] }, source: { kind: 'slack', connection: 's', channels: ['C0123ABC'], listens: 'mention', replies }, slack_reply: { step: 'answer', connection: 's' } });
+  const T = 'dagster_community_components.SlackAgentRequestSensorComponent';
+  it('are followed for a day, and only when asked for', () => {
+    expect(planSlack([], view(true)).sensor).toMatchObject({ follow_up_own_messages: true, follow_up_window_minutes: 1440, trigger_mode: 'mention' });
+    expect(planSlack([], view(false)).sensor).not.toHaveProperty('follow_up_own_messages');
+    expect(slackLibrary(view(true))).toBe(REPLIES_LIBRARY);
+    expect(followsOwn(true, { follow_up_window_minutes: 5000 }).follow_up_window_minutes).toBe(5000);
+    expect(followsOwn(false, { follow_up_window_minutes: 90 })).toEqual({});
+  });
+  it('come back on screen, and can be turned off again', () => {
+    const { sensor, agent, tools, reply } = planSlack([], view(true));
+    const saved = [{ id: 'x', component_type: T, attributes: sensor! }, { id: 't', component_type: 'a.SlackChatToolsComponent', attributes: tools! }, { id: 'r', component_type: 'a.SlackReplyComponent', attributes: reply! }];
+    expect(openSlack(saved, agent).source).toMatchObject({ kind: 'slack', replies: true });
+    expect(planSlack(saved, view(false), { sensor: saved[0] }).sensor).not.toHaveProperty('follow_up_own_messages');
+  });
+  it('go to whoever listens in that channel already', () => {
+    const there = { id: 'l', component_type: T, attributes: { slack_channel_ids: ['C1', 'C2'] } }, old = { id: 'o', component_type: T, attributes: { slack_channel_id: 'C3' } };
+    expect([listenerOf([there, old], 'C2')?.id, listenerOf([there, old], 'C3')?.id, listenerOf([there, old], 'C4')]).toEqual(['l', 'o', undefined]);
   });
 });
 

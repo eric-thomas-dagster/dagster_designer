@@ -19,6 +19,8 @@ export interface AgentStarter {
   featured?: boolean;
   /** It can look at what ran in this project from the start. */
   runs?: boolean;
+  /** It can read the pull request that starts it, and the files of that repository. It changes nothing there. */
+  pulls?: boolean;
   /** Added with it: what the schedule needs besides its name and what it runs. */
   schedule?: Settings;
   settings: Settings;
@@ -70,3 +72,15 @@ export const EMPTY_AGENT: AgentStarter = {
 };
 
 export const startFrom = (starter: AgentStarter, model: ModelChoice): Settings => withModel(starter.settings, model);
+
+/** The tool a pull request agent reads with, of the connection and repository it listens to. It is told apart from others by its repository. */
+export function pullsTool(components: { attributes?: Settings }[], source?: Settings): { name: string; settings: (Settings & { name: string }) | null } {
+  const taken = new Set(components.flatMap((c) => [c.attributes?.resource_key, c.attributes?.mcp_server_resource_key]));
+  let name = 'pull_requests';
+  for (let i = 2; taken.has(name); i++) name = `pull_requests_${i}`;
+  const { repo, resource_key } = (source?.event === 'github' && source.settings) || {};
+  return { name, settings: repo && resource_key ? {
+    name, repo, connection_resource_key: resource_key, resource_key: `${name}_tools`, mcp_server_resource_key: name,
+    allow: ['get_pull_request', 'assess_pull_request', 'list_files', 'read_file'],
+  } : null };
+}

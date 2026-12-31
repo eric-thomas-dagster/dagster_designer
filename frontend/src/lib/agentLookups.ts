@@ -80,6 +80,9 @@ function graph(a: Attributes): Lookup | null {
 
 /** What ran, what failed and why. Every project has it. */
 export const RUNS: Lookup = { kind: 'runs', assetName: "This project's runs", tool: 'dagster_instance_tools', settings: {} };
+/** It also loads the project, to know what depends on what, and gets longer answers than usual: a list cut short makes for a wrong one. One Designer didn't make may keep its definitions somewhere else. */
+export const runsOf = (project?: { root_module?: string | null; is_imported?: boolean } | null): Lookup =>
+  (project?.root_module && !project.is_imported ? { ...RUNS, settings: { definitions_module: `${project.root_module}.definitions`, max_result_chars: 24000 } } : RUNS);
 
 export function lookupsIn(components: Step[]): Lookup[] {
   return components.flatMap((c) => {
@@ -120,7 +123,7 @@ export function toolSettings(components: Step[], lookup: Lookup): Attributes & {
     name = `${base}${suffix}`;
     for (let i = 2; taken.has(name); i++) name = `${base}_${i}${suffix}`;
   }
-  if (lookup.kind === 'runs') return { name, resource_key: had?.resource_key ?? `${name}_search`, mcp_server_resource_key: name };
+  if (lookup.kind === 'runs') return { ...lookup.settings, name, resource_key: had?.resource_key ?? `${name}_search`, mcp_server_resource_key: name };
   return {
     name, resource_key: `${name}_search`, mcp_server_resource_key: name, ...lookup.settings,
     // The tool shows up as part of the agents that use it, not as a step of its own.

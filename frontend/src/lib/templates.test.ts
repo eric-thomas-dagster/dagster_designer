@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { accountOf, buildNarrated, buildShorts, categoriesOf, findTemplates, narratedProblem, openAiKeyOf, listenerFor, shortsProblem, TEMPLATES, templatesWith, videosIn, type NarratedForm, type ShortsForm } from './templates';
 import { flowProblem } from './agentFlow';
-import { AGENT_TEMPLATES, readAgentTemplates, startFrom } from './agentStarters';
+import { AGENT_TEMPLATES, pullsTool, readAgentTemplates, startFrom } from './agentStarters';
 import { mediaIn } from './mediaFiles';
 
 const openai = { connection: '', provider: 'openai', model: 'gpt-5.4-mini', apiKeyEnvVar: 'OPENAI_API_KEY' };
@@ -59,8 +59,16 @@ describe('templates', () => {
     expect(by.video_compose).toMatchObject({ upstream_asset_key: 'news_footage', audio_asset_key: 'news_voice', output_dir: 'out' });
   });
   it('agents: every step reads something that is there', () => {
-    // These three have to be told where to look, or in which channel.
-    for (const s of AGENT_TEMPLATES.filter((t) => !['documents', 'slack', 'health'].includes(t.id))) expect(flowProblem(startFrom(s, openai)), s.id).toBeNull();
+    // These have to be told where to look, or in which channel. The ones about runs get their tool when they are opened.
+    for (const s of AGENT_TEMPLATES.filter((t) => !['documents', 'slack'].includes(t.id) && !t.runs && !t.pulls)) expect(flowProblem(startFrom(s, openai)), s.id).toBeNull();
+  });
+  it('agents that read pull requests can only read, in the repository that starts them', () => {
+    const source = { kind: 'event', event: 'github', settings: { resource_key: 'gh', repo: 'shop/site' } };
+    const { name, settings } = pullsTool([{ attributes: { resource_key: 'pull_requests' } }], source);
+    expect(name).toBe('pull_requests_2');
+    expect(settings).toMatchObject({ repo: 'shop/site', connection_resource_key: 'gh', mcp_server_resource_key: name });
+    expect(settings!.allow).toEqual(['get_pull_request', 'assess_pull_request', 'list_files', 'read_file']);
+    expect(pullsTool([], { kind: 'literal', text: 'hi' }).settings).toBeNull();
   });
   it('says what is missing', () => {
     expect(shortsProblem(shorts)).toBeNull();

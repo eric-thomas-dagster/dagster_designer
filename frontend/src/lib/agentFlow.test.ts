@@ -8,14 +8,15 @@ const claude = { connection: 'ai', provider: 'anthropic', model: 'claude-haiku',
 const starter = (id: string) => AGENT_STARTERS.find((s) => s.id === id)!;
 
 describe('ready-made agents', () => {
-  it.each(AGENT_STARTERS.filter((s) => !['documents', 'health', 'slack'].includes(s.id)))('$id is ready as soon as there is a model', (s) => {
+  it.each(AGENT_STARTERS.filter((s) => !['documents', 'slack'].includes(s.id) && !s.runs))('$id is ready as soon as there is a model', (s) => {
     expect(flowProblem(startFrom(s, openai))).toBeNull();
     expect(flowProblem(startFrom(s, claude))).toBeNull();
     expect(flowProblem(s.settings)).toBe('Pick an AI model.');
   });
 
   it('asks for what only the person can say', () => {
-    for (const id of ['documents', 'slack']) expect(flowProblem(startFrom(starter(id), openai))).toMatch(/Tick at least one place/);
+    // The ones about runs get theirs when they are opened.
+    for (const id of ['documents', 'slack', 'failed_run', 'morning_health']) expect(flowProblem(startFrom(starter(id), openai))).toMatch(/Tick at least one place/);
     expect(flowProblem(startFrom(EMPTY_AGENT, openai))).toBe('Say what goes in.');
   });
 
@@ -125,7 +126,7 @@ describe('changing steps', () => {
   });
 
   it('knows one agent from a pipeline of steps', () => {
-    expect([ONE_AGENT, EMPTY_AGENT, ...AGENT_STARTERS].filter(isOneAgent).map((s) => s.id)).toEqual(['one', 'documents', 'slack', 'health']);
+    expect([ONE_AGENT, EMPTY_AGENT, ...AGENT_STARTERS].filter(isOneAgent).map((s) => s.id)).toEqual(['one', 'documents', 'slack', 'health', 'failed_run', 'morning_health']);
     expect(flowProblem({ ...ONE_AGENT.settings, source: { kind: 'literal', text: 'Hi' } })).toBe('Tick at least one place where "Answer" can look things up.');
     const ready = { ...ONE_AGENT.settings, source: { kind: 'literal', text: 'Hi' }, steps: [{ ...ONE_AGENT.settings.steps[0], mcp_servers: [{ server_resource_key: 'x' }] }] };
     expect(flowProblem(ready)).toBe('Say what "Answer" should do, in its instructions.');

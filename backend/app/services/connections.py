@@ -148,7 +148,7 @@ class _Env:
     def need(self, name: str) -> str:
         value = self.get(name)
         if not value:
-            raise LookupProblem(f"{name} is still empty. Ask the user to fill it in inside Designer, then look again.")
+            raise LookupProblem(f"{name} is still empty. It has to be filled in under Connections first.")
         return value
 
     def fill(self, value: Any) -> Any:
