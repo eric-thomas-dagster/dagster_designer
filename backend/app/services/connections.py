@@ -31,6 +31,10 @@ class LookupProblem(Exception):
 class MayNotList(LookupProblem):
     """The key is good, but isn't allowed to list these."""
 
+    def __init__(self, message: str, needed: str = ""):
+        super().__init__(message)
+        self.needed = needed  # the permissions that would allow it, as the service names them
+
 
 # --- What the project has -------------------------------------------------------------------------------------------------
 
@@ -192,6 +196,12 @@ async def _get(http: httpx.AsyncClient, method: str, url: str, **kw: Any) -> Any
     return r.json()
 
 
+_SLACK_LISTS = {
+    "conversations.list": "Slack doesn't let this app list your channels. In Slack, a channel's ID is at the bottom of its details.",
+    "users.list": "Slack doesn't let this app list the people. In Slack, someone's member ID is in their profile, under Copy member ID.",
+}
+
+
 async def _slack(http, token, method, params, field):
     out, cursor = [], ""
     for _ in range(_MAX_PAGES):
@@ -200,8 +210,9 @@ async def _slack(http, token, method, params, field):
         if d.get("error") in ("invalid_auth", "not_authed", "account_inactive", "token_revoked", "token_expired"):
             raise LookupProblem(f"Slack didn't accept this key ({d['error']}). Check that the whole token was pasted and is still active.")
         if not d.get("ok"):
-            needed = f" (the app needs the {d['needed']} permission)" if d.get("needed") else ""
-            raise MayNotList(f"This Slack app isn't allowed to list them{needed}.") if d.get("error") == "missing_scope" else LookupProblem(f"Slack said no: {d.get('error')}{needed}")
+            if d.get("error") == "missing_scope":
+                raise MayNotList(_SLACK_LISTS.get(method, "Slack doesn't let this app see the list."), str(d.get("needed") or ""))
+            raise LookupProblem(f"Slack said no: {d.get('error')}")
         out += d.get(field) or []
         cursor = (d.get("response_metadata") or {}).get("next_cursor") or ""
         if not cursor:
@@ -214,8 +225,8 @@ async def _slack_channels(http, token, _):
         return await _slack(http, token, "conversations.list", {"exclude_archived": "true", "types": types}, "channels")
     try:
         rows = await read("public_channel,private_channel")
-    except LookupProblem as e:
-        if "groups:read" not in str(e):
+    except MayNotList as e:
+        if "groups:read" not in e.needed:
             raise
         rows = await read("public_channel")  # the app may not see private channels, which is common
     return [{"id": c["id"], "name": f"#{c['name']}", **({"private": True} if c.get("is_private") else {}),
