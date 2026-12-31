@@ -121,7 +121,7 @@ def _find_available_port() -> int:
     for port in range(PORT_START, PORT_END + 1):
         try:
             with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as s:
-                s.bind(("", port))
+                s.bind(("127.0.0.1", port))
                 return port
         except OSError:
             continue

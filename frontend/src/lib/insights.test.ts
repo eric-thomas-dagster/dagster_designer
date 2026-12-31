@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
-import type { PrimitiveItem, Run } from '@/services/api';
+import type { Automation, PrimitiveItem, Run } from '@/services/api';
 import type { AgentHistory } from './agentHistory';
-import { byLevel, fromAgents, fromChecks, fromDrafts, fromMade, fromRuns, fromSchedules, neverRun } from './insights';
+import { asDagsterSays, byLevel, dagsterOff, fromAgents, fromChecks, fromDrafts, fromMade, fromRuns, fromSchedules, neverRun } from './insights';
 
 const NOW = 1_800_000_000, HOUR = 3600;
 const run = (job_name: string, status: string, hoursAgo: number, id = `${job_name}${hoursAgo}`) => ({ run_id: id, job_name, status, start_time: NOW - hoursAgo * HOUR, assets: [] }) as unknown as Run;
@@ -29,7 +29,7 @@ describe('what needs a look', () => {
   it('keeps a check that didn’t pass apart from one that couldn’t run', () => {
     const c = (label: string, last_status: string | null) => ({ label, target_asset_keys: ['orders'], last_status, last_run_at: null });
     const all = fromChecks([c('no_gaps', 'FAILED'), c('is_fresh', 'EXECUTION_FAILED'), c('new_one', null), c('fine', 'PASSED')], NOW);
-    expect(all.map((i) => i.title)).toEqual([expect.stringContaining('didn’t pass, on orders'), expect.stringContaining('couldn’t run, on orders'), '1 check has never run']);
+    expect(all.map((i) => i.title)).toEqual([expect.stringContaining('didn’t pass, on Orders'), expect.stringContaining('couldn’t run, on Orders'), '1 check has never run']);
     expect(all[0].go).toEqual({ to: 'check', asset: 'orders', check: 'no_gaps' });
   });
 
@@ -37,6 +37,13 @@ describe('what needs a look', () => {
     expect(fromSchedules([item('a', 'STOPPED'), item('b', 'STOPPED')], [item('s', 'RUNNING')], [], NOW)[0].title).toBe('All 2 schedules are off');
     expect(fromSchedules([item('a', 'STOPPED'), item('b', 'RUNNING')], [], [], NOW)[0]).toMatchObject({ level: 'idea', title: '1 schedule is off' });
     expect(fromSchedules([item('a', 'RUNNING')], [], [], NOW)).toEqual([]);
+  });
+
+  it('takes on and off from Dagster, not from the files', () => {
+    const live = [{ kind: 'schedule', name: 'a', on: true, cron: '0 7 * * *', timezone: 'America/New_York' }] as unknown as Automation[];
+    expect(asDagsterSays('schedule', [item('a', 'STOPPED'), item('b', 'STOPPED')], live).map((s) => [s.status, s.execution_timezone])).toEqual([['RUNNING', 'America/New_York'], ['STOPPED', undefined]]);
+    expect(dagsterOff([], [])).toEqual([]);
+    expect(dagsterOff([item('a', 'STOPPED')], [])[0].text).toMatch(/^Schedules on this computer/);
   });
 
   it('tells of an agent that fails often', () => {
@@ -47,7 +54,7 @@ describe('what needs a look', () => {
   });
 
   it('tells of tables whose last try failed, and drafts not sent', () => {
-    expect(fromMade({ a: { at: 1, ok: false }, b: { at: 1, ok: true } })[0].more).toEqual(['a']);
+    expect(fromMade({ a: { at: 1, ok: false }, b: { at: 1, ok: true } })[0].more).toEqual(['A']);
     expect(fromDrafts(['x'])[0].title).toBe('1 draft hasn’t been sent yet');
     expect(fromDrafts([])).toEqual([]);
   });

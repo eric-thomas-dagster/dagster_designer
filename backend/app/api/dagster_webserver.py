@@ -50,6 +50,20 @@ def port_for(project_id: str) -> int:
         return port
 
 
+def _is_free(port: int) -> bool:
+    """Nobody has it. Windows lets a program take every address of a port that another one has on 127.0.0.1, where Dagster
+    listens: asking for all of them only called it free, and a second project was then shown the first one's Dagster."""
+    for host in ("127.0.0.1", ""):
+        with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as s:
+            if hasattr(socket, "SO_EXCLUSIVEADDRUSE"):
+                s.setsockopt(socket.SOL_SOCKET, socket.SO_EXCLUSIVEADDRUSE, 1)
+            try:
+                s.bind((host, port))
+            except OSError:
+                return False
+    return True
+
+
 def find_available_port(start_port: int = 3000, max_attempts: int = 10, skip: set[int] | None = None) -> int:
     """Find an available port starting from start_port.
 
@@ -66,12 +80,8 @@ def find_available_port(start_port: int = 3000, max_attempts: int = 10, skip: se
     for port in range(start_port, start_port + max_attempts):
         if skip and port in skip:
             continue
-        try:
-            with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as s:
-                s.bind(('', port))
-                return port
-        except OSError:
-            continue
+        if _is_free(port):
+            return port
     raise RuntimeError(f"No available port found in range {start_port}-{start_port + max_attempts}")
 
 
