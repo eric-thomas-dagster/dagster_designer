@@ -360,7 +360,7 @@ export function DagsterAIBar() {
       await queryClient.invalidateQueries({ queryKey: ['installed-resources', currentProject.id] });
 
       if (rolledBack) {
-        notify.error(`Dagster AI's changes were undone because the project no longer loaded with them:\n\n${rolledBack}`);
+        notify.error(`Nothing was added. The project didn't open with the new steps in it, so they were taken out again:\n\n${rolledBack}`);
         void offerClaude(task.trim(), rolledBack);
       } else if (failed === 0) {
         const open = sayUnfinished(plan.picks.map((p) => p.config));
@@ -368,9 +368,9 @@ export function DagsterAIBar() {
         if (open) notify.warning(`${added} Still needed before it can run: ${open}. Click a box marked "Needs setup" to fill it in.`, 15_000);
         else notify.success(added);
       } else if (installed === 0) {
-        notify.error(`Dagster AI could not install any of the ${plan.picks.length} proposed picks:\n${errors.join('\n')}`, 30_000);
+        notify.error(`None of the ${plan.picks.length} steps could be added:\n${errors.join('\n')}`, 30_000);
       } else {
-        notify.warning(`Dagster AI added ${installed} of ${plan.picks.length} picks; ${failed} failed:\n${errors.join('\n')}`, 30_000);
+        notify.warning(`Added ${installed} of ${plan.picks.length} steps. ${failed === 1 ? 'One' : failed} couldn't be added:\n${errors.join('\n')}`, 30_000);
       }
       if (warnings.length > 0) {
         notify.warning(`Some applied config differs from the plan:\n${warnings.join('\n')}`);

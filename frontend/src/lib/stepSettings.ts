@@ -2,7 +2,7 @@
 // else stays one click away in the full form.
 
 /** Shown elsewhere in the panel, or Dagster details that belong in the full form. */
-const NOT_ESSENTIAL = /^(asset_name|asset_key|name|label|description|group_name|owners|tags|asset_tags|kinds|metadata|deps|key_prefix|code_version|sql_template|upstream_asset_keys?|translation|post_processing|automation_condition|freshness.*|retry.*|partition.*|dynamic_partition.*|column_lineage.*|include_.*(preview|metadata).*|preview_rows)$/;
+const NOT_ESSENTIAL = /^(asset_name|asset_key|name|label|description|group_name|owners|tags|asset_tags|kinds|metadata|deps|key_prefix|code_version|sql_template|upstream_asset_keys?|translation|post_processing|automation_condition|freshness.*|retry.*|partition.*|dynamic_partition.*|column_lineage.*|include_.*(preview|metadata).*|preview_rows|output_type)$/;
 
 const MAX_SHOWN = 6;
 

@@ -175,3 +175,24 @@ def test_a_schedule_refreshes_what_its_steps_read():
     fixes._fresh_data(plan, nodes, [hourly])
     assert schedule.config["asset_keys"] == ["raw", "clean", "email"]  # `feed` has its own schedule
     assert "raw" in plan.notes[0]
+
+
+def test_new_steps_join_the_group_of_what_they_read():
+    from types import SimpleNamespace as NS
+
+    nodes = [NS(id="orders", data={"asset_key": "orders", "group_name": "shop"})]
+    email = _pick(asset_name="email", component_type="table_to_note", upstream_asset_names=["less"], config={})
+    less = _pick(asset_name="less", upstream_asset_names=["orders"], config={})
+    own = _pick(asset_name="own", upstream_asset_names=["orders"], config={"group_name": "reports"})
+    alone = _pick(asset_name="alone", component_type="no_groups", upstream_asset_names=["orders"], config={})
+    has = {"group_name": {}}
+    fixes._beside_what_they_read(NS(picks=[email, less, own, alone]), nodes, {"table_to_note": has, "polars_pipeline": has})
+    assert [p.config for p in (email, less, own, alone)] == [{"group_name": "shop"}, {"group_name": "shop"}, {"group_name": "reports"}, {}]
+
+
+def test_the_plans_sentence_about_a_step_becomes_its_description():
+    from types import SimpleNamespace as NS
+
+    less, said = _pick(asset_name="less", config={}, reason="Finds what sold less."), _pick(asset_name="said", config={"description": "mine"}, reason="Other.")
+    fixes._say_what_it_does(NS(picks=[less, said]), {"polars_pipeline": {"description": {}}})
+    assert [p.config["description"] for p in (less, said)] == ["Finds what sold less.", "mine"]

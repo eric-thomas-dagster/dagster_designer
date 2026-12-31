@@ -545,6 +545,7 @@ class Histories(BaseModel):
 async def history(project_id: str, request: Histories) -> dict[str, Any]:
     """The last runs of these agents: what each cost, how long it took and whether it finished. Reads only."""
     from ..services import agent_history as past
+    from ..services import remembered
     from ..services.dagster_plus_client import DagsterPlusError, query
     from ..services.dagster_plus_token import project_token
     from .projects import _run_dagster_graphql
@@ -556,6 +557,10 @@ async def history(project_id: str, request: Histories) -> dict[str, Any]:
         return {"agents": {name: {"runs": [], "more": False} for name in request.agents}, "ready": True}
     asked = [{"keys": [{"path": a.split("/")} for a in assets[i:i + 40]], "limit": past.RUNS_EACH} for i in range(0, len(assets), 40)]
     failed: dict[str, Any] | None = None
+    home = project_service._get_project_dir(project) / ".designer_dagster_home"
+    mark = None if project.is_dagster_plus else await asyncio.to_thread(remembered.runs_mark, home)
+    if mark and (kept := await asyncio.to_thread(remembered.recall, home, "agents", request.agents)) is not None:
+        return {"agents": kept, "ready": True}  # nothing has run since
     if project.is_dagster_plus:
         where = (project.dagster_plus_org or "", project.dagster_plus_deployment or "", project_token(project))
         try:
@@ -568,7 +573,10 @@ async def history(project_id: str, request: Histories) -> dict[str, Any]:
         if any(p is None for p in parts):
             return {"agents": {}, "ready": False}  # Dagster is still starting for this project
     nodes = [n for p in parts for n in (p.get("assetsOrError") or {}).get("nodes") or []]
-    return {"agents": past.histories(request.agents, nodes, ((failed or {}).get("runsOrError") or {}).get("results")), "ready": True}
+    found = past.histories(request.agents, nodes, ((failed or {}).get("runsOrError") or {}).get("results"))
+    if mark:
+        await asyncio.to_thread(remembered.keep, home, "agents", request.agents, found, mark)
+    return {"agents": found, "ready": True}
 
 
 async def _run_of(project: Any, folder: Any, run_id: str) -> dict[str, Any] | None:

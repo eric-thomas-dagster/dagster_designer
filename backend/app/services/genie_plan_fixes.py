@@ -38,6 +38,12 @@ async def fix_picks(plan: Any, existing_assets: list[dict[str, Any]], project_id
         by_id = {c["id"]: c for c in (await fetch_manifest()).get("components", []) if c.get("id")}
         await plan_check.check(plan, project_id, by_id)
         _pandas_out(plan)  # a corrected step may be one now
+        if project_id and project:
+            from .planner_prompt_facts import load_schemas
+
+            fields = await load_schemas(list(dict.fromkeys(p.component_type for p in plan.picks)), by_id, _folder(project_id))
+            _beside_what_they_read(plan, project.graph.nodes, fields)
+            _say_what_it_does(plan, fields)
         await _hold_back_incomplete(plan, project_id)
     except Exception as e:
         print(f"[genie] plan fix-ups skipped: {e}")
@@ -104,6 +110,29 @@ def _pandas_out(plan: Any) -> None:
     for p in plan.picks:
         if (p.action or "add") == "add" and p.component_type == "polars_pipeline":
             p.config = {**(p.config or {}), "output_type": "pandas"}
+
+
+def _say_what_it_does(plan: Any, schemas: dict[str, dict[str, Any]]) -> None:
+    """The plan's own sentence about a step stays with it. Without one the step showed its component's description, such as
+    "Multi-step polars LazyFrame pipeline in a single Dagster asset (query-plan fusion across all steps)"."""
+    for p in plan.picks:
+        reason = str(getattr(p, "reason", "") or "").strip()
+        if (p.action or "add") == "add" and reason and isinstance(p.config, dict) and not p.config.get("description") and "description" in (schemas.get(p.component_type) or {}):
+            p.config = {**p.config, "description": reason}
+
+
+def _beside_what_they_read(plan: Any, nodes: list[Any], schemas: dict[str, dict[str, Any]]) -> None:
+    """A new step joins the group of the step it reads, unless the plan names one. Left to the components' own defaults, one
+    sentence spread its steps over boxes called DEFAULT and WAREHOUSE_TRANSFORMS."""
+    groups = {(n.data or {}).get("asset_key") or n.id: (n.data or {}).get("group_name") for n in nodes}
+    left = [p for p in plan.picks if (p.action or "add") == "add" and isinstance(p.config, dict)]
+    for _ in range(len(left)):  # a step may read one that comes later in the list
+        for p in left:
+            if groups.get(p.asset_name) or not (group := p.config.get("group_name") or next((g for u in p.upstream_asset_names or [] if (g := groups.get(u))), None)):
+                continue
+            groups[p.asset_name] = group
+            if "group_name" in (schemas.get(p.component_type) or {}):
+                p.config = {**p.config, "group_name": group}
 
 
 def _as_list(value: Any) -> list[Any]:
