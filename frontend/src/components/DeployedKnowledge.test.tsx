@@ -11,7 +11,10 @@ const show = (sensors: Record<string, { name: string; on: boolean }>, ...knowled
   vi.spyOn(agentsApi, 'deployedKnowledge').mockResolvedValue({ knowledge, sensors });
   return render(<QueryClientProvider client={new QueryClient()}><DeployedKnowledge projectId="p" days={30} /></QueryClientProvider>);
 };
-beforeEach(() => vi.restoreAllMocks());
+beforeEach(() => {
+  vi.restoreAllMocks();
+  vi.spyOn(agentsApi, 'knowledgeChecks').mockResolvedValue({ ready: false, asset: null, runs: [] });
+});
 afterEach(cleanup);
 
 it('says in a sentence how it is used and rated', () => {

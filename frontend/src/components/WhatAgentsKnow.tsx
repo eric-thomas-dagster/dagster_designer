@@ -5,9 +5,12 @@ import { useProjectStore } from '@/hooks/useProject';
 import { readable, stepsOf } from '@/lib/agentFlow';
 import { learns, lookupsIn, outdated, saveTool, startLearning, toolFor, usesTool, type Lookup } from '@/lib/agentLookups';
 import { ago } from '@/lib/catalog';
+import { extractMaterializeErrorMessage } from '@/lib/materializeError';
 import { friendlyError } from '@/lib/friendlyError';
-import { knowledgeApi, type KnowledgeUse } from '@/services/api';
+import { checksIn, saveChecks } from '@/lib/knowledgeChecks';
+import { knowledgeApi, projectsApi, type KnowledgeAsks, type KnowledgeUse } from '@/services/api';
 import { Passages } from './AgentReceipt';
+import { KnowledgeChecks } from './KnowledgeChecks';
 
 interface Agent { name: string; attributes: Record<string, any> }
 type Step = Parameters<typeof lookupsIn>[0][number];
@@ -110,7 +113,7 @@ function Knowledge({ projectId, lookup, components, who, use, known, days, built
         <div className="mt-3">
           <p className="mb-1.5 flex items-start gap-1.5 font-medium text-amber-900"><AlertTriangle className="mt-0.5 h-3.5 w-3.5 flex-shrink-0" aria-hidden />{wrong.length === 1 ? 'This keeps leading to answers that weren’t good. Is it still right?' : 'These keep leading to answers that weren’t good. Are they still right?'}</p>
           <Passages projectId={projectId} knowledge={lookup.assetName} ids={wrong.map((w) => w.chunk_id)} say={(id) => { const w = wrong.find((x) => x.chunk_id === id); return w && <span className="flex-shrink-0 text-amber-800">used {times(w.retrievals)}</span>; }} />
-          {!canLearn && searchable && out < wrong.length && <p className="mt-1.5 text-gray-600">Agents no longer get what was used at least 5 times and keeps being rated badly, from the next time you run it.</p>}
+          {!canLearn && searchable && (!passages.length || wrong.some((w) => passages.some((p) => p.id === w.chunk_id && !p.left_out))) && <p className="mt-1.5 text-gray-600">Agents no longer get what was used at least 5 times and keeps being rated badly, from the next time you run it.</p>}
         </div>
       )}
       {out > 0 && <p className="mt-2 text-gray-600">{out === 1 ? 'One passage is left out: agents don’t get it, because it keeps being rated badly.' : `${out} passages are left out: agents don’t get them, because they keep being rated badly.`} Correct the document and run it again, or wait: old ratings stop counting.</p>}
@@ -125,6 +128,14 @@ function Knowledge({ projectId, lookup, components, who, use, known, days, built
       {asked && !found.isFetching && found.data?.status === 'ok' && (closest.length
         ? <ol className="mt-2 divide-y divide-gray-100 rounded-md border border-gray-200">{closest.slice(0, 5).map((p) => <li key={p.id} className="px-3 py-2 text-xs"><p className="truncate text-gray-500">{p.title}</p><p className="line-clamp-3 break-words text-gray-900">{p.text}</p></li>)}</ol>
         : <p className="mt-2 text-gray-600">Nothing in it is close to that.</p>)}
+      {searchable && !empty && passages.length > 0 && (
+        <KnowledgeChecks projectId={projectId} asset={lookup.assetName} asks={checksIn(components, lookup.assetName)?.attributes as KnowledgeAsks | undefined}
+          onSave={async (asks) => { await saveChecks(projectId, components, lookup.assetName, asks); await loadProject(projectId, { silent: true }); }}
+          onRun={async (checks) => {
+            const r = await projectsApi.materialize(projectId, [checks]);
+            if (!r.success) throw new Error(extractMaterializeErrorMessage(r.stdout, r.stderr) || r.message);
+          }} />
+      )}
     </li>
   );
 }

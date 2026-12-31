@@ -236,6 +236,100 @@ async def deployed_knowledge(project_id: str, days: int = 30) -> dict[str, Any]:
         raise HTTPException(status_code=502, detail=str(e))
 
 
+def _asker(project: Any):
+    """Asks this project's Dagster, or Dagster+. None: it is still starting."""
+    from .projects import _run_dagster_graphql
+    if project.is_dagster_plus:
+        return lambda gql, values: plus_change._ask(project, gql, None, values)
+    return lambda gql, values: _run_dagster_graphql(project, gql, values)
+
+
+class KnowledgeChecks(BaseModel):
+    asset: str
+    code_location: str
+    golden_set: list[dict[str, Any]]
+    k: int = 5
+    min_score: float = 0.6
+
+
+@router.get("/{project_id}/knowledge-checks")
+async def knowledge_checks_of(project_id: str, asset: str, code_location: str | None = None) -> dict[str, Any]:
+    """How the checks of a knowledge base went, the newest first."""
+    from ..services import knowledge_checks
+    from ..services.dagster_plus_client import DagsterPlusError
+    project, _ = _project(project_id)
+    try:
+        return await knowledge_checks.read(_asker(project), asset, code_location)
+    except DagsterPlusError as e:
+        raise HTTPException(status_code=502, detail=str(e))
+
+
+@router.post("/{project_id}/knowledge-checks/suggest")
+async def suggest_knowledge_checks(project_id: str, asset: str) -> dict[str, Any]:
+    """Questions that AI thinks of, from what is in it. Saves nothing."""
+    from ..services import knowledge_checks
+    from ..services.dagster_plus_client import DagsterPlusError
+    from .knowledge_base import KnowledgeQuestion, read_knowledge_base
+    project, _ = _project(project_id)
+    try:
+        if project.is_dagster_plus:
+            passages = await knowledge_checks.sample(_asker(project), asset)
+        else:
+            inside = await read_knowledge_base(project_id, KnowledgeQuestion(asset_key=asset))
+            if inside["status"] not in ("ok", "empty"):
+                raise ValueError("A run is using it right now. Try again when the run finishes." if inside["status"] == "busy" else inside.get("error") or "What is in this kind of store can't be read here. Write the questions yourself.")
+            passages = inside.get("passages") or []
+        return {"questions": await knowledge_checks.suggest(passages, _ask)}
+    except (ValueError, RuntimeError, DagsterPlusError) as e:
+        raise HTTPException(status_code=502, detail=str(e))
+
+
+@router.get("/{project_id}/deployed/knowledge-checks")
+async def deployed_knowledge_checks(project_id: str, code_location: str, asset: str) -> dict[str, Any]:
+    """What the checks of a deployed knowledge base ask, from its repository."""
+    from ..services import knowledge_checks
+    from ..services.dagster_plus_client import DagsterPlusError
+    project, _ = _project(project_id)
+    try:
+        return {"asks": await knowledge_checks.asked(project, code_location, asset)}
+    except (plus_change.ChangeError, DagsterPlusError) as e:
+        raise HTTPException(status_code=409, detail=str(e))
+
+
+@router.post("/{project_id}/deployed/knowledge-checks")
+async def draft_knowledge_checks(project_id: str, body: KnowledgeChecks) -> dict[str, Any]:
+    """Drafts these questions for a deployed knowledge base, as a pull request that is only opened when the person says so."""
+    from ..services import knowledge_checks, plus_receipts
+    from ..services.dagster_plus_client import DagsterPlusError
+    project, _ = _project(project_id)
+    wanted = {"golden_set": body.golden_set, "k": body.k, "min_score": body.min_score}
+    try:
+        edit = await plus_receipts.drafted(project, body.code_location, lambda files: knowledge_checks.together(files, body.asset, wanted))
+    except (plus_change.ChangeError, DagsterPlusError) as e:
+        raise HTTPException(status_code=409, detail=str(e))
+    shown = "\n".join(f"# {f['path']}\n{agent_change.difference(f['before'], f['after'])}" for f in edit["files"])
+    return drafts_service.create_draft(
+        project_id=project_id, location_name=body.code_location, deployment_name=project.dagster_plus_deployment, component_type="Knowledge checks", component_id="knowledge_checks",
+        attributes=shown, title=f"Check what {body.asset} finds", edit=edit).model_dump()
+
+
+@router.post("/{project_id}/deployed/knowledge-checks/run")
+async def run_knowledge_checks(project_id: str, code_location: str, asset: str) -> dict[str, Any]:
+    from ..services import knowledge_checks
+    from ..services.dagster_plus_client import DagsterPlusError
+    from ..services.mcp_protocol import ToolError
+    from ..services.plus_live import _NotStarted
+    project, _ = _project(project_id)
+    try:
+        return {"run_id": await knowledge_checks.run(project, code_location, asset)}
+    except (plus_change.ChangeError, ToolError) as e:
+        raise HTTPException(status_code=409, detail=str(e))
+    except _NotStarted:
+        raise HTTPException(status_code=502, detail="Dagster+ didn't answer, so it isn't certain that it started. Look at its runs before you try again.")
+    except DagsterPlusError as e:
+        raise HTTPException(status_code=502, detail=str(e))
+
+
 @router.get("/{project_id}/deployed/last-run")
 async def deployed_last_run(project_id: str, asset: list[str] = Query(...), input_tag: str = "agentic/input") -> dict[str, Any]:
     """What the steps of one deployed agent did the last time it ran. `asset`: the assets it saves."""

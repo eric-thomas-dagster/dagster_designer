@@ -4679,7 +4679,23 @@ export const claudeTasksApi = {
 };
 
 export type { AgentHistory };
+/** A question for a knowledge base, as the component library's knowledge_base_eval keeps it. */
+export interface GoldenQuestion { question: string; expected_terms?: string[]; expected_sources?: string[] }
+export interface KnowledgeAsks { golden_set: GoldenQuestion[]; k?: number; min_score?: number }
+export interface KnowledgeCheckResult { question: string; found: string[]; missing: string[]; /** Null when no page was named. */ hit: boolean | null; rank: number | null; pages: string[] }
+export interface KnowledgeCheckRun { at: number; run_id: string; score: number; passed: boolean; questions: number; /** Only of the newest. */ results?: KnowledgeCheckResult[] }
+export interface KnowledgeCheckState {
+  /** Not `ready`: Dagster is still starting. `asset`: null when nothing checks it. `failed`: the run that broke off after the last one that worked. */
+  ready: boolean; asset: string | null; running?: boolean; failed?: string | null; built?: number | null; runs: KnowledgeCheckRun[];
+}
+
 export const agentsApi = {
+  knowledgeChecks: async (projectId: string, asset: string, code_location?: string): Promise<KnowledgeCheckState> => (await api.get(`/agents/${projectId}/knowledge-checks`, { params: { asset, code_location } })).data,
+  suggestKnowledgeChecks: async (projectId: string, asset: string): Promise<GoldenQuestion[]> => (await api.post(`/agents/${projectId}/knowledge-checks/suggest`, null, { params: { asset }, timeout: 180_000 })).data.questions,
+  deployedKnowledgeAsks: async (projectId: string, code_location: string, asset: string): Promise<KnowledgeAsks | null> => (await api.get(`/agents/${projectId}/deployed/knowledge-checks`, { params: { code_location, asset }, timeout: 90_000 })).data.asks,
+  /** Drafts these questions for a deployed knowledge base. Sends nothing. */
+  draftKnowledgeChecks: async (projectId: string, code_location: string, asset: string, asks: KnowledgeAsks): Promise<Draft> => (await api.post(`/agents/${projectId}/deployed/knowledge-checks`, { code_location, asset, ...asks }, { timeout: 90_000 })).data,
+  runKnowledgeChecks: async (projectId: string, code_location: string, asset: string): Promise<{ run_id: string }> => (await api.post(`/agents/${projectId}/deployed/knowledge-checks/run`, null, { params: { code_location, asset }, timeout: 180_000 })).data,
   /** The lines another version of a live agent would change, and what the sandbox needs to try it. Sends nothing. */
   planChange: async (projectId: string, body: { code_location: string; agent: string; changes: AgentChange[] }): Promise<{ repository: string; path: string; url: string; difference: string; sandbox: { pieces?: Array<{ component_id: string; name: string; attributes: Record<string, unknown> }>; problem?: string } }> =>
     (await api.post(`/agents/${projectId}/change/plan`, body, { timeout: 90_000 })).data,
