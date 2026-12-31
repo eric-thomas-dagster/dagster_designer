@@ -1608,6 +1608,14 @@ async def install_component_via_cli(
     component id and then moves it to the instance's name; two installs of the same component (an Agent Builder plan
     with three `openai_agent` reviewers sent them all at once) collided there and all but one failed with a 500."""
     import asyncio
+    if project_service.still_installing(request.project_id) and request.template_only and request.packages_later:
+        project = project_service.get_project(request.project_id)
+        if project and (getattr(project, "component_install_mode", None) or "as_package") == "as_package":
+            from ..services import early_form
+            component_type = await early_form.type_of(component_id)
+            if component_type:  # its form can open now; the caller asks for the packages next
+                return {"success": True, "component_id": component_id, "component_type": component_type, "defs_yaml": None,
+                        "missing_system_deps": [], "dependencies": None, "packages_pending": True}
     lock = _install_endpoint_locks.setdefault(request.project_id, asyncio.Lock())
     async with lock:
         await project_service.wait_until_installed(request.project_id)
@@ -2227,7 +2235,7 @@ async def install_progress(project_id: str) -> dict:
 def _prerequisites_message(missing: list[str]) -> str:
     names = [re.split(r"[\[<>=!~; ]", m, maxsplit=1)[0] for m in missing]
     shown = ", ".join(names[:3]) + (f" and {len(names) - 3} more" if len(names) > 3 else "")
-    return f"Installing prerequisites: {shown}. Only needed the first time; it can take a few minutes…"
+    return f"Getting this project ready ({shown}). Only the first time, it can take a minute or two…"
 
 
 async def _announce_prerequisites(project_id: str, project_dir: Path, component_ids: set[str]) -> None:

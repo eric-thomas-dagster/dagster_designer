@@ -191,7 +191,7 @@ export function VideoSceneConfigStep({
                   onChange={(e) => setModel(e.target.value)}
                   className="w-full px-2.5 py-1.5 text-sm border border-gray-300 rounded-md focus:outline-none focus:ring-2 focus:ring-blue-500 font-mono"
                 />
-                <p className="text-[10px] text-gray-400 mt-0.5">Vision-capable — gpt-5.4-mini, claude-sonnet-5-5, {LITELLM_GEMINI}.</p>
+                <p className="text-[10px] text-gray-400 mt-0.5">Vision-capable — gpt-5.4-mini, claude-sonnet-5-6, {LITELLM_GEMINI}.</p>
                 <RetiredModelHint model={model} />
               </div>
               <div>

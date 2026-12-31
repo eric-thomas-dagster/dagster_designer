@@ -149,6 +149,8 @@ function pushToast(
 }
 
 export const notify = {
+  /** Take down a message that no longer holds, such as a question that was answered. */
+  over: (message: string) => toasts.filter((t) => t.message === message).forEach((t) => removeToast(t.id)),
   success: (message: unknown, opts?: ToastOptions) => pushToast('success', message, opts?.durationMs ?? 4000, opts?.action),
   error: (message: unknown, durationMs = 6000) => pushToast('error', message, durationMs),
   info: (message: unknown, opts?: ToastOptions) => pushToast('info', message, opts?.durationMs ?? 4000, opts?.action),

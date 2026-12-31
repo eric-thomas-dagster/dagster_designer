@@ -2,6 +2,7 @@
 
 Asked for "write a careful reply for me to approve", the planner made one step per row with nothing that waits for a
 person, and then asked which AI to use although the project had one with its key saved."""
+import os
 import re
 from pathlib import Path
 from typing import Any, Iterator
@@ -24,8 +25,22 @@ _APPROVAL = re.compile(
 _LATER = ("partition_type", "partition_start", "partition_timezone", "partition_end_offset", "partition_values", "dynamic_partition_name")
 
 
+_TIMED = re.compile(
+    r"\b((every|each) (single )?(\w+ )?(day|night|morning|afternoon|evening|hour|week|weekday|month|quarter|(mon|tues|wednes|thurs|fri|satur|sun)day)s?"
+    r"|hourly|daily|nightly|weekly|monthly|on (mon|tues|wednes|thurs|fri|satur|sun)days)\b", re.I)
+
+
 def wants_approval(task: str) -> bool:
     return bool(_APPROVAL.search(task or ""))
+
+
+def names_a_time(task: str) -> bool:
+    return bool(_TIMED.search(task or ""))
+
+
+def asked_for(task: str) -> set[str]:
+    """Components a request can't do without, whatever its other words."""
+    return {c for c, asked in (("cron_schedule", names_a_time(task)), ("agentic_pipeline", wants_approval(task))) if asked}
 
 
 def _definitions(project_dir: Path | None) -> Iterator[dict[str, Any]]:
@@ -67,12 +82,15 @@ def current_model(model: str) -> str:
 
 
 def project_ai(project_dir: Path | None) -> tuple[str, str] | None:
-    """(model, key name) this project's steps use most, else the one AI whose key is saved. None: it has to be asked."""
+    """(model, key name) this project's steps use most, else the one AI whose key is saved. A project with no key of its own gets
+    the one saved in Designer, which its runs get too. None: it has to be asked."""
     used = [pair for doc in _definitions(project_dir) for pair in _pairs(doc["attributes"])]
     if used:
         model, key = max(dict.fromkeys(used), key=used.count)
         return current_model(model), key
     keys = [k for k in FIRST_MODELS if k in saved_keys(project_dir)]
+    if not keys:
+        keys = [k for k in FIRST_MODELS if (os.getenv(k) or "").strip()][:1]
     return (FIRST_MODELS[keys[0]], keys[0]) if len(keys) == 1 else None
 
 
@@ -167,7 +185,13 @@ def planner_note(task: str, project_dir: Path | None, scope: str | None = None) 
             "`source: {kind: upstream_asset, upstream_asset_key: <the asset already in the graph>}`; don't add another file reader for data that is there. "
             "Put this step right after the text the person has to read: `{id: ask_me_first, op: approve, source: <id of that step>, mode: park, "
             "approval_dir: data/approvals/<asset_name_prefix>, on_reject: stop}`. Anything that sends or publishes comes after it. "
-            "List every step in `outputs.assets`, the approve step too.")
+            "List every step in `outputs.assets`, the approve step too. What each step wrote is kept by itself: add a step that saves, sends or "
+            "publishes only when the person says where it has to go, and never one that starts a program such as npx.")
+        if scope != AGENTS_SCOPE and names_a_time(task):
+            parts.append(
+                "IT RUNS BY ITSELF AT A TIME: besides the agent, add a `cron_schedule` pick with cron_expression, execution_timezone, default_status STOPPED, "
+                "and asset_keys = the file or table this plan reads plus every asset the agent makes, each named <asset_name_prefix>_<step id>. "
+                "Say in `summary` that it stays off until they turn it on. Never leave the schedule for later or only mention it.")
     return "\n\n".join(parts)
 
 

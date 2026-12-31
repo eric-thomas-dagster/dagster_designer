@@ -8633,7 +8633,7 @@ def _openai_params(url: str, body: dict) -> dict:
     return _openai_modern_params(url, body)
 
 
-ANTHROPIC_MODEL = "claude-sonnet-5-5"
+ANTHROPIC_MODEL = "claude-sonnet-5-6"
 OPENAI_MODEL = "gpt-5.4-mini"
 
 

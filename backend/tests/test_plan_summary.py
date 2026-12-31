@@ -108,3 +108,8 @@ def test_the_answer_to_a_question_is_kept_whole():
     answer = "It tidies the names.\n\n" + "It removes duplicates. " * 20
     assert ps.summary_for(answer, [], CATALOG) == answer.strip()
     assert len(ps.summary_for("x" * 9000, [], CATALOG)) == ps.MAX_ANSWER_CHARS
+
+
+def test_a_long_summary_ends_with_a_whole_sentence():
+    said = ps.clean_summary("Reads the reviews. " * 14 + "Only after you approve are the replies saved to a file, and if you say no it stops.")
+    assert said.endswith("reviews.") and len(said) <= ps.MAX_SUMMARY_CHARS

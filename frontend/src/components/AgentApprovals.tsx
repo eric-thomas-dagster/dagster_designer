@@ -1,7 +1,9 @@
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { Hand, Loader2 } from 'lucide-react';
 import { readable } from '@/lib/agentFlow';
+import { needDagster } from '@/lib/dagsterUp';
+import { ASSETS_RAN_EVENT } from '@/lib/runResult';
 import { agentsApi, type Approval } from '@/services/api';
 import { notify } from './Notifications';
 import { SimpleMarkdown } from './SimpleMarkdown';
@@ -22,7 +24,38 @@ export function AgentApprovals({ projectId }: { projectId: string }) {
   );
 }
 
-function Asked({ projectId, asked }: { projectId: string; asked: Approval }) {
+const useAsked = (projectId: string) => useQuery({ queryKey: ['agent-approvals', projectId], queryFn: () => agentsApi.approvals(projectId), refetchInterval: 15_000 });
+const askedAt = (all: Approval[] | undefined, assetKey: string) => {
+  const last = assetKey.split('/').pop();
+  return all?.filter((a) => last === a.step || last === `${a.agent}_${a.step}`) ?? [];
+};
+
+/** On a step's box: it ran, so it looks finished, but somebody has to answer first. */
+export function WaitsForYou({ projectId, assetKey }: { projectId: string; assetKey: string }) {
+  const { data } = useAsked(projectId);
+  if (!askedAt(data?.approvals, assetKey).length) return null;
+  return <div className="inline-flex items-center gap-0.5 rounded border border-amber-300 bg-amber-100 px-1.5 py-0.5 text-[10px] font-medium text-amber-800" title="Select this step to say yes or no"><Hand className="h-2.5 w-2.5" /> Waiting for you</div>;
+}
+
+/** The same question where the step's result is: there is none yet, or only the one from last time. */
+export function AskedHere({ projectId, assetKey, otherwise }: { projectId: string; assetKey: string; otherwise: React.ReactNode }) {
+  const { data, isLoading, refetch } = useAsked(projectId);
+  const [answered, setAnswered] = useState<{ asked: Approval; yes: boolean } | null>(null);
+  useEffect(() => {
+    // It carried on, or ran again: what it said before is over.
+    const onRan = () => { setAnswered(null); void refetch(); };
+    window.addEventListener(ASSETS_RAN_EVENT, onRan);
+    return () => window.removeEventListener(ASSETS_RAN_EVENT, onRan);
+  }, [refetch]);
+  const asked = askedAt(data?.approvals, assetKey);
+  if (isLoading) return <>{otherwise}</>;
+  if (!asked.length && answered && !answered.yes) return <p className="px-4 py-8 text-center text-xs text-gray-600">You said no, so "{readable(answered.asked.agent)}" stopped here.</p>;
+  if (!asked.length && answered?.asked.resumes) return <p className="flex items-center justify-center gap-2 px-4 py-8 text-xs text-gray-600"><Loader2 className="h-4 w-4 animate-spin" /> You answered. "{readable(answered.asked.agent)}" carries on by itself, which can take a minute or two.</p>;
+  if (!asked.length) return <>{otherwise}</>;
+  return <ul aria-label="Waiting for you" className="space-y-3 p-3">{asked.map((a) => <Asked key={`${a.component}:${a.step}:${a.key}:${a.fingerprint}`} projectId={projectId} asked={a} onAnswered={(yes) => setAnswered({ asked: a, yes })} />)}</ul>;
+}
+
+function Asked({ projectId, asked, onAnswered }: { projectId: string; asked: Approval; onAnswered?: (yes: boolean) => void }) {
   const refresh = useQueryClient();
   const [why, setWhy] = useState('');
   const [sending, setSending] = useState(false);
@@ -30,7 +63,11 @@ function Asked({ projectId, asked }: { projectId: string; asked: Approval }) {
     setSending(true);
     try {
       await agentsApi.decide(projectId, asked, yes, why.trim());
-      notify.success(asked.cloud && asked.resumes ? `${yes ? 'Approved' : 'Rejected'}. "${readable(asked.agent)}" carries on within a few minutes, wherever it runs.` : asked.resumes ? `${yes ? 'Approved' : 'Rejected'}. While Dagster is running, "${readable(asked.agent)}" carries on within a minute.` : `${yes ? 'Approved' : 'Rejected'}.`);
+      onAnswered?.(yes);
+      notify.over(`${readable(asked.agent)} waits for your yes or no.`);
+      // It carries on by itself only while Dagster runs, so make sure that it does.
+      if (asked.resumes && !asked.cloud) void needDagster(projectId);
+      notify.success(asked.cloud && asked.resumes ? `${yes ? 'Approved' : 'Rejected'}. "${readable(asked.agent)}" carries on within a few minutes, wherever it runs.` : asked.resumes ? `${yes ? 'Approved' : 'Rejected'}. "${readable(asked.agent)}" carries on within a minute or so.` : `${yes ? 'Approved' : 'Rejected'}.`);
     } catch (e: any) {
       notify.error(e?.response?.data?.detail ?? String(e?.message ?? e));
     } finally {

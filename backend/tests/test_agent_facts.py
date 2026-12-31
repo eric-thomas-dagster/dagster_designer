@@ -7,6 +7,12 @@ from app.services import agent_facts
 from app.services.genie_service import GenieClarifyingQuestion, GeniePick, _per_row_partition_misuse
 
 
+@pytest.fixture(autouse=True)
+def no_keys_in_designer(monkeypatch):
+    for key in agent_facts.FIRST_MODELS:
+        monkeypatch.delenv(key, raising=False)
+
+
 def project(tmp_path, env="", defs=""):
     tmp_path.mkdir(exist_ok=True)
     (tmp_path / ".env").write_text(env, encoding="utf-8")
@@ -146,3 +152,28 @@ def test_steps_only_look_in_what_the_project_has(tmp_path):
     assert looked_in(folder, {"id": "a", "op": "route", "specialists": [expert]})["specialists"][0]["mcp_servers"] == shop
     plain = looked_in(project(tmp_path / "empty"), {"id": "a", "op": "tool_use_loop", "max_iterations": 3, "system_prompt": "Hi", "mcp_servers": []})
     assert plain == {"id": "a", "op": "llm_call", "system_prompt": "Hi"}
+
+
+def test_a_new_project_uses_the_key_saved_in_designer(tmp_path, monkeypatch):
+    monkeypatch.setenv("OPENAI_API_KEY", "x")
+    assert agent_facts.project_ai(project(tmp_path)) == ("gpt-5.4-mini", "OPENAI_API_KEY")
+    assert agent_facts.project_ai(project(tmp_path, "MISTRAL_API_KEY=y\n")) == ("mistral/mistral-large-latest", "MISTRAL_API_KEY")
+    assert agent_facts.project_ai(project(tmp_path, "MISTRAL_API_KEY=y\nANTHROPIC_API_KEY=z\n")) is None
+
+
+@pytest.mark.parametrize("task, timed", [
+    ("Every morning read the reviews", True), ("each week, email me the total", True), ("every single day", True), ("on Mondays", True), ("every weekday at 7", True),
+    ("a daily summary", True), ("Read every review", False), ("Total for each customer", False)])
+def test_when_it_runs_by_itself(task, timed):
+    assert agent_facts.names_a_time(task) is timed
+
+
+def test_a_timed_agent_that_waits_for_a_person_gets_its_schedule(tmp_path):
+    ask = "Every morning draft replies to the reviews for me to approve"
+    assert "cron_schedule" in agent_facts.planner_note(ask, project(tmp_path))
+    assert "cron_schedule" not in agent_facts.planner_note("Draft replies for me to approve", project(tmp_path))
+
+
+def test_what_a_request_cannot_do_without():
+    assert agent_facts.asked_for("Every morning draft replies for me to approve") == {"cron_schedule", "agentic_pipeline"}
+    assert agent_facts.asked_for("Total revenue by region") == set()

@@ -5,7 +5,7 @@ every system. What happens is told in the lines Claude Code's stream-json has, s
 import json
 import time
 from dataclasses import dataclass
-from pathlib import Path, PurePosixPath
+from pathlib import Path, PurePosixPath, PureWindowsPath
 from typing import Any, AsyncIterator, Awaitable, Callable
 
 from . import ai_program, claude_code_llm, genie_scout, planner_prompt_facts
@@ -75,6 +75,8 @@ class Files:
         for f in self.folders:
             if Path(said).is_absolute() and Path(said).resolve().is_relative_to(f.path):
                 return f, Path(said).resolve()
+        if Path(said).is_absolute() or PureWindowsPath(said).drive:  # joined to a folder, C:/x became a file deep inside it
+            raise Refused("That is outside the folders of this run.")
         parts = PurePosixPath(said).parts
         for f in self.folders:
             if not f.name or (parts and parts[0] == f.name):

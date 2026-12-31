@@ -2,6 +2,7 @@ import { useEffect, useState } from 'react';
 import { Database, Loader2, PlayCircle, Sparkles } from 'lucide-react';
 import { emitMenuAction } from '@/services/tauri';
 import { useProjectStore } from '@/hooks/useProject';
+import { useAiBarState } from '@/lib/aiBarState';
 import { startTour } from './TourHost';
 
 interface EmptyProjectGuideProps {
@@ -32,6 +33,23 @@ export function EmptyProjectGuide({ empty, imported = false, onAddData }: EmptyP
   const settingUp = useProjectStore(
     (st) => st.dependencyInstallStatus === 'installing' || st.assetGenerationStatus === 'generating',
   );
+  const doing = useAiBarState((s) => s.doing);
+  if (doing === 'plan') return null;
+  if (empty && doing === 'planning') {
+    return (
+      <div className="absolute inset-0 z-10 flex items-center justify-center pointer-events-none">
+        <div className="w-[min(26rem,90%)] rounded-xl border border-gray-200 bg-white/95 shadow-lg p-5" role="status">
+          <h2 className="flex items-center gap-2 text-base font-semibold text-gray-900">
+            <Loader2 className="w-4 h-4 animate-spin text-indigo-600" />
+            Working out a plan
+          </h2>
+          <p className="mt-1 text-sm text-gray-600">
+            This usually takes less than a minute. You’ll see each step first, and nothing is added until you say so.
+          </p>
+        </div>
+      </div>
+    );
+  }
   if (!show) return null;
 
   if (settingUp && imported) {

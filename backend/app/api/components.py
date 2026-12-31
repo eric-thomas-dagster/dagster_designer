@@ -575,6 +575,11 @@ async def get_component(component_type: str, project_id: str | None = None):
         import yaml
 
         project = project_service.get_project(project_id)
+        if project and project_service.still_installing(project_id):
+            from ..services import early_form
+            early = await early_form.form_of(component_type)
+            if early:
+                return early
         if project:
             # Ask the project's own Python first: accurate for ANY component it can import (built-in, community-installed, or
             # written in the project), with or without a schema.json. The schema.json / AST-parsing paths below are for a project

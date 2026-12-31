@@ -307,7 +307,7 @@ class ProjectService:
                     print(f"   Subdirectory: {subdir}")
 
                 # Extract repo name from URL
-                repo_name = repo_url.rstrip("/").split("/")[-1].replace(".git", "")
+                repo_name = repo_url.rstrip("/\\").replace("\\", "/").split("/")[-1].replace(".git", "")  # C:\\work\\shop too
                 temp_repo_dir = Path(temp_dir) / repo_name
 
                 try:
@@ -1625,7 +1625,7 @@ class ProjectService:
             https://github.com/user/repo -> repo
         """
         # Remove trailing .git if present
-        repo_url = git_repo.rstrip('/')
+        repo_url = git_repo.replace('\\', '/').rstrip('/')  # a folder on Windows has the other slashes
         if repo_url.endswith('.git'):
             repo_url = repo_url[:-4]
 
@@ -2247,6 +2247,10 @@ class ProjectService:
         if lock is not None:
             async with lock:
                 pass
+
+    def still_installing(self, project_id: str) -> bool:
+        lock = _dependency_locks.get(project_id)
+        return lock is not None and lock.locked()
 
     def get_dependency_status(self, project_id: str) -> Dict[str, str]:
         """Get the current dependency installation status for a project."""

@@ -1,7 +1,7 @@
 import { useState, useEffect, useRef } from 'react';
 import { requestTemplate } from '@/lib/templates';
 import { useEscape } from '@/hooks/useEscape';
-import { requestAddData, requestGenieAsk, projectNameFromAsk, type WelcomeAction } from './WelcomeScreen';
+import { requestAddData, requestGenieAsk, projectNameFromAsk, unusedName, type WelcomeAction } from './WelcomeScreen';
 import { OfflineCatalogNotice } from './OfflineCatalogNotice';
 import { sayAbout, useProjectStore } from '@/hooks/useProject';
 import { openRecipeEditor } from '@/lib/recipeEditor';
@@ -166,6 +166,8 @@ export function ProjectManager() {
       if (detail.action === 'new') {
         afterCreateAddDataRef.current = detail.then ?? null;
         setNewProjectGoal(detail.then ? detail.then.addData : null);
+        // A name to go on with. It is selected, so typing replaces it.
+        setNewProjectName(detail.then ? unusedName(detail.then.addData === 'csv' ? 'My spreadsheet' : 'My app data', useProjectStore.getState().projects.map((p) => p.name)) : '');
         setNewProjectGitRepo('');
         setSelectedTemplate(null);
         setShowNewDialog(true);
@@ -1152,6 +1154,7 @@ export function ProjectManager() {
                   onKeyPress={(e) => e.key === 'Enter' && handleCreateProject()}
                   className="w-full px-3 py-2 border border-gray-300 rounded-md focus:outline-none focus:ring-2 focus:ring-blue-500"
                   placeholder="e.g. Daily sales report"
+                  onFocus={(e) => e.target.select()}
                   autoFocus
                 />
               </div>

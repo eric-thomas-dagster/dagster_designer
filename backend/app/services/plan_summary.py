@@ -27,7 +27,9 @@ def clean_summary(raw: Any) -> str:
         return ""
     text = " ".join(raw.split())
     if len(text) > MAX_SUMMARY_CHARS:
-        text = text[: MAX_SUMMARY_CHARS - 1].rstrip() + "…"
+        # Whole sentences when at least half of it fits that way; "if you rejec…" reads as broken.
+        end = max(text.rfind(p, 0, MAX_SUMMARY_CHARS) for p in (". ", "! ", "? "))
+        text = text[: end + 1] if end >= MAX_SUMMARY_CHARS // 2 else text[: MAX_SUMMARY_CHARS - 1].rstrip() + "…"
     return text
 
 

@@ -1,8 +1,10 @@
+import { useEffect } from 'react';
 import { useQuery } from '@tanstack/react-query';
 import { Bot, CheckCircle2, Clock, Coins, Loader2, Play, ThumbsUp, TrendingUp } from 'lucide-react';
 import { readable } from '@/lib/agentFlow';
 import { DAYS, howLong, inThousands, isPartOf, money, totalsOf, within, type AgentHistory, type AgentRun } from '@/lib/agentHistory';
 import { outOf, ratedIn, type Rated } from '@/lib/agentReceipts';
+import { needDagster } from '@/lib/dagsterUp';
 import { agentsApi, type AgentRating } from '@/services/api';
 import { KpiCard } from './KpiCard';
 
@@ -12,7 +14,9 @@ export function useAgentHistory(projectId: string, agents: Record<string, string
     queryKey: ['agent-history', projectId, agents], queryFn: () => agentsApi.history(projectId, agents), enabled: Object.values(agents).some((a) => a.length > 0),
     staleTime: 60_000, refetchInterval: (q) => (q.state.data?.ready === false ? 4_000 : false),
   });
-  return { history: data?.ready ? data.agents : undefined, reading: isLoading || data?.ready === false, starting: data?.ready === false, error };
+  const starting = data?.ready === false;
+  useEffect(() => { if (starting) void needDagster(projectId); }, [starting, projectId]);
+  return { history: data?.ready ? data.agents : undefined, reading: isLoading || starting, starting, error };
 }
 
 export function PeriodPicker({ days, onChange }: { days: number; onChange: (days: number) => void }) {

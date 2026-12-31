@@ -20,6 +20,9 @@ import { AiProgramButtons } from './AiProgramButtons';
 import { availableModels as filterModels } from '@/lib/aiModels';
 import { isProgramModel, programName, programsOf, setupText, signedOutProgram } from '@/lib/aiPrograms';
 import { CloseOnEsc } from './CloseOnEsc';
+import { PathPickerButton } from './PathPickerButton';
+import { useAiBarState } from '@/lib/aiBarState';
+import { fillIn, openFile, sayUnfinished } from '@/lib/unfinished';
 
 interface AIPick {
   component_type: string;
@@ -56,8 +59,8 @@ interface AIPlanResponse {
 // separated out below Sonnet so users don't accidentally default into
 // the highest-cost tier when Sonnet handles the planner just fine.
 const MODEL_OPTIONS = [
-  { value: 'claude-sonnet-5-5', label: 'Claude Sonnet 5.5 (recommended)' },
-  { value: 'claude-opus-5-5', label: 'Claude Opus 5.5 (highest quality)' },
+  { value: 'claude-sonnet-5-6', label: 'Claude Sonnet 5.6 (recommended)' },
+  { value: 'claude-opus-5-6', label: 'Claude Opus 5.6 (highest quality)' },
   { value: 'gpt-5.4-mini', label: 'GPT-5.4 mini (recommended)' },
   { value: 'gpt-5.5', label: 'GPT-5.5 (highest quality, slower)' },
   { value: 'gpt-5-mini', label: 'GPT-5 mini' },
@@ -360,7 +363,10 @@ export function DagsterAIBar() {
         notify.error(`Dagster AI's changes were undone because the project no longer loaded with them:\n\n${rolledBack}`);
         void offerClaude(task.trim(), rolledBack);
       } else if (failed === 0) {
-        notify.success(`Dagster AI added ${installed} asset${installed === 1 ? '' : 's'} to the graph.`);
+        const open = sayUnfinished(plan.picks.map((p) => p.config));
+        const added = `Added ${installed} step${installed === 1 ? '' : 's'} to your project.`;
+        if (open) notify.warning(`${added} Still needed before it can run: ${open}. Click a box marked "Needs setup" to fill it in.`, 15_000);
+        else notify.success(added);
       } else if (installed === 0) {
         notify.error(`Dagster AI could not install any of the ${plan.picks.length} proposed picks:\n${errors.join('\n')}`, 30_000);
       } else {
@@ -378,6 +384,30 @@ export function DagsterAIBar() {
   };
 
   const answer = plan && answerIn(plan);
+
+  const doing = thinking && !plan ? 'planning' : plan ? 'plan' : 'nothing';
+  useEffect(() => {
+    useAiBarState.setState({ doing });
+    return () => useAiBarState.setState({ doing: 'nothing' });
+  }, [doing]);
+
+  // The file is the one thing people can point at but seldom know the path of. Filled in here, without asking the AI again,
+  // unless it is another kind of file than the plan reads.
+  const file = plan && openFile(plan.picks);
+  const useFile = (path: string) => {
+    if (!plan || !file) return;
+    const kind = path.split('.').pop()?.toLowerCase() ?? '';
+    if (file.kinds.length > 0 && !file.kinds.includes(kind)) {
+      void submit(`The file is ${path}`);
+      return;
+    }
+    const picks = plan.picks.map((p, i) => (i === file.pick ? { ...p, config: fillIn(p.config, file.path, path) } : p));
+    const done = picks.every((p) => !sayUnfinished(p.config));
+    const next = { ...plan, picks, clarifying_question: done ? null : plan.clarifying_question };
+    setPlan(next);
+    setHistory((h) => [...h, { role: 'user', content: `The file is ${path}` }, { role: 'assistant', content: JSON.stringify(next) }]);
+  };
+  const stillOpen = plan ? sayUnfinished(plan.picks.map((p) => p.config)) : '';
 
   const cancel = () => {
     setPlan(null);
@@ -435,7 +465,7 @@ export function DagsterAIBar() {
             </button>
           </div>
 
-          <div className="max-h-64 overflow-y-auto">
+          <div className="max-h-[min(30rem,48vh)] overflow-y-auto">
             {/* Plain words first for people new to Dagster; component ids, raw config (where an AI-guessed column
                 like `purchase_price` shows up before applying), model and tokens stay one click away under Details. */}
             {plan.clarifying_question && (
@@ -456,7 +486,16 @@ export function DagsterAIBar() {
                     ))}
                   </div>
                 )}
-                <div className="mt-1.5 text-xs text-gray-500">Pick one, or type your own answer below.</div>
+                {file && <div className="mt-2"><PathPickerButton mode="file" label="Choose a file…" title="Choose the file to read" onPicked={useFile} /></div>}
+                <div className="mt-1.5 text-xs text-gray-500">
+                  {(plan.clarifying_question.options || []).length > 0 ? 'Pick one, or type your own answer below.' : file ? 'Or type a path or web address below.' : 'Type your answer below.'}
+                </div>
+              </div>
+            )}
+            {!plan.clarifying_question && stillOpen && (
+              <div className="flex flex-wrap items-center gap-2 px-4 py-2.5 border-b border-gray-100 bg-amber-50 text-sm text-amber-900">
+                <span>Still needed: {stillOpen}. You can also fill it in later.</span>
+                {file && <PathPickerButton mode="file" label="Choose a file…" title="Choose the file to read" onPicked={useFile} />}
               </div>
             )}
             {answer && <p className="px-4 py-3 text-sm text-gray-900 whitespace-pre-line">{answer}</p>}
@@ -485,7 +524,7 @@ export function DagsterAIBar() {
                     submit(refinement.trim());
                   }
                 }}
-                placeholder={plan.picks.length === 0 && plan.clarifying_question ? 'Type your answer…' : answer ? 'Ask something else, or say what to change' : "Refine this plan — e.g. 'use dbt instead' or 'add a schedule'"}
+                placeholder={plan.picks.length === 0 && plan.clarifying_question ? 'Type your answer…' : answer ? 'Ask something else, or say what to change' : "Anything to change? For example: 'only the last week' or 'run it on Mondays'"}
                 disabled={thinking || applying}
                 className="flex-1 px-3 py-1.5 text-sm bg-white border border-gray-200 rounded focus:outline-none focus:ring-2 focus:ring-primary/30 focus:border-primary placeholder-gray-400 disabled:opacity-50"
               />
@@ -495,7 +534,7 @@ export function DagsterAIBar() {
                 className="flex items-center gap-1 px-3 py-1.5 text-sm font-medium text-primary hover:bg-primary/10 rounded disabled:opacity-40 disabled:cursor-not-allowed"
               >
                 {thinking ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <Sparkles className="w-3.5 h-3.5" />}
-                {answer ? 'Send' : 'Refine'}
+                {answer || (plan.clarifying_question && plan.picks.length === 0) ? 'Send' : 'Change it'}
               </button>
             </div>
           </div>
@@ -517,12 +556,12 @@ export function DagsterAIBar() {
               {applying ? (
                 <>
                   <Loader2 className="w-3.5 h-3.5 animate-spin" />
-                  Applying…
+                  Adding…
                 </>
               ) : (
                 <>
                   <Check className="w-3.5 h-3.5" />
-                  Apply to graph
+                  Add to my project
                 </>
               )}
             </button>}

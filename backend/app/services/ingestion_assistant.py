@@ -20,7 +20,7 @@ import httpx
 from . import genie_service
 from .genie_service import GenieError
 
-DEFAULT_MODEL = "claude-sonnet-5-5"
+DEFAULT_MODEL = "claude-sonnet-5-6"
 MAX_TURNS = 8
 DATA_CATEGORIES = {"ingestion", "source"}
 

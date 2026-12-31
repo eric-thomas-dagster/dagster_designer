@@ -11,6 +11,7 @@ export function PathPickerButton({
   filters,
   value,
   onPicked,
+  label = 'Browse…',
 }: {
   mode: 'file' | 'directory';
   title?: string;
@@ -18,6 +19,7 @@ export function PathPickerButton({
   /** What the input holds now: where to begin looking. */
   value?: string;
   onPicked: (path: string) => void;
+  label?: string;
 }) {
   const handleClick = async () => {
     const picked = mode === 'directory' ? await pickDirectory(title, value) : await pickFile({ title, filters, startAt: value });
@@ -32,7 +34,7 @@ export function PathPickerButton({
       className="inline-flex items-center gap-1 px-2.5 py-1.5 text-xs font-medium text-gray-700 bg-white border border-gray-300 rounded-md hover:bg-gray-50 flex-shrink-0"
     >
       <FolderOpen className="w-3.5 h-3.5" />
-      Browse…
+      {label}
     </button>
   );
 }

@@ -1817,6 +1817,18 @@ async def plan(
             priority_ids = {*priority_ids, c["id"]}
             schema_ids = {*schema_ids, c["id"]}
 
+    # What the request plainly calls for is offered whatever the wording: with "every morning" the keyword search found no
+    # schedule, so the plan promised one and the schedule itself was dropped as unknown.
+    if scoped_ids is None:
+        have = {c["id"] for c in filtered}
+        wanted = agent_facts.asked_for(task)
+        for c in components:
+            if c.get("id") in wanted:
+                if c["id"] not in have:
+                    filtered = [*filtered, c]
+                priority_ids = {*priority_ids, c["id"]}
+                schema_ids = {*schema_ids, c["id"]}
+
     # Scout: a cheap model call over the WHOLE catalog (names only), so a capability-style ask ("mask PII columns") still
     # surfaces the right components when the keyword prefilter above missed them. Failure just means keyword-only.
     if scoped_ids is None:
@@ -2248,7 +2260,7 @@ async def plan(
         resolved = _resolve_component_id(component_type)
         if resolved is None:
             notes.append(
-                f"⚠︎ Pick #{i + 1} references unknown component '{component_type}' — skipped."
+                f"⚠︎ Left out step {i + 1}: there is no '{component_type}' to build it with."
             )
             continue
         if resolved != component_type:

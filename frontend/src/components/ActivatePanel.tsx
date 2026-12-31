@@ -280,7 +280,7 @@ export function ActivatePanel({ onAddActivationTarget, onEditComponent, onOpenAs
                     <td className="px-4 py-2.5">
                       {!configured ? (
                         <span className="inline-flex items-center gap-1 px-2 py-0.5 text-[11px] rounded-full bg-amber-50 text-amber-700 border border-amber-200">
-                          <AlertTriangle className="w-3 h-3" /> Needs config
+                          <AlertTriangle className="w-3 h-3" /> Needs setup
                         </span>
                       ) : lastRun?.status === 'failure' ? (
                         <span className="inline-flex items-center gap-1 px-2 py-0.5 text-[11px] rounded-full bg-rose-50 text-rose-700 border border-rose-200">
