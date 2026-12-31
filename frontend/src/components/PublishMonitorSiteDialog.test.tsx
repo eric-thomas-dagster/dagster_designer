@@ -6,7 +6,8 @@ import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 const preview = vi.fn(async (_id: string, _req: any) => ({ yaml: 'type: x\n' }));
 const create = vi.fn(async (_id: string, _req: any) => ({ components: [], asset_keys: ['monitor_site', 'monitor_site_published'] }));
 
-vi.mock('@/services/api', () => ({
+vi.mock('@/services/api', async (real) => ({
+  ...(await real<object>()),
   monitorSiteApi: {
     options: async () => ({
       default_graphql_url: 'https://acme.dagster.cloud/prod/graphql',

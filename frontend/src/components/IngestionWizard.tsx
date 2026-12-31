@@ -8,6 +8,7 @@ import { useSimpleMode } from '@/hooks/useSimpleMode';
 import { assetNameFromPath, displayNameFor } from '@/lib/componentDisplayNames';
 import type { ComponentInstance } from '@/types';
 import { SavedKeyField } from './SavedKeyField';
+import { KeyFromPlus } from './KeyFromPlus';
 import { keyLabel } from '@/lib/savedKeys';
 import { CreateEnvVarForm, EnvVarPicker, useProjectEnvVars } from './ingestion-wizard/EnvVarPicker';
 import { FieldShell, SchemaField } from './ingestion-wizard/SchemaField';
@@ -468,6 +469,7 @@ function EnvStatus({ name, defined, projectId, canCreate }: { name: string; defi
           <span className="inline-flex items-center gap-1 text-xs text-amber-700"><AlertTriangle className="h-3.5 w-3.5" /> Not saved yet: it can’t run without it</span>
         ) : null}
       </div>
+      {canCreate && !defined && !creating && <KeyFromPlus projectId={projectId} names={[name]} />}
       {creating && !defined && <CreateEnvVarForm projectId={projectId} initialName={name} onCreated={() => setCreating(false)} onCancel={() => setCreating(false)} />}
     </li>
   );

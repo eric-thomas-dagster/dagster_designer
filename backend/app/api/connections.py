@@ -528,6 +528,8 @@ async def connection_form_for(project_id: str, component_id: str, step: str | No
             f["named"] = True
             names = env_names({f["name"]: now.get(f["name"]) or (None if step else (schema["attributes"][f["name"]].get("default")))})
             f["saved"] = bool(names) and all(connections.has_value(saved, n) for n in names)
+            if names or service or "service" not in schema["attributes"]:  # else it's named after the service somebody still has to pick
+                f["saves_as"] = next(iter(names), None) or connection_form.usual_name(f["name"], service or connection_form.service_words(_entry["component_type"]))
         elif now.get(f["name"]) is not None:
             values[f["name"]] = now[f["name"]]
         elif f["default"] is not None:

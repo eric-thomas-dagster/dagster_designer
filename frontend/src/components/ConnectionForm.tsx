@@ -12,6 +12,7 @@ import { componentVersionNote, useLibraryVersion } from '@/lib/libraryVersion';
 import { googleClientFrom } from '../lib/googleClient';
 import { toolsAfterSignIn } from '../lib/toolChoice';
 import { ToolChoice } from './ToolChoice';
+import { KeyFromPlus } from './KeyFromPlus';
 import { useEscape } from '@/hooks/useEscape';
 
 const words = (e: any, fallback: string) => e?.response?.data?.detail || e?.message || fallback;
@@ -19,7 +20,7 @@ const words = (e: any, fallback: string) => e?.response?.data?.detail || e?.mess
 /** A key that is kept somewhere else, such as on Dagster+: only its name is asked. */
 const isNamed = (v: unknown): v is { variable: string } => !!v && typeof v === 'object' && 'variable' in v;
 
-function Field({ field, value, onChange }: { field: ConnectionField; value: unknown; onChange: (v: unknown) => void }) {
+function Field({ projectId, field, value, onChange }: { projectId: string; field: ConnectionField; value: unknown; onChange: (v: unknown) => void }) {
   if (field.secret && isNamed(value)) {
     return (
       <div>
@@ -29,6 +30,7 @@ function Field({ field, value, onChange }: { field: ConnectionField; value: unkn
           <input value={value.variable} onChange={(e) => onChange({ variable: e.target.value })} autoFocus spellCheck={false} autoComplete="off" placeholder="For example: MY_API_KEY" className="mt-1 w-full rounded-md border border-gray-300 px-3 py-1.5 font-mono text-sm text-gray-900" />
         </label>
         <p className="mt-1 text-xs text-gray-500">The name it has on Dagster+ or in your environment, not the key itself. <button type="button" onClick={() => onChange('')} className="text-primary hover:underline">Paste the key instead</button></p>
+        <KeyFromPlus projectId={projectId} names={[value.variable.trim()]} />
       </div>
     );
   }
@@ -52,7 +54,8 @@ function Field({ field, value, onChange }: { field: ConnectionField; value: unkn
       {field.help && <span className="mt-1 block text-xs font-normal text-gray-500">{field.help}</span>}
     </label>
   );
-  return field.secret && field.named && !text ? <div>{box}<button type="button" onClick={() => onChange({ variable: '' })} className="mt-0.5 text-xs text-primary hover:underline">Already on Dagster+? Use it by its name</button></div> : box;
+  return field.secret && field.named && !text ? <div>{box}<button type="button" onClick={() => onChange({ variable: '' })} className="mt-0.5 text-xs text-primary hover:underline">Already on Dagster+? Use it by its name</button>
+    {field.saves_as && !field.saved && <KeyFromPlus projectId={projectId} names={[field.saves_as]} sayName onCopied={(variable) => onChange({ variable })} />}</div> : box;
 }
 
 /** Set up a connection, or change one: paste the key, and Designer stores it and wires it up. */
@@ -147,7 +150,7 @@ export function ConnectionForm({ projectId, componentId, title, step, service, s
   const text = (name: string) => String(answers[name] ?? '').trim() || undefined;
   const google = data?.sign_in && 'client' in data.sign_in ? { client_id: text('client_id'), client_secret: text('client_secret'), access: text('access'), own_client: otherClient || undefined, step } : undefined;
   const show = (f: ConnectionField) => (
-    <Field key={f.name} field={client && f.name === 'client_id' ? { ...f, help: `Leave empty to use the one from before (${client.slice(0, 12)}…).` } : f} value={typed[f.name] ?? data?.values[f.name]} onChange={(v) => { setTyped((t) => ({ ...t, [f.name]: v })); if (google && ['access', 'client_id', 'client_secret'].includes(f.name)) setSignedIn(null); }} />
+    <Field key={f.name} projectId={projectId} field={client && f.name === 'client_id' ? { ...f, help: `Leave empty to use the one from before (${client.slice(0, 12)}…).` } : f} value={typed[f.name] ?? data?.values[f.name]} onChange={(v) => { setTyped((t) => ({ ...t, [f.name]: v })); if (google && ['access', 'client_id', 'client_secret'].includes(f.name)) setSignedIn(null); }} />
   );
   const { data: version } = useLibraryVersion(projectId);
   // Listed already, but no release of the library has it: saving could only fail.

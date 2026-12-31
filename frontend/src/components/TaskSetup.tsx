@@ -14,6 +14,7 @@ import { AccountsField } from './AccountsField';
 import { useAgentTools } from './AgentTools';
 import { accountIn, useClaudeAccounts } from './ClaudeAccountPicker';
 import { WorkPlace } from './WorkPlace';
+import { KeyFromPlus } from './KeyFromPlus';
 
 type Settings = Record<string, any>;
 const ICON = { done: <Check className="mt-0.5 h-4 w-4 shrink-0 text-emerald-600" aria-label="Done" />, todo: <Circle className="mt-0.5 h-4 w-4 shrink-0 text-amber-600" aria-label="To do" />, know: <Info className="mt-0.5 h-4 w-4 shrink-0 text-gray-500" aria-label="Good to know" /> };
@@ -102,6 +103,7 @@ function KeyBox({ projectId, name, live, onDrop }: { projectId: string; name: st
         {!live && <button type="button" onClick={() => void save()} disabled={!value.trim() || saving} className="rounded-md bg-primary px-3 py-1 text-sm text-primary-foreground hover:bg-accent disabled:opacity-50">{saving ? 'Saving…' : 'Save'}</button>}
         <button type="button" onClick={onDrop} className="text-xs text-gray-600 hover:underline">It doesn’t need this</button>
       </div>
+      {!live && !value && <KeyFromPlus projectId={projectId} names={[name]} />}
       {problem && <p role="alert" className="mt-1 text-xs text-red-700">{problem}</p>}
     </div>
   );

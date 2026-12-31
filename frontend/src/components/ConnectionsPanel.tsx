@@ -13,6 +13,7 @@ import { AgentPipelineBuilder } from './AgentPipelineBuilder';
 import { AgentTablesDialog } from './AgentTablesDialog';
 import { AgentToolsSection, ServerToolList } from './AgentTools';
 import { ConnectionForm } from './ConnectionForm';
+import { KeyFromPlus } from './KeyFromPlus';
 import { WatchDatabaseDialog } from './WatchDatabaseDialog';
 import { listsTables } from '@/lib/watchDatabase';
 import { ConnectionTypePicker } from './ConnectionTypePicker';
@@ -112,21 +113,24 @@ function ConnectionCard({ projectId, connection, onEdit, onChanged, onUse, onWat
       </div>
 
       {missing.map((k) => (
-        <form key={k.name} onSubmit={(e) => { e.preventDefault(); if (values[k.name]?.trim()) saveKey(k.name); }} className="mt-3 flex items-end gap-2">
-          <label className="min-w-0 flex-1 text-xs text-amber-700">
-            {k.name} is still empty
-            <input
-              type="password"
-              autoComplete="off"
-              value={values[k.name] ?? ''}
-              onChange={(e) => setValues((v) => ({ ...v, [k.name]: e.target.value }))}
-              className="mt-1 w-full rounded-md border border-gray-300 px-2.5 py-1.5 text-sm text-gray-900"
-            />
-          </label>
-          <button type="submit" disabled={!values[k.name]?.trim() || !!busy} className="rounded-md bg-primary px-3 py-1.5 text-sm text-primary-foreground hover:opacity-90 disabled:opacity-50">
-            {busy === k.name ? 'Saving…' : 'Save'}
-          </button>
-        </form>
+        <div key={k.name} className="mt-3">
+          <form onSubmit={(e) => { e.preventDefault(); if (values[k.name]?.trim()) saveKey(k.name); }} className="flex items-end gap-2">
+            <label className="min-w-0 flex-1 text-xs text-amber-700">
+              {k.name} is still empty
+              <input
+                type="password"
+                autoComplete="off"
+                value={values[k.name] ?? ''}
+                onChange={(e) => setValues((v) => ({ ...v, [k.name]: e.target.value }))}
+                className="mt-1 w-full rounded-md border border-gray-300 px-2.5 py-1.5 text-sm text-gray-900"
+              />
+            </label>
+            <button type="submit" disabled={!values[k.name]?.trim() || !!busy} className="rounded-md bg-primary px-3 py-1.5 text-sm text-primary-foreground hover:opacity-90 disabled:opacity-50">
+              {busy === k.name ? 'Saving…' : 'Save'}
+            </button>
+          </form>
+          {!values[k.name] && <KeyFromPlus projectId={projectId} names={[k.name]} onCopied={() => { setResult(null); onChanged(); }} />}
+        </div>
       ))}
 
       {result && (

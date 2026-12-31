@@ -385,6 +385,7 @@ async def send_keys(project_id: str, request: SendKeysRequest):
 class BringKeysRequest(BaseModel):
     deployment: str
     names: list[str]
+    only_missing: bool = False  # leave alone what this project has already
 
 
 def _here(project_id: str, deployment: str):
@@ -411,7 +412,7 @@ async def bring_keys(project_id: str, request: BringKeysRequest):
     """Copy the named keys of a deployment into this project's .env."""
     from ..services import plus_keys
     try:
-        return {"copied": await plus_keys.bring(*_here(project_id, request.deployment), request.names)}
+        return {"copied": await plus_keys.bring(*_here(project_id, request.deployment), request.names, only_missing=request.only_missing)}
     except ValueError as e:
         raise HTTPException(status_code=409, detail=str(e))
     except DagsterPlusError as e:

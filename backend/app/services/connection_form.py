@@ -166,13 +166,18 @@ def keep_secret(folder: Path, component_type: str, field: str, value: str) -> st
     return variable
 
 
+def usual_name(name: str, service: str) -> str:
+    """What a key for this setting is called when nothing else has that name."""
+    prefix, end = re.sub(r"\W+", "_", service).upper(), _plain(name).upper()
+    return end if end.startswith(prefix) else f"{prefix}_{end}"
+
+
 def _variable(name: str, service: str, default: str | None, value: str, saved: dict[str, str]) -> str:
     """The variable to keep a new secret in: one that already holds it, else a readable name nobody uses."""
     same = next((k for k, v in saved.items() if v == value), None)
     if same:
         return same
-    prefix, end = re.sub(r"\W+", "_", service).upper(), _plain(name).upper()
-    base = default or (end if end.startswith(prefix) else f"{prefix}_{end}")
+    base = default or usual_name(name, service)
     found, i = base, 2
     while saved.get(found):
         found, i = f"{base}_{i}", i + 1

@@ -3,6 +3,7 @@ import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { AlertTriangle, CheckCircle2, KeyRound, Loader2, Plus } from 'lucide-react';
 import { envVarsApi } from '@/services/api';
 import { notify } from '../Notifications';
+import { KeyFromPlus } from '../KeyFromPlus';
 import { isValidEnvName } from '@/lib/ingestionWizardFlow';
 
 export const envVarsQueryKey = (projectId: string) => ['ingestion-wizard-env-vars', projectId];
@@ -165,6 +166,7 @@ export function EnvVarPicker({
           <span className="text-gray-500">Add it under Environment Variables for this deployment.</span>
         )}
       </div>
+      {canCreate && vars && !defined && !creating && <KeyFromPlus projectId={projectId} names={[value || suggestion]} sayName={!value} onCopied={(name) => { if (name !== value) onChange(name); }} />}
       {creating && canCreate && (
         <CreateEnvVarForm
           projectId={projectId}

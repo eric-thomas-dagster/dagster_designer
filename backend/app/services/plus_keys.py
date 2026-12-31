@@ -169,12 +169,16 @@ def _keep_out_of_git(folder: Path) -> None:
         ignore.write_text(text + ("" if not text or text.endswith("\n") else "\n") + ".env\n", encoding="utf-8")
 
 
-async def bring(project: Any, org: str, region: str, token: str, deployment: str, names: list[str]) -> list[str]:
-    """Copies these keys of a deployment into the project's .env; the rest of the file stays. Gives the names that were copied."""
+async def bring(project: Any, org: str, region: str, token: str, deployment: str, names: list[str], *, only_missing: bool = False) -> list[str]:
+    """Copies these keys of a deployment into the project's .env; the rest of the file stays, with `only_missing` also
+    what is here under these names. Gives the names that were copied."""
     from .warehouse_recipe_service import read_env_file, write_env_file
     folder, _ = _place(project)
     best = _best(await _with_values(org, region, token, deployment), location_of(project))
     got = {n: best[n]["value"] for n in dict.fromkeys(names) if n in best and best[n]["value"] is not None}
+    if only_missing:
+        saved = read_env_file(folder)
+        got = {n: v for n, v in got.items() if not saved.get(n)}
     if got:
         _keep_out_of_git(folder)
         write_env_file(folder, read_env_file(folder) | got)
