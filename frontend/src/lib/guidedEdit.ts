@@ -1,3 +1,5 @@
+import { fitsCleaning } from './knowledgeCleaning';
+
 /** Guided screens show the settings most people need. Saving replaces a step's settings, so what a screen doesn't show has to be
  *  carried over, or opening and saving a step would quietly remove it. */
 type Settings = Record<string, any>;
@@ -13,7 +15,7 @@ export const keepOtherSettings = (saved: Settings, config: Settings, clearable: 
   ...without(saved, clearable), ...config,
 });
 
-const KNOWLEDGE_BASE_STEPS = ['chunk', 'classify', 'embed', 'write_vector_store'];
+const KNOWLEDGE_BASE_STEPS = ['chunk', 'sensitivity', 'dedupe', 'classify', 'stamp', 'embed', 'write_vector_store'];
 
 /** Whether the knowledge base screen can show every step: each kind it knows, once, in its order. Others need the full form. */
 export function fitsKnowledgeBaseForm(attributes?: Settings | null): boolean {
@@ -21,5 +23,8 @@ export function fitsKnowledgeBaseForm(attributes?: Settings | null): boolean {
   if (steps === undefined || steps === null) return true;
   if (!Array.isArray(steps)) return false;
   const at = steps.map((s) => KNOWLEDGE_BASE_STEPS.indexOf(s?.op));
-  return at.every((n, i) => n >= 0 && (i === 0 || n > at[i - 1]));
+  // The screen writes them as one line, each reading the one before.
+  const inLine = steps.every((s, i) => s?.source === undefined || s.source === steps[i - 1]?.id);
+  return inLine && at.every((n, i) => n >= 0 && (i === 0 || n > at[i - 1])) 
+    && fitsCleaning(steps) && (!steps.some((s) => s?.op === 'stamp') || (attributes?.execution_mode !== 'sql' && (steps.find((s) => s?.op === 'write_vector_store')?.provider ?? 'chromadb') === 'chromadb'));
 }

@@ -17,11 +17,12 @@ describe('fitsKnowledgeBaseForm', () => {
   it('takes the steps the screen has, once each', () => {
     expect(fitsKnowledgeBaseForm(steps('chunk', 'embed', 'write_vector_store'))).toBe(true);
     expect(fitsKnowledgeBaseForm(steps('chunk', 'classify', 'embed'))).toBe(true);
+    expect(fitsKnowledgeBaseForm(steps('chunk', 'dedupe', 'classify', 'embed'))).toBe(true);
     expect(fitsKnowledgeBaseForm({})).toBe(true);
   });
   it('leaves anything else to the full form', () => {
     expect(fitsKnowledgeBaseForm(steps('chunk', 'classify', 'classify', 'embed'))).toBe(false);
-    expect(fitsKnowledgeBaseForm(steps('chunk', 'dedupe', 'embed'))).toBe(false);
+    expect(fitsKnowledgeBaseForm(steps('chunk', 'enrich', 'embed'))).toBe(false);
     expect(fitsKnowledgeBaseForm({ steps: 'chunk' })).toBe(false);
   });
 });

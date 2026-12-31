@@ -10,6 +10,7 @@ import { friendlyError } from '@/lib/friendlyError';
 import { checksIn, saveChecks } from '@/lib/knowledgeChecks';
 import { knowledgeApi, projectsApi, type KnowledgeAsks, type KnowledgeUse } from '@/services/api';
 import { Passages } from './AgentReceipt';
+import { KnowledgeBaseDialog } from './KnowledgeBaseView';
 import { KnowledgeChecks } from './KnowledgeChecks';
 
 interface Agent { name: string; attributes: Record<string, any> }
@@ -35,7 +36,7 @@ export function usage(use: KnowledgeUse | undefined, days: number): string {
 }
 
 /** What the agents in this project can look things up in, who does, and which passages lead them wrong. */
-export function WhatAgentsKnow({ agents, days, onOpen, onAdd }: { agents: Agent[]; days: number; onOpen: (asset: string) => void; onAdd: () => void }) {
+export function WhatAgentsKnow({ agents, days, onOpen, onAdd, onChange }: { agents: Agent[]; days: number; onOpen: (asset: string) => void; onAdd: () => void; onChange?: (component: Step) => void }) {
   const project = useProjectStore((s) => s.currentProject);
   const components = project?.components ?? [];
   const lookups = lookupsIn(components);
@@ -52,20 +53,22 @@ export function WhatAgentsKnow({ agents, days, onOpen, onAdd }: { agents: Agent[
       </div>
       {data?.status === 'unsupported_backend' && <p className="mb-2 text-xs text-gray-500">{data.detail}</p>}
       {lookups.length > 0 && <ul className="space-y-3">{lookups.map((l) => (
-        <Knowledge key={l.kind + l.assetName} projectId={project.id} lookup={l} components={components} who={whoUses(agents, components, l)} use={data?.knowledge_bases.find((k) => k.asset_key === l.assetName)} known={data?.status !== 'unsupported_backend' && !!data} days={days} onOpen={onOpen}
+        <Knowledge key={l.kind + l.assetName} projectId={project.id} lookup={l} components={components} who={whoUses(agents, components, l)} use={data?.knowledge_bases.find((k) => k.asset_key === l.assetName)} known={data?.status !== 'unsupported_backend' && !!data} days={days} onOpen={onOpen} onChange={onChange}
           built={project.graph?.nodes.find((n) => (n.data as any).asset_key === l.assetName)?.data as any} />
       ))}</ul>}
     </section>
   );
 }
 
-function Knowledge({ projectId, lookup, components, who, use, known, days, built, onOpen }: {
-  projectId: string; lookup: Lookup; components: Step[]; who: string[]; use?: KnowledgeUse; known: boolean; days: number; built?: { last_run_status?: string | null }; onOpen: (asset: string) => void;
+function Knowledge({ projectId, lookup, components, who, use, known, days, built, onOpen, onChange }: {
+  projectId: string; lookup: Lookup; components: Step[]; who: string[]; use?: KnowledgeUse; known: boolean; days: number; built?: { last_run_status?: string | null }; onOpen: (asset: string) => void; onChange?: (component: Step) => void;
 }) {
   const loadProject = useProjectStore((s) => s.loadProject);
   const [busy, setBusy] = useState(false);
   const [problem, setProblem] = useState<string | null>(null);
   const [text, setText] = useState('');
+  const [looking, setLooking] = useState(false);
+  const made = components.find((c) => (c.attributes?.asset_name || c.id) === lookup.assetName);
   const [asked, setAsked] = useState('');
   const searchable = lookup.kind === 'knowledge';
   const { data: inside, isLoading } = useQuery({ queryKey: ['knowledge-passages', projectId, lookup.assetName], queryFn: () => knowledgeApi.read(projectId, lookup.assetName, 'passages'), enabled: searchable, staleTime: 60_000, retry: false });
@@ -104,7 +107,9 @@ function Knowledge({ projectId, lookup, components, who, use, known, days, built
             ? <p className="text-gray-600">There is nothing in it yet. Run it once, and agents can use it.</p>
             : <p className="text-gray-600">{who.length ? `Used by ${who.join(', ')}` : <>No agent uses it yet. Open an agent, and tick it under “What can it look things up in, or use?”</>}{searchable && known && (who.length > 0 || use) && !old ? `. ${usage(use, days)}` : ''}.</p>}
         </div>
-        <button type="button" onClick={() => onOpen(lookup.assetName)} className={BUTTON}>See what’s in it</button>
+        {onChange && made && <button type="button" onClick={() => onChange(made)} className={BUTTON}>Change</button>}
+        <button type="button" onClick={() => (searchable && passages.length ? setLooking(true) : onOpen(lookup.assetName))} className={BUTTON}>See what’s in it</button>
+        {looking && <KnowledgeBaseDialog projectId={projectId} assetKey={lookup.assetName} onClose={() => setLooking(false)} />}
       </div>
       {(old || canLearn) && <p className="mt-3 flex flex-wrap items-center gap-2 rounded-md bg-gray-50 px-3 py-2 text-gray-700"><span className="mr-auto">{old ? 'It doesn’t keep track yet of what gets used, or whether it helped.' : 'Your ratings don’t change it yet. It can leave out passages that keep being rated badly, each time it runs. Nothing is deleted.'}</span>
         <button type="button" onClick={() => void fix()} disabled={busy} className={BUTTON}>{busy && <Loader2 className="h-3.5 w-3.5 animate-spin" />} {old ? 'Keep track' : 'Learn from ratings'}</button></p>}

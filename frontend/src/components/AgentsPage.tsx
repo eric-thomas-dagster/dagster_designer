@@ -180,7 +180,7 @@ export function AgentsPage({ onEdit, onShowOnMap, onOpenAsset, onAddKnowledge }:
           </section>
         )}
 
-        <WhatAgentsKnow agents={agents.map((a) => ({ name: nameOf(a), attributes: a.attributes ?? NOTHING }))} days={days} onOpen={onOpenAsset} onAdd={onAddKnowledge} />
+        <WhatAgentsKnow agents={agents.map((a) => ({ name: nameOf(a), attributes: a.attributes ?? NOTHING }))} days={days} onOpen={onOpenAsset} onAdd={onAddKnowledge} onChange={(c) => onEdit(c as any)} />
 
         <section aria-label="Start a new one">
           <h3 className="mb-2 text-sm font-semibold text-gray-900">Start a new one</h3>
