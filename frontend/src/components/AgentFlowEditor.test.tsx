@@ -71,7 +71,7 @@ it('has parts with several steps, and keeps what was typed in each', () => {
   fireEvent.click(tab(/^Starts with$/));
   fireEvent.click(screen.getByRole('button', { name: 'Start it by itself instead' }));
   fireEvent.change(screen.getByRole('textbox', { name: 'Text that goes in' }), { target: { value: 'Something else' } });
-  fireEvent.click(tab(/^Answer and AI model$/));
+  fireEvent.click(tab(/^Answer and AI$/));
   screen.getByRole('heading', { name: 'Send it to' });
   fireEvent.click(tab(/^Starts with$/));
   expect((screen.getByRole('textbox', { name: 'Text that goes in' }) as HTMLTextAreaElement).value).toBe('Something else');
@@ -96,7 +96,7 @@ it('goes to what Save complains about', async () => {
   show(<Editor start={{ ...several, slack_reply: { step: 'reply', connection: 'slack', channel: '' } }} />);
   fireEvent.click(tab(/^Steps$/));
   act(() => showAgentProblem('Fill in the Slack channel it posts to.'));
-  expect(tab(/^Answer and AI model/).getAttribute('aria-selected')).toBe('true');
+  expect(tab(/^Answer and AI/).getAttribute('aria-selected')).toBe('true');
 });
 
 it('says that the key is missing while its part is closed', async () => {

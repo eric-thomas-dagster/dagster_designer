@@ -217,7 +217,7 @@ export function ComponentConfigModal({
   const type = component?.component_type || componentType || '';
   const { currentProject, loadProject, assetGenerationStatus } = useProjectStore();
   usePrepareCheck(currentProject?.id);
-  const { data: fetchedSchema, isError: noForm, isFetching: openingForm, refetch: openAgain } = useComponent(type, currentProject?.id);
+  const { data: fetchedSchema, isFetching: openingForm, refetch: openAgain } = useComponent(type, currentProject?.id);
   const { data: manifest } = useQuery({ queryKey: ['community-templates-manifest'], staleTime: 15 * 60_000, queryFn: () => communityTemplatesApi.manifest() });
   // "Edit steps" shows only when the Transform editor can open one of this pipeline's steps.
   const pipelineEditable = usePipelineEditable(currentProject?.id,
@@ -654,7 +654,7 @@ export function ComponentConfigModal({
       <div className="fixed inset-0 bg-black bg-opacity-50 flex items-center justify-center z-50">
         <CloseOnEsc onClose={onClose} />
         <div className="bg-white rounded-lg shadow-xl w-full max-w-sm p-6 flex flex-col items-center gap-3">
-          {noForm && !openingForm ? (
+          {!openingForm ? (
             <>
               <p role="alert" className="text-sm text-gray-700 text-center">This form couldn't be opened.</p>
               <button onClick={() => void openAgain()} className="rounded-md bg-primary px-3 py-1.5 text-sm text-primary-foreground hover:bg-accent">Try again</button>
@@ -666,7 +666,7 @@ export function ComponentConfigModal({
             </>
           )}
           <p className="text-xs text-gray-500 text-center">
-            {noForm && !openingForm ? 'Designer may have been restarting, or this step has no form.' : stillSettingUp
+            {!openingForm ? 'Designer may have been restarting, or this step has no form.' : stillSettingUp
               ? 'This project is still finishing its initial asset setup -- that happens once per project and can take a little while on a fresh one.'
               : 'The first time can take a few seconds.'}
           </p>

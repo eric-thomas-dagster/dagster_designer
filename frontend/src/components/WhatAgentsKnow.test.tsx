@@ -14,7 +14,7 @@ const AGENT = { name: 'Help desk', attributes: { steps: [{ id: 'look', op: 'clau
 const USE = { asset_key: 'help_docs', receipts: 12, rated_receipts: 4, good_receipts: 3, last_retrieved_at: null, failing_chunks: [{ chunk_id: 'p1', retrievals: 5, rated: 3, mean_outcome: -1 }], failing_chunk_count: 1 };
 const show = (components: any[], agents = [AGENT]) => {
   useProjectStore.setState({ currentProject: { id: 'p', components, graph: { nodes: [], edges: [] } } as any });
-  return render(<QueryClientProvider client={new QueryClient()}><WhatAgentsKnow agents={agents} days={30} onOpen={() => {}} onAdd={() => {}} /></QueryClientProvider>);
+  return render(<QueryClientProvider client={new QueryClient()}><WhatAgentsKnow agents={agents} days={30} onOpen={() => {}} /></QueryClientProvider>);
 };
 
 beforeEach(() => {
@@ -60,6 +60,12 @@ it('says what to do when nobody uses it, and when there is none', async () => {
   screen.getByText(/Agents only know what their AI model knows/);
   cleanup();
   expect(show([], []).container.innerHTML).toBe('');
+});
+
+it('opens the guided form', async () => {
+  show([KB]);
+  fireEvent.click(screen.getByRole('button', { name: 'Add knowledge' }));
+  await screen.findByText(/split into short passages/, {}, { timeout: 4000 });
 });
 
 it('counts in plain words', () => {

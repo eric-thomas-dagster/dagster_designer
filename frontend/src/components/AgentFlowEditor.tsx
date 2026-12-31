@@ -72,7 +72,8 @@ export function AgentFlowEditor({ attributes: given, onChange: changed, startOnC
   const problems: AgentProblem[] = [...agentProblems(attributes, output), ...(keyMissing ? [{ part: 'answer' as const, text: 'The key of its AI model is still empty.' }] : [])];
   // With several steps the form is in parts. It opens at what is still to do.
   const tabbed = steps.length > 1;
-  const last = [output && !fromTeams(attributes) && 'Answer', modelsIn(attributes).length > 0 && 'AI model'].filter(Boolean).join(' and ');
+  const answers = output && !fromTeams(attributes), thinks = modelsIn(attributes).length > 0;
+  const last = answers && thinks ? 'Answer and AI' : answers ? 'Answer' : thinks ? 'AI model' : ''; // short, so that it fits next to the map
   const parts: [AgentPart, string][] = [['start', 'Starts with'], ['steps', 'Steps'], ...(last ? [['answer', last] as [AgentPart, string]] : [])];
   const [chosen, setPart] = useState<AgentPart>(() => (tabbed && problems[0]?.part) || 'steps');
   const part = parts.some(([p]) => p === chosen) ? chosen : 'steps';
@@ -125,10 +126,10 @@ export function AgentFlowEditor({ attributes: given, onChange: changed, startOnC
       {canvas && <AgentCanvas attributes={attributes} onChange={onChange} trying={trying} unsaved={() => JSON.stringify(given) !== first} onClose={() => { setCanvas(false); setOpen(null); }} action={canvasAction} />}
       {tabbed && (
         <div>
-          <div role="tablist" aria-label="Parts of this agent" className="flex flex-wrap gap-x-5 border-b border-gray-200">
+          <div role="tablist" aria-label="Parts of this agent" className="flex flex-wrap gap-x-3 border-b border-gray-200">
             {parts.map(([p, label]) => (
               <button key={p} type="button" role="tab" id={`${id}-tab-${p}`} aria-selected={part === p} aria-controls={`${id}-${p}`} onClick={() => setPart(p)}
-                className={`-mb-px inline-flex items-center gap-1.5 border-b-2 px-1 pb-2 text-sm ${part === p ? 'border-violet-600 font-medium text-gray-900' : 'border-transparent text-gray-600 hover:text-gray-900'}`}>
+                className={`-mb-px inline-flex items-center gap-1.5 border-b-2 px-0.5 pb-2 text-sm ${part === p ? 'border-violet-600 font-medium text-gray-900' : 'border-transparent text-gray-600 hover:text-gray-900'}`}>
                 {label}{problems.some((x) => x.part === p) && <span className="h-1.5 w-1.5 rounded-full bg-amber-500"><span className="sr-only">, still to do</span></span>}
               </button>
             ))}

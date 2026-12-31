@@ -51,7 +51,7 @@ const SMALL = 'inline-flex items-center gap-1.5 whitespace-nowrap rounded-md bor
 const CARD = 'flex flex-col items-start rounded-lg border border-gray-200 bg-white p-4 text-left hover:border-violet-300 hover:shadow-sm';
 
 /** The agents in this project, each with a picture of its steps, and the ready-made ones to start from. */
-export function AgentsPage({ onEdit, onShowOnMap, onOpenAsset, onAddKnowledge }: { onEdit: (component: ComponentInstance, inPicture?: boolean) => void; onShowOnMap: (assets?: string[]) => void; onOpenAsset: (key: string) => void; onAddKnowledge: () => void }) {
+export function AgentsPage({ onEdit, onShowOnMap, onOpenAsset }: { onEdit: (component: ComponentInstance, inPicture?: boolean) => void; onShowOnMap: (assets?: string[]) => void; onOpenAsset: (key: string) => void }) {
   const { currentProject, loadProject } = useProjectStore();
   const [starting, setStarting] = useState<AgentStarter | 'describe' | 'canvas' | null>(null);
   /** The page to pick a new one on, instead of the list. */
@@ -268,7 +268,7 @@ export function AgentsPage({ onEdit, onShowOnMap, onOpenAsset, onAddKnowledge }:
           </section>
         )}
 
-        <WhatAgentsKnow agents={agents.map((a) => ({ name: nameOf(a), attributes: a.attributes ?? NOTHING }))} days={days} onOpen={onOpenAsset} onAdd={onAddKnowledge} onChange={(c) => onEdit(c as any)} />
+        <WhatAgentsKnow agents={agents.map((a) => ({ name: nameOf(a), attributes: a.attributes ?? NOTHING }))} days={days} onOpen={onOpenAsset} onChange={(c) => onEdit(c as any)} />
 
         {!agents.length && start}
       </div>

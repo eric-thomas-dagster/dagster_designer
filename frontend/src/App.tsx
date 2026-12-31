@@ -2172,7 +2172,7 @@ function App() {
 
           <Tabs.Content value="agents" className="flex-1 overflow-hidden">
             <AgentsPage key={tabResetNonce.agents ?? 0} onEdit={(c, inPicture) => { setEditingInPicture(inPicture ? c : null); setEditingComponent(c); }} onShowOnMap={openMap}
-              onOpenAsset={(key) => { setActiveMainTab('assets'); setDetailNodeId(key); }} onAddKnowledge={() => setAddingComponentType('context_engineering_pipeline')} />
+              onOpenAsset={(key) => { setActiveMainTab('assets'); setDetailNodeId(key); }} />
           </Tabs.Content>
 
           {/* Activate Tab Content — mirror of Ingestions for reverse-ETL/
