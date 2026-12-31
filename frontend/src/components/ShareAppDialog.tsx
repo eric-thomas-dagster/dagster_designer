@@ -218,7 +218,7 @@ export function ShareAppDialog({ open, onClose, projectId, assetKey }: { open: b
                           <option value="">Choose…</option>
                           {host.protection.map((p) => <option key={p} value={p}>{p === 'none' ? 'Anyone with the link' : options!.protection_modes[p].label}</option>)}
                         </select>
-                        {mode && <span className={`mt-1 block text-xs ${mode === 'none' ? 'text-amber-700' : 'text-gray-500'}`}>{mode === 'none' ? 'No sign-in: whoever has the link can see these rows and start runs.' : options!.protection_modes[mode].help}</span>}
+                        {mode && <span className={`mt-1 block text-xs ${mode === 'none' ? 'text-amber-700' : 'text-gray-500'}`}>{mode === 'none' ? 'No sign-in: whoever has the link can see these rows and start runs.' : options!.protection_modes[mode].help}{mode === 'signin' && ' It needs three keys on Dagster+: SIGNIN_CLIENT_ID and SIGNIN_CLIENT_SECRET from that provider, and SIGNIN_SESSION_SECRET, any long random text.'}</span>}
                       </label>
                       {ASKS[mode] === 'domains' && <Text label="Email domains or addresses" value={secret} onChange={setSecret} placeholder="example.com, sam@partner.com" />}
                       {ASKS[mode] === 'tenant' && <Text label="Entra tenant ID" value={secret} onChange={setSecret} />}
