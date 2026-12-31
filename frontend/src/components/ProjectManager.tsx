@@ -609,7 +609,7 @@ export function ProjectManager() {
 
         if (result.success) {
           dbg('Materialization output:', result.stdout);
-          notify.success('Done: your pipeline ran successfully.', { action: seeResultAction(producedAssetKeys(currentProject)), durationMs: 10000 });
+          notify.success('Done: your pipeline ran.', { action: seeResultAction(producedAssetKeys(currentProject)), durationMs: 10000 });
         } else {
           console.error('Materialization failed:', result.stderr);
           const { excerpt, details } = materializeFailure(result);

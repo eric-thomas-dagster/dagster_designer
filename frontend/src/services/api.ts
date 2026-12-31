@@ -100,11 +100,9 @@ function watchBackfill(projectId: string, backfillId: string, launches: number |
 }
 
 /**
- * While a launch is in flight, poll for the run it creates and surface a toast with a
- * "View run" link (-> the live Runs page). The endpoint can only match by time and
- * requested assets, so this is a convenience link, never something callers rely on.
- * `stop()` is called when the launch settles: if the run was never found, one last
- * lookup shows a "finished" link instead.
+ * A run that takes a while gets a link to where it can be followed. The box on the map says it is running and the end is announced
+ * by whoever started it, so a short run needs nothing more. The endpoint can only match by time and requested assets, so this is
+ * a convenience link, never something callers rely on.
  */
 function watchForStartedRun(projectId: string, assetKeys?: string[]) {
   const since = Date.now() / 1000 - 1;
@@ -121,15 +119,13 @@ function watchForStartedRun(projectId: string, assetKeys?: string[]) {
   const show = (runId: string, status: string | null) => {
     if (shown) return;
     shown = true;
-    const done = status && ['SUCCESS', 'FAILURE', 'CANCELED'].includes(status);
-    const text = done ? `Run ${status!.toLowerCase()}` : 'Run started';
-    notify.info(text, { durationMs: 12_000, action: { label: 'View run', onClick: () => openRun(runId) } });
+    if (status && ['SUCCESS', 'FAILURE', 'CANCELED'].includes(status)) return;
+    notify.info('This one takes a while. You can carry on.', { durationMs: 12_000, action: { label: 'See how it’s going', onClick: () => openRun(runId) } });
   };
 
   (async () => {
-    // The run record only exists once the project's definitions have loaded (a few seconds in).
-    for (let i = 0; i < 60 && !stopped && !shown; i++) {
-      await new Promise((r) => setTimeout(r, 2000));
+    for (let i = 0; i < 24 && !stopped && !shown; i++) {
+      await new Promise((r) => setTimeout(r, i ? 5000 : 20_000));
       if (stopped) break;
       const r = await lookup();
       if (r && !r.supported) return; // e.g. Dagster+ projects
@@ -138,12 +134,7 @@ function watchForStartedRun(projectId: string, assetKeys?: string[]) {
   })();
 
   return {
-    stop: async () => {
-      stopped = true;
-      if (shown) return;
-      const r = await lookup();
-      if (r?.run_id) show(r.run_id, r.status);
-    },
+    stop: () => { stopped = true; },
   };
 }
 
@@ -373,7 +364,7 @@ export const projectsApi = {
       return response.data;
     } finally {
       finished();
-      void watcher.stop();
+      watcher.stop();
       if (typeof window !== 'undefined') window.dispatchEvent(new CustomEvent(RUN_ENDED_EVENT));
     }
   },

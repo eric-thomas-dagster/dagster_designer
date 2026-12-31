@@ -20,6 +20,7 @@ import { askWhatGoesIn } from './AgentRun';
 import { startRun, useIsRunning } from '@/lib/runningAssets';
 import { BackButton } from './BackButton';
 import { confirmDialog, notify } from './Notifications';
+import { stepTitle } from '@/lib/stepTitle';
 import { openRun } from '@/lib/runLink';
 import { isTauri } from '@/services/tauri';
 import { buildAssetLink } from '@/lib/deepLink';
@@ -176,7 +177,7 @@ export function AssetDetailPage({ nodeId, onClose, onNewPrimitiveForAsset, onNav
     try {
       const result = await projectsApi.materialize(currentProject.id, [key], undefined, tags);
       if (result.success) {
-        notify.success(`Done: ${key} ran successfully.`, { action: seeResultAction([key]), durationMs: 10000 });
+        notify.success(`Done: ${stepTitle(key)} ran.`, { action: seeResultAction([key]), durationMs: 10000 });
       } else {
         const { excerpt, details } = materializeFailure(result);
         notify.problem(excerpt, { title: `Running ${key} failed`, details });

@@ -28,10 +28,10 @@ export interface LayoutEdge {
 export const DEFAULT_NODE_W = 280;
 export const DEFAULT_NODE_H = 120;
 
-/** Room GroupOverlay's outline takes around a group's boxes (it draws 60 left/right/bottom, 80 on top for the header). */
-const PAD_X = 60;
-const PAD_TOP = 80;
-const PAD_BOTTOM = 60;
+/** Room a group's outline takes around its boxes; the map draws it with these too. Every pixel here makes the boxes smaller, since the whole map is fitted on the screen. */
+export const PAD_X = 32;
+export const PAD_TOP = 64;
+export const PAD_BOTTOM = 32;
 
 const size = (n: LayoutNode) => ({
   width: n.width && n.width > 0 ? n.width : DEFAULT_NODE_W,
@@ -170,7 +170,7 @@ function dagreLR(
 }
 
 /** Top-left positions (ReactFlow's convention) for every node given. `room`: extra space to keep under a box, and the least to keep between columns. `columns`: what's between them otherwise. All three are for boxes in one group. */
-export function layoutLeftToRight(nodes: LayoutNode[], edges: LayoutEdge[], room = { below: 0, between: 0 }, columns = 90): Map<string, { x: number; y: number }> {
+export function layoutLeftToRight(nodes: LayoutNode[], edges: LayoutEdge[], room = { below: 0, between: 0 }, columns = 60): Map<string, { x: number; y: number }> {
   const out = new Map<string, { x: number; y: number }>();
   if (nodes.length === 0) return out;
 
@@ -205,8 +205,8 @@ export function layoutLeftToRight(nodes: LayoutNode[], edges: LayoutEdge[], room
       height: l.height + (l.padded ? PAD_TOP + PAD_BOTTOM : 0),
     })),
     blockEdges,
-    70,
-    130,
+    60,
+    80,
   );
 
   for (const [b, l] of inner) {

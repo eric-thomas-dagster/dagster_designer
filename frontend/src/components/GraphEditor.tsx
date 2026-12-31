@@ -8,7 +8,8 @@ import { useSimpleMode } from '@/hooks/useSimpleMode';
 import { PageHeader } from './PageHeader';
 import { askWhatGoesIn } from './AgentRun';
 import { EmptyProjectGuide } from './EmptyProjectGuide';
-import { blocksOverlap, layoutLeftToRight, lineEnds, placeNewBoxes, nearestClearSpot } from '@/lib/graphLayout';
+import { blocksOverlap, layoutLeftToRight, lineEnds, PAD_BOTTOM, PAD_TOP, PAD_X, placeNewBoxes, nearestClearSpot } from '@/lib/graphLayout';
+import { stepTitle } from '@/lib/stepTitle';
 import { isManualLayout, markManualLayout } from '@/lib/manualLayout';
 import { ioIncompatibility } from '@/lib/ioCompat';
 import { takeToShow } from '@/lib/newStep';
@@ -625,7 +626,7 @@ function GraphEditorInner({ onNodeSelect, onPrimitiveClick, onAddDataSource, vie
         const targetNodes = getNodes();
         dbg('[GraphEditor] calling fitView with', targetNodes.length, 'nodes, sample dims:',
           targetNodes.slice(0, 3).map((n) => ({ id: n.id, width: n.width, height: n.height, position: n.position })));
-        fitView({ padding: 0.2, duration: 300, maxZoom: 1, nodes: targetNodes });
+        fitView({ padding: 0.08, duration: 300, maxZoom: 1, nodes: targetNodes });
       });
     });
     return () => {
@@ -755,7 +756,7 @@ function GraphEditorInner({ onNodeSelect, onPrimitiveClick, onAddDataSource, vie
     if (!hasNodes) return;
     let raf2 = 0;
     const raf1 = requestAnimationFrame(() => {
-      raf2 = requestAnimationFrame(() => fitView({ padding: 0.2, duration: 300, maxZoom: 1 }));
+      raf2 = requestAnimationFrame(() => fitView({ padding: 0.08, duration: 300, maxZoom: 1 }));
     });
     return () => {
       cancelAnimationFrame(raf1);
@@ -889,10 +890,10 @@ function GraphEditorInner({ onNodeSelect, onPrimitiveClick, onAddDataSource, vie
           await loadProject(currentProject.id);
         } else {
           const { excerpt, details } = materializeFailure(result);
-          notify.problem(excerpt, { title: `${assetKey} didn’t finish`, details });
+          notify.problem(excerpt, { title: `${stepTitle(assetKey)} didn’t finish`, details });
         }
       } catch (e) {
-        notify.problem(e, { title: `${assetKey} didn’t finish` });
+        notify.problem(e, { title: `${stepTitle(assetKey)} didn’t finish` });
       } finally {
         finished();
       }
@@ -1020,10 +1021,10 @@ function GraphEditorInner({ onNodeSelect, onPrimitiveClick, onAddDataSource, vie
     try {
       const result = await projectsApi.materialize(currentProject.id, [assetKey], undefined, tags);
       if (result.success) {
-        notify.success(`Done: ${assetKey} ran successfully.`, { action: seeResultAction([assetKey]), durationMs: 10000 });
+        notify.success(`Done: ${stepTitle(assetKey)} ran.`, { action: seeResultAction([assetKey]), durationMs: 10000 });
       } else {
         const { excerpt, details } = materializeFailure(result);
-        notify.problem(excerpt, { title: `${assetKey} didn’t finish`, details });
+        notify.problem(excerpt, { title: `${stepTitle(assetKey)} didn’t finish`, details });
       }
       // materialize() blocks until the run actually finishes, so the
       // backend's status fields (last_run_status/stale_status/...) are
@@ -1034,7 +1035,7 @@ function GraphEditorInner({ onNodeSelect, onPrimitiveClick, onAddDataSource, vie
       await loadProject(currentProject.id);
     } catch (error) {
       console.error('Materialize failed:', error);
-      notify.problem(error, { title: `${assetKey} didn’t finish` });
+      notify.problem(error, { title: `${stepTitle(assetKey)} didn’t finish` });
     } finally {
       finished();
     }
@@ -1059,7 +1060,7 @@ function GraphEditorInner({ onNodeSelect, onPrimitiveClick, onAddDataSource, vie
           announceRan([launchpadAssetKey]);
           openRunResult([launchpadAssetKey]);
         } else {
-          notify.success(`Done: ${name} ran successfully.`, { action: seeResultAction([launchpadAssetKey]), durationMs: 10000 });
+          notify.success(`Done: ${stepTitle(name)} ran.`, { action: seeResultAction([launchpadAssetKey]), durationMs: 10000 });
         }
       } else {
         const { excerpt, details } = materializeFailure(result);
@@ -1591,7 +1592,7 @@ function GraphEditorInner({ onNodeSelect, onPrimitiveClick, onAddDataSource, vie
 
       if (fitAfterLoad.current && !shouldAutoArrange.current) {
         fitAfterLoad.current = false;
-        requestAnimationFrame(() => requestAnimationFrame(() => fitView({ padding: 0.15, duration: 300, maxZoom: 1 })));
+        requestAnimationFrame(() => requestAnimationFrame(() => fitView({ padding: 0.08, duration: 300, maxZoom: 1 })));
       }
 
       const step = takeToShow();
@@ -1603,7 +1604,7 @@ function GraphEditorInner({ onNodeSelect, onPrimitiveClick, onAddDataSource, vie
         const from = screenToFlowPosition({ x: pane.left, y: pane.top });
         const to = screenToFlowPosition({ x: pane.right, y: pane.bottom });
         if (place.x < from.x || place.y < from.y || place.x + (at.width ?? 200) > to.x || place.y + (at.height ?? 80) > to.y) {
-          fitView({ padding: 0.15, duration: 300, maxZoom: 1 });
+          fitView({ padding: 0.08, duration: 300, maxZoom: 1 });
         }
       }));
 
@@ -1690,7 +1691,7 @@ function GraphEditorInner({ onNodeSelect, onPrimitiveClick, onAddDataSource, vie
     const pos = placesFor(currentNodes, edgesRef.current);
     setNodes((nds) => nds.map((n) => (pos.has(n.id) ? { ...n, position: pos.get(n.id)! } : n)));
     // Fit after the move lands (two frames: commit, then ReactFlow's measurement pass).
-    requestAnimationFrame(() => requestAnimationFrame(() => fitView({ padding: 0.15, duration: 300, maxZoom: 1 })));
+    requestAnimationFrame(() => requestAnimationFrame(() => fitView({ padding: 0.08, duration: 300, maxZoom: 1 })));
     // No `edges` dependency on purpose -- reads edgesRef.current so it's never stale inside a setTimeout.
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [setNodes, getNodes]);
@@ -2310,7 +2311,7 @@ function GraphEditorInner({ onNodeSelect, onPrimitiveClick, onAddDataSource, vie
       dbg('[GraphEditor] Materialization result:', result);
 
       if (result.success) {
-        notify.success(`Done: ${runnable.length} asset${runnable.length === 1 ? '' : 's'} ran successfully.`, { action: seeResultAction(runnable), durationMs: 10000 });
+        notify.success(`Done: ${runnable.length} step${runnable.length === 1 ? '' : 's'} ran.`, { action: seeResultAction(runnable), durationMs: 10000 });
         dbg('Materialization output:', result.stdout);
         await loadProject(currentProject.id);
       } else {
@@ -2783,7 +2784,7 @@ function GraphEditorInner({ onNodeSelect, onPrimitiveClick, onAddDataSource, vie
     const V_GAP = 40;
     // GroupOverlay draws an outline around an open group that reaches this far beyond its boxes. It counts as part of the
     // group's size, so outlines never cover each other.
-    const OUTLINE = { side: 60, top: 80, bottom: 60 };
+    const OUTLINE = { side: PAD_X, top: PAD_TOP, bottom: PAD_BOTTOM };
     const GROUP_H_GAP = 130;
     const GROUP_V_GAP = 70;
     const GROUP_CARD_WIDTH = 320;
@@ -3682,7 +3683,7 @@ function GraphEditorInner({ onNodeSelect, onPrimitiveClick, onAddDataSource, vie
         isValidConnection={isValidConnection}
         connectionMode={ConnectionMode.Loose}
         fitView
-        fitViewOptions={{ maxZoom: 1 }}
+        fitViewOptions={{ maxZoom: 1, padding: 0.08 }}
         defaultEdgeOptions={{
           type: 'default',
         }}
@@ -3972,10 +3973,10 @@ function GroupOverlay({ nodes, setNodes, onCollapseGroup }: { nodes: Node[]; set
         height: typeof n.height === 'number' && n.height > 0 ? n.height : 160,
       }));
 
-      const minX = Math.min(...positions.map((p) => p.x)) - 60;
-      const minY = Math.min(...positions.map((p) => p.y)) - 80;
-      const maxX = Math.max(...positions.map((p) => p.x + p.width)) + 60;
-      const maxY = Math.max(...positions.map((p) => p.y + p.height)) + 60;
+      const minX = Math.min(...positions.map((p) => p.x)) - PAD_X;
+      const minY = Math.min(...positions.map((p) => p.y)) - PAD_TOP;
+      const maxX = Math.max(...positions.map((p) => p.x + p.width)) + PAD_X;
+      const maxY = Math.max(...positions.map((p) => p.y + p.height)) + PAD_BOTTOM;
 
       // Same rule as the collapsed card: only worth showing when the
       // group's assets actually span more than one code location.
@@ -4086,7 +4087,7 @@ function GroupOverlay({ nodes, setNodes, onCollapseGroup }: { nodes: Node[]; set
               paddingLeft: `${10 * hs}px`,
               paddingRight: `${4 * hs}px`,
               color: 'white',
-              fontSize: `${11 * hs}px`,
+              fontSize: `${Math.max(11 * hs, Math.min(11, handleHeight * 0.65))}px`,
               fontWeight: '600',
               letterSpacing: '0.02em',
               textTransform: 'uppercase',

@@ -2164,7 +2164,7 @@ export function PropertyPanel({ nodeId, onConfigureComponent, onOpenFile, onNewP
             ) : (
               <div className="text-xs text-gray-500 bg-gray-50 border border-gray-200 rounded-md p-3">
                 <p>
-                  No checks configured. Add data quality checks to validate this asset. Checks run after the asset materializes.
+                  Nothing is checked yet. Add a check, such as “no empty values”, and it looks at every new result.
                 </p>
               </div>
             )}

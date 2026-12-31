@@ -2,6 +2,7 @@ import { confirmDialog, notify } from '@/components/Notifications';
 import { runsApi, partitionsApi, SANDBOX_LOCATION_NAME } from '@/services/api';
 import { openRun } from './runLink';
 import { startRun } from './runningAssets';
+import { stepTitle } from './stepTitle';
 
 interface Live { id: string; dagster_plus_deployment?: string | null }
 interface Step { asset_key?: string; code_location?: string | null; is_partitioned?: boolean; is_materializable?: boolean }
@@ -17,9 +18,9 @@ async function follow(projectId: string, key: string, runId: string, every: numb
     missed = status === 'UNKNOWN' ? missed + 1 : 0;
     if (!OVER.includes(status)) continue;
     const look = { label: 'See the run', onClick: () => openRun(runId) };
-    if (status === 'SUCCESS') notify.success(`Done: ${key} ran successfully.`, { action: look, durationMs: 10000 });
-    else if (status === 'CANCELED') notify.info(`The run of ${key} was stopped.`, { action: look });
-    else notify.problem(`The run of ${key} failed. Open it to see why.`, { action: look });
+    if (status === 'SUCCESS') notify.success(`Done: ${stepTitle(key)} ran.`, { action: look, durationMs: 10000 });
+    else if (status === 'CANCELED') notify.info(`The run of ${stepTitle(key)} was stopped.`, { action: look });
+    else notify.problem(`The run of ${stepTitle(key)} failed. Open it to see why.`, { action: look });
     return status;
   }
   return null;

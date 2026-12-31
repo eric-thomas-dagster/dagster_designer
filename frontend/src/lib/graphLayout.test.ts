@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { blocksOverlap, layoutLeftToRight, placeNewBoxes, nearestClearSpot, DEFAULT_NODE_W, DEFAULT_NODE_H } from './graphLayout';
+import { blocksOverlap, layoutLeftToRight, placeNewBoxes, nearestClearSpot, DEFAULT_NODE_W, DEFAULT_NODE_H, PAD_BOTTOM, PAD_TOP } from './graphLayout';
 
 // A shop: raw files -> staging -> marts -> reports, across four groups, plus an ungrouped box.
 const nodes = [
@@ -87,8 +87,8 @@ describe('placeNewBoxes', () => {
     const existing = [{ id: 'a', x: 0, y: 0, width: W, height: H, group: 'one' }, { id: 'b', x: 900, y: 400, width: W, height: H, group: 'two' }];
     const fresh = ['p', 'q', 'r'].map((id) => ({ id, group: 'new' }));
     const pos = placeNewBoxes(existing, fresh, [{ source: 'p', target: 'q' }, { source: 'q', target: 'r' }, { source: 'a', target: 'p' }]);
-    // GroupOverlay draws 80 above the boxes and 60 below.
-    expect(Math.min(...fresh.map((f) => pos.get(f.id)!.y)) - 80).toBeGreaterThanOrEqual(400 + H + 60);
+    // The map draws that much room above and below the boxes.
+    expect(Math.min(...fresh.map((f) => pos.get(f.id)!.y)) - PAD_TOP).toBeGreaterThanOrEqual(400 + H + PAD_BOTTOM);
     expect(pos.get('p')!.x).toBeLessThan(pos.get('q')!.x);
     expect(pos.get('q')!.x).toBeLessThan(pos.get('r')!.x);
   });
@@ -101,7 +101,7 @@ describe('placeNewBoxes', () => {
 describe('blocksOverlap', () => {
   const [W, H] = [220, 100];
   it('sees outlines that cross though no boxes do, and never after a layout', () => {
-    const boxes = [{ id: 'a', x: 0, y: 0, width: W, height: H, group: 'one' }, { id: 'b', x: 0, y: H + 100, width: W, height: H, group: 'two' }];
+    const boxes = [{ id: 'a', x: 0, y: 0, width: W, height: H, group: 'one' }, { id: 'b', x: 0, y: H + PAD_TOP, width: W, height: H, group: 'two' }];
     expect(blocksOverlap(boxes)).toBe(true);
     expect(blocksOverlap(boxes.map((b) => ({ ...b, group: 'one' })))).toBe(false);
     const pos = layoutLeftToRight(boxes, []);

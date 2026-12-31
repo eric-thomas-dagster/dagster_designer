@@ -7,9 +7,12 @@ describe('stepTitle', () => {
     expect(stepTitle('shop/review_replies_ask_me_first', 'community_review_replies')).toBe('Ask me first');
   });
   it('leaves every other name as it is', () => {
-    expect(stepTitle('customer_reviews', 'customer_reviews')).toBe('customer_reviews');
-    expect(stepTitle('customer_reviews', undefined)).toBe('customer_reviews');
-    expect(stepTitle('review_replies_', 'review_replies')).toBe('review_replies_');
+    expect(stepTitle('customer_reviews', 'customer_reviews', false)).toBe('customer_reviews');
+    expect(stepTitle('customer_reviews', undefined, false)).toBe('customer_reviews');
+    expect(stepTitle('customer_reviews', undefined, true)).toBe('Customer reviews');
+    expect(stepTitle('shop/raw_orders', undefined, true)).toBe('Raw orders');
+    expect(stepTitle('DIM_CUSTOMER', undefined, true)).toBe('DIM_CUSTOMER');
+    expect(stepTitle('review_replies_', 'review_replies', false)).toBe('review_replies_');
   });
 });
 
