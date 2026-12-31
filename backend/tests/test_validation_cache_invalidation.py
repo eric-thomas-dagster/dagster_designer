@@ -52,3 +52,36 @@ def test_write_endpoint_invalidates_only_for_definition_files(monkeypatch):
     ais.record_last_run_result(pid, False, "keep me")
     assert c.post(f"/api/v1/files/write/{pid}/data/notes.csv", json={"content": "x"}).status_code == 200
     assert ais.get_recent_run_result(pid) == (False, "keep me")  # untouched
+
+
+def test_a_load_while_its_packages_are_replaced_is_not_a_failure(monkeypatch, tmp_path):
+    from types import SimpleNamespace
+
+    from fastapi.testclient import TestClient
+    from app.api import primitives
+    from app.main import app
+    from app.services.project_service import project_service
+
+    root = tmp_path / "p"
+    site = root / ".venv" / "lib" / "python3.12" / "site-packages"
+    dg = primitives.venv_bin_path(root / ".venv", "dg")
+    for folder in (site, dg.parent, root / "src"):
+        folder.mkdir(parents=True, exist_ok=True)
+    dg.write_text("")
+    monkeypatch.setattr(primitives.settings, "projects_dir", tmp_path)
+    monkeypatch.setattr(project_service, "get_project", lambda pid: SimpleNamespace(id=pid, directory_name="p"))
+    replaced = True
+
+    async def load(project, path):
+        if replaced:
+            (site / "library").mkdir()
+        raise RuntimeError("no attribute SomeComponent")
+    monkeypatch.setattr(ais.asset_introspection_service, "_run_dg_list_defs_async", load)
+    client, url = TestClient(app), "/api/v1/primitives/all/swap-test"
+    try:
+        assert client.get(url).json()["not_ready"] is True
+        replaced = False
+        found = client.get(url).json()  # asked again, not remembered
+        assert found["using_fallback"] and "not_ready" not in found
+    finally:
+        primitives._definitions_cache.pop("swap-test", None)

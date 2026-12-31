@@ -177,6 +177,12 @@ def _build_cloud_primitives(project) -> Dict[str, List[Dict[str, Any]]]:
     }
 
 
+def _packages_changed_at(project_path: Path) -> float:
+    """When something was last installed in the project's environment, or taken out of it."""
+    places = [*project_path.glob(".venv/lib/python*/site-packages"), project_path / ".venv" / "Lib" / "site-packages"]
+    return max((p.stat().st_mtime for p in places if p.exists()), default=0.0)
+
+
 def _parse_automations_from_yaml(project_path: Path) -> Dict[str, List[Dict[str, Any]]]:
     """
     Parse jobs, schedules, sensors, and asset checks directly from YAML files
@@ -1290,6 +1296,7 @@ async def list_all_definitions(project_id: str):
             return result_data
 
         # Use the asset introspection service's async method with locking
+        packages, installing = _packages_changed_at(project_path), project_service.still_installing(project_id)
         try:
             print(f"[Definitions] Calling asset_introspection_service._run_dg_list_defs_async for project {project_id}...", file=sys.stderr, flush=True)
             # A save loads the project once it's written. A load begun halfway through one holds the save up and has to be
@@ -1315,6 +1322,10 @@ async def list_all_definitions(project_id: str):
                 "validation_error": str(e),
                 "using_fallback": True
             }
+            if installing or project_service.still_installing(project_id) or _packages_changed_at(project_path) != packages:
+                # Its packages were being put in place while it was read, such as right after an update. That says nothing
+                # about the project: not kept, and not shown as a failure, so the next check gives the real answer.
+                return {**result_data, "not_ready": True}
 
             # Cache the fallback results too
             _definitions_cache[project_id] = (time.time(), result_data)
