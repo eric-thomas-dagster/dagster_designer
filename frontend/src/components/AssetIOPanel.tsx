@@ -1,3 +1,4 @@
+import { orLastRun } from '@/lib/lastRunRows';
 import { CellValue } from './CellValue';
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { useQuery } from '@tanstack/react-query';
@@ -263,7 +264,7 @@ function PreviewTable({
       const noCache = skipServerCache.current;
       skipServerCache.current = false;
       const r = await assetsApi.previewData(projectId, assetKey, { sampleLimit, noCache });
-      return r;
+      return orLastRun(r, () => resultsApi.asset(projectId, assetKey, 1), () => resultsApi.saved(projectId, assetKey, sampleLimit));
     },
     // Backend cache already handles TTL; keep react-query in sync by not
     // caching too aggressively on the client — 30s is enough to smooth
@@ -490,7 +491,7 @@ function PreviewTable({
         <span>·</span>
         <span>{data.column_count} columns</span>
         <span className="flex-shrink-0"><ColumnStatsToggle expanded={statsExpanded} onChange={setStatsExpanded} /></span>
-        {data.from_last_run && <span title="This step sends or saves something, so looking at it never runs it.">· from its last run</span>}
+        {data.from_last_run && <span title="What it saved the last time it ran. Looking at it here doesn’t run it again.">· from its last run</span>}
         {isFetching && (
           <span className="inline-flex items-center gap-1 text-gray-400">
             <Loader2 className="h-3 w-3 animate-spin" /> Checking for newer data…
