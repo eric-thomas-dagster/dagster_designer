@@ -1745,13 +1745,19 @@ function GraphEditorInner({ onNodeSelect, onPrimitiveClick, onAddDataSource, vie
       paneShape(),
     );
   };
+  // On a big map the move takes longer than a frame or two to land, and fitting before that fits where the boxes were.
+  const fitOnceMoved = useRef(false);
+  useEffect(() => {
+    if (!fitOnceMoved.current) return;
+    fitOnceMoved.current = false;
+    requestAnimationFrame(() => fitView({ padding: 0.08, duration: 300, maxZoom: 1 }));
+  }, [nodes, fitView]);
   const arrangeGroups = useCallback(() => {
     const currentNodes = getNodes().filter((n) => n.data?.node_kind === 'asset');
     if (currentNodes.length === 0) return;
     const pos = placesFor(currentNodes, edgesRef.current);
+    fitOnceMoved.current = true;
     setNodes((nds) => nds.map((n) => (pos.has(n.id) ? { ...n, position: pos.get(n.id)! } : n)));
-    // Fit after the move lands (two frames: commit, then ReactFlow's measurement pass).
-    requestAnimationFrame(() => requestAnimationFrame(() => fitView({ padding: 0.08, duration: 300, maxZoom: 1 })));
     // No `edges` dependency on purpose -- reads edgesRef.current so it's never stale inside a setTimeout.
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [setNodes, getNodes]);

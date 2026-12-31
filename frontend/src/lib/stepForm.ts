@@ -182,6 +182,8 @@ const WORDS: Record<string, { label: string; help?: string }> = {
   cron_expression: { label: 'When it runs', help: 'Written as a schedule (cron), for example 0 9 * * * for every day at 9:00.' },
   id_column: { label: 'Column that identifies a row', help: 'Such as an ID. Results point back to the row they came from with it.' },
   parse_dates: { label: 'Columns with dates' },
+  resource_key: { label: 'Connection' },
+  resource_name: { label: 'Connection' },
   dtype: { label: 'Kind of value in a column', help: 'For columns that are read wrong, for example {id: str} to keep the zeros at the start.' },
   skiprows: { label: 'Rows to skip at the top' },
   nrows: { label: 'Most rows to read', help: 'All of them when left empty.' },
