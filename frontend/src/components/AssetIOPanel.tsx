@@ -1,4 +1,4 @@
-import { orLastRun } from '@/lib/lastRunRows';
+import { NOT_ROWS, NOTHING_KEPT, orLastRun, recordedRows } from '@/lib/lastRunRows';
 import { CellValue } from './CellValue';
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { useQuery } from '@tanstack/react-query';
@@ -71,13 +71,19 @@ export function AssetIOPanel({
     setActiveInput(upstreamKeys[0] ?? null);
   }, [selectedAssetKey, upstreamKeys.join('|')]);
 
-  if (!selectedAssetKey) return null;
+  // On Dagster+ a step's rows can't be read, so there is only something to show when its last run kept a sample.
+  const deployed = useProjectStore((s) => !!s.currentProject?.is_dagster_plus);
+  const { data: kept } = useQuery({
+    queryKey: ['asset-preview', projectId, selectedAssetKey, sampleLimit], queryFn: () => keptSample(projectId, selectedAssetKey!), enabled: deployed && !!selectedAssetKey, staleTime: 30_000,
+  });
+
+  if (!selectedAssetKey || (deployed && (!kept || kept === NOTHING_KEPT))) return null;
 
   const currentAssetKey =
     activeSide === 'output' ? selectedAssetKey : activeInput ?? selectedAssetKey;
   // A graph is a picture and a knowledge base something to ask. Their rows would mean running the step again, AI calls and all.
   const componentType = (nodes?.find((n) => ((n.data as any)?.asset_key || n.id) === currentAssetKey)?.data as any)?.component_type;
-  const ownView = drawsAGraph(componentType) ? 'picture' : isKnowledgeBase(componentType) ? 'knowledge' : isAgentFlow(componentType) ? 'answer' : null;
+  const ownView = deployed ? null : drawsAGraph(componentType) ? 'picture' : isKnowledgeBase(componentType) ? 'knowledge' : isAgentFlow(componentType) ? 'answer' : null;
 
   return (
     <div
@@ -156,7 +162,7 @@ export function AssetIOPanel({
               more accurate distributions but take longer to load. Also
               useful in Table mode: the mini-profile strips in the column
               headers get more data to work with. */}
-          <select
+          {!deployed && <select
             value={sampleLimit}
             onChange={(e) => setSampleLimit(parseInt(e.target.value, 10))}
             className="text-[11px] border border-gray-300 rounded px-1 py-0.5 mr-1"
@@ -167,9 +173,9 @@ export function AssetIOPanel({
             <option value={1000}>1k rows</option>
             <option value={5000}>5k rows</option>
             <option value={10000}>10k rows</option>
-          </select>
+          </select>}
 
-          <button
+          {!deployed && <><button
             onClick={() => onOpenPreview(currentAssetKey, 'transform')}
             className="flex items-center gap-1 px-2 py-1 text-xs font-medium text-violet-700 bg-violet-50 border border-violet-200 hover:bg-violet-100 hover:border-violet-300 rounded"
             title="Clean, reshape, or filter this data — saves as a real pipeline step (in-warehouse SQL when the source is warehouse-backed, pandas otherwise)"
@@ -185,7 +191,7 @@ export function AssetIOPanel({
             <Maximize2 className="w-3.5 h-3.5" />
             {/* Icon only on small windows, where the graph pane is narrow */}
             <span className="hidden xl:inline">Preview more</span>
-          </button>
+          </button></>}
           </>)}
           <button
             onClick={onClose}
@@ -230,6 +236,9 @@ export function AssetIOPanel({
   );
 }
 
+const keptSample = async (projectId: string, assetKey: string) =>
+  recordedRows((await assetsApi.getAssetEvents(projectId, assetKey, 1)).events) ?? NOTHING_KEPT;
+
 /**
  * Compact preview table — reuses the same /assets/{id}/{key}/preview endpoint
  * that DataPreviewModal uses, so it hits the same backend cache.
@@ -258,13 +267,15 @@ function PreviewTable({
   // Set just before a refetch that must skip the backend's preview cache (after a run, the cached answer is stale).
   const skipServerCache = useRef(false);
   const { simple } = useSimpleMode();
+  const deployed = useProjectStore((s) => !!s.currentProject?.is_dagster_plus);
   const { data: live, isFetching, error, refetch } = useQuery({
     queryKey: ['asset-preview', projectId, assetKey, sampleLimit],
     queryFn: async (): Promise<AssetDataPreview> => {
       const noCache = skipServerCache.current;
       skipServerCache.current = false;
+      if (deployed) return keptSample(projectId, assetKey);
       const r = await assetsApi.previewData(projectId, assetKey, { sampleLimit, noCache });
-      return orLastRun(r, () => resultsApi.asset(projectId, assetKey, 1), () => resultsApi.saved(projectId, assetKey, sampleLimit));
+      return orLastRun(r, () => resultsApi.asset(projectId, assetKey, 1), () => resultsApi.saved(projectId, assetKey, sampleLimit), () => keptSample(projectId, assetKey));
     },
     // Backend cache already handles TTL; keep react-query in sync by not
     // caching too aggressively on the client — 30s is enough to smooth
@@ -277,7 +288,7 @@ function PreviewTable({
   const { data: saved, isLoading: savedLoading } = useQuery({
     queryKey: ['asset-preview-saved', projectId, assetKey, sampleLimit],
     queryFn: () => assetsApi.previewSaved(projectId, assetKey, sampleLimit).catch(() => null),
-    enabled: !live && !ownView,
+    enabled: !live && !ownView && !deployed,
     staleTime: 0,
     gcTime: 0,
   });
@@ -426,6 +437,9 @@ function PreviewTable({
     return <div className="py-8 text-center text-xs text-gray-600">The last run found nothing to draw. Try a stronger model, or leave “What to look for” empty.</div>;
   }
 
+  if (data === NOT_ROWS) return <div className="px-4 py-8 text-center text-xs text-gray-600">Its last run kept a sample, but it can’t be shown as rows here. You can see it in Dagster, with that run.</div>;
+  if (data === NOTHING_KEPT) return <div className="px-4 py-8 text-center text-xs text-gray-600">No sample rows were kept with its last run. Turn on “Keep a preview of the result” in its settings, and they show here after the next run.</div>;
+
   if (view === 'picture' || isNotMaterialized || (data && !data.success && data.error)) {
     if (view === 'picture' || (isNotMaterialized && files.length === 0 && !(/only runs when you say so/i.test(data?.error ?? '') && result?.last_run?.status === 'success'))) {
       return (
@@ -491,7 +505,7 @@ function PreviewTable({
         <span>·</span>
         <span>{data.column_count} columns</span>
         <span className="flex-shrink-0"><ColumnStatsToggle expanded={statsExpanded} onChange={setStatsExpanded} /></span>
-        {data.from_last_run && <span title="What it saved the last time it ran. Looking at it here doesn’t run it again.">· from its last run</span>}
+        {data.from_last_run && <span title="What it saved the last time it ran. Looking at it here doesn’t run it again.">· {data.sample ? 'a few rows kept from its last run' : 'from its last run'}</span>}
         {isFetching && (
           <span className="inline-flex items-center gap-1 text-gray-400">
             <Loader2 className="h-3 w-3 animate-spin" /> Checking for newer data…
