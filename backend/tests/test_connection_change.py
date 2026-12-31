@@ -27,6 +27,12 @@ def test_a_search_server_is_what_makes_its_tool_server():
     assert connection_change.find(texts, "docs_mcp", {}) == ("a", 0)
 
 
+def test_what_the_form_fills_in_by_itself_stays_out():
+    fields = {"port": {"default": 5432}, "ssl": {"default": False}}
+    got = connection_change.only_changed({"host": "a", "note": ""}, {"host": "b", "note": "", "port": 5432, "ssl": True, "user": "", "tags": []}, fields)
+    assert got == {"host": "b", "note": "", "ssl": True}
+
+
 def test_only_the_lines_that_change():
     for text in (FILE, FILE.replace("\n", "\r\n")):
         after = connection_change.with_settings(text, 0, {"resource_key": "orders_db", "host": "new.example.com", "password_env_var": "ORDERS_PASSWORD", "port": 5433})

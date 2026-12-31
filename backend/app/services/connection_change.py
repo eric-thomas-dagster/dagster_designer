@@ -22,6 +22,13 @@ def find(texts: dict[str, str], name: str, unnamed: dict[str, str]) -> tuple[str
     return others
 
 
+def only_changed(before: dict[str, Any], settings: dict[str, Any], fields: dict[str, Any]) -> dict[str, Any]:
+    """The settings without what the form filled in by itself: a default, or nothing, that the file doesn't say."""
+    def filled_in(name: str, value: Any) -> bool:
+        return name not in before and (value in (None, "", [], {}) or value == (fields.get(name) or {}).get("default"))
+    return {k: v for k, v in settings.items() if not filled_in(k, v)}
+
+
 def with_settings(text: str, part: int, settings: dict[str, Any]) -> str:
     """The file with other settings in this part. Every other line stays as it was, with its own line ends."""
     parts = _parts(text)
@@ -57,12 +64,15 @@ async def look(project: Any, code_location: str, name: str) -> dict[str, Any]:
     doc = _parts(texts[path])[part][1]
     if _class(doc["type"]) not in catalog:
         raise plus_change.ChangeError(f"'{name}' is a component of your own, so there is no form for it here. Change its file: {url}")
-    return {"component": catalog[_class(doc["type"])]["id"], "type": doc["type"], "attributes": _attributes(doc), "path": path, "part": part, "text": texts[path], "url": url, "repository": home.owner_repo}
+    return {"component": catalog[_class(doc["type"])]["id"], "schema_url": catalog[_class(doc["type"])].get("schema_url"), "type": doc["type"], "attributes": _attributes(doc), "path": path, "part": part, "text": texts[path], "url": url, "repository": home.owner_repo}
 
 
 async def draft(project: Any, code_location: str, name: str, settings: dict[str, Any]) -> dict[str, Any]:
     """{edit, difference} for a draft. Nothing is sent."""
+    from .genie_service import _fetch_schema
     now = await look(project, code_location, name)
+    about = await _fetch_schema(now["schema_url"]) if now["schema_url"] else None
+    settings = only_changed(now["attributes"], settings, (about or {}).get("attributes") or {})
     if settings == now["attributes"]:
         raise plus_change.ChangeError("Nothing was changed.")
     after = with_settings(now["text"], now["part"], settings)
