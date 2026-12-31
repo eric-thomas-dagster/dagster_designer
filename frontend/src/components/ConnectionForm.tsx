@@ -16,11 +16,26 @@ import { useEscape } from '@/hooks/useEscape';
 
 const words = (e: any, fallback: string) => e?.response?.data?.detail || e?.message || fallback;
 
+/** A key that is kept somewhere else, such as on Dagster+: only its name is asked. */
+const isNamed = (v: unknown): v is { variable: string } => !!v && typeof v === 'object' && 'variable' in v;
+
 function Field({ field, value, onChange }: { field: ConnectionField; value: unknown; onChange: (v: unknown) => void }) {
+  if (field.secret && isNamed(value)) {
+    return (
+      <div>
+        <label className="block text-sm font-medium text-gray-800">
+          {field.label}
+          {field.required && <span className="text-red-600"> *</span>}
+          <input value={value.variable} onChange={(e) => onChange({ variable: e.target.value })} autoFocus spellCheck={false} autoComplete="off" placeholder="For example: MY_API_KEY" className="mt-1 w-full rounded-md border border-gray-300 px-3 py-1.5 font-mono text-sm text-gray-900" />
+        </label>
+        <p className="mt-1 text-xs text-gray-500">The name it has on Dagster+ or in your environment, not the key itself. <button type="button" onClick={() => onChange('')} className="text-primary hover:underline">Paste the key instead</button></p>
+      </div>
+    );
+  }
   const text = value === undefined || value === null ? '' : typeof value === 'object' ? JSON.stringify(value) : String(value);
   const style = 'mt-1 w-full rounded-md border border-gray-300 px-3 py-1.5 text-sm text-gray-900';
   const common = { value: text, onChange: (e: { target: { value: string } }) => onChange(e.target.value), className: style };
-  return (
+  const box = (
     <label className="block text-sm font-medium text-gray-800">
       {field.label}
       {field.required && <span className="text-red-600"> *</span>}
@@ -37,6 +52,7 @@ function Field({ field, value, onChange }: { field: ConnectionField; value: unkn
       {field.help && <span className="mt-1 block text-xs font-normal text-gray-500">{field.help}</span>}
     </label>
   );
+  return field.secret && field.named && !text ? <div>{box}<button type="button" onClick={() => onChange({ variable: '' })} className="mt-0.5 text-xs text-primary hover:underline">Already on Dagster+? Use it by its name</button></div> : box;
 }
 
 /** Set up a connection, or change one: paste the key, and Designer stores it and wires it up. */

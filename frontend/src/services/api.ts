@@ -4543,6 +4543,8 @@ export interface ConnectionField {
   path?: boolean;
   /** The path is a folder. */
   folder?: boolean;
+  /** It can also be given as the name of a key that is kept somewhere else. */
+  named?: boolean;
   /** Saved like a key, but nothing to hide while typing (a host or a username). */
   open?: boolean;
   /** Rarely needed: shown under "More settings". */
