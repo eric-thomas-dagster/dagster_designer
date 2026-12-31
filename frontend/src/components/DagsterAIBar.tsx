@@ -416,7 +416,7 @@ export function DagsterAIBar() {
   };
 
   return (
-    <div
+    <div data-ask-bar
       ref={rootRef}
       className={!narrow
         ? 'absolute bottom-4 left-1/2 -translate-x-1/2 z-30 w-full max-w-3xl px-4 pointer-events-none'
