@@ -1,4 +1,6 @@
-import { useMemo } from 'react';
+import { useEffect, useMemo } from 'react';
+import { useQuery } from '@tanstack/react-query';
+import { connectionsApi } from '@/services/api';
 import { useProjectStore } from '@/hooks/useProject';
 import { useClaudeHere } from '@/hooks/useClaudeHere';
 import { CLAUDE_CODE, claudeCodeModel } from '@/lib/claudeCodeModel';
@@ -42,7 +44,7 @@ export function StoreField({ label, value, onChange, choices, kinds, local, othe
   );
 }
 
-export interface ModelChoice { connection: string; provider: string; model: string; apiKeyEnvVar: string }
+export interface ModelChoice { connection: string; provider: string; model: string; apiKeyEnvVar: string; /** Nobody chose it: another one whose key is saved is as good. */ guess?: true }
 
 const withProvider = (provider: string, connection = ''): ModelChoice => ({ connection, provider, ...pick(provider) });
 const pick = (provider: string) => ({ model: ANSWER_PROVIDERS[provider].model, apiKeyEnvVar: ANSWER_PROVIDERS[provider].apiKeyEnvVar });
@@ -58,7 +60,15 @@ export function providerOf(components: Parameters<typeof choicesIn>[0], c: Choic
 export function firstModel(components: Parameters<typeof choicesIn>[0], claude = false): ModelChoice {
   const c = defaultChoice(choicesIn(components, AI_MODELS));
   if (!c && claude) return claudeCodeModel();
-  return withProvider(providerOf(components, c) || 'openai', c?.key);
+  return c ? withProvider(providerOf(components, c) || 'openai', c.key) : { ...withProvider('openai'), guess: true };
+}
+
+/** For a guess whose key isn't saved: the first AI whose key is. */
+export function savedInstead(value: ModelChoice, saved: string[]): ModelChoice | null {
+  const usual = pick(value.provider in ANSWER_PROVIDERS ? value.provider : 'openai');
+  if (!value.guess || value.connection || value.model !== usual.model || value.apiKeyEnvVar !== usual.apiKeyEnvVar || saved.includes(value.apiKeyEnvVar)) return null;
+  const other = Object.keys(ANSWER_PROVIDERS).find((p) => saved.includes(ANSWER_PROVIDERS[p].apiKeyEnvVar));
+  return other ? withProvider(other) : null;
 }
 
 export const modelIsReady = (m: ModelChoice) => !!m.model.trim() && (!!m.connection || m.provider === CLAUDE_CODE || !!m.apiKeyEnvVar.trim());
@@ -69,6 +79,12 @@ export function ModelFields({ value, onChange, claude = false }: { value: ModelC
   const byClaude = value.provider === CLAUDE_CODE && !value.connection;
   const components = useProjectStore((s) => s.currentProject?.components);
   const projectId = useProjectStore((s) => s.currentProject?.id) ?? '';
+  const { data: keys } = useQuery({ queryKey: ['saved-keys', projectId], queryFn: () => connectionsApi.keys(projectId), enabled: !!projectId && !!value.guess });
+  useEffect(() => {
+    const better = keys && savedInstead(value, keys.keys.filter((k) => k.filled_in).map((k) => k.name));
+    if (better) onChange(better);
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- once, when the keys are known
+  }, [keys]);
   const choices = useMemo(() => choicesIn(components || [], AI_MODELS), [components]);
   const chosen = choices.find((c) => c.key === value.connection);
   const pickConnection = (key: string) => {

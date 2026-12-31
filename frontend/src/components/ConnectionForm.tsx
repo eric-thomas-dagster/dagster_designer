@@ -21,6 +21,19 @@ const words = (e: any, fallback: string) => e?.response?.data?.detail || e?.mess
 /** A key that is kept somewhere else, such as on Dagster+: only its name is asked. */
 const isNamed = (v: unknown): v is { variable: string } => !!v && typeof v === 'object' && 'variable' in v;
 
+/** The keys this project has already, so that none has to be pasted again. */
+function SavedHere({ projectId, label, onPick }: { projectId: string; label: string; onPick: (name: string) => void }) {
+  const { data } = useQuery({ queryKey: ['saved-keys', projectId], queryFn: () => connectionsApi.keys(projectId), enabled: !!projectId });
+  const here = (data?.keys ?? []).filter((k) => k.filled_in);
+  if (!here.length) return null;
+  return (
+    <select aria-label={`Saved key for ${label}`} value="" onChange={(e) => onPick(e.target.value)} className="mt-1 block max-w-full rounded-md border border-gray-300 px-2 py-1 text-xs text-gray-700">
+      <option value="">Or use a key saved in this project…</option>
+      {here.map((k) => <option key={k.name}>{k.name}</option>)}
+    </select>
+  );
+}
+
 function Field({ projectId, field, value, onChange }: { projectId: string; field: ConnectionField; value: unknown; onChange: (v: unknown) => void }) {
   if (field.secret && isNamed(value)) {
     return (
@@ -55,7 +68,7 @@ function Field({ projectId, field, value, onChange }: { projectId: string; field
       {field.help && <span className="mt-1 block text-xs font-normal text-gray-500">{field.help}</span>}
     </label>
   );
-  return field.secret && (field.named || field.saves_as) && !text ? <div>{box}{field.named && <button type="button" onClick={() => onChange({ variable: '' })} className="mt-0.5 text-xs text-primary hover:underline">Already on Dagster+? Use it by its name</button>}
+  return field.secret && (field.named || field.saves_as) && !text ? <div>{box}{field.named && !field.saved && <SavedHere projectId={projectId} label={field.label} onPick={(variable) => onChange({ variable })} />}{field.named && <button type="button" onClick={() => onChange({ variable: '' })} className="mt-0.5 text-xs text-primary hover:underline">Already on Dagster+? Use it by its name</button>}
     {field.saves_as && !field.saved && <KeyFromPlus projectId={projectId} names={[field.saves_as, ...(field.or_named ?? [])]} sayName onCopied={(variable) => onChange({ variable })} />}</div> : box;
 }
 
