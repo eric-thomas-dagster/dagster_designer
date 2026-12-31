@@ -8,23 +8,25 @@ type Place = { deployment: string; key: KeyToBring };
 /** Asked once for all fields. One that failed isn't asked again by every field that opens. */
 const ONCE = { staleTime: 5 * 60_000, retry: false, retryOnMount: false, refetchOnWindowFocus: false } as const;
 
-/** Which deployments have a key that isn't here yet. Empty until all have answered, so that the offer doesn't change under the mouse. */
-function usePlaces(projectId: string, names: string[]): Place[] {
+/** What the deployments have, while `ask`. Empty until all have answered, so that nothing changes under the mouse. */
+export function usePlusKeys(projectId: string, ask: boolean): Place[] {
   const live = useProjectStore((s) => s.currentProject?.id === projectId && !!s.currentProject.is_dagster_plus);
   const { session } = useDagsterPlusSession();
-  const { data: saved } = useQuery({ queryKey: ['saved-keys', projectId], queryFn: () => connectionsApi.keys(projectId), enabled: !!projectId });
-  const missing = !!saved && names.length > 0 && !saved.keys.some((k) => names.includes(k.name) && k.filled_in);
-  const ask = missing && !live && !!session?.signed_in;
+  const on = ask && !!projectId && !live && !!session?.signed_in;
   const org = session?.organization;
-  const { data: there } = useQuery({ queryKey: ['plus-deployments', projectId, org], queryFn: () => agentToolsApi.deployments(projectId), enabled: ask, ...ONCE });
+  const { data: there } = useQuery({ queryKey: ['plus-deployments', projectId, org], queryFn: () => agentToolsApi.deployments(projectId), enabled: on, ...ONCE });
   const deployments = there?.deployments ?? [];
-  const lists = useQueries({ queries: deployments.map((d) => ({ queryKey: ['keys-on-plus', projectId, org, d], queryFn: () => envVarsApi.toBring(projectId, d), enabled: ask, ...ONCE })) });
-  if (!ask || lists.some((l) => l.isLoading)) return [];
-  for (const name of names) {
-    const places = deployments.flatMap((deployment, i) => (lists[i].data ?? []).filter((k) => k.name === name && k.can_view).map((key) => ({ deployment, key })));
-    if (places.length) return places;
-  }
-  return [];
+  const lists = useQueries({ queries: deployments.map((d) => ({ queryKey: ['keys-on-plus', projectId, org, d], queryFn: () => envVarsApi.toBring(projectId, d), enabled: on, ...ONCE })) });
+  if (!on || lists.some((l) => l.isLoading)) return [];
+  return deployments.flatMap((deployment, i) => (lists[i].data ?? []).filter((k) => k.can_view).map((key) => ({ deployment, key })));
+}
+
+/** Which deployments have a key that isn't here yet: the first of these names that any has. */
+function usePlaces(projectId: string, names: string[]): Place[] {
+  const { data: saved } = useQuery({ queryKey: ['saved-keys', projectId], queryFn: () => connectionsApi.keys(projectId), enabled: !!projectId });
+  const all = usePlusKeys(projectId, !!saved && names.length > 0 && !saved.keys.some((k) => names.includes(k.name) && k.filled_in));
+  const found = names.find((name) => all.some((p) => p.key.name === name));
+  return found ? all.filter((p) => p.key.name === found) : [];
 }
 
 /** Under a field whose key isn't in this project yet: copies it from a Dagster+ deployment that has it. Shows nothing otherwise. */

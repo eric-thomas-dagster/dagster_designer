@@ -2,7 +2,8 @@
 import { afterEach, describe, expect, it } from 'vitest';
 import { cleanup, fireEvent, render, screen } from '@testing-library/react';
 import { useState } from 'react';
-import { SchemaValueField } from './SchemaObjectFields';
+import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
+import { KeysOf, SchemaValueField } from './SchemaObjectFields';
 
 afterEach(cleanup);
 
@@ -69,5 +70,18 @@ describe('KeyValueEditor via SchemaValueField', () => {
 
     fireEvent.click(screen.getAllByLabelText('Remove row')[0]);
     expect(last).toEqual({ DAGSTER_CHAT_API_TOKEN: 'DAGSTER_CHAT_API_TOKEN' });
+  });
+});
+
+describe('keys inside a nested block', () => {
+  const schema = { type: 'object', properties: { password_env_var: { type: 'string', 'ui:widget': 'env_var' }, token: { type: 'string', 'ui:widget': 'password' } } };
+  it('are picked from the saved ones in a project on this computer, and typed in elsewhere', () => {
+    const fields = (keys: { projectId: string; componentType: string } | null) => render(
+      <QueryClientProvider client={new QueryClient()}><KeysOf.Provider value={keys}><SchemaValueField schema={schema} value={{ password_env_var: 'A' }} onChange={() => {}} /></KeysOf.Provider></QueryClientProvider>);
+    const { container, unmount } = fields(null);
+    expect(container.querySelectorAll('select')).toHaveLength(0);
+    expect(container.querySelector('input[type=password]')).toBeTruthy();
+    unmount();
+    expect(fields({ projectId: '', componentType: 'x.AcmeComponent' }).container.querySelectorAll('select')).toHaveLength(2);
   });
 });

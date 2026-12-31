@@ -6,6 +6,7 @@ import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { useProjectStore } from '@/hooks/useProject';
 import { agentToolsApi, connectionsApi, dagsterPlusAuthApi, envVarsApi, type KeyToBring } from '@/services/api';
 import { ConnectionForm } from './ConnectionForm';
+import { KeyOrValue } from './KeyOrValue';
 import { EnvVarPicker } from './ingestion-wizard/EnvVarPicker';
 import { SavedKeyField } from './SavedKeyField';
 
@@ -139,4 +140,51 @@ it('works in the form of a new connection', async () => {
   await waitFor(() => expect(screen.getByLabelText<HTMLInputElement>('Token').value).toBe('SLACK_TOKEN'));
   fireEvent.click(screen.getByText('Save'));
   await waitFor(() => expect(save.mock.calls[0][1].values).toEqual({ token_env_var: { variable: 'SLACK_TOKEN' } }));
+});
+
+it('lists what else Dagster+ has, and copies only on the button', async () => {
+  here = { OPENAI_API_KEY: true };
+  plus = { serverless: [key('DATABASE_URL'), key('OPENAI_API_KEY'), key('HIDDEN', { can_view: false })] };
+  show(<Form start="" type="x.PostgresIngestionComponent" />);
+  const group = await screen.findByRole('group', { name: 'On Dagster+, not here yet' });
+  expect([...group.querySelectorAll('option')].map((o) => o.textContent)).toEqual(['DATABASE_URL']);
+  expect(offer()).toBeNull();
+  fireEvent.change(screen.getByRole('combobox'), { target: { value: (group.firstChild as HTMLOptionElement).value } });
+  const button = await screen.findByRole('button', { name: 'Copy it here' });
+  expect(bring).not.toHaveBeenCalled();
+  expect(screen.getByRole('status').textContent).toBe('');
+  fireEvent.click(button);
+  await waitFor(() => expect(screen.getByRole('status').textContent).toBe('DATABASE_URL'));
+  expect(bring).toHaveBeenCalledWith('p', 'serverless', ['DATABASE_URL'], true);
+});
+
+function Held({ start, field = 'password', secret = true }: { start: string; field?: string; secret?: boolean }) {
+  const [value, setValue] = useState(start);
+  return <><output>{value}</output><KeyOrValue projectId="p" componentType="x.AcmeSinkComponent" field={field} value={value} onChange={setValue} secret={secret} /></>;
+}
+
+it('points a setting that holds the key itself to a saved key', async () => {
+  here = { ACME_PASSWORD: true };
+  show(<Held start="" />);
+  await screen.findByRole('option', { name: 'ACME_PASSWORD' });
+  fireEvent.change(screen.getByRole('combobox'), { target: { value: 'ACME_PASSWORD' } });
+  expect(screen.getByRole('status').textContent).toBe('{{ env.ACME_PASSWORD }}');
+  expect(screen.getByRole<HTMLSelectElement>('combobox').value).toBe('ACME_PASSWORD');
+});
+
+it('keeps what was typed into the step until a saved key is picked', async () => {
+  here = { ACME_PASSWORD: true };
+  show(<Held start="hunter2" />);
+  expect(screen.getByLabelText<HTMLInputElement>('password').type).toBe('password');
+  fireEvent.click(screen.getByRole('button', { name: 'Use a saved key instead' }));
+  expect(screen.getByRole('status').textContent).toBe('hunter2');
+  await screen.findByRole('option', { name: 'ACME_PASSWORD' });
+  fireEvent.change(screen.getByRole('combobox'), { target: { value: 'ACME_PASSWORD' } });
+  expect(screen.getByRole('status').textContent).toBe('{{ env.ACME_PASSWORD }}');
+});
+
+it('leaves an address readable', () => {
+  show(<Held start="" field="database_url" secret={false} />);
+  expect(screen.getByLabelText<HTMLInputElement>('database url').type).toBe('text');
+  expect(screen.getByRole('button', { name: 'Use a saved key instead' })).toBeTruthy();
 });

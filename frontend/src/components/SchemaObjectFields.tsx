@@ -11,7 +11,9 @@
  * than text boxes.
  */
 import { isFieldVisible, isScalarMapSchema, mapToRows, rowsToMap } from '@/lib/fieldVisibility';
-import { useEffect, useState } from 'react';
+import { createContext, useContext, useEffect, useState } from 'react';
+import { KeyOrValue } from './KeyOrValue';
+import { SavedKeyField } from './SavedKeyField';
 import { PathFieldWrapper } from './PathField';
 
 const inputClass =
@@ -90,9 +92,14 @@ export function KeyValueEditor({
   );
 }
 
+/** Whose keys these are, in a project on this computer. Without it a key's name or the key itself is typed in. */
+export const KeysOf = createContext<{ projectId: string; componentType: string } | null>(null);
+
 function ScalarField({ name, schema, value, onChange }: { name?: string; schema: any; value: any; onChange: (v: any) => void }) {
   const type = schema?.type;
   const widget = String(schema?.['ui:widget'] || schema?.['x-dagster-widget'] || '').toLowerCase();
+
+  const keys = useContext(KeysOf);
 
   if (Array.isArray(schema?.enum)) {
     return (
@@ -132,6 +139,8 @@ function ScalarField({ name, schema, value, onChange }: { name?: string; schema:
       />
     );
   }
+  if (keys && name && (widget === 'env_var' || /_env_var$/.test(name))) return <SavedKeyField {...keys} field={name} value={value ?? ''} onChange={(v) => onChange(v || undefined)} />;
+  if (keys && name && (widget === 'password' || widget === 'secret')) return <KeyOrValue {...keys} field={name} secret value={value ?? ''} onChange={(v) => onChange(v || undefined)} />;
   if (widget === 'env_var') {
     return (
       <input

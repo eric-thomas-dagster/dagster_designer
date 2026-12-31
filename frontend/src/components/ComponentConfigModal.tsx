@@ -21,6 +21,7 @@ import { ConnectionField, useConnectionCatalog } from './ConnectionField';
 import { LookupPicker } from './LookupPicker';
 import { lookupFor } from '@/lib/serviceLookups';
 import { channelsFrom } from '@/lib/agentSlack';
+import { KeyOrValue } from './KeyOrValue';
 import { SavedKeyField } from './SavedKeyField';
 import { communityTemplatesApi, dbtAdaptersApi, projectsApi, type AdapterInfo , API_BASE } from '@/services/api';
 import { notify, confirmDialog } from './Notifications';
@@ -33,7 +34,7 @@ import { AGENTIC_PIPELINE_FAMILY } from '@/lib/agenticPipelineFamily';
 import { DOCUMENT_EXTRACTOR_FAMILY } from '@/lib/documentExtractorFamily';
 import { extractComponentId } from '@/lib/componentId';
 import { isFieldVisible as isFieldVisibleRule, isScalarMapSchema, labelFor as labelForRule, pruneHiddenFields } from '@/lib/fieldVisibility';
-import { SchemaValueField } from './SchemaObjectFields';
+import { KeysOf, SchemaValueField } from './SchemaObjectFields';
 import { PathFieldWrapper } from './PathField';
 import { IngestionWizardBody } from './IngestionWizardBody';
 import { ReplicationWizardBody } from './ReplicationWizardBody';
@@ -184,6 +185,8 @@ interface ComponentConfigModalProps {
 
 /** The backend's own list (connection_form.py): it refuses a draft with one of these typed in. */
 const HOLDS_SECRET = /(password|passphrase|secret|api_key|private_key|secret_key|access_key|access_token|auth_token|refresh_token|bearer_token|session_token|security_token|quack_token|workspace_token|integration_key)$|^token$/;
+/** An address with the sign-in inside it. Often harmless too, such as a file here, so it stays readable. */
+const HOLDS_ADDRESS = /(database_url|connection_string|connection_url|dsn|webhook_url)$/;
 
 export function ComponentConfigModal({
   component,
@@ -1780,6 +1783,9 @@ export function ComponentConfigModal({
       return <SavedKeyField projectId={currentProject.id} componentType={type} field={fieldName} canPaste={false} value={byName ? text : /\benv\.(\w+)/.exec(text)?.[1] ?? ''}
         onChange={(name) => handleFieldChange(fieldName, byName || !name ? name : `{{ env.${name} }}`)} />;
     }
+    // The setting holds the key itself. In a project here it can point to a saved one instead.
+    const heldHere = mode === 'local' && !!currentProject && !(currentProject as any).is_dagster_plus && credentialWidget !== 'env_var' && !fieldSchema?.enum && (!fieldType || fieldType === 'string') && (value == null || typeof value === 'string')
+      && (credentialWidget === 'password' || credentialWidget === 'secret' || HOLDS_SECRET.test(fieldName) || HOLDS_ADDRESS.test(fieldName));
     if (fieldType !== 'object' && fieldType !== 'array' && (credentialWidget === 'env_var' || credentialWidget === 'password' || credentialWidget === 'secret')) {
       const str = typeof value === 'string' ? value : '';
       if (credentialWidget === 'env_var' && mode === 'local' && currentProject && !(currentProject as any).is_dagster_plus) {
@@ -1807,7 +1813,7 @@ export function ComponentConfigModal({
           </div>
         );
       }
-      return (
+      if (!heldHere) return (
         <div className="space-y-1">
           <input
             type="password"
@@ -1820,6 +1826,7 @@ export function ComponentConfigModal({
         </div>
       );
     }
+    if (heldHere && currentProject) return <KeyOrValue projectId={currentProject.id} componentType={type} field={fieldName} value={value ?? ''} onChange={(v) => handleFieldChange(fieldName, v)} secret={!HOLDS_ADDRESS.test(fieldName)} />;
 
     // Special handling for a top-level `resource_key` field -- the
     // established reverse_etl/ingestion convention for "which registered
@@ -2485,14 +2492,16 @@ export function ComponentConfigModal({
                 </div>
               ) : (
                 <div>
-                  <label className="block text-xs font-medium text-gray-600 mb-1">Env var holding the connection URL</label>
-                  <input
+                  <label className="block text-xs font-medium text-gray-600 mb-1">Database address</label>
+                  {mode === 'local' && currentProject && !(currentProject as any).is_dagster_plus
+                    ? <SavedKeyField projectId={currentProject.id} componentType="warehouse" field="database_url_env_var" value={sourceValue.database_url_env_var || ''} onChange={(name) => updateSource({ database_url_env_var: name })} />
+                    : <input
                     type="text"
                     value={sourceValue.database_url_env_var || ''}
                     onChange={(e) => updateSource({ database_url_env_var: e.target.value })}
                     placeholder="WAREHOUSE_DATABASE_URL"
                     className="w-full px-3 py-1.5 text-sm border border-gray-300 rounded-md focus:outline-none focus:ring-2 focus:ring-blue-500"
-                  />
+                  />}
                 </div>
               )}
               <div>
@@ -2552,11 +2561,13 @@ export function ComponentConfigModal({
       // scoped to their own object (protection.* by protection.mode).
       if ((fieldSchema.properties && typeof fieldSchema.properties === 'object') || isScalarMapSchema(fieldSchema)) {
         return (
+          <KeysOf.Provider value={mode === 'local' && currentProject && !(currentProject as any).is_dagster_plus ? { projectId: currentProject.id, componentType: type } : null}>
           <SchemaValueField
             schema={fieldSchema}
             value={value}
             onChange={(v) => handleFieldChange(fieldName, v)}
           />
+          </KeysOf.Provider>
         );
       }
 

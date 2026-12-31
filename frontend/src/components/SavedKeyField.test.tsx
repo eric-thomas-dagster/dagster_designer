@@ -5,7 +5,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { SavedKeyField } from './SavedKeyField';
 
 const h = vi.hoisted(() => ({ keys: [] as Array<{ name: string; filled_in: boolean }>, keep: vi.fn() }));
-vi.mock('./KeyFromPlus', () => ({ KeyFromPlus: () => null })); // has its own tests
+vi.mock('./KeyFromPlus', () => ({ KeyFromPlus: () => null, usePlusKeys: () => [] })); // has its own tests
 vi.mock('@/services/api', () => ({ connectionsApi: { keys: async () => ({ keys: h.keys }), keepKey: h.keep } }));
 
 const show = (onChange = vi.fn(), value = '', oneService = false) => {
