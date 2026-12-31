@@ -44,6 +44,51 @@ def can_deploy_from_here() -> bool:
     return os.name != "nt"
 
 
+_NEEDS_TORCH = re.compile(r"(torch|transformers|sentence[-_]transformers)\b(?![-_])", re.I)
+_SMALL_TORCH = """
+# On Linux, torch without its graphics card software: Dagster+ has no such card, and this is a few GB less to install.
+[[tool.uv.index]]
+name = "pytorch-cpu"
+url = "https://download.pytorch.org/whl/cpu"
+explicit = true
+
+[tool.uv.sources.torch]
+index = "pytorch-cpu"
+marker = "sys_platform == 'linux'"
+"""
+
+
+def _with_small_torch(text: str) -> str:
+    """The free search models run on torch, which on Linux brings about 3 GB for graphics cards. Somebody who chose where torch comes from keeps that."""
+    project = tomllib.loads(text)
+    needs = [d.strip() for d in (project.get("project") or {}).get("dependencies") or []]
+    uv = (project.get("tool") or {}).get("uv") or {}
+    if not any(_NEEDS_TORCH.match(d) for d in needs) or "torch" in (uv.get("sources") or {}) or any("pytorch" in str(i.get("url")) for i in uv.get("index") or []):
+        return text
+    if not any(re.match(r"torch\b(?![-_])", d, re.I) for d in needs):  # uv only looks at where the project's own packages come from
+        text = re.sub(r"(?m)^(dependencies\s*=\s*\[)", r'\1 "torch",', text, count=1)
+    new = text.rstrip("\n") + "\n" + _SMALL_TORCH
+    try:
+        tomllib.loads(new)
+    except tomllib.TOMLDecodeError:  # its uv settings are written in a way this can't be added to
+        return text
+    return new
+
+
+def pack_again(root: Path) -> bool:
+    """Before a published project is sent again: what steps added since need. True when its pyproject.toml changed."""
+    path = root / "pyproject.toml"
+    if not path.exists():
+        return False
+    before = path.read_text(encoding="utf-8")
+    plus_ready.pack_files(root)
+    now = path.read_text(encoding="utf-8")
+    new = _with_small_torch(now)
+    if new != now:
+        path.write_text(new, encoding="utf-8")
+    return new != before
+
+
 def prepare_pyproject(root: Path, location: str | None = None) -> None:
     """Dagster+ needs `dagster-cloud` in the project; new projects don't have it. Without the extra, results saved on
     Serverless would quietly go to a disk that doesn't last.
@@ -63,6 +108,7 @@ def prepare_pyproject(root: Path, location: str | None = None) -> None:
     if location and ((project.get("tool") or {}).get("dg") or {}).get("project", {}).get("code_location_name") != location:
         text = re.sub(r"(?m)^code_location_name\s*=.*\n", "", text)
         text = re.sub(r"(?m)^(\[tool\.dg\.project\][ \t]*\r?\n)", lambda m: f'{m[1]}code_location_name = "{location}"\n', text, count=1)
+    text = _with_small_torch(text)
     tomllib.loads(text)
     path.write_text(text, encoding="utf-8")
     plus_ready.pack_files(root)
