@@ -9,6 +9,7 @@ import { useQuery } from '@tanstack/react-query';
 import { projectsApi, assetsApi, watchApi } from '@/services/api';
 import { useProjectStore } from '@/hooks/useProject';
 import { AddWatchedCheck } from './AddWatchedCheck';
+import { cronToWords } from '@/lib/planSummary';
 import { notify } from './Notifications';
 import { useIsDarkMode } from '@/hooks/useIsDarkMode';
 
@@ -660,7 +661,7 @@ export function AddMonitorDialog({ open, onOpenChange, projectId, onSaved, initi
                     <label className="text-[10px] uppercase tracking-wider text-gray-500 mb-1 block">Max age (seconds)</label>
                     <input value={maxAgeSeconds} onChange={(e) => setMaxAgeSeconds(e.target.value)} placeholder="3600"
                       className="w-full h-9 px-3 py-2 text-sm font-mono border border-gray-300 rounded focus:outline-none focus:ring-2 focus:ring-blue-500" />
-                    <p className="text-[10px] text-gray-500 mt-0.5">Fail if the last materialization was more than this many seconds ago. Common: 3600 (1h), 86400 (24h).</p>
+                    <p className="text-[10px] text-gray-500 mt-0.5">Doesn’t pass when the last run was longer ago than this. 3600 is an hour, 86400 is a day.</p>
                   </div>
                 )}
 
@@ -774,8 +775,8 @@ export function AddMonitorDialog({ open, onOpenChange, projectId, onSaved, initi
                   <label className="flex items-start gap-2 cursor-pointer">
                     <input type="checkbox" checked={runOnMaterialize} onChange={(e) => setRunOnMaterialize(e.target.checked)} className="mt-0.5 w-4 h-4" />
                     <div>
-                      <div className="text-sm text-gray-900 font-medium">On every materialization of the target</div>
-                      <div className="text-[11px] text-gray-500">Runs the check right after the asset updates. Best default for most monitors.</div>
+                      <div className="text-sm text-gray-900 font-medium">Every time the table or file is made</div>
+                      <div className="text-[11px] text-gray-500">Right after it runs, on the new data. Best for most checks.</div>
                     </div>
                   </label>
                 </div>
@@ -832,9 +833,9 @@ export function AddMonitorDialog({ open, onOpenChange, projectId, onSaved, initi
                   <div className="flex items-baseline gap-2"><span className="text-gray-500 w-32">Target</span> <span className="font-mono">{implementation === 'dbt_test' ? (selectedDbtModel?.name ?? '?') : targetAsset || '?'}</span></div>
                   {kindDef.requires_column && <div className="flex items-baseline gap-2"><span className="text-gray-500 w-32">Column</span> <span className="font-mono">{column || '?'}</span></div>}
                   <div className="flex items-baseline gap-2"><span className="text-gray-500 w-32">Schedule</span> <span className="font-mono">
-                    {runOnMaterialize && 'on-materialize'}{runOnMaterialize && scheduleMode !== 'none' && ' + '}
-                    {scheduleMode === 'cron' && `cron ${scheduleCron}`}
-                    {scheduleMode === 'interval' && `every ${scheduleInterval}m`}
+                    {runOnMaterialize && 'every time it is made'}{runOnMaterialize && scheduleMode !== 'none' && ' + '}
+                    {scheduleMode === 'cron' && (cronToWords(scheduleCron) ?? `cron ${scheduleCron}`).toLowerCase()}
+                    {scheduleMode === 'interval' && `every ${scheduleInterval} minutes`}
                     {!runOnMaterialize && scheduleMode === 'none' && 'manual only'}
                   </span></div>
                 </div>

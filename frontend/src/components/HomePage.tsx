@@ -1,13 +1,14 @@
-import { useEffect, useMemo, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { Bot, CheckCircle2, Clock, Coins, EyeOff, FileEdit, Loader2, Play, ShieldCheck, Table2, Zap } from 'lucide-react';
 import { useProjectStore } from '@/hooks/useProject';
 import { isAgentFlow, readable, readsFrom, stepsOf, type Step } from '@/lib/agentFlow';
 import { money, totalsOf, within } from '@/lib/agentHistory';
 import { openAgent } from '@/lib/agentLink';
-import { byLevel, fromAgents, fromChecks, fromDrafts, fromMade, fromRuns, fromSchedules, type AgentHere, type Go, type Insight } from '@/lib/insights';
+import { byLevel, fromAgents, fromChecks, fromDrafts, fromMade, fromRuns, fromSchedules, neverRun, type AgentHere, type Go, type Insight } from '@/lib/insights';
 import { judge, withLastMade } from '@/lib/lateData';
 import { comingUp, happened } from '@/lib/today';
+import { useAnyRunning } from '@/lib/runningAssets';
 import { openMonitor, openRun, openRunsList } from '@/lib/runLink';
 import { agentsApi, primitivesApi, projectsApi, runsApi } from '@/services/api';
 import { AgentApprovals } from './AgentApprovals';
@@ -46,6 +47,14 @@ export function HomePage({ onOpenLate, drafts }: { onOpenLate: () => void; draft
   const made = useQuery({ queryKey: ['last-made', id], queryFn: () => projectsApi.lastMade(id), staleTime: 30_000 });
   const deployed = useQuery({ queryKey: ['deployed-agents', id], queryFn: () => agentsApi.deployed(id), enabled: live, staleTime: 60_000 });
 
+  // Its checks and schedules are only known once its steps have been read, which a new project is still busy with.
+  const read = useRef(project.graph);
+  useEffect(() => {
+    if (read.current === project.graph) return;
+    read.current = project.graph;
+    for (const what of ['home-checks', 'home-schedules']) void cache.invalidateQueries({ queryKey: [what, id] });
+  }, [project.graph, cache, id]);
+
   const agents = useMemo(() => {
     const here: Array<AgentHere & { saves: string[] }> = [];
     const add = (key: string, name: string, steps: Step[], saves: string[], ordered: boolean) => here.push({
@@ -69,7 +78,12 @@ export function HomePage({ onOpenLate, drafts }: { onOpenLate: () => void; draft
     ...(made.data ? fromMade(made.data.assets) : []),
     ...fromDrafts(drafts),
   ], [runs.data, parts.data, checks.data, history, agents, made.data, drafts, now]);
-  const shown = all.filter((i) => !hidden.includes(i.id)), away = all.length - shown.length;
+  const steps = useMemo(() => (live || project.graph?.lazy ? [] : (project.graph?.nodes ?? []).filter((n) => n.node_kind === 'asset').map((n) => String((n.data as { asset_key?: string })?.asset_key || n.id))), [live, project.graph]);
+  const running = useAnyRunning(id, steps);
+  const fresh = !!runs.data && !!made.data && neverRun(steps.length, runs.data.runs, made.data.assets);
+  // A check runs together with its step: the button that runs everything says it all.
+  const matters = fresh ? all.filter((i) => i.id !== 'neverchecked') : all;
+  const shown = matters.filter((i) => !hidden.includes(i.id)), away = matters.length - shown.length;
 
   const waiting = [runs.isLoading && 'runs', parts.isLoading && 'schedules', checks.isLoading && 'checks', made.isLoading && 'tables', (deployed.isLoading || (agents.length > 0 && reading && !starting)) && 'agents'].filter(Boolean) as string[];
   const unread = [runs.error && 'runs', parts.error && 'schedules', checks.error && 'checks', made.error && 'tables', deployed.error && 'agents'].filter(Boolean) as string[];
@@ -107,6 +121,19 @@ export function HomePage({ onOpenLate, drafts }: { onOpenLate: () => void; draft
           <KpiCard label="Spent on agents (30 days)" value={spent === null ? '—' : money(spent)} hint={agents.length ? `${agents.length} agent${agents.length === 1 ? '' : 's'}` : deployed.isLoading ? undefined : 'no agents yet'} icon={Coins} tone="neutral" />
         </div>
 
+        {fresh && (
+          <section aria-label="Nothing has run yet" className="flex flex-wrap items-center gap-4 rounded-lg border border-indigo-200 bg-indigo-50 px-5 py-4">
+            <div className="min-w-0 flex-1">
+              <p className="text-sm font-semibold text-gray-900">{running ? 'Running it for the first time' : 'Nothing has run yet'}</p>
+              <p className="mt-0.5 text-sm text-gray-700">{running ? 'This page fills in as soon as it is done.' : `Run ${steps.length === 1 ? 'its step' : `its ${steps.length.toLocaleString()} steps`} once to see what comes out${agents.length ? '. Agents use your AI account for it' : ''}.`}</p>
+            </div>
+            <button type="button" onClick={() => tab('assets')} className="whitespace-nowrap rounded-md border border-gray-300 bg-white px-3 py-2 text-sm text-gray-700 hover:bg-gray-50">See the map</button>
+            <button type="button" disabled={running} onClick={() => window.dispatchEvent(new CustomEvent('designer:run-all'))} className="inline-flex items-center gap-2 whitespace-nowrap rounded-md bg-primary px-3 py-2 text-sm font-medium text-white hover:bg-primary/90 disabled:opacity-60">
+              {running ? <Loader2 className="h-4 w-4 animate-spin" aria-hidden /> : <Play className="h-4 w-4" aria-hidden />}{running ? 'Running…' : steps.length === 1 ? 'Run it' : 'Run everything'}
+            </button>
+          </section>
+        )}
+
         <TodayStory projectId={id} days={lately.days} items={lately.items} agents={agents} waiting={(asked.data?.approvals ?? []).map((a) => a.component)} next={next} now={now} answers={!live} />
 
         {byLevel(shown).map(({ level, items }) => (
@@ -133,7 +160,7 @@ export function HomePage({ onOpenLate, drafts }: { onOpenLate: () => void; draft
         ))}
 
         {waiting.length > 0 && <p role="status" className="flex items-center gap-2 text-sm text-gray-600"><Loader2 className="h-4 w-4 animate-spin" aria-hidden /> Still reading its {waiting.join(', ')}…</p>}
-        {!waiting.length && !shown.length && !unread.length && <p className="flex items-center gap-2 rounded-lg border border-gray-200 bg-white px-4 py-6 text-sm text-gray-700"><CheckCircle2 className="h-5 w-5 text-emerald-600" aria-hidden /> Nothing needs a look right now.</p>}
+        {!waiting.length && !shown.length && !unread.length && !fresh && <p className="flex items-center gap-2 rounded-lg border border-gray-200 bg-white px-4 py-6 text-sm text-gray-700"><CheckCircle2 className="h-5 w-5 text-emerald-600" aria-hidden /> Nothing needs a look right now.</p>}
         {unread.length > 0 && <p role="alert" className="text-sm text-gray-700">Its {unread.join(', ')} couldn’t be read, so there may be more. <button type="button" onClick={refresh} className="text-primary underline">Try again</button></p>}
         {starting && <p className="text-sm text-gray-600">What its agents cost shows here once Dagster has started.</p>}
         {away > 0 && <button type="button" onClick={showAll} className="text-sm text-primary hover:underline">Show {away} hidden</button>}

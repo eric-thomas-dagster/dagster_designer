@@ -211,10 +211,10 @@ export function Launchpad({
   }
 
   const title = mode === 'materialize'
-    ? `Launchpad (configure assets)`
-    : `Launchpad (${jobName || 'job'})`;
+    ? `Run with settings`
+    : `Run ${jobName || 'a job'} with settings`;
 
-  const buttonText = mode === 'materialize' ? 'Materialize' : 'Launch Run';
+  const buttonText = 'Run';
 
   return (
     <Dialog.Root open={open} onOpenChange={onOpenChange}>

@@ -120,7 +120,7 @@ export function suggestEnvName(fieldName: string, sourceName: string): string {
 }
 
 export const humanize = (name: string) =>
-  name.replace(/_/g, ' ').replace(/\b\w/g, (c) => c.toUpperCase());
+  name.replace(/_/g, ' ').replace(/\b\w/g, (c) => c.toUpperCase()).replace(/\b(Api|Url|Id|Sql|Uri)\b/g, (w) => w.toUpperCase());
 
 export const labelFor = (name: string, field?: FieldSchema) => field?.label || humanize(name);
 

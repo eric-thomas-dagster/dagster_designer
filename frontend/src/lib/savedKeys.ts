@@ -3,6 +3,12 @@
 const parts = (s: string) => s.replace(/([a-z0-9])([A-Z])/g, '$1_$2').toLowerCase().split(/[^a-z0-9]+/).filter(Boolean);
 const COMMON = new Set(['env', 'var', 'component', 'key', 'api', 'token', 'secret', 'id', 'ingestion', 'asset', 'sink', 'source', 'resource', 'password', 'url']);
 
+/** Whether a saved key says it is for this service: STRIPE_API_KEY isn't for HubSpot. */
+export function isForService(name: string, componentType: string): boolean {
+  const service = parts(componentType.split('.').pop() ?? '').filter((p) => !COMMON.has(p));
+  return parts(name).some((p) => service.includes(p));
+}
+
 /** Saved key names, likeliest first: sharing the service's name counts most, then the setting's own words. */
 export function rankKeys(names: string[], componentType: string, field: string): string[] {
   const service = new Set(parts(componentType.split('.').pop() ?? '').filter((p) => !COMMON.has(p)));
@@ -13,7 +19,7 @@ export function rankKeys(names: string[], componentType: string, field: string):
 
 /** "API Key Env Var" -> "API Key": the person deals with the key, Designer with the variable. */
 export function keyLabel(label: string): string {
-  return label.replace(/\s*\bEnv(ironment)?\s*Var(iable)?(\s+Name)?\b/i, '').trim() || label;
+  return label.replace(/\s*\bEnv(ironment)?\s*Var(iable)?(\s+Name)?\b/i, '').trim().replace(/\b(Api|Url|Id|Uri)\b/g, (w) => w.toUpperCase()) || label;
 }
 
 /** "Environment variable holding the Adyen API key" -> "Adyen API key". */

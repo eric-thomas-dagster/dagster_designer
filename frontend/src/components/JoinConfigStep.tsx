@@ -315,7 +315,7 @@ export function JoinConfigStep({
                   <div className="space-y-1.5">
                     <p className="text-[11px] text-red-600 flex items-start gap-1">
                       <AlertCircle className="w-3 h-3 flex-shrink-0 mt-0.5" />
-                      {columnsErrorSide === 'left' ? 'Left asset: ' : 'Right asset: '}{columnsErrorMessage}
+                      {columnsErrorSide === 'left' ? 'Left table: ' : 'Right table: '}{columnsErrorMessage}
                     </p>
                     <button
                       onClick={() => handleMaterialize(columnsErrorSide!)}
@@ -323,7 +323,7 @@ export function JoinConfigStep({
                       className="inline-flex items-center gap-1.5 px-2 py-1 text-[11px] font-medium bg-primary text-primary-foreground rounded-md hover:bg-accent disabled:opacity-50"
                     >
                       {materializing === columnsErrorSide ? <Loader2 className="w-3 h-3 animate-spin" /> : <Play className="w-3 h-3" />}
-                      {materializing === columnsErrorSide ? 'Materializing…' : `Materialize ${columnsErrorSide} asset`}
+                      {materializing === columnsErrorSide ? 'Running…' : `Run the ${columnsErrorSide} table`}
                     </button>
                   </div>
                 ) : keyMode === 'same' ? (
@@ -431,7 +431,7 @@ export function JoinConfigStep({
               <div className="text-center py-12 space-y-2">
                 <p className="text-sm text-red-600 flex items-center justify-center gap-1.5">
                   <AlertCircle className="w-4 h-4 flex-shrink-0" />
-                  {columnsErrorSide === 'left' ? 'Left asset: ' : 'Right asset: '}{columnsErrorMessage}
+                  {columnsErrorSide === 'left' ? 'Left table: ' : 'Right table: '}{columnsErrorMessage}
                 </p>
                 <button
                   onClick={() => handleMaterialize(columnsErrorSide!)}
@@ -439,7 +439,7 @@ export function JoinConfigStep({
                   className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium bg-primary text-primary-foreground rounded-md hover:bg-accent disabled:opacity-50"
                 >
                   {materializing === columnsErrorSide ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <Play className="w-3.5 h-3.5" />}
-                  {materializing === columnsErrorSide ? 'Materializing…' : `Materialize ${columnsErrorSide} asset`}
+                  {materializing === columnsErrorSide ? 'Running…' : `Run the ${columnsErrorSide} table`}
                 </button>
               </div>
             ) : preview ? (

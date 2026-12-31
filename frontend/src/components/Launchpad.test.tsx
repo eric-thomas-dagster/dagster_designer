@@ -68,5 +68,5 @@ it('runs nothing on Cancel', async () => {
 it('keeps the full window behind "More options"', async () => {
   show(daily);
   fireEvent.click(await screen.findByRole('button', { name: 'More options' }));
-  await screen.findByText(/Launchpad \(/);
+  await screen.findByText(/with settings$/);
 });

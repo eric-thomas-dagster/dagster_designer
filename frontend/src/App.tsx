@@ -1179,6 +1179,7 @@ function App() {
     }
     setEditingComponent(null);
     setAddingComponentType(null);
+    setIngestionWizardType(null);
     if (!graph) notify.info(`Saved ${name}. Reading what it makes…`);
 
     // Undo, or another project, while it was being read.

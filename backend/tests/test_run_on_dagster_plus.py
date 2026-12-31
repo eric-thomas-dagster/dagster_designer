@@ -79,8 +79,7 @@ def test_a_sandbox_step_never_touches_the_deployment(live):
 
 def test_a_switch_forgets_what_was_read_from_the_other_deployment(monkeypatch):
     from app.api import primitives
-    monkeypatch.setattr(projects, "_page_insights_cache", {"p:automation": 1, "q:automation": 2})
     monkeypatch.setattr(projects, "_partition_info_cache", {("p", "orders"): 1, ("q", "orders"): 2})
     monkeypatch.setattr(primitives, "_definitions_cache", {"p": 1, "q": 2})
     projects._forget_what_was_read("p")
-    assert list(projects._page_insights_cache) == ["q:automation"] and list(projects._partition_info_cache) == [("q", "orders")] and list(primitives._definitions_cache) == ["q"]
+    assert list(projects._partition_info_cache) == [("q", "orders")] and list(primitives._definitions_cache) == ["q"]

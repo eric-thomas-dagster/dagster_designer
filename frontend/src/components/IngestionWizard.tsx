@@ -7,6 +7,8 @@ import { useProjectStore } from '@/hooks/useProject';
 import { useSimpleMode } from '@/hooks/useSimpleMode';
 import { assetNameFromPath, displayNameFor } from '@/lib/componentDisplayNames';
 import type { ComponentInstance } from '@/types';
+import { SavedKeyField } from './SavedKeyField';
+import { keyLabel } from '@/lib/savedKeys';
 import { CreateEnvVarForm, EnvVarPicker, useProjectEnvVars } from './ingestion-wizard/EnvVarPicker';
 import { FieldShell, SchemaField } from './ingestion-wizard/SchemaField';
 import { Collapsible, Row, WizardShell } from './ingestion-wizard/WizardShell';
@@ -16,7 +18,7 @@ import { packagesPending } from '@/lib/installViaCli';
 import { FILE_SOURCES, componentIdFromType } from '@/lib/ingestionSources';
 import {
   PARTITION_KINDS, NO_PARTITIONS, applyPrefill, type IngestionPrefill, assembleDestinationUrl, buildAttributes, defaultAssetName, envVarCounterpart,
-  fieldsReplacedBy, groupFields, isRequired, isResourceField, projectResources, isSecretValueField, isTimePartition, isVisible, isWhatItReads, labelFor, missingDestinationFields, missingRequiredNames, partitionProblem, splitConnectFields,
+  fieldsReplacedBy, groupFields, isRequired, isResourceField, projectResources, isEnvVarNameField, isSecretValueField, isTimePartition, isVisible, isWhatItReads, labelFor, missingDestinationFields, missingRequiredNames, partitionProblem, splitConnectFields,
   newSecret, nothingToRead, referencedEnvVars, sanitizeAssetName, suggestEnvName, typingAssetName, type ComponentSchemaShape, type DestinationOption,
   type FieldSchema, type WizardState,
 } from '@/lib/ingestionWizardFlow';
@@ -190,6 +192,8 @@ export function IngestionWizard({ componentType, onClose, onSave, onUseFullForm,
   // With no saved connection in the project there is nothing to choose, so that field isn't the first thing to ask.
   const unused = (n: string) => !resources.length && isResourceField(n, props[n]) && !attributes[n] && !isRequired(schema, attributes, n);
   const connectRequired = split.primary.filter((n) => !unused(n));
+  // Not every service insists on one, so this is said and doesn't stop anybody.
+  const noKey = connectRequired.filter((n) => isEnvVarNameField(n, props[n]) && !attributes[n]);
   const connectOptional = [...split.primary.filter(unused), ...split.optional];
 
   const connectStep = (
@@ -233,7 +237,7 @@ export function IngestionWizard({ componentType, onClose, onSave, onUseFullForm,
         <h4 className="text-sm font-semibold text-gray-900">Where should the data go?</h4>
         <p className="mb-3 text-xs text-gray-500">Save it as files, load it into a database, or just hand it to the next step.</p>
         <div className="flex flex-wrap gap-2">
-          {[{ value: '', label: 'Keep in memory' }, ...destinations.map((d) => ({ value: d, label: destLabel(d) }))].map((o) => (
+          {[{ value: '', label: 'Straight to the next step' }, ...destinations.map((d) => ({ value: d, label: destLabel(d) }))].map((o) => (
             <button
               key={o.value}
               type="button"
@@ -246,7 +250,7 @@ export function IngestionWizard({ componentType, onClose, onSave, onUseFullForm,
         </div>
         {!dk && (
           <p className="mt-3 rounded-md bg-gray-50 p-3 text-xs text-gray-600">
-            Without a destination the data stays in an in-memory DuckDB and is handed to downstream assets as a DataFrame. Pick a destination to load it into a warehouse or storage.
+            The steps you add after this one can use the data right away. Pick a database or a folder instead to also keep a copy there.
           </p>
         )}
       </div>
@@ -300,8 +304,8 @@ export function IngestionWizard({ componentType, onClose, onSave, onUseFullForm,
               <>
                 <div className="space-y-2">
                   {([
-                    ['env', 'Environment variable holding the connection string', 'recommended'],
-                    ['fields', 'Enter the connection details', 'written into the configuration'],
+                    ['env', 'Paste its connection address', 'recommended, kept out of the step itself'],
+                    ['fields', 'Fill in the details one by one', 'saved in the step, readable by anyone with the project'],
                   ] as const).map(([mode, label, hint]) => (
                     <label key={mode} className="flex cursor-pointer items-start gap-2 text-sm">
                       <input type="radio" className="mt-1" checked={state.destination.credentialMode === mode} onChange={() => setDest({ credentialMode: mode })} />
@@ -310,14 +314,14 @@ export function IngestionWizard({ componentType, onClose, onSave, onUseFullForm,
                   ))}
                 </div>
                 {state.destination.credentialMode === 'env' ? (
-                  <FieldShell label="Environment variable" required>
-                    <EnvVarPicker
+                  <FieldShell label="Connection address" required>
+                    {!isCloud ? <SavedKeyField projectId={projectId} componentType={dk} field={`${dk}_destination_url`} value={state.destination.envName} onChange={(name) => setDest({ envName: name })} /> : <EnvVarPicker
                       projectId={projectId}
                       value={state.destination.envName}
                       onChange={(name) => setDest({ envName: name })}
                       suggestion={suggestEnvName(`${dk}_destination_url`, '')}
-                      canCreate={!isCloud}
-                    />
+                      canCreate={false}
+                    />}
                   </FieldShell>
                 ) : (
                   <DestinationFields option={destOption} values={state.destination.fieldValues[dk] ?? {}} onChange={(v) => setDest({ fieldValues: { ...state.destination.fieldValues, [dk]: v } })} />
@@ -325,13 +329,13 @@ export function IngestionWizard({ componentType, onClose, onSave, onUseFullForm,
                 {state.destination.credentialMode === 'fields' && (
                   <p className="flex items-start gap-1.5 text-xs text-amber-700">
                     <AlertTriangle className="mt-0.5 h-3.5 w-3.5 shrink-0" />
-                    These details are written into the component's YAML as a connection string. An environment variable keeps the secret out of the file.
+                    These details, the password too, are saved as readable text in the project. Pasting the connection address keeps them out.
                   </p>
                 )}
               </>
             ) : (
               <p className="rounded-md bg-gray-50 p-3 text-xs text-gray-600">
-                {dk === 'filesystem' ? "A folder on this computer needs none. A cloud folder" : destLabel(dk)} reads its credentials from environment variables when it runs, following dlt's standard names. Nothing to enter here.
+                {dk === 'filesystem' ? "A folder on this computer needs none. A cloud folder" : destLabel(dk)} reads its login from this project's saved keys when it runs. Nothing to enter here.
               </p>
             )}
           </div>
@@ -386,18 +390,25 @@ export function IngestionWizard({ componentType, onClose, onSave, onUseFullForm,
           .filter((n) => state.values[n] !== undefined && state.values[n] !== '' && state.values[n] !== null && typeof state.values[n] !== 'object')
           .slice(0, 6)
           .map((n) => (
-            <Row key={n} label={isFileField(n) ? 'File' : labelFor(n, props[n])}>
-              <span className="break-all">{isSecretValueField(n, props[n]) ? '••••••' : String(state.values[n])}</span>
+            <Row key={n} label={isFileField(n) ? 'File' : isEnvVarNameField(n, props[n]) ? keyLabel(labelFor(n, props[n])) : labelFor(n, props[n])}>
+              <span className="break-all">{isSecretValueField(n, props[n]) ? '••••••' : isEnvVarNameField(n, props[n]) ? `Saved as ${String(state.values[n])}` : String(state.values[n])}</span>
             </Row>
           ))}
-        {hasDestination && <Row label="Destination">{state.destination.kind ? destLabel(state.destination.kind) : 'Kept in memory'}{state.destination.datasetName ? ` · ${state.destination.datasetName}` : ''}</Row>}
-        {hasPartitions && <Row label="Partitions">{PARTITION_KINDS.find((k) => k.value === p.type)?.label ?? 'None'}{p.start ? ` from ${p.start}` : ''}</Row>}
+        {hasDestination && <Row label="Destination">{state.destination.kind ? destLabel(state.destination.kind) : 'Straight to the next step'}{state.destination.datasetName ? ` · ${state.destination.datasetName}` : ''}</Row>}
+        {hasPartitions && <Row label="Split by">{PARTITION_KINDS.find((k) => k.value === p.type)?.label ?? 'None'}{p.start ? ` from ${p.start}` : ''}</Row>}
       </dl>
+
+      {noKey.length > 0 && (
+        <p className="flex items-start gap-1.5 rounded-md border border-amber-200 bg-amber-50 p-3 text-sm text-amber-800">
+          <AlertTriangle className="mt-0.5 h-4 w-4 shrink-0" />
+          <span>Not filled in: {noKey.map((n) => keyLabel(labelFor(n, props[n]))).join(', ')}. You can add it to the project now, but it will probably need this before it can run. <button type="button" onClick={() => setStepIndex(steps.indexOf('connect'))} className="font-medium underline">Fill it in</button></span>
+        </p>
+      )}
 
       {/* Only when there's something to check: "doesn't reference any environment variables" was noise for a CSV. */}
       {envNames.length > 0 && (
         <div>
-          <h4 className="mb-2 text-sm font-semibold text-gray-900">Secrets and settings it needs</h4>
+          <h4 className="mb-2 text-sm font-semibold text-gray-900">Saved keys it uses</h4>
           <ul className="space-y-2">
             {envNames.map((n) => (
               <EnvStatus key={n} name={n} defined={!!envVars?.some((v) => v.key === n)} projectId={projectId} canCreate={!isCloud} />
@@ -423,7 +434,7 @@ export function IngestionWizard({ componentType, onClose, onSave, onUseFullForm,
   return (
     <WizardShell
       title={addTitle(pickedName ?? loaded?.name?.replace(/Component$/, '').replace(/([a-z0-9])([A-Z])/g, '$1 $2') ?? 'ingestion')}
-      description={typeof loaded?.description === 'string' && loaded.description !== 'None' ? loaded.description.split('\n')[0] : 'Set up where the data comes from and where it goes.'}
+      description={advanced && typeof loaded?.description === 'string' && loaded.description !== 'None' ? loaded.description.split('\n')[0] : 'Set up where the data comes from and where it goes.'}
       steps={steps.map((id) => STEP_LABEL[id])}
       stepIndex={stepIndex}
       onStep={setStepIndex}
@@ -450,11 +461,11 @@ function EnvStatus({ name, defined, projectId, canCreate }: { name: string; defi
       <div className="flex items-center justify-between">
         <code className="text-gray-900">{name}</code>
         {defined ? (
-          <span className="inline-flex items-center gap-1 text-xs text-emerald-700"><Check className="h-3.5 w-3.5" /> Defined</span>
+          <span className="inline-flex items-center gap-1 text-xs text-emerald-700"><Check className="h-3.5 w-3.5" /> Saved</span>
         ) : canCreate && !creating ? (
-          <button type="button" className="text-xs font-medium text-blue-600 hover:underline" onClick={() => setCreating(true)}>Not defined — create it</button>
+          <button type="button" className="text-xs font-medium text-blue-600 hover:underline" onClick={() => setCreating(true)}>Not saved yet: add it</button>
         ) : !defined ? (
-          <span className="inline-flex items-center gap-1 text-xs text-amber-700"><AlertTriangle className="h-3.5 w-3.5" /> Not defined — runs fail until it is set</span>
+          <span className="inline-flex items-center gap-1 text-xs text-amber-700"><AlertTriangle className="h-3.5 w-3.5" /> Not saved yet: it can’t run without it</span>
         ) : null}
       </div>
       {creating && !defined && <CreateEnvVarForm projectId={projectId} initialName={name} onCreated={() => setCreating(false)} onCancel={() => setCreating(false)} />}

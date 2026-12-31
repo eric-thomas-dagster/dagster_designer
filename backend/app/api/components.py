@@ -419,9 +419,19 @@ async def _look_up_component_schema(project, component_type: str) -> "ComponentS
         return None
 
 
-# Cache for `dg list components` results, same rationale as the schema cache above.
-_dg_project_components_cache: dict[str, tuple[float, list[dict]]] = {}
-_DG_LIST_CACHE_TTL_SECONDS = 30
+async def _is_newest_and_being_read(project, component_type: str) -> bool:
+    """The first minute of the newest library version on this computer: its forms are being worked out, and working out this one
+    as well would take 10 seconds next to it. What the library publishes describes that same version."""
+    from ..services import library_forms, library_versions
+    from ..services.project_service import project_service
+    from .templates_registry import _latest_library_release
+
+    if not component_type.startswith(library_forms.PACKAGE + "."):
+        return False
+    project_dir = project_service._get_project_dir(project)
+    if not await asyncio.to_thread(library_forms.being_made, project_dir) or library_forms.load(project_dir, component_type):
+        return False
+    return await asyncio.to_thread(library_versions.installed_version, project_dir) == await _latest_library_release()
 
 
 @router.get("/project/{project_id}/custom")
@@ -446,12 +456,6 @@ async def list_project_custom_components(project_id: str):
     if not project:
         raise HTTPException(status_code=404, detail="Project not found")
 
-    now = time.time()
-    if project_id in _dg_project_components_cache:
-        cached_at, cached_value = _dg_project_components_cache[project_id]
-        if now - cached_at < _DG_LIST_CACHE_TTL_SECONDS:
-            return {"components": cached_value}
-
     project_dir = project_service._get_project_dir(project)
     venv_dir = project_dir / ".venv"
     dg_path = venv_bin_path(venv_dir, "dg")
@@ -460,6 +464,12 @@ async def list_project_custom_components(project_id: str):
 
     root_module = project_service.get_project_root_module(project)
     work_dir = project_dir / project.dagster_package_subdir if project.dagster_package_subdir else project_dir
+
+    from ..services import own_components
+    kept = await asyncio.to_thread(own_components.path_for, project_dir, work_dir, root_module)
+    known = await asyncio.to_thread(own_components.load, kept)
+    if known is not None:
+        return {"components": known}
 
     from ..core.uv_binary import project_subprocess_env
     env = project_subprocess_env(project_dir)
@@ -505,7 +515,8 @@ async def list_project_custom_components(project_id: str):
         for item in items
         if isinstance(item.get("key"), str) and item["key"].startswith(prefix)
     ]
-    _dg_project_components_cache[project_id] = (now, custom)
+    if items:  # dg always lists Dagster's own: nothing at all means it couldn't look
+        await asyncio.to_thread(own_components.save, kept, custom)
     return {"components": custom}
 
 
@@ -591,6 +602,11 @@ async def get_component(component_type: str, project_id: str | None = None):
                 lambda: component_schema_store.load(_stored_schema_path(project, component_type)))
             if stored:
                 return stored
+            if await _is_newest_and_being_read(project, component_type):
+                from ..services import early_form
+                early = await early_form.form_of(component_type)
+                if early:
+                    return early
             dg_schema = await _get_component_schema_via_dg(project, component_type)
             if dg_schema:
                 return dg_schema

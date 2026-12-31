@@ -3737,11 +3737,14 @@ export interface ProjectNote {
   created_at: string;
 }
 
+let askingProviders: Promise<AiProvidersStatus> | null = null;
 export const aiApi = {
   /** `refresh` re-checks the Claude Code sign-in now instead of using the backend's answer from the last minute. */
   providers: async (refresh = false): Promise<AiProvidersStatus> => {
-    const response = await api.get<AiProvidersStatus>('/ai/providers', refresh ? { params: { refresh: true } } : undefined);
-    return response.data;
+    if (refresh) return (await api.get<AiProvidersStatus>('/ai/providers', { params: { refresh: true } })).data;
+    // Several places ask while the app opens: one answer for all of them.
+    askingProviders ??= api.get<AiProvidersStatus>('/ai/providers').then((r) => r.data).finally(() => { askingProviders = null; });
+    return askingProviders;
   },
   // Pass a key to set it, or '' to clear it. Omit a field to leave that
   // provider's key untouched. Applied to the running backend immediately --

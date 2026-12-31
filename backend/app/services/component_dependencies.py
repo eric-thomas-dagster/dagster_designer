@@ -187,6 +187,7 @@ def install_requirements(project_dir: Path, requirements: list[str], timeout: in
         return False, str(e)[:300]
     if r.returncode != 0:
         return False, " | ".join((r.stderr or r.stdout or "").strip().splitlines()[-4:])[:500]
+    library_forms.start_for(project_dir)
     return True, ""
 
 

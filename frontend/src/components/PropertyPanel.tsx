@@ -879,7 +879,7 @@ export function PropertyPanel({ nodeId, onConfigureComponent, onOpenFile, onNewP
                       className="flex items-center gap-2 px-3 py-2 text-sm text-gray-700 rounded hover:bg-gray-100 cursor-pointer outline-none"
                     >
                       <FileCode className="w-4 h-4" />
-                      Open Launchpad
+                      Run with settings
                     </DropdownMenu.Item>
                     {isPartitioned && (
                       <DropdownMenu.Item

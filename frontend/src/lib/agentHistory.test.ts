@@ -20,7 +20,7 @@ describe('agent history', () => {
   });
   it('points at a run that cost much more, and at failures', () => {
     expect(standsOut([run(5, 1), run(4, 0.1), run(3, 0.1), run(2, 0.1)])).toEqual(['The last run cost $1.00, where $0.10 is usual.']);
-    expect(standsOut([run(2, null, { ok: false }), run(1, 0.1)])).toEqual(['The last run failed.']);
+    expect(standsOut([run(2, null, { ok: false }), run(1, 0.1)])).toEqual(['The last run didn’t finish.']);
     expect(standsOut([run(2, 1, { cost_known: false })])[0]).toMatch(/without a known price/);
   });
   it('finds two steps that read the same long thing', () => {
