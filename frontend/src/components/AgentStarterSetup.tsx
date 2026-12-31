@@ -17,7 +17,7 @@ import { madeBy } from './AgentRun';
 import { BackButton } from './BackButton';
 import { ENVIRONMENT_SINCE, needsEnvironment } from '@/lib/agentEnvironment';
 import { claudeStepSince, CLOUD_SINCE } from '@/lib/claudeStep';
-import { needsNewSteps, PROGRAM_SINCE } from '@/lib/programStep';
+import { needsNewSteps, sinceOf } from '@/lib/programStep';
 import { PULLS_SINCE } from '@/lib/workPlace';
 import { AgentFlowEditor } from './AgentFlowEditor';
 import { ChatBotSetup } from './ChatBotSetup';
@@ -108,7 +108,7 @@ export function AgentStarterSetup({ starter, onBack, onDone, onCanvas = false }:
         if (old) throw new Error(old.message);
       }
       if (needsNewSteps(stepsOf(settings))) {
-        const old = await libraryProblem(currentProject.id, PROGRAM_SINCE);
+        const old = await libraryProblem(currentProject.id, sinceOf(stepsOf(settings)));
         if (old) throw new Error(old.message);
       }
       const plain = ownSettings(settings);

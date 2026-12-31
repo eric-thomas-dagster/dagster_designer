@@ -25,6 +25,16 @@ describe('who does it', () => {
     expect(back.allowed_tools).toEqual(expect.arrayContaining(['WebSearch', 'Read', 'Write', 'Bash(git *)', 'mcp__work__*']));
     expect(back).toMatchObject({ repository_pull_requests: 'merge', mcp_servers: [{ server_resource_key: 'work' }] });
   });
+  it('Hermes gets a key of its own for the tools and keys, and no files it could only read', () => {
+    const { step: next, left } = doneBy(step, 'hermes');
+    expect(next).toMatchObject({ op: 'hermes', api_key_env_var: '', repository: 'acme/demos', env_vars: ['A_TOKEN'], mcp_servers: [{ server_resource_key: 'work' }] });
+    expect(next.allowed_tools).toEqual(expect.arrayContaining(['web', 'file', 'work__*']));
+    expect(next.allowed_tools).not.toContain('terminal');
+    expect(left.join()).toContain('commands');
+    const reads = doneBy({ ...step, allowed_tools: ['Read', 'Glob', 'Grep'], mcp_servers: undefined, env_vars: undefined, repository_pull_requests: undefined } as Step, 'hermes');
+    expect([reads.step.allowed_tools, reads.step.repository, reads.left.join()]).toEqual([[], undefined, expect.stringContaining('reading its files')]);
+    expect(doneBy({ ...next, allowed_tools: ['terminal'] } as Step, 'vibe').left).toContain('running commands');
+  });
   it('any model gets the tools, and says what it can’t do', () => {
     const { step: next, left } = doneBy(step, 'tool_use_loop');
     expect(next).toMatchObject({ op: 'tool_use_loop', model: '', mcp_servers: [{ server_resource_key: 'work' }], allowed_tools: ['work__*'] });

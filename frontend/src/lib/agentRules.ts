@@ -26,7 +26,7 @@ export const retriesOf = (attributes: Settings): number => Number(attributes[TRI
 export const withRetries = (attributes: Settings, times: number): Settings =>
   ({ [TRIES]: times, ...(times && attributes.retry_policy_delay_seconds == null && { retry_policy_delay_seconds: 30, retry_policy_backoff: 'exponential' }) });
 
-const RUNNERS = ['claude_code', 'claude_cloud_task', 'codex', 'vibe', 'handoff', 'invoke_component', 'agent_call'];
+const RUNNERS = ['claude_code', 'claude_cloud_task', 'codex', 'vibe', 'hermes', 'handoff', 'invoke_component', 'agent_call'];
 
 /** The keys the agent's settings name, such as OPENAI_API_KEY. */
 export function keysOf(attributes: Settings): string[] {

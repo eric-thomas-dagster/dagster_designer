@@ -33,10 +33,10 @@ const plain = (name: string) => !/[/\\:@=]|\s-/.test(name);
 /** For somebody who didn't make it: STEP_KINDS talks to the one who does. */
 const DOES: Record<string, string> = {
   tool_use_loop: 'It searches the places it was given, as often as it needs to, then answers.', classify: 'Picks one of a list of categories, and says why.', extract: 'Finds certain details and returns them as fields.',
-  claude_code: 'Claude does it, with the tools and files it was given.', claude_cloud_task: 'Starts a task in Claude’s cloud, and waits for the file it saves.', codex: 'Codex, OpenAI’s own agent, does it.', vibe: 'Mistral’s own agent does it.',
+  claude_code: 'Claude does it, with the tools and files it was given.', claude_cloud_task: 'Starts a task in Claude’s cloud, and waits for the file it saves.', codex: 'Codex, OpenAI’s own agent, does it.', vibe: 'Mistral’s own agent does it.', hermes: 'Hermes Agent, by Nous Research, does it.',
   decide: 'Picks one of a list of outcomes, and says why. Each outcome has its own way on.', approve: 'Stops here until a person approves or rejects it. Then it carries on.', handoff: 'Runs a piece of Python code.',
 };
-const KIND: Record<string, string> = { claude_code: 'Done by Claude', claude_cloud_task: 'Done by Claude', codex: 'Done by Codex', vibe: 'Done by Mistral Vibe', handoff: 'Runs Python code' };
+const KIND: Record<string, string> = { claude_code: 'Done by Claude', claude_cloud_task: 'Done by Claude', codex: 'Done by Codex', vibe: 'Done by Mistral Vibe', hermes: 'Done by Hermes', handoff: 'Runs Python code' };
 const kind = (op: string) => KIND[op] ?? stepLabel(op);
 
 function Picture({ steps }: { steps: Step[] }) {

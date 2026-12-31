@@ -275,3 +275,9 @@ def test_knowledge_kept_in_a_folder_is_pointed_out_and_the_projects_database_nam
     assert "choose main_db under Keep it in" in {f["step"]: f["text"] for f in plus_ready.check(root)}["graph"]
     step(root, "main_db", "x.PostgresResourceComponent", resource_key="main_db", host="localhost")  # Dagster+ can't reach that one
     assert "connect a database" in {f["step"]: f["text"] for f in plus_ready.check(root) if f["kind"] == "database"}["graph"]
+
+
+def test_hermes_on_a_server_is_there_on_dagster_plus_too(root):
+    step(root, "here", steps=[{"id": "a", "op": "hermes"}])
+    step(root, "there", steps=[{"id": "a", "op": "hermes", "server_url_env_var": "HERMES_SERVER_URL", "server_key_env_var": "HERMES_SERVER_KEY"}])
+    assert [k for k in kinds(root) if k[0] == "program"] == [("program", "here", True)]

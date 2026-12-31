@@ -56,11 +56,12 @@ const CHANGES = /^(Write|Edit|NotebookEdit|Bash)\b/;
 /** In a repository it works on a copy that is thrown away after a try, so there it may change files and use git. */
 const IN_A_COPY = /^(Write|Edit|NotebookEdit)$|^Bash\(git\b/;
 const PROGRAM_CHANGES = ['write_file', 'edit'];
-/** Tools with which a person's own Claude, Codex or Vibe could change something: files, or what is connected to it. */
+/** Tools with which a person's own Claude, Codex, Vibe or Hermes could change something: files, or what is connected to it. */
 const changingIn = (s: Settings): string[] => {
   const rules: string[] = Array.isArray(s.allowed_tools) ? s.allowed_tools : [], copy = s.repository !== undefined;
   if (s.op === 'claude_code') return rules.filter((r) => (CHANGES.test(r) && !(copy && IN_A_COPY.test(r))) || (r.startsWith('mcp__claude_ai_') && !looks(r.split('__')[2] ?? '')));
   if (s.op === 'codex') return s.file_access === 'change' && !copy ? ['file_access'] : [];
+  if (s.op === 'hermes') return s.server_url_env_var !== undefined ? [] : rules.filter((r) => r === 'terminal' || r === 'code_execution' || (r === 'file' && !copy));
   return s.op === 'vibe' && !copy ? rules.filter((r) => PROGRAM_CHANGES.includes(r)) : [];
 };
 export const changingTools = (a: Settings): string[] => stepsOf(a).flatMap(changingIn);

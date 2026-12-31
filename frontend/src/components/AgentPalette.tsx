@@ -7,7 +7,7 @@ import { findPieces, pieceHelp, pieceName, type Piece } from '@/lib/agentPalette
 import { FoldedPanel, HidePanel, useFolded } from './SidePanel';
 
 const ICONS: Record<string, LucideIcon> = {
-  llm_call: PenLine, tool_use_loop: Search, claude_code: Sparkles, claude_cloud_task: CloudCog, codex: Terminal, vibe: Terminal, plan: ListChecks, extract: TableProperties, synthesize: Combine,
+  llm_call: PenLine, tool_use_loop: Search, claude_code: Sparkles, claude_cloud_task: CloudCog, codex: Terminal, vibe: Terminal, hermes: Terminal, plan: ListChecks, extract: TableProperties, synthesize: Combine,
   route: Signpost, delegate: Users, classify: Split, decide: GitFork, approve: UserCheck,
   critique_loop: BadgeCheck, verify: ShieldCheck, best_of_n: Trophy, debate: Scale,
   map: Repeat, reduce: Shrink, filter: Filter, group: Rows3,

@@ -110,7 +110,7 @@ export function saveResult(a: Settings, id: string, on: boolean): Settings {
 // ── What a step can use ───────────────────────────────────────────
 
 /** Steps that can use tools as they are. One that only writes becomes one that looks things up first: it has the same settings. */
-export const canUseTools = (s: Step) => ['tool_use_loop', 'llm_call', 'claude_code', 'codex', 'vibe', 'plan', 'mcp_call'].includes(s.op);
+export const canUseTools = (s: Step) => ['tool_use_loop', 'llm_call', 'claude_code', 'codex', 'vibe', 'hermes', 'plan', 'mcp_call'].includes(s.op);
 
 /** One specialist of a step can use it. */
 export const giveSpecialist = (a: Settings, id: string, name: string, tool: string, prefix = tool): Settings =>

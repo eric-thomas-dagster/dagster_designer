@@ -21,13 +21,13 @@ export function othersFor(a: Settings): { id: string; label: string }[] {
   const claude = doers.every((s) => s.op === 'claude_code') ? doers[0].model : null;
   return [
     ...CLAUDES.filter(([id]) => id !== claude).map(([id, label]) => ({ id: `claude_code:${id}`, label: `${label}, through Claude Code` })),
-    ...['codex', 'vibe'].filter((op) => !doers.every((s) => s.op === op)).map((op) => ({ id: op, label: DOERS[op].label })),
+    ...['codex', 'vibe', 'hermes'].filter((op) => !doers.every((s) => s.op === op)).map((op) => ({ id: op, label: DOERS[op].label })),
     { id: OTHER_MODEL, label: 'Another AI model, with a key' },
   ];
 }
 
 /** In a few words, for above its answers. */
-export const nameOfOther = (id: string, model?: ModelChoice) => (id === OTHER_MODEL ? model?.model.trim() || 'Another model' : id.startsWith('claude_code:') ? claudeName(id.split(':')[1]) : id === 'codex' ? 'ChatGPT' : 'Mistral Vibe');
+export const nameOfOther = (id: string, model?: ModelChoice) => (id === OTHER_MODEL ? model?.model.trim() || 'Another model' : id.startsWith('claude_code:') ? claudeName(id.split(':')[1]) : id === 'codex' ? 'ChatGPT' : id === 'hermes' ? 'Hermes' : 'Mistral Vibe');
 
 /** The agent as the other one does it, and what couldn't come along. */
 export function withOther(a: Settings, id: string, model?: ModelChoice): { attributes: Settings; left: string[] } {

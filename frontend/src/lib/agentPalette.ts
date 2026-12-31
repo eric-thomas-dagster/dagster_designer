@@ -15,7 +15,7 @@ export function pieceHelp(p: Piece): string {
 
 /** Words people look for that aren't in the name. */
 const ALSO: Record<string, string> = {
-  llm_call: 'ai model prompt chat llm text generate', tool_use_loop: 'agent research search tools loop', claude_code: 'claude code gmail calendar drive connectors plan subscription', claude_cloud_task: 'claude scheduled task routine cloud trigger start', codex: 'chatgpt openai codex gpt scheduled task plan subscription', vibe: 'mistral vibe le chat scheduled task plan subscription', plan: 'tasks agent loop', extract: 'fields parse json structured', synthesize: 'merge join together',
+  llm_call: 'ai model prompt chat llm text generate', tool_use_loop: 'agent research search tools loop', claude_code: 'claude code gmail calendar drive connectors plan subscription', claude_cloud_task: 'claude scheduled task routine cloud trigger start', codex: 'chatgpt openai codex gpt scheduled task plan subscription', vibe: 'mistral vibe le chat scheduled task plan subscription', hermes: 'hermes agent nous research server', plan: 'tasks agent loop', extract: 'fields parse json structured', synthesize: 'merge join together',
   route: 'switch if router branch', delegate: 'other agents card call handoff multi team', classify: 'switch if label branch triage typesafe jev', decide: 'if else condition branch switch typesafe jev', approve: 'human review pause ok',
   critique_loop: 'review loop repeat until good rewrite', verify: 'evidence hallucination grounding test typesafe jev', best_of_n: 'retry score vote loop', debate: 'pros cons judge',
   map: 'loop for each repeat iterate', reduce: 'summarize summary loop', filter: 'if where condition', group: 'by category',

@@ -56,9 +56,9 @@ export function answererFor(components: Component[], view: Settings, place: Pick
   const tools = readingTools(components, view);
   const [first] = stepsOf(start);
   const step = { ...first, system_prompt: PROMPT(place.app, tools.length > 0), mcp_servers: tools.map((server_resource_key) => ({ server_resource_key })) } as Step;
-  const own = stepsOf(view).find((s) => ['claude_code', 'codex', 'vibe'].includes(s.op));
+  const own = stepsOf(view).find((s) => ['claude_code', 'codex', 'vibe', 'hermes'].includes(s.op));
   const others = own && !modelOf(view).model;
-  const doer = others ? { ...doneBy(step, own.op).step, ...Object.fromEntries(['model', 'claude_account_folder', 'api_key_env_var'].flatMap((k) => (own[k] ? [[k, own[k]]] : []))) } as Step : withTicked(step, {});
+  const doer = others ? { ...doneBy(step, own.op).step, ...Object.fromEntries(['model', 'provider', 'claude_account_folder', 'api_key_env_var', 'api_base_env_var'].flatMap((k) => (own[k] ? [[k, own[k]]] : []))) } as Step : withTicked(step, {});
   return { ...start, ...(view.llm_resource_key && !others ? { llm_resource_key: view.llm_resource_key } : {}), steps: [doer], source: place.source, slack_reply: place.app === 'Slack' && { step: doer.id, connection: place.source.connection } };
 }
 

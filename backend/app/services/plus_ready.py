@@ -26,7 +26,7 @@ _ENV = re.compile(r"\{\{\s*env(?:\.([A-Za-z_]\w*)|\(\s*['\"]([A-Za-z_]\w*)['\"])
 _DATABASE = re.compile(r"\.(duckdb|ddb|sqlite3?|db)$", re.I)
 _WRITES = {"output_path", "output_file", "output_dir", "output_directory", "destination_path", "destination_file", "export_path"}
 _SAVES_FILES = {"DataframeToExcelComponent", "DataframeToCsvComponent"}  # what they write is their file_path
-_PROGRAMS = {"claude_code": "Claude Code", "codex": "Codex", "vibe": "Mistral Vibe", "opencode": "OpenCode"}
+_PROGRAMS = {"claude_code": "Claude Code", "codex": "Codex", "vibe": "Mistral Vibe", "opencode": "OpenCode", "hermes": "Hermes"}
 # Words for people and models, not places. A path in them is only talk.
 _PROSE = {"description", "system_prompt", "prompt", "prompt_template", "text", "instructions", "sql", "query", "summary"}
 
@@ -269,7 +269,7 @@ def _in_steps(steps: list[tuple[str, dict[str, Any]]], root: Path, saved: dict[s
         for n, s in enumerate(nested):
             if not isinstance(s, dict):
                 continue
-            if s.get("op") in _PROGRAMS:
+            if s.get("op") in _PROGRAMS and not s.get("server_url_env_var"):  # a server of its own is reached from there too
                 name = _PROGRAMS[s["op"]]
                 yield _finding("program", f"It uses {name} on this computer", f"Dagster+ doesn't have {name} or your sign-in. In this step, choose an AI model with a key instead.",
                                step, ("steps", n, "op"))

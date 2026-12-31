@@ -21,7 +21,7 @@ import { EventFields, FlowOutput, SlackInFields, useSlackConnection, withSource 
 import { Field, HEADING, INPUT_CLASS, Instructions, LINK, NameInput, Raw } from './AgentFields';
 import { ApprovalFields, ComponentFields, OutcomeFields, PythonFields, RuleFields, TimesField, ToolFields } from './AgentStepFields';
 import { ClaudeCloudTaskFields } from './ClaudeCloudTaskFields';
-import { ProgramStepFields, WhoDecides } from './ProgramStepFields';
+import { HermesStepFields, ProgramStepFields, WhoDecides } from './ProgramStepFields';
 import { CAN_TYPESAFE, isProgram } from '@/lib/programStep';
 import { canChangeDoer, DOERS, withTicked } from '@/lib/doneBy';
 import { WhoDoesIt } from './WhoDoesIt';
@@ -452,7 +452,7 @@ export function StepFields({ attributes, step, index, onChange, specialist }: { 
       )}
       {step.op === 'claude_code' && <ClaudeStepFields step={step} set={set} />}
       {step.op === 'claude_cloud_task' && <ClaudeCloudTaskFields key={key} step={step} set={set} />}
-      {isProgram(step.op) && <ProgramStepFields key={key} step={step} set={set} />}
+      {step.op === 'hermes' ? <HermesStepFields key={key} step={step} set={set} /> : isProgram(step.op) && <ProgramStepFields key={key} step={step} set={set} />}
       {step.op === 'plan' && (
         <>
           <Instructions label="What should it achieve?" value={goalOf(step)} onChange={(v) => set(withGoal(v))} />
