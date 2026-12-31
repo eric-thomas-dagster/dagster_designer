@@ -680,6 +680,10 @@ def call_step(key, func, context, kwargs):
     asks = first is not None and (first.name not in kwargs or first.name.strip("_") == "context") and first.kind is not inspect.Parameter.VAR_KEYWORD
     try:
         out = func(context, **kwargs) if asks else func(**kwargs)
+        if inspect.isgenerator(out):  # it hands over what it makes one by one: this step's own, or else the last
+            made = [x for x in out if type(x).__name__ in ("Output", "MaterializeResult")]
+            name = "__".join(key.path)
+            out = next((x for x in made if getattr(x, "output_name", None) == name or getattr(x, "asset_key", None) == key), made[-1] if made else None)
         # Dagster's Output is the rows with notes about them.
         return out.value if type(out).__name__ == "Output" and out.value is not None else out
     except Exception as e:

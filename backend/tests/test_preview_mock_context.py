@@ -79,3 +79,20 @@ def test_a_table_with_notes_about_it_is_the_table():
     assert mod.call_step(key, lambda up: Output([up], metadata={"rows": 1}), None, {"up": 7}) == [7]
     empty = mod.call_step(key, lambda: Output(None, metadata={"rows": 1}), None, {})
     assert type(empty).__name__ == "Output"  # its notes are all there is to show
+
+
+def test_a_step_that_yields_its_results_shows_its_own_rows():
+    from types import SimpleNamespace
+
+    class Output:
+        def __init__(self, value, output_name):
+            self.value, self.output_name = value, output_name
+
+    def step(context):
+        yield "a note"
+        yield Output([1, 2], "shop__late")
+        yield Output([3], "other")
+
+    mod = _mod()
+    assert mod.call_step(SimpleNamespace(path=["shop", "late"]), step, None, {}) == [1, 2]
+    assert mod.call_step(SimpleNamespace(path=["else"]), step, None, {}) == [3]
