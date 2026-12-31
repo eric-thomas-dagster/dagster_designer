@@ -32,7 +32,7 @@ mechanism Designer's own materialize_assets endpoint uses (`dg launch
 --assets ...`). So: pull the N most recent runs once, and for each
 requested asset key take the status of the newest run whose
 asset_selection contains it. A run of a job, which is what a schedule
-starts, has no asset_selection: for those, what its stored plan makes.
+starts, has no asset_selection: for those, what its stored plan makes. In a failed run, the steps that did make their table went well.
 
 Usage: python -m scripts.extract_asset_run_status <dagster_home> <asset_key1,asset_key2,...>
 Asset keys with a "/" are split into a multi-segment AssetKey (matching
@@ -68,6 +68,16 @@ def _planned(instance, plan_id):
         running = set(plan.step_keys_to_execute)
         made = (o.properties.asset_key for s in plan.steps if s.key in running for o in s.outputs if o.properties and o.properties.is_asset)
         return frozenset(k for k in made if k)
+    except Exception:
+        return frozenset()
+
+
+def _made(instance, run_id):
+    """The assets a run did make. One that failed halfway still made what came before that."""
+    try:
+        from dagster import DagsterEventType
+        events = (r.event_log_entry.dagster_event for r in instance.get_records_for_run(run_id, of_type=DagsterEventType.ASSET_MATERIALIZATION).records)
+        return frozenset(e.asset_key for e in events if e and e.asset_key)
     except Exception:
         return frozenset()
 
@@ -132,9 +142,11 @@ def main():
                 plans[plan_id] = _planned(instance, plan_id)
             selection = plans.get(plan_id, frozenset())
         matched = [ak for ak in remaining if target_keys[ak] in selection]
+        went_well = run.status == DagsterRunStatus.SUCCESS
+        made = _made(instance, run.run_id) if matched and not went_well else frozenset()
         for ak in matched:
             out[ak] = {
-                "status": "success" if run.status == DagsterRunStatus.SUCCESS else "failure",
+                "status": "success" if went_well or target_keys[ak] in made else "failure",
                 "timestamp": rec.update_timestamp.timestamp(),
                 "run_id": run.run_id,
             }
