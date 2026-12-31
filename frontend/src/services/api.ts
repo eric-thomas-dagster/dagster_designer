@@ -1,4 +1,5 @@
 import type { AgentChange, AgentHistory, WordEdit } from '@/lib/agentHistory';
+import { learnComponentIds } from '@/lib/componentId';
 import { trackRun } from '@/lib/runningAssets';
 import axios from 'axios';
 import { notify } from '@/components/Notifications';
@@ -819,7 +820,7 @@ export const projectsApi = {
   // AiAssistantPanel component doesn't care which page it's on.
   // ------------ Dagster+ (cloud) integration ---------------------------
   testDagsterPlusConnection: async (
-    body: { name: string; description?: string; org: string; region?: 'us' | 'eu'; deployment: string; token: string; location?: string },
+    body: { name: string; description?: string; org: string; region?: 'us' | 'eu'; deployment: string; token: string },
   ): Promise<{
     ok: boolean;
     version: string | null;
@@ -832,7 +833,7 @@ export const projectsApi = {
   },
 
   connectDagsterPlus: async (
-    body: { name: string; description?: string; org: string; region?: 'us' | 'eu'; deployment: string; token: string; location?: string },
+    body: { name: string; description?: string; org: string; region?: 'us' | 'eu'; deployment: string; token: string },
   ): Promise<{ id: string; name: string; is_dagster_plus: boolean; dagster_plus_org: string | null; dagster_plus_region: string | null; dagster_plus_deployment: string | null }> => {
     const response = await api.post(`/projects/dagster-plus/connect`, body);
     return response.data as any;
@@ -1820,6 +1821,7 @@ export interface CommunityTemplate {
 export const communityTemplatesApi = {
   manifest: async (): Promise<{ components: CommunityTemplate[] }> => {
     const r = await api.get('/templates/manifest');
+    learnComponentIds(r.data?.components);
     return r.data as { components: CommunityTemplate[] };
   },
 };
