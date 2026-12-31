@@ -4729,6 +4729,19 @@ export interface AgentMemory {
   problem: string | null;
 }
 
+/** An agent's file as git has it. `version`: what its runs say they went by; null when the library can't tell. `at`: seconds. */
+export interface AgentVersions {
+  versions: { id: string; at: number; note: string; settings: Record<string, any>; version: string | null }[];
+  /** There are older ones than these. */
+  more: boolean;
+  now: { at: number; settings: Record<string, any>; version: string | null };
+  /** The way it is now is the newest of `versions`. */
+  kept: boolean;
+  can_keep: boolean;
+  /** What settings can name in the project as it is now. */
+  known: string[];
+}
+
 export interface AgentAsking {
   /** The project's component library has what it takes. */
   can: boolean;
@@ -4745,6 +4758,10 @@ export interface AgentAsking {
 export const agentsApi = {
   /** Whether Dagster can try this agent again by itself, and which of its steps would then do everything twice. */
   retries: async (projectId: string, component: string): Promise<{ can: boolean; twice: string[] }> => (await api.get(`/agents/${projectId}/retries/${encodeURIComponent(component)}`)).data,
+  /** Earlier versions of an agent, from the project's git repository. */
+  versions: async (projectId: string, component: string): Promise<AgentVersions> => (await api.get(`/agents/${projectId}/versions/${encodeURIComponent(component)}`, { timeout: 90_000 })).data,
+  /** Keeps the agent as it is now in that repository, on this computer only. */
+  keepVersion: async (projectId: string, component: string): Promise<AgentVersions> => (await api.post(`/agents/${projectId}/versions/${encodeURIComponent(component)}`, null, { timeout: 90_000 })).data,
   memory: async (projectId: string): Promise<AgentMemory> => (await api.get(`/agents/${projectId}/memory`)).data,
   /** Sets it up, or says where to keep it: empty for a folder of the project. */
   setMemory: async (projectId: string, where?: string): Promise<AgentMemory> => (await api.put(`/agents/${projectId}/memory`, { where: where ?? null }, { timeout: 180_000 })).data,

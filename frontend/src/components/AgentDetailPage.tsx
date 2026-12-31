@@ -21,7 +21,7 @@ const TABS = { overview: 'Overview', better: 'Tests and improvements', settings:
 type Tab = keyof typeof TABS;
 
 /** Everything about one agent: how its runs went, what they cost, what it is made of and what it said last. */
-export function AgentDetailPage({ name, about, steps, history, reading, problem, days, onDays, actions, onBack, onSpendLess, inOrder = true, better, rules, asking, memory, tests, testing = false, receipts, dialogs, children }: {
+export function AgentDetailPage({ name, about, steps, history, reading, problem, days, onDays, actions, onBack, onSpendLess, inOrder = true, better, past, rules, asking, memory, tests, testing = false, receipts, dialogs, children }: {
   name: string;
   about?: string;
   /** Its steps, for what each of them does. */
@@ -45,6 +45,8 @@ export function AgentDetailPage({ name, about, steps, history, reading, problem,
   memory?: ReactNode;
   /** How its instructions could be better. */
   better?: ReactNode;
+  /** What was changed and when, and the way back. */
+  past?: ReactNode;
   /** Checks it has to pass. */
   tests?: ReactNode;
   /** A test is being made, from a receipt: the page goes to where that is done. */
@@ -98,7 +100,7 @@ export function AgentDetailPage({ name, about, steps, history, reading, problem,
         {runs.length > 0 && (
           <section aria-label="Its receipts" className={`${PART} overflow-x-auto`}>
             <h3 className="text-sm font-semibold text-gray-900">Receipts</h3>
-            <p className="mb-2 text-xs text-gray-500">What each run was given, did and answered. Say whether it was good, and you can see if a change made it better.{change && <b className="font-medium text-gray-900"> Since its instructions last changed, {outOf(change.now)} were good. Before that, {outOf(change.before)}.</b>}</p>
+            <p className="mb-2 text-xs text-gray-500">What each run was given, did and answered. Say whether it was good, and you can see if a change made it better.{change && <b className="font-medium text-gray-900"> Since its instructions last changed, {outOf(change.now)} were good. Before that, {outOf(change.before)}.</b>}{change && past && <> <button type="button" onClick={() => setTab('better')} className="text-primary hover:underline">See what changed</button></>}</p>
             <table className="w-full text-sm">
               <thead><tr className="border-b border-gray-200">{['When', 'How it went', 'Good answer?', 'Time', 'Cost', ''].map((h, i) => <th key={i} scope="col" className={TH}>{h}</th>)}</tr></thead>
               <tbody className="divide-y divide-gray-100">
@@ -122,6 +124,7 @@ export function AgentDetailPage({ name, about, steps, history, reading, problem,
         <div role="tabpanel" id="agent-part-better" aria-labelledby="agent-tab-better" hidden={tab !== 'better'} className="space-y-4">
           {tests}
           {better}
+          {past}
         </div>
         <div role="tabpanel" id="agent-part-settings" aria-labelledby="agent-tab-settings" hidden={tab !== 'settings'} className="space-y-4">
           {rules}

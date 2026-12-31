@@ -809,6 +809,46 @@ def retries_of(project_id: str, component: str) -> dict[str, Any]:
     return {"can": agent_retries.can(folder), "twice": agent_retries.done_twice(attributes)}
 
 
+async def _versions(project: Any, folder: Any, file: Any) -> dict[str, Any]:
+    from ..services import agent_versions
+    out = await asyncio.to_thread(agent_versions.state, file)
+    each = [out["now"], *out["versions"]]
+    names = await asyncio.to_thread(agent_versions.name_them, project_service._get_project_python_path(project), folder, [e["settings"] for e in each])
+    for e, name in zip(each, names):
+        e["version"] = name
+    await connections.learn_default_keys(project)
+    made = [str((n.data or {}).get("asset_key") or n.id) for n in project.graph.nodes]
+    return {**out, "known": sorted({*made, *(agent_tools.key_of(c) for c in project.components)})}
+
+
+def _agent_file(project_id: str, component: str):
+    from ..services import agent_versions
+    project, folder, attributes = _agent(project_id, component)
+    file = agent_versions.file_of(folder, component)
+    if file is None:
+        raise HTTPException(status_code=404, detail="This agent has no file of its own in the project.")
+    return project, folder, file, attributes
+
+
+@router.get("/{project_id}/versions/{component}")
+async def versions(project_id: str, component: str) -> dict[str, Any]:
+    """Earlier versions of an agent, from the project's git repository. `known`: what its settings can name in the project as it is now."""
+    project, folder, file, _ = _agent_file(project_id, component)
+    return await _versions(project, folder, file)
+
+
+@router.post("/{project_id}/versions/{component}")
+async def keep_version(project_id: str, component: str) -> dict[str, Any]:
+    """Keeps the agent as it is now in the project's git repository on this computer. Only when the person asks for it."""
+    from ..services import agent_versions
+    project, folder, file, attributes = _agent_file(project_id, component)
+    try:
+        await asyncio.to_thread(agent_versions.keep, file, str(attributes.get("asset_name_prefix") or component))
+    except ValueError as e:
+        raise HTTPException(status_code=409, detail=str(e))
+    return await _versions(project, folder, file)
+
+
 class Asking(BaseModel):
     # What the others should come to it for. None: they can't ask it any more.
     about: str | None = None
