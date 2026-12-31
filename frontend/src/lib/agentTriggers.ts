@@ -28,6 +28,8 @@ export interface EventKind {
   fields: EventField[];
   /** Always set this way. */
   fixed?: Settings;
+  /** More of its settings that are on screen, in a way of their own. */
+  also?: string[];
   /** What a new one starts with. */
   start?: Settings;
 }
@@ -46,7 +48,7 @@ export const EVENTS: Record<string, EventKind> = {
       { name: 'teams_team_id', label: 'Team ID', required: true, help: 'In Teams, choose “Get link to team”. It is the part after groupId=.' },
       { name: 'teams_channel_id', label: 'Channel ID', required: true, placeholder: '19:…@thread.tacv2', help: 'Choose “Get link to channel”. It is the part that starts with 19:.' },
     ],
-    fixed: { default_status: 'RUNNING' },
+    fixed: { default_status: 'RUNNING' }, also: ['follow_up_own_messages'],
   },
   email: {
     label: 'An email', box: 'An email', gives: 'who it is from, the subject and the text', component: 'email_inbox_sensor', since: NEXT, connection: { wanted: ['ServiceLoginResource'], service: 'Email inbox (IMAP)', label: 'Email inbox' },
@@ -105,10 +107,12 @@ export function eventProblem(a: Settings): string | null {
 /** The setting that names what the sensor runs. */
 export const runsIn = (component: string) => (component === 'teams_agent_request_sensor' ? 'asset_selection' : 'asset_keys');
 
+const namesOf = (kind: EventKind) => ['resource_key', ...kind.fields.map((f) => f.name), ...(kind.also ?? [])];
+
 /** What to save for the sensor. `was`: its settings now. */
 export function sensorFor(source: EventIn, name: string, runs: string[], was?: Settings): Settings {
   const kind = EVENTS[source.event];
-  const own = Object.fromEntries(['resource_key', ...kind.fields.map((f) => f.name)].map((n) => [n, Array.isArray(source.settings[n]) && !source.settings[n].length ? undefined : source.settings[n]]));
+  const own = Object.fromEntries(namesOf(kind).map((n) => [n, Array.isArray(source.settings[n]) && !source.settings[n].length ? undefined : source.settings[n]]));
   return {
     ...(was ? {} : kind.fixed), ...was, name, sensor_name: was?.sensor_name ?? name, ...own, ...(source.event === 'kafka' ? { group_id: was?.group_id ?? name } : {}), [runsIn(kind.component)]: runs,
   };
@@ -117,7 +121,7 @@ export function sensorFor(source: EventIn, name: string, runs: string[], was?: S
 export function eventFrom(component: string, saved: Settings): EventIn | null {
   const found = Object.entries(EVENTS).find(([, k]) => k.component === component);
   if (!found) return null;
-  const names = ['resource_key', ...found[1].fields.map((f) => f.name)];
+  const names = namesOf(found[1]);
   return { kind: 'event', event: found[0], settings: Object.fromEntries(names.filter((n) => saved[n] !== undefined && saved[n] !== null).map((n) => [n, saved[n]])) };
 }
 

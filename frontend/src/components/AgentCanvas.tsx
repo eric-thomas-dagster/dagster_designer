@@ -12,7 +12,7 @@ import { useStepKey } from '../hooks/useStepKey';
 import { branchesOf, branchName, flowProblem, INPUT, linesOf, mainLines, readable, readsFrom, removeFlowStep, settleBranches, stepAdvice, loopOf, STEP_KINDS, stepLabel, stepsOf, type Step } from '@/lib/agentFlow';
 import { lookupsIn, prefixOf, RUNS } from '@/lib/agentLookups';
 import { EVENTS, eventOf, fromTeams } from '@/lib/agentTriggers';
-import { fromSlack, openSlack, readsSlack, replyWith, settleReply, slackProblem, withoutReply } from '@/lib/agentSlack';
+import { fromSlack, openSlack, readsSlack, replyWith, settleReply, slackProblem, withoutOutputs } from '@/lib/agentSlack';
 import { layoutLeftToRight, nearestClearSpot } from '@/lib/graphLayout';
 import { pieceName, type Piece } from '@/lib/agentPalette';
 import { TAG, tagWidth } from '@/lib/mapUses';
@@ -26,7 +26,8 @@ import { AgentTryPanel, TryMark } from './AgentTry';
 import type { Trying } from '@/lib/agentTry';
 import type { AgentTry } from '@/services/api';
 import { useLookupTool } from './AgentLookups';
-import { SlackReplyFields, useSlackConnection, withReply, withSource } from './AgentSlack';
+import { outputName, postedStep, sendsOf } from '@/lib/agentSends';
+import { SendTo, useSlackConnection, withReply, withSource } from './AgentSlack';
 import { AddAgentTools, useAgentTools } from './AgentTools';
 import { confirmDialog } from './Notifications';
 import { leaveForm, usePageSpot, useWayOut } from '@/lib/drawingPage';
@@ -86,7 +87,11 @@ const inputData = (attributes: Settings, empty = 'Nothing yet') => {
   const words = INPUT_WORDS[source.kind ?? 'literal'];
   return { starts: fromSlack(attributes) ? 'A Slack message' : eventOf(attributes)?.box, slack: fromSlack(attributes) || fromTeams(attributes), text: words ? words(source) || empty : readable(source.kind) };
 };
-const replyData = (attributes: Settings) => ({ inThread: fromSlack(attributes), text: fromSlack(attributes) ? 'Under the message that asked' : attributes.slack_reply?.channel || 'Which channel?' });
+const replyData = (attributes: Settings) => {
+  const s = sendsOf(attributes), reply = attributes.slack_reply;
+  const where = [...(reply ? [fromSlack(attributes) ? 'Under the message that asked' : reply.channel || 'Which channel?'] : []), ...(s?.teams ? [s.teams.connection || 'Which Teams channel?'] : []), ...(s?.email ? [s.email.to || 'To whom?'] : [])];
+  return { name: outputName(attributes, fromSlack(attributes)), text: where.join(' · ') || 'Where to?' };
+};
 
 /** Around a drawing that's only looked at. More than a scroll bar is wide. */
 const MARGIN = 24;
@@ -110,7 +115,7 @@ export function AgentDrawing({ attributes: saved, picked, onPick, tried }: { att
   const { nodes, edges, width, height } = useMemo(() => {
     const attributes = openSlack(components ?? [], saved);
     const steps = stepsOf(attributes);
-    const posted: string | undefined = attributes.slack_reply?.step;
+    const posted = postedStep(attributes);
     const tools = new Map(steps.map((s) => [s.id, usesOn(components ?? [], attributes, s)]));
     const all = linesIn(steps, posted);
     const main = mainLines(all);
@@ -224,7 +229,7 @@ function Canvas({ attributes, onChange, onClose, onBack, action, trying }: { onB
 
   // ── Where everything is ──
   const tools = useMemo(() => new Map(stepsOf(attributes).map((s) => [s.id, usesOn(components, attributes, s)])), [attributes, components]);
-  const posted: string | undefined = attributes.slack_reply ? attributes.slack_reply.step : undefined;
+  const posted = postedStep(attributes);
   const boxes = [INPUT, ...steps.map((s) => s.id), ...(posted !== undefined ? [REPLY] : [])];
   const lines = linesIn(steps, posted);
   // Without the ones that only skip ahead to where others lead anyway: what a step reads in all is in its settings.
@@ -263,7 +268,7 @@ function Canvas({ attributes, onChange, onClose, onBack, action, trying }: { onB
     if (piece.kind === 'slack') {
       if (piece.way === 'in') { change(withSource(latest.current, { kind: 'slack', connection: slack, channels: [], listens: 'mention' }, slack)); setPicked(INPUT); return; }
       const step = (target && 'step' in target ? steps.find((s) => s.id === target.step) : target && 'near' in target ? steps.find((s) => s.id === target.near) : undefined) ?? steps[steps.length - 1];
-      change(withReply(latest.current, step.id, slack));
+      change(slack || fromSlack(latest.current) ? withReply(latest.current, step.id, slack) : replyWith({ ...latest.current, sends: { step: step.id } }, step.id));
       setPicked(REPLY);
       return;
     }
@@ -357,7 +362,7 @@ function Canvas({ attributes, onChange, onClose, onBack, action, trying }: { onB
 
   // ── Taking away ──
   const removeStep = (id: string) => { if (steps.length > 1) { change(removeFlowStep(latest.current, id)); setPicked(null); } else setNote('An agent needs at least one step.'); };
-  const noReply = () => { change(withoutReply(latest.current)); setPicked(null); };
+  const noReply = () => { change(withoutOutputs(latest.current)); setPicked(null); };
   const cut = (from: string, to: string) => { if (to === REPLY) return noReply(); const next = partSteps(latest.current, from, to); if (next) { change(next); setPicked(null); } };
   const keys = (e: globalThis.KeyboardEvent) => {
     const at = e.target as HTMLElement;
@@ -461,8 +466,8 @@ function Canvas({ attributes, onChange, onClose, onBack, action, trying }: { onB
       <div className={`flex min-h-0 flex-1 ${drag ? 'cursor-grabbing select-none' : ''}`}>
         <AgentPalette
           starts={[...(fromSlack(attributes) ? [] : [{ kind: 'slack' as const, way: 'in' as const, name: 'A Slack message' }]), ...Object.entries(EVENTS).filter(([id]) => attributes.source?.event !== id).map(([event, k]) => ({ kind: 'event' as const, event, name: k.label }))]}
-          ends={posted !== undefined || fromTeams(attributes) ? [] : [{ kind: 'slack', way: 'out', name: fromSlack(attributes) ? 'Reply in Slack' : 'Post the answer in Slack' }]}
-          answers={fromTeams(attributes) ? 'It answers in Teams, under the message.' : 'It answers in Slack.'}
+          ends={posted !== undefined || fromTeams(attributes) ? [] : [{ kind: 'slack', way: 'out', name: fromSlack(attributes) ? 'Reply in Slack' : 'Send the answer' }]}
+          answers={fromTeams(attributes) ? 'It answers in Teams, under the message.' : 'Pick that box to choose where.'}
           tools={[...lookups.map((lookup): Piece => ({ kind: 'lookup', lookup })), ...(registered?.servers ?? []).filter((s) => !readsSlack(components, s.name)).map((s): Piece => ({ kind: 'tool', name: s.name }))]}
           busy={busy} button={button} onAddTools={registered ? () => setAdding(true) : undefined}
         />
@@ -520,9 +525,9 @@ function Canvas({ attributes, onChange, onClose, onBack, action, trying }: { onB
             </div>
           ) : picked === REPLY && posted !== undefined ? (
             <div className="space-y-3">
-              <b className="block text-sm font-semibold text-gray-900">{fromSlack(attributes) ? 'Reply in Slack' : 'Post in Slack'}</b>
-              <SlackReplyFields attributes={attributes} onChange={change} />
-              <button type="button" onClick={noReply} className="inline-flex items-center gap-1 text-xs text-red-600 hover:underline"><Trash2 className="h-3.5 w-3.5" /> Don't post it in Slack</button>
+              <b className="block text-sm font-semibold text-gray-900">Where the answer goes</b>
+              <SendTo attributes={attributes} onChange={change} keep />
+              <button type="button" onClick={noReply} className="inline-flex items-center gap-1 text-xs text-red-600 hover:underline"><Trash2 className="h-3.5 w-3.5" /> Don't send it anywhere</button>
             </div>
           ) : (
             <>
@@ -548,11 +553,11 @@ const HEAD = 'inline-flex flex-shrink-0 items-center gap-1.5 rounded-md border b
 const DOT: CSSProperties = { top: H / 2, width: 12, height: 12, background: '#fff', border: `2px solid ${VIOLET}` };
 const ring = (picked: boolean, lit: 'yes' | 'no' | false) => (lit === 'no' ? 'border-red-400 ring-2 ring-red-300' : lit ? 'border-violet-500 ring-2 ring-violet-400' : picked ? 'border-violet-500 ring-1 ring-violet-500' : 'border-gray-300');
 
-function ReplyBox({ data }: NodeProps<{ text: string; inThread: boolean; picked: boolean; lit: 'yes' | 'no' | false }>) {
+function ReplyBox({ data }: NodeProps<{ text: string; name: string; picked: boolean; lit: 'yes' | 'no' | false }>) {
   return (
     <div style={{ width: W, height: H }} className={`relative cursor-pointer rounded-lg border bg-emerald-50 px-3 py-2 ${ring(data.picked, data.lit)}`}>
       <Handle type="target" position={Position.Left} style={DOT} />
-      <span className="flex items-center gap-1.5 text-sm font-medium text-gray-900"><MessageSquare className="h-3.5 w-3.5 text-emerald-600" aria-hidden /> {data.inThread ? 'Reply in Slack' : 'Post in Slack'}</span>
+      <span className="flex items-center gap-1.5 text-sm font-medium text-gray-900"><MessageSquare className="h-3.5 w-3.5 text-emerald-600" aria-hidden /> <span className="truncate">{data.name}</span></span>
       <span className="mt-0.5 line-clamp-2 break-words text-xs leading-tight text-gray-500">{data.text.split('{partition_key}').join('(the day)')}</span>
     </div>
   );

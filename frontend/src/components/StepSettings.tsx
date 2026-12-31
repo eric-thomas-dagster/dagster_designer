@@ -2,7 +2,7 @@ import { Suspense, useEffect, useMemo, useRef, useState } from 'react';
 import { Loader2, Settings } from 'lucide-react';
 import type { ComponentInstance } from '@/types';
 import { isAgentFlow } from '@/lib/agentFlow';
-import { openSlack, slackProblem, touchesSlack } from '@/lib/agentSlack';
+import { openSlack, slackProblem, touchesSlack, ownSettings } from '@/lib/agentSlack';
 import { friendlyError } from '@/lib/friendlyError';
 import { usePrepareCheck } from '@/hooks/usePrepareCheck';
 import { useProjectStore } from '@/hooks/useProject';
@@ -62,7 +62,7 @@ export function StepSettings({
     setSaving(true);
     try {
       const { currentProject, loadProject } = useProjectStore.getState();
-      const { slack_reply: _none, ...plain } = settingsToSave(values, saved);
+      const plain = ownSettings(settingsToSave(values, saved));
       const view = isAgentFlow(component.component_type) && currentProject ? openSlack(currentProject.components, values) : null;
       if (!view || !currentProject || !touchesSlack(currentProject.components, view, saved)) return await onSave({ ...component, attributes: plain });
       const problem = slackProblem(view);
