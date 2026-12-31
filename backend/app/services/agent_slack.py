@@ -41,7 +41,7 @@ def _sends_of(components: list, makes: set) -> dict:
 
 
 def pieces_of(components: Iterable[Any], agent: Any) -> List[str]:
-    """The ids of the components that only start `agent`, read for it, post its answer or test it."""
+    """The ids of the components that only start `agent`, read for it, post its answer, test it or say when it goes wrong."""
     if _short(agent.component_type) != "AgenticPipeline":
         return []
     components = list(components)
@@ -69,4 +69,5 @@ def pieces_of(components: Iterable[Any], agent: Any) -> List[str]:
         elif kind in ("SlackChatTools", "TeamsChatTools") and a.get("mcp_server_resource_key") in servers and not any(
                 other.id != agent.id and f"'server_resource_key': {a['mcp_server_resource_key']!r}" in str(other.attributes or {}) for other in components if other.id != c.id):
             found.append(c.id)
-    return found
+    from .agent_warnings import goes_with
+    return [*found, *goes_with(components, agent)]

@@ -1,0 +1,143 @@
+[
+  {
+    "sensor": {
+      "notify_on_recovery": true,
+      "include_check_details": true,
+      "sensor_name": "helper_warnings",
+      "label": "Helper",
+      "name": "helper_warnings",
+      "default_status": "running",
+      "assets": [
+        "helper_answer"
+      ],
+      "slack_resource_key": "team_slack",
+      "slack": {
+        "channel": "support"
+      }
+    },
+    "schedule": null,
+    "keys": {},
+    "connections": [
+      {
+        "id": "team_slack",
+        "component_type": "dagster_community_components.SlackResourceComponent",
+        "attributes": {
+          "resource_key": "team_slack",
+          "token_env_var": "SLACK_TOKEN"
+        }
+      },
+      {
+        "id": "team_teams",
+        "component_type": "dagster_community_components.MSTeamsResourceComponent",
+        "attributes": {
+          "resource_key": "team_teams",
+          "webhook_url_env_var": "TEAMS_LINK"
+        }
+      },
+      {
+        "id": "teams_app",
+        "component_type": "dagster_community_components.MSTeamsResourceComponent",
+        "attributes": {
+          "resource_key": "teams_app",
+          "tenant_id_env_var": "TENANT"
+        }
+      },
+      {
+        "id": "mail",
+        "component_type": "dagster_community_components.SMTPResourceComponent",
+        "attributes": {
+          "resource_key": "mail",
+          "host": "smtp.example.com",
+          "port": 465,
+          "username": "me@example.com",
+          "password_env_var": "MAIL_PASSWORD"
+        }
+      }
+    ]
+  },
+  {
+    "sensor": {
+      "notify_on_recovery": true,
+      "include_check_details": true,
+      "sensor_name": "helper_warnings",
+      "label": "Helper",
+      "name": "helper_warnings",
+      "default_status": "running",
+      "assets": [
+        "helper_answer"
+      ],
+      "checks": [
+        "helper_eval:helper_eval_check"
+      ],
+      "slack_resource_key": "team_slack",
+      "slack": {
+        "channel": "support"
+      },
+      "teams_resource_key": "team_teams",
+      "email": {
+        "to": [
+          "a@example.com",
+          "b@example.com"
+        ],
+        "from_addr": "me@example.com",
+        "provider": "smtp",
+        "smtp_host": "smtp.example.com",
+        "smtp_port": 465,
+        "smtp_security": "ssl",
+        "smtp_password_env_var": "MAIL_PASSWORD",
+        "smtp_username_env_var": "HELPER_WARNINGS_USER"
+      }
+    },
+    "schedule": {
+      "schedule_name": "helper_tests_schedule",
+      "description": "Runs the tests of Helper.",
+      "execution_timezone": "Europe/Paris",
+      "name": "helper_tests_schedule",
+      "asset_keys": [
+        "helper_eval"
+      ],
+      "cron_expression": "0 7 * * 1",
+      "default_status": "RUNNING"
+    },
+    "keys": {
+      "HELPER_WARNINGS_USER": "me@example.com"
+    },
+    "connections": [
+      {
+        "id": "team_slack",
+        "component_type": "dagster_community_components.SlackResourceComponent",
+        "attributes": {
+          "resource_key": "team_slack",
+          "token_env_var": "SLACK_TOKEN"
+        }
+      },
+      {
+        "id": "team_teams",
+        "component_type": "dagster_community_components.MSTeamsResourceComponent",
+        "attributes": {
+          "resource_key": "team_teams",
+          "webhook_url_env_var": "TEAMS_LINK"
+        }
+      },
+      {
+        "id": "teams_app",
+        "component_type": "dagster_community_components.MSTeamsResourceComponent",
+        "attributes": {
+          "resource_key": "teams_app",
+          "tenant_id_env_var": "TENANT"
+        }
+      },
+      {
+        "id": "mail",
+        "component_type": "dagster_community_components.SMTPResourceComponent",
+        "attributes": {
+          "resource_key": "mail",
+          "host": "smtp.example.com",
+          "port": 465,
+          "username": "me@example.com",
+          "password_env_var": "MAIL_PASSWORD"
+        }
+      }
+    ]
+  }
+]

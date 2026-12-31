@@ -35,6 +35,7 @@ import { AgentMemory } from './AgentMemory';
 import { AgentRules } from './AgentRules';
 import { AgentDetailPage } from './AgentDetailPage';
 import { ShareAgent } from './ShareAgent';
+import { AgentWarnings } from './AgentWarnings';
 import { AgentTests, testFrom } from './AgentTests';
 import { AgentVersions } from './AgentVersions';
 import { WhatIfButton } from './WhatIf';
@@ -138,6 +139,7 @@ export function AgentsPage({ onEdit, onShowOnMap, onOpenAsset, onAddKnowledge }:
         changeStep(currentProject.id, one.id, { ...(!none && { policy }), ...retries }, none ? ['policy'] : []);
       }} />}
       asking={<AgentAsking key={`asking ${one.id}`} projectId={currentProject.id} agents={agents} agent={one} nameOf={nameOf} onPicture={() => onEdit(one, true)} onChanged={() => loadProject(currentProject.id, { silent: true })} onSteps={keepSteps} />}
+      warnings={<AgentWarnings key={`warnings ${one.id}`} projectId={currentProject.id} components={currentProject.components} agent={one} name={nameOf(one)} onChanged={() => loadProject(currentProject.id, { silent: true })} />}
       memory={<AgentMemory key={`memory ${one.id}`} projectId={currentProject.id} agent={one} onSteps={keepSteps} onChanged={() => loadProject(currentProject.id, { silent: true })} />}
       tests={<AgentTests key={`tests ${one.id}`} projectId={currentProject.id} component={one.id} attributes={one.attributes ?? NOTHING} making={making} onMade={() => setMaking(null)} />}
       past={<AgentVersions key={`past ${one.id}`} projectId={currentProject.id} name={nameOf(one)} agent={one} asset={madeBy(one.attributes ?? {})[0]} runs={history && (history[`${one.id}::${nameOf(one)}`]?.runs ?? [])} />}
