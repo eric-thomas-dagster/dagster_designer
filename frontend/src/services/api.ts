@@ -3116,7 +3116,14 @@ export interface KnowledgeUse {
   /** Passages that keep being part of answers that were no good. */
   failing_chunks: Array<{ chunk_id: string; retrievals: number; rated: number; mean_outcome: number | null }>; failing_chunk_count: number;
 }
+/** `old`: it has the knowledge base, but with settings from before something changed. */
+export interface OutsideApp { id: string; name: string; found: boolean; connected: boolean; old: boolean }
 export const knowledgeApi = {
+  /** The AI apps on this computer that can ask a knowledge base, and what to paste in others. `tool` is its search tool's name. */
+  outside: async (projectId: string, tool: string): Promise<{ name: string; apps: OutsideApp[]; paste: string; team: string | null; only_here: string | null }> =>
+    (await api.get(`/projects/${projectId}/knowledge-base/outside/${encodeURIComponent(tool)}`, { timeout: 130_000 })).data,
+  changeOutside: async (projectId: string, tool: string, app: string, connect: boolean): Promise<{ message: string; apps: OutsideApp[] }> =>
+    (await api.put(`/projects/${projectId}/knowledge-base/outside/${encodeURIComponent(tool)}/${app}`, { connect }, { timeout: 130_000 })).data,
   use: async (projectId: string, days: number): Promise<{ status: 'ok' | 'empty' | 'unsupported_backend'; detail: string; knowledge_bases: KnowledgeUse[] }> =>
     (await api.get(`/projects/${projectId}/knowledge-base/health`, { params: { days } })).data,
   /** Reads a knowledge base's own store: what's in it, or the passages closest to a question. */

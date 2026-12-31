@@ -13,6 +13,7 @@ import urllib.error
 import urllib.request
 from contextlib import AsyncExitStack
 from pathlib import Path
+from types import SimpleNamespace
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from read_knowledge_base import fill_env, library_class  # noqa: E402
@@ -21,7 +22,7 @@ PREFIX = "@@TOOLS "
 TIMEOUT = 75.0  # the first start of an npx or uvx server downloads it
 
 
-def server_settings(component_type, attributes, key):
+def server_settings(component_type, attributes, key, defs=None):
     """What the agent gets for this server: name, type, command or url, env and headers."""
     try:
         cls = library_class(component_type)
@@ -32,7 +33,8 @@ def server_settings(component_type, attributes, key):
              and (v not in (None, "") or (v == "" and cls.model_fields[k].default))}  # empty is a choice where the default isn't
     made = cls(**given)
     if not hasattr(made, "build_defs_from_state"):
-        return made.build_defs(None).resources[key].model_dump()
+        # A server that uses a saved connection looks it up in the project's own folder.
+        return made.build_defs(SimpleNamespace(path=Path(defs)) if defs else None).resources[key].model_dump()
     # What it reads from elsewhere is normally kept with the project. Here it is only needed this once.
     with tempfile.TemporaryDirectory() as folder:
         state = Path(folder) / "state"
@@ -125,8 +127,8 @@ def main():
     request = json.loads(sys.stdin.buffer.read().decode("utf-8"))
     server = {}
     try:
-        server = server_settings(request["type"], request["attributes"], request["key"])
-        answer = {"name": server["name"], "tools": asyncio.run(asyncio.wait_for(list_tools(server), TIMEOUT))}
+        server = server_settings(request["type"], request["attributes"], request["key"], request.get("defs"))
+        answer = {"server": server} if request.get("only") == "server" else {"name": server["name"], "tools": asyncio.run(asyncio.wait_for(list_tools(server), TIMEOUT))}
     except BaseException as e:  # noqa: BLE001 -- async code can raise groups that aren't Exceptions
         missing = missing_keys(server)
         answer = {"error": f"{', '.join(missing)} is still empty." if missing

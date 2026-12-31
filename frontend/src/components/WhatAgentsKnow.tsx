@@ -12,6 +12,7 @@ import { knowledgeApi, projectsApi, type KnowledgeAsks, type KnowledgeUse } from
 import { Passages } from './AgentReceipt';
 import { KnowledgeBaseDialog } from './KnowledgeBaseView';
 import { KnowledgeChecks } from './KnowledgeChecks';
+import { UseOutside } from './UseOutside';
 
 interface Agent { name: string; attributes: Record<string, any> }
 type Step = Parameters<typeof lookupsIn>[0][number];
@@ -68,6 +69,7 @@ function Knowledge({ projectId, lookup, components, who, use, known, days, built
   const [problem, setProblem] = useState<string | null>(null);
   const [text, setText] = useState('');
   const [looking, setLooking] = useState(false);
+  const [outside, setOutside] = useState(false);
   const made = components.find((c) => (c.attributes?.asset_name || c.id) === lookup.assetName);
   const [asked, setAsked] = useState('');
   const searchable = lookup.kind === 'knowledge';
@@ -107,6 +109,8 @@ function Knowledge({ projectId, lookup, components, who, use, known, days, built
             ? <p className="text-gray-600">There is nothing in it yet. Run it once, and agents can use it.</p>
             : <p className="text-gray-600">{who.length ? `Used by ${who.join(', ')}` : <>No agent uses it yet. Open an agent, and tick it under “What can it look things up in, or use?”</>}{searchable && known && (who.length > 0 || use) && !old ? `. ${usage(use, days)}` : ''}.</p>}
         </div>
+        {!empty && <button type="button" onClick={() => setOutside(true)} className={BUTTON}>Use in other apps</button>}
+        {outside && <UseOutside projectId={projectId} lookup={lookup} onClose={() => setOutside(false)} />}
         {onChange && made && <button type="button" onClick={() => onChange(made)} className={BUTTON}>Change</button>}
         <button type="button" onClick={() => (searchable && passages.length ? setLooking(true) : onOpen(lookup.assetName))} className={BUTTON}>See what’s in it</button>
         {looking && <KnowledgeBaseDialog projectId={projectId} assetKey={lookup.assetName} onClose={() => setLooking(false)} />}

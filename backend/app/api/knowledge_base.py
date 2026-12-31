@@ -3,15 +3,19 @@
 from __future__ import annotations
 
 import asyncio
+import json
+import subprocess
 from typing import Any
 
-from fastapi import APIRouter, HTTPException
+from fastapi import APIRouter, HTTPException, Request
 from pydantic import BaseModel
 
-from ..services import knowledge_reader
+from ..services import knowledge_apps, knowledge_reader
+from ..services.connections import LookupProblem
 from ..services import receipt_health_service as health
 from ..services import receipt_store
 from ..services.project_service import project_service
+from .mcp_server import require_local
 
 router = APIRouter(prefix="/projects/{project_id}/knowledge-base", tags=["knowledge-base"])
 
@@ -63,3 +67,46 @@ async def read_knowledge_base(project_id: str, question: KnowledgeQuestion) -> d
             {"op": question.op, "query": question.query.strip()[:2000], "spec": spec})
     except knowledge_reader.WorkerError as e:
         return {"status": "error", "error": str(e)}
+
+
+async def _outside(project_id: str, tool: str) -> tuple[str, dict[str, Any], dict[str, Any], str | None]:
+    """(what apps call it, what an app here runs, what a teammate's app runs, why a teammate can't)"""
+    project = project_service.get_project(project_id)
+    if not project:
+        raise HTTPException(status_code=404, detail="Project not found")
+    folder, python = project_service._get_project_dir(project), project_service._get_project_python_path(project)
+    try:
+        server, component_id, settings = await asyncio.to_thread(knowledge_apps.server_of, project, tool, python, folder)
+        name = knowledge_apps.name_for(project.name, str(settings.get("knowledge_base") or settings.get("graph_name") or tool))
+        why = knowledge_apps.why_only_here(server)
+        return name, knowledge_apps.here(server, folder, python), {} if why else knowledge_apps.there(server, component_id, settings, folder), why
+    except LookupProblem as e:
+        raise HTTPException(status_code=400, detail=str(e)) from e
+
+
+@router.get("/outside/{tool}")
+async def outside(project_id: str, tool: str, request: Request) -> dict[str, Any]:
+    """The AI apps on this computer and whether they have this knowledge base, and what to paste into any other app."""
+    require_local(request)
+    name, entry, team, why = await _outside(project_id, tool)
+
+    def paste(what: dict[str, Any]) -> str:
+        return json.dumps({"mcpServers": {name: what}}, indent=2, ensure_ascii=False)
+    return {"name": name, "apps": await asyncio.to_thread(knowledge_apps.listed, name, entry), "paste": paste(entry), "team": paste(team) if team else None, "only_here": why}
+
+
+class OutsideChange(BaseModel):
+    connect: bool
+
+
+@router.put("/outside/{tool}/{app}")
+async def change_outside(project_id: str, tool: str, app: str, body: OutsideChange, request: Request) -> dict[str, Any]:
+    require_local(request)
+    if app not in knowledge_apps.APPS:
+        raise HTTPException(status_code=404, detail="Designer doesn't know that app.")
+    name, entry, _team, _why = await _outside(project_id, tool)
+    try:
+        said = await asyncio.to_thread(knowledge_apps.change, app, name, entry, body.connect)
+    except (OSError, ValueError, subprocess.TimeoutExpired) as e:
+        raise HTTPException(status_code=409, detail=str(e)) from e
+    return {"message": said, "apps": await asyncio.to_thread(knowledge_apps.listed, name, entry)}

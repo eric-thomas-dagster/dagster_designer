@@ -58,7 +58,7 @@ def _opencode_url() -> str | None:
     return next((s.get("url") for s in found if s and s.get("enabled", True)), None)
 
 
-def _save_if(file: Path, versions, want: dict) -> None:
+def _save_if(file: Path, versions, want: dict, name: str = NAME) -> None:
     """Saves the first version of the file that says exactly what is wanted, so comments and everything else stay."""
     for text in versions:
         try:
@@ -69,7 +69,7 @@ def _save_if(file: Path, versions, want: dict) -> None:
             with file.open("w", encoding="utf-8", newline="") as f:
                 f.write(text)
             return
-    raise ValueError(f"Designer couldn't change {file} safely. Add or take out \"{NAME}\" there yourself.")
+    raise ValueError(f"Designer couldn't change {file} safely. Add or take out \"{name}\" there yourself.")
 
 
 def _text(file: Path) -> str:
@@ -84,34 +84,34 @@ def _settings(file: Path, text: str) -> dict:
         raise ValueError(f"Designer couldn't read {file}. Is something missing in it?") from e
 
 
-def _take_out(files: list[Path], servers_in) -> None:
+def _take_out(files: list[Path], servers_in, name: str = NAME) -> None:
     for file in files:
         text = _text(file)
         want = _settings(file, text)
-        if servers_in(want).pop(NAME, None) is None:
+        if servers_in(want).pop(name, None) is None:
             continue
         # The entry holds nothing nested deeper than its headers.
-        entry = rf'"{NAME}"\s*:\s*\{{(?:{_STRING}|[^{{}}"]|\{{(?:{_STRING}|[^{{}}"])*\}})*\}}'
+        entry = rf'"{name}"\s*:\s*\{{(?:{_STRING}|[^{{}}"]|\{{(?:{_STRING}|[^{{}}"])*\}})*\}}'
         cuts = (rf"\s*{entry}\s*,", rf",\s*{entry}", rf"\s*{entry}")
-        _save_if(file, (text[:at.start()] + text[at.end():] for cut in cuts for at in re.finditer(cut, text)), want)
+        _save_if(file, (text[:at.start()] + text[at.end():] for cut in cuts for at in re.finditer(cut, text)), want, name)
 
 
-def _put_in(file: Path, key: str, server: dict) -> None:
+def _put_in(file: Path, key: str, server: dict, name: str = NAME) -> None:
     text = _text(file) if file.is_file() else ""
     if not text.strip("\ufeff \r\n\t"):
         file.parent.mkdir(parents=True, exist_ok=True)
-        file.write_text(json.dumps({key: {NAME: server}}, indent=2) + "\n", encoding="utf-8")
+        file.write_text(json.dumps({key: {name: server}}, indent=2) + "\n", encoding="utf-8")
         return
     want = _settings(file, text)
     there = key in want
     beside = want.setdefault(key, {})
-    if NAME in beside:
-        _take_out([file], lambda settings: settings[key])
-        return _put_in(file, key, server)
-    entry, comma = f'"{NAME}": {json.dumps(server)}', "," if (beside if there else len(want) > 1) else ""
-    beside[NAME] = server
+    if name in beside:
+        _take_out([file], lambda settings: settings[key], name)
+        return _put_in(file, key, server, name)
+    entry, comma = f'"{name}": {json.dumps(server)}', "," if (beside if there else len(want) > 1) else ""
+    beside[name] = server
     opens, new = (rf'"{key}"\s*:\s*\{{', f"\n    {entry}{comma}") if there else (r"\{", f'\n  "{key}": {{\n    {entry}\n  }}{comma}')
-    _save_if(file, (text[:at.end()] + new + text[at.end():] for at in re.finditer(opens, text)), want)
+    _save_if(file, (text[:at.end()] + new + text[at.end():] for at in re.finditer(opens, text)), want, name)
 
 
 def _vscode_file() -> Path:
