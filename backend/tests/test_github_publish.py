@@ -246,3 +246,14 @@ def test_a_hybrid_deployment_is_not_sent_the_quick_way(world, monkeypatch):
     with pytest.raises(gp.PublishError, match="Hybrid"):
         world.publish()
     assert not world.remote.heads
+
+
+def test_without_docker_a_deployment_that_needs_it_points_to_github(tmp_path, monkeypatch):
+    from types import SimpleNamespace
+    from app.services import github_publish, serverless_publish_service as direct
+    monkeypatch.setattr(github_publish, "can_deploy_from_here", lambda: True)
+    monkeypatch.setattr(github_publish, "prepare_pyproject", lambda folder: None)
+    monkeypatch.setattr(direct.subprocess, "run", lambda *a, **k: SimpleNamespace(returncode=1, stdout="", stderr="Error: Docker must be installed locally to deploy to Dagster Cloud Serverless\n/bin/sh: docker: command not found"))
+    with pytest.raises(RuntimeError, match="Publish through GitHub instead") as problem:
+        direct.run_serverless_deploy(tmp_path, "shop.definitions", "org", "not-a-token", "serverless", "shop", log=lambda line: None)
+    assert "command not found" not in str(problem.value)
