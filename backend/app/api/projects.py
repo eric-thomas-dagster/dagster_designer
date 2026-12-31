@@ -324,7 +324,6 @@ class ConnectDagsterPlusRequest(BaseModel):
     org: str                           # subdomain (e.g. 'acme' or 'acme.dagster.plus')
     deployment: str = "prod"           # deployment name — usually 'prod'
     token: str = ""                    # Dagster+ user token (read scope is enough); blank = the signed-in account's
-    location: str | None = None        # optional code-location filter
     region: str = "us"                 # 'us' or 'eu' -- picked once, up front, at connect time
 
 
@@ -496,7 +495,6 @@ async def connect_dagster_plus(request: ConnectDagsterPlusRequest):
     project.dagster_plus_deployment = deployment
     # The signed-in account's token stays in the environment (the OS keychain on the desktop), not in the project file.
     project.dagster_plus_token = token_to_store(project.dagster_plus_org, request.token)
-    project.dagster_plus_location = (request.location or "").strip() or None
     project_service._save_project(project)
     return _strip_token(project)
 

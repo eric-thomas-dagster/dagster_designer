@@ -820,7 +820,7 @@ export const projectsApi = {
   // AiAssistantPanel component doesn't care which page it's on.
   // ------------ Dagster+ (cloud) integration ---------------------------
   testDagsterPlusConnection: async (
-    body: { name: string; description?: string; org: string; region?: 'us' | 'eu'; deployment: string; token: string; location?: string },
+    body: { name: string; description?: string; org: string; region?: 'us' | 'eu'; deployment: string; token: string },
   ): Promise<{
     ok: boolean;
     version: string | null;
@@ -833,7 +833,7 @@ export const projectsApi = {
   },
 
   connectDagsterPlus: async (
-    body: { name: string; description?: string; org: string; region?: 'us' | 'eu'; deployment: string; token: string; location?: string },
+    body: { name: string; description?: string; org: string; region?: 'us' | 'eu'; deployment: string; token: string },
   ): Promise<{ id: string; name: string; is_dagster_plus: boolean; dagster_plus_org: string | null; dagster_plus_region: string | null; dagster_plus_deployment: string | null }> => {
     const response = await api.post(`/projects/dagster-plus/connect`, body);
     return response.data as any;
