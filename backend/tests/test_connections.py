@@ -173,5 +173,8 @@ def test_a_slack_bot_that_only_posts_works(project, monkeypatch, tmp_path):
     answers(monkeypatch, lambda request: said)
     out = asyncio.run(api.test_connection("p", "slack"))
     assert out["ok"] and "type a channel's ID" in out["message"]
+    with pytest.raises(connections.MayNotList) as e:
+        look(project, "slack_channels")
+    assert "bottom of its details" in str(e.value) and "channels:read" not in str(e.value)
     said["error"] = "token_revoked"
     assert not asyncio.run(api.test_connection("p", "slack"))["ok"]

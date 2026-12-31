@@ -6,6 +6,19 @@ export type Chat = (typeof CHATS)[number];
 export const CHAT_NAMES: Record<Chat, string> = { slack_approval_gate: 'Slack', teams_approval_gate: 'Microsoft Teams' };
 const isChat = (id: string): id is Chat => (CHATS as readonly string[]).includes(id);
 
+/** What an approval's form is called, and how people answer: the library's own words are for people who write code. */
+export function approvalWords(type: string, attributes: Record<string, any> = {}): { title: string; about: string } | undefined {
+  const changed = (...fields: string[]) => fields.some((f) => attributes[f]);
+  switch (extractComponentId(type)) {
+    case 'slack_approval_gate':
+      return { title: 'Ask in Slack', about: `Posts the question in a Slack channel. The people you name answer by clicking ${changed('approve_emoji', 'reject_emoji') ? 'the emoji for yes or no' : '✅ for yes or ❌ for no'} under it.` };
+    case 'teams_approval_gate':
+      return { title: 'Ask in Microsoft Teams', about: 'Posts the question in a Teams channel. The people you name answer with a reaction, or by writing a word under it.' };
+    case 'email_approval_gate':
+      return { title: 'Ask by email', about: 'Sends the question by email. The people you name answer by replying.' };
+  }
+}
+
 const RUN_REQUEST = ['run_request_mode', 'run_request_job_name', 'run_request_run_config', 'run_request_tag_prefix', 'run_request_on_reject', 'run_request_forward_tags', 'approval_key_tag'];
 /** Settings that follow from where an approval is asked for, so its form doesn't ask them. */
 export const settledFor = (attributes: Record<string, any> | undefined): string[] =>

@@ -15,7 +15,7 @@ import { CONNECTION_HELP, connectionLabel, connectionsIn, DATABASES, severalOf, 
 import { FieldHelp } from './FieldHelp';
 import { saveGuided } from '@/lib/addStep';
 import { optionLabel } from '@/lib/fieldHelp';
-import { neededFor } from '@/lib/approvalStep';
+import { approvalWords, neededFor } from '@/lib/approvalStep';
 import { AccountsField } from './AccountsField';
 import { ColorField } from './ColorField';
 import { ConnectionField, useConnectionCatalog } from './ConnectionField';
@@ -2651,7 +2651,8 @@ export function ComponentConfigModal({
   // The library's own name and one line about it, as on the card it was picked from.
   const card = (manifest?.components as Array<{ name: string; summary?: string; description?: string; component_type?: string }> | undefined)?.find((c) => c.component_type?.split('.').pop() === type.split('.').pop());
   const title = displayNameFor(type) ?? card?.name ?? stepTitle(componentSchema.name, type);
-  const about = card?.summary || plainDescription(componentSchema.description || card?.description);
+  const approval = approvalWords(type, { ...initialAttributes, ...component?.attributes });
+  const about = approval?.about || card?.summary || plainDescription(componentSchema.description || card?.description);
 
   return (
     <>
@@ -2661,7 +2662,7 @@ export function ComponentConfigModal({
         {/* Header */}
         <div className="p-4 border-b border-gray-200 flex items-center justify-between gap-3">
           <h2 className="text-lg font-semibold text-gray-900 min-w-0 truncate">
-            {heading ?? (onKeep ? title : isNew ? addTitle(title) : `Edit ${toAssetKeyString(component?.attributes?.asset_name) || label || title}`)}
+            {heading ?? (isNew && approval ? approval.title : onKeep ? title : isNew ? addTitle(title) : `Edit ${toAssetKeyString(component?.attributes?.asset_name) || label || title}`)}
           </h2>
           <div className="flex items-center gap-2 flex-shrink-0">
             {!isNew && !isDraftMode && component && onEditWithGenie && AGENTIC_PIPELINE_FAMILY.has(extractComponentId(component.component_type)) && (
