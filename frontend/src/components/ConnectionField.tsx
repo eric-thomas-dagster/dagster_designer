@@ -40,7 +40,7 @@ export function ConnectionField({ value, onChange, wanted, service, hideSelect =
   const shown = everything ? all : fitting;
   const addable = typesToSetUp(catalog, wanted);
   const only = wanted && addable.length === 1 ? addable[0] : null;
-  const kind = service ? `${service} connection` : only ? `${connectionName(only.name)} connection` : 'connection';
+  const kind = service ? `${service} connection` : only ? (/\bconnection\b/i.test(connectionName(only.name)) ? connectionName(only.name).replace(/\bConnection\b/, 'connection') : `${connectionName(only.name)} connection`) : 'connection';
   const live = !!project?.is_dagster_plus;
   const { data: there } = useQuery({ queryKey: ['live-connections', project?.id], queryFn: () => connectionsApi.live(project!.id), enabled: live, staleTime: 5 * 60_000, retry: false });
   const known = all.some((c) => c.key === value) || value === justAdded;
@@ -63,7 +63,7 @@ export function ConnectionField({ value, onChange, wanted, service, hideSelect =
           aria-label={kind}
           className="w-full px-3 py-1.5 text-sm border border-gray-300 rounded-md focus:outline-none focus:ring-2 focus:ring-blue-500"
         >
-          <option value="">{`Choose a ${kind}…`}</option>
+          <option value="">{`Choose ${/^[aeiou]/i.test(kind) ? 'an' : 'a'} ${kind}…`}</option>
           {value && !shown.some((c) => c.key === value) && <option value={value}>{known ? value : `${value} (not found in project)`}</option>}
           {shown.map((c) => <option key={c.key} value={c.key}>{c.key}</option>)}
         </select>

@@ -21,7 +21,7 @@ const TABS = { overview: 'Overview', better: 'Tests and improvements', settings:
 type Tab = keyof typeof TABS;
 
 /** Everything about one agent: how its runs went, what they cost, what it is made of and what it said last. */
-export function AgentDetailPage({ name, about, steps, history, reading, problem, days, onDays, actions, onBack, onSpendLess, inOrder = true, better, past, rules, asking, memory, tests, testing = false, receipts, dialogs, children }: {
+export function AgentDetailPage({ name, about, steps, history, reading, problem, days, onDays, actions, onBack, onSpendLess, inOrder = true, better, past, rules, warnings, asking, memory, tests, testing = false, receipts, dialogs, children }: {
   name: string;
   about?: string;
   /** Its steps, for what each of them does. */
@@ -39,6 +39,7 @@ export function AgentDetailPage({ name, about, steps, history, reading, problem,
   onSpendLess?: { label: string; run: (way: Way, all: Way[]) => void };
   /** What it may spend, reach and do by itself. */
   rules?: ReactNode;
+  warnings?: ReactNode;
   /** Which other agents can ask it, and which it can ask. */
   asking?: ReactNode;
   /** What it remembers about people. */
@@ -128,6 +129,7 @@ export function AgentDetailPage({ name, about, steps, history, reading, problem,
         </div>
         <div role="tabpanel" id="agent-part-settings" aria-labelledby="agent-tab-settings" hidden={tab !== 'settings'} className="space-y-4">
           {rules}
+          {warnings}
           {asking}
           {memory}
         </div>

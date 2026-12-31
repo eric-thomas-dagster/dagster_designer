@@ -100,11 +100,12 @@ def current(components: list[Any]) -> dict[str, Any] | None:
 
 
 def follow(project: Any, folder: Path) -> bool:
-    """Brings the list, and what the tools need to load the project, up to date after a step changed or went. In the files and in
-    `project`, which the caller saves."""
+    """Brings the list, what the tools need to load the project, and what is watched up to date after a step changed or went. In the
+    files and in `project`, which the caller saves."""
     new = current(project.components)
     changed = [(server_of(project.components), new)] if new is not None else []
-    return any([_rewrite(folder, c, attributes) for c, attributes in [*changed, *_about_runs(project.components)]])
+    from . import agent_warnings
+    return any([agent_warnings.follow(project, folder), *(_rewrite(folder, c, attributes) for c, attributes in [*changed, *_about_runs(project.components)])])
 
 
 def _rewrite(folder: Path, component: Any, attributes: dict[str, Any]) -> bool:

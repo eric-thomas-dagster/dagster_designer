@@ -3,8 +3,9 @@ import { Loader2 } from 'lucide-react';
 import { useProjectStore } from '@/hooks/useProject';
 import { installViaCli } from '@/lib/installViaCli';
 import { alertProblem, buildAlert, mailServerFor, type AlertAnswers, type AlertChannel } from '@/lib/localAlert';
+import { restartForKeys } from '@/lib/restartForKeys';
 import { validateProjectOrRollback } from '@/lib/validateProjectOrRollback';
-import { dagsterUIApi, envVarsApi, projectsApi, runsApi } from '@/services/api';
+import { envVarsApi, projectsApi } from '@/services/api';
 import { notify } from './Notifications';
 
 const CHANNELS: { value: AlertChannel; label: string }[] = [
@@ -58,20 +59,10 @@ export function LocalAlertForm({ taken, onDone, checks }: { taken: string[]; onD
         notify.problem(`The alert would have broken the project, so it was undone:\n${result.error}`, { title: 'Alert not added' });
         return;
       }
-      // Dagster reads .env when it starts, so one that is already running would not know the link.
-      // Not while something is running, though: a restart would end it.
-      const status = await dagsterUIApi.getStatus(id).catch(() => null);
-      if (status?.running) {
-        try {
-          const active = await runsApi.query(id, { limit: 1, statuses: ['STARTED', 'STARTING', 'QUEUED'] });
-          if (active.runs.length) throw new Error('busy');
-          await dagsterUIApi.stop(id);
-          void dagsterUIApi.start(id).catch(() => notify.warning('Dagster didn’t start again. Open Dagster UI to start it, so alerts can go out.'));
-        } catch {
-          notify.warning('Alert added. It starts working the next time you open Dagster Designer (not now, because something is running).');
-          onDone(true);
-          return;
-        }
+      if (!(await restartForKeys(id))) {
+        notify.warning('Alert added. It starts working the next time you open Dagster Designer (not now, because something is running).');
+        onDone(true);
+        return;
       }
       notify.success('Alert added. It sends a message within about a minute of a failure, while Dagster is running.');
       onDone(true);
