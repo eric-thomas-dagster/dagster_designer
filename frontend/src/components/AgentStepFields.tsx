@@ -9,7 +9,10 @@ import { withServer } from '@/lib/agentCanvas';
 import { friendlyError } from '@/lib/friendlyError';
 import { agentsApi, API_BASE, assetsApi, filesApi, type ComponentSetting } from '@/services/api';
 import { Field, INPUT_CLASS, Instructions, LINK } from './AgentFields';
+import { asksWhere, canAsk, withAsks } from '@/lib/agentAsks';
+import { CHAT_NAMES } from '@/lib/approvalStep';
 import { AskInChat } from './AskInChat';
+import { LookupPicker } from './LookupPicker';
 import { AddAgentTools, ServerToolList, useAgentTools } from './AgentTools';
 
 type Settings = Record<string, any>;
@@ -55,14 +58,43 @@ export function OutcomeFields({ value, onChange }: { value: Record<string, strin
   );
 }
 
-export function ApprovalFields({ step, set }: { step: Step; set: SetStep }) {
+export function ApprovalFields({ attributes, step, set, onChange }: { attributes: Settings; step: Step; set: SetStep; onChange?: (next: Settings) => void }) {
+  const projectId = useProjectStore((s) => s.currentProject?.id ?? '');
+  const where = asksWhere(attributes);
+  if (step.asks && where) {
+    const people: string[] = step.asks.people ?? [];
+    const pick = (next: string[]) => set({ asks: { people: next } });
+    const connection = where.at.resource_key, app = CHAT_NAMES[where.chat];
+    return (
+      <>
+        <p className="text-xs text-gray-600">When the agent is done, it shows its answer in the {app} conversation and asks for a yes there. After a yes the answer is posted. After a no it isn’t. Nothing waits in between, so people can go on asking.</p>
+        <div><span className="block text-xs font-medium text-gray-700">Who may say yes or no</span>
+          {where.chat === 'slack_approval_gate' && connection
+            ? <LookupPicker projectId={projectId} lookup={{ what: 'slack_people', noun: 'person', connection, keep: 'id', many: true }} label="Who may say yes or no" value={people} read={idsFrom} onChange={pick} />
+            : <PeopleIds value={people} onChange={pick} />}
+          <span className="mt-0.5 block text-[11px] text-gray-500">{where.chat === 'slack_approval_gate' ? 'Anyone else’s reaction is ignored.' : 'Their Microsoft user IDs, with a comma between them. An admin finds them in Microsoft Entra under Users, as Object ID.'}</span>
+        </div>
+      </>
+    );
+  }
   return (
     <>
+      {onChange && canAsk(attributes, step) && (
+        <div className="rounded border border-violet-200 bg-violet-50 p-2 text-xs text-gray-700">
+          Nothing comes after this, so the agent doesn’t have to stop for it. <button type="button" className="font-medium text-primary hover:underline" onClick={() => onChange(withAsks(attributes, step.id, { people: [] }))}>Ask in the {CHAT_NAMES[where!.chat]} conversation instead</button>
+        </div>
+      )}
       <Instructions rows={2} label="What should they know before they decide? (optional)" value={step.summary} onChange={(v) => set({ summary: v || undefined })} />
       <p className="text-xs text-gray-500">The agent stops here. The question shows up on the Agents page with what this step reads. After a yes it carries on by itself.</p>
       <AskInChat step={step} />
     </>
   );
+}
+
+const idsFrom = (text: string): string[] => [...new Set(text.split(/[\s,]+/).filter(Boolean))];
+function PeopleIds({ value, onChange }: { value: string[]; onChange: (next: string[]) => void }) {
+  const [typed, setTyped] = useState<string | null>(null);
+  return <input aria-label="Who may say yes or no" value={typed ?? value.join(', ')} onChange={(e) => { setTyped(e.target.value); onChange(idsFrom(e.target.value)); }} onBlur={() => setTyped(null)} className={INPUT_CLASS} />;
 }
 
 /** The columns a step may find in what it reads, as far as they are known. */

@@ -1,3 +1,4 @@
+import { withoutAsks } from '@/lib/agentAsks';
 import type { AgentChange, AgentHistory, WordEdit } from '@/lib/agentHistory';
 import { learnComponentIds } from '@/lib/componentId';
 import { trackRun } from '@/lib/runningAssets';
@@ -4839,7 +4840,7 @@ export const agentsApi = {
     (await api.put(`/agents/${projectId}/tests/${encodeURIComponent(component)}`, { tests, ...tools }, { timeout: 180_000 })).data,
   /** `attributes`: what to try, without the tools that change something. `only`: these tests. */
   runTests: async (projectId: string, component: string, attributes: Record<string, any>, only: string[] | undefined, every_tool: boolean, tools: AgentToolKinds): Promise<AgentTests> =>
-    (await api.post(`/agents/${projectId}/tests/${encodeURIComponent(component)}/run`, { attributes, only, every_tool, ...tools }, { timeout: 180_000 })).data,
+    (await api.post(`/agents/${projectId}/tests/${encodeURIComponent(component)}/run`, { attributes: withoutAsks(attributes).agent, only, every_tool, ...tools }, { timeout: 180_000 })).data,
   stopTests: async (projectId: string, component: string): Promise<void> => { await api.delete(`/agents/${projectId}/tests/${encodeURIComponent(component)}/run`); },
   /** Tests that AI thinks of. Saves nothing. */
   suggestTests: async (projectId: string, component: string, seen: string[]): Promise<Omit<AgentTest, 'id'>[]> => (await api.post(`/agents/${projectId}/tests/${encodeURIComponent(component)}/suggest`, { seen }, { timeout: 180_000 })).data.tests,
@@ -4853,7 +4854,7 @@ export const agentsApi = {
   /** What a run needs to change the last answer of a step. It starts nothing. */
   change: async (projectId: string, component: string, step: string, words: string): Promise<{ config: Record<string, any> }> => (await api.post(`/agents/${projectId}/change`, { component, step, words })).data,
   /** `again`: only that step, with what the others answered in the try `after`. */
-  tryStart: async (projectId: string, attributes: Record<string, any>, text: string, again?: { only: string; after?: string; /** What to say to it: it carries on from what it did. */ reply?: string; /** What the steps before it answered in a real run, instead of `after`. */ given?: Record<string, { text?: string; picked?: string | null }> }): Promise<string> => (await api.post(`/agents/${projectId}/try`, { attributes, text, ...again })).data.id,
+  tryStart: async (projectId: string, attributes: Record<string, any>, text: string, again?: { only: string; after?: string; /** What to say to it: it carries on from what it did. */ reply?: string; /** What the steps before it answered in a real run, instead of `after`. */ given?: Record<string, { text?: string; picked?: string | null }> }): Promise<string> => (await api.post(`/agents/${projectId}/try`, { attributes: withoutAsks(attributes).agent, text, ...again })).data.id,
   tryStatus: async (id: string): Promise<AgentTry> => (await api.get(`/agents/try/${id}`)).data,
   tryFile: (id: string, file: string) => `${API_BASE}/agents/try/${id}/files/${file}`,
   tryStop: async (id: string): Promise<void> => { await api.delete(`/agents/try/${id}`); },

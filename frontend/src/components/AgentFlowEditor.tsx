@@ -464,7 +464,7 @@ export function StepFields({ attributes, step, index, onChange, specialist }: { 
           {(step.select ?? 'verifier') === 'verifier' && step.verifier && <Instructions rows={2} label="What makes one better? (optional)" value={step.verifier.rubric} onChange={(v) => part('verifier', { rubric: v })} />}
         </>
       )}
-      {step.op === 'approve' && <ApprovalFields step={step} set={set} />}
+      {step.op === 'approve' && <ApprovalFields attributes={attributes} step={step} set={set} onChange={onChange} />}
       {step.op === 'filter' && <RuleFields attributes={attributes} step={step} set={set} />}
       {step.op === 'group' && <RuleFields attributes={attributes} step={step} set={set} grouping />}
       {step.op === 'handoff' && <PythonFields attributes={attributes} step={step} set={set} />}

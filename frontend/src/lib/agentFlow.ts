@@ -42,7 +42,7 @@ export const STEP_KINDS: Record<string, { label: string; help: string; id: strin
   decide: { label: 'Decide what happens next', help: 'Picks one of the outcomes you name, and says why. Each outcome has its own way on.', id: 'choice' },
   verify: { label: 'Check the facts', help: 'Compares an answer with what it should be based on. What holds up and what does not go different ways.', id: 'fact_check' },
   best_of_n: { label: 'Try several times, keep the best', help: 'Writes a few versions, scores them and keeps the best one.', id: 'best_version' },
-  approve: { label: 'Wait for a person to approve', help: 'Stops here until somebody approves or rejects it on the Agents page. Then it carries on.', id: 'approval' },
+  approve: { label: 'Wait for a person to approve', help: 'Nothing goes on until somebody says yes. At the end of an agent in Slack or Teams, it asks in the conversation.', id: 'approval' },
   filter: { label: 'Keep matching rows', help: 'Keeps the rows that match a rule. No AI involved.', id: 'matching' },
   group: { label: 'Group rows', help: 'Puts rows with the same value together. No AI involved.', id: 'groups' },
   handoff: { label: 'Run your own Python', help: 'Your code gets what comes in and gives something back. It can call any package or agent framework.', id: 'python' },
