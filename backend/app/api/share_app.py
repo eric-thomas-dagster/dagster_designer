@@ -250,7 +250,7 @@ def apps_in(nodes: list[dict[str, Any]], made: dict[str, dict[str, Any]], hostin
         put = made.get(online["asset_key"], {}) if online else {}
         real = put if str(put.get("dry_run")).lower() != "true" else {}
         out.append({
-            "key": key, "title": attrs.get("site_title") or last.get("site_title") or "", "kind": kind, "site_type": site,
+            "key": key, "title": attrs.get("site_title") or last.get("site_title") or "", "kind": kind, "site_type": site, "runs": tool.get("asset_key"),
             "reads": tool.get("source_asset_keys") or [k for k in d.get("deps") or [] if not is_page({"asset_key": k})],
             "online_key": online["asset_key"] if online else None, "target": set_to.get("target") or shared.get("target") or put.get("target"),
             "who": _who({**shared, **{k: v for k, v in set_to.items() if v}}) if set_to else None,

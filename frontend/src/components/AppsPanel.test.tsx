@@ -10,7 +10,7 @@ vi.mock('@/services/api', () => ({ shareAppApi: { apps: async () => answer } }))
 import { AppsPanel } from './AppsPanel';
 
 const node = (asset_key: string, io_output_type = 'dataframe') => ({ node_kind: 'asset', data: { asset_key, io_output_type } });
-const app = { key: 'report_app', title: 'Shop orders', kind: 'Report app', reads: ['orders'], online_key: 'report_online', target: 'vercel', who: 'Sign-in: example.com', url: null, published_at: null };
+const app = { key: 'report_app', title: 'Shop orders', kind: 'Report app', reads: ['orders'], runs: 'report', online_key: 'report_online', target: 'vercel', who: 'Sign-in: example.com', url: null, published_at: null };
 const show = (onOpenAsset = vi.fn()) => { render(<QueryClientProvider client={new QueryClient()}><AppsPanel onOpenAsset={onOpenAsset} /></QueryClientProvider>); return onOpenAsset; };
 afterEach(cleanup);
 
@@ -24,7 +24,7 @@ describe('Apps', () => {
     screen.getByText('sharing orders');
   });
   it('says what is not online yet, and how it gets there', async () => {
-    project = { id: 'b', graph: { nodes: [node('orders'), node('report_online')] } }; answer = { apps: [app], ready: true };
+    project = { id: 'b', graph: { nodes: [node('orders'), node('report_online'), node('report')] } }; answer = { apps: [app], ready: true };
     const opened = show();
     fireEvent.click(await screen.findByText('Shop orders'));
     expect(opened).toHaveBeenCalledWith('report_app');
@@ -32,6 +32,7 @@ describe('Apps', () => {
     screen.getByText('Not put online from this computer');
     expect(screen.queryByRole('link')).toBeNull();
     expect(screen.queryByText('report_online')).toBeNull();
+    expect(screen.queryByText('report')).toBeNull();
   });
   it('opens one that is online on Dagster+, where none can be added', async () => {
     project = { id: 'c', is_dagster_plus: true, graph: { nodes: [node('orders')] } };

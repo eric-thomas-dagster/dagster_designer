@@ -31,7 +31,7 @@ export function AppsPanel({ onOpenAsset }: { onOpenAsset?: (assetKey: string) =>
   });
   if (!project) return null;
   const apps = data?.apps ?? [];
-  const pages = new Set(apps.flatMap((a) => [a.key, a.online_key ?? '']));
+  const pages = new Set(apps.flatMap((a) => [a.key, a.online_key ?? '', a.runs ?? '']));
   const tables = onPlus ? [] : (project.graph?.nodes ?? []).filter((n) => n.node_kind === 'asset' && n.data.asset_key && n.data.io_output_type === 'dataframe' && !pages.has(n.data.asset_key))
     .map((n) => String(n.data.asset_key)).sort();
 

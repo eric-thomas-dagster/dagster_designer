@@ -4514,6 +4514,8 @@ export interface AppOptions {
 }
 export interface ProjectApp {
   key: string; title: string; kind: string; site_type: string; reads: string[];
+  /** The step its button starts. */
+  runs: string | null;
   /** The step that puts it online. */
   online_key: string | null; target: string | null;
   /** Who can open it; null when that can't be read, as on Dagster+. */
