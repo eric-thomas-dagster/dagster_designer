@@ -16,7 +16,7 @@ from pathlib import Path
 from datetime import datetime
 from typing import Dict, Tuple
 
-from .saved_paths import for_file
+from .saved_paths import for_file, keep_newer
 from ..core.config import settings
 from ..core.uv_binary import find_uv_binary, env_with_bundled_uv_on_path, venv_bin_path, project_subprocess_env
 from ..core import offline_bundle
@@ -1041,7 +1041,9 @@ class ProjectService:
             self._install_project_dependencies(project)
             # Generate YAML files for primitive components (job, schedule, sensor, asset_check)
             repartitioned = {n.id for n in project.graph.nodes if _partitions(n) != partitions_before.get(n.id)} if project.graph else set()
-            self._generate_component_yaml_files(project, unchanged={c.id for c in project.components if c.id not in repartitioned and _same_settings(c, saved_before.get(c.id))})
+            unchanged = {c.id for c in project.components if c.id not in repartitioned and _same_settings(c, saved_before.get(c.id))}
+            self._keep_what_is_newer_in_the_files(project, [c for c in project.components if c.id not in unchanged and c.id in saved_before], saved_before)
+            self._generate_component_yaml_files(project, unchanged=unchanged)
             # Generate definitions.py with asset customizations
             self._generate_definitions_with_asset_customizations(project)
             print(f"[update_project] YAML generation and definitions completed", flush=True)
@@ -2943,6 +2945,23 @@ class ProjectService:
         except Exception as e:
             print(f"⚠️  Error updating pyproject.toml: {e}")
 
+    def _keep_what_is_newer_in_the_files(self, project: Project, changed: list, saved_before: dict):
+        """A step's file may have been edited (by hand, `git pull`) since Designer read it. The settings this save doesn't touch stay
+        as the file has them."""
+        import yaml
+        project_dir = self._get_project_dir(project)
+        for c in changed:
+            before = saved_before[c.id].get("attributes") or {}
+            for path in [*project_dir.glob(f"src/*/defs/{c.id}/defs.yaml"), *project_dir.glob(f"*/defs/{c.id}/defs.yaml")][:1]:
+                try:
+                    doc = yaml.safe_load(path.read_text(encoding="utf-8"))
+                except (OSError, yaml.YAMLError):
+                    continue
+                if isinstance(doc, dict) and doc.get("type") == c.component_type and isinstance(doc.get("attributes"), dict):
+                    kept = keep_newer(c.attributes, before, doc["attributes"], project_dir)
+                    if kept != for_file(c.attributes, project_dir):
+                        c.attributes = kept
+
     def _generate_component_yaml_files(self, project: Project, unchanged: set[str] | frozenset[str] = frozenset()):
         """Generate YAML files for primitive components (job, schedule, sensor, asset_check).
 
@@ -3236,6 +3255,14 @@ class ProjectService:
                     "type": component_type_map[component_type],
                     params_key: filtered_attributes,
                 }
+                # What else the file says about the step (`requirements`, `post_processing`, …) isn't in any form.
+                if params_key == "attributes" and yaml_file.exists():
+                    try:
+                        said = yaml.safe_load(yaml_file.read_text(encoding="utf-8"))
+                    except (OSError, yaml.YAMLError):
+                        said = None
+                    if isinstance(said, dict):
+                        yaml_data.update({k: v for k, v in said.items() if k not in ("type", "attributes", "params")})
 
             try:
                 # Validate configuration before writing

@@ -1,3 +1,4 @@
+import { withNewer } from '@/lib/newerSettings';
 import { useLiveAgent } from '@/lib/liveAgent';
 import { packagesPending, packagesReady } from '@/lib/installViaCli';
 import { expectSteps, saveStep } from '@/lib/stepEdits';
@@ -967,7 +968,10 @@ export function ComponentConfigModal({
     // What gets saved: the form minus values of fields their
     // x-dagster-visible-when rule hides (e.g. s3 settings after switching
     // target to netlify), which a component's validator may reject.
-    const { slack_reply: slackReply, sends, ...savedData } = pruneHiddenFields(componentSchema.schema?.properties, formData);
+    const { slack_reply: slackReply, sends, ...filledIn } = pruneHiddenFields(componentSchema.schema?.properties, formData);
+    // Its file may have changed while this form was open, and the project was refreshed behind it.
+    const savedData: Record<string, any> = isNew || isDraftMode ? filledIn
+      : withNewer(filledIn, savedAttributes, useProjectStore.getState().currentProject?.components.find((c) => c.id === component?.id)?.attributes);
 
     if (isAgentFlow(type) && savedData.policy) savedData.policy = withOwnKeys(savedData);
 

@@ -237,3 +237,19 @@ def test_a_save_only_touches_the_partitions_that_were_changed(service, tmp_path,
         assert kind in (defs_dir / "two" / "template_vars.py").read_text(encoding="utf-8").lower()
     service.update_project("proj1", ProjectUpdate(graph=PipelineGraph(nodes=[node("one"), node("two")], edges=[])))
     assert not (defs_dir / "two" / "template_vars.py").exists() and mine.exists()
+
+
+def test_a_save_keeps_what_changed_in_the_file_since_designer_read_it(service, tmp_path):
+    defs_dir = tmp_path / "my_proj" / "src" / "my_proj" / "defs"
+    (defs_dir / "orders").mkdir(parents=True)
+    kind = "dagster_community_components.DataframeFromSqlComponent"
+    was = ComponentInstance(id="orders", component_type=kind, label="orders", attributes={"asset_name": "orders", "query": "old"})
+    now = was.model_copy(update={"attributes": {**was.attributes, "parse_dates": ["day"]}})
+    path = defs_dir / "orders" / "defs.yaml"
+    path.write_text(yaml.safe_dump({"type": kind, "attributes": {"asset_name": "orders", "query": "from git"}, "requirements": {"env": ["X"]}}))
+    project = Project(id="proj1", name="My Proj", directory_name="my_proj", components=[now])
+    service._keep_what_is_newer_in_the_files(project, project.components, {"orders": was.model_dump(mode="json")})
+    service._generate_component_yaml_files(project)
+    assert yaml.safe_load(path.read_text()) == {
+        "type": kind, "attributes": {"asset_name": "orders", "query": "from git", "parse_dates": ["day"]}, "requirements": {"env": ["X"]}}
+    assert project.components[0].attributes["query"] == "from git", "Designer's own list says the same"
