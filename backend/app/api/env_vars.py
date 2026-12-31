@@ -388,10 +388,8 @@ class BringKeysRequest(BaseModel):
 
 
 def _here(project_id: str, deployment: str):
-    """The project on this computer, and how to ask the deployment."""
+    """The project, and how to ask the deployment. Of a Dagster+ project it's the sandbox on this computer that gets the keys."""
     project = _any_project(project_id)
-    if project.is_dagster_plus:
-        raise HTTPException(status_code=400, detail="This project lives on Dagster+ and has no files on this computer. Open one that does to copy keys to it.")
     org, deployment, token, region = _dagster_plus_creds(project, deployment)
     return project, org, region, token, deployment
 
@@ -402,6 +400,8 @@ async def keys_to_bring(project_id: str, deployment: str):
     from ..services import plus_keys
     try:
         return {"keys": await plus_keys.offered(*_here(project_id, deployment))}
+    except ValueError as e:
+        raise HTTPException(status_code=409, detail=str(e))
     except DagsterPlusError as e:
         raise HTTPException(status_code=502, detail=str(e))
 

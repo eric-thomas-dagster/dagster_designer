@@ -95,6 +95,25 @@ async def send(project: Any, org: str, region: str, token: str, deployment: str,
     return out
 
 
+def _place(project: Any) -> tuple[Path, set[str]]:
+    """The folder here that gets the keys, and the names its steps use. A Dagster+ project has only its sandbox on this computer."""
+    from . import mcp_tools
+    if not project.is_dagster_plus:
+        return mcp_tools.project_service._get_project_dir(project), set(keys_of(project))
+    import yaml
+    from . import designer_loc_service
+    sandbox = designer_loc_service.get_state(project.id)
+    if not sandbox.is_scaffolded():
+        raise ValueError("The sandbox on this computer isn't set up yet. Try again when it is ready.")
+    used: set[str] = set()
+    for step in designer_loc_service.list_components(project.id):
+        try:
+            used |= set().union(*(mcp_tools.env_names(d) for d in yaml.safe_load_all(step["attributes_yaml"])), set())
+        except yaml.YAMLError:
+            pass
+    return sandbox.dir(), used
+
+
 def _fits(s: dict[str, Any], location: str | None) -> int | None:
     """How well a saved key fits this project, higher first; None when it is another one's, or only for branches. One meant for local use goes
     first, then one for this project alone."""
@@ -125,9 +144,9 @@ async def _with_values(org: str, region: str, token: str, deployment: str) -> li
 async def offered(project: Any, org: str, region: str, token: str, deployment: str) -> list[dict[str, Any]]:
     """What a deployment has for this project, next to what is on this computer: [{name, here, for_local, used, can_view}], without any value.
     `here`: "no", "same" or "other"."""
-    from . import mcp_tools
     from .warehouse_recipe_service import read_env_file
-    saved, used = read_env_file(mcp_tools.project_service._get_project_dir(project)), keys_of(project)
+    folder, used = _place(project)
+    saved = read_env_file(folder)
     return [{"name": n, "here": "no" if not saved.get(n) else "same" if saved[n] == s["value"] else "other", "for_local": bool(s.get("localDeploymentScope")),
              "used": n in used, "can_view": s["value"] is not None}
             for n, s in sorted(_best(await _with_values(org, region, token, deployment), location_of(project)).items())]
@@ -152,9 +171,8 @@ def _keep_out_of_git(folder: Path) -> None:
 
 async def bring(project: Any, org: str, region: str, token: str, deployment: str, names: list[str]) -> list[str]:
     """Copies these keys of a deployment into the project's .env; the rest of the file stays. Gives the names that were copied."""
-    from . import mcp_tools
     from .warehouse_recipe_service import read_env_file, write_env_file
-    folder = mcp_tools.project_service._get_project_dir(project)
+    folder, _ = _place(project)
     best = _best(await _with_values(org, region, token, deployment), location_of(project))
     got = {n: best[n]["value"] for n in dict.fromkeys(names) if n in best and best[n]["value"] is not None}
     if got:

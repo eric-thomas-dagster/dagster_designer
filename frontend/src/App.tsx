@@ -760,7 +760,7 @@ function App() {
   // easy to miss, confirmed live: connecting to a real Dagster+ org looked
   // like nothing was happening for the ~30-60s that can take.
   const isDagsterPlusProject = !!(currentProject as any)?.is_dagster_plus;
-  const { status: sandboxStatus } = useDesignerLoc(currentProject?.id ?? null, isDagsterPlusProject);
+  const { status: sandboxStatus, restart: restartSandbox } = useDesignerLoc(currentProject?.id ?? null, isDagsterPlusProject);
 
   // Come back to the window (after dinner, another app, sleep) and the
   // per-asset run statuses can be hours stale -- they're derived from run
@@ -1869,6 +1869,8 @@ function App() {
                   <>
                     <span className="text-xs text-gray-400 ml-2">·</span>
                     <SandboxStatusPill
+                      deployment={currentProject?.dagster_plus_deployment ?? undefined}
+                      onRestart={restartSandbox}
                       projectId={currentProject.id}
                       isDagsterPlus
                       status={sandboxStatus}

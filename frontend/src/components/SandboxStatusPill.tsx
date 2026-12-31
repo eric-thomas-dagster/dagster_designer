@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from 'react';
-import { Boxes, Loader2, AlertTriangle, CheckCircle2, ChevronDown, GitPullRequestArrow, Rocket, KeyRound } from 'lucide-react';
+import { createPortal } from 'react-dom';
+import { Boxes, Loader2, AlertTriangle, CheckCircle2, ChevronDown, Download, GitPullRequestArrow, Rocket, KeyRound } from 'lucide-react';
 import {
   designerLocApi,
   authoredApi,
@@ -9,6 +10,7 @@ import {
   type AuthoredLocation,
   type DesignerLocStatus,
 } from '@/services/api';
+import { BringKeysDialog } from './BringKeysDialog';
 import { notify } from './Notifications';
 import { DagsterPlusSignIn, useDagsterPlusSession } from './DagsterPlusSignIn';
 
@@ -36,10 +38,14 @@ interface SandboxStatusPillProps {
    *  Draft against a real target — caller opens the Drafts panel so
    *  the user lands somewhere that shows what just happened. */
   onPromoted?: () => void;
+  /** The deployment the project shows: where its keys come from. */
+  deployment?: string;
+  onRestart?: () => Promise<void>;
 }
 
-export function SandboxStatusPill({ projectId, isDagsterPlus, status, onPromoted }: SandboxStatusPillProps) {
+export function SandboxStatusPill({ projectId, isDagsterPlus, status, onPromoted, deployment, onRestart }: SandboxStatusPillProps) {
   const [open, setOpen] = useState(false);
+  const [bringing, setBringing] = useState(false);
   const rootRef = useRef<HTMLDivElement>(null);
 
   // "Promote to PR" — turns a sandbox-authored component instance into
@@ -224,6 +230,15 @@ export function SandboxStatusPill({ projectId, isDagsterPlus, status, onPromoted
               <div className="whitespace-pre-wrap break-words">{status.error}</div>
             </div>
           )}
+          {deployment && status?.scaffolded && (
+            <button
+              onClick={() => { setOpen(false); setBringing(true); }}
+              className="mt-2 w-full flex items-center gap-1.5 border-t border-gray-200 pt-2 text-[11px] font-medium text-gray-700 hover:text-gray-900"
+            >
+              <Download className="w-3.5 h-3.5" />
+              Copy keys from {deployment}
+            </button>
+          )}
           <div className="mt-2 pt-2 border-t border-gray-200">
             <button
               onClick={() => setTokenOpen((v) => !v)}
@@ -382,6 +397,13 @@ export function SandboxStatusPill({ projectId, isDagsterPlus, status, onPromoted
           )}
         </div>
       )}
+      {bringing && deployment && createPortal(
+        <BringKeysDialog sandbox projectId={projectId} deployments={[deployment]} first={deployment} onClose={() => setBringing(false)}
+          onCopied={(names) => {
+            setBringing(false);
+            notify.success(`Copied ${names.length === 1 ? names[0] : `${names.length} keys`} to the sandbox. It restarts to use them.`);
+            onRestart?.().catch((e) => notify.error(`Couldn’t restart the sandbox: ${e?.response?.data?.detail || e?.message || e}`));
+          }} />, document.body)}
     </div>
   );
 }

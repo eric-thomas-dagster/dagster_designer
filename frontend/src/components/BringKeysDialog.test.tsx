@@ -29,6 +29,12 @@ it('starts with what the project uses, and replaces one that is here only when t
   await waitFor(() => expect(onCopied).toHaveBeenCalled());
 });
 
+it('says where a sandbox’s keys go', async () => {
+  vi.spyOn(envVarsApi, 'toBring').mockResolvedValue([key('A_KEY')]);
+  render(<QueryClientProvider client={new QueryClient()}><BringKeysDialog sandbox projectId="p" deployments={['prod']} first="prod" onClose={vi.fn()} onCopied={vi.fn()} /></QueryClientProvider>);
+  expect(await screen.findByText(/They come from prod, stay on this computer, and the sandbox restarts/)).toBeTruthy();
+});
+
 it('offers all for a new project that uses none yet', async () => {
   open([key('A_KEY'), key('B_URL')]);
   expect(await screen.findByRole('button', { name: 'Copy 2 keys' })).toBeTruthy();

@@ -142,3 +142,10 @@ describe('pipeline templates', () => {
     expect(look.required_tool_calls).toEqual(['home__*search*', 'work__*search*']);
   });
 });
+
+describe('a list nobody filled in', () => {
+  it('stays a list, so the step still loads', () => {
+    expect(fillIn({ exclude: '{{hide}}' }, { hide: [] })).toEqual({ exclude: [] });
+    expect(fillIn('{{hide||none}}', { hide: '' })).not.toEqual([]);
+  });
+});

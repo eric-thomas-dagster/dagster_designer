@@ -2628,7 +2628,7 @@ class UpdateComponentAttributesRequest(BaseModel):
     project_id: str
     attributes: dict
     remove: list[str] = []   # settings to take out, back to how the component does it by itself
-    check: bool = True   # load the project to see that it still works; off for one of several changes, checked together
+    check: bool = True   # load the project to see that it still works; off for one of several changes: whoever makes them checks them together and saves the project's own list
 
 
 @router.patch("/component-instance/{instance_id}/attributes")
@@ -2737,7 +2737,7 @@ async def update_component_instance_attributes(instance_id: str, request: Update
     from ..models.project import ProjectUpdate
     try:
         existing_component = next((c for c in project.components if c.id == instance_id), None)
-        if existing_component is not None:
+        if existing_component is not None and request.check:
             updated_components = [
                 c.model_copy(update={"attributes": merged}) if c.id == instance_id else c
                 for c in project.components
@@ -2818,7 +2818,7 @@ async def update_component_instance_attributes(instance_id: str, request: Update
         )
 
     from ..services import agent_asking
-    latest = project_service.get_project(request.project_id)
+    latest = project_service.get_project(request.project_id) if request.check else None
     if latest and agent_asking.follow(latest, project_dir):
         project_service.update_project(request.project_id, ProjectUpdate(components=latest.components))
 

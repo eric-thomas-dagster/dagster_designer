@@ -110,5 +110,28 @@ def test_a_deployments_keys_come_to_this_computer(plus, tmp_path, monkeypatch):
     subprocess.run(["git", "-C", str(tmp_path), "add", "-f", ".env"], check=True)
     said = client.post("/api/v1/env/p/bring-keys", json={"deployment": "prod", "names": ["SLACK_BOT_TOKEN"]})
     assert said.status_code == 409 and "kept in git" in said.json()["detail"] and read_env_file(tmp_path)["SLACK_BOT_TOKEN"] == "xoxb-hidden"
-    plus.project.is_dagster_plus = True
-    assert client.get("/api/v1/env/p/bring-keys", params={"deployment": "prod"}).status_code == 400
+
+
+def test_a_dagster_plus_projects_keys_go_to_its_sandbox(plus, tmp_path, monkeypatch):
+    from app.services import designer_loc_service
+    from app.services.dagster_plus_client import SECRET_VALUE_QUERY
+    from app.services.warehouse_recipe_service import read_env_file
+
+    async def query(org, deployment, token, q, **k):
+        return {"secretsOrError": {"secrets": [{**s, "secretValue": "hidden"} for s in plus.secrets] if q == SECRET_VALUE_QUERY else plus.secrets}}
+    monkeypatch.setattr(plus_keys, "query", query)
+    monkeypatch.setattr(designer_loc_service, "DESIGNER_LOCS_ROOT", tmp_path / "locs")
+    plus.project.is_dagster_plus, plus.project.dagster_plus_org, plus.project.dagster_plus_deployment, plus.project.dagster_plus_region = True, "acme", "prod", "us"
+    monkeypatch.setattr("app.api.env_vars.project_dagster_plus_token", lambda p: "t")
+    plus.secrets = [{**_secret(n), "id": n} for n in ("CRM_KEY", "OPENAI_API_KEY")]
+    client, ask = TestClient(app), {"deployment": "prod"}
+    said = client.get("/api/v1/env/p/bring-keys", params=ask)
+    assert said.status_code == 409 and "isn't set up yet" in said.json()["detail"]
+    box = designer_loc_service.get_state(plus.project.id).dir()
+    step = box / "src" / box.name / "defs" / "crm"
+    step.mkdir(parents=True)
+    (box / "pyproject.toml").write_text("", encoding="utf-8")
+    (step / "defs.yaml").write_text("type: x.Y\nattributes:\n  api_key_env_var: CRM_KEY\n", encoding="utf-8")
+    assert [(k["name"], k["used"]) for k in client.get("/api/v1/env/p/bring-keys", params=ask).json()["keys"]] == [("CRM_KEY", True), ("OPENAI_API_KEY", False)]
+    assert client.post("/api/v1/env/p/bring-keys", json={**ask, "names": ["CRM_KEY"]}).json() == {"copied": ["CRM_KEY"]}
+    assert read_env_file(box) == {"CRM_KEY": "hidden"} and not (tmp_path / ".gitignore").exists()

@@ -6,14 +6,14 @@ import { envVarsApi, type KeyToBring } from '@/services/api';
 
 const said = (e: unknown) => (e as any)?.response?.data?.detail || (e as Error)?.message || 'That didn’t work.';
 const about = (k: KeyToBring) => [
-  k.used && 'This project uses it',
+  k.used && 'Used here',
   !k.can_view ? 'You aren’t allowed to see its value' : k.here === 'same' ? 'Already here' : k.here === 'other' ? 'Here with another value, which gets replaced' : '',
   !k.for_local && 'Not marked for local use on Dagster+',
 ].filter(Boolean).join(' · ');
 
 /** Copies keys of a Dagster+ deployment to the project on this computer, to build and try things with the same databases, buckets and models. */
-export function BringKeysDialog({ projectId, deployments, first, onClose, onCopied }: {
-  projectId: string; deployments: string[]; first: string; onClose: () => void; onCopied: (names: string[]) => void;
+export function BringKeysDialog({ projectId, deployments, first, sandbox, onClose, onCopied }: {
+  projectId: string; deployments: string[]; first: string; /** They go to a Dagster+ project's sandbox. */ sandbox?: boolean; onClose: () => void; onCopied: (names: string[]) => void;
 }) {
   const [deployment, setDeployment] = useState(first);
   /** Until somebody picks: what the project uses and doesn't have yet, else everything it doesn't have. */
@@ -32,7 +32,7 @@ export function BringKeysDialog({ projectId, deployments, first, onClose, onCopi
         <div className="flex items-start justify-between gap-4 border-b border-gray-200 px-5 py-4">
           <div>
             <h2 className="text-base font-semibold text-gray-900">Copy keys from Dagster+</h2>
-            <p className="mt-0.5 text-sm text-gray-600">Build and try things here with the same databases, buckets and AI models. They go in this project’s .env file, which stays out of git.</p>
+            <p className="mt-0.5 text-sm text-gray-600">Build and try things here with the same databases, buckets and AI models. {sandbox ? `They come from ${deployment}, stay on this computer, and the sandbox restarts to use them.` : "They go in this project’s .env file, which stays out of git."}</p>
           </div>
           <button type="button" onClick={onClose} aria-label="Close" className="rounded p-1 text-gray-500 hover:bg-gray-100"><X className="h-4 w-4" /></button>
         </div>
