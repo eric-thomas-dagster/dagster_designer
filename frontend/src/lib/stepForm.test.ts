@@ -120,9 +120,9 @@ describe('words for settings that mean different things', () => {
 
 it('explains the settings of an approval, and keeps what another step says about its own', () => {
   const who = (description: string) => fieldWords('approver_allowlist', { description }, true);
-  expect(who('Slack user IDs allowed to vote.').help).toContain('Copy member ID');
+  expect(who('Slack user IDs (`U123...`) allowed to vote. Reactions from anyone else are ignored.').help).toContain('Copy member ID');
   expect(who('Email addresses. Replies from anyone else are ignored.').help).toContain('Their email addresses');
-  expect(who('Slack user IDs allowed to vote on the posted thread. Leave unset to allow anyone.')).toEqual({ label: 'Who may say yes or no', help: 'Slack user IDs allowed to vote on the posted thread. Leave unset to allow anyone.' });
+  expect(who('Slack user IDs (`U123...`) allowed to vote on the posted thread. Leave unset to allow anyone.')).toEqual({ label: 'Who may say yes or no', help: 'Slack user IDs (`U123...`) allowed to vote on the posted thread. Leave unset to allow anyone.' });
   expect(fieldWords('on_timeout', { description: '`escalate` (default) \\| `reject` \\| `approve`' }, true).label).toBe('When nobody answers in time');
   expect(fieldWords('on_timeout', { description: "'fail' (default): raise and fail the run." }, true).label).toBe('On Timeout');
   expect(fieldWords('slack_channel', { description: '`C123ABC456` id OR `#channel-name`.' }, true).label).toBe('Channel');
