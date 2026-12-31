@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { keyHelp, keyLabel, savedTwinShown, rankKeys, usualNames } from './savedKeys';
+import { heldKeyHelp, keyHelp, keyLabel, savedTwinShown, rankKeys, usualNames } from './savedKeys';
 
 describe('saved keys', () => {
   it("puts the service's own keys first, then the same kind of setting", () => {
@@ -23,4 +23,10 @@ describe('saved keys', () => {
     expect(savedTwinShown('api_key', 'abc', { api_key: {}, api_key_env_var: {} })).toBe(false);
     expect(savedTwinShown('user_email', '', { user_email: {} })).toBe(false);
   });
+});
+
+it('leaves out how to point to a variable where a saved key can be picked', () => {
+  expect(heldKeyHelp('API key for Cohere. Use ${COHERE_API_KEY} for env vars.')).toBe('API key for Cohere.');
+  expect(heldKeyHelp('Slack Bot token (use ${SLACK_TOKEN} for env var)')).toBe('Slack Bot token');
+  expect(heldKeyHelp('Password for the database. Set this OR password_env_var.')).toBe('Password for the database. Set this OR password_env_var.');
 });
