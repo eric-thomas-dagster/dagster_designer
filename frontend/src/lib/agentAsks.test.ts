@@ -1,4 +1,4 @@
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import { asking, withAsks } from './agentAsks';
 import { addFlowStep, readsFrom, removeFlowStep, stepsOf } from './agentFlow';
 import { openSlack, planSlack, settleReply, slackLibrary, slackPieces, slackProblem, touchesSlack } from './agentSlack';
@@ -80,4 +80,14 @@ describe('an approval at the end of an agent in a chat', () => {
     expect(asking(withApproval({ ...slack, source: { kind: 'literal', text: 'x' }, slack_reply: { step: 'note', connection: 'c', channel: 'C1234567' } }))).toBeUndefined();
     expect(asking(withApproval({ ...slack, source: { ...slack.source, channels: ['C0123ABCD', 'C0999ABCD'] } }))).toBeUndefined();
   });
+});
+
+it('is left out when the agent is tried or tested, which asks nobody', async () => {
+  const { default: api, agentsApi } = await import('@/services/api');
+  const post = vi.spyOn(api, 'post').mockResolvedValue({ data: { id: 'try-1' } });
+  const view = named(withApproval(slack));
+  await agentsApi.tryStart('p', view, 'Hello');
+  await agentsApi.runTests('p', 'shop', view, undefined, false, {} as any);
+  for (const [, body] of post.mock.calls as any[]) expect(stepsOf(body.attributes).map((s) => s.op)).toEqual(['llm_call']);
+  expect(post).toHaveBeenCalledTimes(2);
 });
