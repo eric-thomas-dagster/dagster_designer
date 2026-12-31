@@ -3,13 +3,19 @@ import { FileText, Plus, X, Sparkles } from 'lucide-react';
 import { assetsApi } from '@/services/api';
 import { useProjectStore } from '@/hooks/useProject';
 import { LITELLM_GEMINI } from '@/lib/aiModels';
+import { modelKeyName } from '@/lib/keyNames';
+import { KeyNameField } from './KeyNameField';
 import { RetiredModelHint } from './RetiredModelHint';
+
+const KEY_BOX = 'w-full px-2 py-1.5 text-xs font-mono border border-gray-300 rounded focus:outline-none focus:ring-2 focus:ring-blue-500';
 
 interface DocumentExtractorSidebarProps {
   attributes: Record<string, any>;
   onChange: (name: string, next: any) => void;
   onOpenAdvanced?: () => void;
   componentType?: string;
+  /** The step's own settings, by name. */
+  properties?: Record<string, any>;
 }
 
 /**
@@ -89,6 +95,7 @@ export function DocumentExtractorSidebar({
   onChange,
   onOpenAdvanced,
   componentType,
+  properties,
 }: DocumentExtractorSidebarProps) {
   const preset = useMemo(() => detectPreset(componentType || ''), [componentType]);
   const { currentProject } = useProjectStore();
@@ -121,6 +128,11 @@ export function DocumentExtractorSidebar({
   const inputType = (attributes.input_type as string) ?? 'text';
   const model = (attributes.model as string) ?? '';
   const apiKeyEnvVar = (attributes.api_key_env_var as string) ?? (attributes.api_key as string) ?? '';
+  // Some steps have the key itself in `api_key`, or ${NAME}: a key's bare name would not work there.
+  const named = 'api_key_env_var' in attributes || 'api_key_env_var' in (properties ?? {});
+  const byValue = !('api_key_env_var' in attributes) && ('api_key' in attributes || (!named && 'api_key' in (properties ?? {})));
+  // The key the step uses when it names none. A connection brings its own.
+  const ownKey = attributes.resource_key ? '' : (properties?.api_key_env_var?.default as string) ?? '';
   const outputFields: string[] = Array.isArray(attributes.output_fields)
     ? attributes.output_fields
     : [];
@@ -205,7 +217,7 @@ export function DocumentExtractorSidebar({
       </section>
 
       {/* Model + credentials */}
-      <section className="grid grid-cols-2 gap-2">
+      <section className="space-y-2">
         <div>
           <label className="text-[10px] uppercase tracking-wider text-gray-500 mb-1 block">Model</label>
           <input
@@ -224,18 +236,12 @@ export function DocumentExtractorSidebar({
           <RetiredModelHint model={model} />
         </div>
         <div>
-          <label className="text-[10px] uppercase tracking-wider text-gray-500 mb-1 block">API key env var</label>
-          <input
-            value={apiKeyEnvVar}
-            onChange={(e) => {
-              // Different templates use `api_key_env_var` vs `api_key` — keep
-              // writing to whichever key already exists on this instance.
-              const key = 'api_key' in attributes && !('api_key_env_var' in attributes) ? 'api_key' : 'api_key_env_var';
-              onChange(key, e.target.value);
-            }}
-            placeholder="OPENAI_API_KEY"
-            className="w-full px-2 py-1.5 text-xs font-mono border border-gray-300 rounded focus:outline-none focus:ring-2 focus:ring-blue-500"
-          />
+          <label className="text-[10px] uppercase tracking-wider text-gray-500 mb-1 block">API key</label>
+          {byValue ? <input value={apiKeyEnvVar} onChange={(e) => onChange('api_key', e.target.value)} placeholder="${OPENAI_API_KEY}" className={KEY_BOX} /> : (
+            <KeyNameField label="API key" usual={modelKeyName(model || attributes.model_id || '')} value={(attributes.api_key_env_var as string) ?? ownKey} onChange={(name) => onChange('api_key_env_var', name)}>
+              <input value={apiKeyEnvVar} onChange={(e) => onChange('api_key_env_var', e.target.value)} placeholder="OPENAI_API_KEY" className={KEY_BOX} />
+            </KeyNameField>
+          )}
         </div>
       </section>
 

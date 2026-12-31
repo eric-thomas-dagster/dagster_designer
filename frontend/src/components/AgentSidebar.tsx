@@ -3,8 +3,9 @@ import Editor from '@monaco-editor/react';
 import { Bot, Plus, X, Server, Sparkles } from 'lucide-react';
 import { useIsDarkMode } from '@/hooks/useIsDarkMode';
 import { isAgent } from '@/lib/agentLookups';
-import { ANSWER_PROVIDERS } from '@/lib/ragQuery';
 import { GEMINI_MODELS, GROK_MODEL, LITELLM_GEMINI } from '@/lib/aiModels';
+import { modelKeyName } from '@/lib/keyNames';
+import { KeyNameField } from './KeyNameField';
 import { AgentLookups } from './AgentLookups';
 import { RetiredModelHint } from './RetiredModelHint';
 
@@ -13,6 +14,8 @@ interface AgentSidebarProps {
   onChange: (name: string, next: any) => void;
   onOpenAdvanced?: () => void;
   componentType?: string;
+  /** The step's own settings, by name. */
+  properties?: Record<string, any>;
 }
 
 /**
@@ -51,7 +54,7 @@ const PROVIDERS: Provider[] = [
   { id: 'litellm', label: 'LiteLLM', models: ['openai/gpt-5.4-mini', 'anthropic/claude-haiku-5-5', LITELLM_GEMINI, 'mistral/mistral-large-latest', 'mistral/mistral-small-latest', 'nvidia_nim/nvidia/nemotron-3.5-super-vl-120b-a12b', 'nvidia_nim/openai/gpt-oss-20b', `xai/${GROK_MODEL}`], match: (t) => /litellm/i.test(t) },
   { id: 'openai', label: 'OpenAI', models: ['gpt-5.4-mini', 'gpt-5.5'], match: (t) => /openai/i.test(t) },
 ];
-const KEY_VARIABLES: Record<string, string> = { anthropic: 'ANTHROPIC_API_KEY', gemini: 'GOOGLE_API_KEY' };
+const KEY_VARIABLES: Record<string, string> = { anthropic: 'ANTHROPIC_API_KEY', gemini: 'GEMINI_API_KEY' };
 function detectProvider(t: string): Provider {
   return PROVIDERS.find((p) => p.match(t)) ?? PROVIDERS[0];
 }
@@ -89,7 +92,7 @@ const PRESETS: { label: string; server: McpServer }[] = [
   { label: 'Files in this project', server: { name: 'files', type: 'stdio', command: ['npx', '-y', '@modelcontextprotocol/server-filesystem', '.'] } },
 ];
 
-export function AgentSidebar({ attributes, onChange, onOpenAdvanced, componentType }: AgentSidebarProps) {
+export function AgentSidebar({ attributes, onChange, onOpenAdvanced, componentType, properties }: AgentSidebarProps) {
   const isDark = useIsDarkMode();
   const provider = useMemo(() => detectProvider(componentType || ''), [componentType]);
 
@@ -97,6 +100,9 @@ export function AgentSidebar({ attributes, onChange, onOpenAdvanced, componentTy
   const prompt = (attributes.prompt as string) ?? '';
   const systemPrompt = (attributes.system_prompt as string) ?? '';
   const apiKeyEnvVar = (attributes.api_key_env_var as string) ?? '';
+  // The key the step uses when it names none. A connection brings its own.
+  const ownKey = attributes.resource_key ? '' : (properties?.api_key_env_var?.default as string) ?? '';
+  const usualKey = (properties?.api_key_env_var?.default as string) || (KEY_VARIABLES[provider.id] ?? modelKeyName(model));
   const temperature = numeric(attributes.temperature, 1.0);
   const maxTokens = numeric(attributes.max_tokens ?? attributes.max_output_tokens, 4096);
   const maxIterations = numeric(attributes.max_iterations, 10);
@@ -109,6 +115,28 @@ export function AgentSidebar({ attributes, onChange, onOpenAdvanced, componentTy
   const removeServer = (i: number) => setServers(servers.filter((_, idx) => idx !== i));
   const updateServer = (i: number, patch: Partial<McpServer>) =>
     setServers(servers.map((s, idx) => (idx === i ? { ...s, ...patch } : s)));
+
+  const keyBox = (s: McpServer, i: number) => {
+    const onTheWeb = s.type === 'http' || s.type === 'sse';
+    const setKey = (name: string) => updateServer(i, { headers: withKey(name.trim(), s.headers) });
+    const box = (
+      <input
+        value={keyVariable(s)}
+        onChange={(e) => setKey(e.target.value)}
+        disabled={!onTheWeb}
+        placeholder={onTheWeb ? 'name of its key' : 'no key'}
+        className="w-full px-2 py-1 text-xs font-mono border border-gray-300 rounded focus:outline-none focus:ring-2 focus:ring-blue-500"
+      />
+    );
+    if (!onTheWeb) return box;
+    const usual = `${(s.name || 'mcp_server').replace(/\W+/g, '_')}_TOKEN`.toUpperCase();
+    return (
+      <div className="col-span-2">
+        <span className="text-[10px] text-gray-500">Key, if it needs one</span>
+        <KeyNameField label={`Key of ${s.name || 'this server'}`} usual={usual} value={keyVariable(s)} onChange={setKey}>{box}</KeyNameField>
+      </div>
+    );
+  };
 
   return (
     <div className="space-y-4">
@@ -123,7 +151,7 @@ export function AgentSidebar({ attributes, onChange, onOpenAdvanced, componentTy
       </div>
 
       {/* Model + credentials */}
-      <section className="grid grid-cols-2 gap-2">
+      <section className="space-y-2">
         <div>
           <label className="text-[10px] uppercase tracking-wider text-gray-500 mb-1 block">Model</label>
           <input
@@ -139,13 +167,15 @@ export function AgentSidebar({ attributes, onChange, onOpenAdvanced, componentTy
           <RetiredModelHint model={model} />
         </div>
         <div>
-          <label className="text-[10px] uppercase tracking-wider text-gray-500 mb-1 block">API key env var</label>
-          <input
-            value={apiKeyEnvVar}
-            onChange={(e) => onChange('api_key_env_var', e.target.value)}
-            placeholder={KEY_VARIABLES[provider.id] ?? ANSWER_PROVIDERS[model.split('/')[0]]?.apiKeyEnvVar ?? 'OPENAI_API_KEY'}
-            className="w-full px-2 py-1.5 text-xs font-mono border border-gray-300 rounded focus:outline-none focus:ring-2 focus:ring-blue-500"
-          />
+          <label className="text-[10px] uppercase tracking-wider text-gray-500 mb-1 block">API key</label>
+          <KeyNameField label="API key" usual={usualKey} value={(attributes.api_key_env_var as string) ?? ownKey} onChange={(name) => onChange('api_key_env_var', name)} optional={!attributes.resource_key && !ownKey}>
+            <input
+              value={apiKeyEnvVar}
+              onChange={(e) => onChange('api_key_env_var', e.target.value)}
+              placeholder={usualKey}
+              className="w-full px-2 py-1.5 text-xs font-mono border border-gray-300 rounded focus:outline-none focus:ring-2 focus:ring-blue-500"
+            />
+          </KeyNameField>
         </div>
       </section>
 
@@ -258,13 +288,7 @@ export function AgentSidebar({ attributes, onChange, onOpenAdvanced, componentTy
                 className="w-full px-2 py-1 text-xs font-mono border border-gray-300 rounded focus:outline-none focus:ring-2 focus:ring-blue-500"
               />
               <div className="grid grid-cols-2 gap-2">
-                <input
-                  value={keyVariable(s)}
-                  onChange={(e) => updateServer(i, { headers: withKey(e.target.value.trim(), s.headers) })}
-                  disabled={s.type !== 'http' && s.type !== 'sse'}
-                  placeholder="variable with its key"
-                  className="w-full px-2 py-1 text-xs font-mono border border-gray-300 rounded focus:outline-none focus:ring-2 focus:ring-blue-500"
-                />
+                {keyBox(s, i)}
                 <select
                   value={s.type ?? 'stdio'}
                   onChange={(e) => updateServer(i, e.target.value === 'stdio' ? { type: 'stdio', url: undefined, headers: undefined } : { type: e.target.value, command: undefined })}

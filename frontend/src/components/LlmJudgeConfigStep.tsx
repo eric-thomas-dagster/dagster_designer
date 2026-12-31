@@ -3,6 +3,8 @@ import { useState } from 'react';
 import { X, Loader2, Plus, Sparkles, Scale } from 'lucide-react';
 import { useProjectStore } from '@/hooks/useProject';
 import { keepOtherSettings } from '@/lib/guidedEdit';
+import { modelKeyName } from '@/lib/keyNames';
+import { KeyNameField } from './KeyNameField';
 import { notify } from './Notifications';
 import { extractComponentId } from '@/lib/componentId';
 import { TextSamplePreviewPanel } from './TextSamplePreviewPanel';
@@ -247,14 +249,16 @@ export function LlmJudgeConfigStep({
                 <p className="text-[10px] text-gray-400 mt-0.5">Use a strong model — it's grading, not just responding.</p>
               </div>
               <div>
-                <label className="block text-xs font-medium text-gray-700 mb-1">API key env var</label>
-                <input
-                  type="text"
-                  value={apiKeyEnvVar}
-                  onChange={(e) => setApiKeyEnvVar(e.target.value)}
-                  placeholder="OPENAI_API_KEY"
-                  className="w-full px-2.5 py-1.5 text-sm border border-gray-300 rounded-md focus:outline-none focus:ring-2 focus:ring-blue-500 font-mono"
-                />
+                <label className="block text-xs font-medium text-gray-700 mb-1">API key</label>
+                <KeyNameField label="API key" usual={modelKeyName(modelId)} value={apiKeyEnvVar} onChange={setApiKeyEnvVar} optional={!seedAttrs.resource_key}>
+                  <input
+                    type="text"
+                    value={apiKeyEnvVar}
+                    onChange={(e) => setApiKeyEnvVar(e.target.value)}
+                    placeholder="OPENAI_API_KEY"
+                    className="w-full px-2.5 py-1.5 text-sm border border-gray-300 rounded-md focus:outline-none focus:ring-2 focus:ring-blue-500 font-mono"
+                  />
+                </KeyNameField>
               </div>
             </div>
           </div>

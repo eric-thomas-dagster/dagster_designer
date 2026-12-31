@@ -2,6 +2,8 @@ import { useEffect, useMemo, useState, type ReactNode } from 'react';
 import { X, Loader2, Plus, Sparkles, Layers, Database, FileText } from 'lucide-react';
 import { useProjectStore } from '@/hooks/useProject';
 import { API_BASE } from '@/services/api';
+import { modelKeyName } from '@/lib/keyNames';
+import { KeyNameField } from './KeyNameField';
 import { notify } from './Notifications';
 import { extractComponentId } from '@/lib/componentId';
 import { TextSamplePreviewPanel } from './TextSamplePreviewPanel';
@@ -579,15 +581,17 @@ export function ContextEngineeringConfigStep({
                 </div>
               ) : (
                 <div>
-                  <label className="block text-xs font-medium text-gray-700 mb-1">Connection string env var</label>
-                  <input
-                    type="text"
-                    value={databaseUrlEnvVar}
-                    onChange={(e) => setDatabaseUrlEnvVar(e.target.value)}
-                    placeholder="DATABASE_URL"
-                    className="w-full px-2.5 py-1.5 text-sm border border-gray-300 rounded-md focus:outline-none focus:ring-2 focus:ring-blue-500 font-mono"
-                  />
-                  <p className="text-[10px] text-gray-400 mt-0.5">The name of the variable that holds the address, such as <span className="font-mono">postgresql://user:pass@host/db</span>. It is read when it runs, and not kept here.</p>
+                  <label className="block text-xs font-medium text-gray-700 mb-1">Connection string</label>
+                  <KeyNameField label="Connection string" usual="DATABASE_URL" value={databaseUrlEnvVar} onChange={setDatabaseUrlEnvVar}>
+                    <input
+                      type="text"
+                      value={databaseUrlEnvVar}
+                      onChange={(e) => setDatabaseUrlEnvVar(e.target.value)}
+                      placeholder="DATABASE_URL"
+                      className="w-full px-2.5 py-1.5 text-sm border border-gray-300 rounded-md focus:outline-none focus:ring-2 focus:ring-blue-500 font-mono"
+                    />
+                  </KeyNameField>
+                  <p className="text-[10px] text-gray-400 mt-0.5">The connection string itself looks like <span className="font-mono">postgresql://user:pass@host/db</span>.</p>
                 </div>
               )}
 
@@ -878,13 +882,15 @@ export function ContextEngineeringConfigStep({
                             />
                           </div>
                           <div>
-                            <label className="block text-xs font-medium text-gray-700 mb-1">API key env var</label>
-                            <input
-                              type="text"
-                              value={classifyApiKeyEnvVar}
-                              onChange={(e) => setClassifyApiKeyEnvVar(e.target.value)}
-                              className="w-full px-2.5 py-1.5 text-sm border border-gray-300 rounded-md focus:outline-none focus:ring-2 focus:ring-blue-500 font-mono"
-                            />
+                            <label className="block text-xs font-medium text-gray-700 mb-1">API key</label>
+                            <KeyNameField label="API key for sorting" usual={modelKeyName(classifyModel)} value={classifyApiKeyEnvVar} onChange={setClassifyApiKeyEnvVar}>
+                              <input
+                                type="text"
+                                value={classifyApiKeyEnvVar}
+                                onChange={(e) => setClassifyApiKeyEnvVar(e.target.value)}
+                                className="w-full px-2.5 py-1.5 text-sm border border-gray-300 rounded-md focus:outline-none focus:ring-2 focus:ring-blue-500 font-mono"
+                              />
+                            </KeyNameField>
                           </div>
                         </div>
                       )}
@@ -920,14 +926,16 @@ export function ContextEngineeringConfigStep({
                   </div>
                   {!pushdown && EMBED_PROVIDERS[embedProvider]?.needsApiKey && (
                     <div>
-                      <label className="block text-xs font-medium text-gray-700 mb-1">API key env var</label>
-                      <input
-                        type="text"
-                        value={embedApiKeyEnvVar}
-                        onChange={(e) => setEmbedApiKeyEnvVar(e.target.value)}
-                        placeholder={EMBED_PROVIDERS[embedProvider]?.apiKeyDefault}
-                        className="w-full px-2.5 py-1.5 text-sm border border-gray-300 rounded-md focus:outline-none focus:ring-2 focus:ring-blue-500 font-mono"
-                      />
+                      <label className="block text-xs font-medium text-gray-700 mb-1">API key</label>
+                      <KeyNameField label="API key for making it searchable" usual={EMBED_PROVIDERS[embedProvider].apiKeyDefault!} value={embedApiKeyEnvVar} onChange={setEmbedApiKeyEnvVar} optional>
+                        <input
+                          type="text"
+                          value={embedApiKeyEnvVar}
+                          onChange={(e) => setEmbedApiKeyEnvVar(e.target.value)}
+                          placeholder={EMBED_PROVIDERS[embedProvider]?.apiKeyDefault}
+                          className="w-full px-2.5 py-1.5 text-sm border border-gray-300 rounded-md focus:outline-none focus:ring-2 focus:ring-blue-500 font-mono"
+                        />
+                      </KeyNameField>
                     </div>
                   )}
                 </div>
@@ -982,14 +990,16 @@ export function ContextEngineeringConfigStep({
                     </div>
                     {keepIn === 'other' && VECTOR_STORE_PROVIDERS[storeProvider]?.needsApiKey && (
                       <div>
-                        <label className="block text-xs font-medium text-gray-700 mb-1">API key env var</label>
-                        <input
-                          type="text"
-                          value={storeApiKeyEnvVar}
-                          onChange={(e) => setStoreApiKeyEnvVar(e.target.value)}
-                          placeholder={VECTOR_STORE_PROVIDERS[storeProvider]?.apiKeyDefault}
-                          className="w-full px-2.5 py-1.5 text-sm border border-gray-300 rounded-md focus:outline-none focus:ring-2 focus:ring-blue-500 font-mono"
-                        />
+                        <label className="block text-xs font-medium text-gray-700 mb-1">API key</label>
+                        <KeyNameField label="API key for where it is kept" usual={VECTOR_STORE_PROVIDERS[storeProvider].apiKeyDefault!} value={storeApiKeyEnvVar} onChange={setStoreApiKeyEnvVar} optional>
+                          <input
+                            type="text"
+                            value={storeApiKeyEnvVar}
+                            onChange={(e) => setStoreApiKeyEnvVar(e.target.value)}
+                            placeholder={VECTOR_STORE_PROVIDERS[storeProvider]?.apiKeyDefault}
+                            className="w-full px-2.5 py-1.5 text-sm border border-gray-300 rounded-md focus:outline-none focus:ring-2 focus:ring-blue-500 font-mono"
+                          />
+                        </KeyNameField>
                       </div>
                     )}
                   </div>

@@ -115,6 +115,17 @@ def one_line(value: str) -> str:
     return value
 
 
+def given_key(typed: Any, folder: Path) -> tuple[str | None, str]:
+    """(the variable it is kept in already, the key) for what a form sends: the key itself, or {"variable": its name}."""
+    if not isinstance(typed, dict):
+        return None, one_line(str(typed or "").strip())
+    name = str(typed.get("variable") or "").strip()
+    value = read_env_file(folder).get(name)
+    if not value:
+        raise LookupProblem(f"{name or 'That key'} isn't saved in this project. Paste the key itself.")
+    return name, value
+
+
 def save_key(folder: Path, name: str, value: str) -> None:
     """Set one variable in `.env`, leaving every other line as it is."""
     if not re.fullmatch(r"[A-Za-z_]\w*", name):

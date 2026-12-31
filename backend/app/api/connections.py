@@ -596,7 +596,9 @@ async def save_connection(project_id: str, request: SaveRequest) -> dict[str, An
             settings = agent_tools.signed_in_settings(form, request.values, key, request.sign_in, now)
         elif web_service:
             installed = library_versions.installed_version(folder)
-            settings = web_service_tools.settings(web_service, request.values, key, now, installed, lambda name, value, old: agent_tools.keep(folder, name, value, old))
+            named, secret = connections.given_key(request.values.get("key"), folder)
+            settings = web_service_tools.settings(web_service, {**request.values, "key": secret}, key, now, installed, lambda name, value, old: agent_tools.keep(
+                folder, name, value, old, named if name == f"{key}_key".upper() else None))
         elif form:
             settings = agent_tools.settings_from(form, request.values, key, folder, now)
         elif server:

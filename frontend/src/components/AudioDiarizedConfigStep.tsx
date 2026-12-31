@@ -3,6 +3,7 @@ import { useEffect, useState } from 'react';
 import { X, Loader2, Mic2, Sparkles, Lightbulb } from 'lucide-react';
 import { useProjectStore } from '@/hooks/useProject';
 import { keepOtherSettings } from '@/lib/guidedEdit';
+import { KeyNameField } from './KeyNameField';
 import { notify } from './Notifications';
 import { extractComponentId } from '@/lib/componentId';
 import { MediaPreviewPanel } from './MediaPreviewPanel';
@@ -231,14 +232,16 @@ export function AudioDiarizedConfigStep({
             ) : (
               <>
                 <div>
-                  <label className="block text-xs font-medium text-gray-700 mb-1">HuggingFace token env var</label>
-                  <input
-                    type="text"
-                    value={hfTokenEnvVar}
-                    onChange={(e) => setHfTokenEnvVar(e.target.value)}
-                    className="w-full px-2.5 py-1.5 text-sm border border-gray-300 rounded-md focus:outline-none focus:ring-2 focus:ring-blue-500 font-mono"
-                  />
-                  <p className="text-[10px] text-gray-400 mt-0.5">pyannote's model is gated — accept its terms on HuggingFace first, then set this env var to your access token.</p>
+                  <label className="block text-xs font-medium text-gray-700 mb-1">HuggingFace token</label>
+                  <KeyNameField label="HuggingFace token" usual="HF_TOKEN" value={hfTokenEnvVar} onChange={setHfTokenEnvVar}>
+                    <input
+                      type="text"
+                      value={hfTokenEnvVar}
+                      onChange={(e) => setHfTokenEnvVar(e.target.value)}
+                      className="w-full px-2.5 py-1.5 text-sm border border-gray-300 rounded-md focus:outline-none focus:ring-2 focus:ring-blue-500 font-mono"
+                    />
+                  </KeyNameField>
+                  <p className="text-[10px] text-gray-400 mt-0.5">pyannote's model is gated — accept its terms on HuggingFace first, then use an access token of that account.</p>
                 </div>
                 <div>
                   <label className="block text-xs font-medium text-gray-700 mb-1">Whisper model size</label>

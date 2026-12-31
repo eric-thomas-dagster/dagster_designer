@@ -4,6 +4,7 @@ import { X, Loader2, Sparkles, BarChart3, Gauge, Database } from 'lucide-react';
 import { useProjectStore } from '@/hooks/useProject';
 import { keepOtherSettings } from '@/lib/guidedEdit';
 import { API_BASE } from '@/services/api';
+import { KeyNameField } from './KeyNameField';
 import { notify } from './Notifications';
 import { extractComponentId } from '@/lib/componentId';
 import { TextSamplePreviewPanel } from './TextSamplePreviewPanel';
@@ -217,13 +218,15 @@ export function AutoMLConfigStep({
                     </select>
                   )
                 ) : (
-                  <input
-                    type="text"
-                    value={databaseUrlEnvVar}
-                    onChange={(e) => setDatabaseUrlEnvVar(e.target.value)}
-                    placeholder="env var holding the connection string, e.g. WAREHOUSE_URL"
-                    className="w-full px-2 py-1.5 text-xs border border-gray-300 rounded-md font-mono"
-                  />
+                  <KeyNameField label="Connection string" usual="WAREHOUSE_URL" value={databaseUrlEnvVar} onChange={setDatabaseUrlEnvVar}>
+                    <input
+                      type="text"
+                      value={databaseUrlEnvVar}
+                      onChange={(e) => setDatabaseUrlEnvVar(e.target.value)}
+                      placeholder="WAREHOUSE_URL"
+                      className="w-full px-2 py-1.5 text-xs border border-gray-300 rounded-md font-mono"
+                    />
+                  </KeyNameField>
                 )}
                 <textarea
                   value={sourceSql}

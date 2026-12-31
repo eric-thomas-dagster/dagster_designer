@@ -86,6 +86,21 @@ def test_a_program_and_its_key(tmp_path):
     assert agent_tools.settings_from("program_server", {**shown, "key": ""}, "x", tmp_path, made) == made
 
 
+def test_a_key_that_is_here_already_is_used_by_its_name(tmp_path):
+    (tmp_path / ".env").write_text("WIKI_KEY='Bearer abc'\nRAW=abc\n")
+    named = lambda name, form="web_server", **more: agent_tools.settings_from(form, {"url": "https://wiki.test/mcp", "command": "x", "key": {"variable": name}, **more}, "wiki", tmp_path)
+    assert named("WIKI_KEY")["headers_env"] == {"Authorization": "WIKI_KEY"}
+    assert named("RAW", header="X-Key")["headers_env"] == {"X-Key": "RAW"}
+    assert named("RAW", "program_server", key_name="API_TOKEN")["env"] == {"API_TOKEN": "{{ env.RAW }}"}
+    assert read_env_file(tmp_path) == {"WIKI_KEY": "Bearer abc", "RAW": "abc"}
+    # one that has to be sent another way is written next to it, never over it
+    (tmp_path / ".env").write_text("WIKI_KEY=abc\n")
+    assert named("WIKI_KEY")["headers_env"] == {"Authorization": "WIKI_KEY_2"}
+    assert read_env_file(tmp_path) == {"WIKI_KEY": "abc", "WIKI_KEY_2": "Bearer abc"}
+    with pytest.raises(LookupProblem, match="GONE isn't saved"):
+        named("GONE")
+
+
 @pytest.mark.parametrize("form,values", [
     ("web_server", {"url": "wiki"}), ("program_server", {"command": ""}), ("program_server", {"command": 'a "b'}),
     ("program_server", {"command": "x", "key": "s"}), ("program_server", {"command": "x", "key_name": "A"}), ("github_server", {}),

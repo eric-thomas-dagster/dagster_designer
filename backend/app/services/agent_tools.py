@@ -304,7 +304,7 @@ def _split(command: str) -> list[str]:
 def settings_from(form: str, values: dict[str, Any], key: str, folder: Path, now: dict[str, Any] | None = None) -> dict[str, Any]:
     """The general server's settings for what was typed. The key goes into `.env`, and only its name into the settings."""
     typed = {k: v.strip() if isinstance(v, str) else v for k, v in values.items()}
-    secret = connections.one_line(str(typed.get("key") or ""))
+    named, secret = connections.given_key(typed.get("key"), folder)
     out = {k: v for k, v in (now or {}).items() if k not in ("instructions", "command", "url", "type", "env" if form == "program_server" else "headers_env")}
     out.update(resource_key=key, name=(now or {}).get("name") or key)
     if typed.get("instructions"):
@@ -323,7 +323,7 @@ def settings_from(form: str, values: dict[str, Any], key: str, folder: Path, now
             raise LookupProblem("Fill in the key.")
         env = {k: v for k, v in had.items() if k == name or len(had) > 1}
         if secret:
-            env[name] = "{{ env." + keep(folder, name, secret, _variable_in(had.get(name))) + " }}"
+            env[name] = "{{ env." + keep(folder, name, secret, _variable_in(had.get(name)), named) + " }}"
         if env:
             out["env"] = env
         return out
@@ -335,7 +335,7 @@ def settings_from(form: str, values: dict[str, Any], key: str, folder: Path, now
     if secret:
         if header.lower() == "authorization" and " " not in secret:
             secret = f"Bearer {secret}"
-        out["headers_env"] = {header: keep(folder, f"{key}_key".upper(), secret, old[1] if old else None)}
+        out["headers_env"] = {header: keep(folder, f"{key}_key".upper(), secret, old[1] if old else None, named)}
     elif old:
         out["headers_env"] = {header: old[1]}
     elif form == "github_server":
@@ -343,8 +343,14 @@ def settings_from(form: str, values: dict[str, Any], key: str, folder: Path, now
     return out
 
 
-def keep(folder: Path, wanted: str, value: str, old: str | None) -> str:
-    saved, name, i = read_env_file(folder), old or wanted, 2
+def keep(folder: Path, wanted: str, value: str, old: str | None, named: str | None = None) -> str:
+    """The variable a key is in now. `named`: where it was already; used as it is, unless it has to be written another way ("Bearer …")."""
+    saved = read_env_file(folder)
+    if named:
+        if saved.get(named) == value:
+            return named
+        old = None  # the one that was replaced may be used elsewhere, and so may this one
+    name, i = old or wanted, 2
     while not old and saved.get(name) not in (None, "", value):
         name, i = f"{wanted}_{i}", i + 1
     connections.save_key(folder, name, value)
