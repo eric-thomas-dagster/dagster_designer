@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useState } from 'react';
-import { ArrowRight, Clapperboard, Contact, Database, FileText, Image, Megaphone, MessageSquare, Newspaper, Search, Sparkles, Table2, TrendingUp, Users } from 'lucide-react';
+import { ArrowRight, Clapperboard, Contact, Database, FileText, HeartPulse, Image, Megaphone, MessageSquare, Newspaper, Search, Sparkles, Table2, TrendingUp, Users } from 'lucide-react';
 import { useProjectStore } from '@/hooks/useProject';
 import { useAgentTemplates, usePipelineTemplates } from '@/hooks/useAgentTemplates';
 import { categoriesOf, findTemplates, takeRequestedTemplate, TEMPLATE_EVENT, TEMPLATES, templatesWith, type Template } from '@/lib/templates';
@@ -9,7 +9,7 @@ import { CleanUpData } from './CleanUpData';
 import { PipelineSetup } from './PipelineSetup';
 import { TemplateSetup } from './TemplateSetup';
 
-const ICONS: Record<string, typeof Table2> = { 'News and research': Newspaper, 'Pictures': Image, 'Video and audio': Clapperboard, 'Documents and web pages': FileText, 'Messages and support': MessageSquare, 'Customers': Contact, 'Sales and marketing': Megaphone, 'Predictions and trends': TrendingUp, 'Teams and planning': Users, 'Tables and reports': Table2, 'Copy and sync data': Database };
+const ICONS: Record<string, typeof Table2> = { 'News and research': Newspaper, 'Pictures': Image, 'Video and audio': Clapperboard, 'Documents and web pages': FileText, 'Messages and support': MessageSquare, 'Customers': Contact, 'Sales and marketing': Megaphone, 'Predictions and trends': TrendingUp, 'Teams and planning': Users, 'Looking after Dagster': HeartPulse, 'Tables and reports': Table2, 'Copy and sync data': Database };
 
 /** Whole pipelines to start from: search or pick a kind, fill in a few things, and the steps are in the project. */
 export function TemplatesPage({ onShowOnMap, onOpenAgents }: { onShowOnMap: () => void; onOpenAgents: () => void }) {

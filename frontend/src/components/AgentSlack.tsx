@@ -3,7 +3,7 @@ import { useQuery } from '@tanstack/react-query';
 import { useProjectStore } from '@/hooks/useProject';
 import { readable, stepsOf } from '@/lib/agentFlow';
 import { libraryProblem } from '@/lib/agentLookups';
-import { channelsFrom, fromSlack, replyWith, saveAgentWithSlack, slackLibrary, withoutReply, type SlackIn, type SlackReply } from '@/lib/agentSlack';
+import { channelsFrom, fromSlack, replyWith, REPLIES_LIBRARY, saveAgentWithSlack, slackLibrary, withoutReply, type SlackIn, type SlackReply } from '@/lib/agentSlack';
 import { EVENTS, fromTeams, teamsAnswer, type EventField, type EventIn } from '@/lib/agentTriggers';
 import type { SavedStep } from '@/lib/addStep';
 import { connectionsIn } from '@/lib/connectionChoices';
@@ -46,7 +46,50 @@ export function SlackInFields({ value, onChange }: { value: SlackIn; onChange: (
         </select>
         <span className={HELP}>Replies in a conversation it has answered count too. It reads that whole conversation each time.</span>
       </label>
+      <RepliesToo on={!!value.replies} onChange={(replies) => onChange({ ...value, replies })} label="Also answer replies under messages this app posted, such as a report" />
     </div>
+  );
+}
+
+/** Not to be ticked while the library that can do it isn't out, unless it is on already. */
+function RepliesToo({ on, onChange, label, help }: { on: boolean; onChange: (on: boolean) => void; label: string; help?: string }) {
+  const projectId = useProjectStore((s) => s.currentProject?.id ?? '');
+  const { data: old } = useQuery({ queryKey: ['library-problem', projectId, REPLIES_LIBRARY], queryFn: () => libraryProblem(projectId, REPLIES_LIBRARY), enabled: !!projectId, staleTime: 60_000 });
+  const later = !!old && !old.canUpdate && !on;
+  return (
+    <label className={`flex items-start gap-2 text-sm ${later ? 'text-gray-400' : 'text-gray-800'}`}>
+      <input type="checkbox" checked={on} disabled={later} onChange={(e) => onChange(e.target.checked)} className="mt-0.5" />
+      <span>{label}{(later || help) && <span className={HELP}>{later ? 'This comes with the next update of the component library.' : help}</span>}</span>
+    </label>
+  );
+}
+
+/** For an agent that looks after the project: tell people in Slack, and answer what they write back. Before anything else in its form. */
+export function TellInSlack({ attributes, onChange, answers, onAnswers }: { attributes: Settings; onChange: (next: Settings) => void; answers: boolean; onAnswers: (on: boolean) => void }) {
+  const projectId = useProjectStore((s) => s.currentProject?.id ?? '');
+  const only = useSlackConnection();
+  const steps = stepsOf(attributes);
+  if (!steps.length || fromSlack(attributes) || fromTeams(attributes)) return null;
+  const reply = (attributes.slack_reply || undefined) as SlackReply | undefined;
+  const change = (more: Partial<SlackReply>) => onChange({ ...attributes, slack_reply: { ...reply, ...more } });
+  return (
+    <section aria-label="Slack" className="rounded-lg border border-gray-200 p-3">
+      <label className="flex items-center gap-2 text-sm font-medium text-gray-900">
+        <input type="checkbox" checked={!!reply} onChange={(e) => { onAnswers(false); onChange(e.target.checked ? withReply(attributes, steps[steps.length - 1].id, only) : withoutReply(attributes)); }} />
+        Send it to Slack
+      </label>
+      {reply && (
+        <div className="mt-2.5 space-y-2.5 pl-6">
+          {(!only || reply.connection !== only) && <div><span className={LABEL}>Slack connection</span><div className="mt-1"><ConnectionField value={reply.connection ?? ''} wanted={SLACK} onChange={(connection) => change({ connection })} /></div></div>}
+          {reply.connection && (
+            <div><span className={LABEL}>Channel</span>
+              <LookupPicker projectId={projectId} lookup={channelLookup(reply.connection, 'id', false)} label="Channel" value={reply.channel ? [reply.channel] : []} read={channelsFrom} onChange={([channel = '']) => change({ channel })} />
+            </div>
+          )}
+          <RepliesToo on={answers} onChange={onAnswers} label="Answer when somebody replies" help="People can ask about it right under the message. This adds an agent that looks up the answer in this project's runs." />
+        </div>
+      )}
+    </section>
   );
 }
 

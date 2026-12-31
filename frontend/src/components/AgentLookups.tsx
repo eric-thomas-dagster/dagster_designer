@@ -2,7 +2,7 @@ import { useState } from 'react';
 import { Loader2, Plus } from 'lucide-react';
 import { useProjectStore } from '@/hooks/useProject';
 import { ADDING_HINT } from '@/lib/addStep';
-import { libraryProblem, limitOf, lookupsIn, prefixOf, RUNS, saveTool, toolFor, toolSettings, usesTool, withLimit, withLookup, type Lookup } from '@/lib/agentLookups';
+import { libraryProblem, limitOf, lookupsIn, prefixOf, runsOf, saveTool, toolFor, toolSettings, usesTool, withLimit, withLookup, type Lookup } from '@/lib/agentLookups';
 import { friendlyError } from '@/lib/friendlyError';
 import { useUpgradeLibrary } from '@/lib/libraryVersion';
 import type { ToolServer } from '@/services/api';
@@ -53,7 +53,7 @@ export function AgentLookups({ attributes, onChange }: {
   const [adding, setAdding] = useState(false);
   const { data: registered } = useAgentTools(project);
   if (!project) return null;
-  const lookups = [...lookupsIn(project.components), RUNS];
+  const lookups = [...lookupsIn(project.components), runsOf(project)];
 
   const toggle = (lookup: Lookup, on: boolean) => {
     if (on) return void setUp(lookup, (tool) => onChange(withLookup(attributes, tool, true)));

@@ -41,13 +41,15 @@ const INPUT_KINDS: Record<string, string> = {
 };
 
 /** An agent as a list of steps: what goes in, what each step does with it, and which model does the work. */
-export function AgentFlowEditor({ attributes: given, onChange: changed, startOnCanvas = false, canvasAction }: {
+export function AgentFlowEditor({ attributes: given, onChange: changed, startOnCanvas = false, canvasAction, output = true }: {
   attributes: Settings;
   onChange: (next: Settings) => void;
   /** Opens as a drawing instead of this form. Both change the same settings. */
   startOnCanvas?: boolean;
   /** What finishes the job from the canvas, where that isn't going back to the form. */
   canvasAction?: ReactNode;
+  /** Whether it asks where the answer goes. */
+  output?: boolean;
 }) {
   const components = useProjectStore((s) => s.currentProject?.components);
   const attributes = useMemo(() => openSlack(components ?? [], given), [components, given]);
@@ -148,7 +150,7 @@ export function AgentFlowEditor({ attributes: given, onChange: changed, startOnC
           <button type="button" onClick={() => setAdding(steps.length)} className={`${LINK} mt-2`}><Plus className="h-3.5 w-3.5" /> Add a step</button>
         )}
       </section>
-      <FlowOutput attributes={attributes} onChange={onChange} />
+      {output && <FlowOutput attributes={attributes} onChange={onChange} />}
       <FlowModel attributes={attributes} onChange={onChange} />
       {steps.length > 0 && !canvas && (
         <section>

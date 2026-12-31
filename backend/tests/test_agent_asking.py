@@ -145,3 +145,21 @@ def test_says_what_is_in_the_way(shop, tmp_path_factory):
 def test_the_tool_is_called_by_what_it_does():
     server = _c("ask_agents", "DagsterWorkflowToolsComponent", **asking.settings([], "shop", [{"name": "shop_rules", "asset_key": ["a"], "description": "x"}]))
     assert agent_tools._in_words(server, None, {}) == {"service": "Other agents", "about": "Can ask shop rules"}
+
+
+def test_the_lookup_of_runs_gets_what_the_project_needs_to_load(shop):
+    from app.services.agent_asking import follow
+    runs = _c("runs_lookup", "DagsterInstanceToolsComponent", mcp_server_resource_key="runs_lookup", definitions_module="shop.definitions")
+    plain = _c("other", "DagsterInstanceToolsComponent", mcp_server_resource_key="other")
+    shop.project.components += [runs, plain]
+    for c in (runs, plain):
+        (shop.defs / c.id).mkdir()
+        (shop.defs / c.id / "defs.yaml").write_text(yaml.safe_dump({"type": c.component_type, "attributes": c.attributes}))
+    assert follow(shop.project, shop.folder)
+    want = ["PATH", "HOME", "USERPROFILE", "ANTHROPIC_API_KEY", "OPENAI_API_KEY"]
+    assert runs.attributes["mcp_extra_env_vars"] == want
+    assert yaml.safe_load((shop.defs / "runs_lookup/defs.yaml").read_text())["attributes"]["mcp_extra_env_vars"] == want
+    assert "mcp_extra_env_vars" not in plain.attributes
+    assert not follow(shop.project, shop.folder)
+    shop.project.components = [c for c in shop.project.components if c.id != "desk"]
+    assert follow(shop.project, shop.folder) and "OPENAI_API_KEY" not in runs.attributes["mcp_extra_env_vars"]

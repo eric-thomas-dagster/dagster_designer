@@ -60,10 +60,21 @@ def state(components: list[Any], folder: Path, component: str) -> dict[str, Any]
 
 
 def settings(components: list[Any], module: str, agents: list[dict[str, Any]], now: dict[str, Any] | None = None) -> dict[str, Any]:
-    from .mcp_tools import env_names
-    keys = sorted(set().union(*(env_names(c.attributes or {}) for c in components if c is not server_of(components))) - set(_ALWAYS))
     return {"resource_key": f"{SERVER}_tools", "definitions_module": f"{module}.definitions", **(now or {}), "allow": ["ask_agent"], "agents": agents,
-            "mcp_server_resource_key": SERVER, "mcp_extra_env_vars": [*_ALWAYS, *keys]}
+            "mcp_server_resource_key": SERVER, "mcp_extra_env_vars": _variables(components)}
+
+
+def _variables(components: list[Any]) -> list[str]:
+    """What a program that loads this project has to be handed: every variable a step reads. The lists themselves don't count."""
+    from .mcp_tools import env_names
+    keys = set().union(*(env_names({k: v for k, v in (c.attributes or {}).items() if k != "mcp_extra_env_vars"}) for c in components)) - set(_ALWAYS)
+    return [*_ALWAYS, *sorted(keys)]
+
+
+def _about_runs(components: list[Any]) -> list[tuple[Any, dict[str, Any]]]:
+    """The tools that look at this project's runs and also load it, to know what depends on what, with what they should say now."""
+    found = ((c, c.attributes or {}) for c in components if _kind(c) == "DagsterInstanceTools" and (c.attributes or {}).get("definitions_module"))
+    return [(c, new) for c, was in found if (new := {**was, "mcp_extra_env_vars": _variables(components)}) != was]
 
 
 def card(component: str, name: str, about: str) -> dict[str, Any]:
@@ -89,19 +100,22 @@ def current(components: list[Any]) -> dict[str, Any] | None:
 
 
 def follow(project: Any, folder: Path) -> bool:
-    """Brings the list up to date after an agent changed or went, in the file and in `project`, which the caller saves."""
-    from ..core.project_files import find_defs_dir
+    """Brings the list, and what the tools need to load the project, up to date after a step changed or went. In the files and in
+    `project`, which the caller saves."""
     new = current(project.components)
-    if new is None:
-        return False
-    server = server_of(project.components)
-    where = find_defs_dir(folder, server.id)
+    changed = [(server_of(project.components), new)] if new is not None else []
+    return any([_rewrite(folder, c, attributes) for c, attributes in [*changed, *_about_runs(project.components)]])
+
+
+def _rewrite(folder: Path, component: Any, attributes: dict[str, Any]) -> bool:
+    from ..core.project_files import find_defs_dir
+    where = find_defs_dir(folder, component.id)
     file = where / "defs.yaml" if where else None
     if file is None or not file.exists():
         return False
     was = yaml.safe_load(file.read_text(encoding="utf-8")) or {}
-    file.write_text(yaml.safe_dump({**was, "attributes": new}, sort_keys=False, allow_unicode=True), encoding="utf-8")
-    server.attributes = new
+    file.write_text(yaml.safe_dump({**was, "attributes": attributes}, sort_keys=False, allow_unicode=True), encoding="utf-8")
+    component.attributes = attributes
     return True
 
 
