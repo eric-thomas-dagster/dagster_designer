@@ -7,6 +7,7 @@ import { accountOf, type Components } from './aiAccount';
 import { asksClaudeCode, CLAUDE_MODEL_SINCE, needsTools } from './claudeCodeModel';
 import type { BatchInstallItem } from './installViaCli';
 import { modelName } from './knowledgeStores';
+import { buildOwn, ownAnswer } from './ownTemplates';
 import { pathFieldKind } from './pathFields';
 import bundled from './pipelineTemplates.json';
 import { buildCron, type Cadence, type When } from './quickSchedule';
@@ -16,7 +17,7 @@ type Json = any;
 type Answers = Record<string, any>;
 type Conditions = Record<string, unknown>;
 
-export const FIELD_TYPES = ['text', 'long_text', 'number', 'yes_no', 'choice', 'list', 'file', 'folder', 'key', 'connection', 'accounts', 'one_way'] as const;
+export const FIELD_TYPES = ['text', 'long_text', 'number', 'yes_no', 'choice', 'list', 'file', 'folder', 'key', 'connection', 'accounts', 'one_way', 'table'] as const;
 export type FieldType = (typeof FIELD_TYPES)[number];
 
 export interface TemplateField {
@@ -38,11 +39,13 @@ export interface TemplateField {
   sign_in?: string;
   at_least?: number;
   changes?: boolean;
+  /** In somebody's own template: the connection or table of the first project that this one takes the place of, everywhere. */
+  replaces?: string;
   /** For one_way, where copies go: the accounts question it is about. */
   of?: string;
 }
 export interface TemplatePart { title: string; fields: TemplateField[] }
-interface TemplateStep { id: string; component: string; when?: Conditions; ai?: boolean; /** Only when everything before it worked. */ last?: boolean; settings: Json }
+interface TemplateStep { id: string; component: string; when?: Conditions; ai?: boolean; /** Only when everything before it worked. */ last?: boolean; settings: Json; /** In somebody's own template: the assets it made. */ makes?: string[] }
 export interface PipelineTemplate {
   id: string; title: string; description: string; category: string; words?: string; needs: string; name: string;
   shows: string[];
@@ -56,6 +59,9 @@ export interface PipelineTemplate {
   library?: Record<string, string>;
   slackLayout?: MessageLayout;
   emailLayout?: MessageLayout;
+  /** Made by somebody from steps they had (ownTemplates.ts). `names`: every name in it that a copy changes. */
+  own?: boolean;
+  names?: string[];
 }
 /** What can start it by itself: a new file in a folder, or a change in one file. */
 export interface TemplateWatch {
@@ -148,8 +154,8 @@ export const isShown = (when: Conditions | undefined, answers: Answers): boolean
 const fieldsOf = (t: PipelineTemplate) => t.form.flatMap((p) => p.fields);
 
 /** What the form starts with. */
-export const firstAnswers = (t: PipelineTemplate, name: string): Answers =>
-  Object.fromEntries(fieldsOf(t).map((f) => [f.id, isEmpty(f.default) ? (['list', 'accounts', 'one_way'].includes(f.type ?? '') ? [] : '') : fillIn(f.default, { name })]));
+export const firstAnswers = (t: PipelineTemplate, name: string): Answers => t.own ? Object.fromEntries(fieldsOf(t).map((f) => [f.id, ownAnswer(f, name)]))
+  : Object.fromEntries(fieldsOf(t).map((f) => [f.id, isEmpty(f.default) ? (['list', 'accounts', 'one_way'].includes(f.type ?? '') ? [] : '') : fillIn(f.default, { name })]));
 
 /** An answer as the steps get it: without empty lines and spaces around it, and only the ID of a pasted link. */
 function clean(f: TemplateField, v: unknown): unknown {
@@ -217,6 +223,7 @@ export function buildWatch(t: PipelineTemplate, answers: Answers, name: string, 
 
 /** The steps to add, in order. */
 export function buildPipeline(t: PipelineTemplate, answers: Answers, name: string, model: ModelChoice, components: Components): BatchInstallItem[] {
+  if (t.own) return buildOwn(t, answers, name);
   const fields = fieldsOf(t);
   const known = knownFrom(t, answers, name);
   const made: BatchInstallItem[] = [];
@@ -272,7 +279,7 @@ export const buildSchedule = (name: string, when: When, timezone: string, steps:
 });
 /** What a step makes: an agent makes one thing for each of its own steps that it keeps. */
 export const assetsOf = (s: BatchInstallItem): string[] =>
-  (['cron_schedule', 'asset_job', 'filesystem_monitor'].includes(s.component_id) ? [] : s.component_id === 'agentic_pipeline' ? (s.attributes.outputs?.assets ?? []).map((id: string) => `${s.attributes.asset_name_prefix}_${id}`) : [s.attributes.asset_name]);
+  s.makes ?? (['cron_schedule', 'asset_job', 'filesystem_monitor'].includes(s.component_id) ? [] : s.component_id === 'agentic_pipeline' ? (s.attributes.outputs?.assets ?? []).map((id: string) => `${s.attributes.asset_name_prefix}_${id}`) : [s.attributes.asset_name]);
 
 /** The components whose settings the form asks about right now: a template for many apps only needs the one picked. */
 export const askedAbout = (t: PipelineTemplate, answers: Answers): string[] =>
@@ -304,8 +311,8 @@ export function shapeOf(f: TemplateField, t: PipelineTemplate, schemas: Record<s
 const ENDINGS = /^(slack_message_send|msteams_message_send|smtp_send_asset|notion_brief_page|dataframe_to_\w+|google_sheets_row_upsert)$/;
 /** What to show when it has run: the text or table itself, and not that it was sent or saved. */
 export function resultOf(steps: BatchInstallItem[], name: string): string {
-  const last = steps[steps.length - 1];
+  const last = steps.filter((s) => !s.makes || s.makes.length).pop();
   if (!last) return '';
   if (steps.some((s) => s.instance_name === `${name}_message`)) return `${name}_message`;
-  return ENDINGS.test(last.component_id) ? last.attributes.upstream_asset_key : assetsOf(last).slice(-1)[0];
+  return ENDINGS.test(last.component_id) ? last.attributes.upstream_asset_key ?? assetsOf(last)[0] : assetsOf(last).slice(-1)[0];
 }

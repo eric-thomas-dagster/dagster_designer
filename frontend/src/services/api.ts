@@ -1,4 +1,5 @@
 import { withoutAsks } from '@/lib/agentAsks';
+import type { PipelineTemplate } from '@/lib/pipelineTemplates';
 import type { AgentChange, AgentHistory, WordEdit } from '@/lib/agentHistory';
 import { learnComponentIds } from '@/lib/componentId';
 import { trackRun } from '@/lib/runningAssets';
@@ -4800,6 +4801,13 @@ export interface AgentAsking {
   others: { component: string; about: string | null }[];
   asked_by: string[];
 }
+
+/** Templates people made from their own steps. */
+export const ownTemplatesApi = {
+  all: async (): Promise<PipelineTemplate[]> => (await api.get('/own-templates')).data.templates,
+  save: async (template: PipelineTemplate): Promise<{ template: PipelineTemplate; left_out: string[] }> => (await api.post('/own-templates', template)).data,
+  remove: async (id: string): Promise<void> => { await api.delete(`/own-templates/${id}`); },
+};
 
 export const agentsApi = {
   /** Whether Dagster can try this agent again by itself, and which of its steps would then do everything twice. */

@@ -14,6 +14,7 @@ import {
   type PipelineTemplate, type TemplateField,
 } from '@/lib/pipelineTemplates';
 import { modelName } from '@/lib/knowledgeStores';
+import { forProject } from '@/lib/ownTemplates';
 import { openRecipeEditor } from '@/lib/recipeEditor';
 import { aboutAColumn, buildForTabs, opensRecipe, isWorkbook, tableField, unknownColumns, type FileTab } from '@/lib/fileTabs';
 import { describeWhen, isValidCron, type When } from '@/lib/quickSchedule';
@@ -34,9 +35,11 @@ const NONE: FileTab[] = [];
 const exampleOf = (f: TemplateField) => (f.example === undefined ? undefined : `For example:${Array.isArray(f.example) ? ['', ...f.example].join('\n') : ` ${f.example}`}`);
 
 /** A template that comes with a form of its own. What a question looks like comes from the setting it is for. */
-export function PipelineSetup({ template, onBack, onShowOnMap }: { template: PipelineTemplate; onBack: () => void; onShowOnMap: () => void }) {
+export function PipelineSetup({ template: given, onBack, onShowOnMap }: { template: PipelineTemplate; onBack: () => void; onShowOnMap: () => void }) {
   const project = useProjectStore((s) => s.currentProject)!;
   const components = project.components;
+  // As it was when the form opened: adding its steps changes the project under it.
+  const [template] = useState(() => forProject(given, project));
   const taken = useMemo(() => takenNames(project), [project]);
   const [name, setName] = useState(() => freeName(template.name, new Set([...taken].flatMap((t) => t.split('_').map((_, i, words) => words.slice(0, i + 1).join('_'))))));
   const [answers, setAnswers] = useState(() => firstAnswers(template, name));
@@ -82,7 +85,7 @@ export function PipelineSetup({ template, onBack, onShowOnMap }: { template: Pip
   const canBackUp = hasAiStep(built) && !!library?.latest && !isOlder(library.latest, BACKUP_SINCE);
   const own = canBackUp ? withBackup(built, backup) : built;
   const perFile = isPerFile(template, answers);
-  const bucketsWork = !perFile && !!library?.latest && !isOlder(library.latest, BUCKET_SINCE);
+  const bucketsWork = !template.own && !perFile && !!library?.latest && !isOlder(library.latest, BUCKET_SINCE);
   const [keep, setKeep] = useState({ online: false, address: '', connection: '' });
   const makesFiles = keepsFiles(own), readsOnline = readsBucket(template, answers);
   const online = bucketsWork && makesFiles && keep.online;
@@ -119,7 +122,7 @@ export function PipelineSetup({ template, onBack, onShowOnMap }: { template: Pip
         return fields.length > 0 && (
           <Part key={part.title} title={part.title}>
             {fields.map((f) => f.type === 'one_way' ? <Way key={f.id} field={f} answers={answers} onChange={(v) => set(f.id, v)} /> : (
-              <Question key={f.id} field={f} shape={shapeOf(f, template, schemas)} value={answers[f.id]} onChange={(v) => set(f.id, v)} projectId={project.id} tables={asksForTable(template, f) ? tables : undefined} goesTo={online && /\.(output_dir|file_path)$/.test(f.setting ?? '') && !asksForTable(template, f) ? keep.address.trim() || 'cloud storage' : undefined} columns={aboutAColumn(f.label) ? columns : undefined}>
+              <Question key={f.id} field={f} shape={shapeOf(f, template, schemas)} value={answers[f.id]} onChange={(v) => set(f.id, v)} projectId={project.id} tables={f.type === 'table' || asksForTable(template, f) ? tables : undefined} goesTo={online && /\.(output_dir|file_path)$/.test(f.setting ?? '') && !asksForTable(template, f) ? keep.address.trim() || 'cloud storage' : undefined} columns={aboutAColumn(f.label) ? columns : undefined}>
                 {f.id === table?.id && unread && isWorkbook(file) && <p role="alert" className="mt-1 text-xs text-amber-800">{(unread as any)?.response?.data?.detail ?? 'This file couldn’t be opened.'}</p>}
                 {f.id === table?.id && tabs.length > 1 && <Tabs tabs={tabs} picked={picked} several={template.tabs === 'each'} onPick={(names) => setChosen({ file, tabs: names })} />}
               </Question>
@@ -243,6 +246,14 @@ function Question({ field, shape, value, onChange, projectId, columns, tables, g
       </div>
     );
   }
+  if (type === 'table') return (
+    <Field label={field.label} help={help}>
+      <select value={value ?? ''} onChange={(e) => onChange(e.target.value)} className={INPUT}>
+        {!value && <option value="">{tables?.length ? 'Choose a table…' : 'This project has no tables yet'}</option>}
+        {[...new Set([...(value ? [value] : []), ...tables ?? []])].map((k) => <option key={k}>{k}</option>)}
+      </select>
+    </Field>
+  );
   if (type === 'yes_no') return <div><Tick on={value === true} onChange={onChange}>{field.label}</Tick>{help && <p className="mt-1 text-xs text-gray-500">{help}</p>}</div>;
   if (type === 'file' || type === 'folder') {
     const kind = type === 'file' ? 'file' : 'directory';

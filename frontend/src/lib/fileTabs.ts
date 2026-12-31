@@ -10,6 +10,7 @@ export interface FileTab { name: string; columns: string[]; /** The ones with te
 
 /** The one question about a table file that is asked now. None when there are more: then it isn't clear whose columns are meant. */
 export function tableField(t: PipelineTemplate, answers: Answers) {
+  if (t.own) return null;
   const reads = new Set(t.steps.filter((s) => s.component === 'file_ingestion').map((s) => `${s.id}.file_path`));
   const asked = t.form.flatMap((p) => p.fields).filter((f) => f.setting && reads.has(f.setting) && isShown(f.when, answers));
   return asked.length === 1 ? asked[0] : null;

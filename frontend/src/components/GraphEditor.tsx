@@ -3,7 +3,7 @@ import { openRun } from '@/lib/runLink';
 import { Few } from './Few';
 import { useQuery } from '@tanstack/react-query';
 import { onFocusOnMap, takeFocusOnMap } from '@/lib/mapFocus';
-import React, { memo, useCallback, useEffect, useRef, useState } from 'react';
+import React, { memo, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { useSimpleMode } from '@/hooks/useSimpleMode';
 import { PageHeader } from './PageHeader';
 import { askWhatGoesIn } from './AgentRun';
@@ -13,6 +13,7 @@ import { groupTitle, shownKinds, stepAbout, stepTitle } from '@/lib/stepTitle';
 import { isManualLayout, markManualLayout } from '@/lib/manualLayout';
 import { ioIncompatibility } from '@/lib/ioCompat';
 import { takeToShow } from '@/lib/newStep';
+import { SaveTemplateDialog } from './SaveTemplateDialog';
 import { connectingStep, deleteStep, newStepLoads, onStepEdit, rememberPlace } from '@/lib/stepEdits';
 import { createHistory, createLineQueue, droppedStep, getMapDrop, makesLoop, setMapDrop, underPoint, type Edit, type LineChange } from '@/lib/mapEdits';
 import { AddStepHere } from './AddStepHere';
@@ -2399,6 +2400,9 @@ function GraphEditorInner({ onNodeSelect, onPrimitiveClick, onAddDataSource, vie
     );
   }, [onNodeSelect, setNodes]);
 
+  const [savingTemplate, setSavingTemplate] = useState<string[] | null>(null);
+  const pickedSteps = useMemo(() => [...new Set(nodes.filter((n) => n.selected && n.data?.node_kind === 'asset' && n.data?.component_id).map((n) => String(n.data.component_id)))], [nodes]);
+
   /** Deletes the steps that make these boxes, at once: one Undo brings them all back. */
   const deleteBoxes = useCallback((boxes: Node[]) => {
     if (!currentProject) return;
@@ -3661,6 +3665,7 @@ function GraphEditorInner({ onNodeSelect, onPrimitiveClick, onAddDataSource, vie
         );
       })()}
 
+      {savingTemplate && <SaveTemplateDialog picked={savingTemplate} onClose={() => setSavingTemplate(null)} />}
       {viewMode === 'graph' && (
       <div ref={mapPane} className="flex-1 min-h-0 relative">
       {nextStep && (
@@ -3743,6 +3748,12 @@ function GraphEditorInner({ onNodeSelect, onPrimitiveClick, onAddDataSource, vie
             setNodes={setNodes}
             onCollapseGroup={collapseToGroups ? handleCollapseGroup : handleCollapseGroupFromFlatView}
           />
+        )}
+        {!readOnlyMode && !(currentProject as any)?.is_dagster_plus && pickedSteps.length > 1 && (
+          <Panel position="top-center" className="flex items-center gap-3 rounded-md border border-gray-200 bg-white px-3 py-1.5 text-sm text-gray-700 shadow-sm">
+            {pickedSteps.length} steps picked
+            <button type="button" onClick={() => setSavingTemplate(pickedSteps)} className="text-primary hover:underline">Save as a template</button>
+          </Panel>
         )}
         <Background variant={BackgroundVariant.Dots} gap={16} size={1} />
         <KeepSelectedInView />

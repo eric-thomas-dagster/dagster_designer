@@ -95,6 +95,8 @@ export interface BatchInstallItem {
   attributes: Record<string, any>;
   /** The library version that has these settings, when older ones don't. */
   needs_version?: string;
+  /** What it makes, where its settings don't say so in a way every step shares. */
+  makes?: string[];
 }
 
 export interface BatchInstallResult {
