@@ -2266,7 +2266,7 @@ export interface SentKeys { sent: string[]; kept: string[]; still_needed: string
 
 export const envVarsApi = {
   /** The names of the keys this project uses, and what it's called on Dagster+ once published. */
-  keys: async (projectId: string): Promise<{ keys: { name: string; filled_in: boolean }[]; location_name: string | null }> => (await api.get(`/env/${projectId}/keys`)).data,
+  keys: async (projectId: string, on?: { deployment: string; location_name: string }): Promise<{ keys: { name: string; filled_in: boolean }[]; location_name: string | null; /** Those that this deployment has already. */ there?: string[] | null }> => (await api.get(`/env/${projectId}/keys`, { params: on })).data,
   /** Put them in Dagster+, for this project only. The ones that are there already stay as they are. */
   sendKeys: async (projectId: string, body: { deployment: string; location_name: string; organization?: string; region?: string; api_token?: string }): Promise<SentKeys> =>
     (await api.post(`/env/${projectId}/send-keys`, body, { timeout: 120_000 })).data,

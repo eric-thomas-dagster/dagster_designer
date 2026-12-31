@@ -169,3 +169,22 @@ def test_a_bucket_address_brings_what_opens_it():
     assert requirements_for_config("object_store_copy_asset", {"source_url": "az://a/b", "dest_url": "s3://c/d"}) == ["adlfs", "s3fs"]
     assert requirements_for_config("file_ingestion", {"file_path": "C:/x/in.csv", "description": "from s3://shop"}) == []
     assert requirements_for_config("something_else", {"url": "s3://shop"}) == []
+
+
+def test_a_requirement_in_quotes_is_still_one(tmp_path):
+    p = _project(tmp_path)
+    (p / ".venv/lib/python3.12/site-packages/dagster_community_components/assets/ai/openai_agent/requirements.txt").write_text('"flaml[automl]"\nopenai>=1.0\n', encoding="utf-8")
+    assert cd.requirements_for_component(p, "openai_agent") == ["flaml[automl]", "openai>=1.0"]
+
+
+def test_what_an_extra_adds_has_to_be_there_too(tmp_path):
+    """flaml without lightgbm is installed, and still can't do what flaml[automl] is for."""
+    import subprocess
+    import sys
+    for name, needs in (("shop", 'Requires-Dist: boxes; extra == "all"\nRequires-Dist: winbox; extra == "all" and sys_platform == "none"\n'), ("full", 'Requires-Dist: shop; extra == "all"\n')):
+        d = tmp_path / f"{name}-1.0.dist-info"
+        d.mkdir()
+        (d / "METADATA").write_text(f"Metadata-Version: 2.1\nName: {name}\nVersion: 1.0\nProvides-Extra: all\n{needs}", encoding="utf-8")
+    code = f"import sys; sys.path.insert(0, {str(tmp_path)!r})\n" + cd._CHECK_SCRIPT
+    r = subprocess.run([sys.executable, "-c", code, json.dumps(["shop", "shop[all]", "full[all]", "gone"])], capture_output=True, text=True, encoding="utf-8")
+    assert json.loads(r.stdout) == ["shop[all]", "gone"], r.stderr

@@ -1530,6 +1530,7 @@ async def install_component(
                 # Handle lines with comments
                 if '#' in line:
                     line = line.split('#')[0].strip()
+                line = line.strip("\"'")
                 if line:
                     packages_to_install.append(line)
 

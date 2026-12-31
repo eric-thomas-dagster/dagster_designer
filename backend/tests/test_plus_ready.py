@@ -216,3 +216,11 @@ def test_files_read_through_the_project_folder_go_in_the_package(tmp_path):
 def test_a_project_packed_another_way_is_left_alone(tmp_path):
     (tmp_path / "pyproject.toml").write_text('[project]\nname = "p"\n', encoding="utf-8")
     assert plus_ready.pack_files(tmp_path) == [] and (tmp_path / "pyproject.toml").read_text(encoding="utf-8") == '[project]\nname = "p"\n'
+
+
+def test_a_folder_that_is_there_already_is_used_again(tmp_path):
+    for d, text in (("out/photos", "x"), ("p/photos", "x"), ("q/photos", "y")):
+        (tmp_path / d / "sub").mkdir(parents=True)
+        (tmp_path / d / "sub/1.jpg").write_text(text, encoding="utf-8")
+    assert plus_ready._free_name(tmp_path / "p", tmp_path / "out/photos") == tmp_path / "p/photos"
+    assert plus_ready._free_name(tmp_path / "q", tmp_path / "out/photos") == tmp_path / "q/photos-2"

@@ -307,6 +307,9 @@ def check(root: Path) -> list[dict[str, Any]]:
 
 
 def _same(a: Path, b: Path) -> bool:
+    if a.is_dir() and b.is_dir():
+        here, there = ({f.relative_to(d).as_posix() for f in d.rglob("*") if f.is_file()} for d in (a, b))
+        return here == there and all(_same(a / f, b / f) for f in here)
     return a.is_file() and b.is_file() and filecmp.cmp(a, b, shallow=False)
 
 

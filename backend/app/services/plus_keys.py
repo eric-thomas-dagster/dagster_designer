@@ -49,6 +49,12 @@ async def _there(org: str, region: str, token: str, deployment: str, location: s
             if s.get("fullDeploymentScope") and (not s.get("locationNames") or location in s["locationNames"])}
 
 
+async def already_there(project: Any, org: str, region: str, token: str, deployment: str, location: str) -> list[str] | None:
+    """The project's keys that Dagster+ has already, by name."""
+    there = await _there(org, region, token, deployment, location)
+    return None if there is None else sorted(there & set(keys_of(project)))
+
+
 async def send(project: Any, org: str, region: str, token: str, deployment: str, location: str, *, wanted: bool = True) -> dict[str, Any]:
     """Give one code location of a full deployment the project's keys. One that is there already stays as it is: somebody may
     have put another value there on purpose. `still_needed` are the ones a person has to add; not `wanted` only finds those out."""

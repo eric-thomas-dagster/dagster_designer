@@ -40,6 +40,7 @@ export function PublishServerlessDialog({ open, onOpenChange, projectId, project
   const { data: tools } = useQuery({ queryKey: ['agent-tools', projectId, 'publish'], queryFn: () => agentToolsApi.list(projectId), enabled: open });
   const staysHere = (tools?.servers ?? []).filter((s) => s.on_dagster_plus && s.on_dagster_plus !== 'kept').map((s) => s.name);
   const { data: keys, isError: keysUnknown } = useQuery({ queryKey: ['project-keys', projectId, 'publish'], queryFn: () => envVarsApi.keys(projectId), enabled: open, staleTime: 0 });
+  const { data: places } = useQuery({ queryKey: ['deployments-to-publish', projectId, session?.organization], queryFn: () => agentToolsApi.deployments(projectId), enabled: open && !!session?.signed_in });
   // Only what was listed on screen is sent.
   const filled = (keys?.keys ?? []).filter((k) => k.filled_in).map((k) => k.name);
   const empty = (keys?.keys ?? []).filter((k) => !k.filled_in).map((k) => k.name);
@@ -56,6 +57,16 @@ export function PublishServerlessDialog({ open, onOpenChange, projectId, project
   useEffect(() => { if (!open) { setSent(null); setApiToken(''); } }, [open]);
 
   const usingSignIn = !apiToken.trim() && !!session?.signed_in && (session.organization || '').toLowerCase() === organization.trim().toLowerCase();
+  // The names, when it's the organization of the sign-in. Of another one, somebody has to type it.
+  const deployments = usingSignIn ? places?.deployments ?? [] : [];
+  useEffect(() => { if (deployments.length && !deployments.includes(deployment)) setDeployment(places?.chosen ?? deployments[0]); });
+  const { data: found } = useQuery({
+    queryKey: ['project-keys', projectId, 'there', deployment, name || suggested], queryFn: () => envVarsApi.keys(projectId, { deployment, location_name: name || suggested }),
+    enabled: open && deployments.includes(deployment) && !!keys?.keys.length, staleTime: 0,
+  });
+  const there = usingSignIn ? found?.there ?? [] : [];
+  const toSend = filled.filter((k) => !there.includes(k));
+  const missing = empty.filter((k) => !there.includes(k));
   const ready = !!organization.trim() && (!!apiToken.trim() || usingSignIn) && !!deployment.trim() && (way === 'here' || github) && (!!keys || keysUnknown) && !publishing;
 
   const publish = async () => {
@@ -133,7 +144,7 @@ export function PublishServerlessDialog({ open, onOpenChange, projectId, project
                   : <DagsterPlusSignIn compact />}
               </div>
               <div className="grid grid-cols-2 gap-3">
-                <label><span className={LABEL}>Deployment</span><input className={FIELD} value={deployment} onChange={(e) => setDeployment(e.target.value)} /></label>
+                <label><span className={LABEL}>Deployment</span>{deployments.length ? <select className={FIELD} value={deployment} onChange={(e) => setDeployment(e.target.value)}>{deployments.map((d) => <option key={d}>{d}</option>)}</select> : <input className={FIELD} value={deployment} onChange={(e) => setDeployment(e.target.value)} />}</label>
                 <label><span className={LABEL}>Name on Dagster+</span><input className={FIELD} value={name} onChange={(e) => setName(e.target.value)} placeholder={suggested} /></label>
               </div>
               <details className="text-xs text-gray-600">
@@ -144,13 +155,14 @@ export function PublishServerlessDialog({ open, onOpenChange, projectId, project
                 </div>
               </details>
               {!keys && <p className="text-xs text-gray-500">{keysUnknown ? "Couldn't look up which keys it uses, so none are sent." : 'Looking up which keys it uses…'}</p>}
-              {filled.length > 0 && (
+              {there.length > 0 && <p className="flex items-start gap-2 text-xs text-gray-700"><Check className="mt-0.5 h-3.5 w-3.5 flex-shrink-0 text-emerald-600" /><span className="min-w-0 break-words">Already on Dagster+, and used as they are: {there.join(', ')}</span></p>}
+              {toSend.length > 0 && (
                 <label className="flex items-start gap-2 text-sm text-gray-800">
                   <input type="checkbox" className="mt-1" checked={sendKeys} onChange={(e) => setSendKeys(e.target.checked)} />
-                  <span>Send its keys to Dagster+ too<span className="block break-words text-xs text-gray-500">{filled.join(', ')}. Only this project can use them. Keys that are there already stay as they are.</span></span>
+                  <span>Send its keys to Dagster+ too<span className="block break-words text-xs text-gray-500">{toSend.join(', ')}. Only this project can use them.</span></span>
                 </label>
               )}
-              {empty.length > 0 && <p className="text-xs text-amber-800">Not filled in on this computer: {empty.join(', ')}</p>}
+              {missing.length > 0 && <p className="text-xs text-amber-800">{found?.there ? 'Neither on this computer nor on Dagster+' : 'Not filled in on this computer'}: {missing.join(', ')}</p>}
               {way === 'github' && !ways?.set_up && <p className="text-xs text-gray-500">This also gives the repository a Dagster+ token, kept as a GitHub secret, so that it may deploy. Your own keys and passwords never go to GitHub.</p>}
               {staysHere.length > 0 && <p className="rounded border border-gray-200 bg-gray-50 p-2 text-xs text-gray-700">Agents can't use {staysHere.join(', ')} once published: signed in on this computer only. To change that, open Connections and choose “Use it on Dagster+”.</p>}
             </div>
