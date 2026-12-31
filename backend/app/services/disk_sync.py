@@ -11,9 +11,10 @@ change batch names, so everything Designer keeps about the others (labels, layou
 from __future__ import annotations
 
 import re
+import subprocess
 from datetime import datetime
 
-from .saved_paths import for_file
+from .saved_paths import KEPT_HERE, for_file
 
 # <module>/defs/<id>/defs.yaml or src/<module>/defs/<id>/defs.yaml: the two layouts discovery reads.
 _COMPONENT_YAML = re.compile(r"^(?:src/)?[^/]+/defs/(?P<id>[^/]+)/defs\.ya?ml$")
@@ -59,8 +60,31 @@ def _found_on_disk(project_service, project) -> dict:
 
 def _differs(project_dir, listed, found) -> bool:
     """Whether the file says something else than Designer's list. A path is written with or without `{{ project_root }}` filled in."""
-    return (listed.component_type, for_file(listed.attributes or {}, project_dir), listed.translation or None) != (
-        found.component_type, for_file(found.attributes or {}, project_dir), found.translation or None)
+    def said(c) -> tuple:
+        attributes = for_file(c.attributes or {}, project_dir)
+        inside = attributes.pop("translation", None)  # either place means the same, see _discover_components
+        return c.component_type, attributes, c.translation or inside or None
+
+    kind, attributes, translation = said(found)
+    return said(listed.model_copy(update={"attributes": _with_what_is_kept_here(listed.attributes or {}, found.attributes or {}, only=True)})) != (kind, attributes, translation)
+
+
+def _with_what_is_kept_here(listed: dict, in_file: dict, only: bool = False) -> dict:
+    """The file's settings plus what only Designer keeps; with `only`, the listed settings without that."""
+    here = {k: v for k, v in listed.items() if k in KEPT_HERE and k not in in_file}
+    return {k: v for k, v in listed.items() if k not in here} if only else {**here, **in_file}
+
+
+def _were_there(root, paths: list[str]) -> set[str]:
+    """Which of these missing files git knows. Some steps in the list never had a file, so its absence alone says nothing."""
+    def git(*args: str) -> bool:
+        r = subprocess.run(["git", *args], cwd=root, capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=10)
+        return r.returncode == 0 and bool(r.stdout.strip())
+
+    try:
+        return {p for p in paths if git("ls-files", "--", p) or git("log", "-1", "--diff-filter=D", "--format=%h", "--", p)}
+    except (OSError, subprocess.SubprocessError):
+        return set()
 
 
 def missed(project_service, project) -> list[dict]:
@@ -75,7 +99,9 @@ def missed(project_service, project) -> list[dict]:
     changes += [{"kind": "modified", "path": paths[cid]} for cid in sorted(found.keys() & known.keys())
                 if _differs(root, known[cid], found[cid]) and _uses_attributes_shape(root, cid)]
     defs = next(iter(paths.values())).rsplit("/", 2)[0]
-    return changes + [{"kind": "deleted", "path": f"{defs}/{cid}/defs.yaml"} for cid in sorted(known.keys() - paths.keys())]
+    gone = [f"{defs}/{cid}/defs.yaml" for cid in sorted(known.keys() - paths.keys())]
+    there = _were_there(root, gone) if gone else set()
+    return changes + [{"kind": "deleted", "path": p} for p in gone if p in there]
 
 
 def sync_components(project_service, project_id: str, changes: list[dict]):
@@ -106,7 +132,7 @@ def sync_components(project_service, project_id: str, changes: list[dict]):
         elif _uses_attributes_shape(project_dir, cid):
             if _differs(project_dir, existing, found):
                 existing.component_type = found.component_type
-                existing.attributes = found.attributes
+                existing.attributes = _with_what_is_kept_here(existing.attributes or {}, found.attributes or {})
                 existing.translation = found.translation
                 summary["updated"].append(cid)
 

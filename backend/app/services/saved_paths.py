@@ -3,6 +3,9 @@ from pathlib import Path
 
 ROOT = "{{ project_root }}"
 
+# What Designer keeps about a step itself. Most components have no such setting, so its file doesn't say it: that's no change.
+KEPT_HERE = ("description", "deps", "label", "componentType", "component_type", "attributes")
+
 
 def for_file(attributes: dict, project_dir: Path) -> dict:
     """Reading a project fills in `{{ project_root }}` and keeps what the file said as `<setting>_display`.
@@ -24,6 +27,8 @@ def keep_newer(sent: dict, opened_with: dict, in_file: dict, project_dir: Path) 
     now, and one they changed is theirs."""
     was, now, out = for_file(opened_with, project_dir), for_file(in_file, project_dir), for_file(sent, project_dir)
     for key in was.keys() | now.keys():
+        if key in KEPT_HERE and key not in now:
+            continue
         if (now.get(key) or None) != (was.get(key) or None) and (out.get(key) or None) == (was.get(key) or None):
             if key in now:
                 out[key] = now[key]
