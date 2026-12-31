@@ -295,7 +295,7 @@ export function ProjectManager() {
       notify.info(
         starterId
           ? 'Setting up your project… this can take a minute the first time. The map appears on its own.'
-          : 'Setting up the sample project… this takes a minute the first time. The graph will appear on its own.'
+          : 'Setting up the sample project… this takes a minute the first time. The map appears on its own.'
       );
     } catch (e) {
       notify.problem(e, { title: starterId ? 'Could not create the project' : 'Could not create the sample project' });

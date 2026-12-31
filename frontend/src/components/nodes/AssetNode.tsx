@@ -4,7 +4,7 @@ import { sayUnfinished } from '@/lib/unfinished';
 import { plainData } from '@/lib/componentGroups';
 import { memo } from 'react';
 import { Handle, Position, NodeProps } from 'reactflow';
-import { Layers, Database, Users, CheckCircle, X, Wand2, Search, Package, AlertTriangle, Zap, Clock, Play, Radar, Loader2, Eye } from 'lucide-react';
+import { Layers, Database, Users, CheckCircle, X, Wand2, Search, Package, AlertTriangle, Zap, Clock, Play, Radar, Loader2 } from 'lucide-react';
 import { useQuery } from '@tanstack/react-query';
 import { projectsApi } from '@/services/api';
 import { classifyStatus } from '@/lib/status';
@@ -286,11 +286,12 @@ export const AssetNode = memo(({ data, selected, id }: NodeProps) => {
               e.stopPropagation();
               data.onRunForResult(data.asset_key || data.label);
             }}
-            className="nodrag w-full inline-flex items-center justify-center gap-1 px-1.5 py-0.5 rounded text-[10px] font-medium text-gray-600 bg-gray-50 border border-gray-200 hover:bg-gray-100 disabled:opacity-60"
+            className="nodrag inline-flex items-center gap-1 px-1.5 py-0.5 rounded text-[10px] font-medium text-gray-600 bg-gray-50 border border-gray-200 hover:bg-gray-100 disabled:opacity-60"
             title="Run this step (and any step before it that hasn't run yet), then show what it made"
           >
-            <Eye className="w-2.5 h-2.5" />
-            {running ? 'Running…' : 'Run to see the result'}
+            {/* Small and to the left: as wide as the box, a click meant to open the step started it. */}
+            {running ? <Loader2 className="w-2.5 h-2.5 animate-spin" /> : <Play className="w-2.5 h-2.5" />}
+            {running ? 'Running…' : 'Run'}
           </button>
         )}
 
