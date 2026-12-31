@@ -25,6 +25,7 @@ export const STEP_KINDS: Record<string, { label: string; help: string; id: strin
   llm_call: { label: 'Write or answer', help: 'The model reads what comes in and writes something back.', id: 'answer' },
   tool_use_loop: { label: 'Look things up, then answer', help: 'It searches the places you tick, as often as it needs to, then answers.', id: 'research' },
   route: { label: 'Send to the right specialist', help: 'The model picks who should answer, and that specialist does.', id: 'handled' },
+  delegate: { label: 'Ask the right agent', help: 'Picks which of your other agents fits, asks it, and gives back its answer.', id: 'asked_agent' },
   classify: { label: 'Sort into a category', help: 'Picks one of the categories you list, and says why.', id: 'category' },
   extract: { label: 'Pull out details', help: 'Finds the details you name and returns them as fields.', id: 'details' },
   map: { label: 'Do the same for each item', help: 'Goes through a list or table one item at a time.', id: 'each_item' },
@@ -50,7 +51,7 @@ export const STEP_KINDS: Record<string, { label: string; help: string; id: strin
 /** The kinds as they are listed, by what they are for. */
 export const STEP_GROUPS: { title: string; ops: string[] }[] = [
   { title: 'Think and write', ops: ['llm_call', 'tool_use_loop', 'claude_code', 'claude_cloud_task', 'codex', 'vibe', 'plan', 'extract', 'synthesize'] },
-  { title: 'Choose a way', ops: ['route', 'classify', 'decide', 'approve'] },
+  { title: 'Choose a way', ops: ['route', 'delegate', 'classify', 'decide', 'approve'] },
   { title: 'Check and improve', ops: ['critique_loop', 'verify', 'best_of_n', 'debate'] },
   { title: 'Lists and rows', ops: ['map', 'reduce', 'filter', 'group'] },
   { title: 'Code and tools', ops: ['handoff', 'invoke_component', 'mcp_call'] },
@@ -72,7 +73,7 @@ export function loopOf(s: Settings): string | null {
 }
 const OTHER_KINDS: Record<string, string> = {
   self_reflect: 'Write, then check its own work', conditional_route: 'Send on by rule', sub_pipeline: 'A group of steps', agent_call: 'Ask another agent',
-  delegate: 'Find the right agent and ask it', eval: 'Score the result', cascade: 'Start cheap, move up if needed',
+  eval: 'Score the result', cascade: 'Start cheap, move up if needed',
 };
 export const stepLabel = (op: string) => STEP_KINDS[op]?.label ?? OTHER_KINDS[op] ?? op.replace(/_/g, ' ');
 
@@ -173,6 +174,7 @@ export function addFlowStep(a: Settings, op: string, at = stepsOf(a).length): Se
       classify: { ...llm, labels: [] },
       extract: { ...llm, output_schema: { type: 'object', properties: {}, required: [] } },
       route: { router: { ...llm }, specialists: [] },
+      delegate: { task: '', picker: { ...llm } },
       critique_loop: { drafter: { ...llm, system_prompt: '' }, critic: { ...llm, system_prompt: 'Point out what is unclear, wrong or missing. Be specific.' }, iterations: 1 },
       debate: {
         proposers: [{ ...llm, system_prompt: 'Make the strongest case for it.' }, { ...llm, system_prompt: 'Make the strongest case against it.' }],
@@ -538,6 +540,7 @@ export function flowProblem(a: Settings): string | null {
       const vague = outcomes.find(([, when]) => !String(when ?? '').trim());
       if (vague) return `Say when "${name}" should pick "${readable(vague[0])}".`;
     }
+    if (step.op === 'delegate' && !String(step.task ?? '').trim()) return `Say what "${name}" should ask for.`;
     if (step.op === 'plan' && !goalOf(step).trim()) return `Say what "${name}" should achieve.`;
     if (step.op === 'verify' && ![step.evidence_source ?? []].flat().length && !step.inputs) return `Pick what "${name}" should check against.`;
     if (step.op === 'filter' && !String(step.condition ?? '').trim()) return `Say which rows "${name}" keeps.`;

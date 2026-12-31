@@ -745,6 +745,31 @@ def retries_of(project_id: str, component: str) -> dict[str, Any]:
     return {"can": agent_retries.can(folder), "twice": agent_retries.done_twice(attributes)}
 
 
+class Asking(BaseModel):
+    # What the others should come to it for. None: they can't ask it any more.
+    about: str | None = None
+    name: str = ""
+
+
+@router.get("/{project_id}/asking/{component}")
+def asking(project_id: str, component: str) -> dict[str, Any]:
+    """Whether other agents can ask this one, and which ones it could ask."""
+    from ..services import agent_asking
+    project, folder, _ = _agent(project_id, component)
+    return agent_asking.state(project.components, folder, component)
+
+
+@router.put("/{project_id}/asking/{component}")
+async def set_asking(project_id: str, component: str, request: Asking) -> dict[str, Any]:
+    from ..services import agent_asking
+    project, folder, _ = _agent(project_id, component)
+    try:
+        await agent_asking.save(project, folder, component, request.name.strip() or component, request.about)
+    except ValueError as e:
+        raise HTTPException(status_code=400, detail=str(e))
+    return asking(project_id, component)
+
+
 class Tests(BaseModel):
     tests: list[dict[str, Any]]
     looking: list[str] | None = None

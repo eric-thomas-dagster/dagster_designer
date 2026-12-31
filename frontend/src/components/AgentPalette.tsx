@@ -1,6 +1,6 @@
 import { useState, type ButtonHTMLAttributes, type ReactNode } from 'react';
 import {
-  BadgeCheck, Blocks, CloudCog, Code2, Combine, Filter, GitFork, Hammer, ListChecks, Loader2, type LucideIcon, MessageSquare, PenLine, Plus, Repeat, Rows3, Scale, Search, ShieldCheck, Shrink, Signpost, Sparkles, Split, TableProperties, Terminal, Trophy, UserCheck, Wrench, Zap,
+  BadgeCheck, Blocks, CloudCog, Code2, Combine, Filter, GitFork, Hammer, ListChecks, Loader2, type LucideIcon, MessageSquare, PenLine, Plus, Repeat, Rows3, Scale, Search, ShieldCheck, Shrink, Signpost, Sparkles, Split, TableProperties, Terminal, Trophy, UserCheck, Users, Wrench, Zap,
 } from 'lucide-react';
 import { COMMON_STEPS, STEP_GROUPS, STEP_KINDS } from '@/lib/agentFlow';
 import { findPieces, pieceHelp, pieceName, type Piece } from '@/lib/agentPalette';
@@ -8,7 +8,7 @@ import { FoldedPanel, HidePanel, useFolded } from './SidePanel';
 
 const ICONS: Record<string, LucideIcon> = {
   llm_call: PenLine, tool_use_loop: Search, claude_code: Sparkles, claude_cloud_task: CloudCog, codex: Terminal, vibe: Terminal, plan: ListChecks, extract: TableProperties, synthesize: Combine,
-  route: Signpost, classify: Split, decide: GitFork, approve: UserCheck,
+  route: Signpost, delegate: Users, classify: Split, decide: GitFork, approve: UserCheck,
   critique_loop: BadgeCheck, verify: ShieldCheck, best_of_n: Trophy, debate: Scale,
   map: Repeat, reduce: Shrink, filter: Filter, group: Rows3,
   handoff: Code2, invoke_component: Blocks, mcp_call: Hammer,

@@ -4697,9 +4697,26 @@ export interface KnowledgeCheckState {
   ready: boolean; asset: string | null; running?: boolean; failed?: string | null; built?: number | null; runs: KnowledgeCheckRun[];
 }
 
+export interface AgentAsking {
+  /** The project's component library has what it takes. */
+  can: boolean;
+  /** What goes in is what it is asked. */
+  takes_questions: boolean;
+  /** What the others come to it for; null when they can't. */
+  about: string | null;
+  /** The tool an agent uses to ask the others. */
+  server: string;
+  others: { component: string; about: string | null }[];
+  asked_by: string[];
+}
+
 export const agentsApi = {
   /** Whether Dagster can try this agent again by itself, and which of its steps would then do everything twice. */
   retries: async (projectId: string, component: string): Promise<{ can: boolean; twice: string[] }> => (await api.get(`/agents/${projectId}/retries/${encodeURIComponent(component)}`)).data,
+  /** Whether other agents can ask this one, and which ones it could ask. */
+  asking: async (projectId: string, component: string): Promise<AgentAsking> => (await api.get(`/agents/${projectId}/asking/${encodeURIComponent(component)}`)).data,
+  /** Lets the others ask it, for what `about` says. Null: no longer. */
+  setAsking: async (projectId: string, component: string, body: { about: string | null; name: string }): Promise<AgentAsking> => (await api.put(`/agents/${projectId}/asking/${encodeURIComponent(component)}`, body, { timeout: 180_000 })).data,
   knowledgeChecks: async (projectId: string, asset: string, code_location?: string): Promise<KnowledgeCheckState> => (await api.get(`/agents/${projectId}/knowledge-checks`, { params: { asset, code_location } })).data,
   suggestKnowledgeChecks: async (projectId: string, asset: string): Promise<GoldenQuestion[]> => (await api.post(`/agents/${projectId}/knowledge-checks/suggest`, null, { params: { asset }, timeout: 180_000 })).data.questions,
   deployedKnowledgeAsks: async (projectId: string, code_location: string, asset: string): Promise<KnowledgeAsks | null> => (await api.get(`/agents/${projectId}/deployed/knowledge-checks`, { params: { code_location, asset }, timeout: 90_000 })).data.asks,

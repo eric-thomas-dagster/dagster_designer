@@ -167,6 +167,9 @@ def _in_words(component: Any, form: str | None, names: dict[str, dict[str, Any]]
     if isinstance(a.get("tables"), list) and a.get("sql_resource_key"):
         listed = [str(t.get("table")).split(".")[-1] for t in a["tables"] if isinstance(t, dict)]
         return {"service": f"Tables in {a['sql_resource_key']}", "about": f"Can read {', '.join(listed[:4])}{f' and {len(listed) - 4} more' if len(listed) > 4 else ''}"}
+    if a.get("allow") == ["ask_agent"]:
+        who = [str(x.get("name")).replace("_", " ") for x in a.get("agents") or [] if isinstance(x, dict)]
+        return {"service": "Other agents", "about": f"Can ask {', '.join(who)}" if who else "No agent can be asked yet"}
     known = names.get(form or "") if form not in ("web_server", "program_server", "other_sign_in") else None
     notes = re.split(r"(?<=[.!?])\s", " ".join(str(a.get("instructions") or a.get("description") or "").split()))[0]
     if known:

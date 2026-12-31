@@ -2462,13 +2462,16 @@ async def delete_component_instance(project_id: str, component_id: str, cascade:
         deleted = next((c for c in (project.components or []) if c.id == component_id), None)
         if deleted:
             from ..services.agent_slack import pieces_of
-            with_it = pieces_of(project.components, deleted)
+            from ..services import agent_asking
+            with_it = [*pieces_of(project.components, deleted), *agent_asking.goes_with(project.components, deleted)]
             for piece in with_it:
                 piece_dir = await asyncio.to_thread(find_defs_dir, project_dir, piece)
                 if piece_dir:
                     shutil.rmtree(piece_dir)
             project.components = [c for c in project.components if c.id not in with_it]
         project.components = [c for c in (project.components or []) if c.id != component_id]
+        if deleted:
+            await asyncio.to_thread(agent_asking.follow, project, project_dir)
         if cascade_summary:
             gone = set(cascade_summary["removed"])
             project.components = [c for c in project.components if c.id not in gone]

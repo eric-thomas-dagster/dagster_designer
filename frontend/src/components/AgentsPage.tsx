@@ -27,6 +27,7 @@ import { announceRan } from '@/lib/runResult';
 import { firstToSay } from '@/lib/runTransitions';
 import { AgentLook, givenTo, useLastRun } from './AgentLook';
 import { AgentAdviceCard } from './AgentAdviceCard';
+import { AgentAsking } from './AgentAsking';
 import { AgentRules } from './AgentRules';
 import { AgentDetailPage } from './AgentDetailPage';
 import { ShareAgent } from './ShareAgent';
@@ -112,6 +113,10 @@ export function AgentsPage({ onEdit, onShowOnMap, onOpenAsset, onAddKnowledge }:
       rules={<AgentRules key={`rules ${one.id}`} projectId={currentProject.id} components={currentProject.components} agent={one} onPicture={() => onEdit(one, true)} onSave={async (policy, retries) => {
         const none = !Object.keys(policy).length;
         await api.patch(`/templates/component-instance/${one.id}/attributes`, { project_id: currentProject.id, attributes: { ...(!none && { policy }), ...retries }, remove: none ? ['policy'] : [] });
+        await loadProject(currentProject.id, { silent: true });
+      }} />}
+      asking={<AgentAsking key={`asking ${one.id}`} projectId={currentProject.id} agents={agents} agent={one} nameOf={nameOf} onPicture={() => onEdit(one, true)} onChanged={() => loadProject(currentProject.id, { silent: true })} onSteps={async (steps) => {
+        await api.patch(`/templates/component-instance/${one.id}/attributes`, { project_id: currentProject.id, attributes: { steps }, remove: [] });
         await loadProject(currentProject.id, { silent: true });
       }} />}
       tests={<AgentTests key={`tests ${one.id}`} projectId={currentProject.id} component={one.id} attributes={one.attributes ?? NOTHING} making={making} onMade={() => setMaking(null)} />}
