@@ -97,10 +97,10 @@ def test_sinks_of_a_flat_pipeline_point_at_its_only_step():
     assert fixes._flat_ops(stepped)["sinks"] == [{"from": "a"}]
 
 
-def test_a_pipeline_feeding_a_dashboard_hands_on_pandas(monkeypatch):
+def test_a_pipeline_hands_on_a_table_every_step_can_read(monkeypatch):
     picks = _run([_pick(asset_name="by_region"), _pick(asset_name="other"),
                   _pick(asset_name="dash", component_type="html_dashboard", upstream_asset_names=["by_region"])], monkeypatch)
-    assert [p.config.get("output_type") for p in picks] == ["pandas", None, None]
+    assert [p.config.get("output_type") for p in picks] == ["pandas", "pandas", None]
 
 
 def _agent_plan(config, connections=()):

@@ -12,7 +12,7 @@ import re
 from pathlib import Path
 from typing import Any
 
-from . import agent_facts
+from . import agent_facts, plan_check
 from .claude_code_planner import resolve_component_id
 from .genie_service import fetch_manifest
 
@@ -26,11 +26,14 @@ async def fix_picks(plan: Any, existing_assets: list[dict[str, Any]], project_id
     """Fix the plan's picks in place (see the module docstring) and return the plan. Never raises."""
     try:
         await _fix_picks(plan, existing_assets, project_id)
-        _pandas_for_dashboards(plan)
+        _pandas_out(plan)
         agent_facts.fill_ai(plan, _folder(project_id))
         agent_facts.same_days(plan, _folder(project_id))
         agent_facts.known_lookups(plan, _folder(project_id))
         _runnable_agents(plan, _components(project_id))
+        by_id = {c["id"]: c for c in (await fetch_manifest()).get("components", []) if c.get("id")}
+        await plan_check.check(plan, project_id, by_id)
+        _pandas_out(plan)  # a corrected step may be one now
         await _hold_back_incomplete(plan, project_id)
     except Exception as e:
         print(f"[genie] plan fix-ups skipped: {e}")
@@ -92,11 +95,10 @@ def _folder(project_id: str | None) -> Path | None:
     return settings.projects_dir / (project.directory_name or project.id) if project else None
 
 
-def _pandas_for_dashboards(plan: Any) -> None:
-    """html_dashboard up to library 0.10.273 can't read a polars table, which is what polars_pipeline hands on."""
-    fed = {u for p in plan.picks if p.component_type == "html_dashboard" for u in p.upstream_asset_names or []}
+def _pandas_out(plan: Any) -> None:
+    """polars_pipeline hands on a polars table, and not every step can read one: table_to_note lost its columns' names."""
     for p in plan.picks:
-        if (p.action or "add") == "add" and p.component_type == "polars_pipeline" and p.asset_name in fed:
+        if (p.action or "add") == "add" and p.component_type == "polars_pipeline":
             p.config = {**(p.config or {}), "output_type": "pandas"}
 
 
