@@ -211,7 +211,7 @@ function sideBySide(items: { id: string; width: number; height: number }[], edge
   let best = inColumns(1);
   for (let n = 2; n <= Math.min(islands.length, 40); n++) {
     const with_n = inColumns(n);
-    if (drawn(with_n) > drawn(best) * 1.05) best = with_n;
+    if (drawn(with_n) > drawn(best) * 1.15) best = with_n;
   }
   return best;
 }

@@ -8,7 +8,7 @@ import { useSimpleMode } from '@/hooks/useSimpleMode';
 import { PageHeader } from './PageHeader';
 import { askWhatGoesIn } from './AgentRun';
 import { EmptyProjectGuide } from './EmptyProjectGuide';
-import { blocksOverlap, layoutLeftToRight, lineEnds, PAD_BOTTOM, PAD_TOP, PAD_X, placeNewBoxes, nearestClearSpot } from '@/lib/graphLayout';
+import { blocksOverlap, layoutLeftToRight, lineEnds, PAD_BOTTOM, DEFAULT_NODE_H, DEFAULT_NODE_W, PAD_TOP, PAD_X, placeNewBoxes, nearestClearSpot } from '@/lib/graphLayout';
 import { groupTitle, shownKinds, stepAbout, stepTitle } from '@/lib/stepTitle';
 import { isManualLayout, markManualLayout } from '@/lib/manualLayout';
 import { ioIncompatibility } from '@/lib/ioCompat';
@@ -538,7 +538,8 @@ function GraphEditorInner({ onNodeSelect, onPrimitiveClick, onAddDataSource, vie
   const mapPane = useRef<HTMLDivElement>(null);
   /** Fit the boxes in what can be seen of the map: the buttons, the legend and the bar at the bottom cover a part, and a group's outline goes around its boxes. */
   const fitView = useCallback(({ nodes: some, padding, duration, maxZoom }: { nodes?: Node[]; padding: number; duration: number; maxZoom: number }) => {
-    const shown = (some ?? getNodes()).filter((n) => !n.hidden && n.width && n.height);
+    // Boxes out of sight aren't drawn, so they have no measured size yet. Without them the map would fit only a part.
+    const shown = (some ?? getNodes()).filter((n) => !n.hidden).map((n) => ({ ...n, width: n.width || DEFAULT_NODE_W, height: n.height || DEFAULT_NODE_H }));
     const pane = mapPane.current?.getBoundingClientRect();
     if (!shown.length || !pane?.width) return;
     const bar = document.querySelector('[data-ask-bar]')?.getBoundingClientRect();
@@ -1714,10 +1715,16 @@ function GraphEditorInner({ onNodeSelect, onPrimitiveClick, onAddDataSource, vie
     history.push({ undo: () => putBack(start.places, start.manual), redo: () => putBack(to, true) });
   }, [currentProject?.id, getNodes, setNodes, history, putBack]);
 
-  /** How wide the map is for its height, without what the bar at the bottom covers. */
+  /** How wide the map is for its height, without what the bar at the bottom covers. Kept while a project is open, so opening a panel doesn't put its groups in other places. */
+  const shapeOf = useRef<{ project?: string; shape: number } | null>(null);
   const paneShape = () => {
+    const project = useProjectStore.getState().currentProject?.id;
+    if (shapeOf.current?.project === project && shapeOf.current) return shapeOf.current.shape;
     const pane = mapPane.current?.getBoundingClientRect();
-    return pane?.width && pane.height > 200 ? pane.width / (pane.height - 130) : 1.5;
+    if (!pane?.width || pane.height <= 200) return 1.5;
+    const shape = pane.width / (pane.height - 130);
+    shapeOf.current = { project, shape };
+    return shape;
   };
   const placesFor = (currentNodes: Node[], edges: { source: string; target: string }[]) => {
     const { edges: canUse, room } = usesForLayout(
@@ -3433,7 +3440,7 @@ function GraphEditorInner({ onNodeSelect, onPrimitiveClick, onAddDataSource, vie
               <button
                 onClick={() => {
                   const was = { places: placesNow(), manual: isManualLayout(currentProject?.id) };
-                  const arrange = () => { markManualLayout(currentProject?.id, false); arrangeGroups(); };
+                  const arrange = () => { shapeOf.current = null; markManualLayout(currentProject?.id, false); arrangeGroups(); };
                   arrange();
                   history.push({ undo: () => putBack(was.places, was.manual), redo: arrange });
                 }}
