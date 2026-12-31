@@ -9,6 +9,8 @@ export interface TeamsOut {
   app?: boolean;
   team?: string;
   channel?: string;
+  /** What people write under it is answered too (agentReplies.ts). */
+  answers?: boolean;
 }
 export interface EmailOut { connection?: string; sender?: string; to?: string; /** Its connection signs in with a username. */ login?: boolean }
 export interface Sends { step: string; teams?: TeamsOut; email?: EmailOut }

@@ -3,7 +3,8 @@ import { useQuery } from '@tanstack/react-query';
 import { useProjectStore } from '@/hooks/useProject';
 import { readable, stepsOf } from '@/lib/agentFlow';
 import { libraryProblem } from '@/lib/agentLookups';
-import { channelsFrom, fromSlack, replyWith, REPLIES_LIBRARY, saveAgentWithSlack, slackLibrary, withoutOutputs, withoutReply, type SlackIn, type SlackReply } from '@/lib/agentSlack';
+import { replyChanges, saveReplies } from '@/lib/agentReplies';
+import { channelsFrom, fromSlack, isChannelId, replyWith, REPLIES_LIBRARY, saveAgentWithSlack, slackLibrary, withoutOutputs, withoutReply, type SlackIn, type SlackReply } from '@/lib/agentSlack';
 import { postedStep, sendsOf, teamsChannelFrom, teamsLink, type EmailOut, type Sends, type TeamsOut } from '@/lib/agentSends';
 import { EVENTS, fromTeams, teamsAnswer, type EventField, type EventIn } from '@/lib/agentTriggers';
 import type { SavedStep } from '@/lib/addStep';
@@ -11,7 +12,9 @@ import { connectionsIn, fits } from '@/lib/connectionChoices';
 import { useUpgradeLibrary } from '@/lib/libraryVersion';
 import { ConnectionField } from './ConnectionField';
 import { LookupPicker } from './LookupPicker';
-import { confirmDialog } from './Notifications';
+import { firstModel } from './KnowledgeFields';
+import { confirmDialog, notify } from './Notifications';
+import { connectionsApi } from '@/services/api';
 
 type Settings = Record<string, any>;
 const SLACK = ['SlackResource'];
@@ -109,15 +112,12 @@ function TypedField({ label, value, placeholder, onChange }: { label: string; va
   return <input aria-label={label} value={text} placeholder={placeholder} onChange={(e) => { setText(e.target.value); onChange(e.target.value); }} className={INPUT_CLASS} />;
 }
 
-/** Which places people can answer in, with an agent that answers them. */
-export interface Answers { slack?: boolean; teams?: boolean }
-
 const SMTP = ['SMTPResource'], TEAMS = ['MSTeamsResource'];
 const COMES = 'This comes with the next update of the component library.';
 
-/** Where the answer goes, and which step's. With `answers`, people can also be answered there. */
-export function SendTo({ attributes, onChange, answers, onAnswers, keep = false }: {
-  attributes: Settings; onChange: (next: Settings) => void; answers?: Answers; onAnswers?: (next: Answers) => void;
+/** Where the answer goes, and which step's, and whether people who reply there are answered. */
+export function SendTo({ attributes, onChange, keep = false }: {
+  attributes: Settings; onChange: (next: Settings) => void;
   /** Stays open with nowhere picked. */
   keep?: boolean;
 }) {
@@ -137,6 +137,13 @@ export function SendTo({ attributes, onChange, answers, onAnswers, keep = false 
   const emailWith = (connection: string, was: EmailOut = {}): EmailOut => { const user = String(attrs(connection).username ?? ''); return { ...was, connection, login: !!user, sender: was.sender || (user.includes('@') ? user : '') }; };
   const only = (wanted: string[]) => { const all = connectionsIn(components, wanted).filter((c) => fits(c, wanted)); return all.length === 1 ? all[0].key : ''; };
 
+  // Listening takes the channel's ID, where posting is fine with its name.
+  const { data: channels } = useQuery({
+    queryKey: ['lookup', projectId, 'slack_channels', reply?.connection, '', ''], queryFn: () => connectionsApi.values(projectId, { what: 'slack_channels', connection: reply!.connection! }),
+    enabled: !!projectId && !!reply?.connection && !inThread, staleTime: 5 * 60_000, retry: false, refetchOnWindowFocus: false,
+  });
+  const channelId = reply?.channel && !isChannelId(reply.channel) ? channels?.values.find((v) => v.name.replace(/^#/, '') === reply.channel!.replace(/^#/, ''))?.id : undefined;
+
   const reconnect = (change: Partial<SlackReply>) => onChange({ ...attributes, slack_reply: { ...reply, ...change } });
   const put = (more: Partial<Sends>) => {
     const next = { step, ...sends, ...more };
@@ -145,7 +152,6 @@ export function SendTo({ attributes, onChange, answers, onAnswers, keep = false 
     else onChange({ ...attributes, slack_reply: reply ?? false, sends: false });
   };
   const toggleSlack = (on: boolean) => {
-    onAnswers?.({ ...answers, slack: false });
     if (on) return onChange(withReply(attributes, step, slackOnly));
     onChange({ ...withoutReply(attributes), ...(keep && !sends ? { sends: { step } } : {}) });
   };
@@ -158,8 +164,8 @@ export function SendTo({ attributes, onChange, answers, onAnswers, keep = false 
   const connection = (label: string, wanted: string[], value: string | undefined, change: (key: string) => void) => (
     <div><span className={LABEL}>{label}</span><div className="mt-1"><ConnectionField value={value ?? ''} wanted={wanted} onChange={change} /></div></div>
   );
-  const askAnswers = (place: keyof Answers) => answers && onAnswers && (
-    <RepliesToo on={!!answers[place]} onChange={(on) => onAnswers({ ...answers, [place]: on })} label="Answer when somebody replies" help="People can ask about it right under the message. This adds an agent that looks up the answer in this project's runs." />
+  const askAnswers = (on: boolean, change: (on: boolean) => void) => (
+    <RepliesToo on={on} onChange={change} label="Answer when somebody replies" help="People can ask about it right under the message. The agent that listens in this channel answers, or a new one is added that can look things up in the same places as this one. This goes for everything posted there." />
   );
   const t = sends?.teams, e = sends?.email;
   return (
@@ -177,13 +183,13 @@ export function SendTo({ attributes, onChange, answers, onAnswers, keep = false 
           {(!slackOnly || reply.connection !== slackOnly) && connection('Slack connection', SLACK, reply.connection, (key) => reconnect({ connection: key }))}
           {reply.connection && (
             <div><span className={LABEL}>Channel</span>
-              <LookupPicker projectId={projectId} lookup={channelLookup(reply.connection, answers ? 'id' : 'name', false)} label="Channel" value={reply.channel ? [reply.channel] : []} read={answers ? channelsFrom : undefined} onChange={([channel = '']) => reconnect({ channel })} />
+              <LookupPicker projectId={projectId} lookup={channelLookup(reply.connection, reply.answers ? 'id' : 'name', false)} label="Channel" value={reply.channel ? [reply.channel] : []} read={reply.answers ? channelsFrom : undefined} onChange={([channel = '']) => reconnect({ channel })} />
             </div>
           )}
-          {askAnswers('slack')}
+          {reply.connection && askAnswers(!!reply.answers, (on) => reconnect({ answers: on || undefined, ...(on && channelId ? { channel: channelId } : {}) }))}
         </>
       ))}
-      {box('Microsoft Teams', !!t, (on) => { onAnswers?.({ ...answers, teams: false }); put({ teams: on ? teamsWith(only(TEAMS)) : undefined }); }, t && (
+      {box('Microsoft Teams', !!t, (on) => put({ teams: on ? teamsWith(only(TEAMS)) : undefined }), t && (
         <>
           {connection('Microsoft Teams connection', TEAMS, t.connection, (key) => put({ teams: { ...t, ...teamsWith(key) } }))}
           {t.connection && !t.app && <p className="text-xs text-gray-500">It posts in the channel this connection is for. To choose a channel, or to answer replies, use a connection that signs in.</p>}
@@ -191,7 +197,7 @@ export function SendTo({ attributes, onChange, answers, onAnswers, keep = false 
             <>
               <TeamsChannel value={t} onChange={(at) => put({ teams: { ...t, ...at } })} />
               {later && <p className="text-xs text-amber-800">{COMES}</p>}
-              {askAnswers('teams')}
+              {askAnswers(!!t.answers, (on) => put({ teams: { ...t, answers: on || undefined } }))}
             </>
           )}
         </>
@@ -220,13 +226,13 @@ function TeamsChannel({ value, onChange }: { value: TeamsOut; onChange: (next: {
 }
 
 /** The same choice in the form. */
-export function FlowOutput({ attributes, onChange, answers, onAnswers }: { attributes: Settings; onChange: (next: Settings) => void; answers?: Answers; onAnswers?: (next: Answers) => void }) {
+export function FlowOutput({ attributes, onChange, framed = false }: { attributes: Settings; onChange: (next: Settings) => void; framed?: boolean }) {
   if (!stepsOf(attributes).length || fromTeams(attributes)) return null;
   return (
-    <section aria-label="Send it to" className={answers ? 'rounded-lg border border-gray-200 p-3' : ''}>
+    <section aria-label="Send it to" className={framed ? 'rounded-lg border border-gray-200 p-3' : ''}>
       <h4 className="text-xs font-semibold text-gray-700">Send it to</h4>
       <p className="mb-1.5 mt-0.5 text-xs text-gray-500">The answer is always saved in the project too.</p>
-      <SendTo attributes={attributes} onChange={onChange} answers={answers} onAnswers={onAnswers} />
+      <SendTo attributes={attributes} onChange={onChange} />
     </section>
   );
 }
@@ -247,8 +253,9 @@ export function withSource(a: Settings, source: Settings, connection: string): S
 /** Saves an agent that uses Slack, asking first when the project's library has to be updated. Null when that was declined. */
 export function useSaveSlackAgent() {
   const project = useProjectStore((s) => s.currentProject);
+  const loadProject = useProjectStore((s) => s.loadProject);
   const update = useUpgradeLibrary(project?.id);
-  return async (id: string, view: Settings, before?: Settings): Promise<SavedStep | null> => {
+  return async (id: string, view: Settings, before?: Settings, onProgress?: (text: string) => void): Promise<SavedStep | null> => {
     if (!project) return null;
     const old = await libraryProblem(project.id, slackLibrary(view));
     if (old) {
@@ -256,6 +263,14 @@ export function useSaveSlackAgent() {
       if (!(await confirmDialog(`${old.message}\n\nUpdate it now? Your other steps keep working.`, { title: 'Library update needed' }))) return null;
       await update.mutateAsync();
     }
-    return saveAgentWithSlack(project.id, project.components, id, view, before);
+    const saved = await saveAgentWithSlack(project.id, project.components, id, view, before);
+    const changes = replyChanges(project.components, view, before);
+    if (changes.length) {
+      onProgress?.('Setting up who answers replies…');
+      try {
+        await saveReplies(async () => { await loadProject(project.id); return useProjectStore.getState().currentProject!; }, changes, { ...view, asset_name_prefix: view.asset_name_prefix ?? id }, firstModel(project.components));
+      } catch (e) { notify.problem(e, { title: "The agent was saved, but whether it answers replies wasn't" }); }
+    }
+    return saved;
   };
 }

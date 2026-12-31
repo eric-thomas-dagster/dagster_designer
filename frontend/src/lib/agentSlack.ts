@@ -32,6 +32,8 @@ export interface SlackReply {
   /** Only needed when it isn't started from Slack. */
   connection?: string;
   channel?: string;
+  /** What people write under it is answered too (agentReplies.ts). */
+  answers?: boolean;
 }
 
 /** The step that reads the message. It is drawn as what goes in, not as a step. */
@@ -80,7 +82,9 @@ export function slackPieces(components: Component[], agent: Settings): Pieces {
 export function openSlack(components: Component[], agent: Settings): Settings {
   if (usesSlack(agent) || 'slack_reply' in agent || 'sends' in agent) return agent;
   const { sensor, reply, trigger, teamsReply, sends: sent } = slackPieces(components, agent);
-  const sends = sendsFrom(sent ?? {}, agent.asset_name_prefix);
+  const answered = (channel?: string) => (channel && listenerOf(components, channel)?.attributes?.follow_up_own_messages ? { answers: true } : {});
+  const found = sendsFrom(sent ?? {}, agent.asset_name_prefix);
+  const sends = found?.teams?.channel ? { ...found, teams: { ...found.teams, ...answered(found.teams.channel) } } : found;
   const reader = stepsOf(agent).find(isReader);
   const event = trigger ? eventFrom(extractComponentId(trigger.component_type), trigger.attributes ?? {}) : null;
   const teams = event?.event === 'teams' && !!reader;
@@ -94,7 +98,7 @@ export function openSlack(components: Component[], agent: Settings): Settings {
     ...agent, steps,
     ...(waits ? { source: event && !teams ? event : { kind: 'asked' } } : {}),
     ...(teams ? { source: { ...event, ...(answers ? { answer: answers } : {}) } } : known ? { source: { kind: 'slack', connection: s.resource_key, channels: s.slack_channel_ids ?? [s.slack_channel_id].filter(Boolean), listens: s.trigger_mode === 'mention' || !s.trigger_mode ? 'mention' : 'all', ...(s.follow_up_own_messages ? { replies: true } : {}) } } : {}),
-    ...(reply ? { slack_reply: { step: String([r.upstream_asset_key].flat()[0]).slice(`${agent.asset_name_prefix}_`.length), connection: r.resource_key, channel: r.channel } } : {}),
+    ...(reply ? { slack_reply: { step: String([r.upstream_asset_key].flat()[0]).slice(`${agent.asset_name_prefix}_`.length), connection: r.resource_key, channel: r.channel, ...answered(r.channel) } } : {}),
     ...(sends ? { sends } : {}),
   } : agent;
 }
@@ -187,6 +191,8 @@ export function slackProblem(a: Settings): string | null {
   } else if (reply) {
     if (!reply.connection) return 'Pick the Slack connection it posts with.';
     if (!reply.channel?.trim()) return 'Fill in the Slack channel it posts to.';
+    // One by name can be posted in, but not listened to.
+    if (reply.answers && !isChannelId(reply.channel)) return 'To answer replies, pick the channel from the list.';
   }
   if (reply && !stepsOf(a).some((s) => s.id === reply.step)) return 'Join a step to the Slack box, so it has something to post.';
   if (!fromTeams(a) && a.sends) {
@@ -235,7 +241,7 @@ export function touchesSlack(components: Component[], view: Settings, before?: S
 }
 /** The library it takes. */
 export const slackLibrary = (view: Settings) =>
-  [view.source?.replies || view.source?.settings?.follow_up_own_messages || (!fromTeams(view) && (view.sends?.teams?.app || view.sends?.email?.login)) ? REPLIES_LIBRARY : '0', view.sends ? SLACK_LIBRARY : '0', fromSlack(view) ? SLACK_LIBRARY : '0', view.slack_reply && !fromSlack(view) ? SLACK_CHANNEL_LIBRARY : '0', eventOf(view)?.since ?? '0'].reduce((a, b) => (isOlder(a, b) ? b : a));
+  [view.source?.replies || view.source?.settings?.follow_up_own_messages || view.slack_reply?.answers || (!fromTeams(view) && (view.sends?.teams?.app || view.sends?.email?.login)) ? REPLIES_LIBRARY : '0', view.sends ? SLACK_LIBRARY : '0', fromSlack(view) ? SLACK_LIBRARY : '0', view.slack_reply && !fromSlack(view) ? SLACK_CHANNEL_LIBRARY : '0', eventOf(view)?.since ?? '0'].reduce((a, b) => (isOlder(a, b) ? b : a));
 
 /**
  * Saves an agent together with what connects it to Slack. `before` is how it is saved now, for one that was there already.
