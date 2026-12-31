@@ -54,7 +54,8 @@ export interface PipelineTemplate {
   steps: TemplateStep[];
   /** By component: the library version these steps were written for. */
   library?: Record<string, string>;
-  slackLayout?: SlackLayout;
+  slackLayout?: MessageLayout;
+  emailLayout?: MessageLayout;
 }
 /** What can start it by itself: a new file in a folder, or a change in one file. */
 export interface TemplateWatch {
@@ -66,9 +67,9 @@ export interface TemplateWatch {
   /** "step.setting": every file gets a run of its own, and that setting holds its path. */
   each?: string;
 }
-/** How a message is written and laid out when it goes to Slack, for libraries that can: other settings, and other words for the AI. */
-export interface SlackLayout { since: string; settings: Record<string, Json>; words?: Record<string, string> }
-interface SharedPart { form: TemplatePart[]; steps: TemplateStep[]; slack_layout?: SlackLayout }
+/** How a message is written and laid out when it goes to Slack or by email, for libraries that can: other settings, and other words for the AI (Slack's, for both). */
+export interface MessageLayout { since: string; settings: Record<string, Json>; words?: Record<string, string> }
+interface SharedPart { form: TemplatePart[]; steps: TemplateStep[]; slack_layout?: MessageLayout; email_layout?: MessageLayout }
 export interface PipelineTemplateFile {
   parts?: Record<string, SharedPart>;
   library?: Record<string, string>;
@@ -101,14 +102,14 @@ export function readPipelineTemplates(file: PipelineTemplateFile | null | undefi
     const { use = [], ...rest } = t;
     const shared = use.map((u) => {
       const part = file?.parts?.[u.part];
-      return part && { layout: part.slack_layout, form: part.form, steps: put(part.steps, Object.fromEntries(Object.entries(u.with ?? {}).map(([k, v]) => [`$${k}`, v]))) as TemplateStep[] };
+      return part && { slack: part.slack_layout, email: part.email_layout, form: part.form, steps: put(part.steps, Object.fromEntries(Object.entries(u.with ?? {}).map(([k, v]) => [`$${k}`, v]))) as TemplateStep[] };
     });
     if (shared.some((s) => !s)) return [];
     const form = [...(t.form ?? []), ...shared.flatMap((s) => s!.form)];
     const steps = [...t.steps, ...shared.flatMap((s) => s!.steps)];
     if (!okFields(form) || !steps.every((s) => s?.id && s.component && isObject(s.settings))) return [];
     seen.add(t.id);
-    return [{ ...rest, description: t.description ?? '', category: t.category || 'More', needs: t.needs || 'An AI key', shows: Array.isArray(t.shows) ? t.shows : [], form, steps, library: file?.library, slackLayout: shared.find((s) => s!.layout)?.layout }];
+    return [{ ...rest, description: t.description ?? '', category: t.category || 'More', needs: t.needs || 'An AI key', shows: Array.isArray(t.shows) ? t.shows : [], form, steps, library: file?.library, slackLayout: shared.find((s) => s!.slack)?.slack, emailLayout: shared.find((s) => s!.email)?.email }];
   });
 }
 export const PIPELINE_TEMPLATES = readPipelineTemplates(bundled as unknown as PipelineTemplateFile);
@@ -243,17 +244,21 @@ export function buildPipeline(t: PipelineTemplate, answers: Answers, name: strin
   return made;
 }
 
-/** Its message for Slack with a heading, named links and a link to the run. One that goes anywhere else stays as it is. */
-export function withSlackLayout(items: BatchInstallItem[], t: PipelineTemplate, latest: string | null | undefined): BatchInstallItem[] {
-  const how = t.slackLayout;
-  if (!how || !latest || isOlder(latest, how.since) || !items.some((i) => i.component_id === 'slack_message_send')) return items;
+/** Its message for Slack or email with headings, named links and a link to the run. One that goes anywhere else stays as it is. */
+export function withLayout(items: BatchInstallItem[], t: PipelineTemplate, latest: string | null | undefined): BatchInstallItem[] {
+  const known = (how: MessageLayout | undefined) => (how && latest && !isOlder(latest, how.since) ? how : undefined);
+  const layouts: Record<string, MessageLayout | undefined> = { slack_message_send: known(t.slackLayout), smtp_send_asset: known(t.emailLayout) };
+  if (!items.some((i) => layouts[i.component_id])) return items;
   const said = (v: Json): Json => {
-    if (typeof v === 'string') return Object.entries(how.words ?? {}).reduce((text, [from, to]) => text.split(from).join(to), v);
+    if (typeof v === 'string') return Object.entries(t.slackLayout?.words ?? {}).reduce((text, [from, to]) => text.split(from).join(to), v);
     return Array.isArray(v) ? v.map(said) : isObject(v) ? Object.fromEntries(Object.entries(v).map(([k, x]) => [k, said(x)])) : v;
   };
-  return items.map((i) => (i.component_id === 'slack_message_send'
-    ? { ...i, needs_version: i.needs_version && !isOlder(i.needs_version, how.since) ? i.needs_version : how.since, attributes: { ...i.attributes, ...(fillIn(how.settings as Json, { name: i.attributes.group_name }) as Record<string, Json>) } }
-    : { ...i, attributes: said(i.attributes as Json) as Record<string, Json> }));
+  return items.map((i) => {
+    const how = layouts[i.component_id];
+    return how
+      ? { ...i, needs_version: i.needs_version && !isOlder(i.needs_version, how.since) ? i.needs_version : how.since, attributes: { ...i.attributes, ...(fillIn(how.settings as Json, { name: i.attributes.group_name }) as Record<string, Json>) } }
+      : { ...i, attributes: said(i.attributes as Json) as Record<string, Json> };
+  });
 }
 
 export const usesAi = (t: PipelineTemplate) => t.steps.some((s) => s.ai);
