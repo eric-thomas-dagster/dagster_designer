@@ -140,7 +140,7 @@ export function AgentsPage({ onEdit, onShowOnMap, onOpenAsset, onAddKnowledge }:
       asking={<AgentAsking key={`asking ${one.id}`} projectId={currentProject.id} agents={agents} agent={one} nameOf={nameOf} onPicture={() => onEdit(one, true)} onChanged={() => loadProject(currentProject.id, { silent: true })} onSteps={keepSteps} />}
       memory={<AgentMemory key={`memory ${one.id}`} projectId={currentProject.id} agent={one} onSteps={keepSteps} onChanged={() => loadProject(currentProject.id, { silent: true })} />}
       tests={<AgentTests key={`tests ${one.id}`} projectId={currentProject.id} component={one.id} attributes={one.attributes ?? NOTHING} making={making} onMade={() => setMaking(null)} />}
-      past={<AgentVersions key={`past ${one.id}`} projectId={currentProject.id} name={nameOf(one)} agent={one} asset={madeBy(one.attributes ?? {})[0]} runs={history?.[`${one.id}::${nameOf(one)}`]?.runs} />}
+      past={<AgentVersions key={`past ${one.id}`} projectId={currentProject.id} name={nameOf(one)} agent={one} asset={madeBy(one.attributes ?? {})[0]} runs={history && (history[`${one.id}::${nameOf(one)}`]?.runs ?? [])} />}
       better={<AgentAdviceCard key={one.id} projectId={currentProject.id} of={{ component: one.id }} assets={madeBy(one.attributes ?? {})} label={(n) => (n === 1 ? 'Open it with this change' : `Open it with these ${n} changes`)}
         onUse={(picked) => onEdit({ ...one, attributes: picked.reduce((a, s) => withChange(a, s), one.attributes ?? {}) })} />}>
       <Look openLast projectId={currentProject.id} attributes={one.attributes ?? NOTHING}

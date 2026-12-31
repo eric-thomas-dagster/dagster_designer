@@ -15,7 +15,7 @@ describe('the versions of an agent', () => {
   it('puts each run with the version it says it went by', () => {
     expect(shape(kept(), [run(300, 'v2'), run(195, 'v2'), run(150, 'v1')])).toEqual([['b', 190, [300, 195]], ['a', 100, [150]]]);
     const [now, before] = versionsOf(kept(), []);
-    expect([now.now, now.changes, before.now, before.changes]).toEqual([true, ['Answer: 2 lines of the instructions'], false, null]);
+    expect([now.now, now.changes, before.now, before.changes]).toEqual([true, ['Answer: 1 line of the instructions'], false, null]);
   });
   it('lists what was never kept: now, and what only its runs tell', () => {
     const k = kept({ kept: false, now: { at: 400, settings: settings('Four.'), version: 'v4' } });

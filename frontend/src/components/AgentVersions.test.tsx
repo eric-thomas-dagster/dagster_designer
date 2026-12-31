@@ -51,9 +51,9 @@ it('says what going back changes, keeps the one of now, goes back and can be und
   const told = vi.spyOn(notify, 'success');
   fireEvent.click(await screen.findByRole('button', { name: /^Go back to the version/ }));
   const dialog = within(screen.getByRole('dialog'));
-  expect(dialog.getByText('Answer: 2 lines of the instructions')).toBeTruthy();
+  expect(dialog.getByText('Answer: 1 line of the instructions')).toBeTruthy();
   expect(dialog.getByRole('alert').textContent).toContain('It used My ai then');
-  expect(dialog.getByText('Old words')).toBeTruthy();
+  expect(dialog.getAllByText('Old words')[0]).toBeTruthy();
   expect(change).not.toHaveBeenCalled();
   fireEvent.click(dialog.getByRole('button', { name: 'Go back' }));
   await waitFor(() => expect(told).toHaveBeenCalled());

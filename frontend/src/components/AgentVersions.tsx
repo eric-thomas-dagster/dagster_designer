@@ -6,6 +6,7 @@ import { useProjectStore } from '@/hooks/useProject';
 import { readable, stepsOf } from '@/lib/agentFlow';
 import { money, totalsOf, type AgentRun } from '@/lib/agentHistory';
 import { outOf, ratedIn } from '@/lib/agentReceipts';
+import { changedLines } from '@/lib/agentTries';
 import { differences, goingBack, goneSince, versionsOf, type Version } from '@/lib/agentVersions';
 import { ago } from '@/lib/catalog';
 import { changeStep } from '@/lib/changeStep';
@@ -28,8 +29,9 @@ function howItDid(runs: AgentRun[], ratings: Record<string, AgentRating> | undef
 
 /** What was changed about an agent and when, how it did after that, and the way back to an earlier version.
  *  Without `agent` it runs on Dagster+: then its runs tell when it changed, and its repository isn't read. */
-export function AgentVersions({ projectId, name, agent, asset, runs = [] }: { projectId: string; name: string; agent?: ComponentInstance; /** What its ratings are kept under. */ asset: string; runs?: AgentRun[] }) {
+export function AgentVersions({ projectId, name, agent, asset, runs: known }: { projectId: string; name: string; agent?: ComponentInstance; /** What its ratings are kept under. */ asset: string; /** Missing while they aren't known. */ runs?: AgentRun[] }) {
   const cache = useQueryClient();
+  const runs = known ?? [];
   const key = ['agent-versions', projectId, agent?.id];
   const { data, error, isLoading } = useQuery({ queryKey: key, queryFn: () => agentsApi.versions(projectId, agent!.id), enabled: !!agent, retry: false });
   // A change that was just saved is in its file, wherever on the page it was made.
@@ -41,12 +43,14 @@ export function AgentVersions({ projectId, name, agent, asset, runs = [] }: { pr
   const keep = useMutation({ mutationFn: () => agentsApi.keepVersion(projectId, agent!.id), onSuccess: (now) => cache.setQueryData(key, now) });
   const versions = versionsOf(data, runs);
   if (isLoading || (!agent && versions.length < 2)) return null;
-  const keepIt = data && !data.kept && data.can_keep && <button type="button" disabled={keep.isPending} title="In this project’s git repository, on this computer. Nothing is sent anywhere" onClick={() => keep.mutate()} className={LINK}>{keep.isPending ? 'Keeping it…' : 'Keep this version'}</button>;
+  // Going back to a kept one leaves nothing to keep.
+  const have = !!data && (data.kept || data.versions.some((v) => !differences(v.settings, data.now.settings).length));
+  const keepIt = data && !have && data.can_keep && <button type="button" disabled={keep.isPending} title="In this project’s git repository, on this computer. Nothing is sent anywhere" onClick={() => keep.mutate()} className={LINK}>{keep.isPending ? 'Keeping it…' : 'Keep this version'}</button>;
   return (
     <section aria-label="Its history" className="rounded-lg border border-gray-200 bg-white p-4 text-sm">
       <h3 className="font-semibold text-gray-900">Its history</h3>
       {error && <p role="alert" className="mt-1 text-xs text-red-700">Its earlier versions couldn’t be read. {said(error)}</p>}
-      {versions.length < 2 ? !error && <p className="mt-1 text-xs text-gray-500">It hasn’t changed yet, as far as we know. {keepIt && <>Keep it as it is now, and you can come back to it after a change. {keepIt}</>}</p> : (
+      {versions.length < 2 ? !error && <p className="mt-1 text-xs text-gray-500">{known && 'It hasn’t changed yet, as far as we know. '}{have && 'This version is kept, so you can come back to it after a change.'}{keepIt && <>Keep it as it is now, and you can come back to it after a change. {keepIt}</>}</p> : (
         <>
           <p className="text-xs text-gray-500">What was changed, and how it did after that.{!agent && ' This comes from its runs. What it said before is in its GitHub repository.'}</p>
           <ol className="mt-2 divide-y divide-gray-100">
@@ -79,7 +83,7 @@ function GoBack({ projectId, name, agent, to, kept, onKept, onClose }: { project
   const components = useProjectStore((s) => s.currentProject?.components) ?? [];
   const gone = goneSince(then, now, kept.known, components);
   const words = stepsOf(then).filter((s) => s.system_prompt && s.system_prompt !== stepsOf(now).find((n) => n.id === s.id)?.system_prompt);
-  const canKeep = !kept.kept && kept.can_keep;
+  const canKeep = !kept.kept && !kept.versions.some((v) => !differences(v.settings, now).length) && kept.can_keep;
   const [keeping, setKeeping] = useState(canKeep);
   const go = useMutation({ mutationFn: async () => { if (keeping) onKept(await agentsApi.keepVersion(projectId, agent.id)); }, onSuccess: () => {
     const { attributes, remove } = goingBack(then, now);
@@ -104,7 +108,12 @@ function GoBack({ projectId, name, agent, to, kept, onKept, onClose }: { project
               <h3 className="font-medium text-gray-900">What will be different from now</h3>
               <ul className="ml-4 list-disc">{differences(then, now).map((d) => <li key={d}>{d}</li>)}</ul>
             </div>
-            {words.length > 0 && <details><summary className="cursor-pointer text-primary hover:underline">Read the instructions it goes back to</summary>{words.map((s) => <div key={s.id} className="mt-2"><h4 className="text-xs font-medium text-gray-900">{readable(s.id)}</h4><p className="max-h-48 overflow-auto whitespace-pre-wrap rounded border border-gray-200 bg-gray-50 px-3 py-2 text-xs">{s.system_prompt}</p></div>)}</details>}
+            {words.map((s) => { const { gone: back, added: away } = changedLines(s.system_prompt, stepsOf(now).find((n) => n.id === s.id)?.system_prompt); return (
+              <ul key={s.id} aria-label={`Changed lines of ${readable(s.id)}`} className="max-h-48 space-y-1 overflow-auto text-xs">
+                {away.map((l) => <li key={`- ${l}`} className="rounded bg-red-50 px-2 py-1 text-red-900"><span className="sr-only">Goes: </span><del>{l}</del></li>)}
+                {back.map((l) => <li key={`+ ${l}`} className="rounded bg-emerald-50 px-2 py-1 text-emerald-900"><span className="sr-only">Comes back: </span>{l}</li>)}
+              </ul>); })}
+            {words.length > 0 && <details><summary className="cursor-pointer text-primary hover:underline">Read all of the instructions it goes back to</summary>{words.map((s) => <div key={s.id} className="mt-2"><h4 className="text-xs font-medium text-gray-900">{readable(s.id)}</h4><p className="max-h-48 overflow-auto whitespace-pre-wrap rounded border border-gray-200 bg-gray-50 px-3 py-2 text-xs">{s.system_prompt}</p></div>)}</details>}
             {gone.length > 0 && <p role="alert" className="rounded border border-amber-200 bg-amber-50 px-3 py-2 text-amber-900">It used {gone.join(', ')} then, and {gone.length === 1 ? 'that isn’t' : 'those aren’t'} in this project any more. Add {gone.length === 1 ? 'it' : 'them'} again first, or the agent may not work.</p>}
             {then.asset_name_prefix !== now.asset_name_prefix && <p>It keeps the name it has now.</p>}
             {canKeep && <label className="flex items-start gap-2"><input type="checkbox" className="mt-1" checked={keeping} disabled={go.isPending} onChange={(e) => setKeeping(e.target.checked)} /><span>Keep how it is now too, so you can come back to it<span className="block text-xs text-gray-500">In this project’s git repository, on this computer.</span></span></label>}

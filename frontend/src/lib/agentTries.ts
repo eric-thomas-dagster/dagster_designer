@@ -31,6 +31,11 @@ const lines = (text: unknown) => String(text ?? '').split('\n').map((l) => l.tri
 
 /** The same settings with their names in one order, so that only what they say counts. */
 export const sorted = (v: any): any => (Array.isArray(v) ? v.map(sorted) : v && typeof v === 'object' ? Object.fromEntries(Object.keys(v).sort().map((k) => [k, sorted(v[k])])) : v);
+/** The lines that are in only one of these instructions. */
+export function changedLines(then: unknown, now: unknown): { gone: string[]; added: string[] } {
+  const was = lines(then as string), is = lines(now as string);
+  return { gone: was.filter((l) => !is.includes(l)), added: is.filter((l) => !was.includes(l)) };
+}
 /** How these steps differ from the ones on screen, in a few words for each step. */
 export function changesFrom(then: Settings[], now: Settings[]): string[] {
   const was = new Map(then.map((s) => [s.id, s]));
@@ -38,7 +43,8 @@ export function changesFrom(then: Settings[], now: Settings[]): string[] {
     const old = was.get(s.id);
     if (!old) return [`Without ${readable(s.id)}`];
     const told = lines(old.system_prompt), tell = lines(s.system_prompt);
-    const only = told.filter((l) => !tell.includes(l)).length + tell.filter((l) => !told.includes(l)).length;
+    const { gone, added } = changedLines(old.system_prompt, s.system_prompt);
+    const only = Math.max(gone.length, added.length); // one that is worded differently is one line
     const rest = (x: Settings) => { const { system_prompt: _told, description: _about, ...more } = x; return JSON.stringify(sorted(more)); };
     const parts = [only ? `${only} ${only === 1 ? 'line' : 'lines'} of the instructions` : told.join('\n') !== tell.join('\n') ? 'the order of the instructions' : '', rest(old) !== rest(s) ? 'other settings' : ''].filter(Boolean);
     return parts.length ? [`${readable(s.id)}: ${parts.join(' and ')}`] : [];
