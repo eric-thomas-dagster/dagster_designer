@@ -737,6 +737,14 @@ def _agent(project_id: str, component: str):
     return project, folder, dict(agent.attributes or {})
 
 
+@router.get("/{project_id}/retries/{component}")
+def retries_of(project_id: str, component: str) -> dict[str, Any]:
+    """Whether Dagster can try this agent again by itself, and which of its steps would then do everything twice."""
+    from ..services import agent_retries
+    _, folder, attributes = _agent(project_id, component)
+    return {"can": agent_retries.can(folder), "twice": agent_retries.done_twice(attributes)}
+
+
 class Tests(BaseModel):
     tests: list[dict[str, Any]]
     looking: list[str] | None = None

@@ -4698,6 +4698,8 @@ export interface KnowledgeCheckState {
 }
 
 export const agentsApi = {
+  /** Whether Dagster can try this agent again by itself, and which of its steps would then do everything twice. */
+  retries: async (projectId: string, component: string): Promise<{ can: boolean; twice: string[] }> => (await api.get(`/agents/${projectId}/retries/${encodeURIComponent(component)}`)).data,
   knowledgeChecks: async (projectId: string, asset: string, code_location?: string): Promise<KnowledgeCheckState> => (await api.get(`/agents/${projectId}/knowledge-checks`, { params: { asset, code_location } })).data,
   suggestKnowledgeChecks: async (projectId: string, asset: string): Promise<GoldenQuestion[]> => (await api.post(`/agents/${projectId}/knowledge-checks/suggest`, null, { params: { asset }, timeout: 180_000 })).data.questions,
   deployedKnowledgeAsks: async (projectId: string, code_location: string, asset: string): Promise<KnowledgeAsks | null> => (await api.get(`/agents/${projectId}/deployed/knowledge-checks`, { params: { code_location, asset }, timeout: 90_000 })).data.asks,
