@@ -7,6 +7,7 @@ import { agentsApi, type DeployedAgent } from '@/services/api';
 import { useLiveAgents } from '@/lib/agentLive';
 import { AgentLook, givenTo } from './AgentLook';
 import { DeployedTests, testFrom } from './AgentTests';
+import { AgentVersions } from './AgentVersions';
 import { AgentAnswers } from './AgentTry';
 import type { Way } from '@/lib/agentHistory';
 import { takeWantedAgent } from '@/lib/agentLink';
@@ -88,6 +89,7 @@ export function DeployedAgents({ projectId, onShowOnMap }: { projectId: string; 
         {own && <AgentChangeDialog better title={`Your change to ${readable(one.name)}`} projectId={projectId} location={one.code_location} agent={one.name} name={readable(one.name)} ways={own} onClose={() => setOwn(null)} />}
       </>}
       onSpendLess={{ label: 'Draft this change', run: (way, all) => setCheaper([way, ...all.filter((w) => w !== way)]) }}
+      past={<AgentVersions key={`past ${idOf(one)}`} projectId={projectId} name={readable(one.name)} asset={one.assets[0]} runs={history?.[idOf(one)]?.runs} />}
       better={<AgentAdviceCard key={idOf(one)} projectId={projectId} of={{ code_location: one.code_location, agent: one.name }} assets={one.assets} label={(n) => (n === 1 ? 'Draft this change' : `Draft these ${n} changes`)}
         onUse={(picked) => setReworded(picked.map((s) => ({ text: s.title, change: { step: s.step, edits: s.edits }, does: s.title, why: s.why })))} />}>
       <Uses agent={one} />

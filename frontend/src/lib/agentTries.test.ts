@@ -17,7 +17,7 @@ describe('earlier tries', () => {
   });
   it('says what is different', () => {
     const then = [{ id: 'answer', op: 'llm_call', system_prompt: 'Be short.\nUse names.', model: 'a' }, { id: 'check', op: 'verify' }];
-    expect(changesFrom(then, [{ id: 'answer', op: 'llm_call', system_prompt: 'Be long.\nUse names.', model: 'b' }])).toEqual(['Answer: 2 lines of the instructions and other settings', 'With Check']);
+    expect(changesFrom(then, [{ id: 'answer', op: 'llm_call', system_prompt: 'Be long.\nUse names.', model: 'b' }])).toEqual(['Answer: 1 line of the instructions and other settings', 'With Check']);
     expect(changesFrom(then, then)).toEqual([]);
   });
 });
