@@ -149,7 +149,7 @@ export function ShareAppDialog({ open, onClose, projectId, assetKey }: { open: b
                     return (
                       <div key={q.column} role="group" aria-label={q.column} className="flex items-center gap-2">
                         <input aria-label={`What ${q.column} is called`} className={FIELD} value={q.label} onChange={(e) => change(i, { label: e.target.value })} />
-                        <select aria-label={`How to choose ${q.column}`} className={FIELD} value={q.how} onChange={(e) => change(i, { ...questionOn(c, e.target.value as How), numbers: e.target.value === 'is' && c.kind === 'number', label: q.label })}>
+                        <select aria-label={`How to choose ${q.column}`} className={FIELD} value={q.how} onChange={(e) => change(i, { options: undefined, ...questionOn(c, e.target.value as How), numbers: e.target.value === 'is' && c.kind === 'number', label: q.label })}>
                           {howsFor(c).map((h) => <option key={h} value={h}>{HOW_LABEL[h]}</option>)}
                         </select>
                         <button type="button" aria-label={`Leave out ${q.column}`} onClick={() => change(i, null)} className="rounded p-1 text-gray-500 hover:bg-gray-100"><X className="h-4 w-4" /></button>
