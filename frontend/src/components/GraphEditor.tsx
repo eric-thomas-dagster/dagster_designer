@@ -43,6 +43,7 @@ import ReactFlow, {
   ConnectionMode,
   Panel,
 } from 'reactflow';
+import { KeepSelectedInView } from '@/lib/keepInView';
 import 'reactflow/dist/style.css';
 import { ComponentNode } from './nodes/ComponentNode';
 import { AssetNode, type AssetLens, ASSET_LENS_OPTIONS } from './nodes/AssetNode';
@@ -3727,6 +3728,7 @@ function GraphEditorInner({ onNodeSelect, onPrimitiveClick, onAddDataSource, vie
           />
         )}
         <Background variant={BackgroundVariant.Dots} gap={16} size={1} />
+        <KeepSelectedInView />
         <Controls position="top-left" fitViewOptions={{ padding: 0.2, maxZoom: 1 }} />
         {(uses.hasTools || uses.hasConnections) && (
           <Panel position="top-left" className="!ml-14 flex items-center gap-3 rounded-md border border-gray-200 bg-white/90 px-2 py-1 text-xs text-gray-600">
