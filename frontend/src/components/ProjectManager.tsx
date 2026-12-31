@@ -17,6 +17,7 @@ import { RecentProjectsMenuSection } from './RecentProjectsMenuSection';
 import { notify, confirmDialog } from './Notifications';
 import { seeResultAction, producedAssetKeys } from '@/lib/runResult';
 import { materializeFailure } from '@/lib/materializeError';
+import { trackRun } from '@/lib/runningAssets';
 import { onMenuAction, onBackendReady, isTauri, pickDirectory, getPlatform, revealInFileManager, openInEditor, type EditorId } from '@/services/tauri';
 import { fileManagerName } from '@/lib/fileManager';
 import { openSettings } from './SettingsDialog';
@@ -450,7 +451,7 @@ export function ProjectManager() {
       notify.info(`This project has ${currentProject.graph.lazy.total_assets.toLocaleString()} assets and is loaded group by group, so Run all is turned off. Open a group and select the assets to run, or start a backfill for them.`);
       return;
     }
-    if (!currentProject) return;
+    if (!currentProject || isMaterializingAll) return;
 
     setIsMaterializingAll(true);
     setMaterializeAllResult(null);
@@ -522,6 +523,10 @@ export function ProjectManager() {
   };
 
   // "Run everything" on the Today page is this same button.
+  // Everything counts as running from the click on: finding out what can run together takes a few seconds, and longer in a
+  // project that is still installing.
+  const runningAllId = isMaterializingAll ? currentProject?.id : undefined;
+  useEffect(() => (runningAllId ? trackRun(runningAllId) : undefined), [runningAllId]);
   const runAllRef = useRef(handleMaterializeAll);
   runAllRef.current = handleMaterializeAll;
   useEffect(() => {

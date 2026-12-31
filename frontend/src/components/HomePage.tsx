@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { Bot, CheckCircle2, Clock, Coins, EyeOff, FileEdit, Loader2, Play, ShieldCheck, Table2, Zap } from 'lucide-react';
 import { useProjectStore } from '@/hooks/useProject';
@@ -46,6 +46,14 @@ export function HomePage({ onOpenLate, drafts }: { onOpenLate: () => void; draft
   const parts = useQuery({ queryKey: ['home-schedules', id], queryFn: () => primitivesApi.listAll(id), staleTime: 30_000 });
   const made = useQuery({ queryKey: ['last-made', id], queryFn: () => projectsApi.lastMade(id), staleTime: 30_000 });
   const deployed = useQuery({ queryKey: ['deployed-agents', id], queryFn: () => agentsApi.deployed(id), enabled: live, staleTime: 60_000 });
+
+  // Its checks and schedules are only known once its steps have been read, which a new project is still busy with.
+  const read = useRef(project.graph);
+  useEffect(() => {
+    if (read.current === project.graph) return;
+    read.current = project.graph;
+    for (const what of ['home-checks', 'home-schedules']) void cache.invalidateQueries({ queryKey: [what, id] });
+  }, [project.graph, cache, id]);
 
   const agents = useMemo(() => {
     const here: Array<AgentHere & { saves: string[] }> = [];
