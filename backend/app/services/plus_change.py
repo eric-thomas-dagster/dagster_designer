@@ -24,6 +24,8 @@ from .promotion_config import RepoMapping
 logger = logging.getLogger(__name__)
 
 LIBRARY = "dagster-community-components"
+# The version of the library that has a part, for those that came after changes to repositories did.
+_SINCE = {"answer_ratings": "0.10.337"}
 _LIBRARY_MODULE = "dagster_community_components"
 _BRANCHES = """
 query DesignerBranchDeployments {
@@ -157,9 +159,26 @@ def _base(requirement: str) -> str:
     return re.split(r"[\s\[<>=!~;@]", requirement.strip(), maxsplit=1)[0].lower().replace("_", "-")
 
 
+def _raised(have: str, wanted: str) -> str | None:
+    """`have` from the version in `wanted` (name>=version) on, or None when it needs no change. One from an address is left alone."""
+    from packaging.requirements import Requirement
+    from packaging.version import Version
+    least = next((Version(s.version) for s in Requirement(wanted).specifier if s.operator == ">="), None)
+    now = Requirement(have)
+    if least is None or now.url:
+        return None
+    if any(s.operator in (">=", ">", "==", "~=", "===") and Version(s.version.removesuffix(".*")) >= least for s in now.specifier):
+        return None
+    extras = "[" + ",".join(sorted(now.extras)) + "]" if now.extras else ""
+    return f"{now.name}{extras}>={least}" + (f"; {str(now.marker).replace(chr(34), chr(39))}" if now.marker else "")
+
+
 def with_requirements(pyproject: str, wanted: list[str]) -> str:
-    """The same file with what is missing from its dependencies added."""
-    have = {_base(d) for d in (tomllib.loads(pyproject).get("project") or {}).get("dependencies") or []}
+    """The same file with what is missing from its dependencies added, and those that allow an older version than one asked for with >= raised to it."""
+    have = {_base(d): d for d in (tomllib.loads(pyproject).get("project") or {}).get("dependencies") or []}
+    for w in wanted:
+        if (old := have.get(_base(w))) and (raised := _raised(old, w)):
+            pyproject = re.sub(rf"""(["']){re.escape(old)}\1""", lambda m, new=raised: f"{m[1]}{new}{m[1]}", pyproject, count=1)
     new = [w for w in dict.fromkeys(wanted) if _base(w) not in have]
     if not new:
         return pyproject
@@ -170,17 +189,19 @@ def with_requirements(pyproject: str, wanted: list[str]) -> str:
     return out
 
 
-async def files_for_steps(gh: GitHub, home: RepoMapping, ref: str, steps: dict[str, tuple[str, dict[str, Any]]]) -> dict[str, str]:
+async def files_for_steps(gh: GitHub, home: RepoMapping, ref: str, steps: dict[str, tuple[str, dict[str, Any]]], packages: list[str] | None = None) -> dict[str, str]:
     """The files that add or change steps ({folder: (component id, settings)}). A library step needs the library, and what it runs on, in
-    the project's dependencies; a project that has the library's installer lists it there instead."""
+    the project's dependencies; a project that has the library's installer lists it there instead. `packages`: others it needs."""
     from . import genie_service
     catalog = {c["id"]: c for c in (await genie_service.fetch_manifest()).get("components") or [] if c.get("id")}
     paths = set(await gh.files(ref))
     files: dict[str, str] = {}
     installer = f"{home.defs_subdir}/community_component_installer/defs.yaml"
     listed = (yaml.safe_load(await gh.read(installer, ref) or "") or {}) if installer in paths else None
-    needs: list[str] = []
+    needs = list(packages or [])
     for name, (component, settings) in steps.items():
+        if component not in catalog:
+            raise ChangeError(f"The list of the component library's parts on this computer doesn't have '{component}' yet. Try again in a few minutes.")
         entry = catalog[component]
         kind = f"{_LIBRARY_MODULE}.{str(entry.get('component_type') or '').split('.')[-1]}"
         files[f"{home.defs_subdir}/{name}/defs.yaml"] = yaml.safe_dump({"type": kind, "attributes": settings}, sort_keys=False, allow_unicode=True, width=120)
@@ -190,13 +211,15 @@ async def files_for_steps(gh: GitHub, home: RepoMapping, ref: str, steps: dict[s
             if component not in names:
                 names.append(component)
                 files[installer] = yaml.safe_dump(listed, sort_keys=False, allow_unicode=True)
-    if listed is None and steps:
+    if (listed is None and steps) or packages:
         folder = PurePosixPath(home.defs_subdir)
         toml = next((t for t in (str(p / "pyproject.toml") for p in folder.parents) if t in paths), None)
         if toml is None:
             raise ChangeError(f"{home.owner_repo} has no pyproject.toml above {home.defs_subdir}, so the component library can't be added to it.")
         before = await gh.read(toml, ref) or ""
-        after = with_requirements(before, [LIBRARY, *needs])
+        since = max((_SINCE[c] for c, _ in steps.values() if c in _SINCE), default="")
+        library = [f"{LIBRARY}>={since}" if since else LIBRARY] if listed is None and steps else []
+        after = with_requirements(before, [*library, *needs])
         if after != before:
             files[toml] = after
     return files

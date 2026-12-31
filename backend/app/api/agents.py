@@ -721,6 +721,7 @@ async def advice(project_id: str, request: Advice) -> dict[str, Any]:
                 rated = (await _ratings(project, receipt_store.place(project, project_service._get_project_dir(project)), [request.assets])).get(request.assets[0], {})
             except (DagsterPlusError, OSError, sqlite3.Error):
                 pass  # what its runs did still says something
+        rated = {run: r for run, r in rated.items() if r.get("good") is not None}  # not those that weren't kept
         found = agent_advice.found(runs, rated)
         out = {"found": found, "runs": max((len(r) for r in runs.values()), default=0), "suggestions": None, "ready": True}
         if not request.ask:

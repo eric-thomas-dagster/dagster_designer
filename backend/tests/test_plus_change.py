@@ -127,6 +127,11 @@ def test_where_a_code_location_lives():
 
 def test_dependencies_keep_their_file_as_it_is():
     assert plus_change.with_requirements(TOML, ["Pandas"]) == TOML
+    has = '[project]\nname = "x"\ndependencies = [\n    %s,  # ours\n    "pandas",\n]\n'
+    for now, after in (("'lib-x'", "'lib-x>=1.2.3'"), ('"lib-x[a,b]>=1.0,<2"', '"lib-x[a,b]>=1.2.3"'), ('"lib_x==1.2.2"', '"lib_x>=1.2.3"'), ('"lib-x==1.2.4"', None), ('"lib-x>=1.2.3"', None),
+                       ('"lib-x @ https://example.com/a.zip"', None)):
+        assert plus_change.with_requirements(has % now, ["lib-x>=1.2.3"]) == has % (after or now)
+    assert plus_change.with_requirements(has % "'lib-x'", ["lib-x"]) == has % "'lib-x'"
     with pytest.raises(plus_change.ChangeError):
         plus_change.with_requirements('[project]\nname = "x"\n', ["pandas"])
 

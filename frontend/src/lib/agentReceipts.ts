@@ -6,7 +6,7 @@ import { readable } from './agentFlow';
 type Ratings = Record<string, AgentRating> | undefined;
 export interface Rated { good: number; of: number }
 export const ratedIn = (runs: AgentRun[], ratings: Ratings): Rated => {
-  const all = runs.flatMap((r) => ratings?.[r.run_id] ?? []);
+  const all = runs.flatMap((r) => ratings?.[r.run_id] ?? []).filter((r) => r.good !== null);
   return { good: all.filter((r) => r.good).length, of: all.length };
 };
 
