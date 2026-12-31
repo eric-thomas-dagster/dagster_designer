@@ -14,7 +14,7 @@ import { RateAnswer, useRatings } from './RateAnswer';
 const PART = 'text-xs font-semibold uppercase tracking-wide text-gray-500';
 const when = (at: number) => new Date(at * 1000).toLocaleString([], { dateStyle: 'medium', timeStyle: 'short' });
 
-/** One run of an agent, to read from top to bottom: what went in, what it did, what it looked up, what it answered and what it cost. */
+/** One run of an agent, to read from top to bottom: what went in, what it answered, how it got there and what it cost. */
 export function AgentReceipt({ projectId, name, runId, assets, inputTag, given, more, onClose }: {
   projectId: string;
   name: string;
@@ -60,16 +60,16 @@ export function AgentReceipt({ projectId, name, runId, assets, inputTag, given, 
               <section><h3 className={PART}>What went in</h3>
                 {input ? <p className="mt-1 max-h-40 overflow-y-auto whitespace-pre-wrap break-words rounded-md bg-gray-50 px-3 py-2">{input}</p> : <p className="mt-1 text-gray-600">What went in wasn’t kept with this run.</p>}
               </section>
-              <section><h3 className={PART}>What it did</h3>
-                {r.steps.length ? <ol className="mt-1 divide-y divide-gray-100 rounded-md border border-gray-200">{r.steps.map((s) => <Did key={s.asset} step={s} last={s === last} />)}</ol>
-                  : <p className="mt-1 text-gray-600">{r.status === 'SUCCESS' ? 'It saved nothing in this run.' : 'It stopped before it saved anything.'}</p>}
-              </section>
-              {r.lookups.length > 0 && <section><h3 className={PART}>What it looked up</h3><LookedUp projectId={projectId} lookups={r.lookups} /></section>}
               {last && (
                 <section aria-label="What it answered"><h3 className={PART}>What it answered</h3>
                   <div className="mt-1 rounded-md border border-gray-200"><AnswerText text={last.text ?? ''} cut={last.cut} /></div>
                 </section>
               )}
+              <section><h3 className={PART}>What it did</h3>
+                {r.steps.length ? <ol className="mt-1 divide-y divide-gray-100 rounded-md border border-gray-200">{r.steps.map((s) => <Did key={s.asset} step={s} last={s === last} />)}</ol>
+                  : <p className="mt-1 text-gray-600">{r.status === 'SUCCESS' ? 'It saved nothing in this run.' : 'It stopped before it saved anything.'}</p>}
+              </section>
+              {r.lookups.length > 0 && <details><summary className="cursor-pointer select-none text-primary hover:underline">What it looked up in {[...new Set(r.lookups.map((l) => readable(l.knowledge)))].join(', ')}</summary><LookedUp projectId={projectId} lookups={r.lookups} /></details>}
               <dl className="flex flex-wrap gap-x-8 gap-y-2 border-t border-dashed border-gray-300 pt-3">
                 {[['Cost', r.steps.length && r.steps.every((s) => s.plan || !s.cost) && r.steps.some((s) => s.plan) ? 'Nothing extra, on your plan' : r.cost === null ? 'Not known' : `${money(r.cost)}${r.cost_known ? '' : ' or more'}`],
                   ['Time', r.seconds === null ? 'Not known' : howLong(r.seconds)], ...(r.tokens ? [['Tokens', r.tokens.toLocaleString()]] : [])].map(([k, v]) => <div key={k}><dt className="text-xs text-gray-500">{k}</dt><dd className="tabular-nums text-gray-900">{v}</dd></div>)}

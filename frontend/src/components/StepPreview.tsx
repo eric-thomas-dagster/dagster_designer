@@ -29,13 +29,14 @@ export function StepPreview({ attributes, picked, answers, input, from, missing,
   const reads = step ? readsFrom(step) : [];
   const [side, setSide] = useState<'input' | 'output'>('output');
   const [one, setOne] = useState<string>();
+  // A short answer takes only the room it needs, a long one up to the height that was dragged.
   const { height, onMouseDown } = useDockHeight();
   useEffect(() => { setOne(undefined); }, [picked]);
   // Going from step to step on the Input side stays there.
   const showing = side === 'input' && reads.length ? (one && reads.includes(one) ? one : reads.find((r) => r === INPUT || answers[r]?.text) ?? reads[0]) : picked;
   const answer = answers[showing];
   return (
-    <section aria-label="Preview" style={{ height }} className="flex flex-shrink-0 flex-col border-t border-gray-200 bg-white shadow-[0_-2px_8px_rgba(0,0,0,0.04)]">
+    <section aria-label="Preview" style={{ maxHeight: height }} className="flex flex-shrink-0 flex-col border-t border-gray-200 bg-white shadow-[0_-2px_8px_rgba(0,0,0,0.04)]">
       <div onMouseDown={onMouseDown} className="h-1 cursor-row-resize bg-gray-100 transition-colors hover:bg-primary/40" />
       <div className="flex flex-shrink-0 items-center gap-2 border-b border-gray-200 px-3 py-1.5">
         {reads.length > 0 && <button type="button" aria-pressed={showing !== picked} onClick={() => setSide('input')} className={tab(showing !== picked)}>Input <span className="ml-0.5 text-gray-400">{reads.length}</span></button>}
@@ -53,7 +54,7 @@ export function StepPreview({ attributes, picked, answers, input, from, missing,
           {reads.map((r) => <button key={r} type="button" aria-pressed={showing === r} onClick={() => setOne(r)} className={`whitespace-nowrap rounded px-2 py-0.5 text-[11px] ${showing === r ? 'bg-gray-100 text-gray-900' : 'text-gray-500 hover:bg-gray-50'}`}>{nameOf(r)}</button>)}
         </div>
       )}
-      <div className="min-h-0 flex-1 overflow-auto">
+      <div className="min-h-0 overflow-auto">
         {showing === INPUT ? (input ? <AnswerText key={INPUT} text={input} /> : <Said>What went in wasn’t kept with this run.</Said>)
           : !answer ? <Said>{missing(showing)}</Said>
             : answer.state === 'running' ? <Said>Working on it…</Said>

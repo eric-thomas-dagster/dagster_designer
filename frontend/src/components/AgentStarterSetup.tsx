@@ -7,6 +7,7 @@ import { canChangeDoer } from '@/lib/doneBy';
 import { changeFlowStep, flowProblem, readable, stepsOf, toId } from '@/lib/agentFlow';
 import { installBatch } from '@/lib/installViaCli';
 import { libraryProblem, RUNS, runsOf, saveTool, toolFor, toolSettings, usesTool } from '@/lib/agentLookups';
+import { agentProblems, showAgentProblem } from '@/lib/agentProblems';
 import { ownSettings, planSlack, slackProblem, usesSlack } from '@/lib/agentSlack';
 import { pullsTool, startFrom, type AgentStarter } from '@/lib/agentStarters';
 import { freeName, takenNames } from '@/lib/documentSources';
@@ -53,6 +54,9 @@ export function AgentStarterSetup({ starter, onBack, onDone, onCanvas = false }:
   const id = toId(name);
   const outputs = stepsOf(settings).map((s) => `${id}_${s.id}`);
   const problem = !id ? 'Give it a name.' : !saving && (taken.has(id) || outputs.some((o) => taken.has(o))) ? 'Something in this project has this name already.' : flowProblem(settings) ?? slackProblem(settings);
+
+  // A chat bot's own form is what asks for things there.
+  const shows = !!problem && !starter.chat && agentProblems(settings, !watches).some((p) => p.text === problem);
 
   const add = async () => {
     if (!currentProject || problem || saving) return;
@@ -168,7 +172,7 @@ export function AgentStarterSetup({ starter, onBack, onDone, onCanvas = false }:
         ) : editor}
       </fieldset>
       <div className="flex items-center justify-end gap-3 border-t border-gray-200 px-6 py-4">
-        <span role="status" className="mr-auto text-xs text-gray-500">{saving ? progress ?? ADDING_HINT : problem}</span>
+        <span role="status" className="mr-auto text-xs text-gray-500">{saving ? progress ?? ADDING_HINT : problem}{shows && !saving && <> <button type="button" onClick={() => showAgentProblem(problem!)} className="text-primary hover:underline">Show me</button></>}</span>
         {addButton}
       </div>
     </>

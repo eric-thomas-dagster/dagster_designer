@@ -46,13 +46,16 @@ export function AddAgentTools({ project, offered, servers, start, onClose, onAdd
 }) {
   const [byHand, setByHand] = useState(false);
   const [search, setSearch] = useState('');
+  const [all, setAll] = useState(false);
   const [picked, setPicked] = useState<OfferedServer | null>(() => offered.find((o) => o.id === start) ?? null);
   const { data: version } = useLibraryVersion(project.id);
   const q = search.trim().toLowerCase();
   const place = (o: OfferedServer) => (POPULAR.includes(o.id) ? POPULAR.indexOf(o.id) : POPULAR.length);
-  const shown = offered
+  const found = offered
     .filter((o) => !q || `${o.name} ${o.summary} ${o.id.replace(/_/g, ' ')}`.toLowerCase().includes(q))
     .sort((a, b) => place(a) - place(b) || a.name.localeCompare(b.name));
+  // The ones most people want, and those they have. Searching looks through all of them.
+  const shown = q || all ? found : found.filter((o) => POPULAR.includes(o.id) || haveOf(servers, o).length > 0);
   if (picked?.id === TABLES_TOOL && !byHand) {
     return <AgentDatabase projectId={project.id} onBack={() => (start ? onClose() : setPicked(null))} onByHand={() => setByHand(true)} onTables={onTables} onAdded={onAdded} />;
   }
@@ -68,7 +71,7 @@ export function AddAgentTools({ project, offered, servers, start, onClose, onAdd
           <button type="button" onClick={onClose} aria-label="Close" className="rounded p-1 text-gray-500 hover:bg-gray-100"><X className="h-4 w-4" /></button>
         </div>
         <div className="overflow-y-auto px-5 py-4">
-          <input autoFocus type="search" value={search} onChange={(e) => setSearch(e.target.value)} placeholder="Search" aria-label="Search tools" className="w-full rounded-md border border-gray-300 px-3 py-2 text-sm" />
+          <input autoFocus type="search" value={search} onChange={(e) => setSearch(e.target.value)} placeholder={`Search all ${offered.length}`} aria-label="Search tools" className="w-full rounded-md border border-gray-300 px-3 py-2 text-sm" />
           <div className="mt-3 grid gap-2 sm:grid-cols-2">
             {shown.map((o) => (
               <button key={o.id} type="button" onClick={() => setPicked(o)} className="rounded-lg border border-gray-200 px-3 py-2.5 text-left hover:border-primary/50 hover:bg-primary/5">
@@ -81,6 +84,7 @@ export function AddAgentTools({ project, offered, servers, start, onClose, onAdd
               </button>
             ))}
           </div>
+          {shown.length < found.length && <button type="button" onClick={() => setAll(true)} className="mt-3 text-sm text-primary hover:underline">Show {found.length - shown.length} more</button>}
           {shown.length === 0 && <p className="mt-3 text-sm text-gray-500">Nothing matches that. Anything else with an MCP server can be added by its web address, sign-in page or command.</p>}
         </div>
       </div>

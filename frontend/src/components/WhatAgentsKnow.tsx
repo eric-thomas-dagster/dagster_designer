@@ -9,11 +9,13 @@ import { extractMaterializeErrorMessage } from '@/lib/materializeError';
 import { friendlyError } from '@/lib/friendlyError';
 import { checksIn, saveChecks } from '@/lib/knowledgeChecks';
 import { agentsApi, knowledgeApi, projectsApi, type KnowledgeAsks, type KnowledgeUse } from '@/services/api';
+import { lazyComponent } from '@/lib/lazyComponent';
 import { Passages } from './AgentReceipt';
 import { KnowledgeBaseDialog } from './KnowledgeBaseView';
 import { KnowledgeChecks } from './KnowledgeChecks';
 import { UseOutside } from './UseOutside';
 
+const AddKnowledge = lazyComponent(() => import('./AddKnowledge'), 'AddKnowledge');
 interface Agent { name: string; attributes: Record<string, any> }
 type Step = Parameters<typeof lookupsIn>[0][number];
 const BUTTON = 'inline-flex items-center gap-1.5 whitespace-nowrap rounded-md border border-gray-300 bg-white px-3 py-1.5 text-sm text-gray-700 hover:bg-gray-50 disabled:opacity-50';
@@ -37,8 +39,9 @@ export function usage(use: KnowledgeUse | undefined, days: number): string {
 }
 
 /** What the agents in this project can look things up in, who does, and which passages lead them wrong. */
-export function WhatAgentsKnow({ agents, days, onOpen, onAdd, onChange }: { agents: Agent[]; days: number; onOpen: (asset: string) => void; onAdd: () => void; onChange?: (component: Step) => void }) {
+export function WhatAgentsKnow({ agents, days, onOpen, onChange }: { agents: Agent[]; days: number; onOpen: (asset: string) => void; onChange?: (component: Step) => void }) {
   const project = useProjectStore((s) => s.currentProject);
+  const [adding, setAdding] = useState(false);
   const components = project?.components ?? [];
   const lookups = lookupsIn(components);
   const { data } = useQuery({ queryKey: ['knowledge-base-health', project?.id, days], queryFn: () => knowledgeApi.use(project!.id, days), enabled: !!project && lookups.length > 0, staleTime: 15_000, retry: false });
@@ -50,8 +53,9 @@ export function WhatAgentsKnow({ agents, days, onOpen, onAdd, onChange }: { agen
           <h3 className="text-sm font-semibold text-gray-900">What your agents know</h3>
           <p className="text-xs text-gray-500">{lookups.length ? 'Your own documents and data, which agents look things up in before they answer.' : 'Agents only know what their AI model knows. Give them your own documents, and they look things up before they answer.'}</p>
         </div>
-        <button type="button" onClick={onAdd} className={BUTTON}><Plus className="h-3.5 w-3.5" /> Add knowledge</button>
+        <button type="button" onClick={() => setAdding(true)} className={BUTTON}><Plus className="h-3.5 w-3.5" /> Add knowledge</button>
       </div>
+      {adding && <AddKnowledge onClose={() => setAdding(false)} />}
       {data?.status === 'unsupported_backend' && <p className="mb-2 text-xs text-gray-500">{data.detail}</p>}
       {lookups.length > 0 && <ul className="space-y-3">{lookups.map((l) => (
         <Knowledge key={l.kind + l.assetName} projectId={project.id} lookup={l} components={components} who={whoUses(agents, components, l)} use={data?.knowledge_bases.find((k) => k.asset_key === l.assetName)} known={data?.status !== 'unsupported_backend' && !!data} days={days} onOpen={onOpen} onChange={onChange}

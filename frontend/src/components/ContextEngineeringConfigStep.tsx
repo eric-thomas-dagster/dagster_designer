@@ -357,13 +357,15 @@ export function ContextEngineeringConfigStep({
   const expires = !pushdown && storeProvider === 'chromadb';
 
   const nameTaken = !isEditing && !saving && taken.has(assetName.trim());
-  const canSave = assetName.trim().length > 0 && !nameTaken
-    && (sourceMode === 'asset'
-      ? !!upstreamAssetKey
-      : sourceSql.trim().length > 0 && (warehouseAuthMode === 'resource' ? !!resourceKey : databaseUrlEnvVar.trim().length > 0))
-    && idColumn.trim().length > 0 && textColumn.trim().length > 0
-    && (!classifyEnabled || candidateLabels.length > 0)
-    && (!pushdown || (!!sqlDialect && outputTable.trim().length > 0));
+  // Said next to the button, as some of it is under More options.
+  const missing = (sourceMode === 'asset' ? !upstreamAssetKey : !(warehouseAuthMode === 'resource' ? resourceKey : databaseUrlEnvVar.trim())) ? 'Pick where the text comes from.'
+    : sourceMode === 'warehouse' && !sourceSql.trim() ? 'Write the query that reads the text.'
+      : !assetName.trim() ? 'Give it a name.'
+        : nameTaken ? 'Another step has this name.'
+          : !textColumn.trim() || !idColumn.trim() ? 'Pick the text column and the ID column.'
+            : pushdown && !(sqlDialect && outputTable.trim()) ? 'Say which table it is saved in.'
+              : classifyEnabled && !candidateLabels.length ? 'Add a category, or don’t sort passages. It is under More options.' : null;
+  const canSave = !missing;
 
   const handleSave = async () => {
     if (!currentProject || !canSave || saving) return;
@@ -445,7 +447,7 @@ export function ContextEngineeringConfigStep({
         'vector_store_resource_key',
       ]), {
         install: !isEditing,
-        said: isEditing ? `Updated "${assetName.trim()}".` : pushdown ? `Added "${assetName.trim()}" — running natively in the warehouse.` : `Added "${assetName.trim()}" — run it to build the knowledge base.`,
+        said: isEditing ? `Updated "${assetName.trim()}".` : pushdown ? `Added "${assetName.trim()}". It runs in the warehouse.` : `Added "${assetName.trim()}". Run it to build the knowledge base.`,
         close: () => (andGraph && onBuildGraph ? onBuildGraph(assetName.trim()) : onDone()),
         // Agents that look things up in it have to look where it is kept now.
         then: !isEditing ? undefined : () => refreshTool(currentProject.id, useProjectStore.getState().currentProject?.components ?? [], assetName.trim())
@@ -457,6 +459,59 @@ export function ContextEngineeringConfigStep({
       setSaving(false);
     }
   };
+
+  // Pages and files always have the same columns, so there is nothing to choose there.
+  const documents = sourceMode === 'asset' && knownColumns((currentProject?.graph.nodes.find((n) => ((n.data as any)?.asset_key || n.id) === upstreamAssetKey)?.data as any)?.component_type).length > 0;
+  const columns = (
+    <div className="grid grid-cols-2 gap-3">
+      <div>
+        <label className="block text-xs font-medium text-gray-700 mb-1">ID column</label>
+        {sourceMode === 'asset' && availableColumns.length > 0 ? (
+          <select
+            value={availableColumns.includes(idColumn) ? idColumn : ''}
+            onChange={(e) => setIdColumn(e.target.value)}
+            className="w-full px-2.5 py-1.5 text-sm border border-gray-300 rounded-md focus:outline-none focus:ring-2 focus:ring-blue-500 bg-white font-mono"
+          >
+            {!availableColumns.includes(idColumn) && <option value="" disabled>{idColumn || 'pick a column'}</option>}
+            {availableColumns.map((c) => (<option key={c} value={c}>{c}</option>))}
+          </select>
+        ) : (
+          <input
+            type="text"
+            value={idColumn}
+            onChange={(e) => setIdColumn(e.target.value)}
+            placeholder="ticket_id"
+            className="w-full px-2.5 py-1.5 text-sm border border-gray-300 rounded-md focus:outline-none focus:ring-2 focus:ring-blue-500 font-mono"
+          />
+        )}
+        <p className="text-[10px] text-gray-400 mt-0.5">So an answer can point back to the row it came from.</p>
+      </div>
+      <div>
+        <label className="block text-xs font-medium text-gray-700 mb-1">Text column</label>
+        {sourceMode === 'asset' && availableColumns.length > 0 ? (
+          <select
+            value={availableColumns.includes(textColumn) ? textColumn : ''}
+            onChange={(e) => setTextColumn(e.target.value)}
+            className="w-full px-2.5 py-1.5 text-sm border border-gray-300 rounded-md focus:outline-none focus:ring-2 focus:ring-blue-500 bg-white font-mono"
+          >
+            {!availableColumns.includes(textColumn) && <option value="" disabled>{textColumn || 'pick a column'}</option>}
+            {availableColumns.map((c) => (<option key={c} value={c}>{c}</option>))}
+          </select>
+        ) : (
+          <input
+            type="text"
+            value={textColumn}
+            onChange={(e) => setTextColumn(e.target.value)}
+            placeholder="body"
+            className="w-full px-2.5 py-1.5 text-sm border border-gray-300 rounded-md focus:outline-none focus:ring-2 focus:ring-blue-500 font-mono"
+          />
+        )}
+      </div>
+    </div>
+  );
+  const picking = sourceMode === 'asset' && !upstreamAssetKey;
+  const chosen = [cleaning.repeats && 'Repeats are left out', !pushdown && cleaning.personal && 'Personal data is hidden', expires && cleaning.days && `Forgets what is gone after ${cleaning.days} days`, classifyEnabled && 'Sorted into categories', !pushdown && embedProvider !== 'sentence_transformers' && `Made searchable with ${EMBED_PROVIDERS[embedProvider]?.label || embedProvider}`,
+    pushdown ? 'Everything runs inside your warehouse' : !joiningExistingKB && `Kept in ${connection || (keepIn ? VECTOR_STORE_PROVIDERS[storeProvider]?.label : 'this project')}`].filter(Boolean).join('. ');
 
   return (
     <div className="fixed inset-0 bg-black bg-opacity-50 flex items-center justify-center z-50">
@@ -479,7 +534,7 @@ export function ContextEngineeringConfigStep({
             <TextSamplePreviewPanel upstreamAssetKey={upstreamAssetKey} column={textColumn} onColumnsChange={handleColumnsResolved} />
           ) : (
             <div className="overflow-y-auto px-6 py-4 space-y-3 bg-gray-50">
-              <p className="text-[11px] font-medium text-gray-500">No live preview for a raw SQL source — double-check column names against your query.</p>
+              <p className="text-[11px] font-medium text-gray-500">There is no preview of a query, so check that the column names are the ones it returns.</p>
 
               <div>
                 <label className="block text-xs font-medium text-gray-700 mb-1">Connect via</label>
@@ -488,7 +543,7 @@ export function ContextEngineeringConfigStep({
                     onClick={() => switchWarehouseAuthMode('resource')}
                     className={`flex-1 px-2.5 py-1.5 text-xs rounded-md border ${warehouseAuthMode === 'resource' ? 'bg-primary text-primary-foreground border-primary' : 'border-gray-300 text-gray-600 hover:bg-gray-50'}`}
                   >
-                    A registered resource
+                    A saved connection
                   </button>
                   <button
                     onClick={() => switchWarehouseAuthMode('connection_string')}
@@ -499,25 +554,25 @@ export function ContextEngineeringConfigStep({
                 </div>
                 <p className="text-[10px] text-gray-400 mb-1.5">
                   {warehouseAuthMode === 'resource'
-                    ? 'Preferred — reusable by every other component that reads this warehouse, and the only path that supports running natively in the warehouse below.'
-                    : "Quicker for a one-off, no resource registration needed — but always pulls into Python here; there's no pushdown mode without a registered resource."}
+                    ? 'Best for most: other steps can use it too, and the work can be done inside the warehouse.'
+                    : 'For using it once. The text is always read out of the database first.'}
                 </p>
               </div>
 
               {warehouseAuthMode === 'resource' ? (
                 <div>
-                  <label className="block text-xs font-medium text-gray-700 mb-1">Resource</label>
+                  <label className="block text-xs font-medium text-gray-700 mb-1">Connection</label>
                   {resourcesLoading ? (
-                    <div className="flex items-center gap-2 text-xs text-gray-400"><Loader2 className="w-3.5 h-3.5 animate-spin" /> Loading registered resources…</div>
+                    <div className="flex items-center gap-2 text-xs text-gray-400"><Loader2 className="w-3.5 h-3.5 animate-spin" /> Loading your connections…</div>
                   ) : resources.length === 0 ? (
-                    <p className="text-xs text-amber-600">No resources registered in this project yet — add one (e.g. a Snowflake or DuckDB resource), or use a connection string instead.</p>
+                    <p className="text-xs text-amber-600">This project has no connections yet. Add one under Connections, or use a connection string.</p>
                   ) : (
                     <select
                       value={resourceKey}
                       onChange={(e) => setResourceKey(e.target.value)}
                       className="w-full px-2.5 py-1.5 text-sm border border-gray-300 rounded-md focus:outline-none focus:ring-2 focus:ring-blue-500 bg-white font-mono"
                     >
-                      <option value="" disabled>pick a resource</option>
+                      <option value="" disabled>Pick a connection</option>
                       {resources.map((r) => (<option key={r.name} value={r.name}>{r.name}</option>))}
                     </select>
                   )}
@@ -532,7 +587,7 @@ export function ContextEngineeringConfigStep({
                     placeholder="DATABASE_URL"
                     className="w-full px-2.5 py-1.5 text-sm border border-gray-300 rounded-md focus:outline-none focus:ring-2 focus:ring-blue-500 font-mono"
                   />
-                  <p className="text-[10px] text-gray-400 mt-0.5">Env var holding a bare SQLAlchemy URL, e.g. <span className="font-mono">postgresql://user:pass@host/db</span> — read at runtime, never stored here.</p>
+                  <p className="text-[10px] text-gray-400 mt-0.5">The name of the variable that holds the address, such as <span className="font-mono">postgresql://user:pass@host/db</span>. It is read when it runs, and not kept here.</p>
                 </div>
               )}
 
@@ -551,10 +606,7 @@ export function ContextEngineeringConfigStep({
           )}
 
           <div className="space-y-5 overflow-y-auto px-6 py-4">
-            <div className="bg-blue-50 border border-blue-100 rounded-md p-3 text-xs text-blue-900 space-y-1">
-              <p className="font-medium">How this works</p>
-              <p>Your text is split into short passages and stored so it can be searched by meaning. Then AI can answer questions from it, and say where each answer came from.</p>
-            </div>
+            <p className="text-sm text-gray-600">Your text is split into short passages that can be searched by meaning, so AI can answer from it and say where each answer came from.</p>
 
             <div>
               <label className="block text-xs font-medium text-gray-700 mb-1">Where does the text come from?</label>
@@ -577,12 +629,13 @@ export function ContextEngineeringConfigStep({
               {isEditing && <p className="text-[10px] text-gray-400 mt-0.5">Source can't be changed after creation.</p>}
               {!isEditing && sourceMode === 'asset' && upstreamAssetKey && (
                 <p className="text-[10px] text-gray-500 mt-0.5">
-                  Reading from <span className="font-mono text-gray-700">{upstreamAssetKey}</span> —{' '}
-                  <button onClick={() => setUpstreamAssetKey(undefined)} className="text-blue-600 hover:underline">change</button>
+                  Reading from <span className="font-mono text-gray-700">{upstreamAssetKey}</span>.{' '}
+                  <button onClick={() => setUpstreamAssetKey(undefined)} className="text-blue-600 hover:underline">Change</button>
                 </p>
               )}
             </div>
 
+            {picking ? <p className="text-xs text-gray-500">Pick your text first. The rest is filled in for you, and you can change it.</p> : <>
             {sourceMode === 'warehouse' && resourceKey && (
               <div>
                 <label className="block text-xs font-medium text-gray-700 mb-1">How should this run?</label>
@@ -591,25 +644,25 @@ export function ContextEngineeringConfigStep({
                     onClick={() => setRunMode('python')}
                     className={`flex-1 px-2.5 py-1.5 text-xs rounded-md border ${runMode === 'python' ? 'bg-primary text-primary-foreground border-primary' : 'border-gray-300 text-gray-600 hover:bg-gray-50'}`}
                   >
-                    Pull into Python here
+                    Read the text out first
                   </button>
                   <button
                     onClick={() => dialectGuess && setRunMode('sql')}
                     disabled={!dialectGuess}
                     className={`flex-1 px-2.5 py-1.5 text-xs rounded-md border disabled:opacity-40 disabled:cursor-not-allowed ${runMode === 'sql' ? 'bg-primary text-primary-foreground border-primary' : 'border-gray-300 text-gray-600 hover:bg-gray-50'}`}
                   >
-                    Run natively in the warehouse
+                    Inside the warehouse
                   </button>
                 </div>
                 <p className="text-[10px] text-gray-400 mt-0.5">
                   {dialectGuess
-                    ? 'Data never leaves the database — the whole chunk/classify/embed chain runs as one query.'
-                    : "This resource doesn't look like Snowflake/BigQuery/Databricks, so pushdown isn't available — runs in Python instead."}
+                    ? 'Inside the warehouse, your text never leaves the database.'
+                    : 'Only Snowflake, BigQuery and Databricks can do it inside the warehouse.'}
                 </p>
                 {pushdown && (
                   <div className="grid grid-cols-2 gap-3 mt-2">
                     <div>
-                      <label className="block text-xs font-medium text-gray-700 mb-1">Dialect</label>
+                      <label className="block text-xs font-medium text-gray-700 mb-1">Which warehouse</label>
                       <select
                         value={sqlDialect}
                         onChange={(e) => setSqlDialect(e.target.value)}
@@ -619,7 +672,7 @@ export function ContextEngineeringConfigStep({
                       </select>
                     </div>
                     <div>
-                      <label className="block text-xs font-medium text-gray-700 mb-1">Output table</label>
+                      <label className="block text-xs font-medium text-gray-700 mb-1">Table it is saved in</label>
                       <input
                         type="text"
                         value={outputTable}
@@ -646,65 +699,7 @@ export function ContextEngineeringConfigStep({
               {nameTaken && <p className="text-[11px] text-red-600 mt-0.5">Another step has this name.</p>}
             </div>
 
-            <div className="grid grid-cols-2 gap-3">
-              <div>
-                <label className="block text-xs font-medium text-gray-700 mb-1">ID column</label>
-                {sourceMode === 'asset' && availableColumns.length > 0 ? (
-                  <select
-                    value={availableColumns.includes(idColumn) ? idColumn : ''}
-                    onChange={(e) => setIdColumn(e.target.value)}
-                    className="w-full px-2.5 py-1.5 text-sm border border-gray-300 rounded-md focus:outline-none focus:ring-2 focus:ring-blue-500 bg-white font-mono"
-                  >
-                    {!availableColumns.includes(idColumn) && <option value="" disabled>{idColumn || 'pick a column'}</option>}
-                    {availableColumns.map((c) => (<option key={c} value={c}>{c}</option>))}
-                  </select>
-                ) : (
-                  <input
-                    type="text"
-                    value={idColumn}
-                    onChange={(e) => setIdColumn(e.target.value)}
-                    placeholder="ticket_id"
-                    className="w-full px-2.5 py-1.5 text-sm border border-gray-300 rounded-md focus:outline-none focus:ring-2 focus:ring-blue-500 font-mono"
-                  />
-                )}
-                <p className="text-[10px] text-gray-400 mt-0.5">So an answer can point back to the row it came from.</p>
-              </div>
-              <div>
-                <label className="block text-xs font-medium text-gray-700 mb-1">Text column</label>
-                {sourceMode === 'asset' && availableColumns.length > 0 ? (
-                  <select
-                    value={availableColumns.includes(textColumn) ? textColumn : ''}
-                    onChange={(e) => setTextColumn(e.target.value)}
-                    className="w-full px-2.5 py-1.5 text-sm border border-gray-300 rounded-md focus:outline-none focus:ring-2 focus:ring-blue-500 bg-white font-mono"
-                  >
-                    {!availableColumns.includes(textColumn) && <option value="" disabled>{textColumn || 'pick a column'}</option>}
-                    {availableColumns.map((c) => (<option key={c} value={c}>{c}</option>))}
-                  </select>
-                ) : (
-                  <input
-                    type="text"
-                    value={textColumn}
-                    onChange={(e) => setTextColumn(e.target.value)}
-                    placeholder="body"
-                    className="w-full px-2.5 py-1.5 text-sm border border-gray-300 rounded-md focus:outline-none focus:ring-2 focus:ring-blue-500 font-mono"
-                  />
-                )}
-              </div>
-            </div>
-
-            <div>
-              <label className="block text-xs font-medium text-gray-700 mb-1">
-                Other columns to keep <span className="text-gray-400 font-normal">(optional)</span>
-              </label>
-              <input
-                type="text"
-                value={metadataColumns}
-                onChange={(e) => setMetadataColumns(e.target.value)}
-                placeholder="customer_id, created_at"
-                className="w-full px-2.5 py-1.5 text-sm border border-gray-300 rounded-md focus:outline-none focus:ring-2 focus:ring-blue-500 font-mono"
-              />
-              <p className="text-[10px] text-gray-400 mt-0.5">Separate with commas. Kept with the text, so a search can filter by them.</p>
-            </div>
+            {!documents && columns}
 
             {!pushdown && knownKnowledgeBases.length > 0 && !isEditing && (
               <div className="space-y-1.5">
@@ -720,7 +715,7 @@ export function ContextEngineeringConfigStep({
                     >
                       <div>
                         <div className="font-medium text-gray-900">Add to "{kb.label}"</div>
-                        <div className="text-gray-400 font-mono">{VECTOR_STORE_PROVIDERS[kb.provider]?.label || kb.provider} — {kb.sourceCount} source{kb.sourceCount === 1 ? '' : 's'} already in it</div>
+                        <div className="text-gray-400 font-mono">{VECTOR_STORE_PROVIDERS[kb.provider]?.label || kb.provider}, {kb.sourceCount} source{kb.sourceCount === 1 ? '' : 's'} already in it</div>
                       </div>
                     </button>
                   ))}
@@ -734,11 +729,6 @@ export function ContextEngineeringConfigStep({
               </div>
             )}
 
-            {!pushdown && (!joiningExistingKB || isEditing) && (
-              <StoreField label="Keep it in" value={keepIn} onChange={setKeepIn} choices={vectorStores} kinds={VECTOR_STORES}
-                local="A folder in this project (free)" other="Another database, filled in here" disabled={isEditing && !!matchedExistingKB}
-                help={keepIn === '' ? 'Fine to start with. To share it or deploy it, connect a vector database.' : undefined} />
-            )}
             {!isEditing && !pushdown && onBuildGraph && (
               <label className="flex items-start gap-2 text-xs text-gray-700">
                 <input type="checkbox" checked={andGraph} onChange={(e) => setAndGraph(e.target.checked)} className="mt-0.5" />
@@ -746,7 +736,13 @@ export function ContextEngineeringConfigStep({
               </label>
             )}
 
-            <section aria-label="Tidy up the text" className="border-t border-gray-100 pt-3 space-y-2.5">
+            <details open={isEditing} className="border-t border-gray-100 pt-3 group">
+              <summary className="cursor-pointer select-none text-xs font-medium text-gray-700 hover:text-gray-900">
+                More options
+                {chosen && <span className="block text-[11px] font-normal text-gray-500 mt-0.5">{chosen}.</span>}
+              </summary>
+              <div className="space-y-4 pt-4">
+            <section aria-label="Tidy up the text" className="space-y-2.5">
               <h3 className="text-xs font-semibold text-gray-700">Tidy up the text</h3>
               {!pushdown && (
                 <label className="block text-xs font-medium text-gray-700">What kind of text is it?
@@ -769,14 +765,23 @@ export function ContextEngineeringConfigStep({
               )}
             </section>
 
-            <details open={isEditing} className="border-t border-gray-100 pt-3 group">
-              <summary className="cursor-pointer select-none text-xs font-medium text-gray-700 hover:text-gray-900">
-                More options
-                <span className="block text-[11px] font-normal text-gray-500 mt-0.5">
-                  {pushdown ? 'Everything runs inside your warehouse.' : `Search: ${EMBED_PROVIDERS[embedProvider]?.label || embedProvider}.`}
-                </span>
-              </summary>
-              <div className="space-y-4 pt-4">
+            <div className="space-y-3 border-t border-gray-100 pt-4">
+              {documents && columns}
+              <div>
+                <label className="block text-xs font-medium text-gray-700 mb-1">
+                  Other columns to keep <span className="text-gray-400 font-normal">(optional)</span>
+                </label>
+                <input
+                  type="text"
+                  value={metadataColumns}
+                  onChange={(e) => setMetadataColumns(e.target.value)}
+                  placeholder="customer_id, created_at"
+                  className="w-full px-2.5 py-1.5 text-sm border border-gray-300 rounded-md focus:outline-none focus:ring-2 focus:ring-blue-500 font-mono"
+                />
+                <p className="text-[10px] text-gray-400 mt-0.5">Separate with commas. Kept with the text, so a search can filter by them.</p>
+              </div>
+            </div>
+
             <div className="border-t border-gray-100 pt-4">
               <h3 className="text-xs font-semibold text-gray-700 uppercase tracking-wider mb-2">How the text is split</h3>
               <div className="grid grid-cols-2 gap-3">
@@ -842,7 +847,7 @@ export function ContextEngineeringConfigStep({
                         <Plus className="w-3.5 h-3.5" /> Add
                       </button>
                     </div>
-                    {pushdown && <p className="text-[10px] text-gray-400 mt-1">Classified via the warehouse's own native function — no model/API key choice here.</p>}
+                    {pushdown && <p className="text-[10px] text-gray-400 mt-1">The warehouse does this itself, so there is no model or key to choose.</p>}
                   </div>
                   {!pushdown && (
                     <>
@@ -901,10 +906,10 @@ export function ContextEngineeringConfigStep({
                     {Object.entries(EMBED_PROVIDERS).map(([id, p]) => (<option key={id} value={id}>{p.label}</option>))}
                   </select>
                 )}
-                {pushdown && <p className="text-[10px] text-gray-400">Embedded via the warehouse's own native function — no provider choice here.</p>}
+                {pushdown && <p className="text-[10px] text-gray-400">The warehouse does this itself.</p>}
                 <div className={`grid ${!pushdown && EMBED_PROVIDERS[embedProvider]?.needsApiKey ? 'grid-cols-2' : 'grid-cols-1'} gap-3`}>
                   <div>
-                    <label className="block text-xs font-medium text-gray-700 mb-1">Model {pushdown && <span className="text-gray-400 font-normal">(optional — uses the dialect's default)</span>}</label>
+                    <label className="block text-xs font-medium text-gray-700 mb-1">Model {pushdown && <span className="text-gray-400 font-normal">(optional)</span>}</label>
                     <input
                       type="text"
                       value={embedModel}
@@ -939,6 +944,9 @@ export function ContextEngineeringConfigStep({
                   </p>
                 ) : (
                   <div className="space-y-2.5">
+                    <StoreField label="Keep it in" value={keepIn} onChange={setKeepIn} choices={vectorStores} kinds={VECTOR_STORES}
+                local="A folder in this project (free)" other="Another database, filled in here" disabled={isEditing && !!matchedExistingKB}
+                help={keepIn === '' ? 'Fine to start with. To share it or deploy it, connect a vector database.' : undefined} />
                     {keepIn === 'other' && (
                     <select
                       value={storeProvider}
@@ -1041,11 +1049,12 @@ export function ContextEngineeringConfigStep({
             </div>
               </div>
             </details>
+            </>}
 
             {pushdown && (
               <div className="border-t border-gray-100 pt-4">
                 <h3 className="text-xs font-semibold text-gray-700 uppercase tracking-wider mb-1">Ask it questions</h3>
-                <p className="text-xs text-gray-500">No separate vector store — the result lands in <span className="font-mono text-gray-700">{outputTable || 'your output table'}</span>. Point rag_pipeline's retrieve/hybrid_search ops at that table directly.</p>
+                <p className="text-xs text-gray-500">It is saved in <span className="font-mono text-gray-700">{outputTable || 'your output table'}</span>. A step that answers questions can search that table directly.</p>
               </div>
             )}
           </div>
@@ -1060,7 +1069,7 @@ export function ContextEngineeringConfigStep({
               <Layers className="w-3.5 h-3.5" /> Review chunks
             </button>
           )}
-          {saving && <span className="text-xs text-gray-500 mr-auto">{ADDING_HINT}</span>}
+          {(saving || missing) && <span role="status" className="self-center text-xs text-gray-500 mr-auto">{saving ? ADDING_HINT : missing}</span>}
           <button onClick={onClose} className="px-3 py-1.5 text-sm text-gray-600 hover:bg-gray-100 rounded-md">
             Cancel
           </button>
