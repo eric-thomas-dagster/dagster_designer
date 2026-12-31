@@ -53,7 +53,8 @@ def _why(error: BaseException) -> str:
     seen = error
     while (inner := getattr(seen, "__cause__", None) or getattr(seen, "original_exception", None)) and inner is not seen:
         seen = inner
-    return (getattr(seen, "description", None) or str(seen) or type(seen).__name__).strip()[:600]
+    said = (getattr(seen, "description", None) or str(seen)).strip()
+    return said[:600] if said.strip("'\"") else type(seen).__name__
 
 
 def check(plan: dict) -> dict:
@@ -86,6 +87,10 @@ def check(plan: dict) -> dict:
         if component is None:  # newer than the library this project has
             continue
         model = component.get_model_cls()
+        # The app writes these when the step is added.
+        ups = step.get("upstreams") or []
+        config = {**({"asset_name": name} if "asset_name" in model.model_fields else {}), **({"upstream_asset_key": ups[0]} if ups and "upstream_asset_key" in model.model_fields else {}),
+                  **{k: v for k, v in config.items() if v is not None or k not in ("asset_name", "upstream_asset_key")}}
         try:
             model.model_validate(config)
         except ValidationError as e:

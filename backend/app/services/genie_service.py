@@ -768,6 +768,8 @@ def _catalog_lines(
 POLARS_OPS_NOTE = (
     "polars_pipeline `operations` is a list of flat steps, each with an `op` key: "
     "[{op: with_columns, expressions: {revenue: \"units * price\"}}, {op: sort, by: [revenue], descending: true}]. "
+    "SQL on a table that another step hands on is this component's op `sql` (FROM self); `sql_transform` and `sql_query` are only for tables "
+    "that live in a database the project has a connection to. "
     "Never nest the fields under the op's name. Trim text columns only, not numbers. Fields per op (exact names): "
     "filter {predicate: \"<SQL condition>\"}; "
     "with_columns {expressions: {new_col: \"<SQL expression>\"}}; "
@@ -2553,10 +2555,8 @@ async def plan(
             )
             if repaired_picks is not None:
                 picks = repaired_picks
-                notes.append(
-                    f"ℹ Auto-repaired {len(all_issues)} issue(s): " + "; ".join(all_issues[:3])
-                    + (f" (+{len(all_issues) - 3} more)" if len(all_issues) > 3 else "")
-                )
+                print(f"[genie] put right: {'; '.join(all_issues)[:2000]}", flush=True)
+                notes.append(f"ℹ {len(all_issues)} setting{'' if len(all_issues) == 1 else 's'} in the first draft didn't fit and {'was' if len(all_issues) == 1 else 'were'} put right.")
         except Exception as e:
             # Repair is best-effort. If it fails, surface the ORIGINAL
             # detected issues so the user still sees what's wrong.
