@@ -73,8 +73,11 @@ def closed(repo: str) -> str:
 class GitHub:
     """The few calls a change needs, on one repository."""
 
-    def __init__(self, repo: str):
-        self.repo, self.token = repo, promotion_config.get_github_token()
+    def __init__(self, repo: str, token: str | None = None):
+        """`token` is a connection's own key, to use instead of the GitHub sign-in."""
+        self.repo, self.token = repo, token or promotion_config.get_github_token()
+        self.refused = (f"The key of this GitHub connection may not change {repo}. It needs permission to write contents and pull requests there."
+                        if token else f"Your GitHub sign-in may not change {repo}. Sign in with an account that can (Settings, GitHub).")
         if not self.token:
             raise ChangeError("Sign in to GitHub first (Settings, GitHub), so the change can be sent as a pull request.")
         self.http = httpx.AsyncClient(timeout=30, headers=_headers(self.token))
@@ -93,7 +96,7 @@ class GitHub:
         if r.status_code == 404 and method == "GET":
             return None
         if r.status_code in (401, 403, 404):
-            raise ChangeError(f"Your GitHub sign-in may not change {self.repo}. Sign in with an account that can (Settings, GitHub).")
+            raise ChangeError(self.refused)
         if r.status_code >= 300:
             raise ChangeError(f"GitHub didn't take the change (it answered {r.status_code}): {(r.json() or {}).get('message', '')[:300]}")
         return r.json() if r.content else {}
