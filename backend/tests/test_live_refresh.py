@@ -2,6 +2,7 @@
 
 import asyncio
 import json
+import subprocess
 import time
 from pathlib import Path
 
@@ -246,10 +247,29 @@ def test_what_was_edited_or_deleted_while_the_project_was_closed_is_found_too(se
     assert disk_sync.missed(service, project) == [], "no files at all: its folder may not be there right now"
     _write_component(defs_dir, "orders", "type: pkg.T\nattributes:\n  query: new\n")
     _write_component(defs_dir, "same_path", f"type: pkg.T\nattributes:\n  file_path: '{root}/data/x.csv'\n")
+    changed = {"kind": "modified", "path": "src/proj/defs/orders/defs.yaml"}
+    assert disk_sync.missed(service, project) == [changed], "a step may never have had a file"
+    git = lambda *a: subprocess.run(["git", "-c", "user.name=t", "-c", "user.email=t@example.com", *a], cwd=tmp_path / "proj", check=True, capture_output=True)
+    git("init")
+    _write_component(defs_dir, "gone", "type: pkg.T\nattributes: {}\n")
+    git("add", "."), git("commit", "-m", "a"), git("rm", "-r", "src/proj/defs/gone"), git("commit", "-m", "b")
     missed = disk_sync.missed(service, project)
     assert missed == [{"kind": "modified", "path": "src/proj/defs/orders/defs.yaml"}, {"kind": "deleted", "path": "src/proj/defs/gone/defs.yaml"}]
     project, summary = disk_sync.sync_components(service, project.id, missed)
     assert summary == {"added": [], "updated": ["orders"], "removed": ["gone"]} and disk_sync.missed(service, project) == []
+
+
+def test_what_only_designer_keeps_is_no_change_and_stays(service, tmp_path):
+    listed = {"query": "x", "description": "All orders", "deps": ["a"], "translation": {"key_prefix": "p"}}
+    comp = ComponentInstance(id="orders", component_type="pkg.T", label="orders", attributes=listed)
+    project, defs_dir = _project(service, tmp_path, [comp])
+    _write_component(defs_dir, "orders", "type: pkg.T\nattributes:\n  query: x\n  translation:\n    key_prefix: p\n")
+    assert disk_sync.missed(service, project) == []
+    _write_component(defs_dir, "orders", "type: pkg.T\nattributes:\n  query: y\n")
+    project, _ = disk_sync.sync_components(service, project.id, disk_sync.missed(service, project))
+    assert project.components[0].attributes == {"query": "y", "description": "All orders", "deps": ["a"]}
+    from app.services.saved_paths import keep_newer
+    assert keep_newer({**listed, "query": "z"}, listed, {"query": "x"}, tmp_path)["deps"] == ["a"]
 
 
 def test_a_save_keeps_what_changed_in_the_file_since_the_form_opened(tmp_path):
