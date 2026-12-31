@@ -17,3 +17,16 @@ def for_file(attributes: dict, project_dir: Path) -> dict:
         if setting not in attributes or attributes[setting] == said.replace(ROOT, str(project_dir.resolve())):
             out[setting] = said
     return out
+
+
+def keep_newer(sent: dict, opened_with: dict, in_file: dict, project_dir: Path) -> dict:
+    """What to save when the file may have changed since the form was opened: a setting the person left alone is what the file says
+    now, and one they changed is theirs."""
+    was, now, out = for_file(opened_with, project_dir), for_file(in_file, project_dir), for_file(sent, project_dir)
+    for key in was.keys() | now.keys():
+        if (now.get(key) or None) != (was.get(key) or None) and (out.get(key) or None) == (was.get(key) or None):
+            if key in now:
+                out[key] = now[key]
+            else:
+                out.pop(key, None)
+    return out

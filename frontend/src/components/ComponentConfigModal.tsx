@@ -1,3 +1,4 @@
+import { withNewer } from '@/lib/newerSettings';
 import { useLiveAgent } from '@/lib/liveAgent';
 import { packagesPending, packagesReady } from '@/lib/installViaCli';
 import { expectSteps, saveStep } from '@/lib/stepEdits';
@@ -967,7 +968,10 @@ export function ComponentConfigModal({
     // What gets saved: the form minus values of fields their
     // x-dagster-visible-when rule hides (e.g. s3 settings after switching
     // target to netlify), which a component's validator may reject.
-    const { slack_reply: slackReply, sends, ...savedData } = pruneHiddenFields(componentSchema.schema?.properties, formData);
+    const { slack_reply: slackReply, sends, ...filledIn } = pruneHiddenFields(componentSchema.schema?.properties, formData);
+    // Its file may have changed while this form was open, and the project was refreshed behind it.
+    const savedData: Record<string, any> = isNew || isDraftMode ? filledIn
+      : withNewer(filledIn, savedAttributes, useProjectStore.getState().currentProject?.components.find((c) => c.id === component?.id)?.attributes);
 
     if (isAgentFlow(type) && savedData.policy) savedData.policy = withOwnKeys(savedData);
 
@@ -1040,10 +1044,12 @@ export function ComponentConfigModal({
         const instanceName = (isCommunityComponent && hasSingleAssetField && formData.asset_name)
           ? formData.asset_name
           : (label || componentId);
+        // The file may have changed since: what wasn't touched here stays as the file has it.
+        const openedWith = isNew ? {} : { _opened_with: savedAttributes };
 
         // A rename moves this step and changes the ones that read it, so that one is checked before the form closes.
         if (!renamedFrom) {
-          await saveGuided(currentProject.id, componentId, { name: instanceName, ...savedData }, {
+          await saveGuided(currentProject.id, componentId, { name: instanceName, ...savedData, ...openedWith }, {
             said: isNew ? `Added ${instanceName}. It's on the canvas.` : `Saved ${instanceName}.`,
             close: () => { onInstanceCreated?.({ component_type: type, attributes: savedData }); onClose(); },
           });
@@ -1058,6 +1064,7 @@ export function ComponentConfigModal({
             config: {
               name: instanceName,
               ...savedData,
+              ...openedWith,
               ...(renamedFrom ? { _renamed_from: renamedFrom } : {}),
             }
           })

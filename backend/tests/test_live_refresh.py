@@ -238,6 +238,30 @@ def test_what_was_added_while_the_project_was_closed_is_found_on_opening(service
     assert summary["added"] == ["calendar"] and disk_sync.missed(service, project) == []
 
 
+def test_what_was_edited_or_deleted_while_the_project_was_closed_is_found_too(service, tmp_path):
+    root = "{{ project_root }}"
+    comps = [ComponentInstance(id=i, component_type="pkg.T", label=i, attributes=a) for i, a in
+             (("orders", {"query": "old"}), ("same_path", {"file_path": f"{root}/data/x.csv"}), ("gone", {}))]
+    project, defs_dir = _project(service, tmp_path, comps)
+    assert disk_sync.missed(service, project) == [], "no files at all: its folder may not be there right now"
+    _write_component(defs_dir, "orders", "type: pkg.T\nattributes:\n  query: new\n")
+    _write_component(defs_dir, "same_path", f"type: pkg.T\nattributes:\n  file_path: '{root}/data/x.csv'\n")
+    missed = disk_sync.missed(service, project)
+    assert missed == [{"kind": "modified", "path": "src/proj/defs/orders/defs.yaml"}, {"kind": "deleted", "path": "src/proj/defs/gone/defs.yaml"}]
+    project, summary = disk_sync.sync_components(service, project.id, missed)
+    assert summary == {"added": [], "updated": ["orders"], "removed": ["gone"]} and disk_sync.missed(service, project) == []
+
+
+def test_a_save_keeps_what_changed_in_the_file_since_the_form_opened(tmp_path):
+    from app.services.saved_paths import keep_newer
+    root = str(tmp_path.resolve())
+    opened = {"query": "old", "limit": 5, "note": "a", "file_path": f"{root}/a.csv", "file_path_display": "{{ project_root }}/a.csv", "empty": None}
+    in_file = {"query": "from git", "limit": 9, "file_path": "{{ project_root }}/a.csv", "fresh": True}
+    sent = {**opened, "limit": 7}
+    assert keep_newer(sent, opened, in_file, tmp_path) == {"query": "from git", "limit": 7, "file_path": "{{ project_root }}/a.csv", "fresh": True, "empty": None}
+    assert keep_newer({"query": "mine"}, {"query": "old", "note": "a"}, {"query": "from git", "note": "a"}, tmp_path) == {"query": "mine"}, "cleared in the form"
+
+
 # ---------------------------------------------------------------- which project a folder is
 
 def _meta(projects_dir: Path, pid: str, name: str, directory_name: str, **extra):
