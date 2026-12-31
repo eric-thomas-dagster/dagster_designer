@@ -12,9 +12,22 @@ from pathlib import Path
 from typing import Any
 
 FILE = "remembered.json"
-VERSION = 1  # raise it when an answer gets another shape
 _MOST = 24
 _A_DAY = 86_400
+
+
+def _version() -> str:
+    """An answer from before an update can have another shape: it goes with the code that made it."""
+    app, seen = Path(__file__).resolve().parents[1], hashlib.sha256()
+    for part in (app / "services" / "agent_history.py", app / "api" / "projects.py", app.parent / "scripts" / "query_local_runs.py"):
+        try:
+            seen.update(part.read_bytes())
+        except OSError:
+            pass
+    return seen.hexdigest()[:16]
+
+
+VERSION = _version()
 
 
 def runs_mark(home: Path) -> str | None:
@@ -33,7 +46,22 @@ def runs_mark(home: Path) -> str | None:
             conn.close()
     except sqlite3.Error:
         return None
-    return None if going else f"{count}/{last}/{changed}"
+    return None if going else f"{count}/{last}/{changed}/{_last_event(home)}"
+
+
+def _last_event(home: Path) -> Any:
+    """Something can be marked as made without a run, in Dagster's own pages."""
+    db = home / "history" / "runs" / "index.db"
+    if not db.exists():
+        return None
+    try:
+        conn = sqlite3.connect(f"file:{db.as_posix()}?mode=ro", uri=True, timeout=1)
+        try:
+            return conn.execute("SELECT max(id) FROM event_logs").fetchone()[0]
+        finally:
+            conn.close()
+    except sqlite3.Error:
+        return time.time()  # can't be told: nothing kept will match
 
 
 def _key(name: str, asked: Any) -> str:

@@ -1087,10 +1087,11 @@ async def get_last_made(project_id: str):
 
     home = project_service._get_project_dir(project) / ".designer_dagster_home"
     mark = None if project.is_dagster_plus else await asyncio.to_thread(remembered.runs_mark, home)
+    if mark and (kept := await asyncio.to_thread(remembered.recall, home, "last-made", keys)) is not None:
+        return {"assets": kept, "ready": True}  # nothing has been made since
     parts = await asyncio.gather(*(_run_dagster_graphql(project, _LAST_MADE_QUERY, {"keys": [{"path": k.split("/")} for k in keys[i:i + 1000]]}) for i in range(0, len(keys), 1000)))
     if any(p is None for p in parts):
-        kept = await asyncio.to_thread(remembered.recall, home, "last-made", keys)
-        return {"assets": kept or {}, "ready": kept is not None}
+        return {"assets": {}, "ready": False}
     found = _last_made([i for p in parts for i in p.get("assetsLatestInfo") or []])
     if mark:
         await asyncio.to_thread(remembered.keep, home, "last-made", keys, found, mark)

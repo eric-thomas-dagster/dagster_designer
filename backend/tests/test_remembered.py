@@ -43,3 +43,17 @@ def test_no_runs_and_a_broken_file_are_no_problem(tmp_path):
     (home / remembered.FILE).write_text("{broken", encoding="utf-8")
     remembered.keep(home, "runs", {}, [1], remembered.runs_mark(home))
     assert remembered.recall(home, "runs", {}) == [1]
+
+
+def test_something_made_without_a_run_counts_too(tmp_path):
+    home = home_with_runs(tmp_path, "SUCCESS")
+    (home / "history" / "runs").mkdir()
+    conn = sqlite3.connect(home / "history" / "runs" / "index.db")
+    conn.execute("CREATE TABLE event_logs (id INTEGER PRIMARY KEY)")
+    conn.execute("INSERT INTO event_logs DEFAULT VALUES")
+    conn.commit()
+    before = remembered.runs_mark(home)
+    conn.execute("INSERT INTO event_logs DEFAULT VALUES")
+    conn.commit()
+    conn.close()
+    assert before and remembered.runs_mark(home) != before

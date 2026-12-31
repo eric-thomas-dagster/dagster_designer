@@ -559,6 +559,8 @@ async def history(project_id: str, request: Histories) -> dict[str, Any]:
     failed: dict[str, Any] | None = None
     home = project_service._get_project_dir(project) / ".designer_dagster_home"
     mark = None if project.is_dagster_plus else await asyncio.to_thread(remembered.runs_mark, home)
+    if mark and (kept := await asyncio.to_thread(remembered.recall, home, "agents", request.agents)) is not None:
+        return {"agents": kept, "ready": True}  # nothing has run since
     if project.is_dagster_plus:
         where = (project.dagster_plus_org or "", project.dagster_plus_deployment or "", project_token(project))
         try:
@@ -569,9 +571,7 @@ async def history(project_id: str, request: Histories) -> dict[str, Any]:
         *parts, failed = await asyncio.gather(*(_run_dagster_graphql(project, past.HISTORY_QUERY, values) for values in asked),
                                               _run_dagster_graphql(project, past.RUNS_QUERY, {"limit": 100}))
         if any(p is None for p in parts):
-            # Dagster is still starting for this project: what it said last time, when nothing has run since.
-            kept = await asyncio.to_thread(remembered.recall, home, "agents", request.agents)
-            return {"agents": kept or {}, "ready": kept is not None}
+            return {"agents": {}, "ready": False}  # Dagster is still starting for this project
     nodes = [n for p in parts for n in (p.get("assetsOrError") or {}).get("nodes") or []]
     found = past.histories(request.agents, nodes, ((failed or {}).get("runsOrError") or {}).get("results"))
     if mark:
