@@ -1,8 +1,9 @@
 import { useState, useEffect, useMemo } from 'react';
-import { Plus, Trash2, Eye, EyeOff, Save, RefreshCw, Cloud, HardDrive, Loader2, Upload, Edit3, X } from 'lucide-react';
+import { Plus, Trash2, Eye, EyeOff, Save, RefreshCw, Cloud, HardDrive, Loader2, Upload, Download, Edit3, X } from 'lucide-react';
 import { pressOutside, useEscape } from '@/hooks/useEscape';
 import { envVarsApi, type EnvVariable, type CloudEnvVariable, type CloudSecretScopes, API_BASE } from '@/services/api';
 import { notify, confirmDialog } from './Notifications';
+import { BringKeysDialog } from './BringKeysDialog';
 import { DagsterPlusSignIn, useDagsterPlusSession } from './DagsterPlusSignIn';
 import { useProjectStore } from '@/hooks/useProject';
 import { useUnsavedChangesStore } from '@/hooks/useUnsavedChanges';
@@ -72,6 +73,7 @@ export function EnvVarsManager({ projectId }: EnvVarsManagerProps) {
   const [dagsterPlusAuthed, setDagsterPlusAuthed] = useState<boolean>(false);
   const [sendsFromHere, setSendsFromHere] = useState(false);
   const [sending, setSending] = useState(false);
+  const [bringing, setBringing] = useState<string | null>(null);
   const { session } = useDagsterPlusSession();
   // Dagster+ secrets are each their own entity with their own scope (see
   // CloudSecretScopes) -- they don't fit the "collect edits, bulk Save"
@@ -413,6 +415,12 @@ export function EnvVarsManager({ projectId }: EnvVarsManagerProps) {
               {sending ? <Loader2 className="h-4 w-4 animate-spin" /> : <Upload className="h-4 w-4" />} Send this project's keys
             </button>
           )}
+          {!plus && dagsterPlusAuthed && availableDeployments.length > 0 && (
+            <button onClick={() => setBringing(deployment ?? availableDeployments[0])} disabled={activeState.loading}
+              className="flex items-center gap-1.5 whitespace-nowrap rounded-md border border-gray-300 bg-white px-3 py-1.5 text-sm font-medium text-gray-700 hover:bg-gray-50 disabled:opacity-50">
+              <Download className="h-4 w-4" /> {isCloudScope ? 'Copy keys to this project' : 'Copy keys from Dagster+'}
+            </button>
+          )}
           {/* A Dagster+ secret is saved by itself in the window below, so there is nothing to save here. */}
           {!isCloudScope && (
             <button
@@ -596,7 +604,8 @@ export function EnvVarsManager({ projectId }: EnvVarsManagerProps) {
           <ul className="text-sm text-blue-800 space-y-1">
             {plus ? <li>• These are the deployment's own keys. A change here counts for everything that runs there.</li> : <>
             <li>• <strong>Local</strong> tab edits the <code className="bg-white px-1 rounded">.env</code> file at the project root (loaded by <code className="bg-white px-1 rounded">dagster dev</code> / <code className="bg-white px-1 rounded">dg dev</code>)</li>
-            <li>• Each <strong>Dagster+</strong> tab shows that deployment's env vars. Changing one place does <em>not</em> change the others.</li></>}
+            <li>• Each <strong>Dagster+</strong> tab shows that deployment's env vars. Changing one place does <em>not</em> change the others.</li>
+            <li>• To work here with the same databases, buckets and AI keys, copy them from Dagster+.</li></>}
             <li>• Sensitive keys (containing "password", "secret", "key", "token") are masked in the UI</li>
             <li>
               •{' '}
@@ -612,6 +621,23 @@ export function EnvVarsManager({ projectId }: EnvVarsManagerProps) {
           </ul>
         </div>
       </div>
+
+      {bringing && (
+        <BringKeysDialog projectId={projectId} deployments={availableDeployments} first={bringing} onClose={() => setBringing(null)}
+          onCopied={(names) => {
+            setBringing(null);
+            notify.success(`Copied ${names.length === 1 ? names[0] : `${names.length} keys`} to this project’s .env.`);
+            // What was typed and not saved stays, with the copied ones next to it.
+            void envVarsApi.get(projectId).then(({ variables }) => {
+              setMaskedValues((prev) => new Set([...prev, ...variables.filter((v) => v.is_sensitive || names.includes(v.key)).map((v) => `local:${v.key}`)]));
+              setScopeData((prev) => {
+                const was = prev.local ?? emptyScopeState;
+                const now = was.hasChanges ? [...was.variables.filter((v) => !names.includes(v.key)), ...variables.filter((v) => names.includes(v.key))] : variables;
+                return { ...prev, local: { ...was, loaded: true, variables: now, read: variables.map((v) => v.key) } };
+              });
+            }).catch(() => { /* Reload shows them */ });
+          }} />
+      )}
 
       {cloudSecretEditor && (
         <CloudSecretEditorModal

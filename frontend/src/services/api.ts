@@ -2267,6 +2267,9 @@ export interface CloudEnvVariable extends EnvVariable {
 /** What became of a project's keys: names only. `still_needed` are the ones a person has to add in Dagster+. */
 export interface SentKeys { sent: string[]; kept: string[]; still_needed: string[]; problem: string | null }
 
+/** `here`: whether this project has it on this computer, and with the same value. `for_local`: Dagster+ says it is meant for working locally. */
+export interface KeyToBring { name: string; here: 'no' | 'same' | 'other'; for_local: boolean; used: boolean; can_view: boolean }
+
 export const envVarsApi = {
   /** The names of the keys this project uses, and what it's called on Dagster+ once published. */
   keys: async (projectId: string, on?: { deployment: string; location_name: string }): Promise<{ keys: { name: string; filled_in: boolean }[]; location_name: string | null; /** Those that this deployment has already. */ there?: string[] | null }> => (await api.get(`/env/${projectId}/keys`, { params: on })).data,
@@ -2286,6 +2289,11 @@ export const envVarsApi = {
     );
     return response.data;
   },
+
+  /** What a deployment has for this project, next to what is here already. Never the values. */
+  toBring: async (projectId: string, deployment: string): Promise<KeyToBring[]> => (await api.get(`/env/${projectId}/bring-keys`, { params: { deployment }, timeout: 60_000 })).data.keys,
+  /** Copy these into the project's .env. */
+  bring: async (projectId: string, deployment: string, names: string[]): Promise<string[]> => (await api.post(`/env/${projectId}/bring-keys`, { deployment, names }, { timeout: 60_000 })).data.copied,
 
   /** Lists only carry names; this asks for one value. */
   cloudSecretValue: async (projectId: string, secretId: string, deployment?: string): Promise<string> =>
