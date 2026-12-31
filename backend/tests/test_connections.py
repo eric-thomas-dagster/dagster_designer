@@ -162,3 +162,16 @@ def test_mistral_nvidia_and_grok_models_are_named_the_way_steps_need_them(projec
     seen = answers(monkeypatch, lambda r: {"data": [{"id": "m1"}]})
     assert first in json.dumps(look(project, kind))
     assert seen[0].url.host == host and seen[0].headers["authorization"] == "Bearer k1"
+
+
+def test_a_slack_bot_that_only_posts_works(project, monkeypatch, tmp_path):
+    from app.api import connections as api
+    (tmp_path / ".env").write_text("MY_SLACK=xoxb-real\n", encoding="utf-8")
+    project.components = [step("slack", "SlackResourceComponent", resource_key="team_slack", token_env_var="MY_SLACK")]
+    monkeypatch.setattr(api, "_project", lambda _: project)
+    said = {"ok": False, "error": "missing_scope", "needed": "channels:read,groups:read"}
+    answers(monkeypatch, lambda request: said)
+    out = asyncio.run(api.test_connection("p", "slack"))
+    assert out["ok"] and "type a channel's ID" in out["message"]
+    said["error"] = "token_revoked"
+    assert not asyncio.run(api.test_connection("p", "slack"))["ok"]
