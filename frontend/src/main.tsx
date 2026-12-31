@@ -1,6 +1,6 @@
 import React from 'react';
 import ReactDOM from 'react-dom/client';
-import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
+import { QueryCache, QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import App from './App';
 import { ErrorBoundary } from './components/ErrorBoundary';
 import { isTauri } from './services/tauri';
@@ -14,6 +14,7 @@ import '@fontsource/inter/500.css';
 import '@fontsource/inter/600.css';
 import '@fontsource/inter/700.css';
 import './index.css';
+import { learnComponentIds } from './lib/componentId';
 import { applyTheme } from './lib/theme';
 
 // Marks <html> so index.css can drop body's opaque background only in the
@@ -32,6 +33,12 @@ if (isTauri) {
 applyTheme();
 
 const queryClient = new QueryClient({
+  // Many screens read the library's list, each its own way; whichever is first teaches everybody the parts' ids.
+  queryCache: new QueryCache({
+    onSuccess: (data, query) => {
+      if (query.queryKey[0] === 'community-templates-manifest') learnComponentIds((data as any)?.components);
+    },
+  }),
   defaultOptions: {
     queries: {
       refetchOnWindowFocus: false,

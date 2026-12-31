@@ -1,4 +1,5 @@
 import type { AgentChange, AgentHistory, WordEdit } from '@/lib/agentHistory';
+import { learnComponentIds } from '@/lib/componentId';
 import { trackRun } from '@/lib/runningAssets';
 import axios from 'axios';
 import { notify } from '@/components/Notifications';
@@ -1820,6 +1821,7 @@ export interface CommunityTemplate {
 export const communityTemplatesApi = {
   manifest: async (): Promise<{ components: CommunityTemplate[] }> => {
     const r = await api.get('/templates/manifest');
+    learnComponentIds(r.data?.components);
     return r.data as { components: CommunityTemplate[] };
   },
 };

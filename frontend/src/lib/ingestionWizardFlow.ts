@@ -6,6 +6,7 @@
 
 import { fits, serviceOf, wantedService, wantedTypes } from './connectionChoices';
 import { DEFAULT_DESTINATION_RULE, DESTINATION_ENUM } from './ingestionDestinations';
+import { ingestionComponentKey } from './ingestionWizard';
 import { isFieldVisible, type VisibleWhenRule } from './fieldVisibility';
 
 export type FieldSchema = {
@@ -138,9 +139,7 @@ export function typingAssetName(text: string): string {
 }
 
 export function defaultAssetName(componentType: string): string {
-  const cls = componentType.slice(componentType.lastIndexOf('.') + 1).replace(/Component$/, '');
-  const snake = cls.replace(/([a-z0-9])([A-Z])/g, '$1_$2').replace(/([A-Z]+)([A-Z][a-z])/g, '$1_$2').toLowerCase();
-  return sanitizeAssetName(snake.replace(/_ingestion$/, ''));
+  return sanitizeAssetName(ingestionComponentKey(componentType).replace(/_ingestion$/, ''));
 }
 
 /** Connection string from a destination's structured fields (same rules the full form uses). */
