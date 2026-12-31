@@ -1,7 +1,9 @@
 /** Ready-made agents: each runs as it is, with sample text to try it on, and every part can be changed. */
-import { addFlowStep, STEP_KINDS, withModel } from './agentFlow';
+import { addFlowStep, STEP_KINDS, withModel, type Step } from './agentFlow';
 import bundled from './agentTemplates.json';
 import type { ModelChoice } from '../components/KnowledgeFields';
+import { CLAUDE_CODE } from './claudeCodeModel';
+import { toClaudeCode } from './doneBy';
 
 type Settings = Record<string, any>;
 
@@ -79,7 +81,13 @@ export const EMPTY_AGENT: AgentStarter = {
   settings: addFlowStep({ source: text(''), outputs: { assets: [] } }, 'llm_call'),
 };
 
-export const startFrom = (starter: AgentStarter, model: ModelChoice): Settings => withModel(starter.settings, model);
+/** With the AI model in place. Claude Code does a step that uses tools, or that is the whole agent, as a step of its own. */
+export function startFrom(starter: AgentStarter, model: ModelChoice): Settings {
+  const { steps } = starter.settings, alone = steps.length === 1 && starter.id !== EMPTY_AGENT.id;
+  const settings = model.provider !== CLAUDE_CODE ? starter.settings
+    : { ...starter.settings, steps: steps.map((s: Step) => (s.op === 'tool_use_loop' || (alone && s.op === 'llm_call') ? toClaudeCode(s) : s)) };
+  return withModel(settings, model);
+}
 
 /** The tool a pull request agent reads with, of the connection and repository it listens to. It is told apart from others by its repository. */
 export function pullsTool(components: { attributes?: Settings }[], source?: Settings): { name: string; settings: (Settings & { name: string }) | null } {

@@ -2,6 +2,7 @@
 import { byTypeSafe, filesOf, isProgram } from './programStep';
 import { inFolder, WEB } from './claudeStep';
 import { BEST_CLAUDE } from './claudeModels';
+import { asksClaudeCode, byClaudeCode, CLAUDE_CODE, needsTools } from './claudeCodeModel';
 import { environmentProblem } from './agentEnvironment';
 import { placeProblem } from './workPlace';
 import type { ModelChoice } from '../components/KnowledgeFields';
@@ -114,7 +115,7 @@ export function modelsIn(a: Settings): string[] {
 export function modelOf(a: Settings): ModelChoice {
   const model = modelsIn(a)[0] ?? '';
   const prefix = model.includes('/') ? model.split('/')[0] : /^claude/.test(model) ? 'anthropic' : /^gemini/.test(model) ? 'gemini' : 'openai';
-  const provider = ANSWER_PROVIDERS[prefix] ? prefix : 'openai';
+  const provider = ANSWER_PROVIDERS[prefix] || prefix === CLAUDE_CODE ? prefix : 'openai';
   let key: string | undefined;
   eachModel(stepsOf(a), (c) => { key ??= c.api_key_env_var; return c; });
   return { connection: a.llm_resource_key ?? '', provider, model, apiKeyEnvVar: key ?? (a.llm_resource_key ? ANSWER_PROVIDERS[provider].apiKeyEnvVar : '') };
@@ -125,7 +126,7 @@ export function withModel(a: Settings, m: ModelChoice): Settings {
   const model = modelName(m.provider, m.model.trim());
   return {
     ...a, llm_resource_key: m.connection || undefined,
-    steps: eachModel(stepsOf(a), ({ api_key_env_var: _key, ...c }) => ({ ...c, model, ...(m.connection ? {} : { api_key_env_var: m.apiKeyEnvVar.trim() }) })),
+    steps: eachModel(stepsOf(a), ({ api_key_env_var: _key, ...c }) => ({ ...c, model, ...(m.connection || byClaudeCode(model) ? {} : { api_key_env_var: m.apiKeyEnvVar.trim() }) })),
   };
 }
 
@@ -133,7 +134,7 @@ export function withModel(a: Settings, m: ModelChoice): Settings {
 export function withDoer(a: Settings, step: Step, first: ModelChoice): Settings {
   const put = (s: Step, more: Settings = {}): Settings => ({ ...a, ...more, steps: stepsOf(a).map((old) => (old.id === s.id ? s : old)) });
   if (!['llm_call', 'tool_use_loop'].includes(step.op) || step.model) return put(step);
-  const used = modelOf(a), one = withModel({ steps: [step] }, used.model ? used : first);
+  const used = modelOf(a), one = withModel({ steps: [step] }, used.model && used.provider !== CLAUDE_CODE ? used : first);
   return put(one.steps[0], one.llm_resource_key ? { llm_resource_key: one.llm_resource_key } : {});
 }
 
@@ -526,6 +527,7 @@ export function stepProblem(step: Step, steps: Step[]): string | null {
     if (step.result_repo && !/^[\w.-]+\/[\w.-]+$/.test(step.result_repo)) return `Write the repository of "${name}" as owner/name.`;
     if (!!step.result_repo !== !!step.result_path) return step.result_repo ? `Say which file "${name}" waits for.` : `Say in which GitHub repository "${name}" finds its file.`;
   }
+  if (needsTools(step) && asksClaudeCode(step)) return `"${name}" uses tools, so let Claude Code do that step itself, or choose another AI model.`;
   if (step.op === 'classify' && (step.labels ?? []).length < 2) return `List at least two categories for "${name}".`;
   if (step.op === 'extract' && !Object.keys(step.output_schema?.properties ?? {}).length) return `Name at least one detail for "${name}" to find.`;
   if (step.op === 'route') {
@@ -562,7 +564,7 @@ export function stepProblem(step: Step, steps: Step[]): string | null {
 export function modelProblem(a: Settings): string | null {
   const models = modelsIn(a);
   if (models.some((m) => !m)) return 'Pick an AI model.';
-  if (models.length && !a.llm_resource_key && !modelOf(a).apiKeyEnvVar) return 'Pick an AI account.';
+  if (models.length && !a.llm_resource_key && !byClaudeCode(models[0]) && !modelOf(a).apiKeyEnvVar) return 'Pick an AI account.';
   return null;
 }
 

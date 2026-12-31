@@ -2,6 +2,7 @@
 import { commandsOf } from './agentEnvironment';
 import { STEP_KINDS, type Step } from './agentFlow';
 import { BEST_CLAUDE } from './claudeModels';
+import { byClaudeCode, CLAUDE_CODE } from './claudeCodeModel';
 import { asLooker, fromLooker, inFolder, usesWeb, withFolder, withWeb } from './claudeStep';
 import { filesOf, isProgram, searchesWeb, toolsOf, withFiles, withSearch, withTools } from './programStep';
 import { NOWHERE } from './workPlace';
@@ -17,12 +18,17 @@ export const DOERS: Record<string, { label: string; note: string }> = {
 /** `alone`: its only step. One that only writes, among others, is part of a drawn pipeline and stays what it is. */
 export const canChangeDoer = (step: Settings, alone = false) => step.op in DOERS || (alone && step.op === 'llm_call');
 /** Who does it now. Any AI model answers straight away while it has no tools: the step that looks things up refuses to run without one. */
-export const doerOf = (step: Settings): string => (step.op === 'llm_call' ? 'tool_use_loop' : step.op);
+export const doerOf = (step: Settings): string => (step.op !== 'llm_call' ? step.op : byClaudeCode(step.model) ? 'claude_code' : 'tool_use_loop');
 /** The step of any AI model after its tools changed: with none it only answers. */
 export function withTicked(step: Step, change: Settings): Step {
   const { mcp_servers, allowed_tools, max_iterations, op: _op, ...rest } = { ...step, ...change } as Settings;
   const kind = STEP_KINDS[step.op]?.help, op = mcp_servers?.length ? 'tool_use_loop' : 'llm_call';
   const described = !rest.description || rest.description === kind ? { description: STEP_KINDS[op].help } : {};
+  // Claude Code only answers as a model. With tools it is a step of its own.
+  if (op === 'tool_use_loop' && byClaudeCode(rest.model)) {
+    const own = toClaudeCode({ ...step, model: '' });
+    return { ...own, ...withLooker(own, { mcp_servers, ...(allowed_tools?.length ? { allowed_tools } : {}) }) } as Step;
+  }
   return { ...rest, ...described, op, ...(op === 'tool_use_loop' ? { mcp_servers, max_iterations: max_iterations ?? 60, ...(allowed_tools?.length ? { allowed_tools } : {}) } : {}) } as Step;
 }
 
@@ -41,6 +47,10 @@ export const serversOf = (steps: Step[]): string[] => [...new Set(steps
   .flatMap((s: Settings) => [...(lookerOf(s).mcp_servers ?? []), ...(s.server ? [s.server] : [])])
   .map((m: Settings) => m?.server_resource_key).filter(Boolean) as string[])];
 
+const withoutWeb = (s: Settings): Settings => ({ ...s, ...withWeb(s, false) });
+/** A step that uses tools, as Claude Code does it. It gets no more than it had: no searching the web. */
+export const toClaudeCode = (step: Step): Step => withoutWeb(doneBy(step, 'claude_code').step) as Step;
+
 /** The step as somebody else does it, and what couldn't come along, in words. */
 export function doneBy(step: Step, op: string): { step: Step; left: string[] } {
   if (doerOf(step) === op) return { step, left: [] };
@@ -57,7 +67,7 @@ export function doneBy(step: Step, op: string): { step: Step; left: string[] } {
   if (files !== 'none' && !goes) left.push('its folder or repository, and with that saving to GitHub');
   if (web && !goes) left.push('searching the web: add Tavily among its tools');
   if (step.use_project_settings && op !== 'vibe') left.push('following the settings of its folder');
-  if (step.model && step.model !== BEST_CLAUDE) left.push('the model that was chosen');
+  if (step.model && step.model.replace(`${CLAUDE_CODE}/`, '') !== BEST_CLAUDE) left.push('the model that was chosen');
 
   const kind = STEP_KINDS[step.op];
   let next: Settings = { ...pick(step, SHARED), op, description: !step.description || step.description === kind?.help ? STEP_KINDS[op].help : step.description };

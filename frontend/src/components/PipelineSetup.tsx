@@ -1,10 +1,11 @@
 import { useMemo, useState } from 'react';
 import { useQueries, useQuery } from '@tanstack/react-query';
 import { useProjectStore } from '@/hooks/useProject';
+import { useClaudeHere } from '@/hooks/useClaudeHere';
 import { toId } from '@/lib/agentFlow';
 import { freeName, takenNames } from '@/lib/documentSources';
 import {
-  askedAbout, buildSchedule, buildWatch, firstAnswers, isPerFile, isShown, resultOf, shapeOf, usesAi, watchedPlace, wayOf, waysOf, whatIsMissing,
+  askedAbout, buildSchedule, buildWatch, firstAnswers, claudeCan, isPerFile, isShown, resultOf, shapeOf, usesAi, watchedPlace, wayOf, waysOf, whatIsMissing,
   type PipelineTemplate, type TemplateField,
 } from '@/lib/pipelineTemplates';
 import { openRecipeEditor } from '@/lib/recipeEditor';
@@ -13,7 +14,7 @@ import { describeWhen, isValidCron, type When } from '@/lib/quickSchedule';
 import api, { filesApi } from '@/services/api';
 import { AccountsField } from './AccountsField';
 import { ConnectionField } from './ConnectionField';
-import { firstModel, ModelFields, modelIsReady } from './KnowledgeFields';
+import { firstModel, ModelFields, modelIsReady, type ModelChoice } from './KnowledgeFields';
 import { LocalFileNotice, PathBrowseButton } from './PathField';
 import { SavedKeyField } from './SavedKeyField';
 import { Choice, Field, INPUT, Part, TemplateFrame, Tick } from './TemplateForm';
@@ -30,7 +31,9 @@ export function PipelineSetup({ template, onBack, onShowOnMap }: { template: Pip
   const taken = useMemo(() => takenNames(project), [project]);
   const [name, setName] = useState(() => freeName(template.name, new Set([...taken].flatMap((t) => t.split('_').map((_, i, words) => words.slice(0, i + 1).join('_'))))));
   const [answers, setAnswers] = useState(() => firstAnswers(template, name));
-  const [model, setModel] = useState(() => firstModel(components));
+  const byClaude = claudeCan(template), claude = useClaudeHere();
+  const [ownModel, setModel] = useState<ModelChoice | null>(null);
+  const model = useMemo(() => ownModel ?? firstModel(components, byClaude && claude.ready), [ownModel, components, byClaude, claude.ready]);
   const [starts, setStarts] = useState<'me' | 'schedule' | 'file'>(template.watch?.folder ? 'file' : 'me');
   const [when, setWhen] = useState<When>(() => ({ cadence: 'daily', time: '08:00', weekday: 1, cron: '0 8 * * *', ...template.schedule }));
   const [timezone, setTimezone] = useState(localTimezone);
@@ -95,7 +98,7 @@ export function PipelineSetup({ template, onBack, onShowOnMap }: { template: Pip
           </Part>
         );
       })}
-      {usesAi(template) && <Part title="AI model"><ModelFields value={model} onChange={setModel} /></Part>}
+      {usesAi(template) && <Part title="AI model"><ModelFields value={model} onChange={setModel} claude={byClaude} /></Part>}
       <Part title="When to run">
         {!perFile && (
           <div className="flex flex-wrap gap-2">
