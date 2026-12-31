@@ -77,9 +77,10 @@ def test_a_load_while_its_packages_are_replaced_is_not_a_failure(monkeypatch, tm
             (site / "library").mkdir()
         raise RuntimeError("no attribute SomeComponent")
     monkeypatch.setattr(ais.asset_introspection_service, "_run_dg_list_defs_async", load)
-    client, url = TestClient(app), "/api/v1/primitives/all/swap-test"
+    client, url = TestClient(app), "/api/v1/primitives/definitions/swap-test"
     try:
-        assert client.get(url).json()["not_ready"] is True
+        first = client.get(url).json()
+        assert first.get("not_ready") is True, first
         replaced = False
         found = client.get(url).json()  # asked again, not remembered
         assert found["using_fallback"] and "not_ready" not in found
