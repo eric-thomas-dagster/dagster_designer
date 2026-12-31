@@ -501,6 +501,22 @@ async def last_run(project_id: str, agent: str, asset: list[str] = Query(...), i
     return {"last": last, "ready": ready}  # not ready: Dagster is still starting for this project
 
 
+@router.get("/{project_id}/unsent")
+async def not_sent(project_id: str, asset: list[str] = Query(...)) -> dict[str, Any]:
+    """Messages with an agent's answer that didn't go out the last time. `asset`: the assets it saves. For a project here and for Dagster+."""
+    from ..services import agent_unsent
+    from ..services.dagster_plus_client import DagsterPlusError
+    from .projects import _run_dagster_graphql
+    project = project_service.get_project(project_id)
+    if not project:
+        raise HTTPException(status_code=404, detail="Project not found")
+    try:
+        found = await agent_unsent.unsent(lambda gql, values: _run_dagster_graphql(project, gql, values), asset)
+    except DagsterPlusError as e:
+        raise HTTPException(status_code=502, detail=str(e))
+    return {"messages": found or [], "ready": found is not None}
+
+
 @router.get("/{project_id}/live")
 async def live(project_id: str) -> dict[str, Any]:
     """The agents at work right now, step by step. Works for a project on this computer and for a Dagster+ deployment."""
