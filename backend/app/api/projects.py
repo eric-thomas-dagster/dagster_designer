@@ -2442,6 +2442,11 @@ async def delete_component_instance(project_id: str, component_id: str, cascade:
 
     try:
         # Delete the on-disk folder if present.
+        from ..services import agent_asking
+        from ..services.agent_slack import makes_of, pieces_of
+        deleted = next((c for c in (project.components or []) if c.id == component_id), None)
+        with_it = [*pieces_of(project.components, deleted), *agent_asking.goes_with(project.components, deleted)] if deleted else []
+        deleted_keys: list[str] = []
         cascade_summary: dict | None = None
         if component_instance_dir:
             deleted_key = _asset_key_of_instance(component_instance_dir, component_id)
@@ -2450,8 +2455,14 @@ async def delete_component_instance(project_id: str, component_id: str, cascade:
             if cascade:
                 # Jobs / schedules / checks that named the deleted asset would stop the whole project loading.
                 from ..services.asset_references import apply_cascade
-                cascade_summary = apply_cascade(component_instance_dir.parent, deleted_key, component_instance_dir)
-                print(f"[Delete Component Instance] Cascade for '{deleted_key}': {cascade_summary}", flush=True)
+                # An agent makes an asset for each step it saves, and what goes with it may make some too.
+                pieces_make = [str((c.attributes or {}).get("asset_name") or "") for c in project.components if c.id in with_it]
+                deleted_keys = list(dict.fromkeys(k for k in [deleted_key, *sorted(makes_of(deleted) if deleted else ()), *pieces_make] if k))
+                cascade_summary = {"edited": [], "removed": [], "left": []}
+                for key in deleted_keys:
+                    for what, names in apply_cascade(component_instance_dir.parent, key, component_instance_dir).items():
+                        cascade_summary[what] += names
+                print(f"[Delete Component Instance] Cascade for {deleted_keys}: {cascade_summary}", flush=True)
         else:
             print(f"[Delete Component Instance] No on-disk folder for '{component_id}' — JSON-only cleanup")
 
@@ -2459,11 +2470,7 @@ async def delete_component_instance(project_id: str, component_id: str, cascade:
         # nodes get rebuilt from introspection below, but `components` is
         # a top-level JSON list that isn't touched by introspection, so
         # stale entries accumulate here otherwise.
-        deleted = next((c for c in (project.components or []) if c.id == component_id), None)
         if deleted:
-            from ..services.agent_slack import pieces_of
-            from ..services import agent_asking
-            with_it = [*pieces_of(project.components, deleted), *agent_asking.goes_with(project.components, deleted)]
             for piece in with_it:
                 piece_dir = await asyncio.to_thread(find_defs_dir, project_dir, piece)
                 if piece_dir:
@@ -2479,7 +2486,8 @@ async def delete_component_instance(project_id: str, component_id: str, cascade:
             from ..services.asset_references import _remove_from_lists
             for c in project.components:
                 if c.id in cascade_summary["edited"] and isinstance(c.attributes, dict):
-                    _remove_from_lists(c.attributes, deleted_key, False)
+                    for key in deleted_keys:
+                        _remove_from_lists(c.attributes, key, False)
 
         # Also scrub any custom lineage edge referencing the deleted asset
         # (as either source or target) -- left behind, a dangling TARGET
