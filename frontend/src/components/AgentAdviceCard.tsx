@@ -19,7 +19,7 @@ export function AgentAdviceCard({ projectId, of, assets, label, onUse }: {
 }) {
   const [says, setSays] = useState('');
   const [picked, setPicked] = useState<number[]>([]);
-  const { data: seen } = useQuery({
+  const { data: seen, error: unread, refetch } = useQuery({
     queryKey: ['agent-advice', projectId, of, assets], queryFn: () => agentsApi.advice(projectId, { ...of, assets }), enabled: assets.length > 0, staleTime: 60_000, retry: false,
     refetchInterval: (q) => (q.state.data && !q.state.data.ready ? 5_000 : false),
   });
@@ -39,7 +39,8 @@ export function AgentAdviceCard({ projectId, of, assets, label, onUse }: {
         <div>
           <h3 className="mb-1 font-semibold text-gray-900">How it could do better</h3>
           {!!seen?.found.length && <ul className="list-disc space-y-1 pl-4">{seen.found.map((f) => <li key={f.step + f.kind} className="break-words">{several && f.step && <b className="font-medium">{readable(f.step)}: </b>}{f.text}</li>)}</ul>}
-          {seen?.ready && !seen.found.length && <p className="text-gray-600">{seen.runs ? `Nothing stands out in its last ${seen.runs === 1 ? 'run' : `${seen.runs} runs`}.` : 'It hasn’t saved a run yet.'}</p>}
+          {seen?.ready && !seen.found.length && <p className="text-gray-600">{seen.runs ? `Nothing stands out in its last ${seen.runs === 1 ? 'run' : `${seen.runs} runs`}.` : 'It hasn’t saved a run yet, so there is nothing to learn from. Run it first, or say here what it gets wrong.'}</p>}
+          {!!unread && <p role="alert" className="text-red-700">Its runs couldn’t be read: {said(unread)} <button type="button" onClick={() => void refetch()} className="text-primary underline">Try again</button></p>}
         </div>
         <form className="flex flex-wrap items-center gap-2" onSubmit={(e) => { e.preventDefault(); ask.mutate(); }}>
           <input value={says} onChange={(e) => setSays(e.target.value)} disabled={ask.isPending} aria-label="What does it get wrong?" placeholder="What does it get wrong? (optional)" className="min-w-[16rem] flex-1 rounded-md border border-gray-300 px-3 py-1.5 text-sm" />
