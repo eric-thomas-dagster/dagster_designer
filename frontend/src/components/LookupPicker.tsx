@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from 'react';
-import { useQuery } from '@tanstack/react-query';
+import { useQueries, useQuery } from '@tanstack/react-query';
 import { ChevronDown, Loader2, Lock, X } from 'lucide-react';
 import { connectionsApi, type LookupValue } from '@/services/api';
 import type { Lookup } from '@/lib/serviceLookups';
@@ -44,12 +44,21 @@ export function LookupPicker({ projectId, lookup, value, onChange, label, read =
     return () => window.removeEventListener('pointerdown', away, true);
   }, [open]);
 
-  const known = [...(all.data?.values ?? []), ...(searched.data?.values ?? [])];
+  // Something picked from further down a long list is asked for by its id, so it still shows by name.
+  const here = [...(all.data?.values ?? []), ...(searched.data?.values ?? [])];
+  const far = useQueries({
+    queries: (partial && keep === 'id' ? value.filter((k) => !all.data!.values.some((v) => v.id === k)) : []).map((id) => ({
+      queryKey: ['lookup', projectId, what, connection, inside ?? '', id],
+      queryFn: () => connectionsApi.values(projectId, { what, connection, inside, search: id }),
+      staleTime: 5 * 60_000, retry: false, refetchOnWindowFocus: false,
+    })),
+  });
+  const known = [...here, ...far.flatMap((q) => q.data?.values ?? [])];
   const kept = (v: LookupValue) => String(keep === 'id' ? v.id ?? v.name : v.name);
   const find = (k: string) => known.find((v) => kept(v) === k || v.id === k || v.name === k);
   const words = text.trim().toLowerCase().replace(/^#/, '');
   const seen = new Set<string>();
-  const shown = known.filter((v) => { const k = kept(v); if (seen.has(k) || value.includes(k)) return false; seen.add(k); return v.name.toLowerCase().includes(words); }).slice(0, 50);
+  const shown = here.filter((v) => { const k = kept(v); if (seen.has(k) || value.includes(k)) return false; seen.add(k); return v.name.toLowerCase().includes(words); }).slice(0, 50);
   const take = (next: string[]) => { onChange(many ? [...new Set([...value, ...next])] : next.slice(-1)); setText(''); setAt(0); setOpen(many); };
   const typed = () => { const next = read(text).filter(Boolean).map((t) => { const v = find(t) ?? known.find((k) => k.name.replace(/^#/, '') === t.replace(/^#/, '')); return v ? kept(v) : t; }); if (next.length) take(next); };
   const outside = value.map(find).filter((v) => v?.app_is_a_member === false);

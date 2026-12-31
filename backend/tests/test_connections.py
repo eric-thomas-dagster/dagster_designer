@@ -17,6 +17,11 @@ def step(sid, kind, **attributes):
     return SimpleNamespace(id=sid, component_type=f"dagster_community_components.{kind}", attributes=attributes)
 
 
+@pytest.fixture(autouse=True)
+def nothing_kept():
+    connections.forget_lists()
+
+
 @pytest.fixture
 def project(monkeypatch, tmp_path):
     for s in connections.SERVICES.values():
@@ -75,6 +80,24 @@ def test_slack_people_leave_out_bots_and_who_left(project, monkeypatch, tmp_path
     answers(monkeypatch, lambda request: {"ok": True, "members": [
         {"id": "U1", "real_name": "Ann Lee"}, {"id": "U2", "name": "gone", "deleted": True}, {"id": "U3", "name": "robot", "is_bot": True}, {"id": "USLACKBOT", "real_name": "Slackbot"}]})
     assert look(project, "slack_people")["values"] == [{"id": "U1", "name": "Ann Lee"}]
+
+
+def test_a_big_slack_shows_every_channel_and_the_apps_own_first(project, monkeypatch, tmp_path):
+    (tmp_path / ".env").write_text("MY_SLACK=xoxb-real\n", encoding="utf-8")
+    project.components = [step("slack", "SlackResourceComponent", resource_key="team_slack", token_env_var="MY_SLACK")]
+
+    def reply(request):
+        if request.url.path.endswith("users.conversations"):
+            return {"ok": True, "channels": [{"id": "G9", "name": "zz-agent", "is_private": True}]}
+        page = int(request.url.params.get("cursor") or 0)  # short pages, as Slack gives them
+        return {"ok": True, "channels": [{"id": f"C{page:02d}{i:02d}", "name": f"team-{page:02d}-{i:02d}"} for i in range(20)], "response_metadata": {"next_cursor": str(page + 1) if page < 12 else ""}}
+    seen = answers(monkeypatch, reply)
+    out = look(project, "slack_channels")
+    assert out["found"] == 13 * 20 + 1 and out["values"][0] == {"id": "G9", "name": "#zz-agent", "private": True, "app_is_a_member": True}
+    asked = len(seen)
+    assert look(project, "slack_channels", search="team-12-19")["values"][0]["id"] == "C1219"
+    assert look(project, "slack_channels", search="C1219")["values"][0]["name"] == "#team-12-19"
+    assert len(seen) == asked  # a search doesn't read it all again
 
 
 def test_an_empty_key_is_asked_for_not_guessed(project, tmp_path):

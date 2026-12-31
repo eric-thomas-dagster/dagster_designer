@@ -200,6 +200,7 @@ async def test_connection(project_id: str, step: str) -> dict[str, Any]:
     what = connections.test_with(_step(project, step))
     if what is None:
         raise HTTPException(status_code=400, detail="This kind of connection can't be tried from here. Run a step that uses it.")
+    connections.forget_lists()  # whether it works now
     try:
         found = await connections.look_up(project, what, connection=step)
     except connections.MayNotList:  # as a bot that only posts

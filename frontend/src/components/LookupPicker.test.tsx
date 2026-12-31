@@ -23,6 +23,12 @@ it('shows people by name, and keeps their id', async () => {
   expect(screen.getByRole('button', { name: 'Remove Ann Lee' })).toBeTruthy();
 });
 
+it('still shows the name of someone from further down a long list', async () => {
+  values.mockImplementation(async (_: string, { search }: { search?: string }) => (search ? { values: [{ id: 'U9', name: 'Zoe Park' }], found: 1 } : { values: [{ id: 'U1', name: 'Ann Lee' }], found: 500 }));
+  render(<Shown kept={() => {}} start={['U9']} />);
+  expect(await screen.findByText('Zoe Park')).toBeTruthy();
+});
+
 it('shows the name of a channel that was saved by its id', async () => {
   values.mockResolvedValue({ values: [{ id: 'C1', name: '#orders' }], found: 1 });
   render(<Shown kept={() => {}} what="slack_channels" noun="channel" start={['C1']} />);
