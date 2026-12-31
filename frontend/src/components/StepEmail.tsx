@@ -1,13 +1,17 @@
 import { useQuery } from '@tanstack/react-query';
-import { assetsApi } from '@/services/api';
+import { assetsApi, projectsApi } from '@/services/api';
 import { parseUpstreamAssetKeys } from '@/lib/upstreamAssetKeys';
 import { EmailPreview } from './EmailPreview';
 
-/** The email of a step that exists already, with what it read last time. */
+/** The email of a step that exists already, with what it read last time. That takes a few seconds the first time, and a made-up message is shown until then. */
 export function StepEmail({ projectId, settings }: { projectId: string; settings: Record<string, any> }) {
   const [from] = parseUpstreamAssetKeys(settings.upstream_asset_key);
-  const { data, isLoading } = useQuery({ queryKey: ['email-rows', projectId, from], queryFn: () => assetsApi.previewSaved(projectId, from, 20), enabled: !!from, retry: false, staleTime: 30_000 });
-  if (isLoading) return null;
+  const { data: made } = useQuery({ queryKey: ['last-made', projectId], queryFn: () => projectsApi.lastMade(projectId), enabled: !!from, retry: false });
+  const at = from && made?.assets?.[from]?.at;
+  const { data } = useQuery({
+    queryKey: ['email-rows', projectId, from, at], enabled: !!at, retry: false, staleTime: 5 * 60_000,
+    queryFn: async () => (await assetsApi.previewSaved(projectId, from, 20)) ?? assetsApi.previewData(projectId, from, { sampleLimit: 20 }),
+  });
   const rows = (data?.data ?? []) as Record<string, any>[];
   return (
     <details open className="rounded-md border border-gray-200">

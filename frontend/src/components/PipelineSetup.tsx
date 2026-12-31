@@ -113,7 +113,7 @@ export function PipelineSetup({ template, onBack, onShowOnMap }: { template: Pip
   const set = (field: string, value: unknown) => setAnswers((a) => ({ ...a, [field]: value }));
 
   return (
-    <TemplateFrame aside={email && <EmailPreview projectId={project.id} settings={email} title={name} />} title={template.title} description={template.description} steps={template.shows} items={items} show={resultOf(own, id)} runFirst={made?.ready ? used.filter((a) => !made.assets[a]?.at) : []} missing={missing} startsItself={watching} next={next} onBack={onBack} onShowOnMap={onShowOnMap} runLabel="Run it now" doneTitle="Here is the result">
+    <TemplateFrame aside={email && <EmailPreview projectId={project.id} settings={email} />} title={template.title} description={template.description} steps={template.shows} items={items} show={resultOf(own, id)} runFirst={made?.ready ? used.filter((a) => !made.assets[a]?.at) : []} missing={missing} startsItself={watching} next={next} onBack={onBack} onShowOnMap={onShowOnMap} runLabel="Run it now" doneTitle="Here is the result">
       {template.form.map((part) => {
         const fields = part.fields.filter((f) => isShown(f.when, answers) && (f.type !== 'one_way' || waysOf(f, answers).length > 0));
         return fields.length > 0 && (
