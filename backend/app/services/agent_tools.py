@@ -170,6 +170,8 @@ def _in_words(component: Any, form: str | None, names: dict[str, dict[str, Any]]
     if a.get("allow") == ["ask_agent"]:
         who = [str(x.get("name")).replace("_", " ") for x in a.get("agents") or [] if isinstance(x, dict)]
         return {"service": "Other agents", "about": f"Can ask {', '.join(who)}" if who else "No agent can be asked yet"}
+    if str(getattr(component, "component_type", "")).endswith(".AgentMemoryToolsComponent"):
+        return {"service": "Memory", "about": "Can remember people, and what they told it"}
     known = names.get(form or "") if form not in ("web_server", "program_server", "other_sign_in") else None
     notes = re.split(r"(?<=[.!?])\s", " ".join(str(a.get("instructions") or a.get("description") or "").split()))[0]
     if known:

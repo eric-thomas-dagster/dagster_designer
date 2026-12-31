@@ -28,6 +28,7 @@ import { firstToSay } from '@/lib/runTransitions';
 import { AgentLook, givenTo, useLastRun } from './AgentLook';
 import { AgentAdviceCard } from './AgentAdviceCard';
 import { AgentAsking } from './AgentAsking';
+import { AgentMemory } from './AgentMemory';
 import { AgentRules } from './AgentRules';
 import { AgentDetailPage } from './AgentDetailPage';
 import { ShareAgent } from './ShareAgent';
@@ -103,6 +104,10 @@ export function AgentsPage({ onEdit, onShowOnMap, onOpenAsset, onAddKnowledge }:
     </>
   );
   const one = agents.find((a) => a.id === open);
+  const keepSteps = async (steps: unknown[]) => {
+    await api.patch(`/templates/component-instance/${one!.id}/attributes`, { project_id: currentProject.id, attributes: { steps }, remove: [] });
+    await loadProject(currentProject.id, { silent: true });
+  };
   if (one) return (
     <AgentDetailPage name={nameOf(one)} about={`Agent with ${stepsOf(one.attributes ?? {}).length} step${stepsOf(one.attributes ?? {}).length === 1 ? '' : 's'}`} steps={stepsOf(one.attributes ?? {})} history={history?.[`${one.id}::${nameOf(one)}`]} reading={reading}
       problem={noHistory ? friendlyError((noHistory as Error).message).summary : undefined} days={days} onDays={setDays} onBack={() => setOpen(null)} 
@@ -115,10 +120,8 @@ export function AgentsPage({ onEdit, onShowOnMap, onOpenAsset, onAddKnowledge }:
         await api.patch(`/templates/component-instance/${one.id}/attributes`, { project_id: currentProject.id, attributes: { ...(!none && { policy }), ...retries }, remove: none ? ['policy'] : [] });
         await loadProject(currentProject.id, { silent: true });
       }} />}
-      asking={<AgentAsking key={`asking ${one.id}`} projectId={currentProject.id} agents={agents} agent={one} nameOf={nameOf} onPicture={() => onEdit(one, true)} onChanged={() => loadProject(currentProject.id, { silent: true })} onSteps={async (steps) => {
-        await api.patch(`/templates/component-instance/${one.id}/attributes`, { project_id: currentProject.id, attributes: { steps }, remove: [] });
-        await loadProject(currentProject.id, { silent: true });
-      }} />}
+      asking={<AgentAsking key={`asking ${one.id}`} projectId={currentProject.id} agents={agents} agent={one} nameOf={nameOf} onPicture={() => onEdit(one, true)} onChanged={() => loadProject(currentProject.id, { silent: true })} onSteps={keepSteps} />}
+      memory={<AgentMemory key={`memory ${one.id}`} projectId={currentProject.id} agent={one} onSteps={keepSteps} onChanged={() => loadProject(currentProject.id, { silent: true })} />}
       tests={<AgentTests key={`tests ${one.id}`} projectId={currentProject.id} component={one.id} attributes={one.attributes ?? NOTHING} making={making} onMade={() => setMaking(null)} />}
       better={<AgentAdviceCard key={one.id} projectId={currentProject.id} of={{ component: one.id }} assets={madeBy(one.attributes ?? {})} label={(n) => (n === 1 ? 'Open it with this change' : `Open it with these ${n} changes`)}
         onUse={(picked) => onEdit({ ...one, attributes: picked.reduce((a, s) => withChange(a, s), one.attributes ?? {}) })} />}>

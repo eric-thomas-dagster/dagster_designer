@@ -18,7 +18,7 @@ const TH = 'px-3 py-2 text-left text-xs font-medium text-gray-500';
 const TD = 'px-3 py-2 align-top';
 
 /** Everything about one agent: how its runs went, what they cost, what it is made of and what it said last. */
-export function AgentDetailPage({ name, about, steps, history, reading, problem, days, onDays, actions, onBack, onSpendLess, inOrder = true, better, rules, asking, tests, receipts, children }: {
+export function AgentDetailPage({ name, about, steps, history, reading, problem, days, onDays, actions, onBack, onSpendLess, inOrder = true, better, rules, asking, memory, tests, receipts, children }: {
   name: string;
   about?: string;
   /** Its steps, for what each of them does. */
@@ -38,6 +38,8 @@ export function AgentDetailPage({ name, about, steps, history, reading, problem,
   rules?: ReactNode;
   /** Which other agents can ask it, and which it can ask. */
   asking?: ReactNode;
+  /** What it remembers about people. */
+  memory?: ReactNode;
   /** How its instructions could be better. */
   better?: ReactNode;
   /** Checks it has to pass. */
@@ -84,6 +86,7 @@ export function AgentDetailPage({ name, about, steps, history, reading, problem,
         </section>
         {rules}
         {asking}
+        {memory}
         {tests}
         {better}
         {runs.length > 1 && <RunBars runs={runs} onOpen={setReceipt} />}

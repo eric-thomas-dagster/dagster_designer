@@ -171,6 +171,9 @@ def _in_steps(steps: list[tuple[str, dict[str, Any]]], root: Path, saved: dict[s
             elif "://" not in value and not value.startswith("md:") and _DATABASE.search(value.strip()):
                 yield _finding("database", f"{Path(value.strip()).name} starts over at every run", "It goes along as it is now. What a run saves in it is gone when that run ends, "
                                "so the next one won't see it. To keep it, use a database online, such as MotherDuck, Snowflake or BigQuery.", step, at, sure=False)
+            elif key == "storage_uri" and _on_disk(value):
+                yield _finding("database", "What it remembers is gone after the run", "It is kept in a folder, and on Dagster+ that is a new one every time. "
+                               "Keep it in cloud storage: an address that starts with s3://, gs:// or az://.", step, at)
             elif key in _WRITES and "://" not in value and "{{" not in value:
                 yield _finding("written", f"{Path(value.strip()).name} is gone after the run", "It is saved on the computer that runs it, and on Dagster+ that is a new one every time. "
                                "Save it in cloud storage to keep it.", step, at, sure=False)

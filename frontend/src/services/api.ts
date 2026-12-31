@@ -4697,6 +4697,20 @@ export interface KnowledgeCheckState {
   ready: boolean; asset: string | null; running?: boolean; failed?: string | null; built?: number | null; runs: KnowledgeCheckRun[];
 }
 
+/** What this project's agents remember about people. */
+export interface AgentMemory {
+  /** The project's component library has what it takes. */
+  can: boolean;
+  /** The tool an agent uses to remember. */
+  server: string;
+  /** Where it is kept; null when no agent remembers anything yet. */
+  where: string | null;
+  /** In a folder on this computer, which Dagster+ doesn't have. */
+  here: boolean;
+  people: { key: string; person: string; from: string; facts: { id: string; fact: string; at: number }[] }[];
+  problem: string | null;
+}
+
 export interface AgentAsking {
   /** The project's component library has what it takes. */
   can: boolean;
@@ -4713,6 +4727,11 @@ export interface AgentAsking {
 export const agentsApi = {
   /** Whether Dagster can try this agent again by itself, and which of its steps would then do everything twice. */
   retries: async (projectId: string, component: string): Promise<{ can: boolean; twice: string[] }> => (await api.get(`/agents/${projectId}/retries/${encodeURIComponent(component)}`)).data,
+  memory: async (projectId: string): Promise<AgentMemory> => (await api.get(`/agents/${projectId}/memory`)).data,
+  /** Sets it up, or says where to keep it: empty for a folder of the project. */
+  setMemory: async (projectId: string, where?: string): Promise<AgentMemory> => (await api.put(`/agents/${projectId}/memory`, { where: where ?? null }, { timeout: 180_000 })).data,
+  /** Deletes one fact about a person, or everything. */
+  forget: async (projectId: string, person: string, fact?: string): Promise<AgentMemory> => (await api.delete(`/agents/${projectId}/memory/${person}`, { params: { fact } })).data,
   /** Whether other agents can ask this one, and which ones it could ask. */
   asking: async (projectId: string, component: string): Promise<AgentAsking> => (await api.get(`/agents/${projectId}/asking/${encodeURIComponent(component)}`)).data,
   /** Lets the others ask it, for what `about` says. Null: no longer. */
