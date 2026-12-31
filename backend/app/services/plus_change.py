@@ -200,6 +200,8 @@ async def files_for_steps(gh: GitHub, home: RepoMapping, ref: str, steps: dict[s
     listed = (yaml.safe_load(await gh.read(installer, ref) or "") or {}) if installer in paths else None
     needs = list(packages or [])
     for name, (component, settings) in steps.items():
+        if component not in catalog:
+            raise ChangeError(f"The list of the component library's parts on this computer doesn't have '{component}' yet. Try again in a few minutes.")
         entry = catalog[component]
         kind = f"{_LIBRARY_MODULE}.{str(entry.get('component_type') or '').split('.')[-1]}"
         files[f"{home.defs_subdir}/{name}/defs.yaml"] = yaml.safe_dump({"type": kind, "attributes": settings}, sort_keys=False, allow_unicode=True, width=120)
