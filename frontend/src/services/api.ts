@@ -4944,6 +4944,11 @@ export const connectionsApi = {
     (await api.post(`/connections/${projectId}/table-notes`, body, { timeout: 120_000 })).data,
   saveTableNotes: async (projectId: string, body: { connection: string; repository: string; branch: string; folder: string; tables: unknown[]; metrics: unknown[]; gone: string[]; version: string; pull_request: boolean }): Promise<{ files: number; version: string; pull_request?: string }> =>
     (await api.put(`/connections/${projectId}/table-notes`, body, { timeout: 180_000 })).data,
+  /** What a live connection's repository says about it. */
+  liveSettings: async (projectId: string, code_location: string, name: string): Promise<{ component: string; attributes: Record<string, any>; url: string; repository: string }> =>
+    (await api.get(`/connections/${projectId}/live/settings`, { params: { code_location, name }, timeout: 90_000 })).data,
+  draftLive: async (projectId: string, body: { code_location: string; name: string; attributes: Record<string, unknown> }): Promise<Draft> =>
+    (await api.post(`/connections/${projectId}/live/draft`, body, { timeout: 90_000 })).data,
   live: async (projectId: string): Promise<{ connections: LiveConnection[] }> => (await api.get(`/connections/${projectId}/live`, { timeout: 90_000 })).data,
   /** Opens the service's sign-in page in the browser; ask `signInStatus` how it went. */
   signIn: async (projectId: string, form: string, url?: string, forDagsterPlus = false, google?: GoogleClient): Promise<{ id: string }> =>

@@ -116,7 +116,8 @@ export function AgentWarnings({ projectId, components, agent, name, onChanged }:
           ), !tests && !draft.tests)}
           {box('It costs much more than usual', draft.cost, (cost) => put({ cost }), draft.cost && <p className={SMALL}>When its last 3 runs cost more than twice as much as before. It takes 8 runs before it can tell.</p>)}
           {box('Its answers get worse', draft.ratings, (ratings) => put({ ratings }), draft.ratings && <p className={SMALL}>When fewer than 7 of the last 10 ratings people gave it are good. It takes 5 ratings before it can tell, and is looked at each time the agent runs.</p>)}
-          {(draft.cost || draft.ratings) && <p className={SMALL}>These are checks on the agent, so you also see them in Dagster.</p>}
+          {(draft.backup || agent.attributes?.fallback_models?.length > 0) && box('Its backup AI had to answer', !!draft.backup, (backup) => put({ backup }), draft.backup && <p className={SMALL}>The work was done, but the usual AI is out of credits, its key was refused, or it couldn’t be reached.</p>)}
+          {(draft.cost || draft.ratings || draft.backup) && <p className={SMALL}>These are checks on the agent, so you also see them in Dagster.</p>}
         </div>
         <div className="space-y-1.5">
           <h4 className={LABEL}>Where</h4>

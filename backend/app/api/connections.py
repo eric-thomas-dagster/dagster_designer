@@ -62,7 +62,7 @@ async def list_connections(project_id: str) -> dict[str, Any]:
 
 @router.get("/{project_id}/live")
 async def live_connections(project_id: str) -> dict[str, Any]:
-    """What a Dagster+ deployment connects to. They are set up in its code, so here they can only be looked at."""
+    """What a Dagster+ deployment connects to."""
     from ..services import live_resources
     from ..services.dagster_plus_client import SECRETS_QUERY, DagsterPlusError, query
     from ..services.dagster_plus_token import project_token
@@ -84,6 +84,48 @@ async def live_connections(project_id: str) -> dict[str, Any]:
     secrets = None if isinstance(keys, BaseException) else (keys.get("secretsOrError") or {}).get("secrets")
     names = {} if isinstance(catalog, BaseException) else live_resources.service_names(catalog)
     return {"connections": live_resources.connections(found, secrets, names)}
+
+
+class LiveChange(BaseModel):
+    code_location: str
+    name: str
+    attributes: dict[str, Any]
+
+
+def _on_plus(project_id: str) -> Any:
+    project = _project(project_id)
+    if not project.is_dagster_plus:
+        raise HTTPException(status_code=400, detail="This project isn't on Dagster+.")
+    return project
+
+
+@router.get("/{project_id}/live/settings")
+async def live_settings(project_id: str, code_location: str, name: str) -> dict[str, Any]:
+    """What a live connection's repository says about it, to change it."""
+    from ..services import connection_change
+    from ..services.dagster_plus_client import DagsterPlusError
+    try:
+        now = await connection_change.look(_on_plus(project_id), code_location, name)
+    except (plus_change.ChangeError, DagsterPlusError) as e:
+        raise HTTPException(status_code=409, detail=str(e))
+    return {k: now[k] for k in ("component", "attributes", "url", "repository")}
+
+
+@router.post("/{project_id}/live/draft")
+async def draft_live(project_id: str, body: LiveChange) -> dict[str, Any]:
+    """Keeps the change as a draft. Its pull request is only opened when the person says so."""
+    from ..services import connection_change, drafts_service
+    from ..services.dagster_plus_client import DagsterPlusError
+    from .drafts import _no_secrets
+    project = _on_plus(project_id)
+    _no_secrets(body.attributes)
+    try:
+        new = await connection_change.draft(project, body.code_location, body.name, body.attributes)
+    except (plus_change.ChangeError, DagsterPlusError) as e:
+        raise HTTPException(status_code=409, detail=str(e))
+    return drafts_service.create_draft(
+        project_id=project_id, location_name=body.code_location, deployment_name=project.dagster_plus_deployment, component_type=new["type"], component_id=body.name,
+        title=f"Change the connection {body.name}", attributes=new["difference"], edit=new["edit"]).model_dump()
 
 
 @router.get("/{project_id}/keys")

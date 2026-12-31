@@ -5,6 +5,7 @@ import { PageHeader } from './PageHeader';
 import { useProjectStore } from '../hooks/useProject';
 import { ConnectionsPanel } from './ConnectionsPanel';
 import { EnvVarsManager } from './EnvVarsManager';
+import type { ConfigureAuthoringPayload } from './AddComponentModal';
 import { LiveConnections } from './LiveConnections';
 import { API_BASE } from '@/services/api';
 import { useSimpleMode } from '@/hooks/useSimpleMode';
@@ -55,6 +56,8 @@ interface ResourcesManagerProps {
   onEditComponent?: (component: ComponentInstance) => void;
   /** Starts a new connection for a Dagster+ project. */
   onAddLive?: () => void;
+  /** Opens the settings of one that is live on Dagster+. */
+  onEditLive?: (change: ConfigureAuthoringPayload) => void;
   onAddStep?: (componentType: string, category: string, attributes: Record<string, unknown>) => void;
 }
 
@@ -68,7 +71,7 @@ interface ResourcesManagerProps {
  * already has the Code tab for that, so keeping a second, narrower way to
  * write Python here was redundant rather than a real alternative.
  */
-export function ResourcesManager({ onOpenFile, onComponentInstalled, onEditComponent, onAddStep, onAddLive }: ResourcesManagerProps = {}) {
+export function ResourcesManager({ onOpenFile, onComponentInstalled, onEditComponent, onAddStep, onAddLive, onEditLive }: ResourcesManagerProps = {}) {
   const { currentProject } = useProjectStore();
   const isCloudProject = !!(currentProject as any)?.is_dagster_plus;
   const [activeTab, setActiveTab] = useState<ResourceType>('connections');
@@ -249,7 +252,7 @@ export function ResourcesManager({ onOpenFile, onComponentInstalled, onEditCompo
 
       {/* Main Content */}
       {activeTab === 'connections' && isCloudProject ? (
-        <LiveConnections projectId={currentProject!.id} deployment={currentProject!.dagster_plus_deployment} onKeys={() => setActiveTab('env_vars')} onAdd={onAddLive} />
+        <LiveConnections projectId={currentProject!.id} deployment={currentProject!.dagster_plus_deployment} onKeys={() => setActiveTab('env_vars')} onAdd={onAddLive} onEdit={onEditLive} />
       ) : activeTab === 'connections' ? (
         <ConnectionsPanel onEdit={(c) => onEditComponent?.(c)} onAddStep={onAddStep} />
       ) : activeTab === 'env_vars' ? (

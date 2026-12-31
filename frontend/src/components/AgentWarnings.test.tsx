@@ -19,9 +19,9 @@ const save = vi.spyOn(warnings, 'saveWarnings');
 const again = vi.spyOn(restart, 'restartForKeys');
 beforeEach(() => { save.mockResolvedValue(); again.mockResolvedValue(true); vi.spyOn(lookups, 'libraryProblem').mockResolvedValue(null); });
 afterEach(() => { cleanup(); vi.clearAllMocks(); });
-const show = (components: any[]) => {
+const show = (components: any[], who: any = agent) => {
   const onChanged = vi.fn().mockResolvedValue(undefined);
-  render(<QueryClientProvider client={new QueryClient()}><AgentWarnings projectId="shop" components={components} agent={agent} name="Helper" onChanged={onChanged} /></QueryClientProvider>);
+  render(<QueryClientProvider client={new QueryClient()}><AgentWarnings projectId="shop" components={components} agent={who} name="Helper" onChanged={onChanged} /></QueryClientProvider>);
   return onChanged;
 };
 
@@ -57,6 +57,20 @@ it('adds checks on the agent for its cost and its ratings, which take a newer li
   await waitFor(() => expect(save).toHaveBeenCalled());
   expect(lookups.libraryProblem).toHaveBeenCalledWith('shop', warnings.HEALTH_LIBRARY);
   expect(save.mock.calls[0][3]).toMatchObject({ health: { asset_key: 'helper_answer', check_cost: true, check_ratings: true }, sensor: { checks: ['helper_answer:usual_cost', 'helper_answer:good_ratings'] } });
+});
+
+it('says when the backup AI had to answer, for an agent that has one', async () => {
+  show([agent, slack, sensor]);
+  fireEvent.click(screen.getByRole('button', { name: 'Change' }));
+  expect(screen.queryByLabelText('Its backup AI had to answer')).toBeNull();
+  cleanup();
+  const backed = { ...agent, attributes: { ...agent.attributes, fallback_models: ['gpt-5.4-mini'] } };
+  show([backed, slack, sensor], backed);
+  fireEvent.click(screen.getByRole('button', { name: 'Change' }));
+  fireEvent.click(screen.getByLabelText('Its backup AI had to answer'));
+  fireEvent.click(screen.getByRole('button', { name: 'Save' }));
+  await waitFor(() => expect(save).toHaveBeenCalled());
+  expect(save.mock.calls[0][3]).toMatchObject({ health: { check_backup: true, check_cost: false }, sensor: { checks: ['helper_answer:backup_not_needed'] } });
 });
 
 it('is one line with Change and Turn off once it is set', async () => {

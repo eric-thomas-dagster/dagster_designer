@@ -2327,7 +2327,7 @@ function App() {
           {/* Resources Tab Content */}
           <Tabs.Content value="resources" className="flex-1 overflow-hidden">
             <div className="h-full">
-              <ResourcesManager key={currentProject.id} onAddLive={() => { setAddComponentProducesFilter(['resource']); setAddComponentOpen(true); }} onOpenFile={handleOpenFile} onComponentInstalled={addFromElsewhere} onEditComponent={setEditingComponent}
+              <ResourcesManager key={currentProject.id} onAddLive={() => { setAddComponentProducesFilter(['resource']); setAddComponentOpen(true); }} onEditLive={setDraftAuthoring} onOpenFile={handleOpenFile} onComponentInstalled={addFromElsewhere} onEditComponent={setEditingComponent}
                 onAddStep={(type, category, attributes) => (category === 'ingestion' ? setIngestionWizardType(type, { attributes }) : setAddingComponentType(type, attributes))} />
             </div>
           </Tabs.Content>
@@ -2907,12 +2907,21 @@ function App() {
               initialAttributes={draftAuthoring.initialAttributes}
               mode="draft"
               forPullRequest={draftAuthoring.target !== 'sandbox'}
+              heading={draftAuthoring.changes && `Edit ${draftAuthoring.changes}`}
               availableAssetsOverride={draftAuthoring.availableAssets}
               availableJobs={draftAuthoring.availableJobs}
               availableSchedules={draftAuthoring.availableSchedules}
               availableSensors={draftAuthoring.availableSensors}
               onSave={() => { /* never called in draft mode */ }}
               onSaveDraft={async (attributes) => {
+                if (draftAuthoring.changes) {
+                  const { connectionsApi } = await import('./services/api');
+                  await connectionsApi.draftLive(currentProject.id, { code_location: draftAuthoring.location, name: draftAuthoring.changes, attributes });
+                  notify.success('Saved as a draft. It changes on Dagster+ once its pull request is merged.');
+                  refreshDrafts();
+                  setDraftsPanelOpen(true);
+                  return;
+                }
                 // Serialise attributes back into a full defs.yaml doc.
                 const { default: _yaml } = await import('js-yaml');
                 const yamlStr = _yaml.dump(

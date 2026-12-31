@@ -22,6 +22,7 @@ import { LookupPicker } from './LookupPicker';
 import { lookupFor } from '@/lib/serviceLookups';
 import { channelsFrom } from '@/lib/agentSlack';
 import { KeyOrValue } from './KeyOrValue';
+import { BackupAI } from './BackupAI';
 import { SavedKeyField } from './SavedKeyField';
 import { communityTemplatesApi, dbtAdaptersApi, projectsApi, type AdapterInfo , API_BASE } from '@/services/api';
 import { notify, confirmDialog } from './Notifications';
@@ -139,6 +140,8 @@ interface ComponentConfigModalProps {
   schemaOverride?: ComponentSchema | null;                  // skips the useComponent fetch
   /** It ends up on GitHub, so a password may only be named here, never typed. */
   forPullRequest?: boolean;
+  /** In place of "Add …", when a draft changes something that is there. */
+  heading?: string;
   initialAttributes?: Record<string, any>;                  // seeds formData for new authors
   /** The step a new one was dropped after: what it reads, if it reads anything. */
   reads?: string;
@@ -202,6 +205,7 @@ export function ComponentConfigModal({
   onOpenVisualEditor,
   schemaOverride,
   forPullRequest = false,
+  heading,
   initialAttributes,
   reads,
   group,
@@ -996,7 +1000,7 @@ export function ComponentConfigModal({
         await onSaveDraft(savedData);
         onClose();
       } catch (error: any) {
-        notify.error(`Failed to save: ${error?.message || String(error)}`);
+        notify.error(`Failed to save: ${error?.response?.data?.detail || error?.message || String(error)}`);
       }
       return;
     }
@@ -1778,6 +1782,9 @@ export function ComponentConfigModal({
       );
     }
 
+    if (fieldName === 'fallback_models' && currentProject && ['agentic_pipeline', 'data_enricher', 'image_captioner', 'image_llm_extractor'].includes(extractComponentId(type))) {
+      return <BackupAI projectId={currentProject.id} model={String(formData.model || '')} value={Array.isArray(value) ? value.map(String) : []} onChange={(v) => handleFieldChange(fieldName, v)} label="Backup AI" claude />;
+    }
     // Credential fields. The catalog marks them with "ui:widget": "env_var" (the field holds the NAME of an
     // environment variable) or "password"/"secret" (a literal secret). Without this they were plain text inputs, so a
     // secret was shown in the clear and an env-var field didn't say it wants a name, not a value.
@@ -2647,7 +2654,7 @@ export function ComponentConfigModal({
         {/* Header */}
         <div className="p-4 border-b border-gray-200 flex items-center justify-between gap-3">
           <h2 className="text-lg font-semibold text-gray-900 min-w-0 truncate">
-            {onKeep ? title : isNew ? addTitle(title) : `Edit ${toAssetKeyString(component?.attributes?.asset_name) || label || title}`}
+            {heading ?? (onKeep ? title : isNew ? addTitle(title) : `Edit ${toAssetKeyString(component?.attributes?.asset_name) || label || title}`)}
           </h2>
           <div className="flex items-center gap-2 flex-shrink-0">
             {!isNew && !isDraftMode && component && onEditWithGenie && AGENTIC_PIPELINE_FAMILY.has(extractComponentId(component.component_type)) && (
@@ -2956,7 +2963,7 @@ export function ComponentConfigModal({
               const hasUnifiedSourcePicker = !!properties.source && !!properties.upstream_asset_key;
               if (hasUnifiedSourcePicker) claimedFieldNames.add('upstream_asset_key');
               // The step editor above has these.
-              if (mode === 'local' && isAgentFlow(type)) ['steps', 'source', 'llm_resource_key'].forEach((f) => claimedFieldNames.add(f));
+              if (mode === 'local' && isAgentFlow(type)) ['steps', 'source', 'llm_resource_key', 'fallback_models'].forEach((f) => claimedFieldNames.add(f));
 
               // Thin local bindings over the extracted, unit-tested rules in
               // @/lib/fieldVisibility -- not specific to bucket_url, any
