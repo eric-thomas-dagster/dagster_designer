@@ -23,7 +23,7 @@ SELF = "mcp_server_resource_key"
 SCRIPT = Path(__file__).resolve().parents[2] / "scripts" / "list_agent_tools.py"
 # Designer sets these up itself, from the knowledge base, graph or project they belong to.
 OWN_LOOKUPS = {"knowledge_search_server", "hybrid_knowledge_search_server", "knowledge_graph_search_server", "knowledge_graph_capture_server",
-               "dagster_instance_tools"}
+               "dagster_instance_tools", "report_tools_server"}
 # These only answer inside a chat thread that is being replied to.
 _CHAT_ONLY = {"slack_chat_tools", "teams_chat_tools"}
 # Earlier versions of the library can't start this one's current program.

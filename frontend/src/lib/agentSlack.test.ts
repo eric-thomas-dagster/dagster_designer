@@ -108,6 +108,28 @@ describe('the reply', () => {
   });
 });
 
+describe('the charts and files it makes', () => {
+  const maker = comp('ReportToolsServer', { name: 'charts_and_files', files_dir: '~/files', mcp_server_resource_key: 'charts_and_files' });
+  const making = (steps: any[]) => ({ ...agent, steps });
+  it('are posted with the answer, whichever step makes them', () => {
+    const uses = [{ server_resource_key: 'charts_and_files' }];
+    for (const step of [{ id: 'answer', op: 'tool_use_loop', mcp_servers: uses }, { id: 'answer', op: 'claude_code', mcp_servers: uses }, { id: 'answer', op: 'plan', executor: { mcp_servers: uses } }, { id: 'answer', op: 'route', specialists: [{ mcp_servers: uses }] }]) {
+      expect(planSlack([maker], making([step])).reply?.report_files_dir, step.op).toBe('~/files');
+    }
+    const teams = { ...making([{ id: 'answer', op: 'tool_use_loop', mcp_servers: uses }]), slack_reply: false, source: { kind: 'event', event: 'teams', settings: { resource_key: 't', teams_team_id: 'a', teams_channel_id: 'b' } } };
+    expect(planSlack([maker], teams).teamsReply?.report_files_dir).toBe('~/files');
+    const sends = { ...teams, source: { kind: 'literal', text: 'Hi' }, sends: { step: 'answer', teams: { connection: 't', app: true, team: 'a', channel: 'b' } } };
+    expect(planSlack([maker], sends).sends.teamsPost?.report_files_dir).toBe('~/files');
+  });
+  it('are not looked for any more once it can no longer make them, unless somebody pointed it elsewhere', () => {
+    const plain = making([{ id: 'answer', op: 'llm_call' }]);
+    expect(planSlack([maker], plain).reply).not.toHaveProperty('report_files_dir');
+    const had = (report_files_dir: string) => ({ reply: comp('SlackReply', { name: 'r', report_files_dir }) });
+    expect(planSlack([maker], plain, had('~/files')).reply).not.toHaveProperty('report_files_dir');
+    expect(planSlack([maker], plain, had('/mine')).reply?.report_files_dir).toBe('/mine');
+  });
+});
+
 describe('saving it', () => {
   const calls: string[] = [];
   let works = true;

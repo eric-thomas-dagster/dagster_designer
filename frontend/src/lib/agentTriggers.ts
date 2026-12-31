@@ -4,6 +4,7 @@
  * Microsoft Teams works like Slack instead: a first step reads the conversation, and the answer goes back into it.
  */
 import type { Step } from './agentFlow';
+import { connectionsIn, fits } from './connectionChoices';
 
 type Settings = Record<string, any>;
 export interface EventIn { kind: 'event'; event: string; settings: Settings }
@@ -127,3 +128,10 @@ export function eventFrom(component: string, saved: Settings): EventIn | null {
 
 /** The step whose result is posted back in Teams: the last one, unless another was picked. */
 export const teamsAnswer = (a: Settings, steps: Step[]): string => (steps.some((s) => s.id === a.source?.answer) ? a.source.answer : steps[steps.length - 1]?.id ?? '');
+
+/** The project's only connection for it, so nobody has to pick it. */
+export const onlyConnection = (components: unknown, event: string) => {
+  const { connection } = EVENTS[event];
+  const all = connection ? connectionsIn((components ?? []) as any[], connection.wanted).filter((c) => fits(c, connection.wanted, connection.service)) : [];
+  return all.length === 1 ? { resource_key: all[0].key } : {};
+};

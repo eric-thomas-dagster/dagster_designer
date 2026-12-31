@@ -21,6 +21,8 @@ export interface AgentStarter {
   runs?: boolean;
   /** It can read the pull request that starts it, and the files of that repository. It changes nothing there. */
   pulls?: boolean;
+  /** People ask it things: it opens with what it knows and where they ask it. */
+  chat?: boolean;
   /** Added with it: what the schedule needs besides its name and what it runs. */
   schedule?: Settings;
   settings: Settings;
@@ -51,6 +53,12 @@ export function readAgentTemplates(file: AgentTemplateFile | null | undefined): 
 }
 
 export const AGENT_TEMPLATES: AgentStarter[] = readAgentTemplates(bundled as AgentTemplateFile);
+/** The library's, and the ones only Designer has yet. A chat bot opens in a form of Designer's own, so its version of those counts, and they come first. */
+export function allTemplates(library?: AgentStarter[]): AgentStarter[] {
+  if (!library?.length) return AGENT_TEMPLATES;
+  const chat = AGENT_TEMPLATES.filter((t) => t.chat), others = library.filter((d) => !chat.some((c) => c.id === d.id));
+  return [...chat, ...others, ...AGENT_TEMPLATES.filter((t) => !t.chat && !others.some((d) => d.id === t.id))];
+}
 /** The ones the Agents page shows too. */
 export const AGENT_STARTERS = AGENT_TEMPLATES.filter((t) => t.featured);
 

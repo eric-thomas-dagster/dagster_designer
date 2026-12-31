@@ -11,8 +11,7 @@ import { AgentCanvas } from './AgentCanvas';
 import { openSlack, settleReply } from '@/lib/agentSlack';
 import { AgentLookups } from './AgentLookups';
 import { DelegateFields } from './DelegateFields';
-import { EVENTS, eventOf } from '@/lib/agentTriggers';
-import { connectionsIn, fits } from '@/lib/connectionChoices';
+import { EVENTS, eventOf, onlyConnection } from '@/lib/agentTriggers';
 import { EventFields, FlowOutput, SlackInFields, useSlackConnection, withSource } from './AgentSlack';
 import { Field, HEADING, INPUT_CLASS, Instructions, LINK, NameInput, Raw } from './AgentFields';
 import { ApprovalFields, ComponentFields, OutcomeFields, PythonFields, RuleFields, TimesField, ToolFields } from './AgentStepFields';
@@ -191,12 +190,6 @@ function StepKinds({ onPick, onClose }: { onPick: (op: string) => void; onClose:
 
 const STARTS: Record<string, string> = { slack: 'A Slack message', ...Object.fromEntries(Object.entries(EVENTS).map(([id, k]) => [id, k.label])) };
 const QUEUES = ['kafka', 'sqs', 'pubsub', 'rabbitmq', 'servicebus'];
-/** The project's only connection for it, so nobody has to pick it. */
-const onlyConnection = (components: unknown, { connection }: (typeof EVENTS)[string]) => {
-  const all = connection ? connectionsIn((components ?? []) as any[], connection.wanted).filter((c) => fits(c, connection.wanted, connection.service)) : [];
-  return all.length === 1 ? { resource_key: all[0].key } : {};
-};
-
 export function FlowInput({ attributes, onChange }: { attributes: Settings; onChange: (next: Settings) => void }) {
   const nodes = useProjectStore((s) => s.currentProject?.graph.nodes);
   const components = useProjectStore((s) => s.currentProject?.components);
@@ -212,7 +205,7 @@ export function FlowInput({ attributes, onChange }: { attributes: Settings; onCh
   const slack = useSlackConnection();
   const set = (next: Settings) => onChange(withSource(attributes, next, slack));
   const start: Record<string, Settings> = { literal: { text: '' }, upstream_asset: { upstream_asset_key: others[0] ?? '' }, file: { path: '' }, url: { url: '' }, slack: { connection: slack, channels: [], listens: 'mention' },
-    ...Object.fromEntries(Object.entries(EVENTS).map(([event, k]) => [event, { event, settings: { ...k.start, ...onlyConnection(components, k) } }])) };
+    ...Object.fromEntries(Object.entries(EVENTS).map(([event, k]) => [event, { event, settings: { ...k.start, ...onlyConnection(components, event) } }])) };
   const pick = (id: string) => { if (id !== kind) set({ ...(kept.current[id] ?? start[id]), kind: EVENTS[id] ? 'event' : id }); };
   const chip = ([id, label]: [string, string]) => (
     <button key={id} type="button" aria-pressed={kind === id} onClick={() => pick(id)}

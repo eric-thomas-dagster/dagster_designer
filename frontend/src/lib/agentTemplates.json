@@ -29,12 +29,12 @@
     },
     {
       "id": "slack",
-      "title": "Answer questions in Slack",
-      "description": "Mention it in a channel and it looks up the answer, then replies under your message.",
+      "title": "Build a chat bot",
+      "description": "People ask it things in Slack or Teams. You choose what it knows, and whether it makes charts and files.",
       "category": "Messages and support",
-      "words": "chatbot chat bot",
-      "needs": "An AI key and Slack",
-      "name": "slack_helper",
+      "words": "chatbot chat bot slack teams assistant answer questions",
+      "needs": "An AI key, or your Claude or ChatGPT plan",
+      "name": "chat_bot",
       "featured": true,
       "runs": true,
       "settings": {
@@ -50,7 +50,39 @@
             "model": "",
             "source": "source",
             "mcp_servers": [],
-            "system_prompt": "This is a Slack conversation, oldest message first. Answer the last question somebody asked you. Look things up first, more than once if you need to, and answer only from what you find. If it is not there, say so. Keep it short: a few sentences or a short list."
+            "system_prompt": "This is a conversation, oldest message first. Answer the last question somebody asked you. Look things up first, more than once if you need to, and answer only from what you find. If it is not there, say so. If you can make charts and files, make one when somebody asks for it or when it says it better than words: get the data first, then make it once. It is posted with your answer by itself, so don't say where it is kept. Keep it short: a few sentences or a short list."
+          }
+        ],
+        "slack_reply": {
+          "step": "answer"
+        }
+      },
+      "chat": true
+    },
+    {
+      "id": "ask_data",
+      "title": "Ask your data",
+      "description": "Ask a database questions in plain words, in Slack or Teams. It answers with numbers, a chart or a PDF, and says how it worked them out.",
+      "category": "Tables and reports",
+      "words": "chatbot chat bot sql database analytics compass text to sql chart pdf excel report slack teams questions warehouse",
+      "needs": "A database, and an AI key or your Claude or ChatGPT plan",
+      "name": "data_helper",
+      "featured": true,
+      "chat": true,
+      "settings": {
+        "source": {
+          "kind": "slack",
+          "channels": [],
+          "listens": "mention"
+        },
+        "steps": [
+          {
+            "id": "answer",
+            "op": "tool_use_loop",
+            "model": "",
+            "source": "source",
+            "mcp_servers": [],
+            "system_prompt": "This is a conversation, oldest message first. Answer the last question somebody asked you, from the tables you can read. Some numbers have one agreed definition (list_metrics, run_metric): when one fits the question, use that and don't work it out another way. Otherwise see which tables there are and what is in them before you write a query. For words like this week or last month, never guess the days: use the dates your tools give you for today, or ask the database for them. If you can make charts and files, make one when somebody asks for it or when it says it better than words: get the data first, then make it once. It is posted with your answer by itself, so don't say where it is kept. Start with the answer and its numbers. Then say in one line how you worked it out: which table, which dates, and what you left out. Never guess a number. If the tables can't answer it, say what is missing. Keep it short."
           }
         ],
         "slack_reply": {

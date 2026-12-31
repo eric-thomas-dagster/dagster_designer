@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { accountOf, buildNarrated, buildShorts, categoriesOf, findTemplates, narratedProblem, openAiKeyOf, listenerFor, shortsProblem, TEMPLATES, templatesWith, videosIn, type NarratedForm, type ShortsForm } from './templates';
 import { flowProblem } from './agentFlow';
-import { AGENT_TEMPLATES, pullsTool, readAgentTemplates, startFrom } from './agentStarters';
+import { AGENT_TEMPLATES, allTemplates, pullsTool, readAgentTemplates, startFrom } from './agentStarters';
 import { mediaIn } from './mediaFiles';
 
 const openai = { connection: '', provider: 'openai', model: 'gpt-5.4-mini', apiKeyEnvVar: 'OPENAI_API_KEY' };
@@ -60,7 +60,7 @@ describe('templates', () => {
   });
   it('agents: every step reads something that is there', () => {
     // These have to be told where to look, or in which channel. The ones about runs get their tool when they are opened.
-    for (const s of AGENT_TEMPLATES.filter((t) => !['documents', 'slack'].includes(t.id) && !t.runs && !t.pulls)) expect(flowProblem(startFrom(s, openai)), s.id).toBeNull();
+    for (const s of AGENT_TEMPLATES.filter((t) => !['documents', 'slack', 'ask_data'].includes(t.id) && !t.runs && !t.pulls)) expect(flowProblem(startFrom(s, openai)), s.id).toBeNull();
   });
   it('agents that read pull requests can only read, in the repository that starts them', () => {
     const source = { kind: 'event', event: 'github', settings: { resource_key: 'gh', repo: 'shop/site' } };
@@ -85,6 +85,16 @@ describe('mediaIn', () => {
     for (const a of ['talk.mp4', 'https://example.com/talk.mp4', 's3://talks/talk.mp4']) expect(mediaIn({ columns: ['a'], rows: [{ a }] })).toEqual([]);
     expect(mediaIn({ columns: ['a'], rows: [{ a: 'story/voice\\scene_0.mp3' }] })).toEqual([{ path: 'story/voice\\scene_0.mp3', kind: 'audio', name: 'scene_0.mp3' }]);
     expect(mediaIn(null, { output_dir: '/o', video_path: '/o/video.mp4' })).toEqual([{ path: '/o/video.mp4', kind: 'video', name: 'video.mp4' }]);
+  });
+});
+
+describe('chat bots', () => {
+  it("open in Designer's own form, also when the library has an older one of the same name", () => {
+    const older = readAgentTemplates({ templates: [{ ...AGENT_TEMPLATES.find((t) => t.id === 'slack')!, title: 'Older', chat: undefined }, { ...AGENT_TEMPLATES.find((t) => t.id === 'invoice')!, title: 'Newer' }] });
+    const all = allTemplates(older);
+    expect(all.slice(0, 2).map((t) => [t.id, t.title, t.chat])).toEqual([['slack', 'Build a chat bot', true], ['ask_data', 'Ask your data', true]]);
+    expect(all.find((t) => t.id === 'invoice')?.title).toBe('Newer');
+    expect([all.length, new Set(all.map((t) => t.id)).size]).toEqual([AGENT_TEMPLATES.length, AGENT_TEMPLATES.length]);
   });
 });
 

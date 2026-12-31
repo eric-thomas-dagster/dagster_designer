@@ -2,9 +2,10 @@ import { useState } from 'react';
 import { Loader2, Plus } from 'lucide-react';
 import { useProjectStore } from '@/hooks/useProject';
 import { ADDING_HINT } from '@/lib/addStep';
-import { libraryProblem, limitOf, lookupsIn, prefixOf, runsOf, saveTool, toolFor, toolSettings, usesTool, withLimit, withLookup, type Lookup } from '@/lib/agentLookups';
+import { FILES, FILES_LIBRARY, libraryProblem, limitOf, lookupsIn, prefixOf, runsOf, saveTool, toolFor, toolSettings, usesTool, withLimit, withLookup, type Lookup } from '@/lib/agentLookups';
 import { friendlyError } from '@/lib/friendlyError';
 import { useUpgradeLibrary } from '@/lib/libraryVersion';
+import { TABLES_TOOL } from '@/lib/agentTables';
 import type { ToolServer } from '@/services/api';
 import { readsSlack } from '@/lib/agentSlack';
 import { AddAgentTools, ServerToolList, useAgentTools } from './AgentTools';
@@ -22,15 +23,16 @@ export function useLookupTool() {
   const setUp = async (lookup: Lookup, use: (tool: string) => void) => {
     if (!project) return;
     setProblem(null);
-    if (toolFor(project.components, lookup)) return use(toolSettings(project.components, lookup).mcp_server_resource_key);
+    if (toolFor(project.components, lookup) && lookup.kind !== 'files') return use(toolSettings(project.components, lookup).mcp_server_resource_key);
     setBusy(lookup.assetName);
     try {
-      const old = await libraryProblem(project.id);
+      const old = await libraryProblem(project.id, lookup.kind === 'files' ? FILES_LIBRARY : undefined);
       if (old) {
         if (!old.canUpdate) throw new Error(old.message);
         if (!(await confirmDialog(`${old.message}\n\nUpdate it now? Your other steps keep working.`, { title: 'Library update needed' }))) return;
         await update.mutateAsync();
       }
+      if (toolFor(project.components, lookup)) return use(toolSettings(project.components, lookup).mcp_server_resource_key);
       use(await saveTool(project.id, project.components, lookup));
       await loadProject(project.id);
     } catch (e: any) {
@@ -44,16 +46,18 @@ export function useLookupTool() {
 }
 
 /** The knowledge bases and graphs an agent may look things up in. Ticking one sets up its search tool. */
-export function AgentLookups({ attributes, onChange }: {
+export function AgentLookups({ attributes, onChange, title = 'What can it look things up in, or use?' }: {
   attributes: Record<string, any>;
+  title?: string;
   onChange: (changed: Record<string, any>) => void;
 }) {
   const project = useProjectStore((s) => s.currentProject);
   const { busy, problem, setProblem, setUp } = useLookupTool();
-  const [adding, setAdding] = useState(false);
+  /** With what: the list, or the tables of a database straight away. */
+  const [adding, setAdding] = useState<'any' | 'tables' | null>(null);
   const { data: registered } = useAgentTools(project);
   if (!project) return null;
-  const lookups = [...lookupsIn(project.components), runsOf(project)];
+  const lookups = [...lookupsIn(project.components), runsOf(project), FILES];
 
   const toggle = (lookup: Lookup, on: boolean) => {
     if (on) return void setUp(lookup, (tool) => onChange(withLookup(attributes, tool, true)));
@@ -63,16 +67,19 @@ export function AgentLookups({ attributes, onChange }: {
 
   return (
     <fieldset disabled={!!busy} className="min-w-0">
-      <legend className="text-sm font-medium text-gray-700 mb-1">What can it look things up in, or use?</legend>
+      <legend className="text-sm font-medium text-gray-700 mb-1">{title}</legend>
       <div className="space-y-1">
           {lookups.map((l) => (
-            <label key={`${l.kind}:${l.assetName}`} className="flex items-center gap-2 text-sm text-gray-800">
-              {busy === l.assetName ? <Loader2 className="w-3.5 h-3.5 animate-spin text-gray-400" /> : (
-                <input type="checkbox" checked={usesTool(attributes, toolSettings(project.components, l).mcp_server_resource_key)} onChange={(e) => toggle(l, e.target.checked)} />
-              )}
-              <span className="flex-1 truncate" title={l.assetName}>{l.assetName}</span>
-              <span className="text-xs text-gray-500">{{ graph: 'Knowledge graph', knowledge: 'Knowledge base', runs: 'What ran, what failed' }[l.kind]}</span>
-            </label>
+            <div key={`${l.kind}:${l.assetName}`}>
+              <label className="flex items-center gap-2 text-sm text-gray-800">
+                {busy === l.assetName ? <Loader2 className="w-3.5 h-3.5 animate-spin text-gray-400" /> : (
+                  <input type="checkbox" checked={usesTool(attributes, toolSettings(project.components, l).mcp_server_resource_key)} onChange={(e) => toggle(l, e.target.checked)} />
+                )}
+                <span className="flex-1 truncate" title={l.assetName}>{l.assetName}</span>
+                <span className="text-xs text-gray-500">{{ graph: 'Knowledge graph', knowledge: 'Knowledge base', runs: 'What ran, what failed', files: 'Charts, PDF, Word, Excel, PowerPoint' }[l.kind]}</span>
+              </label>
+              {l.kind === 'files' && usesTool(attributes, toolSettings(project.components, l).mcp_server_resource_key) && <p className="ml-6 text-xs text-gray-600">What it makes is posted with its answer in Slack or Teams. A Slack app needs the permission <code>files:write</code> for it.</p>}
+            </div>
           ))}
         {registered?.servers.filter((s) => !readsSlack(project.components, s.name)).map((s) => {
           const prefix = prefixOf(project.components, { server_resource_key: s.name });
@@ -90,14 +97,16 @@ export function AgentLookups({ attributes, onChange }: {
         })}
       </div>
       {registered && (
-        <button type="button" onClick={() => setAdding(true)} className="mt-1.5 inline-flex items-center gap-1 text-xs text-primary hover:underline">
-          <Plus className="h-3 w-3" /> Add other tools
-        </button>
+        <div className="mt-1.5 flex flex-wrap gap-x-4 gap-y-1">
+          {([['tables', 'Add tables from a database'], ['any', 'Add other tools']] as const).map(([what, label]) => (
+            <button key={what} type="button" onClick={() => setAdding(what)} className="inline-flex items-center gap-1 text-xs text-primary hover:underline"><Plus className="h-3 w-3" /> {label}</button>
+          ))}
+        </div>
       )}
       {adding && registered && (
-        <AddAgentTools project={project} offered={registered.offered} servers={registered.servers} onClose={() => setAdding(false)} onAdded={(name) => { setAdding(false); onChange(withLookup(attributes, name, true)); }} />
+        <AddAgentTools project={project} offered={registered.offered} servers={registered.servers} start={adding === 'tables' ? TABLES_TOOL : undefined} onClose={() => setAdding(null)} onAdded={(name) => { setAdding(null); onChange(withLookup(attributes, name, true)); }} />
       )}
-      {lookups.length === 1 && <p className="mt-1 text-xs text-gray-500">Knowledge bases and graphs you make under Templates show up here too.</p>}
+      {lookupsIn(project.components).length === 0 && <p className="mt-1 text-xs text-gray-500">Knowledge bases and graphs you make under Templates show up here too.</p>}
       {busy && <p className="mt-1 text-xs text-gray-500">{ADDING_HINT}</p>}
       {problem && <p role="alert" className="mt-1 text-xs text-red-700 whitespace-pre-wrap break-words">{problem}</p>}
     </fieldset>

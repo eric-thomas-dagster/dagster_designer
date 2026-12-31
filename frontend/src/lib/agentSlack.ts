@@ -9,7 +9,8 @@ import { addStep, type SavedStep } from './addStep';
 import { explicit, INPUT, pointed, stepsOf, type Step } from './agentFlow';
 import { extractComponentId } from './componentId';
 import { eventFrom, eventOf, eventProblem, EVENTS, fromTeams, RUN_INPUT, runsIn, sensorFor, teamsAnswer, type EventIn } from './agentTriggers';
-import { isOlder } from './agentLookups';
+import { FILES, filesDirOf, isOlder } from './agentLookups';
+import { serversOf } from './doneBy';
 import { planSends, postedStep, sendPieces, sendsFrom, sendsOf, sendsProblem, type SendPieces } from './agentSends';
 
 type Settings = Record<string, any>;
@@ -155,15 +156,20 @@ export function planSlack(components: Component[], view: Settings, had: Pieces =
   const sends = planSends(wanted && stepsOf(agent).some((s) => s.id === wanted.step) ? wanted : null, had.sends ?? {}, prefix, agent.group_name || 'agents', free);
   const runs = [...(saved.outputs?.assets ?? []).map((id: string) => `${prefix}_${id}`), ...(answered ? [had.reply?.attributes?.asset_name ?? replyName] : []), ...(teams ? [teamsReplyAsset] : []),
     ...[sends.table, sends.teamsPost, sends.email].flatMap((s) => s?.asset_name ?? [])];
+  // The files its steps make go along with the answer. A folder somebody filled in for something else stays.
+  const made = filesDirOf(components, serversOf(stepsOf(agent)));
+  const makers = components.filter((c) => extractComponentId(c.component_type) === FILES.tool).map((c) => c.attributes?.files_dir);
+  const withFiles = (was?: Component) => ({ report_files_dir: made ?? (makers.includes(was?.attributes?.report_files_dir) ? undefined : was?.attributes?.report_files_dir) });
+  if (sends.teamsPost && sends.teamsType === 'teams_reply') Object.assign(sends.teamsPost, withFiles(had.sends?.teamsPost));
   const wasTrigger = event && had.trigger && extractComponentId(had.trigger.component_type) === EVENTS[event.event].component ? had.trigger : undefined;
   return {
     runs, sends: { ...sends, table: sends.table && filled(sends.table), teamsPost: sends.teamsPost && filled(sends.teamsPost), email: sends.email && filled(sends.email) },
     agent: saved,
     tools: chat ? filled({ ...hadTools?.attributes, name: toolName, resource_key: hadTools?.attributes?.resource_key ?? `${toolName}_thread`, mcp_server_resource_key: server, connection_resource_key: teams ? event!.settings.resource_key : connection }) : null,
     trigger: event ? filled(sensorFor(event, wasTrigger?.id ?? free(teams ? `${prefix}_teams_messages` : `${prefix}_${event.event}`), runs, wasTrigger?.attributes)) : null,
-    teamsReply: teams ? filled({ ...had.teamsReply?.attributes, name: teamsReplyName, asset_name: teamsReplyAsset, upstream_asset_key: `${prefix}_${lastStep}`, resource_key: event!.settings.resource_key, group_name: agent.group_name || 'agents' }) : null,
+    teamsReply: teams ? filled({ ...had.teamsReply?.attributes, name: teamsReplyName, asset_name: teamsReplyAsset, upstream_asset_key: `${prefix}_${lastStep}`, ...withFiles(had.teamsReply), resource_key: event!.settings.resource_key, group_name: agent.group_name || 'agents' }) : null,
     reply: answered ? filled({
-      ...had.reply?.attributes, name: replyName, asset_name: had.reply?.attributes?.asset_name ?? replyName, upstream_asset_key: `${prefix}_${reply.step}`, resource_key: connection,
+      ...had.reply?.attributes, name: replyName, asset_name: had.reply?.attributes?.asset_name ?? replyName, upstream_asset_key: `${prefix}_${reply.step}`, ...withFiles(had.reply), resource_key: connection,
       channel: input ? undefined : reply.channel?.trim(), group_name: agent.group_name || 'agents',
     }) : null,
     sensor: input ? filled({

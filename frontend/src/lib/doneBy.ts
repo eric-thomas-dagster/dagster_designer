@@ -35,6 +35,12 @@ const pick = (s: Settings, keys: string[]) => Object.fromEntries(keys.filter((k)
 export const lookerOf = (s: Settings): Settings => (s.op === 'claude_code' ? asLooker(s) : isProgram(s.op) ? toolsOf(s) : { mcp_servers: s.mcp_servers ?? [], ...(s.allowed_tools?.length ? { allowed_tools: s.allowed_tools } : {}) });
 export const withLooker = (s: Settings, changed: Settings): Settings => (s.op === 'claude_code' ? fromLooker(s, changed) : isProgram(s.op) ? withTools(s, changed) : changed);
 
+/** Every server its steps use, by the name they use for it. */
+export const serversOf = (steps: Step[]): string[] => [...new Set(steps
+  .flatMap((s) => [s, ...(s.executor ? [s.executor] : []), ...(s.specialists ?? [])])
+  .flatMap((s: Settings) => [...(lookerOf(s).mcp_servers ?? []), ...(s.server ? [s.server] : [])])
+  .map((m: Settings) => m?.server_resource_key).filter(Boolean) as string[])];
+
 /** The step as somebody else does it, and what couldn't come along, in words. */
 export function doneBy(step: Step, op: string): { step: Step; left: string[] } {
   if (doerOf(step) === op) return { step, left: [] };
