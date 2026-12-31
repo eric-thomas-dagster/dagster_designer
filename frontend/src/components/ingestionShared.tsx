@@ -14,9 +14,9 @@ export type SourceKind = 'files' | 'databases' | 'saas' | 'apis' | 'synthetic' |
 // cyclic dep and lets the two views drift independently if we ever want
 // different labels here.
 export const KIND_META: Record<SourceKind, { label: string; icon: any; color: string }> = {
-  files:      { label: 'Files & object storage', icon: FileText, color: 'bg-blue-500' },
+  files:      { label: 'Files', icon: FileText, color: 'bg-blue-500' },
   databases:  { label: 'Databases & warehouses', icon: Database, color: 'bg-emerald-500' },
-  saas:       { label: 'SaaS connectors',        icon: Cloud,    color: 'bg-purple-500' },
+  saas:       { label: 'Apps',                   icon: Cloud,    color: 'bg-purple-500' },
   apis:       { label: 'APIs & webhooks',        icon: Globe,    color: 'bg-orange-500' },
   synthetic:  { label: 'Synthetic & demo data',  icon: Sparkles, color: 'bg-pink-500' },
   other:      { label: 'Other sources',          icon: Boxes,    color: 'bg-gray-400' },

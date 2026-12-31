@@ -98,7 +98,7 @@ type Bin = { id: string; label: string; icon: any; match: (id: string, name: str
 const BINS: Bin[] = [
   {
     id: 'files',
-    label: 'Files & object storage',
+    label: 'Files',
     icon: FileText,
     match: (id, name) => /csv|excel|xlsx|json|parquet|xml|tsv|feather|orc|avro|txt|file|upload|s3|gcs|gs_|azure_blob|adls|minio|ftp|sftp/i.test(id + ' ' + name),
   },
@@ -110,7 +110,7 @@ const BINS: Bin[] = [
   },
   {
     id: 'saas',
-    label: 'SaaS connectors',
+    label: 'Apps',
     icon: Cloud,
     match: (id, name) => /salesforce|hubspot|servicenow|workday|adobe|google_analytics|google_ads|facebook|linkedin|twitter|shopify|stripe|zendesk|jira|asana|notion|airtable|slack|intercom|marketo|mailchimp|pipedrive|zoho|freshdesk|greenhouse|okta|auth0|braze|iterable|amplitude|segment|mixpanel|heap|posthog|klaviyo|onelogin/i.test(id + ' ' + name),
   },
@@ -149,6 +149,11 @@ export function AddDataDialog({ open, onOpenChange, onSourcePicked, onCloudSourc
     if (open && initialQuery !== undefined) setQuery(initialQuery);
   }, [open, initialQuery]);
   const [installingId, setInstallingId] = useState<string | null>(null);
+  // With one already picked for them ("Load a spreadsheet"), the whole list is only in the way while its form is made ready.
+  const [browsing, setBrowsing] = useState(false);
+  // The one whose form should open when it is ready. Closing this, or going for another, takes that back.
+  const wantedRef = useRef<string | null>(null);
+  useEffect(() => { if (open) setBrowsing(false); else { wantedRef.current = null; setInstallingId(null); } }, [open]);
   const [describing, setDescribing] = useState(false);
   const [describeError, setDescribeError] = useState<string | null>(null);
   const prefillRef = useRef<IngestionPrefill | null>(null);
@@ -171,6 +176,7 @@ export function AddDataDialog({ open, onOpenChange, onSourcePicked, onCloudSourc
     mutationFn: async (componentId: string) => {
       if (!currentProject) throw new Error('No project selected');
       setInstallingId(componentId);
+      wantedRef.current = componentId;
 
       // Dagster+ projects have no local src/ tree a real deployment ever
       // reads from -- installing via the local CLI path (below) writes
@@ -240,7 +246,8 @@ export function AddDataDialog({ open, onOpenChange, onSourcePicked, onCloudSourc
       if (!res.ok) throw new Error(body.detail || 'Install failed');
       return body as { component_type: string; cloudPayload?: undefined };
     },
-    onSuccess: async (data) => {
+    onSuccess: async (data, componentId) => {
+      if (wantedRef.current !== componentId) return;
       if (data.cloudPayload) {
         if (!onCloudSourcePicked) {
           notify.error('Installed into the sandbox, but this screen can\'t open the configuration form yet.');
@@ -261,7 +268,7 @@ export function AddDataDialog({ open, onOpenChange, onSourcePicked, onCloudSourc
       onOpenChange(false);
     },
     onError: (e: Error) => notify.error(`Install failed: ${e.message}`),
-    onSettled: () => setInstallingId(null),
+    onSettled: (_data, _error, id) => setInstallingId((now) => (now === id ? null : now)),
   });
 
   const picked = pick ? manifest?.components.find((c) => c.id === pick) : undefined;
@@ -271,6 +278,8 @@ export function AddDataDialog({ open, onOpenChange, onSourcePicked, onCloudSourc
     install.mutate(picked.id);
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [open, picked]);
+
+  const gettingReady = !!pick && !browsing && !install.isError && (isLoading || !!picked);
 
   /** Describe it in a sentence: the assistant picks the component and pre-fills what it can, then the wizard opens. */
   const describe = async () => {
@@ -329,6 +338,25 @@ export function AddDataDialog({ open, onOpenChange, onSourcePicked, onCloudSourc
     return q ? groups.sort((g1, g2) => filtered.indexOf(g1.items[0]) - filtered.indexOf(g2.items[0])) : groups;
   }, [filtered, q]);
 
+  if (gettingReady) {
+    return (
+      <Dialog.Root open={open} onOpenChange={onOpenChange}>
+        <Dialog.Portal>
+          <Dialog.Overlay className="fixed inset-0 bg-black/50 z-50" />
+          <Dialog.Content aria-describedby={undefined} className="fixed top-1/2 left-1/2 -translate-x-1/2 -translate-y-1/2 bg-white rounded-lg shadow-xl z-50 w-[440px] max-w-[95vw] p-6 text-center">
+            <Loader2 className="mx-auto h-8 w-8 animate-spin text-indigo-500" />
+            <Dialog.Title className="mt-4 text-lg font-semibold text-gray-900">{pick === 'file_ingestion' ? 'Next, choose your file' : `Next, set up ${picked?.name ?? 'your data'}`}</Dialog.Title>
+            <p role="status" className="mt-1 text-sm text-gray-600">Getting the form ready. Only the first time, this can take a minute or two.</p>
+            <div className="mt-5 flex justify-center gap-4 text-sm">
+              <button type="button" onClick={() => { wantedRef.current = null; setInstallingId(null); setBrowsing(true); setQuery(''); }} className="text-indigo-600 hover:underline">Pick something else</button>
+              <Dialog.Close asChild><button type="button" className="text-gray-500 hover:underline">Cancel</button></Dialog.Close>
+            </div>
+          </Dialog.Content>
+        </Dialog.Portal>
+      </Dialog.Root>
+    );
+  }
+
   return (
     <Dialog.Root open={open} onOpenChange={onOpenChange}>
       <Dialog.Portal>
@@ -341,11 +369,11 @@ export function AddDataDialog({ open, onOpenChange, onSourcePicked, onCloudSourc
                 Add data
               </Dialog.Title>
               <p className="text-sm text-gray-500 mt-0.5">
-                Connect to a data source — a database, warehouse, SaaS app, file, or API — and drop it onto the graph.
+                A file, a database, an app or a web address: pick where your data is.
                 {dataComponents.length > 0 && (
                   <>
                     {' '}
-                    <span className="font-medium text-gray-700">{dataComponents.length}+ connectors</span> available.
+                    <span className="font-medium text-gray-700">{dataComponents.length}</span> to choose from.
                   </>
                 )}
               </p>
@@ -375,10 +403,10 @@ export function AddDataDialog({ open, onOpenChange, onSourcePicked, onCloudSourc
                 <button
                   type="button"
                   onClick={describe}
-                  disabled={describing || install.isPending}
+                  disabled={describing || !!installingId}
                   className="inline-flex items-center gap-1.5 rounded-md bg-blue-600 px-3 py-1.5 font-medium text-white hover:bg-blue-700 disabled:opacity-60"
                 >
-                  {describing || install.isPending ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <Sparkles className="h-3.5 w-3.5" />}
+                  {describing || !!installingId ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <Sparkles className="h-3.5 w-3.5" />}
                   Fill it in for me
                 </button>
                 <span className="text-gray-500">Picks the source and pre-fills what you described. You review everything before it's saved.</span>
@@ -426,7 +454,7 @@ export function AddDataDialog({ open, onOpenChange, onSourcePicked, onCloudSourc
                       {items.slice(0, 24).map((comp) => (
                         <button
                           key={comp.id}
-                          disabled={install.isPending}
+                          disabled={!!installingId}
                           onClick={() => { pickedNameRef.current = comp.name; install.mutate(comp.id); }}
                           className="text-left p-3 border border-gray-200 rounded-lg hover:border-blue-300 hover:shadow-sm bg-white flex items-start gap-3 disabled:opacity-60 disabled:cursor-progress group"
                         >
