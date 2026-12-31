@@ -66,7 +66,7 @@ from fastapi.middleware.cors import CORSMiddleware
 from .core.config import settings
 from .services.telemetry_service import log_designer_action, telemetry_uploader
 from .api import components, projects, git, codegen, dagster, files, templates, primitives, dagster_webserver, dbt_adapters, integrations, env_vars, pipelines, templates_registry, dbt_cloud, assets, dependencies, pipeline_templates, genie, alerts, runs, designer_loc, drafts, authored, promotion, preview, app_settings, about, ai_fix, knowledge_base, extraction, migration_import, monitor_site, dagster_plus_auth, live, results, mcp_server, connections, agents, automations, watch, local_files, claude_tasks
-from .services import project_watcher
+from .services import agent_keeping, project_watcher
 
 # Create FastAPI app
 app = FastAPI(
@@ -99,6 +99,9 @@ class _DesignerWritesMiddleware:
         path = scope.get("path", "")
         ids = project_watcher.project_ids_in(path)
         project_watcher.mark_busy(ids)
+        keeps = agent_keeping.can_change(path)
+        if keeps:
+            agent_keeping.begin(ids)
         in_body = not ids and "/templates/" in path
 
         async def receive_and_note():
@@ -106,6 +109,8 @@ class _DesignerWritesMiddleware:
             if in_body and message.get("type") == "http.request":
                 found = project_watcher.project_ids_in_body(message.get("body") or b"") - ids
                 project_watcher.mark_busy(found)
+                if keeps:
+                    agent_keeping.begin(found)
                 ids.update(found)
             return message
 
@@ -113,6 +118,8 @@ class _DesignerWritesMiddleware:
             await self.app(scope, receive_and_note, send)
         finally:
             project_watcher.mark_done(ids)
+            if keeps:
+                agent_keeping.finish(ids)
 
 
 app.add_middleware(_DesignerWritesMiddleware)

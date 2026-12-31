@@ -14,7 +14,7 @@ const settings = (words: string, more = {}) => ({ asset_name_prefix: 'inbox', st
 const NOW = Date.now() / 1000, DAY = 86_400;
 const kept = (n: number, over: Partial<Kept> = {}): Kept => {
   const versions = Array.from({ length: n }, (_, i) => ({ id: `c${i}`, at: NOW - (i + 1) * DAY, note: '', settings: settings(`Words ${i}`), version: `v${i}` }));
-  return { versions, more: false, now: versions[0] ?? { at: NOW, settings: settings('New'), version: 'new' }, kept: n > 0, can_keep: true, known: [], ...over };
+  return { versions, more: false, now: versions[0] ?? { at: NOW, settings: settings('New'), version: 'new' }, kept: n > 0, can_keep: true, not_by_itself: null, known: [], ...over };
 };
 const run = (days: number, version: string): AgentRun => ({ run_id: `r${days}`, at: NOW - days * DAY, ok: true, version, cost: 0.02, seconds: 1, tokens: 1, cost_known: true, steps: {} });
 const agent: any = { id: 'inbox', component_type: 'x.AgenticPipelineComponent', attributes: settings('New') };
@@ -32,10 +32,16 @@ it('shows the newest few with how each did, and the rest on a click', async () =
   expect(screen.getAllByRole('button', { name: /^Go back to the version/ })).toHaveLength(4);
 });
 
-it('is one quiet line when it never changed, and keeps it only when asked', async () => {
+it('says that each change is kept, with nothing to click', async () => {
   show(kept(0));
+  expect(await screen.findByText(/Designer keeps each change it makes/)).toBeTruthy();
+  expect(screen.queryByRole('button')).toBeNull();
+});
+
+it('keeps it when asked, and says why it does not by itself', async () => {
+  show(kept(0, { not_by_itself: 'Git asks for your signature.' }));
   const keep = vi.spyOn(agentsApi, 'keepVersion').mockResolvedValue(kept(1));
-  expect(await screen.findByText(/It hasn’t changed yet/)).toBeTruthy();
+  expect(await screen.findByText(/Git asks for your signature\. So Designer doesn’t/)).toBeTruthy();
   expect(keep).not.toHaveBeenCalled();
   fireEvent.click(screen.getByRole('button', { name: 'Keep this version' }));
   await waitFor(() => expect(screen.queryByRole('button', { name: 'Keep this version' })).toBeNull());
@@ -44,7 +50,7 @@ it('is one quiet line when it never changed, and keeps it only when asked', asyn
 it('says what going back changes, keeps the one of now, goes back and can be undone', async () => {
   const old = { id: 'a', at: NOW - DAY, note: 'Friendlier', settings: settings('Old words', { llm_resource_key: 'my_ai' }), version: 'v1' };
   const now = settings('New', { policy: { budget: 1 } });
-  show(kept(0, { versions: [old], now: { at: NOW, settings: now, version: 'new' } }));
+  show(kept(0, { not_by_itself: 'Git asks for your signature.', versions: [old], now: { at: NOW, settings: now, version: 'new' } }));
   const order: string[] = [];
   vi.spyOn(agentsApi, 'keepVersion').mockImplementation(async () => { order.push('keep'); return kept(2); });
   const change = vi.spyOn(saving, 'changeStep').mockImplementation(() => { order.push('change'); return { shown: true, saved: Promise.resolve(true) }; });
@@ -64,7 +70,7 @@ it('says what going back changes, keeps the one of now, goes back and can be und
 });
 
 it('changes nothing when the one of now could not be kept', async () => {
-  show(kept(2, { kept: false, now: { at: NOW, settings: settings('New'), version: 'new' } }));
+  show(kept(2, { not_by_itself: 'Git asks for your signature.', kept: false, now: { at: NOW, settings: settings('New'), version: 'new' } }));
   vi.spyOn(agentsApi, 'keepVersion').mockRejectedValue(new Error('Git couldn’t keep it.'));
   const change = vi.spyOn(saving, 'changeStep');
   fireEvent.click((await screen.findAllByRole('button', { name: /^Go back to the version/ }))[0]);

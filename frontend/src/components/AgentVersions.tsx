@@ -45,14 +45,16 @@ export function AgentVersions({ projectId, name, agent, asset, runs: known }: { 
   if (isLoading || (!agent && versions.length < 2)) return null;
   // Going back to a kept one leaves nothing to keep.
   const have = !!data && (data.kept || data.versions.some((v) => !differences(v.settings, data.now.settings).length));
-  const keepIt = data && !have && data.can_keep && <button type="button" disabled={keep.isPending} title="In this project’s git repository, on this computer. Nothing is sent anywhere" onClick={() => keep.mutate()} className={LINK}>{keep.isPending ? 'Keeping it…' : 'Keep this version'}</button>;
+  // Each change Designer makes is kept by itself, unless something about the project is in the way.
+  const byItself = !!data?.can_keep && !data.not_by_itself;
+  const keepIt = data && !have && data.can_keep && !byItself && <button type="button" disabled={keep.isPending} title="In this project’s git repository, on this computer. Nothing is sent anywhere" onClick={() => keep.mutate()} className={LINK}>{keep.isPending ? 'Keeping it…' : 'Keep this version'}</button>;
   return (
     <section aria-label="Its history" className="rounded-lg border border-gray-200 bg-white p-4 text-sm">
       <h3 className="font-semibold text-gray-900">Its history</h3>
       {error && <p role="alert" className="mt-1 text-xs text-red-700">Its earlier versions couldn’t be read. {said(error)}</p>}
-      {versions.length < 2 ? !error && <p className="mt-1 text-xs text-gray-500">{known && 'It hasn’t changed yet, as far as we know. '}{have && 'This version is kept, so you can come back to it after a change.'}{keepIt && <>Keep it as it is now, and you can come back to it after a change. {keepIt}</>}</p> : (
+      {versions.length < 2 ? !error && <p className="mt-1 text-xs text-gray-500">{known && 'It hasn’t changed yet, as far as we know. '}{byItself ? 'Designer keeps each change it makes, so you can always go back.' : have && 'This version is kept, so you can come back to it after a change.'}{keepIt && <>Keep it as it is now, and you can come back to it after a change. {keepIt}</>}</p> : (
         <>
-          <p className="text-xs text-gray-500">What was changed, and how it did after that.{!agent && ' This comes from its runs. What it said before is in its GitHub repository.'}</p>
+          <p className="text-xs text-gray-500">What was changed, and how it did after that.{byItself && ' Each change is kept in this project’s git repository, on this computer.'}{!agent && ' This comes from its runs. What it said before is in its GitHub repository.'}</p>
           <ol className="mt-2 divide-y divide-gray-100">
             {(all ? versions : versions.slice(0, FEW)).map((v) => (
               <li key={v.id} className="flex items-start gap-3 py-2.5">
@@ -70,6 +72,7 @@ export function AgentVersions({ projectId, name, agent, asset, runs: known }: { 
           {versions.length > FEW && <button type="button" onClick={() => setAll(!all)} className="mt-1 text-xs text-primary hover:underline">{all ? 'Show fewer' : `Show all ${versions.length}`}</button>}
         </>
       )}
+      {data?.can_keep && data.not_by_itself && <p className="mt-1 text-xs text-gray-500">{data.not_by_itself} So Designer doesn’t keep its changes by itself.</p>}
       {data && !data.kept && !data.can_keep && <p className="mt-1 text-xs text-gray-500">Earlier versions are kept with git, and this project isn’t in a git repository. So you can see when it changed, but not go back.</p>}
       {keep.error && <p role="alert" className="mt-1 text-xs text-red-700">{said(keep.error)}</p>}
       {back && data && <GoBack projectId={projectId} name={name} agent={agent!} to={back} kept={data} onKept={(now) => cache.setQueryData(key, now)} onClose={() => setBack(null)} />}
@@ -83,7 +86,7 @@ function GoBack({ projectId, name, agent, to, kept, onKept, onClose }: { project
   const components = useProjectStore((s) => s.currentProject?.components) ?? [];
   const gone = goneSince(then, now, kept.known, components);
   const words = stepsOf(then).filter((s) => s.system_prompt && s.system_prompt !== stepsOf(now).find((n) => n.id === s.id)?.system_prompt);
-  const canKeep = !kept.kept && !kept.versions.some((v) => !differences(v.settings, now).length) && kept.can_keep;
+  const canKeep = !!kept.not_by_itself && !kept.kept && !kept.versions.some((v) => !differences(v.settings, now).length) && kept.can_keep;
   const [keeping, setKeeping] = useState(canKeep);
   const go = useMutation({ mutationFn: async () => { if (keeping) onKept(await agentsApi.keepVersion(projectId, agent.id)); }, onSuccess: () => {
     const { attributes, remove } = goingBack(then, now);

@@ -11706,7 +11706,10 @@ async def project_git_status(project_id: str, subpath: str | None = None):
             a, b = counts.split()
             ahead, behind = int(a), int(b)
     except Exception:
-        pass
+        try:  # GitHub doesn't have this branch yet, so all of it is still to be sent
+            ahead = int(repo.git.rev_list('--count', 'HEAD'))
+        except Exception:
+            pass
 
     modified = [item.a_path for item in repo.index.diff(None)]
     staged = [item.a_path for item in repo.index.diff('HEAD')] if repo.head.is_valid() else []
@@ -11782,7 +11785,8 @@ async def project_git_commit_push(project_id: str, request: GitCommitPushRequest
     token = request.token or promotion_config.get_github_token()
 
     try:
-        if not request.files:
+        # Without files it only sends what was committed before, like the versions Designer keeps of an agent.
+        if not request.files and not (request.push and repo.remotes and repo.head.is_valid()):
             raise HTTPException(status_code=400, detail="No files to commit")
 
         base_branch: str | None = None
@@ -11800,8 +11804,11 @@ async def project_git_commit_push(project_id: str, request: GitCommitPushRequest
         # Stage everything the caller asked for. Files are paths
         # relative to the repo root; both existing and untracked land
         # in the index with `add`.
-        repo.index.add(request.files)
-        commit = repo.index.commit(request.message or 'Update from Dagster Designer')
+        if request.files:
+            repo.index.add(request.files)
+            commit = repo.index.commit(request.message or 'Update from Dagster Designer')
+        else:
+            commit = repo.head.commit
 
         pushed = False
         pr_url: str | None = None

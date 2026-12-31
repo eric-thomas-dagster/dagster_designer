@@ -4731,6 +4731,8 @@ export interface AgentVersions {
   /** The way it is now is the newest of `versions`. */
   kept: boolean;
   can_keep: boolean;
+  /** Why Designer doesn't keep each change by itself here. */
+  not_by_itself: string | null;
   /** What settings can name in the project as it is now. */
   known: string[];
 }

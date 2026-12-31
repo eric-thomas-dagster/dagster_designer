@@ -818,7 +818,8 @@ def retries_of(project_id: str, component: str) -> dict[str, Any]:
 
 
 async def _versions(project: Any, folder: Any, file: Any) -> dict[str, Any]:
-    from ..services import agent_versions
+    from ..services import agent_keeping, agent_versions
+    await agent_keeping.settled(folder)
     out = await asyncio.to_thread(agent_versions.state, file)
     each = [out["now"], *out["versions"]]
     names = await asyncio.to_thread(agent_versions.name_them, project_service._get_project_python_path(project), folder, [e["settings"] for e in each])
@@ -847,7 +848,7 @@ async def versions(project_id: str, component: str) -> dict[str, Any]:
 
 @router.post("/{project_id}/versions/{component}")
 async def keep_version(project_id: str, component: str) -> dict[str, Any]:
-    """Keeps the agent as it is now in the project's git repository on this computer. Only when the person asks for it."""
+    """Keeps the agent as it is now in the project's git repository on this computer, because the person asks for it."""
     from ..services import agent_versions
     project, folder, file, attributes = _agent_file(project_id, component)
     try:

@@ -7,7 +7,7 @@ const settings = (words: string, more = {}) => ({ asset_name_prefix: 'inbox', st
 const run = (at: number, version?: string, ok = true): AgentRun => ({ run_id: `r${at}`, at, ok, version, cost: 0.1, seconds: 1, tokens: 1, cost_known: true, steps: {} });
 const kept = (over: Partial<AgentVersions> = {}): AgentVersions => ({
   versions: [{ id: 'b', at: 200, note: 'Shorter', settings: settings('Two.'), version: 'v2' }, { id: 'a', at: 100, note: '', settings: settings('One.'), version: 'v1' }],
-  more: false, now: { at: 190, settings: settings('Two.'), version: 'v2' }, kept: true, can_keep: true, known: [], ...over,
+  more: false, now: { at: 190, settings: settings('Two.'), version: 'v2' }, kept: true, can_keep: true, not_by_itself: null, known: [], ...over,
 });
 const shape = (k: AgentVersions | undefined, runs: AgentRun[]) => versionsOf(k, runs).map((v) => [v.id, v.at, v.runs.map((r) => r.at)]);
 
