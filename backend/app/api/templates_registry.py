@@ -94,6 +94,9 @@ def merge_plan_attributes(component_id: str, attributes: dict, allowed_keys: "se
     # The add-a-step form makes the same choice (ComponentConfigModal.tsx).
     if "fail" in ((schema_props.get("on_missing_file") or {}).get("enum") or []):
         merged.setdefault("on_missing_file", "fail")
+    # A few rows are kept with each run, so a result can be looked at where it can't be read again (a warehouse, Dagster+).
+    if "include_preview_metadata" in schema_props:
+        merged.setdefault("include_preview_metadata", True)
     return merged, dropped
 
 

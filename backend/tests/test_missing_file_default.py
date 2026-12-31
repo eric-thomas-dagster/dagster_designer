@@ -19,3 +19,9 @@ def test_an_explicit_choice_is_kept():
 def test_steps_without_the_setting_are_untouched():
     assert _merge({"file_path": "x.csv"}, {"file_path": {"type": "string"}}) == {"file_path": "x.csv"}
     assert _merge({"file_path": "x.csv"}, {}) == {"file_path": "x.csv"}
+
+
+def test_a_new_step_keeps_a_few_rows_unless_told_not_to():
+    props = {"query": {"type": "string"}, "include_preview_metadata": {"type": "boolean", "default": False}}
+    assert _merge({"query": "x"}, props) == {"query": "x", "include_preview_metadata": True}
+    assert _merge({"query": "x", "include_preview_metadata": False}, props)["include_preview_metadata"] is False

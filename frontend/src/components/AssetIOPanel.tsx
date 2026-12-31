@@ -1,4 +1,4 @@
-import { orLastRun } from '@/lib/lastRunRows';
+import { NOTHING_KEPT, orLastRun, recordedRows } from '@/lib/lastRunRows';
 import { CellValue } from './CellValue';
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { useQuery } from '@tanstack/react-query';
@@ -258,13 +258,16 @@ function PreviewTable({
   // Set just before a refetch that must skip the backend's preview cache (after a run, the cached answer is stale).
   const skipServerCache = useRef(false);
   const { simple } = useSimpleMode();
+  const deployed = useProjectStore((s) => !!s.currentProject?.is_dagster_plus);
   const { data: live, isFetching, error, refetch } = useQuery({
     queryKey: ['asset-preview', projectId, assetKey, sampleLimit],
     queryFn: async (): Promise<AssetDataPreview> => {
       const noCache = skipServerCache.current;
       skipServerCache.current = false;
+      const recorded = async () => recordedRows((await assetsApi.getAssetEvents(projectId, assetKey, 1)).events);
+      if (deployed) return (await recorded()) ?? NOTHING_KEPT;
       const r = await assetsApi.previewData(projectId, assetKey, { sampleLimit, noCache });
-      return orLastRun(r, () => resultsApi.asset(projectId, assetKey, 1), () => resultsApi.saved(projectId, assetKey, sampleLimit));
+      return orLastRun(r, () => resultsApi.asset(projectId, assetKey, 1), () => resultsApi.saved(projectId, assetKey, sampleLimit), recorded);
     },
     // Backend cache already handles TTL; keep react-query in sync by not
     // caching too aggressively on the client — 30s is enough to smooth
@@ -277,7 +280,7 @@ function PreviewTable({
   const { data: saved, isLoading: savedLoading } = useQuery({
     queryKey: ['asset-preview-saved', projectId, assetKey, sampleLimit],
     queryFn: () => assetsApi.previewSaved(projectId, assetKey, sampleLimit).catch(() => null),
-    enabled: !live && !ownView,
+    enabled: !live && !ownView && !deployed,
     staleTime: 0,
     gcTime: 0,
   });
@@ -426,6 +429,8 @@ function PreviewTable({
     return <div className="py-8 text-center text-xs text-gray-600">The last run found nothing to draw. Try a stronger model, or leave “What to look for” empty.</div>;
   }
 
+  if (data === NOTHING_KEPT) return <div className="px-4 py-8 text-center text-xs text-gray-600">No sample rows were kept with its last run. Turn on “Keep a preview of the result” in its settings, and they show here after the next run.</div>;
+
   if (view === 'picture' || isNotMaterialized || (data && !data.success && data.error)) {
     if (view === 'picture' || (isNotMaterialized && files.length === 0 && !(/only runs when you say so/i.test(data?.error ?? '') && result?.last_run?.status === 'success'))) {
       return (
@@ -491,7 +496,7 @@ function PreviewTable({
         <span>·</span>
         <span>{data.column_count} columns</span>
         <span className="flex-shrink-0"><ColumnStatsToggle expanded={statsExpanded} onChange={setStatsExpanded} /></span>
-        {data.from_last_run && <span title="What it saved the last time it ran. Looking at it here doesn’t run it again.">· from its last run</span>}
+        {data.from_last_run && <span title="What it saved the last time it ran. Looking at it here doesn’t run it again.">· {data.sample ? 'a few rows kept from its last run' : 'from its last run'}</span>}
         {isFetching && (
           <span className="inline-flex items-center gap-1 text-gray-400">
             <Loader2 className="h-3 w-3 animate-spin" /> Checking for newer data…

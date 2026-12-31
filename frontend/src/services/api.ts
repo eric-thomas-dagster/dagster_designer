@@ -2988,6 +2988,8 @@ export interface AssetDataPreview {
   value?: unknown;
   /** The step sends or saves something, so this is what its last run gave. Looking never runs it. */
   from_last_run?: boolean;
+  /** Only the few rows a run records with its result. */
+  sample?: boolean;
   /** Only on a saved copy (see previewSaved): when these rows were read. */
   saved_at?: string | null;
 }
