@@ -64,7 +64,7 @@ export function useRunNotifications() {
           if (approval) {
             const open = () => window.dispatchEvent(new CustomEvent('designer:open-tab', { detail: approval.waits ? 'home' : 'agents' }));
             const button = showName ? undefined : { label: approval.waits ? 'Answer' : 'Open', onClick: open };
-            if (approval.waits) notify.info(`${approval.title}.`, { durationMs: 15_000, action: button }); else notify.success(`${approval.title}.`, { action: button });
+            if (approval.waits) notify.info(`${approval.title}.`, { durationMs: 0, action: button }); else notify.success(`${approval.title}.`, { action: button });
             // Somebody is needed, so this one comes too when only problems are asked for.
             if (alert || (approval.waits && getRunNotifications() !== 'off')) sendNativeNotification(approval.title, projectName ?? '', { id: finished.runId, onClick: showName ? undefined : open });
             continue;

@@ -1,0 +1,16 @@
+/** What a box on the map is called. A step of an agent carries the agent's name in front ("review_replies_draft_replies"), which got
+ *  cut off before the part that matters. The box says which agent it belongs to anyway, so the title is the step in words. */
+export function stepTitle(assetKey: string, madeBy?: string | null): string {
+  const agent = String(madeBy || '').replace(/^community_/, '');
+  const last = assetKey.split('/').pop() || assetKey;
+  if (!agent || !last.startsWith(`${agent}_`)) return assetKey;
+  const step = last.slice(agent.length + 1).replace(/_+/g, ' ').trim();
+  return step ? step[0].toUpperCase() + step.slice(1) : assetKey;
+}
+
+/** The small labels on a box, without the ones that only repeat how a step is built. */
+export function shownKinds(kinds: string[] | null | undefined): string[] {
+  const words: Record<string, string> = { llm: 'AI', approve: 'approval' };
+  const inner = new Set(['llm_call', 'tool_use_loop', 'mcp_call']);
+  return [...new Set((kinds || []).filter((k) => !inner.has(k)).map((k) => words[k] || k.replace(/_/g, ' ')))];
+}

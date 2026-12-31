@@ -1,3 +1,4 @@
+import { shownKinds, stepTitle } from '@/lib/stepTitle';
 import { sayUnfinished } from '@/lib/unfinished';
 import { plainData } from '@/lib/componentGroups';
 import { memo } from 'react';
@@ -143,6 +144,8 @@ export const AssetNode = memo(({ data, selected, id }: NodeProps) => {
   const lens: AssetLens = (data.lens as AssetLens) || 'last_run';
   const lensDot = isPipelineBuilder ? null : assetLensDot(lens, data);
 
+  const kinds = shownKinds(data.kinds);
+
   // Truncate description to 60 characters for display
   const description = hasDescription ? plainData(String(data.description)) : '';
   const truncatedDescription = description.length > 60 ? description.substring(0, 60) + '...' : description;
@@ -217,8 +220,8 @@ export const AssetNode = memo(({ data, selected, id }: NodeProps) => {
             <Layers className="w-3.5 h-3.5 text-white" />
           </div>
           <div className="flex-1 min-w-0">
-            <div className="text-xs font-semibold text-white truncate">
-              {data.asset_key || data.label}
+            <div className="text-xs font-semibold text-white truncate" title={data.asset_key || data.label}>
+              {stepTitle(String(data.asset_key || data.label), data.source_component)}
             </div>
           </div>
           {isIncomplete && (
@@ -396,7 +399,7 @@ export const AssetNode = memo(({ data, selected, id }: NodeProps) => {
           )}
 
           {/* Kinds — small tech tags (dbt, duckdb, python, etc.) */}
-          {(data.kinds || []).slice(0, 3).map((kind: string) => (
+          {kinds.slice(0, 3).map((kind: string) => (
             <div
               key={kind}
               className="inline-flex items-center px-1.5 py-0.5 rounded text-[10px] font-medium bg-slate-100 text-slate-700 border border-slate-300"
@@ -405,12 +408,12 @@ export const AssetNode = memo(({ data, selected, id }: NodeProps) => {
               {kind}
             </div>
           ))}
-          {(data.kinds || []).length > 3 && (
+          {kinds.length > 3 && (
             <div
               className="inline-flex items-center px-1.5 py-0.5 rounded text-[10px] font-medium bg-slate-100 text-slate-600 border border-slate-300"
-              title={data.kinds.slice(3).join(', ')}
+              title={kinds.slice(3).join(', ')}
             >
-              +{data.kinds.length - 3}
+              +{kinds.length - 3}
             </div>
           )}
 

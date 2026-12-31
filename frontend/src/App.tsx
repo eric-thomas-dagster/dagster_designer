@@ -1,3 +1,4 @@
+import { startDagster } from './lib/dagsterUp';
 import { expectsTask } from './lib/agentLink';
 import { focusOnMap } from './lib/mapFocus';
 import { SearchBox } from './components/SearchBox';
@@ -901,41 +902,11 @@ function App() {
     if (dependencyInstallStatus === 'installing' || assetGenerationStatus === 'generating') return;
     const projectId = currentProject.id;
 
-    const timer = setTimeout(async () => {
+    const timer = setTimeout(() => {
       // Claim the one-shot only when the timer actually fires, so a
       // status change that cancels this timer doesn't burn the attempt.
       autoStartedProjectRef.current = projectId;
-      // It can take a minute, and another project may be on screen by then.
-      const say = (now: Partial<ReturnType<typeof useProjectStore.getState>>) => { if (useProjectStore.getState().currentProject?.id === projectId) useProjectStore.setState(now); };
-      try {
-        const status = await dagsterUIApi.getStatus(projectId);
-        if (status.running) return;
-        say({ devServerStartStatus: 'starting', devServerStartError: null });
-        try {
-          await dagsterUIApi.start(projectId);
-        } catch (startErr: any) {
-          // 409 = another request (e.g. the Runs page) is already starting it. That's not a failure: wait for that
-          // start to finish instead of showing "did not start" while it's still on its way up.
-          if (startErr?.response?.status !== 409) throw startErr;
-          let up = false;
-          for (let i = 0; i < 90 && !up; i++) {
-            await new Promise((r) => setTimeout(r, 2000));
-            up = !!(await dagsterUIApi.getStatus(projectId).catch(() => null))?.running;
-          }
-          if (!up) throw startErr;
-        }
-        say({ devServerStartStatus: 'success' });
-        // Auto-dismiss like the other success messages in the strip.
-        setTimeout(() => {
-          if (useProjectStore.getState().devServerStartStatus === 'success') {
-            useProjectStore.setState({ devServerStartStatus: 'idle' });
-          }
-        }, 3000);
-      } catch (e: any) {
-        const detail = e?.response?.data?.detail;
-        const message = typeof detail === 'string' ? detail : detail?.message || detail?.error || e?.message;
-        say({ devServerStartStatus: 'error', devServerStartError: message || 'Failed to auto-start dg dev.' });
-      }
+      void startDagster(projectId);
     }, 1500);
     return () => clearTimeout(timer);
   }, [currentProject?.id, dependencyInstallStatus, assetGenerationStatus]);

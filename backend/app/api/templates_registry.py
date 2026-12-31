@@ -2227,7 +2227,7 @@ async def install_progress(project_id: str) -> dict:
 def _prerequisites_message(missing: list[str]) -> str:
     names = [re.split(r"[\[<>=!~; ]", m, maxsplit=1)[0] for m in missing]
     shown = ", ".join(names[:3]) + (f" and {len(names) - 3} more" if len(names) > 3 else "")
-    return f"Installing prerequisites: {shown}. Only needed the first time; it can take a few minutes…"
+    return f"Getting this project ready ({shown}). Only the first time, it can take a minute or two…"
 
 
 async def _announce_prerequisites(project_id: str, project_dir: Path, component_ids: set[str]) -> None:

@@ -16,6 +16,7 @@ import { useSimpleMode } from '@/hooks/useSimpleMode';
 import { useProjectStore } from '@/hooks/useProject';
 import { isAgentFlow } from '@/lib/agentFlow';
 import { drawsAGraph, pictureFrom } from '@/lib/graphPicture';
+import { AskedHere } from './AgentApprovals';
 import { AgentAnswerView, ReturnedValue } from './AgentAnswerView';
 import { GraphPictureView } from './GraphPictureView';
 import { mediaIn } from '@/lib/mediaFiles';
@@ -403,7 +404,7 @@ function PreviewTable({
 
   const content = () => {
   if (view === 'knowledge') return <KnowledgeBaseView projectId={projectId} assetKey={assetKey} empty={runPrompt} />;
-  if (view === 'answer') return <AgentAnswerView projectId={projectId} assetKey={assetKey} empty={runPrompt} />;
+  if (view === 'answer') return <AgentAnswerView projectId={projectId} assetKey={assetKey} empty={<AskedHere projectId={projectId} assetKey={assetKey} otherwise={runPrompt} />} />;
   if (view === 'picture' && picture && picture.nodes.length > 0) return <GraphPictureView picture={picture} title={assetKey} />;
 
   if (result?.site && (view === 'table' || view === 'profile')) return <SiteView address={result.site} name={assetKey} madeAt={result.last_run?.ts} />;
