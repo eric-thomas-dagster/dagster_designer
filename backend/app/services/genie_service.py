@@ -2571,29 +2571,11 @@ async def plan(
     except Exception as e:  # a backstop must never break planning
         notes.append(f"⚠︎ Couldn't double-check field types: {type(e).__name__}: {str(e)[:100]}")
 
-    # Hard, deterministic block -- see _per_row_partition_misuse's
-    # docstring. Checked before every other backstop: a plan built this
-    # way is GUARANTEED to fail materialize (confirmed live, twice), so
-    # it must never reach "Ready" even if every other check would
-    # otherwise be satisfied (model/api_key_env_var can be fully
-    # resolved and this is STILL broken -- that's exactly what happened).
-    if _per_row_partition_misuse(picks, pipeline_checks):
+    # Sorting into kinds, over a whole table in one go, gives one answer for all of its rows. That may be meant, so it is asked, once.
+    asked = [task, *(str(m.get("content") or "") for m in history or [])]
+    if _per_row_partition_misuse(picks, pipeline_checks) and not any(o in said for o in _EACH_OR_ALL for said in asked):
         clarifying_question = GenieClarifyingQuestion(
-            question=(
-                "This pipeline processes each row of a DataFrame "
-                "(classify/draft/flag per item), but it was built as one "
-                "agentic_pipeline chaining plain per-row steps in "
-                "sequence against the whole upstream DataFrame at once -- "
-                "that doesn't work: each step still produces the same "
-                "aggregate dict agentic_pipeline always returns (one "
-                "call over the whole input, not one per row), which your "
-                "project's IO manager can't store (materialize fails "
-                "with \"no handler for type dict\"). Should I rebuild "
-                "this as separate chained per-row steps instead "
-                "(litellm_inference_asset-style, one LLM call per row)?"
-            ),
-            options=["Yes, rebuild it that way", "Something else"],
-        )
+            question="Should the AI look at each item by itself, or at all of them together and give one answer?", options=list(_EACH_OR_ALL))
 
     # Anticipated backstop, same lesson as the generic one below but with
     # a SPECIFIC, useful question + real options instead of a generic
@@ -2606,8 +2588,7 @@ async def plan(
     # otherwise fire on the same TODO value.
     if _model_provider_gap(picks, pipeline_checks) and clarifying_question is None:
         clarifying_question = GenieClarifyingQuestion(
-            question="Which LLM provider/model should this pipeline use? "
-            "(applies to every step)",
+            question="Which AI should do this? It is used for every step.",
             options=agent_facts.AI_CHOICES,
         )
 
@@ -2623,9 +2604,7 @@ async def plan(
     # no visible sign anything needs attention.
     if _has_todo_placeholder(picks) and clarifying_question is None:
         clarifying_question = GenieClarifyingQuestion(
-            question="This plan includes placeholder values that still need real "
-            "configuration -- look for \"TODO\" in the config below. What should "
-            "they be?"
+            question=_what_is_missing(picks)
         )
 
     # Second deterministic backstop, same lesson: confirmed live that the
@@ -2648,8 +2627,7 @@ async def plan(
         )
         if real_names:
             clarifying_question = GenieClarifyingQuestion(
-                question="I tried to reference an existing asset, but couldn't find a "
-                "real match in this project. Is it one of these, or something else?",
+                question="Which data should this use? Pick one of these, or say it in your own words.",
                 options=[*real_names, "Add a new one instead"],
             )
         else:
@@ -2661,11 +2639,7 @@ async def plan(
             # sources at all) but giving no way to act on "add a new one"
             # without guessing what that even means.
             clarifying_question = GenieClarifyingQuestion(
-                question="I tried to reference an existing asset, but this project "
-                "doesn't have one that outputs a DataFrame yet (a dbt model or a "
-                "side-effect SQL asset doesn't count -- there's nothing for this "
-                "pick to actually read). What should the source actually be, or "
-                "should I add a new one instead?",
+                question="This project has no table to work on yet. Where is your data: in a file, a database, an app or on a website?",
                 options=["Add a new one instead"],
             )
 
@@ -3082,6 +3056,27 @@ def _parse_clarifying_question(parsed: dict[str, Any]) -> GenieClarifyingQuestio
     return GenieClarifyingQuestion(question=str(raw_cq["question"]), options=options)
 
 
+def _what_is_missing(picks: list[GeniePick]) -> str:
+    """The question for what the AI left open, in the words it left there ("TODO: the address of your shop")."""
+    found: list[str] = []
+
+    def scan(value: Any, name: str) -> None:
+        if isinstance(value, str) and value.startswith("TODO"):
+            words = value[4:].strip(" :_-") or name.replace("_", " ")
+            if words and words not in found:
+                found.append(words)
+        elif isinstance(value, dict):
+            for k, v in value.items():
+                scan(v, str(k))
+        elif isinstance(value, list):
+            for v in value:
+                scan(v, name)
+
+    for p in picks:
+        scan(p.config, "")
+    return f"Still open: {'; '.join(found[:5])}. What should I use?"
+
+
 def _has_todo_placeholder(picks: list[GeniePick]) -> bool:
     """Whether any pick's config contains a TODO-prefixed placeholder
     string anywhere, at any nesting depth (agentic_pipeline's `source`,
@@ -3240,41 +3235,13 @@ _WHOLE_PIPELINE_ONLY_OPS = {
 }
 
 
-def _per_row_partition_misuse(picks: list[GeniePick], checks: dict[str, frozenset[str]] | None = None) -> bool:
-    """True if an agentic_pipeline-family pick is built as a plain linear
-    chain of per-row-only ops (classify/llm_call/extract, each reading the
-    previous step's single output as `source`) with NOTHING that actually
-    needs whole-pipeline orchestration (route/debate/synthesize/map/
-    reduce/...) -- the signature of per-row DataFrame work (e.g. "classify
-    each ticket, draft a reply, flag refunds") forced into a component
-    that was never built for it, instead of chained per-row components
-    (litellm_inference_asset / openai_llm / openrouter_llm).
+_EACH_OR_ALL = ("Each one by itself", "All of them together")
 
-    This does NOT work -- confirmed live, three times, against the real
-    component source, in two different shapes:
-      1. Dynamic per-item partitioning bolted on (reasoning "partitioned =
-         per-row"). Doesn't work: partitioning changes how many times the
-         pipeline's own dict-producing code runs, never what type it
-         returns. Each partition's materialization is still the one full
-         step dict `agentic_pipeline` always produces.
-      2. No partitioning at all -- steps just chained sequentially
-         against the WHOLE upstream DataFrame as one input, each step
-         reading the prior step's single dict output as `source`. Doesn't
-         work either, for the more basic reason the user themselves
-         caught live: it's "sequential and not multi-asset" -- one
-         classify call over an entire multi-row input, not one call per
-         row, and still the same bare-dict output type at the end.
-    Either way the project's IO manager (DuckDB or otherwise) has no
-    handler for a bare dict, and prompt wording alone did not reliably
-    stop the model from reaching for this (it even cited the CORRECT
-    reasoning in its own `reason` field while still emitting the wrong
-    shape), so this is a hard, deterministic block rather than guidance.
-    Deliberately NOT conditioned on partition_type any more -- the
-    partitioned case was the first one caught, but the unpartitioned
-    sequential-chain case slipped through that narrower check entirely;
-    the real, sufficient signal is just "every step is a plain per-row op,
-    nothing here needs actual pipeline orchestration."
-    """
+
+def _per_row_partition_misuse(picks: list[GeniePick], checks: dict[str, frozenset[str]] | None = None) -> bool:
+    """Whether one AI pipeline sorts a whole table in one go ("classify each ticket" as a plain `classify` step): it gives one
+    answer for all rows. `map` does each row, and so do the per-row AI components. Reading a whole table to write one thing about
+    it, as an email or a summary, is what these steps are for, so those are left alone."""
     for p in picks:
         if not _has_check(p.component_type, _catalog.CHECK_PER_ROW_MISUSE, checks) or p.action == "remove":
             continue
@@ -3283,7 +3250,7 @@ def _per_row_partition_misuse(picks: list[GeniePick], checks: dict[str, frozense
         if not isinstance(steps, list) or not steps:
             continue
         ops = {s.get("op") for s in steps if isinstance(s, dict)}
-        if ops and not (ops & _WHOLE_PIPELINE_ONLY_OPS):
+        if "classify" in ops and not (ops & _WHOLE_PIPELINE_ONLY_OPS):
             return True
     return False
 
