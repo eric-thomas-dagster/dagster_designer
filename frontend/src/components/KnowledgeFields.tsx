@@ -63,6 +63,14 @@ export function firstModel(components: Parameters<typeof choicesIn>[0], claude =
   return c ? withProvider(providerOf(components, c) || 'openai', c.key) : { ...withProvider('openai'), guess: true };
 }
 
+/** `firstModel`, told what is saved in the project, for a form that keeps the model in the agent's own settings. */
+export function useFirstModel(components: Parameters<typeof choicesIn>[0], claude = false): ModelChoice {
+  const projectId = useProjectStore((s) => s.currentProject?.id) ?? '';
+  const first = firstModel(components, claude);
+  const { data: keys } = useQuery({ queryKey: ['saved-keys', projectId], queryFn: () => connectionsApi.keys(projectId), enabled: !!projectId && !!first.guess });
+  return (keys && savedInstead(first, keys.keys.filter((k) => k.filled_in).map((k) => k.name))) || first;
+}
+
 /** For a guess whose key isn't saved: the first AI whose key is. */
 export function savedInstead(value: ModelChoice, saved: string[]): ModelChoice | null {
   const usual = pick(value.provider in ANSWER_PROVIDERS ? value.provider : 'openai');
