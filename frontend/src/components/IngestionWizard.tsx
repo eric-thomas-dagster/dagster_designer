@@ -8,6 +8,7 @@ import { useSimpleMode } from '@/hooks/useSimpleMode';
 import { assetNameFromPath, displayNameFor } from '@/lib/componentDisplayNames';
 import type { ComponentInstance } from '@/types';
 import { SavedKeyField } from './SavedKeyField';
+import { keyLabel } from '@/lib/savedKeys';
 import { CreateEnvVarForm, EnvVarPicker, useProjectEnvVars } from './ingestion-wizard/EnvVarPicker';
 import { FieldShell, SchemaField } from './ingestion-wizard/SchemaField';
 import { Collapsible, Row, WizardShell } from './ingestion-wizard/WizardShell';
@@ -17,7 +18,7 @@ import { packagesPending } from '@/lib/installViaCli';
 import { FILE_SOURCES, componentIdFromType } from '@/lib/ingestionSources';
 import {
   PARTITION_KINDS, NO_PARTITIONS, applyPrefill, type IngestionPrefill, assembleDestinationUrl, buildAttributes, defaultAssetName, envVarCounterpart,
-  fieldsReplacedBy, groupFields, isRequired, isResourceField, projectResources, isSecretValueField, isTimePartition, isVisible, isWhatItReads, labelFor, missingDestinationFields, missingRequiredNames, partitionProblem, splitConnectFields,
+  fieldsReplacedBy, groupFields, isRequired, isResourceField, projectResources, isEnvVarNameField, isSecretValueField, isTimePartition, isVisible, isWhatItReads, labelFor, missingDestinationFields, missingRequiredNames, partitionProblem, splitConnectFields,
   newSecret, nothingToRead, referencedEnvVars, sanitizeAssetName, suggestEnvName, typingAssetName, type ComponentSchemaShape, type DestinationOption,
   type FieldSchema, type WizardState,
 } from '@/lib/ingestionWizardFlow';
@@ -191,6 +192,8 @@ export function IngestionWizard({ componentType, onClose, onSave, onUseFullForm,
   // With no saved connection in the project there is nothing to choose, so that field isn't the first thing to ask.
   const unused = (n: string) => !resources.length && isResourceField(n, props[n]) && !attributes[n] && !isRequired(schema, attributes, n);
   const connectRequired = split.primary.filter((n) => !unused(n));
+  // Not every service insists on one, so this is said and doesn't stop anybody.
+  const noKey = connectRequired.filter((n) => isEnvVarNameField(n, props[n]) && !attributes[n]);
   const connectOptional = [...split.primary.filter(unused), ...split.optional];
 
   const connectStep = (
@@ -234,7 +237,7 @@ export function IngestionWizard({ componentType, onClose, onSave, onUseFullForm,
         <h4 className="text-sm font-semibold text-gray-900">Where should the data go?</h4>
         <p className="mb-3 text-xs text-gray-500">Save it as files, load it into a database, or just hand it to the next step.</p>
         <div className="flex flex-wrap gap-2">
-          {[{ value: '', label: 'Keep in memory' }, ...destinations.map((d) => ({ value: d, label: destLabel(d) }))].map((o) => (
+          {[{ value: '', label: 'Straight to the next step' }, ...destinations.map((d) => ({ value: d, label: destLabel(d) }))].map((o) => (
             <button
               key={o.value}
               type="button"
@@ -247,7 +250,7 @@ export function IngestionWizard({ componentType, onClose, onSave, onUseFullForm,
         </div>
         {!dk && (
           <p className="mt-3 rounded-md bg-gray-50 p-3 text-xs text-gray-600">
-            Without a destination the data stays in an in-memory DuckDB and is handed to downstream assets as a DataFrame. Pick a destination to load it into a warehouse or storage.
+            The steps you add after this one can use the data right away. Pick a database or a folder instead to also keep a copy there.
           </p>
         )}
       </div>
@@ -387,13 +390,20 @@ export function IngestionWizard({ componentType, onClose, onSave, onUseFullForm,
           .filter((n) => state.values[n] !== undefined && state.values[n] !== '' && state.values[n] !== null && typeof state.values[n] !== 'object')
           .slice(0, 6)
           .map((n) => (
-            <Row key={n} label={isFileField(n) ? 'File' : labelFor(n, props[n])}>
-              <span className="break-all">{isSecretValueField(n, props[n]) ? '••••••' : String(state.values[n])}</span>
+            <Row key={n} label={isFileField(n) ? 'File' : isEnvVarNameField(n, props[n]) ? keyLabel(labelFor(n, props[n])) : labelFor(n, props[n])}>
+              <span className="break-all">{isSecretValueField(n, props[n]) ? '••••••' : isEnvVarNameField(n, props[n]) ? `Saved as ${String(state.values[n])}` : String(state.values[n])}</span>
             </Row>
           ))}
-        {hasDestination && <Row label="Destination">{state.destination.kind ? destLabel(state.destination.kind) : 'Kept in memory'}{state.destination.datasetName ? ` · ${state.destination.datasetName}` : ''}</Row>}
-        {hasPartitions && <Row label="Partitions">{PARTITION_KINDS.find((k) => k.value === p.type)?.label ?? 'None'}{p.start ? ` from ${p.start}` : ''}</Row>}
+        {hasDestination && <Row label="Destination">{state.destination.kind ? destLabel(state.destination.kind) : 'Straight to the next step'}{state.destination.datasetName ? ` · ${state.destination.datasetName}` : ''}</Row>}
+        {hasPartitions && <Row label="Split by">{PARTITION_KINDS.find((k) => k.value === p.type)?.label ?? 'None'}{p.start ? ` from ${p.start}` : ''}</Row>}
       </dl>
+
+      {noKey.length > 0 && (
+        <p className="flex items-start gap-1.5 rounded-md border border-amber-200 bg-amber-50 p-3 text-sm text-amber-800">
+          <AlertTriangle className="mt-0.5 h-4 w-4 shrink-0" />
+          <span>Not filled in: {noKey.map((n) => keyLabel(labelFor(n, props[n]))).join(', ')}. You can add it to the project now, but it will probably need this before it can run. <button type="button" onClick={() => setStepIndex(steps.indexOf('connect'))} className="font-medium underline">Fill it in</button></span>
+        </p>
+      )}
 
       {/* Only when there's something to check: "doesn't reference any environment variables" was noise for a CSV. */}
       {envNames.length > 0 && (
