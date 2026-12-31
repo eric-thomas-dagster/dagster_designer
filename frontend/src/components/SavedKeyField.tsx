@@ -39,6 +39,7 @@ export function SavedKeyField({ projectId, componentType, field, value, onChange
     try {
       const { name } = await connectionsApi.keepKey(projectId, { component_type: componentType, field, value: pasted });
       await queryClient.invalidateQueries({ queryKey: ['saved-keys', projectId] });
+      void queryClient.invalidateQueries({ queryKey: ['ingestion-wizard-env-vars', projectId] });
       onChange(name);
       setPasted('');
       setMode('pick');

@@ -408,7 +408,7 @@ export function IngestionWizard({ componentType, onClose, onSave, onUseFullForm,
       {/* Only when there's something to check: "doesn't reference any environment variables" was noise for a CSV. */}
       {envNames.length > 0 && (
         <div>
-          <h4 className="mb-2 text-sm font-semibold text-gray-900">Secrets and settings it needs</h4>
+          <h4 className="mb-2 text-sm font-semibold text-gray-900">Saved keys it uses</h4>
           <ul className="space-y-2">
             {envNames.map((n) => (
               <EnvStatus key={n} name={n} defined={!!envVars?.some((v) => v.key === n)} projectId={projectId} canCreate={!isCloud} />
@@ -461,11 +461,11 @@ function EnvStatus({ name, defined, projectId, canCreate }: { name: string; defi
       <div className="flex items-center justify-between">
         <code className="text-gray-900">{name}</code>
         {defined ? (
-          <span className="inline-flex items-center gap-1 text-xs text-emerald-700"><Check className="h-3.5 w-3.5" /> Defined</span>
+          <span className="inline-flex items-center gap-1 text-xs text-emerald-700"><Check className="h-3.5 w-3.5" /> Saved</span>
         ) : canCreate && !creating ? (
-          <button type="button" className="text-xs font-medium text-blue-600 hover:underline" onClick={() => setCreating(true)}>Not defined — create it</button>
+          <button type="button" className="text-xs font-medium text-blue-600 hover:underline" onClick={() => setCreating(true)}>Not saved yet: add it</button>
         ) : !defined ? (
-          <span className="inline-flex items-center gap-1 text-xs text-amber-700"><AlertTriangle className="h-3.5 w-3.5" /> Not defined — runs fail until it is set</span>
+          <span className="inline-flex items-center gap-1 text-xs text-amber-700"><AlertTriangle className="h-3.5 w-3.5" /> Not saved yet: it can’t run without it</span>
         ) : null}
       </div>
       {creating && !defined && <CreateEnvVarForm projectId={projectId} initialName={name} onCreated={() => setCreating(false)} onCancel={() => setCreating(false)} />}
