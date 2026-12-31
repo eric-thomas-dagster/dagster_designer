@@ -168,7 +168,7 @@ export function AiStepCards({ query, onOpenAgents }: { query: string; onOpenAgen
           nextTitle="Where do they say yes?"
           attributesFor={(id, source) => approvalStep(id, source, currentProject)}
           targetOptions={[
-            { id: 'slack_approval_gate', label: 'In Slack', description: 'Posts the result to a channel and waits for a thumbs up from the people you name.' },
+            { id: 'slack_approval_gate', label: 'In Slack', description: 'Posts the result to a channel and waits for a ✅ from the people you name.' },
             { id: 'teams_approval_gate', label: 'In Microsoft Teams', description: 'Posts the result to a channel and waits for a reaction or a reply.' },
             { id: 'email_approval_gate', label: 'By email', description: 'Sends the result and waits for a reply that says yes or no.' },
             { id: 'multi_approver_gate', label: 'Several people must agree', description: 'Waits until enough of the people you name said yes. Their answers come from files another tool writes.' },

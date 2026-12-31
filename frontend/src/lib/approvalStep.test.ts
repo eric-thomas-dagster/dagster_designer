@@ -1,5 +1,5 @@
 import { expect, it } from 'vitest';
-import { approvalStep, askedIn, neededFor, settledFor } from './approvalStep';
+import { approvalStep, approvalWords, askedIn, neededFor, settledFor } from './approvalStep';
 
 const node = (id: string, asset_key: string) => ({ id, type: 'asset', data: { asset_key } });
 const project = { graph: { nodes: [node('1', 'report'), node('2', 'mail'), node('3', 'other')], edges: [{ id: 'e', source: '1', target: '2' }] } } as any;
@@ -33,4 +33,12 @@ it('needs to know what runs after a yes, when nothing else hears it', () => {
   expect(neededFor(type, { target: 'run_request', run_request_mode: 'job' })).toEqual([]);
   expect(neededFor(type, { target: 'agentic_pipeline' })).toEqual([]);
   expect(neededFor('dagster_community_components.EmailApprovalGateComponent', { target: 'run_request' })).toEqual([]);
+});
+
+it('says in plain words what the form is for, and how people answer', () => {
+  expect(approvalWords('dagster_community_components.SlackApprovalGateComponent')).toEqual({ title: 'Ask in Slack', about: 'Posts the question in a Slack channel. The people you name answer by clicking ✅ for yes or ❌ for no under it.' });
+  expect(approvalWords('dagster_community_components.SlackApprovalGateComponent', { approve_emoji: '+1' })!.about).not.toContain('✅');
+  expect(approvalWords('dagster_community_components.TeamsApprovalGateComponent')!.title).toBe('Ask in Microsoft Teams');
+  expect(approvalWords('dagster_community_components.EmailApprovalGateComponent')!.title).toBe('Ask by email');
+  expect(approvalWords('dagster_community_components.SlackMessageSendComponent')).toBeUndefined();
 });
