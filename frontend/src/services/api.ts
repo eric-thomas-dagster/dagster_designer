@@ -4846,6 +4846,8 @@ export const agentsApi = {
     (await api.get(`/agents/${projectId}/deployed/last-run?${new URLSearchParams(assets.map((a) => ['asset', a]))}`)).data.last,
   /** The agent's settings as its repository has them, with its instructions. */
   deployedSettings: async (projectId: string, code_location: string, agent: string): Promise<Record<string, any>> => (await api.get(`/agents/${projectId}/deployed/settings`, { params: { code_location, agent } })).data.attributes,
+  /** Keeps a live agent that was edited as a whole as a draft, with only the lines that change. */
+  draftDeployed: async (projectId: string, body: { code_location: string; agent: string; attributes: Record<string, unknown> }): Promise<Draft> => (await api.post(`/agents/${projectId}/deployed/draft`, body, { timeout: 90_000 })).data,
   /** Has a live agent change its last answer, in a run on Dagster+. Gives the run. */
   changeDeployed: async (projectId: string, of: { code_location: string; agent: string; step: string; words: string }): Promise<string> => (await api.post(`/agents/${projectId}/deployed/change`, of, { timeout: 200_000 })).data.run_id,
   /** Runs a live agent on Dagster+, on what was typed. Gives the run. */

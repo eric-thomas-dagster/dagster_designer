@@ -21,6 +21,7 @@ import { DeployedWarnings } from './AgentWarnings';
 import { ChatDeployed, DeployedRules, ReceiptsLink, RunDeployed, useCantRate } from './DeployedParts';
 import { DeployedKnowledge } from './DeployedKnowledge';
 import { PageHeader } from './PageHeader';
+import { EditLiveAgent, type EditLive } from './EditLiveAgent';
 import { ShareAgent } from './ShareAgent';
 
 /** The agent's picture, with what each step did the last time it ran. */
@@ -63,7 +64,7 @@ const Uses = ({ agent }: { agent: DeployedAgent }) => (!agent.uses?.length ? nul
 ));
 
 /** The agents that run in a Dagster+ deployment, drawn from what their assets say about them. */
-export function DeployedAgents({ projectId, onShowOnMap }: { projectId: string; onShowOnMap: (assets: string[]) => void }) {
+export function DeployedAgents({ projectId, onShowOnMap, onEdit }: { projectId: string; onEdit?: EditLive; onShowOnMap: (assets: string[]) => void }) {
   const [days, setDays] = useState(30);
   const [open, setOpen] = useState<string | null>(takeWantedAgent);
   const [cheaper, setCheaper] = useState<Way[] | null>(null);
@@ -82,7 +83,7 @@ export function DeployedAgents({ projectId, onShowOnMap }: { projectId: string; 
       problem={noHistory ? friendlyError((noHistory as Error).message).summary : undefined} days={days} onDays={setDays} onBack={() => setOpen(null)} inOrder={one.complete}
       rules={<><DeployedRules projectId={projectId} agent={one} /><ReceiptsLink projectId={projectId} agent={one} /></>}
       warnings={<DeployedWarnings />} cantRate={cantRate}
-      actions={<><ChatDeployed key={`chat ${idOf(one)}`} projectId={projectId} agent={one} /><RunDeployed key={idOf(one)} projectId={projectId} agent={one} /><ShareAgent projectId={projectId} name={readable(one.name)} attributes={{ asset_name_prefix: one.name, source: one.source ?? {}, steps: one.steps }} assets={one.assets} history={history?.[idOf(one)]} days={days} readLast={() => agentsApi.deployedLastRun(projectId, one.assets)} />{onMap(one)}</>}
+      actions={<>{onEdit && <EditLiveAgent key={`edit ${idOf(one)}`} projectId={projectId} agent={one} onEdit={onEdit} className="inline-flex items-center gap-1.5 whitespace-nowrap rounded-md border border-gray-300 bg-white px-3 py-1.5 text-sm text-gray-700 hover:bg-gray-50" />}<ChatDeployed key={`chat ${idOf(one)}`} projectId={projectId} agent={one} /><RunDeployed key={idOf(one)} projectId={projectId} agent={one} /><ShareAgent projectId={projectId} name={readable(one.name)} attributes={{ asset_name_prefix: one.name, source: one.source ?? {}, steps: one.steps }} assets={one.assets} history={history?.[idOf(one)]} days={days} readLast={() => agentsApi.deployedLastRun(projectId, one.assets)} />{onMap(one)}</>}
       receipts={{ projectId, assets: one.assets, given: givenTo({ source: one.source ?? { kind: 'unknown' } }),
         more: (r, close) => <button type="button" onClick={() => { setMaking(testFrom(r)); close(); }} className="rounded-md border border-gray-300 px-3 py-1.5 text-sm text-gray-700 hover:bg-gray-50">Make a test of it</button> }}
       tests={<DeployedTests key={`tests ${idOf(one)}`} projectId={projectId} location={one.code_location} agent={one.name} making={making} onMade={() => setMaking(null)} />}
@@ -116,6 +117,7 @@ export function DeployedAgents({ projectId, onShowOnMap }: { projectId: string; 
                   <p className="truncate text-xs text-gray-500">Agent with {a.steps.length} step{a.steps.length === 1 ? '' : 's'}, in {a.code_location}{history && <> · <AgentLine history={history[idOf(a)]} days={days} /></>}</p>
                 </div>
                 <button type="button" onClick={() => setOpen(idOf(a))} aria-label={`Details of ${readable(a.name)}`} className="inline-flex items-center gap-1.5 whitespace-nowrap rounded-md border border-gray-300 px-2.5 py-1 text-xs text-gray-700 hover:bg-gray-50"><BarChart3 className="h-3.5 w-3.5" /> Details</button>
+                {onEdit && <EditLiveAgent projectId={projectId} agent={a} onEdit={onEdit} className="inline-flex items-center gap-1.5 whitespace-nowrap rounded-md border border-gray-300 px-2.5 py-1 text-xs text-gray-700 hover:bg-gray-50" />}
                 {onMap(a)}
               </div>
               <Uses agent={a} />

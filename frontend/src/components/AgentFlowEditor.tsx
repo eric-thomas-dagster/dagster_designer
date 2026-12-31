@@ -1,6 +1,7 @@
 import { useEffect, useId, useMemo, useRef, useState, type PointerEvent, type ReactNode } from 'react';
 import { ArrowDown, ArrowUp, ChevronDown, ChevronRight, Plus, Trash2, Workflow, X } from 'lucide-react';
 import { useQuery } from '@tanstack/react-query';
+import { useLiveAgent } from '@/lib/liveAgent';
 import { connectionsApi } from '@/services/api';
 import { ANSWER_PROVIDERS } from '@/lib/ragQuery';
 import { useProjectStore } from '@/hooks/useProject';
@@ -15,7 +16,7 @@ import { AgentCanvas } from './AgentCanvas';
 import { openSlack, settleReply } from '@/lib/agentSlack';
 import { AgentLookups } from './AgentLookups';
 import { DelegateFields } from './DelegateFields';
-import { EVENTS, eventOf, fromTeams, onlyConnection } from '@/lib/agentTriggers';
+import { EVENTS, eventOf, fromTeams, isAsked, onlyConnection, RUN_INPUT } from '@/lib/agentTriggers';
 import { EventFields, FlowOutput, SlackInFields, useSlackConnection, withSource } from './AgentSlack';
 import { Field, HEADING, INPUT_CLASS, Instructions, LINK, NameInput, Raw } from './AgentFields';
 import { ApprovalFields, ComponentFields, OutcomeFields, PythonFields, RuleFields, TimesField, ToolFields } from './AgentStepFields';
@@ -62,8 +63,12 @@ export function AgentFlowEditor({ attributes: given, onChange: changed, startOnC
   output?: boolean;
 }) {
   const components = useProjectStore((s) => s.currentProject?.components);
-  const attributes = useMemo(() => openSlack(components ?? [], given), [components, given]);
-  const onChange = (next: Settings) => changed(settleReply(settleBranches(next, attributes), attributes));
+  const live = useLiveAgent();
+  const attributes = useMemo(() => (!live ? openSlack(components ?? [], given) : isAsked(given) ? { ...given, source: { kind: 'asked' } } : given), [live, components, given]);
+  const onChange = (next: Settings) => {
+    const now = settleReply(settleBranches(next, attributes), attributes);
+    changed(live && isAsked(now) ? { ...now, source: { kind: 'literal', text: RUN_INPUT } } : now);
+  };
   const [canvas, setCanvas] = useState(startOnCanvas);
   const [first] = useState(() => JSON.stringify(given));
   const trying = useAgentTry(useProjectStore((s) => s.currentProject?.id));
@@ -204,7 +209,7 @@ export function AgentFlowEditor({ attributes: given, onChange: changed, startOnC
         {output && <FlowOutput attributes={attributes} onChange={onChange} />}
         <FlowModel attributes={attributes} onChange={onChange} />
       </div>
-      {steps.length > 0 && !canvas && (
+      {steps.length > 0 && !canvas && !live && (
         <section>
           <h4 className={`${HEADING} mb-1.5`}>See what it does</h4>
           <AgentTryPanel attributes={attributes} trying={trying} onUse={(s, more) => onChange({ ...attributes, ...more, steps: s })} onPick={(id) => { setPart('steps'); setOpen(steps.findIndex((s) => s.id === id)); }} />
@@ -216,7 +221,9 @@ export function AgentFlowEditor({ attributes: given, onChange: changed, startOnC
 
 function StepKinds({ onPick, onClose }: { onPick: (op: string) => void; onClose: () => void }) {
   const [all, setAll] = useFolded('agentSteps.all');
-  const kind = (op: string) => (
+  const live = useLiveAgent();
+  // Its code would be a file of its own.
+  const kind = (op: string) => (live && op === 'handoff' ? null :
     <button key={op} type="button" onClick={() => onPick(op)} className="block w-full border-t border-gray-100 px-2.5 py-1.5 text-left hover:bg-gray-50">
       <span className="block text-sm text-gray-900">{STEP_KINDS[op].label}</span>
       <span className="block text-xs text-gray-500">{STEP_KINDS[op].help}</span>
@@ -246,6 +253,7 @@ const QUEUES = ['kafka', 'sqs', 'pubsub', 'rabbitmq', 'servicebus'];
 export function FlowInput({ attributes, onChange }: { attributes: Settings; onChange: (next: Settings) => void }) {
   const nodes = useProjectStore((s) => s.currentProject?.graph.nodes);
   const components = useProjectStore((s) => s.currentProject?.components);
+  const live = useLiveAgent();
   const [more, setMore] = useState(false);
   const [byItself, setByItself] = useState(false);
   const source: Settings = attributes.source ?? {};
@@ -272,7 +280,7 @@ export function FlowInput({ attributes, onChange }: { attributes: Settings; onCh
       <div role="group" aria-label="Where it comes from" className="mt-1 flex flex-wrap gap-1.5">
         {Object.entries({ ...INPUT_KINDS, ...(INPUT_KINDS[kind] || STARTS[kind] ? {} : { [kind]: readable(kind) }) } as Record<string, string>).map(chip)}
       </div>
-      {!byItself && !STARTS[kind] ? <button type="button" onClick={() => setByItself(true)} className={`${LINK} mt-2`}><Plus className="h-3.5 w-3.5" /> Start it by itself instead</button> : <>
+      {live ? <p className="mt-2 text-xs text-gray-500">What starts it, and where its answer is posted, are parts of their own in {live}. They stay as they are.</p> : !byItself && !STARTS[kind] ? <button type="button" onClick={() => setByItself(true)} className={`${LINK} mt-2`}><Plus className="h-3.5 w-3.5" /> Start it by itself instead</button> : <>
       <h5 className="mt-2 text-xs text-gray-500">Or start it by itself, when there is</h5>
       <div role="group" aria-label="What starts it" className="mt-1 flex flex-wrap gap-1.5">
         {Object.entries(STARTS).filter(([id]) => more || id === kind || !QUEUES.includes(id)).map(chip)}
@@ -292,7 +300,7 @@ export function FlowInput({ attributes, onChange }: { attributes: Settings; onCh
           <>
             <div className="flex gap-1.5">
               <input aria-label="File to read" value={source.path ?? ''} onChange={(e) => set({ ...source, path: e.target.value })} placeholder="A text, Markdown or JSON file" className={INPUT_CLASS} />
-              <PathBrowseButton name="path" kind="file" value={source.path} onPicked={(path) => set({ ...source, path })} />
+              {!live && <PathBrowseButton name="path" kind="file" value={source.path} onPicked={(path) => set({ ...source, path })} />}
             </div>
             <LocalFileNotice value={source.path} />
           </>
@@ -312,6 +320,8 @@ function useModelKey(attributes: Settings): boolean | undefined {
   const projectId = useProjectStore((s) => s.currentProject?.id) ?? '';
   const { data } = useQuery({ queryKey: ['saved-keys', projectId], queryFn: () => connectionsApi.keys(projectId), enabled: !!projectId });
   const now = modelOf(attributes);
+  const live = useLiveAgent();
+  if (live) return undefined;
   if (modelsIn(attributes).length !== 1 || !now.model || now.connection || !now.apiKeyEnvVar) return undefined;
   return data && !!data.keys.find((k) => k.name === now.apiKeyEnvVar)?.filled_in;
 }

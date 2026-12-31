@@ -1,3 +1,4 @@
+import { useLiveAgent } from '@/lib/liveAgent';
 import { packagesPending, packagesReady } from '@/lib/installViaCli';
 import { expectSteps, saveStep } from '@/lib/stepEdits';
 import { useQuery } from '@tanstack/react-query';
@@ -229,7 +230,10 @@ export function ComponentConfigModal({
   const [saving, setSaving] = useState(false);
   const [installing, setInstalling] = useState(false);
   const isNew = !component;
+  const liveAgent = useLiveAgent();
   const type = component?.component_type || componentType || '';
+  /** Agents have an editor of their own, also for one that is live on Dagster+. */
+  const agentHere = (mode === 'local' || !!liveAgent) && isAgentFlow(type);
   const { currentProject, loadProject, assetGenerationStatus } = useProjectStore();
   usePrepareCheck(currentProject?.id);
   const { data: fetchedSchema, isFetching: openingForm, refetch: openAgain } = useComponent(type, currentProject?.id);
@@ -2926,8 +2930,8 @@ export function ComponentConfigModal({
 
           {/* Dynamic fields from schema */}
           <div className="space-y-4">
-            {mode === 'local' && isAgentFlow(type) && (
-              <AgentFlowEditor attributes={formData} onChange={setFormData} startOnCanvas={startOnCanvas} canvasAction={startOnCanvas ? (
+            {agentHere && (
+              <AgentFlowEditor attributes={formData} onChange={setFormData} output={!liveAgent} startOnCanvas={startOnCanvas} canvasAction={startOnCanvas ? (
                 <button type="button" disabled={saving} onClick={() => void save()} className="inline-flex items-center gap-1.5 rounded-md bg-primary px-3 py-1.5 text-xs text-primary-foreground hover:bg-accent disabled:opacity-50">
                   {saving ? <Loader className="h-3.5 w-3.5 animate-spin" /> : <Save className="h-3.5 w-3.5" />} Save
                 </button>
@@ -2972,7 +2976,9 @@ export function ComponentConfigModal({
               const hasUnifiedSourcePicker = !!properties.source && !!properties.upstream_asset_key;
               if (hasUnifiedSourcePicker) claimedFieldNames.add('upstream_asset_key');
               // The step editor above has these.
-              if (mode === 'local' && isAgentFlow(type)) ['steps', 'source', 'llm_resource_key', 'fallback_models'].forEach((f) => claimedFieldNames.add(f));
+              // Its results on Dagster+ go by this name.
+              if (liveAgent) claimedFieldNames.add('asset_name_prefix');
+              if (agentHere) ['steps', 'source', 'llm_resource_key', 'fallback_models'].forEach((f) => claimedFieldNames.add(f));
 
               // Thin local bindings over the extracted, unit-tested rules in
               // @/lib/fieldVisibility -- not specific to bucket_url, any
@@ -3049,7 +3055,7 @@ export function ComponentConfigModal({
                 || (name === 'source' && hasUnifiedSourcePicker)
                 || takesConnection(name), takesConnection);
               // An agent's own form is above. What is left is for the library, such as its list of outputs.
-              if (mode === 'local' && isAgentFlow(type)) { parts.more = [...parts.main, ...parts.signIn, ...parts.more]; parts.main = []; parts.signIn = []; }
+              if (agentHere) { parts.more = [...parts.main, ...parts.signIn, ...parts.more]; parts.main = []; parts.signIn = []; }
               const entries = (names: string[] = []) => names.map((name) => renderGenericFieldEntry(name, properties[name])).filter(Boolean);
 
               if (wizardKind) {

@@ -6,6 +6,7 @@ import {
 } from 'reactflow';
 import 'reactflow/dist/style.css';
 import { AlertCircle, Database, LayoutGrid, Loader2, LogIn, MessageSquare, Play, Plug, Plus, Repeat, Trash2, Undo2, Wrench, X, Zap } from 'lucide-react';
+import { useLiveAgent } from '@/lib/liveAgent';
 import { useChannelNames } from '@/hooks/useChannelNames';
 import { useProjectStore } from '@/hooks/useProject';
 import { addSpecialist, canUseTools, giveSpecialist, giveTool, insertStep, isSaved, joinSteps, partSteps, saveResult, takeTool, topToBottom, usesOn, plainName, drawnLast, type StepTool } from '@/lib/agentCanvas';
@@ -181,6 +182,7 @@ function Canvas({ attributes, onChange, onClose, onBack, action, trying }: { onB
   const project = useProjectStore((s) => s.currentProject);
   const components = useMemo(() => project?.components ?? [], [project?.components]);
   const { data: registered } = useAgentTools(project);
+  const live = useLiveAgent();
   const { busy, problem: toolProblem, setProblem: setToolProblem, setUp } = useLookupTool();
   const flow = useReactFlow();
   const slack = useSlackConnection();
@@ -451,7 +453,7 @@ function Canvas({ attributes, onChange, onClose, onBack, action, trying }: { onB
   const step = steps.find((s) => s.id === picked);
   const stepKey = useStepKey(step, steps);
   const problem = flowProblem(attributes) ?? slackProblem(attributes);
-  const lookups = [...lookupsIn(components), RUNS];
+  const lookups = live ? [] : [...lookupsIn(components), RUNS];
   const said = note ?? toolProblem;
 
   return (
@@ -462,17 +464,17 @@ function Canvas({ attributes, onChange, onClose, onBack, action, trying }: { onB
         <button type="button" onClick={undo} disabled={!past.current.length} className={HEAD}><Undo2 className="h-3.5 w-3.5" /> Undo</button>
         <button type="button" onClick={() => { setHand(null); fit(); }} className={HEAD}><LayoutGrid className="h-3.5 w-3.5" /> Tidy up</button>
         <span role="status" className="ml-auto truncate text-xs text-gray-500">{busy ? `Setting up "${busy}"…` : problem ? `Still to do: ${problem}` : 'Ready to run'}</span>
-        <button type="button" onClick={() => setTesting(!testing)} aria-pressed={testing} disabled={!steps.length} className={`${HEAD} ${testing ? '!border-violet-400 !bg-violet-50 text-violet-800' : ''}`}>{trying.busy ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <Play className="h-3.5 w-3.5 text-violet-600" />} Try it</button>
+        {!live && <button type="button" onClick={() => setTesting(!testing)} aria-pressed={testing} disabled={!steps.length} className={`${HEAD} ${testing ? '!border-violet-400 !bg-violet-50 text-violet-800' : ''}`}>{trying.busy ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <Play className="h-3.5 w-3.5 text-violet-600" />} Try it</button>}
         {action && <button type="button" onClick={onClose} className={HEAD}>Use the form</button>}
         {action}
       </header>
       <div className={`flex min-h-0 flex-1 ${drag ? 'cursor-grabbing select-none' : ''}`}>
         <AgentPalette
-          starts={[...(fromSlack(attributes) ? [] : [{ kind: 'slack' as const, way: 'in' as const, name: 'A Slack message' }]), ...Object.entries(EVENTS).filter(([id]) => attributes.source?.event !== id).map(([event, k]) => ({ kind: 'event' as const, event, name: k.label }))]}
-          ends={posted !== undefined || fromTeams(attributes) ? [] : [{ kind: 'slack', way: 'out', name: fromSlack(attributes) ? 'Reply in Slack' : 'Send the answer' }]}
+          starts={live ? [] : [...(fromSlack(attributes) ? [] : [{ kind: 'slack' as const, way: 'in' as const, name: 'A Slack message' }]), ...Object.entries(EVENTS).filter(([id]) => attributes.source?.event !== id).map(([event, k]) => ({ kind: 'event' as const, event, name: k.label }))]}
+          ends={live || posted !== undefined || fromTeams(attributes) ? [] : [{ kind: 'slack', way: 'out', name: fromSlack(attributes) ? 'Reply in Slack' : 'Send the answer' }]}
           answers={fromTeams(attributes) ? 'It answers in Teams, under the message.' : 'Pick that box to choose where.'}
           tools={[...lookups.map((lookup): Piece => ({ kind: 'lookup', lookup })), ...(registered?.servers ?? []).filter((s) => !readsSlack(components, s.name)).map((s): Piece => ({ kind: 'tool', name: s.name }))]}
-          busy={busy} button={button} onAddTools={registered ? () => setAdding(true) : undefined}
+          busy={busy} button={button} onAddTools={registered && !live ? () => setAdding(true) : undefined}
         />
 
         <div className="flex min-w-0 flex-1 flex-col">

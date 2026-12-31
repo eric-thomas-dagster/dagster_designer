@@ -42,8 +42,9 @@ export interface ConfigureAuthoringPayload {
   location: string;                 // customer loc name OR SANDBOX_LOCATION_NAME
   deployment: string | null;        // Dagster+ deployment name; null for sandbox
   target: 'sandbox' | 'cloud_draft';
-  /** The connection that is changed, when it isn't a new component. */
+  /** The connection or agent that is changed, when it isn't a new component. */
   changes?: string;
+  isAgent?: boolean;
   /** Asset keys registered in the target deployment+location — used
    *  by the asset_selection picker. Empty for sandbox. */
   availableAssets: string[];

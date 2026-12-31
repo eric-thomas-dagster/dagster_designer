@@ -23,6 +23,7 @@ import { notify } from './Notifications';
 import { BackButton } from './BackButton';
 import { PageHeader } from './PageHeader';
 import { DeployedAgents } from './DeployedAgents';
+import type { EditLive } from './EditLiveAgent';
 import { AgentPipelineBuilder } from './AgentPipelineBuilder';
 import { ClaudeTaskDialog } from './ClaudeTaskDialog';
 import { SkillDialog } from './SkillDialog';
@@ -52,7 +53,7 @@ const SMALL = 'inline-flex items-center gap-1.5 whitespace-nowrap rounded-md bor
 const CARD = 'flex flex-col items-start rounded-lg border border-gray-200 bg-white p-4 text-left hover:border-violet-300 hover:shadow-sm';
 
 /** The agents in this project, each with a picture of its steps, and the ready-made ones to start from. */
-export function AgentsPage({ onEdit, onShowOnMap, onOpenAsset }: { onEdit: (component: ComponentInstance, inPicture?: boolean) => void; onShowOnMap: (assets?: string[]) => void; onOpenAsset: (key: string) => void }) {
+export function AgentsPage({ onEdit, onEditLive, onShowOnMap, onOpenAsset }: { onEditLive?: EditLive; onEdit: (component: ComponentInstance, inPicture?: boolean) => void; onShowOnMap: (assets?: string[]) => void; onOpenAsset: (key: string) => void }) {
   const { currentProject, loadProject } = useProjectStore();
   const [starting, setStarting] = useState<AgentStarter | 'describe' | 'canvas' | null>(null);
   /** The page to pick a new one on, instead of the list. */
@@ -78,7 +79,7 @@ export function AgentsPage({ onEdit, onShowOnMap, onOpenAsset }: { onEdit: (comp
   const { history, reading, error: noHistory } = useAgentHistory(currentProject?.id ?? '', (currentProject as { is_dagster_plus?: boolean } | null)?.is_dagster_plus ? NOTHING : saves);
   const ratings = useRatings(currentProject?.is_dagster_plus ? undefined : currentProject?.id);
   if (!currentProject) return <div className="p-8 text-center text-sm text-gray-500">Open a project to build an agent.</div>;
-  if ((currentProject as { is_dagster_plus?: boolean }).is_dagster_plus) return <DeployedAgents projectId={currentProject.id} onShowOnMap={onShowOnMap} />;
+  if ((currentProject as { is_dagster_plus?: boolean }).is_dagster_plus) return <DeployedAgents projectId={currentProject.id} onShowOnMap={onShowOnMap} onEdit={onEditLive} />;
 
   const agents = currentProject.components.filter((c) => isAgentFlow(c.component_type));
   const known = lookupsIn(currentProject.components).length;

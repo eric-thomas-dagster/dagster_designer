@@ -1,3 +1,4 @@
+import { LiveAgent } from './lib/liveAgent';
 import { startDagster } from './lib/dagsterUp';
 import { expectsTask } from './lib/agentLink';
 import { focusOnMap } from './lib/mapFocus';
@@ -2176,7 +2177,7 @@ function App() {
           </Tabs.Content>
 
           <Tabs.Content value="agents" className="flex-1 overflow-hidden">
-            <AgentsPage key={tabResetNonce.agents ?? 0} onEdit={(c, inPicture) => { setEditingInPicture(inPicture ? c : null); setEditingComponent(c); }} onShowOnMap={openMap}
+            <AgentsPage key={tabResetNonce.agents ?? 0} onEditLive={setDraftAuthoring} onEdit={(c, inPicture) => { setEditingInPicture(inPicture ? c : null); setEditingComponent(c); }} onShowOnMap={openMap}
               onOpenAsset={(key) => { setActiveMainTab('assets'); setDetailNodeId(key); }} />
           </Tabs.Content>
 
@@ -2906,6 +2907,7 @@ function App() {
             initialProducesFilter={addComponentProducesFilter}
           />
           {draftAuthoring && (
+            <LiveAgent.Provider value={draftAuthoring.isAgent ? draftAuthoring.location : null}>
             <ComponentConfigModal
               component={null}
               componentType={draftAuthoring.componentType}
@@ -2913,7 +2915,7 @@ function App() {
               initialAttributes={draftAuthoring.initialAttributes}
               mode="draft"
               forPullRequest={draftAuthoring.target !== 'sandbox'}
-              heading={draftAuthoring.changes && `Edit ${draftAuthoring.changes}`}
+              heading={draftAuthoring.changes && `Edit ${draftAuthoring.isAgent ? draftAuthoring.displayName : draftAuthoring.changes}`}
               availableAssetsOverride={draftAuthoring.availableAssets}
               availableJobs={draftAuthoring.availableJobs}
               availableSchedules={draftAuthoring.availableSchedules}
@@ -2921,8 +2923,9 @@ function App() {
               onSave={() => { /* never called in draft mode */ }}
               onSaveDraft={async (attributes) => {
                 if (draftAuthoring.changes) {
-                  const { connectionsApi } = await import('./services/api');
-                  await connectionsApi.draftLive(currentProject.id, { code_location: draftAuthoring.location, name: draftAuthoring.changes, attributes });
+                  const { agentsApi, connectionsApi } = await import('./services/api');
+                  if (draftAuthoring.isAgent) await agentsApi.draftDeployed(currentProject.id, { code_location: draftAuthoring.location, agent: draftAuthoring.changes, attributes });
+                  else await connectionsApi.draftLive(currentProject.id, { code_location: draftAuthoring.location, name: draftAuthoring.changes, attributes });
                   notify.success('Saved as a draft. It changes on Dagster+ once its pull request is merged.');
                   refreshDrafts();
                   setDraftsPanelOpen(true);
@@ -2991,6 +2994,7 @@ function App() {
               }}
               onClose={() => setDraftAuthoring(null)}
             />
+            </LiveAgent.Provider>
           )}
           <DraftsPanel
             open={draftsPanelOpen}
