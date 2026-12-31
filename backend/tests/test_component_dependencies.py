@@ -189,3 +189,17 @@ def test_what_an_extra_adds_has_to_be_there_too(tmp_path):
     code = f"import sys; sys.path.insert(0, {str(tmp_path)!r})\n" + cd._CHECK_SCRIPT
     r = subprocess.run([sys.executable, "-c", code, json.dumps(["shop", "shop[all]", "full[all]", "gone"])], capture_output=True, text=True, encoding="utf-8")
     assert json.loads(r.stdout) == ["shop[all]", "gone"], r.stderr
+
+
+def test_a_step_that_writes_to_a_database_gets_its_driver(tmp_path):
+    p = _project(tmp_path)
+    (p / ".env").write_text("SHOP_DB=postgresql://u:p@h/d\nMY=mysql+pymysql://u:p@h/d\nSECRET=abc\n", encoding="utf-8")
+    needs = lambda config: (cd.ensure_dependencies(p, set(), [("dataframe_to_table", config)]), missing.call_args[0][1])[1]
+    both = ["psycopg2-binary", "psycopg[binary]"]
+    with patch.object(cd, "missing_requirements", return_value=[]) as missing:
+        assert needs({"database_url_env_var": "SHOP_DB", "table": "orders"}) == both
+        assert needs({"database_url": "{{ env.SHOP_DB }}"}) == both == needs({"database_url": "{{ env('SHOP_DB', '') }}"})
+        assert needs({"steps": [{"to": {"url": "postgresql+psycopg://h/d"}}]}) == ["psycopg[binary]"]
+        assert needs({"database_url_env_var": "MY"}) == ["pymysql"]
+        assert needs({"file_path": "https://a.example/x.csv", "key": "SECRET", "other": "NOT_THERE", "n": 3}) == []
+    assert cd.requirements_for_config("postgres_resource", {}) == both

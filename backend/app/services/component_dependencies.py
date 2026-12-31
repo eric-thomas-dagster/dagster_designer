@@ -104,6 +104,33 @@ def _bucket_drivers(component_id: str, attrs: dict) -> list[str]:
     return list(dict.fromkeys(_BUCKET_PACKAGES[s] for s in schemes if s in _BUCKET_PACKAGES))
 
 
+# What opens a database's address (postgresql://...), for the steps that take one. A plain postgresql:// means another driver
+# from SQLAlchemy 2.1 on (psycopg) than before (psycopg2, which many steps also use themselves): both.
+_POSTGRES_DRIVERS = ["psycopg2-binary", "psycopg[binary]"]
+_DATABASE_PACKAGES = {
+    "postgres": _POSTGRES_DRIVERS, "postgresql": _POSTGRES_DRIVERS, "postgresql+psycopg2": ["psycopg2-binary"], "postgresql+psycopg": ["psycopg[binary]"],
+    "mysql+pymysql": ["pymysql"], "mariadb+pymysql": ["pymysql"], "mssql+pyodbc": ["pyodbc"], "mssql+pymssql": ["pymssql"],
+    "oracle+oracledb": ["oracledb"], "snowflake": ["snowflake-sqlalchemy"], "bigquery": ["sqlalchemy-bigquery"], "duckdb": ["duckdb-engine"],
+}
+
+
+def database_drivers(attributes: dict | None, env: dict[str, str]) -> list[str]:
+    """The drivers for the databases these settings name, by address or by the saved key that holds it. Only how an address
+    begins is looked at."""
+    def texts(value):
+        if isinstance(value, dict):
+            value = list(value.values())
+        return [t for v in value for t in texts(v)] if isinstance(value, list) else [value] if isinstance(value, str) else []
+
+    out: list[str] = []
+    for text in texts(attributes or {}):
+        text = text.strip()
+        named = re.fullmatch(r"\{\{\s*env(?:\.(\w+)|\(\s*['\"](\w+)['\"].*?\))\s*\}\}", text)
+        address = env.get(named[1] or named[2] if named else text) or text
+        out += _DATABASE_PACKAGES.get(address.split("://", 1)[0].strip().lower(), []) if "://" in address else []
+    return list(dict.fromkeys(out))
+
+
 def requirements_for_config(component_id: str, attributes: dict | None) -> list[str]:
     """What the options chosen in `attributes` need on top of the component's requirements.txt."""
     attrs = attributes if isinstance(attributes, dict) else {}
@@ -148,6 +175,8 @@ def requirements_for_config(component_id: str, attributes: dict | None) -> list[
         out += _EMBEDDING_PACKAGES.get(attrs.get("embed_provider") or "sentence_transformers", [])
         out += {**_STORE_PACKAGES, "faiss": ["faiss-cpu"]}.get(attrs.get("provider") or "chromadb", [])
         out += ["litellm"] if attrs.get("rerank_model") else []
+    elif component_id == "postgres_resource":
+        out += _POSTGRES_DRIVERS  # it hands its plain postgresql:// address to the steps that use it
     elif component_id == "knowledge_graph_search_server":
         out += _GRAPH_PACKAGES.get(attrs.get("provider") or "networkx", [])
     elif (component_id.endswith("_agent") and attrs.get("mcp_servers")) or component_id.endswith("_mcp_server") or component_id in (
@@ -304,14 +333,16 @@ def ensure_dependencies(project_dir: Path, component_ids: set[str] | list[str],
     """Install whatever the given components need that the project's venv lacks. Never raises.
     `configs` are (component id, attributes) pairs, for the packages only some options need.
     Returns {"checked": [...ids], "installed": [...requirements], "failed": "reason" | None}."""
+    from .warehouse_recipe_service import read_env_file
     wanted: list[str] = []
     for cid in sorted(component_ids):
         by_default = _ONLY_BY_DEFAULT.get(cid, set())
         for line in requirements_for_component(project_dir, cid):
             if line not in wanted and line not in by_default:
                 wanted.append(line)
+    env = read_env_file(project_dir) if configs else {}
     for cid, attributes in configs or []:
-        wanted += [line for line in requirements_for_config(cid, attributes) if line not in wanted]
+        wanted += [line for line in [*requirements_for_config(cid, attributes), *database_drivers(attributes, env)] if line not in wanted]
     missing = missing_requirements(project_dir, wanted)
     if not missing:
         return {"checked": sorted(component_ids), "installed": [], "failed": None}
