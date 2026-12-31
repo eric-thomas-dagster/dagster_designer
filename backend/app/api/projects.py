@@ -982,13 +982,35 @@ async def _run_ensure_dependencies(project_id: str, project_dir: Path) -> None:
     from .templates_registry import _install_lock_for
     job = _dep_jobs[project_id]
     try:
-        used = await asyncio.to_thread(used_components, project_dir)
-        async with _install_lock_for(project_id):  # same lock installs hold: both rewrite pyproject.toml / the venv
-            job["result"] = await asyncio.to_thread(ensure_dependencies, project_dir, {cid for cid, _ in used}, used)
+        while job.pop("again", True):  # a step saved meanwhile may need more
+            used = await asyncio.to_thread(used_components, project_dir)
+            async with _install_lock_for(project_id):  # same lock installs hold: both rewrite pyproject.toml / the venv
+                job["result"] = await asyncio.to_thread(ensure_dependencies, project_dir, {cid for cid, _ in used}, used)
+            job.setdefault("again", False)
     except Exception as e:  # never leave a job 'running' forever
         job["result"] = {"checked": [], "installed": [], "failed": f"{type(e).__name__}: {str(e)[:200]}"}
     finally:
         job["state"] = "done"
+
+
+def _install_for_saved_steps(project) -> None:
+    """Start installing what the steps just saved need: the Map saves them without going through an install."""
+    project_dir = project_service._get_project_dir(project)
+    if project.is_dagster_plus or not project_dir.exists():
+        return
+    job = _dep_jobs.get(project.id)
+    if job and job["state"] == "running":
+        job["again"] = True
+        return
+    job = _dep_jobs[project.id] = {"state": "running", "result": None}
+    job["task"] = asyncio.create_task(_run_ensure_dependencies(project.id, project_dir))
+
+
+async def _packages_ready(project_id: str) -> None:
+    """A run started right after a step was saved waits for that step's packages."""
+    task = (_dep_jobs.get(project_id) or {}).get("task")
+    if task and not task.done():
+        await asyncio.wait([task])
 
 
 @router.post("/{project_id}/ensure-dependencies")
@@ -2259,6 +2281,8 @@ async def update_project(project_id: str, project_update: ProjectUpdate):
     # The check that follows this save must look at this save, however recently the previous one was checked.
     from ..services.asset_introspection_service import note_project_changed
     note_project_changed(project_id)
+    if project_update.components is not None:
+        _install_for_saved_steps(project)
 
     print(f"[API PUT /projects/{project_id}] Update completed successfully", flush=True)
     sys.stdout.flush()
@@ -3565,6 +3589,7 @@ async def materialize_assets(project_id: str, request: MaterializeRequest):
         raise HTTPException(status_code=404, detail=f"Project directory not found: {project_path}")
 
     await project_service.wait_until_installed(project_id)
+    await _packages_ready(project_id)
     _materialize_started_at = time.time()
     config_file_path = None
 
