@@ -45,7 +45,7 @@ export const CLASSIFIER_TYPE_CONFIG: Record<string, {
     columnField: 'input_column', columnDefault: 'text', columnLabel: 'Text column',
     isImage: false, hasProvider: true, hasModelName: true,
     modelFieldKey: 'model', modelNameDefault: '',
-    modelHelp: 'LLM model id for the selected provider (e.g. gpt-5.4-mini, claude-haiku-4-5-20251001).',
+    modelHelp: 'LLM model id for the selected provider (e.g. gpt-5.4-mini, claude-haiku-5-5).',
   },
   zero_shot_classifier: {
     labelField: 'candidate_labels', labelsRequired: true,
@@ -72,7 +72,7 @@ export const CLASSIFIER_TYPE_CONFIG: Record<string, {
 // defaultModel seeds the Model field when that provider is picked.
 const PROVIDERS = [
   { id: 'openai', label: 'OpenAI', apiKeyPlaceholder: '${OPENAI_API_KEY}', defaultModel: 'gpt-5.4-mini' },
-  { id: 'anthropic', label: 'Anthropic', apiKeyPlaceholder: '${ANTHROPIC_API_KEY}', defaultModel: 'claude-haiku-4-5-20251001' },
+  { id: 'anthropic', label: 'Anthropic', apiKeyPlaceholder: '${ANTHROPIC_API_KEY}', defaultModel: 'claude-haiku-5-5' },
 ];
 
 export function ClassifierConfigStep({

@@ -353,11 +353,17 @@ class SendKeysRequest(BaseModel):
 
 
 @router.get("/{project_id}/keys")
-async def project_keys(project_id: str):
-    """The names of the keys this project uses and whether they are filled in here; never the values."""
+async def project_keys(project_id: str, deployment: str = "", location_name: str = ""):
+    """The names of the keys this project uses and whether they are filled in here; never the values. With a deployment of the
+    signed-in account, also which of them are there already (`there`; null when Dagster+ won't tell)."""
     from ..services import plus_keys
+    from ..services.dagster_plus_token import account_token_for
+    from .dagster_plus_auth import signed_in_account
     project = _any_project(project_id)
-    return {"keys": [{"name": n, "filled_in": bool(v)} for n, v in plus_keys.keys_of(project).items()], "location_name": plus_keys.location_of(project)}
+    account = signed_in_account() if deployment else None
+    token = account_token_for(account["organization"]) if account else None
+    there = await plus_keys.already_there(project, account["organization"], account["region"], token, deployment, location_name) if token else None
+    return {"there": there, "keys": [{"name": n, "filled_in": bool(v)} for n, v in plus_keys.keys_of(project).items()], "location_name": plus_keys.location_of(project)}
 
 
 @router.post("/{project_id}/send-keys")

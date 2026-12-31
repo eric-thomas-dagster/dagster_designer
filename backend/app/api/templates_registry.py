@@ -1530,6 +1530,7 @@ async def install_component(
                 # Handle lines with comments
                 if '#' in line:
                     line = line.split('#')[0].strip()
+                line = line.strip("\"'")
                 if line:
                     packages_to_install.append(line)
 
@@ -2627,6 +2628,7 @@ class UpdateComponentAttributesRequest(BaseModel):
     project_id: str
     attributes: dict
     remove: list[str] = []   # settings to take out, back to how the component does it by itself
+    check: bool = True   # load the project to see that it still works; off for one of several changes, checked together
 
 
 @router.patch("/component-instance/{instance_id}/attributes")
@@ -2801,7 +2803,7 @@ async def update_component_instance_attributes(instance_id: str, request: Update
     # defs.yaml write rather than leave the project unable to load at all
     # until the user notices on some LATER, unrelated action.
     from ..services.asset_introspection_service import asset_introspection_service
-    ok, error = await asset_introspection_service.validate_project_defs_async(project)
+    ok, error = await asset_introspection_service.validate_project_defs_async(project) if request.check else (True, None)
     if not ok:
         defs_yaml_path.write_text(original_text, encoding="utf-8")
         # `project` is the copy read before the change, so its list and names are the ones to go back to.

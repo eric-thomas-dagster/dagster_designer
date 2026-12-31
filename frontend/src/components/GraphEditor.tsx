@@ -43,6 +43,8 @@ import ReactFlow, {
   EdgeLabelRenderer,
   ConnectionMode,
   Panel,
+  getNodesBounds,
+  getViewportForBounds,
 } from 'reactflow';
 import { KeepSelectedInView } from '@/lib/keepInView';
 import 'reactflow/dist/style.css';
@@ -531,7 +533,18 @@ function GraphEditorInner({ onNodeSelect, onPrimitiveClick, onAddDataSource, vie
     setCatalogSortColumn(next.column);
     setCatalogSortDirection(next.direction);
   };
-  const { getNodes, fitView, screenToFlowPosition } = useReactFlow();
+  const { getNodes, setViewport, screenToFlowPosition } = useReactFlow();
+  const mapPane = useRef<HTMLDivElement>(null);
+  /** Fit the boxes in what can be seen of the map: the bar at the bottom covers a part, and a group's name is above its boxes. */
+  const fitView = useCallback(({ nodes: some, padding, duration, maxZoom }: { nodes?: Node[]; padding: number; duration: number; maxZoom: number }) => {
+    const shown = (some ?? getNodes()).filter((n) => !n.hidden && n.width && n.height);
+    const pane = mapPane.current?.getBoundingClientRect();
+    if (!shown.length || !pane?.width) return;
+    const bar = document.querySelector('[data-ask-bar]')?.getBoundingClientRect();
+    const covered = bar?.height && bar.top < pane.bottom && bar.top > pane.top + pane.height / 2 ? pane.bottom - bar.top : 0;
+    const at = getNodesBounds(shown);
+    setViewport(getViewportForBounds({ ...at, y: at.y - PAD_TOP, height: at.height + PAD_TOP }, pane.width, pane.height - covered, 0.05, maxZoom, padding), { duration });
+  }, [getNodes, setViewport]);
   // Prod / preview toggle for cloud projects. When true, drafts render
   // as "would-be-promoted" instead of "pending" — so leadership can
   // see the graph state that a PR merge would produce, without any
@@ -2407,7 +2420,6 @@ function GraphEditorInner({ onNodeSelect, onPrimitiveClick, onAddDataSource, vie
       .catch((error) => notify.problem(error, { title: 'Could not delete that' }));
   }, [currentProject, onNodeSelect]);
 
-  const mapPane = useRef<HTMLDivElement>(null);
   // The map's keys work while the map is what you see: not while typing, or with a form or the catalog over it.
   useEffect(() => {
     const onKey = (event: KeyboardEvent) => {
@@ -3734,7 +3746,7 @@ function GraphEditorInner({ onNodeSelect, onPrimitiveClick, onAddDataSource, vie
         )}
         <Background variant={BackgroundVariant.Dots} gap={16} size={1} />
         <KeepSelectedInView />
-        <Controls position="top-left" fitViewOptions={{ padding: 0.2, maxZoom: 1 }} />
+        <Controls position="top-left" fitViewOptions={{ padding: 0.2, maxZoom: 1 }} onFitView={() => fitView({ padding: 0.08, duration: 0, maxZoom: 1 })} />
         {(uses.hasTools || uses.hasConnections) && (
           <Panel position="top-left" className="!ml-14 flex items-center gap-3 rounded-md border border-gray-200 bg-white/90 px-2 py-1 text-xs text-gray-600">
             {uses.hasTools && <span className="flex items-center gap-1.5"><svg width="24" height="4" aria-hidden><line x1="2" y1="2" x2="22" y2="2" stroke="#7c3aed" strokeWidth="2.5" strokeDasharray="1 6" strokeLinecap="round" /></svg><Wrench className="h-3.5 w-3.5 text-violet-700" aria-hidden /> An agent can use it</span>}
@@ -4064,8 +4076,10 @@ function GroupOverlay({ nodes, setNodes, onCollapseGroup }: { nodes: Node[]; set
         // the outline leaves on top when zoomed out (covering the boxes' own headers) and floated in a big gap when
         // zoomed in. Capped so it doesn't get huge; the label hides once it would be too small to read.
         const hs = Math.min(zoom, 1.2);
-        const handleHeight = Math.max(6, 30 * hs);
-        const showLabel = hs >= 0.45;
+        // Zoomed out it takes more of that room, because the names are what is left to go by then.
+        const handleHeight = Math.max(6, 30 * hs, Math.min(17, PAD_TOP * 0.75 * zoom));
+        const showLabel = handleHeight >= 11;
+        const showButton = hs >= 0.45;
 
         // Convert flow coordinates to screen coordinates
         const screenX = bound.x * zoom + x;
@@ -4133,7 +4147,7 @@ function GroupOverlay({ nodes, setNodes, onCollapseGroup }: { nodes: Node[]; set
                 </span>
               )}
             </div>
-            {showLabel && (
+            {showButton && (
               <button
                 type="button"
                 onMouseDown={(e) => {

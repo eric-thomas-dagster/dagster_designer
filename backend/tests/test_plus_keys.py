@@ -68,7 +68,16 @@ def test_a_project_on_this_computer_manages_its_deployments_keys(plus):
     client = TestClient(app)
     plus.secrets = [_secret("SLACK_BOT_TOKEN")]
     said = client.get("/api/v1/env/p/keys").json()
-    assert said == {"keys": [{"name": "CRM_KEY", "filled_in": False}, {"name": "OPENAI_API_KEY", "filled_in": True}, {"name": "SLACK_BOT_TOKEN", "filled_in": True}], "location_name": "demo"}
+    assert said == {"keys": [{"name": "CRM_KEY", "filled_in": False}, {"name": "OPENAI_API_KEY", "filled_in": True}, {"name": "SLACK_BOT_TOKEN", "filled_in": True}], "location_name": "demo", "there": None}
     assert [v["key"] for v in client.post("/api/v1/env/p/scoped-fetch", json={"deployment": "prod"}).json()["variables"]] == ["SLACK_BOT_TOKEN"]
     assert client.post("/api/v1/env/p/send-keys", json={"deployment": "prod", "location_name": "demo"}).json()["sent"] == ["OPENAI_API_KEY"]
     assert client.post("/api/v1/env/p/send-keys", json={"deployment": "prod", "location_name": "demo", "organization": "other"}).status_code == 400
+
+
+def test_the_page_can_ask_which_keys_are_there_already(plus):
+    plus.secrets = [_secret("CRM_KEY"), _secret("OPENAI_API_KEY", ["another"]), _secret("NOT_OURS")]
+    ask = lambda **q: TestClient(app).get("/api/v1/env/p/keys", params=q).json()
+    assert ask()["there"] is None
+    now = ask(deployment="prod", location_name="demo")
+    assert now["there"] == ["CRM_KEY"] and "hidden" not in str(now)
+    assert ask(deployment="prod", location_name="another")["there"] == ["CRM_KEY", "OPENAI_API_KEY"]

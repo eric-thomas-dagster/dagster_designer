@@ -16,7 +16,7 @@ import httpx
 
 from ..core.console_isolation import isolated_console_kwargs
 from ..core.uv_binary import project_subprocess_env, venv_bin_path
-from . import system_tools
+from . import plus_ready, system_tools
 
 SECRET = "DAGSTER_CLOUD_API_TOKEN"
 WORKFLOW = Path(".github/workflows/dagster-plus-deploy.yml")
@@ -65,6 +65,7 @@ def prepare_pyproject(root: Path, location: str | None = None) -> None:
         text = re.sub(r"(?m)^(\[tool\.dg\.project\][ \t]*\r?\n)", lambda m: f'{m[1]}code_location_name = "{location}"\n', text, count=1)
     tomllib.loads(text)
     path.write_text(text, encoding="utf-8")
+    plus_ready.pack_files(root)
 
 
 async def tools_for(project: Any) -> list[str]:

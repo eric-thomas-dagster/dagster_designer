@@ -525,6 +525,7 @@ async def connection_form_for(project_id: str, component_id: str, step: str | No
     values = {}
     for f in fields:
         if f["secret"]:
+            f["named"] = True
             names = env_names({f["name"]: now.get(f["name"]) or (None if step else (schema["attributes"][f["name"]].get("default")))})
             f["saved"] = bool(names) and all(connections.has_value(saved, n) for n in names)
         elif now.get(f["name"]) is not None:

@@ -187,3 +187,69 @@ def test_a_folder_that_goes_to_cloud_storage_is_kept(root):
     assert kinds(root) == [("written", "pictures", False)]
     step(root, "saved", _type="x.ObjectStoreCopyAssetComponent", source_url="ideas_pictures", dest_url="s3://shop/ideas_pictures")
     assert kinds(root) == []
+
+
+PACKED = '[project]\nname = "p"\ndependencies = [ "dagster",]\n\n[tool.hatch.build.targets.wheel.force-include]\n"pyproject.toml" = "pyproject.toml"\n'
+
+
+def test_files_read_through_the_project_folder_go_in_the_package(tmp_path):
+    """Dagster+ installs the project, and `{{ project_root }}` is then where the package is, not where its files were."""
+    import tomllib
+    toml = tmp_path / "pyproject.toml"
+    toml.write_text(PACKED, encoding="utf-8")
+    for f in ("data/a.csv", "data/photos/1.jpg", "my files/b.csv", "src/p/defs/one/own.csv"):
+        (tmp_path / f).parent.mkdir(parents=True, exist_ok=True)
+        (tmp_path / f).write_text("x", encoding="utf-8")
+    values = {"a": "{{ project_root }}/data/a.csv", "b": "{{ project_root }}/data/photos/*.jpg", "c": "{{ project_root }}/my files/b.csv",
+              "d": "{{ project_root }}/src/p/defs/one/own.csv", "e": "{{ project_root }}/made/later.xlsx", "f": "s3://box/x.csv", "g": "{{ project_root }}"}
+    (tmp_path / "src/p/defs/one/defs.yaml").write_text(yaml.safe_dump({"type": "x.Y", "attributes": values}), encoding="utf-8")
+    included = lambda: tomllib.loads(toml.read_text(encoding="utf-8"))["tool"]["hatch"]["build"]["targets"]["wheel"]["force-include"]
+    assert plus_ready.pack_files(tmp_path) == ["data", "my files", "src/p/defs/one/own.csv"]
+    assert included() == {p: p for p in ("pyproject.toml", "data", "my files", "src/p/defs/one/own.csv")}
+    assert plus_ready.pack_files(tmp_path) == []
+    # Naming something that is gone would keep the project from being installed.
+    (tmp_path / "my files/b.csv").unlink()
+    (tmp_path / "my files").rmdir()
+    assert plus_ready.pack_files(tmp_path) == [] and "my files" not in included()
+
+
+def test_a_project_packed_another_way_is_left_alone(tmp_path):
+    (tmp_path / "pyproject.toml").write_text('[project]\nname = "p"\n', encoding="utf-8")
+    assert plus_ready.pack_files(tmp_path) == [] and (tmp_path / "pyproject.toml").read_text(encoding="utf-8") == '[project]\nname = "p"\n'
+
+
+def test_a_folder_that_is_there_already_is_used_again(tmp_path):
+    for d, text in (("out/photos", "x"), ("p/photos", "x"), ("q/photos", "y")):
+        (tmp_path / d / "sub").mkdir(parents=True)
+        (tmp_path / d / "sub/1.jpg").write_text(text, encoding="utf-8")
+    assert plus_ready._free_name(tmp_path / "p", tmp_path / "out/photos") == tmp_path / "p/photos"
+    assert plus_ready._free_name(tmp_path / "q", tmp_path / "out/photos") == tmp_path / "q/photos-2"
+
+
+@pytest.mark.parametrize("loads", [True, False])
+def test_everything_is_copied_with_one_check_or_nothing_is_changed(root, tmp_path, monkeypatch, loads):
+    from app.services.asset_introspection_service import asset_introspection_service
+    (tmp_path / "orders.csv").write_text("a\n", encoding="utf-8")
+    (tmp_path / "bills.csv").write_text("b\n", encoding="utf-8")
+    for name, file in (("orders", "orders"), ("again", "orders"), ("bills", "bills")):
+        step(root, name, file_path=str(tmp_path / f"{file}.csv"))
+    old = {p: p.read_text(encoding="utf-8") for p in root.glob("**/defs.yaml")}
+    project = SimpleNamespace(id="p", components=[], custom_lineage=[], asset_field_overrides={})
+    checks, saved = [], []
+    for service in (projects.project_service, templates_registry.project_service):
+        monkeypatch.setattr(service, "get_project", lambda pid: project)
+        monkeypatch.setattr(service, "_get_project_dir", lambda p: root)
+        monkeypatch.setattr(service, "update_project", lambda pid, u: saved.append(u))
+
+    async def validate(p):
+        checks.append(p)
+        return loads, None if loads else "no such file"
+    monkeypatch.setattr(asset_introspection_service, "validate_project_defs_async", validate)
+    r = TestClient(app).post("/api/v1/projects/p/ready-for-plus/fix-all")
+    assert len(checks) == 1
+    if loads:
+        assert sorted(r.json()["steps"]) == ["again", "bills", "orders"]
+        assert plus_ready.check(root) == []
+        assert sorted(f.name for f in (root / "data").iterdir()) == ["bills.csv", "orders.csv"]
+    else:
+        assert r.status_code == 400 and {p: p.read_text(encoding="utf-8") for p in old} == old

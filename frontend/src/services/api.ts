@@ -1407,6 +1407,9 @@ export const projectsApi = {
   /** Copies what a step needs into the project, and points the step to it. */
   fixForPlus: async (projectId: string, id: string): Promise<{ step: string; now_at: string }> => (await api.post(`/projects/${projectId}/ready-for-plus/fix`, { id }, { timeout: 120_000 })).data,
 
+  /** The same for everything that can be copied: all of it, or nothing. */
+  fixAllForPlus: async (projectId: string): Promise<{ steps: string[] }> => (await api.post(`/projects/${projectId}/ready-for-plus/fix-all`, null, { timeout: 600_000 })).data,
+
   /** Whether this computer can publish by itself, and whether GitHub deploys this project already. */
   publishWays: async (projectId: string): Promise<{ directly: boolean; set_up: boolean }> => (await api.get(`/projects/${projectId}/publish-github`)).data,
   /** Save it to GitHub, which deploys it now and at every later save. */
@@ -2266,7 +2269,7 @@ export interface SentKeys { sent: string[]; kept: string[]; still_needed: string
 
 export const envVarsApi = {
   /** The names of the keys this project uses, and what it's called on Dagster+ once published. */
-  keys: async (projectId: string): Promise<{ keys: { name: string; filled_in: boolean }[]; location_name: string | null }> => (await api.get(`/env/${projectId}/keys`)).data,
+  keys: async (projectId: string, on?: { deployment: string; location_name: string }): Promise<{ keys: { name: string; filled_in: boolean }[]; location_name: string | null; /** Those that this deployment has already. */ there?: string[] | null }> => (await api.get(`/env/${projectId}/keys`, { params: on })).data,
   /** Put them in Dagster+, for this project only. The ones that are there already stay as they are. */
   sendKeys: async (projectId: string, body: { deployment: string; location_name: string; organization?: string; region?: string; api_token?: string }): Promise<SentKeys> =>
     (await api.post(`/env/${projectId}/send-keys`, body, { timeout: 120_000 })).data,
@@ -4543,6 +4546,8 @@ export interface ConnectionField {
   path?: boolean;
   /** The path is a folder. */
   folder?: boolean;
+  /** It can also be given as the name of a key that is kept somewhere else. */
+  named?: boolean;
   /** Saved like a key, but nothing to hide while typing (a host or a username). */
   open?: boolean;
   /** Rarely needed: shown under "More settings". */

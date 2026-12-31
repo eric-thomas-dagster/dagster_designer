@@ -104,3 +104,16 @@ def test_a_duckdb_connection_asks_for_the_file_and_nothing_else(tmp_path):
     assert form.settings_from(schema, "DuckDB", {"database": '"C:\\data\\shop.duckdb"'}, tmp_path)["database"] == "C:\\data\\shop.duckdb"
     with pytest.raises(LookupProblem, match="Database file"):
         form.settings_from(schema, "DuckDB", {}, tmp_path)
+
+
+def test_a_key_kept_somewhere_else_is_given_by_its_name(tmp_path):
+    """Such as one that is on Dagster+ already."""
+    assert form.settings_from(SLACK, "Slack", {"token_env_var": {"variable": " MY_SLACK "}}, tmp_path) == {"token_env_var": "MY_SLACK"}
+    assert form.settings_from({"attributes": {"password": {"type": "string"}}}, "Trino", {"password": {"variable": "PW"}}, tmp_path) == {"password": "{{ env.PW }}"}
+    now = {"host": "a", "password_env_var": "OLD"}
+    assert form.settings_from(POSTGRES, "Postgres", {"password_env_var": {"variable": "NEW"}}, tmp_path, now)["password_env_var"] == "NEW"
+    assert not (tmp_path / ".env").exists()
+    with pytest.raises(LookupProblem, match="letters, numbers"):
+        form.settings_from(SLACK, "Slack", {"token_env_var": {"variable": "xoxb-12 3"}}, tmp_path)
+    with pytest.raises(LookupProblem, match="Fill in Password"):
+        form.settings_from(POSTGRES, "Postgres", {"host": "a", "password_env_var": {"variable": ""}}, tmp_path)
