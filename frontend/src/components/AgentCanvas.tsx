@@ -6,6 +6,7 @@ import {
 } from 'reactflow';
 import 'reactflow/dist/style.css';
 import { AlertCircle, Database, LayoutGrid, Loader2, LogIn, MessageSquare, Play, Plug, Plus, Repeat, Trash2, Undo2, Wrench, X, Zap } from 'lucide-react';
+import { useChannelNames } from '@/hooks/useChannelNames';
 import { useProjectStore } from '@/hooks/useProject';
 import { addSpecialist, canUseTools, giveSpecialist, giveTool, insertStep, isSaved, joinSteps, partSteps, saveResult, takeTool, topToBottom, usesOn, plainName, drawnLast, type StepTool } from '@/lib/agentCanvas';
 import { useStepKey } from '../hooks/useStepKey';
@@ -112,8 +113,10 @@ export function AgentDrawing({ attributes: saved, picked, onPick, tried, small =
     measure();
     return () => see.disconnect();
   }, []);
+  const opened = useMemo(() => openSlack(components ?? [], saved), [components, saved]);
+  const named = useChannelNames(opened), names = JSON.stringify([named.source?.channels, named.slack_reply?.channel]);
   const { nodes, edges, width, height } = useMemo(() => {
-    const attributes = openSlack(components ?? [], saved);
+    const attributes = opened;
     const steps = stepsOf(attributes);
     const posted = postedStep(attributes);
     const tools = new Map(steps.map((s) => [s.id, usesOn(components ?? [], attributes, s)]));
@@ -124,13 +127,13 @@ export function AgentDrawing({ attributes: saved, picked, onPick, tried, small =
       const step = steps.find((s) => s.id === id);
       const plain = { picked: false, lit: false, looking: true };
       return { id, position, type: step ? 'step' : id === REPLY ? 'goesOut' : 'goesIn', width: W, height: heightOf(step, true),
-        data: step ? { ...plain, step, used: all.filter((l) => l.from === id).map((l) => outletOf(steps, l)), tools: tools.get(id) ?? [], advice: null, saved: null, tried: tried?.[id]?.state } : { ...plain, ...(id === REPLY ? replyData(attributes) : inputData(attributes, '')) } };
+        data: step ? { ...plain, step, used: all.filter((l) => l.from === id).map((l) => outletOf(steps, l)), tools: tools.get(id) ?? [], advice: null, saved: null, tried: tried?.[id]?.state } : { ...plain, ...(id === REPLY ? replyData(named) : inputData(named, '')) } };
     });
     const edges: Edge[] = main.map((l) => ({ id: l.id, source: l.from, target: l.to, sourceHandle: outletOf(steps, l), type: 'line' }));
     const below = (id: string) => (tools.get(id)?.length ? DROP + TAG : 0);
     return { nodes, edges, width: Math.max(...nodes.map((n) => n.position.x)) + W - Math.min(...nodes.map((n) => n.position.x)),
       height: Math.max(...nodes.map((n) => n.position.y + n.height! + below(n.id))) - Math.min(...nodes.map((n) => n.position.y)) };
-  }, [saved, components, tried]);
+  }, [opened, names, components, tried]);
   const own = (e: Edge) => [at, picked].some((id) => id && (e.source === id || e.target === id));
   const shown = edges.map((e) => ({ ...e, selected: own(e), zIndex: own(e) ? 1 : 0 }));
   const boxes = useMemo(() => (picked ? nodes.map((n) => (n.id === picked ? { ...n, data: { ...n.data, picked: true } } : n)) : nodes), [nodes, picked]);
@@ -181,7 +184,7 @@ function Canvas({ attributes, onChange, onClose, onBack, action, trying }: { onB
   const { busy, problem: toolProblem, setProblem: setToolProblem, setUp } = useLookupTool();
   const flow = useReactFlow();
   const slack = useSlackConnection();
-  const steps = stepsOf(attributes);
+  const steps = stepsOf(attributes), named = useChannelNames(attributes);
   /** A step, INPUT, or a line as "from>to". */
   const [picked, setPicked] = useState<string | null>(null);
   /** The specialist picked in that step. */
@@ -429,7 +432,7 @@ function Canvas({ attributes, onChange, onClose, onBack, action, trying }: { onB
  saved: isSaved(attributes, id) ? `${attributes.asset_name_prefix || 'agent'}_${id}` : null,
           tried: answers[id]?.state,
           onTake: (t: StepTool) => change(takeTool(latest.current, id, t.tool!, prefixOf(components, { server_resource_key: t.tool }))),
-        } : id === REPLY ? replyData(attributes) : inputData(attributes)),
+        } : id === REPLY ? replyData(named) : inputData(named)),
       },
     };
   });
