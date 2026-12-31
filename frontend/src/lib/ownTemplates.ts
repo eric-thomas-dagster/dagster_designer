@@ -89,7 +89,7 @@ export interface Plan {
   questions: Question[];
 }
 
-const PLACES = /(^|_)(path|file|files|folder|dir|directory|pattern|url|urls|uri|channels?|channel_ids?|channel_template|to|recipients|emails?|sheet|spreadsheet_id|bucket|repo|repository|query|search|topic|city|location)($|_)/i;
+const PLACES = /(^|_)(path|file|files|folder|dir|directory|pattern|url|urls|uri|channels?|channel_ids?|channel_template|approver_allowlist|ping_users_on_post|escalate_slack_user|to|recipients|emails?|sheet|spreadsheet_id|bucket|repo|repository|query|search|topic|city|location)($|_)/i;
 const NEVER = /(^|_)(asset_name|asset_key|asset_keys|asset_name_prefix|sensor_name|job_name|group_name|deps|kinds|tags|owners|metadata_key|partition\w*|engine|default_status)$|resource_key$|env_vars?$|^(description|steps|source|outputs|asset_selection)$/i;
 const isPlain = (v: Json) => ['string', 'number', 'boolean'].includes(typeof v) || (Array.isArray(v) && v.length > 0 && v.every((x) => typeof x === 'string'));
 
