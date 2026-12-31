@@ -2,7 +2,7 @@
  * A pipeline is some steps that run together, and what starts them. In the project it is one job plus a component for each
  * schedule or trigger, all of them pointing at that job by its name.
  */
-import { scheduleName } from './runName';
+import { approvalPart, scheduleName } from './runName';
 import type { BatchInstallItem } from './installViaCli';
 import { extractComponentId } from './componentId';
 import { readable } from './agentFlow';
@@ -126,7 +126,10 @@ export function sayAutomation(a: Automation): { title: string; detail: string } 
     case 'RUN_STATUS': return { title: 'When a run ends or changes', detail: '' };
     case 'AUTOMATION': case 'AUTO_MATERIALIZE': return { title: "When a step's own rule says so", detail: 'such as when what it reads is new' };
     case 'FRESHNESS_POLICY': return { title: 'When a step is out of date', detail: '' };
-    default: return { title: 'When something it watches changes', detail: looks };
+    default: {
+      const own = approvalPart(a.name);
+      return { title: own ? (own.does === 'look' ? 'When an answer starts to wait' : 'When you approve or reject') : 'When something it watches changes', detail: looks };
+    }
   }
 }
 

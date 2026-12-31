@@ -1091,6 +1091,7 @@ export function PropertyPanel({ nodeId, onConfigureComponent, onOpenFile, onNewP
               Description
             </label>
             <textarea
+              aria-label="Description"
               value={editableMetadata.description}
               onChange={(e) => {
                 setEditableMetadata({ ...editableMetadata, description: e.target.value });

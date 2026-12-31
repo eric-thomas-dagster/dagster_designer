@@ -11,6 +11,8 @@ describe('runName', () => {
     expect(runName({ job_name: 'watch_shop_schedule_0_x_x_x_x_job' })).toBe('Watch shop schedule');
     expect(runName({ job_name: 'news_schedule_job' })).toBe('News schedule');
     expect(scheduleName('news_schedule_2')).toBe('News schedule 2');
+    expect(scheduleName('review_note_pending_approvals_sensor')).toBe('Review note: is anything waiting for you?');
+    expect(scheduleName('review_note_approval_resume')).toBe('Review note, after your answer');
   });
   it('says what the runs around an approval are for', () => {
     expect(runName({ job_name: 'inbox_approval_resume_job' })).toBe('Inbox, after your answer');
