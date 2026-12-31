@@ -419,6 +419,21 @@ async def _look_up_component_schema(project, component_type: str) -> "ComponentS
         return None
 
 
+async def _is_newest_and_being_read(project, component_type: str) -> bool:
+    """The first minute of the newest library version on this computer: its forms are being worked out, and working out this one
+    as well would take 10 seconds next to it. What the library publishes describes that same version."""
+    from ..services import library_forms, library_versions
+    from ..services.project_service import project_service
+    from .templates_registry import _latest_library_release
+
+    if not component_type.startswith(library_forms.PACKAGE + "."):
+        return False
+    project_dir = project_service._get_project_dir(project)
+    if not await asyncio.to_thread(library_forms.being_made, project_dir) or library_forms.load(project_dir, component_type):
+        return False
+    return await asyncio.to_thread(library_versions.installed_version, project_dir) == await _latest_library_release()
+
+
 @router.get("/project/{project_id}/custom")
 async def list_project_custom_components(project_id: str):
     """List component types defined by the project's OWN code -- not
@@ -587,6 +602,11 @@ async def get_component(component_type: str, project_id: str | None = None):
                 lambda: component_schema_store.load(_stored_schema_path(project, component_type)))
             if stored:
                 return stored
+            if await _is_newest_and_being_read(project, component_type):
+                from ..services import early_form
+                early = await early_form.form_of(component_type)
+                if early:
+                    return early
             dg_schema = await _get_component_schema_via_dg(project, component_type)
             if dg_schema:
                 return dg_schema

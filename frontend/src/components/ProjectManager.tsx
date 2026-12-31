@@ -974,7 +974,7 @@ export function ProjectManager() {
                     className="w-full flex items-center space-x-2 px-4 py-2 text-sm text-gray-700 hover:bg-gray-50"
                   >
                     <FileCode className="w-4 h-4" />
-                    <span>Open Launchpad</span>
+                    <span>Run with settings</span>
                   </button>
                   <div className="relative">
                     <button

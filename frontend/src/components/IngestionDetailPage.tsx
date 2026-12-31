@@ -222,7 +222,7 @@ export function IngestionDetailPage({
           <div className="p-4">
             {rowPoints.length === 0 ? (
               <div className="text-xs text-gray-400 italic py-8 text-center">
-                No row counts recorded yet -- either this component doesn't attach row-count metadata to its materializations, or it hasn't materialized (or been previewed) since this was added.
+                No row counts yet. They show up here after it has run; a few sources don’t say how many rows they brought in.
               </div>
             ) : (
               <BigTimeSeriesChart points={rowPoints} />

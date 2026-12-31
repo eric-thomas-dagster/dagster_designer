@@ -683,7 +683,7 @@ function StepPill({ n, label, active, done }: { n: number; label: string; active
 
 function Step1Type({ draft, setDraft }: { draft: AlertPolicy; setDraft: (d: AlertPolicy) => void }) {
   const OPTIONS: { type: AlertPolicyType; label: string; icon: any; hint: string }[] = [
-    { type: 'asset',          label: 'Asset',          icon: TableIcon,   hint: 'Triggers asset materializations and asset checks. Can be scoped to all assets or specific asset group and assets.' },
+    { type: 'asset',          label: 'Asset',          icon: TableIcon,   hint: 'When a table or file is made, fails, is late, or doesn’t pass a check. For all of them, or the ones you pick.' },
     { type: 'run',            label: 'Run',            icon: Play,        hint: 'Triggers on job run success, failure, or time limit exceeded and may optionally include a set of configured tags.' },
     { type: 'code_location',  label: 'Code location',  icon: FolderOpen,  hint: 'Triggers when a code location fails to load due to an error.' },
     { type: 'automation',     label: 'Automation',     icon: Clock,       hint: 'Triggers when a tick failure occurs for schedules or sensors in the deployment.' },
@@ -741,11 +741,11 @@ function NoConfigNote({ label }: { label: string }) {
 }
 
 const ASSET_EVENT_OPTIONS = [
-  { v: 'materialization_success',     label: 'Materialization succeeded' },
-  { v: 'materialization_failure',     label: 'Materialization failed' },
-  { v: 'asset_check_failed',          label: 'Asset check failed' },
-  { v: 'asset_check_severity',        label: 'Asset check warning' },
-  { v: 'freshness_slo_violation',     label: 'Freshness SLO violation' },
+  { v: 'materialization_success',     label: 'A table or file was made' },
+  { v: 'materialization_failure',     label: 'Making a table or file failed' },
+  { v: 'asset_check_failed',          label: 'A check didn’t pass' },
+  { v: 'asset_check_severity',        label: 'A check gave a warning' },
+  { v: 'freshness_slo_violation',     label: 'A table or file is late' },
 ];
 
 function AssetTargets({ draft, setDraft }: { draft: AlertPolicy; setDraft: (d: AlertPolicy) => void }) {

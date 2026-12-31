@@ -63,3 +63,20 @@ def test_its_settings_are_what_the_library_says(new_project):
 def test_unknown_types_have_no_early_form(new_project):
     assert asyncio.run(early_form.form_of("my_project.components.Mine")) is None
     assert asyncio.run(early_form.form_of("dagster_community_components.Nope")) is None
+
+
+@pytest.mark.parametrize("busy, latest, early", [(True, "2.0", True), (True, "2.1", False), (False, "2.0", False)])
+def test_the_published_form_also_stands_in_while_the_newest_library_is_read(new_project, monkeypatch, tmp_path, busy, latest, early):
+    from app.services import component_schema_store, library_forms, library_versions
+    monkeypatch.setattr(ps.project_service, "_get_project_dir", lambda *_: tmp_path)
+    monkeypatch.setattr(components, "_stored_schema_path", lambda *_: None)
+    monkeypatch.setattr(library_forms, "being_made", lambda *_: busy)
+    monkeypatch.setattr(library_forms, "load", lambda *_: None)
+    monkeypatch.setattr(library_versions, "installed_version", lambda *_: "2.0")
+    monkeypatch.setattr(tr, "_latest_library_release", lambda *_: _give(latest))
+
+    async def slow(*_):
+        return "worked out"
+    monkeypatch.setattr(components, "_get_component_schema_via_dg", slow)
+    form = asyncio.run(components.get_component(FILE, "new"))
+    assert (form != "worked out") is early
