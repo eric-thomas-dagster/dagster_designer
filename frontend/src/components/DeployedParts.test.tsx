@@ -4,6 +4,7 @@ import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { agentsApi, automationsApi, type DeployedAgent } from '@/services/api';
 import { DeployedRules, ReceiptsLink, RunDeployed } from './DeployedParts';
+import { NoRatings, RateAnswer } from './RateAnswer';
 
 const agent = { name: 'inbox', code_location: 'shop', assets: ['inbox_answer'], steps: [], complete: true } as unknown as DeployedAgent;
 const show = (ui: React.ReactNode) => render(<QueryClientProvider client={new QueryClient()}>{ui}</QueryClientProvider>);
@@ -35,6 +36,23 @@ it('shows the limits without a way to change them here', async () => {
   vi.spyOn(agentsApi, 'deployedSettings').mockResolvedValue({ steps: [], policy: { budget: {} } });
   show(<DeployedRules projectId="p" agent={agent} />);
   expect(await screen.findByText('What it may spend, ask and take')).toBeTruthy();
+  expect(screen.queryByRole('button')).toBeNull();
+});
+
+it('offers no thumbs where a rating would go nowhere, and leads to setting it up', async () => {
+  const setUp = vi.fn();
+  show(<NoRatings.Provider value="checking"><RateAnswer projectId="p" runId="r" asset="inbox_answer" /></NoRatings.Provider>);
+  expect(screen.getByText(/Checking whether/)).toBeTruthy();
+  expect(screen.queryByRole('button')).toBeNull();
+  cleanup();
+  const live = (rating: any = null, small = false) => <NoRatings.Provider value={setUp}><RateAnswer small={small} projectId="p" runId="r" asset="inbox_answer" rating={rating} /></NoRatings.Provider>;
+  show(live());
+  expect(screen.queryByRole('button', { name: /good/i })).toBeNull();
+  fireEvent.click(screen.getByRole('button', { name: 'Set up ratings' }));
+  expect(setUp).toHaveBeenCalled();
+  cleanup();
+  show(live({ good: true, note: '', at: '' }, true));
+  expect(screen.getByText('Rated good.')).toBeTruthy();   // one given in Slack is still told
   expect(screen.queryByRole('button')).toBeNull();
 });
 

@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { createContext, useContext, useState } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { ThumbsDown, ThumbsUp } from 'lucide-react';
 import { useProjectStore } from '@/hooks/useProject';
@@ -8,6 +8,9 @@ import { agentsApi, type AgentRating, type AgentRatings } from '@/services/api';
 export function useRatings(projectId: string | undefined) {
   return useQuery({ queryKey: ['agent-ratings', projectId], queryFn: () => agentsApi.ratings(projectId!), enabled: !!projectId, staleTime: 30_000 }).data;
 }
+
+/** Set where a rating can't be kept yet: goes to where that is set up. 'checking' until that is known, null where one can. */
+export const NoRatings = createContext<(() => void) | 'checking' | null>(null);
 
 const BUTTON = 'inline-flex items-center gap-1 rounded-md border px-2 py-1 text-xs disabled:opacity-50';
 
@@ -23,6 +26,7 @@ export function RateAnswer({ projectId, runId, asset, version, rating, small }: 
   small?: boolean;
 }) {
   const refresh = useQueryClient();
+  const setUp = useContext(NoRatings);
   // The receipt store of a deployment takes the other rating instead, but none back, and has no place for words.
   const live = useProjectStore((s) => !!s.currentProject?.is_dagster_plus);
   const [note, setNote] = useState<string | null>(null);
@@ -39,6 +43,12 @@ export function RateAnswer({ projectId, runId, asset, version, rating, small }: 
   });
   const give = (good: boolean) => { if (!live || rating?.good !== good) save.mutate({ good: rating?.good === good ? null : good }); };
   const typed = note ?? rating?.note ?? '';
+  if (setUp === 'checking' && !small) return <p className="text-sm text-gray-500">Checking whether its answers can be rated…</p>;
+  if (setUp) {
+    const was = rating && <span className="text-gray-700">{rating.good ? 'Rated good.' : 'Rated not good.'}</span>;
+    return small ? <span className="text-xs">{was || <span className="text-gray-500">—</span>}</span>
+      : <p className="text-sm text-gray-600">{was} Its answers can’t be rated from here yet. <button type="button" onClick={setUp === 'checking' ? undefined : setUp} className="text-primary hover:underline">Set up ratings</button></p>;
+  }
   return (
     <div className={small ? 'flex items-center gap-1' : ''} onClick={(e) => e.stopPropagation()}>
       <div role="group" aria-label="Did it do its job?" className="flex items-center gap-1.5">

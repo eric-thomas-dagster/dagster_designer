@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useContext, useState } from 'react';
 import * as Dialog from '@radix-ui/react-dialog';
 import { useQuery } from '@tanstack/react-query';
 import { Loader2, X } from 'lucide-react';
@@ -10,7 +10,7 @@ import { openRun } from '@/lib/runLink';
 import { asItIs, modelsLike, wayTo, type Other } from '@/lib/whatIf';
 import { agentsApi, type AgentLastRun, type AgentRating, type DeployedAgent } from '@/services/api';
 import { Field, INPUT_CLASS, Instructions } from './AgentFields';
-import { RateAnswer } from './RateAnswer';
+import { NoRatings, RateAnswer } from './RateAnswer';
 import { openSettings } from './SettingsDialog';
 
 const said = (e: any): string => { const d = e?.response?.data?.detail; if (d) return String(d); const f = friendlyError(e?.message ?? String(e)); return [f.summary, f.hint].filter(Boolean).join(' '); };
@@ -31,7 +31,8 @@ export function PlusAnswer({ projectId, agent, step, last, rating, onRuns, onWay
   const [asking, setAsking] = useState(false);
   const op = agent.steps.find((s) => s.id === step)?.op;
   const answer = last.steps[step];
-  const rate = <><RateAnswer projectId={projectId} runId={last.run_id} asset={agent.assets[0]} rating={rating} /><p className="mt-1 text-xs text-gray-500">Kept in the deployment’s receipt store, where your team sees it too.</p></>;
+  const cantRate = !!useContext(NoRatings);
+  const rate = <><RateAnswer projectId={projectId} runId={last.run_id} asset={agent.assets[0]} rating={rating} />{!cantRate && <p className="mt-1 text-xs text-gray-500">Kept in the deployment’s receipt store, where your team sees it too.</p>}</>;
   if (!followsInstructions(op) || answer?.state !== 'done') return <div className="mt-3">{rate}</div>;
   const can = agent.complete && !answer.cut;
   const send = async () => {

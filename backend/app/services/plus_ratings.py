@@ -81,7 +81,7 @@ async def rate(project: Any, run: dict[str, Any] | None, run_id: str, asset: str
         raise NotSetUp("This run has no receipt, so there is nothing to put a rating on. Runs from after ratings are set up have one.")
     to = await tool(project, asset=asset)
     if to is None:
-        raise NotSetUp("Nothing in this deployment can keep a rating yet. Set up ratings on the agent's page first.")
+        raise NotSetUp("Nothing in this deployment can keep a rating yet. The agent's Settings tab has “Set up ratings”.")
     where = {"repositoryName": to["repository"], "repositoryLocationName": to["location"]}
     for receipt in receipts:
         said = (await plus_change._ask(project, _ADD, None, {"where": where, "name": to["partitions"], "key": receipt})).get("addDynamicPartition") or {}
