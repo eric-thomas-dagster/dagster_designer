@@ -3,7 +3,7 @@ import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { cleanup, fireEvent, render, screen } from '@testing-library/react';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { useProjectStore } from '@/hooks/useProject';
-import { agentsApi, knowledgeApi } from '@/services/api';
+import { agentsApi, connectionsApi, knowledgeApi } from '@/services/api';
 import { LEARN, toolSettings, lookupsIn } from '@/lib/agentLookups';
 import { usage, WhatAgentsKnow, whoUses } from './WhatAgentsKnow';
 
@@ -18,6 +18,7 @@ const show = (components: any[], agents = [AGENT]) => {
 };
 
 beforeEach(() => {
+  vi.spyOn(connectionsApi, 'keys').mockResolvedValue({ keys: [{ name: 'OPENAI_API_KEY', filled_in: true }] });
   vi.spyOn(agentsApi, 'knowledgeChecks').mockResolvedValue({ ready: true, asset: null, runs: [] });
   vi.spyOn(knowledgeApi, 'use').mockResolvedValue({ status: 'ok', detail: '', knowledge_bases: [USE] });
   vi.spyOn(knowledgeApi, 'read').mockImplementation(async (_p, _a, op) => ({ status: 'ok', total: 2, passages: op === 'search' ? [{ id: 'p2', text: 'We ship in 2 days.', title: 'Shipping', source: '', url: null }] : [{ id: 'p1', text: 'Return it within 14 days.', title: 'Returns', source: 'a', url: null }, { id: 'p2', text: 'We ship in 2 days.', title: 'Shipping', source: 'b', url: null }] }));

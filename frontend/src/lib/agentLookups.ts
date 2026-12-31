@@ -146,6 +146,7 @@ export function toolSettings(components: Step[], lookup: Lookup): Attributes & {
     // The tool shows up as part of the agents that use it, not as a step of its own.
     inspection_asset_name: null, description: madeFor(lookup),
     ...(lookup.kind === 'knowledge' ? { receipts_db_path: had?.receipts_db_path || receiptsAt(components) } : {}),
+    ...(lookup.kind === 'knowledge' && had?.rerank_model ? { rerank_model: had.rerank_model, ...(had.rerank_api_key_env_var ? { rerank_api_key_env_var: had.rerank_api_key_env_var } : {}) } : {}),
   };
 }
 
@@ -248,9 +249,19 @@ export async function startLearning(projectId: string, components: Step[], asset
   if (!saved.assets_regenerated) throw new Error(saved.regenerate_error || "Dagster couldn't load it.");
 }
 
+/** An AI that reads the closest passages and puts the most useful first; null for the order the search gives. */
+export type Reranker = { model: string; key: string } | null;
+/** The first library whose search can ask the newest Claude and GPT models for it. */
+export const RERANK_LIBRARY = '0.10.339';
+export const rerankerOf = (components: Step[], lookup: Lookup): Reranker => {
+  const had = toolFor(components, lookup);
+  return had?.rerank_model ? { model: had.rerank_model, key: had.rerank_api_key_env_var ?? 'COHERE_API_KEY' } : null;
+};
+
 /** Sets up the search tool, or brings it up to date, and returns the name agents use for it. */
-export async function saveTool(projectId: string, components: Step[], lookup: Lookup): Promise<string> {
-  const settings = toolSettings(components, lookup);
+export async function saveTool(projectId: string, components: Step[], lookup: Lookup, reranker: Reranker = rerankerOf(components, lookup)): Promise<string> {
+  const { rerank_model: _m, rerank_api_key_env_var: _k, ...rest } = toolSettings(components, lookup);
+  const settings: Attributes & { mcp_server_resource_key: string } = { ...rest, mcp_server_resource_key: rest.mcp_server_resource_key, ...(reranker ? { rerank_model: reranker.model, rerank_api_key_env_var: reranker.key } : {}) };
   if (lookup.kind === 'knowledge' && !receiptStoreOf(components) && settings.receipts_db_path === NO_STORE) {
     await receiptStore(projectId, components);
     settings.receipts_db_path = inProject(STORE.database_path);

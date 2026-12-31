@@ -152,6 +152,7 @@ def test_a_search_tool_needs_only_what_it_searches_with(tmp_path):
     needs = lambda *configs: (cd.ensure_dependencies(p, {"knowledge_search_server"}, list(configs)), missing.call_args[0][1])[1]
     with patch.object(cd, "missing_requirements", return_value=[]) as missing:
         assert needs(("knowledge_search_server", {"provider": "qdrant", "embed_provider": "litellm"})) == ["mcp", "litellm", "qdrant-client"]
+        assert "litellm" in needs(("knowledge_search_server", {"rerank_model": "llm/gpt-5.4-mini"}))
         assert set(needs(("knowledge_search_server", {}))) == {"mcp", "sentence-transformers", "chromadb"}
         assert needs() == ["mcp"]  # added before its settings are known: they come with the settings
 

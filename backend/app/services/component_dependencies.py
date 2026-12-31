@@ -147,6 +147,7 @@ def requirements_for_config(component_id: str, attributes: dict | None) -> list[
     elif component_id == "knowledge_search_server":
         out += _EMBEDDING_PACKAGES.get(attrs.get("embed_provider") or "sentence_transformers", [])
         out += {**_STORE_PACKAGES, "faiss": ["faiss-cpu"]}.get(attrs.get("provider") or "chromadb", [])
+        out += ["litellm"] if attrs.get("rerank_model") else []
     elif component_id == "knowledge_graph_search_server":
         out += _GRAPH_PACKAGES.get(attrs.get("provider") or "networkx", [])
     elif (component_id.endswith("_agent") and attrs.get("mcp_servers")) or component_id.endswith("_mcp_server") or component_id in (

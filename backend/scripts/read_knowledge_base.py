@@ -253,6 +253,15 @@ def query_vector(spec, text):
     return [float(x) for x in out[step.get("output_column", "embedding")].iloc[0]]
 
 
+def best_first(rerank, question, passages):
+    """The passages as the agents' search orders them, with the library's own code."""
+    if not os.environ.get(rerank["key"]):
+        raise ValueError(f"{rerank['key']} is empty, so the passages can't be put in order.")
+    score = library_class("KnowledgeSearchServerComponent").build_defs.__globals__["_apply_rerank_model"]
+    scores = score(question, [p["text"] for p in passages], rerank["model"], rerank["key"])
+    return [passages[i] for i in sorted(range(len(passages)), key=lambda i: scores[i], reverse=True)]
+
+
 def answer(request):
     spec = request["spec"]
     provider = spec["write"].get("provider", "chromadb")
@@ -266,7 +275,8 @@ def answer(request):
             vector = query_vector(spec, request["query"])
             with store(spec) as (_, search):
                 # What an agent gets: without what is left out, and as many as there would be without it.
-                return {"status": "ok", "passages": [p for p in search(vector, 40) if not p.get("left_out")][:8]}
+                near = [p for p in search(vector, 40) if not p.get("left_out")]
+            return {"status": "ok", "passages": best_first(spec["rerank"], request["query"], near[:20])[:8] if spec.get("rerank") and near else near[:8]}
         with store(spec) as (read, _):
             passages, total = read()
         return {"status": "ok" if passages else "empty", "passages": add_map(passages), "total": total}
