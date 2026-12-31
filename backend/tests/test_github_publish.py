@@ -24,6 +24,24 @@ def test_the_project_gets_what_dagster_plus_needs_once(tmp_path):
     assert now["tool"]["dg"]["project"] == {"code_location_name": "my-demo", "root_module": "demo"}
 
 
+def test_a_search_model_comes_without_graphics_card_software(tmp_path):
+    path = tmp_path / "pyproject.toml"
+    path.write_text(PYPROJECT.replace('"dagster==1.13.35"', '"dagster==1.13.35", "sentence-transformers>=6"') + '\n[tool.uv.sources.other]\npath = "x"\n', encoding="utf-8")
+    assert gp.pack_again(tmp_path) and not gp.pack_again(tmp_path)
+    now = tomllib.loads(path.read_text(encoding="utf-8"))
+    assert "torch" in now["project"]["dependencies"]
+    assert now["tool"]["uv"]["sources"]["torch"] == {"index": "pytorch-cpu", "marker": "sys_platform == 'linux'"} and "other" in now["tool"]["uv"]["sources"]
+    assert now["tool"]["uv"]["index"] == [{"name": "pytorch-cpu", "url": "https://download.pytorch.org/whl/cpu", "explicit": True}]
+
+
+@pytest.mark.parametrize("extra", ['\n[tool.uv.sources]\ntorch = { path = "mine" }\n', '\n[tool.uv]\nindex = [{ name = "a", url = "https://example.com" }]\n', None])
+def test_who_chose_where_torch_comes_from_keeps_it(tmp_path, extra):
+    path = tmp_path / "pyproject.toml"
+    text = PYPROJECT.replace('"dagster==1.13.35"', '"dagster==1.13.35", "torch"') + extra if extra else PYPROJECT  # without it, there's nothing to do
+    path.write_text(text, encoding="utf-8")
+    assert not gp.pack_again(tmp_path) and path.read_text(encoding="utf-8") == text
+
+
 def test_publishing_straight_from_windows_says_what_to_do(monkeypatch, tmp_path):
     monkeypatch.setattr(gp, "can_deploy_from_here", lambda: False)
     with pytest.raises(RuntimeError, match="through GitHub"):

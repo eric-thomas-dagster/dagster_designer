@@ -19,7 +19,7 @@ from datetime import datetime
 from pathlib import Path
 from typing import Any, Awaitable, Iterable
 
-from . import agent_keeping, agent_tools, automations, claude_tasks, connections, dated_runs, disk_sync, plus_live, plus_ready, project_history, project_watcher, sample_data, test_run
+from . import agent_keeping, agent_tools, automations, claude_tasks, connections, dated_runs, disk_sync, plus_live, project_history, project_watcher, sample_data, test_run
 from .local_time import time_zone
 from .mcp_protocol import McpServer, Tool, ToolError
 from .project_service import project_service
@@ -1557,7 +1557,8 @@ async def send_to_github(target, message: str, repository: str | None = None, pu
             put_back()
             raise
     if (root / ".github/workflows/dagster-plus-deploy.yml").exists():  # GitHub publishes what is sent
-        plus_ready.pack_files(root)
+        from .github_publish import pack_again
+        pack_again(root)
     repo.git.add(A=True)
     if repo.is_dirty() or not repo.head.is_valid():
         repo.index.commit(message)
