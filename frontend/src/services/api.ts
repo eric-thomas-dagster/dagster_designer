@@ -4560,6 +4560,8 @@ export interface ConnectionField {
   named?: boolean;
   /** What a pasted key would be called. */
   saves_as?: string;
+  /** Other names it often has where it was saved before. */
+  or_named?: string[];
   /** Saved like a key, but nothing to hide while typing (a host or a username). */
   open?: boolean;
   /** Rarely needed: shown under "More settings". */

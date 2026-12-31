@@ -8,6 +8,23 @@ const PASTE = '__paste__';
 const NAME = '__name__';
 const ON_PLUS = '__plus__';
 
+/** Pasting and going straight to a button such as Save: the click waits until the key is kept, or the step would be saved without it. */
+function holdClick(until: Promise<boolean>) {
+  let held: HTMLElement | null = null;
+  const hold = (e: MouseEvent) => {
+    const button = (e.target as Element | null)?.closest?.('button');
+    if (!button) return;
+    e.preventDefault();
+    e.stopPropagation();
+    held = button;
+  };
+  document.addEventListener('click', hold, true);
+  void until.then((kept) => {
+    // After the form has its key. A key that couldn't be kept leaves the click undone, with the reason on screen.
+    setTimeout(() => { document.removeEventListener('click', hold, true); if (kept) held?.click(); });
+  });
+}
+
 /** A setting that needs a key: choose one saved in this project, or paste a new one. The setting itself only ever gets the
  *  name of the variable the key is kept in. */
 export function SavedKeyField({ projectId, componentType, field, value, onChange, canPaste = true, oneService = false }: {
@@ -53,8 +70,10 @@ export function SavedKeyField({ projectId, componentType, field, value, onChange
       onChange(name);
       setPasted('');
       setMode('pick');
+      return true;
     } catch (e: any) {
       setProblem(e?.response?.data?.detail || 'The key could not be saved.');
+      return false;
     } finally {
       setSaving(false);
     }
@@ -63,7 +82,7 @@ export function SavedKeyField({ projectId, componentType, field, value, onChange
   if (mode === 'paste') {
     // Going on to the next field or step must not lose what was pasted.
     const leave = (e: { currentTarget: HTMLElement; relatedTarget: EventTarget | null }) => {
-      if (pasted.trim() && !saving && !e.currentTarget.parentElement?.contains(e.relatedTarget as Node | null)) void save();
+      if (pasted.trim() && !saving && !e.currentTarget.parentElement?.contains(e.relatedTarget as Node | null)) holdClick(save());
     };
     const props = { onBlur: leave, value: pasted, onChange: (e: { target: { value: string } }) => setPasted(e.target.value), autoFocus: !first, placeholder: first ? 'Paste it here' : undefined, autoComplete: 'off', 'aria-label': 'New key', className: box };
     return (

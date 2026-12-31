@@ -5,7 +5,7 @@ import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { useProjectStore } from '@/hooks/useProject';
 import { connectionsApi, envVarsApi } from '@/services/api';
 
-vi.mock('./KeyFromPlus', () => ({ KeyFromPlus: ({ names, onCopied }: { names: string[]; onCopied: (n: string) => void }) => <button type="button" onClick={() => onCopied(names[0])}>Copy {names.join()}</button> }));
+vi.mock('./KeyFromPlus', () => ({ usePlusKeys: () => [], KeyFromPlus: ({ names, onCopied }: { names: string[]; onCopied: (n: string) => void }) => <button type="button" onClick={() => onCopied(names[0])}>Copy {names.join()}</button> }));
 const install = vi.fn(async (..._a: any[]) => ({ ok: false, json: async () => ({ detail: 'stop here' }) }));
 vi.mock('@/lib/installViaCli', () => ({ installViaCli: (...a: any[]) => install(...a) }));
 vi.mock('./Notifications', () => ({ notify: { success: vi.fn(), problem: vi.fn(), warning: vi.fn() } }));

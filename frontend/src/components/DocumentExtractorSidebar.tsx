@@ -5,6 +5,7 @@ import { useProjectStore } from '@/hooks/useProject';
 import { LITELLM_GEMINI } from '@/lib/aiModels';
 import { modelKeyName } from '@/lib/keyNames';
 import { KeyNameField } from './KeyNameField';
+import { KeyOrValue } from './KeyOrValue';
 import { RetiredModelHint } from './RetiredModelHint';
 
 const KEY_BOX = 'w-full px-2 py-1.5 text-xs font-mono border border-gray-300 rounded focus:outline-none focus:ring-2 focus:ring-blue-500';
@@ -237,7 +238,9 @@ export function DocumentExtractorSidebar({
         </div>
         <div>
           <label className="text-[10px] uppercase tracking-wider text-gray-500 mb-1 block">API key</label>
-          {byValue ? <input value={apiKeyEnvVar} onChange={(e) => onChange('api_key', e.target.value)} placeholder="${OPENAI_API_KEY}" className={KEY_BOX} /> : (
+          {byValue && currentProject && !currentProject.is_dagster_plus ? (
+            <KeyOrValue secret projectId={currentProject.id} componentType={modelKeyName(model || attributes.model_id || '').split('_')[0].toLowerCase()} field="api_key" value={apiKeyEnvVar} onChange={(v) => onChange('api_key', v)} />
+          ) : byValue ? <input value={apiKeyEnvVar} onChange={(e) => onChange('api_key', e.target.value)} placeholder="${OPENAI_API_KEY}" className={KEY_BOX} /> : (
             <KeyNameField label="API key" usual={modelKeyName(model || attributes.model_id || '')} value={(attributes.api_key_env_var as string) ?? ownKey} onChange={(name) => onChange('api_key_env_var', name)}>
               <input value={apiKeyEnvVar} onChange={(e) => onChange('api_key_env_var', e.target.value)} placeholder="OPENAI_API_KEY" className={KEY_BOX} />
             </KeyNameField>

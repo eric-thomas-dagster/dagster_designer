@@ -40,7 +40,7 @@ vi.mock('@/hooks/useProject', () => ({
     loadProject: vi.fn(async () => {}),
   }),
 }));
-vi.mock('./KeyFromPlus', () => ({ KeyFromPlus: () => null }));
+vi.mock('./KeyFromPlus', () => ({ usePlusKeys: () => [], KeyFromPlus: () => null }));
 vi.mock('./Notifications', () => ({ notify: { success: vi.fn(), error: vi.fn(), problem: vi.fn() } }));
 
 import { PublishMonitorSiteDialog } from './PublishMonitorSiteDialog';

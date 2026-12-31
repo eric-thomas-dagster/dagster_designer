@@ -9,7 +9,7 @@ import { assetsApi, connectionsApi } from '@/services/api';
 const saveGuided = vi.fn(async (..._a: any[]) => {});
 vi.mock('@/lib/addStep', async (real) => ({ ...(await real<object>()), saveGuided: (...a: any[]) => saveGuided(...a) }));
 vi.mock('@monaco-editor/react', () => ({ default: () => null }));
-vi.mock('./KeyFromPlus', () => ({ KeyFromPlus: ({ names }: { names: string[] }) => <i data-testid="plus">{names.join()}</i> }));
+vi.mock('./KeyFromPlus', () => ({ usePlusKeys: () => [], KeyFromPlus: ({ names }: { names: string[] }) => <i data-testid="plus">{names.join()}</i> }));
 vi.mock('./AgentLookups', () => ({ AgentLookups: () => null }));
 vi.mock('./TextSamplePreviewPanel', () => ({ TextSamplePreviewPanel: () => null }));
 vi.mock('./DocumentSourcePicker', () => ({ DocumentSourcePicker: () => null }));
@@ -141,12 +141,12 @@ it('the key of a server in an agent is written as before', async () => {
   expect(now.mcp_servers).toEqual([{ ...server, headers: { 'X-A': '1', Authorization: 'Bearer ${OTHER_KEY}' } }]);
 });
 
-it('a document step with the key itself in it keeps its plain box', async () => {
+it('a document step with the key itself in it points to a saved one', async () => {
+  keys = ['MY_KEY', 'OTHER'];
   show(<Side of={DocumentExtractorSidebar} start={{ api_key: '${MY_KEY}' }} type="document_summarizer" properties={{ api_key: {} }} />);
-  await settled();
-  expect(screen.queryByRole('group', { name: 'API key' })).toBeNull();
-  fireEvent.change(screen.getByDisplayValue('${MY_KEY}'), { target: { value: '${OTHER}' } });
-  expect(now).toEqual({ api_key: '${OTHER}' });
+  await screen.findByRole('option', { name: 'OTHER' });
+  fireEvent.change(screen.getByDisplayValue('MY_KEY'), { target: { value: 'OTHER' } });
+  expect(now).toEqual({ api_key: '{{ env.OTHER }}' });
   cleanup();
   keys = ['MY_KEY', 'OTHER_KEY'];
   show(<Side of={DocumentExtractorSidebar} start={{ api_key_env_var: 'MY_KEY' }} type="contract_extractor" />);
