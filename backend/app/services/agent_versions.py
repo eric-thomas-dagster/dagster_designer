@@ -79,8 +79,8 @@ def keep(file: Path, name: str) -> None:
     if place is None:
         raise ValueError("This project isn't in a git repository, so there is nowhere to keep it.")
     repo, inside = place
-    who = repo.config_reader()
-    known = who.has_option("user", "name") and who.has_option("user", "email")
+    # Git itself says so: GitPython looks for the settings in fewer places than git does.
+    known = all(repo.git.config("--get", f"user.{x}", with_exceptions=False) for x in ("name", "email"))
     # The same name as the project's first version, on a computer where git doesn't know who this is.
     me = () if known else ("-c", "user.name=Dagster Designer", "-c", "user.email=designer@dagsterlabs.com")
     try:
