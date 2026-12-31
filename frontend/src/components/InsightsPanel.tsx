@@ -5,6 +5,7 @@ import { useProjectStore } from '@/hooks/useProject';
 import { assetsApi, INSIGHTS_BREAKDOWN_METRICS, INSIGHTS_JOB_BREAKDOWN_METRICS } from '@/services/api';
 import { InsightMetricCard, formatInsightValue } from './InsightMetricCard';
 import { useGroupByCodeLocation } from '@/hooks/useGroupByCodeLocation';
+import { scheduleName } from '@/lib/runName';
 import { GroupByLocationToggle } from './GroupByLocationToggle';
 
 interface InsightsPanelProps {
@@ -245,7 +246,7 @@ function TopJobsCard({
         >
           <span className="text-[10px] text-gray-400 font-mono w-4 flex-shrink-0">{i + 1}</span>
           <span className="flex-1 min-w-0">
-            <div className="font-mono text-xs text-gray-800 truncate">{r.job_name}</div>
+            <div className="text-xs text-gray-800 truncate">{scheduleName(r.job_name) || r.job_name}</div>
             {!grouped && r.code_location && <div className="text-[10px] text-gray-400 truncate">{r.code_location}</div>}
           </span>
           <span className="text-xs text-gray-600 tabular-nums flex-shrink-0">{formatInsightValue(r.value, data!.unit)}</span>

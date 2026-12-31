@@ -1,7 +1,7 @@
 import { useState, type ReactNode } from 'react';
 import { Lightbulb, PiggyBank } from 'lucide-react';
 import { readable, readsFrom, stepLabel, type Step } from '@/lib/agentFlow';
-import { howLong, isPartOf, money, standsOut, stepsIn, waysToSpendLess, within, type AgentHistory, type AgentRun, type Way } from '@/lib/agentHistory';
+import { howLong, isPartOf, LAST_FAILED, money, standsOut, stepsIn, waysToSpendLess, within, type AgentHistory, type AgentRun, type Way } from '@/lib/agentHistory';
 import { openRun } from '@/lib/runLink';
 import { outOf, ratedIn, sinceTheChange } from '@/lib/agentReceipts';
 import type { AgentReceipt as Receipt } from '@/services/api';
@@ -71,7 +71,7 @@ export function AgentDetailPage({ name, about, steps, history, reading, problem,
         {notes.length > 0 && (
           <section aria-label="What stands out" className={`${PART} flex gap-3`}>
             <Lightbulb className="mt-0.5 h-4 w-4 flex-shrink-0 text-amber-500" aria-hidden />
-            <ul className="space-y-1 text-sm text-gray-800">{notes.map((n) => <li key={n}>{n}</li>)}</ul>
+            <ul className="space-y-1 text-sm text-gray-800">{notes.map((n) => <li key={n}>{n}{n === LAST_FAILED && <button type="button" onClick={() => openRun(runs[0].run_id)} className="ml-1.5 text-primary hover:underline">See what went wrong</button>}</li>)}</ul>
           </section>
         )}
         {ways.length > 0 && (
