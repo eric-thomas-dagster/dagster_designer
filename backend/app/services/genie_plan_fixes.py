@@ -41,7 +41,9 @@ async def fix_picks(plan: Any, existing_assets: list[dict[str, Any]], project_id
         if project_id and project:
             from .planner_prompt_facts import load_schemas
 
-            _beside_what_they_read(plan, project.graph.nodes, await load_schemas(list(dict.fromkeys(p.component_type for p in plan.picks)), by_id, _folder(project_id)))
+            fields = await load_schemas(list(dict.fromkeys(p.component_type for p in plan.picks)), by_id, _folder(project_id))
+            _beside_what_they_read(plan, project.graph.nodes, fields)
+            _say_what_it_does(plan, fields)
         await _hold_back_incomplete(plan, project_id)
     except Exception as e:
         print(f"[genie] plan fix-ups skipped: {e}")
@@ -108,6 +110,15 @@ def _pandas_out(plan: Any) -> None:
     for p in plan.picks:
         if (p.action or "add") == "add" and p.component_type == "polars_pipeline":
             p.config = {**(p.config or {}), "output_type": "pandas"}
+
+
+def _say_what_it_does(plan: Any, schemas: dict[str, dict[str, Any]]) -> None:
+    """The plan's own sentence about a step stays with it. Without one the step showed its component's description, such as
+    "Multi-step polars LazyFrame pipeline in a single Dagster asset (query-plan fusion across all steps)"."""
+    for p in plan.picks:
+        reason = str(getattr(p, "reason", "") or "").strip()
+        if (p.action or "add") == "add" and reason and isinstance(p.config, dict) and not p.config.get("description") and "description" in (schemas.get(p.component_type) or {}):
+            p.config = {**p.config, "description": reason}
 
 
 def _beside_what_they_read(plan: Any, nodes: list[Any], schemas: dict[str, dict[str, Any]]) -> None:

@@ -188,3 +188,11 @@ def test_new_steps_join_the_group_of_what_they_read():
     has = {"group_name": {}}
     fixes._beside_what_they_read(NS(picks=[email, less, own, alone]), nodes, {"table_to_note": has, "polars_pipeline": has})
     assert [p.config for p in (email, less, own, alone)] == [{"group_name": "shop"}, {"group_name": "shop"}, {"group_name": "reports"}, {}]
+
+
+def test_the_plans_sentence_about_a_step_becomes_its_description():
+    from types import SimpleNamespace as NS
+
+    less, said = _pick(asset_name="less", config={}, reason="Finds what sold less."), _pick(asset_name="said", config={"description": "mine"}, reason="Other.")
+    fixes._say_what_it_does(NS(picks=[less, said]), {"polars_pipeline": {"description": {}}})
+    assert [p.config["description"] for p in (less, said)] == ["Finds what sold less.", "mine"]

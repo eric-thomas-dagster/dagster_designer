@@ -26,7 +26,7 @@ from fastapi import APIRouter, HTTPException
 from pydantic import BaseModel
 
 from ..core.uv_binary import venv_bin_path
-from ..services import run_code
+from ..services import remembered, run_code
 from ..services.project_service import project_service
 from ..services.dagster_plus_client import query as dp_query, DagsterPlusError, RUNS_QUERY
 from .dagster_webserver import resolve_local_graphql_port
@@ -87,6 +87,8 @@ async def _query_local(project, mode: str, args: dict | None = None) -> dict[str
             return hit[1]
         if await asyncio.to_thread(_runs_db_is_empty, dagster_home):
             return {"runs": [], "next_cursor": None}
+        if hit is None and (kept := await asyncio.to_thread(remembered.recall, dagster_home, mode, args)) is not None:
+            return kept
     pending = _IN_FLIGHT.get(cache_key)
     if pending is not None:
         return await asyncio.shield(pending)
@@ -94,7 +96,10 @@ async def _query_local(project, mode: str, args: dict | None = None) -> dict[str
     _IN_FLIGHT[cache_key] = fut
     try:
         sig_before = _runs_db_signature(dagster_home) if mode == "list_runs" else None
+        mark = await asyncio.to_thread(remembered.runs_mark, dagster_home) if mode == "list_runs" else None
         data = await _query_local_uncached(project, mode, args)
+        if mode == "list_runs" and isinstance(data, dict) and "runs" in data:
+            await asyncio.to_thread(remembered.keep, dagster_home, mode, args, data, mark)
         if mode == "list_runs" and sig_before is not None and sig_before == _runs_db_signature(dagster_home):
             _LIST_RUNS_CACHE[cache_key] = (sig_before, data)
         fut.set_result(data)
