@@ -557,6 +557,15 @@ def resolve_local_graphql_port(project_id: str) -> int:
     return 0
 
 
+@router.get("/still-running")
+async def still_running(on_screen: str | None = None) -> list[dict]:
+    """The app says which project is on screen, and hears which others keep their Dagster (see services/dagster_idle.py)."""
+    from ..services import dagster_idle
+
+    dagster_idle.on_screen(on_screen)
+    return dagster_idle.still_running(on_screen)
+
+
 @router.get("/status/{project_id}")
 async def get_dagster_ui_status(project_id: str) -> DagsterUIStatus:
     """

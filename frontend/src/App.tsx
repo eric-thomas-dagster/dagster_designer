@@ -1,5 +1,6 @@
 import { LiveAgent } from './lib/liveAgent';
 import { startDagster } from './lib/dagsterUp';
+import { StillRunningNotice } from './components/StillRunning';
 import { expectsTask } from './lib/agentLink';
 import { focusOnMap } from './lib/mapFocus';
 import { SearchBox } from './components/SearchBox';
@@ -320,7 +321,7 @@ function StatusStrip(props: StatusStripProps) {
     });
   }
 
-  if (items.length === 0) return null;
+  if (items.length === 0) return <StillRunningNotice alone />;
 
   const kindStyles: Record<'progress' | 'success' | 'error' | 'warning', { icon: typeof Loader2; iconClass: string; badgeClass: string }> = {
     progress: { icon: Loader2, iconClass: 'text-primary animate-spin', badgeClass: 'bg-primary/5 border-primary/20 text-gray-800' },
@@ -366,6 +367,7 @@ function StatusStrip(props: StatusStripProps) {
           </div>
         );
       })}
+      <StillRunningNotice />
     </div>
   );
 }

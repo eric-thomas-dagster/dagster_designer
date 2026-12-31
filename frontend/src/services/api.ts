@@ -2042,7 +2042,14 @@ export async function waitForDagsterUI<T extends { url: string; port: number; pi
   throw new Error('Dagster is taking too long to start. Check the Dagster log in the project for errors.');
 }
 
+/** A project that isn't on screen and keeps its Dagster, and what for. */
+export interface StillRunning { project_id: string; busy: boolean; schedules: string[]; triggers: string[] }
+
 export const dagsterUIApi = {
+  /** Says which project is on screen; the others stop after a few minutes, except these. */
+  stillRunning: async (onScreen?: string): Promise<StillRunning[]> =>
+    (await api.get<StillRunning[]>('/dagster-ui/still-running', { params: { on_screen: onScreen } })).data,
+
   getStatus: async (projectId: string): Promise<DagsterUIStatus> => {
     const response = await api.get<DagsterUIStatus>(`/dagster-ui/status/${projectId}`);
     return response.data;
