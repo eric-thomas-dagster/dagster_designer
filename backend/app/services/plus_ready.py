@@ -201,8 +201,38 @@ def _approval(step: str, at: tuple, own: bool = False) -> dict[str, Any]:
                     step, at)
 
 
-def _in_steps(steps: list[tuple[str, dict[str, Any]]], root: Path, saved: dict[str, str], saving: set[str] = frozenset(), kept: set[Path] = frozenset()) -> Iterator[dict[str, Any]]:
-    """`saving`: the steps whose file_path is what they write. `kept`: folders that another step copies to cloud storage."""
+_KEEPS = {"base": {"PostgresResourceComponent", "QdrantResourceComponent", "PineconeResourceComponent", "ChromaResourceComponent"},
+          "graph": {"PostgresResourceComponent", "Neo4jResourceComponent", "FalkorDBResourceComponent"}}
+
+
+def _stores(typed: list[tuple[str, str, dict[str, Any]]]) -> tuple[dict[str, str], set[str]]:
+    """The connections knowledge can be kept in, and the Chroma ones that are only a folder."""
+    databases, folders = {}, set()
+    for _, kind, a in typed:
+        key = str(a.get("resource_key") or "chroma_resource")
+        if kind == "ChromaResourceComponent" and not a.get("host"):
+            folders.add(key)
+        elif kind in _KEEPS["base"] | _KEEPS["graph"] and a.get("resource_key") and not any(_SERVER.search(v) for _, v in _values(a)):
+            databases[key] = kind
+    return databases, folders
+
+
+def _knowledge_folder(s: dict[str, Any], attributes: dict[str, Any], folders: set[str]) -> tuple[str, str] | None:
+    """Whether a step keeps a knowledge base or graph in a folder, and which setting says so."""
+    if s.get("op") == "write_graph":
+        provider = s.get("provider") or ("" if attributes.get("graph_resource_key") else "networkx")
+        return ("graph", "provider") if provider == "networkx" and _on_disk(str(s.get("path") or "graph.json")) else None
+    if s.get("op") != "write_vector_store":
+        return None
+    if connection := attributes.get("vector_store_resource_key"):
+        return ("base", "provider") if connection in folders else None
+    return ("base", "provider") if str(s.get("provider") or "chromadb") in ("chromadb", "lancedb", "faiss") and _on_disk(str(s.get("connection_string") or "")) else None
+
+
+def _in_steps(steps: list[tuple[str, dict[str, Any]]], root: Path, saved: dict[str, str], saving: set[str] = frozenset(), kept: set[Path] = frozenset(),
+              databases: dict[str, str] | None = None, folders: set[str] = frozenset()) -> Iterator[dict[str, Any]]:
+    """`saving`: the steps whose file_path is what they write. `kept`: folders that another step copies to cloud storage. `databases`, `folders`: as in `_stores`."""
+    databases = databases or {}
     keys: dict[str, str] = {}
     for step, attributes in steps:
         for at, value in _values(attributes):
@@ -245,9 +275,13 @@ def _in_steps(steps: list[tuple[str, dict[str, Any]]], root: Path, saved: dict[s
                                step, ("steps", n, "op"))
             if s.get("op") == "approve" and _on_disk(str(s.get("approval_dir") or "")):
                 yield _approval(step, ("steps", n, "approval_dir"), own=True)
-            if s.get("op") == "write_vector_store" and str(s.get("provider") or "").startswith("chroma") and "://" not in str(s.get("connection_string") or ""):
-                yield _finding("database", "What it learned is gone after the run", "This knowledge base is saved in a folder of the project. On Dagster+ each run starts with the copy that was published. "
-                               "To keep new knowledge, use one online.", step, ("steps", n, "provider"), sure=False)
+            if attributes.get("execution_mode") != "sql" and (kept_in := _knowledge_folder(s, attributes, folders)):
+                what, setting = kept_in
+                online = next((c for c in databases if databases[c] in _KEEPS[what]), None)
+                yield _finding("database", "What it learns there is gone after the run", f"This knowledge {what} is saved in a folder. On Dagster+ every run starts with the copy that was published, so agents keep answering from that one. "
+                               + f"To keep new knowledge, {'open it' if what == 'base' else 'build it again under Templates'} and "
+                               + (f"choose {online} under Keep it in" if online else f"connect a database under Keep it in, such as {'Postgres, Qdrant or Pinecone' if what == 'base' else 'Postgres or Neo4j'}") + ". Then run it once.",
+                               step, ("steps", n, setting), sure=False)
     for name, step in keys.items():
         value = saved.get(name) or os.environ.get(name) or ""
         if name == "DESIGNER_RECEIPTS" or not value:
@@ -304,7 +338,7 @@ def check(root: Path) -> list[dict[str, Any]]:
     saving = {name for name, kind, _ in typed if kind in _SAVES_FILES}
     kept = {_place(str(a["source_url"]), root) for _, kind, a in typed
             if kind == "ObjectStoreCopyAssetComponent" and "://" in str(a.get("dest_url") or "") and _on_disk(str(a.get("source_url") or "://"))}
-    found = {f["id"]: f for f in [*_in_steps(steps, root, read_env_file(root), saving, kept), *_in_code(root), *_left_out(steps, root)]}
+    found = {f["id"]: f for f in [*_in_steps(steps, root, read_env_file(root), saving, kept, *_stores(typed)), *_in_code(root), *_left_out(steps, root)]}
     return sorted(found.values(), key=lambda f: not f["sure"])
 
 

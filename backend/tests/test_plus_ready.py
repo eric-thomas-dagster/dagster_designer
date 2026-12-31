@@ -253,3 +253,25 @@ def test_everything_is_copied_with_one_check_or_nothing_is_changed(root, tmp_pat
         assert sorted(f.name for f in (root / "data").iterdir()) == ["bills.csv", "orders.csv"]
     else:
         assert r.status_code == 400 and {p: p.read_text(encoding="utf-8") for p in old} == old
+
+
+def test_knowledge_kept_in_a_folder_is_pointed_out_and_the_projects_database_named(root):
+    def base(name, write=None, **more):
+        step(root, name, "x.ContextEngineeringPipelineComponent", steps=[{"op": "chunk"}, {"op": "write_vector_store", **(write or {})}], **more)
+    base("plain")
+    base("lance", {"provider": "lancedb"})
+    base("local", {"provider": "chromadb"}, vector_store_resource_key="here")
+    base("served", {"provider": "chromadb"}, vector_store_resource_key="there")  # a server, so it stays
+    base("pg", {"provider": "pgvector"}, vector_store_resource_key="main_db")
+    base("bucket", {"provider": "lancedb", "connection_string": "s3://b/kb"})
+    step(root, "graph", "x.KnowledgeGraphBuilderComponent", steps=[{"op": "write_graph", "provider": "networkx", "path": "./g.json"}])
+    step(root, "neo", "x.KnowledgeGraphBuilderComponent", graph_resource_key="n", steps=[{"op": "write_graph"}])
+    step(root, "here", "x.ChromaResourceComponent", resource_key="here")
+    step(root, "there", "x.ChromaResourceComponent", resource_key="there", host="https://chroma.example.com")
+    found = {f["step"]: f["text"] for f in plus_ready.check(root)}
+    assert set(found) == {"plain", "lance", "local", "graph"}
+    assert "choose there under Keep it in" in found["plain"] and "connect a database" in found["graph"]
+    step(root, "main_db", "x.PostgresResourceComponent", resource_key="main_db", host="db.example.com")
+    assert "choose main_db under Keep it in" in {f["step"]: f["text"] for f in plus_ready.check(root)}["graph"]
+    step(root, "main_db", "x.PostgresResourceComponent", resource_key="main_db", host="localhost")  # Dagster+ can't reach that one
+    assert "connect a database" in {f["step"]: f["text"] for f in plus_ready.check(root) if f["kind"] == "database"}["graph"]
