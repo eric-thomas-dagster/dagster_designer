@@ -138,15 +138,32 @@ def ratings_asset(server: str) -> dict[str, Any]:
 
 async def setup(project: Any, location: str, agent: str | None = None, knowledge: str | None = None) -> dict[str, Any]:
     """The change to its repository: {files: [{path, before, after}], why}. Nothing is sent."""
+    return await drafted(project, location, lambda before: together(before, agent, knowledge), "It works once Dagster+ has deployed it, and with its sensor on.")
+
+
+async def _repository(project: Any, location: str) -> tuple[Any, str]:
     from .dagster_plus_token import project_token
-    from .plus_live import _steps
     from .promotion_service import _resolve_target_git_branch
     home = await plus_change.home_of(project, location)
-    ref = await _resolve_target_git_branch(project.dagster_plus_org or "", project_token(project), project.dagster_plus_deployment, home.default_branch, project.dagster_plus_region)
+    return home, await _resolve_target_git_branch(project.dagster_plus_org or "", project_token(project), project.dagster_plus_deployment, home.default_branch, project.dagster_plus_region)
+
+
+async def files_of(project: Any, location: str) -> dict[str, str]:
+    """Every step file of a code location, by its path."""
+    from .plus_live import _steps
+    home, ref = await _repository(project, location)
+    async with plus_change.GitHub(home.owner_repo) as gh:
+        return {s["path"]: s["text"] for s in (await _steps(gh, home.defs_subdir, ref)).values()}
+
+
+async def drafted(project: Any, location: str, change: Any, after_that: str = "") -> dict[str, Any]:
+    """`change`: the repository's step files → (files that change, steps to add, what it does in words)."""
+    from .plus_live import _steps
+    home, ref = await _repository(project, location)
     async with plus_change.GitHub(home.owner_repo) as gh:
         steps = await _steps(gh, home.defs_subdir, ref)
         before = {s["path"]: s["text"] for s in steps.values()}
-        after, add, says = together(before, agent, knowledge)
+        after, add, says = change(before)
         # Never over a folder that has something else in it.
         named = {next(n for n in (name, *(f"{name}_{i}" for i in range(2, 100))) if n not in steps): what for name, what in add.items()}
         if named:
@@ -155,6 +172,6 @@ async def setup(project: Any, location: str, agent: str | None = None, knowledge
                 before[path] = before.get(path) or await gh.read(path, ref) or ""
             after |= made
     if not after:
-        raise plus_change.ChangeError(f"{home.owner_repo} has all of this already. It works once Dagster+ has deployed it, and with its sensor on.")
+        raise plus_change.ChangeError(f"{home.owner_repo} has all of this already. {after_that}".strip())
     files = [{"path": p, "before": before.get(p, ""), "after": t} for p, t in after.items()]
     return {**files[0], "files": files, "why": "\n".join(f"- {s}" for s in dict.fromkeys(says))}
