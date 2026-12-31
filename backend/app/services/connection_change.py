@@ -16,7 +16,8 @@ def find(texts: dict[str, str], name: str, unnamed: dict[str, str]) -> tuple[str
             named = _attributes(doc).get("resource_key")
             if named == name:
                 return path, i
-            if not named and unnamed.get(_class(doc["type"])) == name:
+            # A search server also makes the tool server that agents call, under a name of its own.
+            if (named and _attributes(doc).get("mcp_server_resource_key") == name) or not named and unnamed.get(_class(doc["type"])) == name:
                 others = others or (path, i)
     return others
 

@@ -22,6 +22,11 @@ def test_it_is_found_by_its_name_or_the_one_it_has_without():
     assert connection_change.find(texts, "nope", {"S3ResourceComponent": "s3_resource"}) is None
 
 
+def test_a_search_server_is_what_makes_its_tool_server():
+    texts = {"a": "type: x.Search\nattributes: {resource_key: docs, mcp_server_resource_key: docs_mcp}\n", "b": "type: x.Agent\nattributes: {mcp_server_resource_key: docs_mcp}\n"}
+    assert connection_change.find(texts, "docs_mcp", {}) == ("a", 0)
+
+
 def test_only_the_lines_that_change():
     for text in (FILE, FILE.replace("\n", "\r\n")):
         after = connection_change.with_settings(text, 0, {"resource_key": "orders_db", "host": "new.example.com", "password_env_var": "ORDERS_PASSWORD", "port": 5433})
