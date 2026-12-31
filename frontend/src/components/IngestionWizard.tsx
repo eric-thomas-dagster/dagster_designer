@@ -12,6 +12,7 @@ import { FieldShell, SchemaField } from './ingestion-wizard/SchemaField';
 import { Collapsible, Row, WizardShell } from './ingestion-wizard/WizardShell';
 import { PathPickerButton } from './PathPickerButton';
 import { ATHENA_DESTINATIONS, FILE_TYPES, BUCKET_DESTINATIONS, DEFAULT_DESTINATION_RULE, DESTINATION_ENUM, DESTINATION_LABELS } from '@/lib/ingestionDestinations';
+import { packagesPending } from '@/lib/installViaCli';
 import { FILE_SOURCES, componentIdFromType } from '@/lib/ingestionSources';
 import {
   PARTITION_KINDS, NO_PARTITIONS, applyPrefill, type IngestionPrefill, assembleDestinationUrl, buildAttributes, defaultAssetName, envVarCounterpart,
@@ -153,10 +154,11 @@ export function IngestionWizard({ componentType, onClose, onSave, onUseFullForm,
     }
   };
 
+  // The library describes it for programmers ("fsspec URI").
+  const isFileField = (name: string) => name === 'file_path' && /fsspec/i.test(props[name]?.description ?? '');
   const renderFields = (names: string[]) =>
     names.filter((n) => isVisible(props, attributes, n)).map((name) => {
-      // The library describes it for programmers ("fsspec URI").
-      const f = name === 'file_path' && /fsspec/i.test(props[name].description ?? '')
+      const f = isFileField(name)
         ? { ...props[name], label: 'File', description: 'A file on this computer, or its address on the web or in cloud storage (https://…, s3://…, gs://… or abfss://…).' }
         : props[name];
       return (
@@ -384,7 +386,7 @@ export function IngestionWizard({ componentType, onClose, onSave, onUseFullForm,
           .filter((n) => state.values[n] !== undefined && state.values[n] !== '' && state.values[n] !== null && typeof state.values[n] !== 'object')
           .slice(0, 6)
           .map((n) => (
-            <Row key={n} label={labelFor(n, props[n])}>
+            <Row key={n} label={isFileField(n) ? 'File' : labelFor(n, props[n])}>
               <span className="break-all">{isSecretValueField(n, props[n]) ? '••••••' : String(state.values[n])}</span>
             </Row>
           ))}
@@ -405,14 +407,14 @@ export function IngestionWizard({ componentType, onClose, onSave, onUseFullForm,
       )}
 
       {groups.assetDetails.length > 0 && (
-        <Collapsible open={showAdvanced} onToggle={() => setShowAdvanced((v) => !v)} label="Asset details and advanced settings">
+        <Collapsible open={showAdvanced} onToggle={() => setShowAdvanced((v) => !v)} label="More settings">
           <div className="space-y-5">{renderFields([...groups.assetDetails, ...groups.advanced])}</div>
         </Collapsible>
       )}
 
-      <Collapsible open={showYaml} onToggle={() => setShowYaml((v) => !v)} label="Preview YAML">
+      {advanced && <Collapsible open={showYaml} onToggle={() => setShowYaml((v) => !v)} label="Preview YAML">
         <pre className="max-h-56 overflow-auto rounded-md bg-gray-900 p-3 text-xs text-gray-100">{yamlText}</pre>
-      </Collapsible>
+      </Collapsible>}
     </div>
   );
 
@@ -430,6 +432,7 @@ export function IngestionWizard({ componentType, onClose, onSave, onUseFullForm,
       failed={isError || !loaded}
       problem={problem}
       saving={saving}
+      savingLabel={packagesPending(projectId) ? "Finishing your new project's setup, then adding it. Only the first time, this can take a minute or two." : undefined}
       finishLabel="Add to project"
       onFinish={save}
       onClose={onClose}
