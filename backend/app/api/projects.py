@@ -11806,6 +11806,10 @@ async def project_git_commit_push(project_id: str, request: GitCommitPushRequest
         # in the index with `add`.
         if request.files:
             repo.index.add(request.files)
+            if request.push and target == root and (root / ".github/workflows/dagster-plus-deploy.yml").exists():  # GitHub publishes what is sent
+                from ..services import plus_ready
+                if await asyncio.to_thread(plus_ready.pack_files, root):
+                    repo.index.add([str(root / "pyproject.toml")])
             commit = repo.index.commit(request.message or 'Update from Dagster Designer')
         else:
             commit = repo.head.commit

@@ -9,6 +9,7 @@ import os
 import re
 import shutil
 import subprocess
+import tomllib
 from pathlib import Path
 from typing import Any, Iterator
 
@@ -95,6 +96,40 @@ def _typed_steps(root: Path) -> list[tuple[str, str, dict[str, Any]]]:
             continue  # a project that can't load says so by itself
         out += [(f.parent.name, str(d.get("type") or "").rsplit(".", 1)[-1], d["attributes"]) for d in docs if isinstance(d.get("attributes"), dict)]
     return out
+
+
+_PACKED = "[tool.hatch.build.targets.wheel.force-include]"
+
+
+def pack_files(root: Path) -> list[str]:
+    """Dagster+ installs the project as a package, and there `{{ project_root }}` is where that package is. Only what the package
+    holds can be read through it, so the files and folders that steps name that way are put in. Gives back what was added."""
+    path = root / "pyproject.toml"
+    if not path.exists():
+        return []
+    text = path.read_text(encoding="utf-8")
+    build = ((tomllib.loads(text).get("tool") or {}).get("hatch") or {}).get("build") or {}
+    packed = ((build.get("targets") or {}).get("wheel") or {}).get("force-include")
+    if packed is None or _PACKED not in text:
+        return []  # built in another way, by somebody who knows how
+    # Without what it names, the project can't be installed at all.
+    gone = [p for p, to in packed.items() if p == to and p != "pyproject.toml" and not p.startswith("src/") and not (root / p).exists()]
+    for p in gone:
+        text = re.sub(rf'(?m)^"{re.escape(p)}"\s*=.*(\n|$)', "", text)
+    wanted = set()
+    for _, attributes in _steps(root):
+        for _, value in _values(attributes):
+            place = _inside(_where(value, root)[0], root) if ROOT.match(value.strip()) else None
+            if place and place != "." and (root / place).exists():
+                wanted.add(place if place.startswith("src/") else place.split("/")[0])
+    known = {p.rstrip("/") for p in packed} - set(gone)
+    new = sorted(p for p in wanted - known if not (root / ".git").exists() or _git(root, "ls-files", "-z", "--cached", "--others", "--exclude-standard", "--", p))
+    if new:
+        text = text.replace(_PACKED, _PACKED + "".join(f'\n"{p}" = "{p}"' for p in new), 1)
+    if new or gone:
+        tomllib.loads(text)
+        path.write_text(text, encoding="utf-8")
+    return new
 
 
 def _size(path: Path) -> int:

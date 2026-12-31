@@ -187,3 +187,32 @@ def test_a_folder_that_goes_to_cloud_storage_is_kept(root):
     assert kinds(root) == [("written", "pictures", False)]
     step(root, "saved", _type="x.ObjectStoreCopyAssetComponent", source_url="ideas_pictures", dest_url="s3://shop/ideas_pictures")
     assert kinds(root) == []
+
+
+PACKED = '[project]\nname = "p"\ndependencies = [ "dagster",]\n\n[tool.hatch.build.targets.wheel.force-include]\n"pyproject.toml" = "pyproject.toml"\n'
+
+
+def test_files_read_through_the_project_folder_go_in_the_package(tmp_path):
+    """Dagster+ installs the project, and `{{ project_root }}` is then where the package is, not where its files were."""
+    import tomllib
+    toml = tmp_path / "pyproject.toml"
+    toml.write_text(PACKED, encoding="utf-8")
+    for f in ("data/a.csv", "data/photos/1.jpg", "my files/b.csv", "src/p/defs/one/own.csv"):
+        (tmp_path / f).parent.mkdir(parents=True, exist_ok=True)
+        (tmp_path / f).write_text("x", encoding="utf-8")
+    values = {"a": "{{ project_root }}/data/a.csv", "b": "{{ project_root }}/data/photos/*.jpg", "c": "{{ project_root }}/my files/b.csv",
+              "d": "{{ project_root }}/src/p/defs/one/own.csv", "e": "{{ project_root }}/made/later.xlsx", "f": "s3://box/x.csv", "g": "{{ project_root }}"}
+    (tmp_path / "src/p/defs/one/defs.yaml").write_text(yaml.safe_dump({"type": "x.Y", "attributes": values}), encoding="utf-8")
+    included = lambda: tomllib.loads(toml.read_text(encoding="utf-8"))["tool"]["hatch"]["build"]["targets"]["wheel"]["force-include"]
+    assert plus_ready.pack_files(tmp_path) == ["data", "my files", "src/p/defs/one/own.csv"]
+    assert included() == {p: p for p in ("pyproject.toml", "data", "my files", "src/p/defs/one/own.csv")}
+    assert plus_ready.pack_files(tmp_path) == []
+    # Naming something that is gone would keep the project from being installed.
+    (tmp_path / "my files/b.csv").unlink()
+    (tmp_path / "my files").rmdir()
+    assert plus_ready.pack_files(tmp_path) == [] and "my files" not in included()
+
+
+def test_a_project_packed_another_way_is_left_alone(tmp_path):
+    (tmp_path / "pyproject.toml").write_text('[project]\nname = "p"\n', encoding="utf-8")
+    assert plus_ready.pack_files(tmp_path) == [] and (tmp_path / "pyproject.toml").read_text(encoding="utf-8") == '[project]\nname = "p"\n'
