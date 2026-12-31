@@ -59,6 +59,19 @@ def test_a_step_with_another_name_is_watched_again(tmp_path):
     assert not agent_asking.follow(p, tmp_path)
 
 
+def health(name="helper", **more):
+    return C(id=f"{name}_health", component_type=f"{P}AgentHealthChecksComponent", attributes={"asset_key": f"{name}_answer", "result_keys": [f"{name}_read", f"{name}_answer"], **more})
+
+
+def test_checks_on_cost_and_ratings_go_with_it_and_keep_up(tmp_path):
+    watches = ["helper_answer:usual_cost", "helper_eval:helper_eval_check"]
+    assert sorted(pieces_of([agent(), its_tests(), sensor(checks=watches), health(), health("other")], agent())) == ["helper_eval", "helper_health", "helper_warnings"]
+    p = project(tmp_path, agent(steps=("read", "reply")), its_tests(), sensor(checks=watches), health(max_times_usual=3))
+    assert agent_asking.follow(p, tmp_path)
+    assert saved(tmp_path, "helper_health") == {"asset_key": "helper_reply", "result_keys": ["helper_read", "helper_reply"], "max_times_usual": 3}
+    assert saved(tmp_path)["checks"] == ["helper_reply:usual_cost", "helper_eval:helper_eval_check"] and not agent_asking.follow(p, tmp_path)
+
+
 def test_without_tests_only_the_runs_are_watched_and_with_neither_it_goes(tmp_path):
     p = project(tmp_path, agent(), agent("other"), sensor(), sensor("other", assets=None))
     assert agent_asking.follow(p, tmp_path)
@@ -74,7 +87,8 @@ def test_what_somebody_added_to_it_stays(tmp_path):
 
 # What agentWarnings.test.ts expects to be written.
 WRITTEN = json.loads((Path(__file__).parent / "fixtures/agent_warnings.json").read_text())
-KINDS = {"sensor": ("sensors/failure_alert_sensor", "FailureAlertSensorComponent"), "schedule": ("schedules/cron_schedule", "CronScheduleComponent")}
+KINDS = {"sensor": ("sensors/failure_alert_sensor", "FailureAlertSensorComponent"), "schedule": ("schedules/cron_schedule", "CronScheduleComponent"),
+         "health": ("asset_checks/agent_health_checks", "AgentHealthChecksComponent")}
 
 
 def library() -> Path | None:
@@ -102,4 +116,7 @@ def test_the_library_takes_what_is_written(what, tmp_path):
             (tmp_path / "defs" / connection["id"]).mkdir(parents=True, exist_ok=True)
             (tmp_path / "defs" / connection["id"] / "defs.yaml").write_text(yaml.safe_dump({"type": connection["component_type"], "attributes": connection["attributes"]}))
         defs = getattr(module, cls).resolve_from_yaml(yaml.safe_dump(attributes)).build_defs(C(path=tmp_path / "defs" / "x"))
+        if what == "health":
+            assert [k.name for c in defs.asset_checks for k in c.check_keys] == ["usual_cost", "good_ratings"]
+            continue
         assert [d.name for d in [*(defs.sensors or []), *(defs.schedules or [])]] == [attributes.get("sensor_name") or attributes["schedule_name"]]

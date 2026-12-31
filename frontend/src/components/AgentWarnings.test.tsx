@@ -47,6 +47,18 @@ it('is one line and one button until it is set up, which takes a channel', async
   await waitFor(() => expect(again).toHaveBeenCalledWith('shop'));
 });
 
+it('adds checks on the agent for its cost and its ratings, which take a newer library', async () => {
+  show([agent, slack, sensor]);
+  fireEvent.click(screen.getByRole('button', { name: 'Change' }));
+  fireEvent.click(screen.getByLabelText('It costs much more than usual'));
+  fireEvent.click(screen.getByLabelText('Its answers get worse'));
+  screen.getByText(/you also see them in Dagster/);
+  fireEvent.click(screen.getByRole('button', { name: 'Save' }));
+  await waitFor(() => expect(save).toHaveBeenCalled());
+  expect(lookups.libraryProblem).toHaveBeenCalledWith('shop', warnings.HEALTH_LIBRARY);
+  expect(save.mock.calls[0][3]).toMatchObject({ health: { asset_key: 'helper_answer', check_cost: true, check_ratings: true }, sensor: { checks: ['helper_answer:usual_cost', 'helper_answer:good_ratings'] } });
+});
+
 it('is one line with Change and Turn off once it is set', async () => {
   show([agent, slack, sensor]);
   screen.getByText(/Tells you in Slack \(#support\) when a run fails\./);
