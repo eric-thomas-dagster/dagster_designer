@@ -2,6 +2,7 @@
 import atexit
 import json
 import os
+import re
 import shutil
 import signal
 import subprocess
@@ -25,6 +26,9 @@ PROGRAM = 1800.0
 PROGRAMS = ("claude_code", "claude_cloud_task", "codex", "opencode", "vibe")
 ROWS = 5
 _tries: dict[str, dict[str, Any]] = {}
+# The charts and files that tries made, by the id of the try. They outlive it: earlier answers in a conversation still show theirs.
+_files: dict[str, dict[str, Any]] = {}
+MOST_FOLDERS = 100
 
 
 # What a run for this moment would be called. Dagster's weeks start on Sunday.
@@ -56,6 +60,16 @@ def source_for(settings: dict[str, Any], text: str, rows: Any) -> dict[str, Any]
             text = text.replace("{partition_key}", _SPLIT[settings["partition_type"]](now))
         return {"kind": "literal", "text": text}
     raise ValueError("Type something for it to work on.")
+
+
+def runs_tool(project: Any, attributes: dict[str, Any], there: set[str]) -> list[dict[str, Any]]:
+    """The tool that looks at this project's runs, for an agent that uses it before it's added: saving the agent is what puts it in the project (runsOf in agentLookups.ts)."""
+    name = next((n for n in re.findall(r'"server_resource_key": "([^"]+)"', json.dumps(attributes, default=str)) if n.startswith("runs_lookup") and n not in there), None)
+    if not name:
+        return []
+    module = getattr(project, "root_module", None)
+    more = {"definitions_module": f"{module}.definitions", "max_result_chars": 24000} if module and not getattr(project, "is_imported", False) else {}
+    return [{"key": name, "type": "dagster_community_components.DagsterInstanceToolsComponent", "attributes": {"mcp_server_resource_key": name, **more}}]
 
 
 def longest(attributes: dict[str, Any]) -> float:
@@ -95,12 +109,42 @@ def _tidy(gone: list[dict[str, Any]]) -> None:
             shutil.rmtree(made, ignore_errors=True)
 
 
+def _folder_for_files(job: dict[str, Any]) -> str:
+    while len(_files) >= MOST_FOLDERS:
+        shutil.rmtree(_files.pop(next(iter(_files)))["folder"], ignore_errors=True)
+    _files[job["id"]] = {"folder": tempfile.mkdtemp(prefix="designer_try_files_"), "made": []}
+    return _files[job["id"]]["folder"]
+
+
+def _made(job: dict[str, Any]) -> list[dict[str, Any]]:
+    """The files its tools wrote, from the list that the library keeps next to them. Nothing outside their folder."""
+    kept = _files[job["id"]]
+    root = Path(kept["folder"]).resolve()
+    for manifest in sorted(root.glob("*/manifest.json")):
+        try:
+            entries = json.loads(manifest.read_text(encoding="utf-8"))
+        except (OSError, ValueError):
+            continue
+        for e in entries if isinstance(entries, list) else []:
+            path = Path(str(e.get("path") or "")).resolve()
+            if path.is_file() and path.is_relative_to(root):
+                kept["made"].append({"id": str(e.get("file_id")), "name": str(e.get("name") or path.name), "type": str(e.get("media_type") or ""), "path": path})
+    return [{k: v for k, v in m.items() if k != "path"} for m in kept["made"]]
+
+
+def file_of(job_id: str, file_id: str) -> dict[str, Any] | None:
+    return next((m for m in (_files.get(job_id) or {}).get("made", []) if m["id"] == file_id and m["path"].is_file()), None)
+
+
 def _forget_all() -> None:
     gone = list(_tries.values())
     for job in gone:  # nobody would hear what it says any more
         _end(job, None)
     _tries.clear()
     _tidy(gone)
+    for kept in _files.values():
+        shutil.rmtree(kept["folder"], ignore_errors=True)
+    _files.clear()
 
 
 atexit.register(_forget_all)
@@ -152,6 +196,14 @@ def start(project_id: str, python: Path, folder: Path, request: dict[str, Any], 
     return job["id"]
 
 
+def env_of(folder: Path, saved: dict[str, str]) -> dict[str, str]:
+    env = {**project_subprocess_env(folder), **saved, "DESIGNER_RECEIPTS": ""}
+    home = folder.absolute() / ".designer_dagster_home"
+    if "DAGSTER_HOME" not in saved and home.is_dir():  # where the tool that looks at the runs finds them; the try itself saves nothing there
+        env["DAGSTER_HOME"] = str(home)
+    return env
+
+
 def _run(job: dict[str, Any], python: Path, folder: Path, request: dict[str, Any]) -> None:
     try:
         failed = component_dependencies.ensure_dependencies(folder, ["agentic_pipeline"], [("agentic_pipeline", request["attributes"])])["failed"]
@@ -162,7 +214,7 @@ def _run(job: dict[str, Any], python: Path, folder: Path, request: dict[str, Any
             return
         saved = {k: v for k, v in read_env_file(folder).items() if v}
         # What a try looks up says nothing about how much the knowledge is used.
-        process = subprocess.Popen([str(python), str(SCRIPT)], cwd=str(folder), env={**project_subprocess_env(folder), **saved, "DESIGNER_RECEIPTS": ""}, text=True, encoding="utf-8",
+        process = subprocess.Popen([str(python), str(SCRIPT)], cwd=str(folder), env=env_of(folder, saved), text=True, encoding="utf-8",
                                    errors="replace", stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
                                    creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0), start_new_session=True)  # so all of it can be ended at once
         job["process"] = process
@@ -179,7 +231,7 @@ def _run(job: dict[str, Any], python: Path, folder: Path, request: dict[str, Any
         if any(isinstance(s, dict) and s.get("op") == "claude_code" and not s.get("working_directory") and not s.get("repository") for s in request["attributes"].get("steps") or []) and not request.get("reply"):
             job["made"] = tempfile.mkdtemp(prefix="designer_try_")  # Claude Code finds a conversation back by the folder it was in
             request = {**request, "talk_folder": job["made"]}
-        process.stdin.write(json.dumps(request, default=str))
+        process.stdin.write(json.dumps({**request, "files_folder": _folder_for_files(job)}, default=str))
         process.stdin.close()
         for line in process.stdout:
             if line.startswith("@@TRY "):
@@ -198,6 +250,8 @@ def take(job: dict[str, Any], event: dict[str, Any]) -> None:
     if job["state"] != "running":
         return
     if event.get("finished"):
+        if job.get("id") in _files:
+            job["files"] = _made(job)
         job.update(state="done" if event["ok"] else "failed", error=event.get("error"))
     else:
         if "kept" in event:  # everything the step came to, for trying another one again: too much for the screen
@@ -238,4 +292,4 @@ def stop(job_id: str) -> None:
 
 def status(job_id: str) -> dict[str, Any] | None:
     job = _tries.get(job_id)
-    return {k: job[k] for k in ("id", "state", "steps", "error")} if job else None
+    return {**{k: job[k] for k in ("id", "state", "steps", "error")}, "files": job.get("files") or []} if job else None

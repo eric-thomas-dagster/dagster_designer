@@ -5,6 +5,7 @@ import time
 from typing import Any
 
 from fastapi import APIRouter, HTTPException, Query
+from fastapi.responses import FileResponse
 from pydantic import BaseModel
 
 from ..services import agent_change, agent_evals, agent_steps, agent_tests, agent_tools, agent_try, connections, drafts_service, plus_change
@@ -65,6 +66,7 @@ async def start_try(project_id: str, attributes: dict[str, Any], text: str, only
     source = {"kind": "literal", "text": reply} if reply else agent_try.source_for(attributes, text, lambda asset: test_run.saved_rows(project_id, asset))
     await connections.learn_default_keys(project)
     known = [{"type": c.component_type, "attributes": dict(c.attributes or {}), "key": agent_tools.key_of(c)} for c in project.components]
+    known += agent_try.runs_tool(project, attributes, {k["key"] for k in known})
     changes_rows = [c["component_type"] for c in (await fetch_manifest()).get("components", []) if c.get("category") == "transformation" and c.get("component_type")]
     return agent_try.start(project_id, project_service._get_project_python_path(project), folder,
                            {"attributes": attributes, "source": source, "text": text, "resources": known, "components_that_run": changes_rows}, only, after, reply, given)
@@ -84,6 +86,17 @@ async def try_status(job_id: str) -> dict[str, Any]:
     if found is None:
         raise HTTPException(status_code=404, detail="That try isn't there any more. Start it again.")
     return found
+
+
+@router.get("/try/{job_id}/files/{file_id}")
+async def try_file(job_id: str, file_id: str) -> FileResponse:
+    """A chart or file that a try made."""
+    found = agent_try.file_of(job_id, file_id)
+    if found is None:
+        raise HTTPException(status_code=404, detail="That file isn't there any more. Ask for it again.")
+    picture = found["type"] in ("image/png", "image/jpeg")  # anything else is saved, never opened as a page of this app
+    return FileResponse(str(found["path"]), media_type=found["type"] or None, filename=found["name"], content_disposition_type="inline" if picture else "attachment",
+                        headers={"X-Content-Type-Options": "nosniff"})
 
 
 @router.delete("/try/{job_id}")

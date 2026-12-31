@@ -4606,10 +4606,13 @@ export interface ComponentSetting {
 /** What an agent stopped for, until a person answers. */
 export interface Approval { component: string; agent: string; step: string; key: string; asked_at: string | null; summary: string; preview: string; fingerprint: string; resumes: boolean; /** It was approved before, but the agent couldn't carry on. */ again?: boolean; /** Asked by an agent that keeps its questions in cloud storage, such as one on Dagster+. */ cloud?: boolean; }
 /** A try of an agent: what each step has come to so far. */
+export interface TryFile { id: string; name: string; type: string }
 export interface AgentTry {
   id: string;
   state: 'preparing' | 'running' | 'done' | 'failed' | 'stopped';
   error: string | null;
+  /** Charts and files its tools made. */
+  files?: TryFile[];
   steps: Record<string, { state: 'running' | 'done' | 'skipped' | 'failed'; text?: string; cut?: boolean; tools?: string[]; cost?: number | null; /** Nothing was billed for it: it ran on a plan. `price`: what it would have cost with a key. */ plan?: boolean; price?: number | null; tokens?: number | null; /** What it made or changed in its copy of a repository. */ files?: { path: string; added: number | null; removed: number | null; text: string | null }[] | null; seconds?: number; note?: string | null; picked?: string | null; error?: string | null; /** It can be told what to change, and carries on from what it found. */ can_reply?: boolean }>;
 }
 /** An agent in a Dagster+ deployment. Not `complete`: steps that save nothing are missing. */
@@ -4817,6 +4820,7 @@ export const agentsApi = {
   /** `again`: only that step, with what the others answered in the try `after`. */
   tryStart: async (projectId: string, attributes: Record<string, any>, text: string, again?: { only: string; after?: string; /** What to say to it: it carries on from what it did. */ reply?: string; /** What the steps before it answered in a real run, instead of `after`. */ given?: Record<string, { text?: string; picked?: string | null }> }): Promise<string> => (await api.post(`/agents/${projectId}/try`, { attributes, text, ...again })).data.id,
   tryStatus: async (id: string): Promise<AgentTry> => (await api.get(`/agents/try/${id}`)).data,
+  tryFile: (id: string, file: string) => `${API_BASE}/agents/try/${id}/files/${file}`,
   tryStop: async (id: string): Promise<void> => { await api.delete(`/agents/try/${id}`); },
   componentForm: async (componentId: string): Promise<{ fields?: ComponentSetting[]; problem?: string }> => (await api.get(`/agents/component-form/${componentId}`)).data,
   approvals: async (projectId: string): Promise<{ approvals: Approval[]; /** Agents whose questions are in storage that can't be read from here. */ problems?: { agent: string; text: string }[] }> => (await api.get(`/agents/${projectId}/approvals`)).data,

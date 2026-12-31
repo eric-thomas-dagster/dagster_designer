@@ -1,7 +1,7 @@
 import { changeStep } from '@/lib/changeStep';
 import { useEffect, useMemo, useState, type ComponentProps } from 'react';
 import { useQueryClient } from '@tanstack/react-query';
-import { BarChart3, BookOpenCheck, Bot, CalendarClock, ListOrdered, Loader2, Pencil, Play, Plus, Sparkles, Workflow } from 'lucide-react';
+import { BarChart3, BookOpenCheck, Bot, CalendarClock, ListOrdered, Loader2, MessageCircle, Pencil, Play, Plus, Sparkles, Workflow } from 'lucide-react';
 import { useProjectStore } from '@/hooks/useProject';
 import { isAgentFlow, readable, stepsOf, withChange } from '@/lib/agentFlow';
 import { useAgentTemplates } from '@/hooks/useAgentTemplates';
@@ -38,6 +38,8 @@ import { ShareAgent } from './ShareAgent';
 import { AgentTests, testFrom } from './AgentTests';
 import { WhatIfButton } from './WhatIf';
 import { ChangeAnswer } from './ChangeAnswer';
+import { AgentChat } from './AgentChat';
+import { cantChat, isTalker, tried } from '@/lib/agentChat';
 import { AgentLine, AgentsSummary, PeriodPicker, useAgentHistory } from './AgentStats';
 
 const NOTHING = {};
@@ -58,6 +60,7 @@ export function AgentsPage({ onEdit, onShowOnMap, onOpenAsset, onAddKnowledge }:
   const refresh = useQueryClient();
   const [running, setRunning] = useState<string | null>(null);
   const [days, setDays] = useState(30);
+  const [chatting, setChatting] = useState<string | null>(null);
   /** A test being made from a receipt, for the open agent. */
   const [making, setMaking] = useState<ReturnType<typeof testFrom> | null>(null);
   // On Dagster+ the page below asks which one instead.
@@ -101,9 +104,18 @@ export function AgentsPage({ onEdit, onShowOnMap, onOpenAsset, onAddKnowledge }:
       setRunning(null);
     }
   };
+  /** As it is on screen, with what starts it in one piece: its answers come from what is typed instead. */
+  const seen = (agent: ComponentInstance) => openSlack(currentProject.components, agent.attributes ?? NOTHING);
+  const talkedTo = agents.find((a) => a.id === chatting);
+  const chat = talkedTo && (
+    <AgentChat key={talkedTo.id} projectId={currentProject.id} agent={String(talkedTo.attributes?.asset_name_prefix ?? talkedTo.id)} name={nameOf(talkedTo)} talk={tried(currentProject.id, seen(talkedTo))}
+      about="It remembers this conversation. Nothing is saved in the project or sent to anyone." onClose={() => setChatting(null)}
+      under={(_, asked) => <button type="button" onClick={() => { setMaking({ text: asked, expect: [] }); setOpen(talkedTo.id); setChatting(null); }} className="text-primary hover:underline">Make a test of it</button>} />
+  );
   const buttons = (agent: ComponentInstance, name: string) => (
     <>
-      {!listens(agent) && <button type="button" disabled={running !== null} onClick={() => void run(agent, name)} className="inline-flex items-center gap-1.5 whitespace-nowrap rounded-md border border-violet-300 bg-violet-50 px-2.5 py-1 text-xs text-violet-800 hover:bg-violet-100 disabled:opacity-50">{running === agent.id ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <Play className="h-3.5 w-3.5" />} Run</button>}
+      {(open ? !cantChat(seen(agent)) : isTalker(seen(agent))) && <button type="button" onClick={() => setChatting(agent.id)} aria-label={`Chat with ${name}`} className={SMALL}><MessageCircle className="h-3.5 w-3.5" /> Chat</button>}
+      {!listens(agent) && (open || !isTalker(seen(agent))) && <button type="button" disabled={running !== null} onClick={() => void run(agent, name)} className="inline-flex items-center gap-1.5 whitespace-nowrap rounded-md border border-violet-300 bg-violet-50 px-2.5 py-1 text-xs text-violet-800 hover:bg-violet-100 disabled:opacity-50">{running === agent.id ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <Play className="h-3.5 w-3.5" />} Run</button>}
       {!open && <button type="button" onClick={() => setOpen(agent.id)} aria-label={`Details of ${name}`} className={SMALL}><BarChart3 className="h-3.5 w-3.5" /> Details</button>}
       {open && <button type="button" onClick={() => onShowOnMap(madeBy(agent.attributes ?? {}))} className={SMALL}><Workflow className="h-3.5 w-3.5" /> Show on the map</button>}
       <button type="button" onClick={() => onEdit(agent)} aria-label={`Edit ${name}`} className={SMALL}><Pencil className="h-3.5 w-3.5" /> Edit</button>
@@ -115,7 +127,7 @@ export function AgentsPage({ onEdit, onShowOnMap, onOpenAsset, onAddKnowledge }:
   };
   if (one) return (
     <AgentDetailPage name={nameOf(one)} about={`Agent with ${stepsOf(one.attributes ?? {}).length} step${stepsOf(one.attributes ?? {}).length === 1 ? '' : 's'}`} steps={stepsOf(one.attributes ?? {})} history={history?.[`${one.id}::${nameOf(one)}`]} reading={reading}
-      problem={noHistory ? friendlyError((noHistory as Error).message).summary : undefined} days={days} onDays={setDays} onBack={() => setOpen(null)} testing={!!making}
+      problem={noHistory ? friendlyError((noHistory as Error).message).summary : undefined} days={days} onDays={setDays} onBack={() => setOpen(null)} testing={!!making} dialogs={chat}
       actions={<><ShareAgent limits projectId={currentProject.id} name={nameOf(one)} attributes={one.attributes ?? NOTHING} components={currentProject.components} assets={madeBy(one.attributes ?? {})} history={history?.[`${one.id}::${nameOf(one)}`]} days={days} readLast={async () => (await agentsApi.lastRun(currentProject.id, one.attributes?.asset_name_prefix ?? nameOf(one), madeBy(one.attributes ?? {}), one.attributes?.run_input_tag)).last} />{buttons(one, nameOf(one))}</>}
       receipts={{ projectId: currentProject.id, assets: madeBy(one.attributes ?? {}), inputTag: one.attributes?.run_input_tag, given: givenTo(one.attributes ?? {}),
         more: (r, close) => <button type="button" onClick={() => { setMaking(testFrom(r)); close(); }} className="rounded-md border border-gray-300 px-3 py-1.5 text-sm text-gray-700 hover:bg-gray-50">Make a test of it</button> }}
@@ -257,6 +269,7 @@ export function AgentsPage({ onEdit, onShowOnMap, onOpenAsset, onAddKnowledge }:
         {!agents.length && start}
       </div>
       {windows}
+      {chat}
     </div>
   );
 }

@@ -161,7 +161,7 @@ def where_steps_are():
     return SimpleNamespace(path=folders[0]) if folders else None
 
 
-def resources_for(needed, components):
+def resources_for(needed, components, files_folder=None):
     """Only the connections and tools the agent names, so the rest of the project needn't load."""
     from importlib import import_module
     made, here = {}, where_steps_are()
@@ -178,6 +178,8 @@ def resources_for(needed, components):
             module, _, name = c["type"].rpartition(".")
             cls = getattr(import_module(module), name)
         given = {k: v for k, v in fill_env(c["attributes"]).items() if k in cls.model_fields and v not in (None, "")}
+        if files_folder and "files_dir" in cls.model_fields:  # what a try draws or writes goes with the try
+            given["files_dir"] = files_folder
         made.update(cls(**given).build_defs(here).resources or {})
     return made
 
@@ -243,7 +245,7 @@ def main():
         needed = set().union(*(a.required_resource_keys for a in assets))
         tag = attributes.get("run_input_tag") or "agentic/input"
         with dg.DagsterInstance.ephemeral() as instance:
-            done = dg.materialize(assets, resources=resources_for(needed, request["resources"]), instance=instance, raise_on_error=False,
+            done = dg.materialize(assets, resources=resources_for(needed, request["resources"], request.get("files_folder")), instance=instance, raise_on_error=False,
                                   tags={tag: request["text"]} if request.get("text") else None)
         failed = next((e for e in done.all_events if e.is_failure and e.is_step_event), None) if not done.success else None
         problem = None

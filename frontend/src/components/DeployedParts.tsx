@@ -1,13 +1,17 @@
 import { useState } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import { Loader2, Play, ReceiptText } from 'lucide-react';
+import { Loader2, MessageCircle, Play, ReceiptText } from 'lucide-react';
+import { cantChat, live } from '@/lib/agentChat';
+import { readable } from '@/lib/agentFlow';
 import { INPUT_TAG, isAsked } from '@/lib/agentTriggers';
 import { friendlyError } from '@/lib/friendlyError';
 import { openRun } from '@/lib/runLink';
 import { agentsApi, automationsApi, type DeployedAgent } from '@/services/api';
 import type { ComponentInstance } from '@/types';
+import { AgentChat } from './AgentChat';
 import { INPUT_CLASS } from './AgentFields';
 import { AgentRules } from './AgentRules';
+import { RateAnswer, useRatings } from './RateAnswer';
 
 const said = (e: any): string => e?.response?.data?.detail ?? friendlyError(e?.message ?? String(e)).summary;
 const BUTTON = 'inline-flex items-center gap-1.5 whitespace-nowrap rounded-md border border-gray-300 bg-white px-2.5 py-1 text-xs text-gray-700 hover:bg-gray-50 disabled:opacity-50';
@@ -53,6 +57,22 @@ export function RunDeployed({ projectId, agent }: { projectId: string; agent: De
         </form>
       )}
     </div>
+  );
+}
+
+/** Talks to the live agent. Only for one that works on what a person types. */
+export function ChatDeployed({ projectId, agent }: { projectId: string; agent: DeployedAgent }) {
+  const { data } = useSettings(projectId, agent);
+  const ratings = useRatings(projectId);
+  const [open, setOpen] = useState(false);
+  if (!data || cantChat(data, true)) return null;
+  return (
+    <>
+      <button type="button" onClick={() => setOpen(true)} className={BUTTON}><MessageCircle className="h-3.5 w-3.5" /> Chat</button>
+      {open && <AgentChat projectId={projectId} agent={`${agent.code_location}/${agent.name}`} name={readable(agent.name)} talk={live(projectId, agent, data.run_input_tag)} onClose={() => setOpen(false)}
+        about="This is the live agent. Every answer is a run on Dagster+, so it takes a little longer and costs what a run costs. It also sends and saves what it normally does."
+        under={(a) => <RateAnswer small projectId={projectId} runId={a.id!} asset={agent.assets[0]} rating={ratings?.[agent.assets[0]]?.[a.id!]} />} />}
+    </>
   );
 }
 
