@@ -16,12 +16,12 @@ export function BringKeysDialog({ projectId, deployments, first, sandbox, onClos
   projectId: string; deployments: string[]; first: string; /** They go to a Dagster+ project's sandbox. */ sandbox?: boolean; onClose: () => void; onCopied: (names: string[]) => void;
 }) {
   const [deployment, setDeployment] = useState(first);
-  /** Until somebody picks: what the project uses and doesn't have yet, else everything it doesn't have. */
+  /** Until somebody picks: what the project uses and doesn't have yet, else everything it doesn't have, but nothing for a sandbox, where people try one step at a time. */
   const [picked, setPicked] = useState<string[] | null>(null);
   const { data, error, isLoading } = useQuery({ queryKey: ['keys-to-bring', projectId, deployment], queryFn: () => envVarsApi.toBring(projectId, deployment), retry: false, gcTime: 0, staleTime: 0 });
   const can = useMemo(() => (data ?? []).filter((k) => k.can_view && k.here !== 'same'), [data]);
   const missing = can.filter((k) => k.here === 'no');
-  const start = missing.some((k) => k.used) ? missing.filter((k) => k.used) : missing;
+  const start = sandbox || missing.some((k) => k.used) ? missing.filter((k) => k.used) : missing;
   const names = picked ?? start.map((k) => k.name);
   const copy = useMutation({ mutationFn: () => envVarsApi.bring(projectId, deployment, names), onSuccess: onCopied });
   useEscape(() => { if (!copy.isPending) onClose(); });

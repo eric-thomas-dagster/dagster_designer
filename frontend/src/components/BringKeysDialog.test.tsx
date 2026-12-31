@@ -33,6 +33,7 @@ it('says where a sandbox’s keys go', async () => {
   vi.spyOn(envVarsApi, 'toBring').mockResolvedValue([key('A_KEY')]);
   render(<QueryClientProvider client={new QueryClient()}><BringKeysDialog sandbox projectId="p" deployments={['prod']} first="prod" onClose={vi.fn()} onCopied={vi.fn()} /></QueryClientProvider>);
   expect(await screen.findByText(/They come from prod, stay on this computer, and the sandbox restarts/)).toBeTruthy();
+  expect((await screen.findByRole('checkbox', { name: /A_KEY/ }) as HTMLInputElement).checked).toBe(false);
 });
 
 it('offers all for a new project that uses none yet', async () => {
