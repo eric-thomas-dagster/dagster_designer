@@ -112,12 +112,14 @@ async def use(project: Any, days: int = 30) -> dict[str, Any]:
     found = await plus_change._ask(project, _WHICH)
     keys = [{"path": n["assetKey"]["path"]} for n in found.get("assetNodes") or [] if is_knowledge(n)]
     nodes = (await plus_change._ask(project, _USED, None, {"keys": keys, "limit": _MOST})).get("assetNodes") or [] if keys else []
+    from . import knowledge_ask
+    askers = (await plus_change._ask(project, knowledge_ask._FIND)).get("assetNodes") or [] if keys else []
     sensors: dict[str, Any] = {}
     for n in nodes:
         repo = n.get("repository") or {}
         for s in repo.get("sensors") or []:
             if s["name"].endswith("_usage_sensor"):  # named after the store's resource
                 sensors[(repo.get("location") or {}).get("name")] = {"name": s["name"], "on": (s.get("sensorState") or {}).get("status") == "RUNNING"}
-    return {"knowledge": sorted((of(n, days, time.time()) for n in nodes), key=lambda k: k["asset"]), "sensors": sensors}
+    return {"knowledge": [{**k, "can_ask": knowledge_ask.of(askers, k["asset"], k["code_location"]) is not None} for k in sorted((of(n, days, time.time()) for n in nodes), key=lambda k: k["asset"])], "sensors": sensors}
 
 
