@@ -9,7 +9,7 @@ import { asksForTable, BUCKET_SINCE, BUCKETS, canBeInBucket, fromProject, inBuck
 import { toId } from '@/lib/agentFlow';
 import { freeName, takenNames } from '@/lib/documentSources';
 import {
-  askedAbout, buildSchedule, buildWatch, firstAnswers, claudeCan, isPerFile, isShown, resultOf, shapeOf, usesAi, watchedPlace, wayOf, waysOf, whatIsMissing, withSlackLayout,
+  askedAbout, buildSchedule, buildWatch, firstAnswers, claudeCan, isPerFile, isShown, resultOf, shapeOf, usesAi, watchedPlace, wayOf, waysOf, whatIsMissing, withLayout,
   type PipelineTemplate, type TemplateField,
 } from '@/lib/pipelineTemplates';
 import { modelName } from '@/lib/knowledgeStores';
@@ -75,7 +75,7 @@ export function PipelineSetup({ template, onBack, onShowOnMap }: { template: Pip
   const id = toId(name);
   const { data: library } = useLibraryVersion(project.id);
   const [backup, setBackup] = useState('');
-  const built = id ? withSlackLayout(buildForTabs(template, answers, id, picked, tabs, model, components), template, library?.latest) : [];
+  const built = id ? withLayout(buildForTabs(template, answers, id, picked, tabs, model, components), template, library?.latest) : [];
   const canBackUp = hasAiStep(built) && !!library?.latest && !isOlder(library.latest, BACKUP_SINCE);
   const own = canBackUp ? withBackup(built, backup) : built;
   const perFile = isPerFile(template, answers);

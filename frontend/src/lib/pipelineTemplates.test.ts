@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import {
-  askedAbout, assetsOf, buildPipeline, buildSchedule, buildWatch, fillIn, firstAnswers, isShown, PIPELINE_TEMPLATES, readPipelineTemplates, resultOf, shapeOf, watchedPlace, waysOf, whatIsMissing, withSlackLayout,
+  askedAbout, assetsOf, buildPipeline, buildSchedule, buildWatch, fillIn, firstAnswers, isShown, PIPELINE_TEMPLATES, readPipelineTemplates, resultOf, shapeOf, watchedPlace, waysOf, whatIsMissing, withLayout,
   type PipelineTemplate, type TemplateField,
 } from './pipelineTemplates';
 
@@ -15,19 +15,24 @@ const given = (t: PipelineTemplate, more: Record<string, unknown> = {}) => ({
 const build = (t: PipelineTemplate, more = {}) => buildPipeline(t, given(t, more), 'mine', openai, []);
 
 describe('pipeline templates', () => {
-  it('writes for Slack only when it goes there, and the library can lay it out', () => {
+  it('writes for Slack and email only when it goes there, and the library can lay it out', () => {
     const t = get('news_digest');
     const told = (items: ReturnType<typeof build>) => JSON.stringify(items.find((i) => i.component_id === 'agentic_pipeline')!.attributes);
     const slack = build(t, { send_to: 'slack' });
-    const laidOut = withSlackLayout(slack, t, '0.10.339');
+    const laidOut = withLayout(slack, t, '0.10.339');
     const step = laidOut.find((i) => i.component_id === 'slack_message_send')!;
     expect(step).toMatchObject({ needs_version: '0.10.339', attributes: { title_template: '{title}', text_format: 'markdown', footer_template: 'From mine', upstream_asset_key: 'mine_message' } });
     expect(told(laidOut)).toContain('light Markdown');
     expect(told(laidOut)).not.toContain('without Markdown');
-    expect(withSlackLayout(slack, t, '0.10.338')).toBe(slack);
+    expect(withLayout(slack, t, '0.10.338')).toBe(slack);
     const email = build(t, { send_to: 'email' });
-    expect(withSlackLayout(email, t, '0.10.339')).toBe(email);
+    expect(withLayout(email, t, '0.10.339')).toBe(email);
     expect(told(email)).toContain('without Markdown');
+    const designed = withLayout(email, t, '0.10.340');
+    expect(designed.find((i) => i.component_id === 'smtp_send_asset')).toMatchObject({ needs_version: '0.10.340', attributes: { text_format: 'markdown', footer_template: 'From mine', body_template: '{body}' } });
+    expect(told(designed)).toContain('light Markdown');
+    const teams = build(t, { send_to: 'teams' });
+    expect(withLayout(teams, t, '0.10.340')).toBe(teams);
   });
   it('fills in answers', () => {
     const known = { name: 'x', topic: 'electric buses', repos: ['a/b', 'C d'], none: '', dir: 'C:\\in\\' };
