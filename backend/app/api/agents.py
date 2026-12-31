@@ -770,6 +770,42 @@ async def set_asking(project_id: str, component: str, request: Asking) -> dict[s
     return asking(project_id, component)
 
 
+class Memory(BaseModel):
+    # Where to keep it: empty for a folder of the project, or an address in cloud storage. None: where it is.
+    where: str | None = None
+
+
+@router.get("/{project_id}/memory")
+async def memory(project_id: str) -> dict[str, Any]:
+    """What this project's agents remember about people."""
+    from ..services import agent_memory
+    project, folder = _project(project_id)
+    return await asyncio.to_thread(agent_memory.state, project.components, project_service._get_project_python_path(project), folder)
+
+
+@router.put("/{project_id}/memory")
+async def set_memory(project_id: str, request: Memory) -> dict[str, Any]:
+    from ..services import agent_memory
+    project, folder = _project(project_id)
+    try:
+        await agent_memory.save(project, folder, request.where)
+    except ValueError as e:
+        raise HTTPException(status_code=400, detail=str(e))
+    return await memory(project_id)
+
+
+@router.delete("/{project_id}/memory/{person}")
+async def forget_memory(project_id: str, person: str, fact: str | None = None) -> dict[str, Any]:
+    """Deletes one fact about a person, or everything."""
+    from ..services import agent_memory
+    project, folder = _project(project_id)
+    try:
+        await asyncio.to_thread(agent_memory.forget, project.components, project_service._get_project_python_path(project), folder, person, fact)
+    except ValueError as e:
+        raise HTTPException(status_code=400, detail=str(e))
+    return await memory(project_id)
+
+
 class Tests(BaseModel):
     tests: list[dict[str, Any]]
     looking: list[str] | None = None
