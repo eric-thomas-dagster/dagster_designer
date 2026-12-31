@@ -3515,7 +3515,7 @@ async def materialize_assets(project_id: str, request: MaterializeRequest):
             else:
                 return MaterializeResponse(
                     success=False,
-                    message="No assets found to materialize",
+                    message="There is nothing here to run yet",
                     stdout="",
                     stderr=""
                 )
@@ -3604,9 +3604,9 @@ async def materialize_assets(project_id: str, request: MaterializeRequest):
         print(f"[materialize] stderr: {result.stderr[-4000:]}")
 
         success = result.returncode == 0
-        message = "Materialization completed successfully" if success else "Materialization failed"
+        message = "It ran" if success else "The run failed"
         if added_upstream:
-            message += f" (also built {', '.join(added_upstream)}, which had never been materialized)"
+            message += f" (also built {', '.join(added_upstream)}, which had not run yet)"
 
         # Log an ingestion event per asset key we materialized so the
         # Ingestions tab has real numbers to trend on. We can't cheaply

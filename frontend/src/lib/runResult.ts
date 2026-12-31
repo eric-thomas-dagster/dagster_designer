@@ -47,6 +47,8 @@ export function subscribeRunResult(l: Listener): () => void {
 
 /** Fired when a run of these assets succeeded, so open previews can drop a stale error or old rows. */
 export const ASSETS_RAN_EVENT = 'designer:assets-ran';
+/** Fired when a run started by a click here has ended, well or not. */
+export const RUN_ENDED_EVENT = 'designer:run-ended';
 
 const told = new Map<string, number>();
 

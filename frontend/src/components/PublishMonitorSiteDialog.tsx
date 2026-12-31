@@ -271,7 +271,7 @@ export function PublishMonitorSiteDialog({ open, onOpenChange, projectId, onCrea
     setMaterializing(true);
     try {
       const r: any = await projectsApi.materialize(projectId, created);
-      if (r?.success === false) throw new Error(r?.stderr || r?.message || 'Materialization failed');
+      if (r?.success === false) throw new Error(r?.stderr || r?.message || 'The run failed');
       notify.success('Monitor site built and published. The publish asset\'s metadata has the URL.');
       onOpenChange(false); reset();
     } catch (e: any) {

@@ -447,7 +447,7 @@ export function ProjectManager() {
   const handleMaterializeAll = async () => {
     if (currentProject?.graph?.lazy) {
       // A large project only has the opened groups in the browser -- "all" would silently mean "the loaded few".
-      notify.info(`This project has ${currentProject.graph.lazy.total_assets.toLocaleString()} assets and is loaded group by group, so Materialize All is turned off. Open a group and select the assets to run, or start a backfill for them.`);
+      notify.info(`This project has ${currentProject.graph.lazy.total_assets.toLocaleString()} assets and is loaded group by group, so Run all is turned off. Open a group and select the assets to run, or start a backfill for them.`);
       return;
     }
     if (!currentProject) return;
@@ -525,7 +525,7 @@ export function ProjectManager() {
     const detail = error?.response?.data?.detail;
     const reason = (typeof detail === 'string' ? detail : detail?.message || detail?.error) || error?.message || 'unknown error';
     setMaterializeAllResult({ success: false, message: `Failed to materialize assets: ${reason}` });
-    notify.problem(error, { title: 'Materialize All failed', durationMs: 20000 });
+    notify.problem(error, { title: 'Running everything failed', durationMs: 20000 });
   };
 
   // Runs the non-partitioned remainder of "Materialize All" in one launch.
@@ -550,7 +550,7 @@ export function ProjectManager() {
         console.error('Materialization failed:', result.stderr);
         // A desktop app has no visible console -- explain the actual error right in the toast (raw output under Details).
         const { excerpt, details } = materializeFailure(result);
-        notify.problem(excerpt, { title: 'Materialize All failed', details, durationMs: 20000 });
+        notify.problem(excerpt, { title: 'Running everything failed', details, durationMs: 20000 });
       }
     } catch (error: any) {
       console.error('Materialize all failed:', error);
@@ -569,10 +569,10 @@ export function ProjectManager() {
     });
     if (!r.success) {
       const { excerpt, details } = materializeFailure(r);
-      notify.problem(excerpt, { title: 'Materialize All failed', details, durationMs: 20000 });
+      notify.problem(excerpt, { title: 'Running everything failed', details, durationMs: 20000 });
       throw new Error(r.message || 'Backfill failed'); // keeps the picker open
     }
-    notify.success(r.message || 'Materialize All launched -- check the Runs page for progress.');
+    notify.success(r.message || 'Everything is running. The Runs page shows how far it is.');
     launchedRef.current = true;
     setMaterializeAllPicker(null);
     setIsMaterializingAll(false);
@@ -599,7 +599,7 @@ export function ProjectManager() {
         } else {
           console.error('Materialization failed:', result.stderr);
           const { excerpt, details } = materializeFailure(result);
-          notify.problem(excerpt, { title: 'Materialization failed', details });
+          notify.problem(excerpt, { title: 'The run failed', details });
         }
       } else if (launchpadMode === 'job') {
         const result = await pipelinesApi.launch(currentProject.id, selectedJobName, config, tags);
@@ -1656,11 +1656,11 @@ export function ProjectManager() {
             }
             setMaterializeAllPicker(null);
             setIsMaterializingAll(false);
-            notify.info('Materialize All cancelled.');
+            notify.info('Cancelled. Nothing was run.');
           }}
           projectId={currentProject.id}
           assetKey={materializeAllPicker.pickerAssetKey}
-          title={`Materialize all ${materializeAllPicker.allAssetKeys.length} assets`}
+          title={`Run all ${materializeAllPicker.allAssetKeys.length} steps`}
           description="Partitioned assets share one partition definition -- pick the partition(s) to run them with. Unpartitioned assets run alongside."
           launchLabel="Materialize all"
           onLaunch={handleMaterializeAllBackfill}

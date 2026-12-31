@@ -200,7 +200,7 @@ export function ClassifierConfigStep({
             <div className="bg-blue-50 border border-blue-100 rounded-md p-3 text-xs text-blue-900 space-y-1">
               <p className="font-medium">How this works</p>
               <p>1. You list the possible categories below.</p>
-              <p>2. You save this, then materialize (run) the asset.</p>
+              <p>2. You save this, then run the step.</p>
               <p>3. The model reads each row and assigns it whichever category fits best — automatically, for every row. You never tag anything by hand.</p>
             </div>
 
