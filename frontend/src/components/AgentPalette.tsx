@@ -15,8 +15,8 @@ const ICONS: Record<string, LucideIcon> = {
 };
 const TABS = ['Steps', 'Start & end', 'Tools'] as const;
 const HEADING = 'px-2 pt-1 text-[11px] font-medium leading-[14px] text-gray-500';
-/** Shorter on a low screen, so that all steps are in view: 318px is everything else, the headings included. */
-const ROW_HEIGHT = `clamp(20px, calc((100vh - 318px) / ${STEP_GROUPS.flatMap((g) => g.ops).length}), 28px)`;
+/** Shorter on a low screen, so that all steps are in view: 360px is everything else, the headings included. */
+const ROW_HEIGHT = `clamp(20px, calc((100vh - 360px) / ${STEP_GROUPS.flatMap((g) => g.ops).length}), 28px)`;
 
 /** What can be put on the canvas: a few kinds at a time, so nothing has to be scrolled for. Typing looks through all of them. */
 export function AgentPalette({ starts, ends, tools, answers, busy, button, onAddTools }: {
