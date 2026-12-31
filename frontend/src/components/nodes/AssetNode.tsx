@@ -10,6 +10,7 @@ import { projectsApi } from '@/services/api';
 import { classifyStatus } from '@/lib/status';
 import { useIsRunning } from '@/lib/runningAssets';
 import { useProjectStore } from '@/hooks/useProject';
+import { useSimpleMode } from '@/hooks/useSimpleMode';
 
 // Icon mapping for component icons
 const componentIconMap: Record<string, any> = {
@@ -145,7 +146,8 @@ export const AssetNode = memo(({ data, selected, id }: NodeProps) => {
   const lens: AssetLens = (data.lens as AssetLens) || 'last_run';
   const lensDot = isPipelineBuilder ? null : assetLensDot(lens, data);
 
-  const kinds = shownKinds(data.kinds);
+  const { simple } = useSimpleMode();
+  const kinds = shownKinds(data.kinds, simple);
 
   // Truncate description to 60 characters for display
   const description = hasDescription ? plainData(String(data.description)) : '';

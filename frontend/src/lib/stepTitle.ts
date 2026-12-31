@@ -11,9 +11,10 @@ export function stepTitle(assetKey: string, madeBy?: string | null): string {
 }
 
 /** The small labels on a box, without the ones that only repeat how a step is built. */
-export function shownKinds(kinds: string[] | null | undefined): string[] {
+export function shownKinds(kinds: string[] | null | undefined, simple = false): string[] {
   const words: Record<string, string> = { llm: 'AI', approve: 'approval' };
-  const inner = new Set(['llm_call', 'tool_use_loop', 'mcp_call']);
+  // In Simple mode also not what a step is written in: "python" on every box says nothing to somebody who doesn't write it.
+  const inner = new Set(['llm_call', 'tool_use_loop', 'mcp_call', ...(simple ? ['python', 'pandas', 'polars', 'dataframe'] : [])]);
   return [...new Set((kinds || []).filter((k) => !inner.has(k)).map((k) => words[k] || k.replace(/_/g, ' ')))];
 }
 

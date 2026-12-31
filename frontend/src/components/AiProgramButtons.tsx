@@ -64,6 +64,13 @@ function OtherWays({ ai, current, onPick, children }: { ai: AiProvidersStatus; c
   );
 }
 
+/** Which AI a key or a local server in Settings gives. */
+export function fromSettings(ai: AiProvidersStatus): string {
+  if (ai.local_available && (ai.local_prefer || !(ai.anthropic_available || ai.openai_available))) return `Uses ${ai.local_model || 'the local model'} from your settings`;
+  if (ai.anthropic_available || ai.openai_available) return `Uses ${ai.anthropic_available ? 'Claude' : 'OpenAI'} with the key in your settings`;
+  return 'Uses the AI from your settings';
+}
+
 /** "Uses Claude Code on this computer · Change", under a box where the person can already type. */
 export function WhichAi({ ai, onChange }: Props) {
   const { busy, turnOn } = useTurnOn(onChange);
@@ -72,7 +79,7 @@ export function WhichAi({ ai, onChange }: Props) {
   return (
     <span className="inline-flex items-center gap-1">
       {busy && <Loader2 className="h-3 w-3 animate-spin" />}
-      {uses ? `Uses ${uses.name} on this computer` : 'Uses the AI from your settings'} ·
+      {uses ? `Uses ${uses.name} on this computer` : fromSettings(ai)} ·
       <OtherWays ai={ai} current={uses?.id} onPick={(p) => void turnOn(p)}>
         <button type="button" disabled={busy} className="inline-flex items-center gap-0.5 rounded font-medium text-indigo-700 hover:underline focus:outline-none focus-visible:ring-2 focus-visible:ring-indigo-400">
           Change <ChevronDown className="h-3 w-3" />

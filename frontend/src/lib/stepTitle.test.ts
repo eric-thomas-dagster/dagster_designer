@@ -17,5 +17,7 @@ describe('shownKinds', () => {
   it('says AI, and drops how the step is built', () => {
     expect(shownKinds(['agent', 'llm', 'llm_call'])).toEqual(['agent', 'AI']);
     expect(shownKinds(undefined)).toEqual([]);
+    expect(shownKinds(['python', 'snowflake'])).toEqual(['python', 'snowflake']);
+    expect(shownKinds(['python', 'snowflake'], true)).toEqual(['snowflake']);
   });
 });
