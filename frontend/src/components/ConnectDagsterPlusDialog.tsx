@@ -21,7 +21,7 @@ interface ConnectDagsterPlusDialogProps {
  *   • org (subdomain — e.g. `acme` or `acme.dagster.plus`)
  *   • deployment (usually `prod`)
  *   • token (a Dagster+ user token with read scope)
- *   • optional display name + location filter
+ *   • optional display name
  *
  * The dialog has a "Test connection" affordance so users get a
  * ping/pong before we persist anything.
@@ -33,7 +33,6 @@ export function ConnectDagsterPlusDialog({ open, onOpenChange, onConnected }: Co
   const [region, setRegion] = useState<'us' | 'eu'>('us');
   const [deployment, setDeployment] = useState('');
   const [token, setToken] = useState('');
-  const [location, setLocation] = useState('');
   const [showToken, setShowToken] = useState(false);
   const [testing, setTesting] = useState(false);
   const [connecting, setConnecting] = useState(false);
@@ -64,7 +63,7 @@ export function ConnectDagsterPlusDialog({ open, onOpenChange, onConnected }: Co
 
   const reset = () => {
     setName(''); setDescription(''); setOrg(''); setRegion('us'); setDeployment(''); setToken('');
-    setLocation(''); setTesting(false); setConnecting(false); setTestResult(null);
+    setTesting(false); setConnecting(false); setTestResult(null);
     setShowToken(false);
   };
 
@@ -87,7 +86,6 @@ export function ConnectDagsterPlusDialog({ open, onOpenChange, onConnected }: Co
 // is `data-eng-prod`, not `prod`).
 deployment: deployment.trim(),
         token: token.trim(),
-        location: location.trim() || undefined,
       });
       setTestResult(r);
     } catch (e: any) {
@@ -115,7 +113,6 @@ deployment: deployment.trim(),
 // is `data-eng-prod`, not `prod`).
 deployment: deployment.trim(),
         token: token.trim(),
-        location: location.trim() || undefined,
       });
       notify.success(`Connected to ${proj.dagster_plus_org} · ${proj.dagster_plus_deployment}`);
       onConnected?.(proj);
@@ -239,13 +236,6 @@ deployment: deployment.trim(),
                   value={description} onChange={(e) => setDescription(e.target.value)}
                   placeholder="What this deployment is for"
                   className="w-full px-3 py-2 text-sm border border-gray-300 rounded focus:outline-none focus:ring-2 focus:ring-blue-500" />
-              </div>
-              <div className="col-span-2">
-                <label className="text-[10px] uppercase tracking-wider text-gray-500 mb-1 block">Location filter (optional)</label>
-                <input
-                  value={location} onChange={(e) => setLocation(e.target.value)}
-                  placeholder="e.g. my_code_location — leave blank for all"
-                  className="w-full px-3 py-2 text-sm font-mono border border-gray-300 rounded focus:outline-none focus:ring-2 focus:ring-blue-500" />
               </div>
             </div>
 

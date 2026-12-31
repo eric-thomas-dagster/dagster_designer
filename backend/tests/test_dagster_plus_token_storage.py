@@ -79,3 +79,26 @@ async def test_connect_endpoint_keeps_the_account_token_out_of_the_project_file(
     stored = json.loads((projects / f"{created.id}.json").read_text())
     assert not stored.get("dagster_plus_token")
     assert dpt.project_token(project_service.get_project(created.id)) == ACCOUNT
+
+
+def test_the_location_that_used_to_be_saved_is_left_behind(signed_in, projects, monkeypatch):
+    """It was asked for when connecting and never used. Older project files have it, and an older window still sends it."""
+    from fastapi.testclient import TestClient
+
+    from app.main import app
+    from app.services import dagster_plus_client
+
+    (projects / "p1.json").write_text(json.dumps({**_proj().model_dump(mode="json"), "dagster_plus_location": "sales"}, default=str))
+    old = project_service.get_project("p1")
+    assert old.dagster_plus_org == "acme" and "dagster_plus_location" not in old.model_dump()
+
+    async def fake_query(*a, **k):
+        return {}
+
+    monkeypatch.setattr(dagster_plus_client, "query", fake_query)
+    body = {"name": "Cloud", "org": "acme", "deployment": "prod", "token": "", "location": "sales"}
+    client = TestClient(app)
+    assert client.post("/api/v1/projects/dagster-plus/test", json=body).json()["ok"]
+    created = client.post("/api/v1/projects/dagster-plus/connect", json=body)
+    assert created.status_code == 201 and created.json()["dagster_plus_org"] == "acme"
+    assert "dagster_plus_location" not in json.loads((projects / f"{created.json()['id']}.json").read_text())

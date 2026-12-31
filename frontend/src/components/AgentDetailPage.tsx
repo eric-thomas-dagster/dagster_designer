@@ -9,6 +9,7 @@ import { AgentReceipt } from './AgentReceipt';
 import { AgentCards, PeriodPicker } from './AgentStats';
 import { BackButton } from './BackButton';
 import { PageHeader } from './PageHeader';
+import { NotSent } from './NotSent';
 import { NoRatings, RateAnswer, useRatings } from './RateAnswer';
 
 const PART = 'rounded-lg border border-gray-200 bg-white p-4';
@@ -82,6 +83,7 @@ export function AgentDetailPage({ name, about, steps, history, reading, problem,
       <div className="space-y-4 px-8 pb-8">
         {problem && <p role="alert" className="text-sm text-red-700">Its past runs couldn’t be read. {problem}</p>}
         {reading && <p role="status" className="text-sm text-gray-500">Reading its past runs…</p>}
+        <NotSent projectId={receipts.projectId} assets={receipts.assets} />
         {history && <AgentCards runs={runs} days={days} part={isPartOf(history, days)} rated={rated} />}
         <div role="tablist" aria-label="About this agent" className="flex flex-wrap gap-x-5 border-b border-gray-200">
           {(Object.keys(TABS) as Tab[]).map((t) => (

@@ -1,4 +1,5 @@
 import type { AgentChange, AgentHistory, WordEdit } from '@/lib/agentHistory';
+import { learnComponentIds } from '@/lib/componentId';
 import { trackRun } from '@/lib/runningAssets';
 import axios from 'axios';
 import { notify } from '@/components/Notifications';
@@ -819,7 +820,7 @@ export const projectsApi = {
   // AiAssistantPanel component doesn't care which page it's on.
   // ------------ Dagster+ (cloud) integration ---------------------------
   testDagsterPlusConnection: async (
-    body: { name: string; description?: string; org: string; region?: 'us' | 'eu'; deployment: string; token: string; location?: string },
+    body: { name: string; description?: string; org: string; region?: 'us' | 'eu'; deployment: string; token: string },
   ): Promise<{
     ok: boolean;
     version: string | null;
@@ -832,7 +833,7 @@ export const projectsApi = {
   },
 
   connectDagsterPlus: async (
-    body: { name: string; description?: string; org: string; region?: 'us' | 'eu'; deployment: string; token: string; location?: string },
+    body: { name: string; description?: string; org: string; region?: 'us' | 'eu'; deployment: string; token: string },
   ): Promise<{ id: string; name: string; is_dagster_plus: boolean; dagster_plus_org: string | null; dagster_plus_region: string | null; dagster_plus_deployment: string | null }> => {
     const response = await api.post(`/projects/dagster-plus/connect`, body);
     return response.data as any;
@@ -1820,6 +1821,7 @@ export interface CommunityTemplate {
 export const communityTemplatesApi = {
   manifest: async (): Promise<{ components: CommunityTemplate[] }> => {
     const r = await api.get('/templates/manifest');
+    learnComponentIds(r.data?.components);
     return r.data as { components: CommunityTemplate[] };
   },
 };
@@ -4633,6 +4635,7 @@ export interface AgentLive { agent: string; run_id: string; since: number; now: 
 export interface CopyComparison { state: 'none' | 'running' | 'done' | 'failed'; error?: string | null; steps?: string[]; live?: AgentLastRun | null; copy?: AgentLastRun | null; open?: string | null }
 
 /** What an agent's steps did the last time it ran. `at`: seconds. `input`: what was typed in for it. */
+export interface UnsentMessage { asset: string; run_id: string; at: number; failed: number; sent: number; why: string | null }
 export interface AgentLastRun { at: number; run_id: string; steps: AgentTry['steps']; input?: string | null; /** The day it ran for. */ partition?: string | null }
 
 /** An example of what an agent gets, and what a good answer does: one thing on each line. */
@@ -4820,6 +4823,9 @@ export const agentsApi = {
   live: async (projectId: string): Promise<{ agents: AgentLive[] }> => (await api.get(`/agents/${projectId}/live`)).data,
   lastRun: async (projectId: string, agent: string, assets: string[], inputTag?: string): Promise<{ last: AgentLastRun | null; ready: boolean }> =>
     (await api.get(`/agents/${projectId}/last-run?${new URLSearchParams([['agent', agent], ...(inputTag ? [['input_tag', inputTag]] : []), ...assets.map((a) => ['asset', a])])}`)).data,
+  /** Messages with its answer that didn't go out the last time. `assets`: what it saves. */
+  unsent: async (projectId: string, assets: string[]): Promise<{ messages: UnsentMessage[]; ready: boolean }> =>
+    (await api.get(`/agents/${projectId}/unsent?${new URLSearchParams(assets.map((a) => ['asset', a]))}`)).data,
   /** `ready` is false while Dagster is still starting. */
   receipt: async (projectId: string, runId: string, assets: string[], inputTag?: string): Promise<{ receipt: AgentReceipt | null; ready: boolean }> =>
     (await api.get(`/agents/${projectId}/receipt?${new URLSearchParams([['run_id', runId], ...(inputTag ? [['input_tag', inputTag]] : []), ...assets.map((a) => ['asset', a])])}`)).data,
