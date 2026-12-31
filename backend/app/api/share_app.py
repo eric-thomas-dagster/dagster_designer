@@ -164,7 +164,7 @@ def build_app_steps(req: ShareAppRequest, hosting_target: str = "vercel") -> lis
     if req.columns:
         found.append({"op": "select", "columns": req.columns})
     tool: dict[str, Any] = {
-        "asset_key": report, "fields_as": "run_config", "rows_from": "rows", "total_from": "total",
+        "asset_key": report, "source_asset_keys": [req.asset_key], "fields_as": "run_config", "rows_from": "rows", "total_from": "total",
         "submit_label": req.button.strip() or "Show me", "result_label": "Download for Excel (CSV)", "fields": fields,
     }
     if req.columns:
@@ -176,7 +176,7 @@ def build_app_steps(req: ShareAppRequest, hosting_target: str = "vercel") -> lis
     return [
         *connection,
         {"component_id": "pandas_pipeline", "instance_name": report, "attributes": {
-            "asset_name": report, "description": f"The rows somebody asked for in the app “{title}”.", "parameters": values,
+            "asset_name": report, "description": f"The rows somebody asked for in the app {title}.", "parameters": values,
             "steps": [
                 {"id": "found", "source": {"kind": "upstream", "upstream_asset_key": req.asset_key}, "operations": found},
                 {"name": "result", "op": "lookup", "input": "found", "first_row_only": False, "max_rows": req.max_rows},
@@ -207,6 +207,85 @@ async def app_options(project_id: str):
                      "fields": [f for f in v["fields"] if f["name"] not in OWN[k]], "protection": v["protection"]} for k, v in TARGETS.items()],
         "protection_modes": PROTECTION_MODES,
     }
+
+
+KINDS = {"tool": "Form", "chat": "Chat", "dashboard": "Dashboard", "blog": "Blog", "landing": "Page", "directory": "Directory", "changelog": "Changelog", "map": "Map", "workbook": "Dashboard", "hitl": "Approvals"}
+_PAGE, _ONLINE = re.compile(r"^Static (\w+) site rendered into "), re.compile(r"^Static files published to ")
+_MADE_QUERY = """
+query DesignerApps($keys: [AssetKeyInput!]!) {
+  assetNodes(assetKeys: $keys) { assetKey { path } assetMaterializations(limit: 1) { timestamp metadataEntries {
+    label ... on TextMetadataEntry { text } ... on UrlMetadataEntry { url } ... on BoolMetadataEntry { boolValue } } } }
+}
+"""
+
+
+def _made(nodes: list[dict]) -> dict[str, dict[str, Any]]:
+    """{asset: {at, <metadata>}} of the last time each was made."""
+    out = {}
+    for n in nodes:
+        for m in (n.get("assetMaterializations") or [])[:1]:
+            entries = {e["label"]: next((e[k] for k in ("url", "text", "boolValue") if e.get(k) is not None), None) for e in m.get("metadataEntries") or []}
+            out["/".join(n["assetKey"]["path"])] = {**entries, "at": float(m["timestamp"]) / 1000}
+    return out
+
+
+def apps_in(nodes: list[dict[str, Any]], made: dict[str, dict[str, Any]], hosting: dict[str, dict[str, Any]]) -> list[dict[str, Any]]:
+    """Every page of the project, whichever way it was added. `nodes`: the map's own, with a `component_attributes` for those on this computer.
+    A page and the step that publishes it are one app. `hosting`: the settings of each shared connection."""
+    def is_page(d):
+        return str(d.get("component_type") or "").endswith("StaticSiteComponent") or bool(_PAGE.match(d.get("description") or "")) or "site_type" in made.get(d["asset_key"], {})
+
+    def is_online(d):
+        return str(d.get("component_type") or "").endswith("StaticSitePublishComponent") or bool(_ONLINE.match(d.get("description") or ""))
+    out = []
+    for d in (n for n in nodes if n.get("asset_key") and is_page(n)):
+        key, attrs, last = d["asset_key"], d.get("component_attributes") or {}, made.get(d["asset_key"], {})
+        site = attrs.get("site_type") or last.get("site_type") or next(iter(_PAGE.findall(d.get("description") or "")), "")
+        tool = attrs.get("tool") or {}
+        # Only a form whose table comes back is a report app; the others start something.
+        kind = "Report app" if site == "tool" and tool.get("rows_from") else KINDS.get(site, "Page")
+        online = next((n for n in nodes if n.get("asset_key") and is_online(n) and key in (n.get("deps") or [])), None)
+        set_to = (online or {}).get("component_attributes") or {}
+        shared = hosting.get(set_to.get("hosting_resource_key") or "", {})
+        put = made.get(online["asset_key"], {}) if online else {}
+        real = put if str(put.get("dry_run")).lower() != "true" else {}
+        out.append({
+            "key": key, "title": attrs.get("site_title") or last.get("site_title") or "", "kind": kind, "site_type": site,
+            "reads": tool.get("source_asset_keys") or [k for k in d.get("deps") or [] if not is_page({"asset_key": k})],
+            "online_key": online["asset_key"] if online else None, "target": set_to.get("target") or shared.get("target") or put.get("target"),
+            "who": _who({**shared, **{k: v for k, v in set_to.items() if v}}) if set_to else None,
+            "url": real.get("url") or set_to.get("public_url"), "published_at": real.get("at"), "made_at": last.get("at"),
+        })
+    return sorted(out, key=lambda a: (a["kind"] != "Report app", (a["title"] or a["key"]).lower()))
+
+
+def _who(s: dict[str, Any]) -> str:
+    """Who can open it, in words. Only what the settings say: a login on the host itself isn't in them."""
+    signin = s.get("vercel_signin") or s.get("protection") or {}
+    if isinstance(signin, dict) and (names := [*(signin.get("allowed_email_domains") or []), *(signin.get("allowed_emails") or [])]):
+        return "Sign-in: " + ", ".join(map(str, names[:3])) + (f" and {len(names) - 3} more" if len(names) > 3 else "")
+    if signin:
+        return "Sign-in or password"
+    if s.get("vercel_protection") not in (None, "", "none"):
+        return "Your team on the host"
+    return "Anyone with the link"
+
+
+@router.get("/{project_id}/apps")
+async def project_apps(project_id: str):
+    """The pages this project makes, with their address once they are online. `ready`: whether Dagster could say what was published."""
+    from app.api.projects import _run_dagster_graphql
+
+    project = project_service.get_project(project_id)
+    if not project:
+        raise HTTPException(status_code=404, detail="Project not found")
+    nodes = [n.data for n in (project.graph.nodes if project.graph else []) if n.node_kind == "asset"]
+    hosting = {(c.attributes or {}).get("resource_key") or HOSTING: c.attributes or {} for c in (project.components or []) if c.component_type.endswith(".SiteHostingResourceComponent")}
+    keys = [d["asset_key"] for d in nodes if d.get("asset_key") and (
+        _PAGE.match(d.get("description") or "") or _ONLINE.match(d.get("description") or "") or "html" in (d.get("kinds") or [])
+        or str(d.get("component_type") or "").endswith(("StaticSiteComponent", "StaticSitePublishComponent")))]
+    got = await _run_dagster_graphql(project, _MADE_QUERY, {"keys": [{"path": k.split("/")} for k in keys]}) if keys else {}
+    return {"apps": apps_in(nodes, _made((got or {}).get("assetNodes") or []), hosting), "ready": got is not None}
 
 
 @router.post("/{project_id}/plan")

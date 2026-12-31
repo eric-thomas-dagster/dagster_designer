@@ -4512,7 +4512,17 @@ export interface AppOptions {
   targets: Array<{ id: string; label: string; own: MonitorSiteTargetField[]; fields: MonitorSiteTargetField[]; protection: string[] }>;
   protection_modes: Record<string, { label: string; help: string }>;
 }
+export interface ProjectApp {
+  key: string; title: string; kind: string; site_type: string; reads: string[];
+  /** The step that puts it online. */
+  online_key: string | null; target: string | null;
+  /** Who can open it; null when that can't be read, as on Dagster+. */
+  who: string | null; url: string | null;
+  /** Seconds. */
+  published_at: number | null; made_at: number | null;
+}
 export const shareAppApi = {
+  apps: async (projectId: string): Promise<{ apps: ProjectApp[]; ready: boolean }> => (await api.get(`/share-app/${projectId}/apps`)).data,
   options: async (projectId: string): Promise<AppOptions> => (await api.get<AppOptions>(`/share-app/${projectId}/options`)).data,
   /** The steps to add. Nothing is added by asking. */
   plan: async (projectId: string, body: Record<string, unknown>): Promise<{ items: Array<{ component_id: string; instance_name: string; attributes: Record<string, any>; needs_version?: string }> }> =>

@@ -37,7 +37,7 @@ def test_the_first_app_sets_up_the_hosting_and_the_next_one_uses_it():
     assert "vercel_project" not in h and "vercel_env" not in h
     assert [s["instance_name"] for s in (report, page, online)] == ["shop_orders_report", "shop_orders_report_app", "shop_orders_report_online"]
     tool = page["attributes"]["tool"]
-    assert tool["asset_key"] == "shop_orders_report" and "graphql_url" not in tool and page["attributes"]["hosting_resource_key"] == "site_hosting"
+    assert tool["asset_key"] == "shop_orders_report" and tool["source_asset_keys"] == ["orders"] and "graphql_url" not in tool and page["attributes"]["hosting_resource_key"] == "site_hosting"
     assert {f["name"] for f in tool["fields"]} == set(report["attributes"]["parameters"])
     assert tool["result_columns"] == ["order_id", "status"] and page["needs_version"] == NEEDS
     assert online["attributes"] == {"asset_name": "shop_orders_report_online", "upstream_asset_key": "shop_orders_report_app",
@@ -78,3 +78,25 @@ def test_says_what_is_missing(change, says):
 def test_a_key_itself_is_refused():
     with pytest.raises(ValueError):
         ask(new_hosting={**HOST, "token_env_var": "user:abc123-secret"})
+
+
+def test_the_list_of_apps_puts_a_page_and_its_publishing_together():
+    from app.api.share_app import _made, apps_in
+    items = {i["instance_name"]: i for i in build_app_steps(ask())}
+    local = [{"asset_key": "orders", "deps": []},
+             {"asset_key": "shop_orders_report_app", "component_type": "x.StaticSiteComponent", "component_attributes": items["shop_orders_report_app"]["attributes"]},
+             {"asset_key": "shop_orders_report_online", "component_type": "x.StaticSitePublishComponent", "deps": ["shop_orders_report_app"], "component_attributes": items["shop_orders_report_online"]["attributes"]}]
+    hosting = {"site_hosting": items["site_hosting"]["attributes"]}
+    [app] = apps_in(local, {}, hosting)
+    assert (app["title"], app["kind"], app["reads"], app["target"]) == ("Shop orders report", "Report app", ["orders"], "vercel")
+    assert app["who"] == "Sign-in: example.com" and app["url"] is None and app["published_at"] is None
+    # On Dagster+ there are no settings to read: only descriptions and what the last run said.
+    live = [{"asset_key": "a/site", "description": "Static dashboard site rendered into out.", "deps": ["orders"]},
+            {"asset_key": "a/up", "description": "Static files published to vercel.", "deps": ["a/site"]}, {"asset_key": "orders", "description": None}]
+    def node(path, **meta):
+        return {"assetKey": {"path": path}, "assetMaterializations": [{"timestamp": "5000", "metadataEntries": [{"label": k, "url" if k == "url" else "boolValue" if k == "dry_run" else "text": v} for k, v in meta.items()]}]}
+    made = _made([node(["a", "site"], site_title="Sales"), node(["a", "up"], url="https://s.example.com", dry_run=False, target="vercel")])
+    [app] = apps_in(live, made, {})
+    assert (app["title"], app["kind"], app["url"], app["published_at"], app["who"]) == ("Sales", "Dashboard", "https://s.example.com", 5.0, None)
+    made = _made([node(["a", "up"], url="https://s.example.com", dry_run=True)])
+    assert apps_in(live, made, {})[0]["url"] is None        # a rehearsal put nothing online

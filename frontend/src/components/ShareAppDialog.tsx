@@ -127,8 +127,8 @@ export function ShareAppDialog({ open, onClose, projectId, assetKey }: { open: b
               <p className="font-medium">The app is in your project. To put it online:</p>
               <ol className="list-decimal space-y-1.5 pl-5">
                 <li>Publish this project to Dagster+, with its keys. The page runs there, so it works when this computer is off.</li>
-                <li>On Dagster+, run <b>{assetKey}</b> once, so there are rows to search.</li>
-                <li>Then run <b>{done.page}</b> and <b>{done.online}</b> together. The address of the page is in the result of {done.online}.</li>
+                <li>On Dagster+, run <b>{assetKey}</b>, <b>{done.page}</b> and <b>{done.online}</b> together. The table is made first, and the page only goes online when that worked.</li>
+                <li>The address of the page is in the result of {done.online}, and here under Apps.</li>
               </ol>
               <div className="flex justify-end pt-2"><button type="button" onClick={onClose} className="rounded-md bg-blue-600 px-3 py-1.5 text-sm font-medium text-white hover:bg-blue-700">Done</button></div>
             </div>
