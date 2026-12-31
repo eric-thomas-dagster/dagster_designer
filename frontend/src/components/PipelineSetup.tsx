@@ -6,6 +6,7 @@ import { isOlder } from '@/lib/agentLookups';
 import { BACKUP_SINCE, hasAiStep, withBackup } from '@/lib/backupModel';
 import { useLibraryVersion } from '@/lib/libraryVersion';
 import { asksForTable, BUCKET_SINCE, BUCKETS, canBeInBucket, fromProject, inBucket, isBucket, isFromProject, keepsFiles, projectAsset, readsBucket, tablesOf } from '@/lib/templateFiles';
+import { emailOf, isColor } from '@/lib/emailPreview';
 import { toId } from '@/lib/agentFlow';
 import { freeName, takenNames } from '@/lib/documentSources';
 import {
@@ -19,7 +20,9 @@ import { describeWhen, isValidCron, type When } from '@/lib/quickSchedule';
 import api, { assetsApi, filesApi, projectsApi } from '@/services/api';
 import { AccountsField } from './AccountsField';
 import { BackupAI } from './BackupAI';
+import { ColorField } from './ColorField';
 import { ConnectionField } from './ConnectionField';
+import { EmailPreview } from './EmailPreview';
 import { firstModel, ModelFields, modelIsReady, type ModelChoice } from './KnowledgeFields';
 import { LocalFileNotice, PathBrowseButton } from './PathField';
 import { SavedKeyField } from './SavedKeyField';
@@ -106,10 +109,11 @@ export function PipelineSetup({ template, onBack, onShowOnMap }: { template: Pip
       if (made) openRecipeEditor(made.id);
     },
   } : undefined;
+  const email = emailOf(steps);
   const set = (field: string, value: unknown) => setAnswers((a) => ({ ...a, [field]: value }));
 
   return (
-    <TemplateFrame title={template.title} description={template.description} steps={template.shows} items={items} show={resultOf(own, id)} runFirst={made?.ready ? used.filter((a) => !made.assets[a]?.at) : []} missing={missing} startsItself={watching} next={next} onBack={onBack} onShowOnMap={onShowOnMap} runLabel="Run it now" doneTitle="Here is the result">
+    <TemplateFrame aside={email && <EmailPreview projectId={project.id} settings={email} title={name} />} title={template.title} description={template.description} steps={template.shows} items={items} show={resultOf(own, id)} runFirst={made?.ready ? used.filter((a) => !made.assets[a]?.at) : []} missing={missing} startsItself={watching} next={next} onBack={onBack} onShowOnMap={onShowOnMap} runLabel="Run it now" doneTitle="Here is the result">
       {template.form.map((part) => {
         const fields = part.fields.filter((f) => isShown(f.when, answers) && (f.type !== 'one_way' || waysOf(f, answers).length > 0));
         return fields.length > 0 && (
@@ -274,6 +278,12 @@ function Question({ field, shape, value, onChange, projectId, columns, tables, g
       </div>
     );
   }
+  if (isColor(shape.setting)) return (
+    <div role="group" aria-label={field.label} className="text-xs font-medium text-gray-700">{field.label}
+      <div className="mt-1"><ColorField label={field.label} value={value ?? ''} onChange={onChange} placeholder={String(field.example ?? '#4136d1')} className={INPUT} /></div>
+      {help && <p className="mt-1 font-normal text-gray-500">{help}</p>}
+    </div>
+  );
   return (
     <div>
     <Field label={label} help={help}>

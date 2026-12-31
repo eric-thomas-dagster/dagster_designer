@@ -4939,6 +4939,13 @@ export interface LiveConnection {
 /** What agents should know about tables, kept in a GitHub repository. */
 export interface TableNotes { tables: Record<string, any>[]; metrics: Record<string, any>[]; branch: string; folder: string; version: string; problems: string[]; token_env_var: string }
 
+interface EmailToDraw { settings: Record<string, any>; rows?: Record<string, any>[]; title?: string }
+export const emailsApi = {
+  /** How the email of a step with these settings looks. `error` says what to change. */
+  preview: async (projectId: string, email: EmailToDraw): Promise<{ subject?: string; text?: string; html?: string | null; error?: string }> => (await api.post(`/emails/${projectId}/preview`, email)).data,
+  test: async (projectId: string, email: EmailToDraw & { to: string }): Promise<{ ok: boolean; message: string }> => (await api.post(`/emails/${projectId}/test`, email, { timeout: 60_000 })).data,
+};
+
 export const connectionsApi = {
   tableNotes: async (projectId: string, body: { connection: string; repository: string; branch?: string; folder: string }): Promise<TableNotes> =>
     (await api.post(`/connections/${projectId}/table-notes`, body, { timeout: 120_000 })).data,
