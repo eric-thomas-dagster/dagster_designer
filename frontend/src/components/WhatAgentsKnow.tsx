@@ -11,6 +11,7 @@ import { checksIn, saveChecks } from '@/lib/knowledgeChecks';
 import { agentsApi, knowledgeApi, projectsApi, type KnowledgeAsks, type KnowledgeUse } from '@/services/api';
 import { lazyComponent } from '@/lib/lazyComponent';
 import { Passages } from './AgentReceipt';
+import { BestFirst } from './BestFirst';
 import { KnowledgeBaseDialog } from './KnowledgeBaseView';
 import { KnowledgeChecks } from './KnowledgeChecks';
 import { UseOutside } from './UseOutside';
@@ -138,6 +139,7 @@ function Knowledge({ projectId, lookup, components, who, use, known, days, built
         </div>
       )}
       {out > 0 && <p className="mt-2 text-gray-600">{out === 1 ? 'One passage is left out: agents don’t get it, because it keeps being rated badly.' : `${out} passages are left out: agents don’t get them, because they keep being rated badly.`} Correct the document and run it again, or wait: old ratings stop counting.</p>}
+      {searchable && !empty && passages.length > 0 && who.length > 0 && <BestFirst projectId={projectId} lookup={lookup} components={components} onSaved={() => { if (asked) void found.refetch(); }} />}
       {searchable && !empty && passages.length > 0 && (
         <form className="mt-3 flex gap-2" onSubmit={(e) => { e.preventDefault(); setAsked(text.trim()); }}>
           <input value={text} onChange={(e) => { setText(e.target.value); if (!e.target.value.trim()) setAsked(''); }} aria-label={`Ask ${readable(lookup.assetName)}`} placeholder="Ask something, to see what an agent would find" className="min-w-0 flex-1 rounded-md border border-gray-300 px-3 py-1.5 text-sm" />

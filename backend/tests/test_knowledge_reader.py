@@ -72,3 +72,24 @@ def test_one_process_answers_several_questions(tmp_path):
     finally:
         knowledge_reader.stop_for(tmp_path)
     assert str(tmp_path) not in knowledge_reader._readers
+
+
+def test_trying_it_puts_the_passages_in_the_order_agents_get_them(monkeypatch):
+    tool = _c("x.KnowledgeSearchServerComponent", knowledge_base="kb", rerank_model="llm/m", rerank_api_key_env_var="K")
+    base = _c(CEP, asset_name="kb", steps=STEPS)
+    spec = knowledge_reader.knowledge_base_spec([base, tool], "kb")
+    assert spec["rerank"] == {"model": "llm/m", "key": "K"}
+    assert "rerank" not in knowledge_reader.knowledge_base_spec([base, _c("x.KnowledgeSearchServerComponent", knowledge_base="other", rerank_model="llm/m")], "kb")
+
+    asked = []
+    part = SimpleNamespace(_apply_rerank_model=lambda q, texts, model, key: asked.append((q, model, key)) or [len(t) for t in texts])
+    monkeypatch.setitem(sys.modules, "library_part", part)
+    monkeypatch.setattr(reader, "library_class", lambda _t: type("Tool", (), {"__module__": "library_part"}))
+    monkeypatch.setattr(reader, "query_vector", lambda *_a: [1.0])
+    monkeypatch.setattr(reader, "store", lambda _s: __import__("contextlib").nullcontext((None, lambda _v, _k: [
+        reader.passage("a", "short", {}), reader.passage("b", "the longest one", {}), reader.passage("c", "left out, though it is longer", {"feedback_quarantined": True})])))
+    monkeypatch.delenv("K", raising=False)
+    assert "K is empty" in reader.answer({"op": "search", "query": "q", "spec": spec})["error"]
+    monkeypatch.setenv("K", "x")
+    assert [p["id"] for p in reader.answer({"op": "search", "query": "q", "spec": spec})["passages"]] == ["b", "a"]
+    assert asked == [("q", "llm/m", "K")]

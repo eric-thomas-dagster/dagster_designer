@@ -85,5 +85,9 @@ def knowledge_base_spec(components: list[Any], asset_key: str) -> dict[str, Any]
             raise LookupError(f"The connection {key!r} isn't in this project.")
         return {"type": c.component_type, "attributes": dict(c.attributes)} if c else None
 
-    return {"write": steps["write_vector_store"], "embed": steps.get("embed") or {}, "connection": connection(a.get("vector_store_resource_key")),
+    # The search agents use may have an AI put the best first. Trying it here has to give what they get.
+    tool = next((t for t in ((c.attributes or {}) for c in components if (c.component_type or "").endswith("KnowledgeSearchServerComponent"))
+                 if t.get("knowledge_base") == asset_key and t.get("rerank_model")), None)
+    rerank = {"model": tool["rerank_model"], "key": tool.get("rerank_api_key_env_var") or "COHERE_API_KEY"} if tool else None
+    return {**({"rerank": rerank} if rerank else {}), "write": steps["write_vector_store"], "embed": steps.get("embed") or {}, "connection": connection(a.get("vector_store_resource_key")),
             "embedding_connection": connection(a.get("embedding_resource_key"))}

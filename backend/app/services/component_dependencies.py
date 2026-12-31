@@ -174,6 +174,7 @@ def requirements_for_config(component_id: str, attributes: dict | None) -> list[
     elif component_id == "knowledge_search_server":
         out += _EMBEDDING_PACKAGES.get(attrs.get("embed_provider") or "sentence_transformers", [])
         out += {**_STORE_PACKAGES, "faiss": ["faiss-cpu"]}.get(attrs.get("provider") or "chromadb", [])
+        out += ["litellm"] if attrs.get("rerank_model") else []
     elif component_id == "postgres_resource":
         out += _POSTGRES_DRIVERS  # it hands its plain postgresql:// address to the steps that use it
     elif component_id == "knowledge_graph_search_server":
