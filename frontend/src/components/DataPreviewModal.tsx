@@ -10,6 +10,7 @@ import { ReturnedValue } from './AgentAnswerView';
 import { ColumnProfilePanel } from './ColumnProfilePanel';
 import { assetsApi, projectsApi, partitionsApi, type AssetDataPreview } from '@/services/api';
 import { notify, confirmDialog, promptDialog } from './Notifications';
+import { stepTitle } from '@/lib/stepTitle';
 import { useLibraryVersion, useUpgradeLibrary } from '@/lib/libraryVersion';
 import { CommunityTransformPicker } from './CommunityTransformPicker';
 import { ColumnHeaderSummary, ColumnProfileStrip, ColumnStatsToggle, computeProfile, useColumnStatsExpanded } from './ColumnProfileStrip';
@@ -2177,7 +2178,7 @@ export function DataPreviewModal({
               <TableIcon className="w-5 h-5 text-blue-600" />
               <div>
                 <Dialog.Title className="text-lg font-semibold text-gray-900">
-                  {existingPipeline ? `Edit steps: ${existingPipeline.componentId}` : `${mode === 'view' ? 'Data Preview' : 'Transform Data'}: ${assetName}`}
+                  {existingPipeline ? `Edit steps: ${stepTitle(existingPipeline.componentId)}` : `${mode === 'view' ? 'The data' : 'Transform'}: ${stepTitle(assetName)}`}
                 </Dialog.Title>
                 {existingPipeline && (
                   <div className="text-sm text-gray-600 mt-0.5 flex items-center gap-2 flex-wrap">
@@ -2203,7 +2204,7 @@ export function DataPreviewModal({
                         </select>
                       </label>
                     )}
-                    <span>Starts from {existingPipeline.sourceLabel}</span>
+                    <span>Starts from {existingPipeline.sourceLabel.startsWith('asset ') ? stepTitle(existingPipeline.sourceLabel.slice(6)) : existingPipeline.sourceLabel}</span>
                   </div>
                 )}
                 {displayData && displayData.success && (
@@ -4172,11 +4173,11 @@ export function DataPreviewModal({
                     <div className="space-y-3">
                       <h3 className="text-sm font-semibold text-gray-900 flex items-center">
                         <Save className="w-4 h-4 mr-2 text-green-600" />
-                        {existingPipeline ? `Save steps of ${existingPipeline.componentId}` : existingComponentId ? 'Update Transformation' : 'Save Transformation'}
+                        {existingPipeline ? 'Save your changes' : existingComponentId ? 'Save your changes' : 'Save it as a new step'}
                       </h3>
                       {existingPipeline ? (
                         <p className="text-xs text-gray-500">
-                          Saves these steps into this asset's pipeline, in the order shown in the recipe.
+                          Keeps these steps in “{stepTitle(existingPipeline.componentId)}”, in this order.
                         </p>
                       ) : (
                       <input

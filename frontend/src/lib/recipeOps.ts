@@ -812,7 +812,7 @@ export function describeOp(op: PipelineOp): { label: string; detail?: string; ic
   const kind = String(op?.op ?? '?').toLowerCase();
   switch (kind) {
     case 'filter': if (/^"(?:[^"]|"")+" IS NOT NULL(?: OR "(?:[^"]|"")+" IS NOT NULL)*$/.test(String(op.predicate))) return { label: String(op.predicate).includes(' OR ') ? 'Drop empty rows' : `Drop rows without ${String(op.predicate).slice(1, -13)}`, icon: 'filter' };
-      return { label: 'Filter', detail: op.predicate, icon: 'filter' };
+      return { label: 'Keep rows where', detail: op.predicate, icon: 'filter' };
     case 'with_columns': {
       const all = { ...(op.expressions || {}), ...(op.python_expressions || {}) };
       const names = Object.keys(all);
@@ -823,8 +823,8 @@ export function describeOp(op: PipelineOp): { label: string; detail?: string; ic
     case 'select': return { label: 'Keep columns', detail: list(op.columns), icon: 'cols' };
     case 'drop': return { label: 'Drop columns', detail: list(op.columns), icon: 'cols' };
     case 'rename': return { label: 'Rename columns', detail: op.mapping ? Object.entries(op.mapping).map(([k, v]) => `${k}→${v}`).join(', ') : op.name_expression, icon: 'cols' };
-    case 'group_by': return { label: 'Group by', detail: `${list(op.group_by)} · ${Object.keys(op.aggregations || {}).length} agg(s)`, icon: 'group' };
-    case 'sort': return { label: `Sort ${op.descending ? 'DESC' : 'ASC'}`, detail: list(op.by), icon: 'sort' };
+    case 'group_by': return { label: list(op.group_by) ? `Totals for each ${list(op.group_by)}` : 'Totals', detail: list(Object.keys(op.aggregations || {})) || undefined, icon: 'group' };
+    case 'sort': return { label: `Sort by ${list(op.by)}`, detail: Array.isArray(op.descending) ? undefined : op.descending ? 'Z to A, high to low' : 'A to Z, low to high', icon: 'sort' };
     case 'head': case 'limit': return { label: 'Limit', detail: `${op.n} rows`, icon: 'play' };
     case 'sample': return {
       label: op.random === false ? 'Keep first rows' : 'Random sample',

@@ -50,7 +50,7 @@ function document(r: Record<string, unknown>): AgentAnswer | null {
   const parts = Object.entries(r).filter(([k, v]) => k === 'sections' && Array.isArray(v) && v.some(isRecord));
   const titled = TITLES.find((k) => words(r[k]));
   const led = LEADS.find((k) => words(r[k]) && k !== titled);
-  if (!parts.length && !(titled && led && String(r[led]).length > 80) && !(Object.keys(r).length === 1 && led)) return null;
+  if (!parts.length && !(titled && led && String(r[led]).length > 80) && !(Object.keys(r).length === 1 && led) && !(Object.keys(r).length === 2 && titled && titled !== 'name' && led)) return null;
   const out: Extract<AgentAnswer, { kind: 'document' }> = { kind: 'document', title: titled ? String(r[titled]) : '', lead: led ? String(r[led]) : '', figures: [], details: [], sections: [] };
   for (const [k, v] of Object.entries(r)) {
     if (k === titled || k === led || v === null || v === '' || (Array.isArray(v) && !v.length)) continue;
@@ -102,6 +102,8 @@ export function readAnswer(text: string, cut = false): AgentAnswer {
     try {
       let value: unknown;
       try { value = JSON.parse(body); } catch (e) { if (!cut || (value = closeJson(body.replace(/^```(?:json)?\s*/, ''))) === undefined) throw e; }
+      // A step that writes JSON gives its text, and once more what is in it: the second one is for reading.
+      if (isRecord(value) && isRecord(value.extracted) && Object.keys(value).every((k) => k === 'extracted' || k === 'text' || WORKINGS.includes(k))) value = value.extracted;
       if (isRecord(value)) return document(value) ?? details(value);
       if (Array.isArray(value) && value.length > 0 && value.every((r) => isRecord(r) && 'text' in r)) return { kind: 'items', items: value.map(item) };
       if (Array.isArray(value) && value.length > 0 && value.every((r) => typeof r === 'string')) return { kind: 'text', text: value.map((s) => `- ${s}`).join('\n') };
