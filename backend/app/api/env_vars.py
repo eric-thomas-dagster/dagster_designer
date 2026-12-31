@@ -382,6 +382,42 @@ async def send_keys(project_id: str, request: SendKeysRequest):
     return await plus_keys.send(project, org, region, token, request.deployment.strip(), request.location_name.strip())
 
 
+class BringKeysRequest(BaseModel):
+    deployment: str
+    names: list[str]
+
+
+def _here(project_id: str, deployment: str):
+    """The project on this computer, and how to ask the deployment."""
+    project = _any_project(project_id)
+    if project.is_dagster_plus:
+        raise HTTPException(status_code=400, detail="This project lives on Dagster+ and has no files on this computer. Open one that does to copy keys to it.")
+    org, deployment, token, region = _dagster_plus_creds(project, deployment)
+    return project, org, region, token, deployment
+
+
+@router.get("/{project_id}/bring-keys")
+async def keys_to_bring(project_id: str, deployment: str):
+    """The keys of a deployment this project could have here too, and which it has already. Never the values."""
+    from ..services import plus_keys
+    try:
+        return {"keys": await plus_keys.offered(*_here(project_id, deployment))}
+    except DagsterPlusError as e:
+        raise HTTPException(status_code=502, detail=str(e))
+
+
+@router.post("/{project_id}/bring-keys")
+async def bring_keys(project_id: str, request: BringKeysRequest):
+    """Copy the named keys of a deployment into this project's .env."""
+    from ..services import plus_keys
+    try:
+        return {"copied": await plus_keys.bring(*_here(project_id, request.deployment), request.names)}
+    except ValueError as e:
+        raise HTTPException(status_code=409, detail=str(e))
+    except DagsterPlusError as e:
+        raise HTTPException(status_code=502, detail=str(e))
+
+
 @router.post("/{project_id}/cloud-secrets/{secret_id}/value")
 async def see_cloud_secret(project_id: str, secret_id: str, deployment: str | None = None):
     """The value of one key, for somebody who pressed the eye."""

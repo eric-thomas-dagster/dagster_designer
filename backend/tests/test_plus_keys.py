@@ -81,3 +81,34 @@ def test_the_page_can_ask_which_keys_are_there_already(plus):
     now = ask(deployment="prod", location_name="demo")
     assert now["there"] == ["CRM_KEY"] and "hidden" not in str(now)
     assert ask(deployment="prod", location_name="another")["there"] == ["CRM_KEY", "OPENAI_API_KEY"]
+
+
+def test_a_deployments_keys_come_to_this_computer(plus, tmp_path, monkeypatch):
+    import subprocess
+    from app.services.dagster_plus_client import SECRET_VALUE_QUERY
+    asked = plus_keys.query
+
+    async def query(org, deployment, token, q, **k):
+        return {"secretsOrError": {"secrets": [{"id": s["id"], "secretValue": s["secretValue"], "canViewSecretValue": s["canViewSecretValue"]} for s in plus.secrets]}} if q == SECRET_VALUE_QUERY else await asked(org, deployment, token, q, **k)
+    monkeypatch.setattr(plus_keys, "query", query)
+    plus.secrets = [
+        {**_secret("DB_URL"), "id": "1", "secretValue": "live"}, {**_secret("DB_URL", full=False), "id": "2", "secretValue": "my own $1 #x", "localDeploymentScope": True},
+        {**_secret("CRM_KEY"), "secretValue": "all"}, {**_secret("CRM_KEY", ["demo"]), "id": "4", "secretValue": "ours"}, {**_secret("OPENAI_API_KEY"), "secretValue": "sk-hidden"},
+        _secret("SLACK_BOT_TOKEN"), _secret("OTHERS", ["another"]), _secret("BRANCH", full=False), {**_secret("SHUT"), "canViewSecretValue": False}]
+    subprocess.run(["git", "init", "-q", str(tmp_path)], check=True)
+    client = TestClient(app)
+    keys = client.get("/api/v1/env/p/bring-keys", params={"deployment": "prod"})
+    assert {k["name"]: (k["here"], k["for_local"], k["used"], k["can_view"]) for k in keys.json()["keys"]} == {
+        "CRM_KEY": ("no", False, True, True), "DB_URL": ("no", True, False, True), "OPENAI_API_KEY": ("same", False, True, True), "SHUT": ("no", False, False, False), "SLACK_BOT_TOKEN": ("other", False, True, True)}
+    assert not any(v in keys.text for v in ("live", "my own", "ours", "hidden"))
+    copied = client.post("/api/v1/env/p/bring-keys", json={"deployment": "prod", "names": ["DB_URL", "CRM_KEY", "SHUT", "OTHERS"]})
+    assert copied.json() == {"copied": ["DB_URL", "CRM_KEY"]}
+    from app.services.warehouse_recipe_service import read_env_file
+    assert read_env_file(tmp_path) == {"OPENAI_API_KEY": "sk-hidden", "SLACK_BOT_TOKEN": "xoxb-hidden", "DB_URL": "my own $1 #x", "CRM_KEY": "ours"}
+    assert (tmp_path / ".gitignore").read_text() == ".env\n"
+    # One that is in the repository would share them.
+    subprocess.run(["git", "-C", str(tmp_path), "add", "-f", ".env"], check=True)
+    said = client.post("/api/v1/env/p/bring-keys", json={"deployment": "prod", "names": ["SLACK_BOT_TOKEN"]})
+    assert said.status_code == 409 and "kept in git" in said.json()["detail"] and read_env_file(tmp_path)["SLACK_BOT_TOKEN"] == "xoxb-hidden"
+    plus.project.is_dagster_plus = True
+    assert client.get("/api/v1/env/p/bring-keys", params={"deployment": "prod"}).status_code == 400
