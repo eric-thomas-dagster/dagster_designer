@@ -1,12 +1,13 @@
 import { useEffect, useRef, useState, type ReactNode } from 'react';
 import { createPortal } from 'react-dom';
 import { useQuery } from '@tanstack/react-query';
-import { Download, Loader2, MessageCircle, Send, Square, X } from 'lucide-react';
+import { Loader2, MessageCircle, Send, Square, X } from 'lucide-react';
 import { readAnswer } from '@/lib/agentAnswer';
 import { earlierChat, rememberChat, withBefore, type Said, type Talk } from '@/lib/agentChat';
 import { friendlyError } from '@/lib/friendlyError';
-import { agentsApi, type TryFile } from '@/services/api';
+import { agentsApi } from '@/services/api';
 import { Answer } from './AgentAnswerView';
+import { MadeFiles } from './MadeFiles';
 
 const why = (e: any) => friendlyError(String(e?.response?.data?.detail ?? e?.message ?? e)).summary;
 const LINK = 'text-xs text-primary hover:underline';
@@ -77,7 +78,7 @@ export function AgentChat({ projectId, agent, name, talk, about, under, onClose 
               <div key={i} className="space-y-2">
                 {m.text && <div className="[&_li]:text-sm [&_p]:text-sm"><Answer answer={readAnswer(m.text, m.cut)} /></div>}
                 {m.cut && <p className="text-xs text-gray-500">This is only the start of it.</p>}
-                {m.files && <Files id={m.id!} files={m.files} />}
+                {m.files && <MadeFiles files={m.files} at={(f) => agentsApi.tryFile(m.id!, f.id)} />}
                 {m.problem && <p role="alert" className="break-words text-sm text-red-700">{m.problem}{i === said.length - 1 && said[i - 1] && <> <button type="button" onClick={() => { const q = said[i - 1].text; change((now) => now.slice(0, i - 1)); setText(q); box.current?.focus(); }} className={LINK}>Change the question</button></>}</p>}
                 {!m.problem && (m.did || under) && <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-xs text-gray-500">{m.did && <span>{m.did}</span>}{under?.(m, askedFor(i))}</div>}
               </div>
@@ -94,17 +95,4 @@ export function AgentChat({ projectId, agent, name, talk, about, under, onClose 
     </aside>,
     document.body,
   );
-}
-
-function Files({ id, files }: { id: string; files: TryFile[] }) {
-  return <ul aria-label="Files it made" className="space-y-2">{files.map((f) => <li key={f.id}><Made id={id} file={f} /></li>)}</ul>;
-}
-
-/** A chart is shown; anything else is there to save. They go when Designer is closed, unlike what was said. */
-function Made({ id, file }: { id: string; file: TryFile }) {
-  const [gone, setGone] = useState(false);
-  const at = agentsApi.tryFile(id, file.id);
-  if (gone) return <p className="text-xs text-gray-500">{file.name} isn’t kept any more. Ask for it again.</p>;
-  if (file.type.startsWith('image/')) return <a href={at} target="_blank" rel="noreferrer" title="Open it larger"><img src={at} alt={file.name} onError={() => setGone(true)} className="max-h-80 rounded-md border border-gray-200 bg-white" /></a>;
-  return <a href={at} download={file.name} className="inline-flex items-center gap-1.5 rounded-md border border-gray-300 px-2.5 py-1.5 text-xs text-gray-700 hover:bg-gray-50"><Download className="h-3.5 w-3.5" /> {file.name}</a>;
 }

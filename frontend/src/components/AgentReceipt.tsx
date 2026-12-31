@@ -9,6 +9,7 @@ import { friendlyError } from '@/lib/friendlyError';
 import { openRun } from '@/lib/runLink';
 import { agentsApi, knowledgeApi, type AgentReceipt as Receipt, type ReceiptCall, type ReceiptStep } from '@/services/api';
 import { AnswerText } from './AgentAnswerView';
+import { MadeFiles } from './MadeFiles';
 import { RateAnswer, useRatings } from './RateAnswer';
 
 const PART = 'text-xs font-semibold uppercase tracking-wide text-gray-500';
@@ -63,6 +64,7 @@ export function AgentReceipt({ projectId, name, runId, assets, inputTag, given, 
               {last && (
                 <section aria-label="What it answered"><h3 className={PART}>What it answered</h3>
                   <div className="mt-1 rounded-md border border-gray-200"><AnswerText text={last.text ?? ''} cut={last.cut} /></div>
+                  {!!r.files?.length && <div className="mt-2"><MadeFiles files={r.files} at={(f) => agentsApi.runFile(projectId, runId, f.id)} /></div>}
                 </section>
               )}
               <section><h3 className={PART}>What it did</h3>

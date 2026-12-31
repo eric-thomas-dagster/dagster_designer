@@ -9,7 +9,7 @@ from fastapi.responses import FileResponse
 from pydantic import BaseModel
 
 from ..services import agent_change, agent_evals, agent_steps, agent_tests, agent_tools, agent_try, connections, drafts_service, plus_change
-from ..services import test_run
+from ..services import made_files, test_run
 from ..services.project_service import project_service
 
 router = APIRouter(prefix="/agents", tags=["agents"])
@@ -91,12 +91,7 @@ async def try_status(job_id: str) -> dict[str, Any]:
 @router.get("/try/{job_id}/files/{file_id}")
 async def try_file(job_id: str, file_id: str) -> FileResponse:
     """A chart or file that a try made."""
-    found = agent_try.file_of(job_id, file_id)
-    if found is None:
-        raise HTTPException(status_code=404, detail="That file isn't there any more. Ask for it again.")
-    picture = found["type"] in ("image/png", "image/jpeg")  # anything else is saved, never opened as a page of this app
-    return FileResponse(str(found["path"]), media_type=found["type"] or None, filename=found["name"], content_disposition_type="inline" if picture else "attachment",
-                        headers={"X-Content-Type-Options": "nosniff"})
+    return _as_file(agent_try.file_of(job_id, file_id))
 
 
 @router.delete("/try/{job_id}")
@@ -637,7 +632,7 @@ async def _receipt(project: Any, folder: Any, run_id: str, assets: list[str], in
     else:
         looked = await asyncio.to_thread(receipt_store.lookups, where, [run_id])
     rated = (await _ratings(project, where, [assets])).get(assets[0], {}).get(run_id) if assets else None
-    return {**out, "lookups": looked, "rating": rated}
+    return {**out, "lookups": looked, "rating": rated, "files": made_files.shown(await asyncio.to_thread(made_files.of_run, project, folder, run_id))}
 
 
 @router.get("/{project_id}/receipt")
@@ -646,6 +641,21 @@ async def receipt(project_id: str, run_id: str, asset: list[str] = Query(...), i
     project, folder = _project(project_id)
     found = await _receipt(project, folder, run_id, asset, input_tag)
     return {"receipt": found, "ready": found is not None}
+
+
+def _as_file(found: dict[str, Any] | None) -> FileResponse:
+    if found is None:
+        raise HTTPException(status_code=404, detail="That file isn't there any more. Ask for it again.")
+    picture = found["type"] in made_files.PICTURES  # anything else is saved, never opened as a page of this app
+    return FileResponse(str(found["path"]), media_type=found["type"] or None, filename=found["name"], content_disposition_type="inline" if picture else "attachment",
+                        headers={"X-Content-Type-Options": "nosniff"})
+
+
+@router.get("/{project_id}/runs/{run_id}/files/{file_id}")
+async def run_file(project_id: str, run_id: str, file_id: str) -> FileResponse:
+    """A chart or file that an agent made in a real run on this computer."""
+    project, folder = _project(project_id)
+    return _as_file(next((f for f in await asyncio.to_thread(made_files.of_run, project, folder, run_id) if f["id"] == file_id), None))
 
 
 class Rating(BaseModel):

@@ -16,7 +16,7 @@ from typing import Any
 from zoneinfo import ZoneInfo
 
 from ..core.uv_binary import project_subprocess_env
-from . import component_dependencies
+from . import component_dependencies, made_files
 from .warehouse_recipe_service import read_env_file
 
 SCRIPT = Path(__file__).resolve().parents[2] / "scripts" / "try_agent.py"
@@ -119,17 +119,13 @@ def _folder_for_files(job: dict[str, Any]) -> str:
 def _made(job: dict[str, Any]) -> list[dict[str, Any]]:
     """The files its tools wrote, from the list that the library keeps next to them. Nothing outside their folder."""
     kept = _files[job["id"]]
-    root = Path(kept["folder"]).resolve()
-    for manifest in sorted(root.glob("*/manifest.json")):
-        try:
-            entries = json.loads(manifest.read_text(encoding="utf-8"))
-        except (OSError, ValueError):
-            continue
-        for e in entries if isinstance(entries, list) else []:
-            path = Path(str(e.get("path") or "")).resolve()
-            if path.is_file() and path.is_relative_to(root):
-                kept["made"].append({"id": str(e.get("file_id")), "name": str(e.get("name") or path.name), "type": str(e.get("media_type") or ""), "path": path})
-    return [{k: v for k, v in m.items() if k != "path"} for m in kept["made"]]
+    for manifest in sorted(Path(kept["folder"]).glob("*/manifest.json")):
+        kept["made"] += made_files.in_folder(manifest.parent)
+    return made_files.shown(kept["made"])
+
+
+def files_of(job_id: str) -> list[dict[str, Any]]:
+    return list((_files.get(job_id) or {}).get("made", []))
 
 
 def file_of(job_id: str, file_id: str) -> dict[str, Any] | None:

@@ -4703,6 +4703,8 @@ export interface AgentReceipt {
   run_id: string; status: string; at: number | null; started_by: string; input: string | null; partition: string | null; steps: ReceiptStep[];
   cost: number | null; cost_known: boolean; tokens: number | null; seconds: number | null; version: string | null;
   lookups: Array<{ knowledge: string; at: string; passages: string[] }>; rating: AgentRating | null;
+  /** Charts and files it made that are still kept. */
+  files?: TryFile[];
 }
 
 /** `rules`: sentences with a rule in them that a suggestion takes out or rewrites. No `edits`: something to set by hand. */
@@ -4885,6 +4887,7 @@ export const agentsApi = {
   tryStart: async (projectId: string, attributes: Record<string, any>, text: string, again?: { only: string; after?: string; /** What to say to it: it carries on from what it did. */ reply?: string; /** What the steps before it answered in a real run, instead of `after`. */ given?: Record<string, { text?: string; picked?: string | null }> }): Promise<string> => (await api.post(`/agents/${projectId}/try`, { attributes: withoutAsks(attributes).agent, text, ...again })).data.id,
   tryStatus: async (id: string): Promise<AgentTry> => (await api.get(`/agents/try/${id}`)).data,
   tryFile: (id: string, file: string) => `${API_BASE}/agents/try/${id}/files/${file}`,
+  runFile: (projectId: string, run: string, file: string) => `${API_BASE}/agents/${projectId}/runs/${run}/files/${file}`,
   tryStop: async (id: string): Promise<void> => { await api.delete(`/agents/try/${id}`); },
   componentForm: async (componentId: string): Promise<{ fields?: ComponentSetting[]; problem?: string }> => (await api.get(`/agents/component-form/${componentId}`)).data,
   approvals: async (projectId: string): Promise<{ approvals: Approval[]; /** Agents whose questions are in storage that can't be read from here. */ problems?: { agent: string; text: string }[] }> => (await api.get(`/agents/${projectId}/approvals`)).data,
