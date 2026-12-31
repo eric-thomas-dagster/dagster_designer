@@ -257,3 +257,11 @@ def test_without_docker_a_deployment_that_needs_it_points_to_github(tmp_path, mo
     with pytest.raises(RuntimeError, match="Publish through GitHub instead") as problem:
         direct.run_serverless_deploy(tmp_path, "shop.definitions", "org", "not-a-token", "serverless", "shop", log=lambda line: None)
     assert "command not found" not in str(problem.value)
+
+
+def test_the_build_machine_gets_room_first():
+    import yaml
+    text = "on: push\njobs:\n  go:\n    runs-on: ubuntu-latest\n    steps:\n      # First\n      - name: Checkout\n        uses: actions/checkout@v5\n"
+    out = gp.with_room(text)
+    assert [s["name"] for s in yaml.safe_load(out)["jobs"]["go"]["steps"]] == ["Make room on the disk", "Checkout"]
+    assert gp.with_room(out) == out and gp.with_room("name: other\n") == "name: other\n"
