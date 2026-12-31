@@ -907,15 +907,6 @@ export function PropertyPanel({ nodeId, onConfigureComponent, onOpenFile, onNewP
                       <Radar className="w-4 h-4" />
                       Column lineage
                     </DropdownMenu.Item>
-                    {isAssetNode && currentProject && !currentProject.is_dagster_plus && (
-                      <DropdownMenu.Item
-                        onSelect={() => setSharing(node.data.asset_key || node.id)}
-                        className="flex items-center gap-2 px-3 py-2 text-sm text-gray-700 rounded hover:bg-gray-100 cursor-pointer outline-none"
-                      >
-                        <Globe className="w-4 h-4" />
-                        Share as an app
-                      </DropdownMenu.Item>
-                    )}
                   </DropdownMenu.Content>
                 </DropdownMenu.Portal>
               </DropdownMenu.Root>
@@ -935,8 +926,8 @@ export function PropertyPanel({ nodeId, onConfigureComponent, onOpenFile, onNewP
                   <DropdownMenu.Trigger asChild>
                     <button
                       className="ml-auto inline-flex items-center gap-0.5 px-2 py-1.5 text-sm font-medium text-gray-700 bg-white border border-gray-300 rounded-md hover:bg-gray-50"
-                      title="Add a schedule, job, sensor, check or freshness policy for this asset"
-                      aria-label="Add a schedule, job, sensor, check or freshness policy"
+                      title="Add a schedule, job, sensor, check, freshness policy or app for this asset"
+                      aria-label="Add a schedule, job, sensor, check, freshness policy or app"
                     >
                       <Plus className="w-4 h-4" />
                       <ChevronDown className="w-3.5 h-3.5" />
@@ -967,6 +958,15 @@ export function PropertyPanel({ nodeId, onConfigureComponent, onOpenFile, onNewP
                           <span>{label}</span>
                         </DropdownMenu.Item>
                       ))}
+                      {isAssetNode && currentProject && !currentProject.is_dagster_plus && (
+                        <DropdownMenu.Item
+                          onSelect={() => setSharing(node.data.asset_key || node.id)}
+                          className="flex items-center gap-2 px-2.5 py-1.5 text-sm text-gray-700 rounded hover:bg-gray-100 cursor-pointer outline-none"
+                        >
+                          <Globe className="w-3.5 h-3.5 text-gray-500" />
+                          <span>App for colleagues</span>
+                        </DropdownMenu.Item>
+                      )}
                       {existingPrimitives && (
                         (existingPrimitives.primitives.schedules?.length ?? 0) +
                           (existingPrimitives.primitives.jobs?.length ?? 0) > 0
