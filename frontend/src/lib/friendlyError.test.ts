@@ -58,7 +58,7 @@ describe('friendlyError', () => {
     const f = friendlyError('dagster._core.errors.DagsterInvalidConfigError: You have attempted to fetch the environment variable "SNOWFLAKE_PASSWORD" which is not set.');
     expect(f.kind).toBe('missing-env-var');
     expect(f.summary).toContain('SNOWFLAKE_PASSWORD');
-    expect(f.hint).toContain('Environment Variables');
+    expect(f.hint).toContain('Saved keys');
   });
 
   it('reads a KeyError on an upper-case name as a missing environment variable', () => {

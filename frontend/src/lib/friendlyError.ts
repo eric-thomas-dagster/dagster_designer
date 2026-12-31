@@ -180,7 +180,7 @@ const RULES: Rule[] = [
         summary: name
           ? `A setting this project needs has not been filled in: ${name}.`
           : 'A setting this project needs (an environment variable) has not been filled in.',
-        hint: 'Add it under Resources > Environment Variables, then try again.',
+        hint: 'Add it under Connections, Saved keys, then try again.',
       };
     },
   },
@@ -194,7 +194,7 @@ const RULES: Rule[] = [
     test: /invalid (api )?key|invalid credentials|authentication failed|could not authenticate|401 Unauthorized|status code 401|403 Forbidden|access denied|password authentication failed|NoCredentialsError|Unable to locate credentials|DefaultCredentialsError/i,
     build: () => ({
       summary: 'The login, key or password for an outside service was missing or rejected.',
-      hint: 'Check the credentials under Resources > Environment Variables (look for typos or an expired key), then try again.',
+      hint: 'Check the key under Connections, Saved keys (look for typos or an expired key), then try again.',
     }),
   },
   {

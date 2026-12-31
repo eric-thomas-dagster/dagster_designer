@@ -186,6 +186,15 @@ def settings_from(schema: dict[str, Any], service: str, values: dict[str, Any], 
     known = [f for f in fields(schema) if _shown(attributes[f["name"]], {**(now or {}), **values})]
     for f in known:
         name, value = f["name"], values.get(f["name"])
+        named = str(value.get("variable") or "").strip() if f["secret"] and isinstance(value, dict) else None
+        if named:  # a key that is kept somewhere else, such as on Dagster+: only its name is known here
+            if not re.fullmatch(r"[A-Za-z_]\w*", named):
+                raise LookupProblem(f"{f['label']}: the name of a key has only letters, numbers and underscores. Paste the key itself in the other box.")
+            out[name] = named if name.endswith("_env_var") else "{{ env." + named + " }}"
+            given += 1
+            continue
+        if named is not None:
+            value = None
         empty = value is None or (isinstance(value, str) and not value.strip())
         had = (now or {}).get(name)
         default = attributes[name].get("default")

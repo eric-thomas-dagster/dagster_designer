@@ -33,3 +33,12 @@ it('solves one and checks again', async () => {
   await waitFor(() => expect(screen.getByText(/nothing in it needs this computer/)).toBeTruthy());
   expect(fix).toHaveBeenCalledWith('p', 'a');
 });
+
+it('copies everything with one click', async () => {
+  answer = [finding({}), finding({ id: 'b' }), finding({ id: 'c', fix: null })];
+  const fix = vi.spyOn(projectsApi, 'fixAllForPlus').mockImplementation(async () => { answer = answer.filter((f) => !f.fix); return { steps: ['orders', 'bills'] }; });
+  show();
+  fireEvent.click(await screen.findByText('Copy all 2 into the project'));
+  await waitFor(() => expect(screen.getByText('1 thing won’t work on Dagster+ yet')).toBeTruthy());
+  expect(fix).toHaveBeenCalledOnce();
+});

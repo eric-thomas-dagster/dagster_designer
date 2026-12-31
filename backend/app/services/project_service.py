@@ -52,6 +52,18 @@ _dependency_locks: Dict[str, asyncio.Lock] = {}
 _project_json_cache: dict[str, tuple[float, dict]] = {}
 
 
+def _same_settings(component, before: dict | None) -> bool:
+    """Whether a step is as it was when the project was saved last."""
+    now = component if isinstance(component, dict) else component.model_dump(mode="json")
+    return before is not None and all((now.get(k) or None) == (before.get(k) or None) for k in ("component_type", "attributes", "translation", "post_processing"))
+
+
+def _partitions(node) -> dict | None:
+    """How a step is split up, or None when it isn't."""
+    config = (node.data or {}).get("partition_config")
+    return config if config and not (isinstance(config, dict) and not config.get("enabled", True)) else None
+
+
 def _installed_editable(project_dir: Path) -> bool:
     """Whether the project itself is already in its environment as an editable install of this very folder."""
     import tomllib
@@ -930,6 +942,14 @@ class ProjectService:
         # looping every node of a 30k-asset graph per save blocked the server for minutes.
         lazy_touched_ids: set[str] | None = None
 
+        # As it was saved last, read from the file: what get_project gives shares its insides with the cache.
+        try:
+            saved_before = {c["id"]: c for c in json.loads(self._get_project_file(project_id).read_text(encoding="utf-8")).get("components") or []} if "components" in update_data else {}
+        except (OSError, ValueError, KeyError, TypeError):
+            saved_before = {}
+
+        partitions_before = {n.id: _partitions(n) for n in project.graph.nodes} if project.graph else {}
+
         # Convert dicts to proper Pydantic models before setting
         for field, value in update_data.items():
             if field == "components" and isinstance(value, list):
@@ -1020,7 +1040,8 @@ class ProjectService:
             self._update_project_dependencies(project)
             self._install_project_dependencies(project)
             # Generate YAML files for primitive components (job, schedule, sensor, asset_check)
-            self._generate_component_yaml_files(project)
+            repartitioned = {n.id for n in project.graph.nodes if _partitions(n) != partitions_before.get(n.id)} if project.graph else set()
+            self._generate_component_yaml_files(project, unchanged={c.id for c in project.components if c.id not in repartitioned and _same_settings(c, saved_before.get(c.id))})
             # Generate definitions.py with asset customizations
             self._generate_definitions_with_asset_customizations(project)
             print(f"[update_project] YAML generation and definitions completed", flush=True)
@@ -1031,8 +1052,10 @@ class ProjectService:
 
             # Process ALL nodes to handle both additions and removals of partition configs
             nodes_to_process = [n for n in project.graph.nodes if lazy_touched_ids is None or n.id in lazy_touched_ids]
-            print(f"[update_project] Processing partition configs for {len(nodes_to_process)} node(s)...", flush=True)
-            for node in nodes_to_process:
+            # Where nothing changed there is nothing to write, and a template_vars.py of somebody's own stays.
+            repartitioned_nodes = [n for n in nodes_to_process if _partitions(n) != partitions_before.get(n.id)]
+            print(f"[update_project] Processing partition configs for {len(repartitioned_nodes)} node(s)...", flush=True)
+            for node in repartitioned_nodes:
                 # Skip nodes without data
                 if not node.data:
                     continue
@@ -2920,10 +2943,12 @@ class ProjectService:
         except Exception as e:
             print(f"⚠️  Error updating pyproject.toml: {e}")
 
-    def _generate_component_yaml_files(self, project: Project):
+    def _generate_component_yaml_files(self, project: Project, unchanged: set[str] | frozenset[str] = frozenset()):
         """Generate YAML files for primitive components (job, schedule, sensor, asset_check).
 
         These components use custom Dagster component classes and are instantiated from YAML.
+        The files of `unchanged` steps stay as they are: somebody may have edited one outside Designer since (an editor,
+        a coding AI, a git pull), and writing every step at each save put the old settings back.
         """
         import yaml
         import sys
@@ -3119,6 +3144,9 @@ class ProjectService:
             # Components are stored in subdirectories with defs.yaml inside
             component_dir = defs_dir / component.id
             yaml_file = component_dir / "defs.yaml"
+
+            if component.id in unchanged and yaml_file.exists():
+                continue
 
             print(f"[YAML Generation] Will write to: {yaml_file}", flush=True)
 

@@ -33,7 +33,16 @@ for line in json.loads(sys.argv[1]):
     except metadata.PackageNotFoundError:
         missing.append(line); continue
     if r.specifier and not r.specifier.contains(v, prereleases=True):
-        missing.append(line)
+        missing.append(line); continue
+    # flaml without what flaml[automl] adds is there, but can't be used.
+    for extra in r.extras:
+        added = [Requirement(q) for q in metadata.requires(r.name) or [] if "extra" in q]
+        added = [q for q in added if q.marker and q.marker.evaluate({"extra": extra}) and not q.marker.evaluate({"extra": ""})]
+        try:
+            for q in added:
+                metadata.version(q.name)
+        except metadata.PackageNotFoundError:
+            missing.append(line); break
 print(json.dumps(missing))
 """
 
@@ -54,7 +63,8 @@ def requirements_for_component(project_dir: Path, component_id: str) -> list[str
     for c in candidates:
         # "networkx>=2.8  # why" too: a line with its comment still on can't be read as a requirement, and was skipped.
         lines = [re.sub(r"(^|\s)#.*$", "", l).strip() for l in c.read_text(encoding="utf-8").splitlines()]
-        return [l for l in lines if l]
+        # Copied from a command, some come with its quotes: "flaml[automl]".
+        return [l for l in (l.strip("\"'") for l in lines) if l]
     return []
 
 

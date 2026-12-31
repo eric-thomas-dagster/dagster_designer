@@ -20,6 +20,7 @@ export function PlusReady({ projectId, way, onLeave }: { projectId: string; way:
   const cache = useQueryClient();
   const { findings, stops, known, isError, refetch } = usePlusReady(projectId, way);
   const [fixing, setFixing] = useState<string | null>(null);
+  const copies = findings.filter((f) => f.fix);
 
   const fix = async (f: PlusFinding) => {
     setFixing(f.id);
@@ -29,6 +30,19 @@ export function PlusReady({ projectId, way, onLeave }: { projectId: string; way:
       await useProjectStore.getState().loadProject(projectId);
     } catch (e) {
       notify.problem(e, { title: "It wasn't changed" });
+    } finally {
+      await cache.invalidateQueries({ queryKey: ['ready-for-plus', projectId] });
+      setFixing(null);
+    }
+  };
+  const fixAll = async () => {
+    setFixing('all');
+    try {
+      const { steps } = await projectsApi.fixAllForPlus(projectId);
+      notify.success(`${steps.length} step${steps.length === 1 ? ' now uses' : 's now use'} a copy in your project.`);
+      await useProjectStore.getState().loadProject(projectId);
+    } catch (e) {
+      notify.problem(e, { title: "Nothing was changed" });
     } finally {
       await cache.invalidateQueries({ queryKey: ['ready-for-plus', projectId] });
       setFixing(null);
@@ -51,6 +65,14 @@ export function PlusReady({ projectId, way, onLeave }: { projectId: string; way:
       <h3 className="border-b border-gray-100 px-3 py-2 text-sm font-semibold text-gray-900">
         {stops ? `${stops} thing${stops === 1 ? '' : 's'} won’t work on Dagster+ yet` : 'Good to know before you publish'}
       </h3>
+      {copies.length > 1 && (
+        <div className="flex items-center gap-3 border-b border-gray-100 px-3 py-2 text-xs text-gray-600">
+          <button type="button" disabled={!!fixing} onClick={() => void fixAll()} className="inline-flex flex-shrink-0 items-center gap-1.5 rounded bg-primary px-3 py-1.5 font-medium text-primary-foreground hover:opacity-90 disabled:opacity-50">
+            {fixing === 'all' && <Loader2 className="h-3 w-3 animate-spin" aria-hidden />}{fixing === 'all' ? `Copying ${copies.length}…` : `Copy all ${copies.length} into the project`}
+          </button>
+          <span>Good for files that rarely change.</span>
+        </div>
+      )}
       <ul className="max-h-64 divide-y divide-gray-100 overflow-y-auto">
         {findings.map((f) => {
           const open = wayTo(f.step);

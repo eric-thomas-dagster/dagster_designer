@@ -32,7 +32,7 @@ class PartitionService:
         # Generate and write template_vars.py
         content = partition_config.to_template_vars_file()
         template_vars_path = component_dir / "template_vars.py"
-        template_vars_path.write_text(content)
+        template_vars_path.write_text(content, encoding="utf-8")
         print(f"[Partition Service] Wrote template_vars.py to {template_vars_path}")
         return True
 
@@ -50,8 +50,8 @@ class PartitionService:
             return
 
         # Load existing defs.yaml
-        with open(defs_yaml_path, 'r') as f:
-            defs_data = yaml.safe_load(f) or {}
+        text = defs_yaml_path.read_text(encoding="utf-8")
+        defs_data = yaml.safe_load(text) or {}
 
         if partition_config.enabled:
             # Add template_vars_module reference
@@ -86,9 +86,9 @@ class PartitionService:
 
             print(f"[Partition Service] Removed partition config from defs.yaml")
 
-        # Write updated defs.yaml
-        with open(defs_yaml_path, 'w') as f:
-            yaml.dump(defs_data, f, default_flow_style=False, sort_keys=False)
+        # Only when something changed: writing it anew takes the comments out.
+        if defs_data != yaml.safe_load(text):
+            defs_yaml_path.write_text(yaml.dump(defs_data, default_flow_style=False, sort_keys=False, allow_unicode=True), encoding="utf-8")
 
     def apply_partition_config(
         self,

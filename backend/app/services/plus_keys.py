@@ -1,9 +1,14 @@
-"""Send a project's keys and passwords to Dagster+, the way `dg plus create env` does. Values never go anywhere else."""
+"""Send a project's keys and passwords to Dagster+, the way `dg plus create env` does, and copy those of a deployment to a project's .env, the way
+`dg plus pull env` does. Values never go anywhere else."""
+import asyncio
 import os
+import re
+import subprocess
 import tomllib
+from pathlib import Path
 from typing import Any
 
-from .dagster_plus_client import SECRETS_QUERY, DagsterPlusError, query
+from .dagster_plus_client import SECRET_VALUE_QUERY, SECRETS_QUERY, DagsterPlusError, query
 
 SEND_KEY = """
 mutation CreateOrUpdateSecretForScopes($secretName: String!, $secretValue: String!, $scopes: SecretScopesInput!, $locationName: String) {
@@ -49,6 +54,12 @@ async def _there(org: str, region: str, token: str, deployment: str, location: s
             if s.get("fullDeploymentScope") and (not s.get("locationNames") or location in s["locationNames"])}
 
 
+async def already_there(project: Any, org: str, region: str, token: str, deployment: str, location: str) -> list[str] | None:
+    """The project's keys that Dagster+ has already, by name."""
+    there = await _there(org, region, token, deployment, location)
+    return None if there is None else sorted(there & set(keys_of(project)))
+
+
 async def send(project: Any, org: str, region: str, token: str, deployment: str, location: str, *, wanted: bool = True) -> dict[str, Any]:
     """Give one code location of a full deployment the project's keys. One that is there already stays as it is: somebody may
     have put another value there on purpose. `still_needed` are the ones a person has to add; not `wanted` only finds those out."""
@@ -82,3 +93,71 @@ async def send(project: Any, org: str, region: str, token: str, deployment: str,
         else:
             out["sent"].append(name)
     return out
+
+
+def _fits(s: dict[str, Any], location: str | None) -> int | None:
+    """How well a saved key fits this project, higher first; None when it is another one's, or only for branches. One meant for local use goes
+    first, then one for this project alone."""
+    at = s.get("locationNames") or []
+    if not (s.get("localDeploymentScope") or s.get("fullDeploymentScope")) or (at and location not in at):
+        return None
+    return 2 * bool(s.get("localDeploymentScope")) + bool(at)
+
+
+def _best(secrets: list[dict[str, Any]], location: str | None) -> dict[str, dict[str, Any]]:
+    best: dict[str, dict[str, Any]] = {}
+    for s in secrets:
+        fits = _fits(s, location)
+        if fits is not None and re.fullmatch(r"[^\s=#'\"]+", s["secretName"]) and (s["secretName"] not in best or fits > _fits(best[s["secretName"]], location)):
+            best[s["secretName"]] = s
+    return best
+
+
+async def _with_values(org: str, region: str, token: str, deployment: str) -> list[dict[str, Any]]:
+    said = await asyncio.gather(query(org, deployment, token, SECRETS_QUERY, region=region), query(org, deployment, token, SECRET_VALUE_QUERY, region=region))
+    names, values = ((d.get("secretsOrError") or {}) for d in said)
+    if names.get("secrets") is None or values.get("secrets") is None:
+        raise DagsterPlusError(names.get("message") or values.get("message") or "Dagster+ didn't say which keys it has.")
+    value = {s["id"]: s.get("secretValue") for s in values["secrets"] if s.get("canViewSecretValue")}
+    return [{**s, "value": value.get(s["id"])} for s in names["secrets"]]
+
+
+async def offered(project: Any, org: str, region: str, token: str, deployment: str) -> list[dict[str, Any]]:
+    """What a deployment has for this project, next to what is on this computer: [{name, here, for_local, used, can_view}], without any value.
+    `here`: "no", "same" or "other"."""
+    from . import mcp_tools
+    from .warehouse_recipe_service import read_env_file
+    saved, used = read_env_file(mcp_tools.project_service._get_project_dir(project)), keys_of(project)
+    return [{"name": n, "here": "no" if not saved.get(n) else "same" if saved[n] == s["value"] else "other", "for_local": bool(s.get("localDeploymentScope")),
+             "used": n in used, "can_view": s["value"] is not None}
+            for n, s in sorted(_best(await _with_values(org, region, token, deployment), location_of(project)).items())]
+
+
+def _keep_out_of_git(folder: Path) -> None:
+    """Values from a deployment must never go along with a commit."""
+    git = lambda *a: subprocess.run(["git", "-C", str(folder), *a], capture_output=True, timeout=20).returncode  # noqa: E731
+    try:
+        if git("rev-parse", "--is-inside-work-tree") == 0:
+            if git("ls-files", "--error-unmatch", ".env") == 0:
+                raise ValueError("This project's .env file is kept in git, so keys copied into it would be shared with everyone who has the repository. Take it out of git first.")
+            if git("check-ignore", "-q", ".env") == 0:
+                return
+    except (OSError, subprocess.TimeoutExpired):
+        pass
+    ignore = folder / ".gitignore"
+    text = ignore.read_text(encoding="utf-8") if ignore.exists() else ""
+    if ".env" not in text.split():
+        ignore.write_text(text + ("" if not text or text.endswith("\n") else "\n") + ".env\n", encoding="utf-8")
+
+
+async def bring(project: Any, org: str, region: str, token: str, deployment: str, names: list[str]) -> list[str]:
+    """Copies these keys of a deployment into the project's .env; the rest of the file stays. Gives the names that were copied."""
+    from . import mcp_tools
+    from .warehouse_recipe_service import read_env_file, write_env_file
+    folder = mcp_tools.project_service._get_project_dir(project)
+    best = _best(await _with_values(org, region, token, deployment), location_of(project))
+    got = {n: best[n]["value"] for n in dict.fromkeys(names) if n in best and best[n]["value"] is not None}
+    if got:
+        _keep_out_of_git(folder)
+        write_env_file(folder, read_env_file(folder) | got)
+    return list(got)
