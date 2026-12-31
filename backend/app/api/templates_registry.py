@@ -65,6 +65,9 @@ def merge_plan_attributes(component_id: str, attributes: dict, allowed_keys: "se
         if allowed_keys is None:
             merged[k] = v
             continue
+        if k == "defs_state" and k in allowed_keys and isinstance(v, dict):  # Dagster's own setting; the schemas call it text
+            merged[k] = v
+            continue
         if k in allowed_keys:
             if k == "assets" and component_id == "enhanced_data_quality_checks":
                 v = normalize_data_quality_assets(v)

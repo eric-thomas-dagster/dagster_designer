@@ -4815,6 +4815,14 @@ export const agentToolsApi = {
     (await api.post(`/connections/${projectId}/agent-tools/${encodeURIComponent(step)}/dagster-plus`, { sign_in: signIn, deployment }, { timeout: 600_000 })).data,
 };
 
+/** One thing a web service can do. `looks`: it only reads. `old`: the service says it goes away. */
+export interface WebServiceAction { id: string; text: string; looks: boolean; old: boolean }
+export interface WebService {
+  url: string;
+  title: string;
+  can: WebServiceAction[];
+  key: { needed: boolean; kind: 'key' | 'password' | 'unsupported'; /** Its kind of key needs a newer component library. */ next_update: boolean };
+}
 /** What a sign-in to Google needs: a client made there. Left out, the one of an earlier sign-in is used. */
 export interface GoogleClient { client_id?: string; client_secret?: string; access?: string; /** Not Designer's own app at Google. */ own_client?: boolean; /** The server that is signed in again. */ step?: string }
 export interface SignInStatus { state: 'preparing' | 'waiting' | 'done' | 'error'; link: string | null; /** The person is through; what the service offers is still being asked. */ signed?: boolean; error: string | null; tools: string[] }
@@ -4889,6 +4897,9 @@ export const connectionsApi = {
     (await api.get(`/connections/${projectId}/form/${componentId}`, { params: { step, service } })).data,
   save: async (projectId: string, body: { component_id: string; step?: string; values: Record<string, unknown>; sign_in?: string }): Promise<{ step: string; connection: string; can_test?: boolean }> =>
     (await api.post(`/connections/${projectId}/save`, body, { timeout: 600_000 })).data,
+  /** What a web service can do, from its own description. */
+  webService: async (projectId: string, address: string): Promise<WebService> =>
+    (await api.post(`/connections/${projectId}/web-service`, { address }, { timeout: 120_000 })).data,
   /** What's really in the connected account: Slack channels, Notion databases… */
   values: async (projectId: string, params: { what: string; connection: string; inside?: string; search?: string }): Promise<{ values: LookupValue[]; found: number; error?: string }> =>
     (await api.get(`/connections/${projectId}/values`, { params, timeout: 60_000 })).data,

@@ -14,7 +14,7 @@ from pathlib import Path
 from typing import Any
 
 from ..core.uv_binary import project_subprocess_env
-from . import cloud_sign_in, connection_form, connections, library_versions, server_sign_in
+from . import cloud_sign_in, connection_form, connections, library_versions, server_sign_in, web_service_tools
 from .connections import LookupProblem
 from .warehouse_recipe_service import read_env_file
 
@@ -65,6 +65,9 @@ FORMS: dict[str, dict[str, Any]] = {
         _field("key", "Key", "Leave empty if it doesn't need one.", secret=True), _NOTES,
         _field("header", "Header that carries the key", default="Authorization", more=True),
         _field("transport", "How it talks", default="http", options=["http", "sse"], more=True)]},
+    # Has a form of its own (WebServiceTools.tsx), which asks the service what it can do.
+    "web_service": {"name": "A web service", "summary": "Anything with an API and an OpenAPI description. Pick what agents may do with it.",
+                    "component": web_service_tools.COMPONENT, "fields": [_CALLED, _field("key", "Key", secret=True)]},
     "program_server": {"name": "A program on this computer", "summary": "Any MCP server that is started with a command.", "fields": [
         _CALLED,
         _field("command", "Command", "What you would type to start it, such as npx -y some-package.", required=True),
@@ -88,6 +91,8 @@ FORMS: dict[str, dict[str, Any]] = {
                       "component": "hosted_mcp_server", "sign_in": "", "fields": [
         _CALLED, _field("url", "Web address", "The service's help pages have it, such as https://mcp.linear.app/mcp.", required=True), _NOTES]},
 }
+# Several of these can be added, so the person says what each is called.
+NO_NAME_YET = ("web_server", "program_server", "other_sign_in", "web_service")
 _SIGN_INS = {f["component"]: i for i, f in FORMS.items() if "sign_in" in f}  # the last one for a component is its general form
 
 
@@ -170,6 +175,8 @@ def _in_words(component: Any, form: str | None, names: dict[str, dict[str, Any]]
     if a.get("allow") == ["ask_agent"]:
         who = [str(x.get("name")).replace("_", " ") for x in a.get("agents") or [] if isinstance(x, dict)]
         return {"service": "Other agents", "about": f"Can ask {', '.join(who)}" if who else "No agent can be asked yet"}
+    if form == "web_service":
+        return web_service_tools.in_words(a)
     if str(getattr(component, "component_type", "")).endswith(".AgentMemoryToolsComponent"):
         return {"service": "Memory", "about": "Can remember people, and what they told it"}
     known = names.get(form or "") if form not in ("web_server", "program_server", "other_sign_in") else None
@@ -186,9 +193,15 @@ def _in_words(component: Any, form: str | None, names: dict[str, dict[str, Any]]
     return {"service": key.replace("_", " ").replace("-", " ").strip().capitalize() or key, "about": notes or where}
 
 
+def _form_for(component: Any, entry: dict[str, Any]) -> str | None:
+    """The form it was made with, or could be changed with."""
+    if entry.get("id") in (GENERAL, web_service_tools.COMPONENT):
+        return form_of(component)
+    return _sign_in_of(entry.get("id"), (component.attributes or {}).get("url")) or entry.get("id")
+
+
 async def words_for(component: Any, names: dict[str, dict[str, Any]]) -> dict[str, str]:
-    entry = await connections.catalog_entry(component) or {}
-    return _in_words(component, form_of(component) if entry.get("id") == GENERAL else _sign_in_of(entry.get("id"), (component.attributes or {}).get("url")) or entry.get("id"), names)
+    return _in_words(component, _form_for(component, await connections.catalog_entry(component) or {}), names)
 
 
 async def in_project(project: Any, folder: Path | None = None) -> list[dict[str, Any]]:
@@ -201,7 +214,7 @@ async def in_project(project: Any, folder: Path | None = None) -> list[dict[str,
         entry, key = await connections.catalog_entry(c) or {}, key_of(c)
         if entry.get("id") in OWN_LOOKUPS:
             continue
-        form = form_of(c) if entry.get("id") == GENERAL else _sign_in_of(entry.get("id"), (c.attributes or {}).get("url")) or entry.get("id")
+        form = _form_for(c, entry)
         words = _in_words(c, form, names)
         if entry.get("id") == "hosted_mcp_server" and (c.attributes or {}).get("token_store") == "state":
             form = None  # its login is kept by Dagster, not here
@@ -219,6 +232,8 @@ async def in_project(project: Any, folder: Path | None = None) -> list[dict[str,
 
 def form_of(component: Any) -> str:
     a = component.attributes or {}
+    if a.get("mode") == "mcp_server" and str(component.component_type).endswith("OpenApiToolServerComponent"):
+        return "web_service"
     if a.get("url") == FORMS["github_server"]["url"]:
         return "github_server"
     return "web_server" if a.get("url") else "program_server"
@@ -235,6 +250,9 @@ def _variable_in(value: Any) -> str | None:
 
 def values_of(form: str, a: dict[str, Any], saved: dict[str, str]) -> tuple[dict[str, Any], bool]:
     """(what to show in the form, whether its key is saved)"""
+    if form == "web_service":
+        return {k: v for k, v in {"resource_key": a.get(SELF), "url": a.get("spec_url"), "tools": a.get("operation_ids")}.items() if v}, \
+            bool(a.get("api_key_env_var")) and connections.has_value(saved, a["api_key_env_var"])
     out = {"resource_key": a.get("resource_key"), "instructions": a.get("instructions")}
     if "sign_in" in FORMS[form]:
         return {k: v for k, v in {**out, "url": a.get("url"), "oauth_dir": a.get("oauth_dir") if "scopes" in FORMS[form] else None,
@@ -305,7 +323,7 @@ def settings_from(form: str, values: dict[str, Any], key: str, folder: Path, now
             raise LookupProblem("Fill in the key.")
         env = {k: v for k, v in had.items() if k == name or len(had) > 1}
         if secret:
-            env[name] = "{{ env." + _keep(folder, name, secret, _variable_in(had.get(name))) + " }}"
+            env[name] = "{{ env." + keep(folder, name, secret, _variable_in(had.get(name))) + " }}"
         if env:
             out["env"] = env
         return out
@@ -317,7 +335,7 @@ def settings_from(form: str, values: dict[str, Any], key: str, folder: Path, now
     if secret:
         if header.lower() == "authorization" and " " not in secret:
             secret = f"Bearer {secret}"
-        out["headers_env"] = {header: _keep(folder, f"{key}_key".upper(), secret, old[1] if old else None)}
+        out["headers_env"] = {header: keep(folder, f"{key}_key".upper(), secret, old[1] if old else None)}
     elif old:
         out["headers_env"] = {header: old[1]}
     elif form == "github_server":
@@ -325,7 +343,7 @@ def settings_from(form: str, values: dict[str, Any], key: str, folder: Path, now
     return out
 
 
-def _keep(folder: Path, wanted: str, value: str, old: str | None) -> str:
+def keep(folder: Path, wanted: str, value: str, old: str | None) -> str:
     saved, name, i = read_env_file(folder), old or wanted, 2
     while not old and saved.get(name) not in (None, "", value):
         name, i = f"{wanted}_{i}", i + 1

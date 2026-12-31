@@ -6,7 +6,7 @@ from typing import Any
 from fastapi import APIRouter, HTTPException
 from pydantic import BaseModel
 
-from ..services import agent_tools, cloud_sign_in, component_dependencies, connection_form, connections, google_app, key_help, library_versions, server_sign_in
+from ..services import agent_tools, cloud_sign_in, component_dependencies, connection_form, connections, google_app, key_help, library_versions, server_sign_in, web_service_tools
 from ..services.mcp_tools import env_names
 from ..services.project_service import project_service
 from ..services.warehouse_recipe_service import read_env_file
@@ -319,6 +319,22 @@ async def steps_for_connection(project_id: str, step: str) -> dict[str, Any]:
     return {"steps": await connections.steps_for(_step(_project(project_id), step))}
 
 
+class WebServiceRequest(BaseModel):
+    address: str
+
+
+@router.post("/{project_id}/web-service")
+async def look_at_web_service(project_id: str, request: WebServiceRequest) -> dict[str, Any]:
+    """What a web service can do, from its own description: {url, title, can, key}, or a plain reason why it can't be used."""
+    folder = project_service._get_project_dir(_project(project_id))
+    try:
+        found = await web_service_tools.look(request.address)
+    except connections.LookupProblem as e:
+        raise HTTPException(status_code=400, detail=str(e)) from e
+    found["key"]["next_update"] = found["key"]["prefix"] == "" and library_versions.is_newer(web_service_tools.PLAIN_KEY_SINCE, library_versions.installed_version(folder))
+    return found
+
+
 @router.get("/{project_id}/agent-tools/{step}/tools")
 async def server_tools(project_id: str, step: str, fresh: bool = False) -> dict[str, Any]:
     """Starts the server and says what it offers: {name, tools} or {error}."""
@@ -397,7 +413,7 @@ async def copy_connection(project_id: str, request: CopyRequest) -> dict[str, An
 async def _schema(component_id: str) -> tuple[dict[str, Any], dict[str, Any]]:
     from ..services.genie_service import _fetch_schema, fetch_manifest
     offered = {o["id"] for o in await agent_tools.offered()}
-    entry = next((c for c in (await fetch_manifest()).get("components", []) if c["id"] == component_id and (c.get("category") == "resource" or component_id in offered or agent_tools.signs_in(component_id) or component_id in agent_tools.SINCE)), None)
+    entry = next((c for c in (await fetch_manifest()).get("components", []) if c["id"] == component_id and (c.get("category") == "resource" or component_id in offered or component_id == web_service_tools.COMPONENT or agent_tools.signs_in(component_id) or component_id in agent_tools.SINCE)), None)
     schema = await _fetch_schema(entry["schema_url"]) if entry and entry.get("schema_url") else None
     if entry is None or not schema:
         raise HTTPException(status_code=404, detail="That connection's form couldn't be loaded. Check your internet connection and try again.")
@@ -430,7 +446,7 @@ async def connection_form_for(project_id: str, component_id: str, step: str | No
             now = (await _server(project, step)).attributes or {}
             values, has_key = agent_tools.values_of(component_id, now, saved)
         else:
-            general = component_id in ("web_server", "program_server", "other_sign_in")
+            general = component_id in agent_tools.NO_NAME_YET
             values, has_key = {} if general else {"resource_key": _free(re.sub(r"_(server|sign_in)$", "", component_id), taken)}, False
         for f in fields:
             f["saved"] = f["secret"] and has_key
@@ -494,7 +510,7 @@ async def save_connection(project_id: str, request: SaveRequest) -> dict[str, An
     server = bool(form) or agent_tools.SELF in schema["attributes"] or _entry.get("category") != "resource"
     current = (await _server(project, request.step) if server else _step(project, request.step)) if request.step else None
     key = str(request.values.get("resource_key") or "").strip() or str(schema["attributes"].get("resource_key", {}).get("default") or request.component_id)
-    if form in ("web_server", "program_server", "other_sign_in") and not str(request.values.get("resource_key") or "").strip():
+    if form in agent_tools.NO_NAME_YET and not str(request.values.get("resource_key") or "").strip():
         raise HTTPException(status_code=400, detail="Fill in Name.")
     chosen = str(request.values.get("service") or "") if "service" in schema["attributes"] else ""
     if chosen and current is None and re.fullmatch(r"service_login(_\d+)?", key):  # nobody named it: name it after the service
@@ -513,6 +529,10 @@ async def save_connection(project_id: str, request: SaveRequest) -> dict[str, An
         users = next((r["used_by"] for r in rows if r["step"] == current.id), [])
         if users:
             raise HTTPException(status_code=409, detail=f"{', '.join(users)} use this connection by its name, so the name can't change.")
+    try:
+        web_service = await web_service_tools.look(str(request.values.get("url") or "")) if form == "web_service" else None
+    except connections.LookupProblem as e:
+        raise HTTPException(status_code=400, detail=str(e)) from e
     env_file = folder / ".env"
     before = env_file.read_bytes() if env_file.exists() else None
     service = chosen or connection_form.service_words(_entry["component_type"])
@@ -520,6 +540,9 @@ async def save_connection(project_id: str, request: SaveRequest) -> dict[str, An
         now = dict(current.attributes or {}) if current else None
         if form and "sign_in" in agent_tools.FORMS[form]:
             settings = agent_tools.signed_in_settings(form, request.values, key, request.sign_in, now)
+        elif web_service:
+            installed = library_versions.installed_version(folder)
+            settings = web_service_tools.settings(web_service, request.values, key, now, installed, lambda name, value, old: agent_tools.keep(folder, name, value, old))
         elif form:
             settings = agent_tools.settings_from(form, request.values, key, folder, now)
         elif server:
