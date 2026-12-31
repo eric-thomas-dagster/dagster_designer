@@ -107,9 +107,9 @@ export function DeployedAgents({ projectId, onShowOnMap }: { projectId: string; 
         {isLoading && <p className="flex items-center gap-2 text-sm text-gray-500"><Loader2 className="h-4 w-4 animate-spin" /> Asking Dagster+…</p>}
         {error && <p role="alert" className="text-sm text-red-700">{friendlyError((error as Error).message).summary} <button type="button" onClick={() => void refetch()} className="text-primary underline">Try again</button></p>}
         {data && !agents.length && <p className="rounded-lg border border-gray-200 bg-white p-4 text-sm text-gray-600">There are no agents in this deployment yet. Build one in a project on this computer, then choose “Publish to Dagster+”.</p>}
-        <ul className="space-y-3">
+        <ul className={`grid grid-cols-1 items-start gap-3 ${agents.length > 1 ? 'xl:grid-cols-2' : ''}`}>
           {agents.map((a) => (
-            <li key={`${a.code_location}/${a.name}`} className="rounded-lg border border-gray-200 bg-white p-4">
+            <li key={`${a.code_location}/${a.name}`} className="min-w-0 rounded-lg border border-gray-200 bg-white p-4">
               <div className="mb-3 flex items-center gap-2">
                 <div className="min-w-0 flex-1">
                   <h3 className="truncate text-sm font-medium text-gray-900"><button type="button" onClick={() => setOpen(idOf(a))} className="hover:underline">{readable(a.name)}</button></h3>
