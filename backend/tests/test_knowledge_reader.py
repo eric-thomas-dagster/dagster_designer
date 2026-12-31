@@ -82,9 +82,9 @@ def test_trying_it_puts_the_passages_in_the_order_agents_get_them(monkeypatch):
     assert "rerank" not in knowledge_reader.knowledge_base_spec([base, _c("x.KnowledgeSearchServerComponent", knowledge_base="other", rerank_model="llm/m")], "kb")
 
     asked = []
-    module = {"_apply_rerank_model": lambda q, texts, model, key: asked.append((q, model, key)) or [len(t) for t in texts]}
-    build = type(lambda: 0)((lambda self: None).__code__, module)
-    monkeypatch.setattr(reader, "library_class", lambda _t: SimpleNamespace(build_defs=build))
+    part = SimpleNamespace(_apply_rerank_model=lambda q, texts, model, key: asked.append((q, model, key)) or [len(t) for t in texts])
+    monkeypatch.setitem(sys.modules, "library_part", part)
+    monkeypatch.setattr(reader, "library_class", lambda _t: type("Tool", (), {"__module__": "library_part"}))
     monkeypatch.setattr(reader, "query_vector", lambda *_a: [1.0])
     monkeypatch.setattr(reader, "store", lambda _s: __import__("contextlib").nullcontext((None, lambda _v, _k: [
         reader.passage("a", "short", {}), reader.passage("b", "the longest one", {}), reader.passage("c", "left out, though it is longer", {"feedback_quarantined": True})])))

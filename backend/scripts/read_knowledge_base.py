@@ -5,6 +5,7 @@ loaded; the store is opened for each question and closed again, because a folder
 place, and a run needs it. Answers start with PREFIX, so what libraries print is never taken for one. Designer stops the
 process when it has been quiet for a while (app/services/knowledge_reader.py).
 """
+import importlib
 import json
 import logging
 import os
@@ -257,7 +258,7 @@ def best_first(rerank, question, passages):
     """The passages as the agents' search orders them, with the library's own code."""
     if not os.environ.get(rerank["key"]):
         raise ValueError(f"{rerank['key']} is empty, so the passages can't be put in order.")
-    score = library_class("KnowledgeSearchServerComponent").build_defs.__globals__["_apply_rerank_model"]
+    score = importlib.import_module(library_class("KnowledgeSearchServerComponent").__module__)._apply_rerank_model
     scores = score(question, [p["text"] for p in passages], rerank["model"], rerank["key"])
     return [passages[i] for i in sorted(range(len(passages)), key=lambda i: scores[i], reverse=True)]
 
