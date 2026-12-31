@@ -66,7 +66,7 @@ export function placeGroups(groups: GroupBox[], before: Record<string, Map<strin
   let x = 0, y = 0, tallest = 0, wasLinked = true;
   for (const m of maps) {
     const linked = m.size > 1;
-    if (x > 0 && (x + m.width > across || linked !== wasLinked)) { y += tallest + gapY * 2; x = 0; tallest = 0; }
+    if (x > 0 && (x + m.width > across || linked !== wasLinked)) { y += tallest + gapY * (linked || wasLinked ? 2 : 1); x = 0; tallest = 0; }
     for (const [id, p] of m.pos) out[id] = { x: x + p.x, y: y + p.y };
     x += m.width + gapX;
     tallest = Math.max(tallest, m.height);

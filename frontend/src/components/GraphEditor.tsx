@@ -8,7 +8,7 @@ import { useSimpleMode } from '@/hooks/useSimpleMode';
 import { PageHeader } from './PageHeader';
 import { askWhatGoesIn } from './AgentRun';
 import { EmptyProjectGuide } from './EmptyProjectGuide';
-import { blocksOverlap, layoutLeftToRight, lineEnds, PAD_BOTTOM, PAD_TOP, PAD_X, placeNewBoxes, nearestClearSpot } from '@/lib/graphLayout';
+import { blocksOverlap, layoutLeftToRight, lineEnds, PAD_BOTTOM, DEFAULT_NODE_H, DEFAULT_NODE_W, PAD_TOP, PAD_X, placeNewBoxes, nearestClearSpot } from '@/lib/graphLayout';
 import { groupTitle, shownKinds, stepAbout, stepTitle } from '@/lib/stepTitle';
 import { isManualLayout, markManualLayout } from '@/lib/manualLayout';
 import { ioIncompatibility } from '@/lib/ioCompat';
@@ -31,7 +31,6 @@ import ReactFlow, {
   Controls,
   Background,
   BackgroundVariant,
-  MiniMap,
   NodeTypes,
   EdgeTypes,
   NodeProps,
@@ -48,6 +47,7 @@ import ReactFlow, {
   getViewportForBounds,
 } from 'reactflow';
 import { KeepSelectedInView } from '@/lib/keepInView';
+import { MapOverview } from './MapOverview';
 import 'reactflow/dist/style.css';
 import { ComponentNode } from './nodes/ComponentNode';
 import { AssetNode, type AssetLens, ASSET_LENS_OPTIONS } from './nodes/AssetNode';
@@ -536,15 +536,21 @@ function GraphEditorInner({ onNodeSelect, onPrimitiveClick, onAddDataSource, vie
   };
   const { getNodes, setViewport, screenToFlowPosition } = useReactFlow();
   const mapPane = useRef<HTMLDivElement>(null);
-  /** Fit the boxes in what can be seen of the map: the bar at the bottom covers a part, and a group's name is above its boxes. */
+  /** Fit the boxes in what can be seen of the map: the buttons, the legend and the bar at the bottom cover a part, and a group's outline goes around its boxes. */
   const fitView = useCallback(({ nodes: some, padding, duration, maxZoom }: { nodes?: Node[]; padding: number; duration: number; maxZoom: number }) => {
-    const shown = (some ?? getNodes()).filter((n) => !n.hidden && n.width && n.height);
+    // Boxes out of sight aren't drawn, so they have no measured size yet. Without them the map would fit only a part.
+    const shown = (some ?? getNodes()).filter((n) => !n.hidden).map((n) => ({ ...n, width: n.width || DEFAULT_NODE_W, height: n.height || DEFAULT_NODE_H }));
     const pane = mapPane.current?.getBoundingClientRect();
     if (!shown.length || !pane?.width) return;
     const bar = document.querySelector('[data-ask-bar]')?.getBoundingClientRect();
     const covered = bar?.height && bar.top < pane.bottom && bar.top > pane.top + pane.height / 2 ? pane.bottom - bar.top : 0;
+    const legend = mapPane.current?.querySelector('[data-map-legend]')?.getBoundingClientRect();
+    const top = legend?.height ? legend.bottom - pane.top : 0;
+    const left = mapPane.current?.querySelector('.react-flow__controls')?.getBoundingClientRect().right ?? pane.left;
+    const beside = Math.max(0, left - pane.left);
     const at = getNodesBounds(shown);
-    setViewport(getViewportForBounds({ ...at, y: at.y - PAD_TOP, height: at.height + PAD_TOP }, pane.width, pane.height - covered, 0.05, maxZoom, padding), { duration });
+    const view = getViewportForBounds({ x: at.x - PAD_X, y: at.y - PAD_TOP, width: at.width + PAD_X * 2, height: at.height + PAD_TOP + PAD_BOTTOM }, pane.width - beside, pane.height - covered - top, 0.05, maxZoom, Math.min(padding, 0.05));
+    setViewport({ ...view, x: view.x + beside, y: view.y + top }, { duration });
   }, [getNodes, setViewport]);
   // Prod / preview toggle for cloud projects. When true, drafts render
   // as "would-be-promoted" instead of "pending" — so leadership can
@@ -664,6 +670,30 @@ function GraphEditorInner({ onNodeSelect, onPrimitiveClick, onAddDataSource, vie
     // one of those identities did.
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [expandedGroups, collapseToGroups, groupFilter, kindFilter, codeLocationFilter, tagFilter, ownerFilter]);
+  // What is searched for has to be seen: once typing stops, open the folded groups it is in and go there. Clearing the box folds them again.
+  const openedBySearch = useRef<string[]>([]);
+  const lastSearch = useRef('');
+  const matchesRef = useRef<(node: Node) => boolean>(() => true);
+  const allNodesRef = useRef<Node[]>([]);
+  useEffect(() => {
+    const words = assetSearch.trim();
+    if (viewMode !== 'graph' || words === lastSearch.current) return;
+    const t = setTimeout(() => {
+      lastSearch.current = words;
+      const found = words ? allNodesRef.current.filter((n) => n.data?.node_kind === 'asset' && matchesRef.current(n)) : [];
+      const open = collapseToGroups && !lazyRef.current && found.length > 0 && found.length <= 40 ? [...new Set(found.map((n) => (mapGroup(n) as string) || 'ungrouped'))] : [];
+      const before = openedBySearch.current;
+      setExpandedGroups((prev) => {
+        const kept = [...prev].filter((g) => !before.includes(g));
+        openedBySearch.current = open.filter((g) => !kept.includes(g));
+        const next = new Set([...kept, ...open]);
+        return next.size === prev.size && [...next].every((g) => prev.has(g)) ? prev : next;
+      });
+      requestAnimationFrame(() => requestAnimationFrame(() => fitView({ padding: 0.08, duration: 300, maxZoom: 1 })));
+    }, 500);
+    return () => clearTimeout(t);
+  // eslint-disable-next-line react-hooks/exhaustive-deps -- once for each time typing stops
+  }, [assetSearch, viewMode]);
   // Stable callbacks so memoized GroupNode / AssetNode instances aren't
   // forced to re-render each time `groupedView` recomputes (the memo
   // creates fresh closures otherwise, defeating React.memo).
@@ -1685,6 +1715,17 @@ function GraphEditorInner({ onNodeSelect, onPrimitiveClick, onAddDataSource, vie
     history.push({ undo: () => putBack(start.places, start.manual), redo: () => putBack(to, true) });
   }, [currentProject?.id, getNodes, setNodes, history, putBack]);
 
+  /** How wide the map is for its height, without what the bar at the bottom covers. Kept while a project is open, so opening a panel doesn't put its groups in other places. */
+  const shapeOf = useRef<{ project?: string; shape: number } | null>(null);
+  const paneShape = () => {
+    const project = useProjectStore.getState().currentProject?.id;
+    if (shapeOf.current?.project === project && shapeOf.current) return shapeOf.current.shape;
+    const pane = mapPane.current?.getBoundingClientRect();
+    if (!pane?.width || pane.height <= 200) return 1.5;
+    const shape = pane.width / (pane.height - 130);
+    shapeOf.current = { project, shape };
+    return shape;
+  };
   const placesFor = (currentNodes: Node[], edges: { source: string; target: string }[]) => {
     const { edges: canUse, room } = usesForLayout(
       useProjectStore.getState().currentProject?.components ?? [],
@@ -1700,15 +1741,23 @@ function GraphEditorInner({ onNodeSelect, onPrimitiveClick, onAddDataSource, vie
       })),
       [...edges.map((e) => ({ source: e.source, target: e.target })), ...canUse],
       room,
+      undefined,
+      paneShape(),
     );
   };
+  // On a big map the move takes longer than a frame or two to land, and fitting before that fits where the boxes were.
+  const fitOnceMoved = useRef(false);
+  useEffect(() => {
+    if (!fitOnceMoved.current) return;
+    fitOnceMoved.current = false;
+    requestAnimationFrame(() => fitView({ padding: 0.08, duration: 300, maxZoom: 1 }));
+  }, [nodes, fitView]);
   const arrangeGroups = useCallback(() => {
     const currentNodes = getNodes().filter((n) => n.data?.node_kind === 'asset');
     if (currentNodes.length === 0) return;
     const pos = placesFor(currentNodes, edgesRef.current);
+    fitOnceMoved.current = true;
     setNodes((nds) => nds.map((n) => (pos.has(n.id) ? { ...n, position: pos.get(n.id)! } : n)));
-    // Fit after the move lands (two frames: commit, then ReactFlow's measurement pass).
-    requestAnimationFrame(() => requestAnimationFrame(() => fitView({ padding: 0.08, duration: 300, maxZoom: 1 })));
     // No `edges` dependency on purpose -- reads edgesRef.current so it's never stale inside a setTimeout.
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [setNodes, getNodes]);
@@ -2677,6 +2726,9 @@ function GraphEditorInner({ onNodeSelect, onPrimitiveClick, onAddDataSource, vie
     return true;
   };
 
+  matchesRef.current = matchesFilters;
+  allNodesRef.current = nodes;
+
   const isFiltering = assetSearch.trim() !== '' || groupFilter !== 'all' || kindFilter !== 'all'
     || codeLocationFilter !== 'all' || tagFilter !== 'all' || ownerFilter !== 'all' || showAllInGraph;
 
@@ -3394,7 +3446,7 @@ function GraphEditorInner({ onNodeSelect, onPrimitiveClick, onAddDataSource, vie
               <button
                 onClick={() => {
                   const was = { places: placesNow(), manual: isManualLayout(currentProject?.id) };
-                  const arrange = () => { markManualLayout(currentProject?.id, false); arrangeGroups(); };
+                  const arrange = () => { shapeOf.current = null; markManualLayout(currentProject?.id, false); arrangeGroups(); };
                   arrange();
                   history.push({ undo: () => putBack(was.places, was.manual), redo: arrange });
                 }}
@@ -3758,7 +3810,7 @@ function GraphEditorInner({ onNodeSelect, onPrimitiveClick, onAddDataSource, vie
         <KeepSelectedInView />
         <Controls position="top-left" fitViewOptions={{ padding: 0.2, maxZoom: 1 }} onFitView={() => fitView({ padding: 0.08, duration: 0, maxZoom: 1 })} />
         {(uses.hasTools || uses.hasConnections) && (
-          <Panel position="top-left" className="!ml-14 flex items-center gap-3 rounded-md border border-gray-200 bg-white/90 px-2 py-1 text-xs text-gray-600">
+          <Panel position="top-left" data-map-legend className="!ml-14 flex items-center gap-3 rounded-md border border-gray-200 bg-white/90 px-2 py-1 text-xs text-gray-600">
             {uses.hasTools && <span className="flex items-center gap-1.5"><svg width="24" height="4" aria-hidden><line x1="2" y1="2" x2="22" y2="2" stroke="#7c3aed" strokeWidth="2.5" strokeDasharray="1 6" strokeLinecap="round" /></svg><Wrench className="h-3.5 w-3.5 text-violet-700" aria-hidden /> An agent can use it</span>}
             {uses.hasConnections && (
               <label className="flex cursor-pointer items-center gap-1.5" title="The saved logins (resources) each step uses. A step without one reads a file in the project, or the steps before it.">
@@ -3768,8 +3820,7 @@ function GraphEditorInner({ onNodeSelect, onPrimitiveClick, onAddDataSource, vie
             )}
           </Panel>
         )}
-        {/* The minimap covers half of a narrow graph pane; only shown on wide windows. Top right: the AI bar is at the bottom. */}
-        {nodes.length > 0 && <MiniMap position="top-right" className="!hidden xl:!block" />}
+        <MapOverview />
       </ReactFlow>
       {/* Docked at the bottom of the graph pane (above the I/O panel when
           it's open) so the AI bar never covers input/output previews.

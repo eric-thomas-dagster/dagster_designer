@@ -177,3 +177,17 @@ describe('many connections that skip columns', () => {
     }
   });
 });
+
+describe('groups that share nothing', () => {
+  const nodes = Array.from({ length: 12 }, (_, g) => ['a', 'b', 'c'].map((n) => ({ id: `${g}${n}`, group: `g${g}`, width: 200, height: 90 }))).flat();
+  const edges = Array.from({ length: 12 }, (_, g) => [{ source: `${g}a`, target: `${g}b` }, { source: `${g}b`, target: `${g}c` }]).flat().concat({ source: '0c', target: '1a' });
+  const sizeOf = (at: Map<string, { x: number; y: number }>) => ({ w: Math.max(...[...at.values()].map((p) => p.x + 200)), h: Math.max(...[...at.values()].map((p) => p.y + 90)) });
+  it('go side by side on a wide screen, so everything is drawn larger, and never overlap', () => {
+    const tall = sizeOf(layoutLeftToRight(nodes, edges));
+    const at = layoutLeftToRight(nodes, edges, undefined, undefined, 1.5);
+    const wide = sizeOf(at);
+    expect(Math.min(1.5 / wide.w, 1 / wide.h)).toBeGreaterThan(1.5 * Math.min(1.5 / tall.w, 1 / tall.h));
+    expect(blocksOverlap(nodes.map((n) => ({ ...n, ...at.get(n.id)! })))).toBe(false);
+    expect(at.get('1a')!.x, 'linked groups still run left to right').toBeGreaterThan(at.get('0c')!.x + 200);
+  });
+});
