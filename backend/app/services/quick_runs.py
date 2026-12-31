@@ -25,6 +25,24 @@ def never_made(home: Path, keys: list[str]) -> set[str] | None:
     return {k for k in keys if k not in made}
 
 
+def without_that_day(home: Path, keys: list[str], day: str) -> list[str]:
+    """Which of these assets were made, or never made, but not for this day. One that isn't split into days has no such row."""
+    db = home / "history" / "runs" / "index.db"
+    if not db.exists():
+        return keys
+    try:
+        conn = sqlite3.connect(f"file:{db.as_posix()}?mode=ro", uri=True, timeout=1)
+        try:
+            made = [k for k in keys if conn.execute(
+                "SELECT 1 FROM event_logs WHERE asset_key = ? AND partition = ? AND dagster_event_type = 'ASSET_MATERIALIZATION' LIMIT 1",
+                (json.dumps(k.split("/")), day)).fetchone()]
+        finally:
+            conn.close()
+    except sqlite3.Error:
+        return []
+    return [k for k in keys if k not in made]
+
+
 def one_after_another(project: Any, keys: list[str]) -> bool:
     """Whether these steps can only run one at a time anyway: each reads at most one of the others, and at most one reads it."""
     of = {(n.data or {}).get("asset_key") or n.id: n.id for n in project.graph.nodes if n.node_kind == "asset"}

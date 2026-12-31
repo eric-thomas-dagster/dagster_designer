@@ -40,3 +40,27 @@ def test_what_was_never_made(tmp_path):
     conn.commit()
     conn.close()
     assert quick_runs.never_made(tmp_path, ["a"]) is None
+
+
+def test_a_day_that_is_missing_above_is_made_too(tmp_path, monkeypatch):
+    import asyncio
+
+    from app.api import projects
+
+    (tmp_path / "history" / "runs").mkdir(parents=True)
+    conn = sqlite3.connect(tmp_path / "history" / "runs" / "index.db")
+    conn.execute("CREATE TABLE event_logs (asset_key TEXT, partition TEXT, dagster_event_type TEXT)")
+    conn.executemany("INSERT INTO event_logs VALUES (?, ?, ?)", [('["raw"]', "2026-01-01", "ASSET_MATERIALIZATION"), ('["reviews"]', "2026-01-02", "ASSET_MATERIALIZATION_PLANNED")])
+    conn.commit()
+    conn.close()
+    p = project([("raw", "reviews"), ("reviews", "note"), ("weekly", "note"), ("prices", "note")], "raw", "reviews", "weekly", "prices", "note")
+    p.id = "p"
+    days = {"note": {"daily": 1}, "reviews": {"daily": 1}, "raw": {"daily": 1}, "weekly": {"weekly": 1}, "prices": None}
+
+    async def of(_, key):
+        return NS(partitions_def=days[key])
+
+    monkeypatch.setattr(projects, "get_asset_partitions", of)
+    above = lambda day: asyncio.run(projects._upstream_without_that_day(p, ["note"], day, tmp_path))  # noqa: E731
+    assert above("2026-01-01") == ["reviews"]  # raw has that day
+    assert above("2026-01-02") == ["raw", "reviews"]  # started but never made

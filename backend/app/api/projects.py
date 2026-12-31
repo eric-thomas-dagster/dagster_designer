@@ -3517,6 +3517,36 @@ async def _record_what_ran(project_path: Path, venv_python: Path, dagster_home: 
             print(f"[materialize] Warning: Failed to record ingestion event: {e}")
 
 
+async def _upstream_without_that_day(project, asset_keys: list[str], day: str, home: Path) -> list[str]:
+    """What the selection reads that wasn't made for this day yet, first things first. Only steps split into the same days:
+    Dagster refuses a run of others together with these, and one that reads a whole week is right as it is."""
+    from ..services import quick_runs
+
+    key_of = {n.id: (n.data or {}).get("asset_key") or n.id for n in project.graph.nodes if n.node_kind == "asset" and not (n.data or {}).get("is_external")}
+    reads: dict[str, list[str]] = {}
+    for e in project.graph.edges:
+        if e.source in key_of and e.target in key_of:
+            reads.setdefault(key_of[e.target], []).append(key_of[e.source])
+
+    async def days(key: str) -> dict | None:
+        try:
+            return (await get_asset_partitions(project.id, key)).partitions_def or None
+        except Exception:  # noqa: BLE001 -- then the run goes as it was asked
+            return None
+
+    ours = None
+    found: list[str] = []
+    look = list(asset_keys)
+    while look:
+        above = [k for k in dict.fromkeys(reads.get(look.pop(), [])) if k not in found and k not in asset_keys]
+        for key in await asyncio.to_thread(quick_runs.without_that_day, home, above, day) if above else []:
+            ours = ours or await days(asset_keys[0])
+            if ours and await days(key) == ours:
+                found.append(key)
+                look.append(key)
+    return found[::-1]
+
+
 @router.post("/{project_id}/materialize", response_model=MaterializeResponse)
 async def materialize_assets(project_id: str, request: MaterializeRequest):
     """Materialize assets using dg launch command.
@@ -3612,10 +3642,12 @@ async def materialize_assets(project_id: str, request: MaterializeRequest):
             added_upstream = await asyncio.to_thread(
                 _never_materialized_upstream, project, list(request.asset_keys), venv_python, env, project_path_abs,
             )
-            if added_upstream:
-                i = cmd.index("--assets")
-                cmd[i + 1] = ",".join(added_upstream + [k for k in request.asset_keys if k not in added_upstream])
-                print(f"[materialize] Also materializing never-built upstream: {added_upstream}")
+        elif request.asset_keys and request.partition and not request.only_these:
+            added_upstream = await _upstream_without_that_day(project, list(request.asset_keys), request.partition, dagster_home)
+        if added_upstream:
+            i = cmd.index("--assets")
+            cmd[i + 1] = ",".join(added_upstream + [k for k in request.asset_keys if k not in added_upstream])
+            print(f"[materialize] Also materializing never-built upstream: {added_upstream}")
 
         from ..services import quick_runs
 
