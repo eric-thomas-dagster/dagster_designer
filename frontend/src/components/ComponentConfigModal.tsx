@@ -946,13 +946,13 @@ export function ComponentConfigModal({
     // What gets saved: the form minus values of fields their
     // x-dagster-visible-when rule hides (e.g. s3 settings after switching
     // target to netlify), which a component's validator may reject.
-    const { slack_reply: slackReply, ...savedData } = pruneHiddenFields(componentSchema.schema?.properties, formData);
+    const { slack_reply: slackReply, sends, ...savedData } = pruneHiddenFields(componentSchema.schema?.properties, formData);
 
     if (isAgentFlow(type) && savedData.policy) savedData.policy = withOwnKeys(savedData);
 
     // An agent and what connects it to Slack are saved together.
     if (isAgentFlow(type) && currentProject && !isDraftMode) {
-      const view = openSlack(currentProject.components, { ...savedData, ...(slackReply !== undefined ? { slack_reply: slackReply } : {}) });
+      const view = openSlack(currentProject.components, { ...savedData, ...(slackReply !== undefined ? { slack_reply: slackReply } : {}), ...(sends !== undefined ? { sends } : {}) });
       const before = isNew ? undefined : currentProject.components.find((c) => c.id === component?.id)?.attributes;
       if (touchesSlack(currentProject.components, view, before)) {
         const problem = slackProblem(view);

@@ -1,3 +1,4 @@
+import { outputName, postedStep } from '@/lib/agentSends';
 import { MessageSquare, Plug, Wrench, Zap } from 'lucide-react';
 import type { AgentTry } from '@/services/api';
 import { useProjectStore } from '@/hooks/useProject';
@@ -41,7 +42,7 @@ export function FlowPicture({ attributes, open, onOpen, drawn = false, tried }: 
     return { ...p, calls, x: p.column * COLUMN, y };
   });
   const at = new Map([[INPUT, { x: 0, y: 0 }], ...placed.map((p) => [p.id, p] as const)] as [string, { x: number; y: number }][]);
-  const answers = placed.find((p) => p.id === (teams ? teamsAnswer(agent, steps) : agent.slack_reply?.step));
+  const answers = placed.find((p) => p.id === (teams ? teamsAnswer(agent, steps) : postedStep(agent)));
   // In a column of its own, level with the step it posts.
   const reply = answers ? { x: Math.max(...placed.map((p) => p.x)) + COLUMN, y: answers.y } : null;
   const width = Math.max(...[...at.values()].map((p) => p.x), reply?.x ?? 0) + W + 18;
@@ -74,7 +75,7 @@ export function FlowPicture({ attributes, open, onOpen, drawn = false, tried }: 
           )))}
         </svg>
         <div className={`${box} ${slackIn || event ? SLACK : 'border-gray-300 bg-gray-100 text-gray-600'}`} style={{ left: 0, top: 0, width: W, height: H }}>{slackIn ? <>{ICON} A Slack message</> : event ? <><Zap className="h-3 w-3 flex-shrink-0" aria-hidden /> {event.box}</> : isAsked(agent) ? 'What you type in' : 'What goes in'}</div>
-        {reply && <div className={`${box} ${SLACK}`} style={{ left: reply.x, top: reply.y, width: W, height: H, ...come(placed.length + 1) }}>{ICON} {teams ? 'Reply in Teams' : slackIn ? 'Reply in Slack' : 'Post in Slack'}</div>}
+        {reply && <div className={`${box} ${SLACK}`} style={{ left: reply.x, top: reply.y, width: W, height: H, ...come(placed.length + 1) }}>{ICON} {teams ? 'Reply in Teams' : outputName(agent, slackIn)}</div>}
         {placed.map((p, i) => (
           <button key={p.id} type="button" onClick={() => onOpen?.(i)} disabled={!onOpen} title={readable(p.id)} style={{ left: p.x, top: p.y, width: W, height: H, ...come(i + 1) }}
             className={`${box} bg-white text-gray-900 hover:border-violet-400 ${open === i ? 'border-violet-500 ring-1 ring-violet-500' : 'border-gray-300'}`}>

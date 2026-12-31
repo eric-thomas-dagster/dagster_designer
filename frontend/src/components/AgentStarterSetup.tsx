@@ -7,7 +7,9 @@ import { canChangeDoer } from '@/lib/doneBy';
 import { changeFlowStep, flowProblem, modelOf, stepsOf, toId } from '@/lib/agentFlow';
 import { installBatch } from '@/lib/installViaCli';
 import { libraryProblem, RUNS, runsOf, saveTool, toolFor, toolSettings, usesTool } from '@/lib/agentLookups';
-import { followsOwn, isChannelId, listenerOf, planSlack, REPLIES_LIBRARY, saveAgentWithSlack, slackProblem, usesSlack } from '@/lib/agentSlack';
+import { sendsOf } from '@/lib/agentSends';
+import { extractComponentId } from '@/lib/componentId';
+import { followsOwn, isChannelId, listenerOf, ownSettings, planSlack, REPLIES_LIBRARY, saveAgentWithSlack, slackProblem, usesSlack } from '@/lib/agentSlack';
 import { AGENT_TEMPLATES, pullsTool, startFrom, type AgentStarter } from '@/lib/agentStarters';
 import { freeName, takenNames } from '@/lib/documentSources';
 import { friendlyError } from '@/lib/friendlyError';
@@ -19,7 +21,7 @@ import { claudeStepSince, CLOUD_SINCE } from '@/lib/claudeStep';
 import { needsNewSteps, PROGRAM_SINCE } from '@/lib/programStep';
 import { PULLS_SINCE } from '@/lib/workPlace';
 import { AgentFlowEditor } from './AgentFlowEditor';
-import { TellInSlack, useSaveSlackAgent, useSlackConnection } from './AgentSlack';
+import { FlowOutput, useSaveSlackAgent, type Answers, useSlackConnection } from './AgentSlack';
 import { firstModel } from './KnowledgeFields';
 import { TaskSetup } from './TaskSetup';
 import { projectsApi } from '@/services/api';
@@ -48,31 +50,32 @@ export function AgentStarterSetup({ starter, onBack, onDone, onCanvas = false }:
   });
   /** One that looks after the project tells people about it, and somebody may ask more. */
   const watches = !!(starter.runs || starter.pulls) && starter.settings.source?.kind !== 'slack';
-  const [answers, setAnswers] = useState(false);
+  const [answers, setAnswers] = useState<Answers>({});
   const [saving, setSaving] = useState(false);
   const [progress, setProgress] = useState<string | null>(null);
 
   const id = toId(name);
   const outputs = stepsOf(settings).map((s) => `${id}_${s.id}`);
   const problem = !id ? 'Give it a name.' : !saving && (taken.has(id) || outputs.some((o) => taken.has(o))) ? 'Something in this project has this name already.' : flowProblem(settings) ?? slackProblem(settings)
-    ?? (answers && !isChannelId(String((settings.slack_reply || {}).channel ?? '')) ? 'To answer replies, pick the channel from the list.' : null);
+    ?? (answers.slack && settings.slack_reply && !isChannelId(String((settings.slack_reply || {}).channel ?? '')) ? 'To answer replies, pick the channel from the list.' : null);
 
   /** Somebody who writes under the message gets an answer from the agent that listens in that channel, or from a new one. */
-  const answerReplies = async ({ connection, channel = '' }: { connection?: string; channel?: string }) => {
+  const answerReplies = async (channel: string, source: Record<string, any>) => {
+    const slackIn = source.kind === 'slack', app = slackIn ? 'Slack' : 'Teams';
     const project = useProjectStore.getState().currentProject!;
     const there = listenerOf(project.components, channel);
     if (there) {
       if (there.attributes?.follow_up_own_messages) return;
-      const saved = await addStep(project.id, 'slack_agent_request_sensor', { ...there.attributes, ...followsOwn(true, there.attributes), name: there.id }, true);
+      const saved = await addStep(project.id, extractComponentId(there.component_type), { ...there.attributes, ...(slackIn ? followsOwn(true, there.attributes) : { follow_up_own_messages: true }), name: there.id }, true);
       if (!saved.assets_regenerated) throw new Error(saved.regenerate_error || "Dagster couldn't load it.");
     } else {
       const start = startFrom(AGENT_TEMPLATES.find((t) => t.id === 'slack')!, modelOf(settings).model ? modelOf(settings) : firstModel(project.components));
       const runs = toolSettings(project.components, RUNS).mcp_server_resource_key;
       if (!toolFor(project.components, RUNS)) await saveTool(project.id, project.components, runsOf(project));
-      const name = freeName('slack_helper', takenNames(project));
+      const name = freeName(`${app.toLowerCase()}_helper`, takenNames(project));
       const saved = await saveAgentWithSlack(project.id, useProjectStore.getState().currentProject!.components, name, { ...start, asset_name_prefix: name,
-        source: { kind: 'slack', connection, channels: [channel], listens: 'mention', replies: true }, slack_reply: { step: stepsOf(start)[0].id, connection },
-        steps: stepsOf(start).map((s) => ({ ...s, mcp_servers: [{ server_resource_key: runs }] })) });
+        source, slack_reply: slackIn && { step: stepsOf(start)[0].id, connection: source.connection },
+        steps: stepsOf(start).map((s) => ({ ...s, system_prompt: String(s.system_prompt ?? '').replace(/\bSlack\b/g, app), mcp_servers: [{ server_resource_key: runs }] })) });
       if (!saved.assets_regenerated) throw new Error(saved.regenerate_error || "Dagster couldn't load it.");
     }
     await loadProject(project.id);
@@ -83,7 +86,7 @@ export function AgentStarterSetup({ starter, onBack, onDone, onCanvas = false }:
     setSaving(true);
     let madeTool: string | null = null;
     try {
-      if (answers) {
+      if (answers.slack || answers.teams) {
         const old = await libraryProblem(currentProject.id, REPLIES_LIBRARY);
         if (old && !old.canUpdate) throw new Error(old.message);
         if (old && !(await confirmDialog(`${old.message}\n\nUpdate it now? Your other steps keep working.`, { title: 'Library update needed' }))) return;
@@ -121,10 +124,10 @@ export function AgentStarterSetup({ starter, onBack, onDone, onCanvas = false }:
         const old = await libraryProblem(currentProject.id, PROGRAM_SINCE);
         if (old) throw new Error(old.message);
       }
-      const { slack_reply: _none, ...plain } = settings;
+      const plain = ownSettings(settings);
       const days = starter.schedule ? daysOfSource(currentProject, settings) : {}, first = starter.schedule ? madeFirst(currentProject, settings) : [];
       const schedule = starter.schedule && { component_id: 'cron_schedule', instance_name: `${id}_schedule`, needs_version: '0.10.209',
-        attributes: { execution_timezone: Intl.DateTimeFormat().resolvedOptions().timeZone, ...starter.schedule, ...(starter.schedule.partition_type ? days : {}), schedule_name: `${id}_schedule`, asset_keys: [...first, ...madeBy({ asset_name_prefix: id, ...settings }), ...[planSlack(components, { asset_name_prefix: id, ...settings }).reply?.asset_name ?? []].flat()] } };
+        attributes: { execution_timezone: Intl.DateTimeFormat().resolvedOptions().timeZone, ...starter.schedule, ...(starter.schedule.partition_type ? days : {}), schedule_name: `${id}_schedule`, asset_keys: [...first, ...(usesSlack(settings) ? planSlack(components, { asset_name_prefix: id, ...settings }).runs : madeBy({ asset_name_prefix: id, ...settings }))] } };
       let warning: string | null | undefined;
       if (schedule && !usesSlack(settings)) {
         // Together: the project is loaded once, and when one of them can't be added neither is.
@@ -148,9 +151,13 @@ export function AgentStarterSetup({ starter, onBack, onDone, onCanvas = false }:
         }
       }
       await loadProject(currentProject.id);
-      if (answers && settings.slack_reply) {
+      if (answers.slack || answers.teams) {
         setProgress('Setting up who answers replies…');
-        try { await answerReplies(settings.slack_reply); } catch (e) { notify.problem(e, { title: "The agent was added, but it can't answer replies yet" }); }
+        const { connection, channel } = settings.slack_reply || {}, teams = sendsOf(settings)?.teams;
+        try {
+          if (answers.slack) await answerReplies(channel, { kind: 'slack', connection, channels: [channel], listens: 'mention', replies: true });
+          if (answers.teams && teams?.app) await answerReplies(teams.channel!, { kind: 'event', event: 'teams', settings: { resource_key: teams.connection, teams_team_id: teams.team, teams_channel_id: teams.channel, follow_up_own_messages: true } });
+        } catch (e) { notify.problem(e, { title: "The agent was added, but it can't answer replies yet" }); }
       }
       if (warning) notify.problem(warning, { title: 'Added, but not ready to run' });
       else notify.success(settings.source?.kind === 'slack' ? `Added "${id}". While Dagster is running, it answers in Slack within a minute.` : startsItself(settings) ? `Added "${id}". While Dagster is running, it starts by itself.` : starter.schedule?.default_status === 'RUNNING' && !first.length ? `Added "${id}". While Dagster is running, it runs by itself. You can change when under Schedules & triggers.` : first.length ? `Added "${id}". Its schedule also refreshes what it reads: ${first.slice(0, 3).join(', ')}${first.length > 3 ? ' and more' : ''}.` : `Added "${id}". Run it to see what it says.`);
@@ -181,7 +188,7 @@ export function AgentStarterSetup({ starter, onBack, onDone, onCanvas = false }:
           <input value={name} onChange={(e) => setName(e.target.value)} className="mt-1 w-full rounded-md border border-gray-300 px-2 py-1.5 text-sm font-normal focus:outline-none focus:ring-2 focus:ring-blue-500" />
         </label>
         {starter.id === 'claude_task' && stepsOf(settings)[0] && canChangeDoer(stepsOf(settings)[0]) && <TaskSetup step={stepsOf(settings)[0]} set={(change) => setSettings((now) => changeFlowStep(now, stepsOf(now)[0].id, change))} />}
-        {watches && <TellInSlack attributes={settings} onChange={setSettings} answers={answers} onAnswers={setAnswers} />}
+        {watches && <FlowOutput attributes={settings} onChange={setSettings} answers={answers} onAnswers={setAnswers} />}
         <AgentFlowEditor output={!watches} attributes={{ asset_name_prefix: id, ...settings }} onChange={({ asset_name_prefix: _own, ...next }) => setSettings(next)} startOnCanvas={onCanvas}
           canvasAction={(
             <>
