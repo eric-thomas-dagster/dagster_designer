@@ -17,8 +17,8 @@ type Editing = { type: string; component: ComponentInstance | null; start?: Reco
 /** A Slack channel by its name; its ID when the app may not look that up. */
 function ChannelName({ projectId, connection, channel }: { projectId: string; connection?: string; channel: string }) {
   const { data } = useQuery({
-    queryKey: ['lookup', projectId, 'slack_channels', connection, '', ''], queryFn: () => connectionsApi.values(projectId, { what: 'slack_channels', connection: connection! }),
-    enabled: !!connection, staleTime: 5 * 60_000, retry: false, refetchOnWindowFocus: false,
+    queryKey: ['lookup', projectId, 'slack_channels', connection, '', channel], queryFn: () => connectionsApi.values(projectId, { what: 'slack_channels', connection: connection!, search: channel }),
+    enabled: !!connection && !!channel, staleTime: 5 * 60_000, retry: false, refetchOnWindowFocus: false,
   });
   return <>{data?.values.find((v) => v.id === channel)?.name ?? channel}</>;
 }

@@ -7,6 +7,7 @@ import asyncio
 import json
 import os
 import re
+import time
 from io import StringIO
 from pathlib import Path
 from typing import Any, Callable
@@ -21,6 +22,9 @@ from .warehouse_recipe_service import env_value, read_env_file
 
 MAX_VALUES = 200
 _MAX_PAGES = 10
+_SLACK_PAGES = 40  # Slack takes archived channels out of a page after counting them, so a big workspace has many short pages
+_KEPT_SECONDS = 60
+_kept: dict[tuple, tuple[float, list[dict[str, Any]]]] = {}  # lists that were just read, so searching one doesn't ask for all of it again
 _SCRIPT = Path(__file__).resolve().parents[2] / "scripts" / "list_database.py"
 
 
@@ -201,12 +205,19 @@ _SLACK_LISTS = {
     "users.list": "To pick from a list, give your Slack app the users:read permission and install it again. Until then: someone's ID is in their Slack profile, under Copy member ID.",
 }
 
+_SLACK_LISTS["users.conversations"] = _SLACK_LISTS["conversations.list"]
+
 
 async def _slack(http, token, method, params, field):
     out, cursor = [], ""
-    for _ in range(_MAX_PAGES):
-        d = await _get(http, "GET", f"https://slack.com/api/{method}", headers={"Authorization": f"Bearer {token}"},
-                       params={**params, "limit": 200, **({"cursor": cursor} if cursor else {})})
+    for _ in range(_SLACK_PAGES):
+        try:
+            d = await _get(http, "GET", f"https://slack.com/api/{method}", headers={"Authorization": f"Bearer {token}"},
+                           params={**params, "limit": 1000, **({"cursor": cursor} if cursor else {})})
+        except LookupProblem:
+            if out:  # asked too often: what was read so far is better than nothing
+                break
+            raise
         if d.get("error") in ("invalid_auth", "not_authed", "account_inactive", "token_revoked", "token_expired"):
             raise LookupProblem(f"Slack didn't accept this key ({d['error']}). Check that the whole token was pasted and is still active.")
         if not d.get("ok"):
@@ -222,20 +233,25 @@ async def _slack(http, token, method, params, field):
 
 async def _slack_channels(http, token, _):
     async def read(types):
-        return await _slack(http, token, "conversations.list", {"exclude_archived": "true", "types": types}, "channels")
+        ask = {"exclude_archived": "true", "types": types}
+        return await asyncio.gather(_slack(http, token, "users.conversations", ask, "channels"), _slack(http, token, "conversations.list", ask, "channels"))
     try:
-        rows = await read("public_channel,private_channel")
+        mine, rows = await read("public_channel,private_channel")
     except MayNotList as e:
         if "groups:read" not in e.needed:
             raise
-        rows = await read("public_channel")  # the app may not see private channels, which is common
-    return [{"id": c["id"], "name": f"#{c['name']}", **({"private": True} if c.get("is_private") else {}),
-             "app_is_a_member": bool(c.get("is_member"))} for c in rows]
+        mine, rows = await read("public_channel")  # the app may not see private channels, which is common
+    joined = {c["id"] for c in mine} | {c["id"] for c in rows if c.get("is_member")}
+    every = {c["id"]: c for c in [*rows, *mine]}.values()
+    # The ones the app is in first: those are where it can post.
+    return [{"id": c["id"], "name": f"#{c['name']}", **({"private": True} if c.get("is_private") else {}), "app_is_a_member": c["id"] in joined}
+            for c in sorted(every, key=lambda c: (c["id"] not in joined, c["name"]))]
 
 
 async def _slack_people(http, token, _):
     rows = await _slack(http, token, "users.list", {}, "members")
-    return [{"id": u["id"], "name": u.get("real_name") or u.get("name")} for u in rows if not u.get("deleted") and not u.get("is_bot") and u["id"] != "USLACKBOT"]
+    people = [{"id": u["id"], "name": u.get("real_name") or u.get("name")} for u in rows if not u.get("deleted") and not u.get("is_bot") and u["id"] != "USLACKBOT"]
+    return sorted(people, key=lambda p: str(p["name"]).lower())
 
 
 async def _github_repositories(http, token, _):
@@ -493,6 +509,11 @@ async def ask_to_watch(project: Any, connection: str, what: str, inside: Any = "
         raise LookupProblem(env.hide(str(e))) from None
 
 
+def forget_lists() -> None:
+    """The next look asks the service again."""
+    _kept.clear()
+
+
 async def look_up(project: Any, what: str, connection: str | None = None, inside: str | None = None, search: str | None = None) -> dict[str, Any]:
     await learn_default_keys(project)
     folder = project_service._get_project_dir(project)
@@ -508,14 +529,19 @@ async def look_up(project: Any, what: str, connection: str | None = None, inside
             if service.inside and not inside:
                 raise LookupProblem(f"Pass inside as {service.inside}.")
             name, token = _token(project, env, service, connection)
-            async with httpx.AsyncClient(timeout=20.0) as http:
-                rows = await service.read(http, token, inside)
+            asked, now = (what, token, inside or ""), time.monotonic()
+            for old in [k for k, (at, _) in _kept.items() if now - at > _KEPT_SECONDS]:
+                del _kept[old]
+            if asked not in _kept:
+                async with httpx.AsyncClient(timeout=20.0) as http:
+                    _kept[asked] = (now, await service.read(http, token, inside))
+            rows = _kept[asked][1]
     except LookupProblem as e:
         raise type(e)(env.hide(str(e))) from None
     except httpx.HTTPError as e:
         raise LookupProblem(env.hide(f"The service couldn't be reached ({type(e).__name__}).")) from None
     if search:
-        rows = [r for r in rows if search.lower().lstrip("#") in str(r.get("name", "")).lower()]
+        rows = [r for r in rows if search.lower().lstrip("#") in str(r.get("name", "")).lower() or search == r.get("id")]
     out: dict[str, Any] = {"what": KINDS[what], "connection": name, "found": len(rows), "values": rows[:MAX_VALUES]}
     if len(rows) > MAX_VALUES:
         out["note"] = f"Only the first {MAX_VALUES} are shown. Pass search to narrow it down."
