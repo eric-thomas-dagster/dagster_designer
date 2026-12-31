@@ -2,6 +2,7 @@ import { runLive } from '@/lib/liveRun';
 import { leftOutNote, rangesOf, stepsForPart, stepsForParts } from '@/lib/partRun';
 import { trackRun, useIsRunning } from '@/lib/runningAssets';
 import { deleteStep } from '@/lib/stepEdits';
+import { materializeFailure } from '@/lib/materializeError';
 import { stepTitle } from '@/lib/stepTitle';
 import { useState, useEffect, useMemo, useRef, Suspense } from 'react';
 import { useSimpleMode } from '@/hooks/useSimpleMode';
@@ -696,13 +697,15 @@ export function PropertyPanel({ nodeId, onConfigureComponent, onOpenFile, onNewP
           dbg('Materialization output:', result.stdout);
         } else {
           console.error('Materialization failed:', result.stderr);
+          const { excerpt, details } = materializeFailure(result);
+          notify.problem(excerpt, { title: `${stepTitle(assetKey, node.data.source_component as string | undefined)} didn’t finish`, details });
         }
       } catch (error) {
         console.error('Materialize failed:', error);
         setMaterializeResult({
           of: nodeId,
           success: false,
-          message: 'Failed to materialize asset. Check console for details.',
+          message: `It didn’t start: ${error instanceof Error ? error.message : String(error)}`,
         });
       }
     };
@@ -754,13 +757,15 @@ export function PropertyPanel({ nodeId, onConfigureComponent, onOpenFile, onNewP
           dbg('Materialization output:', result.stdout);
         } else {
           console.error('Materialization failed:', result.stderr);
+          const { excerpt, details } = materializeFailure(result);
+          notify.problem(excerpt, { title: `${stepTitle(assetKey, node.data.source_component as string | undefined)} didn’t finish`, details });
         }
       } catch (error) {
         console.error('Materialize failed:', error);
         setMaterializeResult({
           of: nodeId,
           success: false,
-          message: 'Failed to materialize asset. Check console for details.',
+          message: `It didn’t start: ${error instanceof Error ? error.message : String(error)}`,
         });
         throw error;
       }
@@ -799,7 +804,7 @@ export function PropertyPanel({ nodeId, onConfigureComponent, onOpenFile, onNewP
         setMaterializeResult({
           of: nodeId,
           success: false,
-          message: 'Failed to launch backfill. Check console for details.',
+          message: `It didn’t start: ${error instanceof Error ? error.message : String(error)}`,
         });
         throw error;
       }

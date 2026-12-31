@@ -92,7 +92,7 @@ export function DocumentExtractionReview({
             <div className="flex flex-col items-center justify-center h-full text-center gap-2 text-gray-500">
               <AlertCircle className="w-8 h-8 text-amber-400" />
               <p className="text-sm max-w-md">
-                {data?.error || 'Could not load a preview — materialize this asset first, then review it here.'}
+                {data?.error || 'Could not load a preview — run this step first, then review it here.'}
               </p>
             </div>
           )}

@@ -67,6 +67,7 @@ import { LocalFilePickerHost } from './components/LocalFilePicker';
 import { PreferencesHost, openPreferences } from './components/PreferencesDialog';
 import { useProjectStore } from './hooks/useProject';
 import { useRunNotifications } from './hooks/useRunNotifications';
+import { useMapAfterRuns } from './hooks/useMapAfterRuns';
 import { useBackgroundMode } from './hooks/useBackgroundMode';
 import { useSimpleMode } from './hooks/useSimpleMode';
 import { Term } from './components/Term';
@@ -380,6 +381,7 @@ function validationErrorWasDismissed(projectId: string | undefined, error: strin
 
 function App() {
   useRunNotifications();
+  useMapAfterRuns();
   useBackgroundMode();
   const { simple: simpleMode, showAdvanced, advanced: showAdvancedFeatures, setShowAdvanced: setShowAdvancedPref } = useSimpleMode();
   const [selectedNodeId, setSelectedNodeId] = useState<string | null>(null);

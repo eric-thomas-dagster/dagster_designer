@@ -605,16 +605,16 @@ export function IngestionsPanel({ onAddDataSource, onAddCloudDataSource, onEditC
     try {
       const r = await projectsApi.materialize(currentProject.id, assetKeys);
       if (!r.success) {
-        notify.error(`Bulk materialize failed. See console.`);
+        notify.error('Running them failed. The Runs page says why.');
         console.warn('[Ingestions] bulk stderr:', r.stderr);
       } else {
-        notify.success(`Materialized ${assetKeys.length} ingestion${assetKeys.length === 1 ? '' : 's'}.`);
+        notify.success(`${assetKeys.length} ingestion${assetKeys.length === 1 ? '' : 's'} ran.`);
       }
       // Refresh the event log so KPIs + sparklines reflect the new runs.
       await loadEvents();
       clearSelection();
     } catch (e: any) {
-      notify.error(`Bulk materialize failed: ${e?.message ?? e}`);
+      notify.error(`Running them failed: ${e?.message ?? e}`);
     } finally {
       setRunningBulk(false);
     }
@@ -755,7 +755,7 @@ export function IngestionsPanel({ onAddDataSource, onAddCloudDataSource, onEditC
           .join(' | ') || 'unknown error';
         notify.error(`Run failed: ${tail}`);
       } else {
-        notify.success(`Materialized ${assetKey}. Refresh schemas via preview.`);
+        notify.success(`${assetKey} ran.`);
       }
     } catch (e: any) {
       notify.error(`Run failed: ${e?.message ?? e}`);
@@ -1091,7 +1091,7 @@ export function IngestionsPanel({ onAddDataSource, onAddCloudDataSource, onEditC
                   className="inline-flex items-center gap-1 px-2.5 py-1 text-xs font-medium bg-primary text-primary-foreground rounded disabled:opacity-60"
                 >
                   {runningBulk ? <Loader2 className="w-3 h-3 animate-spin" /> : <Play className="w-3 h-3" />}
-                  {runningBulk ? 'Running…' : 'Materialize selected'}
+                  {runningBulk ? 'Running…' : 'Run selected'}
                 </button>
                 <button
                   onClick={clearSelection}
@@ -1130,7 +1130,7 @@ export function IngestionsPanel({ onAddDataSource, onAddCloudDataSource, onEditC
             <table className="w-full text-sm">
               <thead className="bg-gray-50 border-b border-gray-100">
                 <tr>
-                  <th className="px-3 py-2 w-8" title="Select rows to materialize together — see &quot;Materialize selected&quot; once you've checked at least one">
+                  <th className="px-3 py-2 w-8" title="Select rows to run together — see &quot;Run selected&quot; once you've checked at least one">
                     <input
                       type="checkbox"
                       checked={selectedIds.size > 0 && filteredIngestions.every((i) => selectedIds.has(i.component.id) || !i.configured || i.readOnly)}
@@ -1286,7 +1286,7 @@ export function IngestionsPanel({ onAddDataSource, onAddCloudDataSource, onEditC
                             onClick={() => handleRun(assetKey, component.id)}
                             disabled={!configured || readOnly || runningId === component.id}
                             className="inline-flex items-center gap-1 px-2 py-1 text-xs bg-primary text-primary-foreground rounded hover:bg-accent disabled:opacity-40 disabled:cursor-not-allowed"
-                            title={readOnly ? 'Read-only -- no local component to run' : configured ? 'Materialize the latest partition (or full) now' : 'Configure required fields first'}
+                            title={readOnly ? 'Read-only -- no local component to run' : configured ? 'Run it now' : 'Configure required fields first'}
                           >
                             <Play className="w-3 h-3" />
                             {runningId === component.id ? 'Running…' : 'Run'}

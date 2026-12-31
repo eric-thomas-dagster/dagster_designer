@@ -889,10 +889,10 @@ function GraphEditorInner({ onNodeSelect, onPrimitiveClick, onAddDataSource, vie
           await loadProject(currentProject.id);
         } else {
           const { excerpt, details } = materializeFailure(result);
-          notify.problem(excerpt, { title: `Materializing ${assetKey} failed`, details });
+          notify.problem(excerpt, { title: `${assetKey} didn’t finish`, details });
         }
       } catch (e) {
-        notify.problem(e, { title: `Materializing ${assetKey} failed` });
+        notify.problem(e, { title: `${assetKey} didn’t finish` });
       } finally {
         finished();
       }
@@ -1023,7 +1023,7 @@ function GraphEditorInner({ onNodeSelect, onPrimitiveClick, onAddDataSource, vie
         notify.success(`Done: ${assetKey} ran successfully.`, { action: seeResultAction([assetKey]), durationMs: 10000 });
       } else {
         const { excerpt, details } = materializeFailure(result);
-        notify.problem(excerpt, { title: `Materializing ${assetKey} failed`, details });
+        notify.problem(excerpt, { title: `${assetKey} didn’t finish`, details });
       }
       // materialize() blocks until the run actually finishes, so the
       // backend's status fields (last_run_status/stale_status/...) are
@@ -1034,7 +1034,7 @@ function GraphEditorInner({ onNodeSelect, onPrimitiveClick, onAddDataSource, vie
       await loadProject(currentProject.id);
     } catch (error) {
       console.error('Materialize failed:', error);
-      notify.problem(error, { title: `Materializing ${assetKey} failed` });
+      notify.problem(error, { title: `${assetKey} didn’t finish` });
     } finally {
       finished();
     }
@@ -2321,14 +2321,14 @@ function GraphEditorInner({ onNodeSelect, onPrimitiveClick, onAddDataSource, vie
         // instead of the actual error (confirmed live: a genuine CheckError
         // was completely hidden behind it, several hundred lines in).
         const { excerpt, details } = materializeFailure(result);
-        notify.problem(excerpt, { title: 'Materialization failed', details });
+        notify.problem(excerpt, { title: 'The run failed', details });
         console.error('Materialization failed - stderr:', result.stderr);
         console.error('Materialization failed - stdout:', result.stdout);
         console.error('Materialization failed - message:', result.message);
       }
     } catch (error: any) {
       console.error('Materialize selected failed:', error);
-      notify.problem(error, { title: 'Materialization failed' });
+      notify.problem(error, { title: 'The run failed' });
     }
   };
 
