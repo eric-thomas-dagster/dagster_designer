@@ -125,7 +125,7 @@ export function AddActivationDialog({ open, onOpenChange, onTargetPicked }: AddA
             <div>
               <Dialog.Title className="text-lg font-semibold text-gray-900">Add activation</Dialog.Title>
               <p className="text-sm text-gray-500 mt-0.5">
-                Sync data OUT to a business tool — a CRM, marketing platform, support desk, or CDP.
+                Send a table to a tool your team uses: a CRM, an email tool, a support desk.
               </p>
             </div>
             <Dialog.Close asChild>
@@ -143,7 +143,7 @@ export function AddActivationDialog({ open, onOpenChange, onTargetPicked }: AddA
                 value={query}
                 onChange={(e) => setQuery(e.target.value)}
                 autoFocus
-                placeholder="Search activation targets — salesforce, braze, hubspot…"
+                placeholder="Where to? Salesforce, HubSpot, Mailchimp…"
                 className="w-full pl-9 pr-3 py-2 text-sm border border-gray-300 rounded-md focus:outline-none focus:ring-2 focus:ring-blue-500"
               />
             </div>

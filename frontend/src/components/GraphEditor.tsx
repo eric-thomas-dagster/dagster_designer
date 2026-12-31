@@ -2513,7 +2513,7 @@ function GraphEditorInner({ onNodeSelect, onPrimitiveClick, onAddDataSource, vie
     const { at, known } = placeAt(point.clientX, point.clientY);
     const key = keyOf(start.id);
     setMapDrop({ at, known, ...(start.from ? { after: key } : { before: key }) });
-    setNextStep({ x: point.clientX, y: point.clientY, title: start.from ? `What comes after ${key}?` : `What goes into ${key}?` });
+    setNextStep({ x: point.clientX, y: point.clientY, title: start.from ? `What comes after ${stepTitle(String(key))}?` : `What goes into ${stepTitle(String(key))}?` });
   }, [getNodes, keyOf, onConnect, placeAt, readOnlyMode]);
 
   // The step that was dropped is in the project now: connect it to its neighbours.
