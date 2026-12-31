@@ -224,3 +224,32 @@ def test_a_folder_that_is_there_already_is_used_again(tmp_path):
         (tmp_path / d / "sub/1.jpg").write_text(text, encoding="utf-8")
     assert plus_ready._free_name(tmp_path / "p", tmp_path / "out/photos") == tmp_path / "p/photos"
     assert plus_ready._free_name(tmp_path / "q", tmp_path / "out/photos") == tmp_path / "q/photos-2"
+
+
+@pytest.mark.parametrize("loads", [True, False])
+def test_everything_is_copied_with_one_check_or_nothing_is_changed(root, tmp_path, monkeypatch, loads):
+    from app.services.asset_introspection_service import asset_introspection_service
+    (tmp_path / "orders.csv").write_text("a\n", encoding="utf-8")
+    (tmp_path / "bills.csv").write_text("b\n", encoding="utf-8")
+    for name, file in (("orders", "orders"), ("again", "orders"), ("bills", "bills")):
+        step(root, name, file_path=str(tmp_path / f"{file}.csv"))
+    old = {p: p.read_text(encoding="utf-8") for p in root.glob("**/defs.yaml")}
+    project = SimpleNamespace(id="p", components=[], custom_lineage=[], asset_field_overrides={})
+    checks, saved = [], []
+    for service in (projects.project_service, templates_registry.project_service):
+        monkeypatch.setattr(service, "get_project", lambda pid: project)
+        monkeypatch.setattr(service, "_get_project_dir", lambda p: root)
+        monkeypatch.setattr(service, "update_project", lambda pid, u: saved.append(u))
+
+    async def validate(p):
+        checks.append(p)
+        return loads, None if loads else "no such file"
+    monkeypatch.setattr(asset_introspection_service, "validate_project_defs_async", validate)
+    r = TestClient(app).post("/api/v1/projects/p/ready-for-plus/fix-all")
+    assert len(checks) == 1
+    if loads:
+        assert sorted(r.json()["steps"]) == ["again", "bills", "orders"]
+        assert plus_ready.check(root) == []
+        assert sorted(f.name for f in (root / "data").iterdir()) == ["bills.csv", "orders.csv"]
+    else:
+        assert r.status_code == 400 and {p: p.read_text(encoding="utf-8") for p in old} == old

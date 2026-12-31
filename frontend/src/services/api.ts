@@ -1407,6 +1407,9 @@ export const projectsApi = {
   /** Copies what a step needs into the project, and points the step to it. */
   fixForPlus: async (projectId: string, id: string): Promise<{ step: string; now_at: string }> => (await api.post(`/projects/${projectId}/ready-for-plus/fix`, { id }, { timeout: 120_000 })).data,
 
+  /** The same for everything that can be copied: all of it, or nothing. */
+  fixAllForPlus: async (projectId: string): Promise<{ steps: string[] }> => (await api.post(`/projects/${projectId}/ready-for-plus/fix-all`, null, { timeout: 600_000 })).data,
+
   /** Whether this computer can publish by itself, and whether GitHub deploys this project already. */
   publishWays: async (projectId: string): Promise<{ directly: boolean; set_up: boolean }> => (await api.get(`/projects/${projectId}/publish-github`)).data,
   /** Save it to GitHub, which deploys it now and at every later save. */

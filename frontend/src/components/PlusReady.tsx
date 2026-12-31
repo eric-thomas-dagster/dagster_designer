@@ -20,7 +20,6 @@ export function PlusReady({ projectId, way, onLeave }: { projectId: string; way:
   const cache = useQueryClient();
   const { findings, stops, known, isError, refetch } = usePlusReady(projectId, way);
   const [fixing, setFixing] = useState<string | null>(null);
-  const [copied, setCopied] = useState(0);
   const copies = findings.filter((f) => f.fix);
 
   const fix = async (f: PlusFinding) => {
@@ -38,18 +37,13 @@ export function PlusReady({ projectId, way, onLeave }: { projectId: string; way:
   };
   const fixAll = async () => {
     setFixing('all');
-    let done = 0;
     try {
-      for (const f of copies) {
-        setCopied(done + 1);
-        await projectsApi.fixForPlus(projectId, f.id);
-        done += 1;
-      }
-      notify.success(`${done} steps now use a copy in your project.`);
+      const { steps } = await projectsApi.fixAllForPlus(projectId);
+      notify.success(`${steps.length} step${steps.length === 1 ? ' now uses' : 's now use'} a copy in your project.`);
+      await useProjectStore.getState().loadProject(projectId);
     } catch (e) {
-      notify.problem(e, { title: done ? `${done} were changed, then it stopped` : "It wasn't changed" });
+      notify.problem(e, { title: "Nothing was changed" });
     } finally {
-      await useProjectStore.getState().loadProject(projectId).catch(() => {});
       await cache.invalidateQueries({ queryKey: ['ready-for-plus', projectId] });
       setFixing(null);
     }
@@ -74,7 +68,7 @@ export function PlusReady({ projectId, way, onLeave }: { projectId: string; way:
       {copies.length > 1 && (
         <div className="flex items-center gap-3 border-b border-gray-100 px-3 py-2 text-xs text-gray-600">
           <button type="button" disabled={!!fixing} onClick={() => void fixAll()} className="inline-flex flex-shrink-0 items-center gap-1.5 rounded bg-primary px-3 py-1.5 font-medium text-primary-foreground hover:opacity-90 disabled:opacity-50">
-            {fixing === 'all' && <Loader2 className="h-3 w-3 animate-spin" aria-hidden />}{fixing === 'all' ? `Copying ${copied} of ${copies.length}…` : `Copy all ${copies.length} into the project`}
+            {fixing === 'all' && <Loader2 className="h-3 w-3 animate-spin" aria-hidden />}{fixing === 'all' ? `Copying ${copies.length}…` : `Copy all ${copies.length} into the project`}
           </button>
           <span>Good for files that rarely change.</span>
         </div>

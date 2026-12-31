@@ -12011,6 +12011,46 @@ async def fix_for_plus(project_id: str, request: FixForPlusRequest):
     return {"step": step, "now_at": now_at}
 
 
+@router.post('/{project_id}/ready-for-plus/fix-all')
+async def fix_all_for_plus(project_id: str):
+    """The same for everything that can be copied, with one check at the end. All of it, or nothing is changed."""
+    from ..services import plus_ready
+    from ..services.asset_introspection_service import asset_introspection_service
+    from .templates_registry import UpdateComponentAttributesRequest, update_component_instance_attributes
+    project = project_service.get_project(project_id)
+    if not project:
+        raise HTTPException(status_code=404, detail="Project not found")
+    root = project_service._get_project_dir(project)
+    ids = [f["id"] for f in await asyncio.to_thread(plus_ready.check, root) if f["fix"]]
+    before: dict[Path, str] = {}
+    steps: list[str] = []
+
+    def undo() -> None:
+        for path, text in before.items():
+            path.write_text(text, encoding="utf-8")
+        project_service.update_project(project_id, ProjectUpdate(components=project.components))
+    try:
+        for finding in ids:
+            step, settings, _ = await asyncio.to_thread(plus_ready.fix, root, finding)
+            for path in (*root.glob(f"src/*/defs/{step}/defs.yaml"), *root.glob(f"*/defs/{step}/defs.yaml")):
+                before.setdefault(path, path.read_text(encoding="utf-8"))
+            await update_component_instance_attributes(step, UpdateComponentAttributesRequest(project_id=project_id, attributes=settings, check=False))
+            steps.append(step)
+        ok, error = await asset_introspection_service.validate_project_defs_async(project)
+        if not ok:
+            raise HTTPException(status_code=400, detail=f"With the copies, the project didn't load, so its steps are as they were:\n\n{error}")
+    except LookupError as e:
+        undo()
+        raise HTTPException(status_code=409, detail=str(e))
+    except OSError as e:
+        undo()
+        raise HTTPException(status_code=400, detail=f"It couldn't be copied: {e.strerror or e}")
+    except HTTPException:
+        undo()
+        raise
+    return {"steps": list(dict.fromkeys(steps))}
+
+
 @router.post('/{project_id}/publish-github')
 async def publish_through_github(project_id: str, request: PublishThroughGitHubRequest):
     """Save the project to GitHub with a workflow that deploys it to Dagster+ Serverless, now and at every later save."""

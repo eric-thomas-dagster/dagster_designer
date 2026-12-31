@@ -36,9 +36,9 @@ it('solves one and checks again', async () => {
 
 it('copies everything with one click', async () => {
   answer = [finding({}), finding({ id: 'b' }), finding({ id: 'c', fix: null })];
-  const fix = vi.spyOn(projectsApi, 'fixForPlus').mockImplementation(async (_, id) => { answer = answer.filter((f) => f.id !== id); return { step: 'orders', now_at: 'data/orders.csv' }; });
+  const fix = vi.spyOn(projectsApi, 'fixAllForPlus').mockImplementation(async () => { answer = answer.filter((f) => !f.fix); return { steps: ['orders', 'bills'] }; });
   show();
   fireEvent.click(await screen.findByText('Copy all 2 into the project'));
   await waitFor(() => expect(screen.getByText('1 thing won’t work on Dagster+ yet')).toBeTruthy());
-  expect(fix.mock.calls.map((c) => c[1])).toEqual(['a', 'b']);
+  expect(fix).toHaveBeenCalledOnce();
 });
