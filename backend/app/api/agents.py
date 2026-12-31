@@ -7,7 +7,7 @@ from typing import Any
 from fastapi import APIRouter, HTTPException, Query
 from pydantic import BaseModel
 
-from ..services import agent_change, agent_steps, agent_tests, agent_tools, agent_try, connections, drafts_service, plus_change
+from ..services import agent_change, agent_evals, agent_steps, agent_tests, agent_tools, agent_try, connections, drafts_service, plus_change
 from ..services import test_run
 from ..services.project_service import project_service
 
@@ -328,6 +328,77 @@ async def run_knowledge_checks(project_id: str, code_location: str, asset: str) 
         raise HTTPException(status_code=502, detail="Dagster+ didn't answer, so it isn't certain that it started. Look at its runs before you try again.")
     except DagsterPlusError as e:
         raise HTTPException(status_code=502, detail=str(e))
+
+
+class DeployedTests(BaseModel):
+    code_location: str
+    agent: str
+    tests: list[dict[str, Any]] = []
+    only: list[str] | None = None
+    every_tool: bool = False
+
+
+@router.get("/{project_id}/deployed/tests")
+async def deployed_tests(project_id: str, code_location: str, agent: str) -> dict[str, Any]:
+    """The tests of a deployed agent and how each went, as Dagster+ has them."""
+    from ..services.dagster_plus_client import DagsterPlusError
+    project, _ = _project(project_id)
+    try:
+        return await agent_evals.deployed(project, code_location, agent)
+    except DagsterPlusError as e:
+        raise HTTPException(status_code=502, detail=str(e))
+
+
+@router.post("/{project_id}/deployed/tests")
+async def draft_tests(project_id: str, body: DeployedTests) -> dict[str, Any]:
+    """Drafts these tests for a deployed agent, as a pull request that is only opened when the person says so."""
+    from ..services.dagster_plus_client import DagsterPlusError
+    project, _ = _project(project_id)
+    try:
+        edit = await agent_evals.draft(project, body.code_location, body.agent, body.tests)
+    except (plus_change.ChangeError, DagsterPlusError, ValueError) as e:
+        raise HTTPException(status_code=409, detail=str(e))
+    shown = "\n".join(f"# {f['path']}\n{agent_change.difference(f['before'], f['after'])}" for f in edit["files"])
+    return drafts_service.create_draft(
+        project_id=project_id, location_name=body.code_location, deployment_name=project.dagster_plus_deployment, component_type="Agent tests", component_id="agent_tests",
+        attributes=shown, title=f"Test {body.agent}", edit=edit).model_dump()
+
+
+@router.post("/{project_id}/deployed/tests/suggest")
+async def suggest_deployed_tests(project_id: str, body: DeployedTests) -> dict[str, Any]:
+    """Tests that AI thinks of, from the agent's settings in its repository. Saves nothing."""
+    settings = (await deployed_settings(project_id, body.code_location, body.agent))["attributes"]
+    try:
+        return {"tests": await agent_tests.suggest(settings, body.tests, [], _ask)}
+    except (ValueError, RuntimeError) as e:
+        raise HTTPException(status_code=502, detail=str(e))
+
+
+@router.post("/{project_id}/deployed/tests/run")
+async def run_deployed_tests(project_id: str, body: DeployedTests) -> dict[str, Any]:
+    from ..services.dagster_plus_client import DagsterPlusError
+    from ..services.mcp_protocol import ToolError
+    from ..services.plus_live import _NotStarted
+    project, _ = _project(project_id)
+    try:
+        return {"run_id": await agent_evals.run_deployed(project, body.code_location, body.agent, body.only, body.every_tool)}
+    except (plus_change.ChangeError, ToolError) as e:
+        raise HTTPException(status_code=409, detail=str(e))
+    except _NotStarted:
+        raise HTTPException(status_code=502, detail="Dagster+ didn't answer, so it isn't certain that it started. Look at its runs before you try again.")
+    except DagsterPlusError as e:
+        raise HTTPException(status_code=502, detail=str(e))
+
+
+@router.delete("/{project_id}/deployed/tests/run")
+async def stop_deployed_tests(project_id: str, code_location: str, agent: str) -> dict[str, Any]:
+    from ..services.dagster_plus_client import DagsterPlusError
+    project, _ = _project(project_id)
+    try:
+        await agent_evals.stop_deployed(project, code_location, agent)
+    except DagsterPlusError as e:
+        raise HTTPException(status_code=502, detail=str(e))
+    return {"ok": True}
 
 
 @router.get("/{project_id}/deployed/last-run")
@@ -663,11 +734,13 @@ def _agent(project_id: str, component: str):
     agent = next((c for c in project.components if c.id == component), None)
     if agent is None:
         raise HTTPException(status_code=404, detail="That agent isn't in this project any more.")
-    return folder, dict(agent.attributes or {})
+    return project, folder, dict(agent.attributes or {})
 
 
 class Tests(BaseModel):
     tests: list[dict[str, Any]]
+    looking: list[str] | None = None
+    without: list[str] = []
 
 
 class RunTests(BaseModel):
@@ -675,6 +748,16 @@ class RunTests(BaseModel):
     attributes: dict[str, Any] | None = None
     # Only these tests.
     only: list[str] | None = None
+    # Let them write, send and change things for real.
+    every_tool: bool = False
+    # Which of its tools only look, and which don't. Left out: that isn't known.
+    looking: list[str] | None = None
+    without: list[str] = []
+
+
+def _looks(request: Tests | RunTests) -> list[str] | None:
+    """What the step has to say about tools. None: nothing is known, so what it says stays."""
+    return None if request.looking is None else agent_evals.looking_tools(request.looking, request.without) or []
 
 
 class SuggestTests(BaseModel):
@@ -685,18 +768,19 @@ class SuggestTests(BaseModel):
 @router.get("/{project_id}/tests/{component}")
 async def tests(project_id: str, component: str) -> dict[str, Any]:
     """An agent's tests, how each went the last time, and whether they are running."""
-    folder, attributes = _agent(project_id, component)
-    return agent_tests.state(project_id, folder, component, attributes)
+    project, folder, attributes = _agent(project_id, component)
+    return await agent_evals.state(project, folder, component, attributes)
 
 
 @router.put("/{project_id}/tests/{component}")
 async def save_tests(project_id: str, component: str, request: Tests) -> dict[str, Any]:
-    folder, attributes = _agent(project_id, component)
+    project, folder, attributes = _agent(project_id, component)
     try:
-        agent_tests.save(folder, component, request.tests)
+        await agent_evals.save(project, folder, component, attributes, request.tests, _looks(request))
     except ValueError as e:
         raise HTTPException(status_code=400, detail=str(e))
-    return agent_tests.state(project_id, folder, component, attributes)
+    project, folder, attributes = _agent(project_id, component)
+    return await agent_evals.state(project, folder, component, attributes)
 
 
 async def _ask(system: str, prompt: str) -> str:
@@ -707,26 +791,31 @@ async def _ask(system: str, prompt: str) -> str:
 @router.post("/{project_id}/tests/{component}/run")
 async def run_tests(project_id: str, component: str, request: RunTests) -> dict[str, Any]:
     """Tries the agent on each and checks its answers. It goes on after this has answered."""
-    folder, attributes = _agent(project_id, component)
+    project, folder, attributes = _agent(project_id, component)
     try:
-        agent_tests.begin(project_id, folder, component, attributes, request.attributes or attributes, lambda a, text: start_try(project_id, a, text), _ask, request.only)
+        await agent_evals.begin(project, folder, component, attributes, request.only, request.every_tool, _looks(request), request.attributes, lambda a, text: start_try(project_id, a, text), _ask)
     except ValueError as e:
         raise HTTPException(status_code=409, detail=str(e))
-    return agent_tests.state(project_id, folder, component, attributes)
+    project, folder, attributes = _agent(project_id, component)
+    return await agent_evals.state(project, folder, component, attributes)
 
 
 @router.delete("/{project_id}/tests/{component}/run")
 async def stop_tests(project_id: str, component: str) -> dict[str, Any]:
-    await asyncio.to_thread(agent_tests.stop, project_id, component)
+    project, folder, _ = _agent(project_id, component)
+    try:
+        await agent_evals.stop(project, folder, component)
+    except ValueError as e:
+        raise HTTPException(status_code=409, detail=str(e))
     return {"ok": True}
 
 
 @router.post("/{project_id}/tests/{component}/suggest")
 async def suggest_tests(project_id: str, component: str, request: SuggestTests) -> dict[str, Any]:
     """Tests that AI thinks of. Saves nothing."""
-    folder, attributes = _agent(project_id, component)
+    project, folder, attributes = _agent(project_id, component)
     try:
-        return {"tests": await agent_tests.suggest(attributes, agent_tests.tests_of(folder, component), request.seen, _ask)}
+        return {"tests": await agent_tests.suggest(attributes, agent_evals.tests_of(project, folder, component), request.seen, _ask)}
     except (ValueError, RuntimeError) as e:
         raise HTTPException(status_code=502, detail=str(e))
 

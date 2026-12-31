@@ -3376,6 +3376,7 @@ class MaterializeRequest(BaseModel):
     config: dict | None = None  # Run config (ops, resources, execution, loggers)
     tags: dict[str, str] | None = None  # Run tags
     partition: str | None = None  # Specific partition to materialize
+    only_these: bool = False  # Not also what they are made from and never ran
 
 
 class MaterializeResponse(BaseModel):
@@ -3557,7 +3558,7 @@ async def materialize_assets(project_id: str, request: MaterializeRequest):
 
         # Build never-materialized upstream assets in the same run, instead of failing on a missing input.
         added_upstream: list[str] = []
-        if request.asset_keys and not request.partition:
+        if request.asset_keys and not request.partition and not request.only_these:
             added_upstream = await asyncio.to_thread(
                 _never_materialized_upstream, project, list(request.asset_keys), venv_python, env, project_path_abs,
             )

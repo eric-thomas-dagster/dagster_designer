@@ -48,7 +48,7 @@ export const serversOf = (a: Settings): string[] => [...new Set(stepsOf(a).filte
 
 type Tool = NonNullable<ServerTools['tools']>[number];
 /** What the server says of itself, or else what the name says. */
-const onlyLooks = (t: Tool) => t.read_only ?? looks(t.name);
+export const onlyLooks = (t: Tool) => t.read_only ?? looks(t.name);
 
 /** The same agent without this project's tools that change something, and which those are. Trying it several times would do each of them several times. */
 export function onlyReading(a: Settings, components: Parameters<typeof prefixOf>[0], offered: Record<string, Tool[]>): { attributes: Settings; without: string[] } {

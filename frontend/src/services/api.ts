@@ -4613,15 +4613,23 @@ export interface AgentLastRun { at: number; run_id: string; steps: AgentTry['ste
 export interface AgentTest { id: string; text: string; expect: string[] }
 /** How a test went. `ok` null: something couldn't be checked. `before`: how it went the time before, when the test was the same. */
 export interface AgentTestResult {
-  ok: boolean | null; before: boolean | null; at: number; error?: string; answer: string; tools?: string[]; seconds?: number; cost?: number | null; plan?: boolean;
+  ok: boolean | null; before: boolean | null; at: number; error?: string; answer: string; tools?: string[]; seconds?: number | null; cost?: number | null; plan?: boolean;
+  /** Tools and steps it had to do without, because they change something. */
+  left_out?: string[];
   checks: { expect: string; ok: boolean | null; why: string }[];
 }
 export interface AgentTests {
   tests: AgentTest[]; results: Record<string, AgentTestResult>;
   /** The agent was changed after some of them ran. */
   changed: boolean;
+  /** `now` null: they run together, and Dagster only tells how they went at the end. */
   running: { now: string | null; waiting: string[] } | null; problem: string | null;
+  /** Where they are kept: a step of the project that Dagster runs, or a file when its component library doesn't have that step yet. */
+  kept: 'dagster' | 'file';
+  /** False: Dagster can't say how they went yet. */
+  ready: boolean;
 }
+export type AgentToolKinds = { looking: string[]; without: string[] } | null;
 
 /** Whether a run did its job, in somebody's own opinion. */
 /** `from`: where it was said, when not in Designer. */
@@ -4730,12 +4738,19 @@ export const agentsApi = {
   /** `good` null takes it back. */
   rate: async (projectId: string, r: { run_id: string; asset: string; good: boolean | null; note?: string; version?: string | null }): Promise<void> => { await api.post(`/agents/${projectId}/ratings`, r); },
   tests: async (projectId: string, component: string): Promise<AgentTests> => (await api.get(`/agents/${projectId}/tests/${encodeURIComponent(component)}`)).data,
-  saveTests: async (projectId: string, component: string, tests: (Omit<AgentTest, 'id'> & { id?: string })[]): Promise<AgentTests> => (await api.put(`/agents/${projectId}/tests/${encodeURIComponent(component)}`, { tests })).data,
+  saveTests: async (projectId: string, component: string, tests: (Omit<AgentTest, 'id'> & { id?: string })[], tools: AgentToolKinds): Promise<AgentTests> =>
+    (await api.put(`/agents/${projectId}/tests/${encodeURIComponent(component)}`, { tests, ...tools }, { timeout: 180_000 })).data,
   /** `attributes`: what to try, without the tools that change something. `only`: these tests. */
-  runTests: async (projectId: string, component: string, attributes: Record<string, any>, only?: string[]): Promise<AgentTests> => (await api.post(`/agents/${projectId}/tests/${encodeURIComponent(component)}/run`, { attributes, only })).data,
+  runTests: async (projectId: string, component: string, attributes: Record<string, any>, only: string[] | undefined, every_tool: boolean, tools: AgentToolKinds): Promise<AgentTests> =>
+    (await api.post(`/agents/${projectId}/tests/${encodeURIComponent(component)}/run`, { attributes, only, every_tool, ...tools }, { timeout: 180_000 })).data,
   stopTests: async (projectId: string, component: string): Promise<void> => { await api.delete(`/agents/${projectId}/tests/${encodeURIComponent(component)}/run`); },
   /** Tests that AI thinks of. Saves nothing. */
   suggestTests: async (projectId: string, component: string, seen: string[]): Promise<Omit<AgentTest, 'id'>[]> => (await api.post(`/agents/${projectId}/tests/${encodeURIComponent(component)}/suggest`, { seen }, { timeout: 180_000 })).data.tests,
+  deployedTests: async (projectId: string, of: { code_location: string; agent: string }): Promise<AgentTests> => (await api.get(`/agents/${projectId}/deployed/tests`, { params: of })).data,
+  draftTests: async (projectId: string, body: { code_location: string; agent: string; tests: (Omit<AgentTest, 'id'> & { id?: string })[] }): Promise<void> => { await api.post(`/agents/${projectId}/deployed/tests`, body, { timeout: 180_000 }); },
+  runDeployedTests: async (projectId: string, body: { code_location: string; agent: string; only?: string[] }): Promise<void> => { await api.post(`/agents/${projectId}/deployed/tests/run`, body, { timeout: 240_000 }); },
+  stopDeployedTests: async (projectId: string, of: { code_location: string; agent: string }): Promise<void> => { await api.delete(`/agents/${projectId}/deployed/tests/run`, { params: of }); },
+  suggestDeployedTests: async (projectId: string, body: { code_location: string; agent: string; tests: AgentTest[] }): Promise<Omit<AgentTest, 'id'>[]> => (await api.post(`/agents/${projectId}/deployed/tests/suggest`, body, { timeout: 180_000 })).data.tests,
   /** What its last runs wasted or got wrong. With `ask`, AI also words changes to its instructions. Changes nothing. */
   advice: async (projectId: string, body: { component?: string; code_location?: string; agent?: string; assets: string[]; says?: string; ask?: boolean }): Promise<AgentAdvice> => (await api.post(`/agents/${projectId}/advice`, body, { timeout: 300_000 })).data,
   /** What a run needs to change the last answer of a step. It starts nothing. */

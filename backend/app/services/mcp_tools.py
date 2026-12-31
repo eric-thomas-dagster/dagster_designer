@@ -1216,39 +1216,41 @@ async def agent_receipt(project: str, agent: str, run_id: str | None = None, goo
 
 async def agent_tests(project: str, agent: str, add: list[dict[str, Any]] | None = None, remove: list[str] | None = None, run: bool = False) -> Any:
     from ..api import agents as api
-    from . import agent_tests as tests
+    from . import agent_evals as tests
     target = _project(project)
     one, a, _ = _agent_in(target, agent)
     folder = project_service._get_project_dir(target)
-    there = tests.tests_of(folder, one.id)
+    there = tests.tests_of(target, folder, one.id)
     if add or remove:
         if missing := set(remove or []) - {t["id"] for t in there}:
             raise ToolError(f"There is no test {', '.join(sorted(missing))}. There are: {', '.join(t['id'] for t in there) or 'none'}.")
         try:
-            tests.save(folder, one.id, [t for t in there if t["id"] not in (remove or [])] + [{"text": t.get("text"), "expect": t.get("expect")} for t in add or []])
+            await tests.save(target, folder, one.id, a, [t for t in there if t["id"] not in (remove or [])] + [{"text": t.get("text"), "expect": t.get("expect")} for t in add or []])
         except ValueError as e:
             raise ToolError(str(e)) from e
         project_watcher.announce(target.id)
+        target = _project(project)
 
-    def shown() -> dict[str, Any]:
-        now = tests.state(target.id, folder, one.id, a)
+    async def shown() -> dict[str, Any]:
+        now = await tests.state(_project(project), folder, one.id, a)
         rows = []
         for t in now["tests"]:
             r = now["results"].get(t["id"]) or {}
             rows.append({**t, "result": "not run yet" if not r else {True: "passed", False: "failed", None: "couldn't be checked"}[r["ok"]],
                          **{k: r[k] for k in ("error", "answer", "checks") if r.get(k)}})
         return {"agent": one.id, "tests": rows, **({"note": "The agent was changed after some of these ran. Run them again to know."} if now["changed"] else {}),
-                **({"problem": now["problem"]} if now["problem"] else {})}
+                **({"problem": now["problem"]} if now["problem"] else {}),
+                **({} if now["ready"] else {"note": "Dagster is still starting for this project, so how they went isn't known yet. Ask again in a moment."})}
 
     if not run:
-        return shown()
+        return await shown()
 
     async def work():
         try:
-            await tests.begin(target.id, folder, one.id, a, a, lambda settings, text: api.start_try(target.id, settings, text), api._ask)
+            await (await tests.begin(target, folder, one.id, a, start=lambda settings, text: api.start_try(target.id, settings, text), llm=api._ask))
         except ValueError as e:
             raise ToolError(str(e)) from e
-        return shown()
+        return await shown()
 
     return await _wait(_start(f"Testing {one.id}", None, work()))
 
@@ -1723,7 +1725,8 @@ TOOLS = [
          {"project": _PROJECT, "agent": {"type": "string", "description": "The agent's name"}, "run_id": {"type": "string", "description": "Leave out for its last run"},
           "good": {"type": "boolean", "description": "The user's opinion. Leave out to only read"}, "note": {"type": "string", "description": "What was wrong, in the user's words"}}, ("project", "agent")),
     Tool("agent_tests", "Test an agent", "An agent's tests: examples of what it gets and what a good answer does, with how each went. Add a few after making an agent, "
-         "and run them after changing it. Running asks the AI model and uses the agent's tools for each test, and saves nothing in the project.", agent_tests,
+         "and run them after changing it. Running asks the AI model for each test, and none of its answers are saved as results. "
+         "Tools that change something are left out, unless the project's component library is too old for that.", agent_tests,
          {"project": _PROJECT, "agent": {"type": "string", "description": "The agent's name"},
           "add": {"type": "array", "items": {"type": "object"}, "description": "[{\"text\": what it is given, \"expect\": [\"Says that it can be returned\", ...]}]. Each expect is a short "
                                                                               "sentence that is true of a good answer. Words in \"quotes\" have to be in it exactly"},
