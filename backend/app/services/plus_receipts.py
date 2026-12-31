@@ -1,12 +1,16 @@
 """Setting up receipts and ratings in a deployment, with parts of the component library and nothing else: the receipt store with its own sensor,
 `receipts` on the agent, the same store for the knowledge servers, and an asset that keeps a rating. It all goes in one pull request."""
 import asyncio
+import re
 from typing import Any
 
 from . import plus_change
 from .plus_ratings import TOOL
 
 DATABASE = "RECEIPTS_DATABASE_URL"
+_DATABASES = re.compile(r"RECEIPTS?_(.*_)?(URL|URI|DSN)$")
+# What a store needs to reach a Postgres.
+_DRIVER = ["sqlalchemy", "psycopg2-binary"]
 _SENSOR = "_usage_sensor"  # the store's own, named after its resource
 _SERVERS = ("KnowledgeSearchServerComponent", "HybridKnowledgeSearchServerComponent")
 # What a store calls it, and what a knowledge server calls it.
@@ -63,9 +67,10 @@ def _learning(receipts: Any, store: str) -> dict[str, Any]:
             "quarantine": now.get("quarantine") or {"mean_outcome_below": -0.3, "mode": "flag"}}
 
 
-def together(files: dict[str, str], agent: str | None = None, knowledge: str | None = None) -> tuple[dict[str, str], dict[str, tuple[str, dict[str, Any]]], list[str]]:
+def together(files: dict[str, str], agent: str | None = None, knowledge: str | None = None, there: str | None = None, prefix: str = "") -> tuple[dict[str, str], dict[str, tuple[str, dict[str, Any]]], list[str]]:
     """(files that change, steps to add as {folder: (component, settings)}, what it does in words). `agent`: what it needs to be rated.
-    `knowledge`: has this knowledge base learn from ratings. Neither: only turns the store's sensor on."""
+    `knowledge`: has this knowledge base learn from ratings. Neither: only turns the store's sensor on.
+    `there`: a variable of the deployment that has the address of a receipts database. Another project may use it too, so the tables here start with `prefix`."""
     from .agent_change import _parts, _strings
     docs = [(path, d) for path, text in files.items() for _, d in _parts(text) if isinstance(d, dict)]
     now, add, says = dict(files), {}, []
@@ -77,22 +82,25 @@ def together(files: dict[str, str], agent: str | None = None, knowledge: str | N
             says.append(why)
 
     stores = [(p, d) for p, d in docs if _kind(d) == "ContextReceiptStoreComponent"]
+    database = {"backend": "sql", "sql_url_env_var": there or DATABASE, **({"sql_table_prefix": prefix} if there and prefix else {})}
+    where = (f"It uses the database in {there}, which Dagster+ has already" + (f", with tables of its own that start with {prefix}." if prefix else ".") if there
+             else f"Before you merge, set {DATABASE} on Dagster+ to the address of a database, such as Postgres.")
     kept = next(((p, d) for p, d in stores if str(_a(d).get("backend") or "sqlite").lower() != "sqlite"), None)
     if kept is None and agent is None and knowledge is None and not stores:
         raise plus_change.ChangeError("This repository has no receipt store yet. Open one of its agents and choose “Set up ratings”.")
     path, doc = kept or (stores[0] if stores else (None, None))
     if doc is None:
-        settings = {"resource_key": "context_receipts", "backend": "sql", "sql_url_env_var": DATABASE, "usage_sensor_enabled": True}
+        settings = {"resource_key": "context_receipts", **database, "usage_sensor_enabled": True}
         add["context_receipts"] = ("context_receipt_store", settings)
-        says.append(f"Adds a receipt store. Before you merge, set {DATABASE} on Dagster+ to the address of a database, such as Postgres.")
+        says.append(f"Adds a receipt store. {where}")
     else:
         key = _a(doc).get("resource_key")
         settings = {**_a(doc), "usage_sensor_enabled": True}
         why = "Turns on the receipt store's own sensor, which says on each asset how it is used and rated. It starts no runs."
         if kept is None:
             # A file is gone when a run on Dagster+ ends.
-            settings = {k: v for k, v in settings.items() if k != "database_path"} | {"backend": "sql", "sql_url_env_var": DATABASE}
-            why = f"Keeps receipts in a database instead of a file, which Dagster+ throws away after each run. Before you merge, set {DATABASE} on Dagster+ to its address. {why}"
+            settings = {k: v for k, v in settings.items() if k != "database_path"} | database
+            why = f"Keeps receipts in a database instead of a file, which Dagster+ throws away after each run. {where} {why}"
         edit(path, lambda d: _kind(d) == "ContextReceiptStoreComponent" and _a(d).get("resource_key") == key, lambda _: settings, why)
     if agent is None and knowledge is None:
         return {p: t for p, t in now.items() if t != files[p]}, add, says
@@ -129,9 +137,30 @@ def together(files: dict[str, str], agent: str | None = None, knowledge: str | N
     return {p: t for p, t in now.items() if t != files[p]}, add, says
 
 
+async def _database(project: Any, location: str) -> str | None:
+    """The variable of this deployment that has the address of a receipts database, by its name. Its value isn't read."""
+    from .dagster_plus_client import SECRETS_QUERY, DagsterPlusError
+    try:
+        found = (await plus_change._ask(project, SECRETS_QUERY)).get("secretsOrError") or {}
+    except DagsterPlusError:
+        return None
+    names = {s["secretName"] for s in found.get("secrets") or [] if s.get("fullDeploymentScope") and (not s.get("locationNames") or location in s["locationNames"])}
+    return DATABASE if DATABASE in names else min((n for n in names if _DATABASES.search(n)), default=None)
+
+
+def _driver(before: dict[str, str], after: dict[str, str], add: dict[str, tuple[str, dict[str, Any]]]) -> list[str]:
+    """What is needed when a receipt store moves to a database here."""
+    from .agent_change import _parts
+    in_one = lambda text: any(_kind(d) == "ContextReceiptStoreComponent" and _a(d).get("backend") == "sql" and _a(d).get("sql_url_env_var") for _, d in _parts(text))  # noqa: E731
+    new = any(kind == "context_receipt_store" for kind, _ in add.values()) or any(in_one(t) and not in_one(before.get(p, "")) for p, t in after.items())
+    return _DRIVER if new else []
+
+
 async def setup(project: Any, location: str, agent: str | None = None, knowledge: str | None = None) -> dict[str, Any]:
     """The change to its repository: {files: [{path, before, after}], why}. Nothing is sent."""
-    return await drafted(project, location, lambda before: together(before, agent, knowledge), "It works once Dagster+ has deployed it, and with its sensor on.")
+    there = await _database(project, location)
+    prefix = re.sub(r"[^a-z0-9]+", "_", location.lower()).strip("_")[:24] + "_"
+    return await drafted(project, location, lambda before: together(before, agent, knowledge, there, prefix), "It works once Dagster+ has deployed it, and with its sensor on.")
 
 
 async def _repository(project: Any, location: str) -> tuple[Any, str]:
@@ -159,8 +188,9 @@ async def drafted(project: Any, location: str, change: Any, after_that: str = ""
         after, add, says = change(before)
         # Never over a folder that has something else in it.
         named = {next(n for n in (name, *(f"{name}_{i}" for i in range(2, 100))) if n not in steps): what for name, what in add.items()}
-        if named:
-            made = await plus_change.files_for_steps(gh, home, ref, named)
+        needs = _driver(before, after, add)
+        if named or needs:
+            made = await plus_change.files_for_steps(gh, home, ref, named, needs)
             for path in made:
                 before[path] = before.get(path) or await gh.read(path, ref) or ""
             after |= made

@@ -189,16 +189,16 @@ def with_requirements(pyproject: str, wanted: list[str]) -> str:
     return out
 
 
-async def files_for_steps(gh: GitHub, home: RepoMapping, ref: str, steps: dict[str, tuple[str, dict[str, Any]]]) -> dict[str, str]:
+async def files_for_steps(gh: GitHub, home: RepoMapping, ref: str, steps: dict[str, tuple[str, dict[str, Any]]], packages: list[str] | None = None) -> dict[str, str]:
     """The files that add or change steps ({folder: (component id, settings)}). A library step needs the library, and what it runs on, in
-    the project's dependencies; a project that has the library's installer lists it there instead."""
+    the project's dependencies; a project that has the library's installer lists it there instead. `packages`: others it needs."""
     from . import genie_service
     catalog = {c["id"]: c for c in (await genie_service.fetch_manifest()).get("components") or [] if c.get("id")}
     paths = set(await gh.files(ref))
     files: dict[str, str] = {}
     installer = f"{home.defs_subdir}/community_component_installer/defs.yaml"
     listed = (yaml.safe_load(await gh.read(installer, ref) or "") or {}) if installer in paths else None
-    needs: list[str] = []
+    needs = list(packages or [])
     for name, (component, settings) in steps.items():
         entry = catalog[component]
         kind = f"{_LIBRARY_MODULE}.{str(entry.get('component_type') or '').split('.')[-1]}"
@@ -209,14 +209,15 @@ async def files_for_steps(gh: GitHub, home: RepoMapping, ref: str, steps: dict[s
             if component not in names:
                 names.append(component)
                 files[installer] = yaml.safe_dump(listed, sort_keys=False, allow_unicode=True)
-    if listed is None and steps:
+    if (listed is None and steps) or packages:
         folder = PurePosixPath(home.defs_subdir)
         toml = next((t for t in (str(p / "pyproject.toml") for p in folder.parents) if t in paths), None)
         if toml is None:
             raise ChangeError(f"{home.owner_repo} has no pyproject.toml above {home.defs_subdir}, so the component library can't be added to it.")
         before = await gh.read(toml, ref) or ""
         since = max((_SINCE[c] for c, _ in steps.values() if c in _SINCE), default="")
-        after = with_requirements(before, [f"{LIBRARY}>={since}" if since else LIBRARY, *needs])
+        library = [f"{LIBRARY}>={since}" if since else LIBRARY] if listed is None and steps else []
+        after = with_requirements(before, [*library, *needs])
         if after != before:
             files[toml] = after
     return files

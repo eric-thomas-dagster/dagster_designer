@@ -52,6 +52,29 @@ def test_a_file_does_not_last_on_dagster_plus():
         plus_receipts.together({"a": AGENT})
 
 
+def test_a_receipts_database_that_is_there_already_is_used_with_tables_of_its_own(monkeypatch):
+    names = [("RECEIPTS_DB_URL", []), ("RECEIPT_TITLE", []), ("A_RECEIPTS_URL", ["other"]), ("DATABASE_URL", [])]
+
+    async def ask(project, gql, *a, **k):
+        assert "secretValue" not in gql.replace("canViewSecretValue", "")
+        return {"secretsOrError": {"secrets": [{"secretName": n, "locationNames": at, "fullDeploymentScope": True} for n, at in names]}}
+    monkeypatch.setattr(plus_change, "_ask", ask)
+    look = lambda: asyncio.run(plus_receipts._database(SimpleNamespace(), "shop"))  # noqa: E731
+    assert look() == "RECEIPTS_DB_URL"
+    names.append(("RECEIPTS_DATABASE_URL", []))
+    assert look() == "RECEIPTS_DATABASE_URL"
+    names[:] = names[1:4]
+    assert look() is None
+    files = {"a": AGENT, "k": _file("ContextReceiptStoreComponent", resource_key="r", database_path="x")}
+    for have in (files, {"a": AGENT}):
+        after, add, says = plus_receipts.together(have, "inbox", there="RECEIPTS_DB_URL", prefix="shop_")
+        store = _of(after["k"]) if "k" in have else add["context_receipts"][1]
+        assert (store["backend"], store["sql_url_env_var"], store["sql_table_prefix"]) == ("sql", "RECEIPTS_DB_URL", "shop_")
+        assert any("has already" in s for s in says) and not any("Before you merge" in s for s in says)
+        assert plus_receipts._driver(have, after, add) == ["sqlalchemy", "psycopg2-binary"]
+    assert plus_receipts._driver(after | {"k": _file("ContextReceiptStoreComponent", backend="sql", sql_url_env_var="X")}, {}, {}) == []
+
+
 def test_it_says_what_an_agent_has(monkeypatch):
     uses = ["context_receipts"]
 
