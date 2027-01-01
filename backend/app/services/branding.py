@@ -37,7 +37,7 @@ OWN = {"accent_color": "color", "accent": "color", "chart_colors": "chart colors
 TEXTS = ("company_name", "accent_color", "logo_path", "logo_url", "font_family", "footer", "pptx_template_path", "docx_template_path", "letterhead_path")
 NAMED = ("pptx_templates", "pictures", "docx_templates", "xlsx_templates")
 NUMBERS = ("letterhead_top", "letterhead_bottom")
-SETTINGS = (*TEXTS, "chart_colors", "font_files", *NAMED, *NUMBERS)
+SETTINGS = (*TEXTS, "chart_colors", "font_files", *NAMED, *NUMBERS, "file_links")
 _EMPTY: tuple = (None, "", [], {})  # a margin of 0 is a choice
 PICTURES = (".png", ".jpg", ".jpeg")
 KINDS = {"logo": PICTURES, "picture": PICTURES, "powerpoint": (".pptx", ".potx"), "word": (".docx", ".dotx"), "excel": (".xlsx", ".xltx"), "letterhead": (*PICTURES, ".pdf"), "font": (".ttf",)}
@@ -185,7 +185,60 @@ def usable(attributes: Any, files: set[str]) -> dict[str, Any]:
     for k in NUMBERS:
         if isinstance(given.get(k), (int, float)) and not isinstance(given[k], bool) and 0 <= given[k] <= 8:
             out[k] = given[k]
+    links = {p: v for name, v in (given["file_links"].items() if isinstance(given.get("file_links"), dict) else ())
+             if (p := path(name)) and isinstance(v, str) and v.startswith("https://") and len(v) <= 2000 and "{{" not in v and "{%" not in v}
+    if links := links_in_use({**out, "file_links": links}):
+        out["file_links"] = links
     return out
+
+
+def files_in(attributes: dict[str, Any]) -> set[str]:
+    """Every file the settings use, as branding/name."""
+    values: list[Any] = []
+    for k in SETTINGS:
+        v = attributes.get(k)
+        if k != "file_links":
+            values += v.values() if isinstance(v, dict) else v if isinstance(v, list) else [v]
+    return {v for v in values if isinstance(v, str) and v.startswith(f"{STEP}/")}
+
+
+def links_in_use(attributes: dict[str, Any]) -> dict[str, str]:
+    """Where the files that are still used come from. A link for a file nobody uses would only be fetched in vain."""
+    used = files_in(attributes)
+    return {p: link for p, link in (attributes.get("file_links") or {}).items() if p in used}
+
+
+def put_newest(attributes: dict[str, Any], folder: Path, got: dict[str, bytes | str]) -> tuple[dict[str, Any], list[str], list[dict[str, str]]]:
+    """Writes what was fetched over the files it is for: (settings to change, the files that changed, what didn't work)."""
+    change: dict[str, Any] = {}
+    changed: list[str] = []
+    failed: list[dict[str, str]] = []
+    now = {k: v for k, v in attributes.items() if k in SETTINGS}
+    for path, data in got.items():
+        name = path.rsplit("/", 1)[-1]
+        end = os.path.splitext(name)[1]
+        if isinstance(data, bytes):
+            new = name
+            kind = "letterhead" if attributes.get("letterhead_path") == path else next((k for k, ends in KINDS.items() if end in ends), "logo")
+            is_now = next((e for e in (".png", ".jpg", ".pdf") if data.startswith(_STARTS[e])), None)
+            if is_now in KINDS[kind] and not data.startswith(_STARTS.get(end, (b"PK",))):
+                new = os.path.splitext(name)[0] + is_now  # a PNG became a JPG
+            try:
+                checked_file(kind, new, data)
+                if new != name and (folder / new).exists():
+                    raise BrandingProblem(f"There is another {new} here")
+            except BrandingProblem as e:
+                data = str(e)
+            else:
+                if new != name or not (folder / name).is_file() or (folder / name).read_bytes() != data:
+                    (folder / new).write_bytes(data)
+                    changed.append(new)
+                    if new != name:
+                        now = json.loads(json.dumps(now, ensure_ascii=False).replace(json.dumps(path, ensure_ascii=False), json.dumps(f"{STEP}/{new}", ensure_ascii=False)))
+                        change = {k: v for k, v in now.items() if v != attributes.get(k)}
+                continue
+        failed.append({"name": name, "why": data})
+    return change, changed, failed
 
 
 def guessed(names: list[str]) -> dict[str, Any]:
@@ -278,8 +331,8 @@ def _read_folder(folder: Path, into: Path, called: str) -> dict[str, Any]:
 
 def _used(attributes: dict[str, Any], folder: Path) -> dict[str, Path]:
     """The files the settings name."""
-    named = json.dumps([attributes.get(k) for k in SETTINGS], ensure_ascii=False)
-    return {name: path for name, path in _files(folder).items() if json.dumps(f"{STEP}/{name}", ensure_ascii=False) in named}
+    used = files_in(attributes)
+    return {name: path for name, path in _files(folder).items() if f"{STEP}/{name}" in used}
 
 
 def _write_folder(at: Path, folder: Path, attributes: dict[str, Any]) -> None:

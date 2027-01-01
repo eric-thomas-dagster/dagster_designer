@@ -113,3 +113,33 @@ def test_a_drive_folder_with_the_projects_sign_in(web, tmp_path):
 def test_a_page_can_not_send_this_computer_to_its_own_network(url):
     with pytest.raises(links.LinkProblem):
         asyncio.run(links._public(url))
+
+
+BLOCK = "e" * 32
+
+
+def test_files_are_found_again_where_they_were(web):
+    asked, answers = web
+    notion = "https://api.notion.com/v1/"
+    row = {"Name": {"type": "title", "title": [text("Deck")]}, "Link": {"type": "url", "url": DECK},
+           "Files": {"type": "files", "files": [{"name": "Logo.png", "type": "file", "file": {"url": "https://files.example/Logo.png?sig=1"}}, {"name": "Team.png", "type": "file", "file": {"url": "https://files.example/Team.png?sig=1"}}]}}
+    picture = {"id": BLOCK, "type": "image", "image": {"type": "file", "file": {"url": "https://files.example/Kiln.png?sig=1"}}}
+    answers.update({
+        notion + f"databases/{PAGE}": httpx.Response(404, json={}), notion + f"databases/{BASE}": httpx.Response(200, json={"data_sources": [{"id": SOURCE}]}),
+        notion + f"data_sources/{SOURCE}/query": httpx.Response(200, json={"results": [{"id": ROW, "properties": row}]}), notion + f"blocks/{ROW}/children": httpx.Response(200, json={"results": []}),
+        notion + f"blocks/{PAGE}/children": httpx.Response(200, json={"results": [{"id": BASE, "type": "child_database", "child_database": {}}, picture]}),
+        "https://docs.google.com/presentation/d/" + FILE: file("Deck.pptx"),
+    })
+    link = {i["name"]: i["link"] for i in look(f"https://notion.so/{PAGE}")["items"]}
+    assert link == {"Deck.pptx": f"https://www.notion.so/{ROW}?property=Link", "Logo.png": f"https://www.notion.so/{ROW}?property=Files&name=Logo.png",
+                    "Team.png": f"https://www.notion.so/{ROW}?property=Files&name=Team.png", "Kiln.png": f"https://www.notion.so/{BLOCK}?name=Kiln.png"}
+
+    # An hour later Notion's own addresses are others, somebody put in another deck, and one picture is gone.
+    row["Link"]["url"] = "https://docs.google.com/presentation/d/" + "N" * 20
+    row["Files"]["files"] = [{"name": "Logo.png", "type": "file", "file": {"url": "https://files.example/Logo.png?sig=2"}}, {"name": "More.png", "type": "file", "file": {"url": "https://files.example/More.png?sig=2"}}]
+    answers.update({notion + f"pages/{ROW}": httpx.Response(200, json={"properties": row}), notion + f"blocks/{BLOCK}": httpx.Response(200, json=picture),
+                    "https://docs.google.com/presentation/d/" + "N" * 20: file("New.pptx", b"PKnew"), "https://files.example/Logo.png?sig=2": file("x", b"logo"), "https://files.example/Kiln.png": file("x", b"kiln")})
+    got = asyncio.run(links.newest({n: at for n, at in link.items()} | {"web.png": "https://files.example/gone.png"}, lambda: "k", None))
+    assert got == {"Deck.pptx": b"PKnew", "Logo.png": b"logo", "Kiln.png": b"kiln", "Team.png": "It isn't in Notion any more", "web.png": links.NO_ACCESS}
+    assert all(r.url.host == "api.notion.com" for r in asked if "authorization" in r.headers)
+    assert asyncio.run(links.newest({"a": link["Logo.png"]}, lambda: None, None)) == {"a": "This project has no Notion connection"}

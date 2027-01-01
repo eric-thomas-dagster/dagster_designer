@@ -418,6 +418,16 @@ def _token(project: Any, env: _Env, service: Service, connection: str | None) ->
     return name, env.need(name)
 
 
+def key_name(project: Any, env: _Env, service: Service) -> str | None:
+    """What the variable with a service's key is called in this project."""
+    try:
+        component = _pick(project, {service.component}, None)
+    except LookupProblem:
+        component = None
+    said = (component.attributes or {}) if component is not None else {}
+    return said.get("token_env_var") or said.get("api_key_env_var") or next((n for n in service.env if env.get(n)), None)
+
+
 def _database(project: Any, env: _Env, connection: str | None) -> tuple[str, dict[str, Any]]:
     component = _pick(project, set(_DATABASES), connection)
     if component is None:

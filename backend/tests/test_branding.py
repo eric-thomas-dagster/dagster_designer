@@ -231,3 +231,40 @@ def test_following_can_be_turned_on_and_off_and_ends_with_another_branding(tmp_p
     assert component.attributes["git_url"] == "https://github.com/acme/other.git" and "git_branch" not in component.attributes
     asyncio.run(api._bring("p", True, reader({"saved": "Personal", "commit": "z"}), "Personal"))
     assert component.attributes == {"resource_key": "branding", "accent_color": "#654321"}
+
+
+def test_links_only_for_files_that_are_used():
+    got = branding.usable({"logo_path": "branding/a.png", "file_links": {"branding/a.png": "https://x.example/a", "branding/b.png": "https://x.example/b", "branding/c.png": "file:///x"}}, {"a.png", "b.png", "c.png"})
+    assert got == {"logo_path": "branding/a.png", "file_links": {"branding/a.png": "https://x.example/a"}}
+    assert "file_links" not in branding.usable({"logo_path": "branding/a.png", "file_links": {"branding/a.png": "{{ env('X') }}"}}, {"a.png"})
+
+
+def test_the_newest_files_take_the_place_of_the_old(tmp_path):
+    attributes = {"logo_path": "branding/a.png", "pictures": {"sea": "branding/sea.jpg"}, "pptx_template_path": "branding/d.pptx", "file_links": {p: "https://x.example" for p in ("branding/a.png", "branding/sea.jpg", "branding/d.pptx")}}
+    for name, data in (("a.png", PNG), ("sea.jpg", b"\xff\xd8\xff"), ("d.pptx", ZIP)):
+        (tmp_path / name).write_bytes(data)
+    change, changed, failed = branding.put_newest(attributes, tmp_path, {"branding/a.png": b"\xff\xd8\xffnew", "branding/sea.jpg": b"\xff\xd8\xff", "branding/d.pptx": b"<html>"})
+    assert changed == ["a.jpg"] and [f["name"] for f in failed] == ["d.pptx"] and (tmp_path / "d.pptx").read_bytes() == ZIP
+    assert change == {"logo_path": "branding/a.jpg", "file_links": {"branding/a.jpg": "https://x.example", "branding/sea.jpg": "https://x.example", "branding/d.pptx": "https://x.example"}}
+
+
+def test_links_go_with_their_files_and_name_the_notion_key(tmp_path, monkeypatch):
+    from types import SimpleNamespace
+
+    from app.api import branding as api
+    from app.api import templates_registry
+    from app.models.project import ComponentInstance
+
+    notion = "https://www.notion.so/" + "a" * 32
+    component = ComponentInstance(id="branding", component_type=branding.TYPE, label="", attributes={"resource_key": "branding"})
+    monkeypatch.setattr(api, "_project", lambda _id: (SimpleNamespace(components=[component, ComponentInstance(id="notion", component_type="x.NotionResourceComponent", label="", attributes={"resource_key": "notion", "token_env_var": "TEAM_NOTION"})]), tmp_path))
+    monkeypatch.setattr(api.project_service, "update_project", lambda *_a: None)
+
+    async def update(_step, request):
+        component.attributes = {**{k: v for k, v in component.attributes.items() if k not in request.remove}, **request.attributes}
+        return {"attributes": component.attributes}
+    monkeypatch.setattr(templates_registry, "update_component_instance_attributes", update)
+    asyncio.run(api._write("p", "branding", {"logo_path": "branding/a.png", "file_links": {"branding/a.png": notion, "branding/gone.png": notion}}, []))
+    assert component.attributes["file_links"] == {"branding/a.png": notion} and component.attributes["notion_token_env_var"] == "TEAM_NOTION"
+    asyncio.run(api._write("p", "branding", {}, ["logo_path"]))
+    assert component.attributes == {"resource_key": "branding"}

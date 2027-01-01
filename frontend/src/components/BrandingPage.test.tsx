@@ -3,7 +3,7 @@ import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 
-const api = vi.hoisted(() => ({ get: vi.fn(), make: vi.fn(), save: vi.fn(), addFile: vi.fn(), removeFile: vi.fn(), newer: vi.fn(), bringSaved: vi.fn(), saveAs: vi.fn(), look: vi.fn(), bringFound: vi.fn(), follow: vi.fn(), bring: vi.fn(), fileUrl: (_p: string, _s: string, n: string) => `/files/${n}` }));
+const api = vi.hoisted(() => ({ get: vi.fn(), make: vi.fn(), save: vi.fn(), addFile: vi.fn(), removeFile: vi.fn(), newer: vi.fn(), bringSaved: vi.fn(), saveAs: vi.fn(), look: vi.fn(), bringFound: vi.fn(), newestFiles: vi.fn(), letGo: vi.fn(), follow: vi.fn(), bring: vi.fn(), fileUrl: (_p: string, _s: string, n: string) => `/files/${n}` }));
 vi.mock('@/services/api', async (original) => ({ ...(await original<object>()), brandingApi: api }));
 vi.mock('@/hooks/useProject', () => ({ useProjectStore: () => ({ currentProject: { id: 'p', updated_at: '1' }, loadProject: vi.fn() }) }));
 import { BrandingPage } from './BrandingPage';
@@ -64,7 +64,7 @@ it('brings in what was picked behind a link, and says what it could not', async 
   expect(screen.getByText('No access')).toBeTruthy();
   fireEvent.change(screen.getByLabelText('Use Our logo as'), { target: { value: 'picture' } });
   fireEvent.click(screen.getByText('Add this file'));
-  await waitFor(() => expect(api.bringFound).toHaveBeenCalledWith('p', 'branding', 'x', { 0: 'picture' }));
+  await waitFor(() => expect(api.bringFound).toHaveBeenCalledWith('p', 'branding', 'x', { 0: 'picture' }, true));
 });
 
 it('keeps up with its repository when asked to', async () => {
@@ -80,4 +80,19 @@ it('keeps up with its repository when asked to', async () => {
   await waitFor(() => expect(api.follow).toHaveBeenCalledWith('p', 'branding', true));
   await waitFor(() => expect((screen.getByLabelText('Company name') as HTMLInputElement).value).toBe('Quiet Kiln'));
   expect(api.bring).toHaveBeenCalledTimes(1);
+});
+
+it('keeps files from Notion up to date, and lets one go', async () => {
+  const from = (links: object, name = 'Kiln') => state({ company_name: name, logo_path: 'branding/logo.png', file_links: links });
+  const links = { 'branding/logo.png': 'https://www.notion.so/' + 'a'.repeat(32), 'branding/deck.pptx': 'https://docs.google.com/presentation/d/x' };
+  api.get.mockResolvedValue(from(links));
+  api.newestFiles.mockResolvedValue({ ...from(links, 'Kiln, new logo'), changed: ['logo.png'], failed: [{ name: 'deck.pptx', why: 'No access' }] });
+  api.letGo.mockResolvedValue(from({ 'branding/logo.png': links['branding/logo.png'] }));
+  show();
+  expect(await screen.findByText('Kept up to date')).toBeTruthy();
+  await waitFor(() => expect((screen.getByLabelText('Company name') as HTMLInputElement).value).toBe('Kiln, new logo'));
+  expect(screen.getByText(/No access. Using the copy here./)).toBeTruthy();
+  fireEvent.click(screen.getByLabelText('Stop updating deck.pptx'));
+  await waitFor(() => expect(api.letGo).toHaveBeenCalledWith('p', 'branding', 'deck.pptx'));
+  await waitFor(() => expect(screen.queryByText('deck.pptx')).toBeNull());
 });

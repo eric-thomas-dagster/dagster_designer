@@ -13,7 +13,7 @@ import re
 import socket
 from pathlib import Path
 from typing import Any, Callable
-from urllib.parse import parse_qs, unquote, urljoin, urlparse
+from urllib.parse import parse_qs, unquote, urlencode, urljoin, urlparse
 
 import httpx
 
@@ -185,7 +185,18 @@ def _address(what: str, file: str) -> str:
     return "https://docs.google.com/" + _GOOGLE[what][2].format(file) if what in _GOOGLE else f"https://drive.usercontent.google.com/download?id={file}&export=download&confirm=t"
 
 
+def _link_of(what: str, file: str) -> str:
+    return f"https://docs.google.com/{what}/d/{file}" if what in _GOOGLE else f"https://drive.google.com/file/d/{file}/view"
+
+
 # --- Notion -----------------------------------------------------------------------------------------------------------------
+
+def _place(block: str, name: str = "", prop: str = "") -> str:
+    """Where a file or link sits in Notion. Notion's own address of a file works for an hour; this one goes on, and the library's
+    `branding_resource` reads it the same way: the block, or the row and its property, and the name when there can be several."""
+    asked = urlencode({k: v for k, v in (("property", prop), ("name", name)) if v})
+    return f"https://www.notion.so/{block.replace('-', '')}" + (f"?{asked}" if asked else "")
+
 
 class _Notion:
     """Walks a page or database and collects its files and links."""
@@ -193,7 +204,7 @@ class _Notion:
     def __init__(self, http: httpx.AsyncClient, key: str):
         self.http, self.calls = http, 0
         self.headers = {"Authorization": f"Bearer {key}", "Notion-Version": "2025-09-03"}
-        self.links: dict[str, tuple[str, bool]] = {}  # address -> (what it is called, whether it is a file kept in Notion)
+        self.links: dict[str, tuple[str, bool, str]] = {}  # address -> (what it is called, whether it is a file kept in Notion, its place there)
         self.more = False
 
     async def ask(self, method: str, path: str, body: dict | None = None) -> dict[str, Any]:
@@ -211,19 +222,59 @@ class _Notion:
             raise LinkProblem(f"Notion answered {r.status_code}.")
         return r.json()
 
-    def _add(self, url: Any, name: str, kept: bool = False) -> None:
+    def _add(self, url: Any, name: str, kept: bool, place: str) -> None:
         if isinstance(url, str) and url.startswith("http") and url not in self.links and len(self.links) < _MAX_FOUND:
-            self.links[url] = (name.strip() or (unquote(Path(urlparse(url).path).name) if kept else url), kept)
+            self.links[url] = (name.strip() or (unquote(Path(urlparse(url).path).name) if kept else url), kept, place)
 
-    def _texts(self, texts: Any, name: str = "") -> None:
+    def _texts(self, texts: Any, block: str, prop: str = "", name: str = "") -> None:
         for t in texts or []:
-            self._add(t.get("href"), name or str(t.get("plain_text") or ""))
+            said = str(t.get("plain_text") or "")
+            self._add(t.get("href"), name or said, False, _place(block, said, prop))
 
-    def _file(self, f: dict[str, Any], name: str = "") -> None:
+    def _file(self, f: dict[str, Any], block: str, prop: str = "", name: str = "") -> None:
         kept = f.get("type") == "file"
         url = (f.get(f.get("type") or "") or {}).get("url")
         own = unquote(Path(urlparse(url or "").path).name)
-        self._add(url, f.get("name") or (own if kept else "") or name, kept)
+        self._add(url, f.get("name") or (own if kept else "") or name, kept, _place(block, f.get("name") or own, prop))
+
+    def value(self, row: str, prop: str, v: dict[str, Any], name: str = "") -> None:
+        """What one property of a row holds."""
+        what = v.get(v.get("type") or "")
+        if v.get("type") == "url":
+            self._add(what, name, False, _place(row, "", prop))
+        elif v.get("type") == "files":
+            for f in what or []:
+                self._file(f, row, prop, name)
+        elif v.get("type") in ("rich_text", "title"):
+            self._texts(what, row, prop, name)
+
+    def block(self, b: dict[str, Any]) -> None:
+        """What one block of a page holds."""
+        kind, at = b.get("type") or "", b["id"]
+        what = b.get(kind) or {}
+        said = "".join(t.get("plain_text", "") for t in what.get("caption") or [])
+        if kind in ("image", "file", "pdf"):
+            self._file(what, at, name=said)
+        elif kind in ("bookmark", "embed", "link_preview"):
+            self._add(what.get("url"), said, False, _place(at))
+        elif kind == "table_row":
+            for cell in what.get("cells") or []:
+                self._texts(cell, at)
+        self._texts(what.get("rich_text"), at)
+
+    async def there(self, link: str) -> str:
+        """The address of what is at a place now."""
+        asked = parse_qs(urlparse(link).query)
+        at, prop = notion_id(link), asked.get("property", [""])[0]
+        if prop:
+            self.value(at or "", prop, ((await self.ask("GET", f"pages/{at}")).get("properties") or {}).get(prop) or {})
+        else:
+            self.block(await self.ask("GET", f"blocks/{at}"))
+        name = asked.get("name", [""])[0]
+        same = [u for u, (_, _, place) in self.links.items() if parse_qs(urlparse(place).query).get("name", [""])[0] == name] or (list(self.links) if len(self.links) == 1 else [])
+        if not same:
+            raise LinkProblem("It isn't in Notion any more")
+        return same[0]
 
     async def _all(self, method: str, path: str) -> list[dict[str, Any]]:
         out: list[dict[str, Any]] = []
@@ -244,38 +295,23 @@ class _Notion:
     async def database(self, known: dict[str, Any], deep: int) -> None:
         for source in known.get("data_sources") or []:
             for row in await self._all("POST", f"data_sources/{source['id']}/query"):
-                values = (row.get("properties") or {}).values()
-                name = next(("".join(t.get("plain_text", "") for t in v.get("title") or []) for v in values if v.get("type") == "title"), "")
-                for v in values:
-                    what = v.get(v.get("type") or "")
-                    if v.get("type") == "url":
-                        self._add(what, name)
-                    elif v.get("type") == "files":
-                        for f in what or []:
-                            self._file(f, name)
-                    elif v.get("type") in ("rich_text", "title"):
-                        self._texts(what, name)
+                values = row.get("properties") or {}
+                name = next(("".join(t.get("plain_text", "") for t in v.get("title") or []) for v in values.values() if v.get("type") == "title"), "")
+                for prop, v in values.items():
+                    self.value(row["id"], prop, v, name)
                 if deep < _DEEP:
                     await self.blocks(row["id"], deep + 1)
 
     async def blocks(self, page: str, deep: int) -> None:
         for b in await self._all("GET", f"blocks/{page}/children"):
             kind = b.get("type") or ""
-            what = b.get(kind) or {}
-            if kind in ("image", "file", "pdf"):
-                self._file(what, "".join(t.get("plain_text", "") for t in what.get("caption") or []))
-            elif kind in ("bookmark", "embed", "link_preview"):
-                self._add(what.get("url"), "".join(t.get("plain_text", "") for t in what.get("caption") or []))
-            elif kind == "child_database":
+            if kind == "child_database":
                 try:
                     await self.database(await self.ask("GET", f"databases/{b['id']}"), deep)
                 except LinkProblem:
                     pass  # a database that isn't shared with the connection doesn't hide the rest of the page
                 continue
-            elif kind == "table_row":
-                for cell in what.get("cells") or []:
-                    self._texts(cell)
-            self._texts(what.get("rich_text"))
+            self.block(b)
             if b.get("has_children") and (kind != "child_page" or deep < _DEEP):
                 await self.blocks(b["id"], deep + (kind == "child_page"))
 
@@ -299,7 +335,7 @@ async def look(url: str, notion_key: Callable[[], str | None], drive_folder: str
     async with httpx.AsyncClient(timeout=30, headers={"User-Agent": "dagster-designer"}) as http:
         drive = await drive_key(drive_folder, http)
         more, at = False, notion_id(url)
-        links: dict[str, tuple[str, bool]] = {url: ("", False)}
+        links: dict[str, tuple[str, bool, str]] = {url: ("", False, "")}
         if at:
             key = notion_key()
             if not key:
@@ -311,7 +347,7 @@ async def look(url: str, notion_key: Callable[[], str | None], drive_folder: str
         skipped: list[dict[str, str]] = []
         few = asyncio.Semaphore(6)
 
-        async def one(link: str, name: str, kept: bool) -> None:
+        async def one(link: str, name: str, kept: bool, place: str) -> None:
             async with few:
                 try:
                     google = google_id(link)
@@ -326,16 +362,25 @@ async def look(url: str, notion_key: Callable[[], str | None], drive_folder: str
                     for f in found:
                         kind, why = kind_of(f["name"])
                         if kind:
-                            items.append({**f, "kind": kind, "label": name if name and len(found) == 1 and name != link else os.path.splitext(f["name"])[0]})
+                            own = _link_of(*f["google"]) if f.get("google") else link
+                            items.append({**f, "link": place if place and len(found) == 1 and (google or ("",))[0] != "folder" else own, "kind": kind, "label": name if name and len(found) == 1 and name != link else os.path.splitext(f["name"])[0]})
                         else:
                             skipped.append({"name": f["name"], "url": link, "why": why})
                 except (LinkProblem, httpx.HTTPError) as e:
                     skipped.append({"name": name or link, "url": link, "why": str(e) if isinstance(e, LinkProblem) else "It didn't answer"})
 
-        await asyncio.gather(*(one(link, name, kept) for link, (name, kept) in links.items()))
+        await asyncio.gather(*(one(link, name, kept, place) for link, (name, kept, place) in links.items()))
     seen: set[Any] = set()
     items = [i for i in items if not ((w := i.get("google") or i["url"]) in seen or seen.add(w))]
     return {"items": sorted(items, key=lambda i: (i["kind"], i["name"].lower())), "skipped": sorted(skipped, key=lambda s: s["name"].lower()), "more": more, "signed_in": bool(drive)}
+
+
+async def _get(http: httpx.AsyncClient, drive: str | None, item: dict[str, Any]) -> bytes:
+    if item.get("key") and drive:
+        what, file = item["google"]
+        path = f"{DRIVE}/files/{file}/export?mimeType={_GOOGLE[what][1]}" if what in _GOOGLE else f"{DRIVE}/files/{file}?alt=media&supportsAllDrives=true"
+        return (await _open(http, path, {"Authorization": f"Bearer {drive}"}))[1]
+    return (await _open(http, _address(*item["google"]) if item.get("google") else item["url"]))[1]
 
 
 async def fetch(items: list[dict[str, Any]], drive_folder: str | None) -> list[bytes | str]:
@@ -347,12 +392,33 @@ async def fetch(items: list[dict[str, Any]], drive_folder: str | None) -> list[b
         async def one(item: dict[str, Any]) -> bytes | str:
             async with few:
                 try:
-                    if item.get("key") and drive:
-                        what, file = item["google"]
-                        path = f"{DRIVE}/files/{file}/export?mimeType={_GOOGLE[what][1]}" if what in _GOOGLE else f"{DRIVE}/files/{file}?alt=media&supportsAllDrives=true"
-                        return (await _open(http, path, {"Authorization": f"Bearer {drive}"}))[1]
-                    return (await _open(http, _address(*item["google"]) if item.get("google") else item["url"]))[1]
+                    return await _get(http, drive, item)
                 except (LinkProblem, httpx.HTTPError) as e:
                     return str(e) if isinstance(e, LinkProblem) else "It didn't answer"
 
         return list(await asyncio.gather(*(one(i) for i in items)))
+
+
+async def newest(links: dict[str, str], notion_key: Callable[[], str | None], drive_folder: str | None) -> dict[str, bytes | str]:
+    """What is behind each link now, by the file it is for, or why it couldn't be had."""
+    out: dict[str, bytes | str] = {}
+    key = notion_key() if any(notion_id(link) for link in links.values()) else None
+    async with httpx.AsyncClient(timeout=120, headers={"User-Agent": "dagster-designer"}) as http:
+        drive = await drive_key(drive_folder, http)
+        few = asyncio.Semaphore(4)
+
+        async def one(path: str, link: str) -> None:
+            async with few:
+                try:
+                    if notion_id(link):
+                        if not key:
+                            raise LinkProblem("This project has no Notion connection")
+                        link = await _Notion(http, key).there(link)
+                    google = google_id(link)
+                    item = (await _google(http, drive, *google, ""))[0] if google and google[0] != "folder" else {"url": link}
+                    out[path] = await _get(http, drive, item)
+                except (LinkProblem, httpx.HTTPError) as e:
+                    out[path] = str(e) if isinstance(e, LinkProblem) else "It didn't answer"
+
+        await asyncio.gather(*(one(p, link) for p, link in links.items()))
+    return out
