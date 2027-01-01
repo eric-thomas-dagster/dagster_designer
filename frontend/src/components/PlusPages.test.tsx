@@ -124,12 +124,12 @@ it('a check goes to the sandbox and leaves the live map alone', async () => {
   expect(undo).not.toHaveBeenCalled();
 });
 
-it('a live check can’t be deleted from here', () => {
+it('a live check has no Delete for this computer', () => {
   vi.spyOn(projectsApi, 'getMonitorHistory').mockResolvedValue({ points: [] } as any);
   vi.spyOn(projectsApi, 'getMonitorImpact').mockResolvedValue({} as any);
-  show(<MonitorDetailPage monitor={{ id: 'm', kind: 'enhanced_check', label: 'fresh', target_asset_keys: ['raw_orders'], tags: [] } as any} projectId="p" isDagsterPlus onBack={() => {}} />);
+  show(<MonitorDetailPage monitor={{ id: 'm', kind: 'enhanced_check', label: 'fresh', code_location: 'shop', target_asset_keys: ['raw_orders'], tags: [] } as any} projectId="p" isDagsterPlus onBack={() => {}} />);
   fireEvent.click(screen.getByRole('button', { name: /settings/i }));
-  expect(screen.getByText(/Take it out of its repository/)).toBeTruthy();
+  expect(screen.getByRole('button', { name: /remove/i })).toBeTruthy();
   expect(screen.queryByText('Delete monitor')).toBeNull();
 });
 

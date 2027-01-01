@@ -453,11 +453,12 @@ export function MonitorDetailPage({ monitor, projectId, isDagsterPlus = false, o
             </div>
           </div>
 
-          <div className="bg-white border border-gray-200 rounded-lg">
+          {/* With Dagster+ open, Remove at the top makes a draft. */}
+          {!isDagsterPlus && <div className="bg-white border border-gray-200 rounded-lg">
             <div className="px-4 py-3 border-b border-gray-100">
               <h3 className="text-sm font-semibold text-gray-900">Delete</h3>
             </div>
-            {isDagsterPlus ? <p className="p-4 text-sm text-gray-600">This one runs on Dagster+. Take it out of its repository to remove it.</p> : <div className="p-4">
+            <div className="p-4">
               <button
                 onClick={handleDelete}
                 disabled={deleting || monitor.kind === 'asset_check'}
@@ -474,8 +475,8 @@ export function MonitorDetailPage({ monitor, projectId, isDagsterPlus = false, o
                     ? 'Takes the test out of the dbt project. The table it watches stays as it is.'
                     : 'Deletes only this monitor. The table it watches and your other monitors stay as they are.'}
               </p>
-            </div>}
-          </div>
+            </div>
+          </div>}
         </div>
       )}
     </div>
