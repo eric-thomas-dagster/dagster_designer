@@ -3,6 +3,7 @@
 The design is the library's own code, copied: a preview has to be drawn many times while someone types, and the project's Python
 takes seconds to start. tests/test_email_look.py compares the two when the library is at hand.
 """
+import mimetypes
 import re
 import smtplib
 import ssl
@@ -10,6 +11,7 @@ import time
 from email.message import EmailMessage
 from email.utils import getaddresses
 from html import escape
+from pathlib import Path
 from typing import Any, Dict, List
 
 import httpx
@@ -117,7 +119,8 @@ def markdown_to_email_html(text: str, accent: str = "#4136d1") -> str:
                 while i < len(lines) and lines[i].strip() and not starts.match(lines[i]):
                     words.append(lines[i].strip())
                     i += 1
-                made.append(f'<li style="margin:0 0 6px{" 20px" if deeper else ""}">{headline.sub(r"\1<br>", _inline(" ".join(words), accent))}</li>')
+                said = headline.sub(r"\1<br>", _inline(" ".join(words), accent))  # not in the f-string: Python before 3.12 takes no backslash there
+                made.append(f'<li style="margin:0 0 6px{" 20px" if deeper else ""}">{said}</li>')
             out.append(f'<{tag}{start} style="margin:6px 0 12px;padding-left:22px">{"".join(made)}</{tag}>')
         else:
             words, i = [line.strip()], i + 1
@@ -270,6 +273,9 @@ def send(server: Dict[str, Any], sender: str, to: str, email: Dict[str, Any]) ->
     m.set_content(email["text"] or "")
     if email["html"]:
         m.add_alternative(email["html"], subtype="html")
+        if email.get("logo") and "cid:logo" in email["html"]:
+            kind = (mimetypes.guess_type(email["logo"])[0] or "image/png").split("/")[-1]
+            m.get_payload()[-1].add_related(Path(email["logo"]).read_bytes(), maintype="image", subtype=kind, cid="<logo>", disposition="inline", filename=Path(email["logo"]).name)
     user, password = server.get("username"), server.get("password")
     if bool(user) != bool(password):
         raise EmailProblem(f"The email connection has no {'password' if user else 'user name'} yet. Fill it in under Connections.")

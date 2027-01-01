@@ -1,11 +1,14 @@
 """Emails a step sends: how one looks, while its settings are filled in, and a real one to try it."""
 import asyncio
+import base64
+import mimetypes
+from pathlib import Path
 from typing import Any
 
 from fastapi import APIRouter, HTTPException
 from pydantic import BaseModel, Field
 
-from ..services import connections, email_look
+from ..services import branding, connections, email_look
 from ..services.project_service import project_service
 
 router = APIRouter(prefix="/emails", tags=["emails"])
@@ -29,17 +32,36 @@ def _env(project_id: str):
     return project, connections._Env(project_service._get_project_dir(project))
 
 
-async def _drawn(request: EmailRequest, env: Any, run_url: str = "") -> dict[str, Any]:
-    s = request.settings
+def _branded(project: Any, s: dict[str, Any]) -> tuple[dict[str, Any], Path | None]:
+    """(settings with what the branding fills in, the logo's file), as the step does it: what it says itself goes first."""
+    step = next((c for c in project.components or [] if s.get("branding_key") and branding.is_branding(c) and branding.key_of(c) == s["branding_key"]), None)
+    theirs, out = (step.attributes or {}) if step else {}, dict(s)
+    for mine, its in (("accent_color", "accent_color"), ("footer_template", "footer")):
+        if out.get(mine) in (None, "", "#4136d1") and theirs.get(its):
+            out[mine] = theirs[its]
+    if not (out.get("logo_url") or out.get("logo_path")):
+        out.update({k: theirs[k] for k in ("logo_url", "logo_path") if theirs.get(k)})
+    root = project_service._get_project_dir(project)
+    name = out.get("logo_path") if not out.get("logo_url") else None
+    at = next((p for base in (*root.glob("src/*/defs"), *root.glob("*/defs"), root) if name and (p := (base / name).resolve()).is_relative_to(root.resolve())
+               and p.is_file() and p.suffix.lower() in branding.PICTURES), None)
+    return out, at
+
+
+async def _drawn(request: EmailRequest, env: Any, project: Any, run_url: str = "", sending: bool = False) -> dict[str, Any]:
+    s, logo = _branded(project, request.settings)
+    if logo:  # inside the email itself when it is sent; a page has no such place to look
+        s["logo_url"] = "cid:logo" if sending else f"data:{mimetypes.guess_type(logo.name)[0]};base64,{base64.b64encode(logo.read_bytes()).decode()}"
     token = env.need(s["html_template_token_env_var"]) if s.get("html_template_url") and s.get("html_template_token_env_var") else None
-    return await asyncio.to_thread(email_look.draw, {**s, "run_url": run_url}, request.rows, request.title, token)
+    email = await asyncio.to_thread(email_look.draw, {**s, "run_url": run_url}, request.rows, request.title, token)
+    return {**email, "logo": str(logo)} if logo and sending else email
 
 
 @router.post("/{project_id}/preview")
 async def preview(project_id: str, request: EmailRequest) -> dict[str, Any]:
-    _, env = _env(project_id)
+    project, env = _env(project_id)
     try:
-        return await _drawn(request, env, "https://example.com/runs/1" if request.settings.get("include_run_link") else "")
+        return await _drawn(request, env, project, "https://example.com/runs/1" if request.settings.get("include_run_link") else "")
     except (email_look.EmailProblem, connections.LookupProblem) as e:
         return {"error": env.hide(str(e))}
 
@@ -49,7 +71,7 @@ async def send_test(project_id: str, request: TestRequest) -> dict[str, Any]:
     project, env = _env(project_id)
     s = request.settings
     try:
-        email = await _drawn(request, env)
+        email = await _drawn(request, env, project, sending=True)
         server = {k: s.get(k) for k in ("host", "port", "username", "use_ssl", "password_env_var") if s.get(k) not in (None, "")}
         server["use_starttls"] = s.get("use_starttls") is not False
         if s.get("resource_key"):

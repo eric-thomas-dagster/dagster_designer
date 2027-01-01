@@ -1,0 +1,165 @@
+"""Branding: its files and settings, the shared folder in Git, and slides an AI draws."""
+import asyncio
+import json
+import subprocess
+
+from types import SimpleNamespace
+
+import pytest
+
+from app.services import branding, branding_deck
+
+PNG, ZIP = b"\x89PNG\r\n\x1a\n....", b"PK\x03\x04...."
+
+
+def git(*a, cwd):
+    subprocess.run(["git", "-c", "user.name=t", "-c", "user.email=t@example.com", *a], cwd=cwd, check=True, capture_output=True)
+
+
+@pytest.fixture
+def shared(tmp_path):
+    """An empty repository somebody can push to."""
+    git("init", "-q", "--bare", "-b", "main", "shared.git", cwd=tmp_path)
+    return tmp_path / "shared.git"
+
+
+@pytest.fixture
+def mine(tmp_path):
+    folder = tmp_path / "defs" / "branding"
+    folder.mkdir(parents=True)
+    (folder / "logo.png").write_bytes(PNG)
+    (folder / "deck.pptx").write_bytes(ZIP)
+    (folder / "notes.txt").write_text("mine", encoding="utf-8")
+    return folder, {"resource_key": "branding", "accent_color": "#b4532a", "logo_path": "branding/logo.png", "pptx_template_path": "branding/deck.pptx", "footer": "Über uns"}
+
+
+def test_shared_and_brought_into_another_project(shared, mine, tmp_path):
+    folder, settings = mine
+    put = branding.share(str(shared), folder, settings)
+    got, source = branding.read_shared(str(shared), tmp_path / "other")
+    assert got == {k: v for k, v in settings.items() if k != "resource_key"}
+    assert sorted(p.name for p in (tmp_path / "other").iterdir()) == ["deck.pptx", "logo.png"]  # only what a branding uses
+    assert source["commit"] == put["commit"] == branding.newest(source)
+    branding.keep_source(tmp_path / "other", source, got)
+    assert branding.source_of(tmp_path / "other")["as_brought"] == branding.mark_of(got, tmp_path / "other")
+    (tmp_path / "other" / "logo.png").write_bytes(PNG + b"new")
+    assert branding.source_of(tmp_path / "other")["as_brought"] != branding.mark_of(got, tmp_path / "other")
+    branding.share(str(shared), folder, {**settings, "accent_color": "#112233"})
+    assert branding.newest(source) != source["commit"]
+
+
+def test_sharing_leaves_the_rest_of_a_repository_alone(shared, mine, tmp_path):
+    git("clone", "-q", str(shared), "w", cwd=tmp_path)
+    (tmp_path / "w" / "src").mkdir()
+    (tmp_path / "w" / "src" / "a.py").write_text("1", encoding="utf-8")
+    git("checkout", "-q", "-b", "main", cwd=tmp_path / "w")
+    git("add", "-A", cwd=tmp_path / "w")
+    git("commit", "-qm", "x", cwd=tmp_path / "w")
+    git("push", "-q", "origin", "main", cwd=tmp_path / "w")
+    assert branding.share(str(shared), *mine)["folder"] == "branding"
+    git("pull", "-q", "origin", "main", cwd=tmp_path / "w")
+    assert (tmp_path / "w" / "src" / "a.py").exists() and (tmp_path / "w" / "branding" / "defs.yaml").exists()
+    assert branding.read_shared(str(shared), tmp_path / "o")[1]["folder"] == "branding"
+
+
+def test_a_folder_with_only_files_is_understood(tmp_path, shared):
+    git("clone", "-q", str(shared), "w", cwd=tmp_path)
+    for name, data in (("Acme Logo.png", PNG), ("Sales deck.potx", ZIP), ("Board.pptx", ZIP), ("workshop.jpg", b"\xff\xd8\xff"), ("fake.png", b"<svg")):
+        (tmp_path / "w" / name).write_bytes(data)
+    git("checkout", "-q", "-b", "main", cwd=tmp_path / "w")
+    git("add", "-A", cwd=tmp_path / "w")
+    git("commit", "-qm", "x", cwd=tmp_path / "w")
+    git("push", "-q", "origin", "main", cwd=tmp_path / "w")
+    got, _ = branding.read_shared(str(shared), tmp_path / "o")
+    assert got == {"logo_path": "branding/Acme Logo.png", "pptx_template_path": "branding/Board.pptx", "pptx_templates": {"Sales deck": "branding/Sales deck.potx"}, "pictures": {"workshop": "branding/workshop.jpg"}}
+
+
+def test_settings_from_somebody_else_only_say_what_a_branding_says():
+    got = branding.usable({"accent_color": "red", "footer": "{{ env('SECRET') }}", "company_name": "Acme", "logo_path": "/etc/passwd", "chart_colors": ["#123456", "x"], "type": "x",
+                           "pictures": {"a": "../../b.png", "c": "branding/c.png"}, "letterhead_top": 2, "letterhead_bottom": True, "logo_url": "file:///x"}, {"c.png"})
+    assert got == {"company_name": "Acme", "chart_colors": ["#123456"], "pictures": {"c": "branding/c.png"}, "letterhead_top": 2}
+
+
+@pytest.mark.parametrize("url,says", [("", "address"), ("--upload-pack=x", "address"), ("/nowhere/at/all.git", "can't be opened")])
+def test_an_address_that_does_not_work_says_so(url, says, tmp_path):
+    with pytest.raises(branding.BrandingProblem, match=says):
+        branding.read_shared(url, tmp_path / "o")
+
+
+def test_files_are_what_their_name_says():
+    assert branding.checked_file("powerpoint", "../My <deck>.PPTX", ZIP) == "My _deck_.pptx"
+    for kind, name, data in (("logo", "logo.svg", b"<svg"), ("logo", "logo.png", b"<svg"), ("word", "a.docx", b"hello")):
+        with pytest.raises(branding.BrandingProblem):
+            branding.checked_file(kind, name, data)
+
+
+def test_the_first_template_is_the_standard_one_and_a_removed_file_is_forgotten():
+    a = branding.with_file({}, "powerpoint", "a.pptx", "Board")
+    assert a == {"pptx_template_path": "branding/a.pptx"}
+    a |= branding.with_file(a, "powerpoint", "b.pptx", "Sales")
+    assert a["pptx_templates"] == {"Sales": "branding/b.pptx"}
+    assert branding.without_file(a, "branding/a.pptx") == ({}, ["pptx_template_path"])
+    assert branding.without_file(a, "branding/b.pptx") == ({}, ["pptx_templates"])
+
+
+SLIDE = {"name": "Opening", "background": "dark", "items": [
+    {"kind": "circle", "x": 9, "y": -2, "w": 6, "h": 6, "color": "main", "see": 40}, {"kind": "text", "x": 1, "y": 2, "w": 20, "h": 2, "text": "{{title}}", "size": 44, "color": "white"}]}
+
+
+def test_slides_keep_only_what_can_be_drawn():
+    deck = branding_deck.checked({"name": "x", "slides": [
+        SLIDE, {**SLIDE, "background": "picture:none", "items": [*SLIDE["items"], {"kind": "script"}, {"kind": "picture", "name": "/etc/passwd"}, {"kind": "text", "text": "{{title}}"}]}, {"name": "No title", "items": []}]}, [])
+    first, second = deck["slides"]
+    assert [first["name"], second["name"]] == ["Opening", "Opening 2"] and second["background"] == "white"
+    assert first["items"][0]["y"] == -2 and first["items"][1]["w"] == pytest.approx(12.333)  # words stay on the slide, shapes may run off it
+    assert [i.get("text") for i in second["items"]] == [None, "{{title}}", "{{subtitle}}"]
+
+
+def test_ai_gets_a_second_try_and_what_there_is():
+    asked = []
+
+    async def llm(system, prompt):
+        asked.append(prompt)
+        return "Sorry" if len(asked) == 1 else "Here: " + json.dumps({"name": "Bold", "slides": [SLIDE]})
+    deck = asyncio.run(branding_deck.draft("make it bold", {"accent_color": "#b4532a", "pictures": {"kiln": "x"}}, llm, {"slides": []}))
+    assert deck["name"] == "Bold" and len(asked) == 2 and "#b4532a" in asked[0] and "kiln" in asked[0] and "AS IT IS" in asked[0]
+
+    async def never(system, prompt):
+        return "{}"
+    with pytest.raises(branding_deck.DeckProblem):
+        asyncio.run(branding_deck.draft("make it bold", {}, never))
+
+
+def _font(family: str) -> bytes:
+    """As little of a font file as has a name in it."""
+    import struct
+    words = family.encode("utf-16-be")
+    table = struct.pack(">HHH", 0, 1, 18) + struct.pack(">6H", 3, 1, 0x409, 1, len(words), 0) + words
+    return b"\x00\x01\x00\x00" + struct.pack(">4H", 1, 0, 0, 0) + b"name" + struct.pack(">III", 0, 28, len(table)) + table
+
+
+def test_a_font_is_known_by_its_own_name_and_forgotten_with_its_file(tmp_path):
+    (tmp_path / "a.ttf").write_bytes(_font("Quiet Kiln"))
+    (tmp_path / "b.ttf").write_bytes(b"\x00\x01\x00\x00 nothing more")
+    assert branding.font_name(tmp_path / "a.ttf") == "Quiet Kiln" and branding.font_name(tmp_path / "b.ttf") is None
+    assert branding.checked_file("font", "a.ttf", _font("x")) == "a.ttf"
+    with pytest.raises(branding.BrandingProblem):
+        branding.checked_file("font", "a.ttf", b"<html>")
+    one = branding.with_file({}, "font", "a.ttf")
+    two = branding.with_file(one, "font", "b.ttf")
+    assert two == {"font_files": ["branding/a.ttf", "branding/b.ttf"]} == branding.with_file(two, "font", "b.ttf")
+    assert branding.without_file(two, "branding/a.ttf") == ({"font_files": ["branding/b.ttf"]}, [])
+    assert branding.without_file(one, "branding/a.ttf") == ({}, ["font_files"])
+    assert branding.usable({"font_files": ["/etc/passwd", "x/a.ttf"]}, {"a.ttf", "passwd"}) == {"font_files": ["branding/a.ttf"]}
+
+
+def test_a_new_step_takes_the_branding():
+    def project(*keys):
+        return SimpleNamespace(components=[SimpleNamespace(component_type=branding.TYPE, attributes={"resource_key": k}) for k in keys])
+    page = "dagster_community_components.StaticSiteComponent"
+    assert branding.for_new_step(project("shop"), page, {"a": 1}) == {"a": 1, "branding_key": "shop"}
+    assert branding.for_new_step(project("shop"), page, {"branding_key": None}) == {"branding_key": None}
+    assert branding.for_new_step(project("shop"), page, {}, {"asset_name": {}}) == {}  # an older library, whose page has no such setting
+    for other in (project(), project("shop", "market")):
+        assert branding.for_new_step(other, page, {}) == {}
+    assert branding.for_new_step(project("shop"), "x.DataframeToTableComponent", {}) == {}
