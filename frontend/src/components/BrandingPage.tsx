@@ -125,7 +125,7 @@ function SharedFolder({ projectId, brand, onDone }: { projectId: string; brand?:
     void go('bring');
   }, [brand?.follows, news, busy]); // eslint-disable-line react-hooks/exhaustive-deps
   return (
-    <Section title="Share it with your team" about="Keep one branding in a GitHub repository, and use it in every project.">
+    <Section title="Share it with your team" about="Optional. Save this branding to a GitHub repository of its own, apart from this project, so teammates and other projects can use the same one.">
       {source && (
         <div className="mb-3 flex flex-wrap items-center gap-3 rounded-md bg-gray-50 px-3 py-2 text-sm text-gray-700">
           <GitBranch className="h-4 w-4 text-gray-400" /><span className="min-w-0 truncate">{source.url.replace(/^https:\/\/|\.git$/g, '')}</span>
