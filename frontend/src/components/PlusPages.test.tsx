@@ -104,13 +104,14 @@ it('a component that was picked already only needs a place', async () => {
   await waitFor(() => expect(configure).toHaveBeenCalledWith(expect.objectContaining({ componentType: 'x.Hubspot', location: 'shop', target: 'cloud_draft' })));
 });
 
-it('a check goes to the sandbox and leaves the live map alone', async () => {
+it('a check becomes a draft and leaves the live map alone', async () => {
   vi.spyOn(watchApi, 'databases').mockResolvedValue({ databases: [] } as any);
   vi.spyOn(projectsApi, 'listDbtProjects').mockResolvedValue({ projects: [] });
   vi.spyOn(projectsApi, 'listMonitors').mockResolvedValue({ monitors: [] } as any);
   vi.spyOn(assetsApi, 'knownSchemas').mockResolvedValue({});
-  const add = vi.spyOn(projectsApi, 'addMonitor').mockResolvedValue({} as any), again = vi.spyOn(projectsApi, 'regenerateAssets'), undo = vi.spyOn(projectsApi, 'deleteMonitor');
-  const saved = vi.fn();
+  const add = vi.spyOn(projectsApi, 'addMonitor').mockResolvedValue({ draft: true } as any), again = vi.spyOn(projectsApi, 'regenerateAssets'), undo = vi.spyOn(projectsApi, 'deleteMonitor');
+  const saved = vi.fn(), drafts = vi.fn();
+  window.addEventListener('designer:open-drafts', drafts, { once: true });
   show(<AddMonitorDialog open onOpenChange={() => {}} projectId="p" onSaved={saved} initialTargetAsset="raw_orders" />);
   for (let i = 0; i < 6 && !add.mock.calls.length; i++) {
     const name = screen.queryByPlaceholderText(/orders/) as HTMLInputElement | null;
@@ -120,6 +121,7 @@ it('a check goes to the sandbox and leaves the live map alone', async () => {
     await new Promise((r) => setTimeout(r, 0));
   }
   await waitFor(() => expect(saved).toHaveBeenCalled());
+  expect(drafts).toHaveBeenCalled();
   expect(again).not.toHaveBeenCalled();
   expect(undo).not.toHaveBeenCalled();
 });

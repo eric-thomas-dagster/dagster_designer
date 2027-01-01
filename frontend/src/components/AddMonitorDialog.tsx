@@ -490,7 +490,7 @@ export function AddMonitorDialog({ open, onOpenChange, projectId, onSaved, initi
                         pure friction. dbt test stays available (several
                         check kinds support both), just de-emphasized as a
                         secondary option instead of an equal-weight choice. */}
-                    {!onPlus && kindDef.implementations.includes('dbt_test') && (
+                    {!live && kindDef.implementations.includes('dbt_test') && (
                       <button
                         type="button"
                         onClick={() => setImplementation('dbt_test')}
