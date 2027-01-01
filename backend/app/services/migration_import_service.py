@@ -470,17 +470,23 @@ ALLOWED_TOOLS = [
 
 
 # By its full name: "opus", and no name at all, give what this version of Claude Code knew when it came out.
-MODEL = "claude-opus-5-6"
+# The same Alteryx workflow took 3 minutes with this one and 5 with Opus 5.6, with the same totals and the same kind of steps.
+MODEL = "claude-sonnet-5-6"
 
 
-def _model() -> list[str]:
-    """The newest Opus, unless somebody set one, or Claude comes through a cloud of their own, where models have other names."""
+def model_is_set() -> bool:
+    """Somebody set a model for this computer, or Claude comes through a cloud of their own, where models have other names."""
+    return any(os.getenv(name, "").strip() for name in (
+        "DESIGNER_CLAUDE_CODE_MODEL", "ANTHROPIC_MODEL", "CLAUDE_CODE_USE_BEDROCK", "CLAUDE_CODE_USE_VERTEX", "CLAUDE_CODE_USE_FOUNDRY"))
+
+
+def _model(picked: str | None) -> list[str]:
+    """The model picked in the import window. One that is set for this computer comes first; the window doesn't ask then."""
     chosen = os.getenv("DESIGNER_CLAUDE_CODE_MODEL", "").strip() or os.getenv("ANTHROPIC_MODEL", "").strip()
-    elsewhere = any(os.getenv(f"CLAUDE_CODE_USE_{cloud}") for cloud in ("BEDROCK", "VERTEX", "FOUNDRY"))
-    return ["--model", chosen] if chosen else [] if elsewhere else ["--model", MODEL]
+    return ["--model", chosen] if chosen else [] if model_is_set() else ["--model", picked or MODEL]
 
 
-def build_cli_args(prompt: str, *, add_dirs: list[Path]) -> list[str]:
+def build_cli_args(prompt: str, *, add_dirs: list[Path], model: str | None = None) -> list[str]:
     """Everything after the `claude` binary. Edits are accepted only inside the working folder and the added folders (the
     scratch folder and, for an existing project, that project)."""
     args = [
@@ -488,7 +494,7 @@ def build_cli_args(prompt: str, *, add_dirs: list[Path]) -> list[str]:
         "--output-format", "stream-json", "--verbose",
         "--no-session-persistence",
         "--max-budget-usd", MAX_BUDGET_USD,
-        *_model(),
+        *_model(model),
         "--effort", "medium",  # what it writes is loaded and tested, so more thinking mostly adds minutes
         "--setting-sources", "user,project",  # project: the scratch folder, where the skill is
         "--permission-mode", "acceptEdits",

@@ -273,9 +273,28 @@ def test_an_import_runs_on_a_current_model_unless_somebody_chose_one(monkeypatch
     for name in ("DESIGNER_CLAUDE_CODE_MODEL", "ANTHROPIC_MODEL", "CLAUDE_CODE_USE_BEDROCK", "CLAUDE_CODE_USE_VERTEX", "CLAUDE_CODE_USE_FOUNDRY"):
         monkeypatch.delenv(name, raising=False)
     args = svc.build_cli_args("do it", add_dirs=[])
-    assert args[args.index("--model") + 1] == "claude-opus-5-6"
+    assert args[args.index("--model") + 1] == svc.MODEL and svc.MODEL.startswith("claude-")  # its full name
     monkeypatch.setenv("CLAUDE_CODE_USE_BEDROCK", "1")  # it has other names there
     assert "--model" not in svc.build_cli_args("do it", add_dirs=[])
     monkeypatch.setenv("DESIGNER_CLAUDE_CODE_MODEL", "sonnet")
     args = svc.build_cli_args("do it", add_dirs=[])
     assert args[args.index("--model") + 1] == "sonnet"
+
+
+def test_the_model_picked_in_the_window_is_used_unless_one_is_set(monkeypatch):
+    for name in ("DESIGNER_CLAUDE_CODE_MODEL", "ANTHROPIC_MODEL", "CLAUDE_CODE_USE_BEDROCK", "CLAUDE_CODE_USE_VERTEX", "CLAUDE_CODE_USE_FOUNDRY"):
+        monkeypatch.delenv(name, raising=False)
+    args = svc.build_cli_args("do it", add_dirs=[], model="claude-opus-5-6")
+    assert args[args.index("--model") + 1] == "claude-opus-5-6" and not svc.model_is_set()
+    monkeypatch.setenv("CLAUDE_CODE_USE_BEDROCK", "1")
+    assert "--model" not in svc.build_cli_args("do it", add_dirs=[], model="claude-opus-5-6") and svc.model_is_set()
+
+
+def test_a_model_name_cannot_be_another_option():
+    from pydantic import ValidationError
+
+    from app.api.migration_import import RunRequest
+
+    assert RunRequest(source="adf", input_path="x").model is None
+    with pytest.raises(ValidationError):
+        RunRequest(source="adf", input_path="x", model="--dangerously-skip-permissions")

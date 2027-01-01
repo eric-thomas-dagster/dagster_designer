@@ -4,9 +4,11 @@ import { API_BASE } from '@/services/api';
 import { pickDirectory, pickFile } from '@/services/tauri';
 import { useProjectStore } from '@/hooks/useProject';
 import { BackButton } from './BackButton';
+import { SimpleMarkdown } from './SimpleMarkdown';
 import { bringTask, expectTask } from '@/lib/agentLink';
 import type { From } from '@/lib/claudeTask';
 import { examplePath } from '@/lib/platform';
+import { CLAUDES } from '@/lib/claudeModels';
 import { useEscape } from '@/hooks/useEscape';
 
 // File > Import from...: another orchestration or ETL tool's export becomes a Dagster project. The backend has the person's
@@ -44,6 +46,11 @@ const TASKS: { from: From; label: string }[] = [
   { from: 'vibe', label: 'Mistral Vibe scheduled tasks' },
 ];
 
+/** Which Claude converts it. The first is what it starts with; each says what you get for the time. */
+const SPEED: Record<string, string> = { 'claude-sonnet-5-6': 'faster', 'claude-opus-5-6': 'slower, for big or tricky exports' };
+const CONVERTERS = Object.keys(SPEED).flatMap((id) => CLAUDES.filter(([c]) => c === id));
+const LAST_MODEL = 'dd-import-model';
+
 type Step = 'source' | 'input' | 'target' | 'running' | 'done';
 
 function describeTool(name: string, input: any): string {
@@ -64,6 +71,7 @@ export function MigrationImportModal({ isOpen, onClose, onImported, projects, cu
   const [canUse, setCanUse] = useState<boolean | null>(null);
   const [reason, setReason] = useState<string | null>(null);
   const [who, setWho] = useState('Claude Code');
+  const [picksModel, setPicksModel] = useState(false);
   const [step, setStep] = useState<Step>('source');
   const [sourceId, setSourceId] = useState('');
   const [task, setTask] = useState<From | null>(null);
@@ -73,6 +81,7 @@ export function MigrationImportModal({ isOpen, onClose, onImported, projects, cu
   const [projectName, setProjectName] = useState('');
   const [projectId, setProjectId] = useState('');
   const [extra, setExtra] = useState('');
+  const [model, setModel] = useState(() => CONVERTERS.find(([id]) => id === localStorage.getItem(LAST_MODEL))?.[0] ?? CONVERTERS[0][0]);
   const [stages, setStages] = useState<string[]>([]);
   const [activity, setActivity] = useState<string[]>([]);
   const [summary, setSummary] = useState('');
@@ -90,6 +99,7 @@ export function MigrationImportModal({ isOpen, onClose, onImported, projects, cu
     fetch(`${API_BASE}/migration-import/status`).then((r) => r.json()).then((s) => {
       setCanUse(!!s.can_run);
       setWho(s.program ?? 'Claude Code');
+      setPicksModel(!!s.picks_model);
       setReason(s.reason ?? null);
     }).catch(() => setCanUse(null));
   }, [isOpen]);
@@ -158,6 +168,7 @@ export function MigrationImportModal({ isOpen, onClose, onImported, projects, cu
           project_name: target === 'new' ? projectName.trim() : '',
           project_id: target === 'existing' ? projectId : null,
           extra_instructions: extra,
+          model: picksModel ? model : null,
         }),
         signal: controller.signal,
       });
@@ -359,6 +370,14 @@ export function MigrationImportModal({ isOpen, onClose, onImported, projects, cu
                     : 'e.g. Only convert the finance pipelines.'}
                 />
               </div>}
+              {source && picksModel && (
+                <label className="block text-sm font-medium text-gray-700">Which Claude converts it
+                  <select value={model} onChange={(e) => { setModel(e.target.value); localStorage.setItem(LAST_MODEL, e.target.value); }}
+                    className="mt-1 block w-full max-w-md rounded-md border border-gray-300 px-3 py-2 text-sm font-normal">
+                    {CONVERTERS.map(([id, name]) => <option key={id} value={id}>{name} ({SPEED[id]})</option>)}
+                  </select>
+                </label>
+              )}
               {source && <p className="text-xs text-gray-500">
                 {who} follows the <code>{source.skill}</code> skill: it lists every job, rewrites each one, and checks the result.
                 It can take a while and uses your {who} plan, up to {who === 'Claude Code' ? '$10 of usage and ' : ''}45 minutes, so start a big export with a few
@@ -386,7 +405,7 @@ export function MigrationImportModal({ isOpen, onClose, onImported, projects, cu
                 </div>
               )}
               {summary && (
-                <div className="text-sm text-gray-800 whitespace-pre-wrap bg-gray-50 border rounded p-3 max-h-64 overflow-y-auto">{summary}</div>
+                <div className="text-sm text-gray-800 bg-gray-50 border rounded p-3 max-h-64 overflow-y-auto"><SimpleMarkdown text={summary} large /></div>
               )}
               {cost !== null && <p className="text-xs text-gray-500">{who} usage: ${cost.toFixed(2)}</p>}
               {error && (
