@@ -71,6 +71,8 @@ def names_apart(name: str, manifest: dict, nodes: Iterable[Any], others: dict[st
 
 def _of_project(data: dict, rel: str) -> bool:
     where = (data.get("component_attributes") or {}).get("project")
+    if isinstance(where, dict) and where.get("repo_url"):  # listed as the folder of its step
+        return bool(data.get("component_id")) and ("/" + rel.replace("\\", "/").strip("/")).endswith("/" + str(data["component_id"]))
     where = where.get("project_dir") if isinstance(where, dict) else where
     return str(where or "").replace("\\", "/").rstrip("/").endswith("/" + rel.replace("\\", "/").strip("/"))
 

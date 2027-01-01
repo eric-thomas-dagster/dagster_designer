@@ -5,7 +5,7 @@
 // own file or URL, or the earlier steps it reads). No React here, so panels, forms and canvas menus can all import it
 // cheaply; the hook that decides whether to show the button is in usePipelineEditable.ts.
 
-import type { PipelineRecipeStep } from '@/services/api';
+import type { DbtSteps, PipelineRecipeStep } from '@/services/api';
 import type { PipelineEngine, PipelineOp, WarehouseDialect } from './recipeOps';
 
 /** The pipeline step the editor has open. */
@@ -24,6 +24,16 @@ export interface ExistingPipeline {
   sourceLabel: string;
   /** warehouse_pipeline only: its SQL dialect. */
   dialect?: WarehouseDialect | null;
+  /** The steps of a dbt model, or of one that is about to be made: they are kept in the dbt project and run by dbt. */
+  dbt?: DbtSteps;
+}
+
+/** A dbt model's steps, as the editor opens them. */
+export function dbtPipeline(steps: DbtSteps): ExistingPipeline {
+  return {
+    componentId: steps.model?.name ?? '', engine: 'warehouse', operations: steps.operations, stepIndex: 0, steps: [],
+    sourceLabel: `asset ${steps.start_name}`, dialect: steps.dialect as WarehouseDialect, dbt: steps,
+  };
 }
 
 /** Pipeline component types whose steps the editor can open (package and vendored types alike). */
@@ -52,4 +62,17 @@ export function openRecipeEditor(componentId: string, step?: number): void {
 export function subscribeRecipeEditor(l: Listener): () => void {
   listeners.push(l);
   return () => { listeners = listeners.filter((x) => x !== l); };
+}
+
+/** Which dbt steps to open: those of `model`, or new ones that begin at `start` (unique ids). `onSaved` hears where the model went. */
+export interface DbtStepsToOpen { dbtPath: string; start?: string; model?: string; onSaved?: () => void }
+let dbtListeners: Array<(at: DbtStepsToOpen) => void> = [];
+
+export function openDbtSteps(at: DbtStepsToOpen): void {
+  dbtListeners.forEach((l) => l(at));
+}
+
+export function subscribeDbtSteps(l: (at: DbtStepsToOpen) => void): () => void {
+  dbtListeners.push(l);
+  return () => { dbtListeners = dbtListeners.filter((x) => x !== l); };
 }

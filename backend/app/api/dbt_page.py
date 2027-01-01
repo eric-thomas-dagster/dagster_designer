@@ -12,7 +12,7 @@ from fastapi import APIRouter, HTTPException
 from pydantic import BaseModel
 
 from ..core.project_files import SKIP_DIRS, find_files
-from ..services import dbt_edit, dbt_mesh, dbt_on_dagster, dbt_suggest
+from ..services import dbt_edit, dbt_mesh, dbt_on_dagster, dbt_outside, dbt_suggest
 from ..services.project_service import project_service
 from .projects import _load_dbt_artifact, _resolve_dbt_root_for_write
 
@@ -33,7 +33,11 @@ class Which(BaseModel):
 @router.post("/{project_id}/dbt/which")
 async def which(project_id: str, body: Which) -> dict:
     """The models a saved selector picks, as dbt works it out."""
-    _, root, dbt_root = _places(project_id, body.dbt_relative_path)
+    project = project_service.get_project(project_id)
+    if not project:
+        raise HTTPException(status_code=404, detail="Project not found")
+    root = project_service._get_project_dir(project)
+    dbt_root = dbt_outside.folder_to_read(root, body.dbt_relative_path)
     try:
         return {"unique_ids": await asyncio.to_thread(dbt_edit.chosen_by, root, dbt_root, body.selector)}
     except dbt_edit.DbtEditError as e:

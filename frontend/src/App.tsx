@@ -82,7 +82,7 @@ import { hasUnsavedChanges } from './hooks/useUnsavedChanges';
 import { Bot, Globe, Network, Plug, FileCode, Zap, Package, ExternalLink, Settings, SlidersHorizontal, ChevronDown, Skull, AlertTriangle, X, Loader2, CheckCircle, XCircle, PanelLeftClose, PanelLeft, Clock, Play, Radar, Timer, Download, Database, ShieldCheck, Cloud, Bell, BarChart3, Sun, Send, Table2, LayoutTemplate, Palette, Search } from 'lucide-react';
 import { projectsApi as _projectsApi } from './services/api';
 import { dagsterUIApi, projectsApi, filesApi, primitivesApi, dagsterPlusOrgBaseUrl, assetsApi } from './services/api';
-import { subscribeRecipeEditor, type ExistingPipeline } from './lib/recipeEditor';
+import { dbtPipeline, subscribeDbtSteps, subscribeRecipeEditor, type ExistingPipeline } from './lib/recipeEditor';
 import type { WarehouseDialect } from './lib/recipeOps';
 import type { ComponentInstance } from './types';
 import { API_BASE, type LateRule, type PrimitiveCategory } from '@/services/api';
@@ -731,6 +731,23 @@ function App() {
       setShowDataPreview(true);
     } catch (e: any) {
       notify.error(`Couldn't open the steps of ${componentId}: ${e?.response?.data?.detail || e?.message || e}`);
+    }
+  }), []);
+  const dbtStepsSaved = useRef<(() => void) | undefined>(undefined);
+  useEffect(() => subscribeDbtSteps(async ({ dbtPath, start, model, onSaved }) => {
+    const project = useProjectStore.getState().currentProject;
+    if (!project) return;
+    try {
+      const steps = await projectsApi.openDbtSteps(project.id, { dbt_path: dbtPath, start, model });
+      dbtStepsSaved.current = onSaved;
+      setDataPreviewAssetKey(steps.start_name);
+      setDataPreviewAssetName(steps.start_name);
+      setDataPreviewComponentAttributes(undefined);
+      setDataPreviewComponentId(undefined);
+      setDataPreviewPipeline(dbtPipeline(steps));
+      setShowDataPreview(true);
+    } catch (e: any) {
+      notify.problem(e, { title: 'The steps can’t be opened' });
     }
   }), []);
   const {
@@ -2800,7 +2817,7 @@ function App() {
       {showDataPreview && currentProject && (
         <DataPreviewModal
           // Switching the step being edited opens a fresh editor on that step's input.
-          key={dataPreviewPipeline ? `${dataPreviewPipeline.componentId}:${dataPreviewPipeline.stepIndex}` : dataPreviewToTransform ? 'transform' : 'preview'}
+          key={dataPreviewPipeline ? `${dataPreviewPipeline.dbt?.start ?? ''}${dataPreviewPipeline.componentId}:${dataPreviewPipeline.stepIndex}` : dataPreviewToTransform ? 'transform' : 'preview'}
           isOpen={showDataPreview}
           onClose={() => { if (!stepMade.current) setMapDrop(null); setShowDataPreview(false); }}
           initialMode={dataPreviewToTransform ? 'transform' : 'view'}
@@ -2810,6 +2827,7 @@ function App() {
           existingComponentAttributes={dataPreviewComponentAttributes}
           existingComponentId={dataPreviewComponentId}
           existingPipeline={dataPreviewPipeline}
+          onDbtSaved={() => dbtStepsSaved.current?.()}
           onTransformerCreated={() => { stepMade.current = true; useProjectStore.getState().loadProject(currentProject.id, { silent: true }); }}
           onHandoffToAutoML={(newAssetKey) => {
             setShowDataPreview(false);

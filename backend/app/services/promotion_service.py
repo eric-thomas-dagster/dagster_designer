@@ -16,24 +16,14 @@ that has app-managed component types available today.
 from __future__ import annotations
 
 import re
-import shutil
-import time
-import uuid
 from pathlib import Path
 from typing import Optional
 
-import httpx
-from git import Repo, GitCommandError
-
-from ..core.config import settings
 from ..services.project_service import project_service
 from .drafts_service import Draft, update_draft
 from . import promotion_config
 from . import dagster_plus_preview_service
 from . import plus_change
-
-
-GITHUB_API = "https://api.github.com"
 
 
 def _sanitize_folder(component_id: str) -> str:
@@ -46,60 +36,6 @@ def _sanitize_folder(component_id: str) -> str:
         elif ch in ("[", "]", " "):
             out.append("_")
     return "".join(out).strip("_") or "component"
-
-
-def _repos_root() -> Path:
-    root = settings.data_dir / "promote-clones"
-    root.mkdir(parents=True, exist_ok=True)
-    return root
-
-
-def _clone_url(owner_repo: str) -> str:
-    token = promotion_config.get_github_token()
-    if not token:
-        raise RuntimeError(
-            "No GitHub token configured. Open the Drafts drawer and click the "
-            "settings gear to add a personal access token (repo scope required)."
-        )
-    return f"https://{token}@github.com/{owner_repo}.git"
-
-
-def _ensure_clone(owner_repo: str, base_branch: str) -> Repo:
-    """Reuse a cached clone across promotions; fresh-fetch the base branch."""
-    repo_name = owner_repo.replace("/", "__")
-    repo_path = _repos_root() / repo_name
-    if repo_path.exists() and (repo_path / ".git").exists():
-        repo = Repo(repo_path)
-        # Reset to a clean state on the base branch, then pull latest.
-        try:
-            repo.git.reset("--hard")
-            repo.git.checkout(base_branch)
-            repo.remotes.origin.pull()
-        except GitCommandError:
-            # If anything goes wrong (stale ref, upstream force-push),
-            # nuke + re-clone rather than fight a corrupt local state.
-            shutil.rmtree(repo_path, ignore_errors=True)
-            repo = Repo.clone_from(_clone_url(owner_repo), repo_path, branch=base_branch)
-        return repo
-    return Repo.clone_from(_clone_url(owner_repo), repo_path, branch=base_branch)
-
-
-async def _open_pr(owner_repo: str, head_branch: str, base_branch: str, title: str, body: str) -> str:
-    """Open a pull request via GitHub REST. Returns the PR web URL."""
-    token = promotion_config.get_github_token()
-    async with httpx.AsyncClient(timeout=30.0) as client:
-        r = await client.post(
-            f"{GITHUB_API}/repos/{owner_repo}/pulls",
-            headers={
-                "Authorization": f"Bearer {token}",
-                "Accept": "application/vnd.github+json",
-                "X-GitHub-Api-Version": "2022-11-28",
-            },
-            json={"title": title, "body": body, "head": head_branch, "base": base_branch},
-        )
-        if r.status_code >= 300:
-            raise RuntimeError(f"GitHub PR create failed ({r.status_code}): {r.text[:400]}")
-        return r.json().get("html_url", "")
 
 
 async def _resolve_target_git_branch(
@@ -143,56 +79,6 @@ async def _resolve_target_git_branch(
         print(f"[promote] BD {deployment_name!r} has no git branch metadata, using {default_branch!r}")
         return default_branch
     return branch
-
-
-async def add_file_to_repo_via_pr(
-    owner_repo: str,
-    base_branch: str,
-    file_relative_path: str,
-    file_content: str,
-    commit_message: str,
-    pr_title: str,
-    pr_body: str,
-) -> dict:
-    """Write a single new file into a repo and open a PR — the
-    general-purpose version of promote_draft's git mechanics, for
-    callers that just need "put this file in that repo, open a PR"
-    without the component-installer/type-resolution machinery a Draft
-    promote needs. First user: adding a dbt model to a REMOTE git dbt
-    project (dagster_dbt.DbtProjectComponent's RemoteGitDbtProjectManager)
-    that isn't colocated with the Dagster project at all — the existing
-    add_dbt_model endpoint only knows how to write into this project's
-    own local files.
-
-    Refuses to overwrite an existing file, matching add_dbt_model's own
-    local-write behavior.
-    """
-    repo = _ensure_clone(owner_repo, base_branch)
-    repo_root = Path(repo.working_dir)
-
-    target_path = (repo_root / file_relative_path).resolve()
-    if not str(target_path).startswith(str(repo_root.resolve())):
-        raise RuntimeError(f"{file_relative_path!r} escapes the repository root")
-    if target_path.exists():
-        raise RuntimeError(f"{file_relative_path} already exists in {owner_repo}@{base_branch}")
-
-    ts = time.strftime("%Y%m%d-%H%M%S")
-    short = uuid.uuid4().hex[:6]
-    branch_name = f"designer/add-file-{ts}-{short}"
-    repo.git.checkout("-b", branch_name)
-
-    target_path.parent.mkdir(parents=True, exist_ok=True)
-    target_path.write_text(file_content, encoding="utf-8")
-
-    with repo.config_writer() as cfg:
-        cfg.set_value("user", "name", "Dagster Designer")
-        cfg.set_value("user", "email", "designer@dagsterlabs.com")
-    repo.index.add([file_relative_path])
-    repo.index.commit(commit_message)
-    repo.remotes.origin.push(branch_name)
-
-    pr_url = await _open_pr(owner_repo, branch_name, base_branch, pr_title, pr_body)
-    return {"pr_url": pr_url, "branch": branch_name, "base_branch": base_branch, "file": file_relative_path}
 
 
 async def promote_draft(project_id: str, draft: Draft, dagster_plus_org: str, token: str) -> dict:

@@ -14,10 +14,8 @@ more independent previews without stomping on each other. They share
 git objects with the base clone, so worktree creation is nearly free
 after the first fetch.
 
-For promotion the existing `promotion_service._ensure_clone` still owns
-its own cache — different concurrency profile (short-lived, mutating a
-branch we push, then done). Preview is longer-lived and only ever
-writes locally.
+Promotion doesn't use these: it writes through GitHub's API. A preview
+only ever writes locally.
 """
 from __future__ import annotations
 

@@ -8,7 +8,7 @@ import { useProjectStore } from '@/hooks/useProject';
 import { X, AlertCircle, Table as TableIcon, Wand2, Save, Filter, Columns3, Trash2, Eye, EyeOff, ChevronDown, ChevronRight, SortAsc, SortDesc, Sigma, Group, Calculator, ArrowDownUp, RotateCw, Play, Loader2, Plus, Package, BarChart3, Combine, } from 'lucide-react';
 import { ReturnedValue } from './AgentAnswerView';
 import { ColumnProfilePanel } from './ColumnProfilePanel';
-import { assetsApi, projectsApi, partitionsApi, type AssetDataPreview } from '@/services/api';
+import { assetsApi, projectsApi, partitionsApi, type AssetDataPreview, type DbtSteps } from '@/services/api';
 import { notify, confirmDialog, promptDialog } from './Notifications';
 import { stepTitle } from '@/lib/stepTitle';
 import { useLibraryVersion, useUpgradeLibrary } from '@/lib/libraryVersion';
@@ -31,6 +31,7 @@ import { openRecipeEditor, type ExistingPipeline } from '@/lib/recipeEditor';
 import { neighbors, notMadeYet, type Neighbor } from '@/lib/pipelineNeighbors';
 import { RecipeStepSection } from './RecipeStepSection';
 import { SavedStepsNote } from './SavedStepsNote';
+import { DbtSaveOptions, SaveWhereChoice, type SaveWhere } from './SaveDbtSteps';
 import { applyStep, columnTraits, createdColumn, describeStep, isComplete, newStep, stepForColumn, STEP_KINDS, type RecipeStep as OrderedStep, type StepKind } from '@/lib/recipeSteps';
 
 interface DataPreviewModalProps {
@@ -40,6 +41,8 @@ interface DataPreviewModalProps {
   assetKey: string;
   assetName: string;
   onTransformerCreated?: (updatedProject: any) => void;
+  /** The steps were saved as a dbt model (or sent to its repository). */
+  onDbtSaved?: () => void;
   hasTransformerComponent?: boolean;
   existingComponentAttributes?: Record<string, any>;
   existingComponentId?: string; // ID of component being edited (if editing)
@@ -107,6 +110,7 @@ export function DataPreviewModal({
   assetKey,
   assetName,
   onTransformerCreated,
+  onDbtSaved,
   // Saving steps installs what it needs (polars_pipeline / warehouse_pipeline, or the older transformer it falls back
   // to) on demand, so Transform is offered whether or not a transformer is installed yet. Pass false to hide it.
   hasTransformerComponent = true,
@@ -296,6 +300,29 @@ export function DataPreviewModal({
   const [editingBaseOp, setEditingBaseOp] = useState<number | null>(null);
   const pipelineEngine: PipelineEngine = existingPipeline?.engine ?? 'polars';
 
+  // Something dbt makes, opened from the map: its steps can become a dbt model next to it.
+  const [dbtOfAsset, setDbtOfAsset] = useState<DbtSteps | null>(null);
+  const [saveWhere, setSaveWhere] = useState<SaveWhere>('dbt');
+  const [builtAs, setBuiltAs] = useState<'view' | 'table'>('view');
+  const fromAsset = isOpen && mode === 'transform' && !existingPipeline && !existingComponentId;
+  React.useEffect(() => {
+    if (!fromAsset) return;
+    let left = false;
+    projectsApi.dbtModelOfAsset(projectId, assetKey).then((d) => { if (!left) setDbtOfAsset(d?.steps ?? null); }).catch(() => { /* then it is saved as a step */ });
+    return () => { left = true; };
+  }, [fromAsset, projectId, assetKey]);
+  const dbtHome = existingPipeline?.dbt ?? (fromAsset ? dbtOfAsset : null);
+  const asDbt = existingPipeline ? existingPipeline.dbt ?? null : saveWhere === 'dbt' ? dbtHome : null;
+  /** A dbt model that doesn't exist yet: it still needs a name. */
+  const newDbt = !!asDbt && !asDbt.model;
+
+  /** The first rows after some of the saved steps. */
+  const previewOps = (operations: PipelineOp[], limit: number) => (existingPipeline!.dbt
+    ? projectsApi.previewDbtSteps(projectId, { dbt_path: existingPipeline!.dbt.dbt_path, start: existingPipeline!.dbt.start, operations, limit })
+    : assetsApi.previewPipelineOps(projectId, {
+      componentId: existingPipeline!.componentId, stepIndex: existingPipeline!.stepIndex, engine: existingPipeline!.engine, operations, sampleLimit: limit,
+    }));
+
   // Accordion state for transform sections
   const [expandedSections, setExpandedSections] = useState<Set<string>>(new Set());
   /** Sections folded before anything was filled in. They stay in view: folding is not removing. */
@@ -340,10 +367,7 @@ export function DataPreviewModal({
     if (baseStepView === null || !existingPipeline) { setBaseStepData(null); setBaseStepLoading(false); return; }
     let cancelled = false;
     setBaseStepLoading(true);  // what is on screen stays until the new rows are here
-    assetsApi.previewPipelineOps(projectId, {
-      componentId: existingPipeline.componentId, stepIndex: existingPipeline.stepIndex,
-      engine: existingPipeline.engine, operations: baseOps.slice(0, baseStepView + 1), sampleLimit: 500,
-    }).then((r) => { if (!cancelled) setBaseStepData(r); })
+    previewOps(baseOps.slice(0, baseStepView + 1), 500).then((r) => { if (!cancelled) setBaseStepData(r); })
       .catch((e) => { if (!cancelled) setBaseStepData({ success: false, error: e?.message || String(e) } as AssetDataPreview); })
       .finally(() => { if (!cancelled) setBaseStepLoading(false); });
     return () => { cancelled = true; };
@@ -518,10 +542,7 @@ export function DataPreviewModal({
 
     try {
       const result = existingPipeline
-        ? await assetsApi.previewPipelineOps(projectId, {
-            componentId: existingPipeline.componentId, stepIndex: existingPipeline.stepIndex, engine: existingPipeline.engine,
-            operations: opts?.operations ?? baseOps, sampleLimit: opts?.sampleLimit ?? Math.max(sampleLimit, 500),
-          })
+        ? await previewOps(opts?.operations ?? baseOps, opts?.sampleLimit ?? Math.max(sampleLimit, 500))
         : await assetsApi.previewData(projectId, assetKey, {
             sampleLimit: opts?.sampleLimit ?? sampleLimit,
             noCache: opts?.noCache,
@@ -1604,7 +1625,37 @@ export function DataPreviewModal({
     }
   };
 
+  const saveAsDbt = async (home: DbtSteps) => {
+    if (!home.model && !newAssetName.trim()) { notify.error('Give the model a name first.'); return; }
+    const { operations, unsupportedSteps } = newStepOps('warehouse', home.dialect as WarehouseDialect);
+    if (unsupportedSteps.length > 0) {
+      notify.error(`${unsupportedSteps.join(', ')} can't be written as SQL for ${home.dialect} yet. Remove it and save again.`);
+      return;
+    }
+    setSaving(true);
+    try {
+      const r = await projectsApi.saveDbtSteps(projectId, {
+        dbt_path: home.dbt_path, start: home.start, operations: [...(existingPipeline ? baseOps : []), ...operations],
+        name: home.model?.name ?? newAssetName.trim(), built_as: builtAs, model: home.model?.unique_id,
+      });
+      if (r.pull_request) {
+        notify.success(`${r.added_to_open ? 'Added to the open pull request' : 'Opened a pull request'} in ${r.sent_to}: ${r.pull_request}`);
+      } else {
+        notify.success(`Saved the dbt model ${r.name}. Run it to see the result.`);
+        void projectsApi.regenerateAssets(projectId, false).then((p) => onTransformerCreated?.(p))
+          .catch(() => notify.warning('The model is saved, but the map couldn’t be refreshed yet.'));
+      }
+      onDbtSaved?.();
+      handleClose();
+    } catch (e) {
+      notify.problem(e, { title: 'The model isn’t saved' });
+    } finally {
+      setSaving(false);
+    }
+  };
+
   const handleSaveAsNewAsset = async () => {
+    if (asDbt) { await saveAsDbt(asDbt); return; }
     if (existingPipeline) {
       const { operations, unsupportedSteps } = newStepOps(existingPipeline.engine, existingPipeline.dialect);
       if (unsupportedSteps.length > 0) {
@@ -2208,7 +2259,7 @@ export function DataPreviewModal({
               <TableIcon className="w-5 h-5 text-blue-600" />
               <div>
                 <Dialog.Title className="text-lg font-semibold text-gray-900">
-                  {existingPipeline ? `Edit steps: ${stepTitle(existingPipeline.steps.length > 1 ? existingPipeline.steps.find((st) => st.index === existingPipeline.stepIndex)?.id ?? existingPipeline.componentId : existingPipeline.componentId)}` : `${mode === 'view' ? 'The data' : 'Transform'}: ${stepTitle(assetName)}`}
+                  {newDbt && existingPipeline ? 'New dbt model' : existingPipeline ? `Edit steps: ${stepTitle(existingPipeline.steps.length > 1 ? existingPipeline.steps.find((st) => st.index === existingPipeline.stepIndex)?.id ?? existingPipeline.componentId : existingPipeline.componentId)}` : `${mode === 'view' ? 'The data' : 'Transform'}: ${stepTitle(assetName)}`}
                 </Dialog.Title>
                 {existingPipeline && (
                   <div className="text-sm text-gray-600 mt-0.5 flex items-center gap-2 flex-wrap">
@@ -4186,9 +4237,10 @@ export function DataPreviewModal({
                     <div className="space-y-3">
                       <h3 className="text-sm font-semibold text-gray-900 flex items-center">
                         <Save className="w-4 h-4 mr-2 text-green-600" />
-                        {existingPipeline ? 'Save your changes' : existingComponentId ? 'Save your changes' : 'Save it as a new step'}
+                        {(existingPipeline && !newDbt) || existingComponentId ? 'Save your changes' : dbtHome && !existingPipeline ? 'Save it as' : asDbt ? 'Save it as a dbt model' : 'Save it as a new step'}
                       </h3>
-                      {existingPipeline ? (
+                      {dbtHome && !existingPipeline && <SaveWhereChoice home={dbtHome} value={saveWhere} onChange={setSaveWhere} />}
+                      {existingPipeline && !newDbt ? (
                         <p className="text-xs text-gray-500">
                           {changed ? `Keeps these steps in “${stepTitle(existingPipeline.componentId)}”, in this order.` : 'Nothing to save yet.'}
                         </p>
@@ -4197,14 +4249,16 @@ export function DataPreviewModal({
                         type="text"
                         value={newAssetName}
                         onChange={(e) => setNewAssetName(e.target.value)}
-                        placeholder="e.g., transformed_customers"
+                        aria-label="Name"
+                        placeholder={asDbt ? 'e.g., customers_by_city' : 'e.g., transformed_customers'}
                         disabled={!!existingComponentId}
                         className="w-full text-sm border border-gray-300 rounded-lg px-3 py-2.5 focus:ring-2 focus:ring-green-500 focus:border-transparent disabled:bg-gray-100 disabled:cursor-not-allowed"
                       />
                       )}
+                      {asDbt && <DbtSaveOptions home={asDbt} builtAs={builtAs} onBuiltAs={setBuiltAs} />}
                       <button
                         onClick={handleSaveAsNewAsset}
-                        disabled={(existingPipeline ? !changed : !newAssetName.trim()) || saving}
+                        disabled={(existingPipeline && !changed) || ((!existingPipeline || newDbt) && !newAssetName.trim()) || saving}
                         className="w-full px-4 py-3 text-sm font-semibold text-white bg-green-600 rounded-lg hover:bg-green-700 disabled:opacity-50 disabled:cursor-not-allowed transition-all shadow-sm hover:shadow-md"
                       >
                         {saving ? (
@@ -4213,7 +4267,7 @@ export function DataPreviewModal({
                             {existingComponentId || existingPipeline ? 'Saving...' : 'Creating...'}
                           </span>
                         ) : (
-                          existingComponentId || existingPipeline ? 'Save Changes' : 'Create New Asset'
+                          asDbt?.sent_to ? 'Send as a pull request' : existingComponentId || (existingPipeline && !newDbt) ? 'Save Changes' : asDbt ? 'Save the dbt model' : 'Create New Asset'
                         )}
                       </button>
                     </div>
@@ -4687,7 +4741,7 @@ export function DataPreviewModal({
                 onOpenNeighbor={async (n: Neighbor) => { if (n.open && await mayLeave(`Open ${n.title}`)) openRecipeEditor(n.open.componentId, n.open.step); }}
                 steps={recipeSteps}
                 hasStart={!!existingPipeline && baseOps.length > 0}
-                onSave={existingPipeline && changed ? handleSaveAsNewAsset : undefined}
+                onSave={existingPipeline && changed && !newDbt ? handleSaveAsNewAsset : undefined}
                 saving={saving}
                 pipeline={existingPipeline && existingPipeline.steps.length > 1 ? {
                   current: existingPipeline.stepIndex,

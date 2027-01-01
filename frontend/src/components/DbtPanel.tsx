@@ -2,7 +2,7 @@ import { CellValue } from './CellValue';
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import * as DropdownMenu from '@radix-ui/react-dropdown-menu';
 import { useQuery } from '@tanstack/react-query';
-import { FileCode, Play, Loader2, CheckCircle2, XCircle, AlertTriangle, TestTube2, Book, FileText, Search, Layers, GitCommit, GitCompare, Clock, Eye, DollarSign, X, Network, Filter, Share2, ExternalLink, Sparkles, Plus, Trash2, Sigma, Copy, Tags, ChevronDown, Map as MapIcon, Pencil, RefreshCw } from 'lucide-react';
+import { FileCode, Play, Loader2, CheckCircle2, XCircle, AlertTriangle, TestTube2, Book, FileText, Search, Layers, GitCommit, GitCompare, Clock, Eye, DollarSign, X, Network, Filter, Share2, ExternalLink, Sparkles, Plus, Trash2, Sigma, Copy, Tags, ChevronDown, Map as MapIcon, Pencil, RefreshCw, ListOrdered, GitBranch } from 'lucide-react';
 import { projectsApi } from '@/services/api';
 import { classifyStatus } from '@/lib/status';
 import { counts, lateAfter, MODEL_FILTERS, runsAlone, runWord, selectorWords, TEST_GROUPS, testAbout, testGroup, testWord, type ModelFilter, type TestGroup } from '@/lib/dbtPage';
@@ -32,6 +32,7 @@ import { AddDbtSourceDialog } from './AddDbtSourceDialog';
 import { AddDbtTestDialog } from './AddDbtTestDialog';
 import { AiAssistantPanel } from './AiAssistantPanel';
 import { CloseOnEsc } from './CloseOnEsc';
+import { openDbtSteps } from '@/lib/recipeEditor';
 
 interface DbtPanelProps {
   onOpenFile?: (path: string) => void;
@@ -72,6 +73,7 @@ export function DbtPanel({ onOpenFile, onOpenAsset }: DbtPanelProps) {
   const [search, setSearch] = useState('');
   const [selectedUniqueId, setSelectedUniqueId] = useState<string | null>(null);
   const [modelFilter, setModelFilter] = useState<ModelFilter>('all');
+  const [gettingLatest, setGettingLatest] = useState(false);
   const [describing, setDescribing] = useState<{ models: Model[]; ask: boolean } | null>(null);
   const [puttingOnMap, setPuttingOnMap] = useState(false);
   const [checkingFreshness, setCheckingFreshness] = useState(false);
@@ -521,6 +523,25 @@ export function DbtPanel({ onOpenFile, onOpenAsset }: DbtPanelProps) {
   }
 
   const c = counts(data?.models ?? []);
+  // Files outside the project: a repository is changed with pull requests, and the code editor only opens what is in the project.
+  const shown = dbtProjects.find((p) => p.relative_path === data?.dbt_project_relative_path);
+  const inRepo = !isCloudProject && !!shown?.is_remote_git;
+  const readOnly = isCloudProject || inRepo;
+  const openFile = inRepo || shown?.elsewhere ? undefined : onOpenFile;
+  const getLatest = async () => {
+    setGettingLatest(true);
+    try {
+      await projectsApi.getLatestDbt(currentProject.id, shown!.relative_path);
+      await syncAssetGraph();
+      setDbtProjects((await projectsApi.listDbtProjects(currentProject.id)).projects);
+      await refresh();
+      notify.success('This is the latest version.');
+    } catch (e) {
+      notify.problem(e, { title: 'The latest version couldn’t be fetched' });
+    } finally {
+      setGettingLatest(false);
+    }
+  };
   // Otherwise they run with dbt alone: no history, no schedule, no alert.
   const offMap = !isCloudProject && !!data?.models.length && data.models.every((m) => !m.asset_key);
   const runnable = filtered.filter(runsAlone);
@@ -583,6 +604,12 @@ export function DbtPanel({ onOpenFile, onOpenAsset }: DbtPanelProps) {
           {/* On cloud projects we leave the write buttons visible but
               inert -- users still see the surface but can't fire
               actions that would 500 on the local venv. */}
+          {inRepo ? (
+            <button onClick={getLatest} disabled={gettingLatest} title="Copies the dbt project from its repository again"
+              className="flex items-center gap-1.5 px-3 py-1.5 text-sm font-medium text-gray-700 border border-gray-300 rounded-md hover:bg-gray-50 disabled:opacity-50">
+              {gettingLatest ? <Loader2 className="w-4 h-4 animate-spin" /> : <RefreshCw className="w-4 h-4" />} {gettingLatest ? 'Getting it…' : 'Get the latest'}
+            </button>
+          ) : (<>
           <button
             onClick={runModified}
             disabled={runningModified || isCloudProject}
@@ -600,6 +627,7 @@ export function DbtPanel({ onOpenFile, onOpenAsset }: DbtPanelProps) {
           >
             <GitCommit className="w-4 h-4" /> Commit
           </button>
+          </>)}
           <button
             onClick={() => setShowAddModel(true)}
             disabled={isCloudProject}
@@ -717,6 +745,14 @@ export function DbtPanel({ onOpenFile, onOpenAsset }: DbtPanelProps) {
           </button>
         </div>
       )}
+      {inRepo && (
+        <div className="mx-8 mt-4 flex items-start gap-2 rounded-lg border border-gray-200 bg-white px-4 py-3 text-sm text-gray-700">
+          <GitBranch className="mt-0.5 h-4 w-4 flex-shrink-0 text-gray-500" />
+          {shown?.copied === false
+            ? <p>This dbt project lives in a repository of its own, and Dagster hasn’t copied it here yet. Get the latest to see its models.</p>
+            : <p>This dbt project lives in a repository of its own. New models, and changes to ones made with steps, go there as a pull request. They show up here once it is merged and you get the latest.</p>}
+        </div>
+      )}
       {offMap && (
         <div className="mx-8 mt-4 flex items-center gap-3 rounded-lg border border-blue-200 bg-blue-50 px-4 py-3">
           <MapIcon className="h-5 w-5 flex-shrink-0 text-blue-600" />
@@ -784,7 +820,7 @@ export function DbtPanel({ onOpenFile, onOpenAsset }: DbtPanelProps) {
                     );
                   })}
                 </div>
-                {!isCloudProject && filtered.length > 0 && ['no-description', 'no-tests'].includes(modelFilter) && (
+                {!readOnly && filtered.length > 0 && ['no-description', 'no-tests'].includes(modelFilter) && (
                   <button type="button" onClick={() => setDescribing({ models: filtered, ask: true })} className="inline-flex items-center gap-1.5 whitespace-nowrap rounded border border-gray-300 px-2.5 py-1 text-xs font-medium text-gray-700 hover:bg-gray-50">
                     <Sparkles className="h-3.5 w-3.5 text-violet-600" /> {modelFilter === 'no-tests' ? 'Suggest tests' : 'Write them with AI'}
                   </button>
@@ -875,9 +911,9 @@ export function DbtPanel({ onOpenFile, onOpenAsset }: DbtPanelProps) {
                               {runningModels.has(m.unique_id) ? <Loader2 className="w-3 h-3 animate-spin" /> : <Play className="w-3 h-3" />}
                               {runningModels.has(m.unique_id) ? 'Running…' : 'Run'}
                             </button>
-                            {m.relative_sql_path && (
+                            {m.relative_sql_path && openFile && (
                               <button
-                                onClick={() => onOpenFile?.(`${data.dbt_project_relative_path}/${m.relative_sql_path!}`)}
+                                onClick={() => openFile(`${data.dbt_project_relative_path}/${m.relative_sql_path!}`)}
                                 className="inline-flex items-center gap-1 px-2 py-1 text-xs text-gray-700 hover:bg-gray-100 rounded"
                                 title="Open the SQL"
                                 aria-label={`Open the SQL of ${m.name}`}
@@ -885,7 +921,7 @@ export function DbtPanel({ onOpenFile, onOpenAsset }: DbtPanelProps) {
                                 <FileText className="w-3 h-3" />
                               </button>
                             )}
-                            {!isCloudProject && (
+                            {!readOnly && (
                               <button
                                 onClick={() => handleDeleteModel(m)}
                                 className="p-1 text-gray-400 hover:text-rose-600 hover:bg-rose-50 rounded"
@@ -934,7 +970,7 @@ export function DbtPanel({ onOpenFile, onOpenAsset }: DbtPanelProps) {
           // Cloud is read-only: pass undefined handlers so the Tests
           // view drops the write-side controls entirely.
           onAdd={isCloudProject ? undefined : (model) => setAddTestFor({ model })}
-          onDelete={isCloudProject ? undefined : handleDeleteTest}
+          onDelete={readOnly ? undefined : handleDeleteTest}
           onOpenModel={(uid) => setSelectedUniqueId(uid)}
           search={testSearch} setSearch={setTestSearch}
           statusFilter={testStatusFilter} setStatusFilter={setTestStatusFilter}
@@ -981,9 +1017,9 @@ export function DbtPanel({ onOpenFile, onOpenAsset }: DbtPanelProps) {
                 <h2 className="text-sm font-semibold text-gray-900 flex items-center gap-1.5">
                   <Book className="w-4 h-4 text-gray-500" /> Project overview
                 </h2>
-                {docs.overview_relative_path && (
+                {docs.overview_relative_path && openFile && (
                   <button
-                    onClick={() => onOpenFile?.(`${docs.dbt_project_relative_path}/${docs.overview_relative_path}`)}
+                    onClick={() => openFile(`${docs.dbt_project_relative_path}/${docs.overview_relative_path}`)}
                     className="text-[11px] text-gray-500 hover:text-gray-800 font-mono"
                   >
                     {docs.overview_relative_path}
@@ -1030,7 +1066,8 @@ export function DbtPanel({ onOpenFile, onOpenAsset }: DbtPanelProps) {
                     <div className="flex items-baseline justify-between gap-2">
                       <span className="font-mono text-xs font-semibold text-gray-900">{b.name}</span>
                       <button
-                        onClick={() => onOpenFile?.(`${docs.dbt_project_relative_path}/${b.relative_path}`)}
+                        disabled={!openFile}
+                        onClick={() => openFile?.(`${docs.dbt_project_relative_path}/${b.relative_path}`)}
                         className="text-[10px] text-gray-500 hover:text-gray-800 font-mono"
                       >
                         {b.relative_path}
@@ -1450,10 +1487,11 @@ export function DbtPanel({ onOpenFile, onOpenAsset }: DbtPanelProps) {
         projectId={currentProject.id}
         dbtPath={data?.dbt_project_relative_path ?? undefined}
         onCreated={async (sqlPath) => {
-          if (onOpenFile) onOpenFile(sqlPath);
+          openFile?.(sqlPath);
           await refresh();
           void syncAssetGraph();
         }}
+        onStepsSaved={() => void refresh()}
       />
       {diffFor && data?.dbt_project_relative_path && (
         <SqlDiffDialog
@@ -1495,21 +1533,22 @@ export function DbtPanel({ onOpenFile, onOpenAsset }: DbtPanelProps) {
           runOutput={runOutput?.uids.includes(selected.unique_id) ? runOutput : null}
           around={around}
           onOpenAsset={onOpenAsset}
-          onDescribe={isCloudProject ? undefined : (ask) => setDescribing({ models: [selected], ask })}
+          onDescribe={readOnly ? undefined : (ask) => setDescribing({ models: [selected], ask })}
           lineage={lineage}
           cost={costByUid.get(selected.unique_id) ?? null}
-          onOpenFile={onOpenFile}
+          onOpenFile={openFile}
+          onEditSteps={isCloudProject || !selected.made_with_steps ? undefined : () => { setSelectedUniqueId(null); openDbtSteps({ dbtPath: data.dbt_project_relative_path, model: selected.unique_id, onSaved: () => void refresh() }); }}
           onClose={() => setSelectedUniqueId(null)}
           onRun={() => runOne(selected)}
           onDiff={
             selected.relative_sql_path
-              ? () => setDiffFor({ path: selected.relative_sql_path!, name: selected.name })
+              && !inRepo ? () => setDiffFor({ path: selected.relative_sql_path!, name: selected.name })
               : undefined
           }
           onPreview={isCloudProject ? undefined : () => runPreview(selected)}
           onColumnLineage={() => setColumnLineageFor(selected)}
-          onAddTest={isCloudProject ? undefined : () => setAddTestFor({ model: selected })}
-          onDeleteTest={isCloudProject ? undefined : (uid) => handleDeleteTest(uid)}
+          onAddTest={readOnly ? undefined : () => setAddTestFor({ model: selected })}
+          onDeleteTest={readOnly ? undefined : (uid) => handleDeleteTest(uid)}
           running={runningModels.has(selected.unique_id)}
         />
       )}
@@ -1887,6 +1926,7 @@ function ModelDetail({
   onDescribe,
   lineage,
   cost,
+  onEditSteps,
   onOpenFile,
   onClose,
   onRun,
@@ -1907,6 +1947,7 @@ function ModelDetail({
   lineage: Awaited<ReturnType<typeof projectsApi.getDbtColumnLineage>> | null;
   cost: Awaited<ReturnType<typeof projectsApi.getDbtCost>>['per_model'][number] | null;
   onOpenFile?: (path: string) => void;
+  onEditSteps?: () => void;
   onClose: () => void;
   onRun: () => void;
   onDiff?: () => void;
@@ -1992,9 +2033,14 @@ function ModelDetail({
             {running ? <Loader2 className="w-3 h-3 animate-spin" /> : <Play className="w-3 h-3" />}
             {running ? 'Running…' : 'Run'}
           </button>
-          {model.relative_sql_path && (
+          {onEditSteps && (
+            <button onClick={onEditSteps} className="inline-flex items-center gap-1 px-2.5 py-1 text-xs text-gray-700 border border-gray-200 rounded hover:bg-gray-50">
+              <ListOrdered className="w-3 h-3" /> Edit steps
+            </button>
+          )}
+          {model.relative_sql_path && onOpenFile && (
             <button
-              onClick={() => onOpenFile?.(`${dbtRelativePath}/${model.relative_sql_path!}`)}
+              onClick={() => onOpenFile(`${dbtRelativePath}/${model.relative_sql_path!}`)}
               className="inline-flex items-center gap-1 px-2.5 py-1 text-xs text-gray-700 border border-gray-200 rounded hover:bg-gray-50"
             >
               <FileText className="w-3 h-3" /> Open SQL
