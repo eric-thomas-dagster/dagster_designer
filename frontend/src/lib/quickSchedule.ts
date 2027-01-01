@@ -64,6 +64,17 @@ function otherCron(cron: string): string | null {
   const every = /^\*\/(\d{1,2})$/;
   if (h === '*' && day === '*' && week === '*' && every.test(m) && 60 % Number(m.slice(2)) === 0) return m === '*/1' ? 'Runs every minute' : `Runs every ${m.slice(2)} minutes`;
   if (m === '*' && h === '*' && day === '*' && week === '*') return 'Runs every minute';
+  // "8-59/10", as Airflow projects stagger their jobs: every 10 minutes, starting 8 minutes past the hour.
+  const part = h === '*' && day === '*' && week === '*' ? m.match(/^(\d{1,2})(?:-(\d{1,2}))?\/(\d{1,2})$/) : null;
+  if (part) {
+    const [from, to, step] = [Number(part[1]), Number(part[2] ?? 59), Number(part[3])];
+    const last = from + Math.floor((to - from) / step) * step;
+    const past = (minute: number) => `:${String(minute).padStart(2, '0')}`;
+    if (step >= 1 && last > from && last <= 59) {
+      const allHour = last + step === from + 60; // no gap before the next hour's first
+      return `Runs every ${step === 1 ? 'minute' : `${step} minutes`}${allHour ? (from ? `, starting at ${past(from)}` : '') : ` from ${past(from)} to ${past(last)} of each hour`}`;
+    }
+  }
   const hours = h.match(/^(\d{1,2})-(\d{1,2})$/);
   if (hours && day === '*' && (week === '*' || week === '1-5') && every.test(m) && 60 % Number(m.slice(2)) === 0) {
     const step = Number(m.slice(2));
