@@ -200,6 +200,11 @@ def env_of(folder: Path, saved: dict[str, str]) -> dict[str, str]:
     return env
 
 
+def at_home(attributes: dict[str, Any], folder: Path) -> dict[str, Any]:
+    """The step with `{{ project_root }}` filled in: Dagster does that when it loads a step, and a try doesn't go through there."""
+    return json.loads(re.sub(r"\{\{\s*project_root\s*\}\}", lambda _: json.dumps(folder.absolute().as_posix())[1:-1], json.dumps(attributes, default=str)))
+
+
 def _run(job: dict[str, Any], python: Path, folder: Path, request: dict[str, Any]) -> None:
     try:
         failed = component_dependencies.ensure_dependencies(folder, ["agentic_pipeline"], [("agentic_pipeline", request["attributes"])])["failed"]
@@ -218,8 +223,7 @@ def _run(job: dict[str, Any], python: Path, folder: Path, request: dict[str, Any
             _kill(process)
             return
         job["state"] = "running"
-        # A path in the project as its step says it, which only Dagster fills in when it loads the step.
-        request = {**request, "attributes": json.loads(re.sub(r"\{\{\s*project_root\s*\}\}", lambda _: json.dumps(folder.absolute().as_posix())[1:-1], json.dumps(request["attributes"], default=str)))}
+        request = {**request, "attributes": at_home(request["attributes"], folder)}
         clock = threading.Timer(job["longest"], lambda: _end(job, f"It took more than {int(job['longest'] // 60)} minutes, so it was stopped."))
         clock.daemon = True
         clock.start()
