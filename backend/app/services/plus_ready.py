@@ -22,7 +22,8 @@ _COPY_LIMIT = 50_000_000  # GitHub warns from here on
 _GITHUB_LIMIT = 100_000_000
 _HOME = re.compile(r"/(users|home|volumes|mnt|media|tmp|private|root)(/|$)", re.I)
 _SERVER = re.compile(r"(?:^|[/@=\s])(localhost|127\.0\.0\.1|0\.0\.0\.0|\[::1\]|host\.docker\.internal)(?=[:/\s?]|$)", re.I)
-_ENV = re.compile(r"\{\{\s*env(?:\.([A-Za-z_]\w*)|\(\s*['\"]([A-Za-z_]\w*)['\"])")
+# {{ env.X }}, {{ env('X') }}, a pipeline's @{env('X')}, and ${X}
+_ENV = re.compile(r"[{@]\{\s*env(?:\.([A-Za-z_]\w*)|\(\s*['\"]([A-Za-z_]\w*)['\"])|\$\{([A-Za-z_]\w*)\}")
 _DATABASE = re.compile(r"\.(duckdb|ddb|sqlite3?|db)$", re.I)
 _WRITES = {"output_path", "output_file", "output_dir", "output_directory", "destination_path", "destination_file", "export_path"}
 _SAVES_FILES = {"DataframeToExcelComponent", "DataframeToCsvComponent"}  # what they write is their file_path
@@ -253,7 +254,7 @@ def _in_steps(steps: list[tuple[str, dict[str, Any]]], root: Path, saved: dict[s
               databases: dict[str, str] | None = None, folders: set[str] = frozenset()) -> Iterator[dict[str, Any]]:
     """`saving`: the steps whose file_path is what they write. `kept`: folders that another step copies to cloud storage. `databases`, `folders`: as in `_stores`."""
     databases = databases or {}
-    keys: dict[str, str] = {}
+    keys: dict[str, str | None] = {}
     for step, attributes in steps:
         for at, value in _values(attributes):
             key = next((k for k in reversed(at) if isinstance(k, str)), "")
@@ -262,7 +263,7 @@ def _in_steps(steps: list[tuple[str, dict[str, Any]]], root: Path, saved: dict[s
                 if len(at) == 1 and _on_disk(value) and attributes.get("target") != "run_request":
                     yield _approval(step, at, own=attributes.get("target") == "agentic_pipeline")
                 continue  # an agent's own is told once for its step, below
-            for name in (a or b for a, b in _ENV.findall(value)):
+            for name in (a or b or c for a, b, c in _ENV.findall(value)):
                 keys.setdefault(name, step)
             if key.endswith(("_env_var", "_env")) and re.fullmatch(r"[A-Za-z_]\w*", value):
                 keys.setdefault(value, step)
@@ -302,14 +303,39 @@ def _in_steps(steps: list[tuple[str, dict[str, Any]]], root: Path, saved: dict[s
                                + f"To keep new knowledge, {'open it' if what == 'base' else 'build it again under Templates'} and "
                                + (f"choose {online} under Keep it in" if online else f"connect a database under Keep it in, such as {'Postgres, Qdrant or Pinecone' if what == 'base' else 'Postgres or Neo4j'}") + ". Then run it once.",
                                step, ("steps", n, setting), sure=False)
+    for name in _env_in_code(root):
+        keys.setdefault(name, None)
     for name, step in keys.items():
-        value = saved.get(name) or os.environ.get(name) or ""
+        value = saved.get(name) or (os.environ.get(name) if step else "") or ""
         if name == "DESIGNER_RECEIPTS" or not value:
             continue  # the first is left empty there on purpose
-        if is_local(value):
+        if is_local(value) and _place(value, root).is_dir():
+            yield _finding("key", f"{name} points to a folder on this computer", "Dagster+ can't reach that folder, so files in it aren't found there and what is saved in it is lost. Put the files in cloud storage, "
+                           "and give Dagster+ that address, such as s3://my-bucket/files.", step, (name,))
+        elif is_local(value):
             yield _finding("key", f"{name} points to a file on this computer", "Dagster+ can't reach that file. Give it another value there.", step, (name,))
         elif _SERVER.search(value):
             yield _finding("key", f"{name} points to a server on this computer", "Dagster+ needs an address it can reach over the internet. Give it another value there.", step, (name,))
+
+
+def _env_in_code(root: Path) -> set[str]:
+    """The environment variables that the project's Python reads: os.environ["X"], os.environ.get("X") and os.getenv("X")."""
+    names: set[str] = set()
+    for f in _files(root, "*.py"):
+        try:
+            tree = ast.parse(f.read_text(encoding="utf-8"))
+        except (OSError, SyntaxError, ValueError):
+            continue
+        for node in ast.walk(tree):
+            if isinstance(node, ast.Subscript) and ast.unparse(node.value).endswith("environ"):
+                given = node.slice
+            elif isinstance(node, ast.Call) and node.args and ast.unparse(node.func).endswith(("environ.get", "getenv")):
+                given = node.args[0]
+            else:
+                continue
+            if isinstance(given, ast.Constant) and isinstance(given.value, str):
+                names.add(given.value)
+    return names
 
 
 def _in_code(root: Path) -> Iterator[dict[str, Any]]:

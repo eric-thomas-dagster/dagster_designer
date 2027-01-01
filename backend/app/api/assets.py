@@ -1281,8 +1281,7 @@ async def preview_asset_data(
     # layer PYTHONPATH on top since this specific call also needs the
     # project's src/ importable.
     import os
-    from ..core.uv_binary import project_subprocess_env
-    env = project_subprocess_env(project_dir, fast_load=True)
+    env = preview_env(project_dir)
     project_src_dir = project_dir / "src"
     if "PYTHONPATH" in env:
         env["PYTHONPATH"] = f"{project_src_dir}{os.pathsep}{env['PYTHONPATH']}"
@@ -2880,15 +2879,22 @@ def _pipeline_defs_yaml(project, component_id: str) -> Path:
     return path
 
 
+def preview_env(project_dir: Path) -> dict[str, str]:
+    """What a preview runs with: the project's `.env` the way `dg` applies it, since a step may read `${FOLDER}/orders.csv`."""
+    from ..services.warehouse_recipe_service import read_env_file
+
+    env = project_subprocess_env(project_dir, fast_load=True)
+    return {**read_env_file(project_dir), **env}
+
+
 async def _run_warehouse_preview(project, attrs: dict, source: dict, dialect: str, operations: list[dict],
                                  sample_limit: int) -> dict:
     """warehouse_pipeline ops compiled by the library and run (SELECT ... LIMIT) in the warehouse, in the project's
     Python, with the project's .env applied the way `dg` applies it. Writes nothing."""
-    from ..services.warehouse_recipe_service import connection_url, read_env_file
+    from ..services.warehouse_recipe_service import connection_url
 
     project_dir = project_service._get_project_dir(project)
-    env = project_subprocess_env(project_dir, fast_load=True)
-    env.update({k: v for k, v in read_env_file(project_dir).items() if k not in env})
+    env = preview_env(project_dir)
     payload = json.dumps({
         "url": connection_url(project_dir, attrs), "dialect": dialect, "source": source,
         "operations": operations, "sample_limit": max(1, min(sample_limit, 5000)),
@@ -2937,11 +2943,12 @@ async def get_warehouse_target(project_id: str, asset_key: str):
 
 async def _run_pipeline_ops_script(project, payload: dict) -> dict:
     project_dir = project_service._get_project_dir(project)
+    env = preview_env(project_dir)
     try:
         result = await asyncio.to_thread(
             subprocess.run,
             [str(project_service._get_project_python_path(project)), "-m", "scripts.preview_pipeline_ops"],
-            input=json.dumps(payload, default=str), cwd=Path.cwd(), env=project_subprocess_env(project_dir, fast_load=True),
+            input=json.dumps(payload, default=str), cwd=Path.cwd(), env=env,
             capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=60, **isolated_console_kwargs(),
         )
     except subprocess.TimeoutExpired:
@@ -2996,32 +3003,42 @@ async def _preview_pipeline_step(project_id: str, project, request: PipelineOpsP
     described = describe_steps(engine, steps)[index]
     if not described["editable"]:
         return {"success": False, "error": described["reason"]}
-    run = steps_needed(steps, index)
+    run = steps_needed([*steps[:index], {**steps[index], "operations": request.operations}], index)
     sample_limit = max(1, min(request.sampleLimit, 5000))
     upstreams: dict[str, dict] = {}
-    for i in [*run, index]:
-        src = steps[i].get("source") or {}
-        key = src.get("upstream_asset_key") if src.get("kind", "upstream") in ("upstream", "upstream_asset") else None
-        if key and key not in upstreams:
-            read = _reads_its_own_file(project, key)
-            if read:
-                # Not run yet, and it only reads a file: show that file's rows now instead of asking for a run first.
-                first = await _preview_pipeline_step(project_id, project, PipelineOpsPreviewRequest(
-                    componentId=read[0], engine=engine, operations=read[1], sampleLimit=sample_limit))
-                if not first.get("success"):
-                    return first
-                upstreams[key] = {"rows": first.get("data") or [], "columns": first.get("columns") or [], "dtypes": first.get("dtypes") or {}}
-                continue
-            up = await preview_asset_data(project_id, key, sample_limit=sample_limit)
+    sources = [steps[i].get("source") or {} for i in [*run, index]]
+    keys = list(dict.fromkeys(s["upstream_asset_key"] for s in sources if s.get("kind", "upstream") in ("upstream", "upstream_asset") and s.get("upstream_asset_key")))
+    # Each is a process of its own that takes seconds: a few at a time, so five inputs don't take five times as long.
+    at_once = asyncio.Semaphore(3)
+
+    async def rows_of(key: str):
+        async with at_once:
+            return await preview_asset_data(project_id, key, sample_limit=sample_limit)
+
+    its_own_file = {k: _reads_its_own_file(project, k) for k in keys}
+    to_run = [k for k in keys if not its_own_file[k]]
+    made = dict(zip(to_run, await asyncio.gather(*(rows_of(k) for k in to_run))))
+    for key in keys:
+        if key in made:
+            up = made[key]
             if not up.success:
                 return up
             upstreams[key] = {"rows": up.data or [], "columns": up.columns or [], "dtypes": up.dtypes or {}}
+            continue
+        # Not run yet, and it only reads a file: show that file's rows now instead of asking for a run first.
+        component_id, operations = its_own_file[key]
+        first = await _preview_pipeline_step(project_id, project, PipelineOpsPreviewRequest(
+            componentId=component_id, engine=engine, operations=operations, sampleLimit=sample_limit))
+        if not first.get("success"):
+            return first
+        upstreams[key] = {"rows": first.get("data") or [], "columns": first.get("columns") or [], "dtypes": first.get("dtypes") or {}}
     return await _run_pipeline_ops_script(project, {
         "engine": engine,
         "operations": request.operations,
         "sample_limit": request.sampleLimit,
         "project_dir": str(project_service._get_project_dir(project)),
-        "pipeline": {"steps": steps, "target": index, "run": run, "upstreams": upstreams, "source_row_cap": 5000},
+        "pipeline": {"steps": steps, "target": index, "run": run, "upstreams": upstreams, "source_row_cap": 5000,
+                     **{k: (parsed.get("attributes") or {}).get(k) for k in ("parameters", "variables")}},
     })
 
 

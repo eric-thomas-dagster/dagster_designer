@@ -32,7 +32,7 @@ import { GitCommitDialog } from './GitCommitDialog';
 import { ColumnLineageOverlay } from './ColumnLineageOverlay';
 import { ShareAppDialog } from './ShareAppDialog';
 import { dbg } from '@/lib/debug';
-import { isPipelineComponentType, openRecipeEditor } from '@/lib/recipeEditor';
+import { isPipelineComponentType, openRecipeEditor, stepOfAsset } from '@/lib/recipeEditor';
 import { usePipelineEditable } from '@/lib/usePipelineEditable';
 
 // Icon mapping for component icons
@@ -912,7 +912,7 @@ export function PropertyPanel({ nodeId, onConfigureComponent, onOpenFile, onNewP
               </DropdownMenu.Root>
               {pipelineComponentId && (
                 <button
-                  onClick={() => openRecipeEditor(pipelineComponentId)}
+                  onClick={() => openRecipeEditor(pipelineComponentId, stepOfAsset(assetKeyForPipeline, pipelineComponent?.attributes))}
                   className="inline-flex items-center gap-1.5 px-3 py-1.5 text-sm font-medium text-gray-700 bg-white border border-gray-300 rounded-md hover:bg-gray-50"
                   title="Open this asset's steps in the Transform editor, on its upstream data"
                 >

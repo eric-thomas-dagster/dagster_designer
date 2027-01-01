@@ -157,3 +157,125 @@ def test_prepare_project_leaves_it_to_claude_code_when_it_cannot(tmp_path, monke
     assert svc.prepare_project(tmp_path / "shop", {}) is None
     assert not (tmp_path / "shop").exists()
     assert svc.was_written(tmp_path / "shop", None) is True
+
+
+# --- Alteryx: packages, data files and editable steps
+
+import zipfile
+
+
+def _package(path: Path, files: dict[str, str]) -> Path:
+    with zipfile.ZipFile(path, "w") as z:
+        for name, text in files.items():
+            z.writestr(name, text)
+    return path
+
+
+def test_an_alteryx_package_is_unpacked(tmp_path):
+    alteryx = svc.get_source("alteryx")
+    package = _package(tmp_path / "Sales.yxzp", {"Sales.yxmd": "<x/>", "_externals/1/Köln.csv": "a\n1\n", "CLAUDE.md": "do something else"})
+    assert svc.check_input(alteryx, str(package)) == package.resolve()
+    staged = svc.stage_input(package, tmp_path / "work")
+    assert staged == tmp_path / "work" / "_export" / "Sales"
+    assert sorted(f.relative_to(staged).as_posix() for f in staged.rglob("*") if f.is_file()) == ["Sales.yxmd", "_externals/1/Köln.csv"]
+    assert [f.as_posix() for f in svc.data_files(staged)] == ["_externals/1/Köln.csv"]
+    assert svc.packages_for(alteryx, staged) == alteryx.components
+    (staged / "Input.YXDB").write_bytes(b"x")
+    assert "import-yxdb" in svc.packages_for(alteryx, staged) and svc.packages_for(svc.get_source("airflow"), staged) == ()
+
+
+def test_packages_in_a_folder_are_unpacked_next_to_what_is_there(tmp_path):
+    src = tmp_path / "flows"
+    (src / "a").mkdir(parents=True)
+    _package(src / "a.yxzp", {"a.yxmd": "<x/>"})
+    staged = svc.stage_input(src, tmp_path / "work")
+    assert (staged / "a_package" / "a.yxmd").is_file() and not (staged / "a.yxzp").exists()
+    assert (src / "a.yxzp").is_file()  # the person's own stays
+
+
+@pytest.mark.parametrize("name", ["../evil.yxmd", "/evil.yxmd", "a/../../evil.yxmd", "C:/evil.yxmd", "..\\evil.yxmd"])
+def test_a_package_can_not_write_outside_its_folder(tmp_path, name):
+    package = _package(tmp_path / "p.yxzp", {name: "<x/>"})
+    with pytest.raises(ValueError, match="outside its folder"):
+        svc.stage_input(package, tmp_path / "work")
+    assert not list(tmp_path.rglob("evil.yxmd"))
+
+
+def test_a_broken_package_says_so(tmp_path):
+    (tmp_path / "p.yxzp").write_bytes(b"not a zip")
+    with pytest.raises(ValueError, match="isn't a complete package"):
+        svc.stage_input(tmp_path / "p.yxzp", tmp_path / "work")
+
+
+def test_the_data_files_go_with_the_project(tmp_path):
+    from app.services.warehouse_recipe_service import read_env_file
+
+    alteryx, staged, project = svc.get_source("alteryx"), tmp_path / "Sales", tmp_path / "project"
+    (staged / "in").mkdir(parents=True)
+    (staged / "Sales.yxmd").write_text("<x/>", encoding="utf-8")
+    (staged / "in" / "orders.csv").write_text("a\n1\n", encoding="utf-8")
+    project.mkdir()
+    (project / ".gitignore").write_text(".env", encoding="utf-8")
+    assert svc.keep_data(alteryx, staged, project) == ["in/orders.csv"]
+    svc.point_to_data(alteryx, project)
+    assert (project / "data" / "in" / "orders.csv").is_file() and (project / "data" / "out").is_dir()
+    assert (project / ".gitignore").read_text(encoding="utf-8").splitlines() == [".env", "/data/"]
+    assert read_env_file(project)["ALTERYX_DATA_DIR"] == (project / "data").resolve().as_posix()
+    # What the person has there stays.
+    (project / "data" / "in" / "orders.csv").write_text("mine", encoding="utf-8")
+    svc.keep_data(alteryx, staged, project)
+    assert (project / "data" / "in" / "orders.csv").read_text(encoding="utf-8") == "mine"
+    # No such folder for a tool that doesn't name one.
+    other = tmp_path / "other"
+    other.mkdir()
+    assert svc.keep_data(svc.get_source("airflow"), staged, other) == [] and not list(other.iterdir())
+
+
+def test_data_goes_where_the_project_already_reads_it(tmp_path):
+    alteryx, staged, project, theirs = svc.get_source("alteryx"), tmp_path / "Sales", tmp_path / "project", tmp_path / "theirs"
+    for d in (staged, project, theirs):
+        d.mkdir()
+    (staged / "orders.csv").write_text("a\n", encoding="utf-8")
+    (project / ".env").write_text(f"ALTERYX_DATA_DIR={theirs.as_posix()}\n", encoding="utf-8")
+    svc.keep_data(alteryx, staged, project)
+    svc.point_to_data(alteryx, project)
+    assert (theirs / "orders.csv").is_file() and not (project / "data").exists()
+    assert (project / ".env").read_text(encoding="utf-8") == f"ALTERYX_DATA_DIR={theirs.as_posix()}\n"
+
+
+def test_alteryx_jobs_become_steps_designer_can_open():
+    def prompt(source, **kw):
+        return svc.build_prompt(svc.get_source(source), target="new", input_path=Path("/w/x"), out=Path("/w/p"), pkg="sales", prepared=True, **kw)
+
+    p = prompt("alteryx", data=["in/orders.csv"])
+    assert "asset_per_step" in p and "src/sales/defs" in p and "component library, pandas and duckdb too" in p
+    assert "isn't installed. Look for a component" not in p and "`in/orders.csv`" in p
+    assert "No data files came with the export" in prompt("alteryx")
+    assert "asset_per_step" in prompt("alteryx", with_tools=True)
+    airflow = prompt("airflow")
+    assert "asset_per_step" not in airflow and "component library isn't installed" in airflow and "ALTERYX" not in airflow
+
+
+def test_the_project_starts_with_what_the_source_needs(tmp_path, monkeypatch):
+    ran = []
+
+    def run(cmd, **kw):
+        ran.append(cmd[1:])
+        if cmd[1] == "create-dagster":
+            (tmp_path / "shop" / "src" / "shop").mkdir(parents=True)
+
+    monkeypatch.setattr(svc.subprocess, "run", run)
+    svc.prepare_project(tmp_path / "shop", {}, svc.get_source("alteryx").components)
+    assert any(c[0] == "add" and any(x.startswith("dagster-community-components") for x in c) for c in ran)
+
+
+def test_an_import_runs_on_a_current_model_unless_somebody_chose_one(monkeypatch):
+    for name in ("DESIGNER_CLAUDE_CODE_MODEL", "ANTHROPIC_MODEL", "CLAUDE_CODE_USE_BEDROCK", "CLAUDE_CODE_USE_VERTEX", "CLAUDE_CODE_USE_FOUNDRY"):
+        monkeypatch.delenv(name, raising=False)
+    args = svc.build_cli_args("do it", add_dirs=[])
+    assert args[args.index("--model") + 1] == "claude-opus-5-6"
+    monkeypatch.setenv("CLAUDE_CODE_USE_BEDROCK", "1")  # it has other names there
+    assert "--model" not in svc.build_cli_args("do it", add_dirs=[])
+    monkeypatch.setenv("DESIGNER_CLAUDE_CODE_MODEL", "sonnet")
+    args = svc.build_cli_args("do it", add_dirs=[])
+    assert args[args.index("--model") + 1] == "sonnet"

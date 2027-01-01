@@ -45,6 +45,10 @@ class Source:
     expects: str
     notes: str = ""
     aliases: tuple[str, ...] = field(default_factory=tuple)
+    # Packages the new project starts with, for a skill that writes each job as a component whose steps Designer can open.
+    components: tuple[str, ...] = ()
+    # The variable that holds the folder of the job's own files. Files that come with the export are kept in the project.
+    data_env: str = ""
 
 
 SOURCES: dict[str, Source] = {s.id: s for s in (
@@ -83,8 +87,17 @@ SOURCES: dict[str, Source] = {s.id: s for s in (
         aliases=("redwood",),
     ),
     Source(
-        id="alteryx", label="Alteryx Designer", skill="migrating-alteryx-to-dagster-slim", input_kind="either", extensions=("yxmd", "yxmc", "yxwz"),
-        expects="A folder of workflows (.yxmd) with their macros (.yxmc), or a single workflow file.",
+        id="alteryx", label="Alteryx Designer", skill="migrating-alteryx-to-dagster-slim", input_kind="either", extensions=("yxmd", "yxmc", "yxwz", "yxzp"),
+        expects="A workflow (.yxmd), a package (.yxzp, which also brings its macros and data files), or a folder of them with their macros (.yxmc).",
+        notes="An input .yxdb file is read by a `dataframe_from_yxdb` component of its own, and an .xlsx "
+              "or .xls file by `dataframe_from_excel`; the pipeline starts from it with `source: {kind: upstream, upstream_asset_key: ...}`. "
+              "When a Text Input or a file holds the expected answer, put it in a test and say in the summary whether every value matched. "
+              "If some don't, look for the mistake in your own conversion first (the order of text that holds digits, such as dates, is a "
+              "common one), and start the summary with what still differs. "
+              "Convert every branch that runs, also one that looks like a draft. If you leave any tool out, say so at the top of the summary. "
+              "To look into a .yxdb: `from yxdb.yxdb_reader import YxdbReader`, `r = YxdbReader(path=...)`, `[f.name for f in r.list_fields()]`, "
+              "then `while r.next(): r.read_index(i)`.",
+        components=("dagster-community-components>=0.10.319", "pandas", "duckdb"), data_env="ALTERYX_DATA_DIR",
     ),
     Source(
         id="snaplogic", label="SnapLogic", skill="migrating-snaplogic-to-dagster-slim", input_kind="either", extensions=("slp",),
@@ -163,6 +176,8 @@ def stage_input(src: Path, work_dir: Path) -> Path:
     dest_root.mkdir(parents=True, exist_ok=True)
     dest = dest_root / src.name
     if src.is_file():
+        if src.suffix.lower() in _PACKAGES:
+            return _unpack(src, dest_root / src.stem)
         shutil.copy2(src, dest)
         return dest
     total = 0
@@ -172,7 +187,105 @@ def stage_input(src: Path, work_dir: Path) -> Path:
             if total > _STAGE_MAX_BYTES:
                 raise ValueError("That folder is over 500 MB. Point Designer at just the export (the DAGs, pipelines or packages).")
     shutil.copytree(src, dest, ignore=shutil.ignore_patterns(*_STAGE_SKIP))
+    for package in [f for f in dest.rglob("*") if f.is_file() and f.suffix.lower() in _PACKAGES]:
+        folder = package.with_suffix("")
+        while folder.exists():
+            folder = folder.with_name(folder.name + "_package")
+        _unpack(package, folder)
+        package.unlink()
     return dest
+
+
+# An Alteryx package: a zip with a workflow, its macros and its data files. The program that does the import can't unzip.
+_PACKAGES = {".yxzp"}
+
+
+def _unpack(package: Path, folder: Path) -> Path:
+    """The package's files in a new `folder`. Refused when a name in it would land outside that folder."""
+    import shutil
+    import zipfile
+
+    unreadable = f"{package.name} can't be opened: it isn't a complete package. Export it from Alteryx again (Options > Export Workflow)."
+    try:
+        with zipfile.ZipFile(package) as z:
+            if sum(i.file_size for i in z.infolist()) > _STAGE_MAX_BYTES:
+                raise ValueError(f"{package.name} holds more than 500 MB. Take the big data files out of the package and try again.")
+            folder.mkdir(parents=True)
+            for item in z.infolist():
+                parts = [p for p in item.filename.replace("\\", "/").split("/") if p not in ("", ".")]
+                if item.filename.startswith(("/", "\\")) or ".." in parts or any(":" in p for p in parts):
+                    raise ValueError(f"{package.name} has a file that would land outside its folder ({item.filename}), so it wasn't opened.")
+                if not parts or item.is_dir() or _STAGE_SKIP & set(parts):
+                    continue
+                target = folder.joinpath(*parts)
+                target.parent.mkdir(parents=True, exist_ok=True)
+                with z.open(item) as inside, open(target, "wb") as out:
+                    shutil.copyfileobj(inside, out)
+    except (zipfile.BadZipFile, RuntimeError, NotImplementedError, EOFError) as e:  # RuntimeError: it has a password
+        raise ValueError(unreadable) from e
+    return folder
+
+
+DATA_FOLDER = "data"
+# What is not data: the workflows themselves and what Designer and Alteryx keep next to them.
+_NOT_DATA = {".yxmd", ".yxmc", ".yxwz", ".yxzp", ".bak", ".md", ".py", ".ipynb", ".exe", ".dll", ".bat", ".cmd", ".ps1", ".sh", ".lnk"}
+_DATA_MAX_BYTES = 200 * 1024 * 1024
+
+
+def data_files(staged: Path) -> list[Path]:
+    """The data files that came with the export, as paths in it. None when they are too big to keep in a project."""
+    if not staged.is_dir():
+        return []
+    found = [f for f in staged.rglob("*") if f.is_file() and f.suffix.lower() not in _NOT_DATA and not f.name.startswith(".")]
+    return sorted(f.relative_to(staged) for f in found) if sum(f.stat().st_size for f in found) <= _DATA_MAX_BYTES else []
+
+
+# What the library needs to read a file of this kind, so the import doesn't have to find that out.
+_READERS = {".yxdb": ("import-yxdb", "yxdb"), ".xlsx": ("openpyxl",), ".xls": ("xlrd",)}
+
+
+def packages_for(source: Source, staged: Path) -> tuple[str, ...]:
+    """The packages the new project starts with: what its steps need, and what reads the files that came with the export."""
+    kinds = {f.suffix.lower() for f in data_files(staged)} if source.components else set()
+    return (*source.components, *(p for kind, packages in _READERS.items() if kind in kinds for p in packages))
+
+
+def _data_folder(source: Source, project_dir: Path) -> Path:
+    """Where the job's variable points in this project: the folder it has already, or the project's own data folder."""
+    from .warehouse_recipe_service import read_env_file
+
+    set_to = read_env_file(project_dir).get(source.data_env)
+    return Path(set_to) if set_to and Path(set_to).is_dir() else project_dir / DATA_FOLDER
+
+
+def keep_data(source: Source, staged: Path, project_dir: Path) -> list[str]:
+    """Put the export's data files where the job's variable points (point_to_data), so the project can run as it is. Returns their
+    paths there. A file that is there already stays. The project's data folder stays out of git: it is the person's data."""
+    import shutil
+
+    if not source.data_env:
+        return []
+    folder = _data_folder(source, project_dir)
+    (folder / "out").mkdir(parents=True, exist_ok=True)
+    files = data_files(staged)
+    for f in files:
+        if not (folder / f).exists():
+            (folder / f).parent.mkdir(parents=True, exist_ok=True)
+            shutil.copy2(staged / f, folder / f)
+    ignore = project_dir / ".gitignore"
+    text = ignore.read_text(encoding="utf-8") if ignore.exists() else ""
+    if f"/{DATA_FOLDER}/" not in text.splitlines():
+        ignore.write_text(text + ("" if not text or text.endswith("\n") else "\n") + f"/{DATA_FOLDER}/\n", encoding="utf-8")
+    return [f.as_posix() for f in files]
+
+
+def point_to_data(source: Source, project_dir: Path) -> None:
+    """Sets the job's folder variable in the project's `.env`, unless it has a value."""
+    from .warehouse_recipe_service import read_env_file, write_env_file
+
+    env = read_env_file(project_dir)
+    if source.data_env and not env.get(source.data_env):
+        write_env_file(project_dir, {**env, source.data_env: _data_folder(source, project_dir).resolve().as_posix()})
 
 
 # A test that waits for something stops the import for minutes. This makes it say so.
@@ -202,7 +315,7 @@ def run_env(env: dict[str, str]) -> dict[str, str]:
     return {**env, "UV_COMPILE_BYTECODE": "0", "CLAUDE_CODE_DISABLE_BACKGROUND_TASKS": "1", "BASH_DEFAULT_TIMEOUT_MS": "300000"}
 
 
-def prepare_project(out: Path, env: dict[str, str]) -> dict[Path, int] | None:
+def prepare_project(out: Path, env: dict[str, str], packages: tuple[str, ...] = ()) -> dict[Path, int] | None:
     """The empty project with its test tools installed, so Claude Code starts on the rewrite. Returns its files, for
     `was_written`, or None when it couldn't be made: Claude Code then makes the project itself."""
     import shutil
@@ -211,6 +324,7 @@ def prepare_project(out: Path, env: dict[str, str]) -> dict[Path, int] | None:
     try:
         for cmd, cwd in (
             ([find_uv_binary("uvx"), "create-dagster", "project", "--no-uv-sync", str(out)], out.parent),
+            *([([find_uv_binary("uv"), "add", "--no-sync", *packages], out)] if packages else []),
             ([find_uv_binary("uv"), "add", "--dev", "pytest", "pytest-timeout"], out),
         ):
             subprocess.run(cmd, cwd=str(cwd), env=env, stdin=subprocess.DEVNULL, capture_output=True, timeout=600, check=True,
@@ -239,14 +353,37 @@ def skill_command(source: Source) -> str:
     return f"/{source.skill}"
 
 
+_COMPONENTS_FIRST = (
+    "The component library is installed, and the person works on the result in Dagster Designer, which opens the steps of a pipeline "
+    "component and shows plain Python only as one block. So write each job as the skill's pipeline component. Python is for a tool no "
+    "step covers, as a `call_python` step for that tool alone. Each component's README.md, schema.json and example.yaml are installed in "
+    "`.venv/**/site-packages/dagster_community_components/assets/<kind>/<component id>/`: read them there when the skill's own pages leave "
+    "something open, and don't search for other ways."
+)
+# What Designer needs to show a job step by step and to open its settings.
+_LAYOUT = (
+    "How Designer reads the project, which goes before the folder layout in the skill:\n"
+    "- One component per `defs.yaml`, in a folder straight under `src/{pkg}/defs` that is named after the job (`defs/<job>/defs.yaml`). "
+    "Designer doesn't look deeper, and a `defs.yaml` with several documents can't be opened.\n"
+    "- Python next to a `defs.yaml` isn't loaded. The job definition, the header with the decision record and the `call_python` "
+    "functions go in `defs/<job>_code/`.\n"
+    "- Set `step_execution: asset_per_step` and `step_previews: true`: each step is then its own box on the map, as the person knows "
+    "the job. Make one step for each tool that does something to the rows (a Select or a Sort can join the step it belongs to), and "
+    "name it in two to four plain words for what it does (`flag_late_orders`, not `formula_12`). Every result somebody looked at is a step of its own.\n"
+    "- Put the tool's number and name in the operation's `label:` (`label: \"12 Formula: late\"`), not only in a comment: comments go "
+    "when a step is edited in Designer.\n"
+    "- Give the component a `description` of one or two sentences for the person who owns the job."
+)
+
+
 def build_prompt(
     source: Source, *, target: Target, input_path: Path, out: Path, pkg: str,
-    project_dir: Path | None = None, extra: str = "", prepared: bool = False, with_tools: bool = False,
+    project_dir: Path | None = None, extra: str = "", prepared: bool = False, with_tools: bool = False, data: list[str] | None = None,
 ) -> str:
     """The message for `claude -p`. Starts with the skill's slash command so Claude Code loads it. `with_tools`: for Codex, Vibe or OpenCode, which
-    get the skill in their instructions and work through Designer's tools (program_worker)."""
+    get the skill in their instructions and work through Designer's tools (program_worker). `data`: the files keep_data put in the project."""
     make = (
-        "The project is already there, empty, with its environment, pytest and pytest-timeout installed: don't create it again or look through it. It holds pyproject.toml, README.md, "
+        f"The project is already there, empty, with its environment, pytest and pytest-timeout installed{' and the component library, pandas and duckdb too' if source.components else ''}: don't create it again or look through it. It holds pyproject.toml, README.md, "
         f"src/{pkg}/definitions.py (which loads everything under src/{pkg}/defs) and tests/conftest.py, where retries are made not to wait"
         if prepared else f"Create the project with `uvx create-dagster project --uv-sync {out.as_posix()}`"
     )
@@ -266,6 +403,7 @@ def build_prompt(
         "nobody is there to allow them: write files with the Write tool instead.",
         f"Tests: `uv run --project {out.as_posix()} --directory {out.as_posix()} pytest -q`."
         + ("" if prepared else " They run without the retry policy: its pauses are real, and a failing step would hold the test up for minutes."),
+        _COMPONENTS_FIRST if source.components else
         "The component library isn't installed. Look for a component only where the job talks to an outside service or runs dbt, SQL or a "
         "notebook. Plain Python becomes `@dg.asset` functions straight away.",
         "Names that work in this Dagster, so you needn't look them up: `defs.resolve_job_def(name)`, `defs.resolve_schedule_def(name)`, "
@@ -290,6 +428,17 @@ def build_prompt(
                     "run_tests passing. Where the skill names a command, use the tool that does the same, or leave the step out: you have no shell.")
         lines[6] = f"Add what the code imports to `dependencies` in {pkg}/pyproject.toml: check_project installs it."
         lines[7] = "The test tools are installed already."
+    if source.components:
+        lines += ["", _LAYOUT.format(pkg=pkg)]
+    if source.data_env:
+        shown = ", ".join(f"`{f}`" for f in (data or [])[:40]) + (f" and {len(data) - 40} more" if data and len(data) > 40 else "")
+        lines += [
+            "",
+            f"`{source.data_env}` is set, here and in the finished project, to the project's own `{DATA_FOLDER}` folder. "
+            + (f"The data files that came with the export are in it: {shown}. " if data else "No data files came with the export: name the ones the person has to put there in the summary. ")
+            + "Read and write every file below that folder, with the path it has in the export when it came along. A file the job writes "
+              f"goes in its `out` folder (`{DATA_FOLDER}/out`, made here already), so nothing that is read gets overwritten.",
+        ]
     if source.notes:
         lines += ["", source.notes]
     if target == "existing" and project_dir is not None:
@@ -320,6 +469,17 @@ ALLOWED_TOOLS = [
 ]
 
 
+# By its full name: "opus", and no name at all, give what this version of Claude Code knew when it came out.
+MODEL = "claude-opus-5-6"
+
+
+def _model() -> list[str]:
+    """The newest Opus, unless somebody set one, or Claude comes through a cloud of their own, where models have other names."""
+    chosen = os.getenv("DESIGNER_CLAUDE_CODE_MODEL", "").strip() or os.getenv("ANTHROPIC_MODEL", "").strip()
+    elsewhere = any(os.getenv(f"CLAUDE_CODE_USE_{cloud}") for cloud in ("BEDROCK", "VERTEX", "FOUNDRY"))
+    return ["--model", chosen] if chosen else [] if elsewhere else ["--model", MODEL]
+
+
 def build_cli_args(prompt: str, *, add_dirs: list[Path]) -> list[str]:
     """Everything after the `claude` binary. Edits are accepted only inside the working folder and the added folders (the
     scratch folder and, for an existing project, that project)."""
@@ -328,6 +488,7 @@ def build_cli_args(prompt: str, *, add_dirs: list[Path]) -> list[str]:
         "--output-format", "stream-json", "--verbose",
         "--no-session-persistence",
         "--max-budget-usd", MAX_BUDGET_USD,
+        *_model(),
         "--effort", "medium",  # what it writes is loaded and tested, so more thinking mostly adds minutes
         "--setting-sources", "user,project",  # project: the scratch folder, where the skill is
         "--permission-mode", "acceptEdits",
@@ -341,9 +502,11 @@ def build_cli_args(prompt: str, *, add_dirs: list[Path]) -> list[str]:
 _CHECK_SECONDS = 600
 
 
-async def _run(out: Path, *command: str) -> tuple[bool, str]:
+async def _run(out: Path, source: Source, *command: str) -> tuple[bool, str]:
     """A check in the new project: (passed, the end of what it said)."""
     env = {k: v for k, v in run_env(planner_env(dict(os.environ))).items() if k != "VIRTUAL_ENV"}
+    if source.data_env:
+        env[source.data_env] = (out / DATA_FOLDER).as_posix()
     proc = await asyncio.create_subprocess_exec(
         find_uv_binary("uv"), "run", "--project", str(out), "--directory", str(out), *command, cwd=str(out), env=env, stdin=asyncio.subprocess.DEVNULL,
         stdout=asyncio.subprocess.PIPE, stderr=asyncio.subprocess.STDOUT, creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
@@ -371,11 +534,11 @@ async def stream_with_tools(program: str, source: Source, prompt: str, *, work: 
         if project_dir and args.get("existing"):
             ok, said = await check_existing()
         else:
-            ok, said = await _run(out, "dg", "check", "defs")
+            ok, said = await _run(out, source, "dg", "check", "defs")
         return "OK: the project loads." if ok else f"The project doesn't load:\n{said}"
 
     async def test(_args: dict) -> str:
-        ok, said = await _run(out, "pytest", "-q")
+        ok, said = await _run(out, source, "pytest", "-q")
         return f"{'OK: the tests pass.' if ok else 'Not every test passes.'}\n{said}"
 
     try:

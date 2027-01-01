@@ -32,6 +32,14 @@ export function isPipelineComponentType(componentType: string | null | undefined
   return cls === 'PandasPipelineComponent' || cls === 'PolarsPipelineComponent' || cls === 'WarehousePipelineComponent';
 }
 
+/** Which step of the component makes this asset, when each step is an asset of its own (`<asset_name>_steps/<step>`). */
+export function stepOfAsset(assetKey: string | undefined, attributes: Record<string, any> | undefined): number | undefined {
+  const prefix = `${attributes?.asset_name}_steps/`;
+  if (!assetKey?.startsWith(prefix) || !Array.isArray(attributes?.steps)) return undefined;
+  const at = attributes.steps.findIndex((s: any) => String(s?.id ?? s?.name ?? '') === assetKey.slice(prefix.length));
+  return at < 0 ? undefined : at;
+}
+
 type Listener = (componentId: string, step?: number) => void;
 let listeners: Listener[] = [];
 

@@ -734,7 +734,7 @@ class ProjectService:
 
         # Try to read pyproject.toml to extract project name
         try:
-            with open(pyproject_file, "r") as f:
+            with open(pyproject_file, "r", encoding="utf-8") as f:
                 pyproject_data = toml.load(f)
             project_name = pyproject_data.get("project", {}).get("name", source_path.name)
         except Exception as e:
@@ -810,7 +810,7 @@ class ProjectService:
         if cached is not None and cached[0] == mtime:
             data = cached[1]
         else:
-            with open(project_file, "r") as f:
+            with open(project_file, "r", encoding="utf-8") as f:
                 data = json.load(f)
             _project_json_cache[project_id] = (mtime, data)
         return (st.st_mtime_ns, st.st_size), data
@@ -827,7 +827,7 @@ class ProjectService:
         if cached is not None and cached[0] == mtime:
             data = cached[1]
         else:
-            with open(project_file, "r") as f:
+            with open(project_file, "r", encoding="utf-8") as f:
                 data = json.load(f)
             _project_json_cache[project_id] = (mtime, data)
 
@@ -864,7 +864,7 @@ class ProjectService:
 
         for project_file in self.projects_dir.glob("*.json"):
             try:
-                with open(project_file, "r") as f:
+                with open(project_file, "r", encoding="utf-8") as f:
                     data = json.load(f)
                     projects.append(Project(**data))
             except Exception:
@@ -888,7 +888,7 @@ class ProjectService:
 
         for project_file in self.projects_dir.glob("*.json"):
             try:
-                with open(project_file, "r") as f:
+                with open(project_file, "r", encoding="utf-8") as f:
                     data = json.load(f)
                     # Only extract the fields we need for the list view
                     summary = ProjectSummary(
@@ -1359,7 +1359,7 @@ class ProjectService:
         # Write to defs.yaml
         defs_yaml_file = defs_dir / "defs.yaml"
 
-        with open(defs_yaml_file, "w") as f:
+        with open(defs_yaml_file, "w", encoding="utf-8") as f:
             f.write(yaml_content)
 
         print(f"[_write_defs_yaml] Wrote {len(project.components)} components to {defs_yaml_file}")
@@ -1635,7 +1635,7 @@ class ProjectService:
             },
         }
 
-        with open(root_defs_yaml, "w") as f:
+        with open(root_defs_yaml, "w", encoding="utf-8") as f:
             _yaml.dump(defs_yaml_content, f, default_flow_style=False, sort_keys=False)
 
         if dbt_targets:
@@ -1747,7 +1747,7 @@ class ProjectService:
 
         try:
             # Read current pyproject.toml
-            with open(pyproject_path, "r") as f:
+            with open(pyproject_path, "r", encoding="utf-8") as f:
                 pyproject_data = toml.load(f)
 
             # Get current dependencies
@@ -1772,7 +1772,7 @@ class ProjectService:
             pyproject_data["project"]["dependencies"] = sorted(list(current_deps))
 
             # Write back to file
-            with open(pyproject_path, "w") as f:
+            with open(pyproject_path, "w", encoding="utf-8") as f:
                 toml.dump(pyproject_data, f)
 
             print(f"Updated dependencies for project {project.id}: {sorted(current_deps)}")
@@ -1961,7 +1961,7 @@ class ProjectService:
         activated: list[str] = []
         out_lines: list[str] = []
         try:
-            for line in example_path.read_text().splitlines():
+            for line in example_path.read_text(encoding="utf-8").splitlines():
                 stripped = line.strip()
                 match = re.match(r"^#\s*([A-Za-z_][A-Za-z0-9_]*)\s*=\s*(.+)$", stripped)
                 if match:
@@ -1972,7 +1972,7 @@ class ProjectService:
                         continue
                 out_lines.append(line)
 
-            env_path.write_text("\n".join(out_lines) + "\n")
+            env_path.write_text("\n".join(out_lines) + "\n", encoding="utf-8")
             if activated:
                 print(f"📝 Created .env from {example_path.name}, activated documented defaults: {', '.join(activated)}")
                 print(f"   Review/edit these (and any other required variables) in the project's Environment Variables panel.")
@@ -2755,7 +2755,7 @@ class ProjectService:
                 print(f"  Processing component: {component_id}")
 
                 # Parse the YAML file
-                with open(yaml_file, 'r') as f:
+                with open(yaml_file, 'r', encoding="utf-8") as f:
                     yaml_content = yaml.safe_load(f)
 
                 if not yaml_content or 'type' not in yaml_content:
@@ -2931,7 +2931,7 @@ class ProjectService:
             return
 
         try:
-            content = pyproject_file.read_text()
+            content = pyproject_file.read_text(encoding="utf-8")
             module_name = project.directory_name.replace("-", "_")
 
             # Replace any .lib.dagster_designer_components with .dagster_designer_components
@@ -2940,7 +2940,7 @@ class ProjectService:
 
             if old_pattern in content:
                 content = content.replace(old_pattern, new_pattern)
-                pyproject_file.write_text(content)
+                pyproject_file.write_text(content, encoding="utf-8")
                 print(f"✅ Updated pyproject.toml registry_modules: {old_pattern} -> {new_pattern}")
             else:
                 print(f"ℹ️  No registry update needed in pyproject.toml")
@@ -3124,7 +3124,7 @@ class ProjectService:
             if defs_yaml.exists():
                 try:
                     import yaml
-                    with open(defs_yaml) as f:
+                    with open(defs_yaml, encoding="utf-8") as f:
                         yaml_content = yaml.safe_load(f)
                     # If it's a dbt component and not in our base list, remove it
                     component_type = yaml_content.get("type", "")
@@ -3183,7 +3183,7 @@ class ProjectService:
                 _drop = {"deps", "label", "componentType", "component_type", "attributes"}
                 converted = to_community(component_type, {k: v for k, v in component.attributes.items() if k not in _drop}, defs_dir)
                 if converted:
-                    with open(yaml_file, "w") as f:
+                    with open(yaml_file, "w", encoding="utf-8") as f:
                         yaml.dump({"type": converted[0], "attributes": converted[1]}, f, default_flow_style=False, sort_keys=False)
                     print(f"✅ Generated community YAML for {component_type}: {yaml_file}", flush=True)
                     continue
@@ -3270,7 +3270,7 @@ class ProjectService:
                 # Validate configuration before writing
                 if component_type not in component_type_map or component_type.startswith("dagster_dbt"):
                     # Skip validation for dbt components and unmapped types
-                    with open(yaml_file, 'w') as f:
+                    with open(yaml_file, 'w', encoding="utf-8") as f:
                         yaml.dump(yaml_data, f, default_flow_style=False, sort_keys=False)
                     print(f"✅ Generated YAML for {component_type} component: {yaml_file}", flush=True)
                 else:
@@ -3306,7 +3306,7 @@ class ProjectService:
                         yaml_data[params_key] = validated_attrs
 
                     # Write validated YAML
-                    with open(yaml_file, 'w') as f:
+                    with open(yaml_file, 'w', encoding="utf-8") as f:
                         yaml.dump(yaml_data, f, default_flow_style=False, sort_keys=False)
                     print(f"✅ Generated YAML for {component_type} component: {yaml_file}", flush=True)
 
@@ -3399,7 +3399,7 @@ except ImportError:
 defs = dg.load_from_defs_folder(path_within_project=Path(__file__).parent)
 '''
 
-        with open(definitions_file, 'w') as f:
+        with open(definitions_file, 'w', encoding="utf-8") as f:
             f.write(definitions_content)
         print(f"✅ Generated definitions.py")
 
@@ -3442,7 +3442,7 @@ defs = dg.load_from_defs_folder(path_within_project=Path(__file__).parent)
             }
 
             # Write back to file
-            with open(pyproject_file, 'w') as f:
+            with open(pyproject_file, 'w', encoding="utf-8") as f:
                 toml.dump(config, f)
 
             print(f"✅ Patched pyproject.toml with [tool.dg] configuration")
@@ -3466,7 +3466,7 @@ defs = dg.load_from_defs_folder(path_within_project=Path(__file__).parent)
         requirements_file = repo_dir / "requirements.txt"
         if requirements_file.exists():
             try:
-                requirements = requirements_file.read_text()
+                requirements = requirements_file.read_text(encoding="utf-8")
                 # Common dbt adapters
                 adapters = {
                     'dbt-snowflake': 'snowflake',
@@ -3534,7 +3534,7 @@ defs = dg.load_from_defs_folder(path_within_project=Path(__file__).parent)
         if not dbt_project_yml.exists():
             return
         try:
-            original = dbt_project_yml.read_text()
+            original = dbt_project_yml.read_text(encoding="utf-8")
         except Exception:
             return
         if "{{" not in original and "{%" not in original:
@@ -3564,7 +3564,7 @@ defs = dg.load_from_defs_folder(path_within_project=Path(__file__).parent)
             if not path.is_file() or ".git" in path.parts:
                 continue
             try:
-                text = path.read_text()
+                text = path.read_text(encoding="utf-8")
             except (UnicodeDecodeError, ValueError):
                 continue  # binary file, leave it alone
             if "{{" not in text and "{%" not in text:
@@ -3575,7 +3575,7 @@ defs = dg.load_from_defs_folder(path_within_project=Path(__file__).parent)
                 print(f"⚠️  Failed to render template file {path}: {e}")
                 continue
             if new_text != text:
-                path.write_text(new_text)
+                path.write_text(new_text, encoding="utf-8")
                 rendered_count += 1
 
         print(f"✅ Rendered {rendered_count} template file(s)" + (f" for warehouse='{warehouse}'" if warehouse else " (no specific warehouse detected from the project name -- rendered with warehouse-specific config left out, which is still valid; edit dbt_project.yml/profiles.yml by hand for your actual warehouse)"))
@@ -3606,7 +3606,7 @@ defs = dg.load_from_defs_folder(path_within_project=Path(__file__).parent)
         if not packages_yml.exists():
             return
         try:
-            data = yaml.safe_load(packages_yml.read_text())
+            data = yaml.safe_load(packages_yml.read_text(encoding="utf-8"))
         except Exception:
             return
         if not isinstance(data, dict) or not isinstance(data.get("packages"), list):
@@ -3627,7 +3627,7 @@ defs = dg.load_from_defs_folder(path_within_project=Path(__file__).parent)
                 changed = True
 
         if changed:
-            packages_yml.write_text(yaml.dump(data, default_flow_style=False, sort_keys=False))
+            packages_yml.write_text(yaml.dump(data, default_flow_style=False, sort_keys=False), encoding="utf-8")
 
     def _set_dbt_indirect_selection_cautious(self, dbt_dir: Path) -> None:
         """Sets `flags.indirect_selection: cautious` in dbt_project.yml if
@@ -3719,7 +3719,7 @@ defs = dg.load_from_defs_folder(path_within_project=Path(__file__).parent)
                 subdir_pyproject = subdir / "pyproject.toml"
                 if subdir_pyproject.exists():
                     try:
-                        content = subdir_pyproject.read_text()
+                        content = subdir_pyproject.read_text(encoding="utf-8")
                         if "dagster" in content.lower():
                             print(f"   Found 'dagster' in {subdir.name}/pyproject.toml - this is a Dagster project")
                             return ("dagster", subdir)
@@ -3772,7 +3772,7 @@ defs = dg.load_from_defs_folder(path_within_project=Path(__file__).parent)
         pyproject_file = repo_dir / "pyproject.toml"
         if pyproject_file.exists():
             try:
-                content = pyproject_file.read_text()
+                content = pyproject_file.read_text(encoding="utf-8")
                 # Simple check - if "dagster" appears in dependencies
                 if "dagster" in content.lower():
                     print(f"   Found 'dagster' in pyproject.toml - this is a Dagster project")
@@ -3903,7 +3903,7 @@ defs = dg.load_from_defs_folder(path_within_project=Path(__file__).parent)
                         env_lines.append(f"{var}=")
                         env_lines.append("")
 
-                    env_file.write_text("\n".join(env_lines))
+                    env_file.write_text("\n".join(env_lines), encoding="utf-8")
                     print(f"📝 Created .env file at project root with {len(set(env_vars))} environment variable placeholders")
 
                 # Find the profile name (first non-config key in the profiles)
@@ -3978,7 +3978,7 @@ defs = dg.load_from_defs_folder(path_within_project=Path(__file__).parent)
       type: {adapter_type}
       path: ../data.duckdb
 """
-        profiles_file.write_text(profiles_content)
+        profiles_file.write_text(profiles_content, encoding="utf-8")
         print(f"📝 Created profiles.yml for profile '{profile_name}' with adapter: {adapter_type}")
 
     async def publish_local_project_serverless(

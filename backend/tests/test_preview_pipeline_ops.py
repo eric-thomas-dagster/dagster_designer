@@ -85,3 +85,35 @@ def test_errors_name_the_step(tmp_path, monkeypatch, capsys, stub_library):
                                      "operations": [{"op": "limit", "n": 1}, {"op": "boom"}],
                                      "pipeline": {"steps": steps, "target": 0, "run": []}})
     assert not out["success"] and out["failed_step"] == 1 and out["error"].startswith("Step 2 (boom)")
+
+
+def test_expressions_typed_rows_and_python_steps(tmp_path, monkeypatch, capsys, stub_library):
+    """What an imported Alteryx workflow has: a folder from the environment, rows typed in, and Python for one tool."""
+    mod = sys.modules["dagster_community_components.assets.transforms.pandas_pipeline"].component
+    fill = lambda v, *_: {k: fill(x) for k, x in v.items()} if isinstance(v, dict) else v.replace("@{folder}", str(tmp_path)) if isinstance(v, str) else v
+    mod._resolve_source = mod._resolve = mod._resolve_sql = fill
+    mod.Run, mod.Scope = (lambda *a: None), (lambda: None)
+    mod._read_inline_source = lambda src: pd.DataFrame(src["rows"])
+    (tmp_path / "people.csv").write_text("id,name\n1,Ann\n2,Bo\n", encoding="utf-8")
+    (tmp_path / "src").mkdir()
+    (tmp_path / "src" / "preview_rank_code.py").write_text("def rank(df, by):\n    return df.assign(rank=df[by].rank())\n", encoding="utf-8")
+    monkeypatch.setattr(sys, "path", list(sys.path))
+    steps = [
+        {"id": "people", "source": {"kind": "file", "path": "@{folder}/people.csv"}, "operations": []},
+        {"id": "amounts", "source": {"kind": "inline", "rows": [{"id": 1, "amt": 9}, {"id": 2, "amt": 3}]}, "operations": []},
+        {"name": "ranked", "op": "call_python", "function": "preview_rank_code:rank", "input": "amounts", "args": ["amt"]},
+        {"id": "joined", "source": {"kind": "ref", "ref": "ranked"}, "operations": [{"op": "join", "right": {"ref": "people"}, "on": "id", "label": "4 Join"}]},
+    ]
+    out = _run(monkeypatch, capsys, {"engine": "pandas", "project_dir": str(tmp_path), "operations": steps[3]["operations"],
+                                     "pipeline": {"steps": steps, "target": 3, "run": [0, 1, 2]}})
+    assert out["success"], out
+    assert out["data"] == [{"id": 1, "amt": 9, "rank": 2.0, "name": "Ann"}, {"id": 2, "amt": 3, "rank": 1.0, "name": "Bo"}]
+
+
+def test_previews_read_the_projects_env(tmp_path, monkeypatch):
+    from app.api.assets import preview_env
+
+    (tmp_path / ".env").write_text("ORDERS_FOLDER=C:/orders\nSET_ALREADY=file\n", encoding="utf-8")
+    monkeypatch.setenv("SET_ALREADY", "machine")
+    env = preview_env(tmp_path)
+    assert env["ORDERS_FOLDER"] == "C:/orders" and env["SET_ALREADY"] == "machine"

@@ -807,8 +807,14 @@ export function friendlyStringStep(column: string, code: string): string | null 
   return null;
 }
 
-/** A one-line label + detail for an existing op, for the recipe panel. */
+/** A one-line label + detail for an existing op, for the recipe panel: in the words it was given (`label:`), if any. */
 export function describeOp(op: PipelineOp): { label: string; detail?: string; icon: OpIcon } {
+  const said = describeWhatItDoes(op);
+  const own = typeof op.label === 'string' ? op.label.trim() : '';
+  return own ? { ...said, label: own, detail: said.detail ?? said.label } : said;
+}
+
+function describeWhatItDoes(op: PipelineOp): { label: string; detail?: string; icon: OpIcon } {
   const kind = String(op?.op ?? '?').toLowerCase();
   switch (kind) {
     case 'filter': if (/^"(?:[^"]|"")+" IS NOT NULL(?: OR "(?:[^"]|"")+" IS NOT NULL)*$/.test(String(op.predicate))) return { label: String(op.predicate).includes(' OR ') ? 'Drop empty rows' : `Drop rows without ${String(op.predicate).slice(1, -13)}`, icon: 'filter' };

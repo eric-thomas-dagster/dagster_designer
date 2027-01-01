@@ -82,6 +82,9 @@ describe('recipeToPipelineOps', () => {
 describe('existing ops', () => {
   it('labels and editability', () => {
     expect(describeOp({ op: 'sort', by: ['name'] })).toMatchObject({ label: 'Sort by name', detail: 'A to Z, low to high' });
+    // An imported step keeps the name it had in the other tool.
+    expect(describeOp({ op: 'sql', sql: 'SELECT 1', label: '48 Sort: winner first' })).toMatchObject({ label: '48 Sort: winner first', detail: 'SELECT 1' });
+    expect(describeOp({ op: 'unique', label: '7 Unique' })).toMatchObject({ label: '7 Unique', detail: 'Drop duplicates' });
     expect(isEditableOp({ op: 'join', right: { ref: 'a' } }, 'polars')).toBe(false);
     expect(isEditableOp({ op: 'coalesce', columns: ['a'] }, 'pandas')).toBe(false);
     expect(isEditableOp({ op: 'drop_nulls' }, 'pandas')).toBe(true);

@@ -11,8 +11,9 @@ Two inputs:
                                         upstreams: {asset_key: {rows, columns, dtypes}}, source_row_cap: int}}
     The steps in `run` (earlier steps the target reads) run in full first, then the target step's source is loaded
     and `operations` (the target's ops, or the first few of them) applied. Sources load through the library's own
-    readers: `file`/`url` (`_read_file_source`), `inline` (polars), `ref` (an earlier step), `upstream` (the rows
-    the backend sent). Each loaded source is cut to `source_row_cap` rows so a big file still previews quickly.
+    readers: `file`/`url` (`_read_file_source`), `inline`, `ref` (an earlier step), `upstream` (the rows
+    the backend sent). Expressions in a step (`@{env('FOLDER')}/orders.csv`, a parameter's default) get their value the way
+    a run gives it, and an earlier `call_python` step whose rows are read is called. Each loaded source is cut to `source_row_cap` rows so a big file still previews quickly.
 Output (stdout, last line, JSON): the same shape preview_asset.py prints ({success, data, columns, dtypes, ...}), plus
 `failed_step` (0-based, in `operations`) when one of the target's ops raises.
 """
@@ -72,6 +73,43 @@ def _polars_out(df, sample_limit):
     }
 
 
+def _filler(lib, spec):
+    """(source, op): the same step with its `@{...}` expressions filled in by the library. Older libraries have none."""
+    if not hasattr(lib, "_resolve_source"):
+        return (lambda src: src), (lambda op: {k: v for k, v in op.items() if k != "label"})
+    params = {n: (d or {}).get("default") if isinstance(d, dict) else d for n, d in (spec.get("parameters") or {}).items()}
+    variables = {n: (d or {}).get("default") if isinstance(d, dict) else d for n, d in (spec.get("variables") or {}).items()}
+    run, scope = lib.Run("preview", params, variables, None, None, "preview"), lib.Scope()
+    sql_fields, literal = getattr(lib, "_SQL_OP_FIELDS", {}), getattr(lib, "_LITERAL_OP_FIELDS", ())
+
+    def fill_op(op):
+        in_sql = sql_fields.get(str(op.get("op", "")).lower(), ())
+        return {k: v if k in literal else lib._resolve_sql(v, run, scope) if k in in_sql else lib._resolve(v, run, scope)
+                for k, v in op.items() if k != "label"}
+
+    return (lambda src: lib._resolve_source(src, run, scope)), fill_op
+
+
+def _call_python(step, outputs, fill, project_dir):
+    """An earlier call_python step whose rows a later one reads, as the library calls it."""
+    import importlib
+
+    for folder in (project_dir, os.path.join(project_dir or "", "src")):
+        if folder and folder not in sys.path:
+            sys.path.insert(0, folder)
+    step = fill({k: v for k, v in step.items() if k != "op"})
+    ref = str(step["function"])
+    module, _, name = ref.partition(":") if ":" in ref else ref.rpartition(".")
+    rows = {k: outputs[v] for k, v in (step.get("inputs") or {}).items()}
+    first = [outputs[step["input"]]] if step.get("input") else []
+    if step.get("pass_context"):
+        raise ValueError("it uses the run's context, which a preview doesn't have")
+    made = getattr(importlib.import_module(module), name)(*first, *(step.get("args") or []), **{**(step.get("kwargs") or {}), **rows})
+    if type(made).__name__ not in ("DataFrame", "LazyFrame"):
+        raise ValueError("it doesn't return rows")
+    return made
+
+
 def _run_pipeline(engine, payload, sample_limit):
     """The target step's output (pandas DataFrame or polars DataFrame), running the earlier steps it needs first.
     Raises EarlierStepFailed for an error before the target's own ops; _StepError for one of them."""
@@ -111,15 +149,25 @@ def _run_pipeline(engine, payload, sample_limit):
                 return _frame(upstreams.get(src.get("upstream_asset_key")) or {})
             if kind in ("file", "url"):
                 return lib._read_file_source(src, None, {}).head(cap)
+            if kind == "inline":
+                return lib._read_inline_source(src).head(cap)
             raise ValueError(f"a {kind} source can't be previewed")
 
         def apply(frame, op, outputs):
             return lib._apply_op(frame, op, outputs)
 
     outputs = {}
+    fill_source, fill_op = _filler(lib, spec)
+
+    def called(step):
+        as_pandas = {k: f.collect().to_pandas() if engine == "polars" else f for k, f in outputs.items()}
+        made = _call_python(step, as_pandas, fill_op, payload.get("project_dir"))
+        if engine != "polars":
+            return made.to_pandas() if hasattr(made, "to_pandas") else made
+        return made.lazy() if hasattr(made, "lazy") else pl.from_pandas(made).lazy()
 
     def source_of(step):
-        src = step.get("source") or {}
+        src = fill_source(step.get("source") or {})
         if src.get("kind") == "ref":
             ref = src.get("ref") or ""
             if ref not in outputs:
@@ -129,11 +177,14 @@ def _run_pipeline(engine, payload, sample_limit):
 
     for i in spec.get("run") or []:
         step = steps[i]
-        sid = step.get("id") or f"step_{i + 1}"
+        sid = step.get("id") or step.get("name") or f"step_{i + 1}"
         try:
+            if step.get("op") == "call_python":
+                outputs[sid] = called(step)
+                continue
             frame = source_of(step)
             for op in step.get("operations") or []:
-                frame = apply(frame, op, outputs)
+                frame = apply(frame, fill_op(op), outputs)
         except ModuleNotFoundError:
             raise
         except Exception as e:  # noqa: BLE001
@@ -141,7 +192,7 @@ def _run_pipeline(engine, payload, sample_limit):
         outputs[sid] = frame
 
     step = steps[target]
-    sid = step.get("id") or f"step_{target + 1}"
+    sid = step.get("id") or step.get("name") or f"step_{target + 1}"
     try:
         frame = source_of(step)
     except ModuleNotFoundError:
@@ -151,7 +202,7 @@ def _run_pipeline(engine, payload, sample_limit):
     ops = payload.get("operations") or []
     for n, op in enumerate(ops):
         try:
-            frame = apply(frame, op, outputs)
+            frame = apply(frame, fill_op(op), outputs)
         except Exception as e:  # noqa: BLE001
             raise _StepError(n, e) from e
     return frame.collect() if engine == "polars" else frame

@@ -10,7 +10,8 @@ The editor edits one step's ops at a time. A pipeline is a list of steps (the fl
 `source` and `operations`, run in order the way the library runs them:
   * flat:  `upstream_asset_key: x` or `source: {...}` + `operations: [...]`
   * steps: `steps: [{id, source, operations}, ...]`; a step's source can be another asset (`kind: upstream`), a file
-    or URL (`kind: file|url`), rows in the YAML (`kind: inline`, polars) or an earlier step (`kind: ref`).
+    or URL (`kind: file|url`), rows in the YAML (`kind: inline`) or an earlier step (`kind: ref`). A step can also be
+    `{name, op, ...}` (write, call_python, until, ...): those have no operations, so the editor only names them.
 A step can be edited when the preview can build its input: every source it depends on (itself, the steps it refers
 to, and the steps its join/union ops pull in) is one of those kinds. Sources that need credentials or a database
 (`sql`, `jdbc`, `encrypted_file`) can't be previewed, so steps that depend on them are reported with the reason.
@@ -24,6 +25,7 @@ It opens as a single step.
 from __future__ import annotations
 
 import copy
+import re
 from pathlib import Path
 from typing import Any
 
@@ -38,12 +40,20 @@ _ENGINES = {"PandasPipelineComponent": "pandas", "PolarsPipelineComponent": "pol
 
 # Source kinds the preview can load, per engine (the library's own readers do the loading).
 _PREVIEWABLE_SOURCES = {
-    "pandas": {"upstream", "upstream_asset", "file", "url", "ref"},
+    "pandas": {"upstream", "upstream_asset", "file", "url", "inline", "ref"},
     "polars": {"upstream", "upstream_asset", "file", "url", "inline", "ref"},
 }
 # Ops that read another step's output name it as `{ref: <step id>}` in one of these fields (join/lookup: right,
 # union: other). A `sql` op can query any earlier step by name, so it depends on all of them.
 _STEP_REF_FIELDS = ("right", "other")
+
+
+def step_id(step: dict, index: int) -> str:
+    return str(step.get("id") or step.get("name") or f"step_{index + 1}")
+
+
+def _is_data_step(step: dict) -> bool:
+    return str(step.get("op") or "data").lower() == "data"
 
 
 def engine_for_type(component_type: str | None) -> str | None:
@@ -130,16 +140,21 @@ def pipeline_steps(attrs: dict) -> tuple[str, list[dict]]:
 
 def step_refs(step: dict, earlier_ids: list[str]) -> set[str]:
     """Ids of earlier steps this step reads: its `kind: ref` source plus any join/union/lookup op naming a step
-    (a `sql` op: every earlier step). `<step>.<lane>` refs (route lanes) count as `<step>`."""
+    (a `sql` op: every earlier step its text names), and what a write or call_python step takes in. `<step>.<lane>` refs (route lanes) count as `<step>`."""
     refs: set[str] = set()
     src = step.get("source") or {}
     if isinstance(src, dict) and src.get("kind") == "ref" and src.get("ref"):
         refs.add(str(src["ref"]).split(".", 1)[0])
+    takes = step.get("inputs")
+    for name in [step.get("input"), *(takes.values() if isinstance(takes, dict) else [])]:
+        if isinstance(name, str) and name:
+            refs.add(name.split(".", 1)[0])
     for op in step.get("operations") or []:
         if not isinstance(op, dict):
             continue
         if str(op.get("op", "")).lower() == "sql":
-            refs.update(earlier_ids)
+            text = str(op.get("sql") or op.get("query") or "")
+            refs.update(i for i in earlier_ids if re.search(rf"(?<!\w){re.escape(i)}(?!\w)", text, re.IGNORECASE))
         for field in _STEP_REF_FIELDS:
             spec = op.get(field)
             name = spec.get("ref") if isinstance(spec, dict) else None
@@ -150,7 +165,7 @@ def step_refs(step: dict, earlier_ids: list[str]) -> set[str]:
 
 def steps_needed(steps: list[dict], index: int) -> list[int]:
     """Indexes of the earlier steps that step `index` depends on, directly or through other steps, in run order."""
-    ids = [str(s.get("id") or f"step_{i + 1}") for i, s in enumerate(steps)]
+    ids = [step_id(s, i) for i, s in enumerate(steps)]
     needed: set[int] = set()
     todo = [index]
     while todo:
@@ -176,12 +191,23 @@ def _source_label(source: Any) -> str:
     if kind == "url":
         url = str(source.get("url") or "?")
         return f"URL {url.rstrip('/').rsplit('/', 1)[-1] or url}"
+    if kind == "inline":
+        return "rows typed in here"
     return f"{kind} source"
+
+
+def _why_no_operations(step: dict, sid: str) -> str:
+    op = str(step.get("op")).lower()
+    if op == "write":
+        return f"Step {sid} saves rows to a file or table, so it has no operations. Change where it saves in the component's settings."
+    if op == "call_python":
+        return f"Step {sid} runs the Python function {step.get('function') or '?'}. Change it in that file."
+    return f"Step {sid} is a {op} step, which has no operations to edit here. Change it in the component's settings or YAML."
 
 
 def describe_steps(engine: str, steps: list[dict]) -> list[dict]:
     """One entry per step for the editor's step picker: id, what it reads, op count, whether it can be edited."""
-    ids = [str(s.get("id") or f"step_{i + 1}") for i, s in enumerate(steps)]
+    ids = [step_id(s, i) for i, s in enumerate(steps)]
     out: list[dict] = []
     ok_so_far: dict[str, bool] = {}
     why_so_far: dict[str, str] = {}
@@ -190,10 +216,15 @@ def describe_steps(engine: str, steps: list[dict]) -> list[dict]:
         source = step.get("source") or {}
         kind = source.get("kind", "upstream") if isinstance(source, dict) else None
         reason = None
-        if kind not in _PREVIEWABLE_SOURCES[engine]:
+        own = None  # why this step itself has nothing to edit, though a later one can read its rows
+        if not _is_data_step(step):
+            kind, own = str(step["op"]).lower(), _why_no_operations(step, sid)
+        if own and kind != "call_python":
+            reason = own  # Python is run for a preview when a later step reads its rows; another step may save, send or loop
+        elif own is None and kind not in _PREVIEWABLE_SOURCES[engine]:
             reason = (f"Step {sid} reads a {kind or 'missing'} source, which needs a connection or a key the editor "
                       "can't use for a preview. Edit it in its settings or YAML.")
-        elif kind in ("upstream", "upstream_asset") and not _upstream_of(source):
+        elif own is None and kind in ("upstream", "upstream_asset") and not _upstream_of(source):
             reason = f"Step {sid} reads an upstream asset but doesn't name it."
         else:
             for ref in sorted(step_refs(step, ids[:i])):
@@ -206,12 +237,13 @@ def describe_steps(engine: str, steps: list[dict]) -> list[dict]:
         ok_so_far[sid] = reason is None
         if reason:
             why_so_far[sid] = reason
+        reason = own or reason
         out.append({
             "index": i,
             "id": sid,
             "source_kind": kind,
-            "source_label": _source_label(source),
-            "upstream_asset_key": _upstream_of(source),
+            "source_label": _source_label(source) if own is None else f"a {kind} step",
+            "upstream_asset_key": _upstream_of(source) if own is None else None,
             "op_count": len(step.get("operations") or []),
             "editable": reason is None,
             "reason": reason,
