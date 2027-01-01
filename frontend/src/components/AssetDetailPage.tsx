@@ -287,8 +287,8 @@ export function AssetDetailPage({ nodeId, onClose, onNewPrimitiveForAsset, onNav
           ) : (
             <span className="text-xs text-gray-500">Filled outside this project</span>
           )}
-          {isCloud && <LiveChange projectId={currentProject.id} deployment={currentProject.dagster_plus_deployment} location={(node?.data as any)?.code_location} name={assetKey} kind="asset" />}
           {madeHere && <Term name="materialize" side="bottom" className="text-xs text-gray-500">What is this?</Term>}
+          {isCloud && <LiveChange projectId={currentProject.id} deployment={currentProject.dagster_plus_deployment} location={(node?.data as any)?.code_location} name={assetKey} kind="asset" />}
         </div>
       </div>
 
