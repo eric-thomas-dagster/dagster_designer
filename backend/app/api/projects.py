@@ -3427,6 +3427,12 @@ print(json.dumps([k for k in keys if inst.get_latest_materialization_event(Asset
 """
 
 
+def _made_elsewhere(data: dict | None) -> bool:
+    """A table this project only reads. Dagster refuses a whole run that names one."""
+    d = data or {}
+    return bool(d.get("is_external")) or d.get("is_executable") is False
+
+
 def _never_materialized_upstream(project, asset_keys: list[str], venv_python, env: dict, cwd) -> list[str]:
     """Upstream assets the selection needs that have never been materialized, upstream-first.
 
@@ -3533,7 +3539,7 @@ async def _upstream_without_that_day(project, asset_keys: list[str], day: str, h
     Dagster refuses a run of others together with these, and one that reads a whole week is right as it is."""
     from ..services import quick_runs
 
-    key_of = {n.id: (n.data or {}).get("asset_key") or n.id for n in project.graph.nodes if n.node_kind == "asset" and not (n.data or {}).get("is_external")}
+    key_of = {n.id: (n.data or {}).get("asset_key") or n.id for n in project.graph.nodes if n.node_kind == "asset" and not _made_elsewhere(n.data)}
     reads: dict[str, list[str]] = {}
     for e in project.graph.edges:
         if e.source in key_of and e.target in key_of:
@@ -3596,12 +3602,18 @@ async def materialize_assets(project_id: str, request: MaterializeRequest):
         # Build the command - use absolute path to dg binary
         cmd = [str(venv_dg.absolute()), "launch"]
 
-        # Add asset selection if provided
+        # Add asset selection if provided. Tables this project only reads are left out, as Dagster would refuse the whole run.
         if request.asset_keys:
+            elsewhere = {n.data.get("asset_key", n.id) for n in project.graph.nodes if n.node_kind == "asset" and _made_elsewhere(n.data)}
+            made_here = [k for k in request.asset_keys if k not in elsewhere]
+            if not made_here:
+                return MaterializeResponse(success=False, stdout="", stderr="",
+                                           message="This project only reads that. It is made somewhere else, so there is nothing to run")
+            request = request.model_copy(update={"asset_keys": made_here})
             cmd.extend(["--assets", ",".join(request.asset_keys)])
         else:
-            # Everything this project can make. With one that is made elsewhere, Dagster refuses the whole run.
-            asset_keys = [node.data.get("asset_key", node.id) for node in project.graph.nodes if node.node_kind == "asset" and not node.data.get("is_external")]
+            # Everything this project can make.
+            asset_keys = [node.data.get("asset_key", node.id) for node in project.graph.nodes if node.node_kind == "asset" and not _made_elsewhere(node.data)]
             if asset_keys:
                 cmd.extend(["--assets", ",".join(asset_keys)])
             else:

@@ -13,8 +13,9 @@ The editor edits one step's ops at a time. A pipeline is a list of steps (the fl
     or URL (`kind: file|url`), rows in the YAML (`kind: inline`) or an earlier step (`kind: ref`). A step can also be
     `{name, op, ...}` (write, call_python, until, ...): those have no operations, so the editor only names them.
 A step can be edited when the preview can build its input: every source it depends on (itself, the steps it refers
-to, and the steps its join/union ops pull in) is one of those kinds. Sources that need credentials or a database
-(`sql`, `jdbc`, `encrypted_file`) can't be previewed, so steps that depend on them are reported with the reason.
+to, and the steps its join/union ops pull in) is one of those kinds, or a query on a database (`sql`, `jdbc`), which is read
+through the project's own connection. A source that needs a key (`encrypted_file`) can't be previewed, nor can SQL that does
+more than read, so steps that depend on those are reported with the reason.
 
 warehouse_pipeline (SQL ops run in the warehouse) reads a table instead of an asset, so its upstream is
 `source: {upstream_table: t}` / `{kind: table, table: t}` (flat, or the one step of a one-sink steps/sinks shape), and
@@ -42,8 +43,8 @@ _ENGINES = {"PandasPipelineComponent": "pandas", "PolarsPipelineComponent": "pol
 
 # Source kinds the preview can load, per engine (the library's own readers do the loading).
 _PREVIEWABLE_SOURCES = {
-    "pandas": {"upstream", "upstream_asset", "file", "url", "inline", "ref"},
-    "polars": {"upstream", "upstream_asset", "file", "url", "inline", "ref"},
+    "pandas": {"upstream", "upstream_asset", "file", "url", "inline", "ref", "sql", "jdbc"},
+    "polars": {"upstream", "upstream_asset", "file", "url", "inline", "ref", "sql", "jdbc"},
 }
 # Ops that read another step's output name it as `{ref: <step id>}` in one of these fields (join/lookup: right,
 # union: other). A `sql` op can query any earlier step by name, so it depends on all of them.
@@ -195,7 +196,27 @@ def _source_label(source: Any) -> str:
         return f"URL {url.rstrip('/').rsplit('/', 1)[-1] or url}"
     if kind == "inline":
         return "rows typed in here"
+    if kind in ("sql", "jdbc"):
+        return f"table {source['table']}" if source.get("table") and not source.get("query") else "a database query"
     return f"{kind} source"
+
+
+# A query that only reads: SELECT, or WITH ... SELECT, after any comments.
+_READS = re.compile(r"(?:\s|--[^\n]*(?:\n|$)|/\*.*?\*/|\()*(?:select|with)\b", re.IGNORECASE | re.DOTALL)
+
+
+def _why_no_query(source: dict, sid: str) -> str | None:
+    """Why a preview can't run this database source, or None. It must not change anything in the person's database."""
+    if not (source.get("resource_key") or source.get("url_env_var")):
+        return f"Step {sid} reads a database but names no connection."
+    query = source.get("query")
+    if not query:
+        return None if source.get("table") else f"Step {sid} reads a database but names no table or query."
+    if not _READS.match(str(query)):
+        return f"Step {sid} starts from SQL that does more than read rows, so the editor doesn't run it for a preview. Edit it in its settings or YAML."
+    if re.search(r"@\{?[^'\"]*\bactivity\(", str(query)):
+        return f"The query of step {sid} uses a result of an earlier step, which a preview doesn't have. Edit it in its settings or YAML."
+    return None
 
 
 def _why_no_operations(step: dict, sid: str) -> str:
@@ -228,6 +249,8 @@ def describe_steps(engine: str, steps: list[dict]) -> list[dict]:
                       "can't use for a preview. Edit it in its settings or YAML.")
         elif own is None and kind in ("upstream", "upstream_asset") and not _upstream_of(source):
             reason = f"Step {sid} reads an upstream asset but doesn't name it."
+        elif own is None and kind in ("sql", "jdbc") and _why_no_query(source, sid):
+            reason = _why_no_query(source, sid)
         else:
             for ref in sorted(step_refs(step, ids[:i])):
                 if ref not in ok_so_far:

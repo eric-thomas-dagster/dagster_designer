@@ -45,11 +45,43 @@ class Source:
     expects: str
     notes: str = ""
     aliases: tuple[str, ...] = field(default_factory=tuple)
-    # Packages the new project starts with, for a skill that writes each job as a component whose steps Designer can open.
+    # Packages the new project starts with, for a skill that writes each job as components whose steps Designer can open.
     components: tuple[str, ...] = ()
+    # Which component a job becomes, and when Python is right. Goes with `components`.
+    shape: str = ""
     # The variable that holds the folder of the job's own files. Files that come with the export are kept in the project.
     data_env: str = ""
 
+
+_LIBRARY = ("dagster-community-components>=0.10.319", "pandas", "duckdb")
+# Alteryx: a workflow is rows going through tools.
+_ONE_PIPELINE = (
+    "So write each job as the skill's pipeline component. Python is for a tool no step covers, as a `call_python` step for that tool alone."
+)
+# Every connection is filled in once, and Designer lists it under Connections.
+_CONNECTIONS = (
+    " Each database, storage account or service the job connects to is a resource component with a folder of its own, and the components and "
+    "steps that use it name its key. Its address and password come from environment variables."
+)
+# Azure and SSIS: a pipeline or package is a list of activities or tasks, and some of them are data flows.
+_ACTIVITIES = (
+    "So write each job as components. {whole}. A single copy, load or SQL statement with no such link is the component the skill names for it. "
+    "Python is for what no component or step covers, as a `call_python` step for that {part} alone." + _CONNECTIONS
+)
+_ADF_SHAPE = _ACTIVITIES.format(part="activity", whole=(
+    "A data flow is the skill's pipeline component, with a step for each transformation. A pipeline whose activities pass values, branch, "
+    "loop or wait for each other is one pipeline component in pipeline mode, with a step for each activity"))
+_SSIS_SHAPE = _ACTIVITIES.format(part="task", whole=(
+    "A Data Flow Task is the skill's pipeline component, with a step for each transformation in it. Tasks that pass variables, branch or "
+    "loop are steps of one pipeline component in pipeline mode"))
+_SNAPLOGIC_SHAPE = (
+    "So the skill's default, Python over documents, comes second here. When the documents are flat records (a CSV or Excel file, a table, a "
+    "query result, JSON without nesting), write the SnapLogic pipeline as the pipeline component, with the steps in \"Flat records: the pipeline "
+    "components\" of the skill's mapping page. Read CSV values as text, as SnapLogic does, and translate each expression to SQL with the same "
+    "null and type rules; what can't be the same goes in the decision record. A snap no step covers is a `call_python` step for that snap "
+    "alone. Only a pipeline whose documents are nested or mix types in a field is Python with the helper module, and the summary says which "
+    "ones are." + _CONNECTIONS
+)
 
 SOURCES: dict[str, Source] = {s.id: s for s in (
     Source(
@@ -61,19 +93,23 @@ SOURCES: dict[str, Source] = {s.id: s for s in (
     Source(
         id="adf", label="Azure Data Factory", skill="migrating-adf-to-dagster-slim", input_kind="either", extensions=("json",),
         expects="The factory's git-integration folder (pipeline/, trigger/, dataset/, linkedService/) or its ARMTemplateForFactory.json export.",
+        components=_LIBRARY, shape=_ADF_SHAPE,
     ),
     Source(
         id="synapse", label="Azure Synapse pipelines", skill="migrating-adf-to-dagster-slim", input_kind="either", extensions=("json",),
         expects="The Synapse workspace git repo (pipeline/, notebook/, sqlscript/, ...) or its TemplateForWorkspace.json.",
+        components=_LIBRARY, shape=_ADF_SHAPE,
     ),
     Source(
         id="fabric", label="Microsoft Fabric Data Factory", skill="migrating-adf-to-dagster-slim", input_kind="folder", extensions=(),
         expects="The Fabric workspace's git-integration folder (<name>.DataPipeline/pipeline-content.json items).",
+        components=_LIBRARY, shape=_ADF_SHAPE,
     ),
     Source(
         id="ssis", label="SQL Server Integration Services (SSIS)", skill="migrating-ssis-to-dagster-slim", input_kind="either",
         extensions=("ispac", "dtproj", "dtsx"),
         expects="The SSDT project folder (.dtsx, .conmgr, Project.params, .dtproj), a deployed .ispac, or a single .dtsx.",
+        components=_LIBRARY, shape=_SSIS_SHAPE,
     ),
     Source(
         id="controlm", label="BMC Control-M", skill="migrating-controlm-to-dagster-slim", input_kind="either", extensions=("json", "xml"),
@@ -97,11 +133,12 @@ SOURCES: dict[str, Source] = {s.id: s for s in (
               "Convert every branch that runs, also one that looks like a draft. If you leave any tool out, say so at the top of the summary. "
               "To look into a .yxdb: `from yxdb.yxdb_reader import YxdbReader`, `r = YxdbReader(path=...)`, `[f.name for f in r.list_fields()]`, "
               "then `while r.next(): r.read_index(i)`.",
-        components=("dagster-community-components>=0.10.319", "pandas", "duckdb"), data_env="ALTERYX_DATA_DIR",
+        components=_LIBRARY, shape=_ONE_PIPELINE, data_env="ALTERYX_DATA_DIR",
     ),
     Source(
         id="snaplogic", label="SnapLogic", skill="migrating-snaplogic-to-dagster-slim", input_kind="either", extensions=("slp",),
         expects="Pipeline exports (.slp files), a folder of them, plus the task list if you have it.",
+        components=_LIBRARY, shape=_SNAPLOGIC_SHAPE, data_env="SNAPLOGIC_FILE_ROOT",
     ),
     Source(
         id="streamsets", label="StreamSets", skill="migrating-streamsets-to-dagster-slim", input_kind="either", extensions=("json", "zip"),
@@ -227,8 +264,8 @@ def _unpack(package: Path, folder: Path) -> Path:
 
 
 DATA_FOLDER = "data"
-# What is not data: the workflows themselves and what Designer and Alteryx keep next to them.
-_NOT_DATA = {".yxmd", ".yxmc", ".yxwz", ".yxzp", ".bak", ".md", ".py", ".ipynb", ".exe", ".dll", ".bat", ".cmd", ".ps1", ".sh", ".lnk"}
+# What is not data: the jobs themselves and what people keep next to them.
+_NOT_DATA = {".yxmd", ".yxmc", ".yxwz", ".yxzp", ".slp", ".slt", ".expr", ".bak", ".md", ".py", ".ipynb", ".exe", ".dll", ".bat", ".cmd", ".ps1", ".sh", ".lnk"}
 _DATA_MAX_BYTES = 200 * 1024 * 1024
 
 
@@ -357,8 +394,7 @@ def skill_command(source: Source) -> str:
 
 _COMPONENTS_FIRST = (
     "The component library is installed, and the person works on the result in Dagster Designer, which opens the steps of a pipeline "
-    "component and shows plain Python only as one block. So write each job as the skill's pipeline component. Python is for a tool no "
-    "step covers, as a `call_python` step for that tool alone. Each component's README.md, schema.json and example.yaml are installed in "
+    "component and shows plain Python only as one block. {shape} Each component's README.md, schema.json and example.yaml are installed in "
     "`.venv/**/site-packages/dagster_community_components/assets/<kind>/<component id>/`: read them there when the skill's own pages leave "
     "something open, and don't search for other ways. `dg list components` doesn't list them here, and they need nothing in `pyproject.toml`: "
     "`type: dagster_community_components.<Name>` works."
@@ -367,15 +403,16 @@ _COMPONENTS_FIRST = (
 _LAYOUT = (
     "How Designer reads the project, which goes before the folder layout in the skill:\n"
     "- One component per `defs.yaml`, in a folder straight under `src/{pkg}/defs` that is named after the job (`defs/<job>/defs.yaml`). "
-    "Designer doesn't look deeper, and a `defs.yaml` with several documents can't be opened.\n"
+    "Designer doesn't look deeper, and a `defs.yaml` with several documents can't be opened. When a job is more than one component, each "
+    "has its own folder, such as `defs/<job>_<what it makes>/defs.yaml`.\n"
     "- Python next to a `defs.yaml` isn't loaded. The job definition, the header with the decision record and the `call_python` "
     "functions go in `defs/<job>_code/`.\n"
-    "- Set `step_execution: asset_per_step` and `step_previews: true`: each step is then its own box on the map, as the person knows "
-    "the job. Make one step for each tool that does something to the rows (a Select or a Sort can join the step it belongs to), and "
+    "- In a pipeline component, set `step_execution: asset_per_step` and `step_previews: true`: each step is then its own box on the map, as the person knows "
+    "the job. (Leave `step_execution` out only where a top-level step runs because another one failed or was skipped: it can't do that.) "
+    "Make one step for each tool that does something to the rows (a Select or a Sort can join the step it belongs to), and "
     "name it in two to four plain words for what it does (`flag_late_orders`, not `formula_12`). Every result somebody looked at is a step of its own.\n"
-    "- Give every operation a `label:` with the tool's number and name and then, in three to six plain words that start with a verb, what "
-    "that operation does to the rows (`label: \"12 Formula: flag the late orders\"`, `label: \"67 Find Nearest: keep the closest store\"`). "
-    "Designer lists those words under the step.\n"
+    "- Give every operation a `label:` with the name that part has in {label}, with its number if it has one, a colon, and then in three to six plain words "
+    "that start with a verb what it does to the rows (`label: \"12 Formula: flag the late orders\"`). Designer lists those words under the step.\n"
     "- Give the component a `description` of one or two sentences for the person who owns the job."
 )
 
@@ -407,7 +444,7 @@ def build_prompt(
         "nobody is there to allow them: write files with the Write tool instead.",
         f"Tests: `uv run --project {out.as_posix()} --directory {out.as_posix()} pytest -q`."
         + ("" if prepared else " They run without the retry policy: its pauses are real, and a failing step would hold the test up for minutes."),
-        _COMPONENTS_FIRST if source.components else
+        _COMPONENTS_FIRST.format(shape=source.shape) if source.components else
         "The component library isn't installed. Look for a component only where the job talks to an outside service or runs dbt, SQL or a "
         "notebook. Plain Python becomes `@dg.asset` functions straight away.",
         "Names that work in this Dagster, so you needn't look them up: `defs.resolve_job_def(name)`, `defs.resolve_schedule_def(name)`, "
@@ -433,7 +470,7 @@ def build_prompt(
         lines[6] = f"Add what the code imports to `dependencies` in {pkg}/pyproject.toml: check_project installs it."
         lines[7] = "The test tools are installed already."
     if source.components:
-        lines += ["", _LAYOUT.format(pkg=pkg)]
+        lines += ["", _LAYOUT.format(pkg=pkg, label=source.label)]
     if source.data_env:
         shown = ", ".join(f"`{f}`" for f in (data or [])[:40]) + (f" and {len(data) - 40} more" if data and len(data) > 40 else "")
         lines += [

@@ -12,7 +12,7 @@ Two inputs:
     The steps in `run` (earlier steps the target reads) run in full first, then the target step's source is loaded
     and `operations` (the target's ops, or the first few of them) applied. Sources load through the library's own
     readers: `file`/`url` (`_read_file_source`), `inline`, `ref` (an earlier step), `upstream` (the rows
-    the backend sent). Expressions in a step (`@{env('FOLDER')}/orders.csv`, a parameter's default) get their value the way
+    the backend sent), `sql`/`jdbc` (the first rows of the query, through the project's own connection; nothing is committed). Expressions in a step (`@{env('FOLDER')}/orders.csv`, a parameter's default) get their value the way
     a run gives it, and an earlier `call_python` step whose rows are read is called. Each loaded source is cut to `source_row_cap` rows so a big file still previews quickly.
 Output (stdout, last line, JSON): the same shape preview_asset.py prints ({success, data, columns, dtypes, ...}), plus
 `failed_step` (0-based, in `operations`) when one of the target's ops raises.
@@ -90,6 +90,80 @@ def _filler(lib, spec):
     return (lambda src: lib._resolve_source(src, run, scope)), fill_op
 
 
+def _connection_named(key, project_dir):
+    """The project's resources with `key` in them, set up as a run does. Only the component that makes it is loaded: the whole
+    project, which can take long, is next when that doesn't work (a resource written in Python, an older Dagster)."""
+    import glob
+    import importlib
+    from pathlib import Path
+
+    import dagster as dg
+    import yaml
+
+    for path in glob.glob(os.path.join(project_dir, "src", "*", "defs", "**", "defs.yaml"), recursive=True):
+        try:
+            with open(path, encoding="utf-8") as f:
+                found = yaml.safe_load(f)
+            attrs = found.get("attributes") if isinstance(found, dict) else None
+            if not isinstance(attrs, dict) or attrs.get("resource_key") != key or "Resource" not in str(found.get("type")):
+                continue
+            made = dg.ComponentTree.for_project(Path(project_dir)).build_defs(Path(path).parent).resources or {}
+            if key in made:
+                return {key: made[key]}
+        except Exception:  # noqa: BLE001
+            break
+    for package in glob.glob(os.path.join(project_dir, "src", "*", "definitions.py")):
+        defs = importlib.import_module(f"{os.path.basename(os.path.dirname(package))}.definitions").defs
+        made = (defs if isinstance(defs, dg.Definitions) else defs()).resources or {}
+        if key in made:
+            return {key: made[key]}
+    raise ValueError(f"this project has no connection named {key!r}")
+
+
+def _why_not_read(error):
+    """What went wrong with a connection, without the stack traces and links that come with it."""
+    import re
+
+    text = str(error)
+    unset = re.search(r"environment variable \"([^\"]+)\" which is not set|env var '([^']+)' is unset or empty", text)
+    if unset:
+        return f"{unset[1] or unset[2]} has no value yet. Fill it in on the Connections page, then open these steps again."
+    return re.split(r"\n\[SQL:|\n\(Background|\n\nStack Trace", text)[0].strip()
+
+
+def _first_rows(engine, lib, src, project_dir, cap):
+    """The first rows of a database source, through the library's own connection code. Reads only: nothing is committed."""
+    from types import SimpleNamespace
+
+    import dagster as dg
+
+    connect = getattr(lib, "_sql_source_connection", None)
+    if connect is None:
+        raise ValueError("this needs a newer version of the component library")
+    query = (src.get("query") or f"SELECT * FROM {src['table']}").strip().rstrip(";")
+    key = src.get("resource_key")
+    with dg.build_resources(_connection_named(key, project_dir) if key else {}) as resources:
+        with connect(src, SimpleNamespace(resources=resources), "The step's") as conn:
+            if hasattr(conn, "execute") and hasattr(conn, "register"):  # DuckDB
+                df = conn.execute(f"SELECT * FROM ({query}\n) LIMIT {int(cap)}")
+                return df.pl().lazy() if engine == "polars" else df.df()
+            if hasattr(conn, "execution_options") and hasattr(conn, "connect"):  # don't fetch a whole table to show its start
+                conn = conn.execution_options(stream_results=True)
+            if engine == "polars":
+                import polars as pl
+
+                parts = pl.read_database(query, conn, iter_batches=True, batch_size=cap)
+                first = next(iter(parts), None)
+                return (pl.read_database(query, conn) if first is None else first).lazy()
+            import pandas as pd
+
+            parts = pd.read_sql_query(query, conn, chunksize=cap)
+            try:
+                return next(parts)
+            finally:
+                parts.close()
+
+
 def _call_python(step, outputs, fill, project_dir):
     """An earlier call_python step whose rows a later one reads, as the library calls it."""
     import importlib
@@ -133,6 +207,8 @@ def _run_pipeline(engine, payload, sample_limit):
                 return lib._read_file_source(pl, src, None, {}).head(cap).collect().lazy()
             if kind == "inline":
                 return lib._read_inline_source(pl, src).head(cap)
+            if kind in ("sql", "jdbc"):
+                return _first_rows(engine, lib, src, payload.get("project_dir") or os.getcwd(), cap)
             raise ValueError(f"a {kind} source can't be previewed")
 
         def apply(frame, op, outputs):
@@ -151,6 +227,8 @@ def _run_pipeline(engine, payload, sample_limit):
                 return lib._read_file_source(src, None, {}).head(cap)
             if kind == "inline":
                 return lib._read_inline_source(src).head(cap)
+            if kind in ("sql", "jdbc"):
+                return _first_rows(engine, lib, src, payload.get("project_dir") or os.getcwd(), cap)
             raise ValueError(f"a {kind} source can't be previewed")
 
         def apply(frame, op, outputs):
@@ -188,7 +266,7 @@ def _run_pipeline(engine, payload, sample_limit):
         except ModuleNotFoundError:
             raise
         except Exception as e:  # noqa: BLE001
-            raise EarlierStepFailed(f"Step {sid}, which this step reads, failed: {e}") from e
+            raise EarlierStepFailed(f"Step {sid}, which this step reads, failed: {_why_not_read(e)}") from e
         outputs[sid] = frame
 
     step = steps[target]
@@ -198,7 +276,7 @@ def _run_pipeline(engine, payload, sample_limit):
     except ModuleNotFoundError:
         raise
     except Exception as e:  # noqa: BLE001
-        raise EarlierStepFailed(f"Couldn't read the data step {sid} starts from: {e}") from e
+        raise EarlierStepFailed(f"Couldn't read the data step {sid} starts from: {_why_not_read(e)}") from e
     ops = payload.get("operations") or []
     for n, op in enumerate(ops):
         try:
