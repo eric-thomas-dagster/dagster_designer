@@ -5,9 +5,6 @@ import json
 import sys
 
 
-SPARE = ("#f2a600", "#00a38d", "#e4572e")  # as in the page's lib/branding.ts
-
-
 def main() -> None:
     job = json.load(sys.stdin)
     spec = importlib.util.spec_from_file_location("report_tools", job["library"])
@@ -17,9 +14,7 @@ def main() -> None:
     accent, logo = b.get("accent_color") or lib.DEFAULT_ACCENT, b.get("logo")
     font = (b.get("font_family") or "").split(",")[0].strip().strip("'\"") or None
     colors = b.get("chart_colors")
-    if job.get("deck") and len(colors or []) < 4:  # the same ones the page drew it with
-        colors = [*(colors or [accent]), *(c for c in SPARE if c not in (colors or []))]
-    prs = lib._built_in_deck(accent, colors, font, logo, b.get("company_name"))
+    prs = lib._built_in_deck(accent, colors, font, logo, b.get("company_name"), branded=True)
     if job.get("deck"):
         draw(lib, prs, job["deck"], b)
     lib._pptx_name_notes(prs)  # without this the Mac's preview hangs on a file with speaker notes

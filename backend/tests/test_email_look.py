@@ -66,6 +66,9 @@ def project(tmp_path, monkeypatch):
 
 
 def test_a_preview_without_rows_shows_a_message_with_everything_in_it():
+    named = email_look.draw({**STEP, "company_name": "Mia & Co", "accent_color": "#ffe14d", "font_family": "Georgia"})["html"]  # no logo: the name, in a color that can be read
+    assert "Mia &amp; Co</td>" in named and "font-family:Georgia, serif" in named and "font-weight:700;color:#ffe14d" not in named
+    assert 'alt=""' in email_look.draw({**STEP, "logo_url": "https://example.com/l.png"})["html"]
     drawn = email_look.draw({**STEP, "logo_url": "https://example.com/l.png", "accent_color": "#d43d12", "footer_template": "From news"}, title="The news")
     for part in ("The news", "<blockquote", "<table width", "<h2", "https://example.com/l.png", "#d43d12", "From news"):
         assert part in drawn["html"], part
@@ -158,5 +161,5 @@ def test_the_design_is_the_librarys():
         return {getattr(n, "name", None) or n.targets[0].id: ast.get_source_segment(text, n) for n in ast.parse(text).body
                 if isinstance(n, ast.FunctionDef) or (isinstance(n, ast.Assign) and isinstance(n.targets[0], ast.Name))}
     ours, theirs = parts(email_look.__file__), parts(Path(library, "assets/sinks/smtp_send_asset/component.py"))
-    for name in ("_render", "EMAIL_TEMPLATE", "_FONT", "_inline", "markdown_to_email_html", "markdown_to_plain", "_designed"):
+    for name in ("_render", "EMAIL_TEMPLATE", "_FONT", "_inline", "markdown_to_email_html", "markdown_to_plain", "_designed", "_hex6", "_linear", "_contrast", "_mix", "_readable", "_accent_words", "_font_stack"):
         assert ours[name] == theirs[name], name

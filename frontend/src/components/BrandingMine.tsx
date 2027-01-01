@@ -46,7 +46,7 @@ export function MyBrandings({ projectId, brand, state, unsaved, onDone }: { proj
             <button type="button" aria-label={`Remove ${m.name}`} disabled={!!busy} onClick={() => forget(m.name)} className="mr-2 text-gray-400 hover:text-red-700"><Trash2 className="h-3.5 w-3.5" /></button>
           </span>
         ))}
-        {brand && naming === null && !now && <button type="button" className={button} disabled={!!busy || unsaved} onClick={() => setNaming(brand.settings.company_name ?? '')}><Plus className="h-4 w-4" />Keep this one for other projects</button>}
+        {brand && naming === null && !now && <button type="button" className={button} disabled={!!busy || unsaved} onClick={() => setNaming((brand.settings.company_name ?? '').slice(0, 60).trim())}><Plus className="h-4 w-4" />Keep this one for other projects</button>}
         {brand && naming === null && now && <button type="button" className="text-sm text-gray-500 underline disabled:opacity-50" disabled={!!busy || unsaved} onClick={() => setNaming('')}>Save as another</button>}
         {follows && news?.newer && <button type="button" className={button} disabled={!!busy} onClick={() => use(follows)}>Update to the newest {follows}</button>}
         {follows && news?.changed_here && !news.newer && <button type="button" className={button} disabled={!!busy || unsaved} onClick={() => keep(follows, true)}>{busy === 'save' && <Loader2 className="h-4 w-4 animate-spin" />}Save these changes to {follows}</button>}

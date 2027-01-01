@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { contrast, fontNote, kindOf, lookOf, shownText, templatesOf, withoutEmpty } from './branding';
+import { chartPalette, contrast, fontNote, kindOf, lookOf, shownText, templatesOf, withoutEmpty } from './branding';
 import { pickConnectionTypes } from './connectionTypes';
 import { FILES, toolSettings } from './agentLookups';
 
@@ -11,6 +11,15 @@ describe('branding', () => {
       expect(new Set([look.main, look.second, look.third, look.fourth]).size).toBe(4);
     }
     expect(lookOf({ accent_color: '#111111', chart_colors: ['#111111', '#222222', '#333333', '#444444'] }).fourth).toBe('#444444');
+  });
+  it('gives charts the same colors as the library (_brand_palette of report_tools_server)', () => {
+    for (const [main, chosen, colors] of [
+      ['#4136d1', [], '#4136d1 #838a2e #cdd47d #722e8a #bd7dd4 #8a532e #61bf40 #d4a07d'], ['#ffe14d', [], '#ffe14d #2e3d8a #7d8cd4 #5c8a2e #80bf40 #8a3d2e #7f40bf #7dc5d4'],
+      ['#0e9384', ['#0e9384', '#f2a600'], '#0e9384 #f2a600 #7ac4bb #08584f #916400 #fbe4b2 #512e8a #9f7dd4'], ['#b4532a', ['#b4532a', '#2f6f73', '#e0a458'], '#b4532a #2f6f73 #e0a458 #eecda3 #6c3219 #8db0b2 #1c4345 #a540bf'],
+    ] as [string, string[], string][]) expect(chartPalette(main, chosen).join(' ')).toBe(colors);
+  });
+  it('keeps what stands next to the main color readable on the dark one', () => {
+    for (const s of [{ accent_color: '#000000' }, { accent_color: '#b4532a', chart_colors: ['#b4532a', '#101010'] }]) { const look = lookOf(s); expect(contrast(look.glow, look.dark)).toBeGreaterThanOrEqual(4); }
   });
   it('leaves out what is empty, so an emptied field goes from the file', () => {
     expect(withoutEmpty({ company_name: ' Acme ', footer: '', chart_colors: [], pictures: {}, letterhead_top: 0 })).toEqual({ company_name: 'Acme', letterhead_top: 0 });

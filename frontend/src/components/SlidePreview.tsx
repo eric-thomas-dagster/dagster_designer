@@ -45,7 +45,7 @@ export function SlidePreview({ slide, look, logo, pictures = {}, title }: { slid
           // Ten times as large and made smaller again: browsers don't draw letters of less than a pixel.
           <foreignObject key={n} x={0} y={0} width={i.w * 100} height={i.h * 100} transform={`translate(${i.x} ${i.y}) scale(0.01)`} style={{ overflow: 'visible' }}>
             <div style={{ width: i.w * 100, height: i.h * 100, display: 'flex', flexDirection: 'column', justifyContent: i.middle ? 'center' : 'flex-start', textAlign: i.align ?? 'left', whiteSpace: 'pre-line',
-              fontFamily: look.font, fontSize: ((i.size ?? 18) / 72) * 100, lineHeight: 1.15, fontWeight: i.bold ? 700 : 400, color: colorIn(look, i.color) }}>{shownText(i)}</div>
+              fontFamily: i.heading ? look.headings : look.font, fontSize: ((i.size ?? 18) / 72) * 100, lineHeight: 1.15, fontWeight: i.bold ? 700 : 400, color: colorIn(look, i.color) }}>{shownText(i)}</div>
           </foreignObject>
         );
       })}
@@ -56,10 +56,10 @@ export function SlidePreview({ slide, look, logo, pictures = {}, title }: { slid
 /** What the built-in slides, an email and a chart look like in these colors. */
 export const EXAMPLE: Deck['slides'] = [
   { name: 'Opening', about: '', background: 'dark', items: [
-    { kind: 'circle', x: 8.55, y: -1.75, w: 7.6, h: 7.6, color: 'main' }, { kind: 'circle', x: 10.35, y: 3.55, w: 5.4, h: 5.4, color: 'second', see: 88 },
+    { kind: 'circle', x: 8.55, y: -1.75, w: 7.6, h: 7.6, color: 'main' }, { kind: 'circle', x: 10.35, y: 3.55, w: 5.4, h: 5.4, color: 'glow', see: 88 },
     { kind: 'text', x: 0.85, y: 2.1, w: 7.3, h: 2.2, text: '{{title}}', example: 'How December went', size: 54, bold: true, color: 'white', heading: true }, { kind: 'text', x: 0.85, y: 5, w: 6.6, h: 0.8, text: '{{subtitle}}', example: 'What sold, and what comes next', size: 20, color: 'white' }] },
   { name: 'Chart', about: '', background: 'white', items: [
-    { kind: 'text', x: 0.75, y: 0.7, w: 11.8, h: 1, text: '{{title}}', example: 'Orders doubled in half a year', size: 32, bold: true, color: 'black' }, { kind: 'chart', x: 0.75, y: 2.1, w: 7.6, h: 4.4, type: 'bars' },
+    { kind: 'text', x: 0.75, y: 0.7, w: 11.8, h: 1, text: '{{title}}', example: 'Orders doubled in half a year', size: 32, bold: true, color: 'black', heading: true }, { kind: 'chart', x: 0.75, y: 2.1, w: 7.6, h: 4.4, type: 'bars' },
     { kind: 'box', x: 8.95, y: 2.1, w: 3.63, h: 4.4, color: 'dark' }, { kind: 'text', x: 9.3, y: 2.5, w: 3, h: 1, text: '{{number}}', example: '2.1x', size: 46, bold: true, color: 'white' },
     { kind: 'text', x: 9.3, y: 3.6, w: 3, h: 2.5, text: '{{takeaway}}', example: 'Gift sets brought in almost half of the new orders.', size: 18, color: 'white' }, { kind: 'logo', x: 11.1, y: 6.85, w: 1.5, h: 0.35 }] },
 ];

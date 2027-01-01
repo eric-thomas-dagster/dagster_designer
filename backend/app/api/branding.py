@@ -46,7 +46,7 @@ def _takers(project: Any) -> list[dict[str, Any]]:
         kind, a = branding.TAKES.get(branding.class_of(c)), c.attributes or {}
         if kind:
             out.append({"step": c.id, "name": a.get("asset_name") or a.get("resource_key") or c.label or c.id, "kind": kind, "branding": a.get("branding_key") or None,
-                        "own": sorted({word for k, word in branding.OWN.items() if a.get(k) and str(a[k]).lower() not in ("#7c5cff", "#4136d1", "#4f46e5")})})
+                        "own": sorted({word for k, word in branding.OWN.items() if a.get(k) and str(a[k]).lower() not in ("#7c5cff", "#4136d1", "#4f46e5", "#4f43dd", "#0e9384")})})
     return sorted(out, key=lambda t: (t["kind"], t["name"].lower()))
 
 

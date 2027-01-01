@@ -30,6 +30,7 @@ SOURCE = "from_git.json"
 TAKES = {
     "ReportToolsServerComponent": "Charts and files", "SmtpSendAssetComponent": "Email", "StaticSiteComponent": "Web page", "PdfReportComponent": "PDF report",
     "HtmlDashboardComponent": "Dashboard", "AssetCheckMonitorSiteComponent": "Checks page", "IngestionMonitorSiteComponent": "Ingestion page",
+    "ScheduledReportDeliveryComponent": "Scheduled report", "StaticSitePublishComponent": "Published site",
 }
 OWN = {"accent_color": "color", "accent": "color", "chart_colors": "chart colors", "logo_url": "logo", "logo_path": "logo", "font_family": "font", "footer": "footer",
        "footer_template": "footer", "pptx_template_path": "PowerPoint template", "docx_template_path": "Word template"}
@@ -37,6 +38,7 @@ TEXTS = ("company_name", "accent_color", "logo_path", "logo_url", "font_family",
 NAMED = ("pptx_templates", "pictures", "docx_templates", "xlsx_templates")
 NUMBERS = ("letterhead_top", "letterhead_bottom")
 SETTINGS = (*TEXTS, "chart_colors", "font_files", *NAMED, *NUMBERS)
+_EMPTY: tuple = (None, "", [], {})  # a margin of 0 is a choice
 PICTURES = (".png", ".jpg", ".jpeg")
 KINDS = {"logo": PICTURES, "picture": PICTURES, "powerpoint": (".pptx", ".potx"), "word": (".docx", ".dotx"), "excel": (".xlsx", ".xltx"), "letterhead": (*PICTURES, ".pdf"), "font": (".ttf",)}
 FILES = tuple(sorted({e for ends in KINDS.values() for e in ends}))
@@ -281,7 +283,7 @@ def _used(attributes: dict[str, Any], folder: Path) -> dict[str, Path]:
 
 
 def _write_folder(at: Path, folder: Path, attributes: dict[str, Any]) -> None:
-    said = {"type": TYPE, "attributes": {"resource_key": "branding", **{k: attributes[k] for k in SETTINGS if attributes.get(k)}}}
+    said = {"type": TYPE, "attributes": {"resource_key": "branding", **{k: attributes[k] for k in SETTINGS if attributes.get(k) not in _EMPTY}}}
     (at / "defs.yaml").write_text(yaml.safe_dump(said, sort_keys=False, allow_unicode=True), encoding="utf-8")
     for name, path in _used(attributes, folder).items():
         shutil.copyfile(path, at / name)
@@ -292,7 +294,7 @@ def _write_folder(at: Path, folder: Path, attributes: dict[str, Any]) -> None:
 def _saved_folder(name: str) -> Path:
     from ..core.config import settings
     name = name.strip()
-    if not re.fullmatch(r"[\w][\w .&()+-]{0,59}", name) or name.endswith("."):
+    if not re.fullmatch(r"[\w][\w .,&()+'\u2019-]{0,59}", name) or name.endswith("."):
         raise BrandingProblem("Give it a short name, such as Work or Personal.")
     return Path(settings.data_dir).resolve() / "brandings" / name
 
@@ -326,10 +328,10 @@ def save_as(name: str, folder: Path, attributes: dict[str, Any], replace: bool =
 
 def kept_as(attributes: dict[str, Any], folder: Path) -> str | None:
     """What this branding is called among the kept ones, when one is just like it."""
-    mine = {k: attributes[k] for k in SETTINGS if attributes.get(k)}
+    mine = {k: attributes[k] for k in SETTINGS if attributes.get(k) not in _EMPTY}
     for s in saved():
         said = yaml.safe_load((_saved_folder(s["name"]) / "defs.yaml").read_text(encoding="utf-8"))["attributes"]
-        if {k: said[k] for k in SETTINGS if said.get(k)} == mine and saved_mark(s["name"]) == mark_of(attributes, folder):
+        if {k: said[k] for k in SETTINGS if said.get(k) not in _EMPTY} == mine and saved_mark(s["name"]) == mark_of(attributes, folder):
             return s["name"]
     return None
 
@@ -369,7 +371,7 @@ def read_shared(url: str, into: Path) -> tuple[dict[str, Any], dict[str, Any]]:
 
 def mark_of(attributes: dict[str, Any], folder: Path) -> str:
     """Changes whenever the settings or a file do."""
-    seen = hashlib.sha256(json.dumps({k: attributes.get(k) for k in SETTINGS if attributes.get(k)}, sort_keys=True).encode())
+    seen = hashlib.sha256(json.dumps({k: attributes.get(k) for k in SETTINGS if attributes.get(k) not in _EMPTY}, sort_keys=True).encode())
     for name, path in sorted(_used(attributes, folder).items()):
         seen.update(name.encode() + hashlib.sha256(path.read_bytes()).digest())
     return seen.hexdigest()

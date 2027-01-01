@@ -36,7 +36,7 @@ def _branded(project: Any, s: dict[str, Any]) -> tuple[dict[str, Any], Path | No
     """(settings with what the branding fills in, the logo's file), as the step does it: what it says itself goes first."""
     step = next((c for c in project.components or [] if s.get("branding_key") and branding.is_branding(c) and branding.key_of(c) == s["branding_key"]), None)
     theirs, out = (step.attributes or {}) if step else {}, dict(s)
-    for mine, its in (("accent_color", "accent_color"), ("footer_template", "footer")):
+    for mine, its in (("accent_color", "accent_color"), ("footer_template", "footer"), ("company_name", "company_name"), ("font_family", "font_family")):
         if out.get(mine) in (None, "", "#4136d1") and theirs.get(its):
             out[mine] = theirs[its]
     if not (out.get("logo_url") or out.get("logo_path")):

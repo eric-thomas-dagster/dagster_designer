@@ -3,7 +3,7 @@ import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { Download, FileText, GitBranch, Loader2, Palette, Plus, Sparkles, Trash2, Upload, X } from 'lucide-react';
 import { brandingApi } from '@/services/api';
 import { useProjectStore } from '@/hooks/useProject';
-import { ACCEPTS, fileName, fontNote, kindOf, lookOf, MAIN, templatesOf, withoutEmpty, wordsOn, type Brand, type BrandFileKind, type BrandingState, type BrandSettings, type Deck, type Look } from '@/lib/branding';
+import { ACCEPTS, chartPalette, contrast, fileName, fontNote, kindOf, lookOf, MAIN, templatesOf, withoutEmpty, type Brand, type BrandFileKind, type BrandingState, type BrandSettings, type Deck, type Look } from '@/lib/branding';
 import { notify } from './Notifications';
 import { ColorField } from './ColorField';
 import { PageHeader } from './PageHeader';
@@ -25,16 +25,18 @@ function FilePicker({ kind, onPick, disabled, children, label }: { kind: BrandFi
   );
 }
 
+/** As the library's designed emails come out (`EMAIL_TEMPLATE` of smtp_send_asset). */
 function EmailLook({ look, settings, logo }: { look: Look; settings: BrandSettings; logo?: string }) {
+  const words = contrast(look.main, '#ffffff') >= 2.8 ? look.main : look.dark;
   return (
-    <div role="img" aria-label="An email in these colors" className="overflow-hidden rounded-md border border-gray-200 bg-white text-[13px]" style={{ fontFamily: look.font }}>
-      <div className="h-1.5" style={{ background: look.main }} />
-      <div className="space-y-2.5 p-4">
-        {logo ? <img src={logo} alt="" className="h-7 max-w-[9rem] object-contain object-left" /> : settings.company_name && <div className="font-semibold" style={{ color: look.main }}>{settings.company_name}</div>}
-        <div className="text-base font-semibold text-gray-900">Your weekly numbers</div>
-        <p className="text-gray-600">Orders are up 12% on last week. Gift sets sold best.</p>
-        <span className="inline-block rounded px-3 py-1.5 text-xs font-medium" style={{ background: look.main, color: wordsOn(look.main) }}>Open the report</span>
-        {settings.footer && <p className="border-t border-gray-100 pt-2 text-[11px] text-gray-500">{settings.footer}</p>}
+    <div role="img" aria-label="An email in these colors" className="overflow-hidden rounded-md border border-gray-200 p-3 text-[13px]" style={{ fontFamily: look.font, background: '#f4f4f5' }}>
+      <div className="bg-white" style={{ borderTop: `5px solid ${look.main}` }}>
+        <div className="space-y-2 px-5 py-4">
+          {logo ? <img src={logo} alt="" className="max-h-7 max-w-full" /> : settings.company_name && <div className="font-bold" style={{ color: words }}>{settings.company_name}</div>}
+          <div className="text-lg font-bold" style={{ color: '#17162b' }}>Your weekly numbers</div>
+          <p style={{ color: '#17162b' }}>Orders are up 12% on last week. Gift sets sold best. <span className="underline" style={{ color: words }}>Open the report</span></p>
+        </div>
+        {settings.footer && <p className="border-t px-5 py-2.5 text-[11px]" style={{ borderColor: '#e4e4e7', color: '#6b6980' }}>{settings.footer}</p>}
       </div>
     </div>
   );
@@ -217,7 +219,7 @@ function Editor({ projectId, brand, state, onState }: { projectId: string; brand
                     </span>
                   ))}
                   {colors.length < 12 && <button type="button" className={button} onClick={() => set({ chart_colors: [...colors, colors.length ? [look.second, look.third, look.fourth].find((c) => !colors.includes(c)) ?? look.main : look.main] })}><Plus className="h-4 w-4" />Add</button>}
-                  {!colors.length && <span className="text-xs text-gray-500">Picked to go with the main color</span>}
+                  {!colors.length && <><span className="flex gap-1" aria-hidden>{chartPalette(look.main).map((c) => <span key={c} className="h-4 w-4 rounded-sm" style={{ background: c }} />)}</span><span className="text-xs text-gray-500">Made to go with the main color</span></>}
                 </div>
               </div>
               <div>

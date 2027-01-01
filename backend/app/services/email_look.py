@@ -32,13 +32,13 @@ EMAIL_TEMPLATE = """\
 <!doctype html>
 <html lang="en">
 <head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta name="color-scheme" content="light"><title>{{ subject }}</title></head>
-<body style="margin:0;padding:0;background:#f1f0fc">
-<table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="background:#f1f0fc"><tr><td align="center" style="padding:24px 12px">
+<body style="margin:0;padding:0;background:#f4f4f5">
+<table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="background:#f4f4f5"><tr><td align="center" style="padding:24px 12px">
 <table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="max-width:640px;background:#ffffff;border-top:6px solid {{ accent }}">
-{% if logo_url %}<tr><td style="padding:24px 32px 0"><img src="{{ logo_url }}" alt="" height="32" style="display:block;height:32px;border:0"></td></tr>{% endif %}
+{% if logo_url %}<tr><td style="padding:24px 32px 0"><img src="{{ logo_url }}" alt="{{ company }}" style="display:block;height:auto;width:auto;max-height:32px;max-width:100%;border:0"></td></tr>{% elif company %}<tr><td style="padding:24px 32px 0;font-family:{{ font }};font-size:15px;line-height:1.3;font-weight:700;color:{{ accent_text }}">{{ company }}</td></tr>{% endif %}
 <tr><td style="padding:24px 32px 4px;font-family:{{ font }};font-size:24px;line-height:1.3;font-weight:700;color:#17162b">{{ heading }}</td></tr>
 <tr><td style="padding:4px 32px 24px;font-family:{{ font }};font-size:15px;line-height:1.55;color:#17162b">{{ body }}</td></tr>
-{% if footer or run_url %}<tr><td style="padding:14px 32px 20px;border-top:1px solid #e3e1f4;font-family:{{ font }};font-size:12px;line-height:1.5;color:#6b6980">{{ footer }}{% if footer and run_url %} &middot; {% endif %}{% if run_url %}<a href="{{ run_url }}" style="color:#6b6980">See the run</a>{% endif %}</td></tr>{% endif %}
+{% if footer or run_url %}<tr><td style="padding:14px 32px 20px;border-top:1px solid #e4e4e7;font-family:{{ font }};font-size:12px;line-height:1.5;color:#6b6980">{{ footer }}{% if footer and run_url %} &middot; {% endif %}{% if run_url %}<a href="{{ run_url }}" style="color:#6b6980">See the run</a>{% endif %}</td></tr>{% endif %}
 </table></td></tr></table>
 </body></html>
 """
@@ -54,8 +54,8 @@ def _inline(text: str, accent: str) -> str:
         return f"\x00{len(kept) - 1}\x00"
 
     text = text.replace("\x00", "")
-    text = re.sub(r"`([^`]+)`", lambda m: keep(f'<code style="background:#f1f0fc;padding:1px 4px;font-family:Consolas,Menlo,monospace;font-size:13px">{escape(m[1])}</code>'), text)
-    link = lambda name, url: keep(f'<a href="{escape(url)}" style="color:{escape(accent)};text-decoration:underline">') + name + keep("</a>")  # noqa: E731
+    text = re.sub(r"`([^`]+)`", lambda m: keep(f'<code style="background:#f4f4f5;padding:1px 4px;font-family:Consolas,Menlo,monospace;font-size:13px">{escape(m[1])}</code>'), text)
+    link = lambda name, url: keep(f'<a href="{escape(url)}" style="color:{escape(_accent_words(accent))};text-decoration:underline">') + name + keep("</a>")  # noqa: E731
     text = re.sub(r"!?\[([^\]\n]+)\]\(((?:https?://|mailto:)(?:[^\s()\x00]|\([^\s()\x00]*\))+)\)", lambda m: link(m[1], m[2]), text)
     text = re.sub(r"!?\[([^\]\n]+)\]\([^)\n]*\)", r"\1", text)  # a link that goes nowhere: only its name
     text = re.sub(r"(?<![\w\x00])https?://[^\s<>\x00]*[^\s<>\x00.,;:!?)\]'\"]", lambda m: link(m[0], m[0]), text)
@@ -86,9 +86,9 @@ def markdown_to_email_html(text: str, accent: str = "#4136d1") -> str:
                 code.append(lines[i])
                 i += 1
             i += 1
-            out.append(f'<pre style="margin:12px 0;padding:12px;background:#f1f0fc;font-family:Consolas,Menlo,monospace;font-size:13px;line-height:1.45;white-space:pre-wrap">{escape(chr(10).join(code))}</pre>')
+            out.append(f'<pre style="margin:12px 0;padding:12px;background:#f4f4f5;font-family:Consolas,Menlo,monospace;font-size:13px;line-height:1.45;white-space:pre-wrap">{escape(chr(10).join(code))}</pre>')
         elif re.match(r"^\s*(?:-{3,}|\*{3,}|_{3,})\s*$", line):
-            out.append('<hr style="border:0;border-top:1px solid #e3e1f4;margin:20px 0">')
+            out.append('<hr style="border:0;border-top:1px solid #e4e4e7;margin:20px 0">')
             i += 1
         elif (m := re.match(r"^#{1,6}\s+(.*)$", line)) or (m := re.match(r"^\s*(\*\*[^*\n]+\*\*:?)\s*$", line)):
             out.append(f'<h2 style="margin:22px 0 6px;font-size:17px;line-height:1.35;font-weight:700;color:#17162b">{_inline(m[1].replace("**", ""), accent)}</h2>')
@@ -101,7 +101,7 @@ def markdown_to_email_html(text: str, accent: str = "#4136d1") -> str:
             number = [bool(rows) and all(re.fullmatch(r"[-+$\u20ac\u00a3]?[\d.,]+\s?%?", r[c].replace("**", "")) for r in rows) for c in range(len(head))]
             side = lambda c: "right" if number[c] else "left"  # noqa: E731
             top = "".join(f'<th align="{side(c)}" style="padding:8px 10px;border-bottom:2px solid {escape(accent)};font-size:13px;color:#17162b">{_inline(h, accent)}</th>' for c, h in enumerate(head))
-            body = "".join("<tr>" + "".join(f'<td align="{side(c)}" style="padding:8px 10px;border-bottom:1px solid #e3e1f4;font-size:14px;color:#17162b">{_inline(v, accent)}</td>' for c, v in enumerate(r)) + "</tr>" for r in rows)
+            body = "".join("<tr>" + "".join(f'<td align="{side(c)}" style="padding:8px 10px;border-bottom:1px solid #e4e4e7;font-size:14px;color:#17162b">{_inline(v, accent)}</td>' for c, v in enumerate(r)) + "</tr>" for r in rows)
             out.append(f'<table width="100%" cellpadding="0" cellspacing="0" style="margin:12px 0;border-collapse:collapse"><tr>{top}</tr>{body}</table>')
         elif line.lstrip().startswith(">"):
             said = []
@@ -149,7 +149,60 @@ def _designed(template: str, known: Dict[str, Any]) -> str:
     accent = known["accent"]
     env = SandboxedEnvironment(autoescape=True)
     env.filters["markdown"] = lambda v: Markup(markdown_to_email_html(str(v or ""), accent))
-    return env.from_string(template).render(**{**known, "body": Markup(known["body"]), "font": Markup(_FONT)})
+    return env.from_string(template).render(**{**known, "body": Markup(known["body"]), "font": Markup(escape(known.get("font") or _FONT, quote=True).replace("&#x27;", "'")),
+                                                   "accent_text": _accent_words(accent)})
+def _hex6(value):
+    """'#d43' / 'd44333' -> '#dd4433'-style six digits; None for anything else."""
+    text = str(value or "").strip().lstrip("#").lower()
+    if len(text) == 3:
+        text = "".join(c * 2 for c in text)
+    return "#" + text if len(text) == 6 and not text.strip("0123456789abcdef") else None
+
+
+def _linear(color):
+    parts = [int(color[i:i + 2], 16) / 255 for i in (1, 3, 5)]
+    return [p / 12.92 if p <= 0.04045 else ((p + 0.055) / 1.055) ** 2.4 for p in parts]
+
+
+def _contrast(a, b):
+    lums = sorted(0.2126 * r + 0.7152 * g + 0.0722 * b_ for r, g, b_ in (_linear(a), _linear(b)))
+    return (lums[1] + 0.05) / (lums[0] + 0.05)
+
+
+def _mix(a, b, share):
+    """`share` of color a over color b."""
+    return "#" + "".join(f"{round(int(a[i:i + 2], 16) * share + int(b[i:i + 2], 16) * (1 - share)):02x}" for i in (1, 3, 5))
+
+
+def _readable(color, ground="#ffffff"):
+    """The color as text on that ground: darkened (or lightened, on a dark one) until it is easy to read."""
+    share, toward = 1.0, "#000000" if _contrast(ground, "#000000") > _contrast(ground, "#ffffff") else "#ffffff"
+    while _contrast(_mix(color, toward, share), ground) < 4.5 and share > 0:
+        share -= 0.05
+    return _mix(color, toward, max(share, 0))
+
+
+def _accent_words(accent, ground="#ffffff"):
+    """The accent color for links and other words on that ground: as it is where it can be read, else a darker or lighter one."""
+    color = _hex6(accent)
+    return accent if not color or _contrast(color, ground) >= 2.7 else _readable(color, ground)
+
+
+def _font_stack(family):
+    """'DejaVu Serif' -> "DejaVu Serif, serif": a reader who doesn't have the font gets one of the same kind."""
+    import re
+
+    names = [n.strip() for n in str(family or "").split(",") if n.strip()]
+    if not names:
+        return None
+    generic = ("serif", "sans-serif", "monospace", "cursive", "fantasy", "system-ui", "inherit")
+    if names[-1].lower() not in generic and "(" not in names[-1]:
+        first = names[0].lower()
+        names.append("monospace" if re.search("mono|courier|code|consol", first) else "serif" if "sans" not in first and re.search(
+            "serif|times|georgia|garamond|palatino|baskerville|playfair|merriweather|lora|cambria|didot|bodoni|caslon|slab", first) else "sans-serif")
+    return ", ".join(n if re.fullmatch(r"[A-Za-z-]+( [A-Za-z-]+)*", n) or n[0] in "'\"" or "(" in n else "'" + n + "'" for n in names)
+
+
 # END copied from the library
 
 SAMPLE = """\
@@ -238,7 +291,7 @@ def draw(s: Dict[str, Any], rows: List[Dict[str, Any]] | None = None, title: str
             "subject": subject, "heading": _render(str(s["heading_template"]), row) if s.get("heading_template") else subject, "text": text,
             "body": markdown_to_email_html(text, accent) if markdown else escape(text).replace("\n", "<br>\n"),
             "row": dict(row), "rows": [dict(r) for r in rows or [row]], "footer": _render(str(s.get("footer_template") or ""), row),
-            "logo_url": s.get("logo_url") or None, "accent": accent, "run_url": s.get("run_url") or "",
+            "logo_url": s.get("logo_url") or None, "company": s.get("company_name") or "", "font": _font_stack(s.get("font_family")), "accent": accent, "run_url": s.get("run_url") or "",
         })
     except Exception as e:  # noqa: BLE001 -- a mistake in their own HTML: anything Jinja2 can raise
         line = getattr(e, "lineno", None)
