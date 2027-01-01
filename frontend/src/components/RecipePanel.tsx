@@ -94,7 +94,7 @@ export function RecipePanel({ steps, pipeline, hasStart = false, onClearAll, pre
         )}
         {steps.length === 0 && (
           <div className="text-center py-8 px-3 text-xs text-gray-400">
-            No transforms yet. What you choose on the left shows up here, in order.
+            {pipeline ? 'This step only reads the data. It changes nothing yet. What you add on the left shows up here.' : 'No transforms yet. What you choose on the left shows up here, in order.'}
           </div>
         )}
         {steps.map((step, i) => {

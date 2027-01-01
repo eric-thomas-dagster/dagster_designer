@@ -2096,6 +2096,8 @@ export function DataPreviewModal({
   };
 
   // ---- Sidebar layout: only the sections in use (or just opened) are shown; "Add a step" opens the rest. ----
+  /** Something to save, when a pipeline's step is open. */
+  const changed = !!existingPipeline && (recipeSteps.some((st) => !st.saved) || JSON.stringify(baseOps) !== JSON.stringify(existingPipeline.operations));
   const sectionsInUse = useMemo(
     () => new Set(recipeSteps.map((st) => sectionForStep(st.id)).filter((x): x is string => !!x)),
     // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -4179,7 +4181,7 @@ export function DataPreviewModal({
                       </h3>
                       {existingPipeline ? (
                         <p className="text-xs text-gray-500">
-                          Keeps these steps in “{stepTitle(existingPipeline.componentId)}”, in this order.
+                          {changed ? `Keeps these steps in “${stepTitle(existingPipeline.componentId)}”, in this order.` : 'Nothing to save yet.'}
                         </p>
                       ) : (
                       <input
@@ -4193,7 +4195,7 @@ export function DataPreviewModal({
                       )}
                       <button
                         onClick={handleSaveAsNewAsset}
-                        disabled={(!existingPipeline && !newAssetName.trim()) || saving}
+                        disabled={(existingPipeline ? !changed : !newAssetName.trim()) || saving}
                         className="w-full px-4 py-3 text-sm font-semibold text-white bg-green-600 rounded-lg hover:bg-green-700 disabled:opacity-50 disabled:cursor-not-allowed transition-all shadow-sm hover:shadow-md"
                       >
                         {saving ? (
@@ -4672,7 +4674,7 @@ export function DataPreviewModal({
               <RecipePanel
                 steps={recipeSteps}
                 hasStart={!!existingPipeline && baseOps.length > 0}
-                onSave={existingPipeline && (recipeSteps.some((st) => !st.saved) || JSON.stringify(baseOps) !== JSON.stringify(existingPipeline.operations)) ? handleSaveAsNewAsset : undefined}
+                onSave={existingPipeline && changed ? handleSaveAsNewAsset : undefined}
                 saving={saving}
                 pipeline={existingPipeline && existingPipeline.steps.length > 1 ? {
                   current: existingPipeline.stepIndex,
