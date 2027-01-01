@@ -78,6 +78,11 @@ describe('buildNavGroups', () => {
     expect(groups[0].items.map((i) => i.value)).toEqual(ITEMS.map((i) => i.value));
     expect(groups[0].items.find((i) => i.value === 'primitives')!.label).toBe('Automation');
   });
+  it('shows dbt without the advanced tabs when the project has dbt in it', () => {
+    const shown = (hasDbt: boolean) => buildNavGroups(ITEMS, { simple: true, showAdvanced: false, hasDbt }).find((g) => g.items.some((i) => i.value === 'dbt'))?.id;
+    expect(shown(true)).toBe('top');
+    expect(shown(false)).toBeUndefined();
+  });
   it('in Simple mode groups under plain headings and hides the advanced tabs', () => {
     const groups = buildNavGroups(ITEMS, { simple: true, showAdvanced: false });
     expect(groups.map((g) => g.heading)).toEqual(['', 'Sources', 'Steps', 'Outputs', 'Schedule', 'Checks & alerts', 'Run history']);

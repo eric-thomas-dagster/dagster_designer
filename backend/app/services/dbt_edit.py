@@ -118,19 +118,21 @@ def change_model(dbt_root: Path, node: dict, *, description: str | None = None, 
     return path
 
 
-def dbt_env(project_dir: Path) -> dict[str, str]:
-    """What dbt runs with: the project's own saved keys too, as Dagster gives them. dbt doesn't read `.env` itself."""
+def dbt_env(project_dir: Path, dbt_root: Path | None = None, _asking: tuple[str, ...] = ()) -> dict[str, str]:
+    """What dbt runs with: the project's own saved keys too, as Dagster gives them. dbt doesn't read `.env` itself. With `dbt_root`, also
+    where to find the other dbt projects it takes models from."""
+    from . import dbt_mesh
     from .warehouse_recipe_service import read_env_file
 
-    return {**project_subprocess_env(project_dir), **read_env_file(project_dir)}
+    return {**project_subprocess_env(project_dir), **read_env_file(project_dir), **(dbt_mesh.settings_for(project_dir, dbt_root, _asking) if dbt_root else {})}
 
 
-def run_dbt(project_dir: Path, dbt_root: Path, *args: str, timeout: int = 180) -> subprocess.CompletedProcess | None:
+def run_dbt(project_dir: Path, dbt_root: Path, *args: str, timeout: int = 180, _asking: tuple[str, ...] = ()) -> subprocess.CompletedProcess | None:
     """None when this project has no dbt installed."""
     dbt = venv_bin_path(project_dir / ".venv", "dbt")
     if not dbt.exists():
         return None
-    return subprocess.run([str(dbt), *args, "--no-use-colors"], cwd=str(dbt_root), env=dbt_env(project_dir), capture_output=True,
+    return subprocess.run([str(dbt), *args, "--no-use-colors"], cwd=str(dbt_root), env=dbt_env(project_dir, dbt_root, _asking), capture_output=True,
                           text=True, encoding="utf-8", errors="replace", timeout=timeout, **isolated_console_kwargs())
 
 

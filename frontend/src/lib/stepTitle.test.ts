@@ -32,3 +32,10 @@ it('says what a step nobody described is made from, and keeps what somebody wrot
   expect(stepAbout({ ...step, component_attributes: { asset_name: 'totals', description: 'Ours' }, description: 'Ours' }, true)).toBe('Ours');
   expect(stepAbout({ description: 'Python step', deps: ['raw_orders'] }, true)).toBe('Python step');
 });
+
+it('leaves the SQL out of what a dbt model is, and says what one without a text is made from', () => {
+  const sql = "\n\n#### Raw SQL:\n```sql\n    select 1\n```", model = { kinds: ['dbt', 'duckdb'], component_type: 'dagster_dbt.DbtProjectComponent', deps: ['stg_orders'] };
+  expect(stepAbout({ ...model, description: `One row for each order.${sql}` }, true)).toBe('One row for each order.');
+  expect(stepAbout({ ...model, description: `dbt model order_totals${sql}` }, true)).toBe('Made from Stg orders.');
+  expect(stepAbout({ ...model, deps: [], description: `dbt seed products${sql}` }, true)).toBe('');
+});

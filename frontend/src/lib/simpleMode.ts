@@ -248,10 +248,10 @@ export interface NavGroup<T extends NavItemLike> {
 }
 
 /** The sidebar as groups. Outside Simple mode it is today's flat list, in today's order, as one unlabelled group.
- *  In Simple mode tabs get plain labels and headings, and the advanced ones show only when `showAdvanced` is on. */
+ *  In Simple mode tabs get plain labels and headings, and the advanced ones show only when `showAdvanced` is on (dbt also when the project has some). */
 export function buildNavGroups<T extends NavItemLike>(
   items: T[],
-  opts: { simple: boolean; showAdvanced: boolean },
+  opts: { simple: boolean; showAdvanced: boolean; hasDbt?: boolean },
 ): NavGroup<T>[] {
   if (!opts.simple) {
     return [{ id: 'top', heading: '', items: items.map((i) => ({ ...i, label: NAV_META[i.value]?.label ?? i.label })) }];
@@ -259,7 +259,8 @@ export function buildNavGroups<T extends NavItemLike>(
   const groups = new Map<NavGroupId, T[]>();
   for (const item of items) {
     const meta = NAV_META[item.value];
-    const group: NavGroupId = meta?.group ?? 'steps';
+    // Somebody whose project has dbt in it looks for that page first; to anybody else the word says nothing.
+    const group: NavGroupId = item.value === 'dbt' && opts.hasDbt ? 'top' : meta?.group ?? 'steps';
     if (group === 'advanced' && !opts.showAdvanced) continue;
     const label = meta?.simpleLabel ?? meta?.label ?? item.label;
     groups.set(group, [...(groups.get(group) ?? []), { ...item, label }]);

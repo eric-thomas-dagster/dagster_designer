@@ -1013,8 +1013,10 @@ async def _run_job_launch_in_background(project_id: str, project_path: Path, job
             config_file.close()
             cmd.extend(["--config", config_file_path])
 
-        # dg launch has no option for tags, so a small script around it adds them (as materialize_assets does).
-        if request.tags:
+        # dg launch has no option for tags, so a small script around it adds them (as materialize_assets does, also for dbt).
+        from .projects import has_dbt
+
+        if request.tags or has_dbt(project_service.get_project(project_id)):
             venv_python = venv_bin_path(project_path / ".venv", "python")
             cmd[:1] = [str(venv_python.absolute()), str(Path(__file__).parents[2] / "scripts" / "launch_with_tags.py")]
 

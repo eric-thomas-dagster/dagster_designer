@@ -62,3 +62,19 @@ def test_the_tags_are_on_a_pipelines_run(tmp_path):
     from dagster import DagsterInstance
     with DagsterInstance.from_config(str(tmp_path / "home")) as instance:
         assert [r.tags["team"] for r in instance.get_runs()] == ["sales"]
+
+
+def test_the_steps_of_a_run_leave_the_dbt_projects_alone(tmp_path):
+    """In development every process that loads the project makes Dagster's copy of its dbt projects again, and each step is a process."""
+    (tmp_path / "dagster_dg_cli").mkdir()
+    (tmp_path / "dagster_dg_cli" / "__init__.py").touch()
+    (tmp_path / "dagster_dg_cli" / "cli.py").write_text(
+        "import os\ndef main():\n    from dagster._cli.job import job_execute_command_impl as run\n    os.environ['DAGSTER_IS_DEV_CLI'] = '1'\n"
+        "    run(tags=None, config=(), config_json=None, partition=None, partition_range=None, op_selection=None, repository=None, job_name='nightly', python_file='defs.py')\n")
+    (tmp_path / "defs.py").write_text("import os\nimport dagster as dg\nopen('loads', 'a').write(os.environ.get('DAGSTER_IS_DEV_CLI', 'not') + ' ')\n@dg.op\ndef one(): pass\n@dg.job\ndef nightly(): one()\ndefs = dg.Definitions(jobs=[nightly])\n")
+    (tmp_path / "home").mkdir()
+    env = {**{k: v for k, v in os.environ.items() if k not in ("DESIGNER_RUN_TAGS", "DAGSTER_IS_DEV_CLI")}, "PYTHONPATH": str(tmp_path), "DAGSTER_HOME": str(tmp_path / "home")}
+    done = subprocess.run([sys.executable, str(SCRIPT)], cwd=tmp_path, env=env, capture_output=True, text=True, timeout=90)
+    assert done.returncode == 0, done.stderr[-800:]
+    first, *steps = (tmp_path / "loads").read_text().split()
+    assert first == "1" and steps and set(steps) == {"not"}

@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { counts, lateAfter, MODEL_FILTERS, runWord, selectorWords, testAbout, testGroup, testWord } from './dbtPage';
+import { counts, lateAfter, MODEL_FILTERS, runWord, selectorWords, testAbout, testGroup, testWord, howIsIt } from './dbtPage';
 
 const m = (name: string, more = {}) => ({ unique_id: `model.s.${name}`, name, resource_type: 'model', ...more });
 
@@ -45,4 +45,13 @@ describe('a saved selector in a sentence', () => {
     [{}, 'Picks nothing yet.'],
     [null, 'Picks nothing yet.'],
   ])('%j', (definition, said) => { expect(selectorWords(definition)).toBe(said); });
+});
+
+it('says in one line how a whole dbt project is doing', () => {
+  const m = (name: string, last_run_status: string | null, asset_key: string | null = name) => ({ unique_id: name, name, resource_type: 'model', asset_key, last_run_status });
+  expect(howIsIt([])).toEqual({ text: 'No models yet', sign: 'none' });
+  expect(howIsIt([m('a', null, null), m('b', null, null)])).toEqual({ text: '2 models, not on the map yet', sign: 'map' });
+  expect(howIsIt([m('a', 'success'), m('b', 'error')])).toEqual({ text: '2 models, 1 failed', sign: 'bad' });
+  expect(howIsIt([m('a', 'success'), m('b', null)])).toEqual({ text: '2 models, 1 not run yet', sign: 'none' });
+  expect(howIsIt([m('a', 'success')])).toEqual({ text: '1 model, all worked', sign: 'good' });
 });

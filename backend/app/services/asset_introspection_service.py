@@ -3,6 +3,7 @@
 import asyncio
 import os
 import json
+import re
 import shlex
 import subprocess
 from ..core.console_isolation import isolated_console_kwargs
@@ -331,6 +332,19 @@ def find_installed_component_schema(project_dir: Path, component_type: str) -> P
             _INSTALLED_SCHEMA_INDEX[key] = index
         return index.get(class_name)
     return None
+
+def dbt_project_made(source: str, project: Any) -> bool:
+    """Whether a dbt model, by where dagster says its SQL is, comes from this dbt project (a component's `project`). The SQL is either in
+    the project itself or in the copy Dagster keeps, whose folder has the project's name, or its repository's address, in it."""
+    where = (project.get("project_dir") or project.get("repo_url")) if isinstance(project, dict) else project
+    folder = str(where or "").replace("\\", "/").rstrip("/")
+    if not folder or not source:
+        return False
+    name = folder.rsplit("/", 1)[-1]
+    plain = lambda text: re.sub(r"\W", "_", text)  # noqa: E731
+    copy = re.search(r"/\.local_defs_state/[^/]*?DbtProjectComponent__(.+?)__/", source)
+    return plain(copy[1]) in {plain(folder), plain(name), plain(Path(name).stem)} if copy else f"/{name}/" in f"/{source}"
+
 
 class AssetIntrospectionService:
     """Service for discovering assets from Dagster components."""
@@ -1013,7 +1027,13 @@ class AssetIntrospectionService:
                         asset_source = python_file.relative_to(project_dir).as_posix()
                         _vprint(f"[Asset Introspection] Found Python asset file: {asset_source}", flush=True)
 
+                # With several dbt projects, each model belongs to the one its SQL is in.
+                from_dbt = {cid: dbt_project_made(asset_source, c.attributes.get("project")) for cid, c in component_map.items() if "DbtProject" in c.component_type} if is_dbt_asset else {}
+                known = any(from_dbt.values())
+
                 for comp_id, comp in component_map.items():
+                    if known and comp_id in from_dbt and not from_dbt[comp_id]:
+                        continue
                     # Check for dbt assets (must have "dbt" in kinds)
                     # Matches both dagster_dbt.DbtProjectComponent and DbtProjectWithTranslatorComponent
                     is_dbt_component = (

@@ -73,6 +73,22 @@ def steps_of_one_pipeline(project: Any, keys: list[str]) -> bool:
     return len(pipelines) == 1 and sum(c not in by_step | reads_a_file for c in behind) <= 3
 
 
+def share_a_duckdb(project: Any, keys: list[str]) -> bool:
+    """Whether more than one of these steps opens a DuckDB file. Only one process can have it open: a second one fails right away."""
+    asked = set(keys)
+    kinds = {c.id: str(getattr(c, "component_type", "")).lower() for c in getattr(project, "components", None) or []}
+    steps = set()
+    for n in project.graph.nodes:
+        d = n.data or {}
+        key = d.get("asset_key") or n.id
+        if n.node_kind == "asset" and key in asked:
+            # Every model of a dbt project is made by the same step.
+            step = d.get("component_id") or key
+            if "duckdb" in [str(k).lower() for k in d.get("kinds") or []] or "duckdb" in kinds.get(step, str(d.get("component_type") or "").lower()):
+                steps.add(step)
+    return len(steps) > 1
+
+
 def has_own_executor(project_dir: Path) -> bool:
     """A project that says how its steps run keeps that."""
     for f in (project_dir / "src").rglob("*"):
@@ -87,7 +103,13 @@ def has_own_executor(project_dir: Path) -> bool:
 
 def in_one_process(project: Any, project_dir: Path, keys: list[str], config: dict[str, Any] | None) -> dict[str, Any] | None:
     """The run's config, with its steps in the run's own process where nothing could run side by side anyway: a process for each
-    step took 3 s to start and 3 to end."""
-    if (config or {}).get("execution") or not (one_after_another(project, keys) or steps_of_one_pipeline(project, keys)) or has_own_executor(project_dir):
+    step took 3 s to start and 3 to end. Steps that share a DuckDB file take turns."""
+    if (config or {}).get("execution"):
         return config
-    return {**(config or {}), "execution": {"config": {"in_process": {}}}}
+    if one_after_another(project, keys) or steps_of_one_pipeline(project, keys):
+        how: dict[str, Any] = {"in_process": {}}
+    elif share_a_duckdb(project, keys):
+        how = {"multiprocess": {"max_concurrent": 1}}
+    else:
+        return config
+    return config if has_own_executor(project_dir) else {**(config or {}), "execution": {"config": how}}
