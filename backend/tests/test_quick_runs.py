@@ -76,5 +76,10 @@ def test_a_pipeline_whose_steps_are_assets_runs_in_one_process():
     keys = [n.data["asset_key"] for n in p.graph.nodes]
     assert quick_runs.steps_of_one_pipeline(p, keys)
     assert not quick_runs.steps_of_one_pipeline(p, ["orders", "items"])
+    # Any number of files it reads; slow steps, which gain from running side by side, only a few.
+    for kind, together in (("dagster_community_components.DataframeFromYxdbComponent", True), ("dagster_community_components.RestApiComponent", False)):
+        p.components[1:] = [NS(id=f"in{i}", component_type=kind, attributes={}) for i in range(5)]
+        p.graph.nodes = [n for n in p.graph.nodes if n.data["component_id"] == "flow"] + [NS(id=f"in{i}", node_kind="asset", data={"asset_key": f"in{i}", "component_id": f"in{i}"}) for i in range(5)]
+        assert quick_runs.steps_of_one_pipeline(p, [n.data["asset_key"] for n in p.graph.nodes]) == together
     p.components[0].attributes = {}
     assert not quick_runs.steps_of_one_pipeline(p, keys)

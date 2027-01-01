@@ -94,6 +94,7 @@ SOURCES: dict[str, Source] = {s.id: s for s in (
               "When a Text Input or a file holds the expected answer, put it in a test and say in the summary whether every value matched. "
               "If some don't, look for the mistake in your own conversion first (the order of text that holds digits, such as dates, is a "
               "common one), and start the summary with what still differs. "
+              "Convert every branch that runs, also one that looks like a draft. If you leave any tool out, say so at the top of the summary. "
               "To look into a .yxdb: `from yxdb.yxdb_reader import YxdbReader`, `r = YxdbReader(path=...)`, `[f.name for f in r.list_fields()]`, "
               "then `while r.next(): r.read_index(i)`.",
         components=("dagster-community-components>=0.10.319", "pandas", "duckdb"), data_env="ALTERYX_DATA_DIR",

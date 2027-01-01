@@ -108,3 +108,12 @@ def test_expressions_typed_rows_and_python_steps(tmp_path, monkeypatch, capsys, 
                                      "pipeline": {"steps": steps, "target": 3, "run": [0, 1, 2]}})
     assert out["success"], out
     assert out["data"] == [{"id": 1, "amt": 9, "rank": 2.0, "name": "Ann"}, {"id": 2, "amt": 3, "rank": 1.0, "name": "Bo"}]
+
+
+def test_previews_read_the_projects_env(tmp_path, monkeypatch):
+    from app.api.assets import preview_env
+
+    (tmp_path / ".env").write_text("ORDERS_FOLDER=C:/orders\nSET_ALREADY=file\n", encoding="utf-8")
+    monkeypatch.setenv("SET_ALREADY", "machine")
+    env = preview_env(tmp_path)
+    assert env["ORDERS_FOLDER"] == "C:/orders" and env["SET_ALREADY"] == "machine"

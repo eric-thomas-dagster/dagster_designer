@@ -58,14 +58,19 @@ def one_after_another(project: Any, keys: list[str]) -> bool:
     return len(links) == len(ids) - 1 and all(n < 2 for n in [*before.values(), *after.values()])
 
 
+# Quick enough that running them one after another beats a process for each.
+_FILE_READERS = {"DataframeFromCsvComponent", "DataframeFromExcelComponent", "DataframeFromSpatialFileComponent", "DataframeFromYxdbComponent"}
+
+
 def steps_of_one_pipeline(project: Any, keys: list[str]) -> bool:
-    """Whether this is one pipeline component whose steps are assets of their own (`step_execution: asset_per_step`), with at most
-    a few other steps, such as the files it reads. Without that setting the same work is one step in one process."""
+    """Whether this is one pipeline component whose steps are assets of their own (`step_execution: asset_per_step`), with the
+    files it reads and at most a few other steps. Without that setting the same work is one step in one process."""
     by_step = {c.id for c in getattr(project, "components", None) or [] if (c.attributes or {}).get("step_execution") == "asset_per_step"}
+    reads_a_file = {c.id for c in getattr(project, "components", None) or [] if str(getattr(c, "component_type", "")).split(".")[-1] in _FILE_READERS}
     made_by = {(n.data or {}).get("asset_key") or n.id: (n.data or {}).get("component_id") for n in project.graph.nodes if n.node_kind == "asset"}
     behind = [made_by.get(k) for k in keys]
     pipelines = {c for c in behind if c in by_step}
-    return len(pipelines) == 1 and sum(c not in by_step for c in behind) <= 3
+    return len(pipelines) == 1 and sum(c not in by_step | reads_a_file for c in behind) <= 3
 
 
 def has_own_executor(project_dir: Path) -> bool:
