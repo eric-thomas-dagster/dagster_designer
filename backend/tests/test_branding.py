@@ -184,5 +184,8 @@ def test_brandings_kept_for_other_projects(mine, tmp_path, monkeypatch):
             branding.save_as(bad, mine, a)
     branding.forget_saved("Work")
     assert branding.saved() == [] and mine.is_dir()
+    edge = {**a, "letterhead_path": "branding/logo.png", "letterhead_top": 0}  # the words start at the very top: a choice, not an empty field
+    branding.save_as("Mia's Shop, Ltd.x", mine, edge)
+    assert branding.read_saved("Mia's Shop, Ltd.x", tmp_path / "edge")[0] == edge and branding.kept_as(edge, mine) and not branding.kept_as({**edge, "letterhead_top": 2}, mine)
     with pytest.raises(branding.BrandingProblem):
         branding.newest(came_from)
