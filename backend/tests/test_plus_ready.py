@@ -374,3 +374,17 @@ def test_only_the_steps_that_were_just_added_get_copies(root, project, tmp_path)
     step(root, "orders", file_path=str(tmp_path / "a.csv"))
     assert TestClient(app).post("/api/v1/projects/p/ready-for-plus/fix-all", json={"steps": ["other"]}).json() == {"steps": []}
     assert not (root / "data/a.csv").exists()
+
+
+@pytest.mark.parametrize("written", ["{{ env.FILES }}/a.csv", "{{ env('FILES') }}/a.csv", "@{env('FILES')}/a.csv", "${FILES}/a.csv", None])
+def test_a_folder_that_a_variable_names_is_found(root, written):
+    (root / ".env").write_text(f"FILES={(root / 'data').as_posix()}\n", encoding="utf-8")
+    step(root, "read", steps=[{"id": "a", "source": {"kind": "file", "path": written or "s3://b/a.csv"}}])
+    if not written:
+        assert kinds(root) == []  # nothing reads it
+        (root / "src" / "demo" / "job.py").write_text("import os\np = os.path.join(os.environ['FILES'], 'a.csv')\n", encoding="utf-8")
+    [found] = plus_ready.check(root)
+    assert (found["kind"], found["step"], found["sure"]) == ("key", "read" if written else None, True)
+    assert "FILES points to a folder" in found["title"]
+    (root / ".env").write_text("FILES=s3://my-bucket/files\n", encoding="utf-8")
+    assert kinds(root) == []

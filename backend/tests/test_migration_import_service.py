@@ -267,3 +267,15 @@ def test_the_project_starts_with_what_the_source_needs(tmp_path, monkeypatch):
     monkeypatch.setattr(svc.subprocess, "run", run)
     svc.prepare_project(tmp_path / "shop", {}, svc.get_source("alteryx").components)
     assert any(c[0] == "add" and any(x.startswith("dagster-community-components") for x in c) for c in ran)
+
+
+def test_an_import_runs_on_a_current_model_unless_somebody_chose_one(monkeypatch):
+    for name in ("DESIGNER_CLAUDE_CODE_MODEL", "ANTHROPIC_MODEL", "CLAUDE_CODE_USE_BEDROCK", "CLAUDE_CODE_USE_VERTEX", "CLAUDE_CODE_USE_FOUNDRY"):
+        monkeypatch.delenv(name, raising=False)
+    args = svc.build_cli_args("do it", add_dirs=[])
+    assert args[args.index("--model") + 1] == "claude-opus-5-6"
+    monkeypatch.setenv("CLAUDE_CODE_USE_BEDROCK", "1")  # it has other names there
+    assert "--model" not in svc.build_cli_args("do it", add_dirs=[])
+    monkeypatch.setenv("DESIGNER_CLAUDE_CODE_MODEL", "sonnet")
+    args = svc.build_cli_args("do it", add_dirs=[])
+    assert args[args.index("--model") + 1] == "sonnet"

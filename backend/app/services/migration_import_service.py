@@ -469,6 +469,17 @@ ALLOWED_TOOLS = [
 ]
 
 
+# By its full name: "opus", and no name at all, give what this version of Claude Code knew when it came out.
+MODEL = "claude-opus-5-6"
+
+
+def _model() -> list[str]:
+    """The newest Opus, unless somebody set one, or Claude comes through a cloud of their own, where models have other names."""
+    chosen = os.getenv("DESIGNER_CLAUDE_CODE_MODEL", "").strip() or os.getenv("ANTHROPIC_MODEL", "").strip()
+    elsewhere = any(os.getenv(f"CLAUDE_CODE_USE_{cloud}") for cloud in ("BEDROCK", "VERTEX", "FOUNDRY"))
+    return ["--model", chosen] if chosen else [] if elsewhere else ["--model", MODEL]
+
+
 def build_cli_args(prompt: str, *, add_dirs: list[Path]) -> list[str]:
     """Everything after the `claude` binary. Edits are accepted only inside the working folder and the added folders (the
     scratch folder and, for an existing project, that project)."""
@@ -477,6 +488,7 @@ def build_cli_args(prompt: str, *, add_dirs: list[Path]) -> list[str]:
         "--output-format", "stream-json", "--verbose",
         "--no-session-persistence",
         "--max-budget-usd", MAX_BUDGET_USD,
+        *_model(),
         "--effort", "medium",  # what it writes is loaded and tested, so more thinking mostly adds minutes
         "--setting-sources", "user,project",  # project: the scratch folder, where the skill is
         "--permission-mode", "acceptEdits",
