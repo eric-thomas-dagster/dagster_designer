@@ -312,8 +312,9 @@ def retries_do_not_wait(monkeypatch):
 def run_env(env: dict[str, str]) -> dict[str, str]:
     """For the import only: `uv run` recompiles every package each time when bytecode is asked for, and a command sent to
     the background is one Claude Code then sits waiting for. Every check and test loads the project, and most of that time goes
-    to describing all components of the library for a page nobody looks at here (11 s each time, 2 s without)."""
-    return {**env, "DAGSTER_COMMUNITY_COMPONENTS_SKIP_LIBRARY_JSON": "1", "UV_COMPILE_BYTECODE": "0", "CLAUDE_CODE_DISABLE_BACKGROUND_TASKS": "1", "BASH_DEFAULT_TIMEOUT_MS": "300000"}
+    to describing all components of the library for a page nobody looks at here (11 s each time, under 5 s without). `dg check defs`
+    looks each type up in that list before it loads anything, so that part is off too: loading checks the same settings."""
+    return {**env, "DAGSTER_COMMUNITY_COMPONENTS_SKIP_LIBRARY_JSON": "1", "DAGSTER_DG_CHECK_DEFS_CHECK_YAML": "false", "UV_COMPILE_BYTECODE": "0", "CLAUDE_CODE_DISABLE_BACKGROUND_TASKS": "1", "BASH_DEFAULT_TIMEOUT_MS": "300000"}
 
 
 def prepare_project(out: Path, env: dict[str, str], packages: tuple[str, ...] = ()) -> dict[Path, int] | None:
@@ -359,7 +360,8 @@ _COMPONENTS_FIRST = (
     "component and shows plain Python only as one block. So write each job as the skill's pipeline component. Python is for a tool no "
     "step covers, as a `call_python` step for that tool alone. Each component's README.md, schema.json and example.yaml are installed in "
     "`.venv/**/site-packages/dagster_community_components/assets/<kind>/<component id>/`: read them there when the skill's own pages leave "
-    "something open, and don't search for other ways."
+    "something open, and don't search for other ways. `dg list components` doesn't list them here, and they need nothing in `pyproject.toml`: "
+    "`type: dagster_community_components.<Name>` works."
 )
 # What Designer needs to show a job step by step and to open its settings.
 _LAYOUT = (
