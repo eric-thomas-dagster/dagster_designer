@@ -7,6 +7,7 @@ from .agent_change import _BETWEEN, _attributes, _class, _parts, _strings
 
 # What runs or looks at assets, so an asset's name in it says nothing about who makes the asset.
 _NOT_ASSETS = re.compile(r"Check|Schedule|Sensor|Job|Resource|Quality|Freshness|Anomaly")
+OWN_CHECKS = {"column_schema_change"}  # what a step that makes a table checks by itself
 _CHECKS = re.compile(r"Check|Quality|Freshness|Anomaly|Monitor")
 _NAMES = {"asset": ("asset_name", "asset_key", "key", "name"), "connection": ("resource_key", "mcp_server_resource_key")}
 
@@ -38,7 +39,7 @@ def _automation(a: dict[str, Any], kind: str, name: str) -> list[bool]:
 def _check(a: dict[str, Any], asset: str, name: str) -> list[bool]:
     said = _said(a)
     here = asset in said or asset.replace("/", "__") in said
-    return [here and a.get("check_name") == name, here and name in said, here]
+    return [here and a.get("check_name") == name, here and name in said, here and name not in OWN_CHECKS]
 
 
 def find(texts: dict[str, str], kind: str, name: str, asset: str = "") -> tuple[str, int] | None:
@@ -46,12 +47,14 @@ def find(texts: dict[str, str], kind: str, name: str, asset: str = "") -> tuple[
     rows = [(path, i, _class(doc["type"]), _attributes(doc)) for path, text in texts.items() for i, (_, doc) in enumerate(_parts(text)) if isinstance(doc, dict) and doc.get("type")]
     if kind == "asset":
         ranked = [(p, i, [*_asset(a, name), _folder(p) == name.split("/")[-1]]) for p, i, c, a in rows if not _NOT_ASSETS.search(c)]
+        # "Website check" makes an asset too.
+        ranked += [(p, i, [False] * 6 + [a.get("asset_name") == name and _folder(p) == name.split("/")[-1]]) for p, i, c, a in rows if _NOT_ASSETS.search(c)]
     elif kind == "check":
         ranked = [(p, i, _check(a, asset, name)) for p, i, c, a in rows if _CHECKS.search(c)]
     else:
         ranked = [(p, i, [*_automation(a, kind, name), _folder(p) == name]) for p, i, c, a in rows if not (kind == "job" and "Resource" in c)]
     for at in range(max((len(r) for *_, r in ranked), default=0)):
-        fits = [(p, i) for p, i, r in ranked if r[at]]
+        fits = [(p, i) for p, i, r in ranked if r[at : at + 1] == [True]]
         if fits:
             return fits[0] if len(fits) == 1 else None
     return None

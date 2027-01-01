@@ -43,7 +43,7 @@ export function LiveChange({ projectId, deployment, location, name, kind, asset,
     const now = await connectionsApi.liveSettings(projectId, thing);
     const said = [
       now.used_by.length ? `Still used by ${now.used_by.slice(0, 5).join(', ')}${now.used_by.length > 5 ? ` and ${now.used_by.length - 5} more` : ''}. Change those too, or they stop working.` : '',
-      now.together ? 'Everything else the same step sets up goes with it.' : '',
+      now.together ? `Everything else that ${now.path.split('/').slice(-2)[0]} sets up goes with it.` : '',
       `This makes a draft. "${name}" stays on Dagster+ until you send the draft and its pull request is merged${kind === 'asset' ? ', and the data it made stays where it is' : ''}.`,
     ];
     if (!(await confirmDialog(said.filter(Boolean).join('\n\n'), { title: `Remove "${name}"?`, confirmLabel: 'Make the draft', destructive: true }))) return;

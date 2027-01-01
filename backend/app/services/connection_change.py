@@ -59,6 +59,8 @@ async def look(project: Any, code_location: str, name: str, kind: str = "connect
         if about.get("category") == "resource" and about.get("schema_url"):
             unnamed[other] = (((await _fetch_schema(about["schema_url"]) or {}).get("attributes") or {}).get("resource_key") or {}).get("default")
     found = find(texts, name, unnamed) if kind == "connection" else live_step.find(texts, kind, name, asset)
+    if found is None and kind == "check" and name in live_step.OWN_CHECKS:
+        raise plus_change.ChangeError(f"This check comes with the step that makes {asset}. Change it in that step.")
     if found is None:
         raise plus_change.ChangeError(f"No settings file in {home.owner_repo} sets up '{name}' on its own, so it's written in Python, or made together with others. Change it there: https://github.com/{home.owner_repo}")
     path, part = found

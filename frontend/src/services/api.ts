@@ -5135,7 +5135,7 @@ export const connectionsApi = {
   saveTableNotes: async (projectId: string, body: { connection: string; repository: string; branch: string; folder: string; tables: unknown[]; metrics: unknown[]; gone: string[]; version: string; pull_request: boolean }): Promise<{ files: number; version: string; pull_request?: string }> =>
     (await api.put(`/connections/${projectId}/table-notes`, body, { timeout: 180_000 })).data,
   /** What its repository says about something live. */
-  liveSettings: async (projectId: string, thing: LiveThing): Promise<{ component: string | null; type: string; attributes: Record<string, any>; url: string; repository: string; used_by: string[]; together: boolean }> =>
+  liveSettings: async (projectId: string, thing: LiveThing): Promise<{ component: string | null; type: string; attributes: Record<string, any>; url: string; repository: string; used_by: string[]; together: boolean; path: string }> =>
     (await api.get(`/connections/${projectId}/live/settings`, { params: thing, timeout: 90_000 })).data,
   draftLive: async (projectId: string, body: LiveThing & { attributes: Record<string, unknown> }): Promise<Draft> =>
     (await api.post(`/connections/${projectId}/live/draft`, body, { timeout: 90_000 })).data,

@@ -18,6 +18,7 @@ TEXTS = {f"{D}/{name}/defs.yaml": text for name, text in {
     "products": step("OurOtherComponent", path="products.csv"),
     "orders_checks": step("EnhancedDataQualityChecksComponent", assets={"orders": {"null_check": ["id"]}}),
     "late": step("FreshnessComponent", asset_key="totals", check_name="totals_late"),
+    "site_check": step("WebsiteCheckComponent", asset_name="site_check"),
     "daily": step("CronScheduleComponent", schedule_name="daily", asset_keys=["totals"]),
 }.items()}
 
@@ -32,8 +33,10 @@ def test_the_step_that_makes_something():
     assert found("asset", "inbox_answer") == "inbox"
     assert found("asset", "raw/customers") == "ours"
     assert found("asset", "products") == "products"  # only its folder says so
+    assert found("asset", "site_check") == "site_check"
     assert found("asset", "elsewhere") is None
     assert found("check", "orders_not_null", "orders") == "orders_checks"
+    assert found("check", "column_schema_change", "orders") is None  # comes with the table
     assert found("check", "totals_late", "totals") == "late"
     assert found("schedule", "daily") == found("job", "daily_job") == "daily"
 

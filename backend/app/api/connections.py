@@ -116,7 +116,7 @@ async def live_settings(project_id: str, code_location: str, name: str, kind: Li
         now = await connection_change.look(_on_plus(project_id), code_location, name, kind, asset)
     except (plus_change.ChangeError, DagsterPlusError) as e:
         raise HTTPException(status_code=409, detail=str(e))
-    return {k: now[k] for k in ("component", "type", "attributes", "url", "repository", "used_by", "together")}
+    return {k: now[k] for k in ("component", "type", "attributes", "url", "repository", "used_by", "together", "path")}
 
 
 @router.post("/{project_id}/live/draft")
