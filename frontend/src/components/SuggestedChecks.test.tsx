@@ -22,7 +22,7 @@ it('reads the project again after adding checks, so that they show', async () =>
   await waitFor(() => expect(order).toEqual(['read', 'load', 'added']));
 });
 
-it('offers a table that has no check yet', async () => {
+it('offers a table that has no check yet, and a name for the check', async () => {
   useProjectStore.setState({ currentProject: project });
   vi.spyOn(projectsApi, 'listDbtProjects').mockResolvedValue({ projects: [] } as any);
   vi.spyOn(projectsApi, 'listMonitors').mockResolvedValue({ monitors: [], stats: {} } as any);
@@ -30,4 +30,7 @@ it('offers a table that has no check yet', async () => {
   render(<QueryClientProvider client={new QueryClient()}><AddMonitorDialog open onOpenChange={() => {}} projectId="p" onSaved={() => {}} /></QueryClientProvider>);
   fireEvent.click(screen.getByRole('button', { name: 'Next' }));
   expect(await screen.findByRole('option', { name: 'customers' })).toBeTruthy();
+  fireEvent.change(screen.getByRole('combobox'), { target: { value: 'customers' } });
+  for (let i = 0; i < 3; i++) fireEvent.click(screen.getByRole('button', { name: 'Next' }));
+  expect((screen.getByRole('textbox', { name: 'Name' }) as HTMLInputElement).value).toBe('customers_freshness');
 });

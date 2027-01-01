@@ -234,6 +234,13 @@ export function AddMonitorDialog({ open, onOpenChange, projectId, onSaved, initi
     setRunOnMaterialize(true);
   };
 
+  // A name that fits, so nobody has to think one up. It can still be changed, or emptied.
+  useEffect(() => {
+    const on = implementation === 'dbt_test' ? selectedDbtModel?.name : targetAsset;
+    if (step === 'review' && !name.trim() && on) setName(`${on}_${column}_${checkKind}`.toLowerCase().replace(/[^a-z0-9]+/g, '_').replace(/^[^a-z]+/, ''));
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [step]);
+
   const submit = async () => {
     if (!name.trim()) { notify.error('Name is required.'); setStep('review'); return; }
     if (implementation === 'enhanced_check' && !targetAsset.trim()) { notify.error('Pick a target asset.'); setStep('target'); return; }
@@ -809,7 +816,7 @@ export function AddMonitorDialog({ open, onOpenChange, projectId, onSaved, initi
                 <div className="grid grid-cols-2 gap-3">
                   <div>
                     <label className="text-[10px] uppercase tracking-wider text-gray-500 mb-1 block">Name</label>
-                    <input value={name} onChange={(e) => setName(e.target.value)} placeholder="check_customers_freshness"
+                    <input value={name} onChange={(e) => setName(e.target.value)} aria-label="Name" placeholder="check_customers_freshness"
                       className="w-full h-9 px-3 py-2 text-sm font-mono border border-gray-300 rounded focus:outline-none focus:ring-2 focus:ring-blue-500" />
                   </div>
                   <div>
