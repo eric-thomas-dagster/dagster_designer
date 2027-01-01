@@ -266,6 +266,7 @@ async def _cloud_ingestion_events(project, limit: int, asset_keys: list[str]) ->
     """The last runs of these assets in Dagster+, oldest first, in the shape ingestion_history.record_event writes for local
     projects. `bytes` and `duration_ms` have no equivalent there and are left out."""
     from ..services.dagster_plus_client import normalize_metadata_entries
+    from ..services.ingestion_history import row_count_from_metadata
     a_few = asyncio.Semaphore(4)
 
     async def ask(keys: list[str]) -> list[dict]:
@@ -294,20 +295,13 @@ async def _cloud_ingestion_events(project, limit: int, asset_keys: list[str]) ->
             if not ts_millis or (failed and m.get("materializationFailureType") != "FAILED"):
                 continue  # The others weren't tried: something before them failed.
             metadata = normalize_metadata_entries(m.get("metadataEntries"))
-            # Dagster's own reserved metadata key for row counts -- if the
-            # materialization reported one, use it the same way a local
-            # preview's real COUNT(*) populates `rows`.
-            rows = next(
-                (int(e["value"]) for e in metadata if e["label"] == "dagster/row_count" and e["value"] is not None),
-                None,
-            )
             events.append({
                 "ts": datetime.fromtimestamp(int(ts_millis) / 1000, tz=timezone.utc).isoformat(),
                 "type": "materialize",
                 "asset_key": asset_key,
                 "status": "failure" if failed else "success",
                 "run_id": m.get("runId"),
-                "rows": rows,
+                "rows": row_count_from_metadata(metadata),
                 "metadata": metadata,
             })
     events.sort(key=lambda e: e["ts"])

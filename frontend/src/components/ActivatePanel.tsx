@@ -59,7 +59,7 @@ export function ActivatePanel({ onAddActivationTarget, onEditComponent, onOpenAs
     [manifest],
   );
 
-  const { data: history, isLoading: runsLoading, isError: runsFailed } = useQuery({
+  const { data: history, isLoading: runsLoading, isError: runsFailed, refetch: reloadRuns } = useQuery({
     queryKey: ['ingestion-history-for-activate', currentProject?.id],
     queryFn: () => assetsApi.ingestionHistory(currentProject!.id, 3000),
     // Nothing to ask while nothing here sends data out.
@@ -146,6 +146,7 @@ export function ActivatePanel({ onAddActivationTarget, onEditComponent, onOpenAs
       } else {
         notify.success(`${stepTitle(assetKey)} was sent.`);
       }
+      await reloadRuns(); // the list went on saying it never ran
     } catch (e: any) {
       notify.error(`It couldn’t be sent: ${e?.message ?? e}`);
     } finally {

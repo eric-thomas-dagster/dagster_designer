@@ -44,3 +44,16 @@ class TestRecordEventMetadata:
         )
         events = read_events(tmp_path)
         assert "metadata" not in events[0]
+
+
+def test_rows_are_counted_whatever_the_step_calls_them(tmp_path):
+    """Steps that only say `num_rows` or `row_count` looked like they never said how many rows they made, also for runs already on file."""
+    from app.services.ingestion_history import read_events, record_event, row_count_from_metadata
+
+    one = lambda label, value, kind="int": {"label": label, "description": None, "type": kind, "value": value}  # noqa: E731
+    assert row_count_from_metadata([one("num_rows", 12), one("num_columns", 7)]) == 12
+    assert row_count_from_metadata([one("num_rows", 12), one("dagster/row_count", 9)]) == 9
+    assert row_count_from_metadata([one("row_count", "many", "text"), one("num_rows", True, "bool")]) is None
+    assert row_count_from_metadata(None) is None
+    record_event(tmp_path, event_type="materialize", asset_key="suppliers", status="success", metadata=[one("num_rows", 12)])
+    assert read_events(tmp_path)[-1]["rows"] == 12
