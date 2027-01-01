@@ -2,6 +2,14 @@ import { describe, expect, it } from 'vitest';
 import { computeColumnSuggestions, computeStepSuggestions, computeSelectionSuggestions, dominantCasing } from './transformSuggestions';
 
 describe('computeColumnSuggestions', () => {
+  it('leaves places on a map alone', () => {
+    const rows = [
+      { Lon: -95.562207, Universe_Lat: 34.737177, storeLongitude: -86.603266, Spot: 'POINT (-95.562207 29.839187)', plat: 1.23456 },
+      { Lon: -86.625591, Universe_Lat: 31.767002, storeLongitude: -106.492058, Spot: 'POINT (-86.625591 33.410321)', plat: 2.34567 },
+    ];
+    expect(computeColumnSuggestions(rows, Object.keys(rows[0])).map((s) => s.title)).toEqual(['Round "plat" to 2 decimal places']);
+  });
+
   it('suggests trimming whitespace', () => {
     const rows = [{ name: '  Alice' }, { name: 'Bob' }];
     const suggestions = computeColumnSuggestions(rows, ['name']);

@@ -26,6 +26,8 @@ It opens as a single step.
 from __future__ import annotations
 
 import copy
+
+import yaml
 import re
 from pathlib import Path
 from typing import Any
@@ -351,6 +353,80 @@ def write_recipe(parsed: dict, operations: list[dict], step: int | None = None) 
     else:
         attrs["operations"] = list(operations)
     return new
+
+
+def _last_line(node) -> int:
+    """The last line a YAML node's own text is on. The end of a block is where the next thing starts, past any comments."""
+    if isinstance(node, yaml.CollectionNode) and not node.flow_style and node.value:
+        last = node.value[-1]
+        return _last_line(last[1] if isinstance(last, tuple) else last)
+    return node.end_mark.line if node.end_mark.column else max(node.end_mark.line - 1, node.start_mark.line)
+
+
+def _child(node, key):
+    """The key and value nodes of `key` in a mapping node."""
+    return next(((k, v) for k, v in node.value if k.value == key), (None, None)) if isinstance(node, yaml.MappingNode) else (None, None)
+
+
+class _Readable(yaml.SafeDumper):
+    """Text of several lines as a block, so a table typed into a step stays a table."""
+
+
+_Readable.add_representer(str, lambda d, v: d.represent_scalar(
+    "tag:yaml.org,2002:str", v, style="|" if "\n" in v and not any(line != line.rstrip() for line in v.split("\n")) else None))
+
+
+def _dump(value) -> str:
+    return yaml.dump(value, Dumper=_Readable, sort_keys=False, allow_unicode=True, width=120)
+
+
+def recipe_text(original: str, operations: list[dict], step: int | None = None) -> str:
+    """The component's defs.yaml with one step's ops replaced, and everything else as it was written: the comments, the
+    layout, and the text of every op that didn't change."""
+    parsed = yaml.safe_load(original) or {}
+    updated = write_recipe(parsed, operations, step)
+    try:
+        text = _replace_ops(original, operations, read_recipe(parsed, step))
+        if text is not None and yaml.safe_load(text) == updated:
+            return text
+    except (yaml.YAMLError, IndexError, AttributeError, TypeError):
+        pass
+    return _dump(updated)
+
+
+def _replace_ops(original: str, operations: list[dict], info: dict) -> str | None:
+    holder = _child(yaml.compose(original, Loader=yaml.SafeLoader), "attributes")[1]
+    if info["shape"] == "steps":
+        holder = _child(holder, "steps")[1].value[info["step_index"]]
+    key, seq = _child(holder, "operations")
+    if seq is None or not isinstance(seq, yaml.SequenceNode):
+        return None
+    lines = original.splitlines(keepends=True)
+    if lines and not lines[-1].endswith("\n"):
+        lines[-1] += "\n"
+    first, last = key.end_mark.line, _last_line(seq)
+    before = lines[first][:key.end_mark.column]
+    if not operations:
+        return "".join([*lines[:first], f"{before}: []\n", *lines[last + 1:]])
+    kept: list[tuple[dict, str]] = []
+    if seq.value and not seq.flow_style:
+        indent, start = seq.start_mark.column, seq.start_mark.line
+        head = lines[first:start]  # "operations:" and what is written under it
+        old = yaml.safe_load(yaml.serialize(seq))
+        for op, node in zip(old, seq.value):
+            kept.append((op, "".join(lines[start:_last_line(node) + 1])))
+            start = _last_line(node) + 1
+    else:
+        indent, head = key.start_mark.column + 2, [f"{before}:\n"]
+    body = []
+    for op in operations:
+        same = next((k for k in kept if k[0] == op), None)
+        if same:
+            kept.remove(same)
+            body.append(same[1])
+        else:
+            body.append("".join(" " * indent + line if line.strip() else line for line in _dump([op]).splitlines(keepends=True)))
+    return "".join([*lines[:first], *head, *body, *lines[last + 1:]])
 
 
 def _cols(value) -> list[str]:

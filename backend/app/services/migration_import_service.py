@@ -411,8 +411,8 @@ _LAYOUT = (
     "the job. (Leave `step_execution` out only where a top-level step runs because another one failed or was skipped: it can't do that.) "
     "Make one step for each tool that does something to the rows (a Select or a Sort can join the step it belongs to), and "
     "name it in two to four plain words for what it does (`flag_late_orders`, not `formula_12`). Every result somebody looked at is a step of its own.\n"
-    "- Put the name that part has in {label}, with its number if it has one, in the operation's `label:` (`label: \"12 Formula: late\"`), not only in a comment: comments go "
-    "when a step is edited in Designer.\n"
+    "- Give every operation a `label:` with the name that part has in {label}, with its number if it has one, a colon, and then in three to six plain words "
+    "that start with a verb what it does to the rows (`label: \"12 Formula: flag the late orders\"`). Designer lists those words under the step.\n"
     "- Give the component a `description` of one or two sentences for the person who owns the job."
 )
 

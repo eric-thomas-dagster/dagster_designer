@@ -82,9 +82,14 @@ describe('recipeToPipelineOps', () => {
 describe('existing ops', () => {
   it('labels and editability', () => {
     expect(describeOp({ op: 'sort', by: ['name'] })).toMatchObject({ label: 'Sort by name', detail: 'A to Z, low to high' });
-    // An imported step keeps the name it had in the other tool.
-    expect(describeOp({ op: 'sql', sql: 'SELECT 1', label: '48 Sort: winner first' })).toMatchObject({ label: '48 Sort: winner first', detail: 'SELECT 1' });
-    expect(describeOp({ op: 'unique', label: '7 Unique' })).toMatchObject({ label: '7 Unique', detail: 'Drop duplicates' });
+    // An imported change says what it does, and which tool it was.
+    expect(describeOp({ op: 'sql', sql: 'SELECT 1', label: '48 Sort: winner first' })).toMatchObject({ label: 'Winner first', detail: 'SELECT 1', from: '48 Sort' });
+    expect(describeOp({ op: 'unique', label: '7 Unique' })).toMatchObject({ label: 'Drop duplicates', from: '7 Unique' });
+    expect(describeOp({ op: 'surrogate_key', column: '_target', label: '67 Find Nearest: target order' })).toMatchObject({ label: 'Number the rows', from: '67 Find Nearest' });
+    expect(describeOp({ op: 'sql', sql: 'SELECT 1', label: '67 Find Nearest: keep the closest warehouse' }).label).toBe('Keep the closest warehouse');
+    expect(describeOp({ op: 'join', how: 'cross', right: { ref: 'add_warehouse_points' } }).label).toBe('Pair with every row of “Add warehouse points”');
+    expect(describeOp({ op: 'join', how: 'inner', right: { ref: 'a_b' }, on_columns: ['Store'] })).toMatchObject({ label: 'Join with “A b”', detail: 'by Store' });
+    expect(describeOp({ op: 'sql', sql: 'SELECT 1', label: 'My own words' }).label).toBe('My own words');
     expect(isEditableOp({ op: 'join', right: { ref: 'a' } }, 'polars')).toBe(false);
     expect(isEditableOp({ op: 'coalesce', columns: ['a'] }, 'pandas')).toBe(false);
     expect(isEditableOp({ op: 'drop_nulls' }, 'pandas')).toBe(true);

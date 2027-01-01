@@ -3114,7 +3114,7 @@ async def update_pipeline_recipe(project_id: str, component_id: str, request: Up
     kept. The project's copy of the component's attributes follows, so a later save doesn't write the old steps back."""
     import yaml as _yaml
     from ..models.project import ProjectUpdate
-    from ..services.pipeline_recipe_service import write_recipe, engine_for_type
+    from ..services.pipeline_recipe_service import recipe_text, write_recipe, engine_for_type
     from ..services.asset_introspection_service import asset_introspection_service
 
     project = project_service.get_project(project_id)
@@ -3130,9 +3130,10 @@ async def update_pipeline_recipe(project_id: str, component_id: str, request: Up
         raise HTTPException(status_code=409, detail={"code": "ops_not_in_library", "missing": e.missing, "message": str(e)})
     try:
         updated = write_recipe(parsed, request.operations, request.stepIndex)
+        text = recipe_text(original, request.operations, request.stepIndex)
     except ValueError as e:
         raise HTTPException(status_code=400, detail=str(e))
-    path.write_text(_yaml.safe_dump(updated, sort_keys=False, allow_unicode=True, width=120), encoding="utf-8")
+    path.write_text(text, encoding="utf-8")
 
     for comp in project.components:
         if comp.id == component_id:
