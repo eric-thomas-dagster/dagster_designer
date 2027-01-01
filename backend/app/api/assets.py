@@ -3087,6 +3087,61 @@ async def preview_pipeline_operations(project_id: str, request: PipelineOpsPrevi
     })
 
 
+@router.get("/{project_id}/map-ideas")
+async def get_map_ideas(project_id: str):
+    """What could be simpler in this project, from its files and its last runs. Changes nothing."""
+    import yaml as _yaml
+    from ..services.map_ideas import SLOW_QUERY, ideas, slowest
+    from ..services.pipeline_recipe_service import engine_for_type
+    from .projects import _run_dagster_graphql
+
+    project = project_service.get_project(project_id)
+    if not project:
+        raise HTTPException(status_code=404, detail="Project not found")
+    pipelines: dict[str, dict] = {}
+    for comp in project.components:
+        if engine_for_type(comp.component_type) in ("pandas", "polars"):
+            try:
+                attrs = (_yaml.safe_load(_pipeline_defs_yaml(project, comp.id).read_text(encoding="utf-8")) or {}).get("attributes")
+            except Exception:  # one that can't be read has nothing to say
+                continue
+            if isinstance(attrs, dict):
+                pipelines[comp.id] = attrs
+    key_of = {n.id: str((n.data or {}).get("asset_key") or n.id) for n in project.graph.nodes}
+    read = {key_of.get(e.source, e.source) for e in project.graph.edges}
+    try:
+        slow = slowest(await asyncio.wait_for(_run_dagster_graphql(project, SLOW_QUERY, {}), 8))
+    except Exception:  # its runs are only there while Dagster is
+        slow = None
+    return {"ideas": await asyncio.to_thread(ideas, pipelines, read) + ([slow] if slow else [])}
+
+
+@router.delete("/{project_id}/pipeline-recipe/{component_id}/steps/{step}")
+async def remove_unused_step(project_id: str, component_id: str, step: str):
+    """Take out one step whose rows nothing uses. The rest of the file stays as it was written."""
+    import yaml as _yaml
+    from ..models.project import ProjectUpdate
+    from ..services.asset_introspection_service import asset_introspection_service
+    from ..services.map_ideas import text_without_step
+
+    project = project_service.get_project(project_id)
+    if not project:
+        raise HTTPException(status_code=404, detail="Project not found")
+    path = _pipeline_defs_yaml(project, component_id)
+    try:
+        text = text_without_step(path.read_text(encoding="utf-8"), step)
+    except ValueError as e:
+        raise HTTPException(status_code=409, detail=str(e))
+    path.write_text(text, encoding="utf-8")
+    for comp in project.components:
+        if comp.id == component_id:
+            comp.attributes = (_yaml.safe_load(text) or {}).get("attributes") or {}
+    for key in [k for k in _PREVIEW_CACHE if k[0] == project_id]:
+        _PREVIEW_CACHE.pop(key, None)
+    asset_introspection_service.clear_cache(project.id)
+    return project_service.update_project(project_id, ProjectUpdate(components=project.components)) or project
+
+
 @router.get("/{project_id}/pipeline-recipe/{component_id}")
 async def get_pipeline_recipe(project_id: str, component_id: str, step: Optional[int] = None):
     """A pandas_pipeline / polars_pipeline / warehouse_pipeline component's steps, for the Transform editor's "Edit steps": every step
