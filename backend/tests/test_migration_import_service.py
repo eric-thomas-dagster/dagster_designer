@@ -350,5 +350,5 @@ def test_dbt_checkouts_named_in_the_instructions_come_along(tmp_path):
     out = tmp_path / "work" / "shop"
     said = svc.keep_dbt_projects(f"Mine: 101={src}, 102=/nowhere/else\nKeep x=1", out, "shop")
     kept = out / "src" / "shop" / "dbt_projects" / "shop_dbt"
-    assert sorted(str(f.relative_to(kept)) for f in kept.rglob("*") if f.is_file()) == ["dbt_project.yml", "models/a.sql"]
+    assert sorted(f.relative_to(kept).as_posix() for f in kept.rglob("*") if f.is_file()) == ["dbt_project.yml", "models/a.sql"]
     assert f"101={kept.as_posix()} (" in said and "102=/nowhere/else\nKeep x=1" in said
