@@ -2,6 +2,7 @@
 import pytest
 
 from app.services.pipeline_recipe_service import (
+    describe_steps,
     engine_for_type,
     new_polars_pipeline_attributes,
     read_recipe,
@@ -97,7 +98,7 @@ def test_multi_step_lists_steps_and_defaults_to_last_editable():
     info = read_recipe(MULTI)
     assert [s["id"] for s in info["steps"]] == ["orders", "customers", "joined", "secret", "after_secret"]
     assert [s["editable"] for s in info["steps"]] == [True, True, True, False, False]
-    assert "sql" in info["steps"][3]["reason"]
+    assert "no connection" in info["steps"][3]["reason"]
     assert info["steps"][4]["reason"] == info["steps"][3]["reason"]  # blocked by the step it reads
     assert info["editable"] and info["step_index"] == 2 and info["step_id"] == "joined"
     assert info["operations"][0]["op"] == "join"
@@ -142,6 +143,31 @@ def test_rows_typed_into_a_pipeline_can_be_opened():
     for engine in (POLARS, PANDAS):
         info = read_recipe({"type": engine, "attributes": attrs})
         assert info["editable"] and info["source_label"] == "rows typed in here"
+
+
+def _from(source):
+    steps = [{"id": "orders", "source": source, "operations": []}, {"id": "paid", "source": {"kind": "ref", "ref": "orders"}, "operations": []}]
+    return [(d["editable"], d["reason"], d["source_label"]) for d in describe_steps("pandas", steps)]
+
+
+@pytest.mark.parametrize("source", [
+    {"table": "orders", "resource_key": "db"},
+    {"query": "SELECT * FROM orders", "url_env_var": "DB"},
+    {"query": "-- new ones\n/* of today */ with t as (select 1) select * from t", "resource_key": "db"},
+])
+def test_steps_that_start_from_a_database_can_be_edited(source):
+    assert [e for e, _, _ in _from({"kind": "sql", **source})] == [True, True]
+
+
+@pytest.mark.parametrize("query, why", [
+    ("EXEC dbo.usp_LoadOrders", "does more than read"),
+    ("DELETE FROM orders", "does more than read"),
+    ("SELECT * FROM orders WHERE d > '@{activity('last').output.firstRow.d}'", "a result of an earlier step"),
+    (None, "no table or query"),
+])
+def test_a_preview_never_runs_sql_that_changes_something(query, why):
+    rows = _from({"kind": "sql", "query": query, "resource_key": "db"})
+    assert [e for e, _, _ in rows] == [False, False] and all(why in r for _, r, _ in rows)
 
 
 def test_steps_without_operations_are_named_and_say_why():
