@@ -69,7 +69,7 @@ type LazySlice = { nodes: GraphNode[]; edges: GraphEdge[] };
 /** Node data as the server last gave it to us, minus live-status fields -- lets a large-project save send only
  *  the nodes that really changed (a position-only edit in group view must not rewrite a 30k-asset project). */
 const _lazyBaseline = new Map<string, string>();
-const _EPHEMERAL = ['last_run_status', 'stale_status', 'freshness_status', 'lens'];
+const _EPHEMERAL = ['last_run_status', 'stale_status', 'freshness_status', 'lens', 'is_dagster_plus']; // the Map puts the last one on every box
 function stableNodeData(n: GraphNode): string {
   const d: Record<string, unknown> = { ...(n.data || {}) };
   for (const f of _EPHEMERAL) delete d[f];

@@ -109,7 +109,7 @@ describe('changes on the map', () => {
 
   it('saves nothing when nothing changed: the Map only laid it out', async () => {
     useProjectStore.setState((s) => ({ currentProject: { ...s.currentProject!, graph: { nodes: step(50), edges: [{ id: 'e', source: 'a', target: 'b' }] } } as any }));
-    void useProjectStore.getState().updateGraph(step(50), [{ id: 'e', source: 'a', target: 'b', sourceHandle: 'right', is_custom: false }]);
+    void useProjectStore.getState().updateGraph([{ ...step(50)[0], data: { ...step(50)[0].data, is_dagster_plus: false } }], [{ id: 'e', source: 'a', target: 'b', sourceHandle: 'right', is_custom: false }]);
     await save();
     expect(on.update).not.toHaveBeenCalled();
     void useProjectStore.getState().updateGraph(step(50), []); // a line taken away is a change
