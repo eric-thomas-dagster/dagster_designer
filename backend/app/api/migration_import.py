@@ -19,6 +19,7 @@ from pydantic import BaseModel, Field
 from ..services.claude_code_planner import planner_env
 from ..services import ai_fix_service, ai_program, community_skill_service, dagster_ai_service
 from ..services import migration_import_service as svc
+from ..services import shared_python
 from ..services.asset_introspection_service import asset_introspection_service, invalidate_project_caches
 from ..services.project_service import project_service
 
@@ -124,6 +125,12 @@ async def run_import(req: RunRequest):
             try:
                 yield _event(event="stage", message="Copying the export into a scratch folder…")
                 staged = await asyncio.to_thread(svc.stage_input, input_path, work)
+                beside = ""
+                if source.id == "airflow":
+                    brought, unknown = await asyncio.to_thread(shared_python.bring_along, input_path, staged)
+                    beside = shared_python.note(brought, unknown, pkg)
+                    if brought:
+                        yield _event(event="stage", message=shared_python.told(brought))
 
                 yield _event(event="stage", message=f"Getting the instructions for {source.label}, and an empty project ready…")
                 env = svc.run_env(await asyncio.to_thread(dagster_ai_service.sign_in_env, planner_env(dict(os.environ))))
@@ -140,7 +147,7 @@ async def run_import(req: RunRequest):
                     extra = await asyncio.to_thread(svc.keep_dbt_projects, extra, out, pkg)
                 prompt = svc.build_prompt(
                     source, target=req.target, input_path=staged, out=out, pkg=pkg,
-                    project_dir=project_dir, extra=extra, prepared=before is not None, with_tools=bool(other), data=data,
+                    project_dir=project_dir, extra=extra, prepared=before is not None, with_tools=bool(other), data=data, beside=beside,
                 )
                 if other and before is None:
                     raise RuntimeError("The empty project couldn't be made. Check the internet connection and try again.")

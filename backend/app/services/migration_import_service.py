@@ -112,7 +112,7 @@ _AIRFLOW_SHAPE = (
 SOURCES: dict[str, Source] = {s.id: s for s in (
     Source(
         id="airflow", label="Apache Airflow", skill="migrating-airflow-to-dagster-slim", input_kind="folder", extensions=(),
-        expects="The DAGs folder (the repo's dags/ directory, or the files from MWAA, Cloud Composer or Astronomer). Airflow 2.2+ and 3.x.",
+        expects="The DAGs folder (the repo's dags/ directory, or the files from MWAA, Cloud Composer or Astronomer). Shared code next to it, such as plugins/ or include/, comes along. Airflow 2.2+ and 3.x.",
         notes="Read the DAG files as text; never import or run them.",
         components=_LIBRARY, shape=_AIRFLOW_SHAPE,
         aliases=("mwaa", "composer", "astronomer"),
@@ -473,6 +473,7 @@ _LAYOUT = (
 def build_prompt(
     source: Source, *, target: Target, input_path: Path, out: Path, pkg: str,
     project_dir: Path | None = None, extra: str = "", prepared: bool = False, with_tools: bool = False, data: list[str] | None = None,
+    beside: str = "",
 ) -> str:
     """The message for `claude -p`. Starts with the skill's slash command so Claude Code loads it. `with_tools`: for Codex, Vibe or OpenCode, which
     get the skill in their instructions and work through Designer's tools (program_worker). `data`: the files keep_data put in the project."""
@@ -536,6 +537,8 @@ def build_prompt(
         ]
     if source.notes:
         lines += ["", source.notes]
+    if beside:
+        lines += ["", beside]
     if target == "existing" and project_dir is not None:
         lines += [
             "",
