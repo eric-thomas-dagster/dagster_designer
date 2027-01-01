@@ -3616,27 +3616,21 @@ function GraphEditorInner({ onNodeSelect, onPrimitiveClick, onAddDataSource, onA
               <td className="px-4 py-2 text-xs tabular-nums text-gray-700">{checks > 0 ? checks : <span className="text-gray-400">—</span>}</td>
               {columns.owners && <td className="px-4 py-2"><Few all={owners} show={1} /></td>}
               {columns.tags && <td className="px-4 py-2"><Few all={ownTags((n.data?.tags || []) as string[]).map(tagWords)} show={1} /></td>}
-              {!readOnlyMode && <td className="px-2 py-2 text-right whitespace-nowrap">
-                {/* Auto coverage per-row shortcut. Hidden when the
-                    project is read-only (control-plane view). Enable
-                    Cloud Dev to unlock. stopPropagation so the click
-                    doesn't also open the detail page. */}
-                {!readOnlyMode && (
+              <td className="px-2 py-2 text-right whitespace-nowrap">
                   <button
                     onClick={(e) => {
                       e.stopPropagation();
                       setAutoCoverageAssetKey((n.data?.asset_key as string) || n.id);
                     }}
                     className="inline-flex items-center gap-1 px-2 py-1 text-[10px] font-medium text-blue-700 bg-blue-50 border border-blue-200 rounded hover:bg-blue-100"
-                    title="Suggest a monitoring baseline (freshness / row count / uniqueness / null checks) for this asset"
+                    title="See which checks would suit it, and pick the ones to add"
                   >
                     <svg className="w-3 h-3" fill="none" stroke="currentColor" viewBox="0 0 24 24">
                       <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M13 10V3L4 14h7v7l9-11h-7z" />
                     </svg>
                     Suggest checks
                   </button>
-                )}
-              </td>}
+              </td>
             </tr>
           );
         };
@@ -3651,7 +3645,7 @@ function GraphEditorInner({ onNodeSelect, onPrimitiveClick, onAddDataSource, onA
               <SortableTh label="Checks" col="checks" sortColumn={catalogSortColumn} sortDirection={catalogSortDirection} onSort={toggleCatalogSort} />
               {columns.owners && <th className="text-left px-4 py-2 text-xs font-medium text-gray-700">Owners</th>}
               {columns.tags && <th className="text-left px-4 py-2 text-xs font-medium text-gray-700">Tags</th>}
-              {!readOnlyMode && <th className="px-2 py-2"><span className="sr-only">Actions</span></th>}
+              <th className="px-2 py-2"><span className="sr-only">Actions</span></th>
             </tr>
           </thead>
         );

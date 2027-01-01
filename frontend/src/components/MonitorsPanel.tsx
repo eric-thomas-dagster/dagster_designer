@@ -342,9 +342,7 @@ export function MonitorsPanel({ onOpenFile, onOpenRun, openMonitorQuery, onOpenM
 
           {/* Coverage gaps -- assets with zero monitors. Bulk Auto
               Coverage entry point lives here. */}
-          {!(currentProject as any)?.is_dagster_plus && (
-            <CoverageGapsSection monitors={monitors} onAdded={refresh} />
-          )}
+          <CoverageGapsSection monitors={monitors} onAdded={refresh} />
 
           {/* Filter bar */}
           <div className="bg-white border border-gray-200 rounded-lg px-3 py-2 flex items-center gap-2 flex-wrap">
@@ -1075,7 +1073,8 @@ function CoverageGapsSection({ monitors, onAdded }: { monitors: Monitor[]; onAdd
     );
   }
 
-  const visibleUncovered = expanded ? uncovered : uncovered.slice(0, 8);
+  const few = coveredKeys.size ? 3 : 8; // the checks there are come first
+  const visibleUncovered = expanded ? uncovered : uncovered.slice(0, few);
   const allSelected = visibleUncovered.length > 0 && visibleUncovered.every((u) => selected.has(u.asset_key));
 
   const toggle = (k: string) => setSelected((prev) => {
@@ -1126,7 +1125,7 @@ function CoverageGapsSection({ monitors, onAdded }: { monitors: Monitor[]; onAdd
             onClick={() => setExpanded(!expanded)}
             className="text-xs font-medium text-amber-700 hover:text-amber-900"
           >
-            {expanded ? 'Show fewer' : uncovered.length > 8 ? `Show all ${uncovered.length}` : ''}
+            {expanded ? 'Show fewer' : uncovered.length > few ? `Show all ${uncovered.length}` : ''}
           </button>
         </div>
       </div>
