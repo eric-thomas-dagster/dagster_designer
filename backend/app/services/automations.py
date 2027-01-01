@@ -44,6 +44,10 @@ _HOW_BACKFILLS_WENT = "{ partitionBackfillsOrError(limit: 200) { ... on Partitio
 _BACKFILL = {"COMPLETED_SUCCESS": "SUCCESS", "COMPLETED": "SUCCESS", "COMPLETED_FAILED": "FAILURE", "FAILED": "FAILURE", "CANCELED": "CANCELED"}
 _HOW_RUNS_WENT = "query($ids: [String!]) { runsOrError(filter: {runIds: $ids}, limit: 500) { ... on Runs { results { id status } } } }"
 
+_WHERE_JOBS = "{ repositoriesOrError { __typename ... on RepositoryConnection { nodes { name location { name } jobs { name } } } } }"
+_TASKS = """query($job: PipelineSelector!) { pipelineOrError(params: $job) { __typename ... on Pipeline { solidHandles { handleID solid { name
+  definition { __typename name description } inputs { dependsOn { solid { name } } } } } } } }"""
+
 
 class Unavailable(RuntimeError):
     pass
@@ -107,19 +111,56 @@ def _jobs(names: list[str | None]) -> list[str]:
 
 async def found(project, as_loaded: bool = False) -> list[dict[str, Any]]:
     """Every schedule and sensor, from the project as it is on disk now. `as_loaded`: as Dagster has it already, without waiting for a change to load."""
+    await _ready(project, as_loaded)
+    return await _listed(project)
+
+
+async def _ready(project, as_loaded: bool = False) -> None:
     from ..api.projects import _ensure_dev_server, _reload_dev_server_locations
     from .project_service import project_service
     if not project.is_dagster_plus:
         if await _ensure_dev_server(project) is None:
             raise Unavailable("Dagster couldn't be started on this computer. Check that the project loads with check_project.")
         if as_loaded:
-            return await _listed(project)
+            return
         async with _reloading.setdefault(project.id, asyncio.Lock()):
             now = _files(project_service._get_project_dir(project).resolve())
             if not await _has_loaded(project, now):
                 await _reload_dev_server_locations(project)
                 _loaded[project.id] = now[0]
-    return await _listed(project)
+
+
+async def tasks(project, job: str, code_location: str | None = None) -> list[dict[str, Any]]:
+    """The tasks of a job and what each waits for, as Dagster has loaded it. `id`s of tasks in a group start with the group's."""
+    await _ready(project)
+    for repo in ((await _ask(project, _WHERE_JOBS)).get("repositoriesOrError") or {}).get("nodes") or []:
+        where = {"repositoryLocationName": repo["location"]["name"], "repositoryName": repo["name"]}
+        if code_location in (None, where["repositoryLocationName"]) and any(j["name"] == job for j in repo.get("jobs") or []):
+            found = (await _ask(project, _TASKS, {"job": {**where, "pipelineName": job}})).get("pipelineOrError") or {}
+            return _flat(found.get("solidHandles") or [])
+    return []
+
+
+def _flat(handles: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    """Dagster says what waits for what one level at a time. A line to or from a group goes to the tasks at that end of it."""
+    nodes = {h["handleID"]: h["solid"] for h in handles}
+    above = lambda i: i.rpartition(".")[0]
+    groups = {above(i) for i in nodes if above(i)}
+    waits = {i: list(dict.fromkeys(f"{above(i)}.{d['solid']['name']}".lstrip(".") for n in s.get("inputs") or [] for d in n.get("dependsOn") or [])) for i, s in nodes.items()}
+    inside = lambda g: [i for i in nodes if above(i) == g]
+
+    def ends(i: str) -> list[str]:
+        if i not in groups:
+            return [i]
+        waited_for = {d for c in inside(i) for d in waits[c]}
+        return [e for c in inside(i) if c not in waited_for for e in ends(c)]
+
+    def before(i: str) -> list[str]:
+        if waits[i]:
+            return [e for d in waits[i] if d in nodes for e in ends(d)]
+        return before(above(i)) if above(i) in nodes else []
+    return [{"id": i, "does": (s.get("definition") or {}).get("name") or s["name"], "about": (s.get("definition") or {}).get("description") or "",
+             "after": list(dict.fromkeys(before(i)))} for i, s in nodes.items() if i not in groups]
 
 
 async def _listed(project) -> list[dict[str, Any]]:

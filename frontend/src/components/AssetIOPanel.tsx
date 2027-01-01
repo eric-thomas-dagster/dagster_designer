@@ -83,6 +83,8 @@ export function AssetIOPanel({
     activeSide === 'output' ? selectedAssetKey : activeInput ?? selectedAssetKey;
   // A graph is a picture and a knowledge base something to ask. Their rows would mean running the step again, AI calls and all.
   const componentType = (nodes?.find((n) => ((n.data as any)?.asset_key || n.id) === currentAssetKey)?.data as any)?.component_type;
+  // A task of a job writes it somewhere of its own, which Designer can't read.
+  if (/task_?graph_?job/i.test(String(componentType ?? ''))) return null;
   const ownView = deployed ? null : drawsAGraph(componentType) ? 'picture' : isKnowledgeBase(componentType) ? 'knowledge' : isAgentFlow(componentType) ? 'answer' : null;
 
   return (

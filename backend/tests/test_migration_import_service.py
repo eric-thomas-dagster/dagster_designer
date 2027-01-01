@@ -181,7 +181,7 @@ def test_an_alteryx_package_is_unpacked(tmp_path):
     assert [f.as_posix() for f in svc.data_files(staged)] == ["_externals/1/Köln.csv"]
     assert svc.packages_for(alteryx, staged) == alteryx.components
     (staged / "Input.YXDB").write_bytes(b"x")
-    assert "import-yxdb" in svc.packages_for(alteryx, staged) and svc.packages_for(svc.get_source("airflow"), staged) == ()
+    assert "import-yxdb" in svc.packages_for(alteryx, staged) and svc.packages_for(svc.get_source("controlm"), staged) == ()
 
 
 def test_packages_in_a_folder_are_unpacked_next_to_what_is_there(tmp_path):
@@ -252,8 +252,16 @@ def test_alteryx_jobs_become_steps_designer_can_open():
     assert "isn't installed. Look for a component" not in p and "`in/orders.csv`" in p
     assert "No data files came with the export" in prompt("alteryx")
     assert "asset_per_step" in prompt("alteryx", with_tools=True)
-    airflow = prompt("airflow")
-    assert "asset_per_step" not in airflow and "component library isn't installed" in airflow and "ALTERYX" not in airflow
+    controlm = prompt("controlm")
+    assert "asset_per_step" not in controlm and "component library isn't installed" in controlm and "ALTERYX" not in controlm
+
+
+def test_airflow_becomes_components_that_wait_and_keep_their_days():
+    s = svc.get_source("airflow")
+    p = svc.build_prompt(s, target="new", input_path=Path("/w/x"), out=Path("/w/p"), pkg="sales", prepared=True)
+    assert s.shape in p and "component library isn't installed" not in p and "{" not in p
+    for piece in ("task_graph_job", "outlets_as_assets", "partition_*", "asset_to_job_trigger_sensor", "Never turn a wait into a later time"):
+        assert piece in p
 
 
 @pytest.mark.parametrize("source", ["adf", "synapse", "fabric", "ssis", "snaplogic"])

@@ -3687,7 +3687,7 @@ function GraphEditorInner({ onNodeSelect, onPrimitiveClick, onAddDataSource, vie
                     </tr>
                   )}
                   {primaryAssets.length === 0 && (
-                    <tr><td colSpan={8} className="px-4 py-8 text-center text-xs text-gray-500 italic">No assets match the current filters.</td></tr>
+                    <tr><td colSpan={8} className="px-4 py-8 text-center text-xs text-gray-500 italic">{(currentProject?.graph?.nodes ?? []).length ? 'No assets match the current filters.' : 'No assets yet. An asset is a table, file or other data that a step saves.'}</td></tr>
                   )}
                 </tbody>
               </table></div>
@@ -3715,7 +3715,7 @@ function GraphEditorInner({ onNodeSelect, onPrimitiveClick, onAddDataSource, vie
           onPick={(type) => { setNextStep(null); onDropComponent?.(type); }} />
       )}
       <EmptyProjectGuide
-        empty={!readOnlyMode && !isLoading && !!currentProject && nodes.every((n) => isWatchedTable(n.data)) && (currentProject.graph?.nodes ?? []).every((n) => isWatchedTable(n.data))}
+        empty={!isLoading && !!currentProject && nodes.every((n) => isWatchedTable(n.data)) && (currentProject.graph?.nodes ?? []).every((n) => isWatchedTable(n.data))}
         imported={!!currentProject?.is_imported || !!currentProject?.git_repo}
         onAddData={() => { setAddDataQuery(undefined); setAddDataOpen(true); }}
       />

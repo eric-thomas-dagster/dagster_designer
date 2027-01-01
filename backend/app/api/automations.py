@@ -53,6 +53,14 @@ async def past(project_id: str, kind: Literal["schedule", "sensor"], name: str, 
         raise HTTPException(status_code=503, detail=str(e)) from None
 
 
+@router.get("/{project_id}/tasks")
+async def tasks(project_id: str, job: str, code_location: str | None = None) -> dict[str, Any]:
+    try:
+        return {"tasks": await automations.tasks(_project(project_id), job, code_location)}
+    except automations.Unavailable as e:
+        raise HTTPException(status_code=503, detail=str(e)) from None
+
+
 @router.get("/{project_id}/timeline")
 async def timeline(project_id: str, days: int = Query(1, ge=1, le=7)) -> dict[str, Any]:
     try:

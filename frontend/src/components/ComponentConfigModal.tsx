@@ -39,6 +39,7 @@ import { parseUpstreamAssetKeys } from '@/lib/upstreamAssetKeys';
 import { AGENTIC_PIPELINE_FAMILY } from '@/lib/agenticPipelineFamily';
 import { DOCUMENT_EXTRACTOR_FAMILY } from '@/lib/documentExtractorFamily';
 import { extractComponentId } from '@/lib/componentId';
+import { JobTasks } from './JobTasks';
 import { isFieldVisible as isFieldVisibleRule, isKeyMap, isScalarMapSchema, labelFor as labelForRule, pruneHiddenFields } from '@/lib/fieldVisibility';
 import { KeysOf, SchemaValueField } from './SchemaObjectFields';
 import { PathFieldWrapper } from './PathField';
@@ -200,6 +201,7 @@ export function ComponentConfigModal({
   const isNew = !component;
   const liveAgent = useLiveAgent();
   const type = component?.component_type || componentType || '';
+  const ofTasks = extractComponentId(type) === 'task_graph_job';
   /** Agents have an editor of their own, also for one that is live on Dagster+. */
   const agentHere = (mode === 'local' || !!liveAgent) && isAgentFlow(type);
   const { currentProject, loadProject, assetGenerationStatus } = useProjectStore();
@@ -1441,6 +1443,9 @@ export function ComponentConfigModal({
   };
 
   const renderField = (fieldName: string, fieldSchema: any) => {
+    if (fieldName === 'steps' && ofTasks) {
+      return <JobTasks steps={formData.steps} onChange={(steps) => handleFieldChange('steps', steps)} tallest={280} />;
+    }
     // Check if there's a display version of this field (e.g., project_path_display)
     const displayFieldName = `${fieldName}_display`;
     const hasDisplayVersion = displayFieldName in formData;
@@ -2006,7 +2011,8 @@ export function ComponentConfigModal({
     const declaredEnum: string[] | undefined = fieldSchema.enum && Array.isArray(fieldSchema.enum) && fieldSchema.enum.length > 0
       ? fieldSchema.enum
       : undefined;
-    const inferredEnum = declaredEnum ? null : (
+    // Words in a description are only ever the choices of one piece of text, never of a list or a group of settings.
+    const inferredEnum = declaredEnum || !['string', undefined].includes(fieldType) ? null : (
       inferEnumFromDescription(fieldSchema.description) ?? inferEnumFromSlashList(fieldSchema.description)
     );
     const enumValues = choicesFor(fieldName, declaredEnum, componentSchema?.schema?.properties ?? {}) ?? inferredEnum ?? KNOWN_FIELD_ENUM_VALUES[fieldName];

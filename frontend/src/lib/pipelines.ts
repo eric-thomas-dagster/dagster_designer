@@ -196,6 +196,10 @@ export function startOf(c: Piece): Start | null {
 
 /** The schedules and triggers that start a job. */
 export const startersOf = (project: Project, job: string): Piece[] => project.components.filter((c) => startsJob(c) === job);
+/** The component that is a job of tasks: commands and functions that save no data of their own. */
+export const taskJob = (project: Project, job: string): Piece | undefined =>
+  project.components.find((c) => kindOf(c) === 'task_graph_job' && c.attributes?.job_name === job);
+export const taskJobs = (project: Project): Piece[] => project.components.filter((c) => kindOf(c) === 'task_graph_job' && c.attributes?.job_name);
 export const jobPiece = (project: Project, job: string): Piece | undefined =>
   project.components.find((c) => kindOf(c) === 'asset_job' && c.attributes?.job_name === job);
 
@@ -210,7 +214,7 @@ export function pieceOf(project: Project, category: string, name: string): Piece
   if (category === 'sensor') return project.components.find((c) => c.attributes?.sensor_name === name);
   if (category !== 'job') return undefined;
   // A schedule with steps of its own makes the job it runs.
-  return jobPiece(project, name) ?? project.components.find((c) => madeJob(c) === name);
+  return jobPiece(project, name) ?? taskJob(project, name) ?? project.components.find((c) => madeJob(c) === name);
 }
 
 /** A pipeline in words. A schedule's own job is called after the schedule. */
@@ -231,11 +235,13 @@ const here = (k: Known) => (k.automations ?? []).filter((a) => !k.location || a.
 /** The schedules and triggers behind a pipeline in the list, by the name Dagster gives them. A schedule with steps of its own is its own starter. */
 export function startsOf(project: Project, job: string, known: Known = {}): Array<{ kind: 'schedule' | 'sensor'; name: string; title: string; detail: string }> {
   const piece = pieceOf(project, 'job', job);
-  const starters = !piece ? [] : [...(kindOf(piece) === 'asset_job' ? [] : [piece]), ...startersOf(project, job)];
-  const own = starters.map((c) => {
+  const starters = !piece ? [] : [...(['asset_job', 'task_graph_job'].includes(kindOf(piece)) ? [] : [piece]), ...startersOf(project, job)];
+  const cron = piece && kindOf(piece) === 'task_graph_job' && piece.attributes?.cron_schedule;
+  const own: ReturnType<typeof startsOf> = cron ? [{ kind: 'schedule', name: `${job}_schedule`, ...sayStart({ kind: 'time', when: whenOf(String(cron)), timezone: String(piece.attributes!.execution_timezone || 'UTC') }) }] : [];
+  for (const c of starters) {
     const a = c.attributes ?? {};
-    return { kind: a.schedule_name ? 'schedule' as const : 'sensor' as const, name: String(a.schedule_name ?? a.sensor_name), ...sayPiece(c, known.catalog) };
-  });
+    own.push({ kind: a.schedule_name ? 'schedule' as const : 'sensor' as const, name: String(a.schedule_name ?? a.sensor_name), ...sayPiece(c, known.catalog) });
+  }
   // Ones written in Python, and everything on Dagster+, are only known to Dagster.
   const more = here(known).filter((a) => a.jobs?.includes(job) && !own.some((o) => o.kind === a.kind && o.name === a.name)).map((a) => ({ kind: a.kind, name: a.name, ...sayAutomation(a) }));
   return [...own, ...more];
@@ -244,7 +250,7 @@ export function startsOf(project: Project, job: string, known: Known = {}): Arra
 /** The pipeline behind a row in the list, when the pipeline form can change it. */
 export function pipelineOf(project: Project, category: string, name: string): string | null {
   const piece = pieceOf(project, category, name);
-  if (!piece) return null;
+  if (!piece || kindOf(piece) === 'task_graph_job') return null;
   if (category === 'job') return name;
   const job = startsJob(piece);
   if (job) return jobPiece(project, job) ? job : null;
@@ -310,7 +316,7 @@ export function runnableSteps(project: Project): PickableAsset[] {
 }
 
 export const BOX = { width: 200, height: 52 };
-export interface PictureBox { id: string; kind: 'start' | 'step' | 'near'; title: string; detail: string; key?: string; x: number; y: number }
+export interface PictureBox { id: string; kind: 'start' | 'step' | 'near' | 'task'; title: string; detail: string; key?: string; /** What is out of the ordinary about a task. */ marks?: string[]; x: number; y: number }
 
 /** Boxes and lines, left to right: what starts it, its steps, and with `near`, the steps right next to them that could be added. */
 export function drawPipeline(project: Project, shown: Pick<Shown, 'starts' | 'keys'>, near = false): { boxes: PictureBox[]; lines: Array<{ source: string; target: string; near: boolean }> } {

@@ -1,7 +1,8 @@
 import { useEffect, useState } from 'react';
-import { Database, Loader2, PlayCircle, Sparkles } from 'lucide-react';
+import { Database, Loader2, PlayCircle, Sparkles, Zap } from 'lucide-react';
 import { emitMenuAction } from '@/services/tauri';
 import { useProjectStore } from '@/hooks/useProject';
+import { ProjectJobs, useProjectJobs } from './ProjectJobs';
 import { useAiBarState } from '@/lib/aiBarState';
 import { startTour } from './TourHost';
 
@@ -34,6 +35,9 @@ export function EmptyProjectGuide({ empty, imported = false, onAddData }: EmptyP
     (st) => st.dependencyInstallStatus === 'installing' || st.assetGenerationStatus === 'generating',
   );
   const doing = useAiBarState((s) => s.doing);
+  const project = useProjectStore((s) => s.currentProject);
+  // Work that saves no table or file has no box on the map, but it is there. An older project can be hundreds of such jobs.
+  const { jobs, known } = useProjectJobs(project, empty && !settingUp);
   if (doing === 'plan') return null;
   if (empty && doing === 'planning') {
     return (
@@ -64,6 +68,31 @@ export function EmptyProjectGuide({ empty, imported = false, onAddData }: EmptyP
             Installing what it needs and reading its steps. The first time this can take a few minutes; the boxes
             appear here on their own when it's ready.
           </p>
+        </div>
+      </div>
+    );
+  }
+
+  if (imported && !known) return null;
+  const deployed = !!project?.is_dagster_plus;
+  if (deployed && !jobs.length) return null;
+  const goToJobs = () => window.dispatchEvent(new CustomEvent('designer:open-tab', { detail: 'primitives' }));
+  const button = 'inline-flex items-center gap-1.5 rounded-md border border-gray-300 bg-white px-3 py-1.5 text-xs text-gray-700 hover:bg-gray-50';
+  if (jobs.length || imported) {
+    return (
+      <div className="absolute inset-0 z-10 flex items-center justify-center p-4 pl-16 pb-36 pointer-events-none">
+        <div className={`pointer-events-auto flex max-h-full flex-col rounded-xl border border-gray-200 bg-white/95 p-5 shadow-lg ${jobs.length ? 'w-full max-w-5xl' : 'w-[min(28rem,90%)]'}`} role="region" aria-label="What this project runs">
+          <h2 className="text-base font-semibold text-gray-900">{jobs.length ? `This project runs ${jobs.length === 1 ? 'a job' : `${jobs.length.toLocaleString()} jobs`}` : 'No tables or files here yet'}</h2>
+          <p className="mt-1 text-sm text-gray-600">{jobs.length
+            ? `${jobs.length === 1 ? 'It has' : 'They have'} tasks that do work, but no assets: tables or files that Dagster keeps track of. Assets show up here as boxes. ${jobs.length > 3 ? 'Click a job to see its tasks.' : 'Click a task to read more.'}`
+            : 'The map shows what saves a table or a file. Jobs that only do work are in Schedules & triggers.'}</p>
+          <div className={`mt-4 flex min-h-0 flex-col ${jobs.length > 3 ? 'flex-1' : 'overflow-y-auto'}`}>
+            {jobs.length > 0 && <ProjectJobs project={project!} jobs={jobs} />}
+          </div>
+          <div className="mt-4 flex gap-2">
+            <button type="button" className={button} onClick={goToJobs}><Zap className="h-3.5 w-3.5" aria-hidden /> Open Schedules & triggers</button>
+            {!deployed && <button type="button" className={button} onClick={onAddData}><Database className="h-3.5 w-3.5" aria-hidden /> Add data</button>}
+          </div>
         </div>
       </div>
     );

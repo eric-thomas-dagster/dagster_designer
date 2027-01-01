@@ -6283,7 +6283,7 @@ def _load_dbt_artifact(path: Path) -> dict:
         cached = _dbt_artifact_cache.get(cache_key)
         if cached is not None and cached[0] == mtime:
             return cached[1]
-        data = json.loads(path.read_text())
+        data = json.loads(path.read_text(encoding="utf-8"))
         _dbt_artifact_cache[cache_key] = (mtime, data)
         return data
     except Exception:
