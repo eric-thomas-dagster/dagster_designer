@@ -58,6 +58,13 @@ def test_a_connection_knows_which_steps_use_it(project):
         {"connection": "team_slack", "step": "slack", "component": "SlackResourceComponent", "used_by": ["post"]}]
 
 
+def test_a_connection_handed_to_a_function_counts_as_used(project):
+    project.components = [step("redis", "RedisResourceComponent", resource_key="news_redis"),
+                          step("news", "TaskGraphJobComponent", steps=[{"id": "export", "resources": {"store": "news_redis"}}]),
+                          step("other", "TaskGraphJobComponent", steps=[{"id": "export", "kwargs": {"store": "news_redis"}}])]
+    assert connections.in_project(project)[0]["used_by"] == ["news"]
+
+
 def test_slack_channels_come_from_the_connections_own_key(project, monkeypatch, tmp_path):
     (tmp_path / ".env").write_text("MY_SLACK=xoxb-real\nSLACK_BOT_TOKEN=xoxb-other\n", encoding="utf-8")
     project.components = [step("slack", "SlackResourceComponent", resource_key="team_slack", token_env_var="MY_SLACK")]

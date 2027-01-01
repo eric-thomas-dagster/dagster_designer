@@ -65,3 +65,10 @@ describe('a job of tasks in the list', () => {
     expect(whatItDoes(p, 'job', { name: 'nightly' })).toBeNull();
   });
 });
+
+describe('connections of a task', () => {
+  it('names each one once, without the technical ending', () => {
+    const [t] = tasksOf([{ id: 'export', callable_path: 'm:f', resources: { a: 'news_redis_resource', b: 'kafka', c: 'kafka' } }]);
+    expect(t.notes).toEqual(['Uses News redis, Kafka']);
+  });
+});
