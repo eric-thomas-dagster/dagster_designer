@@ -57,6 +57,14 @@ def component_class(component_type: str | None) -> str:
     return str(component_type or "").rsplit(".", 1)[-1]
 
 
+def dialect_of_connection(component_type: str | None) -> str | None:
+    """The SQL a connection component speaks, when its name says so. One set up with an address of any kind doesn't."""
+    name = component_class(component_type).lower()
+    return next((d for start, d in (("duckdb", "duckdb"), ("motherduck", "duckdb"), ("postgres", "postgres"), ("timescale", "postgres"), ("snowflake", "snowflake"),
+                                    ("bigquery", "bigquery"), ("redshift", "redshift"), ("databrickssql", "databricks"), ("mssql", "mssql"),
+                                    ("sqlserver", "mssql"), ("mysql", "mysql")) if name.startswith(start)), None)
+
+
 def dialect_from_url(url: str | None) -> str | None:
     if not url or "://" not in url:
         return None

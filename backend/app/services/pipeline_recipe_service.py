@@ -21,7 +21,7 @@ warehouse_pipeline (SQL ops run in the warehouse) reads a table instead of an as
 `source: {upstream_table: t}` / `{kind: table, table: t}` (flat, or the one step of a one-sink steps/sinks shape), and
 the asset it waits on is its single `deps` entry. Its ops are the SQL vocabulary (filter, select, group_by, sort,
 dedup, top_n, rank, sql, ...); see services/warehouse_recipe_service.py for where its table and connection come from.
-It opens as a single step.
+It opens as a single step. One with several steps, or one that starts from a query, opens step by step like the others.
 """
 from __future__ import annotations
 
@@ -91,6 +91,44 @@ def _table_of(source: Any) -> str | None:
         t = source.get("table") or source.get("upstream_table")
         return str(t) if t else None
     return None
+
+
+def _by_steps(attrs: dict) -> bool:
+    """Whether a warehouse_pipeline is more than one chain of ops on one table: several steps, or one that starts from SQL."""
+    steps = pipeline_steps(attrs)[1]
+    return len(steps) > 1 or bool(steps and isinstance(steps[0].get("source"), dict) and steps[0]["source"].get("kind") == "sql")
+
+
+def describe_warehouse_steps(attrs: dict, steps: list[dict]) -> list[dict]:
+    """describe_steps for SQL that stays in the warehouse: each step is a table, a query, or an earlier step."""
+    ids = [step_id(s, i) for i, s in enumerate(steps)]
+    why: dict[str, str | None] = {}
+    out = []
+    for i, step in enumerate(steps):
+        sid, source = ids[i], step.get("source") if isinstance(step.get("source"), dict) else {}
+        kind = str(source.get("kind") or "table")
+        sql, table = str(source.get("sql") or ""), _table_of(source)
+        own = None if _is_data_step(step) else _why_no_operations(step, sid)
+        if own:
+            kind = str(step["op"]).lower()
+            reason = own
+        elif kind not in ("table", "sql", "ref") or (kind == "table" and not table):
+            reason = f"Step {sid} doesn't say which table or query it reads. Edit it in its settings or YAML."
+        elif kind == "sql" and not _READS.match(sql):
+            reason = f"Step {sid} starts from SQL that does more than read rows, so the editor doesn't run it for a preview. Edit it in its settings or YAML."
+        elif any("@{" in t or t.startswith("@") for t in (sql, table or "")):
+            reason = f"The query of step {sid} is filled in while it runs, which a preview doesn't have. Edit it in its settings or YAML."
+        else:
+            reason = next((why[r] if r in why else f"Step {sid} reads step {r}, which doesn't come before it."
+                           for r in sorted(step_refs(step, ids[:i])) if why.get(r, "") is not None), None)
+        why[sid] = reason
+        out.append({
+            "index": i, "id": sid, "source_kind": kind,
+            "source_label": f"a {kind} step" if own else f"table {table}" if kind == "table" else f"step {source.get('ref') or '?'}" if kind == "ref" else "a database query",
+            "upstream_asset_key": None, "connection": attrs.get("resource_key"), "op_count": len(step.get("operations") or []),
+            "editable": reason is None, "reason": reason,
+        })
+    return out
 
 
 def _read_warehouse(attrs: dict, out: dict) -> dict:
@@ -310,14 +348,16 @@ def read_recipe(parsed: dict, step: int | None = None) -> dict:
     if not isinstance(attrs, dict):
         out["reason"] = "This component has no attributes."
         return out
-    if engine == "warehouse":
+    if engine == "warehouse" and not _by_steps(attrs):
         return _read_warehouse(attrs, out)
 
     shape, steps = pipeline_steps(attrs)
     if not steps:
         out["reason"] = "This pipeline has no steps."
         return out
-    described = describe_steps(engine, steps)
+    described = describe_warehouse_steps(attrs, steps) if engine == "warehouse" else describe_steps(engine, steps)
+    if engine == "warehouse":
+        out["dialect"] = str(attrs.get("dialect") or "").lower() or None
     out.update(shape=shape, steps=described)
     editable = [d for d in described if d["editable"]]
     if not editable:
@@ -396,10 +436,32 @@ def recipe_text(original: str, operations: list[dict], step: int | None = None) 
     return _dump(updated)
 
 
-def use_connection(parsed: dict, connection: str, step: int) -> dict:
-    """A copy of `parsed` in which one step reads its rows through another of the project's connections."""
+def _renamed(holder: dict, connection: str) -> None:
+    """`resource_key` in the place of whatever named the connection."""
+    names = ("resource_key", "url_env_var", "database_url_env_var", "database_url")
+    kept, put = [], False
+    for k, v in holder.items():
+        if k not in names:
+            kept.append((k, v))
+        elif not put:
+            kept.append(("resource_key", connection))
+            put = True
+    holder.clear()
+    holder.update(kept)
+
+
+def use_connection(parsed: dict, connection: str, step: int, dialect: str | None = None) -> dict:
+    """A copy of `parsed` in which one step reads its rows through another of the project's connections. All steps of a
+    warehouse_pipeline share one; `dialect` is the SQL the new one speaks, when that is known."""
     new = copy.deepcopy(parsed)
     attrs = new.get("attributes") or {}
+    if engine_for_type(new.get("type")) == "warehouse":
+        if not any(attrs.get(k) for k in ("resource_key", "database_url_env_var", "database_url")):
+            attrs["resource_key"] = connection
+        _renamed(attrs, connection)
+        if dialect:
+            attrs["dialect"] = dialect
+        return new
     shape, steps = pipeline_steps(attrs)
     source = (steps[step].get("source") if 0 <= step < len(steps) else None) if shape == "steps" else attrs.get("source")
     if not isinstance(source, dict) or not (source.get("resource_key") or source.get("url_env_var")):
@@ -414,10 +476,19 @@ def use_connection(parsed: dict, connection: str, step: int) -> dict:
     return new
 
 
-def connection_text(original: str, connection: str, step: int) -> str:
-    """The component's defs.yaml with only that name changed."""
-    updated = use_connection(yaml.safe_load(original) or {}, connection, step)
+def connection_text(original: str, connection: str, step: int, dialect: str | None = None) -> str:
+    """The component's defs.yaml with only that name changed (and the dialect of a warehouse_pipeline)."""
+    old = yaml.safe_load(original) or {}
+    updated = use_connection(old, connection, step, dialect)
     try:
+        if engine_for_type(old.get("type")) == "warehouse":
+            attrs, text = _child(yaml.compose(original, Loader=yaml.SafeLoader), "attributes")[1], original
+            edits = [(k.start_mark.index, v.end_mark.index, f"resource_key: {json.dumps(connection) if not connection.isidentifier() else connection}")
+                     for k, v in attrs.value if k.value in ("resource_key", "database_url_env_var", "database_url")][:1]
+            edits += [(k.start_mark.index, v.end_mark.index, f"dialect: {dialect}") for k, v in attrs.value if k.value == "dialect" and dialect]
+            for start, end, put in sorted(edits, reverse=True):
+                text = text[:start] + put + text[end:]
+            return text if yaml.safe_load(text) == updated else _dump(updated)
         holder = _child(yaml.compose(original, Loader=yaml.SafeLoader), "attributes")[1]
         steps = _child(holder, "steps")[1]
         source = _child(steps.value[step] if steps else holder, "source")[1]
