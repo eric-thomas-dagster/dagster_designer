@@ -208,6 +208,10 @@ export interface LateRule { hours?: number | null; by?: string | null; weekdays?
 
 export type LiveStatus = { stale_status?: string; freshness_status?: string; last_run_status?: string; check_results?: Record<string, { last_status: string; last_run_at: string | null }> };
 
+export interface DbtNeighbour { asset_key: string; models: string[] }
+export interface DbtSuggestedTest { kind: 'not_null' | 'unique' | 'accepted_values' | 'relationships'; column: string; values: string[] | null; to_model: string | null; to_field: string | null; why: string }
+export interface DbtSuggestion { unique_id: string; name: string; description: string; columns: Record<string, string>; tests: DbtSuggestedTest[] }
+
 export const projectsApi = {
   list: async () => {
     // Use /projects/summary for faster list loading (only loads minimal metadata)
@@ -529,13 +533,24 @@ export const projectsApi = {
         last_run_message: string | null;
         last_run_failures: number | null;
         duration_ms: number | null;
+        last_run_at?: number | null;
       }>;
       last_run_status: string | null;
       last_run_duration_ms: number | null;
+      last_run_at?: number | null;
+      /** Why its last run broke. */
+      last_run_message?: string | null;
+      /** The Dagster run, when Dagster ran it last. */
+      last_run_id?: string | null;
+      /** The same model as a Dagster asset. */
+      asset_key?: string | null;
       row_count: number | null;
       bytes_bytes: number | null;
     }>;
     stats: Record<string, number>;
+    /** Assets of this project that load a source, and that read a model. */
+    made_by?: DbtNeighbour[];
+    used_by?: DbtNeighbour[];
   }> => {
     const response = await api.get(`/projects/${projectId}/dbt-models`, {
       params: dbtRelativePath ? { dbt_relative_path: dbtRelativePath } : {},
@@ -1273,6 +1288,22 @@ export const projectsApi = {
   ): Promise<{ dbt_project_relative_path: string; semantic_models: any[] }> => {
     const response = await api.post(`/projects/${projectId}/dbt-semantic-models/delete`, body);
     return response.data as any;
+  },
+
+  /** The models a saved selector picks. */
+  dbtSelectorPicks: async (projectId: string, body: { dbt_relative_path: string; selector: string }): Promise<string[]> =>
+    (await api.post(`/projects/${projectId}/dbt/which`, body)).data.unique_ids,
+  /** Descriptions and tests from AI. Nothing is saved by this. */
+  suggestDbtDocs: async (projectId: string, body: { dbt_relative_path: string; unique_ids: string[]; ai_model?: string }): Promise<DbtSuggestion[]> =>
+    (await api.post(`/projects/${projectId}/dbt/suggest`, body, { timeout: 0 })).data.models,
+  saveDbtDocs: async (projectId: string, body: { dbt_relative_path: string; models: Array<{ unique_id: string; description: string | null; columns: Record<string, string>; tests: Array<Omit<DbtSuggestedTest, 'why'>> }> }): Promise<{ files: string[] }> =>
+    (await api.post(`/projects/${projectId}/dbt/describe`, body)).data,
+  /** Makes every model of a dbt project an asset of this one. */
+  putDbtOnMap: async (projectId: string, dbtRelativePath: string): Promise<{ file: string }> =>
+    (await api.post(`/projects/${projectId}/dbt/on-map`, { dbt_relative_path: dbtRelativePath }, { timeout: 0 })).data,
+  /** Has dbt look how old the data of every source is. */
+  checkDbtFreshness: async (projectId: string, dbtRelativePath: string): Promise<void> => {
+    await api.post(`/projects/${projectId}/dbt/freshness`, { dbt_relative_path: dbtRelativePath }, { timeout: 0 });
   },
 
   runDbtModel: async (

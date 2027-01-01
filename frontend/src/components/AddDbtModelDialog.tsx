@@ -2,24 +2,11 @@ import { useEffect, useMemo, useState } from 'react';
 import * as Dialog from '@radix-ui/react-dialog';
 import Editor from '@monaco-editor/react';
 import { X, FileCode, Loader2, Wand2, Code2, Sparkles } from 'lucide-react';
-import { projectsApi, aiApi, type AiProvidersStatus } from '@/services/api';
+import { projectsApi } from '@/services/api';
 import { notify } from './Notifications';
 import { DbtVisualComposer } from './DbtVisualComposer';
 import { useIsDarkMode } from '@/hooks/useIsDarkMode';
-import { onAiProvidersChanged } from './SettingsDialog';
-import { availableModels as filterModels } from '@/lib/aiModels';
-
-// Same ordering/rationale as DagsterAIBar's copy of this list: first
-// available-per-provider entry becomes the default.
-const AI_MODEL_OPTIONS = [
-  { value: 'claude-sonnet-5-6', label: 'Claude Sonnet 5.6 (recommended)' },
-  { value: 'claude-opus-5-6', label: 'Claude Opus 5.6 (highest quality)' },
-  { value: 'gpt-5.4-mini', label: 'GPT-5.4 mini (recommended)' },
-  { value: 'gpt-5.5', label: 'GPT-5.5 (highest quality, slower)' },
-  { value: 'claude-haiku-5-5', label: 'Claude Haiku 5.5 (fastest)' },
-  // Your own Claude Code install: no API key needed (turned on in Settings).
-  { value: 'claude-code', label: 'Claude Code (no API key)' },
-];
+import { useAiModel } from '@/hooks/useAiModel';
 
 interface AddDbtModelDialogProps {
   open: boolean;
@@ -70,23 +57,7 @@ export function AddDbtModelDialog({ open, onOpenChange, projectId, onCreated }: 
   const [composeMode, setComposeMode] = useState<'visual' | 'sql' | 'ai'>('sql');
   const [aiTask, setAiTask] = useState('');
   const [aiGenerating, setAiGenerating] = useState(false);
-  const [aiProviders, setAiProviders] = useState<AiProvidersStatus | null>(null);
-  useEffect(() => {
-    if (!open) return;
-    let cancelled = false;
-    const load = () => aiApi.providers().then((d) => { if (!cancelled) setAiProviders(d); }).catch(() => {});
-    load();
-    const unsubscribe = onAiProvidersChanged(load);
-    return () => { cancelled = true; unsubscribe(); };
-  }, [open]);
-  const availableAiModels = useMemo(() => filterModels(AI_MODEL_OPTIONS, aiProviders), [aiProviders]);
-  const [aiModel, setAiModel] = useState(AI_MODEL_OPTIONS[0].value);
-  useEffect(() => {
-    if (!aiProviders || availableAiModels.length === 0) return;
-    if (!availableAiModels.find((m) => m.value === aiModel)) {
-      setAiModel(availableAiModels[0].value);
-    }
-  }, [aiProviders, availableAiModels, aiModel]);
+  const { models: availableAiModels, model: aiModel, setModel: setAiModel } = useAiModel(open);
 
   useEffect(() => {
     if (!open) return;

@@ -253,3 +253,17 @@ def test_a_save_keeps_what_changed_in_the_file_since_designer_read_it(service, t
     assert yaml.safe_load(path.read_text()) == {
         "type": kind, "attributes": {"asset_name": "orders", "query": "from git", "parse_dates": ["day"]}, "requirements": {"env": ["X"]}}
     assert project.components[0].attributes["query"] == "from git", "Designer's own list says the same"
+
+
+def test_dbt_folders_designer_doesnt_know_stay(service, tmp_path):
+    """Somebody adds a dbt component by hand, or has two on the same dbt project: neither folder is Designer's to delete."""
+    defs_dir = tmp_path / "my_proj" / "src" / "my_proj" / "defs"
+    text = 'type: dagster_dbt.DbtProjectComponent\nattributes:\n  project: "{{ project_root }}/shop"\n'
+    names = {"shop_dbt", "daily", "weekly"}
+    for name in names:
+        (defs_dir / name).mkdir(parents=True)
+        (defs_dir / name / "defs.yaml").write_text(text, encoding="utf-8")
+    two = [ComponentInstance(id=i, component_type="dagster_dbt.DbtProjectComponent", label=i, attributes={"project": "{{ project_root }}/shop"})
+           for i in ("daily", "weekly")]
+    service._generate_component_yaml_files(Project(id="proj1", name="My Proj", directory_name="my_proj", components=two))
+    assert {d.name for d in defs_dir.iterdir() if (d / "defs.yaml").read_text(encoding="utf-8") == text} == names

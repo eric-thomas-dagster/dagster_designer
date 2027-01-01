@@ -3062,87 +3062,21 @@ class ProjectService:
                 components.append(comp)
         sys.stdout.flush()
 
-        # Group dbt components by project_path to consolidate them
-        from collections import defaultdict
-        dbt_components_by_project = defaultdict(list)
-        non_dbt_components = []
+        # A folder name made from a path can't be one; it gets a simple name instead. Every dbt component keeps its own folder, also when
+        # two read the same dbt project (each can run its own part of it). Nothing on disk is deleted here: a dbt component that
+        # Designer's own list doesn't know was written in an editor, by a coding AI or came with a git pull, and removing a component
+        # in the app deletes its folder itself.
+        named = []
+        for c in components:
+            is_dbt = c.component_type.startswith("dagster_dbt") or "DbtProject" in c.component_type
+            where = str(c.attributes.get("project") or c.attributes.get("project_path") or "")
+            if is_dbt and where and ".." in c.id:
+                c = c.model_copy(update={"id": f"dbt_{Path(where).name.replace('-', '_')}"})
+            named.append(c)
 
-        for component in components:
-            # Recognize both standard and custom dbt components
-            is_dbt_component = (
-                component.component_type.startswith("dagster_dbt") or
-                "DbtProject" in component.component_type
-            )
-            if is_dbt_component:
-                # Use 'project' field (the new standard) or fall back to legacy 'project_path'
-                project_path = component.attributes.get("project") or component.attributes.get("project_path", "")
-                if project_path:
-                    dbt_components_by_project[project_path].append(component)
-                else:
-                    non_dbt_components.append(component)
-            else:
-                non_dbt_components.append(component)
-
-        # Create base dbt components (one per project_path)
-        # Use the existing component IDs if they're reasonable, don't generate from paths
-        base_dbt_components = []
-        base_dbt_ids = set()
-        for project_path, dbt_comps in dbt_components_by_project.items():
-            # Use the first component if it has a reasonable ID (not path-based)
-            first_comp = dbt_comps[0]
-            # Check if the ID looks like it was generated from a path (contains many underscores or dots)
-            if '..' in first_comp.id or first_comp.id.count('_') > 10:
-                # Bad ID - generate a simple one from the last part of the path
-                from pathlib import Path
-                project_name = Path(project_path).name
-                base_id = f"dbt_{project_name.replace('-', '_')}"
-                label = f"DBT {project_name.replace('_', ' ').title()}"
-            else:
-                # Good ID - use it
-                base_id = first_comp.id
-                label = first_comp.label
-
-            base_dbt_ids.add(base_id)
-            base_comp = ComponentInstance(
-                id=base_id,
-                component_type=first_comp.component_type,  # Preserve original type (standard or custom)
-                label=label,
-                attributes=first_comp.attributes,
-                translation=first_comp.translation,
-                post_processing=first_comp.post_processing,
-                is_asset_factory=True
-            )
-            base_dbt_components.append(base_comp)
-            print(f"[YAML Generation] Using dbt component: {base_id} for project_path: {project_path}", flush=True)
-
-        # Clean up old dbt component directories that are no longer needed
-        import shutil
-        existing_dirs = [d for d in defs_dir.iterdir() if d.is_dir() and not d.name.startswith('.')]
-        for existing_dir in existing_dirs:
-            # Check if this is a dbt component directory
-            defs_yaml = existing_dir / "defs.yaml"
-            if defs_yaml.exists():
-                try:
-                    import yaml
-                    with open(defs_yaml, encoding="utf-8") as f:
-                        yaml_content = yaml.safe_load(f)
-                    # If it's a dbt component and not in our base list, remove it
-                    component_type = yaml_content.get("type", "")
-                    is_dbt = (
-                        component_type == "dagster_dbt.DbtProjectComponent" or
-                        "DbtProject" in component_type
-                    )
-                    if yaml_content and is_dbt:
-                        if existing_dir.name not in base_dbt_ids and existing_dir.name not in [c.id for c in non_dbt_components]:
-                            print(f"[YAML Generation] Removing obsolete dbt component directory: {existing_dir}", flush=True)
-                            shutil.rmtree(existing_dir)
-                except Exception as e:
-                    print(f"[YAML Generation] Error checking/removing directory {existing_dir}: {e}", flush=True)
-
-        # Process all components (base dbt + non-dbt)
         all_components_to_process = [
             c.model_copy(update={"attributes": for_file(c.attributes, project_dir)})
-            for c in base_dbt_components + non_dbt_components
+            for c in named
         ]
 
         for component in all_components_to_process:
