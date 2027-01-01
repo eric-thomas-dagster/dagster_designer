@@ -1,5 +1,7 @@
+import { useCarry } from '@/lib/mapCarry';
 import { setMapDrop } from '@/lib/mapEdits';
 import { useMemo, useState, type ReactNode } from 'react';
+import { createPortal } from 'react-dom';
 import { OfflineCatalogNotice } from './OfflineCatalogNotice';
 import { useComponentRegistry } from '@/hooks/useComponentRegistry';
 import { ArrowLeft, ChevronRight, FileCode, LayoutTemplate, Loader2, Search, Sparkles, X } from 'lucide-react';
@@ -225,16 +227,12 @@ export function ComponentPalette({ onComponentClick, dropped = false }: Componen
   const listed = all || !few.length ? inGroup : few;
 
   const pick = (entry: Entry) => (entry.id === 'agentic_pipeline' ? setShowAgentBuilder(true) : entry.type ? onComponentClick(entry.type) : installMutation.mutate(entry.id));
+  // The map has kept where it was let go by now, so picking it puts it there.
+  const { carried, start, wasCarried } = useCarry<Entry>(pick);
   const card = (entry: Entry) => (
-    <button key={`${entry.type ? 'has' : 'get'}-${entry.id}`} type="button" disabled={!!installingId} onClick={() => { if (!dropped) setMapDrop(null); pick(entry); }} title={entry.description || entry.name}
-      draggable
-      onDragStart={(e) => {
-        e.dataTransfer.setData('application/reactflow', JSON.stringify({ type: entry.type, name: entry.name, category: entry.category, description: entry.description }));
-        e.dataTransfer.effectAllowed = 'move';
-      }}
-      // The map adds what the project already has. The rest is fetched first, here.
-      onDragEnd={(e) => { if (!entry.type && e.dataTransfer.dropEffect === 'move') pick(entry); }}
-      className="flex w-full cursor-grab items-start gap-2.5 rounded-lg border border-gray-200 bg-white p-2 text-left hover:border-violet-300 hover:shadow-sm disabled:cursor-wait disabled:opacity-60">
+    <button key={`${entry.type ? 'has' : 'get'}-${entry.id}`} type="button" disabled={!!installingId} onClick={(e) => { if (wasCarried(e)) return; if (!dropped) setMapDrop(null); pick(entry); }} title={entry.description || entry.name}
+      onPointerDown={dropped ? undefined : (e) => start(e, entry)}
+      className="flex w-full select-none cursor-grab items-start gap-2.5 rounded-lg border border-gray-200 bg-white p-2 text-left hover:border-violet-300 hover:shadow-sm disabled:cursor-wait disabled:opacity-60">
       <CardIcon card={entry} busy={installingId === entry.id} />
       <span className="min-w-0 flex-1">
         <span className="flex items-center gap-1"><span className="truncate text-sm font-medium text-gray-900">{entry.name}</span>{!entry.type && <LibraryVersionBadge status={versionStatus} componentId={entry.id} />}</span>
@@ -261,6 +259,10 @@ export function ComponentPalette({ onComponentClick, dropped = false }: Componen
 
   return (
     <div className="flex h-full flex-col">
+      {carried && createPortal(
+        <div style={{ left: carried.x + 12, top: carried.y + 12 }} className="pointer-events-none fixed z-[56] flex items-center gap-2 rounded-lg border border-violet-500 bg-white px-2.5 py-1.5 text-sm font-medium text-gray-900 shadow-lg">
+          <CardIcon card={carried.what} busy={false} />{carried.what.name}
+        </div>, document.body)}
       <div className="border-b border-gray-200 p-3">
         <div className="flex items-center gap-2 rounded-md border border-gray-300 px-2.5 focus-within:ring-2 focus-within:ring-blue-500">
           <Search className="h-4 w-4 flex-shrink-0 text-gray-400" aria-hidden />

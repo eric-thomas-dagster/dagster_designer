@@ -758,6 +758,7 @@ export function IngestionsPanel({ onAddDataSource, onAddCloudDataSource, onEditC
       } else {
         notify.success(`${assetKey} ran.`);
       }
+      await loadEvents(); // the row went on saying "never run"
     } catch (e: any) {
       notify.error(`Run failed: ${e?.message ?? e}`);
     } finally {

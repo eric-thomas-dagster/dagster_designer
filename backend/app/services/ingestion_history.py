@@ -99,6 +99,17 @@ def record_event(
         print(f"[ingestion_history] Failed to record event: {e}", flush=True)
 
 
+# Dagster's own name for it first. Many of the library's steps use one of the others, and only that.
+_ROW_COUNTS = ("dagster/row_count", "row_count", "num_rows")
+
+
+def row_count_from_metadata(metadata: list[dict[str, Any]] | None) -> int | None:
+    """How many rows a run says it made. `metadata`: a list of {label, type, value}, as extract_run_metadata.py and
+    dagster_plus_client.normalize_metadata_entries give it."""
+    found = {e.get("label"): e["value"] for e in metadata or [] if isinstance(e.get("value"), (int, float)) and not isinstance(e.get("value"), bool)}
+    return next((int(found[name]) for name in _ROW_COUNTS if name in found), None)
+
+
 def read_events(project_dir: Path, limit: int = 1000) -> list[dict[str, Any]]:
     """Read the last N events for a project. Malformed lines are silently
     dropped so a truncated write doesn't take down the endpoint."""
@@ -130,6 +141,8 @@ def read_events(project_dir: Path, limit: int = 1000) -> list[dict[str, Any]]:
             event = json.loads(line)
         except Exception:
             continue
+        if isinstance(event, dict) and event.get("rows") is None and event.get("metadata"):
+            event["rows"] = row_count_from_metadata(event["metadata"])
         # Runs of a step with the ones before it used to be filed under "+step".
         if isinstance(event, dict) and isinstance(event.get("asset_key"), str):
             event["asset_key"] = event["asset_key"].lstrip("+")

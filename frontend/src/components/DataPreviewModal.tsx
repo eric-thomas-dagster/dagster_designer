@@ -294,6 +294,8 @@ export function DataPreviewModal({
 
   // Accordion state for transform sections
   const [expandedSections, setExpandedSections] = useState<Set<string>>(new Set());
+  /** Sections folded before anything was filled in. They stay in view: folding is not removing. */
+  const [foldedEmpty, setFoldedEmpty] = useState<Set<string>>(new Set());
 
   // Track if a filter_expression exists that can't be edited in the visual editor
   const [hasFilterExpression, setHasFilterExpression] = useState(false);
@@ -1514,6 +1516,7 @@ export function DataPreviewModal({
     const newExpanded = new Set(expandedSections);
     if (newExpanded.has(sectionId)) {
       newExpanded.delete(sectionId);
+      if (!sectionsInUse.has(sectionId)) setFoldedEmpty((prev) => new Set(prev).add(sectionId));
     } else {
       newExpanded.add(sectionId);
     }
@@ -1804,6 +1807,7 @@ export function DataPreviewModal({
     setBaseStepView(null);
     setEditingBaseOp(null);
     setExpandedSections(new Set());
+    setFoldedEmpty(new Set());
     onClose();
   };
 
@@ -2090,7 +2094,7 @@ export function DataPreviewModal({
     // eslint-disable-next-line react-hooks/exhaustive-deps
     [recipeSteps],
   );
-  const sectionVisible = (id: string) => expandedSections.has(id) || sectionsInUse.has(id);
+  const sectionVisible = (id: string) => expandedSections.has(id) || sectionsInUse.has(id) || foldedEmpty.has(id);
   const ALL_SECTIONS = RECIPE_CATALOG.flatMap((g) => g.entries).filter((e) => !e.special).map((e) => e.section);
   const visibleSectionCount = ALL_SECTIONS.filter(sectionVisible).length;
   const ORDERED_KINDS = new Set<string>(STEP_KINDS.map((k) => k.kind));
@@ -2657,7 +2661,7 @@ export function DataPreviewModal({
                                   id="agg-column-select"
                                   value={newAggColumn}
                                   onChange={(e) => setNewAggColumn(e.target.value)}
-                                  className="flex-1 text-xs border border-gray-300 rounded px-2 py-1.5"
+                                  className="min-w-0 flex-1 text-xs border border-gray-300 rounded px-2 py-1.5"
                                 >
                                   <option value="" disabled>Select column...</option>
                                   {data?.columns?.filter(col => !groupByColumns.includes(col)).map((col) => (

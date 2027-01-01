@@ -30,29 +30,10 @@ from ..services.asset_introspection_service import asset_introspection_service
 from ..services.git_service import git_service
 from ..services import promotion_config, step_settings
 from ..services.dagster_plus_token import project_token as project_dagster_plus_token, token_to_store
+from ..services.ingestion_history import row_count_from_metadata
 
 router = APIRouter(prefix="/projects", tags=["projects"])
 
-
-def _row_count_from_metadata(metadata: list[dict] | None) -> int | None:
-    """Pull a row count out of a materialization's own metadata, if the
-    component attached one -- confirmed live: real materializations here
-    (SyntheticDataGeneratorComponent and others) DO attach a
-    `dagster/row_count` entry, contradicting an earlier assumption in this
-    codebase that a materialize "can't cheaply report" a row count (true
-    for `dg launch` itself, false for what the component chooses to log).
-    `metadata` is the already-normalized list extract_run_metadata.py
-    produces ({label, description, type, value} dicts, type as the
-    lowercase int/float/text/... enum -- see its own docstring), not raw
-    Dagster MetadataValue objects.
-    """
-    for entry in (metadata or []):
-        if entry.get("label") == "dagster/row_count" and entry.get("type") in ("int", "float"):
-            try:
-                return int(entry["value"])
-            except (TypeError, ValueError, KeyError):
-                continue
-    return None
 
 # Tracks the background asset-generation step of _install_dependencies_and_generate_assets
 # separately from dependency-status, which only covers `uv sync`. The frontend used to
@@ -3542,7 +3523,7 @@ async def _record_what_ran(project_path: Path, venv_python: Path, dagster_home: 
         one = said.get(key) if isinstance(said.get(key), dict) else {}
         try:
             record_event(project_path, event_type="materialize", asset_key=key, duration_ms=duration_ms, status="success" if success else "failure",
-                         run_id=one.get("run_id") or None, rows=_row_count_from_metadata(one.get("metadata") or None), metadata=one.get("metadata") or None, settings=settings_then)
+                         run_id=one.get("run_id") or None, rows=row_count_from_metadata(one.get("metadata") or None), metadata=one.get("metadata") or None, settings=settings_then)
         except Exception as e:  # noqa: BLE001
             print(f"[materialize] Warning: Failed to record ingestion event: {e}")
 
@@ -5888,7 +5869,7 @@ async def _run_backfill_in_background(project_id: str, project_dir: Path, reques
                     duration_ms=duration_ms,
                     status="success" if success else "failure",
                     run_id=run_id_by_key.get(ak),
-                    rows=_row_count_from_metadata(metadata_by_key.get(ak)),
+                    rows=row_count_from_metadata(metadata_by_key.get(ak)),
                     metadata=metadata_by_key.get(ak),
                     settings=step_settings.fingerprint(project, ak.lstrip("+")),
                 )

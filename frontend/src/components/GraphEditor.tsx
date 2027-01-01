@@ -1,4 +1,5 @@
 import { ago, ownTags, tagWords } from '@/lib/catalog';
+import { useCarriedOver } from '@/lib/mapCarry';
 import { openRun } from '@/lib/runLink';
 import { Few } from './Few';
 import { useQuery } from '@tanstack/react-query';
@@ -2525,33 +2526,15 @@ function GraphEditorInner({ onNodeSelect, onPrimitiveClick, onAddDataSource, vie
     el?.classList.add('map-drop-here');
     lit.current = el;
   }, []);
-  const onDragOver = useCallback((event: React.DragEvent) => {
-    event.preventDefault();
-    event.dataTransfer.dropEffect = 'move';
-    if (!readOnlyMode && event.dataTransfer.types.includes('application/reactflow')) light(placeAt(event.clientX, event.clientY).element);
-  }, [light, placeAt, readOnlyMode]);
-
-  // Dropping a palette entry on the canvas does what clicking it does: opens the component's setup, which adds it
-  // to the project. Where it was dropped is kept, so that it ends up there (see the effect below).
-  const onDrop = useCallback(
-    (event: React.DragEvent) => {
-      event.preventDefault();
-      light(null);
-      const componentData = event.dataTransfer.getData('application/reactflow');
-      if (!componentData) return;
-      if (!readOnlyMode) {
-        const { element: _element, ...drop } = placeAt(event.clientX, event.clientY);
-        setMapDrop(drop);
-      }
-      try {
-        const component = JSON.parse(componentData);
-        if (component?.type) onDropComponent?.(String(component.type));
-      } catch {
-        /* not a palette entry */
-      }
-    },
-    [light, onDropComponent, placeAt, readOnlyMode],
-  );
+  // Dropping a step on the map does what clicking it in the list does: its setup opens, which adds it to the project.
+  // Where it was let go is kept, so that it ends up there (see the effect below).
+  useCarriedOver(({ x, y, done }) => {
+    const here = !readOnlyMode && done !== 'left' && !!mapPane.current?.contains(document.elementFromPoint(x, y));
+    const { element, ...drop } = here ? placeAt(x, y) : { element: null };
+    light(done === 'no' ? element : null);
+    if (here && done === 'dropped') setMapDrop(drop as Parameters<typeof setMapDrop>[0]);
+    return here;
+  });
 
   // A line let go on a step's box connects to it. In the open, it asks what comes next.
   const [nextStep, setNextStep] = useState<{ x: number; y: number; title: string } | null>(null);
@@ -3753,9 +3736,6 @@ function GraphEditorInner({ onNodeSelect, onPrimitiveClick, onAddDataSource, vie
         onNodeDragStop={onNodeDragStop}
         onPaneClick={onPaneClick}
         onSelectionChange={onSelectionChange}
-        onDrop={onDrop}
-        onDragOver={onDragOver}
-        onDragLeave={() => light(null)}
         nodeTypes={nodeTypes}
         edgeTypes={edgeTypes}
         isValidConnection={isValidConnection}
