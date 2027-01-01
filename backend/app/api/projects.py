@@ -999,9 +999,25 @@ async def _ask_last_made(project: Project, keys: list[str]) -> dict[str, dict] |
     return None if any(p is None for p in parts) else _last_made([i for p in parts for i in p.get("assetsLatestInfo") or []])
 
 
-_COLUMNS_QUERY = """query C($key: AssetKeyInput!) { assetNodeOrError(assetKey: $key) { ... on AssetNode {
-  metadataEntries { ...S } assetMaterializations(limit: 1) { metadataEntries { ...S } } } } }
-fragment S on MetadataEntry { __typename ... on TableSchemaMetadataEntry { schema { columns { name type } } } }"""
+_COLUMNS_QUERY = """query Columns($keys: [AssetKeyInput!]) {
+  assetNodes(assetKeys: $keys) {
+    assetKey { path }
+    metadataEntries { ... on TableSchemaMetadataEntry { schema { columns { name } } } }
+    assetMaterializations(limit: 1) { metadataEntries { ... on TableSchemaMetadataEntry { schema { columns { name } } } } }
+  }
+}"""
+
+
+async def _columns_of(project, asset_keys: list[str]) -> dict[str, list[str]]:
+    """What Dagster knows of the columns of these: from the last time each was made, or from its definition."""
+    found = await _run_dagster_graphql(project, _COLUMNS_QUERY, {"keys": [{"path": k.split("/")} for k in asset_keys]})
+    columns: dict[str, list[str]] = {}
+    for node in (found or {}).get("assetNodes") or []:
+        said = [*((node.get("assetMaterializations") or [{}])[0].get("metadataEntries") or []), *(node.get("metadataEntries") or [])]
+        names = next(([c["name"] for c in e["schema"]["columns"]] for e in said if (e.get("schema") or {}).get("columns")), [])
+        key = "/".join(node["assetKey"]["path"])
+        columns[key] = names or columns.get(key, [])
+    return columns
 
 
 @router.get("/{project_id}/asset-columns")
@@ -1010,9 +1026,7 @@ async def get_asset_columns(project_id: str, asset_key: str):
     project = project_service.get_project(project_id)
     if not project:
         raise HTTPException(status_code=404, detail="Project not found")
-    node = ((await _run_dagster_graphql(project, _COLUMNS_QUERY, {"key": {"path": asset_key.split("/")}})) or {}).get("assetNodeOrError") or {}
-    said = [*((node.get("assetMaterializations") or [{}])[0].get("metadataEntries") or []), *(node.get("metadataEntries") or [])]
-    return {"columns": next(([c["name"] for c in e["schema"]["columns"]] for e in said if (e.get("schema") or {}).get("columns")), [])}
+    return {"columns": (await _columns_of(project, [asset_key])).get(asset_key, [])}
 
 
 @router.get("/{project_id}/last-made")
@@ -9024,7 +9038,8 @@ async def suggest_auto_coverage(project_id: str, request: dict):
     d = node.data or {}
     columns: dict = d.get('columns') or {}
     if project.is_dagster_plus and not columns:
-        columns = {c: {} for c in (await get_asset_columns(project_id, asset_key))["columns"]}
+        known = request.get('columns')
+        columns = {c: {} for c in (known if known is not None else (await _columns_of(project, [asset_key])).get(asset_key, []))}
     schedules: list = d.get('schedules') or []
     existing_checks: list = d.get('checks') or []
     existing_kinds = {(c.get('check_kind') or c.get('kind') or '').lower() for c in existing_checks}
@@ -9248,12 +9263,14 @@ async def suggest_auto_coverage_bulk(project_id: str, request: BulkCoverageSugge
     """Fan-out the single-asset suggestion endpoint across a batch.
     Used by the Monitors page "Coverage gaps" flow so the user can
     review a fleet-wide baseline without N sequential round-trips."""
+    project = project_service.get_project(project_id)
+    live = await _columns_of(project, request.asset_keys) if project and project.is_dagster_plus and request.asset_keys else None
     at_once = asyncio.Semaphore(6)
 
     async def one(k: str) -> AutoCoverageSuggestResponse | None:
         async with at_once:
             try:
-                return await suggest_auto_coverage(project_id, {"asset_key": k, "saved_only": True})
+                return await suggest_auto_coverage(project_id, {"asset_key": k, "saved_only": True, "columns": live.get(k, []) if live is not None else None})
             except HTTPException:
                 return None  # nothing to say about this one; the rest still counts
     per_asset = [r for r in await asyncio.gather(*(one(k) for k in request.asset_keys or [])) if r]

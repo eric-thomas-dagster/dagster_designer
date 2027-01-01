@@ -1736,7 +1736,7 @@ function App() {
                 <Search className="h-4 w-4 flex-shrink-0" />
                 {!navCollapsed && <><span className="flex-1 text-left">Search</span><kbd className="font-sans text-xs opacity-70">{keyParts('mod+k', IS_MAC).join(IS_MAC ? '' : '+')}</kbd></>}
               </button>
-              <Tabs.List className="flex-1 flex flex-col gap-0.5 px-2 py-3 overflow-y-auto" aria-label="Main navigation">
+              <Tabs.List className="flex-1 flex flex-col gap-0.5 px-2 py-3 overflow-y-auto [color-scheme:dark]" aria-label="Main navigation">
                 {navGroups.map((group, gi) => (
                   <div key={group.id} role="presentation" className={`flex flex-col gap-0.5 ${gi > 0 && simpleMode ? (navCollapsed ? 'mt-1 pt-1 border-t border-current/10' : 'mt-3') : ''}`}>
                   {group.heading && !navCollapsed && (

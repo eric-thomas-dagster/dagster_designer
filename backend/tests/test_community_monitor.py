@@ -93,7 +93,7 @@ def test_suggested_checks_of_a_live_table_wait_as_a_draft(monkeypatch):
     monkeypatch.setattr(api.project_service, "_get_project_dir", lambda _: None)
     monkeypatch.setattr(watch, "table_of", lambda *a: None)
     async def ask(*a):
-        return {"assetNodeOrError": {"metadataEntries": [], "assetMaterializations": [{"metadataEntries": [{"schema": None}, {"schema": {"columns": [{"name": "order_id"}, {"name": "total"}]}}]}]}}
+        return {"assetNodes": [{"assetKey": {"path": ["orders"]}, "metadataEntries": [], "assetMaterializations": [{"metadataEntries": [{"schema": None}, {"schema": {"columns": [{"name": "order_id"}, {"name": "total"}]}}]}]}]}
     monkeypatch.setattr(api, "_run_dagster_graphql", ask)
     kept: list = []
     monkeypatch.setattr(drafts_service, "_read", lambda p: list(kept))

@@ -23,6 +23,7 @@ import { Plain } from './Term';
 import { checkWord, classifyStatus, passedOf, statusTextClass } from '@/lib/status';
 import { resolveSimpleMode } from '@/lib/simpleMode';
 import { groupTitle, shownKinds, stepTitle } from '@/lib/stepTitle';
+import { readable } from '@/lib/agentFlow';
 import { useGroupByCodeLocation } from '@/hooks/useGroupByCodeLocation';
 import { GroupByLocationToggle } from './GroupByLocationToggle';
 import { SortableTh, nextSortState } from './SortableTh';
@@ -327,7 +328,7 @@ export function MonitorsPanel({ onOpenFile, onOpenRun, openMonitorQuery, onOpenM
                   {failing.length} {failing.length === 1 ? 'monitor needs' : 'monitors need'} a look
                 </div>
                 <div className="text-xs text-rose-700 truncate">
-                  {failing.slice(0, 6).map((f) => (f.description && f.description.length < 90 ? `${f.target_asset_keys[0]?.split('/').pop() ?? ''}: ${f.description}` : f.label)).join(' · ')}
+                  {failing.slice(0, 6).map((f) => `${f.target_asset_keys[0] ? `${stepTitle(f.target_asset_keys[0])}: ` : ''}${f.description && f.description.length < 90 ? f.description : readable(f.label)}`).join(' · ')}
                   {failing.length > 6 && ` +${failing.length - 6} more`}
                 </div>
               </div>
@@ -1327,7 +1328,7 @@ function BulkAutoCoverageModal({ assetKeys, onClose, onAdded }: { assetKeys: str
           {loading && (
             <div className="text-center py-8 text-gray-500">
               <Loader2 className="w-6 h-6 animate-spin mx-auto mb-2" />
-              <p className="text-sm">Looking at {assetKeys.length === 1 ? 'it' : `all ${assetKeys.length}`}…</p>
+              <p className="text-sm">Looking at {assetKeys.length === 1 ? 'it' : `${assetKeys.length} tables and files`}…</p>
             </div>
           )}
           {error && <div className="p-3 bg-rose-50 border border-rose-200 rounded text-sm text-rose-800">{error}</div>}
@@ -1405,7 +1406,7 @@ function BulkAutoCoverageModal({ assetKeys, onClose, onAdded }: { assetKeys: str
               className="inline-flex items-center gap-1.5 px-4 py-1.5 text-sm font-medium text-white bg-blue-600 hover:bg-blue-700 rounded disabled:opacity-50 disabled:cursor-not-allowed whitespace-nowrap"
             >
               {applying ? <Loader2 className="w-4 h-4 animate-spin" /> : <Zap className="w-4 h-4" />}
-              {applying ? 'Adding…' : (totalSelected === 1 ? 'Add 1 check' : `Add ${totalSelected} checks`)}
+              {applying ? 'Adding…' : (totalSelected === 1 ? 'Add 1 check' : `Add ${totalSelected || ''} checks`)}
             </button>
           </div>
         </div>
