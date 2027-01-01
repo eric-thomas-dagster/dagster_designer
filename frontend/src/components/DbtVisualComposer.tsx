@@ -13,10 +13,10 @@ interface DbtVisualComposerProps {
 type Template = 'select' | 'join' | 'aggregate' | 'union';
 
 const TEMPLATES: Array<{ id: Template; label: string; hint: string }> = [
-  { id: 'select',    label: 'Simple select', hint: 'Project some columns from one source, optional WHERE + ORDER BY.' },
-  { id: 'join',      label: 'Join',          hint: 'Combine two sources on matching keys.' },
-  { id: 'aggregate', label: 'Aggregate',     hint: 'Group by columns + sum / count / avg / min / max.' },
-  { id: 'union',     label: 'Union',         hint: 'Stack rows from multiple sources with matching columns.' },
+  { id: 'select',    label: 'Pick and filter', hint: 'Keep some columns and rows of one table.' },
+  { id: 'join',      label: 'Join',            hint: 'Put two tables together on a column they share.' },
+  { id: 'aggregate', label: 'Add up',          hint: 'Totals, counts or averages for each group.' },
+  { id: 'union',     label: 'Stack',           hint: 'Rows of several tables under each other.' },
 ];
 
 const AGG_FNS = ['sum', 'count', 'avg', 'min', 'max', 'count_distinct'] as const;
@@ -168,7 +168,7 @@ export function DbtVisualComposer({ projectId, dbtRelativePath, onSqlChange }: D
     <div className="space-y-3">
       {/* Template picker */}
       <div>
-        <label className="text-[10px] uppercase tracking-wider text-gray-500 mb-1 block">Template</label>
+        <label className="text-[10px] uppercase tracking-wider text-gray-500 mb-1 block">What it does</label>
         <div className="grid grid-cols-4 gap-2">
           {TEMPLATES.map((t) => (
             <button
@@ -371,7 +371,7 @@ function RefPicker({ sources, value, onChange }: { sources: SourceRef[]; value: 
     >
       {sources.map((s) => (
         <option key={s.unique_id} value={s.unique_id}>
-          {s.name} · {s.resource_type}{s.columns.length > 0 ? ` (${s.columns.length} cols)` : ''}
+          {s.name} · {s.resource_type}{s.columns.length > 0 ? ` (${s.columns.length} column${s.columns.length === 1 ? "" : "s"})` : ''}
         </option>
       ))}
     </select>
@@ -390,7 +390,7 @@ function ColumnChecklist({ columns, selected, onChange, allowAllToggle, selectAl
       {allowAllToggle && setSelectAll && (
         <label className="flex items-center gap-1.5 text-xs text-gray-700 mb-1 pb-1 border-b border-gray-100 cursor-pointer">
           <input type="checkbox" checked={!!selectAll} onChange={(e) => setSelectAll(e.target.checked)} className="w-3.5 h-3.5" />
-          <span className="font-medium">select *</span>
+          <span className="font-medium">All columns</span>
         </label>
       )}
       <div className="grid grid-cols-2 gap-x-2 gap-y-0.5">
@@ -421,7 +421,7 @@ function FiltersEditor({ filters, setFilters, columns }: { filters: FilterClause
   return (
     <div>
       <div className="flex items-center justify-between mb-1">
-        <label className="text-[10px] uppercase tracking-wider text-gray-500">Filters (WHERE)</label>
+        <label className="text-[10px] uppercase tracking-wider text-gray-500">Only rows where</label>
         <button type="button" onClick={add} className="text-[11px] text-blue-600 hover:text-blue-800 inline-flex items-center gap-0.5">
           <Plus className="w-3 h-3" /> add filter
         </button>
@@ -620,7 +620,7 @@ function UnionConfig(props: any) {
         </button>
       </div>
       <p className="text-[11px] text-gray-500 mb-2 italic">
-        Union all — every source must have the same column set. We emit <code className="bg-gray-100 px-1 rounded">select *</code> from each.
+        Every table needs the same columns, in the same order.
       </p>
       {unionSources.length === 0 && (
         <div className="text-[11px] text-gray-500 italic">Click "add source" to append rows from another model.</div>
