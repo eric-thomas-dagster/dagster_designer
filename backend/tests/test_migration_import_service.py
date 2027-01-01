@@ -65,6 +65,7 @@ def test_prompt_starts_with_the_skill_and_names_the_paths():
     assert "UTC" in p  # the note for Control-M
     assert "create-dagster project --uv-sync /w/project" in p
     assert "Timezone America/Chicago" in p
+    assert "never that they are the only ones" in p  # a later import would break such a test
     assert "existing Dagster project" not in p
 
 

@@ -503,7 +503,8 @@ def build_prompt(
         "Names that work in this Dagster, so you needn't look them up: `defs.resolve_job_def(name)`, `defs.resolve_schedule_def(name)`, "
         "`defs.resolve_sensor_def(name)`, `defs.resolve_all_asset_keys()`; on the result of `dg.materialize(...)`: `success`, "
         "`asset_value(key)`, `get_asset_materialization_events()`, `get_asset_check_evaluations()`, `get_failed_step_keys()`, "
-        "`get_step_skipped_events()`. In a new project `definitions.py` has a function `defs`: tests call it, `defs()`.",
+        "`get_step_skipped_events()`. In a new project `definitions.py` has a function `defs`: tests call it, `defs()`. "
+        "More gets added to this project later, so a test checks that its own tables, jobs and schedules are there, never that they are the only ones.",
         "Signatures: `dg.RetryPolicy(max_retries=, delay=, backoff=dg.Backoff.EXPONENTIAL)`, `dg.DailyPartitionsDefinition(start_date=, "
         "end_date=, timezone=, end_offset=)`, `dg.ScheduleDefinition(name=, job=, cron_schedule=, execution_timezone=)`, "
         "`dg.build_schedule_from_partitioned_job(job, name=, hour_of_day=, minute_of_hour=)`, `dg.define_asset_job(name, selection=, "
