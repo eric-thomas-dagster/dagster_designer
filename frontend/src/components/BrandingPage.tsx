@@ -30,7 +30,7 @@ function EmailLook({ look, settings, logo }: { look: Look; settings: BrandSettin
   const words = contrast(look.main, '#ffffff') >= 2.8 ? look.main : look.dark;
   return (
     <div role="img" aria-label="An email in these colors" className="overflow-hidden rounded-md border border-gray-200 p-3 text-[13px]" style={{ fontFamily: look.font, background: '#f4f4f5' }}>
-      <div className="bg-white" style={{ borderTop: `5px solid ${look.main}` }}>
+      <div style={{ background: '#fff', borderTop: `5px solid ${look.main}` }}>
         <div className="space-y-2 px-5 py-4">
           {logo ? <img src={logo} alt="" className="max-h-7 max-w-full" /> : settings.company_name && <div className="font-bold" style={{ color: words }}>{settings.company_name}</div>}
           <div className="text-lg font-bold" style={{ color: '#17162b' }}>Your weekly numbers</div>
