@@ -39,3 +39,9 @@ def test_tables_made_elsewhere_are_left_out(monkeypatch, tmp_path):
     ran.clear()
     nothing = asyncio.run(projects.materialize_assets("p", projects.MaterializeRequest(asset_keys=["stores"])))
     assert not ran and not nothing.success and "made somewhere else" in nothing.message
+
+    # "Run to here" is every step before it, which Dagster only reads from this spelling.
+    ran.clear()
+    asyncio.run(projects.materialize_assets("p", projects.MaterializeRequest(asset_keys=["+sums"])))
+    launched = next(c for c in ran if "--assets" in c)
+    assert launched[launched.index("--assets") + 1] == '+key:"sums"'

@@ -1,5 +1,6 @@
 import React from 'react';
-import { Filter, ArrowDownUp, SortAsc, Sigma, Trash2, RotateCw, Wand2, Group, Calculator, Columns3, Package, PackageOpen, Play, X, Pencil, Lock } from 'lucide-react';
+import { Filter, ArrowDownUp, SortAsc, Sigma, Trash2, RotateCw, Wand2, Group, Calculator, Columns3, Package, PackageOpen, Play, X, Pencil, Lock, Database, ArrowDown } from 'lucide-react';
+import type { Neighbor, RunsIn } from '@/lib/pipelineNeighbors';
 import { FoldedPanel, HidePanel } from './SidePanel';
 
 /**
@@ -45,7 +46,30 @@ const ICONS = {
 /** One step of the pipeline that `steps` is a part of. */
 export interface PipelineStepRow { index: number; title: string; count: number; /** Why it can't be opened. */ closed?: string }
 
+/** What feeds this pipeline, or takes its rows: one row each, and a click opens that pipeline. */
+function Around({ name, all, onOpen }: { name: 'Comes from' | 'Goes to'; all: Neighbor[]; onOpen?: (n: Neighbor) => void }) {
+  if (!all.length) return null;
+  return (
+    <section aria-label={name} className="rounded-md border border-dashed border-gray-300 px-2 py-1.5">
+      <h4 className="flex items-center gap-1 text-[11px] text-gray-500"><ArrowDown className="h-3 w-3" aria-hidden />{name}</h4>
+      {all.map((n) => {
+        const place = n.runsIn === 'database' ? 'in your database' : n.runsIn === 'python' ? 'in Python' : '';
+        const row = <><span className="min-w-0 flex-1 truncate">{n.title}</span>{place && <span className="flex-shrink-0 text-[10px] text-gray-400">{place}</span>}</>;
+        const look = 'flex w-full items-center gap-2 rounded px-1 py-1 text-left text-xs';
+        return n.open && onOpen
+          ? <button key={n.key} type="button" onClick={() => onOpen(n)} title="Open its steps" className={`${look} font-medium text-primary hover:bg-white`}>{row}</button>
+          : <div key={n.key} className={`${look} text-gray-700`}>{row}</div>;
+      })}
+    </section>
+  );
+}
+
 interface RecipePanelProps {
+  /** Where the steps run, and the pipelines and tables before and after this one. */
+  runsIn?: RunsIn;
+  from?: Neighbor[];
+  to?: Neighbor[];
+  onOpenNeighbor?: (n: Neighbor) => void;
   steps: RecipeStep[];
   /** All steps of the pipeline, when there are more than one: the open one shows `steps` under its name. */
   pipeline?: { rows: PipelineStepRow[]; current: number; onOpen: (index: number) => void };
@@ -62,7 +86,7 @@ interface RecipePanelProps {
   onToggleCollapsed?: () => void;
 }
 
-export function RecipePanel({ steps, pipeline, hasStart = false, onClearAll, previewAtStep = null, onSelectStep, onSave, saving = false, collapsed = false, onToggleCollapsed }: RecipePanelProps) {
+export function RecipePanel({ runsIn, from = [], to = [], onOpenNeighbor, steps, pipeline, hasStart = false, onClearAll, previewAtStep = null, onSelectStep, onSave, saving = false, collapsed = false, onToggleCollapsed }: RecipePanelProps) {
   const openRow = React.useRef<HTMLDivElement>(null);
   React.useEffect(() => { openRow.current?.scrollIntoView?.({ block: 'nearest' }); }, [pipeline?.current, collapsed]);
   if (collapsed) return <FoldedPanel side="right" name={`Recipe${steps.length > 0 ? ` (${steps.length})` : ''}`} onClick={() => onToggleCollapsed?.()} />;
@@ -203,7 +227,13 @@ export function RecipePanel({ steps, pipeline, hasStart = false, onClearAll, pre
         </div>
       </div>
 
+      {runsIn === 'database' && (
+        <p className="flex flex-shrink-0 items-center gap-1.5 border-b border-gray-200 px-3 py-1.5 text-[11px] text-gray-600" title="These steps are turned into SQL. The rows stay in the database until a step takes them out.">
+          <Database className="h-3.5 w-3.5 flex-shrink-0 text-primary" aria-hidden />These steps run in your database
+        </p>
+      )}
       <div className="flex-1 overflow-y-auto p-2 space-y-1">
+        <Around name="Comes from" all={from} onOpen={onOpenNeighbor} />
         {!pipeline ? ops : pipeline.rows.map((row) => {
           const open = row.index === pipeline.current;
           return (
@@ -224,6 +254,7 @@ export function RecipePanel({ steps, pipeline, hasStart = false, onClearAll, pre
             </div>
           );
         })}
+        <Around name="Goes to" all={to} onOpen={onOpenNeighbor} />
       </div>
 
       {steps.length > 0 && (
