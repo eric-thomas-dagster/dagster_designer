@@ -89,3 +89,21 @@ def test_other_results_are_shown_as_they_are():
     assert pa.as_shown("Done", 5)["value"] == "Done" and pa.as_shown(float("nan"), 5)["value"] is None
     assert pa.readable_value(list(range(150)))[-1] == "… 50 more"
     assert pa.readable_value({"when": Path("x")}) == {"when": "x"}
+
+
+def test_a_step_that_reads_from_its_run_shows_what_it_saved(tmp_path, monkeypatch):
+    """Steps of an imported job: each asks Dagster for what the steps before it kept, which there is none of in a preview."""
+    monkeypatch.setenv("DESIGNER_SAVED_RESULTS", str(tmp_path))
+
+    def compute(context):
+        return context.op_execution_context.instance
+
+    step = _step(Key("job_steps", "join"), "pandas")
+    step.op.compute_fn = SimpleNamespace(decorated_fn=compute)
+    defs = SimpleNamespace(assets=[step])
+    with pytest.raises(pa.NeedsRun, match="Run job_steps/join to see its rows"):
+        pa.execute_asset_dependencies(defs, "job_steps/join", {})
+    (tmp_path / "job_steps").mkdir()
+    (tmp_path / "job_steps" / "join").write_bytes(pickle.dumps("rows"))
+    assert pa.execute_asset_dependencies(defs, "job_steps/join", {}) == {"job_steps/join": "rows"}
+    assert not pa.only_in_a_run(_step(Key("plain"), "pandas"))

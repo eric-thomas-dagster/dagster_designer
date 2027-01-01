@@ -311,8 +311,9 @@ def retries_do_not_wait(monkeypatch):
 
 def run_env(env: dict[str, str]) -> dict[str, str]:
     """For the import only: `uv run` recompiles every package each time when bytecode is asked for, and a command sent to
-    the background is one Claude Code then sits waiting for."""
-    return {**env, "UV_COMPILE_BYTECODE": "0", "CLAUDE_CODE_DISABLE_BACKGROUND_TASKS": "1", "BASH_DEFAULT_TIMEOUT_MS": "300000"}
+    the background is one Claude Code then sits waiting for. Every check and test loads the project, and most of that time goes
+    to describing all components of the library for a page nobody looks at here (11 s each time, 2 s without)."""
+    return {**env, "DAGSTER_COMMUNITY_COMPONENTS_SKIP_LIBRARY_JSON": "1", "UV_COMPILE_BYTECODE": "0", "CLAUDE_CODE_DISABLE_BACKGROUND_TASKS": "1", "BASH_DEFAULT_TIMEOUT_MS": "300000"}
 
 
 def prepare_project(out: Path, env: dict[str, str], packages: tuple[str, ...] = ()) -> dict[Path, int] | None:
