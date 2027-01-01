@@ -773,7 +773,9 @@ class ProjectService:
         # Install dependencies with uv
         print(f"📥 Installing project dependencies with uv...")
         offline_bundle.refresh_network_mode()
-        self._install_dependencies_with_uv(project)
+        output = self._install_dependencies_with_uv(project)
+        # Left at 'installing', the app went on saying "Installing what this project needs" until Designer restarted.
+        _dependency_status[project.id] = {'status': 'success', 'error': None, 'output': output}
 
         # Write any custom lineage edges as a native post_processing block
         print(f"🔧 Writing custom lineage support (defs.yaml post_processing)...")
