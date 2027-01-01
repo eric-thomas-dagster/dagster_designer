@@ -163,3 +163,26 @@ def test_a_new_step_takes_the_branding():
     for other in (project(), project("shop", "market")):
         assert branding.for_new_step(other, page, {}) == {}
     assert branding.for_new_step(project("shop"), "x.DataframeToTableComponent", {}) == {}
+
+
+def test_brandings_kept_for_other_projects(mine, tmp_path, monkeypatch):
+    from app.core.config import settings
+    monkeypatch.setattr(settings, "data_dir", tmp_path / "data")
+    mine, a = mine[0], {"company_name": "Work", "accent_color": "#123456", "logo_path": "branding/logo.png"}
+    put = branding.save_as(" Work ", mine, a)
+    assert put["saved"] == "Work" and [s["name"] for s in branding.saved()] == ["Work"]
+    with pytest.raises(FileExistsError):
+        branding.save_as("Work", mine, a)
+    got, came_from = branding.read_saved("Work", tmp_path / "other")
+    assert got == a and (tmp_path / "other" / "logo.png").is_file() and branding.newest(came_from) == put["commit"] == came_from["commit"]
+    assert not (tmp_path / "other" / "deck.pptx").exists()  # nothing uses it
+    assert branding.kept_as(a, mine) == "Work" and branding.kept_as({**a, "footer": "x"}, mine) is None
+    branding.save_as("Work", mine, {**a, "accent_color": "#654321"}, replace=True)
+    assert branding.newest(came_from) != came_from["commit"] and branding.saved()[0]["accent_color"] == "#654321"
+    for bad in ("../Work", "", ".hidden", "a/b", "x."):
+        with pytest.raises(branding.BrandingProblem):
+            branding.save_as(bad, mine, a)
+    branding.forget_saved("Work")
+    assert branding.saved() == [] and mine.is_dir()
+    with pytest.raises(branding.BrandingProblem):
+        branding.newest(came_from)

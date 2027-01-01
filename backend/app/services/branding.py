@@ -23,7 +23,7 @@ from .git_service import GitService
 COMPONENT = "branding_resource"
 CLASS = "BrandingResourceComponent"
 TYPE = f"dagster_community_components.{CLASS}"
-NEEDS = "0.10.349"  # the library version that has it
+NEEDS = "0.10.351"  # the library version that has it
 STEP = "branding"
 SOURCE = "from_git.json"
 # The library's components that take a `branding_key`, and what each one's own setting for a part is called.
@@ -225,7 +225,9 @@ def _place(url: str) -> dict[str, Any]:
 
 
 def newest(source: dict[str, Any]) -> str:
-    """The commit the shared folder is at now."""
+    """The commit the shared folder is at now, or the same for one that is kept on this computer."""
+    if source.get("saved"):
+        return saved_mark(source["saved"])
     out = _git("ls-remote", source["url"], f"refs/heads/{source['branch']}" if source.get("branch") else "HEAD")
     if not out:
         raise BrandingProblem("The repository has nothing in it, or the branch is gone.")
@@ -248,6 +250,108 @@ def _files(folder: Path) -> dict[str, Path]:
     return {clean_name(p.name): p for p in sorted(folder.iterdir()) if p.is_file() and not p.is_symlink() and p.suffix.lower() in FILES and p.stat().st_size <= LARGEST}
 
 
+def _read_folder(folder: Path, into: Path, called: str) -> dict[str, Any]:
+    """Copies what is usable in a branding's folder into `into`, and returns its settings."""
+    said: Any = {}
+    if (folder / "defs.yaml").is_file() and not (folder / "defs.yaml").is_symlink():
+        try:
+            said = (yaml.safe_load((folder / "defs.yaml").read_text(encoding="utf-8")) or {}).get("attributes")
+        except (yaml.YAMLError, AttributeError, UnicodeDecodeError):
+            raise BrandingProblem(f"The settings in {called} can't be read.") from None
+    good = {}
+    for name, path in _files(folder).items():
+        kind = next(k for k, ends in KINDS.items() if os.path.splitext(name)[1] in ends)
+        try:
+            good[checked_file(kind, name, path.read_bytes())] = path
+        except BrandingProblem:
+            continue
+    settings = usable(said, set(good)) or guessed(list(good))
+    if not settings:
+        raise BrandingProblem(f"There is no branding in {called}: no settings, logo or templates.")
+    into.mkdir(parents=True, exist_ok=True)
+    for name, path in good.items():
+        shutil.copyfile(path, into / name)
+    return settings
+
+
+def _used(attributes: dict[str, Any], folder: Path) -> dict[str, Path]:
+    """The files the settings name."""
+    named = json.dumps([attributes.get(k) for k in SETTINGS], ensure_ascii=False)
+    return {name: path for name, path in _files(folder).items() if json.dumps(f"{STEP}/{name}", ensure_ascii=False) in named}
+
+
+def _write_folder(at: Path, folder: Path, attributes: dict[str, Any]) -> None:
+    said = {"type": TYPE, "attributes": {"resource_key": "branding", **{k: attributes[k] for k in SETTINGS if attributes.get(k)}}}
+    (at / "defs.yaml").write_text(yaml.safe_dump(said, sort_keys=False, allow_unicode=True), encoding="utf-8")
+    for name, path in _used(attributes, folder).items():
+        shutil.copyfile(path, at / name)
+
+
+# The brandings somebody keeps on this computer, to use in any of their projects. Each is a folder like the shared ones.
+
+def _saved_folder(name: str) -> Path:
+    from ..core.config import settings
+    name = name.strip()
+    if not re.fullmatch(r"[\w][\w .&()+-]{0,59}", name) or name.endswith("."):
+        raise BrandingProblem("Give it a short name, such as Work or Personal.")
+    return Path(settings.data_dir).resolve() / "brandings" / name
+
+
+def saved() -> list[dict[str, Any]]:
+    out = []
+    for at in sorted(_saved_folder("x").parent.glob("*/defs.yaml"), key=lambda p: p.parent.name.lower()):
+        try:
+            a = yaml.safe_load(at.read_text(encoding="utf-8"))["attributes"]
+            out.append({"name": at.parent.name, "company_name": a.get("company_name") or "", "accent_color": a.get("accent_color") or ""})
+        except (OSError, yaml.YAMLError, KeyError, TypeError, AttributeError, UnicodeDecodeError):
+            continue
+    return out
+
+
+def save_as(name: str, folder: Path, attributes: dict[str, Any], replace: bool = False) -> dict[str, Any]:
+    """Keeps this project's branding for other projects. Returns where it is now, as `keep_source` takes it."""
+    at = _saved_folder(name)
+    if at.exists() and not replace:
+        raise FileExistsError(name)
+    at.parent.mkdir(parents=True, exist_ok=True)
+    with tempfile.TemporaryDirectory(dir=at.parent, prefix=".new-") as tmp:
+        new = Path(tmp) / "b"
+        new.mkdir()
+        _write_folder(new, folder, attributes)
+        if at.exists():
+            at.rename(Path(tmp) / "old")
+        new.rename(at)
+    return {"saved": at.name, "commit": saved_mark(at.name)}
+
+
+def kept_as(attributes: dict[str, Any], folder: Path) -> str | None:
+    """What this branding is called among the kept ones, when one is just like it."""
+    mine = {k: attributes[k] for k in SETTINGS if attributes.get(k)}
+    for s in saved():
+        said = yaml.safe_load((_saved_folder(s["name"]) / "defs.yaml").read_text(encoding="utf-8"))["attributes"]
+        if {k: said[k] for k in SETTINGS if said.get(k)} == mine and saved_mark(s["name"]) == mark_of(attributes, folder):
+            return s["name"]
+    return None
+
+
+def saved_mark(name: str) -> str:
+    at = _saved_folder(name)
+    try:
+        return mark_of((yaml.safe_load((at / "defs.yaml").read_text(encoding="utf-8")) or {})["attributes"], at)
+    except (OSError, yaml.YAMLError, KeyError, TypeError):
+        raise BrandingProblem(f"The branding {name} isn't on this computer.") from None
+
+
+def read_saved(name: str, into: Path) -> tuple[dict[str, Any], dict[str, Any]]:
+    mark = saved_mark(name)
+    return _read_folder(_saved_folder(name), into, name), {"saved": name.strip(), "commit": mark}
+
+
+def forget_saved(name: str) -> None:
+    saved_mark(name)  # says so when there is none
+    shutil.rmtree(_saved_folder(name))
+
+
 def read_shared(url: str, into: Path) -> tuple[dict[str, Any], dict[str, Any]]:
     """Copies the files of a shared branding into `into`. Returns (its settings, where it came from)."""
     place = _place(url)
@@ -259,33 +363,14 @@ def read_shared(url: str, into: Path) -> tuple[dict[str, Any], dict[str, Any]]:
         except BrandingProblem:
             raise BrandingProblem("There is nothing in that repository yet.") from None
         folder = _brand_folder(repo, place["folder"])
-        files = _files(folder)
-        said: Any = {}
-        if (folder / "defs.yaml").is_file() and not (folder / "defs.yaml").is_symlink():
-            try:
-                said = (yaml.safe_load((folder / "defs.yaml").read_text(encoding="utf-8")) or {}).get("attributes")
-            except (yaml.YAMLError, AttributeError, UnicodeDecodeError):
-                raise BrandingProblem("The settings in that repository can't be read.") from None
-        good = {}
-        for name, path in files.items():
-            kind = next(k for k, ends in KINDS.items() if os.path.splitext(name)[1] in ends)
-            try:
-                good[checked_file(kind, name, path.read_bytes())] = path
-            except BrandingProblem:
-                continue
-        settings = usable(said, set(good)) or guessed(list(good))
-        if not settings:
-            raise BrandingProblem("There is no branding in that repository: no settings, logo or templates.")
-        into.mkdir(parents=True, exist_ok=True)
-        for name, path in good.items():
-            shutil.copyfile(path, into / name)
+        settings = _read_folder(folder, into, "that repository")
     return settings, {"url": place["url"], "branch": place["branch"], "folder": str(folder.relative_to(repo)).replace("\\", "/").strip("."), "commit": commit}
 
 
 def mark_of(attributes: dict[str, Any], folder: Path) -> str:
     """Changes whenever the settings or a file do."""
     seen = hashlib.sha256(json.dumps({k: attributes.get(k) for k in SETTINGS if attributes.get(k)}, sort_keys=True).encode())
-    for name, path in sorted(_files(folder).items()):
+    for name, path in sorted(_used(attributes, folder).items()):
         seen.update(name.encode() + hashlib.sha256(path.read_bytes()).digest())
     return seen.hexdigest()
 
@@ -293,7 +378,7 @@ def mark_of(attributes: dict[str, Any], folder: Path) -> str:
 def source_of(folder: Path) -> dict[str, Any] | None:
     try:
         found = json.loads((folder / SOURCE).read_text(encoding="utf-8"))
-        return found if isinstance(found, dict) and found.get("url") else None
+        return found if isinstance(found, dict) and (found.get("url") or found.get("saved")) else None
     except (OSError, ValueError):
         return None
 
@@ -325,10 +410,7 @@ def share(url: str, folder: Path, attributes: dict[str, Any], message: str = "Br
             if at == repo and not (repo / "defs.yaml").is_file() and not guessed(list(_files(repo))) and any(p.is_dir() and p.name != ".git" for p in repo.iterdir()):
                 at = repo / STEP  # a repository with other things in it gets a folder of its own for this
         at.mkdir(parents=True, exist_ok=True)
-        said = {"type": TYPE, "attributes": {"resource_key": "branding", **{k: attributes[k] for k in SETTINGS if attributes.get(k)}}}
-        (at / "defs.yaml").write_text(yaml.safe_dump(said, sort_keys=False, allow_unicode=True), encoding="utf-8")
-        for name, path in _files(folder).items():
-            shutil.copyfile(path, at / name)
+        _write_folder(at, folder, attributes)
         if not (at / "README.md").exists():
             (at / "README.md").write_text(README, encoding="utf-8")
         _git("add", "-A", "--", str(at), cwd=repo)
