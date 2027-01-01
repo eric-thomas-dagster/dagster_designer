@@ -32,6 +32,8 @@ export const RULES: Array<{ rule: string; say: string }> = [
 ];
 
 const whatItDoes = (s: RawStep): string => String(s.command ?? (s.command_file ? String(s.command_file).split(/[\\/]/).pop() : s.command_callable ?? s.callable_path ?? '')).trim();
+/** "K8sJobAssetComponent" is a "K8s job" to the reader. */
+const componentName = (type: string) => readable(last(type).replace(/(Asset)?Component$/, '').replace(/(?<=[a-z0-9])(?=[A-Z])/g, '_').toLowerCase());
 const writes = (s: RawStep): string[] => (s.outlets && typeof s.outlets === 'object' && !Array.isArray(s.outlets) ? Object.entries(s.outlets).map(([k, v]) => String(v ?? k)) : list(s.outlets));
 
 export function tasksOf(steps: RawStep[]): Task[] {
@@ -44,7 +46,7 @@ export function tasksOf(steps: RawStep[]): Task[] {
     return {
       id: s.id, title: readable(s.id.slice(at + 1)), group: at > 0 ? s.id.slice(0, at) : '',
       // The marks around a template only matter to the file.
-      does: s.command || s.command_file ? does.replace(/\{%-?\s*(end)?raw\s*-?%\}/g, '').trim().split('\n')[0] : does ? last(does) : '',
+      does: s.command || s.command_file ? does.replace(/\{%-?\s*(end)?raw\s*-?%\}/g, '').trim().split('\n')[0] : does ? last(does) : s.component ? componentName(String(s.component)) : '',
       after: [...new Set([...list(s.depends_on).filter((d) => ids.has(d)), ...readsFrom(s, ids)])].filter((d) => d !== s.id),
       about: String(s.description ?? ''), writes: writes(s),
       notes: [

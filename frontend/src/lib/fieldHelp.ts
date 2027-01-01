@@ -15,7 +15,13 @@ export function splitHelp(text: string | undefined): { start: string; rest: stri
 const OPTION_LABELS: Record<string, Record<string, string>> = {
   asset_shape: { single: 'One table', multi_asset: 'A separate table for each' },
   action: { save_to_table: 'Save its messages to a table', start_runs: 'Start a job or agent for each message', send_rows: 'Send rows to it' },
-  service: { azure_queue: 'Azure Storage queue', sqs: 'Amazon SQS', rabbitmq: 'RabbitMQ' },
+  service: { azure_queue: 'Azure Storage queue', servicebus: 'Azure Service Bus', sqs: 'Amazon SQS', rabbitmq: 'RabbitMQ' },
+  condition: {
+    asset_updated: 'Another step has new data', job_succeeded: 'Another job has finished', file_exists: 'A file is there',
+    s3_key_exists: 'A file is in Amazon S3', gcs_object_exists: 'A file is in Google Cloud Storage', adls_path_exists: 'A file is in Azure storage',
+    sftp_file_exists: 'A file is on an SFTP server', http_ok: 'A web address answers', time_of_day: 'A time of day has passed',
+    delay: 'Some time has passed', shell_exit_zero: 'A command succeeds', callable: 'A Python function says yes',
+  },
   backfill_policy: { single_run: 'All dates in one run', multi_run: 'One run per date' },
 };
 

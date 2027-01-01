@@ -72,3 +72,10 @@ describe('connections of a task', () => {
     expect(t.notes).toEqual(['Uses News redis, Kafka']);
   });
 });
+
+describe('a task that runs a component', () => {
+  it('says what it runs in plain words', () => {
+    const [t] = tasksOf([{ id: 'load', component: 'dagster_community_components.K8sJobAssetComponent', attributes: { image: 'a' } }]);
+    expect(t.does).toBe('K8s job');
+  });
+});
